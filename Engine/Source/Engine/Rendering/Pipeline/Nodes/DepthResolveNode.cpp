@@ -29,6 +29,7 @@ constexpr int32 kForestDepthTileSize = 4;
 bool DepthResolveNode::Initialize(std::string nodeId, std::string nodeJson, std::string* /*outError*/)
 {
     m_Id = std::move(nodeId);
+    m_TransientOutput = false;
     try
     {
         auto j = nlohmann::json::parse(nodeJson);
@@ -39,12 +40,18 @@ bool DepthResolveNode::Initialize(std::string nodeId, std::string nodeJson, std:
             if (j.contains("poolName") && j["poolName"].is_string())
                 m_PoolPrefix = j["poolName"].get<std::string>();
             m_Farthest = j.value("resolve", std::string{}) == "farthest";
+            if (const auto value = j.find("transientOutput"); value != j.end() && value->is_boolean())
+                m_TransientOutput = value->get<bool>();
         }
     }
     catch (const std::exception&)
     {
         // Keep defaults on malformed config.
     }
+    // The world and forest paths can consume resolve handles during declaration.
+    // Let custom outputs opt into ordinary frame-graph lifetime and culling.
+    if (m_OutputKey == Names::View::DepthResolved || m_OutputKey == Names::View::ForestOcclusionDepth)
+        m_TransientOutput = false;
     if (m_OutputKey == Names::View::ForestOcclusionDepth)
     {
         m_Farthest = true;
@@ -110,7 +117,7 @@ void DepthResolveNode::DeclareForView(ViewDeclare& d)
     }
 
     const std::string poolName = m_PoolPrefix + std::to_string(static_cast<uint32_t>(d.View.id));
-    const RenderGraph::RGTexture resolved = ImportResolveTarget(d, poolName, w, h);
+    const RenderGraph::RGTexture resolved = CreateResolveTarget(d, poolName, w, h);
     if (!resolved.IsValid())
         return;
     const RenderGraph::RGPass resolvePass =
@@ -135,7 +142,7 @@ void DepthResolveNode::DeclareForView(ViewDeclare& d)
 
     // The heads are now in the view depth, so View.DepthResolved is a second copy taken after them. A reader
     // that measured distance or decided visibility from a depth without the blades would treat them as absent.
-    const RenderGraph::RGTexture withHeads = ImportResolveTarget(d, poolName + ".NonOccludingHeads", w, h);
+    const RenderGraph::RGTexture withHeads = CreateResolveTarget(d, poolName + ".NonOccludingHeads", w, h);
     if (!withHeads.IsValid())
         return;
     if (DeclareResolvePass(d, d.PassName("DepthResolveNonOccludingHeads").c_str(), depth, withHeads, w, h)
@@ -143,12 +150,9 @@ void DepthResolveNode::DeclareForView(ViewDeclare& d)
         d.PublishTexture(m_OutputKey, withHeads);
 }
 
-RenderGraph::RGTexture DepthResolveNode::ImportResolveTarget(ViewDeclare& d, const std::string& poolName,
+RenderGraph::RGTexture DepthResolveNode::CreateResolveTarget(ViewDeclare& d, const std::string& poolName,
                                                              uint32_t width, uint32_t height) const
 {
-    // POOL import, not a transient: the resolved depth enters the world
-    // pass's declaration-time binding table (ge_sceneDepth), which needs the
-    // physical at declaration.
     Rendering::TextureDesc td{};
     td.width = width;
     td.height = height;
@@ -164,6 +168,8 @@ RenderGraph::RGTexture DepthResolveNode::ImportResolveTarget(ViewDeclare& d, con
     // in GENERAL, stopping the cross-queue layout ping-pong that trips
     // VUID-09600 / VUID-09675 with async compute — sampling from GENERAL is legal.
     td.sampledInGeneralLayout = true;
+    if (m_TransientOutput)
+        return d.Frame.CreateTexture(poolName.c_str(), td);
     td.debugName = poolName.c_str();
     return d.Frame.ImportPersistentTexture(poolName.c_str(), td);
 }

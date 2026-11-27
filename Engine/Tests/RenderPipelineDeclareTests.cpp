@@ -8267,6 +8267,7 @@ TEST(RenderPipelineDeclareTests, DepthResolveDeclaresComputeAndPublishesDepthRes
             const auto& rd = frame.Graph().ResourceDesc(it->second.Id);
             EXPECT_EQ(rd.SampleCount, 1u) << "F8: the resolved depth is single-sample";
             EXPECT_EQ(rd.Format, static_cast<uint32_t>(TextureFormat::R32_FLOAT));
+            EXPECT_TRUE(frame.Graph().IsImported(it->second.Id));
             EXPECT_TRUE(frame.Graph().HasReadAccess(0, depthMS.Id))
                 << "the resolve pass reads the raw depth";
         }
@@ -8291,6 +8292,92 @@ TEST(RenderPipelineDeclareTests, DepthResolveDeclaresComputeAndPublishesDepthRes
         device->WaitForIdle();
         rs.Shutdown();
     }
+}
+
+TEST(RenderPipelineDeclareTests, TransientAuxiliaryDepthResolveRunsOnlyWithALiveReader)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device));
+    const CameraId camera = rs.Views().AllocateCamera("AuxDepthCamera");
+    const ViewId view = rs.Views().AllocateView("AuxDepthView", camera);
+    rs.Views().SetViewRenderLayerMask(view, Rendering::RenderLayerMask::Default());
+    rs.Views().SetViewTargets(view, 0, 0, 0, Rendering::ViewClearConfig{});
+
+    RenderPipelineNodeRegistry registry;
+    ASSERT_TRUE(registry.Register("DepthResolve", [] { return std::make_unique<Nodes::DepthResolveNode>(); }, true));
+    RenderPipelineBlueprint blueprint;
+    blueprint.pipelineName = "AuxiliaryDepth";
+    auto& pass = blueprint.passes.emplace_back();
+    pass.id = "ResolvePostEffectDepth";
+    pass.type = "DepthResolve";
+    pass.enabled = true;
+    pass.perView = true;
+    pass.passJson = R"({"id":"ResolvePostEffectDepth","type":"DepthResolve","output":"PostEffectDepth","transientOutput":true})";
+    RenderPipelineInstance instance(rs, registry);
+    instance.SetBlueprint(blueprint);
+
+    FramePools pools(device);
+    RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+    for (const bool withReader : {false, true})
+    {
+        frame.BeginFrame(withReader ? 1 : 0);
+        const auto color = frame.ImportPersistentTexture("AuxDepth.Color", ColorTargetDesc());
+        const auto depth = frame.ImportPersistentTexture("AuxDepth.Depth", DepthTargetDesc(1));
+        frame.AddPass(
+            "ClearAuxiliaryDepthSource", Rendering::PassPhase::kDefault,
+            [&](RenderGraph::RGPassBuilder& passBuilder)
+            {
+                RenderGraph::RGAttachmentOps ops{};
+                ops.Load = RenderGraph::RGLoadOp::Clear;
+                ops.Store = RenderGraph::RGStoreOp::Store;
+                passBuilder.AttachDepth(depth, ops);
+            },
+            [](RenderGraph::RGContext&) {});
+        rs.BeginWorldDrawFrame();
+        const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{view, color, depth, {}}};
+        const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
+        instance.Declare(frame, targets, views);
+        const auto& graph = frame.Graph();
+        if (graph.PassCount() == 1)
+            GTEST_SKIP() << "depth_resolve shaders unavailable in this environment";
+        ASSERT_EQ(graph.PassCount(), 2u);
+        const auto* resources = instance.FrameResourcesFor(&frame);
+        ASSERT_NE(resources, nullptr);
+        const auto resolved = resources->Textures.find({view, "PostEffectDepth"});
+        ASSERT_NE(resolved, resources->Textures.end());
+        ASSERT_TRUE(resolved->second.IsValid());
+        const auto auxiliaryDepth = resolved->second;
+        EXPECT_FALSE(graph.IsImported(auxiliaryDepth.Id));
+        EXPECT_TRUE(graph.HasReadAccess(1, depth.Id));
+        EXPECT_EQ(graph.ResourceDesc(auxiliaryDepth.Id).Format, static_cast<uint32_t>(TextureFormat::R32_FLOAT));
+
+        bool recordedReader = false;
+        if (withReader)
+        {
+            frame.AddComputePass(
+                "PostEffect", Rendering::PassPhase::kDefault,
+                [&](RenderGraph::RGPassBuilder& passBuilder)
+                {
+                    passBuilder.Read(auxiliaryDepth, RenderGraph::RGTextureRead::Sampled);
+                    passBuilder.PreventCulling();
+                },
+                [&, auxiliaryDepth](RenderGraph::RGContext& context)
+                {
+                    recordedReader = true;
+                    EXPECT_TRUE(context.GetTexture(auxiliaryDepth).IsValid());
+                });
+        }
+        frame.Execute();
+        device->WaitForIdle();
+        EXPECT_EQ(graph.IsCulled(1), !withReader);
+        EXPECT_EQ(graph.IsResourceNeeded(auxiliaryDepth.Id), withReader);
+        EXPECT_EQ(recordedReader, withReader);
+    }
+    rs.Shutdown();
 }
 
 // Slice-5a backfill — the binding-table seam, spine-driven: a device-local

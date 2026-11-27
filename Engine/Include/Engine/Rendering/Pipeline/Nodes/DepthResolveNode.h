@@ -47,7 +47,8 @@ namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 //   "enabled": true,
 //   "resolve": "sample0",             // optional: "farthest" keeps uncovered MSAA samples
 //   "output": "View.DepthResolved",   // optional blackboard key to publish
-//   "poolName": "Pipeline.DepthResolved.View" // optional persistent-pool prefix
+//   "poolName": "Pipeline.DepthResolved.View", // optional resolve target name prefix
+//   "transientOutput": false // optional frame-local auxiliary output for graph readers
 // }
 //
 // A second instance placed AFTER the ocean surface (with a distinct output/pool)
@@ -70,8 +71,8 @@ class DepthResolveNode final : public IRenderPipelineNode
 
   private:
     void LoadShaders(IDevice* device);
-    // The persistent single-sample R32F target one copy writes (pool name `poolName`), sized w x h.
-    Rendering::RenderGraph::RGTexture ImportResolveTarget(ViewDeclare& d, const std::string& poolName,
+    // The single-sample R32F target one resolve writes, sized w x h.
+    Rendering::RenderGraph::RGTexture CreateResolveTarget(ViewDeclare& d, const std::string& poolName,
                                                           uint32_t width, uint32_t height) const;
     // Declares one copy of `depth` into `target` (resolve when `depth` is multisampled).
     Rendering::RenderGraph::RGPass DeclareResolvePass(ViewDeclare& d, const char* passName,
@@ -85,6 +86,7 @@ class DepthResolveNode final : public IRenderPipelineNode
     std::string m_OutputKey = Names::View::DepthResolved;
     std::string m_PoolPrefix = "Pipeline.DepthResolved.View";
     bool m_Farthest = false;
+    bool m_TransientOutput = false;
 
     bool m_LoadAttempted = false;
 
