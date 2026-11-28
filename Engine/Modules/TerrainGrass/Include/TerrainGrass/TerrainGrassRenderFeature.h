@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Types/FlatMap.h"
 #include "Types/ScopedSubscription.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Mathematics/Vector2.h"
@@ -16,6 +17,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -24,6 +26,11 @@ namespace GameEngine::Engine::Renderer
 class Material;
 class RenderServices;
 } // namespace GameEngine::Engine::Renderer
+
+namespace GameEngine::Rendering
+{
+class RGBufferReadbackTicket;
+} // namespace GameEngine::Rendering
 
 namespace GameEngine::TerrainECS
 {
@@ -175,6 +182,11 @@ public:
     // readback slot each frame so the count is answerable off the GPU.
     TerrainGrassPlacementStats& PlacementStats() { return m_PlacementStats; }
     const TerrainGrassPlacementStats& PlacementStats() const { return m_PlacementStats; }
+
+    /// Sample the placed count and blade roots for GE_TERRAIN_GRASS_DEBUG.
+    /// Call during main-thread render-graph declaration.
+    void TracePlacement(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
+                        Rendering::RenderGraph::RGBuffer instances);
 
     void OnFrameSubmittedRG(Rendering::RenderGraph::RGFrame& frame,
                             const Rendering::IDevice::GpuSyncToken& token) override;
@@ -392,6 +404,16 @@ private:
     uint32 m_LastFlushDeviceFrame = 0xFFFFFFFFu;
 
     TerrainGrassPlacementStats m_PlacementStats;
+
+    struct PlacementTrace
+    {
+        std::shared_ptr<Rendering::RGBufferReadbackTicket> RootTicket;
+        std::optional<uint32> Placed;
+        std::optional<float> LastRootY;
+    };
+    // A readback ticket holds a device pointer. Retire it with its frame stream or feature.
+    FlatMap<const Rendering::RenderGraph::RGFrame*,
+            FlatMap<Rendering::ViewId, PlacementTrace>> m_PlacementTraces;
 };
 
 } // namespace GameEngine::TerrainGrass
