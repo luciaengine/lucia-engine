@@ -22,7 +22,10 @@ uint64 AtlasBytesForLevels(const ImpostorAtlasKey& key, uint32 mipCount)
         const uint64 side = key.FrameSize >> mip;
         pixels += side * side;
     }
-    return frames * pixels * (kColorBytesPerPixel + kNormalDepthBytesPerPixel);
+    const uint64 pole = key.Layout == Mathematics::OctahedralLayout::Hemisphere &&
+        key.FramesPerSide == 8u && key.FrameSize == 128u ? 1u : 0u;
+    const uint64 stripBytes = (frames + pole) * kImpostorStripTexelsPerView * kColorBytesPerPixel;
+    return frames * pixels * (kColorBytesPerPixel + kNormalDepthBytesPerPixel) + stripBytes;
 }
 
 } // namespace

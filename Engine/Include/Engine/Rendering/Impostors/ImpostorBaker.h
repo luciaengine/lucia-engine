@@ -55,6 +55,8 @@ struct ImpostorAtlas
     Rendering::TextureHandle NormalDepth;
     uint32 HighestReadyMip = 0;
     bool HasPoleFrame = false;
+    Rendering::TextureHandle Silhouette; // Eight packed strip bounds per view.
+    uint32 FrameSize = 0;
 };
 
 /// Bakes impostor atlases on the GPU. Each frame it draws a few atlas frames of the oldest
@@ -89,6 +91,7 @@ private:
         uint32 NextFrame = 0;     // The next atlas frame to draw.
         uint32 SettledFrames = 0; // Frames in a row with no pipeline build in flight for its materials.
         uint32 MipAttemptsWithoutProgress = 0;
+        uint32 SilhouetteAttempts = 0;
         bool Cleared = false;
     };
     struct AtlasTextures
@@ -105,6 +108,7 @@ private:
         uint32 NextFrame = 0;
         uint32 SettledFrames = 0;
         const bool* ClearSubmitted = nullptr;
+        const bool* SilhouetteRecorded = nullptr;
         std::array<const bool*, kFramesPerRenderedFrame> TileSubmitted{};
         std::array<const bool*, 2> Recorded{};
     };
@@ -120,6 +124,9 @@ private:
     bool EnsureBakeView(RenderServices& services);
     AtlasTextures& EnsureTextures(Rendering::IDevice& device, const ImpostorAtlasKey& key);
     bool EnsureMipPipeline(Rendering::IDevice& device);
+    bool EnsureSilhouettePipeline(Rendering::IDevice& device);
+    bool DeclareSilhouette(Rendering::RenderGraph::RGFrame& frame, RenderServices& services, AtlasTextures& textures,
+                           const ImpostorAtlasKey& key, Rendering::RenderGraph::RGTexture color);
     bool DeclareMip(Rendering::RenderGraph::RGFrame& frame, RenderServices& services, AtlasTextures& textures,
                     const ImpostorAtlasKey& key,
                     const std::array<Rendering::RenderGraph::RGTexture, 2>& resources);
@@ -143,6 +150,9 @@ private:
     Rendering::GraphicsPipelineId m_MipPipeline;
     Rendering::DescriptorSetLayoutDesc m_MipLayout;
     bool m_MipPipelineRequested = false;
+    Rendering::GraphicsPipelineId m_SilhouettePipeline;
+    Rendering::DescriptorSetLayoutDesc m_SilhouetteLayout;
+    bool m_SilhouettePipelineRequested = false;
     Rendering::CameraId m_Camera{};
     Rendering::ViewId m_View{};
 };

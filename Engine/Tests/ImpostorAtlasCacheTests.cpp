@@ -23,7 +23,7 @@ ImpostorAtlasKey KeyFor(uint64 meshHash)
 TEST(ImpostorAtlasCache, AnAtlasOfEightByEightFramesAt128PixelsIsTwelveMegabytes)
 {
     // 64 frames x 128^2 pixels x (4 + 8) bytes.
-    EXPECT_EQ(ImpostorAtlasBytes(KeyFor(1)), 64ull * 128 * 128 * 12);
+    EXPECT_EQ(ImpostorAtlasBytes(KeyFor(1)), 64ull * 128 * 128 * 12 + 65 * 8);
 }
 
 TEST(ImpostorAtlasCache, AFilteredAtlasChargesOnlyTileContainedLevels)
@@ -31,10 +31,10 @@ TEST(ImpostorAtlasCache, AFilteredAtlasChargesOnlyTileContainedLevels)
     auto key = KeyFor(1);
     key.FilterMips = true;
     EXPECT_EQ(ImpostorAtlasMipCount(key), 6u);
-    EXPECT_EQ(ImpostorAtlasBytes(key), 64ull * (128 * 128 + 64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4) * 12);
+    EXPECT_EQ(ImpostorAtlasBytes(key), 64ull * (128 * 128 + 64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4) * 12 + 65 * 8);
     key.FrameSize = 96;
     EXPECT_EQ(ImpostorAtlasMipCount(key), 1u);
-    EXPECT_EQ(ImpostorAtlasBytes(key), 64ull * 96 * 96 * 12);
+    EXPECT_EQ(ImpostorAtlasBytes(key), 64ull * 96 * 96 * 12 + 64 * 8);
 }
 
 TEST(ImpostorAtlasCache, FilteredAndSingleLevelRequestsHaveSeparateBudgetEntries)

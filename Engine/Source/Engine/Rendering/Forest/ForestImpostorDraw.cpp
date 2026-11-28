@@ -92,6 +92,8 @@ std::optional<ForestCardBindings> PrepareForestCard(Rendering::RenderGraph::RGFr
         return std::nullopt;
     params.Wind = {sway.BaseY, sway.Height, sway.MaxDisplacement, 0};
     params.Material[0] = material.GetGpuSceneMaterialIndex();
+    params.Material[1] = material.GetBindlessTextureIndices()[static_cast<uint32>(TextureSlot::kEmissive)];
+    params.Material[2] = static_cast<uint32>(material.GetFloat(HashStringId("impostorSilhouetteFrameSize")));
     params.Viewer = viewer;
 
     return PrepareForestBindings(frame, buffers, params);

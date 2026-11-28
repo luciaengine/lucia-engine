@@ -91,6 +91,7 @@ TEST_F(ImpostorBakerTests, AnAbortedSingleMipBakeRetriesBeforePublishingItsTextu
     const auto atlas = Baker->Request(request, Services);
     EXPECT_TRUE(atlas.Color.IsValid());
     EXPECT_TRUE(atlas.NormalDepth.IsValid());
+    EXPECT_FALSE(atlas.Silhouette.IsValid());
     EXPECT_EQ(Baker->Request(request, Services).Color, atlas.Color);
 }
 
@@ -164,6 +165,9 @@ TEST_F(ImpostorBakerTests, ARefusedMeshNeverPublishesEvenWhenAnotherCaptureCompl
     auto packed = Rendering::RequestDeviceTextureReadbackRG(Device.get(), *Graph, hemisphere.Color,
         Rendering::ResourceState::ShaderResource, "Completed hemisphere cube atlas");
     ASSERT_TRUE(packed);
+    auto stripReadback = Rendering::RequestDeviceTextureReadbackRG(Device.get(), *Graph, hemisphere.Silhouette,
+        Rendering::ResourceState::ShaderResource, "Completed hemisphere silhouette table");
+    ASSERT_TRUE(stripReadback);
     auto readback = Rendering::RequestDeviceTextureReadbackRG(Device.get(), *Graph, atlas.Color,
         Rendering::ResourceState::ShaderResource, "Completed cube atlas");
     auto relief = Rendering::RequestDeviceTextureReadbackRG(Device.get(), *Graph, atlas.NormalDepth,
@@ -190,6 +194,43 @@ TEST_F(ImpostorBakerTests, ARefusedMeshNeverPublishesEvenWhenAnotherCaptureCompl
         EXPECT_NE(packedAlphaAt(center), 0u) << center;
     for (uint32 boundary : {480u, 576u, 672u})
         EXPECT_EQ(packedAlphaAt(boundary), 0u) << boundary;
+
+    Rendering::ViewReadbackResult stripImage{};
+    ASSERT_TRUE(stripReadback->TryGet(stripImage));
+    constexpr uint32 kViewCount = 65;
+    ASSERT_EQ(stripImage.pixels.size(), kViewCount * kImpostorStripCount);
+    struct FrameRect
+    {
+        uint32 Index;
+        uint32 Left;
+        uint32 Top;
+        uint32 Width;
+    };
+    constexpr FrameRect kFrames[]{{0, 0, 0, 128}, {27, 384, 384, 96}, {28, 480, 384, 96},
+                                  {64, 576, 384, 96}, {29, 672, 384, 96}};
+    uint32 narrowed = 0;
+    for (const auto& rect : kFrames)
+    {
+        for (uint32 strip = 0; strip < kImpostorStripCount; ++strip)
+        {
+            const uint8 packedBounds = stripImage.pixels[rect.Index * kImpostorStripCount + strip];
+            const uint32 left = packedBounds & 15u;
+            const uint32 right = packedBounds >> 4u;
+            if (left <= right && right - left < 15u)
+                ++narrowed;
+            constexpr uint32 kRowsPerStrip = 128u / kImpostorStripCount;
+            for (uint32 row = strip * kRowsPerStrip; row < (strip + 1) * kRowsPerStrip; ++row)
+                for (uint32 column = 0; column < rect.Width; ++column)
+                {
+                    const auto alpha = packedImage.pixels[4 * ((rect.Top + row) * kAtlasSide + rect.Left + column) + 3];
+                    if (alpha == 0)
+                        continue;
+                    ASSERT_LE(left * rect.Width, column * 15u);
+                    ASSERT_GE(right * rect.Width, (column + 1u) * 15u);
+                }
+        }
+    }
+    EXPECT_GT(narrowed, 0u) << "the card bounds remove transparent columns";
 
     Rendering::ViewReadbackResult normalDepth{};
     ASSERT_TRUE(relief->TryGet(normalDepth));

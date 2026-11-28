@@ -19,17 +19,48 @@
 
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace GameEngine::Engine::Renderer
 {
 
+namespace
+{
+
+Mesh MakeImpostorStripMesh()
+{
+    Mesh mesh = PrimitiveGenerator::GeneratePlaneSpriteUv();
+    mesh.Name = "ImpostorStrips";
+    const auto corners = std::move(mesh.Vertices);
+    const auto triangleIndices = std::move(mesh.Indices);
+    mesh.Vertices.reserve(kImpostorStripCount * corners.size());
+    mesh.Indices.reserve(kImpostorStripIndexCount);
+    for (uint32 strip = 0; strip < kImpostorStripCount; ++strip)
+    {
+        const auto firstVertex = static_cast<uint32>(mesh.Vertices.size());
+        for (Vertex vertex : corners)
+        {
+            const float row = (static_cast<float>(strip) + vertex.TexCoords[1]) /
+                              static_cast<float>(kImpostorStripCount);
+            vertex.Position[2] = 0.5f - row;
+            vertex.TexCoords[1] += static_cast<float>(2u * strip);
+            mesh.Vertices.push_back(vertex);
+        }
+        for (const uint32 corner : triangleIndices)
+            mesh.Indices.push_back(firstVertex + corner);
+    }
+    return mesh;
+}
+
+} // namespace
+
 void ImpostorStage::EnsureCardMesh(RenderServices& services)
 {
     Rendering::MeshGPURegistry& registry = services.GetMeshGPURegistry();
     const Rendering::MeshGPUHandle card =
-        registry.RegisterSubmesh(Rendering::MeshGPUKey{PrimitiveGenerator::PlaneSpriteUvGuid(), 0u},
-                                 PrimitiveGenerator::GeneratePlaneSpriteUv());
+        registry.RegisterSubmesh(Rendering::MeshGPUKey{GUID::Derive(GUID::Null(), "engine/impostor/strips"), 0u},
+                                 MakeImpostorStripMesh());
     const Rendering::MeshGPUEntry* entry = registry.Find(card);
     m_CardMesh = card;
     m_CardMeshIndex.store(entry ? entry->gpuMeshIndex : kNoCardMesh, std::memory_order_relaxed);
@@ -69,6 +100,9 @@ const Material* ImpostorStage::RegisterCardMaterial(RenderServices& services, co
     Material* registered = services.Materials().Registry().Find(material);
     const StringId albedo = HashStringId("albedoMap");
     const StringId normal = HashStringId("normalMap");
+    const StringId silhouette = HashStringId("emissiveMap");
+    const float frameSize = atlas.Silhouette.IsValid()
+        ? static_cast<float>(atlas.FrameSize) : 0.0f;
     // impostorAtlas: frames per side, layout, debug tint, highest ready mip.
     // Negative is the hemisphere with a packed overhead frame.
     const Mathematics::Vector4 atlasParams(
@@ -93,8 +127,11 @@ const Material* ImpostorStage::RegisterCardMaterial(RenderServices& services, co
         doc.properties["impostorBounds"] = std::vector<float>{center.x, center.y, center.z, radius};
         doc.properties["impostorNormalCoherenceWeight"] = normalCoherenceWeight;
         doc.properties["impostorAtlas"] = std::vector<float>(std::begin(atlasParams.v), std::end(atlasParams.v));
+        doc.properties["impostorSilhouetteFrameSize"] = frameSize;
         doc.textures["albedoMap"] = std::string{};
         doc.textures["normalMap"] = std::string{};
+        if (atlas.Silhouette.IsValid())
+            doc.textures["emissiveMap"] = std::string{};
         registered = services.Materials().RegisterMaterialFromDocument(material, doc);
         if (!registered)
             return nullptr;
@@ -103,6 +140,11 @@ const Material* ImpostorStage::RegisterCardMaterial(RenderServices& services, co
         registered->SetBindlessTextureIndex(albedo, services.Textures().GetBindlessIndex(atlas.Color));
         registered->SetTexture(normal, atlas.NormalDepth);
         registered->SetBindlessTextureIndex(normal, services.Textures().GetBindlessIndex(atlas.NormalDepth));
+        if (atlas.Silhouette.IsValid())
+        {
+            registered->SetTexture(silhouette, atlas.Silhouette);
+            registered->SetBindlessTextureIndex(silhouette, services.Textures().GetBindlessIndex(atlas.Silhouette));
+        }
     }
     else
     {
@@ -202,7 +244,7 @@ void ImpostorStage::SubmitCards(RenderServices& services, uint64 worldId, std::s
 
 void ImpostorStage::OnDeviceRebuilt(Rendering::IDevice* /*device*/)
 {
-    // The rebuild freed the quad; the next EnsureCardMesh registers it again.
+    // The card mesh is registered again after device rebuild.
     m_CardMeshIndex.store(kNoCardMesh, std::memory_order_relaxed);
 }
 

@@ -674,7 +674,9 @@ void main()
     vNormalWS = normalize(inst.normalMatrix * localNormal);
 #endif
 
-#ifdef HAS_UV0
+#if defined(GE_VERTEX_MODIFIER_UV0)
+    vUV0 = ModifiedVertexUv0();
+#elif defined(HAS_UV0)
     vUV0 = aUV0;
 #else
     vUV0 = vec2(0.0);
