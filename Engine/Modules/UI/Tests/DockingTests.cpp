@@ -1,11 +1,14 @@
 #include <gtest/gtest.h>
 
 #include "UI/Registration/ElementRegistration.h"
+#include "Input/KeyCodes.h"
+#include "UI/Controls/DockTab.h"
 #include "UI/Controls/DockspaceElement.h"
 #include "UI/Layout/DockingHitTest.h"
 #include "UI/Controls/Mount.h"
 #include "UI/Layout/DockLayoutController.h"
 #include "UI/Layout/Docking.h"
+#include "UI/Internal/LayoutAccess.h"
 
 using namespace GameEngine;
 
@@ -35,6 +38,46 @@ TEST(Docking, RebuildFromModelBuildsTree) {
 }
 
 
+
+TEST(Docking, DoubleClickOnTabIconMaximizesLeaf)
+{
+    DockingManager docking;
+    auto root = DockNode::MakeSplit(DockPosition::Left, 0.5f);
+    root->First()->AddTab("A");
+    root->Second()->AddTab("B");
+    docking.SetRoot(std::move(root));
+
+    DockspaceElement dock;
+    dock.BindModel(&docking);
+    auto tab = std::make_unique<DockTab>();
+    tab->SetId("tab:A");
+    tab->SetIconClass("test-icon");
+    UILayoutAccess::SetLastLayoutRect(*tab, 0.0f, 0.0f, 100.0f, 24.0f);
+    UILayoutAccess::SetLastLayoutRect(*tab->GetChildren().front(), 5.0f, 4.0f, 16.0f, 16.0f);
+    auto* tabElement = tab.get();
+    dock.AddChild(std::move(tab));
+
+    const auto click = [tabElement] {
+        UIEvent down;
+        down.Id = kEventMouseDown;
+        down.Button = Input::kMouseButton_Left;
+        down.X = 10.0f;
+        down.Y = 10.0f;
+        tabElement->OnEvent(down);
+
+        UIEvent up;
+        up.Id = kEventMouseUp;
+        up.Button = down.Button;
+        up.X = down.X;
+        up.Y = down.Y;
+        tabElement->OnEvent(up);
+    };
+
+    click();
+    ASSERT_FALSE(docking.GetRoot()->IsLeaf());
+    click();
+    EXPECT_TRUE(docking.GetRoot()->IsLeaf());
+}
 
 TEST(Docking, ActivePreviewAndGhostUseTheDragOverlayLayer)
 {
