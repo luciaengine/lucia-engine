@@ -33,6 +33,7 @@ namespace GameEngine
     ENTRY(kBoneLODSettingsMetaKey, Model, "assets.model.boneLOD") \
     ENTRY(kModelImpostorMetaKey, Model, "assets.model.impostor") \
     ENTRY(kModelImpostorScreenHeightMetaKey, Model, "assets.model.impostorScreenHeightPercent") \
+    ENTRY(kModelCutLeafGeometryMetaKey, Model, "assets.model.cutLeafGeometry") \
     ENTRY(kModelRigKindMetaKey, Model, "assets.model.rigKind") \
     ENTRY(kTextureAlphaCoverageMetaKey, Texture, "assets.texture.alphaCoverage") \
     ENTRY(kTextureAlphaCutoffMetaKey, Texture, "assets.texture.alphaCutoff") \

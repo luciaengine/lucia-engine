@@ -1,4 +1,6 @@
 #include "ModelAssetLoadGltf.h"
+
+#include "Assets/ModelAssetSettings.h"
 #include "Assets/ModelAsset.h"
 #include "Assets/AnimationClip.h"
 #include "Assets/AssetDecodeInputFiles.h"
@@ -1331,12 +1333,15 @@ Vector<AssetDecodeInput> ModelAsset::ResolveDecodeInputs(std::span<const uint8> 
         inputs.push_back({file, static_cast<uint64>(size)});
     }
     const auto modelDir = path.parent_path();
+    const bool cutLeaves =
+        LoadModelAssetSettings(AssetManager::GetThreadCurrent(), path).CutLeafGeometry;
     for (cgltf_size index = 0; index < document->images_count; ++index) {
         const cgltf_image& image = document->images[index];
         if (image.buffer_view || !image.uri || image.uri[0] == '\0' || std::string_view(image.uri).starts_with("data:"))
             continue;
         auto imagePath = modelDir / image.uri;
-        if (FindTrackedGltfImage(imagePath).IsNull() && named.insert(imagePath.generic_string()).second)
+        if ((cutLeaves || FindTrackedGltfImage(imagePath).IsNull()) &&
+            named.insert(imagePath.generic_string()).second)
             inputs.push_back({std::move(imagePath), std::nullopt});
     }
     return inputs;

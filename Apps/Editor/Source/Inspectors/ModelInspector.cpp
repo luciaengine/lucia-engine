@@ -1061,8 +1061,22 @@ void BuildModelTab(UIElement* root,
     }
     else
     {
-        AddHintBox(root, "This format has no bake or import flags. Use the LOD and Rig tabs.");
+        AddHintBox(root, "Rotation and mirror import options are unavailable for this format.");
     }
+    auto& assets = EngineCore::GetInstance().GetAssetManager();
+    const auto settings = ModelAssetSettings::Load(assets.GetRegistry(), assetPath);
+    InspectorDrag::AddToggleRow(root, "Cut Leaf Geometry", settings.CutLeafGeometry,
+        [assetPath, requestInspectorRefresh](bool enabled) {
+            auto& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+            if (registry.SetMetaValue(assetPath, kModelCutLeafGeometryMetaKey, enabled ? "true" : "false"))
+            {
+                ReloadModel(assetPath);
+                if (requestInspectorRefresh)
+                    requestInspectorRefresh();
+            }
+        },
+        "Reimport eligible static, alpha-masked foliage as opaque geometry shaped by its texture. "
+        "This can add many triangles. Skinned meshes and authored LOD chains keep their original geometry.");
     if (format == ModelFormat::FBX)
         BuildImportSettingsSection(root, assetPath, requestInspectorRefresh);
     else if (ModelAsset::UsesAxisImportOptions(format))
