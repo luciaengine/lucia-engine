@@ -1,6 +1,7 @@
 #include "ForestPlacementSession.h"
 
 #include "Engine/Rendering/Forest/ForestSplatCells.h"
+#include "Engine/Rendering/Impostors/ImpostorAtlasCache.h"
 #include "PageStreaming/Placement/PackedPlacementStore.h"
 #include "Rendering/Core/Device.h"
 
@@ -54,7 +55,15 @@ void ForestPlacementSession::Reset(bool deviceRebuilt)
 
 namespace
 {
-constexpr std::array<uint16, 6> kCardIndices{0, 1, 2, 3, 4, 5};
+constexpr auto kCardIndices = []
+{
+    constexpr std::array<uint16, 6> kCorners{0, 1, 2, 2, 1, 3};
+    std::array<uint16, kImpostorStripIndexCount> indices{};
+    for (uint16 strip = 0; strip < kImpostorStripCount; ++strip)
+        for (size_t index = 0; index < kCorners.size(); ++index)
+            indices[strip * kCorners.size() + index] = static_cast<uint16>(4u * strip + kCorners[index]);
+    return indices;
+}();
 // Two triangles over the four corner vertices of one splat disk.
 constexpr std::array<uint16, 6> kSplatCorners{0, 1, 2, 0, 2, 3};
 constexpr uint32 kSplatVertices = 4;

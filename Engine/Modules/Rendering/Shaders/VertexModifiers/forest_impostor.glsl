@@ -1,6 +1,6 @@
 #define GE_FOREST_CARD_DRAW
 #include "Includes/forest_placement.glsl"
-#include "Includes/impostor_frame.glsl"
+#include "Includes/impostor_silhouette.glsl"
 #include "Includes/impostor_depth.glsl"
 #include "Includes/foliage_sway.glsl"
 
@@ -19,8 +19,7 @@ layout(std140, set = 2, binding = 4) uniform ForestCardParameters
     vec4 viewer;
 } forestCard;
 
-const vec2 kForestCardUv[6] = vec2[6](vec2(0, 0), vec2(1, 0), vec2(0, 1),
-                                     vec2(0, 1), vec2(1, 0), vec2(1, 1));
+const vec2 kForestStripCorners[4] = vec2[4](vec2(0, 0), vec2(1, 0), vec2(0, 1), vec2(1, 1));
 
 void ModifyVertex(inout VertexOutput outputVertex, inout InstanceData instance)
 {
@@ -42,7 +41,9 @@ void ModifyVertex(inout VertexOutput outputVertex, inout InstanceData instance)
     vec3 right;
     vec3 up;
     GE_ImpostorFrameAxes(normal, right, up);
-    const vec2 uv = kForestCardUv[gl_VertexIndex];
+    const int strip = gl_VertexIndex / 4;
+    const vec2 uv = GE_ImpostorStripUv(strip, kForestStripCorners[gl_VertexIndex % 4], right, up, code,
+                                       forestCard.atlas, float(forestCard.material.z), forestCard.material.y);
     const vec2 corner = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     vec3 localVertex = bounds.xyz + (right * corner.x + up * corner.y) * bounds.w;
 

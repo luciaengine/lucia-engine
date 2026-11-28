@@ -7,6 +7,7 @@
 // @property vec4 impostorAtlas "Impostor Atlas" default=8,0,0,0 group=Impostor
 // impostorAtlas.y selects the layout: -1 packed hemisphere, 0 hemisphere, 1 sphere.
 // impostorAtlas.z enables the debug tint. impostorAtlas.w is the highest ready mip.
+// @property float impostorSilhouetteFrameSize default=0 hidden
 // @property float impostorNormalCoherenceWeight "Normal Coherence Weight" default=1 group=Impostor
 //
 // The card shades its crown's own shadow toward the primary light:
@@ -76,6 +77,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     GE_ImpostorBlendFrames(sIn.custom0.xy, Props.impostorAtlas, frames, weights);
 
     bool filtered = Props.impostorAtlas.w > 0.0;
+    bool silhouette = Props.impostorSilhouetteFrameSize > 0.0;
     float gridSize = max(Props.impostorAtlas.x, 1.0);
     vec2 uvDx = dFdx(sIn.uv0);
     vec2 uvDy = dFdy(sIn.uv0);
@@ -90,6 +92,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         mip = min(Props.impostorAtlas.w, 0.5 * log2(max(1.0, footprint)));
         halfTexel = 0.5 / tileTexels;
     }
+    else if (silhouette)
+        halfTexel = vec2(0.5 / Props.impostorSilhouetteFrameSize);
     else if (Props.impostorAtlas.y < 0.0)
     {
         // The packed layout is used only for atlases with 128-pixel tiles.
@@ -114,7 +118,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         frameDirection[i] = GE_ImpostorFrameDirection(frames[i], Props.impostorAtlas);
         cardUv[i] = GE_ImpostorFrameUv(frameRect[i], frameDirection[i], offset, gridSize);
         bool explicitLod = filtered || frameRect[i].z < 1.0;
-        if (explicitLod)
+        if (explicitLod || silhouette)
             cardUv[i] = GE_ImpostorClampTile(cardUv[i], frameRect[i], gridSize, shadingInset);
         frameColor[i] = explicitLod ? textureLod(albedoMap, cardUv[i], mip) : texture(albedoMap, cardUv[i]);
         cardColor += frameColor[i] * weights[i];
@@ -177,7 +181,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     {
         vec2 uv = GE_ImpostorFrameUv(frameRect[i], frameDirection[i], surface, gridSize);
         bool explicitLod = filtered || frameRect[i].z < 1.0;
-        if (explicitLod)
+        if (explicitLod || silhouette)
             uv = GE_ImpostorClampTile(uv, frameRect[i], gridSize, shadingInset);
         vec4 sampleColor = explicitLod ? textureLod(albedoMap, uv, mip) : texture(albedoMap, uv);
         vec4 sampleNormalDepth = explicitLod ? textureLod(normalMap, uv, mip) : texture(normalMap, uv);

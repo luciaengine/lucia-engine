@@ -1,4 +1,4 @@
-// Impostor card vertex modifier: places the four corners of a quad (UV0 in [0,1]) on the plane
+// Impostor card vertex modifier: places the corners of eight horizontal strips on the plane
 // that faces the instance's viewer, centred on the impostor sphere and as wide as it.
 // Object space; the adapter applies the instance transform.
 //
@@ -13,10 +13,14 @@
 //
 // @property vec4 impostorBounds "Impostor Bounds" default=0,0,0,1 group=Impostor
 
-#include "Includes/impostor_frame.glsl"
+#include "Includes/impostor_silhouette.glsl"
 #include "Includes/impostor_depth.glsl"
 
 #define GE_VERTEX_MODIFIER_INSTANCE 1
+#define GE_VERTEX_MODIFIER_UV0 1
+
+vec2 ge_ImpostorCardUv;
+vec2 ModifiedVertexUv0() { return ge_ImpostorCardUv; }
 
 // The viewer of the pass relative to the render origin: xyz a point (w = 1) or a direction
 // toward the viewer (w = 0).
@@ -66,10 +70,14 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     vec3 up;
     GE_ImpostorFrameAxes(GE_ImpostorDecode(inst.custom0.xy, Props.impostorAtlas), right, up);
 #ifdef HAS_UV0
-    // UV (0,0) is the card's top-left, as in a baked tile.
-    vec2 corner = vec2(aUV0.x * 2.0 - 1.0, 1.0 - aUV0.y * 2.0);
+    // UV0.y stores twice the strip index plus the corner's row within that strip.
+    const int strip = int(aUV0.y * 0.5);
+    const vec2 stripCorner = vec2(aUV0.x, aUV0.y - float(2 * strip));
+    ge_ImpostorCardUv = GE_ImpostorStripUv(strip, stripCorner, right, up, inst.custom0.xy,
+                                           Props.impostorAtlas, Props.impostorSilhouetteFrameSize, Mat.TextureIndices[3]);
 #else
-    vec2 corner = vec2(0.0);
+    ge_ImpostorCardUv = vec2(0.5);
 #endif
+    const vec2 corner = vec2(ge_ImpostorCardUv.x * 2.0 - 1.0, 1.0 - ge_ImpostorCardUv.y * 2.0);
     return Props.impostorBounds.xyz + (right * corner.x + up * corner.y) * Props.impostorBounds.w;
 }

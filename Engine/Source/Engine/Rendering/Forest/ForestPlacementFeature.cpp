@@ -2,6 +2,8 @@
 
 #include "Assets/AssetManager.h"
 #include "ForestImpostorDraw.h"
+
+#include "Engine/Rendering/Impostors/ImpostorAtlasCache.h"
 #include "ForestNearMeshCandidates.h"
 #include "ForestPlacementGpuData.h"
 #include "ForestPlacementSession.h"
@@ -649,7 +651,8 @@ bool ForestPlacementFeature::EmitCascadeCasters(ForestPlacementSession& session,
             card.Bounds, gpuView, session.Pages, owners))
         return false;
     const auto buffers = session.ShadowCulls[cascade].Declare(*context.Frame, session.ShadowScopes[cascade],
-                                                              session.Slots, slotCount, gpuView, session.Pages, 6u, nullptr);
+                                                              session.Slots, slotCount, gpuView, session.Pages,
+                                                              kImpostorStripIndexCount, nullptr);
     if (!buffers || !EmitForestImpostorShadowDraw(context, cascade, *buffers, session.Indices, card.Sway,
                                                    DrawCommand{.Material = &material}))
         return false;

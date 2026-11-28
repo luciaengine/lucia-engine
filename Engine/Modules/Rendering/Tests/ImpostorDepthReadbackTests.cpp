@@ -42,11 +42,11 @@ struct Camera {
 };
 Camera Cam;
 #include "Includes/camera_relative.glsl"
-struct Properties {vec4 impostorAtlas; float alphaCutoff; float impostorNormalCoherenceWeight;};
+struct Properties {vec4 impostorAtlas; float alphaCutoff; float impostorNormalCoherenceWeight; float impostorSilhouetteFrameSize;};
 #ifdef PROBE_DEFERRED_COLOR
-const Properties Props = Properties(vec4(2,0,0,1), 0.25, 1);
+const Properties Props = Properties(vec4(2,0,0,1), 0.25, 1, 0);
 #else
-const Properties Props = Properties(vec4(2,0,0,0), 0.25, 1);
+const Properties Props = Properties(vec4(2,0,0,0), 0.25, 1, 0);
 #endif
 struct SurfaceInput {vec2 uv0; vec4 custom0; vec3 positionRelWS;};
 struct SurfaceOutput {vec3 baseColor; vec3 normalWS; float opacity; float roughness; float metallic;};

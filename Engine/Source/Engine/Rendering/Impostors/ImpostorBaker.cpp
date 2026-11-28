@@ -11,6 +11,8 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Engine/Rendering/ViewRegistry.h"
+#include "Logger/Logger.h"
+#include "Platform/Environment.h"
 #include "Rendering/Core/GPUInstanceDepthClass.h"
 #include "Rendering/Core/PassPhase.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
@@ -35,6 +37,14 @@ constexpr Rendering::MaterialKeyword kBakeKeywords = Rendering::MaterialKeyword:
 // warm-up frame have requested every variant the bake needs by then.
 constexpr uint32 kSettleFrames = 2;
 constexpr uint32 kMaxMipAttemptsWithoutProgress = 8;
+constexpr uint32 kMaxSilhouetteAttempts = 3;
+constexpr auto kSilhouetteFormat = Rendering::TextureFormat::RGBA8_UNORM;
+
+struct SilhouetteBakeConstants
+{
+    uint32 FramesPerSide;
+    uint32 PackedPole;
+};
 
 // The parts draw untransformed, with the non-instanced push constants of adapter_vertex.glsl.
 // instanceFlags: kInstanceFlagDepthDoubleSided for a part drawn on both faces, which bakes its
@@ -177,8 +187,22 @@ void ImpostorBaker::DeclareFrameStage(RenderGraph::RGFrame& frame, RenderService
         Rendering::TextureFormat::R16G16B16A16_FLOAT, textures.MipCount);
     if (job.NextFrame == frameCount)
     {
-        if (!DeclareMip(frame, services, textures, job.Request.Key, {color, normalDepth}))
-            ++job.MipAttemptsWithoutProgress;
+        if (textures.Atlas.HighestReadyMip + 1u < textures.MipCount)
+        {
+            if (!DeclareMip(frame, services, textures, job.Request.Key, {color, normalDepth}))
+                ++job.MipAttemptsWithoutProgress;
+        }
+        else if (job.SilhouetteAttempts >= kMaxSilhouetteAttempts ||
+                 !DeclareSilhouette(frame, services, textures, job.Request.Key, color))
+        {
+            if (textures.Atlas.Silhouette.IsValid())
+            {
+                device->DestroyTexture(textures.Atlas.Silhouette);
+                textures.Atlas.Silhouette = {};
+            }
+            m_Cache.MarkReady(job.Request.Key, textures.MipCount);
+            m_Jobs.pop_front();
+        }
         return;
     }
     // The world pass binds its depth target as ge_sceneDepth at declaration, so the depth must
@@ -255,6 +279,19 @@ void ImpostorBaker::OnFrameSubmittedRG(RenderGraph::RGFrame& frame, const Render
     if (!textures)
         return;
     BakeJob& job = m_Jobs.front();
+    if (pending.SilhouetteRecorded)
+    {
+        if (*pending.SilhouetteRecorded)
+        {
+            Logger::Log::Info("Impostor atlas {:x}: silhouette strips ready for {} views",
+                               pending.Key.MeshHash, AtlasFrameCount(pending.Key));
+            m_Cache.MarkReady(pending.Key, textures->MipCount);
+            m_Jobs.pop_front();
+        }
+        else
+            ++job.SilhouetteAttempts;
+        return;
+    }
     if (pending.Level == 0)
     {
         if (!job.Cleared && (!pending.ClearSubmitted || !*pending.ClearSubmitted))
@@ -275,7 +312,7 @@ void ImpostorBaker::OnFrameSubmittedRG(RenderGraph::RGFrame& frame, const Render
         }
         job.NextFrame = pending.NextFrame;
         const uint32 frameCount = AtlasFrameCount(pending.Key);
-        if (job.NextFrame == frameCount && textures->MipCount == 1)
+        if (job.NextFrame == frameCount && textures->MipCount == 1 && job.Request.Parts.empty())
         {
             m_Cache.MarkReady(pending.Key, 1u);
             m_Jobs.pop_front();
@@ -292,11 +329,6 @@ void ImpostorBaker::OnFrameSubmittedRG(RenderGraph::RGFrame& frame, const Render
 
     job.MipAttemptsWithoutProgress = 0;
     textures->Atlas.HighestReadyMip = pending.Level;
-    if (pending.Level + 1 == textures->MipCount)
-    {
-        m_Cache.MarkReady(pending.Key, textures->MipCount);
-        m_Jobs.pop_front();
-    }
 }
 
 void ImpostorBaker::OnFrameAbortedRG(RenderGraph::RGFrame& frame)
@@ -323,6 +355,8 @@ void ImpostorBaker::OnDeviceRebuilt(Rendering::IDevice* device)
     m_PendingBake.reset();
     m_MipPipeline = {};
     m_MipPipelineRequested = false;
+    m_SilhouettePipeline = {};
+    m_SilhouettePipelineRequested = false;
     m_Device = device;
 }
 
@@ -356,6 +390,7 @@ ImpostorBaker::AtlasTextures& ImpostorBaker::EnsureTextures(Rendering::IDevice& 
     desc.initialState = Rendering::ResourceState::ShaderResource;
     AtlasTextures textures{};
     textures.Atlas.HasPoleFrame = HasPoleFrame(key);
+    textures.Atlas.FrameSize = key.FrameSize;
     // After a failed allocation, request only base levels. The backend retires
     // released resources between attempts.
     const uint32 requestedMipCount = existing ? 1u : ImpostorAtlasMipCount(key);
@@ -386,7 +421,7 @@ void ImpostorBaker::DestroyAtlas(Rendering::IDevice& device, AtlasTextures& text
             if (view.IsValid())
                 device.DestroyTextureView(view);
     const auto& atlas = textures.Atlas;
-    for (auto texture : {atlas.Color, atlas.NormalDepth})
+    for (auto texture : {atlas.Color, atlas.NormalDepth, atlas.Silhouette})
         if (texture.IsValid())
             device.DestroyTexture(texture);
 }
@@ -401,30 +436,46 @@ void ImpostorBaker::FreeTextures(Rendering::IDevice* device, const ImpostorAtlas
     m_Textures.Erase(key);
 }
 
-bool ImpostorBaker::EnsureMipPipeline(Rendering::IDevice& device)
+namespace
+{
+
+Rendering::GraphicsPipelineId LoadAtlasPipeline(Rendering::IDevice& device, const char* packagePath,
+                                               const char* name, Rendering::DescriptorSetLayoutDesc& layout,
+                                               uint32 pushConstantSize = 0)
 {
     using namespace Rendering;
-    if (m_MipPipelineRequested)
-        return m_MipPipeline.IsValid();
-    m_MipPipelineRequested = true;
     ShaderPackage package{};
-    if (!LoadShaderPkg("Shaders/impostor_mip.shaderpkg", device.PreferredShaderSource(), package))
-        return false;
+    if (!LoadShaderPkg(packagePath, device.PreferredShaderSource(), package))
+        return {};
     const auto vertex = package.stageBytes.find("vs");
     const auto fragment = package.stageBytes.find("fs");
     if (vertex == package.stageBytes.end() || fragment == package.stageBytes.end() ||
         vertex->second.empty() || fragment->second.empty())
-        return false;
+        return {};
 
-    m_MipLayout = {};
-    m_MipLayout.debugName = "Impostor.MipSet";
-    m_MipLayout.bindings = {{0, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment}};
-    ApplyMetaImageShapeToLayout(package.meta, m_MipLayout);
-    auto pipeline = RenderGraph::MakeFullscreenPipelineDesc("Impostor.Mip");
+    layout = {};
+    layout.debugName = name;
+    layout.bindings = {{0, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment}};
+    ApplyMetaImageShapeToLayout(package.meta, layout);
+    auto pipeline = RenderGraph::MakeFullscreenPipelineDesc(name);
     pipeline.vertexShader = vertex->second;
     pipeline.pixelShader = fragment->second;
-    pipeline.descriptorSetLayouts.push_back(m_MipLayout);
-    m_MipPipeline = PipelineDescTranslator::InternGraphics(device, pipeline);
+    pipeline.pushConstantSize = pushConstantSize;
+    if (pushConstantSize != 0)
+        pipeline.pushConstantStagesMask = kShaderStageFragment;
+    pipeline.descriptorSetLayouts.push_back(layout);
+    return PipelineDescTranslator::InternGraphics(device, pipeline);
+}
+
+} // namespace
+
+bool ImpostorBaker::EnsureMipPipeline(Rendering::IDevice& device)
+{
+    if (!m_MipPipelineRequested)
+    {
+        m_MipPipelineRequested = true;
+        m_MipPipeline = LoadAtlasPipeline(device, "Shaders/impostor_mip.shaderpkg", "Impostor.Mip", m_MipLayout);
+    }
     return m_MipPipeline.IsValid();
 }
 
@@ -503,6 +554,102 @@ bool ImpostorBaker::DeclareMip(RenderGraph::RGFrame& frame, RenderServices& serv
         pending.Recorded[layer] = recorded;
         frame.MarkOutput(image, RenderGraph::RGImageLayout::ShaderReadOnly);
     }
+    m_PendingBake = pending;
+    return true;
+}
+
+bool ImpostorBaker::EnsureSilhouettePipeline(Rendering::IDevice& device)
+{
+    if (!m_SilhouettePipelineRequested)
+    {
+        m_SilhouettePipelineRequested = true;
+        m_SilhouettePipeline = LoadAtlasPipeline(device, "Shaders/impostor_silhouette.shaderpkg", "Impostor.Silhouette",
+                                                  m_SilhouetteLayout, sizeof(SilhouetteBakeConstants));
+    }
+    return m_SilhouettePipeline.IsValid();
+}
+
+bool ImpostorBaker::DeclareSilhouette(RenderGraph::RGFrame& frame, RenderServices& services, AtlasTextures& textures,
+                                      const ImpostorAtlasKey& key, RenderGraph::RGTexture color)
+{
+    using namespace Rendering;
+    static const bool enabled = Platform::EnvironmentSwitchEnabled("GE_IMPOSTOR_STRIPS", true);
+    IDevice* device = services.GetDevice();
+    if (!enabled || !device || !EnsureSilhouettePipeline(*device))
+        return false;
+    const auto sampler = services.Textures().GetSampler(SamplerPreset::PointClamp);
+    if (!sampler.IsValid())
+        return false;
+    const uint32 viewCount = AtlasFrameCount(key);
+    if (!textures.Atlas.Silhouette.IsValid())
+    {
+        TextureDesc desc{};
+        desc.width = kImpostorStripTexelsPerView;
+        desc.height = viewCount;
+        desc.format = static_cast<uint32_t>(kSilhouetteFormat);
+        desc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+        desc.initialState = ResourceState::ShaderResource;
+        desc.debugName = "Impostor.Silhouette";
+        textures.Atlas.Silhouette = device->CreateTexture(desc);
+    }
+    if (!textures.Atlas.Silhouette.IsValid())
+        return false;
+
+    const auto target = frame.ImportExternalTexture("Impostor.Silhouette", textures.Atlas.Silhouette,
+                                                    ResourceState::ShaderResource, kSilhouetteFormat);
+    if (!target.IsValid())
+        return false;
+    auto* recorded = frame.AllocatePassData<bool>(false);
+    const TextureHandle coverage = textures.Atlas.Color;
+    const SilhouetteBakeConstants constants{key.FramesPerSide, textures.Atlas.HasPoleFrame ? 1u : 0u};
+    const auto pass = frame.AddPass("Impostor.Silhouette", PassPhase::kFinalize,
+        [color, target](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.Read(color, RenderGraph::RGTextureRead::Sampled, {0, 1, 0, 1});
+            RenderGraph::RGAttachmentOps ops{};
+            ops.Load = RenderGraph::RGLoadOp::DontCare;
+            builder.AttachColor(0, target, ops);
+        },
+        [this, coverage, sampler, viewCount, constants, recorded](RenderGraph::RGContext& context)
+        {
+            auto* device = context.GetDevice();
+            if (!device || !context.Cmd)
+                return;
+            const auto pipeline = context.GetOrCreatePipelineVariant(m_SilhouettePipeline);
+            if (!pipeline.IsValid())
+                return;
+            DescriptorSetDesc descriptor{};
+            descriptor.layout = m_SilhouetteLayout;
+            descriptor.transient = true;
+            descriptor.debugName = "Impostor.SilhouetteSet";
+            const auto set = device->CreateDescriptorSet(descriptor);
+            if (!set.IsValid())
+                return;
+            device->UpdateCombinedImageSamplerBinding(set, 0, coverage, sampler);
+            auto& command = *context.Cmd;
+            command.SetPipeline(pipeline);
+            command.SetViewport(0.0f, 0.0f, static_cast<float>(kImpostorStripTexelsPerView),
+                                static_cast<float>(viewCount));
+            command.SetScissor(0, 0, kImpostorStripTexelsPerView, viewCount);
+            command.BindDescriptorSet(0, set, pipeline);
+            command.SetPushConstants(constants);
+            command.Draw(3, 1);
+            *recorded = true;
+        });
+    if (!pass.IsValid())
+        return false;
+
+    frame.AddPass("Impostor.SilhouetteVertexReady", PassPhase::kFinalize,
+        [target](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.Read(target, RenderGraph::RGTextureRead::SampledVertex);
+            builder.PreventCulling();
+        }, [](RenderGraph::RGContext&) {});
+    frame.MarkOutput(target, RenderGraph::RGImageLayout::ShaderReadOnly);
+    PendingBake pending{};
+    pending.Frame.Stamp(frame);
+    pending.Key = key;
+    pending.SilhouetteRecorded = recorded;
     m_PendingBake = pending;
     return true;
 }

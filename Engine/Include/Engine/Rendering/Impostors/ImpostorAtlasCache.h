@@ -10,6 +10,10 @@
 namespace GameEngine::Engine::Renderer
 {
 
+inline constexpr uint32 kImpostorStripCount = 8;
+inline constexpr uint32 kImpostorStripTexelsPerView = 2;
+inline constexpr uint32 kImpostorStripIndexCount = kImpostorStripCount * 6;
+
 /// What an impostor atlas is baked from and how: equal keys share one atlas.
 struct ImpostorAtlasKey
 {
@@ -27,7 +31,7 @@ struct ImpostorAtlasKey
 /// Allocated mip levels through a four-texel view tile when filtering is enabled.
 uint32 ImpostorAtlasMipCount(const ImpostorAtlasKey& key);
 
-/// GPU bytes of all allocated color and normal/depth levels.
+/// GPU bytes reserved for atlas levels and the silhouette table.
 uint64 ImpostorAtlasBytes(const ImpostorAtlasKey& key);
 
 /// Which atlases live inside a byte budget. An atlas is requested when an instance first needs
