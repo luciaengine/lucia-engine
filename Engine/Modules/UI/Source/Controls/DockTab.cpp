@@ -127,16 +127,12 @@ void DockTab::OnEvent(UIEvent& e) {
     if (e.Id == kEventMouseDown && e.Button == Input::kMouseButton_Left) {
         // Clicks on interactive tab chrome (e.g. Inspector lock) must not capture: mouse-up is routed to
         // the capture element, so children would never receive MouseUp for toggling.
-        if (e.Button == Input::kMouseButton_Left)
+        for (const auto& child : GetChildren())
         {
-            for (const auto& ch : GetChildren())
-            {
-                UIElement* c = ch.get();
-                if (!c || c == m_Label)
-                    continue;
-                if (c->ContainsPoint(e.X, e.Y))
-                    return;
-            }
+            if (!child || child.get() == m_Label || child->HasClass("dock-tab-icon"))
+                continue;
+            if (child->ContainsPoint(e.X, e.Y))
+                return;
         }
 
         // Give an inactive render-backed panel the press->release frame to
