@@ -57,7 +57,7 @@ TEST(Docking, DoubleClickOnTabIconMaximizesLeaf)
     auto* tabElement = tab.get();
     dock.AddChild(std::move(tab));
 
-    const auto click = [&] {
+    const auto click = [tabElement] {
         UIEvent down;
         down.Id = kEventMouseDown;
         down.Button = Input::kMouseButton_Left;
