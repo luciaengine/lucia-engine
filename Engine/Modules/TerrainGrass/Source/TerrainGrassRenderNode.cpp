@@ -1,20 +1,14 @@
 #include "TerrainGrass/TerrainGrassRenderNode.h"
 
-#include "GrassBladeInstanceGPU.h"
 #include "TerrainECS/TerrainPageFeature.h"
 #include "TerrainECS/TerrainRenderFeature.h"
 #include "TerrainGrass/TerrainGrassPlacementStats.h"
 #include "TerrainGrass/TerrainGrassRenderFeature.h"
 #include "Engine/Rendering/RenderServices.h"
-#include "Engine/Rendering/ViewReadbackUtils.h"
 #include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/CommandList.h"
 #include "Logger/Logger.h"
 #include "Platform/Environment.h"
-
-#include <cstdlib>
-#include <cstring>
-#include <memory>
 
 namespace GameEngine::TerrainGrass
 {
@@ -271,92 +265,8 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
         }
     }
 
-    // GE_TERRAIN_GRASS_DEBUG: the placed count comes from the SAME instrument the
-    // payload reports — polling the stats ring here, not a second readback of the
-    // same word at the same offset. Polling from the declare keeps the latch fresh
-    // every frame instead of only when someone calls get_terrain_debug, and it is
-    // the same main thread the debug-server handler polls on.
     if (kDbg)
-    {
-        static uint32 s_LastPlaced = 0xFFFFFFFFu;
-        grass.PlacementStats().Poll(device);
-        uint32 placed = 0xFFFFFFFFu;
-        for (const auto& row : grass.PlacementStats().LatchedPlacements())
-        {
-            if (row.View == viewId && row.HasSample)
-            {
-                placed = row.Placed.PlacedInstances;
-                break;
-            }
-        }
-        if (placed != 0xFFFFFFFFu && placed != s_LastPlaced)
-        {
-            s_LastPlaced = placed;
-            for (const auto& row : grass.PlacementStats().LatchedPlacements())
-            {
-                if (row.View != viewId)
-                    continue;
-                const auto& placement = row.Placed;
-                Logger::Log::Info(
-                    "TerrainGrass.PlacedCount view={} instances={} accepted={} cellsCounted={} "
-                    "cellsPlaced={} candidates={} fittedRangeScale={}",
-                    static_cast<uint32>(viewId), placed, placement.AcceptedBlades,
-                    placement.CellsCounted, placement.CellsPlaced, placement.CandidatesConsidered,
-                    placement.FittedRangeScale);
-                break;
-            }
-        }
-
-        // Instance root positions (WorldX, WorldZ, RootY of the first 3 blades) — proves whether the
-        // baked roots sit on the terrain surface. The first 3 fields of a GrassBladeInstance are the
-        // world XZ + RootY.
-        //
-        // The placement compute never rewrites the instance buffer when it places 0 blades, so this readback
-        // would otherwise echo the last non-zero frame's roots as if they were live. Gate on the
-        // resolved placed count: only a readback whose placed count is known > 0 may print roots;
-        // placed == 0 prints its own line (on state change), and an unresolved count prints nothing.
-        constexpr uint32 kFloats = kGrassBladeInstanceBytes / sizeof(float);
-        constexpr uint32 kRootsReadbackBytes = kGrassBladeInstanceBytes * 3u;
-        static std::shared_ptr<Rendering::RGBufferReadbackTicket> s_RootTicket;
-        static float s_LastRootY = -1e9f;
-        static bool s_RootsIdle = false;
-        if (s_RootTicket)
-        {
-            Rendering::BufferReadbackResult res{};
-            if (s_RootTicket->TryGet(res) && res.bytes.size() >= kRootsReadbackBytes)
-            {
-                if (s_LastPlaced == 0)
-                {
-                    if (!s_RootsIdle)
-                    {
-                        s_RootsIdle = true;
-                        s_LastRootY = -1e9f; // re-arm so live roots reprint when placement resumes
-                        Logger::Log::Info(
-                            "TerrainGrass.Roots view={} placed=0 (instance buffer not rewritten; "
-                            "roots readback idle)",
-                            static_cast<uint32>(viewId));
-                    }
-                }
-                else if (s_LastPlaced != 0xFFFFFFFFu)
-                {
-                    s_RootsIdle = false;
-                    const float* f = reinterpret_cast<const float*>(res.bytes.data());
-                    if (f[2] != s_LastRootY)
-                    {
-                        s_LastRootY = f[2];
-                        Logger::Log::Info(
-                            "TerrainGrass.Roots view={} i0=({},{},{}) i1=({},{},{}) i2=({},{},{})",
-                            static_cast<uint32>(viewId), f[0], f[1], f[2], f[kFloats], f[kFloats + 1],
-                            f[kFloats + 2], f[2 * kFloats], f[2 * kFloats + 1], f[2 * kFloats + 2]);
-                    }
-                }
-                s_RootTicket.reset();
-            }
-        }
-        if (!s_RootTicket)
-            s_RootTicket = Rendering::RequestBufferReadbackRG(device, d.Frame, instancesRG, 0u,
-                                                             kRootsReadbackBytes, "TerrainGrass.Roots");
-    }
+        grass.TracePlacement(d.Frame, viewId, instancesRG);
 }
 
 } // namespace GameEngine::TerrainGrass
