@@ -107,6 +107,64 @@ TEST(FoliageGeometry, SeparateMaskSpansKeepTheGapOpen)
     }
 }
 
+Image::Image8 RoundLeafMask()
+{
+    Image::Image8 image{.Pixels = {}, .Width = 64, .Height = 64, .Channels = 4, .Valid = true};
+    for (uint32 y = 0; y < image.Height; ++y)
+    {
+        for (uint32 x = 0; x < image.Width; ++x)
+        {
+            const float u = (static_cast<float>(x) + 0.5f) / 64.0f - 0.5f;
+            const float v = (static_cast<float>(y) + 0.5f) / 64.0f - 0.5f;
+            image.Pixels.insert(image.Pixels.end(), {255, 255, 255, static_cast<uint8>(
+                u * u + v * v < 0.1225f ? 255 : 0)});
+        }
+    }
+    return image;
+}
+
+TEST(FoliageGeometry, CompletesAWholeLeafAcrossAnIsolatedTriangleEdge)
+{
+    Mesh source = LeafCard();
+    source.Indices.resize(3);
+    Mesh cut;
+    ASSERT_TRUE(CutFoliageMesh(source, MaskedLeaf(), RoundLeafMask(), cut));
+    ASSERT_FALSE(cut.Indices.empty());
+    EXPECT_TRUE(std::ranges::any_of(cut.Vertices, [](const Vertex& vertex) {
+        return vertex.Position[0] + vertex.Position[1] > 1.35f;
+    }));
+    for (const auto& vertex : cut.Vertices)
+    {
+        const float u = vertex.TexCoords[0] - 0.5f;
+        const float v = vertex.TexCoords[1] - 0.5f;
+        EXPECT_LE(u * u + v * v, 0.14f);
+    }
+}
+
+TEST(FoliageGeometry, ConnectedGeometryPreservesItsAuthoredDiagonalBoundary)
+{
+    Mesh source = LeafCard();
+    source.Vertices[3].Position[0] = -1.0f;
+    source.Vertices[3].Position[1] = 1.0f;
+    Mesh cut;
+    ASSERT_TRUE(CutFoliageMesh(source, MaskedLeaf(), RoundLeafMask(), cut));
+    EXPECT_TRUE(std::ranges::all_of(cut.Vertices, [](const Vertex& vertex) {
+        return vertex.Position[0] + vertex.Position[1] <= 1.0001f;
+    }));
+}
+
+TEST(FoliageGeometry, OpaqueTextureDoesNotExpandAnAuthoredTriangle)
+{
+    Mesh source = LeafCard();
+    source.Indices.resize(3);
+    auto image = HalfMask();
+    image.Pixels[7] = 255;
+    Mesh cut;
+    ASSERT_TRUE(CutFoliageMesh(source, MaskedLeaf(), image, cut));
+    EXPECT_EQ(cut.Indices.size(), 3u);
+    EXPECT_EQ(cut.Vertices.size(), 3u);
+}
+
 TEST(FoliageGeometry, UnsupportedStreamsAndEmptyCutsKeepOriginalMesh)
 {
     Mesh source = LeafCard();

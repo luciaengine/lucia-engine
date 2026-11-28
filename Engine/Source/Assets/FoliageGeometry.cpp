@@ -6,12 +6,17 @@
 #include "Assets/AssetRegistry.h"
 #include "Image/Decode.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Triangulation.h"
 #include "Mathematics/Vector2.h"
 #include "Types/ParseNumber.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <numeric>
+
+#include <meshoptimizer.h>
 
 namespace GameEngine {
 namespace {
@@ -19,7 +24,9 @@ namespace {
 using Mathematics::Vector2;
 
 constexpr int kMaskResolution = 64;
+constexpr int kLeafOutlineResolution = 128;
 constexpr size_t kMaxConvertedVertices = 2'000'000;
+constexpr size_t kMaxTriangulatedOutlinePoints = 256;
 constexpr float kMinimumUVArea = 1.0e-12f;
 constexpr float kMaxUVCoordinate = 1024.0f;
 constexpr int kMaxTilesPerAxis = 4;
@@ -194,6 +201,213 @@ struct AlphaMask
     float At(int x, int y) const { return Samples[y * kStride + x]; }
 };
 
+struct LeafOutline
+{
+    Vector<Vector2> Points;
+    Vector<uint32> Indices;
+    Vector2 Minimum{1, 1};
+    Vector2 Maximum{0, 0};
+};
+
+float OutlineArea(const Vector<Vector2>& points)
+{
+    float area = 0.0f;
+    for (size_t index = 0; index < points.size(); ++index)
+        area += Cross(points[index], points[(index + 1) % points.size()]);
+    return area * 0.5f;
+}
+
+void SimplifyOutline(Vector<Vector2>& points, float tolerance)
+{
+    while (points.size() > 3)
+    {
+        size_t closest = points.size();
+        float best = tolerance * tolerance;
+        for (size_t index = 0; index < points.size(); ++index)
+        {
+            const Vector2 previous = points[(index + points.size() - 1) % points.size()];
+            const Vector2 next = points[(index + 1) % points.size()];
+            const Vector2 chord = next - previous;
+            const Vector2 offset = points[index] - previous;
+            const float lengthSquared = Vector2::Dot(chord, chord);
+            const float along = Vector2::Dot(offset, chord);
+            if (!(along >= 0.0f && along <= lengthSquared && lengthSquared > 0.0f))
+                continue;
+            const float distance = Cross(chord, offset);
+            const float squared = distance * distance / lengthSquared;
+            if (squared < best)
+            {
+                best = squared;
+                closest = index;
+            }
+        }
+        if (closest == points.size())
+            break;
+        points.erase(points.begin() + static_cast<std::ptrdiff_t>(closest));
+    }
+}
+
+LeafOutline BuildLeafOutline(const Image::Image8& image, float threshold, int resolution)
+{
+    const auto side = static_cast<uint32>(resolution + 3);
+    const float step = 1.0f / static_cast<float>(resolution);
+    constexpr uint32 kUnlinked = std::numeric_limits<uint32>::max();
+    Vector<float> samples(side * side, -255.0f);
+    const float insetU = 0.5f / static_cast<float>(image.Width);
+    const float insetV = 0.5f / static_cast<float>(image.Height);
+    for (uint32 row = 1; row + 1 < side; ++row)
+    {
+        for (uint32 column = 1; column + 1 < side; ++column)
+        {
+            const float u = std::clamp(static_cast<float>(column - 1) * step, insetU, 1.0f - insetU);
+            const float v = std::clamp(static_cast<float>(row - 1) * step, insetV, 1.0f - insetV);
+            samples[row * side + column] = SampleAlpha(image, u, v) - threshold;
+        }
+    }
+
+    struct Crossing
+    {
+        Vector2 Point;
+        std::array<uint32, 2> Neighbors{kUnlinked, kUnlinked};
+        bool Visited = false;
+    };
+    Vector<Crossing> crossings;
+    FastHashMap<uint64, uint32> edgeIds;
+    const auto point = [side, step](uint32 index) {
+        return Vector2{static_cast<float>(static_cast<int>(index % side) - 1) * step,
+                       static_cast<float>(static_cast<int>(index / side) - 1) * step};
+    };
+    const auto crossing = [&](uint32 a, uint32 b) {
+        if (a > b)
+            std::swap(a, b);
+        const uint64 key = (static_cast<uint64>(a) << 32u) | b;
+        const auto [entry, inserted] = edgeIds.try_emplace(key, static_cast<uint32>(crossings.size()));
+        if (inserted)
+        {
+            const float weight = samples[a] / (samples[a] - samples[b]);
+            const Vector2 uv = point(a) + (point(b) - point(a)) * weight;
+            crossings.push_back({{std::clamp(uv.x, 0.0f, 1.0f), std::clamp(uv.y, 0.0f, 1.0f)}});
+        }
+        return entry->second;
+    };
+    const auto connect = [&](const std::array<uint32, 3>& corners) {
+        std::array<uint32, 2> segment{};
+        size_t count = 0;
+        for (size_t edge = 0; edge < corners.size(); ++edge)
+        {
+            const uint32 a = corners[edge];
+            const uint32 b = corners[(edge + 1) % corners.size()];
+            if ((samples[a] >= 0.0f) != (samples[b] >= 0.0f))
+                segment[count++] = crossing(a, b);
+        }
+        if (count == 2)
+        {
+            for (size_t endpoint = 0; endpoint < 2; ++endpoint)
+            {
+                auto& neighbors = crossings[segment[endpoint]].Neighbors;
+                neighbors[neighbors[0] == kUnlinked ? 0 : 1] = segment[1 - endpoint];
+            }
+        }
+    };
+    for (uint32 row = 0; row + 1 < side; ++row)
+    {
+        for (uint32 column = 0; column + 1 < side; ++column)
+        {
+            const uint32 corner = row * side + column;
+            connect({corner, corner + 1, corner + side + 1});
+            connect({corner, corner + side + 1, corner + side});
+        }
+    }
+
+    LeafOutline outline;
+    float largestArea = 0.0f;
+    float totalArea = 0.0f;
+    for (uint32 index = 0; index < crossings.size(); ++index)
+    {
+        if (crossings[index].Visited)
+            continue;
+        Vector<Vector2> loop;
+        uint32 previous = kUnlinked;
+        uint32 next = index;
+        do
+        {
+            if (next == kUnlinked || crossings[next].Visited)
+                return {};
+            auto& current = crossings[next];
+            current.Visited = true;
+            if (loop.empty() || loop.back() != current.Point)
+                loop.push_back(current.Point);
+            const uint32 neighbor = current.Neighbors[current.Neighbors[0] == previous ? 1 : 0];
+            previous = next;
+            next = neighbor;
+        } while (next != index);
+        if (loop.size() > 1 && loop.front() == loop.back())
+            loop.pop_back();
+        const float area = OutlineArea(loop);
+        totalArea += std::abs(area);
+        if (std::abs(area) <= largestArea)
+            continue;
+        largestArea = std::abs(area);
+        if (area < 0.0f)
+            std::ranges::reverse(loop);
+        outline.Points = std::move(loop);
+    }
+
+    constexpr float kMinLeafArea = 0.05f;
+    constexpr float kMaxOtherCoverage = 0.01f;
+    constexpr size_t kMaxRawOutlinePoints = 2048;
+    if (largestArea < kMinLeafArea || totalArea - largestArea > largestArea * kMaxOtherCoverage ||
+        outline.Points.size() > kMaxRawOutlinePoints)
+        return {};
+
+    SimplifyOutline(outline.Points, 0.35f * step);
+    if (outline.Points.size() > kMaxTriangulatedOutlinePoints)
+        return {};
+    for (const Vector2 uv : outline.Points)
+    {
+        outline.Minimum = {std::min(outline.Minimum.x, uv.x), std::min(outline.Minimum.y, uv.y)};
+        outline.Maximum = {std::max(outline.Maximum.x, uv.x), std::max(outline.Maximum.y, uv.y)};
+    }
+    const Vector2 extent = outline.Maximum - outline.Minimum;
+    constexpr float kMaxRectangularCoverage = 0.92f;
+    if (largestArea > extent.x * extent.y * kMaxRectangularCoverage)
+        return {};
+
+    Vector<uint32> order(outline.Points.size());
+    std::iota(order.begin(), order.end(), 0u);
+    Mathematics::EarClip(outline.Points, std::move(order), outline.Indices);
+    return outline;
+}
+
+// Exact position welding also recognizes source edges split by a UV or normal seam.
+Vector<bool> FindIsolatedTriangles(const Mesh& mesh)
+{
+    Vector<uint32> positions(mesh.Vertices.size());
+    meshopt_generatePositionRemap(positions.data(), mesh.Vertices.front().Position,
+                                  mesh.Vertices.size(), sizeof(Vertex));
+    FastHashMap<uint64, size_t> edges;
+    Vector<bool> isolated(mesh.Indices.size() / 3, true);
+    for (size_t triangle = 0; triangle < isolated.size(); ++triangle)
+    {
+        for (size_t edge = 0; edge < 3; ++edge)
+        {
+            const uint32 first = mesh.Indices[triangle * 3 + edge];
+            const uint32 second = mesh.Indices[triangle * 3 + (edge + 1) % 3];
+            if (first >= positions.size() || second >= positions.size())
+                return {};
+            const uint32 a = std::min(positions[first], positions[second]);
+            const uint32 b = std::max(positions[first], positions[second]);
+            const auto [known, inserted] = edges.try_emplace((static_cast<uint64>(a) << 32u) | b, triangle);
+            if (!inserted)
+            {
+                isolated[triangle] = false;
+                isolated[known->second] = false;
+            }
+        }
+    }
+    return isolated;
+}
+
 void AppendInterpolated(Vector<float>& output, const Vector<float>& values, size_t stride,
                         const std::array<uint32, 3>& ids, float u, float v)
 {
@@ -278,6 +492,58 @@ struct TriangleCut
             if (a == b || b == c || c == a)
                 continue;
             Output.Indices.insert(Output.Indices.end(), {a, b, c});
+        }
+        return true;
+    }
+
+    bool CanComplete(const LeafOutline& outline) const
+    {
+        constexpr float kUVBoundsTolerance = 0.09f;
+        constexpr float kMaxExtrapolation = 0.65f;
+        if (outline.Indices.empty() ||
+            Minimum.x > outline.Minimum.x + kUVBoundsTolerance ||
+            Minimum.y > outline.Minimum.y + kUVBoundsTolerance ||
+            Maximum.x < outline.Maximum.x - kUVBoundsTolerance ||
+            Maximum.y < outline.Maximum.y - kUVBoundsTolerance ||
+            Minimum.x < -kUVBoundsTolerance || Minimum.y < -kUVBoundsTolerance ||
+            Maximum.x > 1.0f + kUVBoundsTolerance || Maximum.y > 1.0f + kUVBoundsTolerance)
+            return false;
+
+        bool extendsEdge = false;
+        for (const Vector2 uv : outline.Points)
+        {
+            const Vector2 delta = uv - Triangle.Points[0];
+            const float u = Cross(delta, EdgeB) / Area;
+            const float v = Cross(EdgeA, delta) / Area;
+            const float minimum = std::min({u, v, 1.0f - u - v});
+            if (minimum < -kMaxExtrapolation)
+                return false;
+            extendsEdge |= minimum < -0.02f;
+        }
+        return extendsEdge;
+    }
+
+    bool Complete(const LeafOutline& outline)
+    {
+        if (Output.Vertices.size() + outline.Points.size() > kMaxConvertedVertices)
+            return false;
+        const auto begin = static_cast<uint32>(Output.Vertices.size());
+        for (const Vector2 point : outline.Points)
+        {
+            AddVertex(point);
+            const auto& position = Output.Vertices.back().Position;
+            for (size_t axis = 0; axis < 3; ++axis)
+            {
+                Output.MinBounds[axis] = std::min(Output.MinBounds[axis], position[axis]);
+                Output.MaxBounds[axis] = std::max(Output.MaxBounds[axis], position[axis]);
+            }
+        }
+        for (size_t index = 0; index < outline.Indices.size(); index += 3)
+        {
+            const size_t second = Area > 0.0f ? 1 : 2;
+            const size_t third = Area > 0.0f ? 2 : 1;
+            Output.Indices.insert(Output.Indices.end(), {begin + outline.Indices[index],
+                begin + outline.Indices[index + second], begin + outline.Indices[index + third]});
         }
         return true;
     }
@@ -397,7 +663,8 @@ bool CutFoliageMesh(const Mesh& source, const ImportedMaterialData& material,
                     const Image::Image8& albedo, Mesh& geometry)
 {
     if (source.PrimitiveTopology != MeshPrimitiveTopology::Triangles || source.Skinned ||
-        source.HasMorphTargets() || !source.ExtraLODs.empty() || source.Indices.size() % 3 != 0 ||
+        source.HasMorphTargets() || !source.ExtraLODs.empty() || source.Vertices.empty() ||
+        source.Indices.empty() || source.Indices.size() % 3 != 0 ||
         !source.HasValidLODColor0() || (!source.TexCoords1.empty() && !source.HasTexCoords1()) ||
         !albedo.Valid || albedo.Channels != 4 || albedo.Width == 0 || albedo.Height == 0 ||
         albedo.Pixels.size() / 4 / albedo.Width < albedo.Height)
@@ -418,7 +685,17 @@ bool CutFoliageMesh(const Mesh& source, const ImportedMaterialData& material,
     Logger::Log::Debug("Leaf mask for '{}': {} bands, {} triangles", material.Name, mask.Bands.size(),
                        source.Indices.size() / 3);
 
+    // Large canopies need fewer vertices per completed card to fit the model's import budget.
+    const int outlineResolution =
+        source.Indices.size() / 3 > kMaxConvertedVertices / kMaxTriangulatedOutlinePoints
+        ? kMaskResolution : kLeafOutlineResolution;
+    const LeafOutline outline = BuildLeafOutline(albedo, cutoff * 255.0f, outlineResolution);
+    const Vector<bool> isolated = outline.Indices.empty() ? Vector<bool>{} : FindIsolatedTriangles(source);
+    size_t completed = 0;
+
     Mesh result;
+    std::ranges::copy(source.MinBounds, result.MinBounds);
+    std::ranges::copy(source.MaxBounds, result.MaxBounds);
     result.ExtraTexCoords.resize(source.ExtraTexCoords.size());
     const auto& transform = material.DiffuseTextureTransform;
     FastHashMap<uint64, uint32> vertexIds;
@@ -449,6 +726,15 @@ bool CutFoliageMesh(const Mesh& source, const ImportedMaterialData& material,
         const float area = Cross(edgeA, edgeB);
         if (std::abs(area) <= kMinimumUVArea)
             return false;
+        TriangleCut card{source, result, mask, vertexIds, ids, triangle, edgeA, edgeB, area,
+                               minimum, maximum};
+        if (!isolated.empty() && isolated[i / 3] && card.CanComplete(outline))
+        {
+            if (!card.Complete(outline))
+                return false;
+            ++completed;
+            continue;
+        }
         const int leftTile = static_cast<int>(std::floor(minimum.x));
         const int topTile = static_cast<int>(std::floor(minimum.y));
         const int rightTile = static_cast<int>(std::ceil(maximum.x));
@@ -473,6 +759,8 @@ bool CutFoliageMesh(const Mesh& source, const ImportedMaterialData& material,
 
     if (result.Indices.empty())
         return false;
+    if (completed > 0)
+        Logger::Log::Info("Leaf geometry completed {} isolated cards for '{}'", completed, material.Name);
     geometry = std::move(result);
     return true;
 }
@@ -517,6 +805,8 @@ uint32 CutFoliageGeometry(Vector<Mesh>& meshes, Vector<ImportedMaterialData>& ma
             mesh.Color0 = std::move(cut.Color0);
             mesh.TexCoords1 = std::move(cut.TexCoords1);
             mesh.ExtraTexCoords = std::move(cut.ExtraTexCoords);
+            std::ranges::copy(cut.MinBounds, mesh.MinBounds);
+            std::ranges::copy(cut.MaxBounds, mesh.MaxBounds);
         }
         vertexCount += groupVertices;
         material.AlphaMode = AlphaMode::Opaque;
