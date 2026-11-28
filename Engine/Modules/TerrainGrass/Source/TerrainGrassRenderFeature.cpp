@@ -22,6 +22,7 @@
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
+#include "Engine/Rendering/ViewReadbackUtils.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/CommandList.h"
@@ -1916,8 +1917,67 @@ void TerrainGrassRenderFeature::FlushDeferredDestroys()
     }
 }
 
+void TerrainGrassRenderFeature::TracePlacement(Rendering::RenderGraph::RGFrame& frame,
+                                               Rendering::ViewId viewId,
+                                               Rendering::RenderGraph::RGBuffer instances)
+{
+    // Use the same placement stats as the editor debug server.
+    m_PlacementStats.Poll(m_Device);
+    auto& trace = m_PlacementTraces[&frame][viewId];
+    for (const auto& row : m_PlacementStats.LatchedPlacements())
+    {
+        if (row.View != viewId || !row.HasSample)
+            continue;
+        const auto& placement = row.Placed;
+        if (trace.Placed != placement.PlacedInstances)
+        {
+            trace.Placed = placement.PlacedInstances;
+            Logger::Log::Info(
+                "TerrainGrass.PlacedCount view={} instances={} accepted={} cellsCounted={} "
+                "cellsPlaced={} candidates={} fittedRangeScale={}",
+                static_cast<uint32>(viewId), placement.PlacedInstances, placement.AcceptedBlades,
+                placement.CellsCounted, placement.CellsPlaced, placement.CandidatesConsidered,
+                placement.FittedRangeScale);
+            if (*trace.Placed == 0)
+            {
+                trace.LastRootY.reset();
+                Logger::Log::Info("TerrainGrass.Roots view={} placed=0 (instance buffer not rewritten; "
+                                  "roots readback idle)", static_cast<uint32>(viewId));
+            }
+        }
+        break;
+    }
+
+    // A pool with zero placed blades retains old bytes. Sample roots only for nonempty placement.
+    std::array<GrassBladeInstanceGPU, 3> roots{};
+    if (trace.RootTicket)
+    {
+        Rendering::BufferReadbackResult result{};
+        if (trace.RootTicket->TryGet(result) && result.bytes.size() >= sizeof(roots) &&
+            trace.Placed.value_or(0) > 0)
+        {
+            std::memcpy(roots.data(), result.bytes.data(), sizeof(roots));
+            if (trace.LastRootY != roots[0].RootY)
+            {
+                trace.LastRootY = roots[0].RootY;
+                Logger::Log::Info("TerrainGrass.Roots view={} i0=({},{},{}) i1=({},{},{}) i2=({},{},{})",
+                                  static_cast<uint32>(viewId),
+                                  roots[0].WorldX, roots[0].WorldZ, roots[0].RootY,
+                                  roots[1].WorldX, roots[1].WorldZ, roots[1].RootY,
+                                  roots[2].WorldX, roots[2].WorldZ, roots[2].RootY);
+            }
+        }
+        if (trace.RootTicket->IsConsumed())
+            trace.RootTicket.reset();
+    }
+    if (!trace.RootTicket && trace.Placed.value_or(0) > 0)
+        trace.RootTicket = Rendering::RequestBufferReadbackRG(m_Device, frame, instances, 0u,
+                                                              sizeof(roots), "TerrainGrass.Roots");
+}
+
 void TerrainGrassRenderFeature::DestroyGpuResources()
 {
+    m_PlacementTraces.clear();
     if (!m_Device)
         return;
 
@@ -1958,6 +2018,7 @@ void TerrainGrassRenderFeature::OnFrameSubmittedRG(Rendering::RenderGraph::RGFra
 
 void TerrainGrassRenderFeature::OnFrameStreamRetiredRG(Rendering::RenderGraph::RGFrame& frame)
 {
+    m_PlacementTraces.erase(&frame);
     m_PlacementStats.OnFrameStreamRetired(frame);
 }
 
@@ -1977,6 +2038,7 @@ void TerrainGrassRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
 {
     if (!device)
         return;
+    m_PlacementTraces.clear();
     m_PlacementStats.OnDeviceRebuilt(device);
 }
 
