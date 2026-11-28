@@ -2,6 +2,7 @@ set(_ge_rapidraw_dir "${CMAKE_CURRENT_LIST_DIR}")
 set(_ge_rapidraw_sources
     "${_ge_rapidraw_dir}/RapidRawDocument.swift"
     "${_ge_rapidraw_dir}/RapidRawRenderer.swift"
+    "${_ge_rapidraw_dir}/RapidRawTrack.swift"
     "${_ge_rapidraw_dir}/RapidRawWorkspace.swift"
     "${CMAKE_SOURCE_DIR}/cmake/macos-ports/lucia-media-controls/LuciaMediaControls.swift")
 set(_ge_rapidraw_arches "${CMAKE_OSX_ARCHITECTURES}")

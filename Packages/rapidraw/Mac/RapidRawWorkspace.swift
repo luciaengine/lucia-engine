@@ -8,6 +8,7 @@ private final class RapidRawWorkspace: ObservableObject {
     private let undoManager = UndoManager()
     private var revision = 0
     private var renderedRevision: Int?
+    @Published private var draft: (field: RapidRawAdjustment, value: Double)?
     @Published private(set) var document: RapidRawDocument?
     @Published private(set) var preview: CGImage?
     @Published private(set) var status = ""
@@ -38,6 +39,7 @@ private final class RapidRawWorkspace: ObservableObject {
             throw RapidRawError.message("Install RapidRAW 1.7.1 or later to render RAW previews.")
         }
         let opened = try RapidRawDocument(source: url)
+        draft = nil
         document = opened
         undoManager.removeAllActions()
         preview = nil
@@ -46,7 +48,8 @@ private final class RapidRawWorkspace: ObservableObject {
     }
 
     func value(_ field: RapidRawAdjustment) -> Double {
-        document?.adjustments[field.rawValue] as? Double ?? 0
+        if let draft, draft.field == field { return draft.value }
+        return document?.adjustments[field.rawValue] as? Double ?? 0
     }
 
     func change(_ field: RapidRawAdjustment, to value: Double) {
@@ -56,7 +59,22 @@ private final class RapidRawWorkspace: ObservableObject {
         replaceAdjustments(values)
     }
 
-    private func replaceAdjustments(_ values: [String: Any]) {
+    func previewChange(_ field: RapidRawAdjustment, to value: Double) {
+        guard document != nil, value != self.value(field) else { return }
+        draft = (field, value)
+        refreshPreview()
+    }
+
+    func commitChange(_ field: RapidRawAdjustment) {
+        guard let draft, draft.field == field, let document else { return }
+        self.draft = nil
+        guard draft.value != value(field) else { return }
+        var values = document.adjustments
+        values[field.rawValue] = draft.value
+        replaceAdjustments(values, refresh: false)
+    }
+
+    private func replaceAdjustments(_ values: [String: Any], refresh: Bool = true) {
         guard var updated = document else { return }
         let before = updated.adjustments
         let beginGroup = !undoManager.isUndoing && !undoManager.isRedoing
@@ -67,7 +85,7 @@ private final class RapidRawWorkspace: ObservableObject {
         if beginGroup { undoManager.endUndoGrouping() }
         updated.adjustments = values
         document = updated
-        refreshPreview()
+        if refresh { refreshPreview() }
     }
 
     func undo() { undoManager.undo() }
@@ -103,26 +121,31 @@ private final class RapidRawWorkspace: ObservableObject {
     }
 
     private func renderPreview() {
-        guard let document, let executable = RapidRawRenderer.executable,
-              let adjustments = try? JSONSerialization.data(withJSONObject: document.adjustments) else { return }
+        guard let document, let executable = RapidRawRenderer.executable else { return }
+        var values = document.adjustments
+        if let draft { values[draft.field.rawValue] = draft.value }
+        guard let adjustments = try? JSONSerialization.data(withJSONObject: values) else { return }
         let source = document.source
+        let documentID = document.id
         let requested = revision
         rendering = true
-        status = "Rendering preview…"
+        status = ""
         Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) {
                 Result { try RapidRawRenderer.preview(source: source, adjustments: adjustments, executable: executable) }
             }.value
             guard let self else { return }
             rendering = false
-            guard requested == revision else { renderPreview(); return }
+            let isLatest = requested == revision
+            defer { if !isLatest { renderPreview() } }
+            guard isLatest || (draft != nil && documentID == self.document?.id) else { return }
             switch result {
             case .success(let image):
                 preview = image
                 renderedRevision = requested
                 status = ""
             case .failure(let error):
-                status = error.localizedDescription
+                if isLatest { status = error.localizedDescription }
             }
         }
     }
@@ -194,32 +217,44 @@ private struct RapidRawView: View {
             Divider()
             HStack(spacing: 0) {
                 ZStack {
-                    Color(nsColor: .windowBackgroundColor)
+                    Color(white: 0.12)
                     if let preview = workspace.preview {
-                        Image(decorative: preview, scale: 1).resizable().scaledToFit().padding(12)
+                        Image(decorative: preview, scale: 1)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(16)
                     } else if workspace.rendering {
                         ProgressView()
                     } else {
                         Text("Open a RAW photo to begin.").foregroundStyle(.secondary)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottomLeading) {
+                    if !workspace.status.isEmpty {
+                        Text(workspace.status)
+                            .foregroundStyle(.secondary)
+                            .padding(8)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                            .padding(12)
+                    }
+                }
                 Divider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
+                        Text("Adjustments").fontWeight(.semibold)
                         ForEach(RapidRawAdjustment.allCases) { field in
                             RapidRawSlider(field: field, workspace: workspace)
                         }
                     }.padding(12)
-                }.frame(width: 220).disabled(workspace.preview == nil)
-            }
-            if !workspace.status.isEmpty {
-                Divider()
-                Text(workspace.status).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                }
+                .frame(width: 232)
+                .background(Color(white: 0.145))
+                .disabled(workspace.preview == nil)
             }
         }
         .font(.system(size: 13))
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(Color(white: 0.145))
         .preferredColorScheme(.dark)
     }
 }
@@ -227,28 +262,36 @@ private struct RapidRawView: View {
 private struct RapidRawSlider: View {
     let field: RapidRawAdjustment
     @ObservedObject var workspace: RapidRawWorkspace
-    @State private var draft: Double? = nil
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(field.rawValue.capitalized)
-                Spacer()
-                Text((draft ?? workspace.value(field)).formatted(.number.precision(.fractionLength(0...2))))
-                    .monospacedDigit()
-            }
-            Slider(value: Binding(get: { draft ?? workspace.value(field) }, set: { value in
-                if draft != nil { draft = value } else { workspace.change(field, to: value) }
-            }), in: field.range, step: field.step, onEditingChanged: { editing in
-                if editing {
-                    draft = workspace.value(field)
-                } else if let value = draft {
-                    draft = nil
-                    workspace.change(field, to: value)
-                }
-            })
-            .accessibilityLabel(field.rawValue.capitalized)
-            .tint(LuciaMediaControls.accent)
+        let title = field.rawValue.capitalized
+        let value = workspace.value(field)
+        HStack(spacing: 8) {
+            Text(title)
+                .foregroundStyle(.secondary)
+                .frame(width: 66, alignment: .leading)
+            RapidRawTrack(
+                title: title,
+                value: value,
+                range: field.range,
+                onValue: { value, tracking in
+                    let stepped = min(max((value / field.step).rounded() * field.step,
+                                          field.range.lowerBound), field.range.upperBound)
+                    if tracking {
+                        workspace.previewChange(field, to: stepped)
+                    } else {
+                        workspace.change(field, to: stepped)
+                    }
+                },
+                onCommit: { workspace.commitChange(field) }
+            )
+            .frame(height: 20)
+            Text(value.formatted(.number.precision(.fractionLength(field == .exposure ? 2 : 0))))
+                .monospacedDigit()
+                .lineLimit(1)
+                .frame(width: 46, height: 24, alignment: .trailing)
+                .padding(.trailing, 6)
+                .background(Color.black.opacity(0.17), in: RoundedRectangle(cornerRadius: 5))
+                .accessibilityHidden(true)
         }
     }
 }
