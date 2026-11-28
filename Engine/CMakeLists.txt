@@ -45,6 +45,7 @@ set(ENGINE_SOURCES
     Source/Assets/AudioAsset.cpp
     Source/Assets/AlphaUVFootprint.cpp
     Source/Assets/RuntimeHumanoidProfile.cpp
+    Source/Assets/FoliageGeometry.cpp
     Source/Assets/ModelAsset.cpp
     Source/Assets/ModelExtras.cpp
     Source/Assets/ModelAssetLoadFbx.cpp
@@ -1913,6 +1914,7 @@ if(GTest_FOUND OR TARGET GTest::gtest)
         Tests/MeshLODGeneratorTests.cpp
         Tests/MeshLODVisibleErrorTests.cpp
         Tests/MeshLODGeometryTests.cpp
+        Tests/FoliageGeometryTests.cpp
         Tests/LodAssetSettingsTests.cpp
         Tests/BoneLODAssetSettingsTests.cpp
         Tests/ModelBoneLODTests.cpp

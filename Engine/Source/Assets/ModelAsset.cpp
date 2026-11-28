@@ -1,5 +1,7 @@
 #include "Assets/ModelAsset.h"
 
+#include "FoliageGeometry.h"
+
 #include "Assets/BoneLOD/ModelBoneLOD.h"
 #include "Assets/ClusterLOD/MeshClusterLODAsset.h"
 #include "Assets/ImportedMaterialCache.h"
@@ -892,9 +894,9 @@ void ModelAsset::PostLoad()
     // runs on a Background job on both initial load and hot-reload); a null
     // manager (raw test harness) resolves the global tier alone.
     AssetManager* assetMgr = AssetManager::GetThreadCurrent();
-    const ModelAssetSettings impostorSettings = LoadModelAssetSettings(assetMgr, GetPath());
-    m_ImpostorEnabled = impostorSettings.Impostor;
-    m_ImpostorSwitchCoverage = static_cast<float>(impostorSettings.ImpostorScreenHeightPercent) / 100.0f;
+    const ModelAssetSettings modelSettings = LoadModelAssetSettings(assetMgr, GetPath());
+    m_ImpostorEnabled = modelSettings.Impostor;
+    m_ImpostorSwitchCoverage = static_cast<float>(modelSettings.ImpostorScreenHeightPercent) / 100.0f;
 
     // Explicit per-asset LOD slots resolve BEFORE generation so authored-wins
     // skips the slot-authored submeshes, and BEFORE the cache key is built so the
@@ -903,6 +905,14 @@ void ModelAsset::PostLoad()
     const LodSlotResolution slots =
         ResolveExplicitLodSlots(m_Meshes, assetMgr, GetPath(), GetGUID());
     m_AuthoredSlotSourceHash = slots.SourceHash;
+
+    if (modelSettings.CutLeafGeometry && CutFoliageGeometry(
+            m_Meshes, m_Materials, m_EmbeddedImages, assetMgr, GetPath()) > 0)
+    {
+        // A changed mask (including a referenced image) can change the generated LOD base.
+        for (const Mesh& mesh : m_Meshes)
+            m_ParseOptionsHash = Hashing::Fnv1a64Value(m_ParseOptionsHash, ComputeMeshContentHash(mesh));
+    }
 
     const ResolvedLodSettings lod = ResolveLodSettings(assetMgr, GetPath());
     if (lod.Generate)
@@ -952,7 +962,6 @@ void ModelAsset::PostLoad()
         return;
     }
 
-    const ModelAssetSettings modelSettings = LoadModelAssetSettings(assetManager, GetPath());
     if (modelSettings.RigKind == ModelRigKind::NotHumanoid)
     {
         TryRemoveReplaceableSidecar(SidecarPathForModel(GetPath()), GetName());

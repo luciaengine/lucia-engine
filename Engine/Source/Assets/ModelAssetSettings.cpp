@@ -45,6 +45,8 @@ ModelAssetSettings ModelAssetSettings::Load(const AssetRegistry& registry,
     std::string value;
     if (registry.TryGetMetaValue(assetPath, kRigKindKey, value))
         ParseRigKindMeta(value, settings.RigKind);
+    if (registry.TryGetMetaValue(assetPath, kModelCutLeafGeometryMetaKey, value))
+        settings.CutLeafGeometry = value == "true";
     if (registry.TryGetMetaValue(assetPath, kImpostorKey, value))
         settings.Impostor = value == "true";
     if (registry.TryGetMetaValue(assetPath, kModelImpostorScreenHeightMetaKey, value))
@@ -61,6 +63,7 @@ bool ModelAssetSettings::Save(AssetRegistry& registry,
     if (assetPath.empty())
         return false;
     return registry.SetMetaValue(assetPath, kRigKindKey, RigKindToMeta(RigKind))
+        && registry.SetMetaValue(assetPath, kModelCutLeafGeometryMetaKey, CutLeafGeometry ? "true" : "false")
         && registry.SetMetaValue(assetPath, kImpostorKey, Impostor ? "true" : "false")
         && registry.SetMetaValue(assetPath, kModelImpostorScreenHeightMetaKey,
                                  std::to_string(ImpostorScreenHeightPercent));

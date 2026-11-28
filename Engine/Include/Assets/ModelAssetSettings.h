@@ -32,6 +32,7 @@ struct ModelAssetSettings
     // Far away, the model draws a baked impostor card (docs/rendering/impostors.mdx). For trees,
     // large foliage and props seen from far; off for everything else.
     bool Impostor = false;
+    bool CutLeafGeometry = false;
     // 0 uses the default for the view. Other values bound the card's screen height.
     uint32 ImpostorScreenHeightPercent = 0;
     static constexpr uint32 kMaxImpostorScreenHeightPercent = 100;
