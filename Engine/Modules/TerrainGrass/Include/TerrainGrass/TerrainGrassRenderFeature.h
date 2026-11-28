@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Types/FlatMap.h"
 #include "Types/ScopedSubscription.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Mathematics/Vector2.h"
@@ -182,7 +183,8 @@ public:
     TerrainGrassPlacementStats& PlacementStats() { return m_PlacementStats; }
     const TerrainGrassPlacementStats& PlacementStats() const { return m_PlacementStats; }
 
-    // GE_TERRAIN_GRASS_DEBUG: sample the placed count and blade roots for this view.
+    /// Sample the placed count and blade roots for GE_TERRAIN_GRASS_DEBUG.
+    /// Call during main-thread render-graph declaration.
     void TracePlacement(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
                         Rendering::RenderGraph::RGBuffer instances);
 
@@ -410,8 +412,8 @@ private:
         std::optional<float> LastRootY;
     };
     // A readback ticket holds a device pointer. Retire it with its frame stream or feature.
-    std::unordered_map<const Rendering::RenderGraph::RGFrame*,
-                       std::unordered_map<Rendering::ViewId, PlacementTrace>> m_PlacementTraces;
+    FlatMap<const Rendering::RenderGraph::RGFrame*,
+            FlatMap<Rendering::ViewId, PlacementTrace>> m_PlacementTraces;
 };
 
 } // namespace GameEngine::TerrainGrass

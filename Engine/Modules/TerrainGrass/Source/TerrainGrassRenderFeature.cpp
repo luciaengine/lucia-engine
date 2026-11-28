@@ -1923,7 +1923,7 @@ void TerrainGrassRenderFeature::TracePlacement(Rendering::RenderGraph::RGFrame& 
 {
     // Use the same placement stats as the editor debug server.
     m_PlacementStats.Poll(m_Device);
-    auto& trace = m_PlacementTraces[&frame][viewId];
+    auto& trace = m_PlacementTraces.GetOrInsert(&frame).GetOrInsert(viewId);
     for (const auto& row : m_PlacementStats.LatchedPlacements())
     {
         if (row.View != viewId || !row.HasSample)
@@ -1977,7 +1977,7 @@ void TerrainGrassRenderFeature::TracePlacement(Rendering::RenderGraph::RGFrame& 
 
 void TerrainGrassRenderFeature::DestroyGpuResources()
 {
-    m_PlacementTraces.clear();
+    m_PlacementTraces.Clear();
     if (!m_Device)
         return;
 
@@ -2018,7 +2018,7 @@ void TerrainGrassRenderFeature::OnFrameSubmittedRG(Rendering::RenderGraph::RGFra
 
 void TerrainGrassRenderFeature::OnFrameStreamRetiredRG(Rendering::RenderGraph::RGFrame& frame)
 {
-    m_PlacementTraces.erase(&frame);
+    m_PlacementTraces.Erase(&frame);
     m_PlacementStats.OnFrameStreamRetired(frame);
 }
 
@@ -2038,7 +2038,7 @@ void TerrainGrassRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
 {
     if (!device)
         return;
-    m_PlacementTraces.clear();
+    m_PlacementTraces.Clear();
     m_PlacementStats.OnDeviceRebuilt(device);
 }
 
