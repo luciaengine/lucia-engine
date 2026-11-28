@@ -9,6 +9,7 @@
 #include "Assets/LensFlareImporter.h"
 #include "Assets/MeshLODGenerator.h"
 #include "Assets/ModelAsset.h"
+#include "Assets/RenderPipelineAsset.h"
 #include "Components/Animation/Animator.h"
 #include "Components/Animation/AnimatorRef.h"
 #include "Components/Hierarchy.h"
@@ -3572,7 +3573,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         {
             const auto operation = request.find("operation");
             const auto document = request.find("documentId");
-            if (operation == request.end() || !operation->is_string() || *operation == "inspect")
+            if (operation == request.end() || !operation->is_string() || *operation == "inspect" || *operation == "poll")
                 return Editor::RefuseRequest("Provide a creative document edit operation.");
             const bool opensRawPhoto = workspace->Id == "rapidraw" && *operation == "open_raw_photo";
             if (*operation != "new_document" && !opensRawPhoto &&
@@ -3600,18 +3601,59 @@ void RegisterDebugHandlers(EditorDebugServer& server,
             return EditorDebugServer::DeferredMarker();
         }
         if (auto* media = dynamic_cast<Editor::MediaWorkspacePanel*>(panel))
-            return CreativeDocumentResult(media->RunDocumentCommand(request));
+        {
+            const std::string requestId = GUID::Generate().ToString();
+            request["bridgeRequestId"] = requestId;
+            auto response = media->RunDocumentCommand(request);
+            if (!response.is_object() || !response.contains("pending") || response["pending"] != true)
+                return CreativeDocumentResult(std::move(response));
+
+            server.EnqueueDeferredResponse(ctx.id,
+                [panel = UIElement::MakeWeakRef(media), requestId](json& result)
+                {
+                    auto* active = panel.Get();
+                    if (!active)
+                    {
+                        result = Editor::RefuseRequest("The workspace closed before the action finished.");
+                        return true;
+                    }
+                    auto response = active->RunDocumentCommand(
+                        json{{"operation", "poll"}, {"bridgeRequestId", requestId}});
+                    if (response.is_object() && response.contains("pending") && response["pending"] == true)
+                        return false;
+                    result = CreativeDocumentResult(std::move(response));
+                    return true;
+                }, 1800);
+            return EditorDebugServer::DeferredMarker();
+        }
         if (auto* web = dynamic_cast<WebPanel*>(panel); web && workspace->Id == "openpencil")
         {
             auto reply = std::make_shared<std::optional<std::string>>();
-            web->RunBundledDocumentCommand(request.dump(),
-                [reply](std::string response) { reply->emplace(std::move(response)); });
-            server.EnqueueDeferredResponse(ctx.id, [reply](json& result) {
-                if (!*reply)
-                    return false;
-                result = CreativeDocumentResult(json::parse(**reply, nullptr, false));
-                return true;
-            }, 300);
+            const auto receive = [reply](std::string response) { reply->emplace(std::move(response)); };
+            const std::string requestId = GUID::Generate().ToString();
+            request["bridgeRequestId"] = requestId;
+            web->RunBundledDocumentCommand(request.dump(), receive);
+            server.EnqueueDeferredResponse(ctx.id,
+                [reply, receive, panel = UIElement::MakeWeakRef(web), requestId](json& result)
+                {
+                    if (!*reply)
+                        return false;
+                    const auto response = json::parse(**reply, nullptr, false);
+                    if (response.is_object() && response.contains("pending") && response["pending"] == true)
+                    {
+                        if (auto* active = panel.Get())
+                        {
+                            reply->reset();
+                            active->RunBundledDocumentCommand(
+                                json{{"operation", "poll"}, {"bridgeRequestId", requestId}}.dump(), receive);
+                            return false;
+                        }
+                        result = Editor::RefuseRequest("The OpenPencil panel closed before the action finished.");
+                        return true;
+                    }
+                    result = CreativeDocumentResult(response);
+                    return true;
+                }, 1800);
             return EditorDebugServer::DeferredMarker();
         }
         return Editor::RefuseRequest("The workspace host does not support this command.");
@@ -7968,6 +8010,58 @@ void RegisterDebugHandlers(EditorDebugServer& server,
                 m[t.Name] = {t.CpuMs, t.GpuSpanMs};
         return m;
     };
+
+    server.RegisterHandler("create_render_pipeline", [&app](const EditorDebugServer::RequestContext& ctx) -> json
+    {
+        const auto name = ctx.params.value("name", std::string{});
+        const auto definition = ctx.params.find("definition");
+        if (name.empty() || name.size() > 80 || name.front() == ' ' || name.back() == ' ' ||
+            !std::ranges::all_of(name, [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                       (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_';
+            }) ||
+            definition == ctx.params.end() || !definition->is_object())
+            return Editor::RefuseRequest("Provide a pipeline name and a render graph JSON object.");
+
+        auto& engine = EngineCore::GetInstance();
+        const auto& assetRoot = engine.GetResolvedAssetRoot();
+        auto* services = engine.GetRenderServices();
+        if (engine.GetWorkspaceRoot().empty() || assetRoot.empty() || !services || !services->GetDevice() ||
+            !services->Spine().GetPipelineNodeRegistry())
+            return Editor::RefuseRequest("Open a project with its renderer running.");
+
+        const auto directory = assetRoot / "RenderPipelines";
+        std::error_code ec;
+        if (std::filesystem::is_symlink(std::filesystem::symlink_status(directory, ec)))
+            return Editor::RefuseRequest("RenderPipelines must be a folder in the project.");
+
+        auto document = *definition;
+        document["pipelineName"] = name;
+        const std::string text = document.dump(2);
+        RenderPipelineAsset pipeline(GUID::Null(), directory / (name + ".rendergraph"));
+        if (!pipeline.LoadFromData({reinterpret_cast<const uint8*>(text.data()), text.size()}))
+            return Editor::RefuseRequest("The render graph document is invalid.", {{"issues", pipeline.GetErrors()}});
+        if (pipeline.GetDocument().passes.empty())
+            return Editor::RefuseRequest("The render graph must define at least one pass.");
+
+        const auto blueprint = Engine::Renderer::Pipeline::RenderPipelineCompiler{}.Compile(pipeline,
+            *services->Spine().GetPipelineNodeRegistry(), services->GetDevice()->PreferredShaderSource());
+        json issues = json::array();
+        for (const auto& issue : blueprint.issues)
+            issues.push_back(issue.message);
+        if (blueprint.HasErrors())
+            return Editor::RefuseRequest("The render graph did not compile.", {{"issues", std::move(issues)}});
+
+        const auto created = Editor::CreateAssetFile(directory, name, ".rendergraph",
+            [&document](const std::string& resolvedName) {
+                document["pipelineName"] = resolvedName;
+                return document.dump(2) + "\n";
+            }, "Create Render Pipeline", app.m_UndoRedo.get(), &engine.GetAssetManager());
+        if (created.path.empty() || !std::filesystem::is_regular_file(created.path, ec))
+            return Editor::RefuseRequest("Could not save the render graph in the project.");
+        return {{"path", created.path.lexically_relative(assetRoot).generic_string()},
+                {"passCount", pipeline.GetDocument().passes.size()}, {"issues", std::move(issues)}};
+    });
 
     // 16. get_render_graph_overview
     server.RegisterHandler("get_render_graph_overview", [&app](const EditorDebugServer::RequestContext& /*ctx*/) -> json

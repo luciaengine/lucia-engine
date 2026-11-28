@@ -4,6 +4,15 @@ import { proxyTool } from "./proxy.js";
 
 export const tools: ToolDef[] = [
   proxyTool({
+    name: "create_render_pipeline",
+    category: "rendergraph",
+    description: "Compile an authored render graph and save it as a new, undoable project asset. The active render pipeline stays selected. Supply the complete passes-only render graph document (schemaVersion 2), including its pass connections and shader packages.",
+    schema: {
+      name: z.string().min(1).max(80).describe("Name for the new render pipeline asset"),
+      definition: z.record(z.string(), z.unknown()).describe("Full Lucia render graph JSON document"),
+    },
+  }),
+  proxyTool({
     name: "get_reflection_probe_state",
     category: "rendergraph",
     description: "Read retained reflection probes in the active world: capture readiness, pending work, age, mip count, capture origin, bake digests and CPU/GPU timings. GPU spans are -1 until render-graph profiling resolves them.",

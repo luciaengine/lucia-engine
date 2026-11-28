@@ -273,7 +273,7 @@ try {
     // Creative document requests stay inside the editor connection.
     {
         const mcp = new McpProcess({
-            ...assistantEnv, GE_MCP_TOOLS: 'inspect_creative_document,edit_creative_document',
+            ...assistantEnv, GE_MCP_TOOLS: 'inspect_creative_document,edit_creative_document,create_render_pipeline',
         });
         await mcp.initialize();
         editor.requests.length = 0;
@@ -283,16 +283,24 @@ try {
         const edits = [
             { workspace: 'editroom', documentId: 'timeline', operation: 'split_clip', itemId: 'clip', time: 2 },
             { workspace: 'compositor', documentId: 'canvas', operation: 'rename_layer', itemId: 'layer', name: 'Mask' },
-            { workspace: 'openpencil', documentId: 'design', operation: 'create_shape',
-              shape: 'ellipse', x: 0, y: 10, width: 320, height: 120 },
+            { workspace: 'openpencil', documentId: 'design', operation: 'run_tool',
+              tool: 'create_vector', arguments: { x: 0, y: 10, path: 'M0 0 C10 15 30 20 50 0' } },
+            { workspace: 'editroom', documentId: 'timeline', operation: 'run_tool',
+              tool: 'add_title', arguments: { text: 'Opening title' } },
         ];
         for (const edit of edits)
             await mcp.request('tools/call', { name: 'edit_creative_document', arguments: edit });
+        const pipeline = { schemaVersion: 2, passes: [{ id: 'Frame', type: 'World' }] };
+        await mcp.request('tools/call', {
+            name: 'create_render_pipeline', arguments: { name: 'Preview Pipeline', definition: pipeline },
+        });
         const calls = editor.requests.filter(r => r.method !== 'assistant_bind');
-        check('creative inspection and each of the three edit payloads reach the editor',
-              calls.length === 4 && calls[0].method === 'inspect_creative_document' && calls[0].params.offset === 20 &&
-              calls.slice(1).every((r, i) => r.method === 'edit_creative_document' &&
-                Object.entries(edits[i]).every(([key, value]) => r.params[key] === value)),
+        check('creative inspection, native edit payloads, and frame graph creation reach the editor',
+              calls.length === edits.length + 2 && calls[0].method === 'inspect_creative_document' && calls[0].params.offset === 20 &&
+              calls.slice(1, -1).every((r, i) => r.method === 'edit_creative_document' &&
+                Object.entries(edits[i]).every(([key, value]) => JSON.stringify(r.params[key]) === JSON.stringify(value))) &&
+              calls.at(-1).method === 'create_render_pipeline' &&
+              JSON.stringify(calls.at(-1).params.definition) === JSON.stringify(pipeline),
               JSON.stringify(calls));
         check('creative document tools do not perform host-side actions', mcp.hostActions().length === 0,
               JSON.stringify(mcp.hostActions()));
