@@ -45,8 +45,19 @@ struct LuciaMediaButtonStyle: ButtonStyle {
 /// Presents workspace confirmations with Lucia chrome over the current editor.
 @MainActor
 enum LuciaMediaDialog {
+    static func ownerWindow(startingAt window: NSWindow?) -> NSWindow? {
+        guard let window else { return nil }
+        guard let parent = window.sheetParent ?? window.parent else { return window }
+        return ownerWindow(startingAt: parent)
+    }
+
+    static func centeredOrigin(for size: NSSize, in owner: NSWindow) -> NSPoint {
+        let content = owner.convertToScreen(owner.contentLayoutRect)
+        return NSPoint(x: content.midX - size.width / 2, y: content.midY - size.height / 2)
+    }
+
     static func run(_ alert: NSAlert, over parent: NSWindow? = nil) -> NSApplication.ModalResponse {
-        let owner = parent ?? NSApp.keyWindow
+        let owner = ownerWindow(startingAt: parent ?? NSApp.keyWindow ?? NSApp.mainWindow)
         let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView],
                             backing: .buffered, defer: false)
         panel.titleVisibility = .hidden
@@ -69,9 +80,8 @@ enum LuciaMediaDialog {
         panel.contentView = view
         panel.setContentSize(view.fittingSize)
         if let owner {
-            panel.setFrameOrigin(NSPoint(x: owner.frame.midX - panel.frame.width / 2,
-                                         y: owner.frame.midY - panel.frame.height / 2))
             owner.addChildWindow(panel, ordered: .above)
+            panel.setFrameOrigin(centeredOrigin(for: panel.frame.size, in: owner))
         } else {
             panel.center()
         }
