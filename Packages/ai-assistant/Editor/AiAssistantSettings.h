@@ -124,7 +124,8 @@ public:
     static std::vector<Choice> EffortChoices(std::string_view providerId);
     /// The effort a turn of `providerId` asks for: the stored EffortChoices() id. The
     /// Claude session's is High when none is stored or the stored one is no longer offered
-    /// (said once in the log); a server connection's is empty (the server's default) then.
+    /// (said once in the log). A server connection uses its saved effort until the model
+    /// list arrives, then omits it if the list does not offer it.
     /// Empty for a connection without effort levels.
     static std::string Effort(std::string_view providerId);
     /// Stores `effortId` for `providerId`; an id outside EffortChoices() is ignored.

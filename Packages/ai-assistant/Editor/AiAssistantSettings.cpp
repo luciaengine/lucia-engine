@@ -505,7 +505,12 @@ std::string AiAssistantSettings::Effort(std::string_view providerId)
     if (IsServerConnection(providerId))
     {
         const std::string effort = ReadPreference(ServerEffortKey(providerId), {});
-        return Contains(EffortChoices(providerId), effort) ? effort : std::string();
+        if (!Contains(kServerEfforts, effort))
+            return {};
+        const auto served = ServedModelOf(providerId);
+        if (served.Name.empty() || std::find(served.Efforts.begin(), served.Efforts.end(), effort) != served.Efforts.end())
+            return effort;
+        return {};
     }
     if (providerId != ClaudeSessionProvider::kId)
         return {};
@@ -519,10 +524,14 @@ std::string AiAssistantSettings::Effort(std::string_view providerId)
 
 void AiAssistantSettings::SetEffort(std::string_view providerId, std::string_view effortId)
 {
-    if (!Contains(EffortChoices(providerId), effortId) || effortId == Effort(providerId))
+    if (!Contains(EffortChoices(providerId), effortId))
         return;
-    WritePreference(IsServerConnection(providerId) ? ServerEffortKey(providerId) : kPrefClaudeSessionEffort,
-                    std::string(effortId));
+    const bool serverConnection = IsServerConnection(providerId);
+    const char* key = serverConnection ? ServerEffortKey(providerId) : kPrefClaudeSessionEffort;
+    const std::string fallback = serverConnection ? std::string() : std::string(kInitialClaudeSessionEffort);
+    if (effortId == ReadPreference(key, fallback))
+        return;
+    WritePreference(key, std::string(effortId));
     s_ModelGeneration.fetch_add(1, std::memory_order_relaxed);
 }
 

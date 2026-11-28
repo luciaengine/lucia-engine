@@ -166,6 +166,30 @@ TEST(AiAssistantSettingsTests, AClaudeSessionAlwaysAsksForAnOfferedModelAndEffor
     EXPECT_EQ(AiAssistantSettings::Effort("claude-api"), "") << "a connection without effort levels asks for none";
 }
 
+TEST(AiAssistantSettingsTests, TheFirstPromptAfterRestartUsesTheSavedServerEffort)
+{
+    ScopedPreferencesRoot preferences;
+    constexpr std::string_view kConnection = TensorFoldConnection::kId;
+    AiAssistantSettings::SetServedModel(kConnection, {.Name = "first-model", .Efforts = {"low", "xhigh"}});
+    AiAssistantSettings::SetEffort(kConnection, "xhigh");
+
+    Editor::SettingsStore restored = Editor::OpenEditorPreferences();
+    ASSERT_TRUE(restored.Load());
+    std::string stored;
+    EXPECT_TRUE(restored.TryGetString("aiAssistant.tensorFoldEffort", stored));
+    EXPECT_EQ(stored, "xhigh");
+
+    AiAssistantSettings::SetServedModel(kConnection, {});
+    EXPECT_EQ(AiAssistantSettings::Effort(kConnection), "xhigh");
+    AiAssistantSettings::SetServedModel(kConnection, {.Name = "second-model", .Efforts = {"low"}});
+    EXPECT_EQ(AiAssistantSettings::Effort(kConnection), "");
+
+    AiAssistantSettings::SetEffort(kConnection, "");
+    AiAssistantSettings::SetServedModel(kConnection, {.Name = "first-model", .Efforts = {"low", "xhigh"}});
+    EXPECT_EQ(AiAssistantSettings::Effort(kConnection), "");
+    AiAssistantSettings::SetServedModel(kConnection, {});
+}
+
 // The last session is kept per connection and per project, in the project's per-user
 // settings; an empty id removes it.
 TEST(AiAssistantSettingsTests, TheLastSessionIsStoredPerConnectionAndProject)
