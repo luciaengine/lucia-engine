@@ -81,6 +81,7 @@ constexpr AssistantTool kTools[] = {
     {"stop_frame_recording", "stop_frame_recording", Class::Gated, "Stop recording frames", {"", "", ""}},
     {"get_reflection_probe_state", "get_reflection_probe_state", Class::Read, "Read reflection probes", {"", "", ""}},
     {"rebake_reflection_probes", "rebake_reflection_probes", Class::Gated, "Rebake reflection probes", {"entityId", "", ""}},
+    {"create_render_pipeline", "create_render_pipeline", Class::Gated, "Create render pipeline", {"name", "", ""}},
     {"get_render_graph_overview", "get_render_graph_overview", Class::Read, "Read the render graph", {"", "", ""}},
     {"get_render_graph_passes", "get_render_graph_passes", Class::Read, "Read render-graph passes", {"", "", ""}},
     {"get_render_graph_resources", "get_render_graph_resources", Class::Read, "Read render-graph resources", {"type", "", ""}},

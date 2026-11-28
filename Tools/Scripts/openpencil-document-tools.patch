@@ -18,8 +18,36 @@
    const failure = bootErrors.stop()
 --- /dev/null
 +++ b/src/app/document/io/lucia-document-tools.ts
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,171 @@
++import {
++  ALL_TOOLS,
++  isToolExposed,
++  parseToolArgs,
++  toolChangesDocument,
++  toolInputFor,
++  toolJSONSchema
++} from '@open-pencil/core/tools'
++
++import { runEditorTool } from '@/app/ai/tools/runner'
++import { makeFigmaFromStore } from '@/app/automation/bridge/figma-factory'
 +import { activeTab, createDocumentTab } from '@/app/tabs/state'
++
++const tools = ALL_TOOLS.filter((tool) =>
++  tool.availability === 'default' && isToolExposed(tool, 'mcp') &&
++  tool.capabilities.every((capability) => capability === 'document:read' || capability === 'document:write')
++)
++
++const pending = new Map<string, { result?: object; timer: ReturnType<typeof setTimeout> }>()
++
++function describeTools(toolName?: string) {
++  if (!toolName) {
++    return { tools: tools.map(({ name, description }) => ({ name, description })) }
++  }
++  const tool = tools.find(({ name }) => name === toolName)
++  return tool
++    ? { tool: tool.name, description: tool.description, input: toolJSONSchema(toolInputFor(tool, 'mcp')) }
++    : { error: 'That action is unavailable through the OpenPencil document bridge.' }
++}
 +
 +type Command = {
 +  operation?: string
@@ -32,9 +60,25 @@
 +  y?: number
 +  width?: number
 +  height?: number
++  tool?: string
++  listTools?: boolean
++  arguments?: unknown
++  bridgeRequestId?: string
 +}
 +
-+function documentCommand(request: Command) {
++function documentCommand(request: Command): object {
++  if (request.operation === 'poll') {
++    const id = request.bridgeRequestId ?? ''
++    const entry = pending.get(id)
++    if (!entry) return { error: 'The OpenPencil tool request expired.' }
++    if (!entry.result) return { pending: true }
++    clearTimeout(entry.timer)
++    pending.delete(id)
++    return entry.result
++  }
++  if (request.operation === 'inspect' && (request.listTools || request.tool)) {
++    return describeTools(request.tool)
++  }
 +  if (request.operation === 'new_document') {
 +    const tab = createDocumentTab('design')
 +    return { documentId: JSON.stringify([tab.id, tab.store.state.currentPageId]) }
@@ -64,6 +108,46 @@
 +  }
 +
 +  if (request.documentId !== documentId) return { error: 'The OpenPencil tab or page changed. Inspect it again.' }
++  if (request.operation === 'run_tool') {
++    const tool = tools.find(({ name }) => name === request.tool)
++    if (!tool) return { error: 'Inspect with listTools to find the available OpenPencil actions.' }
++    if (store.state.hostRestrictions.readOnly && toolChangesDocument(tool)) {
++      return { error: 'This OpenPencil design is read-only.' }
++    }
++    const id = request.bridgeRequestId
++    if (!id || pending.has(id) || pending.size >= 16) {
++      return { error: 'Too many OpenPencil actions are pending.' }
++    }
++    let args: Record<string, unknown>
++    try {
++      args = parseToolArgs(tool.name, toolInputFor(tool, 'mcp'), request.arguments ?? {})
++    } catch (error) {
++      return { error: String(error) }
++    }
++    const cancel = new AbortController()
++    const entry: { result?: object; timer: ReturnType<typeof setTimeout> } = {
++      timer: setTimeout(() => {
++        cancel.abort()
++        pending.delete(id)
++      }, 30_000)
++    }
++    pending.set(id, entry)
++    const isLive = () => activeTab.value === tab && store.state.currentPageId === page.id
++    void Promise.resolve().then(() => runEditorTool({
++      store, figma: makeFigmaFromStore(store, page.id, cancel.signal), def: tool, args,
++      source: 'Lucia AI Assistant', signal: cancel.signal, isLive
++    })).then((result) => {
++      if (isLive() && toolChangesDocument(tool)) store.requestRender()
++      if (result && typeof result === 'object' && 'error' in result) {
++        entry.result = { error: String(result.error) }
++      } else {
++        const response = { documentId, result: result ?? null }
++        entry.result = JSON.stringify(response).length <= 500_000
++          ? response : { error: 'The result is too large. Request a smaller layer selection.' }
++      }
++    }).catch((error) => { entry.result = { error: String(error) } })
++    return { pending: true }
++  }
 +  if (store.state.hostRestrictions.readOnly) return { error: 'This OpenPencil design is read-only.' }
 +  const name = typeof request.name === 'string' ? request.name.trim() : ''
 +  if (name.length > 256) return { error: 'Use a layer name of 256 characters or fewer.' }
@@ -96,7 +180,7 @@
 +    store.requestRender()
 +    return { documentId, itemId }
 +  }
-+  return { error: 'OpenPencil supports rename_layer and create_shape.' }
++  return { error: 'Use run_tool with an available OpenPencil action.' }
 +}
 +
 +export function installLuciaDocumentTools() {

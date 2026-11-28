@@ -1,9 +1,28 @@
 --- a/Compositor/LuciaWorkspace.swift
 +++ b/Compositor/LuciaWorkspace.swift
-@@ -158,6 +158,48 @@
+@@ -158,6 +158,116 @@
  }
 
 
++private let compositorTools: [(name: String, description: String, fields: [String])] = [
++    ("add_layer", "Add an empty raster layer above the selected layer.", []),
++    ("rename_layer", "Rename a layer.", ["itemId", "name"]),
++    ("set_layer_visibility", "Show or hide a layer.", ["itemId", "visible"]),
++    ("set_layer_opacity", "Set a layer's opacity from 0 to 1.", ["itemId", "opacity"]),
++    ("history", "Undo or redo an edit.", ["action"])
++]
++
++private func compositorToolDefinition(_ tool: (name: String, description: String, fields: [String])) -> [String: Any] {
++    let schema: [String: [String: Any]] = [
++        "itemId": ["type": "string"], "name": ["type": "string"], "visible": ["type": "boolean"],
++        "opacity": ["type": "number", "minimum": 0, "maximum": 1],
++        "action": ["type": "string", "enum": ["undo", "redo"]]
++    ]
++    return ["name": tool.name, "description": tool.description,
++            "inputSchema": ["type": "object", "required": tool.fields,
++                            "properties": schema.filter { tool.fields.contains($0.key) }] as [String: Any]]
++}
++
 +@MainActor
 +private func compositorDocumentCommand(_ session: EditorSession, _ args: [String: Any]) -> [String: Any] {
 +    if args["operation"] as? String == "new_document" {
@@ -22,6 +41,15 @@
 +    guard let document = session.document else { return ["error": "Open a Compositor document first."] }
 +    let id = document.id.uuidString
 +    if args["operation"] as? String == "inspect" {
++        if args["listTools"] as? Bool == true {
++            return ["documentId": id, "tools": compositorTools.map(compositorToolDefinition)]
++        }
++        if let name = args["tool"] as? String {
++            guard let tool = compositorTools.first(where: { $0.name == name }) else {
++                return ["error": "That Compositor action is unavailable."]
++            }
++            return ["documentId": id, "tool": compositorToolDefinition(tool)]
++        }
 +        let offset = max(0, args["offset"] as? Int ?? 0)
 +        let layers = document.layers.reversed().dropFirst(offset).prefix(100).map { layer -> [String: Any] in
 +            ["id": layer.id.uuidString, "name": layer.name, "visible": layer.isVisible,
@@ -35,21 +63,61 @@
 +        return ["error": "The Compositor document changed. Inspect it again."]
 +    }
 +    guard session.canEditLayers else { return ["error": "Finish the current Compositor edit first."] }
-+    guard args["operation"] as? String == "rename_layer",
-+          let layerID = (args["itemId"] as? String).flatMap(UUID.init(uuidString:)),
-+          document.layers.contains(where: { $0.id == layerID }),
-+          let name = (args["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-+          !name.isEmpty, name.count <= 256 else {
-+        return ["error": "Provide an existing Compositor layer id and a new name."]
++    let usesTool = args["operation"] as? String == "run_tool"
++    let operation = (usesTool ? args["tool"] : args["operation"]) as? String
++    let input = usesTool ? (args["arguments"] as? [String: Any] ?? [:]) : args
++    if operation == "add_layer" {
++        session.addBlankLayer()
++        guard let layer = session.activeLayer else { return ["error": "Could not add a layer."] }
++        return ["documentId": id, "itemId": layer.id.uuidString]
 +    }
-+    session.renameLayer(layerID, to: name)
-+    return ["documentId": id, "itemId": layerID.uuidString, "name": name]
++    if operation == "history" {
++        switch input["action"] as? String {
++        case "undo" where session.canUndo: session.undo()
++        case "redo" where session.canRedo: session.redo()
++        default: return ["error": "That Compositor history action is unavailable."]
++        }
++        return ["documentId": id]
++    }
++    guard let layerID = (input["itemId"] as? String).flatMap(UUID.init(uuidString:)),
++          let layer = document.layers.first(where: { $0.id == layerID }) else {
++        return ["error": "Provide an existing Compositor layer id."]
++    }
++    switch operation {
++    case "rename_layer":
++        guard let name = (input["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
++              !name.isEmpty, name.count <= 256 else {
++            return ["error": "Provide a layer name."]
++        }
++        session.renameLayer(layerID, to: name)
++        return ["documentId": id, "itemId": layerID.uuidString, "name": name]
++    case "set_layer_visibility":
++        guard let visible = input["visible"] as? Bool else {
++            return ["error": "Provide a visible value of true or false."]
++        }
++        if layer.isVisible != visible {
++            session.beginEdit(visible ? "Show Layer" : "Hide Layer")
++            session.setVisibilityInSwipe(layerID, visible: visible)
++            session.endEdit()
++        }
++        return ["documentId": id, "itemId": layerID.uuidString, "visible": visible]
++    case "set_layer_opacity":
++        guard let opacity = input["opacity"] as? Double, opacity.isFinite, (0...1).contains(opacity) else {
++            return ["error": "Provide opacity between 0 and 1."]
++        }
++        session.selectLayer(layerID)
++        session.finishOpacityEdit()
++        session.setLayerOpacity(opacity)
++        return ["documentId": id, "itemId": layerID.uuidString, "opacity": opacity]
++    default:
++        return ["error": "Inspect with listTools to find available Compositor actions."]
++    }
 +}
 +
  private enum WorkspaceResources {
      static var bundle: Bundle = .main
  }
-@@ -175,6 +217,7 @@
+@@ -175,6 +285,7 @@
          let view = NSHostingView(rootView: HostedCompositor(
              session: session, projects: projects, assetsRoot: assetsRoot, publishTexture: publishTexture))
          let workspace = LuciaMediaWorkspaceHost(view: view) { await projects.confirmQuit() }
