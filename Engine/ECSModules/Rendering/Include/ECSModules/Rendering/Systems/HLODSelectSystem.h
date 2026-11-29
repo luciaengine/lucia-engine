@@ -13,8 +13,7 @@
 //
 // A member move or a material/mesh reassignment falls the cluster back to
 // members-only with a persistent stale flag (§3.4 / C3); a rebake + reload clears
-// it. GE_HLOD=0 or a world with no reconciled clusters is a zero-overhead early
-// out (the bench neutrality gate).
+// it. GE_HLOD=0 starts with proxy selection disabled.
 
 #include "ECS/ChangeFilter.h"
 #include "ECS/Systems.h"
@@ -44,6 +43,8 @@ public:
 
     /// Whether the runtime selector is enabled for this process.
     static bool IsRuntimeEnabled();
+    /// Enable selection, or restore the members of each active proxy at the next update.
+    static void SetRuntimeEnabled(bool enabled);
     void Update(ECS::World& world, float32 deltaTime) override;
 
 private:

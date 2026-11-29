@@ -428,6 +428,7 @@ struct ClusterLODFeature::State
     uint32 PartChanges = 0;
     bool Initialized = false;
     bool PolicyBlocked = false;
+    bool RuntimeEnabled = true;
     // True while UpdateSplits iterates the splits: a split cannot end there.
     bool InSplitPass = false;
 
@@ -1290,6 +1291,29 @@ void ClusterLODFeature::Prepare(ECS::World& world)
                 state.WorldId = 0;
         }
     }
+    if (!state.RuntimeEnabled)
+    {
+        state.PreparedEpoch = epoch;
+        state.CutOwner.reset();
+        if (state.Splits.Count() != 0)
+            state.EndAllSplits();
+        if (state.Pages.empty())
+            return;
+        state.RestoreWorld(world);
+        if (state.WorldId != 0 && state.WorldId != world.GetWorldId())
+            if (auto* owner = ECS::World::FindLiveWorld(state.WorldId))
+                state.RestoreWorld(*owner);
+        state.CollectLeases();
+        state.DrainReads();
+        for (auto& [key, page] : state.Pages)
+        {
+            (void)key;
+            page->Wanted = false;
+        }
+        state.RetireUnused(epoch);
+        state.PublishMetrics();
+        return;
+    }
     if (HasUnsupportedConsumers(world))
         state.Block();
     if (state.WorldId != 0 && state.WorldId != world.GetWorldId())
@@ -1358,6 +1382,8 @@ bool ClusterLODFeature::BindWorldGeometry(RenderGraph::RGFrame& frame, RenderSer
         return true;
     if (state.Services != &services || state.PreparedEpoch != services.Spine().WorldFrameEpoch())
         return false;
+    if (!state.RuntimeEnabled)
+        return state.Pages.empty() || !state.HasFineInstanceReferences();
     if (state.PolicyBlocked)
     {
         if (state.HasFineInstanceReferences())
@@ -1403,7 +1429,13 @@ ClusterLODFeature::Activity ClusterLODFeature::ReadActivity(uint64 world) const
     const State& state = *m_State;
     if (!state.Initialized || state.PolicyBlocked)
         return {};
-    return {true, state.WorldId == world ? static_cast<uint64>(state.Splits.Count()) : 0};
+    return {true, state.RuntimeEnabled,
+            state.RuntimeEnabled && state.WorldId == world ? static_cast<uint64>(state.Splits.Count()) : 0};
+}
+
+void ClusterLODFeature::SetRuntimeEnabled(bool enabled)
+{
+    m_State->RuntimeEnabled = enabled;
 }
 
 void ClusterLODFeature::SetTriangleBudget(uint64 triangles)

@@ -56,7 +56,9 @@ public:
 
     /// True when a session of the world draws the model's cards near the camera.
     bool WantsCard(uint64 world, const GUID& model) const;
-    bool WantsPageOcclusion(uint64 world) const;
+    bool WantsPageOcclusion(uint64 world, Rendering::ViewPurpose purpose) const;
+    const ForestStageControls& StageControls(Rendering::ViewPurpose purpose) const;
+    void SetStageControls(const ForestStageControls& controls);
     /// Forgets the cards of the world's sessions; the MeshImpostor system publishes them again each update.
     void ClearCards(uint64 world);
     /// Gives the model's card, and the parts its near meshes draw, to the world's sessions that want it.
@@ -103,6 +105,7 @@ private:
     std::vector<std::weak_ptr<ForestPlacementSession>> m_Sessions;
     uint64 m_NextSession = 0;
     bool m_StageVisualization = false;
+    ForestStageControls m_StageControls;
 };
 
 } // namespace GameEngine::Engine::Renderer

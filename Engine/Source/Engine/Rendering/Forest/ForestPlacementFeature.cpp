@@ -98,12 +98,26 @@ std::shared_ptr<ForestPlacementSession> ForestPlacementFeature::Attach(
     return session;
 }
 
-bool ForestPlacementFeature::WantsPageOcclusion(uint64 world) const
+const ForestStageControls& ForestPlacementFeature::StageControls(ViewPurpose purpose) const
 {
-    return std::ranges::any_of(m_Sessions, [world](const auto& weak) {
+    static constexpr ForestStageControls kAuthored;
+    return purpose == ViewPurpose::EditorScene ? m_StageControls : kAuthored;
+}
+
+void ForestPlacementFeature::SetStageControls(const ForestStageControls& controls)
+{
+    m_StageControls = controls;
+}
+
+bool ForestPlacementFeature::WantsPageOcclusion(uint64 world, ViewPurpose purpose) const
+{
+    const auto& controls = StageControls(purpose);
+    if (!controls.Hzb)
+        return false;
+    return std::ranges::any_of(m_Sessions, [world, &controls](const auto& weak) {
         const auto session = weak.lock();
         return session && session->World == world && session->DrawsColor && !session->Refused &&
-               FitsPageOcclusionBounds(*session);
+               (controls.Impostors || session->Splats) && FitsPageOcclusionBounds(*session);
     });
 }
 
@@ -423,7 +437,8 @@ ForestNearDraw* BuildNearDraw(RGFrame& frame, std::span<const ForestSourcePart> 
 }
 
 ForestNearDraw* PrepareNearDraw(ForestPlacementSession& session, const ForwardEmitContext& context,
-    const CameraData& camera, const ForestPlacementView& view, MaterialKeyword pass, const PipelineFormatKey& format)
+    const CameraData& camera, const ForestPlacementView& view, MaterialKeyword pass, const PipelineFormatKey& format,
+    const ForestStageControls& controls)
 {
     RenderServices& services = *context.Services;
     const bool orthographic = camera.cameraPos.w == 1.0f;
@@ -431,7 +446,7 @@ ForestNearDraw* PrepareNearDraw(ForestPlacementSession& session, const ForwardEm
         return nullptr;
 
     const uint32 force = services.ResolveViewForceLOD(context.ViewId);
-    const auto scales = services.ComputeViewSseScales(context.ViewId);
+    auto scales = services.ComputeViewSseScales(context.ViewId);
     const auto& registry = services.GetMeshGPURegistry();
     const MeshGPURegistry::TableScope scope(registry);
     auto near = ResolveNearParts(session, services, registry, scales, context.ViewId);
@@ -449,8 +464,12 @@ ForestNearDraw* PrepareNearDraw(ForestPlacementSession& session, const ForwardEm
     if (session.NearDemand.empty() || !WarmNearParts(services, near->Parts, pass, format))
         return nullptr;
 
+    const float budgetScale = controls.LodBudgetPercent / 100.0f;
+    scales.Default *= budgetScale;
+    scales.Tight *= budgetScale;
     static const auto producer = DrawProducerRegistry::Register("ForestNearMeshes");
-    return BuildNearDraw(*context.Frame, near->Parts, session.NearDemand, scales, force, producer);
+    return BuildNearDraw(*context.Frame, near->Parts, session.NearDemand, scales,
+                         controls.MeshLods ? force : 0u, producer);
 }
 
 // Emits the near meshes and records the placements they own for the frame.
@@ -531,15 +550,19 @@ bool PlanDetails(ForestPlacementSession& session, RGFrame& frame, IDevice& devic
 // Plans the session's frame once, for the first view that takes the details. A later call for the
 // same view and frame returns the stored result; a call for another view returns false.
 bool PlanFrame(ForestPlacementSession& session, RenderServices& services, RGFrame& frame, IDevice& device,
-               ViewId viewId, ForestPlacementView& view, std::span<const ForestShadowPage> shadowPages)
+               ViewId viewId, ForestPlacementView& view, std::span<const ForestShadowPage> shadowPages,
+               const ForestPlacementFeature& feature)
 {
-    view.DetailDistance = session.DetailDistance;
-    view.HandoffWidth = session.Splats ? std::min(ForestPlacementFeature::kSplatHandoffWidth, session.DetailDistance) : 0.0f;
     const auto* desc = services.Views().FindViewDesc(viewId);
     if (!desc || desc->worldPaused || !ImpostorStage::IsEnabled() ||
         !TakesDetailView(session, desc->purpose, services.Spine().WorldFrameEpoch(),
                          services.Views().IsWorldSimulating(session.World)))
         return false;
+    const auto& controls = feature.StageControls(desc->purpose);
+    if (!controls.Impostors && !session.Splats)
+        return false;
+    view.DetailDistance = session.DetailDistance * (controls.DetailDistancePercent / 100.0f);
+    view.HandoffWidth = session.Splats ? std::min(ForestPlacementFeature::kSplatHandoffWidth, view.DetailDistance) : 0.0f;
     if (session.Planned.IsFor(frame))
         return session.PlannedView == viewId && session.PlanReady;
     if (!BindGraph(session, frame))
@@ -600,7 +623,8 @@ void ResolveSplatWind(RenderServices& services, ViewId viewId, uint64 worldId, c
 }
 
 const ForestNearDraw* PrepareNearShadowMeshes(
-    ForestPlacementSession& session, const DepthEmitContext& context, uint32 cascade, ForestPlacementView view)
+    ForestPlacementSession& session, const DepthEmitContext& context, uint32 cascade, ForestPlacementView view,
+    const ForestStageControls& controls)
 {
     auto& services = *context.Services;
     const auto& cascades = *context.Cascades;
@@ -611,7 +635,7 @@ const ForestNearDraw* PrepareNearShadowMeshes(
 
     const auto& registry = services.GetMeshGPURegistry();
     const MeshGPURegistry::TableScope scope(registry);
-    const auto scales = services.ComputeViewSseScales(context.ViewId);
+    auto scales = services.ComputeViewSseScales(context.ViewId);
     auto near = ResolveNearParts(session, services, registry, scales, context.ViewId);
     if (!near)
         return {};
@@ -644,8 +668,11 @@ const ForestNearDraw* PrepareNearShadowMeshes(
 
     auto& frame = *context.Frame;
     const uint32 force = services.ResolveViewForceLOD(context.ViewId);
+    const float budgetScale = controls.LodBudgetPercent / 100.0f;
+    scales.Default *= budgetScale;
+    scales.Tight *= budgetScale;
     static const auto producer = DrawProducerRegistry::Register("ForestNearShadowMeshes");
-    return BuildNearDraw(frame, near->Parts, session.NearDemand, scales, force, producer);
+    return BuildNearDraw(frame, near->Parts, session.NearDemand, scales, controls.MeshLods ? force : 0u, producer);
 }
 } // namespace
 
@@ -667,7 +694,9 @@ bool ForestPlacementFeature::EmitCascadeCasters(ForestPlacementSession& session,
     view.EyeRelativePlanes = cascades.Cascades[cascade].CasterPlanes;
     for (auto& plane : view.EyeRelativePlanes)
         plane.w += plane.x * eyeOffset.x + plane.y * eyeOffset.y + plane.z * eyeOffset.z;
-    const auto* nearDraw = PrepareNearShadowMeshes(session, context, cascade, view);
+    const auto* desc = context.Services->Views().FindViewDesc(context.ViewId);
+    const auto& controls = StageControls(desc ? desc->purpose : ViewPurpose::Game);
+    const auto* nearDraw = PrepareNearShadowMeshes(session, context, cascade, view, controls);
     const std::span<const ForestMeshOwnedPlacement> owners = nearDraw ? nearDraw->Owners : std::span<const ForestMeshOwnedPlacement>{};
 
     const auto& card = *session.Card;
@@ -703,7 +732,7 @@ bool ForestPlacementFeature::PlanShadowFrame(ForestPlacementSession& session, co
 {
     if (session.Refused || !context.Frame || !context.Device || !context.Services)
         return false;
-    if (!PlanFrame(session, *context.Services, *context.Frame, *context.Device, context.ViewId, view, shadowPages) ||
+    if (!PlanFrame(session, *context.Services, *context.Frame, *context.Device, context.ViewId, view, shadowPages, *this) ||
         session.ShadowsDeclared)
         return false;
     session.ShadowsDeclared = true;
@@ -718,7 +747,7 @@ bool ForestPlacementFeature::EmitDetails(ForestPlacementSession& session, const 
         return false;
     auto& frame = *context.Frame;
     auto& services = *context.Services;
-    if (!context.Device || !PlanFrame(session, services, frame, *context.Device, context.ViewId, view, {}) ||
+    if (!context.Device || !PlanFrame(session, services, frame, *context.Device, context.ViewId, view, {}, *this) ||
         session.ColorDeclared)
         return false;
     session.ColorDeclared = true;
@@ -755,7 +784,8 @@ bool ForestPlacementFeature::EmitDetails(ForestPlacementSession& session, const 
             services.GetFrontFace(), format))
         return false;
 
-    const ForestNearDraw* near = PrepareNearDraw(session, context, camera, view, *pass, format);
+    const auto& controls = StageControls(session.DetailPlanView);
+    const ForestNearDraw* near = PrepareNearDraw(session, context, camera, view, *pass, format, controls);
     const std::span<const ForestMeshOwnedPlacement> owners = near ? std::span(near->Owners) :
         std::span<const ForestMeshOwnedPlacement>{};
     const auto source = MakeForestPlacementGpuViewSource(camera);
@@ -787,7 +817,7 @@ bool ForestPlacementFeature::EmitDetails(ForestPlacementSession& session, const 
     if (!source || !BuildForestPlacementGpuInputs(*session.Placements, session.Plan.DetailedDraws, *source,
             session.Placements->SlotCount(), radius, card->Bounds, gpuView, session.Pages, owners))
         return false;
-    const auto occlusion = FitsPageOcclusionBounds(session) ? context.ForestOcclusionHZB : RGTexture{};
+    const auto occlusion = controls.Hzb && FitsPageOcclusionBounds(session) ? context.ForestOcclusionHZB : RGTexture{};
     const auto buffers = session.Cull.Declare(frame, session.Scope, session.Slots, session.Placements->SlotCount(),
                                               gpuView, session.Pages, session.TreeIndexCount(),
                                               session.Splats ? &wind : nullptr, occlusion,
@@ -927,6 +957,12 @@ std::optional<ForestStageCounts> ForestPlacementFeature::ReadStageCounts(ViewId 
         total.UsedForestHzb |= sample.UsedForestHzb;
     }
     return found ? std::optional(total) : std::nullopt;
+}
+
+void SetForestStageControls(RenderServices& services, const ForestStageControls& controls)
+{
+    if (auto* forests = services.GetFeature<ForestPlacementFeature>())
+        forests->SetStageControls(controls);
 }
 
 void EnableForestStageVisualization(RenderServices& services, bool enabled)

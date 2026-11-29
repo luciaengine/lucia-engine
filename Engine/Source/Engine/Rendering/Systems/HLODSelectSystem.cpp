@@ -15,7 +15,8 @@
 #include "ECS/Entity.h"
 #include "ECS/World.h"
 
-#include <cstdlib>
+#include <atomic>
+#include <cmath>
 
 namespace GameEngine {
 namespace Engine::Renderer {
@@ -23,6 +24,12 @@ namespace Engine::Renderer {
 namespace {
 
 constexpr uint32 kUnassignedSlot = 0xFFFFFFFFu;
+
+std::atomic_bool& RuntimeEnabled()
+{
+    static std::atomic_bool enabled{Platform::EnvironmentSwitchEnabled("GE_HLOD", true)};
+    return enabled;
+}
 
 void EvictOne(Components::MeshGPUData& gpu) {
     gpu.instanceIndex = kUnassignedSlot;
@@ -35,8 +42,12 @@ void EvictOne(Components::MeshGPUData& gpu) {
 
 bool HLODSelectSystem::IsRuntimeEnabled()
 {
-    static const bool enabled = Platform::EnvironmentSwitchEnabled("GE_HLOD", true);
-    return enabled;
+    return RuntimeEnabled().load(std::memory_order_relaxed);
+}
+
+void HLODSelectSystem::SetRuntimeEnabled(bool enabled)
+{
+    RuntimeEnabled().store(enabled, std::memory_order_relaxed);
 }
 
 void HLODSelectSystem::EnterProxy(ECS::World& world, Rendering::GPUScene& scene,
@@ -119,7 +130,7 @@ bool HLODSelectSystem::RefreshStaleness(ECS::World& world, Rendering::GPUScene& 
 }
 
 void HLODSelectSystem::Update(ECS::World& world, float32 /*deltaTime*/) {
-    if (!IsRuntimeEnabled() || !m_RenderServices)
+    if (!m_RenderServices)
         return;
 
     Hlod::HlodRuntime& runtime = m_RenderServices->GetHlodRuntime();
@@ -129,6 +140,20 @@ void HLODSelectSystem::Update(ECS::World& world, float32 /*deltaTime*/) {
     Rendering::GPUScene* scene = m_RenderServices->GetGPUScene();
     if (!scene)
         return;
+
+    if (!IsRuntimeEnabled())
+    {
+        bool restored = false;
+        for (auto& cluster : runtime.GetClusters())
+            if (cluster.ProxyActive)
+            {
+                ExitProxy(world, *scene, cluster);
+                restored = true;
+            }
+        if (restored)
+            m_RenderServices->RequestResidencyExtraction();
+        return;
+    }
 
     // Main-view LOD inputs (mirrors MakeViewLODParams): the primary viewpoint
     // camera. projScaleY <= 0 (ortho / 2D editor / no camera) forces members.

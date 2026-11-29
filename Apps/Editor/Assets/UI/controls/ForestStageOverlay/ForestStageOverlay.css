@@ -16,3 +16,33 @@
 	font-size: 12px;
 	white-space: normal;
 }
+.forest-stage-controls {
+	display: flex;
+	flex-direction: column;
+	margin: 4px 0;
+	pointer-events: auto;
+}
+.forest-stage-control-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	min-height: 24px;
+	gap: 8px;
+}
+.forest-stage-control-row Checkbox {
+	width: 114px;
+	flex-shrink: 0;
+}
+.forest-stage-control-row Slider {
+	flex-grow: 1;
+	min-width: 42px;
+	height: 18px;
+}
+.forest-stage-control-value {
+	width: 88px;
+	text-align: right;
+	flex-shrink: 0;
+}
+.forest-stage-control-status {
+	flex-grow: 1;
+}

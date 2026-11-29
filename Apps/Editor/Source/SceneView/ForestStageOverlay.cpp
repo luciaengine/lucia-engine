@@ -10,7 +10,9 @@
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "SceneView/SceneViewController.h"
 #include "UI/ControlLayoutLoader.h"
+#include "UI/Controls/Checkbox.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/Slider.h"
 
 #include <algorithm>
 #include <array>
@@ -27,7 +29,7 @@ constexpr unsigned kBaselineSamples = 30;
 constexpr unsigned kQueryWarmupFrames = 12;
 constexpr std::array<std::string_view, 6> kFields{
     "forest-stage-status", "forest-stage-lods", "forest-stage-instances", "forest-stage-culled",
-    "forest-stage-features", "forest-stage-benchmark"
+    "forest-hzb-status", "forest-stage-benchmark"
 };
 
 void SetText(UIElement& panel, std::string_view id, const std::string& text)
@@ -56,21 +58,29 @@ void UpdateCounts(UIElement& panel, const std::optional<Engine::Renderer::Forest
         counts->FrustumCulledPages, counts->GpuCulledTrees));
 }
 
-std::string FeatureText(Engine::Renderer::RenderServices& services, ECS::World& world, bool hzb)
+void UpdateFeatureStatus(UIElement& panel, Engine::Renderer::RenderServices& services, ECS::World& world,
+                         const Engine::Renderer::ForestStageControls& controls, bool hzb)
 {
     using namespace Engine::Renderer;
     const auto* feature = services.GetFeature<ClusterLODFeature>();
     const auto clusterActivity = feature ? feature->ReadActivity(world.GetWorldId()) : ClusterLODFeature::Activity{};
     const auto& hlod = services.GetHlodRuntime();
     const bool hlodEnabled = HLODSelectSystem::IsRuntimeEnabled();
-    const auto activeHlod = hlodEnabled && hlod.IsBoundTo(world)
-        ? std::ranges::count(hlod.GetClusters(), true, &Hlod::RuntimeCluster::ProxyActive)
-        : 0;
-    const std::string cluster = clusterActivity.Enabled
-        ? std::format("on ({} split)", clusterActivity.SplitInstances) : "off";
-    const std::string hlodText = hlodEnabled ? std::format("on ({} proxies)", activeHlod) : "off";
-    return std::format("Cluster LOD: {} · HLOD: {} · Forest HZB: {}", cluster, hlodText,
-                       hzb ? "in use" : "not in use");
+    const bool hasProxies = hlod.IsBoundTo(world) && !hlod.GetClusters().empty();
+    const auto activeHlod = hlodEnabled && hasProxies
+        ? std::ranges::count(hlod.GetClusters(), true, &Hlod::RuntimeCluster::ProxyActive) : 0;
+    if (auto* cluster = dynamic_cast<Checkbox*>(panel.FindById(HashStringId("forest-cluster"))))
+    {
+        cluster->SetEnabled(clusterActivity.Available);
+        cluster->SetValueWithoutNotify(clusterActivity.Enabled);
+    }
+    if (auto* proxy = dynamic_cast<Checkbox*>(panel.FindById(HashStringId("forest-hlod"))))
+        proxy->SetValueWithoutNotify(hlodEnabled);
+    SetText(panel, "forest-cluster-status", !clusterActivity.Available ? "Unavailable in this session"
+        : clusterActivity.Enabled ? std::format("{} split instances", clusterActivity.SplitInstances) : "Disabled");
+    SetText(panel, "forest-hlod-status", !hlodEnabled ? "Disabled"
+        : hasProxies ? std::format("{} active proxies", activeHlod) : "No baked proxies");
+    SetText(panel, "forest-hzb-status", !controls.Hzb ? "Disabled" : hzb ? "In use" : "No active forest HZB");
 }
 } // namespace
 
@@ -139,6 +149,39 @@ void ForestStageOverlay::Present(ViewOverlayView view, UIElement& layer, const V
     if (!panel)
         return;
     panel->RequestSubtreeStyleAssetPath(kStyle, "editor");
+    using Controls = Engine::Renderer::ForestStageControls;
+    auto bindCheckbox = [this, &panel](const char* id, bool Controls::* field)
+    {
+        if (auto* control = dynamic_cast<Checkbox*>(panel->FindById(HashStringId(id))))
+        {
+            control->SetValueWithoutNotify(m_Controls.*field);
+            control->SetOnValueChanged([this, field](bool value) { m_Controls.*field = value; });
+        }
+    };
+    auto bindSlider = [this, &panel](const char* id, float Controls::* field)
+    {
+        if (auto* control = dynamic_cast<Slider*>(panel->FindById(HashStringId(id))))
+        {
+            control->SetValueWithoutNotify(m_Controls.*field);
+            control->SetOnValueChanging([this, field](float value) { m_Controls.*field = value; });
+        }
+    };
+    bindCheckbox("forest-mesh-lods", &Controls::MeshLods);
+    bindCheckbox("forest-impostors", &Controls::Impostors);
+    bindCheckbox("forest-hzb", &Controls::Hzb);
+    bindSlider("forest-mesh-budget", &Controls::LodBudgetPercent);
+    bindSlider("forest-impostor-range", &Controls::DetailDistancePercent);
+    if (auto* control = dynamic_cast<Checkbox*>(panel->FindById(HashStringId("forest-cluster"))))
+        control->SetOnValueChanged([camera](bool enabled)
+        {
+            auto* view = camera ? camera() : nullptr;
+            auto* services = view ? view->GetRenderServices() : nullptr;
+            if (auto* cluster = services ? services->GetFeature<Engine::Renderer::ClusterLODFeature>() : nullptr)
+                cluster->SetRuntimeEnabled(enabled);
+        });
+    if (auto* control = dynamic_cast<Checkbox*>(panel->FindById(HashStringId("forest-hlod"))))
+        control->SetOnValueChanged([](bool enabled)
+        { Engine::Renderer::HLODSelectSystem::SetRuntimeEnabled(enabled); });
     m_Views.push_back({UIElement::MakeWeakRef(panel.get()), camera});
     layer.AddChild(std::move(panel));
 }
@@ -156,7 +199,10 @@ void ForestStageOverlay::Update()
         auto* camera = view.Camera ? view.Camera() : nullptr;
         auto* services = camera ? camera->GetRenderServices() : nullptr;
         if (services)
+        {
             EnableForestStageVisualization(*services, collectStages);
+            SetForestStageControls(*services, enabled ? m_Controls : Engine::Renderer::ForestStageControls{});
+        }
         if (!enabled || !services || camera->GetViewId() == 0)
         {
             if (!panel->HasClass("hidden"))
@@ -168,7 +214,15 @@ void ForestStageOverlay::Update()
         auto& world = camera->GetWorld();
         const auto counts = ReadForestStageCounts(*services, camera->GetViewId(), world.GetWorldId());
         UpdateCounts(*panel, counts);
-        SetText(*panel, kFields[4], FeatureText(*services, world, counts && counts->UsedForestHzb));
+        UpdateFeatureStatus(*panel, *services, world, m_Controls, counts && counts->UsedForestHzb);
+        SetText(*panel, "forest-mesh-range-value", m_Controls.MeshLods
+            ? std::format("{:.0f}% budget", m_Controls.LodBudgetPercent) : "LOD 0");
+        SetText(*panel, "forest-impostor-range-value", m_Controls.Impostors
+            ? std::format("{:.0f}% range", m_Controls.DetailDistancePercent) : "Overview");
+        if (auto* slider = panel->FindById(HashStringId("forest-mesh-budget")))
+            slider->SetEnabled(m_Controls.MeshLods);
+        if (auto* slider = panel->FindById(HashStringId("forest-impostor-range")))
+            slider->SetEnabled(m_Controls.Impostors);
         std::string timing;
         if (benchmark)
         {
