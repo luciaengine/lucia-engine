@@ -308,3 +308,42 @@ TEST(PercentageLength, MaxWidthInheritsTheRejectionAndStillAcceptsNone)
     EXPECT_NEAR(fx.BorderBox("mnone").W, kDeclaredWidthPx, kExactPx)
         << "`none` is a value for this property, not the parser's failure mode";
 }
+
+TEST(PercentageLength, FlexBasisTracksTheResizedInspectorRow)
+{
+    IsolatedUIFixture fx;
+    const bool built = fx.Build(1.0f, R"(<uielement id="root">
+  <uielement id="panel">
+    <uielement id="row">
+      <uielement id="label"/>
+      <uielement id="field"/>
+    </uielement>
+  </uielement>
+</uielement>)", R"(
+#root { display: flex; flex-direction: column; align-items: flex-start; width: 800px; height: 100px; }
+#panel { display: flex; flex-direction: column; width: 280px; }
+#panel.wide { width: 700px; }
+#row { display: flex; flex-direction: row; height: 24px; gap: 8px; }
+#label { flex: 0 0 37%; width: 37%; min-width: 0; max-width: 37%; }
+#field { flex: 1 1 0%; min-width: 0; }
+)");
+    if (!fx.DeviceAvailable())
+        GTEST_SKIP() << fx.Diagnostic();
+    ASSERT_TRUE(built) << fx.Diagnostic();
+
+    auto* panel = fx.Element("panel");
+    ASSERT_NE(panel, nullptr);
+    EXPECT_NEAR(fx.BorderBox("label").W, 280.0f * 0.37f, 0.05f);
+
+    panel->AddClass("wide");
+    fx.Settle();
+    ASSERT_NEAR(fx.BorderBox("row").W, 700.0f, kExactPx);
+    EXPECT_NEAR(fx.BorderBox("label").W, 700.0f * 0.37f, 0.05f);
+    EXPECT_NEAR(fx.BorderBox("field").X, 700.0f * 0.37f + 8.0f, 0.05f);
+
+    panel->RemoveClass("wide");
+    fx.Settle();
+    ASSERT_NEAR(fx.BorderBox("row").W, 280.0f, kExactPx);
+    EXPECT_NEAR(fx.BorderBox("label").W, 280.0f * 0.37f, 0.05f);
+    EXPECT_NEAR(fx.BorderBox("field").X, 280.0f * 0.37f + 8.0f, 0.05f);
+}
