@@ -1,0 +1,34 @@
+--- a/Compositor/Document/CameraRawShadows.swift
++++ b/Compositor/Document/CameraRawShadows.swift
+@@ -56,5 +56,10 @@
+         let t = Float((value - low) / (high - low))
+         let count = tables.coefficients[set][0].count
+-        return (0..<count).map { i in (lower?[i] ?? 0) * (1 - t) + (upper?[i] ?? 0) * t }
++        let lowerWeight: Float = 1 - t
++        return (0..<count).map { i in
++            let lowerValue: Float = lower?[i] ?? 0
++            let upperValue: Float = upper?[i] ?? 0
++            return lowerValue * lowerWeight + upperValue * t
++        }
+     }
+ 
+--- a/Compositor/Document/Filters.swift
++++ b/Compositor/Document/Filters.swift
+@@ -323,6 +323,6 @@
+             direction: SIMD2(Float(cos(angle)), Float(-sin(angle))),
+             distance: Float(distance), blur: Float(blur), reach: Float(reach), radial: settings.rgbSplitRadial ? 1 : 0,
+-            sides: (sides.contains(.left) ? 1 : 0) | (sides.contains(.right) ? 2 : 0) | (sides.contains(.top) ? 4 : 0)
+-                | (sides.contains(.bottom) ? 8 : 0),
++            sides: UInt32((sides.contains(.left) ? 1 : 0) | (sides.contains(.right) ? 2 : 0) | (sides.contains(.top) ? 4 : 0)
++                | (sides.contains(.bottom) ? 8 : 0)),
+             spectral: distance > 0 ? UInt32(min(32, max(3, Int(spread)))) : 1,
+             smear: blur > 0 ? UInt32(min(24, max(2, Int(smear / 2)))) : 1))
+--- a/Compositor/IO/ImageImporter.swift
++++ b/Compositor/IO/ImageImporter.swift
+@@ -123,5 +123,5 @@
+             let box = page.getBoxRect(.cropBox)
+             let size = abs(page.rotationAngle % 180) == 90 ? CGSize(width: box.height, height: box.width) : box.size
+-            let scale = fitting.map { min($0.width / size.width, $0.height / size.height) } ?? Self.pdfResolution / 72
++            let scale: CGFloat = fitting.map { min($0.width / size.width, $0.height / size.height) } ?? CGFloat(Self.pdfResolution / 72)
+             let width = Int((size.width * scale).rounded()), height = Int((size.height * scale).rounded())
+             guard width >= 1, height >= 1, width <= DocumentLimits.maxSide, height <= DocumentLimits.maxSide,

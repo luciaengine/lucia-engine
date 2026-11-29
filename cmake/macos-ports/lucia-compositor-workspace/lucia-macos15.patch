@@ -1,0 +1,171 @@
+--- a/Compositor/IO/RawImporter.swift
++++ b/Compositor/IO/RawImporter.swift
+@@ -106,7 +106,10 @@
+         var settings = RawDevelopSettings(temperature: filter.neutralTemperature, tint: filter.neutralTint)
+         settings.noiseReduction = filter.isLuminanceNoiseReductionSupported ? filter.luminanceNoiseReductionAmount : 0
+         settings.lensCorrection = filter.isLensCorrectionSupported && filter.isLensCorrectionEnabled
+-        settings.highlightRecovery = filter.isHighlightRecoverySupported && filter.isHighlightRecoveryEnabled
++        if #available(macOS 26.0, *) {
++            settings.supportsHighlightRecovery = filter.isHighlightRecoverySupported
++            settings.highlightRecovery = settings.supportsHighlightRecovery && filter.isHighlightRecoveryEnabled
++        }
+         settings.asShotTemperature = settings.temperature
+         settings.asShotTint = settings.tint
+         settings.asShotNoiseReduction = settings.noiseReduction
+@@ -114,7 +117,6 @@
+         settings.asShotHighlightRecovery = settings.highlightRecovery
+         settings.supportsNoiseReduction = filter.isLuminanceNoiseReductionSupported
+         settings.supportsLensCorrection = filter.isLensCorrectionSupported
+-        settings.supportsHighlightRecovery = filter.isHighlightRecoverySupported
+         return settings
+     }
+ 
+@@ -142,7 +144,9 @@
+         filter.boostAmount = settings.boost
+         if settings.supportsNoiseReduction { filter.luminanceNoiseReductionAmount = settings.noiseReduction }
+         if settings.supportsLensCorrection { filter.isLensCorrectionEnabled = settings.lensCorrection }
+-        if settings.supportsHighlightRecovery { filter.isHighlightRecoveryEnabled = settings.highlightRecovery }
++        if #available(macOS 26.0, *), settings.supportsHighlightRecovery {
++            filter.isHighlightRecoveryEnabled = settings.highlightRecovery
++        }
+         guard let output = filter.outputImage else { return nil }
+         if sixteenBit {
+             return context.createCGImage(output, from: output.extent.integral, format: .RGBA16,
+--- a/Compositor/UI/BlendModePicker.swift
++++ b/Compositor/UI/BlendModePicker.swift
+@@ -17,7 +17,9 @@
+         button.action = #selector(Coordinator.choose(_:))
+         button.setAccessibilityLabel("Blend mode")
+         // A capsule like the SwiftUI buttons and menus (`roundedControls`), which don't reach this AppKit pop-up.
+-        button.borderShape = .capsule
++        if #available(macOS 26.0, *) {
++            button.borderShape = .capsule
++        }
+         return button
+     }
+     /// As wide as it's offered. Left to itself, the pop-up insists on the width of its longest mode, wider than a
+--- a/Compositor/UI/TypeControls.swift
++++ b/Compositor/UI/TypeControls.swift
+@@ -163,7 +163,9 @@
+     func makeNSView(context: Context) -> NSPopUpButton {
+         let button = FixedWidthPopUpButton(frame: .zero, pullsDown: false)
+         if !fontName.isEmpty { button.addItem(withTitle: fontName) }
+-        button.borderShape = .capsule
++        if #available(macOS 26.0, *) {
++            button.borderShape = .capsule
++        }
+         // A long font name is cut off at its end rather than widening the control or scrolling its start away.
+         button.cell?.lineBreakMode = .byTruncatingTail
+         button.cell?.usesSingleLineMode = true
+--- a/Compositor/UI/LayerSearchControls.swift
++++ b/Compositor/UI/LayerSearchControls.swift
+@@ -151,7 +151,7 @@
+                 get: { session.layerTypeFilter.isEmpty },
+                 set: { on in if on { session.clearLayerTypeFilter() } }
+             ))
+-            .labelReservedIconWidth(16)
++            .layerFilterIconWidth()
+             .accessibilityIdentifier("layerFilterAll")
+             Divider()
+             ForEach(LayerType.allCases.filter { $0 != .selected }, id: \.self) { typeToggle($0) }
+@@ -166,7 +166,7 @@
+             get: { session.layerTypeFilter.contains(kind) },
+             set: { on in if on { session.layerTypeFilter.insert(kind) } else { session.layerTypeFilter.remove(kind) } }
+         ))
+-        .labelReservedIconWidth(16)
++        .layerFilterIconWidth()
+         .accessibilityLabel(kind.filterLabel)
+         .accessibilityIdentifier(kind.accessibilityID)
+     }
+@@ -248,3 +248,14 @@
+         }
+     }
+ }
++
++private extension View {
++    @ViewBuilder
++    func layerFilterIconWidth() -> some View {
++        if #available(macOS 26.0, *) {
++            labelReservedIconWidth(16)
++        } else {
++            self
++        }
++    }
++}
+--- a/Compositor/UI/IndicatorlessScrollView.swift
++++ b/Compositor/UI/IndicatorlessScrollView.swift
+@@ -6,44 +6,45 @@
+ struct IndicatorlessScrollView<Content: View>: NSViewRepresentable {
+     @ViewBuilder let content: () -> Content
+ 
+-    func makeNSView(context: Context) -> Container {
+-        Container(rootView: content())
++    func makeNSView(context: Context) -> IndicatorlessScrollContainer {
++        IndicatorlessScrollContainer(rootView: AnyView(content()))
+     }
+ 
+-    func updateNSView(_ view: Container, context: Context) {
+-        view.host.rootView = content()
++    func updateNSView(_ view: IndicatorlessScrollContainer, context: Context) {
++        view.host.rootView = AnyView(content())
+         view.host.invalidateIntrinsicContentSize()
+         view.updateDocumentSize()
+     }
++}
+ 
+-    final class Container: NSScrollView {
+-        let host: NSHostingView<Content>
++// The AppKit host has a fixed view type across tool rail updates.
++final class IndicatorlessScrollContainer: NSScrollView {
++    let host: NSHostingView<AnyView>
+ 
+-        init(rootView: Content) {
+-            host = NSHostingView(rootView: rootView)
+-            super.init(frame: .zero)
+-            drawsBackground = false
+-            borderType = .noBorder
+-            hasVerticalScroller = false
+-            hasHorizontalScroller = false
+-            horizontalScrollElasticity = .none
+-            documentView = host
+-            updateDocumentSize()
+-        }
++    init(rootView: AnyView) {
++        host = NSHostingView(rootView: rootView)
++        super.init(frame: .zero)
++        drawsBackground = false
++        borderType = .noBorder
++        hasVerticalScroller = false
++        hasHorizontalScroller = false
++        horizontalScrollElasticity = .none
++        documentView = host
++        updateDocumentSize()
++    }
+ 
+-        required init?(coder: NSCoder) { nil }
++    required init?(coder: NSCoder) { nil }
+ 
+-        override func layout() {
+-            super.layout()
+-            updateDocumentSize()
+-        }
++    override func layout() {
++        super.layout()
++        updateDocumentSize()
++    }
+ 
+-        func updateDocumentSize() {
+-            let height = host.fittingSize.height
+-            // As wide as the scroll view, so contents of any width (one column of tools or two) fit it.
+-            let size = NSSize(width: contentView.bounds.width, height: height)
+-            if host.frame.size != size { host.setFrameSize(size) }
+-            verticalScrollElasticity = height > contentView.bounds.height + 1 ? .allowed : .none
+-        }
++    func updateDocumentSize() {
++        let height = host.fittingSize.height
++        // As wide as the scroll view, so contents of any width (one column of tools or two) fit it.
++        let size = NSSize(width: contentView.bounds.width, height: height)
++        if host.frame.size != size { host.setFrameSize(size) }
++        verticalScrollElasticity = height > contentView.bounds.height + 1 ? .allowed : .none
+     }
+ }

@@ -72,6 +72,20 @@ static inline void Host_DebugWrite(const char* msg)
 static std::atomic<int32_t> g_dbgUnloadDomainCount{0};
 
 #if defined(NETHOST_AVAILABLE)
+#if defined(__APPLE__)
+static std::filesystem::path ResolveBundledDotnetRoot()
+{
+    const auto resources = GameEngine::ApplicationPaths::GetBundleResourcesDirectory(
+        GameEngine::ApplicationPaths::GetExecutableDirectory());
+    if (resources.empty())
+        return {};
+
+    const auto root = resources / "Dotnet";
+    std::error_code error;
+    return std::filesystem::is_directory(root, error) ? root : std::filesystem::path{};
+}
+#endif
+
 static std::filesystem::path ResolveCoreBridgePath(const std::filesystem::path& preferred)
 {
     // The engine managed directory first, then the host's preferred path. Empty when neither exists.
@@ -1341,7 +1355,14 @@ bool CoreCLRHost::LoadHostfxr()
     char_t hostfxrPath[1024];
     size_t bufferSize = sizeof(hostfxrPath) / sizeof(char_t);
 
-    int result = get_hostfxr_path(hostfxrPath, &bufferSize, nullptr);
+    const get_hostfxr_parameters* discovery = nullptr;
+#if defined(__APPLE__)
+    const auto dotnetRoot = ResolveBundledDotnetRoot();
+    get_hostfxr_parameters bundledDiscovery{sizeof(get_hostfxr_parameters), nullptr, dotnetRoot.c_str()};
+    if (!dotnetRoot.empty())
+        discovery = &bundledDiscovery;
+#endif
+    int result = get_hostfxr_path(hostfxrPath, &bufferSize, discovery);
     if (result != 0)
     {
         Logger::Log::Error("Failed to get hostfxr path using nethost, error code: {}", result);
@@ -1371,7 +1392,12 @@ bool CoreCLRHost::LoadHostfxr()
     m_HostfxrLib = LoadNativeLibrary(hostfxrPath);
     if (!m_HostfxrLib)
     {
-        Logger::Log::Error("Failed to load hostfxr library");
+#if defined(PLATFORM_WINDOWS)
+        Logger::Log::Error("Failed to load hostfxr library (system error {})", GetLastError());
+#else
+        const char* error = dlerror();
+        Logger::Log::Error("Failed to load hostfxr library '{}': {}", hostfxrPath, error ? error : "unknown error");
+#endif
         return false;
     }
 
@@ -1444,19 +1470,19 @@ bool CoreCLRHost::InitializeHostfxr([[maybe_unused]] const std::filesystem::path
     }
     const auto configPath = actualConfigPath;
 
-    // Try null parameters first (hostfxr can resolve defaults)
-    int32 result = m_InitForConfig(configPath.c_str(), nullptr, &m_HostfxrContext);
-
-    if (result != 0 || !m_HostfxrContext)
+    const hostfxr_initialize_parameters* initialization = nullptr;
+#if defined(__APPLE__)
+    const auto dotnetRoot = ResolveBundledDotnetRoot();
+    hostfxr_initialize_parameters bundledInitialization{sizeof(hostfxr_initialize_parameters), nullptr, dotnetRoot.c_str()};
+    if (!dotnetRoot.empty())
+        initialization = &bundledInitialization;
+#endif
+    int32 result = m_InitForConfig(configPath.c_str(), initialization, &m_HostfxrContext);
+    if (!initialization && (result != 0 || !m_HostfxrContext))
     {
-        // Retry with explicit host_path
-        hostfxr_initialize_parameters params{};
-        params.size = sizeof(hostfxr_initialize_parameters);
-        params.host_path = nullptr;
-        params.dotnet_root = nullptr; // let hostfxr resolve using defaults/DOTNET_ROOT
-
+        hostfxr_initialize_parameters defaults{sizeof(hostfxr_initialize_parameters), nullptr, nullptr};
         m_HostfxrContext = nullptr;
-        result = m_InitForConfig(configPath.c_str(), &params, &m_HostfxrContext);
+        result = m_InitForConfig(configPath.c_str(), &defaults, &m_HostfxrContext);
     }
 
     if (result < 0)

@@ -1,0 +1,29 @@
+--- a/Editroom/App/SelfTest.swift
++++ b/Editroom/App/SelfTest.swift
+@@ -1681,9 +1681,12 @@
+             p.clips += [t1, t2]
+             // Sharp in the middle of each file, soft at the ends.
+             func analysis() -> ClipAnalysis {
+-                ClipAnalysis(duration: 10, created: nil, samples: stride(from: 0.0, through: 10, by: 0.25).map { t in
+-                    ClipAnalysis.Sample(time: t, luma: 0.45, sharpness: 400 - 30 * abs(t - 5) * abs(t - 5), motion: 0.01, color: 0.3, faces: 0)
+-                })
++                let samples = stride(from: 0.0, through: 10, by: 0.25).map { time in
++                    let distance = abs(time - 5)
++                    let sharpness = 400 - 30 * distance * distance
++                    return ClipAnalysis.Sample(time: time, luma: 0.45, sharpness: sharpness, motion: 0.01, color: 0.3, faces: 0)
++                }
++                return ClipAnalysis(duration: 10, created: nil, samples: samples)
+             }
+             let music = MusicAnalysis(duration: 60, bpm: 120, beats: stride(from: 0.0, to: 60, by: 0.5).map { $0 }, barPhase: 0,
+                                       energy: Array(repeating: 0.5, count: 120))
+--- a/Editroom/Engine/SceneTags.swift
++++ b/Editroom/Engine/SceneTags.swift
+@@ -321,7 +321,7 @@
+     /// Up to a dozen keywords for a frame from Apple's on-device model (macOS 27 with Apple Intelligence
+     /// that can see images); nil where it can't.
+     nonisolated static func describe(_ image: CGImage) async -> [String]? {
+-        #if canImport(FoundationModels)
++        #if compiler(>=6.4) && canImport(FoundationModels)
+         if #available(macOS 27.0, *) {
+             let model = SystemLanguageModel.default
+             guard model.isAvailable, model.capabilities.contains(.vision) else { return nil }

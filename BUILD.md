@@ -81,6 +81,21 @@ For the Xcode IDE, use `cmake --preset macos-arm64-local`, then `cmake --build -
 
 With Node.js and npm installed before configure, the optional MCP server is built with `cmake --build --preset macos-arm64-ninja --target McpServer`.
 
+#### macOS editor updates
+
+Release builds can enable **Check for Updates…** in the Lucia Engine application menu. Configure with `-DGE_ENABLE_EDITOR_UPDATES=ON` and `-DGE_SPARKLE_FRAMEWORK=/path/to/Sparkle.framework`. For a test feed, override `GE_EDITOR_UPDATE_FEED_URL` and `GE_EDITOR_UPDATE_PUBLIC_KEY`. Use the framework from an official Sparkle 2.10.1 or newer distribution. The updater checks for releases in the background and asks before installing.
+
+Publish a Developer ID-signed, notarized Editor bundle and keep its bundle ID and signing identity consistent across releases. Increase `VERSION` for each update so the next bundle has a higher `CFBundleVersion`. On the release-signing Mac, run `bin/generate_keys --account lucia-engine` from the Sparkle distribution. Use the public key it prints for `GE_EDITOR_UPDATE_PUBLIC_KEY` and keep the private key in the release signer’s Keychain. Run `bin/generate_appcast --account lucia-engine` on the release archive directory to sign the appcast and archive. Publish the appcast at a stable HTTPS URL and its archives at the HTTPS URLs listed in the feed. Verify with two staged versions using a test feed before updating the production feed. [Sparkle publishing guide](https://sparkle-project.org/documentation/publishing/)
+
+For a hardened Editor release with C# scripting, set `GE_EDITOR_DOTNET_ROOT`
+to a prepared .NET 10 runtime directory with `host/fxr` and
+`shared/Microsoft.NETCore.App`. Include the .NET license and third-party
+notices. The Editor uses this private runtime when present. Sign its native
+binaries with the Editor's Developer ID before sealing the bundle, then sign
+the Editor with `Apps/Editor/cmake/EditorCoreClr.entitlements` and hardened
+runtime enabled. The entitlement permits CoreCLR's JIT with library validation
+enabled.
+
 ### Linux
 
 Use the prerequisites below, including a C++20 compiler, CMake 3.25 or newer, Ninja, and the .NET 10 SDK. Ninja sets the configuration at configure time.

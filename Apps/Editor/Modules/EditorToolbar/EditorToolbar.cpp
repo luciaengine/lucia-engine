@@ -1,5 +1,8 @@
 #include "EditorToolbar/EditorToolbar.h"
 #include "EditorToolbar/EditorMenuBarBuilder.h"
+#if defined(GE_ENABLE_EDITOR_UPDATES)
+#include "EditorUpdates/EditorUpdatesMac.h"
+#endif
 #include "Core/Engine.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
 #include "Editor/Shortcuts/EditorShortcuts.h"
@@ -282,6 +285,9 @@ void EditorToolbar::Build(EditorApplication* app)
     builder.Build(
         items, [this, app](uint32_t editMenu) { FillEditMenu(app, editMenu); },
         [this](uint32_t windowMenu) { return FillWindowMenu(windowMenu); });
+#if defined(GE_ENABLE_EDITOR_UPDATES)
+    Editor::EditorUpdatesMac::AddMenuItem();
+#endif
 }
 
 void EditorToolbar::FillEditMenu(EditorApplication* app, uint32_t editMenu)

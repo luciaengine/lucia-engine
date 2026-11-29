@@ -155,17 +155,6 @@ void MediaWorkspacePanel::SetStatus(const std::string& status)
 void MediaWorkspacePanel::LoadWorkspace()
 {
     m_LoadAttempted = true;
-#if defined(__APPLE__)
-    if (m_Name == "Compositor")
-    {
-        if (__builtin_available(macOS 26.0, *)) {}
-        else
-        {
-            SetStatus("Compositor requires macOS 26 or later.");
-            return;
-        }
-    }
-#endif
     auto* assets = EngineCore::GetInstance().TryGetAssetManager();
     if (!assets)
     {

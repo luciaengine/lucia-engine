@@ -1962,6 +1962,8 @@ ge_add_engine_package_module(GePkgModule_UnityImportEditor
 #   Windows .rc file in EDITOR_RESOURCES still provides the executable icon.
 if(APPLE)
 	add_executable(Editor MACOSX_BUNDLE ${EDITOR_SOURCES} ${EDITOR_HEADERS} ${EDITOR_RESOURCES})
+	# Re-run the bundle signer when the sealed icon changes.
+	set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${EDITOR_MACOS_ICON}")
 else()
 	add_executable(Editor ${EDITOR_SOURCES} ${EDITOR_HEADERS} ${EDITOR_RESOURCES})
 endif()
@@ -2156,6 +2158,11 @@ set_target_properties(Editor PROPERTIES
 # (Platform/SpeechInput.h): macOS refuses microphone and speech recognition access to an app
 # whose Info.plist does not say why it asks.
 if(APPLE)
+	option(GE_ENABLE_EDITOR_UPDATES "Enable Sparkle updates in the macOS Editor bundle" OFF)
+	set(GE_EDITOR_UPDATE_PLIST "")
+	if(GE_ENABLE_EDITOR_UPDATES)
+		include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorUpdatesMac.cmake")
+	endif()
 	set_target_properties(Editor PROPERTIES
 	    MACOSX_BUNDLE TRUE
 	    MACOSX_BUNDLE_BUNDLE_NAME "Lucia Engine"
@@ -2998,6 +3005,31 @@ endif()
 # so the Editor can compile Player executables without access to the engine source tree.
 include(${CMAKE_SOURCE_DIR}/cmake/GameEngineSDK.cmake)
 ge_stage_engine_sdk(Editor "$<TARGET_FILE_DIR:Editor>/SDK")
+
+if(APPLE AND ENABLE_SCRIPTING)
+    set(GE_EDITOR_DOTNET_ROOT "" CACHE PATH "Prepared .NET runtime tree to include in Editor.app")
+    set(_dotnet_stage_input "${CMAKE_CURRENT_BINARY_DIR}/BundledEditorDotnet.txt")
+    file(CONFIGURE OUTPUT "${_dotnet_stage_input}" CONTENT "${GE_EDITOR_DOTNET_ROOT}\n")
+    set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${_dotnet_stage_input}")
+
+    set(_dotnet_destination "$<TARGET_BUNDLE_DIR:Editor>/Contents/Resources/Dotnet")
+    set(_dotnet_stage COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_dotnet_destination}")
+    if(GE_EDITOR_DOTNET_ROOT)
+        file(GLOB _dotnet_hostfxr "${GE_EDITOR_DOTNET_ROOT}/host/fxr/10.*/libhostfxr.dylib")
+        file(GLOB _dotnet_coreclr "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/10.*/libcoreclr.dylib")
+        if(NOT _dotnet_hostfxr OR NOT _dotnet_coreclr)
+            message(FATAL_ERROR "GE_EDITOR_DOTNET_ROOT must contain a complete .NET 10 host and runtime tree.")
+        endif()
+        file(GLOB_RECURSE _dotnet_files CONFIGURE_DEPENDS "${GE_EDITOR_DOTNET_ROOT}/*")
+        set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${_dotnet_files}")
+        list(APPEND _dotnet_stage COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${GE_EDITOR_DOTNET_ROOT}" "${_dotnet_destination}")
+    endif()
+    add_custom_command(TARGET Editor POST_BUILD
+        ${_dotnet_stage}
+        COMMENT "Staging the private .NET runtime for Editor.app"
+        VERBATIM)
+endif()
 
 # macOS: ensure the final on-disk Editor.app is codesigned *after* every
 # post-build mutation, including Engine SDK staging above and the engine_abi
