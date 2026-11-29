@@ -23,6 +23,19 @@ struct ForestStageCounts
     bool UsedForestHzb = false;
 };
 
+/// Session-only controls for packed forests in editor Scene Views.
+struct ForestStageControls
+{
+    bool MeshLods = true;
+    bool Impostors = true;
+    bool Hzb = true;
+    float LodBudgetPercent = 100.0f;
+    float DetailDistancePercent = 100.0f;
+};
+
+/// Apply changes to packed forest rendering without editing scene assets.
+void SetForestStageControls(RenderServices& services, const ForestStageControls& controls);
+
 /// Request throttled GPU counters for packed forests in Scene View.
 void EnableForestStageVisualization(RenderServices& services, bool enabled);
 

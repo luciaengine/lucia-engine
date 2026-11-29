@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Editor/RenderGraphTickRegistry.h"
+#include "Engine/Rendering/ForestStageVisualization.h"
 #include "UI/UIElement.h"
 #include "UI/ViewOverlay.h"
 
@@ -28,6 +29,7 @@ private:
     void TickBenchmark(uint64_t windowId, Rendering::RenderGraph::RGFrame& frame);
 
     const EditorContext& m_Context;
+    Engine::Renderer::ForestStageControls m_Controls;
     RenderGraphTickRegistry::Handle m_Tick = RenderGraphTickRegistry::kInvalidHandle;
     std::vector<View> m_Views;
     bool m_OwnsProfiling = false;

@@ -54,13 +54,17 @@ void EmitShadowCasters(const ShadowCasterSource& source, DepthEmitContext& conte
     const ForestPlacementView view = MakeForestStandView(*camera);
     const auto origin = Mathematics::WorldPosition::FromSector(cascades.RenderOriginSector, {});
     std::array<ForestPlacementView, kMaxDepthEmitCascades> cascadeViews{};
+    const auto* desc = services.Views().FindViewDesc(context.ViewId);
+    const float distance = session && feature && desc
+        ? session->DetailDistance * (feature->StageControls(desc->purpose).DetailDistancePercent / 100.0f)
+        : 0.0f;
     for (uint32 c = 0; c < cascades.Count; ++c)
-        cascadeViews[c] = {origin, cascades.Cascades[c].CasterPlanes, session ? session->DetailDistance : 0.0f};
+        cascadeViews[c] = {origin, cascades.Cascades[c].CasterPlanes, distance};
     const Material* material = nullptr;
     if (session && feature && !session->Refused)
     {
         const auto pages = session->Placements->GatherShadowPages(std::span(cascadeViews.data(), cascades.Count),
-                                                                  view.Eye, session->DetailDistance);
+                                                                  view.Eye, distance);
         if (feature->PlanShadowFrame(*session, context, view, pages) && session->Card && !session->Plan.ShadowDraws.empty())
             material = services.Materials().Registry().Find(session->Card->Material);
     }

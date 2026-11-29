@@ -29,8 +29,11 @@ class ClusterLODFeature final : public IRenderFeature
     /// the cap; forced LOD 0 and LOD selection off ignore it. Applies at the next Prepare.
     void SetTriangleBudget(uint64 triangles);
 
+    /// Pause fine geometry and restore the coarse meshes at the next Prepare.
+    void SetRuntimeEnabled(bool enabled);
     struct Activity
     {
+        bool Available = false;
         bool Enabled = false;
         uint64 SplitInstances = 0;
     };

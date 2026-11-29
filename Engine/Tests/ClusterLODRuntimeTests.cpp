@@ -1087,6 +1087,22 @@ TEST_F(ClusterLODRuntimeTest, ANearInstanceSplitsIntoThePartsOfItsCutAndEvictsIt
     EXPECT_EQ(CurrentHandle(), m_Coarse);
 }
 
+TEST_F(ClusterLODRuntimeTest, DisablingFineGeometryRestoresCoarseAndReenableSplitsAgain)
+{
+    m_Services.SetLODForceLevel(0);
+    ASSERT_NO_FATAL_FAILURE(PrepareUntilFine());
+    ASSERT_TRUE(IsEvicted(m_World, m_Entity));
+
+    m_Feature->SetRuntimeEnabled(false);
+    Prepare();
+    EXPECT_FALSE(IsEvicted(m_World, m_Entity));
+    EXPECT_EQ(CurrentHandle(), m_Coarse);
+
+    m_Feature->SetRuntimeEnabled(true);
+    ASSERT_NO_FATAL_FAILURE(PrepareUntilFine());
+    EXPECT_TRUE(IsEvicted(m_World, m_Entity));
+}
+
 TEST_F(ClusterLODRuntimeTest, CoarseOnlyDemandDoesNotOccupyTheBoundedFinePageDirectory)
 {
     m_Services.SetLODForceLevel(1);

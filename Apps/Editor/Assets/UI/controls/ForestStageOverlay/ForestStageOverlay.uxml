@@ -1,9 +1,32 @@
 <UIElement id="forest-stage-overlay" class="forest-stage-overlay hidden">
   <Label class="forest-stage-title" text="Forest Stages" />
+  <UIElement class="forest-stage-controls">
+    <UIElement class="forest-stage-control-row">
+      <Checkbox id="forest-mesh-lods" text="Mesh LODs" />
+      <Slider id="forest-mesh-budget" min="25" max="200" value="100" step="5" />
+      <Label id="forest-mesh-range-value" class="forest-stage-control-value" />
+    </UIElement>
+    <UIElement class="forest-stage-control-row">
+      <Checkbox id="forest-impostors" text="Impostors" />
+      <Slider id="forest-impostor-range" min="25" max="150" value="100" step="5" />
+      <Label id="forest-impostor-range-value" class="forest-stage-control-value" />
+    </UIElement>
+    <UIElement class="forest-stage-control-row">
+      <Checkbox id="forest-cluster" text="Cluster LOD" />
+      <Label id="forest-cluster-status" class="forest-stage-control-status" />
+    </UIElement>
+    <UIElement class="forest-stage-control-row">
+      <Checkbox id="forest-hlod" text="HLOD" />
+      <Label id="forest-hlod-status" class="forest-stage-control-status" />
+    </UIElement>
+    <UIElement class="forest-stage-control-row">
+      <Checkbox id="forest-hzb" text="Forest HZB" />
+      <Label id="forest-hzb-status" class="forest-stage-control-status" />
+    </UIElement>
+  </UIElement>
   <Label id="forest-stage-status" class="forest-stage-row" />
   <Label id="forest-stage-lods" class="forest-stage-row" />
   <Label id="forest-stage-instances" class="forest-stage-row" />
   <Label id="forest-stage-culled" class="forest-stage-row" />
-  <Label id="forest-stage-features" class="forest-stage-row" />
   <Label id="forest-stage-benchmark" class="forest-stage-row" />
 </UIElement>
