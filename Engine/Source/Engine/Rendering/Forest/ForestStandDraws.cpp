@@ -190,21 +190,11 @@ void EmitSectorRanges(StandEmitSource& stand, Rendering::RenderGraph::RGFrame& f
         emit(heads, *group);
 }
 
-// Draws the overview quads of the handoff band on the pixels that their trees leave. While the crossfade
-// variant warms, the quads join the full overview draws under their trees.
-void EmitStandFades(StandEmitSource& stand, ForwardEmitContext& ctx, const ForestStandDrawHeads& heads,
-                    std::span<const ForestStandFade> fades, std::vector<DrawSubCommand>& draws)
+// Emit overview quads on the pixels left by their trees, in either color or shadow space.
+template<typename Emit>
+void EmitStandFadeRanges(StandEmitSource& stand, Rendering::RenderGraph::RGFrame& frame, const ForestStandDrawHeads& heads,
+                         std::span<const ForestStandFade> fades, Emit emit)
 {
-    if (fades.empty())
-        return;
-    if ((!heads.SectorLocalMaterialIndex && heads.Color.Bindings.PushConstants.size() != sizeof(IdentityMeshDrawConstants)) ||
-        !WarmStandFadeVariant(ctx, heads.Color))
-    {
-        for (const ForestStandFade& fade : fades)
-            draws.push_back(fade.Range);
-        std::ranges::sort(draws, {}, &DrawSubCommand::FirstIndex);
-        return;
-    }
     using FadeEncoding = Rendering::GPUDrawStreamBuilder;
     struct FadeRanges
     {
@@ -230,24 +220,45 @@ void EmitStandFades(StandEmitSource& stand, ForwardEmitContext& ctx, const Fores
     {
         if (batch.Ranges.empty())
             continue;
-        auto* ranges = ctx.Frame->AllocatePassData<Vector<DrawSubCommand>>(std::move(batch.Ranges));
+        auto* ranges = frame.AllocatePassData<Vector<DrawSubCommand>>(std::move(batch.Ranges));
         ForestStandDrawHeads fading{};
         fading.Color = heads.Color;
         fading.Color.PassKeywords |= Rendering::MaterialKeyword::LodCrossfade;
         fading.SectorLocalMaterialIndex = heads.SectorLocalMaterialIndex;
         if (fading.SectorLocalMaterialIndex)
         {
-            EmitSectorRanges(stand, *ctx.Frame, fading, *ranges,
-                [&ctx](ForestStandDrawHeads& group, std::span<const DrawSubCommand> subDraws)
-                { EmitStandCommands(ctx, group, subDraws); }, batch.Code);
+            EmitSectorRanges(stand, frame, fading, *ranges, emit, batch.Code);
             continue;
         }
-        auto* constants = ctx.Frame->AllocatePassData<IdentityMeshDrawConstants>(0u);
+        auto* constants = frame.AllocatePassData<IdentityMeshDrawConstants>(0u);
         std::memcpy(constants, fading.Color.Bindings.PushConstants.data(), sizeof(*constants));
         constants->SectorAndFade = batch.Code;
         fading.Color.Bindings.PushConstants = std::as_bytes(std::span(constants, 1));
-        EmitStandCommands(ctx, fading, *ranges);
+        emit(fading, *ranges);
     }
+}
+
+void AddUnfadedOverview(std::vector<DrawSubCommand>& draws, std::span<const ForestStandFade> fades)
+{
+    for (const auto& fade : fades)
+        draws.push_back(fade.Range);
+    std::ranges::sort(draws, {}, &DrawSubCommand::FirstIndex);
+}
+
+void EmitStandFades(StandEmitSource& stand, ForwardEmitContext& ctx, const ForestStandDrawHeads& heads,
+                    std::span<const ForestStandFade> fades, std::vector<DrawSubCommand>& draws)
+{
+    if (fades.empty())
+        return;
+    if ((!heads.SectorLocalMaterialIndex && heads.Color.Bindings.PushConstants.size() != sizeof(IdentityMeshDrawConstants)) ||
+        !WarmStandFadeVariant(ctx, heads.Color))
+    {
+        AddUnfadedOverview(draws, fades);
+        return;
+    }
+    EmitStandFadeRanges(stand, *ctx.Frame, heads, fades,
+        [&ctx](ForestStandDrawHeads& group, std::span<const DrawSubCommand> subDraws)
+        { EmitStandCommands(ctx, group, subDraws); });
 }
 
 void EmitStand(StandEmitSource& stand, ForwardEmitContext& ctx)
@@ -400,19 +411,33 @@ ScopedSubscription RegisterForestStandMesh(
             if (!heads)
                 return;
             auto* draws = ctx.Frame->AllocatePassData<std::vector<DrawSubCommand>>();
-            stand->Placements->GatherShadowOverview(cascade, view, detailed, *draws);
-            if (draws->empty() || !ApplyStandIndexRange(heads->Color, *draws))
-                return;
+            std::vector<ForestStandFade> fades;
+            stand->Placements->GatherShadowOverview(cascade, view, detailed, *draws, &fades);
             const auto emit = [&ctx, cascade](ForestStandDrawHeads& group, std::span<const DrawSubCommand> ranges)
             {
                 group.Color.Producer = StandProducer();
                 group.Color.SubDraws = ranges;
                 ctx.Services->EmitCascadeDepthCommand(ctx.ViewId, cascade, group.Color);
             };
-            if (heads->SectorLocalMaterialIndex)
-                EmitSectorRanges(*stand, *ctx.Frame, *heads, *draws, emit);
-            else
-                emit(*heads, *draws);
+            if (!fades.empty())
+            {
+                const auto& color = heads->Color;
+                constexpr auto pass = DepthPassType::ShadowCascade;
+                const auto head = ChooseContributorDepthHead(*color.Material, pass, MaterialKeyword::LodCrossfade,
+                                                              color.VertexFlags, color.VertexFlags);
+                if (ctx.Services->Materials().Variants().WarmCascadeVariant(*color.Material, head.VertexFlags,
+                        PrimitiveTopology::TriangleList, head.Head.Keywords, ctx.Services->GetFrontFace()))
+                    EmitStandFadeRanges(*stand, *ctx.Frame, *heads, fades, emit);
+                else
+                    AddUnfadedOverview(*draws, fades);
+            }
+            if (!draws->empty() && ApplyStandIndexRange(heads->Color, *draws))
+            {
+                if (heads->SectorLocalMaterialIndex)
+                    EmitSectorRanges(*stand, *ctx.Frame, *heads, *draws, emit);
+                else
+                    emit(*heads, *draws);
+            }
         });
     return RegisterForwardStand(services, stand);
 }

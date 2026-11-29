@@ -166,6 +166,14 @@ ContributorDepthHead ChooseContributorDepthHead(const Material& material, DepthP
     ContributorDepthHead head{};
     head.Head = ChooseDepthHeadPipeline(passKeywords, passType, alphaTest, vertexModified,
                                         /*sharedDepthOffered=*/false, WritesReliefDepth(materialKeywords));
+    // A contributor supplies its own per-instance fade and matching geometry.
+    // Unlike GPUScene tails, it can partition the shadow map between casters.
+    if (passType == DepthPassType::ShadowCascade &&
+        Rendering::HasKeyword(passKeywords, Rendering::MaterialKeyword::LodCrossfade))
+    {
+        head.Head.Keywords |= Rendering::MaterialKeyword::DepthOnlyFragment;
+        head.Head.ComposesFragment = true;
+    }
     head.VertexFlags = DepthHeadVertexFlags(depthVertexFlags, colorPassVertexFlags, vertexModified,
                                             DepthPassReadsVertexColor(passType, material.GetAlphaMode()),
                                             head.Head.Keywords);

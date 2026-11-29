@@ -90,7 +90,9 @@ struct ForestPlacementSession
     std::optional<uint64> DetailPlanEpoch;
     Rendering::ViewPurpose DetailPlanView = Rendering::ViewPurpose::EditorScene;
     std::vector<ForestPlacementGpuPage> Pages;
+    std::vector<uint32> CardFades;
     std::vector<ForestDetailDraw> CascadeDraws;
+    std::vector<ForestDetailDraw> ArchiveShadowDraws;
     // The frame that the session declared into, until that frame submits or aborts.
     Rendering::RenderGraph::RGFrameStamp Declared;
     // The frame and the view that Plan is for. The first emit of a frame plans; the later emits
@@ -110,6 +112,7 @@ struct ForestPlacementSession
     bool EmittedNearMeshes = false;
     bool EmittedShadows = false;
     bool EmittedNearShadows = false;
+    bool EmittedShadowFade = false;
     // The card reaches past the archive's bound radius: the session draws the overview only and streams nothing.
     // A reset keeps it, because the card and the archive stay the same.
     bool Refused = false;

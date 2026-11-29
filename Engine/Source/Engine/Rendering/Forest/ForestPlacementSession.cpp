@@ -124,12 +124,15 @@ bool ForestPlacementSession::EnsureArchiveCards(IDevice& device)
     }
     if (!ArchiveRead.IsValid())
     {
+        auto& engine = EngineCore::GetInstance();
+        if (!engine.IsInitialized())
+            return false;
         if (!ArchiveCull.Initialize(device, false))
         {
             ArchiveCardsUnavailable = true;
             return false;
         }
-        ArchiveRead = EngineCore::GetInstance().GetJobSystem().Submit([placements = Placements, max = first->Offset + bytes]
+        ArchiveRead = engine.GetJobSystem().Submit([placements = Placements, max = first->Offset + bytes]
         {
             const auto& store = placements->Store();
             auto file = std::make_shared<ByteBuffer>();

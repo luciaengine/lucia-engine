@@ -88,10 +88,12 @@ bool BuildForestPlacementGpuInputs(const ForestPlacementRuntime& runtime, std::s
     const ForestPlacementGpuViewSource& source, uint32 slotCount, float rootRadius,
     const Mathematics::Vector4& atlasBounds, ForestPlacementGpuView& view,
     std::vector<ForestPlacementGpuPage>& pages, std::span<const ForestMeshOwnedPlacement> meshOwned,
-    bool archiveAddressed)
+    bool archiveAddressed, std::vector<uint32>* cardFades)
 {
     constexpr uint32 kSlotSize = PageStreaming::PackedPlacementStore::kPlacementsPerPage;
     pages.clear();
+    if (cardFades)
+        cardFades->clear();
     if (draws.size() > slotCount || !std::isfinite(rootRadius) || rootRadius <= 0)
         return false;
 
@@ -142,7 +144,20 @@ bool BuildForestPlacementGpuInputs(const ForestPlacementRuntime& runtime, std::s
             owner.LocalPlacement >= found->PlacementCount)
             continue;
         auto& page = pages[static_cast<size_t>(found - draws.begin())];
-        page.MeshOwned[owner.LocalPlacement / 32] |= 1u << (owner.LocalPlacement % 32);
+        if (owner.MeshWeight < 1.0f && cardFades)
+        {
+            // The last mask word is unused by the 144 placements. Store the
+            // start of this page's sparse fade block plus one (zero is absent).
+            auto& offset = page.MeshOwned.back();
+            if (offset == 0)
+            {
+                offset = static_cast<uint32>(cardFades->size()) + 1;
+                cardFades->resize(cardFades->size() + found->PlacementCount);
+            }
+            (*cardFades)[offset - 1 + owner.LocalPlacement] = ForestHandoffFadeCode(owner.MeshWeight, true);
+        }
+        else
+            page.MeshOwned[owner.LocalPlacement / 32] |= 1u << (owner.LocalPlacement % 32);
     }
     view.ViewProjectionRelative = source.ViewProjectionRelative;
     view.EyeRelativeAndRadius = {source.EyeRelative, rootRadius};

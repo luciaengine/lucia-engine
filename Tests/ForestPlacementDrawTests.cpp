@@ -36,6 +36,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -175,6 +176,28 @@ TEST_F(ForestPlacementDrawTest, DeformationWidensTheNearMeshFrustumWithoutMoving
     CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
     ASSERT_EQ(candidates.size(), 1u);
     const float restCoverage = candidates.front().Coverage;
+
+    // The archive fixture's zero-yaw tree switches before the nominal distance.
+    const float treeDistance = static_cast<float>(std::sqrt(candidates.front().DistanceSquared));
+    near.MeshPreferenceDistance = treeDistance * 1.05f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    EXPECT_TRUE(candidates.empty());
+    near.MeshPreferenceDistance = treeDistance * 1.20f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    ASSERT_EQ(candidates.size(), 1u);
+    near.Crossfade = true;
+    near.MeshPreferenceDistance = treeDistance / 0.88f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    ASSERT_EQ(candidates.size(), 1u);
+    EXPECT_NEAR(candidates.front().MeshWeight, 0.5f, 0.001f);
+    const auto packed = PackForestMeshTransform(candidates.front());
+    ASSERT_TRUE(packed);
+    EXPECT_EQ(packed->FadeCode, ForestHandoffFadeCode(candidates.front().MeshWeight, false));
+    near.MeshPreferenceDistance = treeDistance * 0.99f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    EXPECT_TRUE(candidates.empty());
+    near.Crossfade = false;
+    near.MeshPreferenceDistance = 0.0f;
 
     // Outside the rest sphere even with the shared 1.5x draw guard band.
     near.PlacementView.EyeRelativePlanes[0] = {1, 0, 0, -3.7f};
@@ -791,6 +814,18 @@ TEST_F(ForestPlacementDrawTest, SuppressesOnlyCardsOwnedByTheMatchingMeshSubmiss
     ASSERT_EQ(pages.size(), 1u);
     constexpr std::array<uint32, 8> mask{0x80000001u, 1u, 0u, 0x80000000u, 0x8001u, 0u, 0u, 0u};
     EXPECT_EQ(pages.front().MeshOwned, mask);
+
+    auto fadingClaims = claims;
+    fadingClaims[2].MeshWeight = 0.5f;
+    fadingClaims[6].MeshWeight = 0.5f; // A stale ticket cannot affect this card.
+    std::vector<uint32> cardFades;
+    ASSERT_TRUE(BuildForestPlacementGpuInputs(*runtime, plan.DetailedDraws,
+        *MakeForestPlacementGpuViewSource(camera), 1, 15.0f, {0, 7, 0, 8}, gpu, pages, fadingClaims, false, &cardFades));
+    EXPECT_EQ(pages.front().MeshOwned[1], 0u);
+    EXPECT_EQ(pages.front().MeshOwned.back(), 1u);
+    ASSERT_EQ(cardFades.size(), all.size());
+    EXPECT_EQ(cardFades[32], ForestHandoffFadeCode(0.5f, true));
+    EXPECT_EQ(cardFades[1], 0u);
 
     ASSERT_TRUE(BuildForestPlacementGpuInputs(*runtime, plan.DetailedDraws,
         *MakeForestPlacementGpuViewSource(camera), 1, 15.0f, {0, 7, 0, 8}, gpu, pages));

@@ -21,6 +21,7 @@ struct ForestNearMeshCandidate
     float Scale;
     double DistanceSquared;
     float Coverage = 0.0f;
+    float MeshWeight = 1.0f;
 };
 
 // Matches ForestMeshTransform in instance_io.glsl.
@@ -30,8 +31,10 @@ struct alignas(16) ForestMeshTransform
     float YawSin;
     float YawCos;
     uint32 SectorPacked[2];
+    uint32 FadeCode;
+    uint32 Padding[3];
 };
-static_assert(sizeof(ForestMeshTransform) == 32);
+static_assert(sizeof(ForestMeshTransform) == 48);
 static_assert(offsetof(ForestMeshTransform, YawSin) == 16);
 static_assert(offsetof(ForestMeshTransform, SectorPacked) == 24);
 
@@ -47,6 +50,7 @@ struct ForestNearMeshView
     bool Orthographic = false;
     /// A positive distance places meshes before the impostor band, subject to the mesh budget.
     float MeshPreferenceDistance = 0.0f;
+    bool Crossfade = false;
 };
 
 // Exclusive card-entry boundary for this part in model-sphere coverage space.

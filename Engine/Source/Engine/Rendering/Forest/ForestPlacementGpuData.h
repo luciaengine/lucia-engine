@@ -17,7 +17,8 @@ struct alignas(16) ForestPlacementGpuPage
     std::array<uint32, 4> Range; // First slot, count, roots fully inside the frustum, handoff fade code.
     Mathematics::Vector4 OriginRelative;
     // One bit per page-local placement. Only a mesh already submitted for this
-    // view can claim a bit. The shader reads five of these eight words.
+    // view can claim a bit. The shader reads five words as a mask and
+    // the final word as a one-based offset into the optional card fades.
     std::array<uint32, 8> MeshOwned;
     Mathematics::Vector4 BoundsMinRelative;
     Mathematics::Vector4 BoundsMaxRelative;
@@ -34,7 +35,14 @@ struct ForestMeshOwnedPlacement
 {
     ForestPageTicket Ticket;
     uint32 LocalPlacement;
-    auto operator<=>(const ForestMeshOwnedPlacement&) const = default;
+    float MeshWeight = 1.0f;
+    auto operator<=>(const ForestMeshOwnedPlacement& other) const
+    {
+        if (auto order = Ticket <=> other.Ticket; order != 0)
+            return order;
+        return LocalPlacement <=> other.LocalPlacement;
+    }
+    bool operator==(const ForestMeshOwnedPlacement& other) const { return (*this <=> other) == 0; }
 };
 
 struct alignas(16) ForestPlacementGpuView
@@ -113,6 +121,6 @@ bool BuildForestPlacementGpuInputs(const ForestPlacementRuntime& runtime, std::s
     const ForestPlacementGpuViewSource& source, uint32 slotCount, float rootRadius,
     const Mathematics::Vector4& atlasBounds, ForestPlacementGpuView& view,
     std::vector<ForestPlacementGpuPage>& pages, std::span<const ForestMeshOwnedPlacement> meshOwned = {},
-    bool archiveAddressed = false);
+    bool archiveAddressed = false, std::vector<uint32>* cardFades = nullptr);
 
 } // namespace GameEngine::Engine::Renderer

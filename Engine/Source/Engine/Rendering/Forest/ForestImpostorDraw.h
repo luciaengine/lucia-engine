@@ -26,14 +26,14 @@ struct ForestSplatGeometry
 /// color pass. cardIndices holds the indices 0 through 5; its owner keeps it alive.
 bool EmitForestImpostorDraw(const ForwardEmitContext& context,
     const ForestPlacementCull::DrawBuffers& buffers, Rendering::BufferHandle cardIndices,
-    const ImpostorFoliageSway& sway, DrawCommand color);
+    const ImpostorFoliageSway& sway, DrawCommand color, bool singleQuad, const Mathematics::Vector2& distanceGrowth);
 
 /// Emits the cards of the culled placements into sun cascade `cascade` of the context's view, facing
 /// the light, with the packed card material in card.Material. Call only from a depth producer that
 /// received DepthEmitContext::Cascades.
 bool EmitForestImpostorShadowDraw(const DepthEmitContext& context, uint32 cascade,
     const ForestPlacementCull::DrawBuffers& buffers, Rendering::BufferHandle cardIndices,
-    const ImpostorFoliageSway& sway, DrawCommand card);
+    const ImpostorFoliageSway& sway, DrawCommand card, bool singleQuad = false);
 
 /// What a color card faces (forestCard.viewer in forest_impostor.glsl): the camera eye relative to
 /// the render origin, with w = 1.
