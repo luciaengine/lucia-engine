@@ -137,7 +137,7 @@ layout(std430, set = 0, binding = 3) GE_COHERENT buffer TerrainGrassIndirectArgs
     uint FittedRangeScaleBits;
     uint Capacity;
     uint CellsPlaced;
-    uint _CounterPad1;
+    uint FittedDensityScaleBits;
     uint _CounterPad2;
 } Args;
 
@@ -159,6 +159,7 @@ layout(std140, set = 0, binding = 6) uniform GrassPlaceParamsBuffer
     vec2 FloorThinning;
     float BladeReach; // read by the classify kernel
     float MaxBladeHeight; // read by the classify kernel
+    uint PreserveRange;
 } Place;
 
 shared uint sRingCells[kGrassMaxRings];
@@ -185,14 +186,22 @@ float floorThinningCameraHeight()
 // and the slot hand-out needs no runtime clamp.
 uint ringSlotBound(uint ring, float scale)
 {
-    float range = (Place.Bounds.w - kGrassCellSize) * scale;
+    bool preserveRange = Place.PreserveRange != 0u;
+    float range = (Place.Bounds.w - kGrassCellSize) * (preserveRange ? 1.0 : scale);
     float distanceToRing = float(ring) * kGrassCellSize;
-    float wanted = GrassSlotsWantedForCell(Place.Summary.x, range, Place.Summary.y, distanceToRing);
-    float floorShare = GrassFloorThinningRingFactor(wanted / kGrassCellArea, Place.FloorThinning.x, Place.Summary.z,
+    float density = Place.Summary.x;
+    if (preserveRange)
+        density *= GrassBudgetDensityShare(scale, distanceToRing);
+    float wanted = GrassSlotsWantedForCell(density, range, Place.Summary.y, distanceToRing);
+    float floorShare = GrassFloorThinningRingFactor(wanted / kGrassCellArea, Place.FloorThinning.x, max(0.0, Place.Summary.z),
                                                     Place.Summary.w, distanceToRing, floorThinningCameraHeight(),
                                                     floorThinningPixelsPerMeter());
-    wanted *= GrassFarThinningKeptShare(floorShare, Place.FloorThinning.y);
-    return GrassSlotsToIterate(wanted);
+    if (!preserveRange)
+        wanted *= GrassFarThinningKeptShare(floorShare, Place.FloorThinning.y);
+    // Mixed cells round separate blade and card counts. A negative minimum width marks a
+    // mixed row, disables floor-band thinning in this bound, and reserves for both roundups.
+    return min(GrassSlotsToIterate(wanted) + uint(Place.Summary.z < 0.0 && wanted > 0.0),
+               kGrassMaxSlotsPerCell);
 }
 
 // Slots the whole visible window would reserve at this radius scale. Uniform across the workgroup.
@@ -224,7 +233,7 @@ uint reservedAtScale(float scale, uint lane)
 // storage pointer live across the merge the inliner builds for it, and naga has to spill such a
 // value into a local it cannot type — the WGSL arm stops translating.
 uint cellSlots(uint cell, int span, float fittedScale, uint terrainIdx, out float slotsWanted,
-               out uint lod)
+               out float cardSlotsWanted, out uint lod)
 {
     int ix = int(cell % uint(span));
     int iz = int(cell / uint(span));
@@ -237,7 +246,10 @@ uint cellSlots(uint cell, int span, float fittedScale, uint terrainIdx, out floa
     TerrainParamsEntry tp = terrains[terrainIdx];
     bool textureGrass = (tp.GrassEnabled & 4u) != 0u;
     float nearDensity = textureGrass ? tp.GrassTextureCardsPerSquareMeter : tp.GrassDensity;
-    float range = max(tp.GrassRange, 0.0) * Place.CameraPos.w * fittedScale;
+    bool preserveRange = Place.PreserveRange != 0u;
+    float range = max(tp.GrassRange, 0.0) * Place.CameraPos.w * (preserveRange ? 1.0 : fittedScale);
+    float densityShare = preserveRange ? GrassBudgetDensityShare(fittedScale, distanceToCamera) : 1.0;
+    nearDensity *= densityShare;
     slotsWanted = GrassSlotsWantedForCell(nearDensity, range, tp.GrassDensityFalloff,
                                           distanceToCamera);
     // The kept slots are a prefix of the Halton order, and the slots above leave by the growth ramp.
@@ -253,8 +265,18 @@ uint cellSlots(uint cell, int span, float fittedScale, uint terrainIdx, out floa
                                                     distanceToCamera, depthAtEyeHeight, forward.y, Place.CameraPos.y,
                                                     cellGroundY, groundUnderCameraY, floorThinningPixelsPerMeter());
     slotsWanted *= GrassFarThinningKeptShare(floorShare, Place.FloorThinning.y);
+    bool addCards = (tp.GrassEnabled & kGrassBitAddCards) != 0u;
+    cardSlotsWanted = addCards
+        ? GrassSlotsWantedForCell(tp.GrassTextureCardsPerSquareMeter * densityShare, range, tp.GrassDensityFalloff, distanceToCamera)
+        : 0.0;
+    if ((tp.GrassEnabled & kGrassBitPreserveCoverage) != 0u)
+    {
+        float keep = GrassCoverageKeptShare(distanceToCamera, range);
+        slotsWanted *= keep;
+        cardSlotsWanted *= keep;
+    }
     lod = distanceToCamera < Place.Bounds.z ? 0u : 1u;
-    return GrassSlotsToIterate(slotsWanted);
+    return min(GrassSlotsToIterate(slotsWanted) + GrassSlotsToIterate(cardSlotsWanted), kGrassMaxSlotsPerCell);
 }
 
 void main()
@@ -306,7 +328,8 @@ void main()
     uint wantedAtFullRange = reservedAtScale(1.0, lane);
     float lo = 0.0;
     float hi = 1.0;
-    for (uint step = 0u; step < kGrassFitRefineSteps; ++step)
+    uint refineSteps = Place.PreserveRange != 0u ? 18u : kGrassFitRefineSteps;
+    for (uint step = 0u; step < refineSteps; ++step)
     {
         float mid = (lo + hi) * 0.5;
         if (reservedAtScale(mid, lane) <= capacity)
@@ -339,15 +362,17 @@ void main()
         uint packed = CellPlan.Cells[cell].LodAndTerrain;
         uint terrainIdx = packed & kGrassCellTerrainMask;
         float slotsWanted = 0.0;
+        float cardSlotsWanted = 0.0;
         uint lod = 0u;
         uint slots = 0u;
         if ((packed & kGrassCellValidBit) != 0u)
-            slots = cellSlots(cell, span, fittedScale, terrainIdx, slotsWanted, lod);
+            slots = cellSlots(cell, span, fittedScale, terrainIdx, slotsWanted, cardSlotsWanted, lod);
         // Written for EVERY cell of the window, not only the admitted ones: this buffer persists
         // across frames, so a cell that stops being admitted must be told so rather than left
         // holding the slot count and base it had when it last was.
         CellPlan.Cells[cell].Slots = slots;
         CellPlan.Cells[cell].SlotsWantedBits = floatBitsToUint(slotsWanted);
+        CellPlan.Cells[cell].CardSlotsWantedBits = floatBitsToUint(cardSlotsWanted);
         CellPlan.Cells[cell].LodAndTerrain =
             slots > 0u ? (kGrassCellValidBit | (lod << kGrassCellLodShift) | terrainIdx) : 0u;
         if (slots > 0u)
@@ -409,6 +434,8 @@ void main()
         // Zeroed here rather than by a CPU fill: the emit kernel accumulates into it immediately
         // after this dispatch, and the plan already owns every other counter in the block.
         Args.AcceptedBlades = 0u;
-        Args.FittedRangeScaleBits = floatBitsToUint(fittedScale);
+        bool preserveRange = Place.PreserveRange != 0u;
+        Args.FittedRangeScaleBits = floatBitsToUint(preserveRange ? 1.0 : fittedScale);
+        Args.FittedDensityScaleBits = floatBitsToUint(preserveRange ? fittedScale : 1.0);
     }
 }

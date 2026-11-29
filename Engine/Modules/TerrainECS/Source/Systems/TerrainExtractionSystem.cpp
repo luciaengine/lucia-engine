@@ -189,7 +189,7 @@ void ApplyGrassTextureParams(Terrain::TerrainGPUParams& params,
     if (!grass)
         return;
 
-    if (grass->TextureGrass)
+    if ((params.GrassEnabled & (Terrain::kTerrainGrassBitTextureCard | Terrain::kTerrainGrassBitAddCards)) != 0u)
     {
         params.GrassAlbedoBindless = ResolveTerrainTextureBindless(renderServices, grass->AlbedoTextureAssetGuid.ToGuid());
         params.GrassAlphaBindless = ResolveTerrainTextureBindless(renderServices, grass->AlphaTextureAssetGuid.ToGuid());

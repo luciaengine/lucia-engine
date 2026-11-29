@@ -115,6 +115,7 @@ layout(std140, set = 0, binding = 6) uniform GrassPlaceParamsBuffer
     vec2 FloorThinning; // read by the plan kernel
     float BladeReach;   // meters: the farthest any blade vertex lies from its root; this kernel reads it
     float MaxBladeHeight; // meters: the tallest authored blade; this kernel reads it
+    uint PreserveRange;
 } Place;
 
 #include "TerrainGrass/grass_ground_height.glsl"
@@ -229,9 +230,13 @@ void main()
         // surprising one inside the histogram instead of corrupting a neighboring ring.
         uint ring = uint(clamp(floor(distanceToCamera / kGrassCellSize), 0.0,
                                float(kGrassMaxRings - 1u)));
-        atomicAdd(CellPlan.RingCells[ring], 1u);
         float centerY = groundYAt(terrainIdx, cellMin + vec2(kGrassCellSize * 0.5));
-        if (!cellOutsideFrustum(terrainIdx, cellMin, cellMax, centerY))
+        bool visible = !cellOutsideFrustum(terrainIdx, cellMin, cellMax, centerY);
+        // The density-only fit keeps its radius and spends the pool where blades can actually
+        // draw. The legacy radius fit still counts the whole band to keep an even field edge.
+        if (visible || Place.PreserveRange == 0u)
+            atomicAdd(CellPlan.RingCells[ring], 1u);
+        if (visible)
         {
             packed = kGrassCellValidBit | uint(terrainIdx);
             // The plan reads this before it writes the cell's unrounded slot count here.

@@ -19,6 +19,10 @@ inline uint32 TerrainGrassAuthoredBits(const Components::TerrainGrass* grass)
         | (grass->UseSplatRootColor ? Terrain::kTerrainGrassBitSplatRootColor : 0u)
         | (grass->RootColor == Components::kTerrainGrassAutoRootColor ? Terrain::kTerrainGrassBitAutoRootColor : 0u)
         | (grass->TextureGrass ? Terrain::kTerrainGrassBitTextureCard : 0u)
+        | (!grass->TextureGrass && grass->AddTextureCards && grass->TextureCardsPerSquareMeter > 0.0f
+           && grass->TextureSize > 0.0f && !grass->AlbedoTextureAssetGuid.ToGuid().IsNull()
+               ? Terrain::kTerrainGrassBitAddCards : 0u)
+        | (grass->PreserveCoverage ? Terrain::kTerrainGrassBitPreserveCoverage : 0u)
         | (grass->RenderMode == Components::TerrainGrassRenderMode::Blend ? Terrain::kTerrainGrassBitBlendMode : 0u);
 }
 

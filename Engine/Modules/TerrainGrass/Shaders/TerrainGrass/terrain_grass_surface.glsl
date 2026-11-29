@@ -630,7 +630,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // nothing. Fading a blade out while still rasterising and blending it is the overdraw the
     // placement rework exists to remove.
     float farLodTerm = GrassUnpackFarLod(sIn.custom0.x);
-    float tint = sIn.custom0.y;
+    bool addCard = sIn.custom0.y < 0.0;
+    float tint = addCard ? -1.0 - sIn.custom0.y : sIn.custom0.y;
     float gust = GrassUnpackGust(sIn.custom0.x);
     // The ground's own normal at the blade's FOOT, carried from the vertex stage.
     vec3 terrainNormal = GrassUnpackTerrainNormal(sIn.custom0.z);
@@ -678,8 +679,11 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     const vec2 bladeDdx = vec2(0.0);
     const vec2 bladeDdy = vec2(0.0);
 #endif
+    bool textureGrass = addCard || (tp.GrassEnabled & 4u) != 0u;
+    if (addCard)
+        col = vec3(1.0);
     float textureAlpha = 1.0;
-    if (tp.GrassAlbedoBindless != 0u)
+    if (textureGrass && tp.GrassAlbedoBindless != 0u)
     {
 #if defined(GE_COMPAT_PROFILE)
         vec4 texel =
@@ -690,7 +694,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         col *= texel.rgb;
         textureAlpha *= clamp(texel.a, 0.0, 1.0);
     }
-    if (tp.GrassAlphaBindless != 0u)
+    if (textureGrass && tp.GrassAlphaBindless != 0u)
     {
 #if defined(GE_COMPAT_PROFILE)
         float alpha =
@@ -713,8 +717,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // active grass row carries soft alpha, which leaves textureAlpha at 1.0, and a cutoff clamped
     // to [0,1] can never exceed it. Branching around a kill does not buy early-Z back; not
     // compiling it does.
-    bool textureGrass = (tp.GrassEnabled & 4u) != 0u;
-    if (textureGrass && textureAlpha < clamp(tp.GrassAlphaCutoff, 0.0, 1.0))
+    float cutoff = clamp(tp.GrassAlphaCutoff, 0.0, 1.0);
+    if ((tp.GrassEnabled & 64u) != 0u)
+        cutoff *= mix(1.0, 0.72, smoothstep(0.3, 0.9, farLod));
+    if (textureGrass && textureAlpha < cutoff)
         discard;
 #endif
 
@@ -728,7 +734,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float viewFacing = abs(dot(normalize(sIn.normalWS), normalize(sIn.viewDirWS)));
     float fresnelTips = pow(clamp(1.0 - viewFacing, 0.0, 1.0), 2.2);
     vec3 lodColor = mix(groundedEnd, tip, smoothstep(0.08, 0.92, fresnelTips));
-    col = mix(col, lodColor, smoothstep(0.15, 0.85, farLod) * 0.85);
+    col = mix(col, lodColor, smoothstep(0.15, 0.85, farLod) * (addCard ? 0.45 : 0.85));
     // Hue jitter, at two granularities from ONE authored amount: per-clump moves whole tufts
     // apart, per-blade breaks up the inside of one. Both rotate about the achromatic axis, so they
     // change WHICH green a blade is without changing how bright it is — the value-only spread the

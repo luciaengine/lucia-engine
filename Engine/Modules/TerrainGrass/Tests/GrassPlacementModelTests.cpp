@@ -487,6 +487,93 @@ TEST(GrassPlacementModel, FloorThinningReadsTheValleyCellsOwnGround)
     EXPECT_EQ(overHill, overValley);
 }
 
+TEST(GrassPlacementModel, PreserveCoverageFitsDensityWithoutMovingTheGeometryEdge)
+{
+    GrassPlacementParams params;
+    params.FarRadius = 2000.0f;
+    params.NearDensity = 7.0f;
+    const auto meadow = GrassFitPlacementToBudget(params, 524288u, true);
+    params.NearDensity = 152.0f;
+    const auto denseMeadow = GrassFitPlacementToBudget(params, 524288u, true);
+    EXPECT_FLOAT_EQ(meadow.Params.FarRadius, kGrassMaxCellHalfSpan * kGrassCellSize);
+    EXPECT_FLOAT_EQ(denseMeadow.Params.FarRadius, meadow.Params.FarRadius);
+    EXPECT_EQ(denseMeadow.CellCount, meadow.CellCount);
+    EXPECT_LT(GrassFitPlacementToBudget(params, 524288u).Params.FarRadius, denseMeadow.Params.FarRadius);
+
+    using GrassFloorThinningShader::GrassBudgetDensityShare;
+    EXPECT_FLOAT_EQ(GrassBudgetDensityShare(1.0f, 1000.0f), 1.0f);
+    EXPECT_FLOAT_EQ(GrassBudgetDensityShare(0.0f, 0.0f), 0.0f);
+    EXPECT_GT(GrassBudgetDensityShare(0.1f, 0.0f), GrassBudgetDensityShare(0.1f, 32.0f));
+    EXPECT_GT(GrassBudgetDensityShare(0.1f, 32.0f), GrassBudgetDensityShare(0.1f, 1000.0f));
+    EXPECT_GT(GrassBudgetDensityShare(0.2f, 1000.0f), GrassBudgetDensityShare(0.1f, 1000.0f));
+}
+
+TEST(GrassPlacementModel, BudgetThinningPreservesForegroundUnderHighPressure)
+{
+    using GrassFloorThinningShader::GrassBudgetDensityShare;
+    constexpr float budgetScale = 0.004f;
+    EXPECT_GT(GrassBudgetDensityShare(budgetScale, 12.0f), 0.95f);
+    EXPECT_FLOAT_EQ(GrassBudgetDensityShare(budgetScale, 0.0f),
+                    GrassBudgetDensityShare(budgetScale, 12.0f));
+    EXPECT_GT(GrassBudgetDensityShare(budgetScale, 32.0f), 0.70f);
+    EXPECT_LT(GrassBudgetDensityShare(budgetScale, 32.0f), 0.80f);
+    EXPECT_GT(GrassBudgetDensityShare(budgetScale, 48.0f), GrassBudgetDensityShare(budgetScale, 100.0f));
+    EXPECT_GT(GrassBudgetDensityShare(budgetScale, 100.0f), 0.035f);
+    EXPECT_FLOAT_EQ(GrassBudgetDensityShare(budgetScale, 220.0f), budgetScale);
+    EXPECT_FLOAT_EQ(GrassBudgetDensityShare(budgetScale, 1000.0f), budgetScale);
+
+    // The ring's inner edge has to bound every cell farther out in that ring.
+    float previous = 1.0f;
+    for (int distance = 0; distance <= 220; ++distance)
+    {
+        const float share = GrassBudgetDensityShare(budgetScale, static_cast<float>(distance));
+        EXPECT_LE(share, previous);
+        previous = share;
+    }
+}
+
+TEST(GrassPlacementModel, FractionalBudgetKeepsSomeFullSizePlantsAtVeryLowDensity)
+{
+    using GrassFloorThinningShader::GrassBudgetFractionalGrowth;
+    constexpr float sparseFlowerCount = 0.019f;
+    EXPECT_FLOAT_EQ(GrassBudgetFractionalGrowth(sparseFlowerCount, 0.01f), 1.0f);
+    EXPECT_FLOAT_EQ(GrassBudgetFractionalGrowth(sparseFlowerCount, 0.02f), 0.0f);
+    EXPECT_GT(GrassBudgetFractionalGrowth(sparseFlowerCount, 0.018f), 0.0f);
+    EXPECT_FLOAT_EQ(GrassBudgetFractionalGrowth(1.0f, 0.999f), 1.0f);
+}
+
+TEST(GrassPlacementModel, ExtraCoverageGrowthIncreasesWithDistanceAndFitsCellCulling)
+{
+    using GrassFloorThinningShader::GrassCoveragePlantScale;
+    EXPECT_FLOAT_EQ(GrassCoveragePlantScale(1.0f, 200.0f, true), 1.0f);
+    const float near = GrassCoveragePlantScale(0.01f, 20.0f, true);
+    const float transition = GrassCoveragePlantScale(0.01f, 52.0f, true);
+    const float far = GrassCoveragePlantScale(0.01f, 200.0f, true);
+    EXPECT_FLOAT_EQ(near, GrassCoveragePlantScale(0.01f, 200.0f, false));
+    EXPECT_GT(transition, near);
+    EXPECT_GT(far, transition);
+    EXPECT_LE(far, Terrain::kTerrainGrassCoverageMaxScale);
+}
+
+TEST(GrassPlacementModel, CoverageThinningKeepsNearPlantsAndMatchesTheDrawBounds)
+{
+    using GrassFloorThinningShader::GrassCoverageKeptShare;
+    constexpr float range = 90.0f;
+    EXPECT_FLOAT_EQ(GrassCoverageKeptShare(0.0f, range), 1.0f);
+    EXPECT_FLOAT_EQ(GrassCoverageKeptShare(0.25f * range, range), 1.0f);
+    EXPECT_NEAR(GrassCoverageKeptShare(0.9f * range, range), 0.42f, 1e-5f);
+    float previous = 1.0f;
+    for (int distance = 0; distance <= 90; ++distance)
+    {
+        const float share = GrassCoverageKeptShare(static_cast<float>(distance), range);
+        const float scale = 1.0f / std::sqrt(share);
+        EXPECT_LE(share, previous);
+        EXPECT_NEAR(share * scale * scale, 1.0f, 1e-5f);
+        EXPECT_LE(scale, Terrain::kTerrainGrassCoverageMaxScale);
+        previous = share;
+    }
+}
+
 // A dense far cell seen by a first-person eye is in the floor band and thinned. The dial at 0 keeps
 // every slot of it in both copies, and at 1 keeps the band's share.
 TEST(GrassPlacementModel, FarThinningZeroKeepsEveryBladeWhereTheFullDialThins)

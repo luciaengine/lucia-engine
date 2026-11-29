@@ -29,7 +29,7 @@ inline bool TerrainGrassNeedsAlpha(Engine::Renderer::RenderServices* renderServi
                                    const Components::TerrainGrass& grass,
                                    bool answerWithoutServices)
 {
-    if (!grass.TextureGrass)
+    if (!grass.TextureGrass && !grass.AddTextureCards)
         return false;
     // A separate alpha map is taken at its word: it is sampled through RED, and the probe measures
     // a texture's ALPHA channel, so it cannot answer for that map at all.

@@ -58,7 +58,8 @@ struct GrassIndirectBlockGPU
     uint32 FittedRangeScaleBits = 0;
     uint32 Capacity = 0;
     uint32 CellsPlaced = 0; // counted cells whose own box is in view and that get slots
-    uint32 _Pad[2] = {};
+    uint32 FittedDensityScaleBits = 0; // far-field density scale, as float bits
+    uint32 Padding = 0;
 };
 static_assert(sizeof(GrassIndirectBlockGPU) == 20 * kGrassLodCount + 32);
 
@@ -100,6 +101,7 @@ class TerrainGrassPlacementStats
         // the per-view budget fit shortened it; nothing is ever refused, so this is the only place
         // a full pool shows up.
         float32 FittedRangeScale = 1.0f;
+        float32 FittedDensityScale = 1.0f;
         bool RangeReducedByBudget = false;
     };
 

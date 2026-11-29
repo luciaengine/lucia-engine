@@ -309,5 +309,22 @@ TEST(GrassCellBox, AWideCardRootedOutsideASidePlaneIsPlaced)
     EXPECT_FALSE(FlatCellAtRootOutside(planes, root, Terrain::TerrainGrassBladeReach(row)));
 }
 
+
+TEST(GrassCellBox, CombinedMeadowCountsAndBoundsBothPlants)
+{
+    Terrain::TerrainGPUParams row{};
+    row.GrassDensity = 7.0f;
+    row.GrassTextureCardsPerSquareMeter = 0.85f;
+    row.GrassTextureSize = 2.0f;
+    const float32 grassReach = Terrain::TerrainGrassBladeReach(row);
+    EXPECT_FLOAT_EQ(Terrain::TerrainGrassNearDensity(row), row.GrassDensity);
+    row.GrassEnabled |= Terrain::kTerrainGrassBitAddCards | Terrain::kTerrainGrassBitPreserveCoverage;
+    EXPECT_FLOAT_EQ(Terrain::TerrainGrassNearDensity(row), row.GrassDensity + row.GrassTextureCardsPerSquareMeter);
+    EXPECT_GT(Terrain::TerrainGrassBladeReach(row), grassReach);
+    const float32 tallestCard = row.GrassTextureSize * (1.0f + row.GrassRandomScale)
+        * Terrain::kTerrainGrassCardSizeJitterMax * Terrain::kTerrainGrassCoverageMaxScale;
+    EXPECT_GE(Terrain::TerrainGrassBladeReach(row), tallestCard * 1.5f);
+}
+
 } // namespace
 } // namespace GameEngine::TerrainGrass

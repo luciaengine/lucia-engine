@@ -172,6 +172,10 @@ static constexpr uint32 kTerrainGrassBitAlphaNeeded = 16u;
 // the ground colour at its root (GrassBladeCanopyRoot in terrain_grass_surface.glsl); without it the
 // uploaded GrassRootColor, the tip in shade, is the root.
 static constexpr uint32 kTerrainGrassBitAutoRootColor = 32u;
+static constexpr uint32 kTerrainGrassBitPreserveCoverage = 64u;
+static constexpr uint32 kTerrainGrassBitAddCards = 128u;
+// Conservative bound on GrassCoveragePlantScale, including the range-preserving far field.
+inline constexpr float32 kTerrainGrassCoverageMaxScale = 2.25f;
 
 // Per-terrain GPU constants stored in an SSBO array (one entry per terrain).
 // 280 bytes (70 words). Lighting is in the View UBO, not here; the per-material shading inputs
@@ -281,7 +285,8 @@ inline float32 TerrainGrassNearDensity(const TerrainGPUParams& params)
 {
     return (params.GrassEnabled & kTerrainGrassBitTextureCard) != 0u
         ? params.GrassTextureCardsPerSquareMeter
-        : params.GrassDensity;
+        : params.GrassDensity + ((params.GrassEnabled & kTerrainGrassBitAddCards) != 0u
+                                     ? params.GrassTextureCardsPerSquareMeter : 0.0f);
 }
 
 // Whether this row places a blade at all. Enabled is not enough: a zero density places nothing, and
@@ -316,7 +321,9 @@ inline constexpr float32 kTerrainGrassRootEmbedDepth = 0.01f;
 /// factor takes its authored value; the growth ramp and the control map's height factor are at most 1.
 inline float32 TerrainGrassBladeReach(const TerrainGPUParams& params)
 {
-    const float32 scale = 1.0f + std::max(params.GrassRandomScale, 0.0f);
+    const float32 coverageScale = (params.GrassEnabled & kTerrainGrassBitPreserveCoverage) != 0u
+        ? kTerrainGrassCoverageMaxScale : 1.0f;
+    const float32 scale = (1.0f + std::max(params.GrassRandomScale, 0.0f)) * coverageScale;
     float32 height = 0.0f;
     float32 halfWidth = 0.0f;
     if ((params.GrassEnabled & kTerrainGrassBitTextureCard) != 0u)
@@ -332,7 +339,10 @@ inline float32 TerrainGrassBladeReach(const TerrainGPUParams& params)
         const float32 width = std::max(params.GrassBladeWidth, 0.0f) * scale * kTerrainGrassBladeWidthJitterMax;
         halfWidth = 0.5f * std::min(width, height * kTerrainGrassMaxBladeAspect);
     }
-    return height + halfWidth * kTerrainGrassMaxWidthExpansion + kTerrainGrassRootEmbedDepth;
+    const float32 cardHeight = (params.GrassEnabled & kTerrainGrassBitAddCards) != 0u
+        ? params.GrassTextureSize * scale * kTerrainGrassCardSizeJitterMax : 0.0f;
+    const float32 cardReach = cardHeight * 1.5f;
+    return std::max(height + halfWidth * kTerrainGrassMaxWidthExpansion, cardReach) + kTerrainGrassRootEmbedDepth;
 }
 
 // The canopy shade a row's field casts on its blade bases and on the ground under it, sun and sky

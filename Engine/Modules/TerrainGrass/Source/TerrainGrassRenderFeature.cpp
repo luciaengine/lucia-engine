@@ -1042,7 +1042,7 @@ GrassPlacementPlan TerrainGrassRenderFeature::ResolvePlan(
     params.Falloff = summary.MinFalloff;
     params.Seed = 0.0f; // per-terrain and read on the GPU; the fit does not depend on it
 
-    GrassPlacementPlan plan = GrassFitPlacementToBudget(params, kMaxInstancesPerView);
+    GrassPlacementPlan plan = GrassFitPlacementToBudget(params, kMaxInstancesPerView, summary.AllPreserveCoverage);
     // Say it at INFO when the budget costs an author range, and again whenever that RESULT changes.
     // Without this the only signal that 500 became 369 is behind a debug env var, and the number the
     // component shows is not the number the field is drawn at.
@@ -1203,8 +1203,8 @@ void TerrainGrassRenderFeature::EnsureIndirectConstants(Rendering::CommandList& 
                    constants.Capacity);
     // The readback copies the whole block, padding included, so nothing in it is left as whatever
     // the device-local allocation happened to contain.
-    cmd.FillBuffer(buffers.IndirectArgs, offsetof(GrassIndirectBlockGPU, _Pad),
-                   sizeof(GrassIndirectBlockGPU::_Pad), 0u);
+    cmd.FillBuffer(buffers.IndirectArgs, offsetof(GrassIndirectBlockGPU, FittedDensityScaleBits),
+                   sizeof(uint32) * 2u, 0u);
     // Each LOD's draw reads its command count from here, and a record is exactly one command.
     cmd.FillBuffer(buffers.IndirectCount, 0, sizeof(uint32), 1u);
 
@@ -1357,6 +1357,7 @@ bool TerrainGrassRenderFeature::ResolvePlaceParams(
     out.FloorThinning.y = summary.MinFarThinning;
     out.BladeReach = summary.MaxBladeReach;
     out.MaxBladeHeight = summary.MaxBladeHeight;
+    out.PreserveRange = summary.AllPreserveCoverage ? 1u : 0u;
     return true;
 }
 

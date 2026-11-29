@@ -177,7 +177,7 @@ layout(std430, set = 0, binding = 3) GE_COHERENT buffer TerrainGrassIndirectArgs
     // readback measure against the same number.
     uint Capacity;
     uint CellsPlaced;
-    uint _CounterPad1;
+    uint FittedDensityScaleBits;
     uint _CounterPad2;
 } Args;
 
@@ -252,6 +252,7 @@ layout(std140, set = 0, binding = 6) uniform GrassPlaceParamsBuffer
     vec2 FloorThinning; // x = widest blade, y = far-thinning dial; read by the plan kernel
     float BladeReach;   // read by the classify kernel
     float MaxBladeHeight; // read by the classify kernel
+    uint PreserveRange;
 } Place;
 
 // Divide guard for the perspective term below, in view-space metres. Not the near plane: it exists
@@ -477,6 +478,8 @@ uint emitCellSlots()
     int terrainIdx = int(plan.LodAndTerrain & kGrassCellTerrainMask);
     uint lod = (plan.LodAndTerrain >> kGrassCellLodShift) & 1u;
     float slotsWanted = uintBitsToFloat(plan.SlotsWantedBits);
+    float cardSlotsWanted = uintBitsToFloat(plan.CardSlotsWantedBits);
+    uint grassSlots = GrassSlotsToIterate(slotsWanted);
     uint base = plan.Base;
     TerrainParamsEntry tp = terrains[terrainIdx];
 
@@ -489,6 +492,17 @@ uint emitCellSlots()
     vec2 cellMin = vec2(float(cellX), float(cellZ)) * kGrassCellSize;
 
     uint seed = floatBitsToUint(tp.GrassPlacementSeed);
+    float coverageScale = 1.0;
+    if ((tp.GrassEnabled & kGrassBitPreserveCoverage) != 0u)
+    {
+        float fittedScale = uintBitsToFloat(Args.FittedRangeScaleBits);
+        float range = max(tp.GrassRange, 0.0) * Place.CameraPos.w * fittedScale;
+        float d = distance(cellMin + vec2(kGrassCellSize * 0.5), Place.CameraPos.xz);
+        // The area of each survivor grows as 1/share. Its position and aspect stay fixed.
+        float densityShare = GrassBudgetDensityShare(uintBitsToFloat(Args.FittedDensityScaleBits), d);
+        float keep = GrassCoverageKeptShare(d, range) * densityShare;
+        coverageScale = GrassCoveragePlantScale(keep, d, Place.PreserveRange != 0u);
+    }
 
     uint acceptedByLane = 0u;
     uint iterations = (slotCount + gl_WorkGroupSize.x - 1u) / gl_WorkGroupSize.x;
@@ -514,10 +528,19 @@ uint emitCellSlots()
 
         if (slot < slotCount)
         {
-            float growth = GrassGrowthForSlot(slotsWanted, slot);
+            bool addCard = slot >= grassSlots;
+            uint localSlot = addCard ? slot - grassSlots : slot;
+            uint plantSeed = addCard ? seed ^ 0x9e3779b9u : seed;
+            float desired = addCard ? cardSlotsWanted : slotsWanted;
+            float growth = GrassGrowthForSlot(desired, localSlot);
+            if (Place.PreserveRange != 0u && desired < 1.0)
+            {
+                uint cellHash = GrassHashSite(cellX, cellZ, 0u, plantSeed ^ 0xa511e9b3u);
+                growth = GrassBudgetFractionalGrowth(desired, GrassHashToUnit(cellHash));
+            }
             if (growth >= kGrassMinGrowth)
             {
-                GrassSlotSample s = GrassSampleSlot(cellX, cellZ, slot, seed);
+                GrassSlotSample s = GrassSampleSlot(cellX, cellZ, localSlot, plantSeed);
                 float worldX = cellMin.x + s.CellU * kGrassCellSize;
                 float worldZ = cellMin.y + s.CellV * kGrassCellSize;
 
@@ -530,7 +553,7 @@ uint emitCellSlots()
                 // A clump shapes a blade (height, facing, hue) and never moves or removes it: the
                 // candidate stands where the Halton lattice put it, so every part of the ground
                 // keeps the authored density (#4205).
-                bool clumped = tp.GrassClumpSize > 0.0;
+                bool clumped = !addCard && tp.GrassClumpSize > 0.0;
                 GrassClumpSample clump;
                 uint clumpCode = 0u;
                 if (clumped)
@@ -556,11 +579,11 @@ uint emitCellSlots()
                                                  : 0.0;
                     // The mask feather stays stochastic so splat boundaries keep their soft edge;
                     // the base density is now geometric, not a Bernoulli thinning of a fixed grid.
-                    if (mask > 0.0 && s.MaskRand <= mask)
+                    if (mask > 0.0 && s.MaskRand <= mask && (!addCard || (stp.GrassEnabled & kGrassBitAddCards) != 0u))
                     {
                         float randomScaleAmount = max(0.0, stp.GrassRandomScale);
                         float randomScale = max(0.0, 1.0 + (s.ScaleRand * 2.0 - 1.0) * randomScaleAmount);
-                        float bladeScale = randomScale * growth;
+                        float bladeScale = randomScale * growth * coverageScale;
                         float bladeHeight = max(0.0, stp.GrassBladeHeight) * bladeScale
                             * mix(0.65, kGrassBladeHeightJitterMax, s.ScaleRand);
                         if (clumped)
@@ -575,7 +598,7 @@ uint emitCellSlots()
                         }
                         float bladeWidth = max(0.0, stp.GrassBladeWidth) * bladeScale
                             * mix(0.65, kGrassBladeWidthJitterMax, s.WidthRand);
-                        bool card = (stp.GrassEnabled & 4u) != 0u;
+                        bool card = addCard || (stp.GrassEnabled & 4u) != 0u;
                         if (card)
                         {
                             float cardSize = max(0.0, stp.GrassTextureSize) * bladeScale
@@ -630,8 +653,10 @@ uint emitCellSlots()
                             GrassPackBladeShape(s.TiltRand, s.TwistRand, fanTurn, fanDistance);
                         blade.TerrainIndex = uint(siteIdx);
                         blade.Flags = GrassPackFlags(lod, clumpCode,
-                            grassMinWidthScale(vec3(worldX, blade.RootY, worldZ),
-                                               bladeHeight, bladeWidth, yaw));
+                            addCard ? 0.0 : grassMinWidthScale(vec3(worldX, blade.RootY, worldZ),
+                                                               bladeHeight, bladeWidth, yaw));
+                        if (addCard)
+                            blade.Flags |= kGrassFlagAddCard;
                         // A blade on pages carries its ground: the vertex stage then takes this root
                         // height and normal.
                         if (ground.Pages.Resolved)

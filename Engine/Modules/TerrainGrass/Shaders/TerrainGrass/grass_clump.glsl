@@ -51,6 +51,7 @@ const float kGrassBladeHueShare = 0.4;
 //   bit  26    the root height and normal come from the terrain's surface pages
 //   bits 27-31 unused
 const uint kGrassFlagLodMask = 3u;
+const uint kGrassFlagAddCard = 134217728u; // 1 << 27
 const uint kGrassFlagGroundFromPages = 67108864u; // 1 << 26
 const uint kGrassClumpCodeShift = 2u;
 const uint kGrassClumpCodeMask = 255u;

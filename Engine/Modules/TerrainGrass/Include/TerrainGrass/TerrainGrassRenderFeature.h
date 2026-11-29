@@ -146,7 +146,7 @@ public:
         float ViewRotCol1[4] = {}; // [3] = viewport height for the ground footprint, negated when orthographic
         float ViewRotCol2[4] = {}; // [3] = projection Y scale (CameraData::proj[5], = uP[1][1])
         // Worst case across every active grass terrain: [0] = densest blades/m² at the camera, [1] = flattest
-        // falloff, [2] = thinnest blade (0 when a terrain draws cards), [3] = shortest blade. Terms that
+        // falloff, [2] = thinnest blade (0 for cards, negative for mixed rows), [3] = shortest blade. Terms that
         // dominate every terrain make the budget fit's per-ring total a bound on the per-cell scan.
         float Summary[4] = {};
         // This view's render origin: xyz = sector, [3] = sector size in metres. The placement
@@ -160,8 +160,10 @@ public:
         // Meters: the tallest authored blade over every active grass terrain. The range fit's band box
         // takes it above the highest ground.
         float MaxBladeHeight = 0.0f;
+        uint32 PreserveRange = 0u;
+        uint32 Padding[3] = {};
     };
-    static_assert(sizeof(GrassPlaceParamsGPU) == 240);
+    static_assert(sizeof(GrassPlaceParamsGPU) == 256);
 
     // std140 mirror of GrassDrawParamsBuffer in terrain_grass_vertex_modifier.glsl.
     //

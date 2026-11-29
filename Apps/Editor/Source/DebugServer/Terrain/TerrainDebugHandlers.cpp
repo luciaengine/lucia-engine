@@ -853,6 +853,7 @@ void RegisterTerrainDebugHandlers(EditorDebugServer& server, EditorApplication& 
                     // blades. 1.0 means the budget cost this view no range at all.
                     {"rangeReducedByBudget", placement.RangeReducedByBudget},
                     {"fittedRangeScale", placement.FittedRangeScale},
+                    {"fittedDensityScale", placement.FittedDensityScale},
                     // GPU truth: slots reserved by the cells that survived the frustum test, after
                     // the GPU re-fit — so it is bounded by capacity by construction and measures
                     // how much of the pool this view spends, not how much it wanted.

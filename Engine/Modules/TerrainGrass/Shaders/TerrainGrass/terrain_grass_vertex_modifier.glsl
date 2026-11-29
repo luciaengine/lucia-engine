@@ -557,7 +557,8 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
     float minWidthScale = GrassMinWidthScaleFromFlags(blade.Flags);
     float minWidth = 0.5 * bladeWidth * minWidthScale;
     float t = clamp(aBlade.y, 0.0, 1.0);
-    bool texturedCard = (tp.GrassEnabled & 4u) != 0u;
+    bool addCard = (blade.Flags & kGrassFlagAddCard) != 0u;
+    bool texturedCard = addCard || (tp.GrassEnabled & 4u) != 0u;
     if (texturedCard)
         bladeHeight = max(bladeWidth, 0.001);
     float width = texturedCard ? 0.5 * bladeWidth
@@ -670,7 +671,7 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
     // also the FOOT's normal that the surface wants, which is constant along a blade; a fragment
     // resample would drift with the bend.
     v.custom0 = vec4(GrassPackFarLodAndGust(farLodTerm, wind.strength),
-                     r,
+                     addCard ? -1.0 - r : r,
                      GrassPackTerrainNormal(terrainNormal),
                      GrassPackTerrainAndClump(terrainIdx, GrassClumpCodeFromFlags(blade.Flags)));
 }

@@ -1352,8 +1352,8 @@ void RegisterTerrainInspector()
         static const std::string kDensityTooltip =
             "Blade count per square meter at the camera, independent of terrain size. Up to " +
             std::to_string(static_cast<int>(TerrainGrass::kGrassMaxBladesPerSquareMeter)) +
-            ". A denser field costs no extra memory: the grass instance pool is a fixed per-view "
-            "budget, so the range shortens to pay for the density (the note below says when)";
+            ". When the instance budget fills, Preserve Far Coverage thins the field toward the distance. "
+            "Without it, the budget can shorten the draw range.";
         AddComponentFloatRowWithDrag<Components::TerrainGrass>(
             grassSection, "blades / m² (at camera)", grass->BladesPerSquareMeter, w, e, n,
             [](Components::TerrainGrass& u, float v) {
@@ -1384,10 +1384,19 @@ void RegisterTerrainInspector()
             fitInput.Falloff = grass->DensityFalloff;
             const auto plan = TerrainGrass::GrassFitPlacementToBudget(
                 fitInput, TerrainGrass::TerrainGrassRenderFeature::kMaxInstancesPerView);
-            if (const std::string note = Editor::TerrainGrassVocabulary::RangeFitNote(
-                    grass->Range, plan.Params.FarRadius, grass->TextureGrass);
-                !note.empty())
+            if (grass->PreserveCoverage)
+            {
+                const float32 rangeLimit = TerrainGrass::kGrassMaxCellHalfSpan * TerrainGrass::kGrassCellSize;
+                if (grass->Range > rangeLimit)
+                    InspectorUI::AddInfoCard(grassSection, "Grass geometry reaches up to "
+                        + std::to_string(static_cast<int>(rangeLimit))
+                        + " m. The instance budget can thin the field toward the distance.");
+            }
+            else if (const std::string note = Editor::TerrainGrassVocabulary::RangeFitNote(
+                         grass->Range, plan.Params.FarRadius, grass->TextureGrass); !note.empty())
+            {
                 InspectorUI::AddInfoCard(grassSection, note);
+            }
         }
 
         AddComponentFloatRowWithDrag<Components::TerrainGrass>(
@@ -1674,6 +1683,16 @@ void RegisterTerrainInspector()
             "out. With several grass terrains in the scene, the lowest value applies to all.",
             {}, 0.0f, 1.0f);
 
+        AddToggleRow(advanced, "Preserve Far Coverage", grass->PreserveCoverage,
+            [w, e, n](bool value)
+            {
+                Components::TerrainGrass updated = *w->GetComponent<Components::TerrainGrass>(e);
+                updated.PreserveCoverage = value;
+                Editor::CommitComponentUpdate(w, e, n, updated);
+            },
+            "Thin distant plants and enlarge the survivors. If all active grass terrains use this setting, "
+            "the instance budget thins density instead of shortening the geometry range.");
+
         AddComponentFloatRowWithDrag<Components::TerrainGrass>(
             advanced, "Placement Seed", grass->PlacementSeed, w, e, n,
             [](Components::TerrainGrass& u, float v) { u.PlacementSeed = v; },
@@ -1868,6 +1887,20 @@ void RegisterTerrainInspector()
                     requestRefresh();
             },
             "Use the texture card mesh path instead of raw procedural blades");
+
+        if (!grass->TextureGrass)
+        {
+            AddToggleRow(texture, "Add Texture Cards", grass->AddTextureCards,
+                [w, e, n, requestRefresh = ctx.RequestInspectorRefresh](bool value)
+                {
+                    Components::TerrainGrass updated = *w->GetComponent<Components::TerrainGrass>(e);
+                    updated.AddTextureCards = value;
+                    Editor::CommitComponentUpdate(w, e, n, updated);
+                    if (requestRefresh)
+                        requestRefresh();
+                },
+                "Draw cards using the Albedo texture alongside the grass blades.");
+        }
 
         AddComponentFloatRowWithDrag<Components::TerrainGrass>(
             texture, "cards / m² (at camera)", grass->TextureCardsPerSquareMeter, w, e, n,

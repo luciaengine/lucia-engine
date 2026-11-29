@@ -83,8 +83,9 @@ struct GrassCellPlanGPU
     uint32 SlotsWantedBits = 0; // classify: bit pattern of the cell's ground Y; plan: of the unrounded count
     uint32 LodAndTerrain = 0;   // valid bit | LOD bit | terrain row
     uint32 Base = 0;            // first reserved slot, counted from this LOD's end of the pool
+    uint32 CardSlotsWantedBits = 0;
 };
-static_assert(sizeof(GrassCellPlanGPU) == 16);
+static_assert(sizeof(GrassCellPlanGPU) == 20);
 
 // Distance rings the GPU budget fit histograms over, and the padded word count that histogram
 // occupies ahead of the cell array in the same buffer (padded so the struct array stays 16-byte
@@ -417,7 +418,7 @@ struct GrassPlacementPlan
 // NearDensity, because blades per m² at the camera is what the author specified and what they can
 // see. Total candidates scale with R^2, so the fit is one square root.
 inline GrassPlacementPlan GrassFitPlacementToBudget(const GrassPlacementParams& params,
-                                                    uint32 instanceBudget)
+                                                    uint32 instanceBudget, bool preserveRange = false)
 {
     GrassPlacementPlan plan;
     plan.Params = params;
@@ -429,7 +430,7 @@ inline GrassPlacementPlan GrassFitPlacementToBudget(const GrassPlacementParams& 
     constexpr float32 kMinFarRadius = 32.0f;
 
     const double planned = GrassPlannedCandidatesForDisc(params) * kGrassPlannedVisibleFraction;
-    if (planned > static_cast<double>(instanceBudget))
+    if (!preserveRange && planned > static_cast<double>(instanceBudget))
     {
         const double shrink = std::sqrt(static_cast<double>(instanceBudget) / planned);
         const float32 fitted = static_cast<float32>(params.FarRadius * shrink);

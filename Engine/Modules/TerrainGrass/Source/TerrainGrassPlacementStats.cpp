@@ -143,6 +143,8 @@ void TerrainGrassPlacementStats::Poll(Rendering::IDevice* device)
                     sizeof(placement.FittedRangeScale));
         // Nothing is ever refused now — the budget is spent by shortening the field, not by
         // dropping candidates — so a full pool shows up here and only here.
+        std::memcpy(&placement.FittedDensityScale, &block.FittedDensityScaleBits,
+                    sizeof(placement.FittedDensityScale));
         placement.RangeReducedByBudget = placement.FittedRangeScale < 1.0f;
 
         state.Latest = placement;

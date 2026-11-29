@@ -1816,8 +1816,10 @@ void TerrainRenderFeature::UploadTerrainParamsArray(std::span<const Terrain::Ter
             placement.MinFalloff = firstGrassRow
                 ? p.GrassDensityFalloff
                 : std::min(placement.MinFalloff, p.GrassDensityFalloff);
-            const bool rowTextureCards = (p.GrassEnabled & Terrain::kTerrainGrassBitTextureCard) != 0u;
-            const float32 rowBladeWidth = rowTextureCards ? 0.0f : p.GrassBladeWidth;
+            const bool rowTextureCards = (p.GrassEnabled
+                & (Terrain::kTerrainGrassBitTextureCard | Terrain::kTerrainGrassBitAddCards)) != 0u;
+            const float32 rowBladeWidth = (p.GrassEnabled & Terrain::kTerrainGrassBitAddCards) != 0u
+                ? -1.0f : (rowTextureCards ? 0.0f : p.GrassBladeWidth);
             placement.MinBladeWidth =
                 firstGrassRow ? rowBladeWidth : std::min(placement.MinBladeWidth, rowBladeWidth);
             placement.MinBladeHeight =
@@ -1834,6 +1836,8 @@ void TerrainRenderFeature::UploadTerrainParamsArray(std::span<const Terrain::Ter
                 rowBlendMode && (firstGrassRow || placement.AllBlendMode);
             placement.AnyAlphaNeeded = placement.AnyAlphaNeeded ||
                 (p.GrassEnabled & Terrain::kTerrainGrassBitAlphaNeeded) != 0u;
+            placement.AllPreserveCoverage = (p.GrassEnabled & Terrain::kTerrainGrassBitPreserveCoverage) != 0u
+                && (firstGrassRow || placement.AllPreserveCoverage);
             firstGrassRow = false;
         }
     }

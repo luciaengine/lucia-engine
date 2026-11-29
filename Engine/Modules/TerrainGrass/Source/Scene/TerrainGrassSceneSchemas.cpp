@@ -194,6 +194,8 @@ public:
         outLines.push_back("TerrainGrass.range = " + FormatFloat(c->Range));
         outLines.push_back("TerrainGrass.densityFalloff = " + FormatFloat(c->DensityFalloff));
         outLines.push_back("TerrainGrass.farThinning = " + FormatFloat(c->FarThinning));
+        if (c->PreserveCoverage)
+            outLines.push_back("TerrainGrass.preserveCoverage = true");
         outLines.push_back("TerrainGrass.placementSeed = " + FormatFloat(c->PlacementSeed));
         outLines.push_back("TerrainGrass.clumpSize = " + FormatFloat(c->ClumpSize));
         outLines.push_back("TerrainGrass.clumpHeightVariance = " + FormatFloat(c->ClumpHeightVariance));
@@ -229,6 +231,8 @@ public:
         outLines.push_back("TerrainGrass.groundDarkening = " + FormatFloat(c->GroundDarkening));
         outLines.push_back("TerrainGrass.translucency = " + FormatFloat(c->Translucency));
         outLines.push_back(std::string("TerrainGrass.textureGrass = ") + (c->TextureGrass ? "true" : "false"));
+        if (c->AddTextureCards)
+            outLines.push_back("TerrainGrass.addTextureCards = true");
         outLines.push_back("TerrainGrass.textureCardsPerSquareMeter = " + FormatFloat(c->TextureCardsPerSquareMeter));
         outLines.push_back("TerrainGrass.textureSize = " + FormatFloat(c->TextureSize));
         outLines.push_back(std::string("TerrainGrass.useSplatRootColor = ") + (c->UseSplatRootColor ? "true" : "false"));
@@ -263,6 +267,7 @@ public:
         else if (property == "range") { if (!ParseF32(value, c.Range, outError)) return false; }
         else if (property == "densityfalloff") { if (!ParseF32(value, c.DensityFalloff, outError)) return false; }
         else if (property == "farthinning") { if (!ParseF32(value, c.FarThinning, outError)) return false; }
+        else if (property == "preservecoverage") { if (!ParseBool(value, c.PreserveCoverage, outError)) return false; }
         else if (property == "placementseed") { if (!ParseF32(value, c.PlacementSeed, outError)) return false; }
         else if (property == "clumpsize") { if (!ParseF32(value, c.ClumpSize, outError)) return false; }
         else if (property == "clumpheightvariance") { if (!ParseF32(value, c.ClumpHeightVariance, outError)) return false; }
@@ -298,6 +303,7 @@ public:
         else if (property == "grounddarkening") { if (!ParseF32(value, c.GroundDarkening, outError)) return false; }
         else if (property == "translucency") { if (!ParseF32(value, c.Translucency, outError)) return false; }
         else if (property == "texturegrass") { if (!ParseBool(value, c.TextureGrass, outError)) return false; }
+        else if (property == "addtexturecards") { if (!ParseBool(value, c.AddTextureCards, outError)) return false; }
         else if (property == "texturecardspersquaremeter") { if (!ParseF32(value, c.TextureCardsPerSquareMeter, outError)) return false; }
         else if (property == "texturesize") { if (!ParseF32(value, c.TextureSize, outError)) return false; }
         else if (property == "usesplatrootcolor") { if (!ParseBool(value, c.UseSplatRootColor, outError)) return false; }

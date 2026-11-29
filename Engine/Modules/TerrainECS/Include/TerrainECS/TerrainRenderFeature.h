@@ -591,6 +591,7 @@ public:
         // serves every terrain: the alpha path has to survive if a single row still needs it.
         // All-clear is what lets the draw take the opaque fast path (see ResolveGrassDrawMode).
         bool AnyAlphaNeeded = false;
+        bool AllPreserveCoverage = false;
     };
     GrassPlacementSummary GetTerrainGrassPlacementSummary(uint32 paramsSlot) const
     {

@@ -36,8 +36,8 @@ std::string GroundTintHeightInactiveNote(bool automaticRootColor, bool splatRoot
 std::string RangeTooltip()
 {
     return "Distance at which density reaches zero, and the ceiling on how far grass is placed. "
-           "The per-view instance budget can shorten it: near density is delivered as authored and "
-           "distance is what pays for it, so a high density spends range.";
+           "The renderer caps geometry range. Preserve Far Coverage thins density when the instance budget "
+           "fills. With that setting off, the budget can shorten the range.";
 }
 
 std::string RangeFitNote(float authoredRange, float deliveredRange, bool textureCards)

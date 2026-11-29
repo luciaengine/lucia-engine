@@ -29,6 +29,7 @@ struct GrassCellPlan
                           // plan: floatBitsToUint of the unrounded count, which the growth ramp reads
     uint LodAndTerrain;   // valid bit | LOD bit | terrain row
     uint Base;            // first reserved slot, counted from this LOD's end of the pool
+    uint CardSlotsWantedBits; // unrounded additive card count
 };
 
 // Distance rings the budget fit histograms over. A cell is culled past Bounds.w, which the CPU
@@ -188,7 +189,51 @@ float GrassFarThinningKeptShare(float floorKeptShare, float farThinning)
 {
     return floorKeptShare + (1.0f - farThinning) * (1.0f - floorKeptShare);
 }
+
+// Leave foreground blades unchanged. Keep a prefix of the stable Halton sites
+// and let its growth ramp fade the departing slots as the count changes.
+float GrassCoverageKeptShare(float distanceMeters, float range)
+{
+    float t = clamp((distanceMeters / max(range, 1e-4f) - 0.28f) / 0.62f, 0.0f, 1.0f);
+    return 1.0f - 0.58f * t * t * (3.0f - 2.0f * t);
+}
+// Protect the foreground even when the far field needs heavy thinning. Blend the kept
+// shares so the falloff stays smooth at every budget, and keep both shares monotone for
+// the ring bound. The small denominator floor still lets a zero budget reserve zero slots.
+float GrassBudgetDensityShare(float scale, float distanceMeters)
+{
+    const float foregroundEnd = 12.0f;
+    const float transitionEnd = 72.0f;
+    const float middleDistanceEnd = 220.0f;
+    const float middleDistanceWeight = 0.06f;
+    float foregroundShare = scale / (scale + (1.0f - scale) * 0.0001f);
+    float foregroundFade = smoothstep(foregroundEnd, transitionEnd, distanceMeters);
+    float middleDistanceFade = smoothstep(foregroundEnd, middleDistanceEnd, distanceMeters);
+    // A small second falloff keeps the end of the dense foreground from reading as an edge.
+    float fade = foregroundFade + middleDistanceWeight * (middleDistanceFade - foregroundFade);
+    return scale + (foregroundShare - scale) * (1.0f - fade);
+}
+// A fractional cell budget represents a chance of one plant. Shrinking the plant in
+// every cell instead would make very sparse flowers fall below the growth cutoff together.
+// The sample is anchored to the world cell, and growing over a short interval avoids a pop.
+float GrassBudgetFractionalGrowth(float slotsWanted, float sampleThreshold)
+{
+    float fadeWidth = min(1.0f - sampleThreshold, clamp(sampleThreshold * 0.25f, 0.001f, 0.125f));
+    float t = clamp((slotsWanted - sampleThreshold) / fadeWidth, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+// Cap area compensation more gently in the distance. Up close, keep the original
+// growth limit so the transition to sparser, larger plants starts away from the camera.
+float GrassCoveragePlantScale(float keptShare, float distanceMeters, bool preserveRange)
+{
+    float t = preserveRange ? clamp((distanceMeters - 24.0f) / 56.0f, 0.0f, 1.0f) : 0.0f;
+    float minShare = 0.42f - 0.22f * t * t * (3.0f - 2.0f * t);
+    return 1.0f / sqrt(max(minShare, keptShare));
+}
 // GE_SHARED_GRASS_FLOOR_THINNING_END
+
+const uint kGrassBitPreserveCoverage = 64u;
+const uint kGrassBitAddCards = 128u;
 
 // Scale in [0,1] applied to slot `slot`'s height and width, so the topmost slots of a cell scale in
 // as the camera approaches instead of popping.
