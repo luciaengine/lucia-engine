@@ -140,8 +140,6 @@ private:
     Components::ExposureMeter m_ReadingMeter = Components::ExposureMeter::Picture;
     Dropdown* m_ExposureModeDropdown = nullptr;
     DropdownRow m_ExposureMeterRow;
-    DropdownRow m_ForestStagesRow;
-    DropdownRow m_ForestBenchmarkRow;
     Toggle* m_UseAdaptationDelayToggle = nullptr;
     uint64_t m_SettingsChangedListenerId = 0;
 };

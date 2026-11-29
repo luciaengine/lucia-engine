@@ -9,6 +9,8 @@
 	pointer-events: none;
 }
 .forest-stage-title {
+	pointer-events: auto;
+	cursor: move;
 	font-size: 13px;
 	font-weight: 600;
 }

@@ -1,5 +1,5 @@
-<UIElement id="forest-stage-overlay" class="forest-stage-overlay hidden">
-  <Label class="forest-stage-title" text="Forest Stages" />
+<RenderStagesPanel id="forest-stage-overlay" class="forest-stage-overlay hidden">
+  <Label id="forest-stage-title" class="forest-stage-title" text="Render Stages" />
   <UIElement class="forest-stage-controls">
     <UIElement class="forest-stage-control-row">
       <Checkbox id="forest-mesh-lods" text="Mesh LODs" />
@@ -13,8 +13,16 @@
     </UIElement>
     <UIElement class="forest-stage-control-row">
       <Checkbox id="forest-impostors" text="Impostors" />
+      <Slider id="forest-impostor-size" min="75" max="125" value="125" step="1" />
+      <Label id="forest-impostor-size-value" class="forest-stage-control-value" />
+    </UIElement>
+    <UIElement class="forest-stage-control-row">
+      <Label class="forest-stage-control-caption" text="Impostor range" />
       <Slider id="forest-impostor-range" min="0" max="150" value="100" step="5" range="true" rangestart="0" />
       <Label id="forest-impostor-range-value" class="forest-stage-control-value" />
+    </UIElement>
+    <UIElement class="forest-stage-control-row">
+      <Checkbox id="forest-silhouette-strips" text="Silhouette strips" />
     </UIElement>
     <UIElement class="forest-stage-control-row">
       <Checkbox id="forest-canopy-overview" text="Canopy overview" />
@@ -26,9 +34,14 @@
     <UIElement class="forest-stage-control-row">
       <Checkbox id="forest-hlod" text="HLOD" />
       <Label id="forest-hlod-status" class="forest-stage-control-status" />
+      <Button id="forest-hlod-bake" class="small secondary" text="Bake" />
+    </UIElement>
+    <Label id="forest-hlod-bake-result" class="forest-stage-row hidden" />
+    <UIElement class="forest-stage-control-row">
+      <Checkbox id="forest-distant-shadows" text="Distant shadows" />
     </UIElement>
     <UIElement class="forest-stage-control-row">
-      <Checkbox id="forest-hzb" text="Forest HZB" />
+      <Checkbox id="forest-hzb" text="HZB culling" />
       <Label id="forest-hzb-status" class="forest-stage-control-status" />
     </UIElement>
     <UIElement class="forest-stage-control-row">
@@ -42,4 +55,4 @@
   <Label id="forest-stage-instances" class="forest-stage-row" />
   <Label id="forest-stage-culled" class="forest-stage-row" />
   <Label id="forest-stage-benchmark" class="forest-stage-row" />
-</UIElement>
+</RenderStagesPanel>

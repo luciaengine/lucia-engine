@@ -5,6 +5,7 @@
 #include "UI/UIElement.h"
 #include "UI/ViewOverlay.h"
 
+#include <optional>
 #include <vector>
 
 namespace GameEngine { struct EditorContext; }
@@ -26,12 +27,17 @@ private:
         UIElement::WeakRef<UIElement> Panel;
         ViewOverlayCamera Camera;
     };
+    void SetForestHandoff(float percent);
+    void UpdateImpostorEnd();
+    void SyncForestRanges(UIElement& panel);
     void TickBenchmark(uint64_t windowId, Rendering::RenderGraph::RGFrame& frame);
 
     const EditorContext& m_Context;
     Engine::Renderer::ForestStageControls m_Controls;
     RenderGraphTickRegistry::Handle m_Tick = RenderGraphTickRegistry::kInvalidHandle;
     std::vector<View> m_Views;
+    std::optional<float> m_RequestedImpostorEnd;
+    bool m_SyncingRanges = false;
     bool m_OwnsProfiling = false;
     bool m_AwaitingProfiling = false;
     unsigned m_WarmupFrames = 0;

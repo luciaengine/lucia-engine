@@ -256,13 +256,32 @@ SceneCameraSettingsPopup::SceneCameraSettingsPopup()
                             [](float v, bool commit) { SceneViewSettings::Get().SetFarClip(v, commit); },
                             SceneViewSettings::kDefaultFarClip, kFarClipTooltip);
 
-    m_ForestStagesRow = AddDropdownRow(*panel, "SceneCameraForestStages", "Forest Stages",
-        "Show mesh LODs, impostors, splats, overviews, and culling for packed forests in Scene View.",
-        {"Off", "Show"}, [](int index) { SceneViewSettings::Get().SetForestStagesEnabled(index == 1); });
+    auto addToggleRow = [&panel](const char* id, const char* text, const char* tooltip,
+                                 std::function<void(const bool&)> onChanged)
+    {
+        auto row = std::make_unique<UIElement>();
+        row->SetId(std::string(id) + "Row");
+        row->AddClass("popover-row");
+        row->SetTooltip(tooltip);
 
-    m_ForestBenchmarkRow = AddDropdownRow(*panel, "SceneCameraForestBenchmark", "Forest Benchmark",
-        "Measure render-graph GPU spans before and after forest diagnostics start. Hold the camera still.",
-        {"Off", "Measure"}, [](int index) { SceneViewSettings::Get().SetForestBenchmarkEnabled(index == 1); });
+        auto label = std::make_unique<Label>();
+        label->SetText(text);
+        label->AddClass("popover-row-label");
+
+        auto control = std::make_unique<UIElement>();
+        control->AddClass("popover-row-toggle");
+        auto toggle = std::make_unique<Toggle>();
+        toggle->SetId(id);
+        toggle->SetOnValueChanged(std::move(onChanged));
+        InspectorDrag::SetupLabelDragToggle(label.get(), toggle.get());
+
+        auto result = std::pair{row.get(), toggle.get()};
+        control->AddChild(std::move(toggle));
+        row->AddChild(std::move(label));
+        row->AddChild(std::move(control));
+        panel->AddChild(std::move(row));
+        return result;
+    };
 
     AddSectionHeader(*panel, "Navigation", kNavigationSectionTooltip);
     m_SpeedRow = AddSliderRow(*panel, "SceneCameraMoveSpeed", "Move Speed",
@@ -320,35 +339,11 @@ SceneCameraSettingsPopup::SceneCameraSettingsPopup()
         m_ReadingRow = row.get();
         panel->AddChild(std::move(row));
     }
-    {
-        auto row = std::make_unique<UIElement>();
-        row->SetId("SceneCameraUseAdaptationDelayRow");
-        row->AddClass("popover-row");
-        row->SetTooltip(kAdaptationDelayTooltip);
-
-        auto label = std::make_unique<Label>();
-        label->SetText("Adaptation Delay");
-        label->AddClass("popover-row-label");
-        Label* labelPtr = label.get();
-        row->AddChild(std::move(label));
-
-        auto control = std::make_unique<UIElement>();
-        control->AddClass("popover-row-toggle");
-
-        auto useAdaptationDelay = std::make_unique<Toggle>();
-        useAdaptationDelay->SetId("SceneCameraUseAdaptationDelay");
-        useAdaptationDelay->SetOnValueChanged([](const bool& enabled)
-                                             {
-                                                 Editor::SceneViewSettings::Get()
-                                                     .SetPostFxAutoExposureUseAdaptationDelay(enabled);
-                                             });
-        m_UseAdaptationDelayToggle = useAdaptationDelay.get();
-        InspectorDrag::SetupLabelDragToggle(labelPtr, m_UseAdaptationDelayToggle);
-        control->AddChild(std::move(useAdaptationDelay));
-        row->AddChild(std::move(control));
-        m_AdaptationDelayRow = row.get();
-        panel->AddChild(std::move(row));
-    }
+    auto [adaptationDelayRow, adaptationDelayToggle] = addToggleRow(
+        "SceneCameraUseAdaptationDelay", "Adaptation Delay", kAdaptationDelayTooltip,
+        [](const bool& enabled) { SceneViewSettings::Get().SetPostFxAutoExposureUseAdaptationDelay(enabled); });
+    m_AdaptationDelayRow = adaptationDelayRow;
+    m_UseAdaptationDelayToggle = adaptationDelayToggle;
     m_AutoMinEvRow = AddSliderRow(*panel, "SceneCameraAutoMinEv", "Min EV100",
                                   SceneViewSettings::kMinExposureEv, SceneViewSettings::kMaxExposureEv,
                                   SceneViewSettings::kExposureSliderStep,
@@ -616,10 +611,6 @@ void SceneCameraSettingsPopup::SyncFromSettings()
     sync(m_AutoMinEvRow, settings.GetPostFxAutoExposureMinEv());
     sync(m_AutoMaxEvRow, settings.GetPostFxAutoExposureMaxEv());
     sync(m_CompensationRow, settings.GetPostFxExposureCompensation());
-    if (m_ForestStagesRow.dropdown)
-        m_ForestStagesRow.dropdown->SetSelectedIndexWithoutNotify(settings.GetForestStagesEnabled() ? 1 : 0);
-    if (m_ForestBenchmarkRow.dropdown)
-        m_ForestBenchmarkRow.dropdown->SetSelectedIndexWithoutNotify(settings.GetForestBenchmarkEnabled() ? 1 : 0);
     if (m_ExposureModeDropdown)
         m_ExposureModeDropdown->SetSelectedIndexWithoutNotify(IndexOf(kExposureModes, settings.GetExposureMode()));
     if (m_ExposureMeterRow.dropdown)

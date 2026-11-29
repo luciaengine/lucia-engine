@@ -43,7 +43,7 @@ Button* AddButton(SceneViewToolbar& toolbar, const std::string& id)
 constexpr const char* kWiredButtonIds[] = {
     "ToolbarSpacer1", "GizmoToggle",         "GridToggle",       "SnapToggle",
     "View2DToggle",   "PickModeToggle",      "ProjectionToggle", "RotationGizmoToggle",
-    "ToolOverlayToggle", "PostProcessToggle", "CameraSettingsBtn",
+    "ToolOverlayToggle", "PostProcessToggle", "CameraSettingsBtn", "RenderStagesToggle",
 };
 
 // A toolbar owned by a real UIManager, so GetOwnerManager() is non-null and the
@@ -111,6 +111,25 @@ TEST(SceneViewToolbarWiringTests, SceneControllerPushDoesNotRebindWiredButtons)
     EXPECT_EQ(UIEventHandlerAccess::HandlerCount(*gizmoToggle, kEventButtonClick), 1u)
         << "the toolbar re-bound an already-wired button; on the additive handler table "
            "that stacks one subscription per pass and a single click fires N times";
+}
+
+TEST(SceneViewToolbarWiringTests, RenderStagesButtonTogglesOverlayAndShowsItsCurrentState)
+{
+    auto& settings = SceneViewSettings::Get();
+    const bool savedEnabled = settings.GetRenderStagesEnabled();
+    SceneViewToolbar toolbar;
+    Button* button = AddButton(toolbar, "RenderStagesToggle");
+    toolbar.OnPostLayout();
+
+    EXPECT_EQ(button->HasClass("icon-active"), savedEnabled);
+    button->TriggerClick();
+    EXPECT_EQ(settings.GetRenderStagesEnabled(), !savedEnabled);
+    EXPECT_EQ(button->HasClass("icon-active"), !savedEnabled);
+
+    button->TriggerClick();
+    EXPECT_EQ(settings.GetRenderStagesEnabled(), savedEnabled);
+    EXPECT_EQ(button->HasClass("icon-active"), savedEnabled);
+    settings.SetRenderStagesEnabled(savedEnabled);
 }
 
 // UXML children bind asynchronously, so the first wiring pass can run against an
