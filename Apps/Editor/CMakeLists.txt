@@ -597,6 +597,7 @@ set(EDITOR_SOURCES
 	Source/SceneView/SceneViewport/SceneViewportEdits.cpp
 	Source/SceneView/SceneViewport/SceneViewportRegistry.cpp
 	Source/SceneView/SceneViewNoticeOverlay.cpp
+	Source/SceneView/ForestStageOverlay.cpp
 	Source/SceneView/SceneViewExposureHintOverlay.cpp
 	Source/SceneView/SceneViewFraming.cpp
 	Source/SceneView/SceneViewLayerFilter.cpp
@@ -1056,6 +1057,7 @@ set(EDITOR_HEADERS
 	Include/SceneView/SceneViewport/SceneViewportRegistry.h
 	Include/SceneView/SceneViewDropPlacement.h
 	Include/SceneView/SceneViewNoticeOverlay.h
+	Include/SceneView/ForestStageOverlay.h
 	Include/SceneView/SceneViewExposureHintOverlay.h
 	Include/SceneView/SceneViewRenderCoordinator.h
 	Include/SceneView/MountedViewPanels.h

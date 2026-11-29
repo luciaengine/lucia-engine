@@ -21,6 +21,7 @@ void ForestPlacementSession::Reset(bool deviceRebuilt)
 {
     Stream.reset();
     CountSample = {};
+    LastStages.reset();
     DetailPlanEpoch.reset();
     if (Device && !deviceRebuilt)
     {

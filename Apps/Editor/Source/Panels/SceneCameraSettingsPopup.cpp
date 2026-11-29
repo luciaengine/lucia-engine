@@ -32,7 +32,7 @@ namespace
 // Wide enough for legible tick labels under the exposure sliders.
 constexpr float kPanelWidth = 360.0f;
 // Keep the popup stable while exposure-mode rows are swapped.
-constexpr float kPanelHeight = 464.0f;
+constexpr float kPanelHeight = 520.0f;
 constexpr float kPanelHeightEstimate = kPanelHeight;
 constexpr float kEdgePadding = 8.0f;
 constexpr float kAnchorGap = 10.0f;
@@ -255,6 +255,14 @@ SceneCameraSettingsPopup::SceneCameraSettingsPopup()
                             SceneViewSettings::kMinFarClip, SceneViewSettings::kMaxFarClip, 10.0f,
                             [](float v, bool commit) { SceneViewSettings::Get().SetFarClip(v, commit); },
                             SceneViewSettings::kDefaultFarClip, kFarClipTooltip);
+
+    m_ForestStagesRow = AddDropdownRow(*panel, "SceneCameraForestStages", "Forest Stages",
+        "Show mesh LODs, impostors, splats, overviews, and culling for packed forests in Scene View.",
+        {"Off", "Show"}, [](int index) { SceneViewSettings::Get().SetForestStagesEnabled(index == 1); });
+
+    m_ForestBenchmarkRow = AddDropdownRow(*panel, "SceneCameraForestBenchmark", "Forest Benchmark",
+        "Measure render-graph GPU spans before and after forest diagnostics start. Hold the camera still.",
+        {"Off", "Measure"}, [](int index) { SceneViewSettings::Get().SetForestBenchmarkEnabled(index == 1); });
 
     AddSectionHeader(*panel, "Navigation", kNavigationSectionTooltip);
     m_SpeedRow = AddSliderRow(*panel, "SceneCameraMoveSpeed", "Move Speed",
@@ -608,6 +616,10 @@ void SceneCameraSettingsPopup::SyncFromSettings()
     sync(m_AutoMinEvRow, settings.GetPostFxAutoExposureMinEv());
     sync(m_AutoMaxEvRow, settings.GetPostFxAutoExposureMaxEv());
     sync(m_CompensationRow, settings.GetPostFxExposureCompensation());
+    if (m_ForestStagesRow.dropdown)
+        m_ForestStagesRow.dropdown->SetSelectedIndexWithoutNotify(settings.GetForestStagesEnabled() ? 1 : 0);
+    if (m_ForestBenchmarkRow.dropdown)
+        m_ForestBenchmarkRow.dropdown->SetSelectedIndexWithoutNotify(settings.GetForestBenchmarkEnabled() ? 1 : 0);
     if (m_ExposureModeDropdown)
         m_ExposureModeDropdown->SetSelectedIndexWithoutNotify(IndexOf(kExposureModes, settings.GetExposureMode()));
     if (m_ExposureMeterRow.dropdown)

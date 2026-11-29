@@ -4,6 +4,7 @@
 #include "Editor/Materials/ShaderCompileProgressOverlay.h"
 #include "Editor/RenderPipeline/RenderPipelineStandInNotice.h"
 #include "Scene/SceneLoadProgressOverlay.h"
+#include "SceneView/ForestStageOverlay.h"
 #include "SceneView/SceneViewExposureHintOverlay.h"
 #include "SceneView/SceneViewNoticeOverlay.h"
 #include "Terrain/TerrainPageCookOverlay.h"
@@ -24,6 +25,7 @@ void RegisterBuiltInViewOverlays(const EditorContext& context)
     host.Register(std::make_unique<RenderPipelineStandInNotice>(context));
     host.Register(std::make_unique<SceneViewNoticeOverlay>(context));
     host.Register(std::make_unique<SceneViewExposureHintOverlay>(context));
+    host.Register(std::make_unique<ForestStageOverlay>(context));
 }
 
 } // namespace GameEngine::Editor

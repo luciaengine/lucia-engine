@@ -1,0 +1,9 @@
+<UIElement id="forest-stage-overlay" class="forest-stage-overlay hidden">
+  <Label class="forest-stage-title" text="Forest Stages" />
+  <Label id="forest-stage-status" class="forest-stage-row" />
+  <Label id="forest-stage-lods" class="forest-stage-row" />
+  <Label id="forest-stage-instances" class="forest-stage-row" />
+  <Label id="forest-stage-culled" class="forest-stage-row" />
+  <Label id="forest-stage-features" class="forest-stage-row" />
+  <Label id="forest-stage-benchmark" class="forest-stage-row" />
+</UIElement>

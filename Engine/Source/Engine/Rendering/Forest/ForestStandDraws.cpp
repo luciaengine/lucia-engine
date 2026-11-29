@@ -275,7 +275,11 @@ void EmitStand(StandEmitSource& stand, ForwardEmitContext& ctx)
         auto* detailFeature = ctx.Services->GetFeature<ForestPlacementFeature>();
         if (!detailFeature || !ctx.Frame->RequireExecutionLifetime(stand.Details) ||
             !detailFeature->EmitDetails(*stand.Details, ctx, *camera, placementView, *draws, fades))
+        {
             stand.Placements->GatherStand(placementView, *draws);
+            if (detailFeature)
+                detailFeature->RecordOverviewStages(*stand.Details, ctx, *draws);
+        }
         else
             EmitStandFades(stand, ctx, *heads, fades, *draws);
     }

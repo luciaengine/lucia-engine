@@ -22,13 +22,6 @@ namespace Engine::Renderer {
 
 namespace {
 
-// GE_HLOD=0 disables the runtime switch entirely (zero overhead); unset keeps
-// it on. Read once.
-bool IsHlodRuntimeEnabled() {
-    static bool s_Enabled = Platform::EnvironmentSwitchEnabled("GE_HLOD", true);
-    return s_Enabled;
-}
-
 constexpr uint32 kUnassignedSlot = 0xFFFFFFFFu;
 
 void EvictOne(Components::MeshGPUData& gpu) {
@@ -39,6 +32,12 @@ void EvictOne(Components::MeshGPUData& gpu) {
 }
 
 } // namespace
+
+bool HLODSelectSystem::IsRuntimeEnabled()
+{
+    static const bool enabled = Platform::EnvironmentSwitchEnabled("GE_HLOD", true);
+    return enabled;
+}
 
 void HLODSelectSystem::EnterProxy(ECS::World& world, Rendering::GPUScene& scene,
                                   Hlod::RuntimeCluster& cluster) {
@@ -120,7 +119,7 @@ bool HLODSelectSystem::RefreshStaleness(ECS::World& world, Rendering::GPUScene& 
 }
 
 void HLODSelectSystem::Update(ECS::World& world, float32 /*deltaTime*/) {
-    if (!IsHlodRuntimeEnabled() || !m_RenderServices)
+    if (!IsRuntimeEnabled() || !m_RenderServices)
         return;
 
     Hlod::HlodRuntime& runtime = m_RenderServices->GetHlodRuntime();

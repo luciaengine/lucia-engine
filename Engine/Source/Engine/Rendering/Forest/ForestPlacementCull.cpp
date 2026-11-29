@@ -293,7 +293,7 @@ std::optional<ForestPlacementCull::DrawBuffers> ForestPlacementCull::Declare(RGF
         return std::nullopt;
 
     return DrawBuffers{slotBuffer, visible, args, pageBuffer, viewBuffer, slotBytes, visibleBytes,
-                       pageUpload.Offset, pages.size_bytes(), viewUpload.Offset, coarseVisible, coarseArgs};
+                       pageUpload.Offset, pages.size_bytes(), viewUpload.Offset, coarseVisible, coarseArgs, useOcclusion};
 }
 
 } // namespace GameEngine::Engine::Renderer

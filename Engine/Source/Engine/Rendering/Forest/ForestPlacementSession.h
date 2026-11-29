@@ -32,12 +32,15 @@ struct ForestPlacementCountSample
     std::shared_ptr<Rendering::RGBufferReadbackTicket> CoarseTicket;
     std::optional<uint32> FineCount;
     std::optional<uint32> CoarseCount;
+    std::optional<ForestStageCounts> Stages;
 };
 
 /// One stand's detail state: its card, its slot buffer, its page stream and its near-mesh owners.
 struct ForestPlacementSession
 {
     ForestPlacementCountSample CountSample;
+    std::optional<ForestStageCounts> LastStages;
+    Rendering::ViewId LastStagesView{};
     std::shared_ptr<ForestPlacementRuntime> Placements;
     AssetManager* Assets = nullptr;
     float DetailDistance = 0;
