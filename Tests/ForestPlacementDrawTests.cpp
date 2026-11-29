@@ -2,9 +2,12 @@
 
 #include "Assets/AssetManager.h"
 #include "Assets/ModelAsset.h"
+#include "Assets/MeshLODGenerator.h"
 
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
+#include "ForestClusterGeometry.h"
+#include "ClusterLODTestMesh.h"
 #include "ForestImpostorDraw.h"
 #include "ForestNearMeshCandidates.h"
 #include "ForestPlacementGpuData.h"
@@ -33,6 +36,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -70,6 +74,16 @@ TEST_F(ForestPlacementDrawTest, NearMeshTransformsRetainPackedSectorYawAndScale)
     EXPECT_FALSE(PackForestMeshTransform(tree));
 }
 
+TEST_F(ForestPlacementDrawTest, MeshDistanceBandEndsAtTheCoarsestTier)
+{
+    using Engine::Renderer::SelectForestDistanceLod;
+    EXPECT_EQ(SelectForestDistanceLod(4, 49, 50, 200), 0u);
+    EXPECT_EQ(SelectForestDistanceLod(4, 105, 50, 200), 1u);
+    EXPECT_EQ(SelectForestDistanceLod(4, 185, 50, 200), 2u);
+    EXPECT_EQ(SelectForestDistanceLod(4, 200, 50, 200), 3u);
+    EXPECT_EQ(SelectForestDistanceLod(4, 75, 75, 75), 3u);
+}
+
 TEST_F(ForestPlacementDrawTest, CardEntryRespectsTheCoarsestLevelOfEveryPart)
 {
     using namespace Engine::Renderer;
@@ -100,6 +114,44 @@ TEST_F(ForestPlacementDrawTest, CardEntryRespectsTheCoarsestLevelOfEveryPart)
     EXPECT_GT(ForestPartCardEntryCoverage(leaves, 0.4f, 0.2f), 1.0f);
 }
 
+TEST_F(ForestPlacementDrawTest, MaskedClusterCutsRetainEveryLeafVertexStream)
+{
+    using namespace Engine::Renderer;
+    if (!IsMeshLODGenerationAvailable())
+        GTEST_SKIP() << "meshoptimizer not compiled in";
+    Mesh leaves = Testing::MakeClusterLODGrid();
+    leaves.MaxBounds[0] = leaves.MaxBounds[2] = Testing::kClusterLODGridWidth - 1;
+    for (const auto& vertex : leaves.Vertices)
+        leaves.TexCoords1.insert(leaves.TexCoords1.end(), {vertex.TexCoords[1], vertex.TexCoords[0]});
+    const auto originalIndices = leaves.Indices;
+    const auto originalVertices = leaves.Vertices;
+    const auto originalUv1 = leaves.TexCoords1;
+    std::vector<ForestClusterCut> cuts;
+    String error;
+    ASSERT_TRUE(BuildForestClusterGeometry(leaves, true, cuts, error)) << error;
+    ASSERT_FALSE(cuts.empty());
+    EXPECT_EQ(cuts.front().IndexCount, originalIndices.size());
+    ASSERT_EQ(leaves.Vertices.size(), originalVertices.size());
+    ASSERT_TRUE(std::equal(originalIndices.begin(), originalIndices.end(), leaves.Indices.begin()));
+    for (size_t i = 0; i < originalVertices.size(); ++i)
+    {
+        EXPECT_FLOAT_EQ(leaves.Vertices[i].TexCoords[0], originalVertices[i].TexCoords[0]);
+        EXPECT_FLOAT_EQ(leaves.Vertices[i].TexCoords[1], originalVertices[i].TexCoords[1]);
+    }
+    EXPECT_EQ(SelectForestClusterCut(cuts, 1.0f, 24.0f, 0.0f), 0u);
+    EXPECT_EQ(leaves.TexCoords1, originalUv1);
+}
+
+TEST_F(ForestPlacementDrawTest, ClusterCutSelectionKeepsTheCoarsestCutWithinPixelError)
+{
+    using namespace Engine::Renderer;
+    const std::array cuts{ForestClusterCut{0, 60, 0.0f}, ForestClusterCut{60, 36, 0.25f},
+                          ForestClusterCut{96, 12, 0.5f}};
+    EXPECT_EQ(SelectForestClusterCut(cuts, 0.25f, 1.0f, 0.05f), 0u);
+    EXPECT_EQ(SelectForestClusterCut(cuts, 0.2f, 1.0f, 0.05f), 1u);
+    EXPECT_EQ(SelectForestClusterCut(cuts, 0.1f, 1.0f, 0.05f), 2u);
+}
+
 TEST_F(ForestPlacementDrawTest, DeformationWidensTheNearMeshFrustumWithoutMovingItsLodSwitch)
 {
     using namespace Engine::Renderer;
@@ -125,6 +177,28 @@ TEST_F(ForestPlacementDrawTest, DeformationWidensTheNearMeshFrustumWithoutMoving
     ASSERT_EQ(candidates.size(), 1u);
     const float restCoverage = candidates.front().Coverage;
 
+    // The archive fixture's zero-yaw tree switches before the nominal distance.
+    const float treeDistance = static_cast<float>(std::sqrt(candidates.front().DistanceSquared));
+    near.MeshPreferenceDistance = treeDistance * 1.05f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    EXPECT_TRUE(candidates.empty());
+    near.MeshPreferenceDistance = treeDistance * 1.20f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    ASSERT_EQ(candidates.size(), 1u);
+    near.Crossfade = true;
+    near.MeshPreferenceDistance = treeDistance / 0.88f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    ASSERT_EQ(candidates.size(), 1u);
+    EXPECT_NEAR(candidates.front().MeshWeight, 0.5f, 0.001f);
+    const auto packed = PackForestMeshTransform(candidates.front());
+    ASSERT_TRUE(packed);
+    EXPECT_EQ(packed->FadeCode, ForestHandoffFadeCode(candidates.front().MeshWeight, false));
+    near.MeshPreferenceDistance = treeDistance * 0.99f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    EXPECT_TRUE(candidates.empty());
+    near.Crossfade = false;
+    near.MeshPreferenceDistance = 0.0f;
+
     // Outside the rest sphere even with the shared 1.5x draw guard band.
     near.PlacementView.EyeRelativePlanes[0] = {1, 0, 0, -3.7f};
     ASSERT_TRUE(runtime->Prepare(near.PlacementView, 3, 2, {}, frame));
@@ -136,6 +210,18 @@ TEST_F(ForestPlacementDrawTest, DeformationWidensTheNearMeshFrustumWithoutMoving
     ASSERT_EQ(candidates.size(), 1u);
     EXPECT_FLOAT_EQ(candidates.front().Coverage, restCoverage);
     EXPECT_EQ(candidates.front().Ticket, ticket);
+
+    near.PlacementView.EyeRelativePlanes = {};
+    near.ImpostorCoverage = 10.0f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    EXPECT_TRUE(candidates.empty());
+    near.MeshPreferenceDistance = 20.0f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    ASSERT_EQ(candidates.size(), 1u);
+    EXPECT_EQ(candidates.front().Ticket, ticket);
+    near.MeshPreferenceDistance = 0.1f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    EXPECT_TRUE(candidates.empty());
 }
 
 TEST_F(ForestPlacementDrawTest, NearMeshHysteresisKeepsOnlyTheSamePlacementGeneration)
@@ -728,6 +814,18 @@ TEST_F(ForestPlacementDrawTest, SuppressesOnlyCardsOwnedByTheMatchingMeshSubmiss
     ASSERT_EQ(pages.size(), 1u);
     constexpr std::array<uint32, 8> mask{0x80000001u, 1u, 0u, 0x80000000u, 0x8001u, 0u, 0u, 0u};
     EXPECT_EQ(pages.front().MeshOwned, mask);
+
+    auto fadingClaims = claims;
+    fadingClaims[2].MeshWeight = 0.5f;
+    fadingClaims[6].MeshWeight = 0.5f; // A stale ticket cannot affect this card.
+    std::vector<uint32> cardFades;
+    ASSERT_TRUE(BuildForestPlacementGpuInputs(*runtime, plan.DetailedDraws,
+        *MakeForestPlacementGpuViewSource(camera), 1, 15.0f, {0, 7, 0, 8}, gpu, pages, fadingClaims, false, &cardFades));
+    EXPECT_EQ(pages.front().MeshOwned[1], 0u);
+    EXPECT_EQ(pages.front().MeshOwned.back(), 1u);
+    ASSERT_EQ(cardFades.size(), all.size());
+    EXPECT_EQ(cardFades[32], ForestHandoffFadeCode(0.5f, true));
+    EXPECT_EQ(cardFades[1], 0u);
 
     ASSERT_TRUE(BuildForestPlacementGpuInputs(*runtime, plan.DetailedDraws,
         *MakeForestPlacementGpuViewSource(camera), 1, 15.0f, {0, 7, 0, 8}, gpu, pages));

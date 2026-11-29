@@ -68,7 +68,8 @@ std::optional<ForestMeshTransform> PackForestMeshTransform(const ForestNearMeshC
             return std::nullopt;
 
     ForestMeshTransform row{
-        {local.x, local.y, local.z, tree.Scale}, std::sin(tree.Yaw), std::cos(tree.Yaw), {}};
+        {local.x, local.y, local.z, tree.Scale}, std::sin(tree.Yaw), std::cos(tree.Yaw), {},
+        ForestHandoffFadeCode(tree.MeshWeight, false), {}};
     Rendering::PackSector(sector.X, sector.Y, sector.Z, row.SectorPacked[0], row.SectorPacked[1]);
     return row;
 }
@@ -101,6 +102,16 @@ uint32 SelectForestMeshLod(const Rendering::GPUMesh& mesh, float modelCoverage,
     return count - 1u;
 }
 
+uint32 SelectForestDistanceLod(uint32 lodCount, double distance, float start, float end)
+{
+    if (lodCount <= 1 || distance < start)
+        return 0;
+    if (distance >= end || end <= start)
+        return lodCount - 1;
+    const double fraction = (distance - start) / (end - start);
+    return std::min(lodCount - 1, static_cast<uint32>(fraction * (lodCount - 1)));
+}
+
 void CollectForestNearMeshCandidates(const ForestPlacementRuntime& runtime,
     std::span<const ForestDetailDraw> draws, const ForestNearMeshView& view, const Mathematics::Vector4& modelSphere,
     size_t maxCandidates, std::vector<ForestNearMeshCandidate>& output,
@@ -110,6 +121,7 @@ void CollectForestNearMeshCandidates(const ForestPlacementRuntime& runtime,
     if (maxCandidates == 0 || !std::isfinite(modelSphere.w) || modelSphere.w <= 0 ||
         !std::isfinite(view.ImpostorCoverage) || view.ImpostorCoverage < 0 ||
         !std::isfinite(view.DeformationMargin) || view.DeformationMargin < 0 ||
+        !std::isfinite(view.MeshPreferenceDistance) || view.MeshPreferenceDistance < 0 ||
         !std::isfinite(view.ProjectionScaleY) || view.ProjectionScaleY <= 0 || !std::isfinite(view.GlobalLodBias))
         return;
 
@@ -118,12 +130,19 @@ void CollectForestNearMeshCandidates(const ForestPlacementRuntime& runtime,
     // Authored page bounds contain the model sphere center at every scale and yaw.
     // Round the broadphase outward so a page at the threshold takes the exact test.
     constexpr double kCoverageMargin = 1.00001;
-    const double maxDistance = (view.Orthographic || view.ImpostorCoverage == 0.0f) ? std::numeric_limits<double>::infinity() :
+    const bool useDistance = view.MeshPreferenceDistance > 0.0f;
+    constexpr double kHandoffVariation = 0.12;
+    constexpr double kFadeWidth = 0.24;
+    const double distanceMargin = view.Crossfade ? 1.0 : 1.0 + kHandoffVariation;
+    const double coverageMargin = view.Crossfade ? 1.0 / (1.0 - kFadeWidth * 0.5) : 1.0;
+    const double maxDistance = useDistance ? view.MeshPreferenceDistance * distanceMargin * kCoverageMargin :
+        (view.Orthographic || view.ImpostorCoverage == 0.0f) ? std::numeric_limits<double>::infinity() :
         std::max(1.0e-4, modelSphere.w * PageStreaming::PackedPlacement::kMaxScale *
             view.ProjectionScaleY * std::exp2(static_cast<double>(view.GlobalLodBias)) /
-            view.ImpostorCoverage) * kCoverageMargin;
+            view.ImpostorCoverage) * kCoverageMargin * coverageMargin;
     const float coverageBias = std::exp2(view.GlobalLodBias);
     const float meshEnterCoverage = view.ImpostorCoverage * (1.0f + ImpostorStage::kSwitchHysteresis);
+    bool budgetLimited = false;
     for (const auto& detail : draws)
     {
         // A page in the handoff band is too far for a mesh and draws only part of its trees.
@@ -149,13 +168,24 @@ void CollectForestNearMeshCandidates(const ForestPlacementRuntime& runtime,
             const double distanceSquared = static_cast<double>(center.x) * center.x +
                 static_cast<double>(center.y) * center.y + static_cast<double>(center.z) * center.z;
             ForestNearMeshCandidate candidate{detail.Ticket, row, root, yaw, scale, distanceSquared, 0.0f};
-            if (output.size() == maxCandidates && !Nearer(candidate, output.front()))
-                continue;
             const float radius = scale * modelSphere.w;
             const float coverage = view.Orthographic
                 ? radius * view.ProjectionScaleY
                 : Hlod::SphereCoverageAtDistance(std::sqrt(distanceSquared), radius, view.ProjectionScaleY, coverageBias);
-            const bool takesMesh = view.Orthographic
+            // Stagger the handoff across trees using their baked random rotation.
+            // The same tree keeps its threshold while the camera moves.
+            const double relativeYaw = packed.Yaw / PageStreaming::PackedPlacement::kYawSteps;
+            const double handoff = view.MeshPreferenceDistance * (1.0 + kHandoffVariation * (2.0 * relativeYaw - 1.0));
+            if (view.Crossfade && useDistance)
+                candidate.MeshWeight = static_cast<float>(std::clamp(
+                    (1.0 - std::sqrt(distanceSquared) / view.MeshPreferenceDistance) / kFadeWidth, 0.0, 1.0));
+            else if (view.Crossfade && view.ImpostorCoverage > 0.0f)
+                candidate.MeshWeight = static_cast<float>(std::clamp(
+                    (coverage / view.ImpostorCoverage - (1.0 - kFadeWidth * 0.5)) / kFadeWidth, 0.0, 1.0));
+
+            const bool takesMesh = view.Crossfade ? candidate.MeshWeight > 0.0f : useDistance
+                ? distanceSquared < handoff * handoff
+                : view.Orthographic
                 ? coverage > view.ImpostorCoverage
                 : coverage >= view.ImpostorCoverage &&
                   (coverage >= meshEnterCoverage ||
@@ -164,6 +194,12 @@ void CollectForestNearMeshCandidates(const ForestPlacementRuntime& runtime,
             if (!takesMesh || !Rendering::TestSphereFrustum(center, frustumRadius, view.PlacementView.EyeRelativePlanes.data()))
                 continue;
             candidate.Coverage = coverage;
+            if (output.size() == maxCandidates)
+            {
+                budgetLimited = true;
+                if (!Nearer(candidate, output.front()))
+                    continue;
+            }
             if (output.size() < maxCandidates)
             {
                 output.push_back(candidate);
@@ -178,6 +214,15 @@ void CollectForestNearMeshCandidates(const ForestPlacementRuntime& runtime,
         }
     }
     std::sort_heap(output.begin(), output.end(), Nearer);
+    if (view.Crossfade && budgetLimited && maxCandidates > 1)
+    {
+        const double limit = std::sqrt(output.back().DistanceSquared);
+        if (limit > 0.0)
+            for (auto& tree : output)
+                tree.MeshWeight = std::min(tree.MeshWeight, static_cast<float>(std::clamp(
+                    (1.0 - std::sqrt(tree.DistanceSquared) / limit) / kFadeWidth, 0.0, 1.0)));
+        std::erase_if(output, [](const ForestNearMeshCandidate& tree) { return tree.MeshWeight <= 0.0f; });
+    }
 }
 
 } // namespace GameEngine::Engine::Renderer

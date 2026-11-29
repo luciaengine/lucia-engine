@@ -87,10 +87,13 @@ ForestPlacementGpuViewSource MakeForestShadowGpuViewSource(const DepthEmitCascad
 bool BuildForestPlacementGpuInputs(const ForestPlacementRuntime& runtime, std::span<const ForestDetailDraw> draws,
     const ForestPlacementGpuViewSource& source, uint32 slotCount, float rootRadius,
     const Mathematics::Vector4& atlasBounds, ForestPlacementGpuView& view,
-    std::vector<ForestPlacementGpuPage>& pages, std::span<const ForestMeshOwnedPlacement> meshOwned)
+    std::vector<ForestPlacementGpuPage>& pages, std::span<const ForestMeshOwnedPlacement> meshOwned,
+    bool archiveAddressed, std::vector<uint32>* cardFades)
 {
     constexpr uint32 kSlotSize = PageStreaming::PackedPlacementStore::kPlacementsPerPage;
     pages.clear();
+    if (cardFades)
+        cardFades->clear();
     if (draws.size() > slotCount || !std::isfinite(rootRadius) || rootRadius <= 0)
         return false;
 
@@ -101,8 +104,9 @@ bool BuildForestPlacementGpuInputs(const ForestPlacementRuntime& runtime, std::s
     for (const auto& detail : draws)
     {
         const uint32 page = detail.Ticket.Page;
-        if (page >= archive.size() || detail.Ticket.Slot >= slotCount ||
-            detail.FirstPlacement != uint64{detail.Ticket.Slot} * kSlotSize ||
+        if (page >= archive.size() ||
+            (!archiveAddressed && detail.Ticket.Slot >= slotCount) ||
+            detail.FirstPlacement != (archiveAddressed ? archive[page].First : uint64{detail.Ticket.Slot} * kSlotSize) ||
             detail.PlacementCount != archive[page].Count)
         {
             pages.clear();
@@ -116,11 +120,19 @@ bool BuildForestPlacementGpuInputs(const ForestPlacementRuntime& runtime, std::s
             return false;
         }
         const auto roots = runtime.ReadyRootBounds(detail.Ticket);
-        const uint32 inside = roots && RootsInsideFrustum(*roots, local, view.Planes) ? 1u : 0u;
-        pages.push_back({{detail.FirstPlacement, detail.PlacementCount, inside,
+        const auto minimum = PageBound(archive[page].Origin, origin, archive[page].LocalMin, -1.0f);
+        const auto maximum = PageBound(archive[page].Origin, origin, archive[page].LocalMax, 1.0f);
+        bool inside = roots && RootsInsideFrustum(*roots, local, view.Planes);
+        if (!inside && archiveAddressed)
+            inside = std::ranges::all_of(view.Planes, [&minimum, &maximum](const auto& p)
+            {
+                return p.x * (p.x >= 0.0f ? minimum.x : maximum.x) +
+                       p.y * (p.y >= 0.0f ? minimum.y : maximum.y) +
+                       p.z * (p.z >= 0.0f ? minimum.z : maximum.z) + p.w >= 0.0f;
+            });
+        pages.push_back({{detail.FirstPlacement, detail.PlacementCount, inside ? 1u : 0u,
                           ForestHandoffFadeCode(detail.DetailWeight, false)}, {local, 0.0f}, {},
-                         PageBound(archive[page].Origin, origin, archive[page].LocalMin, -1.0f),
-                         PageBound(archive[page].Origin, origin, archive[page].LocalMax, 1.0f)});
+                         minimum, maximum});
     }
     // Draws with mesh claims are in page order. Resolve a mesh claim against
     // its complete ticket so an old mesh cannot suppress a replacement slot.
@@ -132,7 +144,20 @@ bool BuildForestPlacementGpuInputs(const ForestPlacementRuntime& runtime, std::s
             owner.LocalPlacement >= found->PlacementCount)
             continue;
         auto& page = pages[static_cast<size_t>(found - draws.begin())];
-        page.MeshOwned[owner.LocalPlacement / 32] |= 1u << (owner.LocalPlacement % 32);
+        if (owner.MeshWeight < 1.0f && cardFades)
+        {
+            // The last mask word is unused by the 144 placements. Store the
+            // start of this page's sparse fade block plus one (zero is absent).
+            auto& offset = page.MeshOwned.back();
+            if (offset == 0)
+            {
+                offset = static_cast<uint32>(cardFades->size()) + 1;
+                cardFades->resize(cardFades->size() + found->PlacementCount);
+            }
+            (*cardFades)[offset - 1 + owner.LocalPlacement] = ForestHandoffFadeCode(owner.MeshWeight, true);
+        }
+        else
+            page.MeshOwned[owner.LocalPlacement / 32] |= 1u << (owner.LocalPlacement % 32);
     }
     view.ViewProjectionRelative = source.ViewProjectionRelative;
     view.EyeRelativeAndRadius = {source.EyeRelative, rootRadius};

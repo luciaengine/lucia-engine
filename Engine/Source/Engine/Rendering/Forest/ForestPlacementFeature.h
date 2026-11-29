@@ -1,6 +1,13 @@
 #pragma once
 
+#include "Mathematics/WorldPosition.h"
+
+#include "Mathematics/Geometry.h"
+
+#include "Engine/Rendering/ForestStageVisualization.h"
+
 #include "ForestPlacementRuntime.h"
+#include "ForestClusterGeometry.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/Impostors/ImpostorStage.h"
 
@@ -54,9 +61,15 @@ public:
 
     /// True when a session of the world draws the model's cards near the camera.
     bool WantsCard(uint64 world, const GUID& model) const;
-    bool WantsPageOcclusion(uint64 world) const;
+    /// Merges the packed casters' world bounds, which GPUScene cannot see.
+    std::optional<Mathematics::AABB> ShadowBounds(uint64 world, const Mathematics::WorldPosition& origin) const;
+    bool WantsPageOcclusion(uint64 world, Rendering::ViewPurpose purpose) const;
+    const ForestStageControls& StageControls(Rendering::ViewPurpose purpose) const;
+    void SetStageControls(const ForestStageControls& controls);
     /// Forgets the cards of the world's sessions; the MeshImpostor system publishes them again each update.
     void ClearCards(uint64 world);
+    /// Prepare shared instanced cluster cuts after the impostor system publishes source parts.
+    void PrepareClusterMeshes(RenderServices& services, uint64 world);
     /// Gives the model's card, and the parts its near meshes draw, to the world's sessions that want it.
     /// A card that reaches past a session's archive bound radius refuses that session for good: it
     /// logs one warning, frees its GPU objects, draws the overview only and streams no page.
@@ -75,9 +88,12 @@ public:
     bool PlanShadowFrame(ForestPlacementSession& session, const DepthEmitContext& context,
                          ForestPlacementView view, std::span<const ForestShadowPage> shadowPages);
 
-    /// True when the cascade's resident pages emitted their cards and any near mesh replacements.
-    bool EmitCascadeCasters(ForestPlacementSession& session, const DepthEmitContext& context, uint32 cascade,
-                            const Material& material, ForestPlacementView view);
+    enum class CascadeCoverage { None, Resident, Archive };
+
+    /// Emits the cascade's cards and near mesh replacements. An archive draw covers the whole cascade.
+    CascadeCoverage EmitCascadeCasters(ForestPlacementSession& session, const DepthEmitContext& context, uint32 cascade,
+        const Material& material, ForestPlacementView view, const ForestPlacementView& casterView,
+        bool archive, float shadowBlendDistance);
 
     /// Fences the frame's detail draws and keeps the near-mesh owners it drew.
     void OnFrameSubmittedRG(Rendering::RenderGraph::RGFrame& frame,
@@ -89,12 +105,20 @@ public:
     /// Forgets the GPU objects of every session; the rebuild freed them.
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
 
+    void EnableStageVisualization(bool enabled);
+    void RecordOverviewStages(ForestPlacementSession& session, const ForwardEmitContext& context,
+                              std::span<const DrawSubCommand> draws);
+    std::optional<ForestStageCounts> ReadStageCounts(Rendering::ViewId view, uint64 world) const;
+
 private:
     friend struct ForestPlacementFeatureTestAccess;
 
     void Finish(Rendering::RenderGraph::RGFrame& frame, bool submitted);
     std::vector<std::weak_ptr<ForestPlacementSession>> m_Sessions;
     uint64 m_NextSession = 0;
+    bool m_StageVisualization = false;
+    ForestStageControls m_StageControls;
+    std::vector<ForestClusterModel> m_ClusterModels;
 };
 
 } // namespace GameEngine::Engine::Renderer

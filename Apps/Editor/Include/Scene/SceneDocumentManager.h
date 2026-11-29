@@ -216,6 +216,9 @@ class SceneDocumentManager
     // the scene controller; no-op when no rebuild happened or no scene is loaded.
     void PollDeviceRebuildAndRecoverHlod();
 
+    // Bake the active scene's eligible static geometry and reload its proxies.
+    bool BakeHlod(std::string* outError);
+
     // Drive the deferred scene-build resolve for one frame. A replace-open loads
     // the scene file synchronously but defers the per-entity GPU mesh/material
     // resolve to this budgeted pump so the editor keeps presenting frames while

@@ -584,6 +584,13 @@ button.camera-settings-icon,
 	opacity: 1.0;
 }
 
+.render-stages-icon {
+	background-image: url("editor:Icons/stats.svg");
+	background-size: 16px 16px;
+	background-repeat: no-repeat;
+	background-position: center;
+}
+
 /* Perspective / Orthographic projection toggle */
 .projection-icon,
 button.projection-icon,

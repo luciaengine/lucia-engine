@@ -85,7 +85,7 @@ double DetailReach(const ForestPlacementView& view)
 
 bool SameStandView(const ForestPlacementView& a, const ForestPlacementView& b)
 {
-    return a.Eye == b.Eye && std::ranges::equal(a.EyeRelativePlanes, b.EyeRelativePlanes,
+    return a.Eye == b.Eye && a.CullEye == b.CullEye && a.CullDistance == b.CullDistance && std::ranges::equal(a.EyeRelativePlanes, b.EyeRelativePlanes,
         [](const Mathematics::Vector4& lhs, const Mathematics::Vector4& rhs)
         {
             return lhs.x == rhs.x && lhs.y == rhs.y && lhs.z == rhs.z && lhs.w == rhs.w;
@@ -237,6 +237,11 @@ void ForestPlacementRuntime::Visit(uint32 index, const ForestPlacementView& view
                                    std::vector<CellRun>& visible)
 {
     const Node& node = m_Nodes[index];
+    const auto& cullEye = view.CullEye ? *view.CullEye : view.Eye;
+    const bool limitRange = view.CullDistance > 0.0f;
+    const double cullSquared = static_cast<double>(view.CullDistance) * view.CullDistance;
+    if (limitRange && DistanceSquared(node.Box.Min, node.Box.Max, cullEye) > cullSquared)
+        return;
     const auto activePlanes = VisiblePlaneMask(node.Box.Min, node.Box.Max, view.Eye, view.EyeRelativePlanes, mask);
     if (!activePlanes)
         return;
@@ -244,7 +249,7 @@ void ForestPlacementRuntime::Visit(uint32 index, const ForestPlacementView& view
 
     if (detailSquared > 0.0 && DistanceSquared(node.Box.Min, node.Box.Max, view.Eye) >= detailSquared)
         detailSquared = 0;
-    if (mask == 0 && detailSquared == 0)
+    if (mask == 0 && detailSquared == 0 && !limitRange)
     {
         AppendVisible(node.First, node.Count, visible);
         return;
@@ -258,6 +263,8 @@ void ForestPlacementRuntime::Visit(uint32 index, const ForestPlacementView& view
     for (uint32 page = node.First; page < node.First + node.Count; ++page)
     {
         const Bounds& box = m_Leaves[page];
+        if (limitRange && DistanceSquared(box.Min, box.Max, cullEye) > cullSquared)
+            continue;
         if (mask != 0 && !Rendering::TestAabbFrustum(box.Min - view.Eye, box.Max - view.Eye,
                                                     view.EyeRelativePlanes.data()))
             continue;
@@ -291,6 +298,23 @@ void ForestPlacementRuntime::GatherStand(const ForestPlacementView& view, std::v
         EmitStand(run.First, run.First + run.Count, draws);
 }
 
+void ForestPlacementRuntime::GatherArchiveDraws(std::span<const ForestDetailDraw> resident,
+                                                std::vector<ForestDetailDraw>& draws) const
+{
+    draws.clear();
+    auto ready = resident.begin();
+    for (const auto& run : m_Visible)
+        for (uint32 page = run.First; page < run.First + run.Count; ++page)
+        {
+            while (ready != resident.end() && ready->Ticket.Page < page)
+                ++ready;
+            const ForestPageTicket ticket = ready != resident.end() && ready->Ticket.Page == page
+                ? ready->Ticket : ForestPageTicket{.Slot = 0, .Page = page, .Generation = 0};
+            const auto& entry = m_Store.Pages()[page];
+            draws.push_back({ticket, entry.First, entry.Count});
+        }
+}
+
 const std::vector<ForestPlacementRuntime::CellRun>& ForestPlacementRuntime::ShadowVisibleRuns(
     uint32 cascade, const ForestPlacementView& view)
 {
@@ -304,14 +328,46 @@ const std::vector<ForestPlacementRuntime::CellRun>& ForestPlacementRuntime::Shad
     return visible;
 }
 
-void ForestPlacementRuntime::GatherShadowOverview(uint32 cascade, const ForestPlacementView& view,
-    std::span<const ForestDetailDraw> detailed, std::vector<DrawSubCommand>& draws)
+std::optional<Mathematics::AABB> ForestPlacementRuntime::BoundsRelativeTo(const Mathematics::WorldPosition& origin) const
+{
+    if (m_Nodes.empty())
+        return std::nullopt;
+    const auto& bounds = m_Nodes.front().Box;
+    return Mathematics::AABB{bounds.Min - origin, bounds.Max - origin};
+}
+
+void ForestPlacementRuntime::GatherShadowArchive(uint32 cascade, const ForestPlacementView& view,
+    std::span<const ForestDetailDraw> resident, std::vector<ForestDetailDraw>& draws)
 {
     draws.clear();
+    auto ready = resident.begin();
+    for (const auto& run : ShadowVisibleRuns(cascade, view))
+        for (uint32 page = run.First; page < run.First + run.Count; ++page)
+        {
+            while (ready != resident.end() && ready->Ticket.Page < page)
+                ++ready;
+            const auto ticket = ready != resident.end() && ready->Ticket.Page == page
+                ? ready->Ticket : ForestPageTicket{.Page = page};
+            const auto& entry = m_Store.Pages()[page];
+            draws.push_back({ticket, entry.First, entry.Count});
+        }
+}
+
+void ForestPlacementRuntime::GatherShadowOverview(uint32 cascade, const ForestPlacementView& view,
+    std::span<const ForestDetailDraw> detailed, std::vector<DrawSubCommand>& draws, std::vector<ForestStandFade>* fades)
+{
+    draws.clear();
+    if (fades)
+        fades->clear();
     const auto& visible = ShadowVisibleRuns(cascade, view);
     m_ShadowDrawnPages.clear();
     for (const auto& draw : detailed)
-        m_ShadowDrawnPages.push_back(draw.Ticket.Page);
+    {
+        const uint32 page = draw.Ticket.Page;
+        m_ShadowDrawnPages.push_back(page);
+        if (fades && draw.DetailWeight < 1.0f)
+            fades->push_back({{.IndexCount = kIndicesPerPage, .FirstIndex = page * kIndicesPerPage}, draw.DetailWeight});
+    }
     std::ranges::sort(m_ShadowDrawnPages);
     auto next = m_ShadowDrawnPages.begin();
     for (const auto& run : visible)
@@ -329,6 +385,25 @@ void ForestPlacementRuntime::GatherShadowOverview(uint32 cascade, const ForestPl
         }
         EmitStand(cursor, end, draws);
     }
+}
+
+void ForestPlacementRuntime::FadeShadowPages(const Mathematics::WorldPosition& eye, float detailDistance,
+    std::vector<ForestDetailDraw>& draws) const
+{
+    if (!(detailDistance > 0.0f) || !std::isfinite(detailDistance))
+        return;
+    constexpr float kShadowBlendFraction = 0.5f;
+    constexpr float kFadeSteps = 16.0f;
+    for (auto& draw : draws)
+    {
+        const auto& box = m_Leaves[draw.Ticket.Page];
+        const double distance = std::sqrt(DistanceSquared(box.Min, box.Max, eye));
+        const double t = std::clamp((1.0 - distance / detailDistance) / kShadowBlendFraction, 0.0, 1.0);
+        // Batch nearby weights together to bound the number of overview draw heads.
+        const auto weight = static_cast<float>(t * t * (3.0 - 2.0 * t));
+        draw.DetailWeight = std::round(weight * kFadeSteps) / kFadeSteps;
+    }
+    std::erase_if(draws, [](const ForestDetailDraw& draw) { return draw.DetailWeight <= 0.0f; });
 }
 
 std::span<const ForestShadowPage> ForestPlacementRuntime::GatherShadowPages(

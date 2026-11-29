@@ -98,12 +98,46 @@ std::shared_ptr<ForestPlacementSession> ForestPlacementFeature::Attach(
     return session;
 }
 
-bool ForestPlacementFeature::WantsPageOcclusion(uint64 world) const
+const ForestStageControls& ForestPlacementFeature::StageControls(ViewPurpose purpose) const
 {
-    return std::ranges::any_of(m_Sessions, [world](const auto& weak) {
+    static constexpr ForestStageControls kAuthored;
+    return purpose == ViewPurpose::EditorScene ? m_StageControls : kAuthored;
+}
+
+void ForestPlacementFeature::SetStageControls(const ForestStageControls& controls)
+{
+    m_StageControls = controls;
+}
+
+std::optional<Mathematics::AABB> ForestPlacementFeature::ShadowBounds(uint64 world,
+    const Mathematics::WorldPosition& origin) const
+{
+    std::optional<Mathematics::AABB> bounds;
+    for (const auto& entry : m_Sessions)
+    {
+        const auto session = entry.lock();
+        if (!session || session->World != world || !session->CastsShadows || session->Refused || session->Splats)
+            continue;
+        if (const auto stand = session->Placements->BoundsRelativeTo(origin))
+        {
+            if (bounds)
+                bounds->Expand(*stand);
+            else
+                bounds = stand;
+        }
+    }
+    return bounds;
+}
+
+bool ForestPlacementFeature::WantsPageOcclusion(uint64 world, ViewPurpose purpose) const
+{
+    const auto& controls = StageControls(purpose);
+    if (!controls.Hzb)
+        return false;
+    return std::ranges::any_of(m_Sessions, [world, &controls](const auto& weak) {
         const auto session = weak.lock();
         return session && session->World == world && session->DrawsColor && !session->Refused &&
-               FitsPageOcclusionBounds(*session);
+               (controls.Impostors || session->Splats) && FitsPageOcclusionBounds(*session);
     });
 }
 
@@ -183,13 +217,33 @@ struct ForestNearDraw
     RGBuffer Upload;
     std::vector<DrawCommand> Commands;
     std::vector<ForestMeshOwnedPlacement> Owners;
+    std::array<uint64, kMaxMeshLODs> LodParts{};
+    uint64 ClusterParts = 0;
+    uint64 ClusterMaskedParts = 0;
+    uint64 MeshTriangles = 0;
+    double FarthestMeshMeters = 0;
 };
 
-void ObservePlacementCounts(ForestPlacementSession& session, const ForwardEmitContext& context,
-                            const ForestPlacementCull::DrawBuffers& buffers, const ForestNearDraw* near)
+void RecordNearMeshCounts(ForestStageCounts& stages, const ForestNearDraw* near)
 {
-    static const bool enabled = Platform::EnvironmentSwitchEnabled("GE_FOREST_STATS", false);
-    if (!enabled)
+    if (!near)
+        return;
+    stages.LodParts = near->LodParts;
+    stages.PackedClusterParts = near->ClusterParts;
+    stages.PackedClusterMaskedParts = near->ClusterMaskedParts;
+    stages.PackedMeshTriangles = near->MeshTriangles;
+    stages.FadingTrees = std::ranges::count_if(near->Owners,
+        [](const ForestMeshOwnedPlacement& tree) { return tree.MeshWeight < 1.0f; });
+    stages.FarthestMeshMeters = near->FarthestMeshMeters;
+}
+
+void ObservePlacementCounts(ForestPlacementSession& session, const ForwardEmitContext& context,
+                            const ForestPlacementCull::DrawBuffers& buffers, const ForestNearDraw* near,
+                            bool visualize, std::span<const ForestDetailDraw> draws, bool archiveCards,
+                            bool showOverview)
+{
+    static const bool logStats = Platform::EnvironmentSwitchEnabled("GE_FOREST_STATS", false);
+    if (!logStats && !visualize && !session.CountSample.Ticket)
         return;
 
     auto& sample = session.CountSample;
@@ -211,7 +265,19 @@ void ObservePlacementCounts(ForestPlacementSession& session, const ForwardEmitCo
         readCount(sample.CoarseTicket, sample.CoarseCount);
         if (sample.FineCount && sample.CoarseCount)
         {
-            LOG_INFO("Forest.PlacedCount view={} frame={} standPages={} detailPages={} detailPlacements={} "
+            if (visualize && sample.Stages && sample.View == context.ViewId)
+            {
+                auto& stages = *sample.Stages;
+                const uint64 emitted = uint64{*sample.FineCount} + *sample.CoarseCount;
+                (session.Splats ? stages.Splats : stages.Impostors) = emitted;
+                const uint64 ownedOrEmitted = emitted + sample.Meshes;
+                stages.GpuCulledTrees = sample.DetailPlacements - std::min<uint64>(sample.DetailPlacements,
+                                                                                ownedOrEmitted);
+                session.LastStages = stages;
+                session.LastStagesView = sample.View;
+            }
+            if (logStats)
+                LOG_INFO("Forest.PlacedCount view={} frame={} standPages={} detailPages={} detailPlacements={} "
                      "cards={} meshes={} meshBatches={} coarseSplats={}", sample.View, sample.Frame, sample.StandPages,
                      sample.DetailPages, sample.DetailPlacements, *sample.FineCount + *sample.CoarseCount,
                      sample.Meshes, sample.MeshBatches, *sample.CoarseCount);
@@ -221,7 +287,9 @@ void ObservePlacementCounts(ForestPlacementSession& session, const ForwardEmitCo
     }
 
     auto& frame = *context.Frame;
-    if (sample.Ticket || !frame.ProfilingEnabled())
+    constexpr uint64 kStageSamplePeriod = 12;
+    if (sample.Ticket || (!(logStats && frame.ProfilingEnabled()) &&
+                         !(visualize && frame.FrameIndex() % kStageSamplePeriod == 0)))
         return;
 
     auto ticket = RequestBufferReadbackRG(context.Device, frame, buffers.Args,
@@ -236,14 +304,24 @@ void ObservePlacementCounts(ForestPlacementSession& session, const ForwardEmitCo
         return;
 
     uint32 placements = 0;
-    for (const auto& page : session.Plan.DetailedDraws)
+    for (const auto& page : draws)
         placements += page.PlacementCount;
-    const auto pages = static_cast<uint32>(session.Plan.DetailedDraws.size());
+    const auto pages = static_cast<uint32>(draws.size());
     const bool hasCoarse = coarseTicket != nullptr;
     sample = {std::move(ticket), frame.FrameIndex(), context.ViewId, session.Plan.VisiblePages - pages, pages,
               placements, near ? static_cast<uint32>(near->Owners.size()) : 0u,
               near ? static_cast<uint32>(near->Commands.size()) : 0u, std::move(coarseTicket), std::nullopt,
-              hasCoarse ? std::nullopt : std::optional<uint32>(0u)};
+              hasCoarse ? std::nullopt : std::optional<uint32>(0u), std::nullopt};
+    if (visualize)
+    {
+        ForestStageCounts stages{};
+        RecordNearMeshCounts(stages, near);
+        stages.OverviewPages = archiveCards || !showOverview ? 0 : sample.StandPages + session.Plan.StandFades.size();
+        stages.ArchiveCardPages = archiveCards ? pages : 0;
+        stages.FrustumCulledPages = session.Placements->Store().Pages().size() - session.Plan.VisiblePages;
+        stages.UsedForestHzb = buffers.UsedOcclusion;
+        sample.Stages = stages;
+    }
 }
 
 struct ForestSourcePart
@@ -253,6 +331,7 @@ struct ForestSourcePart
     const Material* Surface;
     MeshGPUHandle Handle;
     VertexAttributeFlags Attributes;
+    const ForestClusterPart* Clusters;
 };
 
 // The drawable source parts of the tree, with the card entry coverage and the deformation margin
@@ -287,58 +366,97 @@ std::optional<ForestNearParts> ResolveNearParts(const ForestPlacementSession& se
         const uint32 materialIndex = surface->GetGpuSceneMaterialIndex();
         if (materialIndex < deformationMargins.size())
             near.DeformationMargin = std::max(near.DeformationMargin, deformationMargins[materialIndex]);
+        const ForestClusterPart* clusters = nullptr;
+        const size_t index = near.Parts.size();
+        if (session.ClusterBake && index < session.ClusterBake->Draws.Parts.size())
+        {
+            const auto& part = session.ClusterBake->Draws.Parts[index];
+            if (part.Source == source.Mesh)
+                clusters = &part;
+        }
         near.Parts.push_back({mesh, &lod, surface, source.Mesh,
-                              BoundStreamVertexFlags(*mesh, bindings, surface->IgnoresVertexColor())});
+                              BoundStreamVertexFlags(*mesh, bindings, surface->IgnoresVertexColor()), clusters});
     }
     return near;
 }
 
 // True when every part's color variant for the near-mesh pass is ready to record.
 bool WarmNearParts(RenderServices& services, std::span<const ForestSourcePart> parts, MaterialKeyword pass,
-                   const PipelineFormatKey& format)
+                   const PipelineFormatKey& format, MaterialKeyword meshKeywords)
 {
     bool warm = true;
     for (const auto& part : parts)
         warm = services.Materials().Variants().WarmColorVariant(*part.Surface, part.Attributes,
-            part.Mesh->topology, pass | kForestMeshKeywords, services.GetFrontFace(), format) && warm;
+            part.Mesh->topology, pass | meshKeywords, services.GetFrontFace(), format) && warm;
     return warm;
 }
 
-// Writes one draw per part and LOD, and each tree's transform into that draw's range of the upload.
+// Writes one draw per occupied ordinary LOD or resident cluster cut.
 bool WriteNearCommands(RGFrame& frame, ForestNearDraw& draw, std::span<const ForestSourcePart> parts,
                        std::span<const ForestMeshTransform> treeTransforms, std::span<const float> coverages,
-                       const RenderServices::ViewSseScales& scales, uint32 force, DrawProducerId producer, std::byte* transforms)
+                       const RenderServices::ViewSseScales& scales, const MeshGPURegistry& registry, float modelRadius,
+                       uint32 force, DrawProducerId producer, std::byte* transforms, std::span<const double> distances,
+                       float lodStart, float lodEnd, MaterialKeyword meshKeywords)
 {
     std::vector<uint32> treeLods(treeTransforms.size());
     uint32 firstTransform = 0;
     for (const auto& part : parts)
     {
-        std::array<uint32, kMaxMeshLODs> lodCounts{};
+        constexpr size_t kBins = kMaxMeshLODs * kMaxForestClusterCuts;
+        std::array<const MeshGPUEntry*, kMaxMeshLODs> clusterMeshes{};
+        std::array<uint32, kBins> lodCounts{};
+        if (part.Clusters && force == 0xFFFFFFFFu)
+            for (uint32 lod = 0; lod < kMaxMeshLODs; ++lod)
+            {
+                MeshGPUEntryBindings bindings{};
+                const auto* mesh = registry.Find(part.Clusters->Levels[lod].Geometry);
+                if (mesh && registry.TryGetDrawableBindings(*mesh, bindings))
+                    clusterMeshes[lod] = mesh;
+            }
+        const float clusterSse = part.Clusters && part.Clusters->Masked ? scales.Tight : scales.Default;
         for (size_t tree = 0; tree < treeTransforms.size(); ++tree)
         {
-            const uint32 lod = SelectForestMeshLod(*part.Lod, coverages[tree], scales.Default, scales.Tight, force);
-            treeLods[tree] = lod;
-            ++lodCounts[lod];
+            const uint32 lod = force == 0xFFFFFFFFu && lodEnd > 0.0f
+                ? SelectForestDistanceLod(part.Lod->lodCount, distances[tree], lodStart, lodEnd)
+                : SelectForestMeshLod(*part.Lod, coverages[tree], scales.Default, scales.Tight, force);
+            const uint32 cut = clusterMeshes[lod]
+                ? SelectForestClusterCut(part.Clusters->Levels[lod].Cuts, coverages[tree], modelRadius, clusterSse) : 0;
+            const uint32 bin = lod * kMaxForestClusterCuts + cut;
+            treeLods[tree] = bin;
+            ++lodCounts[bin];
         }
 
-        std::array<uint32, kMaxMeshLODs> writeOffsets{};
-        for (uint32 lod = 0; lod < lodCounts.size(); ++lod)
+        std::array<uint32, kBins> writeOffsets{};
+        for (uint32 bin = 0; bin < kBins; ++bin)
         {
-            const uint32 count = lodCounts[lod];
+            const uint32 count = lodCounts[bin];
             if (count == 0)
                 continue;
-            const auto range = part.Mesh->DrawForLod(lod);
+            const uint32 lod = bin / kMaxForestClusterCuts;
+            const auto* clusterMesh = clusterMeshes[lod];
+            auto range = part.Mesh->DrawForLod(lod);
+            if (clusterMesh)
+            {
+                const auto& cut = part.Clusters->Levels[lod].Cuts[bin % kMaxForestClusterCuts];
+                range = {cut.IndexCount, clusterMesh->firstIndex + cut.FirstIndex, clusterMesh->vertexOffset};
+                draw.ClusterParts += count;
+                if (part.Clusters->Masked)
+                    draw.ClusterMaskedParts += count;
+            }
+            else
+                draw.LodParts[lod] += count;
+            draw.MeshTriangles += uint64{range.IndexCount / 3} * count;
             if (range.IndexCount == 0 || range.VertexOffset > static_cast<uint32>(std::numeric_limits<int32>::max()))
                 return false;
             auto* constants = frame.AllocatePassData<ForestMeshDrawConstants>();
             *constants = {firstTransform, part.Surface->GetGpuSceneMaterialIndex()};
-            writeOffsets[lod] = firstTransform;
+            writeOffsets[bin] = firstTransform;
             firstTransform += count;
 
             DrawCommand command{};
             command.Material = part.Surface;
-            command.Geometry.Mesh = part.Handle;
-            command.PassKeywords = kForestMeshKeywords;
+            command.Geometry.Mesh = clusterMesh ? part.Clusters->Levels[lod].Geometry : part.Handle;
+            command.PassKeywords = meshKeywords;
             command.IndexCount = range.IndexCount;
             command.FirstIndex = range.FirstIndex;
             command.VertexOffset = static_cast<int32>(range.VertexOffset);
@@ -361,11 +479,15 @@ bool WriteNearCommands(RGFrame& frame, ForestNearDraw& draw, std::span<const For
 
 ForestNearDraw* BuildNearDraw(RGFrame& frame, std::span<const ForestSourcePart> parts,
     std::span<const ForestNearMeshCandidate> demand, const RenderServices::ViewSseScales& scales,
-    uint32 force, DrawProducerId producer)
+    const MeshGPURegistry& registry, float modelRadius, uint32 force, DrawProducerId producer,
+    MaterialKeyword meshKeywords, float lodStart = 0.0f, float lodEnd = 0.0f)
 {
     auto* draw = frame.AllocatePassData<ForestNearDraw>();
     std::vector<ForestMeshTransform> treeTransforms;
     std::vector<float> coverages;
+    std::vector<double> distances;
+    if (lodEnd > 0.0f)
+        distances.reserve(demand.size());
     treeTransforms.reserve(demand.size());
     coverages.reserve(demand.size());
     draw->Owners.reserve(demand.size());
@@ -374,8 +496,11 @@ ForestNearDraw* BuildNearDraw(RGFrame& frame, std::span<const ForestSourcePart> 
         if (const auto transform = PackForestMeshTransform(tree))
         {
             treeTransforms.push_back(*transform);
+            draw->FarthestMeshMeters = std::max(draw->FarthestMeshMeters, std::sqrt(tree.DistanceSquared));
             coverages.push_back(tree.Coverage);
-            draw->Owners.push_back({tree.Ticket, tree.LocalPlacement});
+            if (lodEnd > 0.0f)
+                distances.push_back(std::sqrt(tree.DistanceSquared));
+            draw->Owners.push_back({tree.Ticket, tree.LocalPlacement, tree.MeshWeight});
         }
     }
     if (draw->Owners.empty())
@@ -389,14 +514,15 @@ ForestNearDraw* BuildNearDraw(RGFrame& frame, std::span<const ForestSourcePart> 
     if (!draw->Upload.IsValid())
         return nullptr;
     draw->Buffer = {HashStringId("ForestMeshTransforms"), upload.Buffer, upload.Offset, bytes};
-    if (!WriteNearCommands(frame, *draw, parts, treeTransforms, coverages, scales, force, producer,
-                           static_cast<std::byte*>(upload.Ptr)))
+    if (!WriteNearCommands(frame, *draw, parts, treeTransforms, coverages, scales, registry, modelRadius, force, producer,
+                           static_cast<std::byte*>(upload.Ptr), distances, lodStart, lodEnd, meshKeywords))
         return nullptr;
     return draw;
 }
 
 ForestNearDraw* PrepareNearDraw(ForestPlacementSession& session, const ForwardEmitContext& context,
-    const CameraData& camera, const ForestPlacementView& view, MaterialKeyword pass, const PipelineFormatKey& format)
+    const CameraData& camera, const ForestPlacementView& view, MaterialKeyword pass, const PipelineFormatKey& format,
+    const ForestStageControls& controls)
 {
     RenderServices& services = *context.Services;
     const bool orthographic = camera.cameraPos.w == 1.0f;
@@ -404,7 +530,7 @@ ForestNearDraw* PrepareNearDraw(ForestPlacementSession& session, const ForwardEm
         return nullptr;
 
     const uint32 force = services.ResolveViewForceLOD(context.ViewId);
-    const auto scales = services.ComputeViewSseScales(context.ViewId);
+    auto scales = services.ComputeViewSseScales(context.ViewId);
     const auto& registry = services.GetMeshGPURegistry();
     const MeshGPURegistry::TableScope scope(registry);
     auto near = ResolveNearParts(session, services, registry, scales, context.ViewId);
@@ -413,17 +539,31 @@ ForestNearDraw* PrepareNearDraw(ForestPlacementSession& session, const ForwardEm
     if (force != 0xFFFFFFFFu || registry.GetLodSelectionMode() == LodSelectionMode::Off)
         near->Cutoff = 0.0f;
 
+    const float meshPreferenceDistance = force == 0xFFFFFFFFu
+        ? session.DetailDistance * (controls.ImpostorStartPercent / 100.0f) : 0.0f;
+    const bool crossfade = controls.Impostors && !session.Splats && force == 0xFFFFFFFFu &&
+        registry.GetLodSelectionMode() != LodSelectionMode::Off;
+    const auto meshKeywords = kForestMeshKeywords | (crossfade ? MaterialKeyword::LodCrossfade : MaterialKeyword::None);
     const ForestNearMeshView nearView{view, std::abs(camera.proj[1][1]), services.GetLODGlobalBias(),
-                                    near->Cutoff, near->DeformationMargin};
+                                    near->Cutoff, near->DeformationMargin, false, meshPreferenceDistance, crossfade};
     const std::span<const ForestMeshOwnedPlacement> previous = session.NearOwnerView == context.ViewId
         ? std::span<const ForestMeshOwnedPlacement>(session.NearOwners) : std::span<const ForestMeshOwnedPlacement>{};
     CollectForestNearMeshCandidates(*session.Placements, session.Plan.DetailedDraws, nearView, session.Card->Bounds,
                                     session.NearBudget, session.NearDemand, previous);
-    if (session.NearDemand.empty() || !WarmNearParts(services, near->Parts, pass, format))
+    if (session.NearDemand.empty() || !WarmNearParts(services, near->Parts, pass, format, meshKeywords))
         return nullptr;
 
+    const float budgetScale = controls.LodBudgetPercent / 100.0f;
+    scales.Default *= budgetScale;
+    scales.Tight *= budgetScale;
+    const bool useDistance = controls.ImpostorStartPercent > 0.0f || controls.MeshLodStartPercent > 0.0f ||
+        controls.MeshLodEndPercent < kForestRangeEnd;
+    const float lodEnd = useDistance
+        ? std::max(0.001f, session.DetailDistance * controls.MeshLodEndPercent / 100.0f) : 0.0f;
+    const float lodStart = session.DetailDistance * controls.MeshLodStartPercent / 100.0f;
     static const auto producer = DrawProducerRegistry::Register("ForestNearMeshes");
-    return BuildNearDraw(*context.Frame, near->Parts, session.NearDemand, scales, force, producer);
+    return BuildNearDraw(*context.Frame, near->Parts, session.NearDemand, scales, registry,
+                         session.Card->Bounds.w, controls.MeshLods ? force : 0u, producer, meshKeywords, lodStart, lodEnd);
 }
 
 // Emits the near meshes and records the placements they own for the frame.
@@ -473,7 +613,7 @@ bool BindGraph(ForestPlacementSession& session, const RGFrame& frame)
 
 // Streams the pages that the view and the cascades plan. False when the session draws no details this frame.
 bool PlanDetails(ForestPlacementSession& session, RGFrame& frame, IDevice& device, ViewId viewId,
-                 const ForestPlacementView& view, std::span<const ForestShadowPage> shadowPages)
+                 const ForestPlacementView& view, std::span<const ForestShadowPage> shadowPages, bool fullRange)
 {
     if (session.NearBudget != 0)
     {
@@ -483,7 +623,7 @@ bool PlanDetails(ForestPlacementSession& session, RGFrame& frame, IDevice& devic
     }
 
     // The cascades need the card too when the camera wants no trees.
-    const bool shadowDemand = !shadowPages.empty();
+    const bool shadowDemand = !shadowPages.empty() || fullRange;
     if (!session.Stream)
     {
         // The MeshImpostor system publishes or refuses the card first: a session without one streams nothing.
@@ -504,15 +644,19 @@ bool PlanDetails(ForestPlacementSession& session, RGFrame& frame, IDevice& devic
 // Plans the session's frame once, for the first view that takes the details. A later call for the
 // same view and frame returns the stored result; a call for another view returns false.
 bool PlanFrame(ForestPlacementSession& session, RenderServices& services, RGFrame& frame, IDevice& device,
-               ViewId viewId, ForestPlacementView& view, std::span<const ForestShadowPage> shadowPages)
+               ViewId viewId, ForestPlacementView& view, std::span<const ForestShadowPage> shadowPages,
+               const ForestPlacementFeature& feature)
 {
-    view.DetailDistance = session.DetailDistance;
-    view.HandoffWidth = session.Splats ? std::min(ForestPlacementFeature::kSplatHandoffWidth, session.DetailDistance) : 0.0f;
     const auto* desc = services.Views().FindViewDesc(viewId);
     if (!desc || desc->worldPaused || !ImpostorStage::IsEnabled() ||
         !TakesDetailView(session, desc->purpose, services.Spine().WorldFrameEpoch(),
                          services.Views().IsWorldSimulating(session.World)))
         return false;
+    const auto& controls = feature.StageControls(desc->purpose);
+    view.DetailDistance = session.DetailDistance * (controls.DetailDistancePercent / 100.0f);
+    view.CullDistance = controls.CullDistance;
+    view.HandoffWidth = session.Splats && controls.CanopyOverview
+        ? std::min(ForestPlacementFeature::kSplatHandoffWidth, view.DetailDistance) : 0.0f;
     if (session.Planned.IsFor(frame))
         return session.PlannedView == viewId && session.PlanReady;
     if (!BindGraph(session, frame))
@@ -522,7 +666,9 @@ bool PlanFrame(ForestPlacementSession& session, RenderServices& services, RGFram
     session.ColorDeclared = false;
     session.ShadowsDeclared = false;
     session.DetailPlanEpoch.reset();
-    session.PlanReady = PlanDetails(session, frame, device, viewId, view, shadowPages);
+    const bool needsArchive = controls.Impostors && !session.Splats &&
+        (controls.DistantShadows || controls.DetailDistancePercent >= kForestRangeEnd);
+    session.PlanReady = PlanDetails(session, frame, device, viewId, view, shadowPages, needsArchive);
     if (session.PlanReady && session.DrawsColor)
     {
         session.DetailPlanEpoch = services.Spine().WorldFrameEpoch();
@@ -573,7 +719,8 @@ void ResolveSplatWind(RenderServices& services, ViewId viewId, uint64 worldId, c
 }
 
 const ForestNearDraw* PrepareNearShadowMeshes(
-    ForestPlacementSession& session, const DepthEmitContext& context, uint32 cascade, ForestPlacementView view)
+    ForestPlacementSession& session, const DepthEmitContext& context, uint32 cascade, ForestPlacementView view,
+    const ForestStageControls& controls)
 {
     auto& services = *context.Services;
     const auto& cascades = *context.Cascades;
@@ -584,7 +731,7 @@ const ForestNearDraw* PrepareNearShadowMeshes(
 
     const auto& registry = services.GetMeshGPURegistry();
     const MeshGPURegistry::TableScope scope(registry);
-    const auto scales = services.ComputeViewSseScales(context.ViewId);
+    auto scales = services.ComputeViewSseScales(context.ViewId);
     auto near = ResolveNearParts(session, services, registry, scales, context.ViewId);
     if (!near)
         return {};
@@ -592,7 +739,14 @@ const ForestNearDraw* PrepareNearShadowMeshes(
     // A sphere of radius r spans r / halfExtent of this orthographic map.
     // Keep the card where the atlas frame holds as many pixels as that footprint.
     const float frameCoverage = float(ImpostorAtlasKey{}.FrameSize) / float(cascades.Resolution);
-    const ForestNearMeshView shadowView{view, 1.0f / halfExtent, 0.0f, frameCoverage, near->DeformationMargin, true};
+    const uint32 force = services.ResolveViewForceLOD(context.ViewId);
+    const bool crossfade = controls.Impostors && !session.Splats && force == 0xFFFFFFFFu &&
+        registry.GetLodSelectionMode() != LodSelectionMode::Off;
+    const auto meshKeywords = kForestMeshKeywords | (crossfade ? MaterialKeyword::LodCrossfade : MaterialKeyword::None);
+    const float meshPreferenceDistance = crossfade
+        ? session.DetailDistance * (controls.ImpostorStartPercent / 100.0f) : 0.0f;
+    const ForestNearMeshView shadowView{view, 1.0f / halfExtent, 0.0f, frameCoverage, near->DeformationMargin,
+                                      true, meshPreferenceDistance, crossfade};
     CollectForestNearMeshCandidates(*session.Placements, session.CascadeDraws, shadowView, session.Card->Bounds,
                                     session.ShadowMeshBudget, session.NearDemand);
     if (session.NearDemand.empty())
@@ -605,7 +759,7 @@ const ForestNearDraw* PrepareNearShadowMeshes(
         if (FilterDepthPassMaterial(DepthPassType::ShadowCascade, part.Surface->GetAlphaMode(),
                                     HasKeyword(keywords, MaterialKeyword::Transmission)) != DepthPassMaterialFilter::Draws)
             return {};
-        const auto head = ChooseContributorDepthHead(*part.Surface, DepthPassType::ShadowCascade, kForestMeshKeywords,
+        const auto head = ChooseContributorDepthHead(*part.Surface, DepthPassType::ShadowCascade, meshKeywords,
                                                      StrippedDepthVertexFlags(part.Mesh->vertexFlags), part.Attributes);
         ready = services.Materials().Variants().WarmCascadeVariant(*part.Surface, head.VertexFlags,
             part.Mesh->topology, head.Head.Keywords, services.GetFrontFace()) && ready;
@@ -616,23 +770,31 @@ const ForestNearDraw* PrepareNearShadowMeshes(
         return {};
 
     auto& frame = *context.Frame;
-    const uint32 force = services.ResolveViewForceLOD(context.ViewId);
+    const float budgetScale = controls.LodBudgetPercent / 100.0f;
+    scales.Default *= budgetScale;
+    scales.Tight *= budgetScale;
     static const auto producer = DrawProducerRegistry::Register("ForestNearShadowMeshes");
-    return BuildNearDraw(frame, near->Parts, session.NearDemand, scales, force, producer);
+    return BuildNearDraw(frame, near->Parts, session.NearDemand, scales, registry,
+                         session.Card->Bounds.w, controls.MeshLods ? force : 0u, producer, meshKeywords);
 }
 } // namespace
 
 // Culls the cascade's resident placements to its caster planes and emits their light-facing cards.
-bool ForestPlacementFeature::EmitCascadeCasters(ForestPlacementSession& session,
-    const DepthEmitContext& context, uint32 cascade, const Material& material, ForestPlacementView view)
+ForestPlacementFeature::CascadeCoverage ForestPlacementFeature::EmitCascadeCasters(ForestPlacementSession& session,
+    const DepthEmitContext& context, uint32 cascade, const Material& material, ForestPlacementView view,
+    const ForestPlacementView& casterView, bool archive, float shadowBlendDistance)
 {
     const auto bit = static_cast<uint8>(1u << cascade);
     session.CascadeDraws.clear();
     for (const auto& draw : session.Plan.ShadowDraws)
         if ((draw.CascadeMask & bit) != 0)
             session.CascadeDraws.push_back(draw.Draw);
-    if (session.CascadeDraws.empty())
-        return false;
+    // Residency reports slot order. Placement claims and the archive merge use page order.
+    std::ranges::sort(session.CascadeDraws, {}, [](const ForestDetailDraw& draw) { return draw.Ticket.Page; });
+    if (!archive && shadowBlendDistance > 0.0f)
+        session.Placements->FadeShadowPages(view.Eye, shadowBlendDistance, session.CascadeDraws);
+    if (!archive && session.CascadeDraws.empty())
+        return CascadeCoverage::None;
 
     const auto& cascades = *context.Cascades;
     const auto origin = Mathematics::WorldPosition::FromSector(cascades.RenderOriginSector, {});
@@ -640,35 +802,59 @@ bool ForestPlacementFeature::EmitCascadeCasters(ForestPlacementSession& session,
     view.EyeRelativePlanes = cascades.Cascades[cascade].CasterPlanes;
     for (auto& plane : view.EyeRelativePlanes)
         plane.w += plane.x * eyeOffset.x + plane.y * eyeOffset.y + plane.z * eyeOffset.z;
-    const auto* nearDraw = PrepareNearShadowMeshes(session, context, cascade, view);
+    const auto* desc = context.Services->Views().FindViewDesc(context.ViewId);
+    const auto& controls = StageControls(desc ? desc->purpose : ViewPurpose::Game);
+    const auto* nearDraw = PrepareNearShadowMeshes(session, context, cascade, view, controls);
     const std::span<const ForestMeshOwnedPlacement> owners = nearDraw ? nearDraw->Owners : std::span<const ForestMeshOwnedPlacement>{};
 
-    const auto& card = *session.Card;
-    const uint32 slotCount = session.Placements->SlotCount();
-    ForestPlacementGpuView gpuView{};
-    if (!BuildForestPlacementGpuInputs(*session.Placements, session.CascadeDraws,
-            MakeForestShadowGpuViewSource(*context.Cascades, cascade), slotCount, ForestCardReach(card),
-            card.Bounds, gpuView, session.Pages, owners))
-        return false;
-    const auto buffers = session.ShadowCulls[cascade].Declare(*context.Frame, session.ShadowScopes[cascade],
-                                                              session.Slots, slotCount, gpuView, session.Pages,
-                                                              kImpostorStripIndexCount, nullptr);
-    if (!buffers || !EmitForestImpostorShadowDraw(context, cascade, *buffers, session.Indices, card.Sway,
-                                                   DrawCommand{.Material = &material}))
-        return false;
-    // Commit mesh replacements only once their complementary card draw has accepted the page.
+    const bool drawCards = controls.Impostors || session.Splats;
+    if (drawCards)
+    {
+        const auto& card = *session.Card;
+        std::span<const ForestDetailDraw> draws = session.CascadeDraws;
+        if (archive)
+        {
+            session.Placements->GatherShadowArchive(cascade, casterView, session.CascadeDraws, session.ArchiveShadowDraws);
+            draws = session.ArchiveShadowDraws;
+        }
+        if (draws.empty())
+            return archive ? CascadeCoverage::Archive : CascadeCoverage::None;
+        const uint32 slotCount = archive ? static_cast<uint32>(session.Placements->Store().Pages().size())
+                                         : session.Placements->SlotCount();
+        ForestPlacementGpuView gpuView{};
+        const bool crossfade = controls.Impostors && !session.Splats;
+        auto* fades = crossfade ? &session.CardFades : nullptr;
+        if (!BuildForestPlacementGpuInputs(*session.Placements, draws,
+                MakeForestShadowGpuViewSource(*context.Cascades, cascade), slotCount, ForestCardReach(card),
+                card.Bounds, gpuView, session.Pages, owners, archive, fades))
+            return CascadeCoverage::None;
+        const auto buffers = session.ShadowCulls[cascade].Declare(*context.Frame, session.ShadowScopes[cascade],
+            archive ? session.ArchiveCards : session.Slots, slotCount, gpuView, session.Pages,
+            archive ? 6u : kImpostorStripIndexCount, nullptr, {}, {}, 0, archive ? session.ArchivePlacementCount : 0u,
+            fades ? std::span<const uint32>(*fades) : std::span<const uint32>{});
+        if (!buffers || !EmitForestImpostorShadowDraw(context, cascade, *buffers, session.Indices, card.Sway,
+                                                      DrawCommand{.Material = &material, .PassKeywords = crossfade
+                                                          ? MaterialKeyword::LodCrossfade : MaterialKeyword::None},
+                                                      archive))
+            return CascadeCoverage::None;
+    }
     if (nearDraw)
     {
         context.Services->EmitCascadeDepthBufferRead(*context.Frame, context.ViewId, cascade, nearDraw->Upload, RGBufferRead::Storage);
         for (const auto& draw : nearDraw->Commands)
             context.Services->EmitCascadeDepthCommand(context.ViewId, cascade, draw);
+        if (!session.EmittedShadowFade && !session.CardFades.empty())
+        {
+            session.EmittedShadowFade = true;
+            LOG_INFO("Forest: blended near mesh and impostor casters in cascade {}", cascade);
+        }
         if (!session.EmittedNearShadows)
         {
             session.EmittedNearShadows = true;
             LOG_INFO("Forest: registered {} near mesh shadow casters in cascade {}", nearDraw->Owners.size(), cascade);
         }
     }
-    return true;
+    return archive ? CascadeCoverage::Archive : drawCards ? CascadeCoverage::Resident : CascadeCoverage::None;
 }
 
 bool ForestPlacementFeature::PlanShadowFrame(ForestPlacementSession& session, const DepthEmitContext& context,
@@ -676,7 +862,7 @@ bool ForestPlacementFeature::PlanShadowFrame(ForestPlacementSession& session, co
 {
     if (session.Refused || !context.Frame || !context.Device || !context.Services)
         return false;
-    if (!PlanFrame(session, *context.Services, *context.Frame, *context.Device, context.ViewId, view, shadowPages) ||
+    if (!PlanFrame(session, *context.Services, *context.Frame, *context.Device, context.ViewId, view, shadowPages, *this) ||
         session.ShadowsDeclared)
         return false;
     session.ShadowsDeclared = true;
@@ -691,12 +877,46 @@ bool ForestPlacementFeature::EmitDetails(ForestPlacementSession& session, const 
         return false;
     auto& frame = *context.Frame;
     auto& services = *context.Services;
-    if (!context.Device || !PlanFrame(session, services, frame, *context.Device, context.ViewId, view, {}) ||
+    if (!context.Device || !PlanFrame(session, services, frame, *context.Device, context.ViewId, view, {}, *this) ||
         session.ColorDeclared)
         return false;
     session.ColorDeclared = true;
-    if (session.Plan.DetailedDraws.empty())
+    const bool visualize = m_StageVisualization && session.DetailPlanView == ViewPurpose::EditorScene;
+    const auto& controls = StageControls(session.DetailPlanView);
+    const bool drawCards = controls.Impostors || session.Splats;
+    const bool fullRange = controls.Impostors && !session.Splats && controls.DetailDistancePercent >= kForestRangeEnd &&
+        session.EnsureArchiveCards(*context.Device);
+    if (fullRange)
+        session.Placements->GatherArchiveDraws(session.Plan.DetailedDraws, session.ArchiveDraws);
+    const std::span<const ForestDetailDraw> draws = fullRange ? session.ArchiveDraws : session.Plan.DetailedDraws;
+    if (!drawCards)
     {
+        const auto pass = services.Views().GetViewDeclaredWorldPassKeywords(context.ViewId);
+        const auto format = services.Views().GetViewWorldColorFormatKey(context.ViewId);
+        const auto* near = pass && format.ColorCount != 0 ? PrepareNearDraw(
+            session, context, camera, view, *pass, format, controls) : nullptr;
+        if (near)
+            EmitNearMeshes(session, context, *near);
+        if (controls.CanopyOverview)
+            session.Placements->GatherStand(view, standRanges);
+        session.CountSample = {};
+        if (visualize)
+        {
+            RecordOverviewStages(session, context, standRanges);
+            RecordNearMeshCounts(*session.LastStages, near);
+        }
+        return true;
+    }
+    if (draws.empty())
+    {
+        if (visualize)
+        {
+            ForestStageCounts stages{};
+            stages.OverviewPages = controls.CanopyOverview ? session.Plan.VisiblePages : 0;
+            stages.FrustumCulledPages = session.Placements->Store().Pages().size() - session.Plan.VisiblePages;
+            session.LastStages = stages;
+            session.LastStagesView = context.ViewId;
+        }
         standRanges.swap(session.Plan.StandDraws);
         standFades.swap(session.Plan.StandFades);
         return true;
@@ -713,19 +933,29 @@ bool ForestPlacementFeature::EmitDetails(ForestPlacementSession& session, const 
         services.Materials().Registry().Find(card->Material);
     if (!material || !pass || format.ColorCount == 0)
         return false;
-    const auto fadeKeyword = session.Splats ? MaterialKeyword::LodCrossfade : MaterialKeyword::None;
+    constexpr auto fadeKeyword = MaterialKeyword::LodCrossfade;
     if (!services.Materials().Variants().WarmColorVariant(*material, VertexAttributeFlags::None,
             PrimitiveTopology::TriangleList, (*pass & ~MaterialKeyword::Instanced) | fadeKeyword,
             services.GetFrontFace(), format))
         return false;
 
-    const ForestNearDraw* near = PrepareNearDraw(session, context, camera, view, *pass, format);
+    const ForestNearDraw* near = PrepareNearDraw(session, context, camera, view, *pass, format, controls);
     const std::span<const ForestMeshOwnedPlacement> owners = near ? std::span(near->Owners) :
         std::span<const ForestMeshOwnedPlacement>{};
     const auto source = MakeForestPlacementGpuViewSource(camera);
     ForestSplatWindGpu wind{};
     uint32 coarseIndexCount = 0;
     float radius = DrawReach(session, *card);
+    Mathematics::Vector2 distanceGrowth{};
+    if (fullRange)
+    {
+        // Keep the enlarged cards within the bounds used for page culling and HZB.
+        const float archiveRadius = session.Placements->Store().BoundRadius();
+        const float requestedGrowth = std::clamp(controls.ImpostorSizePercent, 75.0f, 125.0f) / 100.0f - 1.0f;
+        const float growth = std::min(requestedGrowth, std::max(0.0f, archiveRadius / radius - 1.0f));
+        distanceGrowth = {view.DetailDistance, growth};
+        radius = std::min(radius * (1.0f + std::max(0.0f, growth)), archiveRadius);
+    }
     if (session.Splats)
     {
         ResolveSplatWind(services, context.ViewId, session.World, camera, *card, wind);
@@ -748,35 +978,46 @@ bool ForestPlacementFeature::EmitDetails(ForestPlacementSession& session, const 
         }
     }
     ForestPlacementGpuView gpuView{};
-    if (!source || !BuildForestPlacementGpuInputs(*session.Placements, session.Plan.DetailedDraws, *source,
-            session.Placements->SlotCount(), radius, card->Bounds, gpuView, session.Pages, owners))
+    const uint32 slotCount = fullRange ? static_cast<uint32>(session.Placements->Store().Pages().size())
+                                      : session.Placements->SlotCount();
+    if (!source || !BuildForestPlacementGpuInputs(*session.Placements, draws, *source,
+            slotCount, radius, card->Bounds, gpuView, session.Pages, owners, fullRange,
+            session.Splats ? nullptr : &session.CardFades))
         return false;
-    const auto occlusion = FitsPageOcclusionBounds(session) ? context.ForestOcclusionHZB : RGTexture{};
-    const auto buffers = session.Cull.Declare(frame, session.Scope, session.Slots, session.Placements->SlotCount(),
-                                              gpuView, session.Pages, session.TreeIndexCount(),
-                                              session.Splats ? &wind : nullptr, occlusion,
-                                              services.Textures().GetSampler(SamplerPreset::PointClamp),
-                                              coarseIndexCount);
+    const auto occlusion = controls.Hzb && FitsPageOcclusionBounds(session) ? context.ForestOcclusionHZB : RGTexture{};
+    auto& cull = fullRange ? session.ArchiveCull : session.Cull;
+    const auto slots = fullRange ? session.ArchiveCards : session.Slots;
+    const auto scope = fullRange ? session.Scope + ".Archive" : session.Scope;
+    const auto buffers = cull.Declare(frame, scope, slots, slotCount, gpuView, session.Pages, (controls.SilhouetteStrips || session.Splats) ? session.TreeIndexCount() : 6u,
+                                       session.Splats ? &wind : nullptr, occlusion,
+                                       services.Textures().GetSampler(SamplerPreset::PointClamp),
+                                       coarseIndexCount, fullRange ? session.ArchivePlacementCount : 0u,
+                                       session.Splats ? std::span<const uint32>{} : std::span<const uint32>(session.CardFades));
     if (!buffers)
         return false;
     const bool drawn = session.Splats
         ? EmitForestSplatDraw(context, *buffers, {session.Splats.get(), session.SplatCells, session.SplatIndices},
                               DrawCommand{.Material = material, .PassKeywords = fadeKeyword},
                               {session.CoarseSplats.get(), session.CoarseSplatCells, session.CoarseSplatIndices})
-        : EmitForestImpostorDraw(context, *buffers, session.Indices, card->Sway, DrawCommand{.Material = material});
+        : EmitForestImpostorDraw(context, *buffers, session.Indices, card->Sway,
+                                 DrawCommand{.Material = material, .PassKeywords = fadeKeyword},
+                                 !controls.SilhouetteStrips, distanceGrowth);
     if (!drawn)
         return false;
     if (near)
         EmitNearMeshes(session, context, *near);
-    ObservePlacementCounts(session, context, *buffers, near);
+    ObservePlacementCounts(session, context, *buffers, near, visualize, draws, fullRange, controls.CanopyOverview);
     if (!session.EmittedDetails)
     {
         session.EmittedDetails = true;
         LOG_INFO("Forest: registered packed {} draw with {} detail pages", session.Splats ? "splat" : "impostor",
-                 session.Plan.DetailedDraws.size());
+                 draws.size());
     }
-    standRanges.swap(session.Plan.StandDraws);
-    standFades.swap(session.Plan.StandFades);
+    if (!fullRange)
+    {
+        standRanges.swap(session.Plan.StandDraws);
+        standFades.swap(session.Plan.StandFades);
+    }
     return true;
 }
 
@@ -828,6 +1069,93 @@ ForestPlacementFeature::~ForestPlacementFeature()
             session->Reset(false);
             session->Device = nullptr;
         }
+}
+
+void ForestPlacementFeature::RecordOverviewStages(ForestPlacementSession& session, const ForwardEmitContext& context,
+                                                  std::span<const DrawSubCommand> draws)
+{
+    if (!m_StageVisualization)
+        return;
+    const auto* view = context.Services->Views().FindViewDesc(context.ViewId);
+    if (!view || view->purpose != ViewPurpose::EditorScene)
+        return;
+
+    uint64 drawnIndices = 0;
+    for (const auto& draw : draws)
+        drawnIndices += draw.IndexCount;
+    const uint64 pageCount = session.Placements->Store().Pages().size();
+    const uint64 allIndices = session.Placements->StandIndexEnd();
+    ForestStageCounts stages{};
+    const uint64 visiblePages = allIndices != 0 ? std::min(drawnIndices, allIndices) * pageCount / allIndices : 0;
+    stages.OverviewPages = StageControls(view->purpose).CanopyOverview ? visiblePages : 0;
+    stages.FrustumCulledPages = pageCount - visiblePages;
+    session.LastStages = stages;
+    session.LastStagesView = context.ViewId;
+}
+
+void ForestPlacementFeature::EnableStageVisualization(bool enabled)
+{
+    if (m_StageVisualization == enabled)
+        return;
+    m_StageVisualization = enabled;
+    if (!enabled)
+        for (const auto& entry : m_Sessions)
+            if (const auto session = entry.lock())
+            {
+                session->LastStages.reset();
+                session->CountSample.Stages.reset();
+            }
+}
+
+std::optional<ForestStageCounts> ForestPlacementFeature::ReadStageCounts(ViewId view, uint64 world) const
+{
+    if (!m_StageVisualization)
+        return std::nullopt;
+
+    ForestStageCounts total{};
+    bool found = false;
+    for (const auto& entry : m_Sessions)
+    {
+        const auto session = entry.lock();
+        if (!session || session->World != world || session->LastStagesView != view || !session->LastStages ||
+            !session->DrawsColor || session->Refused)
+            continue;
+        const auto& sample = *session->LastStages;
+        found = true;
+        for (size_t lod = 0; lod < total.LodParts.size(); ++lod)
+            total.LodParts[lod] += sample.LodParts[lod];
+        total.PackedClusterParts += sample.PackedClusterParts;
+        total.PackedClusterMaskedParts += sample.PackedClusterMaskedParts;
+        total.PackedMeshTriangles += sample.PackedMeshTriangles;
+        total.FadingTrees += sample.FadingTrees;
+        total.FarthestMeshMeters = std::max(total.FarthestMeshMeters, sample.FarthestMeshMeters);
+        total.Impostors += sample.Impostors;
+        total.ArchiveCardPages += sample.ArchiveCardPages;
+        total.Splats += sample.Splats;
+        total.OverviewPages += sample.OverviewPages;
+        total.FrustumCulledPages += sample.FrustumCulledPages;
+        total.GpuCulledTrees += sample.GpuCulledTrees;
+        total.UsedForestHzb |= sample.UsedForestHzb;
+    }
+    return found ? std::optional(total) : std::nullopt;
+}
+
+void SetForestStageControls(RenderServices& services, const ForestStageControls& controls)
+{
+    if (auto* forests = services.GetFeature<ForestPlacementFeature>())
+        forests->SetStageControls(controls);
+}
+
+void EnableForestStageVisualization(RenderServices& services, bool enabled)
+{
+    if (auto* forests = services.GetFeature<ForestPlacementFeature>())
+        forests->EnableStageVisualization(enabled);
+}
+
+std::optional<ForestStageCounts> ReadForestStageCounts(RenderServices& services, ViewId view, uint64 world)
+{
+    const auto* forests = services.GetFeature<ForestPlacementFeature>();
+    return forests ? forests->ReadStageCounts(view, world) : std::nullopt;
 }
 
 void ForestPlacementFeature::OnDeviceRebuilt(IDevice*)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mathematics/Geometry.h"
+
 #include "Engine/Rendering/DrawCommand.h"
 #include "Engine/Rendering/DrawCommandProducer.h"
 #include "Engine/Rendering/Forest/ForestDetailBudget.h"
@@ -38,8 +40,8 @@ struct ForestPlacementRootBounds
     uint16 MaxZ;
 };
 
-/// The resident placements of one page: FirstPlacement indexes the slot buffer
-/// (slot * PackedPlacementStore::kPlacementsPerPage).
+/// The placements submitted for one page. FirstPlacement selects either the
+/// resident slot or the corresponding offset in the complete archive buffer.
 struct ForestDetailDraw
 {
     ForestPageTicket Ticket;
@@ -81,6 +83,9 @@ struct ForestPlacementView
     float DetailDistance = 0;
     /// Meters past DetailDistance over which the trees fade into the overview. 0 switches at DetailDistance.
     float HandoffWidth = 0;
+    /// Positive values cull pages outside this distance from CullEye (or Eye for color).
+    float CullDistance = 0.0f;
+    std::optional<Mathematics::WorldPosition> CullEye;
 };
 
 /// The plan of one frame for one view.
@@ -159,13 +164,25 @@ public:
     bool Prepare(const ForestPlacementView& view, uint64 frame, uint64 completedReaders,
                  std::span<const ForestShadowPage> shadowPages, ForestPlacementFrame& out);
 
+    /// Archive bounds, including the cooked tree radius, relative to the render origin.
+    std::optional<Mathematics::AABB> BoundsRelativeTo(const Mathematics::WorldPosition& origin) const;
+
     /// The cascade's visible overview quads, excluding the pages covered by detailed shadow draws.
     void GatherShadowOverview(uint32 cascade, const ForestPlacementView& view, std::span<const ForestDetailDraw> detailed,
-                              std::vector<DrawSubCommand>& draws);
+                              std::vector<DrawSubCommand>& draws, std::vector<ForestStandFade>* fades = nullptr);
+
+    /// Archive-addressed casters for the cascade, with resident tickets in page order for mesh ownership.
+    void GatherShadowArchive(uint32 cascade, const ForestPlacementView& view,
+                             std::span<const ForestDetailDraw> resident, std::vector<ForestDetailDraw>& draws);
+
+    /// Apply the camera-distance blend to the resident shadow pages of a cascade.
+    void FadeShadowPages(const Mathematics::WorldPosition& eye, float detailDistance, std::vector<ForestDetailDraw>& draws) const;
 
     /// The overview ranges of every visible page of another view, such as a shadow or a second camera.
     /// It does not change residency.
     void GatherStand(const ForestPlacementView& view, std::vector<DrawSubCommand>& draws);
+    /// Builds an archive-addressed draw for each visible page, preserving current mesh ownership tickets.
+    void GatherArchiveDraws(std::span<const ForestDetailDraw> resident, std::vector<ForestDetailDraw>& draws) const;
 
     /// The pages inside the planes of each cascade view and within detailDistance of eye, unique,
     /// in cascade order and then by distance from eye. A cascade view has the cascade's caster

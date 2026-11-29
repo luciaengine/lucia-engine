@@ -32,12 +32,15 @@ struct ForestPlacementCountSample
     std::shared_ptr<Rendering::RGBufferReadbackTicket> CoarseTicket;
     std::optional<uint32> FineCount;
     std::optional<uint32> CoarseCount;
+    std::optional<ForestStageCounts> Stages;
 };
 
 /// One stand's detail state: its card, its slot buffer, its page stream and its near-mesh owners.
 struct ForestPlacementSession
 {
     ForestPlacementCountSample CountSample;
+    std::optional<ForestStageCounts> LastStages;
+    Rendering::ViewId LastStagesView{};
     std::shared_ptr<ForestPlacementRuntime> Placements;
     AssetManager* Assets = nullptr;
     float DetailDistance = 0;
@@ -50,6 +53,7 @@ struct ForestPlacementSession
     Rendering::ViewId NearOwnerView{};
     Rendering::ViewId PendingNearView{};
     std::vector<ImpostorBakePart> SourceParts;
+    std::shared_ptr<const ForestClusterBake> ClusterBake;
     uint64 World = 0;
     GUID Model;
     std::optional<ForestImpostorCard> Card;
@@ -70,6 +74,12 @@ struct ForestPlacementSession
     Rendering::IDevice* Device = nullptr;
     Rendering::RenderGraph::RGFrame* Graph = nullptr;
     Rendering::BufferHandle Slots;
+    Rendering::BufferHandle ArchiveCards;
+    JobSystem::TaskHandle ArchiveRead;
+    uint32 ArchivePlacementCount = 0;
+    bool ArchiveCardsUnavailable = false;
+    ForestPlacementCull ArchiveCull;
+    std::vector<ForestDetailDraw> ArchiveDraws;
     Rendering::BufferHandle Indices;
     ForestPlacementCull Cull;
     // One cull for each sun cascade: each keeps its own visible and argument buffers.
@@ -80,7 +90,9 @@ struct ForestPlacementSession
     std::optional<uint64> DetailPlanEpoch;
     Rendering::ViewPurpose DetailPlanView = Rendering::ViewPurpose::EditorScene;
     std::vector<ForestPlacementGpuPage> Pages;
+    std::vector<uint32> CardFades;
     std::vector<ForestDetailDraw> CascadeDraws;
+    std::vector<ForestDetailDraw> ArchiveShadowDraws;
     // The frame that the session declared into, until that frame submits or aborts.
     Rendering::RenderGraph::RGFrameStamp Declared;
     // The frame and the view that Plan is for. The first emit of a frame plans; the later emits
@@ -100,6 +112,7 @@ struct ForestPlacementSession
     bool EmittedNearMeshes = false;
     bool EmittedShadows = false;
     bool EmittedNearShadows = false;
+    bool EmittedShadowFade = false;
     // The card reaches past the archive's bound radius: the session draws the overview only and streams nothing.
     // A reset keeps it, because the card and the archive stay the same.
     bool Refused = false;
@@ -116,6 +129,8 @@ struct ForestPlacementSession
     uint32 TreeIndexCount() const;
     /// Creates the cull pipeline, the slot, index and splat buffers and the stream. False while one is missing.
     bool EnsureGpu(Rendering::IDevice& device);
+    /// Upload verified packed archive placements for the camera-range card mode.
+    bool EnsureArchiveCards(Rendering::IDevice& device);
 };
 
 } // namespace GameEngine::Engine::Renderer

@@ -32,7 +32,7 @@ namespace
 // Wide enough for legible tick labels under the exposure sliders.
 constexpr float kPanelWidth = 360.0f;
 // Keep the popup stable while exposure-mode rows are swapped.
-constexpr float kPanelHeight = 464.0f;
+constexpr float kPanelHeight = 520.0f;
 constexpr float kPanelHeightEstimate = kPanelHeight;
 constexpr float kEdgePadding = 8.0f;
 constexpr float kAnchorGap = 10.0f;
@@ -256,6 +256,33 @@ SceneCameraSettingsPopup::SceneCameraSettingsPopup()
                             [](float v, bool commit) { SceneViewSettings::Get().SetFarClip(v, commit); },
                             SceneViewSettings::kDefaultFarClip, kFarClipTooltip);
 
+    auto addToggleRow = [&panel](const char* id, const char* text, const char* tooltip,
+                                 std::function<void(const bool&)> onChanged)
+    {
+        auto row = std::make_unique<UIElement>();
+        row->SetId(std::string(id) + "Row");
+        row->AddClass("popover-row");
+        row->SetTooltip(tooltip);
+
+        auto label = std::make_unique<Label>();
+        label->SetText(text);
+        label->AddClass("popover-row-label");
+
+        auto control = std::make_unique<UIElement>();
+        control->AddClass("popover-row-toggle");
+        auto toggle = std::make_unique<Toggle>();
+        toggle->SetId(id);
+        toggle->SetOnValueChanged(std::move(onChanged));
+        InspectorDrag::SetupLabelDragToggle(label.get(), toggle.get());
+
+        auto result = std::pair{row.get(), toggle.get()};
+        control->AddChild(std::move(toggle));
+        row->AddChild(std::move(label));
+        row->AddChild(std::move(control));
+        panel->AddChild(std::move(row));
+        return result;
+    };
+
     AddSectionHeader(*panel, "Navigation", kNavigationSectionTooltip);
     m_SpeedRow = AddSliderRow(*panel, "SceneCameraMoveSpeed", "Move Speed",
                               SceneViewSettings::kMinMoveSpeed, SceneViewSettings::kMaxMoveSpeed, 0.1f,
@@ -312,35 +339,11 @@ SceneCameraSettingsPopup::SceneCameraSettingsPopup()
         m_ReadingRow = row.get();
         panel->AddChild(std::move(row));
     }
-    {
-        auto row = std::make_unique<UIElement>();
-        row->SetId("SceneCameraUseAdaptationDelayRow");
-        row->AddClass("popover-row");
-        row->SetTooltip(kAdaptationDelayTooltip);
-
-        auto label = std::make_unique<Label>();
-        label->SetText("Adaptation Delay");
-        label->AddClass("popover-row-label");
-        Label* labelPtr = label.get();
-        row->AddChild(std::move(label));
-
-        auto control = std::make_unique<UIElement>();
-        control->AddClass("popover-row-toggle");
-
-        auto useAdaptationDelay = std::make_unique<Toggle>();
-        useAdaptationDelay->SetId("SceneCameraUseAdaptationDelay");
-        useAdaptationDelay->SetOnValueChanged([](const bool& enabled)
-                                             {
-                                                 Editor::SceneViewSettings::Get()
-                                                     .SetPostFxAutoExposureUseAdaptationDelay(enabled);
-                                             });
-        m_UseAdaptationDelayToggle = useAdaptationDelay.get();
-        InspectorDrag::SetupLabelDragToggle(labelPtr, m_UseAdaptationDelayToggle);
-        control->AddChild(std::move(useAdaptationDelay));
-        row->AddChild(std::move(control));
-        m_AdaptationDelayRow = row.get();
-        panel->AddChild(std::move(row));
-    }
+    auto [adaptationDelayRow, adaptationDelayToggle] = addToggleRow(
+        "SceneCameraUseAdaptationDelay", "Adaptation Delay", kAdaptationDelayTooltip,
+        [](const bool& enabled) { SceneViewSettings::Get().SetPostFxAutoExposureUseAdaptationDelay(enabled); });
+    m_AdaptationDelayRow = adaptationDelayRow;
+    m_UseAdaptationDelayToggle = adaptationDelayToggle;
     m_AutoMinEvRow = AddSliderRow(*panel, "SceneCameraAutoMinEv", "Min EV100",
                                   SceneViewSettings::kMinExposureEv, SceneViewSettings::kMaxExposureEv,
                                   SceneViewSettings::kExposureSliderStep,

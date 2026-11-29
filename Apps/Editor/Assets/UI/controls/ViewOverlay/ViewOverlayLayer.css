@@ -5,16 +5,18 @@
  * it unless a view has published a viewport.
  */
 
-/* A column along the viewport's top edge, its overlays centered and stacked in registration order,
-   so two overlays in it shown at once never cover each other. Elements a panel places by hand (the
+/* A viewport-height column with its banners centered and stacked from the top.
+   A movable overlay can use the full height of the column. Elements a panel places by hand (the
    FPS label, the download pills, which stack under this column) are outside it. It takes no
    pointer input: the viewport under it keeps every click. Its side margins keep it clear of the
    view's corner controls (the tool column, the orientation gizmo) however narrow the view. */
 .view-overlay-layer {
 	position: absolute;
-	top: 14px;
-	left: 96px;
-	right: 96px;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100%;
+	padding: 14px 96px;
 	display: flex;
 	flex-direction: column;
 	align-items: center;

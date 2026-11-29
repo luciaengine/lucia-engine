@@ -84,6 +84,7 @@ private:
     void RefreshButtonStates();
     void UpdateProjectionButtonState();
     void UpdateRotationGizmoButtonState();
+    void UpdateRenderStagesButtonState();
     /// Shows the tool mode buttons in the floating overlay (true) or in the docked
     /// toolbar row (false), and marks the Tool Overlay toggle to match.
     void ApplyToolOverlayVisible(bool visible);
@@ -133,6 +134,7 @@ private:
     UIElement::WeakRef<Button> m_PostProcessButton;
     UIElement::WeakRef<Button> m_ProjectionButton;
     UIElement::WeakRef<Button> m_RotationGizmoButton;
+    UIElement::WeakRef<Button> m_RenderStagesButton;
 };
 
 } // namespace GameEngine

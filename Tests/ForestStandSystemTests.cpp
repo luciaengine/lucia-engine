@@ -385,11 +385,16 @@ TEST_F(ForestStandSystemTest, AValidSplatBakeGivesTheSessionItsCells)
         EXPECT_EQ(sessions.front()->Splats->Cells.size(), 1u);
         EXPECT_EQ(sessions.front()->TreeIndexCount(), 6u);
         sessions.front()->Card = Engine::Renderer::ForestImpostorCard{.Bounds = {0.0f, 1.0f, 0.0f, 1.0f}};
-        const auto* feature = m_Services.GetFeature<ForestPlacementFeature>();
+        auto* feature = m_Services.GetFeature<ForestPlacementFeature>();
+        using Rendering::ViewPurpose;
         sessions.front()->SplatReach = 0.0f;
-        EXPECT_TRUE(feature->WantsPageOcclusion(world.GetWorldId()));
+        EXPECT_TRUE(feature->WantsPageOcclusion(world.GetWorldId(), ViewPurpose::EditorScene));
+        feature->SetStageControls({.Hzb = false});
+        EXPECT_FALSE(feature->WantsPageOcclusion(world.GetWorldId(), ViewPurpose::EditorScene));
+        EXPECT_TRUE(feature->WantsPageOcclusion(world.GetWorldId(), ViewPurpose::Game));
+        feature->SetStageControls({});
         sessions.front()->SplatReach = sessions.front()->Placements->Store().BoundRadius();
-        EXPECT_FALSE(feature->WantsPageOcclusion(world.GetWorldId()));
+        EXPECT_FALSE(feature->WantsPageOcclusion(world.GetWorldId(), ViewPurpose::EditorScene));
     }
 
     // Cards again releases the bake.

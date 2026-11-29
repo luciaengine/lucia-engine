@@ -84,7 +84,7 @@ void DepthResolveNode::DeclareForView(ViewDeclare& d)
     {
         const auto* forest = d.Services.GetFeature<ForestPlacementFeature>();
         const auto prepassDepth = d.ResolveTexture(Names::View::CameraPrepassDepth);
-        if (!forest || !forest->WantsPageOcclusion(d.View.worldId) ||
+        if (!forest || !forest->WantsPageOcclusion(d.View.worldId, d.View.purpose) ||
             !prepassDepth.IsValid() || prepassDepth.Id != d.ViewDepth.Id ||
             d.Services.Views().GetViewLetterbox(d.View.id).active ||
             d.Services.Views().GetViewWorldPassFlipY(d.View.id))

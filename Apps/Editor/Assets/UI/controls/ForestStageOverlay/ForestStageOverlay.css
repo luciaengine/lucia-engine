@@ -1,0 +1,51 @@
+.forest-stage-overlay {
+	width: 390px;
+	max-width: 100%;
+	margin: 0 0 6px 0;
+	padding: 7px 12px;
+	background-color: var(--ui_color_view_banner_background);
+	color: var(--ui_color_view_banner_text);
+	border-radius: var(--ui_radius_md);
+	pointer-events: none;
+}
+.forest-stage-title {
+	pointer-events: auto;
+	cursor: move;
+	font-size: 13px;
+	font-weight: 600;
+}
+.forest-stage-row {
+	font-size: 12px;
+	white-space: normal;
+}
+.forest-stage-controls {
+	display: flex;
+	flex-direction: column;
+	margin: 4px 0;
+	pointer-events: auto;
+}
+.forest-stage-control-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	min-height: 24px;
+	gap: 8px;
+}
+.forest-stage-control-row Checkbox,
+.forest-stage-control-caption {
+	width: 114px;
+	flex-shrink: 0;
+}
+.forest-stage-control-row Slider {
+	flex-grow: 1;
+	min-width: 42px;
+	height: 18px;
+}
+.forest-stage-control-value {
+	width: 88px;
+	text-align: right;
+	flex-shrink: 0;
+}
+.forest-stage-control-status {
+	flex-grow: 1;
+}

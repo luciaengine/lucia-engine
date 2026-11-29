@@ -26,8 +26,9 @@ struct alignas(16) ForestCardParameters
     Mathematics::Vector4 Wind;
     std::array<uint32, 4> Material;
     Mathematics::Vector4 Viewer;
+    Mathematics::Vector4 DistanceGrowth; // x = start in meters; y = maximum fractional enlargement
 };
-static_assert(sizeof(ForestCardParameters) == 64);
+static_assert(sizeof(ForestCardParameters) == 80);
 
 // The buffers that a card draw binds and the graph buffers that its pass reads.
 struct ForestCardBindings
@@ -85,7 +86,7 @@ std::optional<ForestCardBindings> PrepareForestBindings(Rendering::RenderGraph::
 
 std::optional<ForestCardBindings> PrepareForestCard(Rendering::RenderGraph::RGFrame& frame,
     const ForestPlacementCull::DrawBuffers& buffers, const Material& material, const ImpostorFoliageSway& sway,
-    const Mathematics::Vector4& viewer)
+    const Mathematics::Vector4& viewer, bool singleQuad, const Mathematics::Vector2& distanceGrowth = {})
 {
     ForestCardParameters params{};
     if (!material.GetVector(HashStringId("impostorAtlas"), params.Atlas.v, 4u) || params.Atlas.x < 1.0f)
@@ -95,8 +96,13 @@ std::optional<ForestCardBindings> PrepareForestCard(Rendering::RenderGraph::RGFr
     params.Material[1] = material.GetBindlessTextureIndices()[static_cast<uint32>(TextureSlot::kEmissive)];
     params.Material[2] = static_cast<uint32>(material.GetFloat(HashStringId("impostorSilhouetteFrameSize")));
     params.Viewer = viewer;
+    params.DistanceGrowth = {distanceGrowth.x, distanceGrowth.y, 0, 0};
+    params.Material[3] = singleQuad ? 1u : 0u;
 
-    return PrepareForestBindings(frame, buffers, params);
+    const DrawBindings::BufferEntry fadeBinding{
+        HashStringId("ForestCardFades"), frame.PhysicalBuffer(buffers.CardFades),
+        buffers.CardFadesOffset, buffers.CardFadesBytes};
+    return PrepareForestBindings(frame, buffers, params, &fadeBinding);
 }
 
 bool EmitForestPlacementDraw(const ForwardEmitContext& context, const ForestPlacementCull::DrawBuffers& buffers,
@@ -113,6 +119,8 @@ bool EmitForestPlacementDraw(const ForwardEmitContext& context, const ForestPlac
     services.EmitForwardSampledBufferRead(frame, context.ViewId, buffers.View, RGBufferRead::Uniform, readers);
     services.EmitForwardSampledBufferRead(frame, context.ViewId, card.Parameters, RGBufferRead::Uniform, readers);
     services.EmitForwardSampledBufferRead(frame, context.ViewId, buffers.Args, RGBufferRead::Indirect, readers);
+    if (buffers.CardFades.IsValid())
+        services.EmitForwardSampledBufferRead(frame, context.ViewId, buffers.CardFades, RGBufferRead::Storage, readers);
     if (extra)
     {
         const auto imported = frame.ImportExternalBuffer("Forest.SplatCells", extra->Buffer, extra->Range);
@@ -131,7 +139,8 @@ Mathematics::Vector4 ForestCardEyeViewer(const Rendering::CameraData& camera)
 }
 
 bool EmitForestImpostorDraw(const ForwardEmitContext& context, const ForestPlacementCull::DrawBuffers& buffers,
-    Rendering::BufferHandle cardIndices, const ImpostorFoliageSway& sway, DrawCommand color)
+    Rendering::BufferHandle cardIndices, const ImpostorFoliageSway& sway, DrawCommand color, bool singleQuad,
+    const Mathematics::Vector2& distanceGrowth)
 {
     using namespace Rendering::RenderGraph;
     if (!context.Frame || !context.Services || context.Purpose != ForwardEmitPurpose::World ||
@@ -144,7 +153,8 @@ bool EmitForestImpostorDraw(const ForwardEmitContext& context, const ForestPlace
         return false;
 
     auto& frame = *context.Frame;
-    const auto card = PrepareForestCard(frame, buffers, *color.Material, sway, ForestCardEyeViewer(*camera));
+    const auto card = PrepareForestCard(frame, buffers, *color.Material, sway, ForestCardEyeViewer(*camera),
+                                        singleQuad, distanceGrowth);
     if (!card)
         return false;
     return EmitForestPlacementDraw(context, buffers, cardIndices, *card, nullptr, color);
@@ -152,7 +162,7 @@ bool EmitForestImpostorDraw(const ForwardEmitContext& context, const ForestPlace
 
 bool EmitForestImpostorShadowDraw(const DepthEmitContext& context, uint32 cascade,
     const ForestPlacementCull::DrawBuffers& buffers, Rendering::BufferHandle cardIndices,
-    const ImpostorFoliageSway& sway, DrawCommand card)
+    const ImpostorFoliageSway& sway, DrawCommand card, bool singleQuad)
 {
     using namespace Rendering::RenderGraph;
     if (!context.Frame || !context.Services || !context.Cascades || cascade >= context.Cascades->Count ||
@@ -177,12 +187,13 @@ bool EmitForestImpostorShadowDraw(const DepthEmitContext& context, uint32 cascad
     // A cascade is orthographic: every card faces the light along one direction (w = 0).
     auto& frame = *context.Frame;
     const auto prepared = PrepareForestCard(frame, buffers, *card.Material, sway,
-                                            {context.Cascades->TowardLight, 0.0f});
+                                            {context.Cascades->TowardLight, 0.0f}, singleQuad);
     if (!prepared)
         return false;
     services.EmitCascadeDepthBufferRead(frame, context.ViewId, cascade, buffers.Slots, RGBufferRead::Storage);
     services.EmitCascadeDepthBufferRead(frame, context.ViewId, cascade, buffers.Pages, RGBufferRead::Storage);
     services.EmitCascadeDepthBufferRead(frame, context.ViewId, cascade, buffers.Visible, RGBufferRead::Storage);
+    services.EmitCascadeDepthBufferRead(frame, context.ViewId, cascade, buffers.CardFades, RGBufferRead::Storage);
     services.EmitCascadeDepthBufferRead(frame, context.ViewId, cascade, buffers.View, RGBufferRead::Uniform);
     services.EmitCascadeDepthBufferRead(frame, context.ViewId, cascade, prepared->Parameters, RGBufferRead::Uniform);
     services.EmitCascadeDepthBufferRead(frame, context.ViewId, cascade, buffers.Args, RGBufferRead::Indirect);

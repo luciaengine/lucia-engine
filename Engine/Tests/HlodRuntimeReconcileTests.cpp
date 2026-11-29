@@ -399,6 +399,17 @@ TEST(HlodRuntimeReconcile, RetireRestoresMembersOfAnActiveProxy)
         ASSERT_TRUE(gpu->hlodEvicted);
     }
 
+    HLODSelectSystem::SetRuntimeEnabled(false);
+    select.Update(*world, 1.0f / 60.0f);
+    HLODSelectSystem::SetRuntimeEnabled(true);
+    EXPECT_FALSE(cluster.ProxyActive);
+    for (const auto member : members)
+        EXPECT_FALSE(world->GetComponent<MeshGPUData>(member)->hlodEvicted);
+    for (const auto proxy : proxies)
+        EXPECT_TRUE(world->GetComponent<MeshGPUData>(proxy)->hlodEvicted);
+    select.Update(*world, 1.0f / 60.0f);
+    EXPECT_TRUE(cluster.ProxyActive);
+
     runtime.Retire(*world, services.GetMeshGPURegistry());
     EXPECT_TRUE(runtime.GetClusters().empty());
     for (const auto member : members)

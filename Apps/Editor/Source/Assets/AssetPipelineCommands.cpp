@@ -1,10 +1,10 @@
 #include "Assets/AssetPipelineCommands.h"
 
-#include "Assets/HlodBakeDriver.h"
 #include "Assets/ProjectLodReimport.h"
 #include "Automation/UiReplayCommandIds.h"
 #include "Core/Engine.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
+#include "Scene/SceneDocumentManager.h"
 
 #include <string>
 #include <utility>
@@ -20,37 +20,21 @@ bool InvokeReimportProjectLods(std::string*)
     return true;
 }
 
-bool InvokeBakeHlodProject(const ActiveScenePathProvider& activeScenePath, std::string* outError)
-{
-    ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
-    if (!world)
-    {
-        if (outError)
-            *outError = "no primary world";
-        return false;
-    }
-    const std::optional<std::filesystem::path> scenePath =
-        activeScenePath ? activeScenePath() : std::nullopt;
-    if (!scenePath)
-    {
-        if (outError)
-            *outError = "no active scene (save the scene first)";
-        return false;
-    }
-    return Hlod::BakeHlodForScene(EngineCore::GetInstance().GetAssetManager(), *world, *scenePath,
-                                  outError);
-}
-
 } // namespace
 
-void RegisterAssetPipelineCommands(ActiveScenePathProvider activeScenePath)
+void RegisterAssetPipelineCommands(std::function<SceneDocumentManager*()> activeDocument)
 {
     auto& registry = EditorMenuRegistry::Get();
     registry.RegisterCommand({UiReplayCommandIds::ReimportProjectLODs, &InvokeReimportProjectLods});
     registry.RegisterCommand(
         {UiReplayCommandIds::BakeHlodProject,
-         [activeScenePath = std::move(activeScenePath)](std::string* outError) {
-             return InvokeBakeHlodProject(activeScenePath, outError);
+         [activeDocument = std::move(activeDocument)](std::string* outError)
+         {
+             if (auto* document = activeDocument ? activeDocument() : nullptr)
+                 return document->BakeHlod(outError);
+             if (outError)
+                 *outError = "Open a scene first.";
+             return false;
          }});
 }
 

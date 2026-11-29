@@ -9,6 +9,13 @@ layout(std430, set = 2, binding = 2) readonly buffer ForestVisiblePlacements
     ForestVisiblePlacement visiblePlacements[];
 };
 
+#ifdef GE_LOD_CROSSFADE
+layout(std430, set = 2, binding = 5) readonly buffer ForestCardFades
+{
+    uint forestCardFadeCodes[];
+};
+#endif
+
 layout(std140, set = 2, binding = 4) uniform ForestCardParameters
 {
     vec4 atlas;
@@ -17,6 +24,7 @@ layout(std140, set = 2, binding = 4) uniform ForestCardParameters
     // What the card faces, relative to the render origin: the eye point (w = 1) in a color pass,
     // the unit direction toward the light (w = 0) in a sun cascade.
     vec4 viewer;
+    vec4 distanceGrowth; // x = start in meters; y = maximum fractional enlargement
 } forestCard;
 
 const vec2 kForestStripCorners[4] = vec2[4](vec2(0, 0), vec2(1, 0), vec2(0, 1), vec2(1, 1));
@@ -25,8 +33,20 @@ void ModifyVertex(inout VertexOutput outputVertex, inout InstanceData instance)
 {
     const ForestVisiblePlacement row = visiblePlacements[gl_InstanceIndex];
     const uvec2 packed = forestPlacements[row.placement];
-    const vec3 root = GE_ForestPlacementRoot(packed, forestPages[row.page]);
-    const float scale = GE_ForestPlacementScale(packed);
+    const ForestPlacementPage page = forestPages[row.page];
+    const vec3 root = GE_ForestPlacementRoot(packed, page);
+#ifdef GE_LOD_CROSSFADE
+    const uint fadeOffset = page.meshOwnedHigh.w;
+    instance.lodFadeCode = fadeOffset == 0u ? page.range.w :
+        forestCardFadeCodes[fadeOffset - 1u + row.placement - page.range.x];
+#endif
+    float scale = GE_ForestPlacementScale(packed);
+    if (forestCard.distanceGrowth.y != 0.0)
+    {
+        const float start = forestCard.distanceGrowth.x;
+        const float distanceToRoot = distance(forestCard.viewer.xyz, root);
+        scale *= 1.0 + forestCard.distanceGrowth.y * smoothstep(start, start * 3.0, distanceToRoot);
+    }
     const float yaw = GE_ForestPlacementYaw(packed);
     const float c = cos(yaw);
     const float s = sin(yaw);
@@ -42,8 +62,10 @@ void ModifyVertex(inout VertexOutput outputVertex, inout InstanceData instance)
     vec3 up;
     GE_ImpostorFrameAxes(normal, right, up);
     const int strip = gl_VertexIndex / 4;
-    const vec2 uv = GE_ImpostorStripUv(strip, kForestStripCorners[gl_VertexIndex % 4], right, up, code,
-                                       forestCard.atlas, float(forestCard.material.z), forestCard.material.y);
+    const vec2 cornerUv = kForestStripCorners[gl_VertexIndex % 4];
+    const vec2 uv = forestCard.material.w != 0u ? cornerUv :
+        GE_ImpostorStripUv(strip, cornerUv, right, up, code, forestCard.atlas,
+                           float(forestCard.material.z), forestCard.material.y);
     const vec2 corner = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     vec3 localVertex = bounds.xyz + (right * corner.x + up * corner.y) * bounds.w;
 

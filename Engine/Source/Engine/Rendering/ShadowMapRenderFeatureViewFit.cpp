@@ -7,6 +7,7 @@
 // passes from the same fit.
 
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
+#include "Forest/ForestPlacementFeature.h"
 
 #include "Engine/Rendering/CameraUtils.h"
 #include "Engine/Rendering/RenderOrigin.h"
@@ -17,6 +18,7 @@
 #include "Rendering/Core/GPUScene.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace GameEngine
@@ -123,7 +125,7 @@ bool ShadowMapRenderFeature::SameFitInputs(const ViewCascadeFitInputs& a,
     if (!SameVector(a.LightDirection, b.LightDirection) ||
         a.LightCascadeCount != b.LightCascadeCount || a.NumCascades != b.NumCascades ||
         a.Projection != b.Projection || a.Resolution != b.Resolution ||
-        a.HasSceneBounds != b.HasSceneBounds)
+        a.HasSceneBounds != b.HasSceneBounds || a.HasPackedForest != b.HasPackedForest)
         return false;
     return !a.HasSceneBounds || (SameVector(a.SceneBounds.Min, b.SceneBounds.Min) &&
                                  SameVector(a.SceneBounds.Max, b.SceneBounds.Max));
@@ -160,21 +162,34 @@ ShadowMapRenderFeature::ViewCascadeFitInputs ShadowMapRenderFeature::GatherFitIn
     // Scene bounds for the fit clamp. GPUScene reports them in WORLD space; the
     // fit works render-origin-relative, so they are rebased with the origin the
     // fit derives from the camera position.
+    const auto originSector = CameraRenderOriginSector(camera);
+    const Vector3 origin = SectorToWorld(originSector);
     if (const Rendering::GPUScene* scene = rs.GetGPUScene())
     {
         Vector3 sceneMin{};
         Vector3 sceneMax{};
         if (scene->GetInstancesWorldBounds(sceneMin, sceneMax))
         {
-            const auto originSector = CameraRenderOriginSector(camera);
-            const Vector3 origin = SectorToWorld(originSector);
             inputs.SceneBounds.Min = sceneMin - origin;
             inputs.SceneBounds.Max = sceneMax - origin;
             inputs.HasSceneBounds = true;
-            if (inputs.Settings.FitDistanceToScene)
-                inputs.SceneReach = SceneReachAlongView(camera, inputs.SceneBounds, origin);
         }
     }
+    if (const auto* forest = rs.GetFeature<ForestPlacementFeature>())
+        if (const auto bounds = forest->ShadowBounds(worldId,
+                Mathematics::WorldPosition::FromSector(originSector, {})))
+        {
+            Mathematics::AABB combined{inputs.SceneBounds.Min, inputs.SceneBounds.Max};
+            if (inputs.HasSceneBounds)
+                combined.Expand(*bounds);
+            else
+                combined = *bounds;
+            inputs.SceneBounds = {combined.min, combined.max};
+            inputs.HasSceneBounds = true;
+            inputs.HasPackedForest = true;
+        }
+    if (inputs.HasSceneBounds && inputs.Settings.FitDistanceToScene)
+        inputs.SceneReach = SceneReachAlongView(camera, inputs.SceneBounds, origin);
     return inputs;
 }
 
@@ -218,10 +233,34 @@ const CascadeFrameData& ShadowMapRenderFeature::RefitView(RenderServices& rs, Re
     ExtractNearFarLH_ZO(camera.proj, nearPlane, farPlane);
     // Bounds invalid until the first readback: the fit takes the pure lambda
     // splits from the near plane.
+    const SDSMBounds* depth = sdsm ? &GetSDSMBounds(viewId) : nullptr;
+    const ShadowReceiverMeasurement* receivers = sdsm ? &GetShadowReceivers(viewId) : nullptr;
+    if (inputs.HasPackedForest && inputs.Projection == ShadowProjection::Close)
+    {
+        // Foliage coverage makes extreme depth samples jump. Quantize outward
+        // and keep the previous range until it fails to fit or can shrink a
+        // whole bucket, so cascades do not resize with individual leaves.
+        auto& held = record.ForestReceiverRange;
+        if (depth && depth->valid)
+        {
+            const float near = depth->nearDepth;
+            const float far = depth->farDepth;
+            if (!held.valid || near < held.nearDepth || near > held.nearDepth * 2.5f)
+                held.nearDepth = std::max(nearPlane, std::exp2(std::floor(std::log2(near))));
+            if (!held.valid || far > held.farDepth || far < held.farDepth * 0.4f)
+                held.farDepth = std::min(farPlane, std::exp2(std::ceil(std::log2(far))));
+            held.valid = held.farDepth > held.nearDepth;
+        }
+        if (held.valid)
+            depth = &held;
+        // The prior frame's tight receiver rectangle can trim today's trees.
+        receivers = nullptr;
+    }
+    else
+        record.ForestReceiverRange = {};
     CascadeFrameData frame = ComputeCascades(
-        camera, nearPlane, farPlane, inputs.LightDirection, sdsm ? &GetSDSMBounds(viewId) : nullptr,
-        viewId, inputs.HasSceneBounds ? &inputs.SceneBounds : nullptr,
-        sdsm ? &GetShadowReceivers(viewId) : nullptr);
+        camera, nearPlane, farPlane, inputs.LightDirection, depth,
+        viewId, inputs.HasSceneBounds ? &inputs.SceneBounds : nullptr, receivers);
     frame.NumCascades = std::min(frame.NumCascades, inputs.LightCascadeCount);
     // Penumbra comes from the light's own angular size — the same light this
     // fit was built for, so the penumbra cannot disagree with the geometry it

@@ -28,6 +28,17 @@ class ClusterLODFeature final : public IRenderFeature
     /// in order of largest projected error until the next one does not fit. 0 (the default) removes
     /// the cap; forced LOD 0 and LOD selection off ignore it. Applies at the next Prepare.
     void SetTriangleBudget(uint64 triangles);
+
+    /// Pause fine geometry and restore the coarse meshes at the next Prepare.
+    void SetRuntimeEnabled(bool enabled);
+    struct Activity
+    {
+        bool Available = false;
+        bool Enabled = false;
+        uint64 SplitInstances = 0;
+    };
+    /// The last prepared cluster cut for this world.
+    Activity ReadActivity(uint64 world) const;
     bool BindWorldGeometry(Rendering::RenderGraph::RGFrame& frame, RenderServices& services,
                            std::weak_ptr<const void> owner) override;
     void OnDeviceRebuilt(Rendering::IDevice* device) override;

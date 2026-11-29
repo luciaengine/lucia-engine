@@ -369,6 +369,8 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Forest/ForestPlacementGpuUploads.cpp
 	Source/Engine/Rendering/Forest/ForestPlacementRenderState.cpp
 	Source/Engine/Rendering/Forest/ForestImpostorDraw.cpp
+	Source/Engine/Rendering/Forest/ForestClusterGeometry.cpp
+	Source/Engine/Rendering/Forest/ForestClusterMeshCache.cpp
 	Source/Engine/Rendering/Forest/ForestNearMeshCandidates.cpp
 	Source/Engine/Rendering/Forest/ForestPlacementCull.cpp
 	Source/Engine/Rendering/Forest/ForestPlacementFeature.cpp
