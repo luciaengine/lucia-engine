@@ -41,9 +41,10 @@ bool LayoutPresetController::Apply(DockingManager& docking,
     if (!layoutController.ApplyForRegisteredPanels(preset, {}))
         return false;
 
-    if (rebuildDockspace)
+    if (auto* dockspace = GetDockspace(mainUi))
     {
-        if (auto* dockspace = GetDockspace(mainUi))
+        dockspace->ClearMaximizedLayout();
+        if (rebuildDockspace)
             dockspace->RequestRebuildFromModel();
     }
     return true;
@@ -53,11 +54,11 @@ bool LayoutPresetController::IsCurrentLayoutDirty(DockingManager& docking,
                                                   UIManager* mainUi,
                                                   const DockNode* preset)
 {
-    SyncSplitRatios(mainUi);
+    const DockNode* layout = ReadCurrentLayout(docking, mainUi);
 
     DockLayoutController layoutController(docking);
     auto sanitized = layoutController.CloneForRegisteredPanels(preset, {});
-    return DockNodeToJson(docking.GetRoot()) != DockNodeToJson(sanitized.get());
+    return DockNodeToJson(layout) != DockNodeToJson(sanitized.get());
 }
 
 void LayoutPresetController::SetActiveToolbarIndex(UIManager* mainUi, int activeIndex)
@@ -66,10 +67,14 @@ void LayoutPresetController::SetActiveToolbarIndex(UIManager* mainUi, int active
         toolbar->SetActiveIndex(activeIndex);
 }
 
-void LayoutPresetController::SyncSplitRatios(UIManager* mainUi)
+const DockNode* LayoutPresetController::ReadCurrentLayout(DockingManager& docking, UIManager* mainUi)
 {
     if (auto* dockspace = GetDockspace(mainUi))
+    {
         dockspace->SyncSplitRatiosFromUI();
+        return dockspace->GetLayoutForPersistence();
+    }
+    return docking.GetRoot();
 }
 
 } // namespace GameEngine::Editor

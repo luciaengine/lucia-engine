@@ -97,6 +97,32 @@ TEST_F(DockTabCloseTests, MiddleClickClosesTheTabThroughTheHostCloseHandler)
     EXPECT_EQ(closed[0], "B");
 }
 
+TEST_F(DockTabCloseTests, DoubleClickRestoresTheSplitWhenTheTabIsRebuiltBetweenClicks)
+{
+    auto root = DockNode::MakeSplit(DockPosition::Left, 0.37f);
+    root->First()->AddTab("A");
+    root->Second()->AddTab("B");
+    m_Model.SetRoot(std::move(root));
+    ASSERT_TRUE(m_Dock.ToggleMaximizeLeaf("A"));
+    ASSERT_FALSE(m_Dock.GetLayoutForPersistence()->IsLeaf());
+    EXPECT_FLOAT_EQ(m_Dock.GetLayoutForPersistence()->GetSplitRatio(), 0.37f);
+
+    for (int click = 0; click < 2; ++click)
+    {
+        m_Dock.RebuildFromModel();
+        auto* tab = dynamic_cast<DockTab*>(m_Dock.FindById("tab:A"_sid));
+        ASSERT_NE(tab, nullptr);
+        UILayoutAccess::SetLastLayoutRect(*tab, 0.0f, 0.0f, kTabWidth, kTabHeight);
+        Click(*tab, Input::kMouseButton_Left, 40.0f, 12.0f, 40.0f, 12.0f);
+    }
+
+    EXPECT_FALSE(m_Dock.IsMaximized());
+    ASSERT_FALSE(m_Model.GetRoot()->IsLeaf());
+    EXPECT_FLOAT_EQ(m_Model.GetRoot()->GetSplitRatio(), 0.37f);
+    EXPECT_EQ(m_Model.GetRoot()->First()->GetTabs(), std::vector<std::string>{"A"});
+    EXPECT_EQ(m_Model.GetRoot()->Second()->GetTabs(), std::vector<std::string>{"B"});
+}
+
 TEST_F(DockTabCloseTests, MiddleClickWithoutAHostHandlerRemovesTheTab)
 {
     const float x = kTabBX + kTabWidth * 0.5f;

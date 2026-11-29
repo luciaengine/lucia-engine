@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -85,6 +86,10 @@ public:
     void ResetLayoutDefault();
     void SyncSplitRatiosFromUI();
 
+    /// Returns the full layout while a leaf is maximized.
+    const DockNode* GetLayoutForPersistence() const;
+    /// Clears the layout saved for restore after the host replaces the dock tree.
+    void ClearMaximizedLayout() { m_SavedRoot.reset(); }
     bool ToggleMaximizeLeaf(const std::string& panelId);
     bool IsMaximized() const { return m_SavedRoot != nullptr; }
 
@@ -97,6 +102,9 @@ public:
     void SetAccentColor(uint32_t argb) { m_AccentColor = argb; }
 
 private:
+    friend class DockTab;
+    bool RegisterTabClick(const std::string& panelId, float x, float y);
+
     // UIManager drains the request when it runs the queued rebuild.
     friend class UIManager;
     bool ConsumeRebuildRequest() { bool v = m_NeedsRebuild; m_NeedsRebuild = false; return v; }
@@ -132,6 +140,10 @@ private:
     std::function<void(const std::string&)> m_OnTabCloseRequested;
 
     std::unique_ptr<DockNode> m_SavedRoot;
+    std::string m_LastClickedTab;
+    std::chrono::steady_clock::time_point m_LastTabClickTime{};
+    float m_LastTabClickX = 0.0f;
+    float m_LastTabClickY = 0.0f;
     uint32_t m_AccentColor = 0xFF3A8FFF;
 
     UIElement* m_DragGhost = nullptr; // Non-owning; child of root element

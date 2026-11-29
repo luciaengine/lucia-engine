@@ -4,7 +4,6 @@
 #include "UI/Controls/DockspaceElement.h"
 #include "UI/Controls/DockTabBar.h"
 #include "UI/UIEvents.h"
-#include <chrono>
 #include <cmath>
 #include <algorithm>
 #include <limits>
@@ -72,9 +71,6 @@ private:
     float m_RmbDownY = 0.0f;
 
     // Double-click detection for maximize toggle
-    std::chrono::steady_clock::time_point m_LastClickTime;
-    float m_LastClickX = 0.0f;
-    float m_LastClickY = 0.0f;
 };
 
 

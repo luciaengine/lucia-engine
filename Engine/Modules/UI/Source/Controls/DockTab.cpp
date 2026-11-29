@@ -5,7 +5,6 @@
 #include "UI/Controls/Label.h"
 #include "UI/Layout/DockingHitTest.h"
 #include "Input/KeyCodes.h"
-#include "Platform/SystemMetrics.h"
 #include "Logger/Logger.h"
 
 namespace GameEngine {
@@ -378,18 +377,8 @@ void DockTab::OnEvent(UIEvent& e) {
         // Otherwise treat as click: activate tab if pointer is still on the tab
         if (!IsPointInside(e.X, e.Y)) { m_DragTargetOffsetX = 0.0f; m_DraggingForDock = false; e.Stop(); return; }
 
-        constexpr float kDoubleClickTolerancePx = 8.0f;
-        auto now = std::chrono::steady_clock::now();
-        bool isDoubleClick = ((now - m_LastClickTime) < Platform::GetDoubleClickInterval()) &&
-                             (std::abs(e.X - m_LastClickX) <= kDoubleClickTolerancePx) &&
-                             (std::abs(e.Y - m_LastClickY) <= kDoubleClickTolerancePx);
-        m_LastClickTime = now;
-        m_LastClickX = e.X;
-        m_LastClickY = e.Y;
-
-        if (isDoubleClick) {
+        if (dockspace->RegisterTabClick(panelId, e.X, e.Y)) {
             dockspace->ToggleMaximizeLeaf(panelId);
-            m_LastClickTime = {};
             m_DragTargetOffsetX = 0.0f;
             m_DraggingForDock = false;
             e.Stop();
