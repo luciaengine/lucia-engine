@@ -34,5 +34,5 @@
 	<string>The editor uses the microphone when you dictate text.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>The editor turns your dictated words into text.</string>
-</dict>
+${GE_EDITOR_UPDATE_PLIST}</dict>
 </plist>

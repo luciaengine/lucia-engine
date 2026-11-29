@@ -1,8 +1,10 @@
 # Media Workspaces
 
-Editroom and Compositor open as dockable Lucia Editor panels on Apple Silicon.
+Editroom and Compositor open as dockable Lucia Editor panels on Apple Silicon with macOS 15 or later.
 Enable the Media Workspaces package for your project, then choose **Editroom**
-or **Compositor** from the Window menu. Compositor requires macOS 26 or later.
+or **Compositor** from the Window menu.
+Compositor’s Camera Raw highlight recovery uses a system feature available on
+macOS 26 or later.
 
 Build the Editor with the optional vcpkg feature to include the native workspaces:
 

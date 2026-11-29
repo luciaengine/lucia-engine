@@ -110,8 +110,14 @@ if(_ge_xattr)
   )
 endif()
 
+set(_signature_metadata "")
+if(EXISTS "${GE_APP_BUNDLE}/Contents/Frameworks/Sparkle.framework/Sparkle")
+  # The embedded Sparkle helpers carry their own hardened-runtime flags and entitlements.
+  set(_signature_metadata --preserve-metadata=entitlements,flags)
+endif()
+
 execute_process(
-  COMMAND "${_ge_codesign}" --force --deep --sign "${_identity}" "${GE_APP_BUNDLE}"
+  COMMAND "${_ge_codesign}" --force --deep ${_signature_metadata} --sign "${_identity}" "${GE_APP_BUNDLE}"
   RESULT_VARIABLE _rc
   OUTPUT_VARIABLE _out
   ERROR_VARIABLE _err
