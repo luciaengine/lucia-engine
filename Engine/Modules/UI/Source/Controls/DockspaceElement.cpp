@@ -12,10 +12,12 @@
 #include "UI/UIStyle.h"
 #include "UI/UIManager.h"
 #include "UI/StyleProperties.h"
+#include "Platform/SystemMetrics.h"
 
 #include "UI/Controls/DockOverlay.h"
 
 #include <algorithm>
+#include <cmath>
 
 using namespace GameEngine;
 using namespace GameEngine::Rendering::Geometry;
@@ -824,6 +826,7 @@ void DockspaceElement::BuildFromNode(const DockNode* n, UIElement* parent, const
 
 void DockspaceElement::ResetLayoutDefault() {
     if (!m_Model) return;
+    ClearMaximizedLayout();
     // Default layout:
     // Left = Top(Hierarchy | SceneView), Bottom(Assets); Right = Inspector
     auto root = DockNode::MakeSplit(DockPosition::Left, 0.8f);
@@ -893,6 +896,35 @@ void DockspaceElement::SyncSplitRatiosRecursive(UIElement* el, const std::string
     {
         SyncSplitRatiosRecursive(child.get(), path);
     }
+}
+
+bool DockspaceElement::RegisterTabClick(const std::string& panelId, float x, float y)
+{
+    constexpr float kDoubleClickTolerancePx = 8.0f;
+    const auto now = std::chrono::steady_clock::now();
+    // Dock tabs can be recreated between clicks.
+    const bool doubleClick = panelId == m_LastClickedTab &&
+        (now - m_LastTabClickTime) < Platform::GetDoubleClickInterval() &&
+        std::abs(x - m_LastTabClickX) <= kDoubleClickTolerancePx &&
+        std::abs(y - m_LastTabClickY) <= kDoubleClickTolerancePx;
+    if (doubleClick)
+    {
+        m_LastClickedTab.clear();
+        return true;
+    }
+
+    m_LastClickedTab = panelId;
+    m_LastTabClickTime = now;
+    m_LastTabClickX = x;
+    m_LastTabClickY = y;
+    return false;
+}
+
+const DockNode* DockspaceElement::GetLayoutForPersistence() const
+{
+    if (m_SavedRoot)
+        return m_SavedRoot.get();
+    return m_Model ? m_Model->GetRoot() : nullptr;
 }
 
 bool DockspaceElement::ToggleMaximizeLeaf(const std::string& panelId)
