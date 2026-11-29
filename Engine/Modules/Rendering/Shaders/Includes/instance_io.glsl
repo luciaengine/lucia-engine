@@ -159,6 +159,7 @@ struct ForestMeshTransform
     vec4 localAndScale;
     vec2 yawSinCos;
     uvec2 sectorPacked;
+    uvec4 fadeAndPadding;
 };
 
 layout(std430, set = 0, binding = 68) readonly buffer ForestMeshTransforms
@@ -191,7 +192,7 @@ InstanceData ge_FetchInstanceData()
     inst.custom0 = vec4(1.0);
     inst.sector = ge_UnpackInstanceSector(transform.sectorPacked.x, transform.sectorPacked.y);
 #ifdef GE_LOD_CROSSFADE
-    inst.lodFadeCode = 0u;
+    inst.lodFadeCode = transform.fadeAndPadding.x;
 #endif
 #ifdef GE_VERTEX_DEFORMATION
     ge_StampDeformationClock(inst);

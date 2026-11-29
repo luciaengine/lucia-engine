@@ -104,7 +104,7 @@ bool ForestPlacementCull::Initialize(IDevice& device, bool splats)
 std::optional<ForestPlacementCull::DrawBuffers> ForestPlacementCull::Declare(RGFrame& frame,
     std::string_view scope, BufferHandle slots, uint32 slotCount, const ForestPlacementGpuView& view,
     std::span<const ForestPlacementGpuPage> pages, uint32 indexCount, const ForestSplatWindGpu* wind,
-    RGTexture occlusionHZB, SamplerHandle occlusionSampler, uint32 coarseIndexCount, uint32 archivePlacementCount)
+    RGTexture occlusionHZB, SamplerHandle occlusionSampler, uint32 coarseIndexCount, uint32 archivePlacementCount, std::span<const uint32> cardFades)
 {
     if (!m_Pipeline.IsValid() || !slots.IsValid() || pages.empty() || pages.size() > slotCount ||
         pages.size() > kMaxPages || (wind != nullptr) != m_Splats || indexCount == 0)
@@ -126,6 +126,21 @@ std::optional<ForestPlacementCull::DrawBuffers> ForestPlacementCull::Declare(RGF
     const uint64 visibleBytes = std::min(slotPlacements, uint64{visiblePages} * kSlotSize) * visibleStride;
     const auto pageUpload = frame.AllocUpload(pages.size_bytes());
     const auto viewUpload = frame.AllocUpload(sizeof(view));
+    // The card shader always binds this SSBO, even when no page is fading.
+    const uint32 noFade = 0;
+    if (!m_Splats && cardFades.empty())
+        cardFades = std::span(&noFade, 1);
+    RGBuffer fadeBuffer{};
+    uint64 fadeOffset = 0;
+    if (!m_Splats)
+    {
+        const auto fadeUpload = frame.AllocUpload(cardFades.size_bytes());
+        if (!fadeUpload.Valid())
+            return std::nullopt;
+        std::memcpy(fadeUpload.Ptr, cardFades.data(), cardFades.size_bytes());
+        fadeBuffer = frame.ImportExternalBuffer("Forest.CardFades", fadeUpload.Buffer);
+        fadeOffset = fadeUpload.Offset;
+    }
     const bool useCoarse = wind && coarseIndexCount != 0 && wind->Lod.x > 0.0f;
     const auto argsUpload = frame.AllocUpload(sizeof(ForestPlacementIndirectDraw) * (useCoarse ? 2u : 1u));
     if (!pageUpload.Valid() || !viewUpload.Valid() || !argsUpload.Valid())
@@ -293,7 +308,8 @@ std::optional<ForestPlacementCull::DrawBuffers> ForestPlacementCull::Declare(RGF
         return std::nullopt;
 
     return DrawBuffers{slotBuffer, visible, args, pageBuffer, viewBuffer, slotBytes, visibleBytes,
-                       pageUpload.Offset, pages.size_bytes(), viewUpload.Offset, coarseVisible, coarseArgs, useOcclusion};
+                       pageUpload.Offset, pages.size_bytes(), viewUpload.Offset, coarseVisible, coarseArgs, useOcclusion,
+                       fadeBuffer, fadeOffset, cardFades.size_bytes()};
 }
 
 } // namespace GameEngine::Engine::Renderer

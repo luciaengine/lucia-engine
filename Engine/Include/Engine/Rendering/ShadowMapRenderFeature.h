@@ -1513,6 +1513,7 @@ class ShadowMapRenderFeature : public IRenderFeature
         float PcssMaxPenumbra = 0.0f;
         SceneBoundsRel SceneBounds{};
         bool HasSceneBounds = false;
+        bool HasPackedForest = false;
         // View depth of the far side of the sphere around SceneBounds (world
         // units), read by the scene fit only; 0 without scene bounds.
         float SceneReach = 0.0f;
@@ -1535,6 +1536,7 @@ class ShadowMapRenderFeature : public IRenderFeature
         bool ReusedCullFit = false;
         // The scene fit's range (FitShadowDistanceToScene); 0 = none yet.
         float FittedDistance = 0.0f;
+        SDSMBounds ForestReceiverRange{};
     };
     std::unordered_map<Rendering::ViewId, ViewCascadeFit> m_ViewFits;
 

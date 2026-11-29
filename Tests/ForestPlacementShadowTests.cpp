@@ -269,6 +269,65 @@ TEST_F(ForestPlacementShadowTest, ShadowPagesBeyondDetailDistanceAreNotRead)
     EXPECT_TRUE(runtime->GatherShadowPages(cascades, kRowOrigin, 0.0f).empty());
 }
 
+TEST_F(ForestPlacementShadowTest, ArchiveBoundsIncludeTheNonresidentFarPage)
+{
+    auto runtime = OpenRow(4, {.DetailSlots = 1, .ReadsPerFrame = 1});
+    ASSERT_TRUE(runtime);
+    const auto bounds = runtime->BoundsRelativeTo(kRowOrigin);
+    ASSERT_TRUE(bounds);
+    EXPECT_FLOAT_EQ(bounds->min.x, kTestPageMin.x);
+    EXPECT_FLOAT_EQ(bounds->max.x, static_cast<float>(3 * kRowSpacing) + kTestPageMax.x);
+    EXPECT_FLOAT_EQ(bounds->max.y, kTestPageMax.y);
+}
+
+TEST_F(ForestPlacementShadowTest, CascadeArchiveIncludesFarCastersWithoutResidentSlots)
+{
+    auto runtime = OpenRow(4, {.DetailSlots = 1, .ReadsPerFrame = 1, .ShadowSlots = 1});
+    ASSERT_TRUE(runtime);
+    ForestPlacementView view{};
+    view.Eye = kRowOrigin;
+    view.EyeRelativePlanes[0] = {1, 0, 0, -50};
+    const ForestPageTicket residentTicket{1, 2, 7};
+    const std::array<ForestDetailDraw, 1> resident{{{residentTicket, 144, 1}}};
+    std::vector<ForestDetailDraw> draws;
+    runtime->GatherShadowArchive(0, view, resident, draws);
+    ASSERT_EQ(draws.size(), 3u);
+    for (uint32 i = 0; i < draws.size(); ++i)
+    {
+        EXPECT_EQ(draws[i].Ticket.Page, i + 1);
+        EXPECT_EQ(draws[i].FirstPlacement, i + 1);
+        EXPECT_EQ(draws[i].PlacementCount, 1u);
+    }
+    EXPECT_EQ(draws[1].Ticket, residentTicket);
+    EXPECT_EQ(draws.back().Ticket.Generation, 0u);
+}
+
+TEST_F(ForestPlacementShadowTest, OverviewComplementsTheResidentShadowFade)
+{
+    auto runtime = OpenRow(4, {.DetailSlots = 4, .ReadsPerFrame = 4, .ShadowSlots = 4});
+    ASSERT_TRUE(runtime);
+    std::vector<ForestDetailDraw> resident{
+        {{0, 0, 1}, 0, 1}, {{1, 1, 1}, 144, 1}, {{2, 2, 1}, 288, 1}, {{3, 3, 1}, 432, 1}
+    };
+    runtime->FadeShadowPages(kRowOrigin, 120.0f, resident);
+    ASSERT_EQ(resident.size(), 3u);
+    EXPECT_EQ(resident[0].DetailWeight, 1.0f);
+    EXPECT_EQ(resident[1].DetailWeight, 1.0f);
+    EXPECT_GT(resident[2].DetailWeight, 0.0f);
+    EXPECT_LT(resident[2].DetailWeight, 1.0f);
+
+    std::vector<DrawSubCommand> full;
+    std::vector<ForestStandFade> fades;
+    ForestPlacementView view{};
+    view.Eye = kRowOrigin;
+    runtime->GatherShadowOverview(0, view, resident, full, &fades);
+    ASSERT_EQ(fades.size(), 1u);
+    EXPECT_EQ(fades[0].Range.FirstIndex, 12u);
+    EXPECT_EQ(fades[0].DetailWeight, resident[2].DetailWeight);
+    ASSERT_EQ(full.size(), 1u);
+    EXPECT_EQ(full[0].FirstIndex, 18u);
+}
+
 TEST_F(ForestPlacementShadowTest, ACascadeDrawFencesItsSlot)
 {
     auto runtime = OpenRow(2, {.DetailSlots = 1, .ReadsPerFrame = 1, .ShadowSlots = 1});
