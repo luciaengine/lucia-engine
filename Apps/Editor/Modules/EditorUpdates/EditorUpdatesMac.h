@@ -2,5 +2,9 @@
 
 namespace GameEngine::Editor
 {
-void AddUpdateMenuItem();
+class EditorUpdatesMac
+{
+public:
+    static void AddMenuItem();
+};
 }

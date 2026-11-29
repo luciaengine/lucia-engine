@@ -5,7 +5,7 @@
 
 namespace GameEngine::Editor
 {
-void AddUpdateMenuItem()
+void EditorUpdatesMac::AddMenuItem()
 {
     NSMenu* applicationMenu = [[[NSApp mainMenu] itemAtIndex:0] submenu];
     if ([applicationMenu numberOfItems] == 0)

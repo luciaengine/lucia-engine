@@ -286,7 +286,7 @@ void EditorToolbar::Build(EditorApplication* app)
         items, [this, app](uint32_t editMenu) { FillEditMenu(app, editMenu); },
         [this](uint32_t windowMenu) { return FillWindowMenu(windowMenu); });
 #if defined(GE_ENABLE_EDITOR_UPDATES)
-    Editor::AddUpdateMenuItem();
+    Editor::EditorUpdatesMac::AddMenuItem();
 #endif
 }
 
