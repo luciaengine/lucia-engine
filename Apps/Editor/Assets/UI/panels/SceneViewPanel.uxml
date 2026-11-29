@@ -14,6 +14,7 @@
       <SceneViewLayersField id="SceneViewLayersFilter" />
       <Button id="ToolbarSpacer1" class="toolbar-spacer-btn" />
       <Button id="CameraSettingsBtn" class="small secondary icon-button camera-settings-icon" />
+      <Button id="RenderStagesToggle" class="small secondary icon-button render-stages-icon" />
       <Button id="GridToggle" class="small secondary icon-button grid-icon" />
       <Button id="SnapToggle" class="small secondary icon-button snap-icon" />
       <Button id="GizmoToggle" class="small secondary icon-button gizmo-icon" />

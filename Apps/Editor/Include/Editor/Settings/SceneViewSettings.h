@@ -181,7 +181,7 @@ public:
             prefs.TryGetDouble("sceneView.lookSensitivity", sens);
             m_LookSensitivity = static_cast<float>(sens);
         }
-        prefs.TryGetBool("sceneView.forestStagesEnabled", m_ForestStagesEnabled);
+        prefs.TryGetBool("sceneView.forestStagesEnabled", m_RenderStagesEnabled);
         prefs.TryGetBool("sceneView.invertY", m_InvertY);
         prefs.TryGetBool("sceneView.scrollWheelDollyEnabled", m_ScrollWheelDollyEnabled);
         prefs.TryGetBool("sceneView.scrollWheelDollyReversed", m_ScrollWheelDollyReversed);
@@ -412,7 +412,7 @@ public:
         prefs.SetDouble("sceneView.maxDistance", static_cast<double>(m_MaxDistance));
         prefs.SetDouble("sceneView.moveAccelerationTime", static_cast<double>(m_MoveAccelerationTime));
         prefs.SetDouble("sceneView.lookSensitivity", static_cast<double>(m_LookSensitivity));
-        prefs.SetBool("sceneView.forestStagesEnabled", m_ForestStagesEnabled);
+        prefs.SetBool("sceneView.forestStagesEnabled", m_RenderStagesEnabled);
         prefs.SetBool("sceneView.invertY", m_InvertY);
         prefs.SetBool("sceneView.scrollWheelDollyEnabled", m_ScrollWheelDollyEnabled);
         prefs.SetBool("sceneView.scrollWheelDollyReversed", m_ScrollWheelDollyReversed);
@@ -545,18 +545,12 @@ public:
     int GetPixelPerfectScale() const { return m_PixelPerfectScale; }
     bool GetPostProcessingEnabled() const { return m_PostProcessingEnabled; }
     bool GetPostFxBloomEnabled() const { return m_PostFxBloomEnabled; }
-    bool GetForestStagesEnabled() const { return m_ForestStagesEnabled; }
-    bool GetForestBenchmarkEnabled() const { return m_ForestBenchmarkEnabled; }
-    void SetForestBenchmarkEnabled(bool enabled)
+    bool GetRenderStagesEnabled() const { return m_RenderStagesEnabled; }
+    void SetRenderStagesEnabled(bool enabled)
     {
-        m_ForestBenchmarkEnabled = enabled;
-        NotifyCameraSettingsChanged();
-    }
-    void SetForestStagesEnabled(bool enabled)
-    {
-        if (m_ForestStagesEnabled == enabled)
+        if (m_RenderStagesEnabled == enabled)
             return;
-        m_ForestStagesEnabled = enabled;
+        m_RenderStagesEnabled = enabled;
         Save();
         NotifyCameraSettingsChanged();
     }
@@ -1371,8 +1365,7 @@ private:
     bool m_CameraFrameGuide = false;
     int m_PixelPerfectScale = 2; // clamped to [1, 64], advanced by doubling/halving
     bool m_PostProcessingEnabled = true;
-    bool m_ForestStagesEnabled = false;
-    bool m_ForestBenchmarkEnabled = false;
+    bool m_RenderStagesEnabled = false;
     // Per-effect toggles under the Post Processing master switch.
     bool m_PostFxBloomEnabled = true;
     bool m_PostFxTonemapEnabled = true;

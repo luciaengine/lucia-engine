@@ -184,6 +184,17 @@ void SceneViewToolbar::UpdateRotationGizmoButtonState()
     }
 }
 
+void SceneViewToolbar::UpdateRenderStagesButtonState()
+{
+    if (Button* button = HeldButton(m_RenderStagesButton, "RenderStagesToggle"_sid))
+    {
+        if (Editor::SceneViewSettings::Get().GetRenderStagesEnabled())
+            button->AddClass("icon-active");
+        else
+            button->RemoveClass("icon-active");
+    }
+}
+
 Button* SceneViewToolbar::HeldButton(UIElement::WeakRef<Button>& held, StringId id)
 {
     if (Button* button = held.Get())
@@ -203,6 +214,7 @@ void SceneViewToolbar::RefreshButtonStates()
     UpdatePostProcessButtonState();
     UpdateProjectionButtonState();
     UpdateRotationGizmoButtonState();
+    UpdateRenderStagesButtonState();
 }
 
 bool SceneViewToolbar::BeginWiringPass()
@@ -764,6 +776,17 @@ void SceneViewToolbar::WireControls()
                 b.PostAction([cb, x, y]() { cb(x, y); });
             }
         });
+    }
+
+    if (auto* button = AcquireUnwiredButton("RenderStagesToggle"))
+    {
+        button->SetTooltip("Render Stages and live GPU timing");
+        button->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+            auto& settings = Editor::SceneViewSettings::Get();
+            settings.SetRenderStagesEnabled(!settings.GetRenderStagesEnabled());
+            UpdateRenderStagesButtonState();
+        });
+        UpdateRenderStagesButtonState();
     }
 
     // Close the pass. Resolved pointers are pass-scoped by contract, so dropping them
