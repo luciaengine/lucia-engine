@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 #include <string_view>
 
@@ -25,6 +26,8 @@ namespace
 {
 constexpr const char* kLayout = "UI/controls/ForestStageOverlay/ForestStageOverlay.uxml";
 constexpr const char* kStyle = "UI/controls/ForestStageOverlay/ForestStageOverlay.css";
+constexpr float kMinCullDistance = 50.0f;
+constexpr float kCullRangePercent = 100.0f;
 constexpr unsigned kBaselineSamples = 30;
 constexpr unsigned kQueryWarmupFrames = 12;
 constexpr std::array<std::string_view, 6> kFields{
@@ -51,10 +54,14 @@ void UpdateCounts(UIElement& panel, const std::optional<Engine::Renderer::Forest
     std::string lodText = "Mesh parts drawn";
     for (size_t lod = 0; lod < counts->LodParts.size(); ++lod)
         lodText += std::format("  LOD {}: {}", lod, counts->LodParts[lod]);
+    lodText += std::format(" · {} tris", counts->PackedMeshTriangles);
+    if (counts->PackedClusterParts > 0)
+        lodText += std::format(" · {} clustered ({} cutout)", counts->PackedClusterParts,
+                               counts->PackedClusterMaskedParts);
     SetText(panel, kFields[1], lodText);
     SetText(panel, kFields[2], std::format("Impostors: {}  Splats: {}  Overview pages: {}",
         counts->Impostors, counts->Splats, counts->OverviewPages));
-    SetText(panel, kFields[3], std::format("Culled: {} frustum pages · {} GPU detail trees",
+    SetText(panel, kFields[3], std::format("Culled: {} pages · {} GPU detail trees",
         counts->FrustumCulledPages, counts->GpuCulledTrees));
 }
 
@@ -170,7 +177,33 @@ void ForestStageOverlay::Present(ViewOverlayView view, UIElement& layer, const V
     bindCheckbox("forest-impostors", &Controls::Impostors);
     bindCheckbox("forest-hzb", &Controls::Hzb);
     bindSlider("forest-mesh-budget", &Controls::LodBudgetPercent);
-    bindSlider("forest-impostor-range", &Controls::DetailDistancePercent);
+    if (auto* range = dynamic_cast<Slider*>(panel->FindById(HashStringId("forest-impostor-range"))))
+    {
+        range->SetRangeValues(m_Controls.ImpostorStartPercent, m_Controls.DetailDistancePercent);
+        range->SetTooltip("Start and end as percentages of each stand's detail distance. Start at zero uses screen "
+                          "coverage. Before an explicit start, trees prefer meshes within the near-mesh budget.");
+        range->SetOnValueChanging([this, range](float end)
+        {
+            m_Controls.ImpostorStartPercent = range->GetRangeStart();
+            m_Controls.DetailDistancePercent = end;
+        });
+    }
+    if (auto* distance = dynamic_cast<Slider*>(panel->FindById(HashStringId("forest-cull-distance"))))
+    {
+        const float farClip = std::max(kMinCullDistance + 1.0f, SceneViewSettings::Get().GetFarClip());
+        const float position = m_Controls.CullDistance > 0.0f
+            ? kCullRangePercent * std::log(m_Controls.CullDistance / kMinCullDistance) /
+                std::log(farClip / kMinCullDistance)
+            : kCullRangePercent;
+        distance->SetValueWithoutNotify(position);
+        distance->SetTooltip("Maximum forest page distance. Camera range uses the Scene View far clip.");
+        distance->SetOnValueChanging([this](float value)
+        {
+            const float far = std::max(kMinCullDistance, SceneViewSettings::Get().GetFarClip());
+            m_Controls.CullDistance = value < kCullRangePercent
+                ? kMinCullDistance * std::pow(far / kMinCullDistance, value / kCullRangePercent) : 0.0f;
+        });
+    }
     if (auto* control = dynamic_cast<Checkbox*>(panel->FindById(HashStringId("forest-cluster"))))
         control->SetOnValueChanged([camera](bool enabled)
         {
@@ -217,8 +250,14 @@ void ForestStageOverlay::Update()
         UpdateFeatureStatus(*panel, *services, world, m_Controls, counts && counts->UsedForestHzb);
         SetText(*panel, "forest-mesh-range-value", m_Controls.MeshLods
             ? std::format("{:.0f}% budget", m_Controls.LodBudgetPercent) : "LOD 0");
+        const float cullDistance = m_Controls.CullDistance;
+        SetText(*panel, "forest-cull-distance-value", cullDistance <= 0.0f ? "Camera range"
+            : cullDistance < 1000.0f ? std::format("{:.0f} m", cullDistance)
+            : std::format("{:.1f} km", cullDistance / 1000.0f));
+        const std::string start = m_Controls.ImpostorStartPercent > 0.0f
+            ? std::format("{:.0f}%", m_Controls.ImpostorStartPercent) : "Auto";
         SetText(*panel, "forest-impostor-range-value", m_Controls.Impostors
-            ? std::format("{:.0f}% range", m_Controls.DetailDistancePercent) : "Overview");
+            ? std::format("{}–{:.0f}%", start, m_Controls.DetailDistancePercent) : "Overview");
         if (auto* slider = panel->FindById(HashStringId("forest-mesh-budget")))
             slider->SetEnabled(m_Controls.MeshLods);
         if (auto* slider = panel->FindById(HashStringId("forest-impostor-range")))

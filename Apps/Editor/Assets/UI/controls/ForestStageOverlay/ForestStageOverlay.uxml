@@ -8,7 +8,7 @@
     </UIElement>
     <UIElement class="forest-stage-control-row">
       <Checkbox id="forest-impostors" text="Impostors" />
-      <Slider id="forest-impostor-range" min="25" max="150" value="100" step="5" />
+      <Slider id="forest-impostor-range" min="0" max="150" value="100" step="5" range="true" rangestart="0" />
       <Label id="forest-impostor-range-value" class="forest-stage-control-value" />
     </UIElement>
     <UIElement class="forest-stage-control-row">
@@ -22,6 +22,11 @@
     <UIElement class="forest-stage-control-row">
       <Checkbox id="forest-hzb" text="Forest HZB" />
       <Label id="forest-hzb-status" class="forest-stage-control-status" />
+    </UIElement>
+    <UIElement class="forest-stage-control-row">
+      <Label class="forest-stage-control-caption" text="Cull distance" />
+      <Slider id="forest-cull-distance" min="0" max="100" value="100" step="1" />
+      <Label id="forest-cull-distance-value" class="forest-stage-control-value" />
     </UIElement>
   </UIElement>
   <Label id="forest-stage-status" class="forest-stage-row" />

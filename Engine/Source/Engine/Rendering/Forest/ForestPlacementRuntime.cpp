@@ -85,7 +85,7 @@ double DetailReach(const ForestPlacementView& view)
 
 bool SameStandView(const ForestPlacementView& a, const ForestPlacementView& b)
 {
-    return a.Eye == b.Eye && std::ranges::equal(a.EyeRelativePlanes, b.EyeRelativePlanes,
+    return a.Eye == b.Eye && a.CullEye == b.CullEye && a.CullDistance == b.CullDistance && std::ranges::equal(a.EyeRelativePlanes, b.EyeRelativePlanes,
         [](const Mathematics::Vector4& lhs, const Mathematics::Vector4& rhs)
         {
             return lhs.x == rhs.x && lhs.y == rhs.y && lhs.z == rhs.z && lhs.w == rhs.w;
@@ -237,6 +237,11 @@ void ForestPlacementRuntime::Visit(uint32 index, const ForestPlacementView& view
                                    std::vector<CellRun>& visible)
 {
     const Node& node = m_Nodes[index];
+    const auto& cullEye = view.CullEye ? *view.CullEye : view.Eye;
+    const bool limitRange = view.CullDistance > 0.0f;
+    const double cullSquared = static_cast<double>(view.CullDistance) * view.CullDistance;
+    if (limitRange && DistanceSquared(node.Box.Min, node.Box.Max, cullEye) > cullSquared)
+        return;
     const auto activePlanes = VisiblePlaneMask(node.Box.Min, node.Box.Max, view.Eye, view.EyeRelativePlanes, mask);
     if (!activePlanes)
         return;
@@ -244,7 +249,7 @@ void ForestPlacementRuntime::Visit(uint32 index, const ForestPlacementView& view
 
     if (detailSquared > 0.0 && DistanceSquared(node.Box.Min, node.Box.Max, view.Eye) >= detailSquared)
         detailSquared = 0;
-    if (mask == 0 && detailSquared == 0)
+    if (mask == 0 && detailSquared == 0 && !limitRange)
     {
         AppendVisible(node.First, node.Count, visible);
         return;
@@ -258,6 +263,8 @@ void ForestPlacementRuntime::Visit(uint32 index, const ForestPlacementView& view
     for (uint32 page = node.First; page < node.First + node.Count; ++page)
     {
         const Bounds& box = m_Leaves[page];
+        if (limitRange && DistanceSquared(box.Min, box.Max, cullEye) > cullSquared)
+            continue;
         if (mask != 0 && !Rendering::TestAabbFrustum(box.Min - view.Eye, box.Max - view.Eye,
                                                     view.EyeRelativePlanes.data()))
             continue;

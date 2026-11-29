@@ -15,6 +15,9 @@ class RenderServices;
 struct ForestStageCounts
 {
     std::array<uint64, Rendering::kMaxMeshLODs> LodParts{};
+    uint64 PackedClusterParts = 0;
+    uint64 PackedClusterMaskedParts = 0;
+    uint64 PackedMeshTriangles = 0;
     uint64 Impostors = 0;
     uint64 Splats = 0;
     uint64 OverviewPages = 0;
@@ -30,7 +33,11 @@ struct ForestStageControls
     bool Impostors = true;
     bool Hzb = true;
     float LodBudgetPercent = 100.0f;
+    /// Relative to each stand's authored detail distance. Zero uses screen coverage.
+    float ImpostorStartPercent = 0.0f;
     float DetailDistancePercent = 100.0f;
+    /// 0 leaves the forest visible to the camera's far clip.
+    float CullDistance = 0.0f;
 };
 
 /// Apply changes to packed forest rendering without editing scene assets.

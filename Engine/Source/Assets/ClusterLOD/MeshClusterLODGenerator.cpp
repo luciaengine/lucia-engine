@@ -67,10 +67,27 @@ bool ValidateInput(const Mesh& mesh, const MeshClusterLODConfig& config, String&
         mesh.Indices.empty() || mesh.Indices.size() % 3 != 0 || mesh.HasAuthoredLODs() ||
         mesh.Skinned || !mesh.Joints0.empty() || !mesh.Weights0.empty() ||
         !mesh.Joints1.empty() || !mesh.Weights1.empty() || mesh.HasMorphTargets() ||
-        !mesh.Color0.empty() || !mesh.TexCoords1.empty() || !mesh.ExtraTexCoords.empty())
+        (!config.KeepOptionalVertexStreams &&
+         (!mesh.Color0.empty() || !mesh.TexCoords1.empty() || !mesh.ExtraTexCoords.empty())))
     {
         error = "Cluster LOD requires static triangles without authored LODs or optional vertex streams";
         return false;
+    }
+    if (config.KeepOptionalVertexStreams)
+    {
+        const auto validStream = [&mesh](const Vector<float>& values, size_t width)
+        {
+            return values.empty() ||
+                (values.size() == mesh.Vertices.size() * width && ValidComponents(values));
+        };
+        if (!validStream(mesh.Color0, 4) || !validStream(mesh.TexCoords1, 2) ||
+            mesh.ExtraTexCoords.size() > 6 ||
+            !std::ranges::all_of(mesh.ExtraTexCoords, [&validStream](const auto& stream)
+                { return validStream(stream, 2); }))
+        {
+            error = "Cluster source has invalid optional vertex streams";
+            return false;
+        }
     }
     if (mesh.Vertices.size() > config.MaximumGeometryBytes / sizeof(Vertex) ||
         mesh.Indices.size() > (config.MaximumGeometryBytes - mesh.Vertices.size() * sizeof(Vertex)) /
@@ -171,6 +188,17 @@ void LockEdge(Vector<uint8>& locks, uint64 key)
 
 // Maps each vertex to the first vertex at its position and marks the positions the simplifier
 // must keep: open source edges, UV seams (protected), and every non-manifold edge or vertex.
+bool DifferentOptionalAttributes(const Mesh& mesh, uint32 a, uint32 b)
+{
+    const auto differs = [a, b](const Vector<float>& stream, size_t width)
+    {
+        return !stream.empty() && !std::equal(stream.data() + a * width, stream.data() + (a + 1) * width,
+                                             stream.data() + b * width);
+    };
+    return differs(mesh.Color0, 4) || differs(mesh.TexCoords1, 2) ||
+        std::ranges::any_of(mesh.ExtraTexCoords, [&differs](const auto& stream) { return differs(stream, 2); });
+}
+
 void LockSourcePositions(const Mesh& mesh, Vector<uint32>& positions, Vector<uint8>& locks)
 {
     positions.resize(mesh.Vertices.size());
@@ -197,7 +225,8 @@ void LockSourcePositions(const Mesh& mesh, Vector<uint32>& positions, Vector<uin
         if (previous != kMeshClusterLODUnusedVertex &&
             (!std::equal(std::begin(vertex.TexCoords), std::end(vertex.TexCoords),
                          std::begin(mesh.Vertices[previous].TexCoords)) ||
-             vertex.Tangent[3] != mesh.Vertices[previous].Tangent[3]))
+             vertex.Tangent[3] != mesh.Vertices[previous].Tangent[3] ||
+             DifferentOptionalAttributes(mesh, index, previous)))
             locks[position] |= meshopt_SimplifyVertex_Protect;
         firstVertex[position] = index;
     }
@@ -365,6 +394,7 @@ class DagBuilder
     Vector<uint8> m_PositionLocks;
     Vector<uint8> m_VertexLocks;
     Vector<float> m_Attributes;
+    Vector<float> m_AttributeWeights;
     Vector<Cluster> m_Clusters;
     Vector<uint32> m_ClusterIndices;
     MeshClusterLODDag m_Dag;
@@ -380,7 +410,7 @@ bool DagBuilder::AdmitScratch(String& error) const
     // Per vertex: position id, three lock arrays, attributes and the normalized positions. Per
     // index: two levels of cluster indices, merged, simplified, edges and corner parents, then the
     // meshlet arrays of the first clusterization and the units, which hold every level.
-    const uint64 bytes = vertices * (2 * sizeof(uint32) + 3 * sizeof(uint8) + kAttributeCount * sizeof(float) +
+    const uint64 bytes = vertices * (2 * sizeof(uint32) + 3 * sizeof(uint8) + m_AttributeWeights.size() * sizeof(float) +
                                      sizeof(Mathematics::Vector3)) +
         indices * (6 * sizeof(uint32) + sizeof(SourceEdge) + sizeof(uint8)) +
         meshlets * (sizeof(meshopt_Meshlet) + sizeof(Cluster)) + 2 * indices * sizeof(uint32);
@@ -561,14 +591,15 @@ bool DagBuilder::Simplify(std::span<const uint32> merged, Vector<uint32>& output
     error = 0.0f;
     output.resize(meshopt_simplifyWithAttributes(
         output.data(), merged.data(), merged.size(), Positions(), m_Mesh.Vertices.size(), sizeof(Vertex),
-        m_Attributes.data(), kAttributeCount * sizeof(float), kAttributeWeights, kAttributeCount, m_VertexLocks.data(),
+        m_Attributes.data(), m_AttributeWeights.size() * sizeof(float), m_AttributeWeights.data(),
+        m_AttributeWeights.size(), m_VertexLocks.data(),
         target, std::numeric_limits<float>::max(), kOptions, &error));
     RemovePositionDegenerates(output, m_Positions);
     // Attribute-aware simplification can retain three distinct but collinear vertices. Deleting
     // only that triangle could break the locked shared border, so such a result is not used.
     if (!std::isfinite(error) || error < 0.0f || !IsValidReduction(merged, output))
         output.clear();
-    if (output.empty() || output.size() > target)
+    if (m_Config.AllowPositionOnlyFallback && (output.empty() || output.size() > target))
     {
         Vector<uint32> sloppy;
         float sloppyError = 0.0f;
@@ -620,15 +651,33 @@ bool DagBuilder::EmitGroup(std::span<const Cluster> clusters, std::span<const ui
 
 bool DagBuilder::Build(MeshClusterLODDag& dag, String& error)
 {
+    m_AttributeWeights.assign(std::begin(kAttributeWeights), std::end(kAttributeWeights));
+    std::vector<std::pair<const Vector<float>*, size_t>> extra;
+    auto addStream = [this, &extra](const Vector<float>& data, size_t width)
+    {
+        if (!data.empty())
+        {
+            extra.emplace_back(&data, width);
+            m_AttributeWeights.insert(m_AttributeWeights.end(), width, 0.5f);
+        }
+    };
+    addStream(m_Mesh.Color0, 4);
+    addStream(m_Mesh.TexCoords1, 2);
+    for (const auto& stream : m_Mesh.ExtraTexCoords)
+        addStream(stream, 2);
     if (!AdmitScratch(error))
         return false;
     LockSourcePositions(m_Mesh, m_Positions, m_SourceLocks);
     m_VertexLocks.resize(m_Mesh.Vertices.size());
-    m_Attributes.reserve(m_Mesh.Vertices.size() * kAttributeCount);
-    for (const Vertex& vertex : m_Mesh.Vertices)
+    m_Attributes.reserve(m_Mesh.Vertices.size() * m_AttributeWeights.size());
+    for (size_t index = 0; index < m_Mesh.Vertices.size(); ++index)
     {
+        const Vertex& vertex = m_Mesh.Vertices[index];
         m_Attributes.insert(m_Attributes.end(), std::begin(vertex.Normal), std::end(vertex.Normal));
         m_Attributes.insert(m_Attributes.end(), std::begin(vertex.TexCoords), std::end(vertex.TexCoords));
+        for (const auto& [stream, width] : extra)
+            m_Attributes.insert(m_Attributes.end(), stream->data() + index * width,
+                                stream->data() + (index + 1) * width);
     }
     Clusterize(m_Mesh.Indices, kMeshClusterLODSourceGroup, nullptr);
     Vector<uint32> merged;

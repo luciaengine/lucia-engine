@@ -257,7 +257,10 @@ void EmitStand(StandEmitSource& stand, ForwardEmitContext& ctx)
         return;
 
     auto* draws = ctx.Frame->AllocatePassData<std::vector<DrawSubCommand>>();
-    const auto placementView = MakeForestStandView(*camera);
+    auto placementView = MakeForestStandView(*camera);
+    if (const auto* feature = ctx.Services->GetFeature<ForestPlacementFeature>())
+        if (const auto* view = ctx.Services->Views().FindViewDesc(ctx.ViewId))
+            placementView.CullDistance = feature->StageControls(view->purpose).CullDistance;
     const bool usesDetails = stand.Details && ctx.Purpose == ForwardEmitPurpose::World;
     if (!usesDetails)
     {

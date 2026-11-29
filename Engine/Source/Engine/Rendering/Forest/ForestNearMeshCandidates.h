@@ -45,6 +45,8 @@ struct ForestNearMeshView
     float ImpostorCoverage;
     float DeformationMargin = 0.0f; // Source mesh offset in model meters, used only for visibility.
     bool Orthographic = false;
+    /// A positive distance places meshes before the impostor band, subject to the mesh budget.
+    float MeshPreferenceDistance = 0.0f;
 };
 
 // Exclusive card-entry boundary for this part in model-sphere coverage space.
