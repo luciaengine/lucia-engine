@@ -66,7 +66,14 @@ bool YogaAdapter::IsAvailable() {
 // rely on, and Yoga reads the config while freeing them.
 static YGConfigRef SharedConfig()
 {
-    static YGConfigRef config = YGConfigNew();
+    static YGConfigRef config = []
+    {
+        auto* value = YGConfigNew();
+        // A dock resize changes the containing block without changing the child's
+        // style. Resolve declared flex bases in the new layout generation.
+        YGConfigSetExperimentalFeatureEnabled(value, YGExperimentalFeatureWebFlexBasis, true);
+        return value;
+    }();
     return config;
 }
 #endif
