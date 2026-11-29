@@ -53,6 +53,7 @@ struct ForestPlacementSession
     Rendering::ViewId NearOwnerView{};
     Rendering::ViewId PendingNearView{};
     std::vector<ImpostorBakePart> SourceParts;
+    std::shared_ptr<const ForestClusterBake> ClusterBake;
     uint64 World = 0;
     GUID Model;
     std::optional<ForestImpostorCard> Card;

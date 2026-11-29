@@ -90,7 +90,7 @@ public:
     static constexpr float kMaxNearClip = 10.0f;
     static constexpr float kDefaultFarClip = 3000.0f;
     static constexpr float kMinFarClip = 10.0f;
-    static constexpr float kMaxFarClip = 100000.0f;
+    static constexpr float kMaxFarClip = 2000000.0f;
     static constexpr float kDefaultFieldOfViewDeg = 60.0f;
     static constexpr float kMinFieldOfViewDeg = 20.0f;
     static constexpr float kMaxFieldOfViewDeg = 120.0f;

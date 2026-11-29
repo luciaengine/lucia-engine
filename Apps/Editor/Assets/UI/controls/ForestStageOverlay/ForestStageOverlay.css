@@ -29,7 +29,8 @@
 	min-height: 24px;
 	gap: 8px;
 }
-.forest-stage-control-row Checkbox {
+.forest-stage-control-row Checkbox,
+.forest-stage-control-caption {
 	width: 114px;
 	flex-shrink: 0;
 }

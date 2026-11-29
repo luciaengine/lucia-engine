@@ -110,6 +110,7 @@ void CollectForestNearMeshCandidates(const ForestPlacementRuntime& runtime,
     if (maxCandidates == 0 || !std::isfinite(modelSphere.w) || modelSphere.w <= 0 ||
         !std::isfinite(view.ImpostorCoverage) || view.ImpostorCoverage < 0 ||
         !std::isfinite(view.DeformationMargin) || view.DeformationMargin < 0 ||
+        !std::isfinite(view.MeshPreferenceDistance) || view.MeshPreferenceDistance < 0 ||
         !std::isfinite(view.ProjectionScaleY) || view.ProjectionScaleY <= 0 || !std::isfinite(view.GlobalLodBias))
         return;
 
@@ -118,7 +119,9 @@ void CollectForestNearMeshCandidates(const ForestPlacementRuntime& runtime,
     // Authored page bounds contain the model sphere center at every scale and yaw.
     // Round the broadphase outward so a page at the threshold takes the exact test.
     constexpr double kCoverageMargin = 1.00001;
-    const double maxDistance = (view.Orthographic || view.ImpostorCoverage == 0.0f) ? std::numeric_limits<double>::infinity() :
+    const bool useDistance = !view.Orthographic && view.MeshPreferenceDistance > 0.0f;
+    const double maxDistance = useDistance ? view.MeshPreferenceDistance * kCoverageMargin :
+        (view.Orthographic || view.ImpostorCoverage == 0.0f) ? std::numeric_limits<double>::infinity() :
         std::max(1.0e-4, modelSphere.w * PageStreaming::PackedPlacement::kMaxScale *
             view.ProjectionScaleY * std::exp2(static_cast<double>(view.GlobalLodBias)) /
             view.ImpostorCoverage) * kCoverageMargin;
@@ -155,7 +158,9 @@ void CollectForestNearMeshCandidates(const ForestPlacementRuntime& runtime,
             const float coverage = view.Orthographic
                 ? radius * view.ProjectionScaleY
                 : Hlod::SphereCoverageAtDistance(std::sqrt(distanceSquared), radius, view.ProjectionScaleY, coverageBias);
-            const bool takesMesh = view.Orthographic
+            const bool takesMesh = useDistance
+                ? distanceSquared < static_cast<double>(view.MeshPreferenceDistance) * view.MeshPreferenceDistance
+                : view.Orthographic
                 ? coverage > view.ImpostorCoverage
                 : coverage >= view.ImpostorCoverage &&
                   (coverage >= meshEnterCoverage ||

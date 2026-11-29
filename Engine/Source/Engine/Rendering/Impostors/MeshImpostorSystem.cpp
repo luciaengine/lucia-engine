@@ -201,6 +201,8 @@ void MeshImpostorSystem::Update(ECS::World& world, float32 /*deltaTime*/)
             cards.push_back(card);
     }
     stage.SubmitCards(*m_RenderServices, world.GetWorldId(), cards);
+    if (auto* forest = m_RenderServices->GetFeature<ForestPlacementFeature>())
+        forest->PrepareClusterMeshes(*m_RenderServices, world.GetWorldId());
 }
 
 void MeshImpostorSystem::AddRenderer(ScanState& scan, const Components::MeshRenderer& renderer,

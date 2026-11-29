@@ -3,6 +3,7 @@
 #include "Engine/Rendering/ForestStageVisualization.h"
 
 #include "ForestPlacementRuntime.h"
+#include "ForestClusterGeometry.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/Impostors/ImpostorStage.h"
 
@@ -61,6 +62,8 @@ public:
     void SetStageControls(const ForestStageControls& controls);
     /// Forgets the cards of the world's sessions; the MeshImpostor system publishes them again each update.
     void ClearCards(uint64 world);
+    /// Prepare shared instanced cluster cuts after the impostor system publishes source parts.
+    void PrepareClusterMeshes(RenderServices& services, uint64 world);
     /// Gives the model's card, and the parts its near meshes draw, to the world's sessions that want it.
     /// A card that reaches past a session's archive bound radius refuses that session for good: it
     /// logs one warning, frees its GPU objects, draws the overview only and streams no page.
@@ -106,6 +109,7 @@ private:
     uint64 m_NextSession = 0;
     bool m_StageVisualization = false;
     ForestStageControls m_StageControls;
+    std::vector<ForestClusterModel> m_ClusterModels;
 };
 
 } // namespace GameEngine::Engine::Renderer

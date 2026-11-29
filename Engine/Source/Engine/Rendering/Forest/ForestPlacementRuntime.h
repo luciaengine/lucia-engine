@@ -81,6 +81,9 @@ struct ForestPlacementView
     float DetailDistance = 0;
     /// Meters past DetailDistance over which the trees fade into the overview. 0 switches at DetailDistance.
     float HandoffWidth = 0;
+    /// Positive values cull pages outside this distance from CullEye (or Eye for color).
+    float CullDistance = 0.0f;
+    std::optional<Mathematics::WorldPosition> CullEye;
 };
 
 /// The plan of one frame for one view.

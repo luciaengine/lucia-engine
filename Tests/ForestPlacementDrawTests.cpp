@@ -2,9 +2,12 @@
 
 #include "Assets/AssetManager.h"
 #include "Assets/ModelAsset.h"
+#include "Assets/MeshLODGenerator.h"
 
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
+#include "ForestClusterGeometry.h"
+#include "ClusterLODTestMesh.h"
 #include "ForestImpostorDraw.h"
 #include "ForestNearMeshCandidates.h"
 #include "ForestPlacementGpuData.h"
@@ -100,6 +103,44 @@ TEST_F(ForestPlacementDrawTest, CardEntryRespectsTheCoarsestLevelOfEveryPart)
     EXPECT_GT(ForestPartCardEntryCoverage(leaves, 0.4f, 0.2f), 1.0f);
 }
 
+TEST_F(ForestPlacementDrawTest, MaskedClusterCutsRetainEveryLeafVertexStream)
+{
+    using namespace Engine::Renderer;
+    if (!IsMeshLODGenerationAvailable())
+        GTEST_SKIP() << "meshoptimizer not compiled in";
+    Mesh leaves = Testing::MakeClusterLODGrid();
+    leaves.MaxBounds[0] = leaves.MaxBounds[2] = Testing::kClusterLODGridWidth - 1;
+    for (const auto& vertex : leaves.Vertices)
+        leaves.TexCoords1.insert(leaves.TexCoords1.end(), {vertex.TexCoords[1], vertex.TexCoords[0]});
+    const auto originalIndices = leaves.Indices;
+    const auto originalVertices = leaves.Vertices;
+    const auto originalUv1 = leaves.TexCoords1;
+    std::vector<ForestClusterCut> cuts;
+    String error;
+    ASSERT_TRUE(BuildForestClusterGeometry(leaves, true, cuts, error)) << error;
+    ASSERT_FALSE(cuts.empty());
+    EXPECT_EQ(cuts.front().IndexCount, originalIndices.size());
+    ASSERT_EQ(leaves.Vertices.size(), originalVertices.size());
+    ASSERT_TRUE(std::equal(originalIndices.begin(), originalIndices.end(), leaves.Indices.begin()));
+    for (size_t i = 0; i < originalVertices.size(); ++i)
+    {
+        EXPECT_FLOAT_EQ(leaves.Vertices[i].TexCoords[0], originalVertices[i].TexCoords[0]);
+        EXPECT_FLOAT_EQ(leaves.Vertices[i].TexCoords[1], originalVertices[i].TexCoords[1]);
+    }
+    EXPECT_EQ(SelectForestClusterCut(cuts, 1.0f, 24.0f, 0.0f), 0u);
+    EXPECT_EQ(leaves.TexCoords1, originalUv1);
+}
+
+TEST_F(ForestPlacementDrawTest, ClusterCutSelectionKeepsTheCoarsestCutWithinPixelError)
+{
+    using namespace Engine::Renderer;
+    const std::array cuts{ForestClusterCut{0, 60, 0.0f}, ForestClusterCut{60, 36, 0.25f},
+                          ForestClusterCut{96, 12, 0.5f}};
+    EXPECT_EQ(SelectForestClusterCut(cuts, 0.25f, 1.0f, 0.05f), 0u);
+    EXPECT_EQ(SelectForestClusterCut(cuts, 0.2f, 1.0f, 0.05f), 1u);
+    EXPECT_EQ(SelectForestClusterCut(cuts, 0.1f, 1.0f, 0.05f), 2u);
+}
+
 TEST_F(ForestPlacementDrawTest, DeformationWidensTheNearMeshFrustumWithoutMovingItsLodSwitch)
 {
     using namespace Engine::Renderer;
@@ -136,6 +177,18 @@ TEST_F(ForestPlacementDrawTest, DeformationWidensTheNearMeshFrustumWithoutMoving
     ASSERT_EQ(candidates.size(), 1u);
     EXPECT_FLOAT_EQ(candidates.front().Coverage, restCoverage);
     EXPECT_EQ(candidates.front().Ticket, ticket);
+
+    near.PlacementView.EyeRelativePlanes = {};
+    near.ImpostorCoverage = 10.0f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    EXPECT_TRUE(candidates.empty());
+    near.MeshPreferenceDistance = 20.0f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    ASSERT_EQ(candidates.size(), 1u);
+    EXPECT_EQ(candidates.front().Ticket, ticket);
+    near.MeshPreferenceDistance = 0.1f;
+    CollectForestNearMeshCandidates(*runtime, frame.DetailedDraws, near, bounds, 1, candidates);
+    EXPECT_TRUE(candidates.empty());
 }
 
 TEST_F(ForestPlacementDrawTest, NearMeshHysteresisKeepsOnlyTheSamePlacementGeneration)

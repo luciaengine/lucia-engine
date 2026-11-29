@@ -55,11 +55,18 @@ void EmitShadowCasters(const ShadowCasterSource& source, DepthEmitContext& conte
     const auto origin = Mathematics::WorldPosition::FromSector(cascades.RenderOriginSector, {});
     std::array<ForestPlacementView, kMaxDepthEmitCascades> cascadeViews{};
     const auto* desc = services.Views().FindViewDesc(context.ViewId);
-    const float distance = session && feature && desc
-        ? session->DetailDistance * (feature->StageControls(desc->purpose).DetailDistancePercent / 100.0f)
-        : 0.0f;
+    const auto* controls = feature && desc ? &feature->StageControls(desc->purpose) : nullptr;
+    const float distance = session
+        ? session->DetailDistance * (controls ? controls->DetailDistancePercent / 100.0f : 1.0f) : 0.0f;
     for (uint32 c = 0; c < cascades.Count; ++c)
+    {
         cascadeViews[c] = {origin, cascades.Cascades[c].CasterPlanes, distance};
+        if (controls && controls->CullDistance > 0.0f)
+        {
+            cascadeViews[c].CullDistance = controls->CullDistance;
+            cascadeViews[c].CullEye = view.Eye;
+        }
+    }
     const Material* material = nullptr;
     if (session && feature && !session->Refused)
     {
