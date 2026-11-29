@@ -74,6 +74,12 @@ struct ForestPlacementSession
     Rendering::IDevice* Device = nullptr;
     Rendering::RenderGraph::RGFrame* Graph = nullptr;
     Rendering::BufferHandle Slots;
+    Rendering::BufferHandle ArchiveCards;
+    JobSystem::TaskHandle ArchiveRead;
+    uint32 ArchivePlacementCount = 0;
+    bool ArchiveCardsUnavailable = false;
+    ForestPlacementCull ArchiveCull;
+    std::vector<ForestDetailDraw> ArchiveDraws;
     Rendering::BufferHandle Indices;
     ForestPlacementCull Cull;
     // One cull for each sun cascade: each keeps its own visible and argument buffers.
@@ -120,6 +126,8 @@ struct ForestPlacementSession
     uint32 TreeIndexCount() const;
     /// Creates the cull pipeline, the slot, index and splat buffers and the stream. False while one is missing.
     bool EnsureGpu(Rendering::IDevice& device);
+    /// Upload verified packed archive placements for the camera-range card mode.
+    bool EnsureArchiveCards(Rendering::IDevice& device);
 };
 
 } // namespace GameEngine::Engine::Renderer

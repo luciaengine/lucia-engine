@@ -54,6 +54,9 @@ float ForestPartCardEntryCoverage(const Rendering::GPUMesh& mesh, float defaultS
 uint32 SelectForestMeshLod(const Rendering::GPUMesh& mesh, float modelCoverage,
                            float defaultSse, float tightSse, uint32 forceLod);
 
+/// Select a tier between a near and far distance. The final tier begins at end.
+uint32 SelectForestDistanceLod(uint32 lodCount, double distance, float start, float end);
+
 /// Collects at most maxCandidates nearest trees inside the card threshold of view, nearest first.
 /// previousOwners, sorted by ticket and local placement, keep their mesh inside the switch band.
 /// A candidate replaces its card only after its complete mesh submission is ready.

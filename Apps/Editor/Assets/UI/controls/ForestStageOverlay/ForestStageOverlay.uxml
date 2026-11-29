@@ -7,9 +7,17 @@
       <Label id="forest-mesh-range-value" class="forest-stage-control-value" />
     </UIElement>
     <UIElement class="forest-stage-control-row">
+      <Label class="forest-stage-control-caption" text="Mesh LOD range" />
+      <Slider id="forest-mesh-distance" min="0" max="150" value="150" step="5" range="true" rangestart="0" />
+      <Label id="forest-mesh-distance-value" class="forest-stage-control-value" />
+    </UIElement>
+    <UIElement class="forest-stage-control-row">
       <Checkbox id="forest-impostors" text="Impostors" />
       <Slider id="forest-impostor-range" min="0" max="150" value="100" step="5" range="true" rangestart="0" />
       <Label id="forest-impostor-range-value" class="forest-stage-control-value" />
+    </UIElement>
+    <UIElement class="forest-stage-control-row">
+      <Checkbox id="forest-canopy-overview" text="Canopy overview" />
     </UIElement>
     <UIElement class="forest-stage-control-row">
       <Checkbox id="forest-cluster" text="Cluster LOD" />

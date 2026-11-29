@@ -101,6 +101,16 @@ uint32 SelectForestMeshLod(const Rendering::GPUMesh& mesh, float modelCoverage,
     return count - 1u;
 }
 
+uint32 SelectForestDistanceLod(uint32 lodCount, double distance, float start, float end)
+{
+    if (lodCount <= 1 || distance < start)
+        return 0;
+    if (distance >= end || end <= start)
+        return lodCount - 1;
+    const double fraction = (distance - start) / (end - start);
+    return std::min(lodCount - 1, static_cast<uint32>(fraction * (lodCount - 1)));
+}
+
 void CollectForestNearMeshCandidates(const ForestPlacementRuntime& runtime,
     std::span<const ForestDetailDraw> draws, const ForestNearMeshView& view, const Mathematics::Vector4& modelSphere,
     size_t maxCandidates, std::vector<ForestNearMeshCandidate>& output,

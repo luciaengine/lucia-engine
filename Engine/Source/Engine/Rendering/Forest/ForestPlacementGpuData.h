@@ -112,6 +112,7 @@ ForestPlacementGpuViewSource MakeForestShadowGpuViewSource(const DepthEmitCascad
 bool BuildForestPlacementGpuInputs(const ForestPlacementRuntime& runtime, std::span<const ForestDetailDraw> draws,
     const ForestPlacementGpuViewSource& source, uint32 slotCount, float rootRadius,
     const Mathematics::Vector4& atlasBounds, ForestPlacementGpuView& view,
-    std::vector<ForestPlacementGpuPage>& pages, std::span<const ForestMeshOwnedPlacement> meshOwned = {});
+    std::vector<ForestPlacementGpuPage>& pages, std::span<const ForestMeshOwnedPlacement> meshOwned = {},
+    bool archiveAddressed = false);
 
 } // namespace GameEngine::Engine::Renderer

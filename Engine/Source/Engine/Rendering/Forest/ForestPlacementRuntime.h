@@ -38,8 +38,8 @@ struct ForestPlacementRootBounds
     uint16 MaxZ;
 };
 
-/// The resident placements of one page: FirstPlacement indexes the slot buffer
-/// (slot * PackedPlacementStore::kPlacementsPerPage).
+/// The placements submitted for one page. FirstPlacement selects either the
+/// resident slot or the corresponding offset in the complete archive buffer.
 struct ForestDetailDraw
 {
     ForestPageTicket Ticket;
@@ -169,6 +169,8 @@ public:
     /// The overview ranges of every visible page of another view, such as a shadow or a second camera.
     /// It does not change residency.
     void GatherStand(const ForestPlacementView& view, std::vector<DrawSubCommand>& draws);
+    /// Builds an archive-addressed draw for each visible page, preserving current mesh ownership tickets.
+    void GatherArchiveDraws(std::span<const ForestDetailDraw> resident, std::vector<ForestDetailDraw>& draws) const;
 
     /// The pages inside the planes of each cascade view and within detailDistance of eye, unique,
     /// in cascade order and then by distance from eye. A cascade view has the cascade's caster

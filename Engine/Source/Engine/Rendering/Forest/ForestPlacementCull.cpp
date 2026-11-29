@@ -28,7 +28,6 @@ constexpr uint32 kCoarseArgsBinding = 5;
 constexpr uint32 kViewBinding = 0;
 constexpr uint32 kWindBinding = 1;
 constexpr uint32 kOcclusionBinding = 0;
-constexpr uint32 kMaxCullGroups = 65535;
 constexpr uint32 kSlotSize = PageStreaming::PackedPlacementStore::kPlacementsPerPage;
 
 DescriptorBinding StorageBinding(uint32 binding, bool readOnly)
@@ -105,10 +104,10 @@ bool ForestPlacementCull::Initialize(IDevice& device, bool splats)
 std::optional<ForestPlacementCull::DrawBuffers> ForestPlacementCull::Declare(RGFrame& frame,
     std::string_view scope, BufferHandle slots, uint32 slotCount, const ForestPlacementGpuView& view,
     std::span<const ForestPlacementGpuPage> pages, uint32 indexCount, const ForestSplatWindGpu* wind,
-    RGTexture occlusionHZB, SamplerHandle occlusionSampler, uint32 coarseIndexCount)
+    RGTexture occlusionHZB, SamplerHandle occlusionSampler, uint32 coarseIndexCount, uint32 archivePlacementCount)
 {
     if (!m_Pipeline.IsValid() || !slots.IsValid() || pages.empty() || pages.size() > slotCount ||
-        pages.size() > kMaxCullGroups || (wind != nullptr) != m_Splats || indexCount == 0)
+        pages.size() > kMaxPages || (wind != nullptr) != m_Splats || indexCount == 0)
         return std::nullopt;
     auto* device = frame.Device();
     if (!device || device->RequestComputePipeline(m_Pipeline) != PipelineBuildState::Warm)
@@ -117,13 +116,14 @@ std::optional<ForestPlacementCull::DrawBuffers> ForestPlacementCull::Declare(RGF
         device->RequestComputePipeline(m_OcclusionPipeline) == PipelineBuildState::Warm;
     const auto cullPipeline = useOcclusion ? m_OcclusionPipeline : m_Pipeline;
 
-    const uint64 slotBytes = uint64{slotCount} * kSlotSize * sizeof(PageStreaming::PackedPlacement);
+    const uint64 slotPlacements = archivePlacementCount != 0 ? archivePlacementCount : uint64{slotCount} * kSlotSize;
+    const uint64 slotBytes = slotPlacements * sizeof(PageStreaming::PackedPlacement);
     // Each submitted page emits at most one row per placement. Keep capacity
     // when demand drops to avoid replacing in-flight buffers during camera motion.
     const uint32 visiblePages = std::min(slotCount, std::max(m_VisiblePageCapacity,
         std::bit_ceil(static_cast<uint32>(pages.size()))));
     const uint32 visibleStride = m_Splats ? sizeof(ForestPlacementGpuVisibleSplat) : sizeof(ForestPlacementGpuVisible);
-    const uint64 visibleBytes = uint64{visiblePages} * kSlotSize * visibleStride;
+    const uint64 visibleBytes = std::min(slotPlacements, uint64{visiblePages} * kSlotSize) * visibleStride;
     const auto pageUpload = frame.AllocUpload(pages.size_bytes());
     const auto viewUpload = frame.AllocUpload(sizeof(view));
     const bool useCoarse = wind && coarseIndexCount != 0 && wind->Lod.x > 0.0f;
