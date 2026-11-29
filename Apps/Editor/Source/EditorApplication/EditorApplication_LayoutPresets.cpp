@@ -433,9 +433,8 @@ void EditorApplication::SaveWorkingLayout()
     const DockNode* layout = m_PlayPrevDockLayout.get();
     if (!layout)
     {
-        Editor::LayoutPresetController::SyncSplitRatios(
-            (!m_Windows.empty() && m_Windows[0]) ? m_Windows[0]->ui.get() : nullptr);
-        layout = m_Docking->GetRoot();
+        layout = Editor::LayoutPresetController::ReadCurrentLayout(
+            *m_Docking, (!m_Windows.empty() && m_Windows[0]) ? m_Windows[0]->ui.get() : nullptr);
     }
     const std::vector<std::string> separateWindowPanelIds = SeparateWindowPanelIds();
     Editor::WorkingLayoutPersistence::Save(
@@ -596,12 +595,12 @@ void EditorApplication::SaveCurrentLayoutAsPreset(const std::string& name)
     if (!m_Docking || !m_Docking->GetRoot())
         return;
 
-    Editor::LayoutPresetController::SyncSplitRatios(
-        (!m_Windows.empty() && m_Windows[0]) ? m_Windows[0]->ui.get() : nullptr);
+    const DockNode* layout = Editor::LayoutPresetController::ReadCurrentLayout(
+        *m_Docking, (!m_Windows.empty() && m_Windows[0]) ? m_Windows[0]->ui.get() : nullptr);
 
     LayoutPreset preset;
     preset.name = name.empty() ? "Layout" : name;
-    preset.layout = CloneDockNode(m_Docking->GetRoot());
+    preset.layout = CloneDockNode(layout);
     if (!preset.layout)
         return;
 
@@ -650,10 +649,10 @@ void EditorApplication::OverwriteLayoutPreset(int index)
     if (!m_Docking || !m_Docking->GetRoot())
         return;
 
-    Editor::LayoutPresetController::SyncSplitRatios(
-        (!m_Windows.empty() && m_Windows[0]) ? m_Windows[0]->ui.get() : nullptr);
+    const DockNode* layout = Editor::LayoutPresetController::ReadCurrentLayout(
+        *m_Docking, (!m_Windows.empty() && m_Windows[0]) ? m_Windows[0]->ui.get() : nullptr);
 
-    auto cloned = CloneDockNode(m_Docking->GetRoot());
+    auto cloned = CloneDockNode(layout);
     if (!cloned)
         return;
 
