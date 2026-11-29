@@ -41,6 +41,9 @@ public:
     }
 
     const char* GetName() const override { return "HLODSelect"; }
+
+    /// Whether the runtime selector is enabled for this process.
+    static bool IsRuntimeEnabled();
     void Update(ECS::World& world, float32 deltaTime) override;
 
 private:

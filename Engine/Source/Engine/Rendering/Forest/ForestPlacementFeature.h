@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Engine/Rendering/ForestStageVisualization.h"
+
 #include "ForestPlacementRuntime.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/Impostors/ImpostorStage.h"
@@ -89,12 +91,18 @@ public:
     /// Forgets the GPU objects of every session; the rebuild freed them.
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
 
+    void EnableStageVisualization(bool enabled);
+    void RecordOverviewStages(ForestPlacementSession& session, const ForwardEmitContext& context,
+                              std::span<const DrawSubCommand> draws);
+    std::optional<ForestStageCounts> ReadStageCounts(Rendering::ViewId view, uint64 world) const;
+
 private:
     friend struct ForestPlacementFeatureTestAccess;
 
     void Finish(Rendering::RenderGraph::RGFrame& frame, bool submitted);
     std::vector<std::weak_ptr<ForestPlacementSession>> m_Sessions;
     uint64 m_NextSession = 0;
+    bool m_StageVisualization = false;
 };
 
 } // namespace GameEngine::Engine::Renderer

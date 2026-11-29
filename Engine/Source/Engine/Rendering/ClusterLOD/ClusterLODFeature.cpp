@@ -1398,6 +1398,14 @@ bool ClusterLODFeature::BindWorldGeometry(RenderGraph::RGFrame& frame, RenderSer
     return true;
 }
 
+ClusterLODFeature::Activity ClusterLODFeature::ReadActivity(uint64 world) const
+{
+    const State& state = *m_State;
+    if (!state.Initialized || state.PolicyBlocked)
+        return {};
+    return {true, state.WorldId == world ? static_cast<uint64>(state.Splits.Count()) : 0};
+}
+
 void ClusterLODFeature::SetTriangleBudget(uint64 triangles)
 {
     m_State->TriangleBudget = triangles;

@@ -35,6 +35,7 @@ public:
         uint64 ViewOffset;
         Rendering::RenderGraph::RGBuffer CoarseVisible;
         Rendering::RenderGraph::RGBuffer CoarseArgs;
+        bool UsedOcclusion = false;
     };
 
     /// The owner and slot buffer must outlive graph execution. The draw pass

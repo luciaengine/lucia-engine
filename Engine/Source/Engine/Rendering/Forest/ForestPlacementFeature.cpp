@@ -183,13 +183,15 @@ struct ForestNearDraw
     RGBuffer Upload;
     std::vector<DrawCommand> Commands;
     std::vector<ForestMeshOwnedPlacement> Owners;
+    std::array<uint64, kMaxMeshLODs> LodParts{};
 };
 
 void ObservePlacementCounts(ForestPlacementSession& session, const ForwardEmitContext& context,
-                            const ForestPlacementCull::DrawBuffers& buffers, const ForestNearDraw* near)
+                            const ForestPlacementCull::DrawBuffers& buffers, const ForestNearDraw* near,
+                            bool visualize)
 {
-    static const bool enabled = Platform::EnvironmentSwitchEnabled("GE_FOREST_STATS", false);
-    if (!enabled)
+    static const bool logStats = Platform::EnvironmentSwitchEnabled("GE_FOREST_STATS", false);
+    if (!logStats && !visualize && !session.CountSample.Ticket)
         return;
 
     auto& sample = session.CountSample;
@@ -211,7 +213,19 @@ void ObservePlacementCounts(ForestPlacementSession& session, const ForwardEmitCo
         readCount(sample.CoarseTicket, sample.CoarseCount);
         if (sample.FineCount && sample.CoarseCount)
         {
-            LOG_INFO("Forest.PlacedCount view={} frame={} standPages={} detailPages={} detailPlacements={} "
+            if (visualize && sample.Stages && sample.View == context.ViewId)
+            {
+                auto& stages = *sample.Stages;
+                const uint64 emitted = uint64{*sample.FineCount} + *sample.CoarseCount;
+                (session.Splats ? stages.Splats : stages.Impostors) = emitted;
+                const uint64 ownedOrEmitted = emitted + sample.Meshes;
+                stages.GpuCulledTrees = sample.DetailPlacements - std::min<uint64>(sample.DetailPlacements,
+                                                                                ownedOrEmitted);
+                session.LastStages = stages;
+                session.LastStagesView = sample.View;
+            }
+            if (logStats)
+                LOG_INFO("Forest.PlacedCount view={} frame={} standPages={} detailPages={} detailPlacements={} "
                      "cards={} meshes={} meshBatches={} coarseSplats={}", sample.View, sample.Frame, sample.StandPages,
                      sample.DetailPages, sample.DetailPlacements, *sample.FineCount + *sample.CoarseCount,
                      sample.Meshes, sample.MeshBatches, *sample.CoarseCount);
@@ -221,7 +235,9 @@ void ObservePlacementCounts(ForestPlacementSession& session, const ForwardEmitCo
     }
 
     auto& frame = *context.Frame;
-    if (sample.Ticket || !frame.ProfilingEnabled())
+    constexpr uint64 kStageSamplePeriod = 12;
+    if (sample.Ticket || (!(logStats && frame.ProfilingEnabled()) &&
+                         !(visualize && frame.FrameIndex() % kStageSamplePeriod == 0)))
         return;
 
     auto ticket = RequestBufferReadbackRG(context.Device, frame, buffers.Args,
@@ -243,7 +259,17 @@ void ObservePlacementCounts(ForestPlacementSession& session, const ForwardEmitCo
     sample = {std::move(ticket), frame.FrameIndex(), context.ViewId, session.Plan.VisiblePages - pages, pages,
               placements, near ? static_cast<uint32>(near->Owners.size()) : 0u,
               near ? static_cast<uint32>(near->Commands.size()) : 0u, std::move(coarseTicket), std::nullopt,
-              hasCoarse ? std::nullopt : std::optional<uint32>(0u)};
+              hasCoarse ? std::nullopt : std::optional<uint32>(0u), std::nullopt};
+    if (visualize)
+    {
+        ForestStageCounts stages{};
+        if (near)
+            stages.LodParts = near->LodParts;
+        stages.OverviewPages = sample.StandPages + session.Plan.StandFades.size();
+        stages.FrustumCulledPages = session.Placements->Store().Pages().size() - session.Plan.VisiblePages;
+        stages.UsedForestHzb = buffers.UsedOcclusion;
+        sample.Stages = stages;
+    }
 }
 
 struct ForestSourcePart
@@ -343,6 +369,7 @@ bool WriteNearCommands(RGFrame& frame, ForestNearDraw& draw, std::span<const For
             command.FirstIndex = range.FirstIndex;
             command.VertexOffset = static_cast<int32>(range.VertexOffset);
             command.InstanceCount = count;
+            draw.LodParts[lod] += count;
             command.Bindings.PushConstants = std::as_bytes(std::span(constants, 1u));
             command.Bindings.Buffers = std::span(&draw.Buffer, 1u);
             command.Producer = producer;
@@ -695,8 +722,17 @@ bool ForestPlacementFeature::EmitDetails(ForestPlacementSession& session, const 
         session.ColorDeclared)
         return false;
     session.ColorDeclared = true;
+    const bool visualize = m_StageVisualization && session.DetailPlanView == ViewPurpose::EditorScene;
     if (session.Plan.DetailedDraws.empty())
     {
+        if (visualize)
+        {
+            ForestStageCounts stages{};
+            stages.OverviewPages = session.Plan.VisiblePages;
+            stages.FrustumCulledPages = session.Placements->Store().Pages().size() - session.Plan.VisiblePages;
+            session.LastStages = stages;
+            session.LastStagesView = context.ViewId;
+        }
         standRanges.swap(session.Plan.StandDraws);
         standFades.swap(session.Plan.StandFades);
         return true;
@@ -768,7 +804,7 @@ bool ForestPlacementFeature::EmitDetails(ForestPlacementSession& session, const 
         return false;
     if (near)
         EmitNearMeshes(session, context, *near);
-    ObservePlacementCounts(session, context, *buffers, near);
+    ObservePlacementCounts(session, context, *buffers, near, visualize);
     if (!session.EmittedDetails)
     {
         session.EmittedDetails = true;
@@ -828,6 +864,81 @@ ForestPlacementFeature::~ForestPlacementFeature()
             session->Reset(false);
             session->Device = nullptr;
         }
+}
+
+void ForestPlacementFeature::RecordOverviewStages(ForestPlacementSession& session, const ForwardEmitContext& context,
+                                                  std::span<const DrawSubCommand> draws)
+{
+    if (!m_StageVisualization)
+        return;
+    const auto* view = context.Services->Views().FindViewDesc(context.ViewId);
+    if (!view || view->purpose != ViewPurpose::EditorScene)
+        return;
+
+    uint64 drawnIndices = 0;
+    for (const auto& draw : draws)
+        drawnIndices += draw.IndexCount;
+    const uint64 pageCount = session.Placements->Store().Pages().size();
+    const uint64 allIndices = session.Placements->StandIndexEnd();
+    ForestStageCounts stages{};
+    if (allIndices != 0)
+        stages.OverviewPages = std::min(drawnIndices, allIndices) * pageCount / allIndices;
+    stages.FrustumCulledPages = pageCount - stages.OverviewPages;
+    session.LastStages = stages;
+    session.LastStagesView = context.ViewId;
+}
+
+void ForestPlacementFeature::EnableStageVisualization(bool enabled)
+{
+    if (m_StageVisualization == enabled)
+        return;
+    m_StageVisualization = enabled;
+    if (!enabled)
+        for (const auto& entry : m_Sessions)
+            if (const auto session = entry.lock())
+            {
+                session->LastStages.reset();
+                session->CountSample.Stages.reset();
+            }
+}
+
+std::optional<ForestStageCounts> ForestPlacementFeature::ReadStageCounts(ViewId view, uint64 world) const
+{
+    if (!m_StageVisualization)
+        return std::nullopt;
+
+    ForestStageCounts total{};
+    bool found = false;
+    for (const auto& entry : m_Sessions)
+    {
+        const auto session = entry.lock();
+        if (!session || session->World != world || session->LastStagesView != view || !session->LastStages ||
+            !session->DrawsColor || session->Refused)
+            continue;
+        const auto& sample = *session->LastStages;
+        found = true;
+        for (size_t lod = 0; lod < total.LodParts.size(); ++lod)
+            total.LodParts[lod] += sample.LodParts[lod];
+        total.Impostors += sample.Impostors;
+        total.Splats += sample.Splats;
+        total.OverviewPages += sample.OverviewPages;
+        total.FrustumCulledPages += sample.FrustumCulledPages;
+        total.GpuCulledTrees += sample.GpuCulledTrees;
+        total.UsedForestHzb |= sample.UsedForestHzb;
+    }
+    return found ? std::optional(total) : std::nullopt;
+}
+
+void EnableForestStageVisualization(RenderServices& services, bool enabled)
+{
+    if (auto* forests = services.GetFeature<ForestPlacementFeature>())
+        forests->EnableStageVisualization(enabled);
+}
+
+std::optional<ForestStageCounts> ReadForestStageCounts(RenderServices& services, ViewId view, uint64 world)
+{
+    const auto* forests = services.GetFeature<ForestPlacementFeature>();
+    return forests ? forests->ReadStageCounts(view, world) : std::nullopt;
 }
 
 void ForestPlacementFeature::OnDeviceRebuilt(IDevice*)
