@@ -1573,9 +1573,9 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
         if (auto* world = EngineCore::GetInstance().EnsurePrimaryWorld())
             m_EditorServices.ReleaseSceneScoped(*world);
     });
-    Editor::RegisterAssetPipelineCommands([this]() -> std::optional<std::filesystem::path>
+    Editor::RegisterAssetPipelineCommands([this]()
     {
-        return m_SceneEditor ? m_SceneEditor->GetActiveScenePath() : std::nullopt;
+        return m_SceneEditor ? m_SceneEditor->GetDocument() : nullptr;
     });
     m_SceneThumbnailCapture = std::make_unique<GameEngine::Editor::SceneThumbnailCapture>();
     m_ScriptStatus = std::make_unique<Editor::ScriptStatusIndicator>(

@@ -620,6 +620,33 @@ bool SceneDocumentManager::GetSceneBuildProgress(uint64_t& outProcessed, uint64_
     return true;
 }
 
+bool SceneDocumentManager::BakeHlod(std::string* outError)
+{
+    const auto refuse = [outError](const char* message)
+    {
+        if (outError)
+            *outError = message;
+        return false;
+    };
+    if (!m_World || !m_ScenePath)
+        return refuse("Save the scene first.");
+    if (IsSaveBlockedByPlayMode())
+        return refuse("Stop play mode before baking.");
+    if (IsSceneBuildInProgress())
+        return refuse("Wait for the scene to finish loading.");
+
+    Engine::Renderer::TransformHierarchySystem hierarchy;
+    hierarchy.Update(*m_World, 0.0f);
+    m_World->ProcessCommands();
+
+    auto& engine = EngineCore::GetInstance();
+    if (!Hlod::BakeHlodForScene(engine.GetAssetManager(), *m_World, *m_ScenePath, outError))
+        return false;
+    if (auto* services = engine.GetRenderServices())
+        ReconcileHlodForScene(*m_ScenePath, *services);
+    return true;
+}
+
 void SceneDocumentManager::ReconcileHlodForScene(const std::filesystem::path& scenePath,
                                                  Engine::Renderer::RenderServices& renderServices) const
 {
