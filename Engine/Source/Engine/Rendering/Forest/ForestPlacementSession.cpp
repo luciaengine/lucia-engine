@@ -1,6 +1,10 @@
 #include "ForestPlacementSession.h"
 
 #include "Engine/Rendering/Forest/ForestSplatCells.h"
+#include "AssetCore/SharedFileRead.h"
+#include "Core/Engine.h"
+#include "JobSystem/WorkStealingThreadPool.h"
+#include "Logger/Logger.h"
 #include "Engine/Rendering/Impostors/ImpostorAtlasCache.h"
 #include "PageStreaming/Placement/PackedPlacementStore.h"
 #include "Rendering/Core/Device.h"
@@ -25,12 +29,17 @@ void ForestPlacementSession::Reset(bool deviceRebuilt)
     DetailPlanEpoch.reset();
     if (Device && !deviceRebuilt)
     {
-        for (const auto buffer : {Indices, Slots, SplatCells, SplatIndices, CoarseSplatCells, CoarseSplatIndices})
+        for (const auto buffer : {Indices, Slots, ArchiveCards, SplatCells, SplatIndices, CoarseSplatCells, CoarseSplatIndices})
             if (buffer.IsValid())
                 Device->DestroyBuffer(buffer);
     }
     Indices = {};
     Slots = {};
+    ArchiveCards = {};
+    ArchiveRead = {};
+    ArchivePlacementCount = 0;
+    ArchiveCardsUnavailable = false;
+    ArchiveCull = {};
     SplatCells = {};
     SplatIndices = {};
     CoarseSplatCells = {};
@@ -92,6 +101,64 @@ BufferHandle CreateIndexBuffer(IDevice& device, const ForestSplatCells* splats)
     return CreateFilledBuffer(device, kIndexUsage, std::as_bytes(std::span(indices)), "Forest.SplatIndices");
 }
 } // namespace
+
+bool ForestPlacementSession::EnsureArchiveCards(IDevice& device)
+{
+    if (ArchiveCards.IsValid())
+        return true;
+    if (ArchiveCardsUnavailable)
+        return false;
+    const auto pages = Placements->Store().Pages();
+    if (pages.empty())
+        return false;
+    const uint32 count = pages.back().First + pages.back().Count;
+    const uint64 bytes = uint64{count} * sizeof(PageStreaming::PackedPlacement);
+    const auto limit = device.GetCapabilities().maxStorageBufferBindingSize;
+    const auto first = Placements->Store().ReadRange(0);
+    if (!first || pages.size() > ForestPlacementCull::kMaxPages ||
+        (limit != 0 && bytes > limit) || bytes == 0)
+    {
+        ArchiveCardsUnavailable = true;
+        LOG_WARNING("Forest camera-range cards exceed the device's archive limit: {}", Placements->Store().File().string());
+        return false;
+    }
+    if (!ArchiveRead.IsValid())
+    {
+        if (!ArchiveCull.Initialize(device, false))
+        {
+            ArchiveCardsUnavailable = true;
+            return false;
+        }
+        ArchiveRead = EngineCore::GetInstance().GetJobSystem().Submit([placements = Placements, max = first->Offset + bytes]
+        {
+            const auto& store = placements->Store();
+            auto file = std::make_shared<ByteBuffer>();
+            if (!ReadFileBytesShared(store.File(), *file, max) || file->Size() != max)
+                return std::shared_ptr<ByteBuffer>{};
+            const std::span data(file->Data(), file->Size());
+            for (uint32 page = 0; page < store.Pages().size(); ++page)
+            {
+                const auto range = store.ReadRange(page);
+                if (!range || !store.VerifyPage(page, data.subspan(range->Offset, range->Bytes)))
+                    return std::shared_ptr<ByteBuffer>{};
+            }
+            return file;
+        }, JobSystem::JobPriority::Background);
+        return false;
+    }
+    if (!ArchiveRead.IsDone())
+        return false;
+    std::shared_ptr<ByteBuffer> file;
+    if (ArchiveRead.TryGetResult(file) && file)
+        ArchiveCards = CreateFilledBuffer(device, static_cast<uint32>(BufferUsage::Storage),
+            std::as_bytes(std::span(file->Data() + first->Offset, bytes)), "Forest.ArchiveCards");
+    ArchiveRead = {};
+    ArchivePlacementCount = ArchiveCards.IsValid() ? count : 0;
+    ArchiveCardsUnavailable = !ArchiveCards.IsValid();
+    if (ArchiveCardsUnavailable)
+        LOG_WARNING("Forest camera-range cards could not read or upload archive: {}", Placements->Store().File().string());
+    return ArchiveCards.IsValid();
+}
 
 uint32 ForestPlacementSession::TreeIndexCount() const
 {

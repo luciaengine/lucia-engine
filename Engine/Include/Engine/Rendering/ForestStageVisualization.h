@@ -19,6 +19,7 @@ struct ForestStageCounts
     uint64 PackedClusterMaskedParts = 0;
     uint64 PackedMeshTriangles = 0;
     uint64 Impostors = 0;
+    uint64 ArchiveCardPages = 0;
     uint64 Splats = 0;
     uint64 OverviewPages = 0;
     uint64 FrustumCulledPages = 0;
@@ -26,13 +27,18 @@ struct ForestStageCounts
     bool UsedForestHzb = false;
 };
 
+inline constexpr float kForestRangeEnd = 150.0f;
+
 /// Session-only controls for packed forests in editor Scene Views.
 struct ForestStageControls
 {
     bool MeshLods = true;
     bool Impostors = true;
+    bool CanopyOverview = true;
     bool Hzb = true;
     float LodBudgetPercent = 100.0f;
+    float MeshLodStartPercent = 0.0f;
+    float MeshLodEndPercent = kForestRangeEnd;
     /// Relative to each stand's authored detail distance. Zero uses screen coverage.
     float ImpostorStartPercent = 0.0f;
     float DetailDistancePercent = 100.0f;

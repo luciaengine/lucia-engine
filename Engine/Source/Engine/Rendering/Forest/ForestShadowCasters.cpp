@@ -87,7 +87,7 @@ void EmitShadowCasters(const ShadowCasterSource& source, DepthEmitContext& conte
                 LOG_INFO("Forest: registered packed impostor shadow casters with {} pages", drawn.size());
             }
         }
-        if (source.Overview)
+        if (source.Overview && (!controls || controls->CanopyOverview))
             source.Overview(context, c, cascadeViews[c], drawn);
     }
 }

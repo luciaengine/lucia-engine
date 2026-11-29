@@ -706,6 +706,41 @@ TEST_F(ForestPlacementRuntimeTest, FailedGraphUploadReleasesTheReservationAndPre
     EXPECT_NE(plan.Reads.front().Generation, ticket.Generation);
 }
 
+TEST_F(ForestPlacementRuntimeTest, ArchiveCardsReachVisiblePagesOutsideTheResidentBudget)
+{
+    using namespace Engine::Renderer;
+    const auto file = m_Scratch.Path() / "archive-cards.geforest";
+    WriteStore(file);
+    std::string error;
+    auto runtime = ForestPlacementRuntime::Open(file, {.DetailSlots = 1, .ReadsPerFrame = 1}, error);
+    ASSERT_TRUE(runtime) << error;
+
+    ForestPlacementView view{{512'000'000.0, 8.0, 512'000'001.0}, {}, 20.0f};
+    ForestPlacementFrame plan;
+    ASSERT_TRUE(runtime->Prepare(view, 1, 0, {}, plan));
+    ASSERT_EQ(plan.Reads.size(), 1u);
+    const auto nearTicket = plan.Reads.front();
+    ASSERT_EQ(nearTicket.Page, 0u);
+    ASSERT_TRUE(runtime->CompleteRead(nearTicket, kFirstPage));
+    ASSERT_TRUE(runtime->CompleteUpload(nearTicket, ForestUploadResult::Published));
+    ASSERT_TRUE(runtime->Prepare(view, 2, 1, {}, plan));
+    ASSERT_EQ(plan.DetailedDraws.size(), 1u);
+
+    std::vector<ForestDetailDraw> draws;
+    runtime->GatherArchiveDraws(plan.DetailedDraws, draws);
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_EQ(draws.front().Ticket, nearTicket);
+    EXPECT_EQ(draws.back().Ticket.Page, 1u);
+    EXPECT_EQ(draws.back().FirstPlacement, 1u);
+    EXPECT_EQ(draws.back().PlacementCount, 2u);
+
+    view.CullDistance = 20.0f;
+    ASSERT_TRUE(runtime->Prepare(view, 3, 2, {}, plan));
+    runtime->GatherArchiveDraws(plan.DetailedDraws, draws);
+    ASSERT_EQ(draws.size(), 1u);
+    EXPECT_EQ(draws.front().Ticket, nearTicket);
+}
+
 TEST_F(ForestPlacementRuntimeTest, CullDistanceInvalidatesStationaryOverviewAndDetailDemand)
 {
     using namespace Engine::Renderer;

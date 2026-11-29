@@ -17,6 +17,8 @@ struct ForestSplatWindGpu;
 class ForestPlacementCull
 {
 public:
+    static constexpr uint32 kMaxPages = 65535;
+
     /// Load the packaged kernel for this device and request its pipeline. The splat kernel also resolves
     /// each visible tree's wind sway.
     bool Initialize(Rendering::IDevice& device, bool splats);
@@ -45,7 +47,7 @@ public:
         std::string_view scope, Rendering::BufferHandle slots, uint32 slotCount, const ForestPlacementGpuView& view,
         std::span<const ForestPlacementGpuPage> pages, uint32 indexCount, const ForestSplatWindGpu* wind,
         Rendering::RenderGraph::RGTexture occlusionHZB = {}, Rendering::SamplerHandle occlusionSampler = {},
-        uint32 coarseIndexCount = 0);
+        uint32 coarseIndexCount = 0, uint32 archivePlacementCount = 0);
 
 private:
     bool m_Splats = false;

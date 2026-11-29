@@ -258,12 +258,17 @@ void EmitStand(StandEmitSource& stand, ForwardEmitContext& ctx)
 
     auto* draws = ctx.Frame->AllocatePassData<std::vector<DrawSubCommand>>();
     auto placementView = MakeForestStandView(*camera);
-    if (const auto* feature = ctx.Services->GetFeature<ForestPlacementFeature>())
-        if (const auto* view = ctx.Services->Views().FindViewDesc(ctx.ViewId))
-            placementView.CullDistance = feature->StageControls(view->purpose).CullDistance;
+    auto* detailFeature = ctx.Services->GetFeature<ForestPlacementFeature>();
+    const auto* view = ctx.Services->Views().FindViewDesc(ctx.ViewId);
+    const auto* controls = detailFeature && view ? &detailFeature->StageControls(view->purpose) : nullptr;
+    const bool showOverview = !controls || controls->CanopyOverview;
+    if (controls)
+        placementView.CullDistance = controls->CullDistance;
     const bool usesDetails = stand.Details && ctx.Purpose == ForwardEmitPurpose::World;
     if (!usesDetails)
     {
+        if (!showOverview)
+            return;
         stand.Placements->GatherStand(placementView, *draws);
         if (draws->empty())
             return;
@@ -275,7 +280,6 @@ void EmitStand(StandEmitSource& stand, ForwardEmitContext& ctx)
     if (usesDetails)
     {
         std::vector<ForestStandFade> fades;
-        auto* detailFeature = ctx.Services->GetFeature<ForestPlacementFeature>();
         if (!detailFeature || !ctx.Frame->RequireExecutionLifetime(stand.Details) ||
             !detailFeature->EmitDetails(*stand.Details, ctx, *camera, placementView, *draws, fades))
         {
@@ -283,10 +287,10 @@ void EmitStand(StandEmitSource& stand, ForwardEmitContext& ctx)
             if (detailFeature)
                 detailFeature->RecordOverviewStages(*stand.Details, ctx, *draws);
         }
-        else
+        else if (showOverview)
             EmitStandFades(stand, ctx, *heads, fades, *draws);
     }
-    if (draws->empty() || !ApplyStandIndexRange(heads->Color, *draws))
+    if (!showOverview || draws->empty() || !ApplyStandIndexRange(heads->Color, *draws))
         return;
     if (heads->SectorLocalMaterialIndex)
         EmitSectorRanges(stand, *ctx.Frame, *heads, *draws,

@@ -73,6 +73,16 @@ TEST_F(ForestPlacementDrawTest, NearMeshTransformsRetainPackedSectorYawAndScale)
     EXPECT_FALSE(PackForestMeshTransform(tree));
 }
 
+TEST_F(ForestPlacementDrawTest, MeshDistanceBandEndsAtTheCoarsestTier)
+{
+    using Engine::Renderer::SelectForestDistanceLod;
+    EXPECT_EQ(SelectForestDistanceLod(4, 49, 50, 200), 0u);
+    EXPECT_EQ(SelectForestDistanceLod(4, 105, 50, 200), 1u);
+    EXPECT_EQ(SelectForestDistanceLod(4, 185, 50, 200), 2u);
+    EXPECT_EQ(SelectForestDistanceLod(4, 200, 50, 200), 3u);
+    EXPECT_EQ(SelectForestDistanceLod(4, 75, 75, 75), 3u);
+}
+
 TEST_F(ForestPlacementDrawTest, CardEntryRespectsTheCoarsestLevelOfEveryPart)
 {
     using namespace Engine::Renderer;

@@ -298,6 +298,23 @@ void ForestPlacementRuntime::GatherStand(const ForestPlacementView& view, std::v
         EmitStand(run.First, run.First + run.Count, draws);
 }
 
+void ForestPlacementRuntime::GatherArchiveDraws(std::span<const ForestDetailDraw> resident,
+                                                std::vector<ForestDetailDraw>& draws) const
+{
+    draws.clear();
+    auto ready = resident.begin();
+    for (const auto& run : m_Visible)
+        for (uint32 page = run.First; page < run.First + run.Count; ++page)
+        {
+            while (ready != resident.end() && ready->Ticket.Page < page)
+                ++ready;
+            const ForestPageTicket ticket = ready != resident.end() && ready->Ticket.Page == page
+                ? ready->Ticket : ForestPageTicket{.Slot = 0, .Page = page, .Generation = 0};
+            const auto& entry = m_Store.Pages()[page];
+            draws.push_back({ticket, entry.First, entry.Count});
+        }
+}
+
 const std::vector<ForestPlacementRuntime::CellRun>& ForestPlacementRuntime::ShadowVisibleRuns(
     uint32 cascade, const ForestPlacementView& view)
 {
