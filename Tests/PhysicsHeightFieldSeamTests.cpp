@@ -97,6 +97,8 @@ enum class BodyShape
 enum class Apron
 {
     None,
+    // An apron with no surface at any sample: each border is the end of the surface.
+    Holes,
     FromSurface
 };
 
@@ -109,6 +111,7 @@ protected:
     // The page that AddPage made last.
     BodyHandle lastPage;
     ShapeHandle lastPageShape;
+    std::vector<float32> lastPageSamples;
 
     void SetUp() override
     {
@@ -129,6 +132,8 @@ protected:
             for (uint32 x = 0; x < kPageSamples; ++x)
                 definition.Samples[static_cast<size_t>(z) * kPageSamples + x] =
                     surface(originX + static_cast<float32>(x), originZ + static_cast<float32>(z));
+        if (apron == Apron::Holes)
+            definition.Apron.assign(HeightFieldApronSize(kPageSamples), kHeightFieldNoCollision);
         if (apron == Apron::FromSurface)
         {
             // Sample -1 and sample kPageSamples of each axis lie one step past the page's borders.
@@ -161,6 +166,7 @@ protected:
         settings.position = {originX, 0.0, originZ};
         settings.restitution = 0.0f;
         lastPageShape = settings.shape;
+        lastPageSamples = definition.Samples;
         lastPage = world->CreateBody(settings);
         if (!lastPage.IsValid())
             throw std::runtime_error("the page body was not created");
@@ -298,6 +304,33 @@ TEST_F(PhysicsHeightFieldSeamTests, ASphereAtRestWhereARidgeCrossesASeamDoesNotF
                              "a sphere dropped beside the seam");
 }
 
+// Each contact of the box is on the seam line, with a normal that is not a face normal.
+TEST_F(PhysicsHeightFieldSeamTests, ABoxThrownEdgeFirstAtAFlatSeamDoesNotFallThrough)
+{
+    AddFourPages(&Flat);
+    std::vector<BodyHandle> boxes;
+    for (const float32 speed : {20.0f, 40.0f})
+        for (const float32 pastTheSeam : {0.0f, 0.02f, 0.05f})
+        {
+            BodySettings settings;
+            settings.shape = world->CreateShape(BoxShapeDef{{kHalfSize, kHalfSize, kHalfSize}});
+            settings.motionType = MotionType::Dynamic;
+            settings.layer = Layers::Dynamic;
+            settings.restitution = 0.0f;
+            settings.allowSleep = false;
+            // An edge of the box points down, along Z.
+            settings.rotation = Quaternion::FromAxisAngle({0, 0, 1}, Mathematics::ToRadians(45.0f));
+            settings.position = {kSeam + pastTheSeam, kGround + 3.0f, 20.0f + 4.0f * static_cast<float32>(boxes.size())};
+            settings.linearVelocity = {0.0f, -speed, 0.0f};
+            boxes.push_back(world->CreateBody(settings));
+            ASSERT_TRUE(boxes.back().IsValid());
+        }
+    for (int frame = 0; frame < 120; ++frame)
+        world->Step(kDt, 1);
+    for (std::size_t index = 0; index < boxes.size(); ++index)
+        EXPECT_GT(world->GetBodyTransform(boxes[index]).position.Y, kGround) << "box " << index << " fell through";
+}
+
 TEST_F(PhysicsHeightFieldSeamTests, ASphereOnAPeakOnASeamDoesNotFallThrough)
 {
     AddFourPages(&SeamPeak);
@@ -362,11 +395,11 @@ TEST_F(PhysicsHeightFieldSeamTests, ASphereJustPastEachBorderRestsOnTheRidgeThat
             << "sphere " << index << " fell off its border";
 }
 
-// SetHeightFieldApron changes a built page: its -X border is a ledge, then a seam.
+// A region update with a new apron changes a built page in place: its -X border is a ledge, then a seam.
 TEST_F(PhysicsHeightFieldSeamTests, ANewApronOnABuiltPageTurnsItsLedgeIntoASeam)
 {
     surface = &Flat;
-    AddPage(0.0f, 0.0f, Apron::None);
+    AddPage(0.0f, 0.0f, Apron::Holes);
     world->OptimizeBroadphase();
     const BodyHandle pastTheLedge = AddBody(BodyShape::Sphere, -0.2f, 30.0f, {}, 1.0f);
     for (int frame = 0; frame < 60; ++frame)
@@ -374,11 +407,45 @@ TEST_F(PhysicsHeightFieldSeamTests, ANewApronOnABuiltPageTurnsItsLedgeIntoASeam)
     EXPECT_LT(world->GetLinearVelocity(pastTheLedge).x, -0.5f) << "the ledge did not push the sphere away";
 
     const std::vector<float32> flatApron(HeightFieldApronSize(kPageSamples), kGround);
-    world->SetHeightFieldApron(lastPage, lastPageShape, flatApron);
+    ASSERT_TRUE(world->UpdateHeightFieldRegion(lastPage, lastPageShape, lastPageSamples.data(), kPageSamples, 0u, 0u, 1u, 1u,
+                                               flatApron));
     const BodyHandle pastTheSeam = AddBody(BodyShape::Sphere, -0.2f, 40.0f, {}, 1.0f);
     for (int frame = 0; frame < 60; ++frame)
         world->Step(kDt, 1);
     EXPECT_NEAR(world->GetLinearVelocity(pastTheSeam).x, 0.0f, 0.01f) << "the seam border touched the sphere";
+}
+
+// A page with an apron has one more cell on each side inside the backend. A region update of one
+// sample of the page changes the surface at that sample, and not one sample beside it.
+TEST_F(PhysicsHeightFieldSeamTests, ARegionUpdateOfAPageWithAnApronChangesTheSampleItNames)
+{
+    // A page with a slope keeps a height range that takes the raised sample in place.
+    surface = &SteepRidge;
+    AddPage(0.0f, 0.0f, Apron::Holes);
+    world->OptimizeBroadphase();
+    // Odd indices: the backend rewrites whole blocks of two samples, and an odd sample is the last of its block.
+    constexpr uint32 kSampleX = 51u;
+    constexpr uint32 kSampleZ = 61u;
+    constexpr float32 kRaise = 2.0f;
+    constexpr float32 kNear = 0.01f;
+    const float32 before = surface(static_cast<float32>(kSampleX), static_cast<float32>(kSampleZ));
+    const float32 beside = surface(static_cast<float32>(kSampleX - 1u), static_cast<float32>(kSampleZ - 1u));
+    lastPageSamples[static_cast<size_t>(kSampleZ) * kPageSamples + kSampleX] += kRaise;
+    const std::vector<float32> apron(HeightFieldApronSize(kPageSamples), kHeightFieldNoCollision);
+    ASSERT_TRUE(world->UpdateHeightFieldRegion(lastPage, lastPageShape, lastPageSamples.data(), kPageSamples, kSampleX,
+                                               kSampleZ, 1u, 1u, apron));
+
+    constexpr float32 kRayTop = 100.0f;
+    RayCastQuery query;
+    query.direction = {0.0f, -1.0f, 0.0f};
+    query.maxDistance = 2.0f * kRayTop;
+    RayCastResult hit;
+    query.origin = {static_cast<float32>(kSampleX), kRayTop, static_cast<float32>(kSampleZ)};
+    ASSERT_TRUE(world->RayCast(query, hit));
+    EXPECT_NEAR(kRayTop - hit.distance, before + kRaise, kNear) << "the named sample is not raised";
+    query.origin = {static_cast<float32>(kSampleX - 1u), kRayTop, static_cast<float32>(kSampleZ - 1u)};
+    ASSERT_TRUE(world->RayCast(query, hit));
+    EXPECT_NEAR(kRayTop - hit.distance, beside, kNear) << "the sample beside the named one is raised";
 }
 
 TEST_F(PhysicsHeightFieldSeamTests, ASphereOnTheTopOfAPyramidOnTheCornerOfFourPagesDoesNotFallThrough)

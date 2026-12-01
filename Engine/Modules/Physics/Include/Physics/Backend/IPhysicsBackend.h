@@ -37,15 +37,13 @@ public:
     // without it, raised terrain is invisible to collision until a full
     // rebuild. Returns false when the backend cannot update in place
     // (encode-range exceeded, unsupported) — caller falls back to
-    // destroy+recreate.
+    // destroy+recreate. `apron` is the apron the heightfield has now (HeightFieldShapeDef::Apron):
+    // a shape built with an apron takes a new one in place, a shape built without one refuses it.
     virtual bool UpdateHeightFieldRegion(BodyHandle body, ShapeHandle shape,
                                          const float32* allSamples, uint32 gridN,
                                          uint32 x, uint32 z,
-                                         uint32 sizeX, uint32 sizeZ) = 0;
-
-    // Replaces the apron of a built heightfield (HeightFieldShapeDef::Apron); an empty apron makes
-    // every border the end of the surface. Call it where UpdateHeightFieldRegion is called: not during a step.
-    virtual void SetHeightFieldApron(BodyHandle body, ShapeHandle shape, std::span<const float32> apron) = 0;
+                                         uint32 sizeX, uint32 sizeZ,
+                                         std::span<const float32> apron) = 0;
 
     // Wake all dynamic bodies whose broadphase AABB intersects the box.
     // Required after ANY heightfield geometry change: statics are not island
