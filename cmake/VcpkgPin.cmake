@@ -91,9 +91,9 @@ function(ge_check_vcpkg_clone_pin cloneDir)
         "  machine, including this one, still has to be moved by the line above.")
 endfunction()
 
-# Fetch the exact object ID without downloading the default branch or its
-# history. Publish the checkout only after Git has populated it, so a failed
-# fetch leaves the next configure free to retry.
+# Creates ${cloneDir} as a checkout of ${repository} at GE_VCPKG_COMMIT with
+# that one commit and no history. The checkout is made beside ${cloneDir} and
+# renamed into place when it is complete, so a failure leaves no ${cloneDir}.
 function(ge_vcpkg_clone_pin cloneDir repository)
     message(STATUS "Fetching vcpkg at the pinned commit ${GE_VCPKG_COMMIT} (depth 1)...")
     string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef nonce)
@@ -127,6 +127,9 @@ function(ge_vcpkg_clone_pin cloneDir repository)
     endif()
     if(NOT rc STREQUAL "0")
         file(REMOVE_RECURSE "${stagingDir}")
+        if(err STREQUAL "")
+            set(err "git: ${rc}")
+        endif()
         message(FATAL_ERROR
             "Could not provision vcpkg into ${cloneDir} at the pinned commit "
             "${GE_VCPKG_COMMIT} (cmake/VcpkgPin.cmake).\n"

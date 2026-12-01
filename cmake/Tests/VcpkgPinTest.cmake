@@ -149,8 +149,9 @@ expect_states("a checkout on another commit" "${text}"
 
 # --- provisioning fetches only the pin, even when it is not the remote tip --
 
-# Give the pinned commit a parent, so fetching its full history would fail the
-# depth check. Use file:// to exercise Git's shallow fetch transport offline.
+# A commit after the pin makes the pin differ from the remote tip. The pin has
+# a parent, so a fetch with history fails the count below. A file:// remote
+# runs Git's shallow fetch transport with no network.
 execute_process(COMMAND ${GIT_EXECUTABLE} -C "${WORK}/clone"
     -c user.name=test -c user.email=test@example.invalid
     commit --quiet --allow-empty -m tip COMMAND_ERROR_IS_FATAL ANY)
@@ -182,7 +183,8 @@ endif()
 set(missingSha "ffffffffffffffffffffffffffffffffffffffff")
 set(retry "${WORK}/retry")
 run_pin(rc text "${missingSha}" "ge_vcpkg_clone_pin(\"${retry}\" \"${remote}\")")
-if(rc EQUAL 0 OR EXISTS "${retry}")
+file(GLOB staging "${retry}.fetch-*")
+if(rc EQUAL 0 OR EXISTS "${retry}" OR staging)
     message(FATAL_ERROR
         "provisioning at an unreachable pin: expected failure without a partial checkout: ${text}")
 endif()
