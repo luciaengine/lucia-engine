@@ -78,6 +78,9 @@ GameUIHost::GameUIHost(Rendering::IDevice* device, AssetManager* assetManager,
     // The game UI draws in painter's order: the opaque pre-pass is proven
     // pixel-identical on the editor overlay only.
     m_UI->SetOpaquePrePassEnabled(false);
+    // A game HUD changes a few labels per frame over a scene that changes every
+    // frame: keep its raster and redraw only what changed.
+    m_UI->SetHudRasterCacheEnabled(true);
     // Keys follow focus on a game surface, never the cursor. The chrome fallback
     // — a key with nothing focused goes to the hovered element — would hand the
     // game's Space to whatever HUD button the pointer was left resting on.

@@ -1,0 +1,51 @@
+---
+title: HUD raster cache
+description: How the game UI keeps a heads-up display's pixels between frames, which content and targets it applies to, and how a custom host turns it on.
+sidebar:
+  order: 5
+---
+
+A heads-up display changes a few labels per frame, while the scene under it changes every frame. The game UI therefore keeps the HUD's pixels in a texture and blends that texture over the scene each frame. When the HUD content does not change, the frame draws no UI at all. When a counter or a label changes, only the rectangles around the changed text are drawn again. Text with outlines and shadows is the most expensive UI content to draw, so a HUD that shows several such labels gains the most.
+
+## Where it applies
+
+The Player, the editor's Game View and the Scene View's game UI preview use the cache for every `UIDocument` in `Overlay` render mode. A ready `Fullscreen` document clears the target, so a menu draws directly.
+
+A frame uses the cache when all of these are true:
+
+- The UI blends over the existing target (a HUD over the scene). A UI that clears its target draws directly.
+- The target is single-sampled and has one of these formats: `R16G16B16A16_FLOAT`, `RGBA8_SRGB`, `BGRA8_SRGB`, `RGBA8_UNORM` or `BGRA8_UNORM`. Other formats draw directly.
+- The output is SDR. Under an HDR output mode (HDR10, HLG, scRGB) the UI draws directly.
+- Subpixel text antialiasing is off for the frame.
+- No visible text field shows a caret. The caret blinks on a clock that the cache does not follow.
+- Every image the HUD shows is loaded.
+- No engine texture is registered with the UI (`SetExternalTexture`, `SetExternalTextureRG`), such as a minimap camera's output: the engine can draw into such a texture at any time.
+
+When a condition is false, the UI draws directly for that frame, with no other effect. The cache takes it up again on the next frame that meets the conditions.
+
+## What a change costs
+
+Each frame compares the HUD's draw list with the one the cache holds:
+
+| Change | Work |
+| --- | --- |
+| Nothing changed | The UI draws nothing; the texture is blended over the scene, only where the HUD has content. |
+| A label, a counter, a bar width or a color changed | The rectangles around the old and new content are cleared and drawn again: at most four rectangles. |
+| A change covers more than 40 percent of the screen | The whole texture is drawn again. |
+| An element with a CSS `transform` changed, a clipping region (`overflow: hidden`) changed, a new font atlas page or image was added, or the screen size changed | The whole texture is drawn again. |
+
+Keep animated content, such as a spinning icon with a `transform` animation, out of a HUD that should stay cheap. An animation that changes every frame makes every frame draw again.
+
+## Output
+
+The texture is 16-bit floating point at the size of the target, in the blend space of the target. Pixels that the HUD does not cover are not touched. Pixels that it covers go through one more rounding step than in a direct draw, because the HUD layers are blended into the texture first and the texture is then blended over the scene. The engine's tests hold the result within one 8-bit step of a direct draw on every supported format. A partly redrawn texture is bit-for-bit the same as a fully redrawn one.
+
+## Custom hosts
+
+A host that owns a `UIManager` and draws it over its own content turns the cache on once, between frames:
+
+```cpp title="UI/UIManager.h"
+void SetHudRasterCacheEnabled(bool enabled);
+```
+
+Draw the overlay with `RenderRG(frame, target, targetSpace, RenderGraph::RGLoadOp::Load)`. `GameUIHost` turns the cache on for every game UI host; a `UIManager` that you create yourself starts with it off.

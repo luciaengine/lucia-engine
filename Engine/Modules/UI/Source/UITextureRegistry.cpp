@@ -346,6 +346,7 @@ void UITextureRegistry::HealIfDeviceRebuiltLocked()
 
     m_DeviceRebuildGeneration = generation;
     CreateDeviceResourcesLocked();
+    BumpSampledContentRevision();
 
     // Deliberately not re-derived: m_MaxTextures, m_MaxBandTextures and
     // m_LayoutDesc still hold the limits resolved from the ORIGINAL device's
@@ -506,6 +507,7 @@ void UITextureRegistry::FreeSlot(uint32_t index)
     // reservation that held the slot, if any.
     m_SlotGenerations[index] = NextSlotGeneration(m_SlotGenerations[index]);
     m_FreeSlots.push_back(index);
+    BumpSampledContentRevision();
 }
 
 uint32_t UITextureRegistry::Register(TextureHandle tex, SamplerHandle sampler)
@@ -544,6 +546,7 @@ uint32_t UITextureRegistry::RegisterPreUploadedLocked(TextureHandle tex, Sampler
     SamplerHandle samp = sampler.IsValid() ? sampler : m_DefaultSampler;
     m_Binding0Entries.InsertOrAssign(slot, { tex, samp });
     m_HandleToIndex.InsertOrAssign(key, slot);
+    BumpSampledContentRevision();
     return slot;
 }
 
@@ -648,6 +651,7 @@ void UITextureRegistry::UpdateSlot(::GenerationalVector::Handle reservation, Tex
         return;
     SamplerHandle samp = sampler.IsValid() ? sampler : m_DefaultSampler;
     m_Binding0Entries.InsertOrAssign(reservation.Index(), { tex, samp });
+    BumpSampledContentRevision();
 }
 
 DescriptorSetHandle UITextureRegistry::GetFrameSet()
@@ -950,6 +954,11 @@ UITextureRegistry::RegisterSlugTextures(const FontAtlas& atlas)
                                   /*wasShaderResource=*/entry.UploadedGen != 0);
             }
 
+            // Glyphs pack append-only within a page, so a page whose generation
+            // only grew keeps every texel an earlier primitive names. A smaller
+            // generation means the atlas restarted the page (a font reload).
+            if (pageGen < entry.UploadedGen)
+                BumpSampledContentRevision();
             entry.UploadedGen = pageGen;
         }
 
@@ -1020,6 +1029,7 @@ uint32_t UITextureRegistry::RegisterColorAtlasPage(const FontAtlas& atlas, int p
         entry.RegistryIndex = RegisterPreUploadedLocked(entry.Texture, m_DefaultSampler);
 
     entry.ContentGeneration = contentGen;
+    BumpSampledContentRevision();
     return entry.RegistryIndex;
 }
 
