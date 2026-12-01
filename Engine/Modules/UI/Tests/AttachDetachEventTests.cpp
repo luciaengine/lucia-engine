@@ -1674,17 +1674,20 @@ TEST(AttachDetachEventTests, ControlDetachHandlerAddingToAnUnrelatedParentIsSafe
     SUCCEED();
 }
 
-// A detach takes each element of the subtree out of the manager's dirty queues. That cost must
-// be constant per element: a scan of the queue per element makes the detach of a large
-// subtree whose elements are all queued quadratic.
+// A detach takes each element of the subtree out of the manager's dirty queues and out of its
+// parent's Yoga node. That cost must be constant per element: a scan of the queue or of the
+// sibling list per element makes the detach of a large subtree quadratic.
 TEST(AttachDetachEventTests, DetachCostDoesNotGrowWithQueuedElements)
 {
     auto* dev = SharedHeadlessDevice();
     if (!dev)
         GTEST_SKIP() << "No device";
 
-    constexpr std::size_t kSmall = 2000;
-    constexpr std::size_t kLarge = 4 * kSmall;
+    // The cost per element steps up two to three times where the subtree outgrows the CPU
+    // caches, at a size that depends on the machine and on the heap. The sizes span a factor of
+    // 64, so that step stays far below the growth of a scan per element.
+    constexpr std::size_t kSmall = 1000;
+    constexpr std::size_t kLarge = 64 * kSmall;
     constexpr int kRepeats = 3;
     std::chrono::nanoseconds bestSmall = std::chrono::nanoseconds::max();
     std::chrono::nanoseconds bestLarge = std::chrono::nanoseconds::max();
@@ -1693,10 +1696,11 @@ TEST(AttachDetachEventTests, DetachCostDoesNotGrowWithQueuedElements)
         bestSmall = std::min(bestSmall, TimeDetachOfQueuedSubtree(dev, kSmall));
         bestLarge = std::min(bestLarge, TimeDetachOfQueuedSubtree(dev, kLarge));
     }
-    // Constant cost per element gives a ratio near 4. A queue scan per element gives 16.
+    // Constant cost per element gives a ratio near 64, and up to about 160 across a cache step.
+    // A scan of the queue or of the sibling list per element gives 500 or more.
     const double ratio = static_cast<double>(bestLarge.count()) / static_cast<double>(bestSmall.count());
     RecordProperty("SmallDetachMicroseconds", std::to_string(bestSmall.count() / 1000));
     RecordProperty("LargeDetachMicroseconds", std::to_string(bestLarge.count() / 1000));
-    EXPECT_LT(ratio, 10.0) << "the detach of " << kLarge << " queued elements took " << bestLarge.count() / 1000
-                           << " us, of " << kSmall << " took " << bestSmall.count() / 1000 << " us";
+    EXPECT_LT(ratio, 300.0) << "the detach of " << kLarge << " queued elements took " << bestLarge.count() / 1000
+                            << " us, of " << kSmall << " took " << bestSmall.count() / 1000 << " us";
 }

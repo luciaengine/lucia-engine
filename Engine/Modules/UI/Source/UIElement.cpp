@@ -368,6 +368,14 @@ UIElement::~UIElement()
     {
         UIManagerUnregisterElementLookups(m_OwnerManager, this);
     }
+
+#if defined(GE_HAVE_YOGA) && GE_HAVE_YOGA
+    // Release the Yoga children in one pass before m_Children destructs. A child
+    // that detaches its own node searches this node's child list, so the
+    // teardown of N children would cost O(N^2).
+    if (m_YogaState)
+        m_YogaState->ReleaseChildren();
+#endif
 }
 
 std::weak_ptr<UIElement> UIElement::WeakRefBlock()
