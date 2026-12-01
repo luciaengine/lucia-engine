@@ -9,13 +9,14 @@ The mobile Player is the engine's Player hosted by SDL, built for arm64. Android
 
 ## What you need
 
-| | Android | iOS |
+| Requirement | Android | iOS |
 |---|---|---|
-| Build machine | macOS, Windows or Linux | macOS |
+| Build machine | macOS | macOS |
 | Compiler | Android NDK r29 or later | Xcode with the iOS SDK |
 | Packaging | Android SDK build-tools 35 or later, platform 35 or later, a JDK | Xcode command-line tools |
 | Device | arm64, Android 9 (API level 28) or later, Vulkan | arm64, iOS 16.3 or later |
-| Common | CMake 3.25 or later, Ninja, Python 3.10 or later, the engine source checkout with its vcpkg submodule | |
+| Tools | CMake 3.25 or later, Ninja, Python 3.10 or later | CMake 3.25 or later, Python 3.10 or later |
+| Source | The engine source checkout with its vcpkg submodule | The engine source checkout with its vcpkg submodule |
 
 The dependency build needs Python 3.10 or later. The Python that macOS ships is older, so install a current one.
 
@@ -25,7 +26,7 @@ The dependency build needs Python 3.10 or later. The Python that macOS ships is 
 
 1. Install the common tools.
 
-   ```bash title="CMake, Ninja and Python"
+   ```bash title="CMake, Ninja, and Python"
    brew install cmake ninja python
    ```
 
@@ -66,7 +67,7 @@ Homebrew puts the Android SDK in `/opt/homebrew/share/android-commandlinetools` 
 |---|---|---|
 | Engine checkout | both | The engine source folder. The Player compiles from it. |
 | Application identifier | both | A reverse-domain identifier such as `com.example.mygame`. Empty gives the project a stable identifier of its own. |
-| Android SDK | Android | The SDK folder. Empty uses `ANDROID_HOME`, then the platform's default folder. |
+| Android SDK | Android | The SDK folder. Empty uses `ANDROID_HOME`, then `ANDROID_SDK_ROOT`, then the platform's default folder. |
 | Android NDK | Android | The NDK folder. Empty uses the newest NDK in the SDK. |
 | Signing team | iOS | Your Apple development team ID. Empty builds an unsigned app. |
 | Device UDID | iOS | A device registered for development signing. Set it together with Signing team. |
@@ -112,9 +113,12 @@ An iOS device runs only a signed app. Set Signing team and Device UDID, build, t
 
 | Message | Fix |
 |---|---|
-| `meson requires at least version '3.10'` | Install Python 3.10 or later and put it before `/usr/bin` on `PATH`. |
+| `Install Python 3.10 or later` | Install Python 3.10 or later. On a Mac, `brew install python`. |
+| A command-line configure stops in a `meson` port and asks for a newer Python | Put Python 3.10 or later before `/usr/bin` on `PATH`. |
+| A command-line Android configure cannot find `/build/cmake/android.toolchain.cmake` | Set `ANDROID_NDK_HOME` to the NDK folder. |
 | `Install Android NDK r29 or later` | Install the NDK with `sdkmanager "ndk;29.0.14206865"`, or set Android NDK to a newer one. |
 | `Install Android SDK build tools 35 or later` | Install them with `sdkmanager "build-tools;36.1.0"`. |
+| `Install Android SDK platform 35 or later` | Install it with `sdkmanager "platforms;android-36"`. |
 | `Unable to locate a Java Runtime` | Install a JDK and put its `bin` folder on `PATH`. |
 | `The installed dependency set changed since this build directory was configured` | Delete the build folder the message names and build again. |
 | `Build iOS on a Mac with Xcode installed` | An iOS build runs only on macOS. |

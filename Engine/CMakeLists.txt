@@ -675,9 +675,9 @@ target_sources(Engine PRIVATE
 # whose target binaries cannot run on the build host (the Steam Deck x64 build on an
 # arm64 host; Tools/Scripts/build-steamdeck-docker.sh builds one from the standalone
 # Tools/ComponentScanner project). The wasm presets need none: there the custom
-# command runs the target through CMAKE_CROSSCOMPILING_EMULATOR (node). The mobile
-# builds need none either: they build the host scanner themselves
-# (cmake/HostComponentScanner.cmake).
+# command runs the target through CMAKE_CROSSCOMPILING_EMULATOR (node). A cross
+# build with no emulator (Android, iOS) needs none either: it builds the host
+# scanner itself (cmake/HostComponentScanner.cmake).
 # ---------------------------------------------------------------------------
 set(GE_COMPONENT_SCANNER_EXECUTABLE "" CACHE FILEPATH
     "Host-native ComponentScanner for a cross-compile whose binaries the host cannot run")
@@ -690,7 +690,7 @@ endif()
 if(GE_COMPONENT_SCANNER_EXECUTABLE)
     set(_ge_component_scanner_command "${GE_COMPONENT_SCANNER_EXECUTABLE}")
     message(STATUS "Using host ComponentScanner for codegen: ${GE_COMPONENT_SCANNER_EXECUTABLE}")
-elseif(GE_MOBILE)
+elseif(CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
     include(${CMAKE_SOURCE_DIR}/cmake/HostComponentScanner.cmake)
     ge_build_host_component_scanner(_ge_component_scanner_command)
 else()
@@ -951,10 +951,14 @@ endif()
 
 # Video player + writer backends: AVFoundation on macOS, FFmpeg on Windows/Linux.
 if(APPLE)
-    target_sources(Engine PRIVATE
-        Source/Engine/Video/VideoPlayer.mm
-        Source/Engine/Video/VideoWriter.mm
-    )
+    target_sources(Engine PRIVATE Source/Engine/Video/VideoPlayer.mm)
+    if(GE_MOBILE)
+        # The iOS Player records no movies, and AVFoundation has no encoder
+        # specification key there.
+        target_sources(Engine PRIVATE Source/Engine/Video/VideoWriterNull.cpp)
+    else()
+        target_sources(Engine PRIVATE Source/Engine/Video/VideoWriter.mm)
+    endif()
     # ObjC++ cannot share a C++-only precompiled header or be concatenated into
     # a generated C++ unity translation unit.
     set_source_files_properties(

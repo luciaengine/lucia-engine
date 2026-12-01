@@ -41,6 +41,7 @@ namespace GameEngine::Platform
 // macOS:   the NSTextInsertionPointBlinkPeriodOn / ...Off user defaults.
 // Linux:   the documented GTK default; see the Linux implementation for why it
 //          is not queried live.
+// Android, iOS: a fixed value; see the mobile implementation.
 std::optional<std::chrono::milliseconds> GetCaretBlinkHalfPeriod();
 
 // Longest gap between two clicks for which the second still counts as
@@ -50,6 +51,7 @@ std::optional<std::chrono::milliseconds> GetCaretBlinkHalfPeriod();
 //          double-click time in milliseconds (capped by the OS at 5000).
 // macOS:   NSEvent.doubleClickInterval.
 // Linux:   the documented GTK default; see the Linux implementation.
+// Android, iOS: a fixed value; see the mobile implementation.
 std::chrono::milliseconds GetDoubleClickInterval();
 
 } // namespace GameEngine::Platform

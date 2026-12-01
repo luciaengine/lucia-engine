@@ -48,11 +48,18 @@ def android_sdk(chain):
 def configure(request, cache):
     chain = request['toolchain']
     # vcpkg builds its meson ports with the first python3 on PATH, and meson needs
-    # Python 3.10. vcpkg downloads its own Python on Windows.
+    # Python 3.10. A folder that holds only this interpreter goes first, so no other
+    # tool changes. vcpkg downloads its own Python on Windows.
     if os.name != 'nt':
         if sys.version_info < (3, 10):
             raise RuntimeError('Install Python 3.10 or later; the dependency build needs it.')
-        os.environ['PATH'] = str(Path(sys.executable).parent) + os.pathsep + os.environ.get('PATH', '')
+        python_dir = cache / 'host-python'
+        python_dir.mkdir(exist_ok=True)
+        link = python_dir / 'python3'
+        if not link.is_symlink() or os.readlink(link) != sys.executable:
+            link.unlink(missing_ok=True)
+            link.symlink_to(sys.executable)
+        os.environ['PATH'] = str(python_dir) + os.pathsep + os.environ.get('PATH', '')
     engine = Path(chain['engineRoot']).resolve()
     vcpkg = engine / 'dependencies/vcpkg'
     # A source checkout may share the toolchain, while each build owns its install tree.
@@ -84,12 +91,10 @@ def configure(request, cache):
     native_text = '\n'.join(lines) + '\n'
     if not native_cmake.exists() or native_cmake.read_text() != native_text:
         native_cmake.write_text(native_text)
-    args = ['cmake', '-S', engine, '-B', cache, f'-DGE_MOBILE_GAME_SOURCES={native_cmake}',
-            f'-DCMAKE_TOOLCHAIN_FILE={vcpkg}/scripts/buildsystems/vcpkg.cmake',
-            '-DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON', '-DVCPKG_MANIFEST_FEATURES=physics;nav;ui-extras',
-            '-DGE_SKIP_VCPKG_VERIFY=ON', '-DBUILD_EDITOR=OFF', '-DBUILD_TESTING=OFF',
-            '-DRENDERING_BUILD_TESTS=OFF', '-DENABLE_SCRIPTING=OFF', '-DRENDERING_BUILD_WEBGPU=OFF',
-            '-DCMAKE_POSITION_INDEPENDENT_CODE=ON']
+    # The platform's configure preset (CMakePresets.json) holds the build settings.
+    preset = 'android-arm64' if request['platform'] == 'Android' else 'ios-arm64'
+    args = ['cmake', '-S', engine, '-B', cache, '--preset', preset, f'-DGE_MOBILE_GAME_SOURCES={native_cmake}',
+            f'-DCMAKE_TOOLCHAIN_FILE={vcpkg}/scripts/buildsystems/vcpkg.cmake', '-DGE_SKIP_VCPKG_VERIFY=ON']
     glslc = request.get('hostGlslc')
     if glslc and Path(glslc).is_file():
         args += [f'-DGLSLC_EXECUTABLE={glslc}']
@@ -106,20 +111,14 @@ def configure(request, cache):
         if int(re.findall(r'\d+', platform.name)[0]) < 35:
             raise RuntimeError('Install Android SDK platform 35 or later for the SDL activity.')
         os.environ['ANDROID_NDK_HOME'] = str(ndk)
-        args += ['-G', 'Ninja', '-DVCPKG_TARGET_TRIPLET=arm64-android',
-                 f'-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE={ndk}/build/cmake/android.toolchain.cmake',
-                 '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-28', '-DANDROID_STL=c++_shared',
-                 f'-DCMAKE_BUILD_TYPE={request["configuration"]}', '-DRENDERING_BUILD_METAL=OFF']
+        args += [f'-DCMAKE_BUILD_TYPE={request["configuration"]}']
     else:
-        args += ['-G', 'Xcode', '-DVCPKG_TARGET_TRIPLET=arm64-ios', f'-DVCPKG_OVERLAY_PORTS={engine}/cmake/ios-ports', '-DCMAKE_SYSTEM_NAME=iOS',
-                 '-DCMAKE_OSX_SYSROOT=iphoneos', '-DCMAKE_OSX_ARCHITECTURES=arm64',
-                 '-DCMAKE_OSX_DEPLOYMENT_TARGET=16.3', '-DRENDERING_BUILD_VULKAN=OFF', '-DRENDERING_BUILD_METAL=ON',
-                 f'-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED={"YES" if chain.get("signingTeam") else "NO"}',
+        args += [f'-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED={"YES" if chain.get("signingTeam") else "NO"}',
                  f'-DGE_MOBILE_APP_IDENTIFIER={request["applicationIdentifier"]}']
         if chain.get('signingTeam'):
             args += [f'-DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM={chain["signingTeam"]}',
                      '-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_STYLE=Automatic']
-    run(*args)
+    run(*args, cwd=engine)
     build = ['cmake', '--build', cache, '--config', request['configuration'], '--target', 'Player', '-j', '12']
     if request['platform'] == 'iOS' and chain.get('signingTeam'):
         build += ['--', '-allowProvisioningUpdates', '-allowProvisioningDeviceRegistration']

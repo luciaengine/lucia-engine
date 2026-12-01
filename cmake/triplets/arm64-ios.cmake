@@ -5,3 +5,6 @@ set(VCPKG_CMAKE_SYSTEM_NAME iOS)
 # Dependencies must share the Player deployment floor; the SDK version is not
 # the minimum supported device OS (the iPhone 8 Plus remains on iOS 16).
 set(VCPKG_OSX_DEPLOYMENT_TARGET 16.3)
+# On an Apple silicon Mac the host and build triplets of an autotools port are
+# equal, so configure takes the build as native and runs a device binary.
+set(VCPKG_MAKE_CONFIGURE_OPTIONS cross_compiling=yes)

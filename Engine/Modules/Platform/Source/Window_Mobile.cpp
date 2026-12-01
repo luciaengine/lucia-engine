@@ -150,7 +150,10 @@ void Window::DispatchMobileEvent(const SDL_Event& event)
             self->m_MobileLockedY += event.motion.yrel;
             if (self->m_MouseMove) self->m_MouseMove(self->m_MobileLockedX, self->m_MobileLockedY);
         }
-        else if (self->m_MouseMove) self->m_MouseMove(event.motion.x, event.motion.y);
+        else if (self->m_MouseMove)
+        {
+            self->m_MouseMove(event.motion.x, event.motion.y);
+        }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -180,7 +183,16 @@ bool Window::IsKeyPressed(int key) const
     return keys[SDL_GetScancodeFromKey(sdlKey, nullptr)];
 }
 void Window::GetContentScale(float& x, float& y) const { x = y = SDL_GetWindowDisplayScale(Native(m_MobileHandle)); }
-void Window::GetCursorClientPosition(float& x, float& y) const { SDL_GetMouseState(&x, &y); }
+void Window::GetCursorClientPosition(float& x, float& y) const
+{
+    if (m_CursorLocked)
+    {
+        x = m_MobileLockedX;
+        y = m_MobileLockedY;
+        return;
+    }
+    SDL_GetMouseState(&x, &y);
+}
 bool Window::ShouldClose() const { return m_MobileShouldClose; }
 void Window::RequestClose() { m_MobileShouldClose = true; }
 void Window::SetTitle(const std::string& title) { m_CurrentTitle = title; SDL_SetWindowTitle(Native(m_MobileHandle), title.c_str()); }
@@ -216,7 +228,9 @@ void Window::ResetCursor() {}
 void Window::LockCursor(LockedCursorMotion)
 {
     if (m_CursorLocked || !m_MobileHandle) return;
-    SDL_GetMouseState(&m_MobileLockedX, &m_MobileLockedY);
+    SDL_GetMouseState(&m_MobileLockOriginX, &m_MobileLockOriginY);
+    m_MobileLockedX = m_MobileLockOriginX;
+    m_MobileLockedY = m_MobileLockOriginY;
     m_CursorLocked = SDL_SetWindowRelativeMouseMode(Native(m_MobileHandle), true);
 }
 void Window::UnlockCursor()
@@ -224,6 +238,7 @@ void Window::UnlockCursor()
     if (!m_CursorLocked) return;
     m_CursorLocked = false;
     SDL_SetWindowRelativeMouseMode(Native(m_MobileHandle), false);
+    SDL_WarpMouseInWindow(Native(m_MobileHandle), m_MobileLockOriginX, m_MobileLockOriginY);
 }
 void Window::SetFullscreen(bool) {}
 }

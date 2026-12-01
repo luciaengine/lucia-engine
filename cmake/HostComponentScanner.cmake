@@ -3,10 +3,9 @@
 # iOS). The Engine's code generation runs it.
 
 # Builds the host scanner during configure and sets ${outVar} to the executable.
-# A change to a scanner source reconfigures, which rebuilds the scanner, and the
-# new executable re-runs every command that depends on it. A build-time command
-# cannot do this: several targets depend on the scanner, and the Xcode generator
-# refuses a command output that more than one target owns.
+# The scanner's sources are configure dependencies: an edit reconfigures, which
+# rebuilds the scanner, and the new executable re-runs every command that
+# depends on it.
 function(ge_build_host_component_scanner outVar)
     set(sourceDir "${CMAKE_SOURCE_DIR}/Tools/ComponentScanner")
     set(hostDir "${CMAKE_BINARY_DIR}/HostTools/ComponentScanner")
@@ -16,11 +15,15 @@ function(ge_build_host_component_scanner outVar)
     endif()
     file(GLOB sources CONFIGURE_DEPENDS
         "${sourceDir}/*.cpp" "${sourceDir}/*.h" "${sourceDir}/CMakeLists.txt")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        ${sources}
+        "${CMAKE_SOURCE_DIR}/Engine/Modules/Types/Include/Types/Fnv1a.h"
+        "${CMAKE_SOURCE_DIR}/Engine/Modules/Types/Include/Types/ParseNumber.h")
 
     # The cross build's environment names the target SDK and compilers. The
     # host build must resolve its own.
-    set(hostEnvironment ${CMAKE_COMMAND} -E env --unset=SDKROOT --unset=CC --unset=CXX
-        --unset=CFLAGS --unset=CXXFLAGS --unset=LDFLAGS)
+    set(hostEnvironment ${CMAKE_COMMAND} -E env --unset=SDKROOT --unset=IPHONEOS_DEPLOYMENT_TARGET
+        --unset=CC --unset=CXX --unset=CFLAGS --unset=CXXFLAGS --unset=LDFLAGS)
     set(hostArguments
         -DCMAKE_BUILD_TYPE=Release
         "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=${hostDir}/bin"

@@ -246,7 +246,8 @@ class Window
 
     // Hides the cursor and holds it in this window: moves arrive as positions without bound, and
     // UnlockCursor shows the cursor again where the lock began. Locking a locked window changes only
-    // its motion. The browser build does not lock.
+    // its motion. The browser build does not lock. On Android and iOS the lock holds a mouse or a
+    // trackpad; a finger reports its own position.
     void LockCursor(LockedCursorMotion motion);
     void UnlockCursor();
     bool IsCursorLocked() const { return m_CursorLocked; }
@@ -283,7 +284,10 @@ class Window
     bool m_MobileShouldClose = false;
     bool m_MobilePointerDown = false;
     uint64_t m_MobileFinger = 0;
-    // Position a locked cursor reports: the lock position plus every relative move since.
+    // Where the cursor was when the lock began. UnlockCursor puts it back there.
+    float m_MobileLockOriginX = 0.0f;
+    float m_MobileLockOriginY = 0.0f;
+    // Position a locked cursor reports: the lock origin plus every relative move since.
     float m_MobileLockedX = 0.0f;
     float m_MobileLockedY = 0.0f;
     static void DispatchMobileEvent(const SDL_Event& event);

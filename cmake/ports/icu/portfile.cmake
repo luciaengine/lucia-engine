@@ -36,10 +36,6 @@ if(VCPKG_TARGET_IS_EMSCRIPTEN)
         "RANLIB=${VCPKG_DETECTED_CMAKE_RANLIB}")
     vcpkg_list(APPEND CONFIGURE_OPTIONS --disable-extras icu_cv_host_frag=mh-linux)
     vcpkg_list(APPEND BUILD_OPTIONS "\"PKGDATA_OPTS=--without-assembly -O ../data/icupkg.inc\"")
-elseif(VCPKG_TARGET_IS_IOS)
-    # On an Apple silicon Mac the host and build triplets are equal, so configure
-    # takes the build as native and runs a device binary. State the cross build.
-    vcpkg_list(APPEND CONFIGURE_OPTIONS cross_compiling=yes)
 elseif(VCPKG_TARGET_IS_UWP)
     vcpkg_list(APPEND CONFIGURE_OPTIONS --disable-extras ac_cv_func_tzset=no ac_cv_func__tzset=no)
     string(APPEND VCPKG_C_FLAGS " -DU_PLATFORM_HAS_WINUWP_API=1")
@@ -69,13 +65,6 @@ elseif(VCPKG_CROSSCOMPILING)
     # convert to unix path
     string(REGEX REPLACE "^([a-zA-Z]):/" "/\\1/" _VCPKG_TOOL_PATH "${TOOL_PATH}")
     list(APPEND CONFIGURE_OPTIONS "--with-cross-build=${_VCPKG_TOOL_PATH}")
-endif()
-
-if(VCPKG_CROSSCOMPILING)
-    # The engine exports the host CC and CXX to vcpkg (cmake/VcpkgHostCompiler.cmake), and
-    # vcpkg-make prefers an exported compiler to the triplet's. A cross build must use the triplet's.
-    unset(ENV{CC})
-    unset(ENV{CXX})
 endif()
 
 vcpkg_make_configure(
