@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <array>
 #include <limits>
 
 namespace GameEngine::Engine::Renderer
@@ -128,19 +129,40 @@ void EmitStandFades(ForwardEmitContext& ctx, const ForestStandDrawHeads& heads, 
         std::ranges::sort(draws, {}, &DrawSubCommand::FirstIndex);
         return;
     }
+    using FadeEncoding = Rendering::GPUDrawStreamBuilder;
+    struct FadeRanges
+    {
+        uint32 Code = 0;
+        Vector<DrawSubCommand> Ranges;
+    };
+    std::array<FadeRanges, FadeEncoding::kLodFadeMaxWeight + 1u> batches;
     for (const ForestStandFade& fade : fades)
     {
-        DrawCommand color = heads.Color;
-        auto* range = ctx.Frame->AllocatePassData<DrawSubCommand>(fade.Range);
-        if (!ApplyStandIndexRange(color, std::span(range, 1)))
+        auto range = fade.Range;
+        if (!ApplyStandIndexRange(heads.Color, std::span(&range, 1)))
             continue;
+        const uint32 code = ForestHandoffFadeCode(fade.DetailWeight, true);
+        const uint32 bin = (code >> FadeEncoding::kLodFadeWeightShift) & FadeEncoding::kLodFadeMaxWeight;
+        auto& batch = batches[bin];
+        batch.Code = code;
+        batch.Ranges.push_back(range);
+    }
+
+    // The fade has one packed value per draw. Disjoint overview quads with the
+    // same value can use one draw head and push-constant allocation.
+    for (auto& batch : batches)
+    {
+        if (batch.Ranges.empty())
+            continue;
+        auto* ranges = ctx.Frame->AllocatePassData<Vector<DrawSubCommand>>(std::move(batch.Ranges));
         auto* constants = ctx.Frame->AllocatePassData<IdentityMeshDrawConstants>(0u);
+        DrawCommand color = heads.Color;
         std::memcpy(constants, color.Bindings.PushConstants.data(), sizeof(*constants));
-        constants->LodFadeCode = ForestHandoffFadeCode(fade.DetailWeight, true);
+        constants->LodFadeCode = batch.Code;
         color.Bindings.PushConstants = std::as_bytes(std::span(constants, 1));
         color.PassKeywords |= Rendering::MaterialKeyword::LodCrossfade;
         color.Producer = StandProducer();
-        color.SubDraws = std::span(range, 1);
+        color.SubDraws = *ranges;
         ctx.Services->EmitForwardCommand(ctx.ViewId, color, ForwardDrawDepth::ColourPass);
     }
 }
