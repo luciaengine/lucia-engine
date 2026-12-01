@@ -78,7 +78,7 @@ std::filesystem::file_time_type LastWriteTimeOf(const char* path, std::error_cod
         return std::filesystem::file_time_type::min();
     }
     error.clear();
-#ifdef PLATFORM_MACOS
+#if defined(__APPLE__)
     const timespec modified = status.st_mtimespec;
 #else
     const timespec modified = status.st_mtim;

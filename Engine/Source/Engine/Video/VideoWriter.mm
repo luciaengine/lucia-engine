@@ -421,10 +421,13 @@ bool VideoWriter::Open(const VideoWriterOptions& options)
             AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020
         };
     }
+#if !TARGET_OS_IPHONE
+    // iOS has no encoder specification key: its video encoders are hardware encoders.
     if (options.requireHardwareAcceleration)
     {
         outputSettings[AVVideoEncoderSpecificationKey] = HardwareEncoderSpecification(true);
     }
+#endif
 
     AVAssetWriterInput* input = nil;
     @try
