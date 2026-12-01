@@ -1,14 +1,20 @@
-# GameEngine overlay of vcpkg's joltphysics port. It differs from the upstream port in three ways:
+# GameEngine overlay of vcpkg's joltphysics port. It differs from the upstream port in these ways:
 # 1. -DDOUBLE_PRECISION=ON in both variants. Body positions are doubles (RVec3 = DVec3), and the
-#    exported JoltConfig.cmake defines JPH_DOUBLE_PRECISION for every consumer.
+#    exported Jolt::Jolt target defines JPH_DOUBLE_PRECISION for every consumer.
 # 2. WINDOWS_USE_MSBUILD. Jolt.cmake selects /arch and exports the JPH_USE_* defines only for a
 #    Visual Studio generator. The library and the engine (/arch:AVX2) must agree on JPH_USE_AVX,
 #    because it selects how a DVec3 argument passes (by value or by reference).
-# 3. -DFLOATING_POINT_EXCEPTIONS_ENABLED=OFF in the Release build only.
+# 3. Static library only (vcpkg_check_linkage).
+# 4. It does not pass -DJPH_USE_CPU_COMPUTE, -DENABLE_OBJECT_STREAM or
+#    -DFLOATING_POINT_EXCEPTIONS_ENABLED=ON (they are Jolt's defaults), does not write the upstream
+#    Core.h preamble (every consumer links Jolt::Jolt, which carries the defines; the preamble's
+#    MSVC FPE define would not match the Release library of item 5), and installs no usage file.
+# 5. -DFLOATING_POINT_EXCEPTIONS_ENABLED=OFF in the Release build only, and a Debug-only FPE define
+#    appended to the installed JoltConfig.cmake.
 # Jolt's upstream defaults this ON for MSVC Debug+Release, which installs SSE FP exception
 # traps inside Jolt's .cpp scope guards (baked into the compiled .lib). That costs per-frame
 # time in physics-active scenes even in optimized builds. Only meaningful on MSVC; no-op on
-# Linux/macOS where Jolt's FPE path is compiler-gated to MSVC anyway (Jolt.cmake:521).
+# Linux/macOS where Jolt's FPE path is compiler-gated to MSVC anyway (the FLOATING_POINT_EXCEPTIONS_ENABLED check in Jolt.cmake).
 #
 # Scope: Release variant only (OPTIONS_RELEASE). Debug variant keeps FPE to preserve the
 # strict-safety behavior of the Debug config. GameEngine's DebugFast/RelWithDebInfo/Release
@@ -73,9 +79,9 @@ vcpkg_cmake_config_fixup(PACKAGE_NAME Jolt CONFIG_PATH "lib/cmake/Jolt")
 # MSVC the Debug variant Jolt.lib was still built with FPE on (we only changed the
 # Release variant). That mismatch trips Jolt's runtime version_id check at
 # JPH::RegisterTypes. Gate the injected define on CXX_COMPILER_ID:MSVC because Jolt's
-# own lib-side FPE is gated on MSVC at Jolt.cmake:521 — on clang/gcc, neither variant
+# own lib-side FPE is gated on MSVC in Jolt.cmake — on clang/gcc, neither variant
 # of Jolt.a defines FPE internally, so we must not add it consumer-side either.
 file(APPEND "${CURRENT_PACKAGES_DIR}/share/Jolt/JoltConfig.cmake"
-"\n# Overlay-injected: per-config FPE define to match per-variant Jolt.lib FPE state.\n# MSVC-only: Jolt's lib-side FPE is gated on MSVC at Jolt.cmake:521.\nset_property(TARGET Jolt::Jolt APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS\n    \"$<$<AND:$<CONFIG:Debug>,$<CXX_COMPILER_ID:MSVC>>:JPH_FLOATING_POINT_EXCEPTIONS_ENABLED>\")\n")
+"\n# Overlay-injected: per-config FPE define to match per-variant Jolt.lib FPE state.\n# MSVC-only: Jolt's lib-side FPE is gated on MSVC in Jolt.cmake.\nset_property(TARGET Jolt::Jolt APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS\n    \"$<$<AND:$<CONFIG:Debug>,$<CXX_COMPILER_ID:MSVC>>:JPH_FLOATING_POINT_EXCEPTIONS_ENABLED>\")\n")
 
 vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")
