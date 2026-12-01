@@ -8,11 +8,15 @@
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/ReverseZ.h"
+#include "../HudRaster/HudRasterCache.h"
 #include "../UIOpaqueInteriors.h"
 #include "UI/CaretBlink.h"
 #include "UI/UIFrameBufferRing.h"
 #include "UI/UIPrimitive.h"
 #include "UI/UITextureRegistry.h"
+
+#include <algorithm>
+#include <span>
 
 using namespace GameEngine;
 using namespace GameEngine::Rendering;
@@ -47,6 +51,12 @@ RenderGraph::RGTexture CreateOverlayDepth(RenderGraph::RGFrame& frame, RenderGra
     return frame.CreateTexture("UI Overlay Depth", desc);
 }
 
+void SetScissorRect(CommandList& cmd, const Mathematics::RectInt& rect)
+{
+    cmd.SetScissor(static_cast<uint32_t>(rect.X), static_cast<uint32_t>(rect.Y),
+                   static_cast<uint32_t>(rect.Width), static_cast<uint32_t>(rect.Height));
+}
+
 // The main draw over the pre-pass depth: it writes no depth, and Greater is strict, so a
 // primitive's own interior, which the pre-pass painted at the equal depth, fails.
 Rendering::PipelineDesc OverPrePassDepth(Rendering::PipelineDesc desc)
@@ -59,6 +69,14 @@ Rendering::PipelineDesc OverPrePassDepth(Rendering::PipelineDesc desc)
 
 } // namespace
 #endif
+
+void UIManager::SetHudRasterCacheEnabled(bool enabled)
+{
+    if (!enabled)
+        m_HudRasterCache.reset();
+    else if (!m_HudRasterCache && m_Device)
+        m_HudRasterCache = std::make_unique<UI::HudRasterCache>(*m_Device);
+}
 
 // RenderGraph pass of the SDF UI renderer — the only render path since the
 // retained twin was deleted. Declared fresh every frame: no retained pass
@@ -221,8 +239,55 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
             ? CreateOverlayDepth(frame, target, *m_Device)
             : RenderGraph::RGTexture{};
 
+    // The HUD raster cache takes an overlay that loads the target when it can
+    // reproduce the raster: the SDR pipelines without the subpixel twin or the
+    // pre-pass depth, and only textures whose changes the registry counts.
+    const bool hudRasterApplies =
+        m_HudRasterCache && loadOp == RenderGraph::RGLoadOp::Load && fd.Ready && uploadsOk &&
+        outputEncoding <= 1 && !subpixelActive && !opaqueDepth.IsValid() &&
+        (!blendEncoded || m_SdfEncodedVariantAvailable) && m_SdfTextureRegistry && m_SamplerNearestClamp.IsValid() &&
+        m_SdfDeferredRGBindings.empty() && m_ExternalDeviceTextures.empty() &&
+        m_ExternalRGRegistrations.empty() && m_BackgroundImages.PendingCount() == 0;
+    UI::HudRasterCache::FramePlan hudRaster;
+    if (hudRasterApplies)
+    {
+        UI::HudRasterCache::Inputs inputs;
+        inputs.Content.Primitives = m_PersistentPrimitives;
+        inputs.Content.DrawOrder = m_DrawOrder;
+        inputs.Content.Clips = std::span(m_PersistentClipRects)
+                                   .first(std::min<size_t>(m_ClipAllocator.GetTotalSlots(),
+                                                           m_PersistentClipRects.size()));
+        inputs.Content.Transforms =
+            std::span(m_PersistentTransforms)
+                .first(std::min<size_t>(std::max<size_t>(1, m_TransformAllocator.GetTotalSlots()),
+                                        m_PersistentTransforms.size()));
+        inputs.Content.Parameters = {
+            .SampledTextureRevision = m_SdfTextureRegistry->GetSampledContentRevision(),
+            .DeviceGeneration = m_DeviceRebuildGeneration,
+            .TargetWidth = fd.TargetW,
+            .TargetHeight = fd.TargetH,
+            .TargetFormat = frame.Graph().ResourceDesc(target.Id).Format,
+            .OutputEncoding = outputEncoding,
+            .TextContrast = textCoverage.Contrast,
+            .TextBlendGamma = textCoverage.BlendGamma,
+            .EdgeSoftness = std::max(0.01f, m_TextSmoothingGamma),
+            .LayoutWidth = m_LastLayoutWidth,
+            .LayoutHeight = m_LastLayoutHeight};
+        inputs.PrimitiveVersion = m_PrimitiveStoreVersion;
+        inputs.ClipVersion = m_ClipStoreVersion;
+        inputs.TransformVersion = m_TransformStoreVersion;
+        inputs.DrawOrderVersion = m_DrawOrderStoreVersion;
+        hudRaster = m_HudRasterCache->Plan(frame, target, inputs);
+    }
+    // The cache already holds this frame's raster: only the composite runs.
+    if (hudRaster.Cache.IsValid() && !hudRaster.Fill)
+    {
+        m_HudRasterCache->DeclareComposite(frame, target, hudRaster, m_SamplerNearestClamp);
+        return true;
+    }
+
     frame.AddPass(
-        "UI Overlay", static_cast<int32_t>(PassPhase::kUI),
+        hudRaster.DirtyRects.empty() ? "UI Overlay" : "UI Overlay partial", static_cast<int32_t>(PassPhase::kUI),
         [&](RenderGraph::RGPassBuilder& p)
         {
             // Load-op is caller-chosen. Clear when the UI owns/initializes the
@@ -237,7 +302,10 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
             ops.Clear.Color[1] = 0.0f;
             ops.Clear.Color[2] = 0.0f;
             ops.Clear.Color[3] = 1.0f;
-            p.AttachColor(0, target, ops);
+            if (hudRaster.Cache.IsValid())
+                m_HudRasterCache->DeclareFill(frame, p, hudRaster);
+            else
+                p.AttachColor(0, target, ops);
 
             if (opaqueDepth.IsValid())
             {
@@ -273,7 +341,7 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
                 p.Read(rb.Tex, RenderGraph::RGTextureRead::Sampled);
         },
         [this, resolved, primBuf, clipBuf, drawOrderBuf, transformBuf, uploadsOk, outputEncoding,
-         subpixelActive, blendEncoded, textCoverage, opaqueBuf, opaqueCount,
+         subpixelActive, blendEncoded, textCoverage, opaqueBuf, opaqueCount, hudRaster,
          opaquePrePass = opaqueDepth.IsValid()](RenderGraph::RGContext& ctx)
         {
             // Slot updates run even on draw-skipped frames: the published
@@ -385,6 +453,21 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
                 ctx.Cmd->SetPipeline(pipeline);
             }
 
+            // A partial fill puts its dirty rects back to the clear value first.
+            if (!hudRaster.DirtyRects.empty())
+            {
+                if (!m_HudRasterCache->RecordDirtyClear(ctx, hudRaster, m_SamplerNearestClamp, w, h))
+                    return;
+                ctx.Cmd->SetPipeline(pipeline);
+                ctx.Cmd->SetViewport(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
+            }
+            // The whole draw list, once per scissor rect. Dirty rects are
+            // disjoint and the list keeps its order, so each pixel inside them
+            // sees exactly the fragments of an unscissored draw.
+            const Mathematics::RectInt wholeTarget{0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)};
+            const std::span<const Mathematics::RectInt> scissors =
+                hudRaster.DirtyRects.empty() ? std::span(&wholeTarget, 1) : std::span(hudRaster.DirtyRects);
+
             DescriptorSetDesc dsDesc{};
             dsDesc.layout = m_SdfSsboSetLayout;
             dsDesc.debugName = "UISdf_SSBO_Set";
@@ -425,21 +508,31 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
             {
                 if (!m_SdfTextureRegistry)
                     return;
-                for (const UI::UICompatDrawRun& run : m_SdfCompatRuns.Runs())
+                bool complete = true;
+                for (const Mathematics::RectInt& scissor : scissors)
                 {
-                    if (run.Count == 0)
-                        continue;
-                    const DescriptorSetHandle texSet = m_SdfTextureRegistry->GetDrawRunSet(run);
-                    if (!texSet.IsValid())
-                        continue;
-                    ctx.Cmd->BindDescriptorSet(1, texSet, pipeline);
-                    pc.DrawBase = run.First;
-                    ctx.Cmd->SetConstants(0, sizeof(pc), &pc);
-                    ctx.Cmd->Draw(/*vertexCount=*/6u,
-                                  /*instanceCount=*/run.Count,
-                                  /*firstVertex=*/0u,
-                                  /*firstInstance=*/0u);
+                    SetScissorRect(*ctx.Cmd, scissor);
+                    for (const UI::UICompatDrawRun& run : m_SdfCompatRuns.Runs())
+                    {
+                        if (run.Count == 0)
+                            continue;
+                        const DescriptorSetHandle texSet = m_SdfTextureRegistry->GetDrawRunSet(run);
+                        if (!texSet.IsValid())
+                        {
+                            complete = false;
+                            continue;
+                        }
+                        ctx.Cmd->BindDescriptorSet(1, texSet, pipeline);
+                        pc.DrawBase = run.First;
+                        ctx.Cmd->SetConstants(0, sizeof(pc), &pc);
+                        ctx.Cmd->Draw(/*vertexCount=*/6u,
+                                      /*instanceCount=*/run.Count,
+                                      /*firstVertex=*/0u,
+                                      /*firstInstance=*/0u);
+                    }
                 }
+                if (hudRaster.FillRecorded)
+                    *hudRaster.FillRecorded = complete;
                 return;
             }
 
@@ -450,13 +543,23 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
                 DescriptorSetHandle texSet = m_SdfTextureRegistry->GetFrameSet();
                 if (texSet.IsValid())
                     ctx.Cmd->BindDescriptorSet(1, texSet, pipeline);
+                else if (hudRaster.FillRecorded)
+                    return; // a raster without textures must not become the cached one
             }
 
-            ctx.Cmd->Draw(/*vertexCount=*/6u,
-                          /*instanceCount=*/static_cast<uint32_t>(drawCount),
-                          /*firstVertex=*/0u,
-                          /*firstInstance=*/0u);
+            for (const Mathematics::RectInt& scissor : scissors)
+            {
+                SetScissorRect(*ctx.Cmd, scissor);
+                ctx.Cmd->Draw(/*vertexCount=*/6u,
+                              /*instanceCount=*/static_cast<uint32_t>(drawCount),
+                              /*firstVertex=*/0u,
+                              /*firstInstance=*/0u);
+            }
+            if (hudRaster.FillRecorded)
+                *hudRaster.FillRecorded = true;
         });
+    if (hudRaster.Cache.IsValid())
+        m_HudRasterCache->DeclareComposite(frame, target, hudRaster, m_SamplerNearestClamp);
     return true;
 #else
     (void)frame;

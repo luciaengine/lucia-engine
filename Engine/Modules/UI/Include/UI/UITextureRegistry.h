@@ -4,6 +4,7 @@
 #include "UI/UICompatDrawRuns.h"
 #include "GenerationalVector/GenerationalHandle.h"
 #include "Types/FlatMap.h"
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <thread>
@@ -101,6 +102,12 @@ public:
     // profile, so the layout can never disagree with the compiled shader.
     bool IsCompat() const { return m_Compat; }
 
+    // Moves whenever a texel that an already emitted primitive samples can
+    // change: a slot table edit, a colour atlas upload, a device rebuild. A slug
+    // page upload that only appends glyphs does not move it, because a primitive
+    // emitted before the upload names no texel the upload writes. Any thread.
+    uint64_t GetSampledContentRevision() const { return m_SampledContentRevision.load(std::memory_order_acquire); }
+
     // Descriptor set layout description for pipeline creation.
     const Rendering::DescriptorSetLayoutDesc& GetLayoutDesc() const { return m_LayoutDesc; }
 
@@ -147,6 +154,10 @@ private:
     // still resolves. Every entry point that reads or writes slot state compares
     // this against the device and heals first.
     uint64_t m_DeviceRebuildGeneration = 0;
+
+    // GetSampledContentRevision. Written under m_Mutex, read without it.
+    std::atomic<uint64_t> m_SampledContentRevision{1};
+    void BumpSampledContentRevision() { m_SampledContentRevision.fetch_add(1, std::memory_order_acq_rel); }
 
     uint32_t m_MaxTextures = kDefaultMaxTextures;
     uint32_t m_MaxBandTextures = kDefaultMaxBandTextures;

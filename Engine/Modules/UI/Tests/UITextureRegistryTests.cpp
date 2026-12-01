@@ -208,10 +208,11 @@ TEST_F(UITextureRegistryFixture, GenerationRecycledHandleDoesNotAliasDeadPredece
 
     // Re-create until the device recycles the dead handle's index with a new
     // generation. The destroy is timeline-deferred, so tick device frames to
-    // retire it before each probe.
+    // retire it before each probe. The shared device keeps the indices that
+    // earlier tests in the process freed, and they can come first.
     TextureHandle recycled{};
     std::vector<TextureHandle> probes;
-    for (int i = 0; i < 8 && !recycled.IsValid(); ++i)
+    for (int i = 0; i < 256 && !recycled.IsValid(); ++i)
     {
         device->WaitForIdle();
         device->BeginFrame();

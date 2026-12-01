@@ -5,6 +5,7 @@
 #include "../DefaultStylesheet.h"
 #include "UI/UiContext.h"
 #include "UI/UiDispatcher.h"
+#include "../HudRaster/HudRasterCache.h"
 #include "../UIOpaqueInteriors.h"
 #include "UI/UIFrameBufferRing.h"
 #include "UI/UIPrimitive.h"

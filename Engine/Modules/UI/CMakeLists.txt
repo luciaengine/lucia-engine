@@ -114,6 +114,9 @@ set(UI_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Interaction/TooltipOverlay.cpp
 
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/UICompatDrawRuns.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/HudRaster/HudRasterCache.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/HudRaster/HudRasterContent.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/HudRaster/HudRasterRectSet.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/UIOpaqueInteriors.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/UITextureRegistry.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/UIManager/UIManager_RenderPrep.cpp
@@ -753,6 +756,8 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UIMouseButtonDispatchTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/PressOwnerRemovedTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UIManagerRenderRGTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/HudRasterContentTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/HudRasterCacheTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UIOpaqueInteriorsTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UIBoxShadowRenderTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UITargetSpaceTests.cpp
@@ -775,6 +780,9 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TooltipTemplateTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UITextureRegistryTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UITextureRegistryDeviceRebuildTests.cpp)
+    # The HUD raster cache composites with the stock copy program, a .shaderpkg
+    # that CompileShaders does not produce.
+    add_dependencies(UITests CompileShaderPkgs)
 
     # --- Dispatch allocation contract. Its own target because it counts allocations in a
     #     process-wide window, which must not take in the UI test executables' shared tests.

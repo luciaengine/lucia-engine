@@ -104,6 +104,7 @@ template <typename T> class FrameBufferRing; // forward
 struct UIPrimitive;                          // forward
 struct UIClipRect;                           // forward
 class UIOpaqueInteriors;                     // forward
+class HudRasterCache;                        // forward
 struct UIOpaqueInterior;                     // forward
 class UITextureRegistry;                     // forward
 }
@@ -477,6 +478,10 @@ class UIManager
     /// On by default. Off, the UI draw shades every primitive in painter's order; the pixels
     /// are the same and the GPU cost is higher.
     void SetOpaquePrePassEnabled(bool enabled) { m_OpaquePrePassEnabled = enabled; }
+    /// Off by default. On, an overlay drawn with RGLoadOp::Load over SDR content (a game HUD)
+    /// keeps its raster in a texture of the target's format and composites it each frame; a
+    /// frame redraws only the rects its content changed. Call between frames.
+    void SetHudRasterCacheEnabled(bool enabled);
     // Subpixel RGB text AA (ClearType-style, opt-in, default off). Glyph
     // coverage is evaluated per display subpixel (RGB stripe, R leftmost) and
     // blended per channel via dual-source blending — ~3x horizontal resolution
@@ -1838,6 +1843,8 @@ public:
     Rendering::GraphicsPipelineId m_SdfOpaquePipelineId{};
     Rendering::GraphicsPipelineId m_SdfOpaquePipelineIdEncoded{};
     Rendering::DescriptorSetLayoutDesc m_SdfOpaqueSetLayout; // set 0: the interiors
+    // The HUD raster cache; null while SetHudRasterCacheEnabled is off.
+    std::unique_ptr<UI::HudRasterCache> m_HudRasterCache;
 
     // SDF push constants (minimal — clips are in SSBO)
     struct SdfPushConstants

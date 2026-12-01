@@ -23,6 +23,7 @@
 #include "UI/Controls/ScrollView.h"
 #include "Rendering/Core/Device.h"
 #include "UIRgTestHarness.h"
+#include "RGPassQuery.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/Parsers/CSSParser.h"
 #include "UI/Parsers/XMLParser.h"
@@ -121,6 +122,67 @@ TEST(GameUIHostTests, SetPointerDrivesInteractiveHoverAndClick)
     GameUIHostTestAccess::SetPointer(host, 5.0f, 5.0f, false);
     GameUIHostTestAccess::Update(host, 0.0f, 200, 200);
     EXPECT_EQ(leave, 1);
+}
+
+// Declares one HUD frame over a scene target with RGLoadOp::Load, as the Player
+// does, and counts the HUD raster cache's composite pass.
+uint32_t CountHudRasterComposites(UIManager& ui, UiRgHarness& rg)
+{
+    RenderGraph::RGFrame frame(rg.Dev, &rg.Persistent, &rg.Transient, &rg.Ring);
+    frame.BeginFrame(++rg.FrameIndex);
+    TextureDesc td{};
+    td.width = 200;
+    td.height = 200;
+    td.mipLevels = 1;
+    td.arrayLayers = 1;
+    td.sampleCount = 1;
+    td.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    td.usage = static_cast<uint32_t>(TextureUsage::RenderTarget) | static_cast<uint32_t>(TextureUsage::ShaderResource);
+    td.debugName = "GameUIHostTests.Scene";
+    const RenderGraph::RGTexture scene = frame.CreateTexture("GameUIHostTests.Scene", td);
+    EXPECT_TRUE(ui.RenderRG(frame, scene, UI::UITargetSpace::EncodedSrgb(), RenderGraph::RGLoadOp::Load));
+    return GameEngine::Testing::RGQuery::CountDeclared(
+        frame.Graph(), GameEngine::Testing::RGQuery::Exact{"UI HUD raster composite"});
+}
+
+// One translucent panel, laid out at 200 x 200.
+void LoadPanelHud(UIManager& ui, const std::filesystem::path& css)
+{
+    std::unique_ptr<UIElement> root;
+    EXPECT_TRUE(XMLParser::ParseLayoutFromString(R"(<uielement id='root'><uielement id='panel' /></uielement>)", root));
+    ui.SetRoot(std::move(root));
+    EXPECT_TRUE(ui.AttachStyleFromFile(css.string()));
+    ui.SetLayoutSizeOverride(200, 200);
+    ui.Update(0.0f, /*interactive=*/false);
+}
+
+// A game HUD changes a few labels per frame over a scene that changes every
+// frame, so the host keeps its raster: the overlay composites from the cache.
+// A manager the host does not own draws the same overlay directly.
+TEST(GameUIHostTests, HudOverTheSceneCompositesThroughTheRasterCache)
+{
+    auto dev = MakeHeadlessDevice();
+    if (!dev)
+        GTEST_SKIP() << "Device init failed";
+    UIRegistration::RegisterBuiltInControls();
+    UiRgHarness rg(dev.get());
+
+    const TestUtils::ScopedTempDir tempDir(TestUtils::MakeUniqueTempDirectory("gameui_host_raster_cache"));
+    const auto css = tempDir.Path() / "gameui_host_raster_cache.css";
+    {
+        std::ofstream f(css);
+        f << "#root { position: relative; width: 200px; height: 200px; }\n"
+             "#panel { position: absolute; left: 20px; top: 20px; width: 80px; height: 40px; "
+             "background-color: rgba(10, 20, 30, 0.5); }\n";
+    }
+    GameUIHost host(dev.get(), /*assetManager=*/nullptr, /*jobSystem=*/nullptr);
+    ASSERT_NE(host.GetUIManager(), nullptr);
+    LoadPanelHud(*host.GetUIManager(), css);
+    EXPECT_EQ(CountHudRasterComposites(*host.GetUIManager(), rg), 1u);
+
+    UIManager plain(dev.get());
+    LoadPanelHud(plain, css);
+    EXPECT_EQ(CountHudRasterComposites(plain, rg), 0u);
 }
 
 // A press that the pointer walks out on must not become a click.
