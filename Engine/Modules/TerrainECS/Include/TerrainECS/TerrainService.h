@@ -660,6 +660,9 @@ public:
         // with Physics::kHeightFieldNoCollision past the footprint's last sample. A planet page: meters
         // along its chart's up (FillPlanetPageBody).
         std::vector<float32> Samples;
+        // The surface one sample past each border of the body, in the units of Samples
+        // (Physics::HeightFieldShapeDef::Apron). Physics::kHeightFieldNoCollision where it is not known.
+        std::vector<float32> Apron;
         uint64 Version = 0;
         DirtyRegionLog DirtyLog;
         // A planar page: the terrain's CPU page record and overlay version when the samples were
@@ -684,13 +687,14 @@ public:
     void RefreshPagePhysicsHandle(const SurfaceHeightQuery& query, uint32 pageX, uint32 pageZ,
                                   PagePhysicsHandle handle);
 
-    // Takes planet page body samples `meters` (FillPlanetPageBody) into a new slot, version 1, all
-    // dirty. Main thread.
-    PagePhysicsHandle AcquirePlanetPagePhysicsHandle(std::vector<float32>&& meters);
+    // Takes planet page body samples `meters` (FillPlanetPageBody) and their apron
+    // (FillPlanetPageBodyApron) into a new slot, version 1, all dirty. Main thread.
+    PagePhysicsHandle AcquirePlanetPagePhysicsHandle(std::vector<float32>&& meters, std::vector<float32>&& apron);
 
-    // Replaces the samples of planet page body `handle` with `meters` as a new version, all dirty: the
+    // Replaces the samples and the apron of planet page body `handle` as a new version, all dirty: the
     // physics rebuilds the body from them. Main thread; a stale handle does nothing.
-    void RefillPlanetPagePhysicsHandle(PagePhysicsHandle handle, std::span<const float32> meters);
+    void RefillPlanetPagePhysicsHandle(PagePhysicsHandle handle, std::span<const float32> meters,
+                                       std::span<const float32> apron);
 
     // Release a page handle (the page left every window, or its collider was torn down). The
     // release is generation-checked, so a stale handle frees nothing. No-op for other handles.
@@ -1128,6 +1132,7 @@ private:
     GenerationalVector::GenerationalVector<PageColliderData> m_PagePhysicsSlots;
     // The page a refresh reads before it compares (RefreshPagePhysicsHandle), kept across calls.
     std::vector<float32> m_PageColliderScratch;
+    std::vector<float32> m_PageColliderApronScratch;
 
     // The layer of planet `planet` for the pyramid `levels`; a layer made for another pyramid is
     // replaced. `derived` is false when the layer is new.

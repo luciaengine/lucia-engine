@@ -11,6 +11,7 @@
 #include "ECS/Query.h"
 #include "ECS/World.h"
 #include "Mathematics/Interpolation.h"
+#include "Physics/PhysicsShapes.h"
 
 #include "CBTTerrain/CBTPlanetShading.h"
 
@@ -229,6 +230,55 @@ bool SurfaceHeightQuery::FillFinestPage(uint32 pageX, uint32 pageZ, std::span<fl
                 normalized += deltas[stored];
             out[static_cast<std::size_t>(z) * kFinestPageGridSamples + x] = normalized;
         }
+    return true;
+}
+
+bool SurfaceHeightQuery::FinestPageGridSample(uint32 pageX, uint32 pageZ, int32 x, int32 z, float32& out) const
+{
+    // A page stores grid samples -1 to kPageOwnedSamples. One step more is sample 1 of the next page.
+    constexpr int32 kPast = static_cast<int32>(kFinestPageGridSamples);
+    constexpr uint32 kApron = PageStreaming::kPageApronSamples;
+    const PageStreaming::PageAddress address{0, 0, pageX + (x == kPast ? 1u : 0u), pageZ + (z == kPast ? 1u : 0u)};
+    if (address.X >= m_Levels[0].PagesX || address.Z >= m_Levels[0].PagesZ)
+        return false;
+    const PageStreaming::CpuPageEntry entry = m_Pages.Page(address);
+    if (PageStreaming::State(entry) != PageStreaming::CpuPageState::Resident)
+        return false;
+    const uint32 storedX = static_cast<uint32>(x == kPast ? 1 : x) + kApron;
+    const uint32 storedZ = static_cast<uint32>(z == kPast ? 1 : z) + kApron;
+    const std::size_t stored = static_cast<std::size_t>(storedZ) * PageStreaming::kPageStrideSamples + storedX;
+    out = PageStreaming::HeightSamples(m_Pages.BytesOf(entry))[stored];
+    if (m_Overlay)
+        if (const std::span<const float32> deltas = m_Overlay->PageDeltas(address); !deltas.empty())
+            out += deltas[stored];
+    return true;
+}
+
+bool SurfaceHeightQuery::FillFinestPageApron(uint32 pageX, uint32 pageZ, std::span<float32> out) const
+{
+    constexpr uint32 kGrid = kFinestPageGridSamples;
+    constexpr int32 kBefore = -1;
+    constexpr int32 kPast = static_cast<int32>(kGrid);
+    assert(out.size() == Physics::HeightFieldApronSize(kGrid));
+    if (!HasPageSource() || out.size() != Physics::HeightFieldApronSize(kGrid) ||
+        PageStreaming::State(m_Pages.Page(PageStreaming::PageAddress{0, 0, pageX, pageZ})) !=
+            PageStreaming::CpuPageState::Resident)
+        return false;
+    std::fill(out.begin(), out.end(), Physics::kHeightFieldNoCollision);
+    using Physics::HeightFieldApronIndex;
+    using Physics::HeightFieldBorder;
+    for (uint32 along = 0; along < kGrid; ++along)
+    {
+        const int32 index = static_cast<int32>(along);
+        FinestPageGridSample(pageX, pageZ, kBefore, index, out[HeightFieldApronIndex(HeightFieldBorder::MinX, along, kGrid)]);
+        FinestPageGridSample(pageX, pageZ, kPast, index, out[HeightFieldApronIndex(HeightFieldBorder::MaxX, along, kGrid)]);
+        FinestPageGridSample(pageX, pageZ, index, kBefore, out[HeightFieldApronIndex(HeightFieldBorder::MinZ, along, kGrid)]);
+        FinestPageGridSample(pageX, pageZ, index, kPast, out[HeightFieldApronIndex(HeightFieldBorder::MaxZ, along, kGrid)]);
+    }
+    for (const bool maxZ : {false, true})
+        for (const bool maxX : {false, true})
+            FinestPageGridSample(pageX, pageZ, maxX ? kPast : kBefore, maxZ ? kPast : kBefore,
+                                 out[Physics::HeightFieldApronCornerIndex(maxX, maxZ, kGrid)]);
     return true;
 }
 

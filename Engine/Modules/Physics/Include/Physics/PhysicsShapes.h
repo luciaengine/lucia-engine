@@ -3,6 +3,7 @@
 #include "Physics/PhysicsTypes.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <limits>
 #include <memory>
 #include <variant>
@@ -103,14 +104,45 @@ struct CompoundShapeDef
 /// A HeightFieldShapeDef sample of this value has no collision: every cell that touches it is a hole.
 inline constexpr float32 kHeightFieldNoCollision = std::numeric_limits<float32>::max();
 
-/// A heightfield surface. Its outer edge is a seam with the next heightfield, not a ledge: a body
-/// collides with the triangles at the edge, and not with the edge from the side.
+/// A border of a heightfield: the side a row of HeightFieldShapeDef::Apron lies past.
+enum class HeightFieldBorder : uint32
+{
+    MinX,
+    MaxX,
+    MinZ,
+    MaxZ
+};
+
+/// The count of values in the apron of a heightfield with `sampleCount` samples on a side.
+constexpr std::size_t HeightFieldApronSize(uint32 sampleCount)
+{
+    return static_cast<std::size_t>(4u) * sampleCount + 4u;
+}
+
+/// The index in an apron of the sample past `border` at index `along` of that border (the Z index on
+/// an X border, the X index on a Z border).
+constexpr std::size_t HeightFieldApronIndex(HeightFieldBorder border, uint32 along, uint32 sampleCount)
+{
+    return static_cast<std::size_t>(border) * sampleCount + along;
+}
+
+/// The index in an apron of the sample past the corner on the given X and Z borders.
+constexpr std::size_t HeightFieldApronCornerIndex(bool maxX, bool maxZ, uint32 sampleCount)
+{
+    return static_cast<std::size_t>(4u) * sampleCount + (maxX ? 1u : 0u) + (maxZ ? 2u : 0u);
+}
+
 struct HeightFieldShapeDef
 {
     std::vector<float32> Samples;    // row-major height values (NxN); kHeightFieldNoCollision marks a hole
     uint32 SampleCount = 0;         // N for NxN grid
     Vector3 Offset{0.0f, 0.0f, 0.0f};
     Vector3 Scale{1.0f, 1.0f, 1.0f};
+
+    /// The surface one sample past each border, in the units of Samples (HeightFieldApronSize values, or
+    /// empty), for a surface that continues there: a body then gets no contact from the border edge itself.
+    /// An empty apron or a kHeightFieldNoCollision sample: the surface ends at that border.
+    std::vector<float32> Apron;
 };
 
 /// A heightfield shape the backend built ahead of its registration

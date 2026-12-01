@@ -1,5 +1,6 @@
 #include "Physics/Backend/JoltPhysicsBackend.h"
 
+#include "HeightFieldSeams.h"
 #include "JobSystem/AvailableProcessors.h"
 #include "Logger/Logger.h"
 #include "Platform/Capabilities.h"
@@ -38,7 +39,9 @@
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/CompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/PlaneShape.h>
@@ -71,13 +74,6 @@ namespace
 // keep it modest. A flat terrain has zero span and therefore zero headroom —
 // its first sculpt always takes the rebuild path, which re-pads.
 constexpr float32 kHeightFieldRangeHeadroom = 0.25f;
-
-// A contact point this near a heightfield's outer edge, in meters, is on that edge.
-constexpr float32 kHeightFieldBorderDistance = 1.0e-3f;
-
-// cos(1 degree). A contact normal this near the triangle's normal is a contact with the triangle's
-// face. Jolt uses the same limit for the edges inside a mesh.
-constexpr float32 kFaceContactCosAngle = 0.999848f;
 
 // A grounded character that moves up from the ground faster than this, in m/s, keeps its
 // vertical velocity (a jump). A slower one takes the ground's vertical velocity.
@@ -224,38 +220,51 @@ JPH::ShapeRefC BuildHeightFieldShape(const HeightFieldShapeDef& d)
     return shape;
 }
 
-// True for a body whose surface is triangles with shared edges. A body that moves over such edges
-// gets contacts whose normal points along the surface, and those push it off the surface.
+// True for a shape with a surface of triangles that share edges: a mesh or a heightfield, also
+// inside a compound or a decorated shape. A body that moves over such edges gets contacts whose normal
+// points along the surface.
 bool HasTriangleSurface(const JPH::Shape& shape)
 {
-    const JPH::EShapeSubType subType = shape.GetSubType();
-    return subType == JPH::EShapeSubType::HeightField || subType == JPH::EShapeSubType::Mesh;
+    switch (shape.GetType())
+    {
+    case JPH::EShapeType::Mesh:
+    case JPH::EShapeType::HeightField:
+        return true;
+    case JPH::EShapeType::Decorated:
+        return HasTriangleSurface(*static_cast<const JPH::DecoratedShape&>(shape).GetInnerShape());
+    case JPH::EShapeType::Compound:
+    {
+        const JPH::CompoundShape& compound = static_cast<const JPH::CompoundShape&>(shape);
+        for (JPH::uint child = 0; child < compound.GetNumSubShapes(); ++child)
+            if (HasTriangleSurface(*compound.GetSubShape(child).mShape))
+                return true;
+        return false;
+    }
+    default:
+        return false;
+    }
 }
 
-// True when the contact is with the outer edge of the heightfield of `field`, and its normal is not
-// the normal of the triangle there. The outer edge of a terrain page is a seam with the next page,
-// not a ledge: Jolt keeps it as a colliding edge, so a body that crosses the seam gets a contact
-// that points back along the surface. The page the body stands on holds the body.
-bool IsHeightFieldBorderContact(const JPH::Body& field, JPH::RVec3Arg baseOffset,
-                                const JPH::CollideShapeResult& contact)
+// The seams of a heightfield with `sampleCount` samples on a side and that apron. Null with no apron
+// and with one of the wrong size.
+std::shared_ptr<const HeightFieldSeams> MakeHeightFieldSeams(uint32 sampleCount, JPH::Vec3Arg offset, JPH::Vec3Arg scale,
+                                                             std::span<const float32> apron)
 {
-    const JPH::Shape& shape = *field.GetShape();
-    if (shape.GetSubType() != JPH::EShapeSubType::HeightField)
-        return false;
+    if (apron.empty())
+        return nullptr;
+    if (apron.size() != HeightFieldApronSize(sampleCount))
+    {
+        Logger::Log::Error("[Physics] A heightfield apron has {} values; {} samples on a side need {}. "
+                           "Fill it with HeightFieldApronIndex.",
+                           apron.size(), sampleCount, HeightFieldApronSize(sampleCount));
+        return nullptr;
+    }
+    return std::make_shared<const HeightFieldSeams>(sampleCount, offset, scale, apron);
+}
 
-    const JPH::Vec3 point(field.GetInverseCenterOfMassTransform() * (baseOffset + JPH::RVec3(contact.mContactPointOn2)));
-    const JPH::AABox bounds = shape.GetLocalBounds();
-    const bool onBorder = point.GetX() < bounds.mMin.GetX() + kHeightFieldBorderDistance ||
-                          point.GetX() > bounds.mMax.GetX() - kHeightFieldBorderDistance ||
-                          point.GetZ() < bounds.mMin.GetZ() + kHeightFieldBorderDistance ||
-                          point.GetZ() > bounds.mMax.GetZ() - kHeightFieldBorderDistance;
-    if (!onBorder)
-        return false;
-
-    // The penetration axis points from body 1 into the field, so the normal out of the field is its negative.
-    const JPH::Vec3 triangleNormal = field.GetRotation() * shape.GetSurfaceNormal(contact.mSubShapeID2, point);
-    const JPH::Vec3 contactNormal = -contact.mPenetrationAxis.NormalizedOr(-triangleNormal);
-    return triangleNormal.Dot(contactNormal) < kFaceContactCosAngle;
+JPH::Vec3 ToJoltVec3(const Vector3& v)
+{
+    return JPH::Vec3(v.x, v.y, v.z);
 }
 
 // A heightfield built by PrepareJoltHeightFieldShape, with the mapping UpdateHeightFieldRegion needs.
@@ -263,8 +272,10 @@ class JoltPreparedHeightFieldShape final : public PreparedHeightFieldShape
 {
 public:
     JPH::ShapeRefC Shape;
-    float32 OffsetY = 0.0f;
-    float32 ScaleY = 1.0f;
+    uint32 SampleCount = 0;
+    Vector3 Offset{0.0f, 0.0f, 0.0f};
+    Vector3 Scale{1.0f, 1.0f, 1.0f};
+    std::shared_ptr<const HeightFieldSeams> Seams;
 };
 
 // The backend's HeightFieldShapeBuilder: Jolt's factory and allocators are process-wide and
@@ -276,8 +287,11 @@ std::shared_ptr<const PreparedHeightFieldShape> PrepareJoltHeightFieldShape(cons
         return nullptr;
     auto prepared = std::make_shared<JoltPreparedHeightFieldShape>();
     prepared->Shape = std::move(shape);
-    prepared->OffsetY = definition.Offset.y;
-    prepared->ScaleY = definition.Scale.y;
+    prepared->SampleCount = definition.SampleCount;
+    prepared->Offset = definition.Offset;
+    prepared->Scale = definition.Scale;
+    prepared->Seams = MakeHeightFieldSeams(definition.SampleCount, ToJoltVec3(definition.Offset),
+                                           ToJoltVec3(definition.Scale), definition.Apron);
     return prepared;
 }
 
@@ -345,15 +359,15 @@ struct JoltPhysicsBackend::Impl
                                               JPH::RVec3Arg inBaseOffset,
                                               const JPH::CollideShapeResult& inCollisionResult) override
         {
-            // Jolt puts the body with the higher motion type first, so a heightfield is body 2.
-            if (IsHeightFieldBorderContact(inBody2, inBaseOffset, inCollisionResult))
+            // Jolt puts the body with the higher motion type first, so a static heightfield is body 2.
+            const HeightFieldSeams* seams = m_Impl.HeightFieldSeamsFor(inBody2);
+            if (seams && seams->IsGhostContact(inBody2, inBaseOffset, inCollisionResult))
                 return JPH::ValidateResult::RejectContact;
 
-            // A pair with a heightfield is validated per contact: its next contact can be on the border.
+            // A pair with seams is validated per contact: its next contact can be on a border.
             if (!m_Impl.contactModifyCallback)
-                return inBody2.GetShape()->GetSubType() == JPH::EShapeSubType::HeightField
-                           ? JPH::ValidateResult::AcceptContact
-                           : JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+                return seams ? JPH::ValidateResult::AcceptContact
+                             : JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
 
             // Validate carries no manifold, so the normal comes from the
             // penetration axis. Jolt documents both it and ContactManifold::
@@ -456,8 +470,10 @@ struct JoltPhysicsBackend::Impl
     // created with. Keyed by ShapeHandle::Value(); erased in DestroyShape.
     struct HeightFieldCreationInfo
     {
-        float32 offsetY = 0.0f;
-        float32 scaleY = 1.0f;
+        uint32 sampleCount = 0;
+        Vector3 offset{0.0f, 0.0f, 0.0f};
+        Vector3 scale{1.0f, 1.0f, 1.0f};
+        std::shared_ptr<const HeightFieldSeams> seams;
     };
     std::unordered_map<uint64_t, HeightFieldCreationInfo> heightFieldInfoByShapeHandle;
 
@@ -493,6 +509,16 @@ struct JoltPhysicsBackend::Impl
     std::vector<ContactBody> contactBodyData;
     ContactModifyCallback contactModifyCallback = nullptr;
     void* contactModifyContext = nullptr;
+
+    // The seams of the heightfield each body has as its shape, by body index; null for the others.
+    // The writes and reads follow the invariant on contactBodyData.
+    std::vector<std::shared_ptr<const HeightFieldSeams>> heightFieldSeamsByBody;
+
+    const HeightFieldSeams* HeightFieldSeamsFor(const JPH::Body& body) const
+    {
+        const uint32_t index = body.GetID().GetIndex();
+        return index < heightFieldSeamsByBody.size() ? heightFieldSeamsByBody[index].get() : nullptr;
+    }
 
     const ContactBody& ContactDataFor(const JPH::Body& body) const
     {
@@ -649,6 +675,7 @@ bool JoltPhysicsBackend::Initialize(const PhysicsWorldSettings& settings)
     // Sized once for the body budget and never resized: workers index it
     // without synchronization (see the invariant on contactBodyData).
     m_Impl->contactBodyData.assign(maxBodies, ContactBody{});
+    m_Impl->heightFieldSeamsByBody.assign(maxBodies, nullptr);
 
     // Event hooks
     m_Impl->physicsSystem.SetContactListener(&m_Impl->contactListener);
@@ -1096,11 +1123,14 @@ ShapeHandle JoltPhysicsBackend::CreateShape(const ShapeDefinition& definition, c
     // Heightfields remember their creation mapping so UpdateHeightFieldRegion
     // can convert raw provider samples into the shape's local height space.
     if (const auto* hfDef = std::get_if<HeightFieldShapeDef>(&definition))
-        m_Impl->heightFieldInfoByShapeHandle[h.Value()] = Impl::HeightFieldCreationInfo{hfDef->Offset.y, hfDef->Scale.y};
+        m_Impl->heightFieldInfoByShapeHandle[h.Value()] = Impl::HeightFieldCreationInfo{
+            hfDef->SampleCount, hfDef->Offset, hfDef->Scale,
+            MakeHeightFieldSeams(hfDef->SampleCount, ToJoltVec3(hfDef->Offset), ToJoltVec3(hfDef->Scale), hfDef->Apron)};
     else if (const auto* preparedDef = std::get_if<PreparedHeightFieldShapeDef>(&definition))
     {
         const auto* prepared = static_cast<const JoltPreparedHeightFieldShape*>(preparedDef->Shape.get());
-        m_Impl->heightFieldInfoByShapeHandle[h.Value()] = Impl::HeightFieldCreationInfo{prepared->OffsetY, prepared->ScaleY};
+        m_Impl->heightFieldInfoByShapeHandle[h.Value()] =
+            Impl::HeightFieldCreationInfo{prepared->SampleCount, prepared->Offset, prepared->Scale, prepared->Seams};
     }
 
     return ShapeHandle(h.Value());
@@ -1128,6 +1158,21 @@ bool JoltPhysicsBackend::IsShapeValid(ShapeHandle shape) const
     return m_Impl->shapes.IsValid(GenerationalVector::Handle(static_cast<uint64_t>(shape.Value())));
 }
 
+void JoltPhysicsBackend::SetHeightFieldApron(BodyHandle body, ShapeHandle shape, std::span<const float32> apron)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+    const auto shapeH = GenerationalVector::Handle(static_cast<uint64_t>(shape.Value()));
+    const auto infoIt = m_Impl->heightFieldInfoByShapeHandle.find(shapeH.Value());
+    const JPH::BodyID* bodyId = m_Impl->bodies.Get(GenerationalVector::Handle(static_cast<uint64_t>(body.Value())));
+    if (infoIt == m_Impl->heightFieldInfoByShapeHandle.end() || !bodyId)
+        return;
+    Impl::HeightFieldCreationInfo& info = infoIt->second;
+    info.seams = MakeHeightFieldSeams(info.sampleCount, ToJoltVec3(info.offset), ToJoltVec3(info.scale), apron);
+    if (const uint32_t bodyIndex = bodyId->GetIndex(); bodyIndex < m_Impl->heightFieldSeamsByBody.size())
+        m_Impl->heightFieldSeamsByBody[bodyIndex] = info.seams;
+}
+
 bool JoltPhysicsBackend::UpdateHeightFieldRegion(BodyHandle body, ShapeHandle shape,
                                                  const float32* allSamples, uint32 gridN,
                                                  uint32 x, uint32 z,
@@ -1152,7 +1197,7 @@ bool JoltPhysicsBackend::UpdateHeightFieldRegion(BodyHandle body, ShapeHandle sh
     if (infoIt == m_Impl->heightFieldInfoByShapeHandle.end())
         return false;
     const Impl::HeightFieldCreationInfo& info = infoIt->second;
-    if (info.scaleY <= 0.0f)
+    if (info.scale.y <= 0.0f)
         return false;
 
     // The backend owns the shape table; ShapeRefC is const only because Jolt
@@ -1220,7 +1265,7 @@ bool JoltPhysicsBackend::UpdateHeightFieldRegion(BodyHandle body, ShapeHandle sh
                 row[sx] = raw;
                 continue;
             }
-            const float32 local = info.offsetY + info.scaleY * raw;
+            const float32 local = info.offset.y + info.scale.y * raw;
             row[sx] = local;
             localMin = std::min(localMin, local);
             localMax = std::max(localMax, local);
@@ -1386,6 +1431,11 @@ BodyHandle JoltPhysicsBackend::CreateBody(const BodySettings& settings)
         data.materialIndex = settings.materialIndex;
         data.friction = settings.friction;
         data.restitution = settings.restitution;
+
+        // Seams are in the space of the heightfield, so only a body with the heightfield itself as its shape has them.
+        const auto info = m_Impl->heightFieldInfoByShapeHandle.find(shapeH.Value());
+        if (info != m_Impl->heightFieldInfoByShapeHandle.end() && bodyShape->GetSubType() == JPH::EShapeSubType::HeightField)
+            m_Impl->heightFieldSeamsByBody[bodyIndex] = info->second.seams;
     }
 
     const JPH::EActivation act =
@@ -1412,7 +1462,10 @@ void JoltPhysicsBackend::DestroyBody(BodyHandle body)
     // Cleared after removal from the simulation: the slot is reused by the
     // next body Jolt hands out at this index.
     if (const uint32_t bodyIndex = id->GetIndex(); bodyIndex < m_Impl->contactBodyData.size())
+    {
         m_Impl->contactBodyData[bodyIndex] = ContactBody{};
+        m_Impl->heightFieldSeamsByBody[bodyIndex] = nullptr;
+    }
 
     m_Impl->bodyHandleByBodyIdKey.erase(id->GetIndexAndSequenceNumber());
     m_Impl->bodies.Destroy(h);
