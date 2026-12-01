@@ -62,14 +62,15 @@ bool IsForestDrawMaterial(const Material* material, std::string_view vertexModif
            material->GetGpuSceneMaterialIndex() != 0xFFFFFFFFu;
 }
 
+// Uploads the forestCard block of the draw's vertex modifier and binds it with the placement buffers.
 std::optional<ForestCardBindings> PrepareForestBindings(Rendering::RenderGraph::RGFrame& frame,
-    const ForestPlacementCull::DrawBuffers& buffers, const ForestCardParameters& params,
+    const ForestPlacementCull::DrawBuffers& buffers, std::span<const std::byte> params,
     const DrawBindings::BufferEntry* extra = nullptr)
 {
-    const auto paramUpload = frame.AllocUpload(sizeof(params));
+    const auto paramUpload = frame.AllocUpload(params.size());
     if (!paramUpload.Valid())
         return std::nullopt;
-    std::memcpy(paramUpload.Ptr, &params, sizeof(params));
+    std::memcpy(paramUpload.Ptr, params.data(), params.size());
     const auto parameterBuffer = frame.ImportExternalBuffer("Forest.CardParameters", paramUpload.Buffer);
     auto& bindings = *frame.AllocatePassData<std::array<DrawBindings::BufferEntry, 6>>();
     bindings = {{
@@ -77,7 +78,7 @@ std::optional<ForestCardBindings> PrepareForestBindings(Rendering::RenderGraph::
         {HashStringId("ForestPlacementPages"), frame.PhysicalBuffer(buffers.Pages), buffers.PagesOffset, buffers.PagesBytes},
         {HashStringId("ForestVisiblePlacements"), frame.PhysicalBuffer(buffers.Visible), 0, buffers.VisibleBytes},
         {HashStringId("forestView"), frame.PhysicalBuffer(buffers.View), buffers.ViewOffset, sizeof(ForestPlacementGpuView)},
-        {HashStringId("forestCard"), paramUpload.Buffer, paramUpload.Offset, sizeof(params)},
+        {HashStringId("forestCard"), paramUpload.Buffer, paramUpload.Offset, params.size()},
     }};
     if (extra)
         bindings[5] = *extra;
@@ -102,7 +103,7 @@ std::optional<ForestCardBindings> PrepareForestCard(Rendering::RenderGraph::RGFr
     const DrawBindings::BufferEntry fadeBinding{
         HashStringId("ForestCardFades"), frame.PhysicalBuffer(buffers.CardFades),
         buffers.CardFadesOffset, buffers.CardFadesBytes};
-    return PrepareForestBindings(frame, buffers, params, &fadeBinding);
+    return PrepareForestBindings(frame, buffers, std::as_bytes(std::span(&params, 1)), &fadeBinding);
 }
 
 bool EmitForestPlacementDraw(const ForwardEmitContext& context, const ForestPlacementCull::DrawBuffers& buffers,
@@ -215,12 +216,12 @@ bool EmitForestSplatDraw(const ForwardEmitContext& context, const ForestPlacemen
     const auto prepare = [&context, &color](const ForestSplatGeometry& geometry,
         const ForestPlacementCull::DrawBuffers& drawBuffers, DrawBindings::BufferEntry& cellBinding) {
         const auto& cells = *geometry.Cells;
-        ForestCardParameters params{};
-        params.Atlas = {cells.Origin.x, cells.Origin.y, cells.Origin.z, cells.CellSize};
+        ForestSplatParameters params{};
+        params.Grid = {cells.Origin.x, cells.Origin.y, cells.Origin.z, cells.CellSize};
         params.Material[0] = color.Material->GetGpuSceneMaterialIndex();
         cellBinding = {HashStringId("ForestSplatCells"), geometry.CellBuffer, 0,
                        cells.Cells.size() * sizeof(ForestSplatCell)};
-        return PrepareForestBindings(*context.Frame, drawBuffers, params, &cellBinding);
+        return PrepareForestBindings(*context.Frame, drawBuffers, std::as_bytes(std::span(&params, 1)), &cellBinding);
     };
     DrawBindings::BufferEntry fineCellBinding{};
     const auto fineBindings = prepare(splats, buffers, fineCellBinding);

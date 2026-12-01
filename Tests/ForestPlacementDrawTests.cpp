@@ -27,6 +27,7 @@
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Materials/MaterialBuildService.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Tests/ScopedEnvVar.h"
 #include "StagedTestPaths.h"
@@ -37,6 +38,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -846,6 +848,61 @@ TEST_F(ForestPlacementDrawTest, TheColorCardViewerIsTheEyePoint)
     EXPECT_EQ(viewer.y, source->EyeRelative.y);
     EXPECT_EQ(viewer.z, source->EyeRelative.z);
     EXPECT_EQ(viewer.w, 1.0f);
+}
+
+TEST_F(ForestPlacementDrawTest, SplatParametersMatchTheForestCardBlockOfTheSplatShader)
+{
+    using Engine::Renderer::ForestSplatParameters;
+    MaterialDocument splats{};
+    splats.materialName = "ForestSplatProbe";
+    splats.lightingModel = "StandardPBR";
+    splats.surfaceShader = "Surfaces/forest_splat.glsl";
+    splats.vertexModifier = "VertexModifiers/forest_splats.glsl";
+    splats.customVertexShader = true;
+    splats.alphaMode = MaterialAlphaMode::Mask;
+    const auto shaders = TestPaths::StagedRenderingShadersDir();
+    Rendering::MaterialBuildContext context{};
+    context.AdapterShaderDir = shaders;
+    context.IncludeDirs = {shaders};
+    context.CacheRoot = m_Scratch.Path() / "shader-cache";
+    const auto result = Rendering::BuildMaterialToShaderPackage(splats, m_Scratch.Path() / "ForestSplatProbe.material",
+        "ForestSplatProbe", context, Rendering::ShaderSourceKind::SpirV, Rendering::MaterialKeyword::ForwardPlus);
+    if (std::ranges::any_of(result.errors, [](const std::string& error)
+                            { return error.find("shaderc is not available") != std::string::npos; }))
+        GTEST_SKIP() << "shaderc not built into this target";
+    for (const auto& error : result.errors)
+        ADD_FAILURE() << error;
+    ASSERT_TRUE(result.success);
+    ASSERT_NE(result.package, nullptr);
+
+    // EmitForestSplatDraw uploads ForestSplatParameters as forestCard (set 2, binding 4).
+    const auto& sets = result.package->meta.Sets;
+    const auto set = std::ranges::find(sets, 2u, &Rendering::DescriptorSetMeta::Set);
+    ASSERT_NE(set, sets.end());
+    const auto binding = std::ranges::find(set->Bindings, 4u, &Rendering::DescriptorBindingMeta::Binding);
+    ASSERT_NE(binding, set->Bindings.end());
+    ASSERT_TRUE(binding->Block);
+    EXPECT_EQ(binding->Block->Size, sizeof(ForestSplatParameters));
+    struct Field
+    {
+        std::string Name;
+        size_t Offset;
+        size_t Size;
+    };
+    const std::array<Field, 3> fields{{
+        {"grid", offsetof(ForestSplatParameters, Grid), sizeof(ForestSplatParameters::Grid)},
+        {"wind", offsetof(ForestSplatParameters, Wind), sizeof(ForestSplatParameters::Wind)},
+        {"material", offsetof(ForestSplatParameters, Material), sizeof(ForestSplatParameters::Material)},
+    }};
+    const auto& members = binding->Block->Members;
+    ASSERT_EQ(members.size(), fields.size());
+    for (const auto& field : fields)
+    {
+        const auto member = std::ranges::find(members, field.Name, &Rendering::Member::Name);
+        ASSERT_NE(member, members.end()) << field.Name;
+        EXPECT_EQ(member->Offset, field.Offset) << field.Name;
+        EXPECT_EQ(member->Size, field.Size) << field.Name;
+    }
 }
 
 TEST_F(ForestPlacementDrawTest, BuildsPackedGpuPagesInTheCamerasRenderOrigin)

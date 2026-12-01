@@ -84,6 +84,19 @@ struct alignas(16) ForestSplatWindGpu
 };
 static_assert(offsetof(ForestSplatWindGpu, Weather) == 32);
 
+/// The parameters of a splat draw: the forestCard block of forest_splats.glsl (std140, set 2, binding 4).
+struct alignas(16) ForestSplatParameters
+{
+    /// The center of cell (0, 0, 0) in model space, then the cell size in meters.
+    Mathematics::Vector4 Grid;
+    Mathematics::Vector4 Wind;
+    /// x = the GPU scene material index.
+    std::array<uint32, 4> Material;
+};
+static_assert(offsetof(ForestSplatParameters, Wind) == 16);
+static_assert(offsetof(ForestSplatParameters, Material) == 32);
+static_assert(sizeof(ForestSplatParameters) == 48);
+
 struct ForestPlacementIndirectDraw
 {
     uint32 IndexCount = 6;
