@@ -1165,8 +1165,16 @@ void JoltPhysicsBackend::SetHeightFieldApron(BodyHandle body, ShapeHandle shape,
     const auto shapeH = GenerationalVector::Handle(static_cast<uint64_t>(shape.Value()));
     const auto infoIt = m_Impl->heightFieldInfoByShapeHandle.find(shapeH.Value());
     const JPH::BodyID* bodyId = m_Impl->bodies.Get(GenerationalVector::Handle(static_cast<uint64_t>(body.Value())));
-    if (infoIt == m_Impl->heightFieldInfoByShapeHandle.end() || !bodyId)
+    const JPH::ShapeRefC* shapeRef = m_Impl->shapes.Get(shapeH);
+    if (infoIt == m_Impl->heightFieldInfoByShapeHandle.end() || !bodyId || !shapeRef)
         return;
+    // Seams are read in the space of the heightfield: the body must have that heightfield itself as its shape.
+    if (m_Impl->physicsSystem.GetBodyInterface().GetShape(*bodyId).GetPtr() != shapeRef->GetPtr())
+    {
+        Logger::Log::Error("[Physics] SetHeightFieldApron: the body does not have that heightfield as its shape. "
+                           "Pass the body and the shape it was created with.");
+        return;
+    }
     Impl::HeightFieldCreationInfo& info = infoIt->second;
     info.seams = MakeHeightFieldSeams(info.sampleCount, ToJoltVec3(info.offset), ToJoltVec3(info.scale), apron);
     if (const uint32_t bodyIndex = bodyId->GetIndex(); bodyIndex < m_Impl->heightFieldSeamsByBody.size())

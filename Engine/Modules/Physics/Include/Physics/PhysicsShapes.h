@@ -140,7 +140,7 @@ struct HeightFieldShapeDef
     Vector3 Scale{1.0f, 1.0f, 1.0f};
 
     /// The surface one sample past each border, in the units of Samples (HeightFieldApronSize values, or
-    /// empty), for a surface that continues there: a body then gets no contact from the border edge itself.
+    /// empty), for a surface that continues there: a border edge then collides as an edge inside the surface.
     /// An empty apron or a kHeightFieldNoCollision sample: the surface ends at that border.
     std::vector<float32> Apron;
 };

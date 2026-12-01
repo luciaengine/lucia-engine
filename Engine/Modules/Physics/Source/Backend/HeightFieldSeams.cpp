@@ -1,5 +1,6 @@
 #include "HeightFieldSeams.h"
 
+#include "Mathematics/Angle.h"
 
 #include <algorithm>
 #include <array>
@@ -20,8 +21,8 @@ constexpr float32 kBorderDistance = 1.0e-3f;
 // face. Jolt uses the same limit for the edges inside a mesh.
 constexpr float32 kFaceContactCosAngle = 0.999848f;
 
-// 1 degree in radians: how far a contact normal may be outside the normals of the faces at an edge.
-constexpr float32 kNormalTolerance = 0.0174533f;
+// How far a contact normal may be outside the normals of the faces at an edge or a vertex, in radians.
+constexpr float32 kNormalTolerance = Mathematics::ToRadians(1.0f);
 
 // Two faces that bend by less than this, in radians, are one flat surface.
 constexpr float32 kFlatBend = 1.0e-3f;
@@ -133,32 +134,51 @@ bool HeightFieldSeams::IsGhostEdgeContact(const JPH::HeightFieldShape& shape, He
            bend + kNormalTolerance;
 }
 
-bool HeightFieldSeams::IsGhostCornerContact(const JPH::HeightFieldShape& shape, bool maxX, bool maxZ,
-                                            JPH::Vec3Arg triangleNormal, JPH::Vec3Arg contactNormal) const
+bool HeightFieldSeams::GridPoint(const JPH::HeightFieldShape& shape, int32 x, int32 z, JPH::Vec3& outPoint) const
 {
-    const uint32 last = m_SampleCount - 1u;
-    const uint32 cornerX = maxX ? last : 0u;
-    const uint32 cornerZ = maxZ ? last : 0u;
-    JPH::Vec3 beyondX;
-    JPH::Vec3 beyondZ;
-    JPH::Vec3 beyondBoth;
-    if (!ApronPoint(maxX ? HeightFieldBorder::MaxX : HeightFieldBorder::MinX, cornerZ, beyondX) ||
-        !ApronPoint(maxZ ? HeightFieldBorder::MaxZ : HeightFieldBorder::MinZ, cornerX, beyondZ) || !CornerApronPoint(maxX, maxZ, beyondBoth))
+    const int32 last = static_cast<int32>(m_SampleCount) - 1;
+    const bool insideX = x >= 0 && x <= last;
+    const bool insideZ = z >= 0 && z <= last;
+    if (insideX && insideZ)
+    {
+        outPoint = shape.GetPosition(static_cast<uint32>(x), static_cast<uint32>(z));
+        return !shape.IsNoCollision(static_cast<uint32>(x), static_cast<uint32>(z));
+    }
+    if (insideZ)
+        return ApronPoint(x < 0 ? HeightFieldBorder::MinX : HeightFieldBorder::MaxX, static_cast<uint32>(z), outPoint);
+    if (insideX)
+        return ApronPoint(z < 0 ? HeightFieldBorder::MinZ : HeightFieldBorder::MaxZ, static_cast<uint32>(x), outPoint);
+    return CornerApronPoint(x > last, z > last, outPoint);
+}
+
+bool HeightFieldSeams::IsGhostVertexContact(const JPH::HeightFieldShape& shape, int32 x, int32 z,
+                                            JPH::Vec3Arg contactNormal) const
+{
+    // The six triangles at a vertex, as a fan over its neighbors in this order: Jolt splits a cell
+    // (x, z) on the diagonal from (x, z) to (x + 1, z + 1).
+    struct Step
+    {
+        int32 X;
+        int32 Z;
+    };
+    constexpr std::array<Step, 6> kFan{Step{1, 0}, Step{1, 1}, Step{0, 1}, Step{-1, 0}, Step{-1, -1}, Step{0, -1}};
+    JPH::Vec3 vertex;
+    std::array<JPH::Vec3, kFan.size()> neighbors;
+    if (!GridPoint(shape, x, z, vertex))
         return false;
+    for (std::size_t index = 0; index < kFan.size(); ++index)
+        if (!GridPoint(shape, x + kFan[index].X, z + kFan[index].Z, neighbors[index]))
+            return false;
 
-    const JPH::Vec3 corner = shape.GetPosition(cornerX, cornerZ);
-    const JPH::Vec3 insideX = shape.GetPosition(maxX ? last - 1u : 1u, cornerZ);
-    const JPH::Vec3 insideZ = shape.GetPosition(cornerX, maxZ ? last - 1u : 1u);
-    const std::array<JPH::Vec3, 5> faceNormals{triangleNormal, UpwardNormal(corner, insideZ, beyondX),
-                                               UpwardNormal(corner, insideX, beyondZ),
-                                               UpwardNormal(corner, beyondX, beyondBoth),
-                                               UpwardNormal(corner, beyondBoth, beyondZ)};
-
-    // The faces at the corner give the normals inside the cone around their mean normal.
+    // The faces at the vertex give the normals inside the cone around their mean normal.
+    std::array<JPH::Vec3, kFan.size()> faceNormals;
     JPH::Vec3 mean = JPH::Vec3::sZero();
-    for (const JPH::Vec3& normal : faceNormals)
-        mean += normal;
-    mean = mean.NormalizedOr(triangleNormal);
+    for (std::size_t index = 0; index < kFan.size(); ++index)
+    {
+        faceNormals[index] = UpwardNormal(vertex, neighbors[index], neighbors[(index + 1u) % kFan.size()]);
+        mean += faceNormals[index];
+    }
+    mean = mean.NormalizedOr(JPH::Vec3::sAxisY());
     float32 widest = 0.0f;
     for (const JPH::Vec3& normal : faceNormals)
         widest = std::max(widest, AngleBetween(mean, normal));
@@ -187,12 +207,19 @@ bool HeightFieldSeams::IsGhostContact(const JPH::Body& field, JPH::RVec3Arg base
     if (triangleNormal.Dot(contactNormal) >= kFaceContactCosAngle)
         return false;
 
-    if (onX && onZ)
-        return IsGhostCornerContact(shape, onMaxX, onMaxZ, triangleNormal, contactNormal);
+    // A contact on a vertex of the border can come from each edge that ends there, not only from the border edge.
+    const float32 gridX = (point.GetX() - m_Offset.GetX()) / m_Scale.GetX();
+    const float32 gridZ = (point.GetZ() - m_Offset.GetZ()) / m_Scale.GetZ();
+    const float32 nearestX = std::round(gridX);
+    const float32 nearestZ = std::round(gridZ);
+    const bool onVertex = std::abs(gridX - nearestX) * m_Scale.GetX() < kBorderDistance &&
+                          std::abs(gridZ - nearestZ) * m_Scale.GetZ() < kBorderDistance;
+    if (onVertex)
+        return IsGhostVertexContact(shape, static_cast<int32>(nearestX), static_cast<int32>(nearestZ), contactNormal);
     if (onX)
-        return IsGhostEdgeContact(shape, onMaxX ? HeightFieldBorder::MaxX : HeightFieldBorder::MinX,
-                                  (point.GetZ() - m_Offset.GetZ()) / m_Scale.GetZ(), triangleNormal, contactNormal);
-    return IsGhostEdgeContact(shape, onMaxZ ? HeightFieldBorder::MaxZ : HeightFieldBorder::MinZ,
-                              (point.GetX() - m_Offset.GetX()) / m_Scale.GetX(), triangleNormal, contactNormal);
+        return IsGhostEdgeContact(shape, onMaxX ? HeightFieldBorder::MaxX : HeightFieldBorder::MinX, gridZ, triangleNormal,
+                                  contactNormal);
+    return IsGhostEdgeContact(shape, onMaxZ ? HeightFieldBorder::MaxZ : HeightFieldBorder::MinZ, gridX, triangleNormal,
+                              contactNormal);
 }
 } // namespace GameEngine::Physics
