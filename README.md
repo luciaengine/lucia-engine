@@ -51,6 +51,8 @@ open build/macos-arm64-ninja/bin/DebugFast/Apps/Editor/Editor.app
 
 On an Intel Mac, use `macos-x64-ninja` in both commands and the output path, and install the macOS x64 .NET SDK. These presets build **DebugFast**. Native Metal is selected by default; MoltenVK is also required by the default app-bundle staging for the Vulkan fallback. An installed [Vulkan SDK](https://vulkan.lunarg.com/) can supply MoltenVK instead of Homebrew. See [macOS setup](BUILD.md#macos) for prerequisites and the optional Xcode workflow.
 
+Install [sccache](https://github.com/mozilla/sccache) too (`brew install sccache`) if you build more than one tree, for example several `git worktree` checkouts: configure with `macos-arm64-ninja-sccache` instead of `macos-arm64-ninja`, and a fresh tree reuses the objects another tree already compiled. See [macOS platform notes](BUILD.md#macos-2).
+
 ### Windows
 
 Prerequisites on Windows: Visual Studio 2026 with the *Desktop development with C++* workload (includes CMake, Ninja and Git), the .NET 10 SDK and a Vulkan-capable GPU driver.
