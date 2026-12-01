@@ -671,7 +671,8 @@ bool PipelineVariantCache::EnsureConcreteWarm(const Material& material,
                                               Rendering::GraphicsPipelineId id,
                                               const Rendering::PipelineFormatKey& fk)
 {
-    if (!id.IsValid() || fk.DepthFormat == Rendering::TextureFormat{})
+    // A pass needs at least one attachment: colour targets, a depth target, or both.
+    if (!id.IsValid() || (fk.DepthFormat == Rendering::TextureFormat{} && fk.ColorCount == 0))
         return false;
     const Rendering::IDevice* device = m_Materials->GetDevice();
     if (device->TryGetWarmGraphicsPipeline(id, fk).IsValid())
