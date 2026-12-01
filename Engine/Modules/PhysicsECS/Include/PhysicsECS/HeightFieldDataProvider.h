@@ -2,6 +2,7 @@
 
 #include "Types/Types.h"
 
+#include <span>
 #include <vector>
 
 namespace GameEngine::Components
@@ -32,6 +33,9 @@ struct HeightFieldData
     const float32* samples = nullptr; // Non-owning pointer; must remain valid until shape is created.
     uint32 sampleCount = 0;          // Width/height of the square sample grid.
     uint64 version = 0;              // Data version for change detection.
+    // The surface one sample past each border (Physics::HeightFieldShapeDef::Apron), valid as long as
+    // `samples`. Empty: every border is the end of the surface.
+    std::span<const float32> apron;
 
     // Union of the sample-space regions dirtied after the caller-supplied
     // sinceVersion cursor, clamped to the grid. Max bounds are exclusive.

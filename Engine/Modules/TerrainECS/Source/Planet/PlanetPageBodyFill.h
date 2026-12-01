@@ -34,4 +34,9 @@ struct PlanetPageBodyInput
 /// lattice. Pure; safe on any thread. False when a sample lands on a page `input` lacks.
 bool FillPlanetPageBody(const PlanetPageBodyInput& input, std::span<float32> samples);
 
+/// Fills `apron` (Physics::HeightFieldApronSize of kFinestPageGridSamples) with the body's heights one
+/// sample past each border of its plane rectangle, as FillPlanetPageBody finds a height: the surface
+/// the next body covers. Pure; safe on any thread. False when a sample lands on a page `input` lacks.
+bool FillPlanetPageBodyApron(const PlanetPageBodyInput& input, std::span<float32> apron);
+
 } // namespace GameEngine::TerrainECS

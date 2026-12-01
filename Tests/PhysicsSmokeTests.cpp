@@ -3821,6 +3821,114 @@ TEST(Physics, APageEditUpdatesItsBodyInPlace)
     EXPECT_NEAR(groundAfter - groundBefore, kRaise * 64.0f, 0.5f);
 }
 
+// The apron of a page body is the lattice one sample past each border of its grid: the low sides from
+// the page's own apron, the high sides from the next pages. Page (1, 1) holds lattice samples 128 to 256.
+TEST(Physics, APageBodyHoldsTheSamplesOneStepPastItsBordersAsItsApron)
+{
+    using namespace GameEngine;
+    using GameEngine::Components::HeightFieldColliderShape;
+    using Physics::HeightFieldApronIndex;
+    using Physics::HeightFieldBorder;
+    constexpr uint32 kGrid = PagedTE::kFinestPageGridSamples;
+
+    ScopedPhysicsWorldService svc(SmallDeterministicSettings());
+    ScopedTerrainService terrainService;
+    ECS::World world;
+    PagedColliderTerrain terrain(world);
+    PagedTE::TerrainPhysicsSystem terrainPhysics;
+    const Mathematics::Vector3 camera = terrain.At(300.0f, 300.0f);
+    ASSERT_TRUE(terrain.ProvisionUntil(world, terrainPhysics, camera, 4));
+    // One frame more: a page that got its body before the next pages were on the CPU reads its apron again.
+    terrain.Frame(world, terrainPhysics, camera);
+
+    const ECS::EntityHandle page = PagedColliderTerrain::FindPageCollider(world, 1, 1);
+    ASSERT_TRUE(page.IsValid());
+    ASSERT_TRUE(PagedColliderTerrain::FindPageCollider(world, 2, 2).IsValid()) << "the premise: the next pages are loaded";
+    const auto* shape = world.GetComponent<HeightFieldColliderShape>(page);
+    ASSERT_NE(shape, nullptr);
+    const PhysicsECS::HeightFieldData pageData =
+        PhysicsECS::GetHeightFieldDataProvider()(shape->dataHandle, shape->dataGeneration, 0);
+    ASSERT_EQ(pageData.apron.size(), Physics::HeightFieldApronSize(kGrid));
+
+    const PagedTE::TiledTerrainData* tiled = PagedTE::TerrainService::Get().GetTiledTerrainData(terrain.Paged.Tiled);
+    const Terrain::HeightfieldData& tile = tiled->Tiles.at(PagedTE::TileCoord{0, 0})->Heightfield;
+    constexpr uint32 kFirst = 128u;
+    constexpr uint32 kBefore = kFirst - 1u;
+    constexpr uint32 kPast = kFirst + kGrid;
+    uint32 different = 0;
+    for (uint32 along = 0; along < kGrid; ++along)
+    {
+        different += pageData.apron[HeightFieldApronIndex(HeightFieldBorder::MinX, along, kGrid)] ==
+                             tile.GetSample(kBefore, kFirst + along) ? 0u : 1u;
+        different += pageData.apron[HeightFieldApronIndex(HeightFieldBorder::MaxX, along, kGrid)] ==
+                             tile.GetSample(kPast, kFirst + along) ? 0u : 1u;
+        different += pageData.apron[HeightFieldApronIndex(HeightFieldBorder::MinZ, along, kGrid)] ==
+                             tile.GetSample(kFirst + along, kBefore) ? 0u : 1u;
+        different += pageData.apron[HeightFieldApronIndex(HeightFieldBorder::MaxZ, along, kGrid)] ==
+                             tile.GetSample(kFirst + along, kPast) ? 0u : 1u;
+    }
+    for (const bool maxZ : {false, true})
+        for (const bool maxX : {false, true})
+            different += pageData.apron[Physics::HeightFieldApronCornerIndex(maxX, maxZ, kGrid)] ==
+                                 tile.GetSample(maxX ? kPast : kBefore, maxZ ? kPast : kBefore) ? 0u : 1u;
+    EXPECT_EQ(different, 0u) << "apron samples differ from the lattice, of " << pageData.apron.size();
+}
+
+// A modifier edit on the second sample column of page (2, 1) changes no sample of page (1, 1)'s body.
+// It changes that body's apron past +X: the body takes it in place as a new version.
+TEST(Physics, AnEditOnTheNextPageReachesTheApronOfAPageBodyInPlace)
+{
+    using namespace GameEngine;
+    using GameEngine::Components::HeightFieldColliderShape;
+    using GameEngine::Components::PhysicsBody;
+    constexpr uint32 kGrid = PagedTE::kFinestPageGridSamples;
+
+    ScopedPhysicsWorldService svc(SmallDeterministicSettings());
+    ScopedTerrainService terrainService;
+    ECS::World world;
+    PagedColliderTerrain terrain(world);
+    PagedTE::TerrainPhysicsSystem terrainPhysics;
+    PhysicsECS::PhysicsInitSystem init;
+    const Mathematics::Vector3 camera = terrain.At(300.0f, 300.0f);
+    ASSERT_TRUE(terrain.ProvisionUntil(world, terrainPhysics, camera, 4));
+    terrain.Frame(world, terrainPhysics, camera);
+    init.Update(world, 1.0f / 60.0f);
+    world.ProcessCommands();
+    const ECS::EntityHandle page = PagedColliderTerrain::FindPageCollider(world, 1, 1);
+    ASSERT_TRUE(page.IsValid());
+    ASSERT_TRUE(world.GetComponent<PhysicsBody>(page)->initialized);
+    const Physics::BodyHandle bodyBefore = world.GetComponent<PhysicsBody>(page)->body;
+    const auto* shape = world.GetComponent<HeightFieldColliderShape>(page);
+    const PhysicsECS::HeightFieldDataProvider provider = PhysicsECS::GetHeightFieldDataProvider();
+    // Lattice sample 257 on X is one step past the body's last sample, 256. Row 200 on Z is its grid row 72.
+    constexpr uint32 kRow = 72u;
+    const std::size_t apronSample = Physics::HeightFieldApronIndex(Physics::HeightFieldBorder::MaxX, kRow, kGrid);
+    const float32 apronBefore = provider(shape->dataHandle, shape->dataGeneration, 0).apron[apronSample];
+
+    const PageStreaming::PageSampleRect rect{257, 200, 257, 203};
+    constexpr float32 kRaise = 0.25f;
+    PagedTE::PagedTerrainRequest& request = terrain.Paged.Request;
+    auto layer = std::make_shared<PageStreaming::HeightPageLayer>(
+        1u, PageStreaming::BuildPageStoreLevels(request.Shape.SamplesX, request.Shape.SamplesZ));
+    layer->WriteLevel0(0, rect, std::vector<float32>(static_cast<std::size_t>(rect.Width()) * rect.Height(), kRaise));
+    request.Overlay = layer;
+    request.OverlayVersion = 1;
+    request.OverlayChanged = rect;
+    request.OverlayChangedSince = 0;
+    terrain.Frame(world, terrainPhysics, camera);
+
+    shape = world.GetComponent<HeightFieldColliderShape>(page);
+    const PhysicsECS::HeightFieldData data = provider(shape->dataHandle, shape->dataGeneration, shape->lastBuiltVersion);
+    EXPECT_EQ(data.version, shape->lastBuiltVersion + 1u) << "the edit made no new version of the body";
+    EXPECT_TRUE(data.hasRegion) << "the new apron has no region to go to the body with";
+    EXPECT_FLOAT_EQ(data.apron[apronSample], apronBefore + kRaise);
+
+    init.Update(world, 1.0f / 60.0f);
+    world.ProcessCommands();
+    EXPECT_EQ(world.GetComponent<HeightFieldColliderShape>(page)->lastBuiltVersion, data.version);
+    EXPECT_EQ(world.GetComponent<PhysicsBody>(page)->body, bodyBefore) << "the body was rebuilt, not updated";
+}
+
 // A dynamic body far from the camera keeps the finest body under it (design D3: the body windows are
 // independent of the view; "physics might need some accuracy even if not in the field of view").
 TEST(Physics, ADynamicBodyFarFromTheCameraKeepsTheFinestPageBodyUnderIt)
@@ -4872,10 +4980,18 @@ TEST(Physics, ACapsuleWalksAcrossAChartSeamNearThePoleWithoutAStep)
         << "the capsule did not cross the chart seam";
 }
 
-// A sphere rolls across a page seam and a chart seam near the +Y pole. Near each seam and on the rest
-// of the path, its lowest point stays on the surface: it does not bounce on the triangle edges inside
-// a page, and it does not hop where one page's body ends and the next one starts.
-TEST(Physics, ASphereRollsAcrossAPageSeamAndAChartSeamWithoutAHop)
+namespace
+{
+enum class PoleRoll
+{
+    AwayFromThePole,
+    TowardThePole
+};
+
+// Rolls a sphere near the +Y pole at `speed` meters per second and expects its lowest point on the
+// surface. Away from the pole it crosses a page seam, then a chart seam. Toward the pole it goes up
+// against gravity along -Y and crosses the chart seam only.
+void ExpectASphereRollsAcrossThePoleSeamsOnTheSurface(PoleRoll roll, GameEngine::float32 speed)
 {
     using namespace GameEngine;
     using namespace GameEngine::Physics;
@@ -4883,17 +4999,23 @@ TEST(Physics, ASphereRollsAcrossAPageSeamAndAChartSeamWithoutAHop)
     constexpr float32 kSurface = 2010.0f;
     constexpr float32 kBallRadius = 0.5f;
     constexpr float64 kSeamReach = 8.0;
-    // The sphere's lowest point may be this far above or below the surface, in meters. A hop at a seam
-    // or a bounce on an edge lifts it by 7 mm or more.
+    // The sphere's lowest point may be this far above or below the surface, in meters.
     constexpr float32 kContactTolerance = 0.005f;
     ScopedPhysicsWorldService svc(SmallDeterministicSettings());
     ScopedTerrainService terrainService;
     ECS::World world;
     StreamedColliderPlanet planet(world, kSurface - 2000.0f, {}, kTwoPageChartTexel);
     const PoleFaceSeams seams = FindPoleFaceSeams(planet);
-    const Mathematics::Vector3 start = PlanetSamplePoint(planet, seams.Face, seams.PageSeam - 16u, seams.PoleZ, kSurface);
-    const Mathematics::Vector3 target =
+    const Mathematics::Vector3 nearThePole =
+        PlanetSamplePoint(planet, seams.Face, seams.PageSeam - 16u, seams.PoleZ, kSurface);
+    const Mathematics::Vector3 pastTheChartSeam =
         PlanetSamplePoint(planet, seams.Face, seams.ChartSeam + 16u, seams.PoleZ, kSurface);
+    const bool away = roll == PoleRoll::AwayFromThePole;
+    const Mathematics::Vector3 start = away ? nearThePole : pastTheChartSeam;
+    const Mathematics::Vector3 target = away ? pastTheChartSeam : nearThePole;
+    // The roll ends 12 samples past the last seam on its way: outside that seam's region.
+    const float64 endX =
+        away ? static_cast<float64>(seams.ChartSeam + 12u) : static_cast<float64>(seams.ChartSeam - 12u);
     PagedTE::TerrainPhysicsSystem terrainPhysics;
     ASSERT_TRUE(planet.ProvisionUntil(world, terrainPhysics, start.Normalize() * (kSurface + 5.0f)));
     BuildBodies(world);
@@ -4907,7 +5029,7 @@ TEST(Physics, ASphereRollsAcrossAPageSeamAndAChartSeamWithoutAHop)
     ball.allowSleep = false;
     const Mathematics::Vector3 toTarget = target - start;
     const float32 across = std::sqrt(toTarget.x * toTarget.x + toTarget.z * toTarget.z);
-    ball.linearVelocity = Vector3(6.0f * toTarget.x / across, 0.0f, 6.0f * toTarget.z / across);
+    ball.linearVelocity = Vector3(speed * toTarget.x / across, 0.0f, speed * toTarget.z / across);
     const BodyHandle body = pw.CreateBody(ball);
     ASSERT_TRUE(body.IsValid());
 
@@ -4915,9 +5037,8 @@ TEST(Physics, ASphereRollsAcrossAPageSeamAndAChartSeamWithoutAHop)
     std::array<float32, 3> highest{};
     std::array<float32, 3> lowest{};
     std::array<int, 3> samples{};
-    for (int frame = 0; frame < 3600 && FaceXOf(planet, FromPlanetCenter(planet, pw.GetBodyTransform(body).position)) <
-                                            static_cast<float64>(seams.ChartSeam + 8u);
-         ++frame)
+    bool reachedTheEnd = false;
+    for (int frame = 0; frame < 3600 && !reachedTheEnd; ++frame)
     {
         const Mathematics::Vector3 position = FromPlanetCenter(planet, pw.GetBodyTransform(body).position);
         planet.Frame(world, terrainPhysics, position.Normalize() * (kSurface + 5.0f));
@@ -4935,13 +5056,12 @@ TEST(Physics, ASphereRollsAcrossAPageSeamAndAChartSeamWithoutAHop)
         highest[region] = std::max(highest[region], aboveSurface);
         lowest[region] = std::min(lowest[region], aboveSurface);
         ++samples[region];
+        reachedTheEnd = away ? faceX >= endX : faceX <= endX;
     }
-    ASSERT_GE(FaceXOf(planet, FromPlanetCenter(planet, pw.GetBodyTransform(body).position)),
-              static_cast<float64>(seams.ChartSeam + 8u))
-        << "the sphere did not roll across both seams";
+    ASSERT_TRUE(reachedTheEnd) << "the sphere did not roll to the end of its path";
 
     constexpr std::array<const char*, 3> kRegionNames{"near the page seam", "near the chart seam", "away from the seams"};
-    for (std::size_t region = 0; region < kRegionNames.size(); ++region)
+    for (std::size_t region = away ? 0u : 1u; region < kRegionNames.size(); ++region)
     {
         ASSERT_GT(samples[region], 0) << "no step of the sphere is " << kRegionNames[region];
         EXPECT_LE(highest[region], kContactTolerance)
@@ -4949,6 +5069,20 @@ TEST(Physics, ASphereRollsAcrossAPageSeamAndAChartSeamWithoutAHop)
         EXPECT_GE(lowest[region], -kContactTolerance)
             << "the sphere sinks into the surface " << kRegionNames[region] << ": " << -lowest[region] << " m below it";
     }
+}
+} // namespace
+
+// A sphere rolls across a page seam and a chart seam near the +Y pole. It does not bounce on the
+// triangle edges inside a page, and it does not hop where one page's body ends and the next one starts.
+TEST(Physics, ASphereRollsAcrossAPageSeamAndAChartSeamWithoutAHop)
+{
+    ExpectASphereRollsAcrossThePoleSeamsOnTheSurface(PoleRoll::AwayFromThePole, 6.0f);
+}
+
+// The chart seam crossed from the other side: from the chart that the first roll enters.
+TEST(Physics, ASphereRollsBackAcrossAChartSeamWithoutAHop)
+{
+    ExpectASphereRollsAcrossThePoleSeamsOnTheSurface(PoleRoll::TowardThePole, 14.0f);
 }
 
 namespace

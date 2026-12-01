@@ -6,6 +6,7 @@
 #include "Physics/PhysicsShapes.h"
 #include "Physics/PhysicsTypes.h"
 
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -41,6 +42,10 @@ public:
                                          const float32* allSamples, uint32 gridN,
                                          uint32 x, uint32 z,
                                          uint32 sizeX, uint32 sizeZ) = 0;
+
+    // Replaces the apron of a built heightfield (HeightFieldShapeDef::Apron); an empty apron makes
+    // every border the end of the surface. Call it where UpdateHeightFieldRegion is called: not during a step.
+    virtual void SetHeightFieldApron(BodyHandle body, ShapeHandle shape, std::span<const float32> apron) = 0;
 
     // Wake all dynamic bodies whose broadphase AABB intersects the box.
     // Required after ANY heightfield geometry change: statics are not island

@@ -26,6 +26,7 @@ public:
                                  const float32* allSamples, uint32 gridN,
                                  uint32 x, uint32 z,
                                  uint32 sizeX, uint32 sizeZ) override;
+    void SetHeightFieldApron(BodyHandle body, ShapeHandle shape, std::span<const float32> apron) override;
     void ActivateBodiesInAABB(const AABB& worldBox) override;
     void GetDynamicBodiesInAABB(const AABB& worldBox, std::vector<BodyBounds>& outBodies) const override;
     float32 GetContactDistance() const override;
