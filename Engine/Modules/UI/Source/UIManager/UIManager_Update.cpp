@@ -690,6 +690,9 @@ void UIManager::Update(float deltaTime, bool interactive)
     // signal only after the frame gates, and recheck every retained text input below.
     const bool fontsChanged = m_FontResolvedDirty;
     m_FontResolvedDirty = false;
+    // A reloaded font can reuse an instance address and layout revision; never trust old shaping.
+    if (fontsChanged)
+        m_TextWarmupMemo.clear();
 
     // We are about to do a heavy pass that will handle all outstanding dirty. Clear any dirty hints
     // observed so far; new dirty marks during this pass will be preserved for the next frame.

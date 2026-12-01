@@ -5,6 +5,8 @@
 #include "UI/UITextureRegistry.h"
 
 #include <algorithm>
+#include <cstring>
+#include <string>
 #include <vector>
 
 namespace GameEngine
@@ -73,21 +75,55 @@ UIManager::TextWarmupStatus UIManager::PrepareTextSubtree(UIElement* root)
             // Resolution can request a preferred family and temporarily return
             // the default face. Do not certify that transient face as ready.
             if (!m_FontFamilyInFlight.empty()) waiting = true;
-            Rendering::Text::FontAtlas::ShapeResult shaped;
-            font->ShapeText(element->GetTextContent(),
-                std::max(1.0f, style.Visual.FontSize * m_ContentScale), shaped,
-                0xffffffff, style.Visual.LetterSpacing * m_ContentScale);
-            const auto& pages = m_SdfTextureRegistry->RegisterSlugTextures(*font);
-            for (const auto& glyph : shaped.glyphs)
+            // Shaping a run that already passed the page check adds no glyphs and yields the same
+            // pages, so a memo hit repeats only the page check (HUD labels are re-warmed whenever
+            // a game's warm-up signature changes; re-shaping them all is the cost).
+            const float pixelSize = std::max(1.0f, style.Visual.FontSize * m_ContentScale);
+            const float spacing = style.Visual.LetterSpacing * m_ContentScale;
+            const void* fontId = font;
+            const uint64_t revision = font->GetLayoutRevision();
+            std::string key(sizeof(fontId) + sizeof(revision) + 2 * sizeof(float), '\0');
+            char* cursor = key.data();
+            std::memcpy(cursor, &fontId, sizeof(fontId));
+            cursor += sizeof(fontId);
+            std::memcpy(cursor, &revision, sizeof(revision));
+            cursor += sizeof(revision);
+            std::memcpy(cursor, &pixelSize, sizeof(float));
+            cursor += sizeof(float);
+            std::memcpy(cursor, &spacing, sizeof(float));
+            key += element->GetTextContent();
+            const auto known = m_TextWarmupMemo.find(key);
+            TextWarmupMemoEntry fresh;
+            if (known == m_TextWarmupMemo.end())
             {
-                if (glyph.isColor)
+                Rendering::Text::FontAtlas::ShapeResult shaped;
+                font->ShapeText(element->GetTextContent(), pixelSize, shaped, 0xffffffff, spacing);
+                for (const auto& glyph : shaped.glyphs)
                 {
-                    if (m_SdfTextureRegistry->RegisterColorAtlasPage(*font, glyph.atlasPageIndex) == 0)
+                    const TextWarmupMemoEntry::GlyphPage page{glyph.isColor,
+                        glyph.isColor ? glyph.atlasPageIndex : uint32_t{glyph.pageIndex}};
+                    if (std::find(fresh.Pages.begin(), fresh.Pages.end(), page) == fresh.Pages.end())
+                        fresh.Pages.push_back(page);
+                }
+            }
+            const auto& glyphPages = known != m_TextWarmupMemo.end() ? known->second.Pages : fresh.Pages;
+            const auto& pages = m_SdfTextureRegistry->RegisterSlugTextures(*font);
+            for (const auto& page : glyphPages)
+            {
+                if (page.Color)
+                {
+                    if (m_SdfTextureRegistry->RegisterColorAtlasPage(*font, page.Page) == 0)
                         return TextWarmupStatus::Failed;
                 }
-                else if (glyph.pageIndex >= pages.size() || pages[glyph.pageIndex].CurveTexIdx == 0 ||
-                         pages[glyph.pageIndex].BandTexIdx == 0)
+                else if (page.Page >= pages.size() || pages[page.Page].CurveTexIdx == 0 ||
+                         pages[page.Page].BandTexIdx == 0)
                     return TextWarmupStatus::Failed;
+            }
+            if (known == m_TextWarmupMemo.end())
+            {
+                if (m_TextWarmupMemo.size() >= kTextWarmupMemoLimit)
+                    m_TextWarmupMemo.clear();
+                m_TextWarmupMemo.emplace(std::move(key), std::move(fresh));
             }
         }
         for (const auto& child : element->GetChildren())

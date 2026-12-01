@@ -2775,6 +2775,23 @@ public:
     // Font keys installed since the last Update. Update marks only the text that resolves through them.
     std::vector<std::string> m_FontKeysInstalled;
 
+    // PrepareTextSubtree memo: the distinct glyph pages of a text run whose warm-up shaping already
+    // passed the page check, keyed by font instance, font layout revision, pixel size, letter spacing
+    // and text. A repeat warm-up of the same run skips ShapeText and only repeats the page check.
+    // Cleared when fonts change (m_FontResolvedDirty) and when it reaches kTextWarmupMemoLimit.
+    struct TextWarmupMemoEntry
+    {
+        struct GlyphPage
+        {
+            bool Color;
+            uint32_t Page;
+            bool operator==(const GlyphPage&) const = default;
+        };
+        std::vector<GlyphPage> Pages;
+    };
+    static constexpr size_t kTextWarmupMemoLimit = 4096;
+    std::unordered_map<std::string, TextWarmupMemoEntry> m_TextWarmupMemo;
+
 #if defined(GE_HAVE_YOGA) && GE_HAVE_YOGA
   public:
     // These nested types are public so internal .cpp files (via
