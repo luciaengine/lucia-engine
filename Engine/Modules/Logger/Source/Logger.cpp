@@ -17,6 +17,7 @@
 #include <iostream>
 #include <mutex>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #if defined(_WIN32) || defined(_WIN64)
@@ -36,6 +37,18 @@ namespace Logger
 
 namespace
 {
+#if !defined(_WIN32) && !defined(_WIN64)
+// pthread_t is a pointer on Apple platforms and an integer on Linux and Android.
+template <typename ThreadHandle>
+uintptr_t ThreadIdBits(ThreadHandle thread)
+{
+    if constexpr (std::is_pointer_v<ThreadHandle>)
+        return reinterpret_cast<uintptr_t>(thread);
+    else
+        return static_cast<uintptr_t>(thread);
+}
+#endif
+
 // Set once at startup by RedirectToSharedState; nullptr = this module owns its
 // own state (the standalone / single-module case). Atomic: a test that shares the engine's Logger copy
 // sets it again, to the same state, while the drain thread reads it.
@@ -869,7 +882,7 @@ const char* Log::GetCachedThreadId()
 #if defined(_WIN32) || defined(_WIN64)
         std::snprintf(buffer, sizeof(buffer), "%lu", static_cast<unsigned long>(GetCurrentThreadId()));
 #else
-        std::snprintf(buffer, sizeof(buffer), "%lu", static_cast<unsigned long>(reinterpret_cast<uintptr_t>(pthread_self())));
+        std::snprintf(buffer, sizeof(buffer), "%lu", static_cast<unsigned long>(ThreadIdBits(pthread_self())));
 #endif
         initialized = true;
     }

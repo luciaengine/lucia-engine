@@ -14,6 +14,9 @@
 #include <cxxabi.h>
 #include <dlfcn.h>
 #include <execinfo.h>
+#if defined(__ANDROID__)
+#include <unwind.h>
+#endif
 #elif defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -87,6 +90,26 @@ void ParseSymbolLineApple(const char* line, BacktraceFrame& out)
 
     out.Symbol = DemangleIfCxx(mangled.c_str());
 }
+
+#if defined(__ANDROID__)
+// Bionic has no backtrace() below API level 33. The unwinder walks the stack.
+struct UnwindCapture
+{
+    void** Addresses;
+    int Capacity;
+    int Count;
+};
+
+_Unwind_Reason_Code CollectUnwindFrame(_Unwind_Context* context, void* argument)
+{
+    auto* capture = static_cast<UnwindCapture*>(argument);
+    if (capture->Count >= capture->Capacity)
+        return _URC_END_OF_STACK;
+    if (const std::uintptr_t address = _Unwind_GetIP(context))
+        capture->Addresses[capture->Count++] = reinterpret_cast<void*>(address);
+    return _URC_NO_REASON;
+}
+#endif
 
 #endif
 
@@ -162,7 +185,13 @@ std::vector<BacktraceFrame> CaptureBacktrace(int maxFrames, int skipFrames)
     // Add 2 extra slots so we can reliably skip CaptureBacktrace itself.
     const int alloc = std::min(maxFrames + skipFrames + 2, 256);
     void* addrs[256];
+#if defined(__ANDROID__)
+    UnwindCapture capture{addrs, alloc, 0};
+    _Unwind_Backtrace(&CollectUnwindFrame, &capture);
+    int captured = capture.Count;
+#else
     int captured = ::backtrace(addrs, alloc);
+#endif
     if (captured <= 0)
         return out;
 
@@ -173,7 +202,11 @@ std::vector<BacktraceFrame> CaptureBacktrace(int maxFrames, int skipFrames)
     if (count <= 0)
         return out;
 
+#if defined(__ANDROID__)
+    char** symbols = nullptr;
+#else
     char** symbols = ::backtrace_symbols(addrs + start, count);
+#endif
     out.reserve(static_cast<size_t>(count));
     for (int i = 0; i < count; ++i)
     {
@@ -190,14 +223,19 @@ std::vector<BacktraceFrame> CaptureBacktrace(int maxFrames, int skipFrames)
 #endif
         }
 
-        // Resolve module name via dladdr if not set yet.
-        if (f.Module.empty())
+        // Resolve the module name, and the symbol where no symbol line gave one, via dladdr.
+        if (f.Module.empty() || f.Symbol.empty())
         {
             Dl_info info{};
-            if (dladdr(addrs[start + i], &info) && info.dli_fname)
+            if (dladdr(addrs[start + i], &info))
             {
-                const char* base = std::strrchr(info.dli_fname, '/');
-                f.Module = base ? std::string(base + 1) : std::string(info.dli_fname);
+                if (f.Module.empty() && info.dli_fname)
+                {
+                    const char* base = std::strrchr(info.dli_fname, '/');
+                    f.Module = base ? std::string(base + 1) : std::string(info.dli_fname);
+                }
+                if (f.Symbol.empty() && info.dli_sname)
+                    f.Symbol = DemangleIfCxx(info.dli_sname);
             }
         }
 
