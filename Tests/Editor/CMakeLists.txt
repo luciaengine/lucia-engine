@@ -1891,13 +1891,15 @@ add_executable(PanelDeferredBindLatchTests
 	PanelDeferredBindLatchTests.cpp
 	${CMAKE_SOURCE_DIR}/Tests/EngineShutdownTestEnvironment.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/WebPanel.cpp
+	# WebPanel asks a bundled web app's save questions through the editor's save modals.
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/SaveSceneAsModal.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/SaveSceneChangesModal.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/GameViewPanel.cpp
 	# GameViewPanel publishes its viewport to the view overlay host.
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/ViewOverlayHost.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/UIDemoPanel.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/AssetBoundDockPanel.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/SettingsStore.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/EditorPaths.cpp
+	# AssetBoundDockPanel, SettingsStore, EditorPaths and the modals' ControlLayoutLoader
+	# ship in EditorSDK.dll (linked below).
 	WebPanelLeafStubs.cpp
 )
 target_include_directories(PanelDeferredBindLatchTests PRIVATE
@@ -1905,6 +1907,7 @@ target_include_directories(PanelDeferredBindLatchTests PRIVATE
 )
 target_link_libraries(PanelDeferredBindLatchTests PRIVATE
 	Engine
+	EditorSDK
 	GTest::gtest
 	GTest::gtest_main
 )
@@ -2100,9 +2103,11 @@ add_executable(PanelAssetLoadWithdrawalTests
 	PanelAssetLoadWithdrawalTests.cpp
 	${CMAKE_SOURCE_DIR}/Tests/EngineShutdownTestEnvironment.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/WebPanel.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/AssetBoundDockPanel.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/SettingsStore.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/EditorPaths.cpp
+	# WebPanel asks a bundled web app's save questions through the editor's save modals.
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/SaveSceneAsModal.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/SaveSceneChangesModal.cpp
+	# AssetBoundDockPanel, SettingsStore, EditorPaths and the modals' ControlLayoutLoader
+	# ship in EditorSDK.dll (linked below).
 	WebPanelLeafStubs.cpp
 )
 target_include_directories(PanelAssetLoadWithdrawalTests PRIVATE
@@ -2111,6 +2116,7 @@ target_include_directories(PanelAssetLoadWithdrawalTests PRIVATE
 )
 target_link_libraries(PanelAssetLoadWithdrawalTests PRIVATE
 	Engine
+	EditorSDK
 	GTest::gtest
 	GTest::gtest_main
 )

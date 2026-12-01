@@ -3,6 +3,7 @@
 #include "AIECS/AiTaskContext.h"
 #include "AIECS/AiTestWorld.h"
 #include "AIECS/Components/AiAgent.h"
+#include "ECS/ECSTemplates.h"
 #include "ECS/ModuleRegistration.h"
 #include "ECS/World.h"
 #include "EngineLogCapture.h"
