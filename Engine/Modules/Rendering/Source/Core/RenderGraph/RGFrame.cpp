@@ -515,10 +515,11 @@ uint64_t RGFrame::MissingPhysical(RGResourceId id) const
 {
     assert(false && "resource has no physical (culled, a transient before Execute's "
                     "realization, or a stale id)");
+    const char* name = id < m_Graph.ResourceCount() ? m_Graph.ResourceDesc(id).Name : nullptr;
     Logger::Log::Error(
-        "[RenderGraph] PhysicalOf({}): no realized physical — the resource was culled, is a transient "
+        "[RenderGraph] PhysicalOf({}) '{}': no realized physical — the resource was culled, is a transient "
         "queried before Execute realizes it, or the id is stale; returning a null handle",
-        id);
+        id, name ? name : "<unnamed>");
     return 0;
 }
 

@@ -2122,13 +2122,15 @@ void MaterialSystem::LogShaderEditWatchCoverage() const
     }
     Logger::Log::Info("MaterialSystem: shader edit->recompile lane watches: {}",
                       covered.empty() ? std::string("<none>") : covered);
-    if (!uncovered.empty())
-    {
-        Logger::Log::Warning(
-            "MaterialSystem: shader roots NOT covered by a file watcher (edits there will NOT "
-            "hot-recompile; typically read-only package mounts): {}",
-            uncovered);
-    }
+    if (uncovered.empty())
+        return;
+    const std::string notice = "MaterialSystem: shader roots NOT covered by a file watcher (edits there will NOT "
+                               "hot-recompile; typically read-only package mounts): " + uncovered;
+    // A host with no watched source (a packaged player) expects no hot recompile.
+    if (watched.empty())
+        Logger::Log::Info(notice);
+    else
+        Logger::Log::Warning(notice);
 }
 
 std::filesystem::path MaterialSystem::ResolveSurfacePath(const MaterialDocument& doc,

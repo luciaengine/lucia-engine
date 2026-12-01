@@ -101,7 +101,7 @@ bool ApplyForceCompatOverride(RenderingDeviceCapabilities& caps)
             : std::min(caps.maxStorageBufferBindingSize,
                        kWebGpuDefaultMaxStorageBufferBindingSize);
 
-    Logger::Log::Warning(
+    Logger::Log::Info(
         "GE_FORCE_COMPAT=1: device capabilities clamped to the WebGPU-class "
         "compatibility subset (bindless/BDA/indirect-count/int64/mesh/RT off, "
         "storage-buffer binding size {} MB)",

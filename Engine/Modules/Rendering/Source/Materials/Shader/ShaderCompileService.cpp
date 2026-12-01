@@ -550,10 +550,16 @@ static bool CompileOneStage(const ShaderStageCompileSpec& spec,
         options.SetSourceLanguage(shaderc_source_language_glsl);
     }
 
+    // A define is NAME or NAME=VALUE, as on a compiler command line.
     for (const auto& d : spec.defines)
     {
-        if (!d.empty())
+        if (d.empty())
+            continue;
+        const size_t assignment = d.find('=');
+        if (assignment == std::string::npos)
             options.AddMacroDefinition(d);
+        else
+            options.AddMacroDefinition(d.substr(0, assignment), d.substr(assignment + 1));
     }
 
     // Include paths

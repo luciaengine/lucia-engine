@@ -1054,7 +1054,7 @@ void ProcessRecordsParallel(
             const std::size_t wid = js ? js->GetCurrentWorkerId()
                                        : std::numeric_limits<std::size_t>::max();
             const bool onWorker = js && wid != std::numeric_limits<std::size_t>::max();
-            Logger::Log::Warning(
+            Logger::Log::Info(
                 "[A2.1] parallel prepare: jsNull={} onWorker={} workerId={} workers={} records={} chunks={} chunkSize={} forked={}",
                 js ? 0 : 1, onWorker ? 1 : 0,
                 onWorker ? static_cast<long long>(wid) : -1,

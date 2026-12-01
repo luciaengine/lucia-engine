@@ -3469,6 +3469,33 @@ TEST_F(MaterialPipelineCompilationTest, SpecializedPreviousFallbackKeepsItsMetad
 
 }
 
+// A pass with colour targets and no depth target, as a world pass declared without depth.
+TEST_F(MaterialPipelineCompilationTest, ConcreteWarm_ColourOnlyPassFormatBuilds)
+{
+    MaterialDocument doc{};
+    doc.materialName = "ConcreteWarmColourOnly";
+    doc.lightingModel = "StandardPBR";
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+
+    Material* mat = m_rs->Materials().RegisterMaterialFromDocument(GUID::Generate(), doc);
+    ASSERT_NE(mat, nullptr);
+    const GraphicsPipelineId id = mat->GetGraphicsPipelineId();
+    ASSERT_TRUE(id.IsValid());
+
+    auto& variants = m_rs->Materials().Variants();
+    HeldPipelineBuilds held(*m_device);
+    PipelineFormatKey fk{};
+    fk.ColorCount = 1;
+    fk.ColorFormats[0] = TextureFormat::R16G16B16A16_FLOAT;
+    ASSERT_FALSE(m_device->TryGetWarmGraphicsPipeline(id, fk).IsValid()) << "the pass format must start cold";
+
+    EXPECT_FALSE(variants.EnsureConcreteWarm(*mat, id, fk)) << "the build ran on the declaring thread";
+    ASSERT_EQ(held.Jobs.size(), 1u) << "a colour-only pass format requested no build";
+    held.RunAll();
+    EXPECT_TRUE(variants.EnsureConcreteWarm(*mat, id, fk));
+    EXPECT_FALSE(variants.EnsureConcreteWarm(*mat, id, PipelineFormatKey{})) << "a pass with no attachment is accepted";
+}
+
 TEST_F(MaterialPipelineCompilationTest, ConcreteWarm_MaterialWaitsWhileItsBackendBuildIsPending)
 {
     MaterialDocument doc{};

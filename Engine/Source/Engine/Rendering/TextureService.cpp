@@ -193,7 +193,7 @@ bool TextureService::Initialize(IDevice* device, MaterialRegistry& materials,
     // mode this device took and what put it there, so a materials question asked about a
     // machine can be answered without reproducing on it.
     if (m_IndexingMode == MaterialIndexingMode::Classic)
-        Logger::Log::Warning(
+        Logger::Log::Info(
             "TextureService: this device reports no bindless descriptor indexing — materials "
             "bind through classic per-material descriptor sets instead of the global bindless "
             "texture array.");
