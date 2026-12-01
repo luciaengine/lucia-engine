@@ -18,7 +18,9 @@ endif()
 target_include_directories(Player PRIVATE Source)
 target_compile_features(Player PRIVATE cxx_std_20)
 target_compile_definitions(Player PRIVATE GE_PLAYER_MOVIE_RECORDER=0)
-target_link_libraries(Player PRIVATE Engine SDL3::SDL3)
+# The Engine is a static library here. Its components and systems register from static
+# initializers that nothing references, so the link must keep every object.
+target_link_libraries(Player PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,Engine>" SDL3::SDL3)
 if(ANDROID)
     target_link_libraries(Player PRIVATE log android)
 endif()

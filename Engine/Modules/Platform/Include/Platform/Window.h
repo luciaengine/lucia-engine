@@ -283,6 +283,9 @@ class Window
     bool m_MobileShouldClose = false;
     bool m_MobilePointerDown = false;
     uint64_t m_MobileFinger = 0;
+    // Position a locked cursor reports: the lock position plus every relative move since.
+    float m_MobileLockedX = 0.0f;
+    float m_MobileLockedY = 0.0f;
     static void DispatchMobileEvent(const SDL_Event& event);
 #endif
     void* m_UserPtr = nullptr;

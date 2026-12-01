@@ -144,7 +144,13 @@ void Window::DispatchMobileEvent(const SDL_Event& event)
         break;
     }
     case SDL_EVENT_MOUSE_MOTION:
-        if (self->m_MouseMove) self->m_MouseMove(event.motion.x, event.motion.y);
+        if (self->m_CursorLocked)
+        {
+            self->m_MobileLockedX += event.motion.xrel;
+            self->m_MobileLockedY += event.motion.yrel;
+            if (self->m_MouseMove) self->m_MouseMove(self->m_MobileLockedX, self->m_MobileLockedY);
+        }
+        else if (self->m_MouseMove) self->m_MouseMove(event.motion.x, event.motion.y);
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -206,8 +212,18 @@ void Window::PushGlobalCrosshairCursor() {}
 void Window::PopGlobalCursor() {}
 void Window::SetCursor(CursorType) {}
 void Window::ResetCursor() {}
-void Window::LockCursor(LockedCursorMotion) {}
-void Window::UnlockCursor() {}
-void Window::SetCursorLocked(bool locked) { m_CursorLocked = SDL_SetWindowRelativeMouseMode(Native(m_MobileHandle), locked) && locked; }
+// SDL reports relative motion from the device; it has no separate accelerated mode.
+void Window::LockCursor(LockedCursorMotion)
+{
+    if (m_CursorLocked || !m_MobileHandle) return;
+    SDL_GetMouseState(&m_MobileLockedX, &m_MobileLockedY);
+    m_CursorLocked = SDL_SetWindowRelativeMouseMode(Native(m_MobileHandle), true);
+}
+void Window::UnlockCursor()
+{
+    if (!m_CursorLocked) return;
+    m_CursorLocked = false;
+    SDL_SetWindowRelativeMouseMode(Native(m_MobileHandle), false);
+}
 void Window::SetFullscreen(bool) {}
 }

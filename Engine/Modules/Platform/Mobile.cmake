@@ -5,7 +5,7 @@ list(APPEND PLATFORM_SOURCES
     Source/Shell_Mobile.cpp
     Source/WebView_Mobile.cpp
     Source/HttpClient.cpp
-    Source/SystemMetrics/SystemMetrics_Linux.cpp
+    Source/SystemMetrics/SystemMetrics_Mobile.cpp
     Source/SystemFonts/SystemFonts_Web.cpp
     Source/Theme_Stub.cpp
     Source/Toolbar/Toolbar_Mobile.cpp

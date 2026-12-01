@@ -47,6 +47,12 @@ def android_sdk(chain):
 
 def configure(request, cache):
     chain = request['toolchain']
+    # vcpkg builds its meson ports with the first python3 on PATH, and meson needs
+    # Python 3.10. vcpkg downloads its own Python on Windows.
+    if os.name != 'nt':
+        if sys.version_info < (3, 10):
+            raise RuntimeError('Install Python 3.10 or later; the dependency build needs it.')
+        os.environ['PATH'] = str(Path(sys.executable).parent) + os.pathsep + os.environ.get('PATH', '')
     engine = Path(chain['engineRoot']).resolve()
     vcpkg = engine / 'dependencies/vcpkg'
     # A source checkout may share the toolchain, while each build owns its install tree.
