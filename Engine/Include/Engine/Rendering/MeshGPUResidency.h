@@ -133,7 +133,7 @@ class MeshGPUResidency
         WriterScope& operator=(const WriterScope&) = delete;
 
       private:
-        const MeshGPUResidency& m_Owner;
+        [[maybe_unused]] const MeshGPUResidency& m_Owner;
     };
 
     uint32_t m_Window = 0;
