@@ -120,14 +120,15 @@ TEST(ImpostorSurfaceCompose, TheForestCardFacesADirectionalViewer)
     ASSERT_NE(result.package, nullptr);
 
     // forestCard (set 2, binding 4) matches ForestCardParameters in ForestImpostorDraw.cpp: the viewer,
-    // a point (w = 1) or a direction (w = 0), at byte 48, then the distance growth at byte 64.
+    // a point (w = 1) or a direction (w = 0), at byte 48, the distance growth at byte 64, then the eye
+    // that the growth measures from at byte 80.
     const auto& sets = result.package->meta.Sets;
     const auto set = std::ranges::find(sets, 2u, &DescriptorSetMeta::Set);
     ASSERT_NE(set, sets.end());
     const auto binding = std::ranges::find(set->Bindings, 4u, &DescriptorBindingMeta::Binding);
     ASSERT_NE(binding, set->Bindings.end());
     ASSERT_TRUE(binding->Block);
-    EXPECT_EQ(binding->Block->Size, 80u);
+    EXPECT_EQ(binding->Block->Size, 96u);
     const auto& members = binding->Block->Members;
     const auto viewer = std::ranges::find(members, std::string("viewer"), &Member::Name);
     ASSERT_NE(viewer, members.end());
@@ -135,6 +136,9 @@ TEST(ImpostorSurfaceCompose, TheForestCardFacesADirectionalViewer)
     const auto growth = std::ranges::find(members, std::string("distanceGrowth"), &Member::Name);
     ASSERT_NE(growth, members.end());
     EXPECT_EQ(growth->Offset, 64u);
+    const auto growthEye = std::ranges::find(members, std::string("growthEye"), &Member::Name);
+    ASSERT_NE(growthEye, members.end());
+    EXPECT_EQ(growthEye->Offset, 80u);
 }
 
 TEST(ImpostorSurfaceCompose, ThePackedForestSplatsComposeWithTheHandoffCrossfade)

@@ -706,6 +706,30 @@ float DrawReach(const ForestPlacementSession& session, const ForestImpostorCard&
            std::max(kSplatMinimumSway, card.Sway.MaxDisplacement);
 }
 
+// True when the view draws every archive placement as a card: the detail distance control is at its range end.
+bool DrawsFullRangeCards(ForestPlacementSession& session, const ForestStageControls& controls, IDevice& device)
+{
+    return controls.Impostors && !session.Splats && controls.DetailDistancePercent >= kForestRangeEnd &&
+           session.EnsureArchiveCards(device);
+}
+
+// How full-range cards grow with their distance from the camera eye (forestCard.distanceGrowth): x = start in
+// meters, y = maximum fraction. The grown card stays within the archive bound radius of page culling and HZB.
+Mathematics::Vector2 FullRangeCardGrowth(const ForestPlacementSession& session, const ForestStageControls& controls,
+                                         float reach)
+{
+    const float archiveRadius = session.Placements->Store().BoundRadius();
+    const float requestedGrowth = std::clamp(controls.ImpostorSizePercent, 75.0f, 125.0f) / 100.0f - 1.0f;
+    return {session.DetailDistance * (controls.DetailDistancePercent / 100.0f),
+            std::min(requestedGrowth, std::max(0.0f, archiveRadius / reach - 1.0f))};
+}
+
+// The cull radius of a card of this reach that grows by the fraction.
+float GrownCardReach(const ForestPlacementSession& session, float reach, float growth)
+{
+    return std::min(reach * (1.0f + std::max(0.0f, growth)), session.Placements->Store().BoundRadius());
+}
+
 // The wind that the splat cull resolves for each visible tree.
 void ResolveSplatWind(RenderServices& services, ViewId viewId, uint64 worldId, const CameraData& camera,
                       const ForestImpostorCard& card, ForestSplatWindGpu& wind)
@@ -811,6 +835,14 @@ ForestPlacementFeature::CascadeCoverage ForestPlacementFeature::EmitCascadeCaste
     if (drawCards)
     {
         const auto& card = *session.Card;
+        // Full-range cards cast the shadow of the grown card that the camera sees.
+        float reach = ForestCardReach(card);
+        Mathematics::Vector2 distanceGrowth{};
+        if (DrawsFullRangeCards(session, controls, *context.Device))
+        {
+            distanceGrowth = FullRangeCardGrowth(session, controls, reach);
+            reach = GrownCardReach(session, reach, distanceGrowth.y);
+        }
         std::span<const ForestDetailDraw> draws = session.CascadeDraws;
         if (archive)
         {
@@ -825,7 +857,7 @@ ForestPlacementFeature::CascadeCoverage ForestPlacementFeature::EmitCascadeCaste
         const bool crossfade = controls.Impostors && !session.Splats;
         auto* fades = crossfade ? &session.CardFades : nullptr;
         if (!BuildForestPlacementGpuInputs(*session.Placements, draws,
-                MakeForestShadowGpuViewSource(*context.Cascades, cascade), slotCount, ForestCardReach(card),
+                MakeForestShadowGpuViewSource(*context.Cascades, cascade), slotCount, reach,
                 card.Bounds, gpuView, session.Pages, owners, archive, fades))
             return CascadeCoverage::None;
         const auto buffers = session.ShadowCulls[cascade].Declare(*context.Frame, session.ShadowScopes[cascade],
@@ -835,7 +867,7 @@ ForestPlacementFeature::CascadeCoverage ForestPlacementFeature::EmitCascadeCaste
         if (!buffers || !EmitForestImpostorShadowDraw(context, cascade, *buffers, session.Indices, card.Sway,
                                                       DrawCommand{.Material = &material, .PassKeywords = crossfade
                                                           ? MaterialKeyword::LodCrossfade : MaterialKeyword::None},
-                                                      archive))
+                                                      archive, distanceGrowth))
             return CascadeCoverage::None;
     }
     if (nearDraw)
@@ -884,8 +916,7 @@ bool ForestPlacementFeature::EmitDetails(ForestPlacementSession& session, const 
     const bool visualize = m_StageVisualization && session.DetailPlanView == ViewPurpose::EditorScene;
     const auto& controls = StageControls(session.DetailPlanView);
     const bool drawCards = controls.Impostors || session.Splats;
-    const bool fullRange = controls.Impostors && !session.Splats && controls.DetailDistancePercent >= kForestRangeEnd &&
-        session.EnsureArchiveCards(*context.Device);
+    const bool fullRange = DrawsFullRangeCards(session, controls, *context.Device);
     if (fullRange)
         session.Placements->GatherArchiveDraws(session.Plan.DetailedDraws, session.ArchiveDraws);
     const std::span<const ForestDetailDraw> draws = fullRange ? session.ArchiveDraws : session.Plan.DetailedDraws;
@@ -949,12 +980,8 @@ bool ForestPlacementFeature::EmitDetails(ForestPlacementSession& session, const 
     Mathematics::Vector2 distanceGrowth{};
     if (fullRange)
     {
-        // Keep the enlarged cards within the bounds used for page culling and HZB.
-        const float archiveRadius = session.Placements->Store().BoundRadius();
-        const float requestedGrowth = std::clamp(controls.ImpostorSizePercent, 75.0f, 125.0f) / 100.0f - 1.0f;
-        const float growth = std::min(requestedGrowth, std::max(0.0f, archiveRadius / radius - 1.0f));
-        distanceGrowth = {view.DetailDistance, growth};
-        radius = std::min(radius * (1.0f + std::max(0.0f, growth)), archiveRadius);
+        distanceGrowth = FullRangeCardGrowth(session, controls, radius);
+        radius = GrownCardReach(session, radius, distanceGrowth.y);
     }
     if (session.Splats)
     {
