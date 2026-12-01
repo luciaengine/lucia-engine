@@ -203,10 +203,11 @@ TEST(ComposeDeclaredProperties, VertexModifierDeclarationsReachBothStages)
     EXPECT_NE(result.vertexSource.find("ge_Props.a = ge_MatData.uParams[0].x;"), std::string::npos);
 }
 
-// The unread-property warning reads the whole program: a surface that
-// redeclares an adapter read (alphaCutoff, to expose the slider) never spells
-// Props.alphaCutoff itself, and must not be told it is unread.
-TEST(ComposeDeclaredProperties, ANameTheAdapterReadsIsNotWarnedAsUnread)
+namespace
+{
+
+// The "is never read" warnings that composing `surfaceSource` logs.
+std::vector<std::string> ComposeAndCaptureUnreadWarnings(const TempMaterialDir& dir, const std::string& surfaceSource)
 {
     Logger::Log::Initialize({});
     auto sink = std::make_unique<Logger::CallbackSink>();
@@ -228,26 +229,58 @@ TEST(ComposeDeclaredProperties, ANameTheAdapterReadsIsNotWarnedAsUnread)
         });
     Logger::Log::AddSink(std::move(sink));
 
-    TempMaterialDir dir("ge_props_unread");
     std::vector<std::string> errors;
-    const auto result = ComposeSurface(dir,
-                                       "// @property float alphaCutoff default=0.5 range=0,1\n"
-                                       "// @property float leftover default=1\n"
-                                       "SurfaceOutput EvaluateSurface(SurfaceInput sIn) { return DefaultSurfaceOutput(); }\n",
-                                       errors);
+    const auto result = ComposeSurface(dir, surfaceSource, errors);
     // Delivery to sinks is asynchronous; Flush is the barrier.
     Logger::Log::Flush();
     sinkPtr->UnregisterCallback(callbackId);
-    ASSERT_TRUE(result.IsValid()) << (errors.empty() ? "" : errors.front());
+    EXPECT_TRUE(result.IsValid()) << (errors.empty() ? "" : errors.front());
 
     std::lock_guard lock(captured->Mutex);
-    const auto mentions = [&](const char* name)
-    {
-        return std::any_of(captured->Lines.begin(), captured->Lines.end(),
-                           [&](const std::string& l) { return l.find(std::string("'") + name + "'") != std::string::npos; });
-    };
-    EXPECT_TRUE(mentions("leftover")) << "the instrument: a name nothing reads is warned";
-    EXPECT_FALSE(mentions("alphaCutoff")) << "the adapter reads it";
+    return captured->Lines;
+}
+
+bool MentionsProperty(const std::vector<std::string>& lines, const char* name)
+{
+    return std::any_of(lines.begin(), lines.end(),
+                       [&](const std::string& l) { return l.find(std::string("'") + name + "'") != std::string::npos; });
+}
+
+} // namespace
+
+// The unread-property warning reads the whole program: a surface that
+// redeclares an adapter read (alphaCutoff, to expose the slider) never spells
+// Props.alphaCutoff itself, and must not be told it is unread.
+TEST(ComposeDeclaredProperties, ANameTheAdapterReadsIsNotWarnedAsUnread)
+{
+    TempMaterialDir dir("ge_props_unread");
+    const std::vector<std::string> lines = ComposeAndCaptureUnreadWarnings(
+        dir, "// @property float alphaCutoff default=0.5 range=0,1\n"
+             "// @property float leftover default=1\n"
+             "SurfaceOutput EvaluateSurface(SurfaceInput sIn) { return DefaultSurfaceOutput(); }\n");
+    EXPECT_TRUE(MentionsProperty(lines, "leftover")) << "the instrument: a name nothing reads is warned";
+    EXPECT_FALSE(MentionsProperty(lines, "alphaCutoff")) << "the adapter reads it";
+}
+
+// A helper the surface includes, directly or through another include, is part of
+// the program: a property that only the helper reads is read.
+TEST(ComposeDeclaredProperties, ANameAnIncludedFileReadsIsNotWarnedAsUnread)
+{
+    TempMaterialDir dir("ge_props_unread_include");
+    WriteFile(dir.Root / "helpers" / "outer.glsl", "#include \"inner.glsl\"\n");
+    WriteFile(dir.Root / "helpers" / "inner.glsl", "float HelperRipple() { return Props.ripple; }\n");
+    const std::vector<std::string> lines = ComposeAndCaptureUnreadWarnings(
+        dir, "// @property float ripple default=1\n"
+             "// @property float leftover default=1\n"
+             "#include \"helpers/outer.glsl\"\n"
+             "SurfaceOutput EvaluateSurface(SurfaceInput sIn)\n"
+             "{\n"
+             "    SurfaceOutput o = DefaultSurfaceOutput();\n"
+             "    o.baseColor *= HelperRipple();\n"
+             "    return o;\n"
+             "}\n");
+    EXPECT_TRUE(MentionsProperty(lines, "leftover")) << "a name that no file reads is warned";
+    EXPECT_FALSE(MentionsProperty(lines, "ripple")) << "the nested include reads it";
 }
 
 TEST(ComposeDeclaredProperties, GrammarErrorFailsComposeWithFileAndLine)

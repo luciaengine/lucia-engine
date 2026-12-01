@@ -258,10 +258,30 @@ bool ReadsDeclaredName(const std::string& code, const std::string& token)
     return false;
 }
 
-// A declared property the program never reads is legal (a helper include may
-// read it) but almost always a leftover or a typo, so it is a warning. The
-// program includes the adapters: a surface that redeclares an adapter read
-// (alphaCutoff, to expose the slider) never spells Props.alphaCutoff itself.
+// The text of each file that `source` reaches through #include, without comments. The
+// walk resolves includes in the compiler's search order (CollectIncludeClosure).
+std::string IncludedShaderCode(const std::string& source, const std::filesystem::path& sourcePath,
+                               const std::vector<std::filesystem::path>& includeRoots)
+{
+    std::string code;
+    if (sourcePath.empty())
+        return code;
+    IncludeClosure closure;
+    CollectIncludeClosure(source, sourcePath, includeRoots, closure);
+    std::string text;
+    for (const std::string& path : closure.paths)
+    {
+        if (ShaderSourceCache::Get().ReadText(path, text))
+            code += "\n" + StripComments(text);
+    }
+    return code;
+}
+
+// A declared property the program never reads is legal but almost always a
+// leftover or a typo, so it is a warning. The surface and modifier code include
+// the files they reach through #include. The program includes the adapters: a
+// surface that redeclares an adapter read (alphaCutoff, to expose the slider)
+// never spells Props.alphaCutoff itself.
 std::vector<std::string> DiagnoseUnreadDeclaredProperties(const ShaderPropertyTable& table,
                                                           const std::string& surfaceCode,
                                                           const std::string& modifierCode,
@@ -277,7 +297,7 @@ std::vector<std::string> DiagnoseUnreadDeclaredProperties(const ShaderPropertyTa
         if (!ReadsDeclaredName(code, token) && !ReadsDeclaredName(adapterCode, token))
             lines.push_back(p.SourceFile + ":" + std::to_string(p.SourceLine) + ": warning: declared property '" +
                             p.Name + "' is never read (no Props." + p.Name +
-                            " in this file; reads from an #include are not detected)");
+                            " in this shader or the files it includes)");
     }
     return lines;
 }
@@ -972,9 +992,12 @@ ComposedShaderSource ShaderComposer::ComposeSources(const SourceInputs& source,
         std::string modifierSource;
         if (!vertexModifierPath.empty())
             ShaderSourceCache::Get().ReadText(vertexModifierPath, modifierSource);
+        const std::string surfaceCode =
+            StripComments(surfaceSource) + IncludedShaderCode(surfaceSource, resolvedSurfacePath, includeRoots);
+        const std::string modifierCode =
+            StripComments(modifierSource) + IncludedShaderCode(modifierSource, vertexModifierPath, includeRoots);
         for (const std::string& line : DiagnoseUnreadDeclaredProperties(
-                 *declared, StripComments(surfaceSource), StripComments(modifierSource),
-                 StripComments(vsSrc) + StripComments(fsSrc)))
+                 *declared, surfaceCode, modifierCode, StripComments(vsSrc) + StripComments(fsSrc)))
             Logger::Log::Warning("ShaderComposer: {}", line);
     }
     result.declaredProperties = declared;
