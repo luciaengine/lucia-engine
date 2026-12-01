@@ -1,0 +1,120 @@
+---
+title: Android and iOS builds
+description: Install the Android and iOS toolchains, build the mobile Player from the editor or the command line, and install the result on a device.
+sidebar:
+  order: 3
+---
+
+The mobile Player is the engine's Player hosted by SDL, built for arm64. Android renders with Vulkan and ships as an APK. iOS renders with Metal and ships as an app bundle. A project's C++ game code compiles into the Player. A project with C# game code does not export to a mobile platform.
+
+## What you need
+
+| | Android | iOS |
+|---|---|---|
+| Build machine | macOS, Windows or Linux | macOS |
+| Compiler | Android NDK r29 or later | Xcode with the iOS SDK |
+| Packaging | Android SDK build-tools 35 or later, platform 35 or later, a JDK | Xcode command-line tools |
+| Device | arm64, Android 9 (API level 28) or later, Vulkan | arm64, iOS 16.3 or later |
+| Common | CMake 3.25 or later, Ninja, Python 3.10 or later, the engine source checkout with its vcpkg submodule | |
+
+The dependency build needs Python 3.10 or later. The Python that macOS ships is older, so install a current one.
+
+## Install the toolchains on a Mac
+
+:::steps
+
+1. Install the common tools.
+
+   ```bash title="CMake, Ninja and Python"
+   brew install cmake ninja python
+   ```
+
+2. For iOS, install Xcode from the App Store and open it once, so that it installs the iOS platform.
+
+3. For Android, install a JDK and the Android command-line tools.
+
+   ```bash title="JDK and Android command-line tools"
+   brew install openjdk@21
+   brew install --cask android-commandlinetools
+   ```
+
+4. Put the JDK on `PATH` and install the Android packages. `sdkmanager --licenses` shows the Android license terms and asks you to accept them.
+
+   ```bash title="Android SDK packages"
+   export JAVA_HOME=/opt/homebrew/opt/openjdk@21
+   export PATH="$JAVA_HOME/bin:$PATH"
+   sdkmanager --licenses
+   sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.1.0" "ndk;29.0.14206865"
+   ```
+
+:::
+
+Homebrew puts the Android SDK in `/opt/homebrew/share/android-commandlinetools` and the NDK in its `ndk/29.0.14206865` folder. Android Studio's SDK Manager installs the same packages if you prefer it. Its default SDK folder on a Mac is `~/Library/Android/sdk`.
+
+## Build from the editor
+
+:::steps
+
+1. Open **Build** and select **Android** or **iOS**.
+2. Add the scenes to build and choose an output folder outside the project.
+3. Open the platform's **Mobile build** settings and fill in the fields below.
+4. Start the build. The first build of a platform compiles the engine and its dependencies. Later builds reuse them.
+
+:::
+
+| Field | Platform | Value |
+|---|---|---|
+| Engine checkout | both | The engine source folder. The Player compiles from it. |
+| Application identifier | both | A reverse-domain identifier such as `com.example.mygame`. Empty gives the project a stable identifier of its own. |
+| Android SDK | Android | The SDK folder. Empty uses `ANDROID_HOME`, then the platform's default folder. |
+| Android NDK | Android | The NDK folder. Empty uses the newest NDK in the SDK. |
+| Signing team | iOS | Your Apple development team ID. Empty builds an unsigned app. |
+| Device UDID | iOS | A device registered for development signing. Set it together with Signing team. |
+
+The build writes `<Game>.apk` or `<Game>.app` to the output folder. The APK is signed with the Android debug key (`~/.android/debug.keystore`, created on the first build).
+
+## Build from the command line
+
+The `android-arm64` and `ios-arm64` configure presets build the Player without the editor. Both need a shader compiler for the build machine: pass the `glslc` of a desktop build of the engine as `GLSLC_EXECUTABLE`.
+
+```bash title="Android Player library"
+export ANDROID_NDK_HOME=/opt/homebrew/share/android-commandlinetools/ndk/29.0.14206865
+cmake --preset android-arm64 -DGLSLC_EXECUTABLE=<desktop build>/vcpkg_installed/arm64-osx/tools/shaderc/glslc
+cmake --build build/android-arm64 --target Player
+```
+
+```bash title="iOS Player app, unsigned"
+cmake --preset ios-arm64 -DGLSLC_EXECUTABLE=<desktop build>/vcpkg_installed/arm64-osx/tools/shaderc/glslc
+cmake --build build/ios-arm64 --config DebugFast --target Player
+```
+
+The Android build writes `build/android-arm64/mobile/libmain.so`. The iOS build writes `build/ios-arm64/bin/DebugFast/Player.app`. These are the Player without game content. The editor build adds the content and packages the result.
+
+## Install on a device
+
+```bash title="Android, with USB debugging on"
+adb install -r <output folder>/<Game>.apk
+```
+
+An iOS device runs only a signed app. Set Signing team and Device UDID, build, then install the app with Xcode's **Devices and Simulators** window or with `xcrun devicectl device install app --device <UDID> <Game>.app`.
+
+## Limits
+
+- arm64 devices only. There is no iOS Simulator build and no x86 Android build.
+- C# game code does not run on a mobile platform. A project that has C# sources is refused at export.
+- The app runs in landscape.
+- One touch drives the pointer. Additional touches are not reported.
+- Textures ship in the desktop block formats. A device that cannot sample them holds them uncompressed, which uses more memory.
+- The Android package is a debug-signed APK. There is no app bundle (AAB) and no release signing.
+- The iOS package is an app bundle. There is no archive or `.ipa` export.
+
+## If the build fails
+
+| Message | Fix |
+|---|---|
+| `meson requires at least version '3.10'` | Install Python 3.10 or later and put it before `/usr/bin` on `PATH`. |
+| `Install Android NDK r29 or later` | Install the NDK with `sdkmanager "ndk;29.0.14206865"`, or set Android NDK to a newer one. |
+| `Install Android SDK build tools 35 or later` | Install them with `sdkmanager "build-tools;36.1.0"`. |
+| `Unable to locate a Java Runtime` | Install a JDK and put its `bin` folder on `PATH`. |
+| `The installed dependency set changed since this build directory was configured` | Delete the build folder the message names and build again. |
+| `Build iOS on a Mac with Xcode installed` | An iOS build runs only on macOS. |
