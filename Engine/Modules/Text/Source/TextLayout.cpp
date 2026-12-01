@@ -19,6 +19,11 @@ namespace Text
 
 namespace
 {
+// Code points before firstByte that a tail's line-break scan reads as prior context. A rule
+// that chains over more (an opening bracket, then more spaces than this) can break a tail
+// differently from the whole paragraph.
+constexpr int32_t kLineBreakPriorContextCodePoints = 16;
+
 struct StyledPiece
 {
     const StyledRun* Run;
@@ -270,6 +275,8 @@ TextLayout::MultilineShapeResult TextLayout::ShapeMultiline(std::span<const Styl
     // Find opportunities in the complete paragraph, not each styled span:
     // styling must not create breaks inside a word. UText keeps offsets in
     // UTF-8 bytes, matching the shaping clusters and public line ranges.
+    // The atoms read opportunities after firstByte only, so a tail scans from
+    // its prior context, not from the start of the paragraph.
     std::string paragraph;
     for (const auto& run : runs)
         paragraph += run.Text;
@@ -277,9 +284,13 @@ TextLayout::MultilineShapeResult TextLayout::ShapeMultiline(std::span<const Styl
     bool haveUnicodeBreaks = false;
     if (paragraph.size() <= static_cast<size_t>(std::numeric_limits<int32_t>::max()))
     {
+        int32_t scanFrom = static_cast<int32_t>(std::min(firstByte, paragraph.size()));
+        U8_BACK_N(reinterpret_cast<const uint8_t*>(paragraph.data()), 0, scanFrom, kLineBreakPriorContextCodePoints);
+        const size_t scanStart = static_cast<size_t>(scanFrom);
         UErrorCode status = U_ZERO_ERROR;
         std::unique_ptr<UText, decltype(&utext_close)> text(
-            utext_openUTF8(nullptr, paragraph.data(), static_cast<int64_t>(paragraph.size()), &status),
+            utext_openUTF8(nullptr, paragraph.data() + scanStart,
+                           static_cast<int64_t>(paragraph.size() - scanStart), &status),
             &utext_close);
         std::unique_ptr<UBreakIterator, decltype(&ubrk_close)> breaks(
             ubrk_open(UBRK_LINE, "root", nullptr, 0, &status), &ubrk_close);
@@ -290,7 +301,7 @@ TextLayout::MultilineShapeResult TextLayout::ShapeMultiline(std::span<const Styl
             haveUnicodeBreaks = true;
             for (int32_t boundary = ubrk_first(breaks.get()); boundary != UBRK_DONE;
                  boundary = ubrk_next(breaks.get()))
-                breakAfter[static_cast<size_t>(boundary)] = true;
+                breakAfter[scanStart + static_cast<size_t>(boundary)] = true;
         }
     }
 

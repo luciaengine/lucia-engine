@@ -92,6 +92,26 @@ static LineMetrics ExactLineMetricsWithFace(FT_Face face, float renderPixelSize)
     return lm;
 }
 
+// Bytes of ASCII text the first caret-map shaping of a tail starts before its first byte. The
+// usual tail (a rewrap after a space or inside a long word) finds a safe break in one shaping.
+constexpr size_t kCaretAnchorLookbackBytes = 8;
+
+// True when `shaped`, shaped from `anchor`, has a cluster start in (anchor, firstByte] that is
+// safe to break at. The glyphs from that cluster on are then those of the whole string. Output
+// without HarfBuzz clusters and flags has no shaping context, and stepping back cannot change it.
+bool HasSafeBreakAfterAnchor(const ShapingOutput& shaped, size_t anchor, size_t firstByte)
+{
+    if (shaped.clusterStart.empty() || shaped.unsafeToBreak.size() != shaped.clusterStart.size())
+        return true;
+    for (size_t index = 0; index < shaped.clusterStart.size(); ++index)
+    {
+        const size_t cluster = shaped.clusterStart[index];
+        if (cluster > anchor && cluster <= firstByte && !shaped.unsafeToBreak[index])
+            return true;
+    }
+    return false;
+}
+
 } // namespace
 #endif // GE_HAVE_FREETYPE
 
@@ -343,19 +363,28 @@ bool FontAtlas::BuildCaretMapUtf8(std::string_view utf8, float pixelSize,
                                   std::vector<TextCluster>* outClusters)
 {
     if (outClusters) outClusters->clear();
-    outXByByte.assign(utf8.size() + 1, 0.0f);
+    firstByte = std::min(firstByte, utf8.size());
+    outXByByte.assign(utf8.size() - firstByte + 1, 0.0f);
 #if defined(GE_HAVE_FREETYPE)
     if (!m_FtFace.IsValid())
         return false;
     ShapingOutput shaped;
-    // ASCII text shapes from the last space at or before firstByte, so a ligature that holds
-    // firstByte is shaped whole. Other text shapes whole: a right-to-left run before
-    // firstByte can sit visually between tail clusters.
-    const bool ascii = std::all_of(utf8.begin(), utf8.end(), [](unsigned char c) { return c < 0x80; });
-    const size_t space = (!ascii || firstByte == 0) ? std::string_view::npos
-                                                    : utf8.rfind(' ', std::min(firstByte, utf8.size() - 1));
-    const size_t shapeFrom = space == std::string_view::npos ? 0 : space;
-    const float scale = ShapeGlyphs(utf8, pixelSize, false, shaped, letterSpacingPx, shapeFrom, utf8.size());
+    // ASCII text shapes from an anchor before firstByte, stepped back (the span doubles each
+    // time) until a cluster in (anchor, firstByte] is safe to break at. A ligature or kerning
+    // context that holds firstByte is then shaped whole. Other text shapes whole: a
+    // right-to-left run before firstByte can sit visually between tail clusters.
+    // Branch-free scan: the text can be a whole document.
+    unsigned char highBits = 0;
+    for (const unsigned char c : utf8)
+        highBits |= c;
+    const bool ascii = highBits < 0x80;
+    size_t anchor = ascii && firstByte > kCaretAnchorLookbackBytes ? firstByte - kCaretAnchorLookbackBytes : 0;
+    float scale = ShapeGlyphs(utf8, pixelSize, false, shaped, letterSpacingPx, anchor, utf8.size());
+    while (anchor > 0 && !HasSafeBreakAfterAnchor(shaped, anchor, firstByte))
+    {
+        anchor = anchor > firstByte - anchor ? anchor - (firstByte - anchor) : 0;
+        scale = ShapeGlyphs(utf8, pixelSize, false, shaped, letterSpacingPx, anchor, utf8.size());
+    }
     struct CaretCluster { uint32_t Start; uint32_t End; float StartX; float EndX; };
     std::vector<CaretCluster> clusters;
     float pen = 0.0f;
@@ -380,17 +409,17 @@ bool FontAtlas::BuildCaretMapUtf8(std::string_view utf8, float pixelSize,
         clusters.push_back({shaped.clusterStart[first], shaped.clusterEnd[first],
                             rtl ? pen : left, rtl ? left : pen});
     }
-    // At a bidi boundary prefer the following logical cluster's leading edge.
+    // The map from firstByte on: entry k is the insertion point of byte firstByte + k, shaped as
+    // inside the whole run. At a bidi boundary prefer the following logical cluster's leading edge.
     for (const auto& cluster : clusters)
-        if (cluster.End < outXByByte.size())
-            outXByByte[cluster.End] = cluster.EndX;
+        if (cluster.End >= firstByte && cluster.End - firstByte < outXByByte.size())
+            outXByByte[cluster.End - firstByte] = cluster.EndX;
     for (const auto& cluster : clusters)
-        for (size_t byte = cluster.Start; byte < cluster.End && byte < outXByByte.size(); ++byte)
-            outXByByte[byte] = cluster.StartX;
-    // The map from firstByte on: entry k is the insertion point of byte firstByte + k, shaped as inside the whole run.
+        for (size_t byte = std::max<size_t>(cluster.Start, firstByte);
+             byte < cluster.End && byte - firstByte < outXByByte.size(); ++byte)
+            outXByByte[byte - firstByte] = cluster.StartX;
     if (firstByte > 0)
     {
-        outXByByte.erase(outXByByte.begin(), outXByByte.begin() + static_cast<std::ptrdiff_t>(std::min(firstByte, outXByByte.size() - 1)));
         const float origin = outXByByte[0];
         for (float& x : outXByByte)
             x -= origin;

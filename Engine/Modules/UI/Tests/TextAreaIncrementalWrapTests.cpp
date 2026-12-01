@@ -101,6 +101,15 @@ double MeasureAppend(TextArea& area, const std::string& before)
     const int end = static_cast<int>(before.size());
     return MeasureEdit(area, before, end, end);
 }
+
+// Times an append that follows an untimed append to the same text, as one keystroke
+// follows another. A change of text first reflows everything after the common prefix,
+// and that reflow leaves the caches cold for the next edit.
+double MeasureRepeatedAppend(TextArea& area, const std::string& before)
+{
+    (void)MeasureAppend(area, before);
+    return MeasureAppend(area, before);
+}
 #endif
 } // namespace
 
@@ -173,12 +182,13 @@ TEST(TextAreaIncrementalWrap, AppendCostDoesNotGrowWithTheText)
     std::array<double, kSamples> largeMs{};
     for (size_t i = 0; i < kSamples; ++i)
     {
-        // Alternate order to balance any warm-cache or clock drift.
+        // Alternate order to balance any clock drift. A change from the small text to the
+        // large one reflows 48 KiB, so each timed append repeats an untimed one.
         if (i % 2 == 0)
-            smallMs[i] = MeasureAppend(*area, smallBefore);
-        largeMs[i] = MeasureAppend(*area, largeBefore);
+            smallMs[i] = MeasureRepeatedAppend(*area, smallBefore);
+        largeMs[i] = MeasureRepeatedAppend(*area, largeBefore);
         if (i % 2 != 0)
-            smallMs[i] = MeasureAppend(*area, smallBefore);
+            smallMs[i] = MeasureRepeatedAppend(*area, smallBefore);
     }
     std::sort(smallMs.begin(), smallMs.end());
     std::sort(largeMs.begin(), largeMs.end());
