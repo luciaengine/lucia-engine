@@ -72,6 +72,13 @@ namespace
 // its first sculpt always takes the rebuild path, which re-pads.
 constexpr float32 kHeightFieldRangeHeadroom = 0.25f;
 
+// A contact point this near a heightfield's outer edge, in meters, is on that edge.
+constexpr float32 kHeightFieldBorderDistance = 1.0e-3f;
+
+// cos(1 degree). A contact normal this near the triangle's normal is a contact with the triangle's
+// face. Jolt uses the same limit for the edges inside a mesh.
+constexpr float32 kFaceContactCosAngle = 0.999848f;
+
 // A grounded character that moves up from the ground faster than this, in m/s, keeps its
 // vertical velocity (a jump). A slower one takes the ground's vertical velocity.
 constexpr float32 kJumpSpeedThreshold = 0.1f;
@@ -217,6 +224,40 @@ JPH::ShapeRefC BuildHeightFieldShape(const HeightFieldShapeDef& d)
     return shape;
 }
 
+// True for a body whose surface is triangles with shared edges. A body that moves over such edges
+// gets contacts whose normal points along the surface, and those push it off the surface.
+bool HasTriangleSurface(const JPH::Shape& shape)
+{
+    const JPH::EShapeSubType subType = shape.GetSubType();
+    return subType == JPH::EShapeSubType::HeightField || subType == JPH::EShapeSubType::Mesh;
+}
+
+// True when the contact is with the outer edge of the heightfield of `field`, and its normal is not
+// the normal of the triangle there. The outer edge of a terrain page is a seam with the next page,
+// not a ledge: Jolt keeps it as a colliding edge, so a body that crosses the seam gets a contact
+// that points back along the surface. The page the body stands on holds the body.
+bool IsHeightFieldBorderContact(const JPH::Body& field, JPH::RVec3Arg baseOffset,
+                                const JPH::CollideShapeResult& contact)
+{
+    const JPH::Shape& shape = *field.GetShape();
+    if (shape.GetSubType() != JPH::EShapeSubType::HeightField)
+        return false;
+
+    const JPH::Vec3 point(field.GetInverseCenterOfMassTransform() * (baseOffset + JPH::RVec3(contact.mContactPointOn2)));
+    const JPH::AABox bounds = shape.GetLocalBounds();
+    const bool onBorder = point.GetX() < bounds.mMin.GetX() + kHeightFieldBorderDistance ||
+                          point.GetX() > bounds.mMax.GetX() - kHeightFieldBorderDistance ||
+                          point.GetZ() < bounds.mMin.GetZ() + kHeightFieldBorderDistance ||
+                          point.GetZ() > bounds.mMax.GetZ() - kHeightFieldBorderDistance;
+    if (!onBorder)
+        return false;
+
+    // The penetration axis points from body 1 into the field, so the normal out of the field is its negative.
+    const JPH::Vec3 triangleNormal = field.GetRotation() * shape.GetSurfaceNormal(contact.mSubShapeID2, point);
+    const JPH::Vec3 contactNormal = -contact.mPenetrationAxis.NormalizedOr(-triangleNormal);
+    return triangleNormal.Dot(contactNormal) < kFaceContactCosAngle;
+}
+
 // A heightfield built by PrepareJoltHeightFieldShape, with the mapping UpdateHeightFieldRegion needs.
 class JoltPreparedHeightFieldShape final : public PreparedHeightFieldShape
 {
@@ -304,8 +345,15 @@ struct JoltPhysicsBackend::Impl
                                               JPH::RVec3Arg inBaseOffset,
                                               const JPH::CollideShapeResult& inCollisionResult) override
         {
+            // Jolt puts the body with the higher motion type first, so a heightfield is body 2.
+            if (IsHeightFieldBorderContact(inBody2, inBaseOffset, inCollisionResult))
+                return JPH::ValidateResult::RejectContact;
+
+            // A pair with a heightfield is validated per contact: its next contact can be on the border.
             if (!m_Impl.contactModifyCallback)
-                return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+                return inBody2.GetShape()->GetSubType() == JPH::EShapeSubType::HeightField
+                           ? JPH::ValidateResult::AcceptContact
+                           : JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
 
             // Validate carries no manifold, so the normal comes from the
             // penetration axis. Jolt documents both it and ContactManifold::
@@ -1304,6 +1352,8 @@ BodyHandle JoltPhysicsBackend::CreateBody(const BodySettings& settings)
     bcs.mLinearVelocity = JPH::Vec3(settings.linearVelocity.x, settings.linearVelocity.y, settings.linearVelocity.z);
     bcs.mAngularVelocity = JPH::Vec3(settings.angularVelocity.x, settings.angularVelocity.y, settings.angularVelocity.z);
     bcs.mMotionQuality = settings.continuousCollision ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
+    // Jolt removes the contacts with the edges inside this body's surface when either body of a pair asks.
+    bcs.mEnhancedInternalEdgeRemoval = HasTriangleSurface(*bodyShape);
 
     // Mass override (dynamic only). If mass <= 0, let Jolt compute from shape.
     if (mt == JPH::EMotionType::Dynamic && settings.mass > 0.0f)

@@ -103,6 +103,8 @@ struct CompoundShapeDef
 /// A HeightFieldShapeDef sample of this value has no collision: every cell that touches it is a hole.
 inline constexpr float32 kHeightFieldNoCollision = std::numeric_limits<float32>::max();
 
+/// A heightfield surface. Its outer edge is a seam with the next heightfield, not a ledge: a body
+/// collides with the triangles at the edge, and not with the edge from the side.
 struct HeightFieldShapeDef
 {
     std::vector<float32> Samples;    // row-major height values (NxN); kHeightFieldNoCollision marks a hole

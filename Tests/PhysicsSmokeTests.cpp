@@ -4872,9 +4872,9 @@ TEST(Physics, ACapsuleWalksAcrossAChartSeamNearThePoleWithoutAStep)
         << "the capsule did not cross the chart seam";
 }
 
-// A sphere rolls across a page seam and a chart seam near the +Y pole: near each seam its step is no
-// worse than elsewhere. The chart seam is the worst point on the step and the radius, so this finds
-// only a seam step above the path's own 0.023 m bounce; #6342 fixes the bounce and restores both bounds.
+// A sphere rolls across a page seam and a chart seam near the +Y pole. Near each seam and on the rest
+// of the path, its lowest point stays on the surface: it does not bounce on the triangle edges inside
+// a page, and it does not hop where one page's body ends and the next one starts.
 TEST(Physics, ASphereRollsAcrossAPageSeamAndAChartSeamWithoutAHop)
 {
     using namespace GameEngine;
@@ -4883,9 +4883,9 @@ TEST(Physics, ASphereRollsAcrossAPageSeamAndAChartSeamWithoutAHop)
     constexpr float32 kSurface = 2010.0f;
     constexpr float32 kBallRadius = 0.5f;
     constexpr float64 kSeamReach = 8.0;
-    // A float32 coordinate near 2010 m rounds to steps of 1/8192 m. A second difference of three
-    // rounded points moves by up to two steps on each axis, so four steps cover its length.
-    constexpr float32 kTraceQuantum = 4.0f / 8192.0f;
+    // The sphere's lowest point may be this far above or below the surface, in meters. A hop at a seam
+    // or a bounce on an edge lifts it by 7 mm or more.
+    constexpr float32 kContactTolerance = 0.005f;
     ScopedPhysicsWorldService svc(SmallDeterministicSettings());
     ScopedTerrainService terrainService;
     ECS::World world;
@@ -4911,7 +4911,10 @@ TEST(Physics, ASphereRollsAcrossAPageSeamAndAChartSeamWithoutAHop)
     const BodyHandle body = pw.CreateBody(ball);
     ASSERT_TRUE(body.IsValid());
 
-    std::vector<Mathematics::Vector3> trace;
+    // Index 0 is within kSeamReach of the page seam, 1 of the chart seam, 2 is the rest of the path.
+    std::array<float32, 3> highest{};
+    std::array<float32, 3> lowest{};
+    std::array<int, 3> samples{};
     for (int frame = 0; frame < 3600 && FaceXOf(planet, FromPlanetCenter(planet, pw.GetBodyTransform(body).position)) <
                                             static_cast<float64>(seams.ChartSeam + 8u);
          ++frame)
@@ -4920,35 +4923,31 @@ TEST(Physics, ASphereRollsAcrossAPageSeamAndAChartSeamWithoutAHop)
         planet.Frame(world, terrainPhysics, position.Normalize() * (kSurface + 5.0f));
         BuildBodies(world);
         pw.Step(kDt, 1);
-        trace.push_back(FromPlanetCenter(planet, pw.GetBodyTransform(body).position));
-    }
-    ASSERT_GE(FaceXOf(planet, FromPlanetCenter(planet, pw.GetBodyTransform(body).position)),
-              static_cast<float64>(seams.ChartSeam + 8u))
-        << "the sphere did not roll across both seams";
 
-    // Index 0 is within kSeamReach of the page seam, 1 of the chart seam, 2 is the rest of the path.
-    std::array<float32, 3> worstSecond{};
-    for (std::size_t index = 0; index < trace.size(); ++index)
-    {
-        EXPECT_GT(trace[index].Length(), kSurface) << "the sphere fell through the surface at frame " << index;
-        const float64 faceX = FaceXOf(planet, trace[index]);
+        const Mathematics::Vector3 moved = FromPlanetCenter(planet, pw.GetBodyTransform(body).position);
+        const float64 faceX = FaceXOf(planet, moved);
         std::size_t region = 2;
         if (std::abs(faceX - static_cast<float64>(seams.PageSeam)) <= kSeamReach)
             region = 0;
         else if (std::abs(faceX - static_cast<float64>(seams.ChartSeam)) <= kSeamReach)
             region = 1;
-        if (index < 1 || index + 1 >= trace.size())
-            continue;
-        const Mathematics::Vector3 second = trace[index + 1] - trace[index] * 2.0f + trace[index - 1];
-        worstSecond[region] = std::max(worstSecond[region], second.Length());
+        const float32 aboveSurface = moved.Length() - (kSurface + kBallRadius);
+        highest[region] = std::max(highest[region], aboveSurface);
+        lowest[region] = std::min(lowest[region], aboveSurface);
+        ++samples[region];
     }
-    ASSERT_GT(worstSecond[0], 0.0f) << "no trace sample lies within " << kSeamReach << " samples of the page seam";
-    ASSERT_GT(worstSecond[1], 0.0f) << "no trace sample lies within " << kSeamReach << " samples of the chart seam";
-    for (std::size_t seam = 0; seam < 2; ++seam)
+    ASSERT_GE(FaceXOf(planet, FromPlanetCenter(planet, pw.GetBodyTransform(body).position)),
+              static_cast<float64>(seams.ChartSeam + 8u))
+        << "the sphere did not roll across both seams";
+
+    constexpr std::array<const char*, 3> kRegionNames{"near the page seam", "near the chart seam", "away from the seams"};
+    for (std::size_t region = 0; region < kRegionNames.size(); ++region)
     {
-        EXPECT_LE(worstSecond[seam], worstSecond[2] + kTraceQuantum)
-            << "the sphere hops at the " << (seam == 0 ? "page" : "chart") << " seam: second difference "
-            << worstSecond[seam] << " m, elsewhere " << worstSecond[2] << " m";
+        ASSERT_GT(samples[region], 0) << "no step of the sphere is " << kRegionNames[region];
+        EXPECT_LE(highest[region], kContactTolerance)
+            << "the sphere leaves the surface " << kRegionNames[region] << ": " << highest[region] << " m above it";
+        EXPECT_GE(lowest[region], -kContactTolerance)
+            << "the sphere sinks into the surface " << kRegionNames[region] << ": " << -lowest[region] << " m below it";
     }
 }
 
