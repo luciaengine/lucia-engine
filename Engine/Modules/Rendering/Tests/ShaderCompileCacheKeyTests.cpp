@@ -370,6 +370,21 @@ TEST(ShaderCompileCacheKey, DefinesStayInKey)
     EXPECT_NE(resA.outputDir, resB.outputDir);
 }
 
+// A define written NAME=VALUE defines NAME with that value, as on a compiler command line.
+TEST(ShaderCompileDefines, NameEqualsValueDefinesTheNameWithTheValue)
+{
+    TempTree tree("ge_define_value");
+    auto req = MakeInlineRequest(tree.Root / "Cache", tree.Root / "probe.vert", "probe",
+                                 "#version 450\n"
+                                 "#if !defined(FOO) || FOO != 3\n"
+                                 "#error FOO is not defined as 3\n"
+                                 "#endif\n"
+                                 "void main() { }\n");
+    req.stages[0].defines = {"FOO=3"};
+    ShaderProgramCompileResult result{};
+    COMPILE_OR_SKIP(req, result);
+}
+
 TEST(ShaderCompileCacheKey, EntryPointStaysInKey)
 {
     // HLSL is the only language where the entry point is caller-chosen (GLSL
