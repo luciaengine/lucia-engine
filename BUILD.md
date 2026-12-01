@@ -137,6 +137,7 @@ The engine hosts .NET 10: the managed assemblies target `net10.0` and run on the
 | **Dependency build tools** | Used by vcpkg ports on a fresh build. | `brew install pkg-config autoconf autoconf-archive automake libtool` |
 | **.NET 10 SDK** | C# scripting host and managed assemblies; the arm64 build on Apple Silicon. | [dotnet.microsoft.com](https://dotnet.microsoft.com/download/dotnet/10.0) |
 | **Node.js 20 or newer** *(optional)* | Same use as on Windows. | `brew install node` |
+| **sccache** *(optional)* | Compiler cache for the `macos-arm64-ninja-sccache` preset: a fresh worktree reuses objects other trees compiled. Run `./Tools/Scripts/sccache-worktrees.sh` after `git worktree add`. | `brew install sccache` |
 | **Python 3.10 or newer** *(optional)* | Same use as on Windows, and the macOS editor's Steam Deck export. The `python3` that ships with Xcode is 3.9, which is too old. | `brew install python` |
 
 Open Xcode once to finish installing its tools. `xcode-select -p` should point at the selected full Xcode installation. The Vulkan SDK is discovered under `~/VulkanSDK/<version>/macOS`; set `VULKAN_SDK` to that SDK directory if installed elsewhere.
