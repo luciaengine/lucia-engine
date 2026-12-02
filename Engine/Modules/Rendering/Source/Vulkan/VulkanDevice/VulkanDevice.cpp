@@ -9282,6 +9282,7 @@ void VulkanDevice::AdvanceFrameIndex()
     // BeginFrame's wait proves otherwise.
     m_CurrentFrameSlotFenced.store(false, std::memory_order_relaxed);
     m_CurrentFrame = (m_CurrentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
+    m_FrameAdvanceToken.fetch_add(1, std::memory_order_relaxed);
 }
 
 void VulkanDevice::Present()

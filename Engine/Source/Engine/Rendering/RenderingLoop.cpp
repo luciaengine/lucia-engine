@@ -155,8 +155,8 @@ void RenderingLoop::Update(ECS::World& world, float32 deltaTime) {
         // SkinPaletteAtlas (Reserve / Upload) — those must see the fresh slot.
         if (auto* device = m_RenderServices->GetDevice())
         {
-            const uint32_t frameIdx = device->GetFrameIndex();
-            m_RenderServices->GetPerFrameWritePool().BeginFrame(frameIdx);
+            const uint32_t frameToken = device->GetFrameAdvanceToken();
+            m_RenderServices->GetPerFrameWritePool().BeginFrame(frameToken);
             m_RenderServices->GetSkinPaletteAtlas().BeginFrame(
                 m_RenderServices->GetPerFrameWritePool(), SkeletonStore::Instance().GetLivePaletteBoneCount());
             // Age each runtime's palette offset into its previous-frame field.
@@ -168,7 +168,7 @@ void RenderingLoop::Update(ECS::World& world, float32 deltaTime) {
             // Clear previous frame's animation instances. Instances added during
             // this frame's AnimationSystem update will survive until the compute
             // pass executes (end of frame). The next frame's BeginFrame clears.
-            m_RenderServices->GetGPUAnimationDataStore().BeginFrame(frameIdx);
+            m_RenderServices->GetGPUAnimationDataStore().BeginFrame(frameToken);
             // Same contract for the GPU retarget data store: clears
             // m_HandledRuntimes + m_DispatchScheduledThisFrame so the per-
             // frame collectors start clean before HumanoidRetargetSystem
@@ -176,7 +176,7 @@ void RenderingLoop::Update(ECS::World& world, float32 deltaTime) {
             if (auto* retargetFeat = m_RenderServices->GetFeature<RetargetRenderFeature>())
             {
                 if (retargetFeat->IsInitialized())
-                    retargetFeat->BeginFrame(frameIdx);
+                    retargetFeat->BeginFrame(device->GetFrameIndex());
             }
         }
 

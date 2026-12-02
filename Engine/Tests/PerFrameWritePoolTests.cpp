@@ -482,6 +482,28 @@ TEST_F(FrameBufferAllocatorTest, PreviousFrame_SingleSlotNeverReportsPredecessor
 // fed that index must still rotate through all four rings for the ExtraSlots
 // fence margin to exist. Selecting the ring by the index's VALUE caps the
 // effective rotation at the device's pacing and makes ring 3 unreachable.
+TEST_F(FrameBufferAllocatorTest, AFullCycleOfDeviceFramesStillRotatesTheWritePool)
+{
+    FrameBufferAllocator allocator;
+    ASSERT_TRUE(allocator.Initialize(m_device.get(), 4096, BufferUsage::Storage, m_device->GetFrameRingDepth()));
+    const uint32_t initialSlot = m_device->GetFrameIndex();
+    allocator.BeginFrame(m_device->GetFrameAdvanceToken());
+    const BufferHandle first = allocator.GetCurrentBuffer();
+
+    for (uint32_t frame = 0; frame < m_device->GetFramesInFlight(); ++frame)
+    {
+        ASSERT_TRUE(m_device->BeginFrame());
+        m_device->FinalizeFrame();
+    }
+
+    ASSERT_EQ(m_device->GetFrameIndex(), initialSlot);
+    allocator.BeginFrame(m_device->GetFrameAdvanceToken());
+    EXPECT_NE(allocator.GetCurrentBuffer(), first);
+    EXPECT_EQ(allocator.GetPreviousBuffer(), first);
+    m_device->WaitForIdle();
+    allocator.Shutdown();
+}
+
 TEST_F(FrameBufferAllocatorTest, PreviousFrame_WrappedDeviceCounterRotatesAllRings)
 {
     FrameBufferAllocator alloc;

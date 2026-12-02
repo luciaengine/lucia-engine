@@ -1,5 +1,7 @@
 # Shared by the desktop Player target and exported SDK projects.
 main.cpp
+PlayerCrashHandlers.cpp
+PlayerCrashHandlers.h
 PlayerApplication.cpp
 PlayerApplication.h
 PlayerHdrOptions.cpp

@@ -1072,6 +1072,7 @@ void WebGpuDevice::Present()
 void WebGpuDevice::FinalizeFrame()
 {
     m_FrameIndex = (m_FrameIndex + 1) % kFramesInFlight;
+    m_FrameAdvanceToken.fetch_add(1, std::memory_order_relaxed);
 }
 
 // ---------------------------------------------------------------------------

@@ -251,12 +251,8 @@ World::~World()
     }
     // The weak subscription marker may remain lockable during member teardown.
     // Unsubscribe must resolve the World through the registry, where it is gone.
-    // Do NOT call World::Clear() here — Clear() touches the thread_local
-    // `tlBuffers.PerWorldBuffer` map which may already be destroyed during
-    // process shutdown (TLS destructors can run before static singletons).
-    // Stale entries in other threads' tlBuffers are safe: the key is this
-    // World's monotonic WorldId, which is never reused, so no future lookup
-    // can ever match them.
+    // Thread-local buffer mappings can outlive the world. The WorldId key is
+    // monotonic, so future worlds cannot match these stale entries.
     //
     // We still want to fire OnRemove hooks so user code can release external
     // resources (asset refs, GPU handles) deterministically. InvokeAllRemoveHooks
@@ -563,17 +559,7 @@ EntityHandle World::CreateEntity()
         CheckRemovalReentry();
         std::unique_lock lock(worldMutex);
 
-        if (!freeIndices.empty())
-        {
-            index = freeIndices.back();
-            freeIndices.pop_back();
-            entityMetadata[index].onFreeList = false;
-        }
-        else
-        {
-            index = static_cast<EntityIndex>(entityMetadata.size());
-            entityMetadata.emplace_back();
-        }
+        index = AcquireEntitySlot();
 
         auto& metadata = entityMetadata[index];
         metadata.version = NextIssuedVersion(index);
@@ -588,6 +574,20 @@ EntityHandle World::CreateEntity()
     return EntityHandle(index, version);
 }
 
+EntityIndex World::AcquireEntitySlot()
+{
+    while (!freeIndices.empty())
+    {
+        const EntityIndex index = freeIndices.back();
+        freeIndices.pop_back();
+        entityMetadata[index].onFreeList = false;
+        if (NextIssuedVersion(index) <= kEntityVersionMask)
+            return index;
+    }
+    entityMetadata.emplace_back();
+    return static_cast<EntityIndex>(entityMetadata.size() - 1);
+}
+
 EntityVersion World::NextIssuedVersion(EntityIndex index) const
 {
     EntityVersion issued = entityMetadata[index].version;
@@ -599,19 +599,7 @@ EntityVersion World::NextIssuedVersion(EntityIndex index) const
 EntityHandle World::CreateEntityUnsafe()
 {
     // This method assumes worldMutex is already held by the caller
-    EntityIndex index;
-
-    if (!freeIndices.empty())
-    {
-        index = freeIndices.back();
-        freeIndices.pop_back();
-        entityMetadata[index].onFreeList = false;
-    }
-    else
-    {
-        index = static_cast<EntityIndex>(entityMetadata.size());
-        entityMetadata.emplace_back();
-    }
+    const EntityIndex index = AcquireEntitySlot();
 
     auto& metadata = entityMetadata[index];
     metadata.version = NextIssuedVersion(index);
@@ -624,9 +612,7 @@ EntityHandle World::CreateEntityUnsafe()
     return EntityHandle(index, entityMetadata[index].version);
 }
 
-// Deferred: queues the destroy to the thread-local command buffer; falls back
-// to immediate execution when the buffer is full (unless structural-change
-// deferral is active, in which case the destroy is dropped with an error).
+// Queues the destroy for command playback.
 void World::DestroyEntity(EntityHandle entity)
 {
     if (IsDuplicateRemoval(entity))
@@ -635,16 +621,7 @@ void World::DestroyEntity(EntityHandle entity)
     Command cmd;
     cmd.type = Command::DESTROY_ENTITY;
     cmd.entity = entity;
-    if (!buffer.TryPush(std::move(cmd)))
-    {
-        if (m_DeferStructuralChanges)
-        {
-            Logger::Log::Error("[ECS] Command buffer full while deferral is active; destroy of entity {} dropped", entity.id);
-            return;
-        }
-
-        DestroyEntityImmediate(entity);
-    }
+    buffer.Push(std::move(cmd));
 }
 
 void World::DestroyEntityInternal(EntityHandle entity, bool preserveHandle)
@@ -1362,9 +1339,7 @@ void World::ProcessCommands()
 
     // Snapshot buffer pointers under a shared lock so a concurrent
     // GetCommandBuffer() allocation branch can't reallocate the vector and
-    // invalidate our iterator. CommandBuffer lifetimes are safe because
-    // destruction of the owning unique_ptrs only happens in Clear()/~World(),
-    // which are specified to run only when no other thread is active.
+    // invalidate our iterator. A registered buffer lives until world destruction.
     std::vector<CommandBuffer*> bufferSnapshot;
     {
         std::shared_lock readLock(worldMutex);
@@ -2197,12 +2172,6 @@ void World::Clear()
     // bumps the generation consumers key their full-reset on. OnRemove
     // hooks still fired per-entity above (HookParity carves out Clear).
     m_LifecycleEvents.SignalReset();
-
-    // Reset thread-local buffer mapping for this World on the caller's thread.
-    // Other threads' entries stay valid: their buffers were drained above but
-    // never destroyed (only ~World frees them), and uint64 WorldId keys are
-    // immune to address reuse.
-    tlBuffers.PerWorldBuffer.erase(m_WorldId);
 }
 
 // BATCH CREATION IMPLEMENTATIONS
@@ -2224,19 +2193,7 @@ std::vector<EntityHandle> World::CreateBatchHandle(size_t count)
 
     for (size_t i = 0; i < count; ++i)
     {
-        EntityIndex index;
-
-        if (!freeIndices.empty())
-        {
-            index = freeIndices.back();
-            freeIndices.pop_back();
-            entityMetadata[index].onFreeList = false;
-        }
-        else
-        {
-            index = static_cast<EntityIndex>(entityMetadata.size());
-            entityMetadata.emplace_back();
-        }
+        const EntityIndex index = AcquireEntitySlot();
 
         auto& metadata = entityMetadata[index];
         metadata.version = NextIssuedVersion(index);
@@ -2318,18 +2275,7 @@ EntityHandle World::CreateDirect()
     CheckRemovalReentry();
     std::unique_lock lock(worldMutex);
 
-    EntityIndex index;
-    if (!freeIndices.empty())
-    {
-        index = freeIndices.back();
-        freeIndices.pop_back();
-        entityMetadata[index].onFreeList = false;
-    }
-    else
-    {
-        index = static_cast<EntityIndex>(entityMetadata.size());
-        entityMetadata.emplace_back();
-    }
+    const EntityIndex index = AcquireEntitySlot();
 
     auto& metadata = entityMetadata[index];
     metadata.version = NextIssuedVersion(index);

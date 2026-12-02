@@ -1846,6 +1846,7 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     add_test(NAME EngineApplicationTickTests COMMAND $<TARGET_FILE:EngineApplicationTickTests>)
     if(TARGET GameEngine.Native)
         add_executable(EngineApplicationExitTests Tests/ApplicationExitTests.cpp)
+        target_include_directories(EngineApplicationExitTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests)
         target_link_libraries(EngineApplicationExitTests PRIVATE Engine GameEngine.Native GTest::gtest GTest::gtest_main)
         set_target_properties(EngineApplicationExitTests PROPERTIES
             CXX_STANDARD 20

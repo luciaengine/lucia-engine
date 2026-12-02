@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <deque>
 #include <optional>
 #include <shared_mutex>
 #include <span>
@@ -111,15 +112,28 @@ struct WorldConfig {
     size_t ArchetypePruningThreshold = 100;        // Prune after this many command processing cycles
 };
 
-// SPSC (single-producer, single-consumer) lock-free command ring buffer.
-// Each thread gets its own buffer via GetCommandBuffer() thread-local assignment.
-// Only one thread pushes; ProcessCommands on the main thread pops all buffers.
+// Single producer and single consumer. Each producer thread owns a ring.
+// Commands that exceed ring capacity spill into a queue until the consumer drains it.
 class CommandBuffer {
 private:
     size_t m_Mask; // capacity - 1; capacity is always a power of two
     std::unique_ptr<Command[]> m_Buffer;
     std::atomic<size_t> m_WritePos{0};
     std::atomic<size_t> m_ReadPos{0};
+    std::mutex m_OverflowMutex;
+    std::optional<std::deque<Command>> m_Overflow;
+    std::atomic<size_t> m_OverflowSize{0};
+
+    bool TryPopRing(Command& cmd)
+    {
+        const size_t currentRead = m_ReadPos.load(std::memory_order_relaxed);
+        if (currentRead == m_WritePos.load(std::memory_order_acquire))
+            return false;
+
+        cmd = std::move(m_Buffer[currentRead]);
+        m_ReadPos.store((currentRead + 1) & m_Mask, std::memory_order_release);
+        return true;
+    }
 
 public:
     // Capacity is rounded up to a power of two so ring index arithmetic is a
@@ -130,6 +144,9 @@ public:
 
     // Single-producer push: write data, then advance the write position (release).
     bool TryPush(Command&& cmd) {
+        if (m_OverflowSize.load(std::memory_order_acquire) != 0)
+            return false;
+
         size_t currentWrite = m_WritePos.load(std::memory_order_relaxed);
         size_t nextWrite = (currentWrite + 1) & m_Mask;
 
@@ -142,21 +159,44 @@ public:
         return true;
     }
 
-    // Single-consumer pop (only called from ProcessCommands on main thread).
-    bool TryPop(Command& cmd) {
-        size_t currentRead = m_ReadPos.load(std::memory_order_relaxed);
+    void Push(Command&& cmd)
+    {
+        if (TryPush(std::move(cmd)))
+            return;
 
-        if (currentRead == m_WritePos.load(std::memory_order_acquire)) {
-            return false; // Buffer empty
-        }
+        std::lock_guard lock(m_OverflowMutex);
+        if (TryPush(std::move(cmd)))
+            return;
 
-        cmd = std::move(m_Buffer[currentRead]);
-        m_ReadPos.store((currentRead + 1) & m_Mask, std::memory_order_release);
+        if (!m_Overflow)
+            m_Overflow.emplace();
+        m_Overflow->push_back(std::move(cmd));
+        m_OverflowSize.store(m_Overflow->size(), std::memory_order_release);
+    }
+
+    bool TryPop(Command& cmd)
+    {
+        if (TryPopRing(cmd))
+            return true;
+        if (m_OverflowSize.load(std::memory_order_acquire) == 0)
+            return false;
+
+        std::lock_guard lock(m_OverflowMutex);
+        // The producer could have filled the ring before publishing the spill.
+        if (TryPopRing(cmd))
+            return true;
+        if (!m_Overflow || m_Overflow->empty())
+            return false;
+
+        cmd = std::move(m_Overflow->front());
+        m_Overflow->pop_front();
+        m_OverflowSize.store(m_Overflow->size(), std::memory_order_release);
         return true;
     }
 
     bool IsEmpty() const {
-        return m_ReadPos.load(std::memory_order_acquire) == m_WritePos.load(std::memory_order_acquire);
+        return m_OverflowSize.load(std::memory_order_acquire) == 0 &&
+            m_ReadPos.load(std::memory_order_acquire) == m_WritePos.load(std::memory_order_acquire);
     }
 
     size_t GetSize() const {
@@ -164,7 +204,7 @@ public:
         size_t read = m_ReadPos.load(std::memory_order_acquire);
         // Positions are already wrapped to [0, capacity); unsigned subtraction
         // plus the mask yields the occupied count across the wrap.
-        return (write - read) & m_Mask;
+        return ((write - read) & m_Mask) + m_OverflowSize.load(std::memory_order_acquire);
     }
 
     size_t GetCapacity() const { return m_Mask + 1; }
@@ -663,8 +703,7 @@ public:
     template<typename... Components>
     void ReserveArchetypeCapacity(size_t count);
 
-    // Entity destruction (deferred; falls back to immediate when the command
-    // buffer is full and structural-change deferral is not active)
+    // Entity destruction is applied during command playback.
     void DestroyEntity(EntityHandle entity);
 
     // Immediate entity destruction
@@ -1302,8 +1341,7 @@ public:
     bool GetDeferStructuralChanges() const { return m_DeferStructuralChanges; }
 
     // Push a command directly into the thread-local command buffer.
-    // Returns true on success, false if the buffer is full.
-    // Unlike DestroyEntity, this never falls back to immediate execution.
+    // Returns false if the ring cannot accept a command without allocating.
     bool TryPushCommand(Command&& cmd)
     {
         return GetCommandBuffer().TryPush(std::move(cmd));
@@ -1454,6 +1492,10 @@ private:
     // each part of a run whose source rows are consecutive in one source chunk.
     void CopyGroupRows(const World& source, const ClonePlan& plan, uint32 group, Archetype& target,
                        const EntityRemap& remap);
+    // The slot the next entity takes: the last freed slot that still has a version to issue,
+    // else a new slot. A slot that issued every version an EntityHandle can hold stays dead and
+    // off the free list, so no handle of the run is issued twice. Caller holds worldMutex.
+    EntityIndex AcquireEntitySlot();
     // The version the next entity in `index` takes: one past the highest the slot issued in
     // this run of handles. Caller holds worldMutex.
     EntityVersion NextIssuedVersion(EntityIndex index) const;

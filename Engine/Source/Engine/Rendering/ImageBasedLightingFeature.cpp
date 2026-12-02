@@ -875,13 +875,8 @@ BufferHandle ImageBasedLightingFeature::UploadEnvData(IDevice* device, uint64_t 
     if (!device)
         return {};
 
-    // The device's frame index is a CHANGE TOKEN here, never the element: it reports a
-    // slot in [0, GetFramesInFlight()), a domain too narrow to name this ring's last
-    // element, so reducing its VALUE would collapse the rotation onto the device's
-    // pacing and strand that element unwritten and unbound. DeviceFrameCounter consumes
-    // the token and steps once per device frame; it is idempotent within a frame, so the
-    // gen node, each view's world pass, the ocean and the grass contributor all land on
-    // the same element instead of rotating several times inside one frame.
+    // Each observed device advance rotates one ring element. Every caller
+    // using the same token shares that element for the entire device frame.
     //
     // ORDERING. The write happens during graph declare/record, after BeginFrame waited
     // the fence for frame F - framesInFlight. Rotating one element per frame over R
@@ -894,7 +889,7 @@ BufferHandle ImageBasedLightingFeature::UploadEnvData(IDevice* device, uint64_t 
     //   R == IDevice::GetFrameRingDepth() (this ring: 5 against 3): the element's last
     //     reader retired two full frames before the write.
     const uint32_t slot = static_cast<uint32_t>(
-        m_EnvDataFrameCounter.Tick(device->GetFrameIndex()) % device->GetFrameRingDepth());
+        m_EnvDataFrameCounter.Tick(device->GetFrameAdvanceToken()) % device->GetFrameRingDepth());
     BufferHandle buf = m_EnvDataBuffer[slot];
     // Each world's values have their own ring. A second view/world (or a probe
     // capture using the sky-only ring) must not overwrite another pass's UBO.

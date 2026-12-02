@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <stdexcept>
 
 namespace GameEngine
 {
@@ -1765,12 +1766,20 @@ std::future<void> AssetManager::UnloadAssetAsync(const GUID& guid)
         return promise.get_future();
     }
 
-    // Start async unload
     auto promise = std::make_shared<std::promise<void>>();
     auto future = promise->get_future();
+    auto unload = m_JobSystem->Submit(AssetUnloadTask(guid, *this));
+    if (!unload.IsValid())
+    {
+        promise->set_exception(std::make_exception_ptr(std::runtime_error("Asset unload was not accepted")));
+        return future;
+    }
 
-    m_JobSystem->Submit(AssetUnloadTask(guid, *this));
-
+    unload.OnComplete([promise] { promise->set_value(); });
+    unload.OnFailure([promise](const String& error)
+    {
+        promise->set_exception(std::make_exception_ptr(std::runtime_error(error)));
+    });
     return future;
 }
 

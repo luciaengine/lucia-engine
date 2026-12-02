@@ -1,5 +1,6 @@
 #include "GenerationalVector/GenerationalManager.h"
-#include <algorithm>
+
+#include <stdexcept>
 
 namespace GenerationalVector {
 
@@ -20,12 +21,11 @@ void GenerationalManager::Destroy(Handle handle) {
     
     Handle::IndexType index = handle.Index();
     
-    // Mark as dead and increment generation
-    m_Generations[index].Alive = false;
-    ++m_Generations[index].Generation;
-    
-    // Add to free list
-    FreeSlot(index);
+    auto& slot = m_Generations[index];
+    slot.Alive = false;
+    if (++slot.Generation != Handle::kInvalidGeneration) {
+        m_FreeList.push_back(index);
+    }
     --m_AliveCount;
 }
 
@@ -56,29 +56,37 @@ void GenerationalManager::Reserve(size_t capacity) {
 }
 
 void GenerationalManager::Clear() {
-    m_Generations.clear();
+    for (Handle::IndexType index = 0; index < m_NextUnusedIndex; ++index) {
+        auto& slot = m_Generations[index];
+        if (slot.Alive) {
+            slot.Alive = false;
+            ++slot.Generation;
+        }
+    }
+    m_NextUnusedIndex = 0;
     m_FreeList.clear();
     m_AliveCount = 0;
 }
 
 Handle::IndexType GenerationalManager::AllocateSlot() {
-    Handle::IndexType index;
-    
     if (!m_FreeList.empty()) {
-        // Reuse a freed slot
-        index = m_FreeList.back();
+        const auto index = m_FreeList.back();
         m_FreeList.pop_back();
-    } else {
-        // Allocate a new slot
-        index = static_cast<Handle::IndexType>(m_Generations.size());
+        return index;
+    }
+
+    // A generation that wraps to zero retires the slot permanently.
+    while (m_NextUnusedIndex < m_Generations.size()
+           && m_Generations[m_NextUnusedIndex].Generation == Handle::kInvalidGeneration) {
+        ++m_NextUnusedIndex;
+    }
+    if (m_NextUnusedIndex == Handle::kInvalidIndex) {
+        throw std::length_error("GenerationalVector has no available slots");
+    }
+    if (m_NextUnusedIndex == m_Generations.size()) {
         m_Generations.emplace_back();
     }
-    
-    return index;
-}
-
-void GenerationalManager::FreeSlot(Handle::IndexType index) {
-    m_FreeList.push_back(index);
+    return m_NextUnusedIndex++;
 }
 
 } // namespace GenerationalVector

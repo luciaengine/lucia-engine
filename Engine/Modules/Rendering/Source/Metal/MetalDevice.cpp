@@ -1556,6 +1556,7 @@ void MetalDevice::SignalFrameCompletion()
     const uint32_t next = (m_FrameIndex.load(std::memory_order_relaxed) + 1) % kFramesInFlight;
     RecycleFrameSlot(next);
     m_FrameIndex.store(next, std::memory_order_relaxed);
+    m_FrameAdvanceToken.fetch_add(1, std::memory_order_relaxed);
 }
 
 void MetalDevice::RecycleFrameSlot(uint32_t slot)

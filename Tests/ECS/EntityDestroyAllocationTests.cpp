@@ -88,6 +88,32 @@ class EntityDestroyAllocation : public testing::Test
     }
 };
 
+TEST_F(EntityDestroyAllocation, ClearReusesTheCallingThreadsDeferredCommandBuffer)
+{
+    World world;
+    ASSERT_TRUE(world.TryPushCommand(Command::addComponent(EntityHandle{}, AllocationResource{})));
+    world.Clear();
+
+    const auto entity = world.CreateEntity();
+    bool queued = false;
+    bool allocationFailed = false;
+    FailEveryAllocation();
+    try
+    {
+        queued = world.TryPushCommand(Command::addComponent(entity, AllocationResource{}));
+    }
+    catch (const std::bad_alloc&)
+    {
+        allocationFailed = true;
+    }
+    AllowAllocations();
+
+    EXPECT_FALSE(allocationFailed);
+    ASSERT_TRUE(queued);
+    world.ProcessCommands();
+    EXPECT_TRUE(world.HasComponent<AllocationResource>(entity));
+}
+
 TEST_F(EntityDestroyAllocation, FreeSlotPreparationFailureLeavesOwnershipIntact)
 {
     World world;

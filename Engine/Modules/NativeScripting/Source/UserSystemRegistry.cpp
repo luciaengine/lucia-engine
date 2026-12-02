@@ -78,13 +78,13 @@ void ForEachSystem(const char* hook, Fn&& invoke)
                 }
                 catch (const std::exception& e)
                 {
-                    Logger::Log::Error("[NativeScripting] user system '{}' {} threw: {}", system->Name(), hook,
+                    Logger::Log::Error("[NativeScripting] user system '{}' {} threw: {}", systems[i].Name, hook,
                                        e.what());
                 }
                 catch (...)
                 {
                     Logger::Log::Error("[NativeScripting] user system '{}' {} threw a non-standard exception",
-                                       system->Name(), hook);
+                                       systems[i].Name, hook);
                 }
             });
 
@@ -92,7 +92,7 @@ void ForEachSystem(const char* hook, Fn&& invoke)
         {
             Logger::Log::Error("[NativeScripting] user system '{}' {} hard-faulted (access violation); "
                                "disabling it for this session — fix required",
-                               system->Name(), hook);
+                               systems[i].Name, hook);
             systems[i].System = nullptr; // the null-skip at the top of the loop drops it on later frames
         }
     }

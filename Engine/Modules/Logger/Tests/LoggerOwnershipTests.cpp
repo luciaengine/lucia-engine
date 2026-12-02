@@ -77,6 +77,37 @@ class LoggerOwnershipTestFixture : public ::testing::Test
     CaptureSink* Spy = nullptr;
 };
 
+TEST(LoggerStateLifetime, DestructionWakesAThreadEnteringTheQueueWait)
+{
+    using namespace std::chrono_literals;
+    std::promise<void> checkingQueue;
+    std::promise<void> destroyingState;
+    auto destructionStarted = destroyingState.get_future();
+    std::promise<bool> woke;
+    auto wakeResult = woke.get_future();
+    auto state = std::make_unique<Log::LoggerState>();
+    state->DrainRunning.store(true);
+    state->DrainThread = std::thread([logger = state.get(), &checkingQueue, &destructionStarted, &woke]
+    {
+        std::unique_lock queueLock(logger->QueueMutex);
+        checkingQueue.set_value();
+        destructionStarted.wait();
+
+        // Hold the window between reading the drain predicate and entering the wait.
+        // The stop must take QueueMutex so the notification reaches this wait.
+        const auto deadline = std::chrono::steady_clock::now() + 100ms;
+        while (logger->DrainRunning.load() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();
+        const auto status = logger->QueueCV.wait_for(queueLock, 1s);
+        woke.set_value(status == std::cv_status::no_timeout && !logger->DrainRunning.load());
+    });
+
+    checkingQueue.get_future().wait();
+    destroyingState.set_value();
+    state.reset();
+    EXPECT_TRUE(wakeResult.get());
+}
+
 TEST_F(LoggerOwnershipTestFixture, FormatterAndBorrowedDataAreConsumedBeforeReturn)
 {
     char text[] = "producer text";

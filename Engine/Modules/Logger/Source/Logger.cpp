@@ -169,20 +169,7 @@ void Log::Shutdown()
 {
     auto& state = GetState();
 
-    bool wasDraining = false;
-    {
-        std::lock_guard<std::mutex> qLock(state.QueueMutex);
-        wasDraining = state.DrainRunning.exchange(false, std::memory_order_release);
-    }
-    if (wasDraining)
-    {
-        state.QueueCV.notify_one();
-    }
-
-    if (state.DrainThread.joinable())
-    {
-        state.DrainThread.join();
-    }
+    state.StopDrainThread();
     // The drain thread is gone; clear its id so a later thread that recycles
     // the OS thread id doesn't take the drain-thread re-entrancy paths.
     state.DrainThreadId.store({}, std::memory_order_release);

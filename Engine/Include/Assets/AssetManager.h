@@ -702,11 +702,9 @@ public:
     /**
      * @brief Unload an asset by GUID, withdrawing its in-flight load first.
      * @param guid Asset GUID to unload
-     * @return Without a job system, a ready future: the unload ran on the
-     *         calling thread. With one, the unload runs as a worker task the
-     *         future is not tied to: the future is ready on return and get()
-     *         throws std::future_error (broken_promise), so waiting on it does
-     *         not wait for the unload.
+     * @return A future that becomes ready when the unload finishes. Without
+     *         a job system the unload runs on the calling thread. If the
+     *         worker task fails or is cancelled, get() throws.
      */
     std::future<void> UnloadAssetAsync(const GUID& guid);
 

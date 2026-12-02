@@ -3,11 +3,16 @@
 // what a game's exit means, and a call off the main thread or from a job is refused.
 #include "Core/Application.h"
 #include "Core/Engine.h"
+#include "ECS/Entity.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Scripting/ScriptingABI.h"
 #include "Scripting/ScriptsConfig.h"
+#include "ScopedCurrentPath.h"
+#include "TestTempDir.h"
 #include "scripting/Application.script.gen.h"
 
+#include <cstdint>
+#include <filesystem>
 #include <thread>
 
 #include <gtest/gtest.h>
@@ -84,6 +89,49 @@ protected:
 };
 
 } // namespace
+
+TEST_F(ApplicationExit, FailedAssetMountReleasesTheAssetsAndDisconnectsTheWorldFromThePool)
+{
+    namespace fs = std::filesystem;
+    const GameEngine::TestUtils::ScopedTempDir workspace(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("ge_initialize_rollback"));
+    const GameEngine::TestUtils::ScopedCurrentPath workingDirectory(workspace.Path());
+    auto config = Config();
+    config.WorkspaceDirectory = workspace.Path().string();
+    const auto invalidManifest = workspace.Path() / config.AssetDirectory / ".assetmanifest";
+    fs::create_directories(invalidManifest);
+
+    auto& engine = GameEngine::EngineCore::GetInstance();
+    auto* world = engine.EnsurePrimaryWorld();
+    ASSERT_NE(world, nullptr);
+    EXPECT_FALSE(engine.Initialize(config));
+    EXPECT_FALSE(engine.IsInitialized());
+    EXPECT_EQ(engine.TryGetAssetManager(), nullptr);
+    EXPECT_EQ(world->GetJobSystem(), nullptr);
+
+    // Reuse a world that was prepared before the failed startup.
+    fs::remove(invalidManifest);
+    ASSERT_TRUE(engine.Initialize(config));
+    EXPECT_EQ(engine.EnsurePrimaryWorld(), world);
+    EXPECT_EQ(world->GetJobSystem(), &engine.GetJobSystem());
+    engine.Shutdown();
+}
+
+TEST_F(ApplicationExit, StartupKeepsTheChannelPassedToTheStartupHook)
+{
+    auto& engine = GameEngine::EngineCore::GetInstance();
+    std::uintptr_t startupChannelAddress = 0;
+    engine.SetStartupJobsHook([&startupChannelAddress](JobSystem::JobChannel& channel)
+    {
+        startupChannelAddress = reinterpret_cast<std::uintptr_t>(&channel);
+    });
+
+    ExitRequestApplication application(Config());
+    ASSERT_TRUE(application.Initialize());
+    ASSERT_NE(startupChannelAddress, 0u);
+    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(&engine.GetStartupChannel()), startupChannelAddress);
+    application.Shutdown();
+}
 
 TEST_F(ApplicationExit, RequestPreservesTheExitCodeAndPreventsTheNextFrame)
 {

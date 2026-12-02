@@ -8,7 +8,7 @@
 //   - Each usage class gets its own FrameBufferAllocator with independent
 //     capacity, alignment, and buffer usage flags.
 //   - Usage classes are identified by a small enum (not open-ended hashing).
-//   - BeginFrame(frameIndex) resets all allocators for the current frame.
+//   - BeginFrame(frameToken) resets all allocators for the current frame.
 //   - Callers request a specific usage class and get Allocation results.
 //
 // This enforces the "no per-mesh SSBO" policy: all per-frame data of a given
@@ -182,16 +182,14 @@ class PerFrameWritePool
         m_Initialized = false;
     }
 
-    // Step every allocator to its next ring and reset it. Call once per frame
-    // before writing. `deviceFrameIndex` is a change token, not a ring index —
-    // every class owns more rings than the device's index can address
-    // (see FrameBufferAllocator::BeginFrame).
-    void BeginFrame(uint32_t deviceFrameIndex)
+    // Step the allocators before writing. The device token changes on each
+    // device frame advance, even when the pacing slot wraps.
+    void BeginFrame(uint32_t deviceFrameToken)
     {
         for (auto& alloc : m_Allocators)
         {
             if (alloc.IsInitialized())
-                alloc.BeginFrame(deviceFrameIndex);
+                alloc.BeginFrame(deviceFrameToken);
         }
     }
 

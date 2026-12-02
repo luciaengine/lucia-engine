@@ -33,32 +33,11 @@ namespace
 // granularity, and m_ShouldStop is rechecked at least this often.
 constexpr uint32 kWatchLoopSliceMs = 50;
 
-// Build artifacts that can appear next to watched assets: the editor's own .pdb
-// and .ilk, and the .tmp siblings of atomic saves. Compared without case, because
-// ReplaceFile-style saves (Photoshop, Office) write "name~RFxxxx.TMP".
-constexpr std::string_view kBuildExtensions[] = {
-    ".tmp", ".pdb", ".ilk", ".exp", ".obj", ".lib", ".exe", ".dll",
-};
-
-// Directories of build artifacts and caches, matched anywhere in the path under
-// the watch root. A change in them does not trigger a hot reload.
+// These directories hold tool internals or derived data under a watch root.
 constexpr std::string_view kExcludedDirectories[] = {
-    "/obj/",           // .NET build intermediate files
-    "/bin/",           // .NET build output files
-    "/.vs/",           // Visual Studio files
-    "/.vscode/",       // VS Code files
-    "/node_modules/",  // Node.js dependencies
-    "/.git/",          // Git repository files
-    "/.Cache/",        // Engine/Editor derived caches (AssetDbCache.sqlite, shader cache, etc.)
-    "/.Editor/",       // Editor derived cache (thumbnails, layout, etc.)
-    "/__pycache__/",   // Python bytecode cache (common inside scripts/venv)
-    "/site-packages/", // Python venv packages (can be huge; never engine assets)
-    "/.venv/",         // Python virtualenv (common naming)
-    "/venv/",          // Python virtualenv (common naming)
-    "/__MACOSX/",      // macOS archive metadata folder
-    "/build/",         // CMake build directory (relative to watch dir)
-    "/Debug/",         // Debug build artifacts
-    "/Release/"        // Release build artifacts
+    "/obj/", "/CMakeFiles/", "/.vs/", "/.vscode/", "/node_modules/", "/.git/",
+    "/.Cache/", "/.Editor/", "/__pycache__/", "/site-packages/", "/.venv/",
+    "/venv/", "/__MACOSX/"
 };
 
 // The last write time of a file. Every snapshot entry takes its time from here, so a scan and an
@@ -389,13 +368,10 @@ bool FileWatcher::IsWatchedFileName(std::string_view fileName) const
     if (!fileName.empty() && fileName.front() == '.')
         return false;
 
-    // A build-artifact intermediate that passes takes the identity of the asset it replaces.
+    // Atomic saves use a .tmp sibling before publishing the finished file.
     const std::string_view extension = FileNameExtension(fileName);
-    for (const std::string_view buildExtension : kBuildExtensions)
-    {
-        if (EqualsIgnoreCase(extension, buildExtension))
-            return false;
-    }
+    if (EqualsIgnoreCase(extension, ".tmp"))
+        return false;
 
     std::lock_guard<std::mutex> lock(m_Mutex);
     // With no filters, every file is watched.
