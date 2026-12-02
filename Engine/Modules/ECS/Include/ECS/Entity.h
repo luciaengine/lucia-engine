@@ -361,6 +361,17 @@ private:
     // Bumped by every structural change. Caches keyed on it (CachedQuery,
     // RelationIndex, extraction and editor caches) rebuild when it moves.
     std::atomic<std::size_t> structuralChangeVersion{0};
+    std::atomic<std::size_t> m_NonActivityStructureVersion{0};
+
+    void AdvanceStructureVersion(bool activityOnly = false,
+                                 std::memory_order order = std::memory_order_relaxed)
+    {
+        structuralChangeVersion.fetch_add(1, order);
+        if (!activityOnly)
+            m_NonActivityStructureVersion.fetch_add(1, order);
+    }
+
+    static bool IsEntityActivityComponent(ComponentTypeId componentType);
 
     // Change-signaling write-grant counter (ECS/ChangeFilter.h) — the DOTS
     // GlobalSystemVersion analogue. uint64 (design C8): per-access increment
@@ -1050,6 +1061,13 @@ public:
 
     // Query cache invalidation tracking (public for scripting ABI utilities)
     std::size_t GetStructuralChangeVersion() const { return structuralChangeVersion.load(std::memory_order_relaxed); }
+
+    /// Structure version for consumers that handle entity activity separately.
+    /// Changes to Disabled and DisabledInHierarchy alone leave this version unchanged.
+    std::size_t GetStructureVersionIgnoringEntityActivity() const
+    {
+        return m_NonActivityStructureVersion.load(std::memory_order_relaxed);
+    }
 
     // ------------------------------------------------------------------
     // Change-signaling write-grant versions (ECS/ChangeFilter.h).
