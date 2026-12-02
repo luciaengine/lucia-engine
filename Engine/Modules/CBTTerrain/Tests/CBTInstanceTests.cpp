@@ -309,22 +309,18 @@ TEST_F(CBTInstanceTest, VertexEvalProducesConformingLebGeometry)
     EXPECT_FALSE(contains(c4, 1.0f, 0.0f)) << "children are not distinct (identical matrices?)";
 }
 
-// The C3 indexed-indirect draw resources are filled once by InitializeRoots: the
-// identity index buffer must read index[i] == i (so gl_VertexIndex walks the run)
-// and the draw-count buffer must hold exactly 1 (draw the single ALL record).
-TEST_F(CBTInstanceTest, DrawResourcesFilledIdentityIndexAndCount)
+// InitializeRoots fills the identity index buffer so gl_VertexIndex walks the run.
+TEST_F(CBTInstanceTest, DrawIndexBufferContainsSequentialIndices)
 {
     CBTInstance instance;
     ASSERT_TRUE(instance.Initialize(*m_Device, m_KernelSet));
     ASSERT_TRUE(instance.InitializeRoots());
 
     const BufferHandle ib = instance.GetResources().GetIdentityIndexBuffer();
-    const BufferHandle count = instance.GetResources().GetDrawCountBuffer();
     ASSERT_TRUE(ib.IsValid());
-    ASSERT_TRUE(count.IsValid());
 
-    constexpr uint32_t kProbe = 8u; // first 8 index entries, then the count word
-    const size_t bytes = static_cast<size_t>(kProbe + 1u) * sizeof(uint32_t);
+    constexpr uint32_t kProbe = 8u;
+    const size_t bytes = kProbe * sizeof(uint32_t);
     const BufferHandle readback = m_Device->CreateReadbackBuffer(bytes, "CBT.Test.DrawReadback");
     ASSERT_TRUE(readback.IsValid());
 
@@ -332,11 +328,7 @@ TEST_F(CBTInstanceTest, DrawResourcesFilledIdentityIndexAndCount)
     cl->Begin();
     cl->Barrier(ResourceBarrier::CreateBufferBarrier(ib, ResourceState::IndexBuffer,
                                                      ResourceState::CopySource));
-    cl->Barrier(ResourceBarrier::CreateBufferBarrier(count, ResourceState::IndirectArgs,
-                                                     ResourceState::CopySource));
-    cl->CopyBuffer(ib, readback, static_cast<size_t>(kProbe) * sizeof(uint32_t), 0, 0);
-    cl->CopyBuffer(count, readback, sizeof(uint32_t), 0,
-                   static_cast<size_t>(kProbe) * sizeof(uint32_t));
+    cl->CopyBuffer(ib, readback, bytes, 0, 0);
     cl->End();
     std::vector<CommandList*> lists{cl.get()};
     m_Device->ExecuteCommandLists(lists);
@@ -347,7 +339,6 @@ TEST_F(CBTInstanceTest, DrawResourcesFilledIdentityIndexAndCount)
     const uint32_t* words = static_cast<const uint32_t*>(mapped);
     for (uint32_t i = 0; i < kProbe; ++i)
         EXPECT_EQ(words[i], i) << "identity index buffer entry " << i << " != i";
-    EXPECT_EQ(words[kProbe], kDrawCountValue) << "draw-count buffer != 1";
     m_Device->UnmapBuffer(readback);
     m_Device->DestroyBuffer(readback);
 }

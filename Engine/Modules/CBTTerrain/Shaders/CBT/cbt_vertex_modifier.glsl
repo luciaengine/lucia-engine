@@ -4,7 +4,7 @@
 // CUSTOM_VERTEX_SHADER). There is NO vertex buffer: geometry is decoded entirely
 // from the CBT SSBOs the compute update wrote this frame.
 //
-// Draw contract (plan §8 C3/C6): the camera forward pass issues DrawIndexedIndirectCount
+// Draw contract (plan §8 C3/C6): the camera forward pass issues an indexed indirect draw
 // over the VISIBLE bisector stream (Classify frustum-culls into it) with an identity
 // index buffer, so gl_VertexIndex walks 0..(3*visibleBisectors-1). Each run of three
 // consecutive vertex ids is one bisector triangle:

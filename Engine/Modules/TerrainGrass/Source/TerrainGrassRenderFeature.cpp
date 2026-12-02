@@ -586,8 +586,7 @@ public:
             passKeywords = *kw;
 
         const auto argsBuffer = m_Feature.GetIndirectArgsBuffer(ctx.ViewId, ctx.FrameIndex);
-        const auto countBuffer = m_Feature.GetIndirectCountBuffer(ctx.ViewId, ctx.FrameIndex);
-        if (!argsBuffer.IsValid() || !countBuffer.IsValid())
+        if (!argsBuffer.IsValid())
             return;
 
         // The camera-prepass head this mode's draws carry (GrassPrepassHead), with its pipeline once the
@@ -668,11 +667,11 @@ public:
             cmd.VertexOffset = lodMesh.VertexOffset;
             cmd.UseIndirect = true;
             cmd.IndirectCommandBuffer = argsBuffer;
-            cmd.IndirectCountBuffer = countBuffer;
+            // Each LOD has one record. Placement writes its instance count.
+            cmd.FixedIndirectCount = true;
             cmd.IndirectMaxDrawCount = 1;
             cmd.IndirectStride = sizeof(GrassIndirectDrawGPU);
             cmd.IndirectCommandOffset = static_cast<size_t>(lod) * sizeof(GrassIndirectDrawGPU);
-            cmd.IndirectCountOffset = 0;
             cmd.Bindings = drawBindings;
 
             // The head draws the same LOD record over the same instance pool and bindings, so it places every
@@ -835,15 +834,6 @@ Rendering::BufferHandle TerrainGrassRenderFeature::GetIndirectArgsBuffer(Renderi
     if (it == m_PlacementScratch.end())
         return {};
     return it->second.Frames[frameIndex].IndirectArgs;
-}
-
-Rendering::BufferHandle TerrainGrassRenderFeature::GetIndirectCountBuffer(Rendering::ViewId viewId,
-                                                                          uint32 frameIndex) const
-{
-    auto it = m_PlacementScratch.find(viewId);
-    if (it == m_PlacementScratch.end())
-        return {};
-    return it->second.Frames[frameIndex].IndirectCount;
 }
 
 uint32 TerrainGrassRenderFeature::GetInstanceCapacity(Rendering::ViewId viewId, uint32 frameIndex) const
@@ -1078,8 +1068,7 @@ TerrainGrassRenderFeature::PlacementBuffers* TerrainGrassRenderFeature::EnsurePl
 
     auto& buffers = m_PlacementScratch[viewId].Frames[frameIndex];
     if (buffers.Instances.IsValid() && buffers.IndirectArgs.IsValid() &&
-        buffers.IndirectCount.IsValid() && buffers.PlaceParamsUBO.IsValid() &&
-        buffers.DrawParamsUBO.IsValid())
+        buffers.PlaceParamsUBO.IsValid() && buffers.DrawParamsUBO.IsValid())
     {
         return &buffers;
     }
@@ -1087,7 +1076,6 @@ TerrainGrassRenderFeature::PlacementBuffers* TerrainGrassRenderFeature::EnsurePl
     // Defer-destroy: the outgoing buffers may still be read by the GPU on a frame in flight.
     DeferBufferDestroy(buffers.Instances);
     DeferBufferDestroy(buffers.IndirectArgs);
-    DeferBufferDestroy(buffers.IndirectCount);
     DeferBufferDestroy(buffers.PlaceParamsUBO);
     DeferBufferDestroy(buffers.DrawParamsUBO);
     DeferBufferDestroy(buffers.CellPlan);
@@ -1120,14 +1108,6 @@ TerrainGrassRenderFeature::PlacementBuffers* TerrainGrassRenderFeature::EnsurePl
     argsDesc.debugName = "TerrainGrass_IndirectArgs";
     buffers.IndirectArgs = m_Device->CreateBuffer(argsDesc);
 
-    Rendering::BufferDesc countDesc{};
-    countDesc.size = sizeof(uint32);
-    countDesc.usage = static_cast<uint32>(Rendering::BufferUsage::Indirect)
-        | static_cast<uint32>(Rendering::BufferUsage::TransferDst);
-    countDesc.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
-    countDesc.debugName = "TerrainGrass_IndirectCount";
-    buffers.IndirectCount = m_Device->CreateBuffer(countDesc);
-
     Rendering::BufferDesc cellPlanDesc{};
     // Sized to the LARGEST window rather than to this frame's plan: the fit changes the cell span
     // whenever the author edits density or range, and a buffer that resized with it would retire
@@ -1158,10 +1138,10 @@ TerrainGrassRenderFeature::PlacementBuffers* TerrainGrassRenderFeature::EnsurePl
     }
 
     if (!buffers.Instances.IsValid() || !buffers.IndirectArgs.IsValid() ||
-        !buffers.IndirectCount.IsValid() || !buffers.PlaceParamsUBO.IsValid() ||
+        !buffers.PlaceParamsUBO.IsValid() ||
         !buffers.DrawParamsUBO.IsValid() || !buffers.CellPlan.IsValid())
     {
-        for (auto handle : {buffers.Instances, buffers.IndirectArgs, buffers.IndirectCount,
+        for (auto handle : {buffers.Instances, buffers.IndirectArgs,
                             buffers.PlaceParamsUBO, buffers.DrawParamsUBO, buffers.CellPlan})
         {
             if (handle.IsValid())
@@ -1205,8 +1185,6 @@ void TerrainGrassRenderFeature::EnsureIndirectConstants(Rendering::CommandList& 
     // the device-local allocation happened to contain.
     cmd.FillBuffer(buffers.IndirectArgs, offsetof(GrassIndirectBlockGPU, _Pad),
                    sizeof(GrassIndirectBlockGPU::_Pad), 0u);
-    // Each LOD's draw reads its command count from here, and a record is exactly one command.
-    cmd.FillBuffer(buffers.IndirectCount, 0, sizeof(uint32), 1u);
 
     buffers.SeededConstants = constants;
 }
@@ -1241,8 +1219,8 @@ bool TerrainGrassRenderFeature::EnsurePlacementBuffersForViewRG(
         return false;
     }
     return buffers->Instances.IsValid() && buffers->IndirectArgs.IsValid() &&
-           buffers->IndirectCount.IsValid() && buffers->PlaceParamsUBO.IsValid() &&
-           buffers->DrawParamsUBO.IsValid() && buffers->CellPlan.IsValid();
+           buffers->PlaceParamsUBO.IsValid() && buffers->DrawParamsUBO.IsValid() &&
+           buffers->CellPlan.IsValid();
 }
 
 bool TerrainGrassRenderFeature::ResolvePlaceParams(

@@ -608,7 +608,6 @@ constexpr uint32_t DrawStreamWordOffset(uint32_t stream) { return stream * kDraw
 // -> bisector slot via IndicesAll. Plan §8 C3, open-question #2.
 inline constexpr uint32_t kIndirectDrawStrideBytes = kDrawStreamStride * 4u; // 20 = sizeof(VkDrawIndexedIndirectCommand)
 inline constexpr uint32_t kDrawStreamAllByteOffset = kDrawStreamAll * kIndirectDrawStrideBytes; // 0
-inline constexpr uint32_t kDrawCountValue = 1u;        // one indirect draw command
 constexpr uint32_t IdentityIndexCount(uint32_t p) { return 3u * p; } // 3 indices per bisector triangle
 
 // Validation SSBO: the debug validation kernels write independent error counters

@@ -67,13 +67,8 @@ class CBTResources
     // bound debug readbacks against the source.
     uint64_t GetBufferByteSize(CBTBinding binding) const;
 
-    // C3 indexed-indirect draw resources (not part of the kernel descriptor set —
-    // consumed only by the graphics DrawIndexedIndirectCount). The identity index
-    // buffer (index[i] = i, 3*P u32) makes gl_VertexIndex walk 0..indexCount-1; the
-    // draw-count buffer holds the single-command count (1). Both are filled once by
-    // CBTInstance::InitializeRoots and never rewritten. See CBTLayout.h §draw.
+    // InitializeRoots fills the identity index buffer once so gl_VertexIndex walks 0..indexCount-1.
     Rendering::BufferHandle GetIdentityIndexBuffer() const { return m_IdentityIndexBuffer; }
-    Rendering::BufferHandle GetDrawCountBuffer() const { return m_DrawCountBuffer; }
 
     // Host-visible readback buffer (large enough for the indirect-draw records
     // and validation counters copied for debug asserts).
@@ -217,7 +212,6 @@ class CBTResources
     uint32_t m_PoolSize = 0;
     std::array<Rendering::BufferHandle, kCBTBindingCount> m_Buffers{};
     Rendering::BufferHandle m_IdentityIndexBuffer{};
-    Rendering::BufferHandle m_DrawCountBuffer{};
     Rendering::BufferHandle m_FrameParams{};       // UBO ring (binding 14)
     Rendering::BufferHandle m_SurfaceParams{};     // host-visible ring, graphics set 2 (plan §planet-shading)
     Rendering::TextureHandle m_DefaultHeight{};    // 1x1 flat fallback heightmap

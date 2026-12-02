@@ -1513,7 +1513,8 @@ void VulkanCommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCo
     }
 }
 
-void VulkanCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride)
+void VulkanCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride,
+                                          size_t commandBufferOffset)
 {
     if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording)
     {
@@ -1525,7 +1526,8 @@ void VulkanCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t
     {
         ApplyRasterState();
         MaybeCaptureDescriptorState();
-        RecordIndirectDraws(vkCmdDrawIndexedIndirect, m_CommandBuffer, vkBuffer, 0, drawCount, stride,
+        RecordIndirectDraws(vkCmdDrawIndexedIndirect, m_CommandBuffer, vkBuffer, commandBufferOffset,
+                            drawCount, stride,
                             m_Device->GetIndirectDrawBatchLimit());
     }
 }

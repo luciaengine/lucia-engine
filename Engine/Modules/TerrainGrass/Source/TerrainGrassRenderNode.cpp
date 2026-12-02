@@ -148,22 +148,18 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
         return;
     const auto instancesBuf = grass.GetInstanceBuffer(viewId, frameIndex);
     const auto argsBuf = grass.GetIndirectArgsBuffer(viewId, frameIndex);
-    const auto countBuf = grass.GetIndirectCountBuffer(viewId, frameIndex);
-    if (!instancesBuf.IsValid() || !argsBuf.IsValid() || !countBuf.IsValid())
+    if (!instancesBuf.IsValid() || !argsBuf.IsValid())
         return;
 
     // Placement runs on the GRAPHICS queue this slice: the heightmap dependency
     // it samples is bindless/undeclared, so async compute is a post-parity
     // redesign. Imports auto-external (survive cull, no PreventCulling); the exec
     // clears only the counts the compute accumulates, seeds the CPU-owned draw
-    // fields once per buffer slot, and carries its own internal barriers (the
-    // MoltenVK indirect-count contract).
+    // fields once per buffer slot, and carries its own internal barriers.
     const std::string instancesName = "TerrainGrass.Instances.View" + std::to_string(static_cast<uint32>(viewId));
     const std::string argsName = "TerrainGrass.IndirectArgs.View" + std::to_string(static_cast<uint32>(viewId));
-    const std::string countName = "TerrainGrass.IndirectCount.View" + std::to_string(static_cast<uint32>(viewId));
     const RenderGraph::RGBuffer instancesRG = d.Frame.ImportExternalBuffer(instancesName.c_str(), instancesBuf);
     const RenderGraph::RGBuffer argsRG = d.Frame.ImportExternalBuffer(argsName.c_str(), argsBuf);
-    const RenderGraph::RGBuffer countRG = d.Frame.ImportExternalBuffer(countName.c_str(), countBuf);
 
     // Idle elision: when every input the placement kernels read is byte-identical to the last time
     // THIS (view, frame slot) was visited, the buffers imported above already hold exactly what a
@@ -179,7 +175,6 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
             {
                 p.Write(instancesRG, RenderGraph::RGBufferWrite::Storage);
                 p.Write(argsRG, RenderGraph::RGBufferWrite::Storage);
-                p.Write(countRG, RenderGraph::RGBufferWrite::Storage);
             },
             [grassPtr = &grass, rsPtr = &rs, terrainFeature, viewId,
              frameIndex](RenderGraph::RGContext& ctx)

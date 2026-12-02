@@ -543,7 +543,8 @@ namespace Rendering {
         }
     }
 
-    void D3D12CommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride) {
+    void D3D12CommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride,
+                                          size_t /*commandBufferOffset*/) {
         std::cout << "D3D12CommandList: DrawIndexedIndirect " << drawCount << " draws from buffer " << commandBuffer << std::endl;
 
         if (m_IsRecording && m_CommandList) {

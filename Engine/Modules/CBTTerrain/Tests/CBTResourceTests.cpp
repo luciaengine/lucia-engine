@@ -34,7 +34,6 @@ TEST(CBTResources, AllocatesAllBuffersAndWritesDescriptorSet)
     EXPECT_TRUE(resources.GetDescriptorSet().IsValid());
     EXPECT_TRUE(resources.GetReadbackBuffer().IsValid());
     EXPECT_TRUE(resources.GetIdentityIndexBuffer().IsValid());
-    EXPECT_TRUE(resources.GetDrawCountBuffer().IsValid());
     // C4 params UBO + default height source (bindings 14/15).
     EXPECT_TRUE(resources.GetFrameParamsBuffer().IsValid());
     EXPECT_TRUE(resources.GetDefaultHeightTexture().IsValid());
@@ -102,7 +101,6 @@ TEST(CBTResources, ReprovisionAfterDeviceRebuildIsDeviceFreeAndLeavesNotReady)
         EXPECT_FALSE(resources.GetBuffer(static_cast<CBTBinding>(i)).IsValid()) << "binding " << i;
     EXPECT_FALSE(resources.GetDescriptorSet().IsValid());
     EXPECT_FALSE(resources.GetIdentityIndexBuffer().IsValid());
-    EXPECT_FALSE(resources.GetDrawCountBuffer().IsValid());
     EXPECT_FALSE(resources.GetFrameParamsBuffer().IsValid());
     EXPECT_FALSE(resources.GetSurfaceParamsBuffer().IsValid());
     EXPECT_FALSE(resources.GetAtlasRowsBuffer().IsValid());

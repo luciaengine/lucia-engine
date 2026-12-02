@@ -959,7 +959,7 @@ bool CBTRenderFeature::BuildDrawCommand(RenderServices& rs, ViewId /*viewId*/,
 
     // Env-gated (GE_CBT_DESC_DEBUG) diagnostic: dump every set-2 handle the binder
     // resolves for this draw (by reflected name), plus the indirect buffer + the
-    // visible-record byte offset the DrawIndexedIndirectCount reads. A device-lost
+    // visible-record byte offset the indirect draw reads. A device-lost
     // repro then shows whether a set-2 handle went 0/stale (unresolved -> the binder's
     // own "set=2 binding=N not resolvable" warning fires; grep for it), whether the
     // per-frame params handle churns (a cycling handle on the fragile per-draw-SSBO
@@ -971,10 +971,10 @@ bool CBTRenderFeature::BuildDrawCommand(RenderServices& rs, ViewId /*viewId*/,
     {
         Logger::Log::Info("CBT.DrawBindings basePipe=0x{:x} set2[gIdxVis]=0x{:x} set2[gVertex]=0x{:x} "
                           "set2[TerrainParamsBuffer]=0x{:x} paramsRange={} identityIB=0x{:x} "
-                          "countBuf=0x{:x} indirectBuf=0x{:x} visibleRecordOffset={} meta={}",
+                          "indirectBuf=0x{:x} visibleRecordOffset={} meta={}",
                           pipeId.Value, m_DrawBuffers[0].Buffer.id, m_DrawBuffers[1].Buffer.id,
                           m_DrawBuffers[2].Buffer.id, m_DrawBuffers[2].Range,
-                          res.GetIdentityIndexBuffer().id, res.GetDrawCountBuffer().id,
+                          res.GetIdentityIndexBuffer().id,
                           res.GetBuffer(CBTBinding::IndirectDraw).id,
                           static_cast<uint32_t>(kDrawStreamVisible) * kIndirectDrawStrideBytes,
                           static_cast<const void*>(m_Material->GetShaderMeta().get()));
@@ -989,13 +989,13 @@ bool CBTRenderFeature::BuildDrawCommand(RenderServices& rs, ViewId /*viewId*/,
     outCmd.Material = m_Material;
     outCmd.VertexFlags = VertexAttributeFlags::None;
     outCmd.PassKeywords = passKeywords;
-    // No vertex buffer (customVertexShader); an identity index buffer so the
-    // DrawIndexedIndirectCount path walks gl_VertexIndex 0..indexCount-1.
+    // The identity index buffer makes gl_VertexIndex walk 0..indexCount-1.
+    // The GPU controls the index count in the single visible record.
     outCmd.Geometry.AltGeom = {BufferHandle{}, res.GetIdentityIndexBuffer(), IndexType::Uint32};
     outCmd.UseIndirect = true;
     outCmd.IndirectCommandBuffer = res.GetBuffer(CBTBinding::IndirectDraw);
-    outCmd.IndirectCountBuffer = res.GetDrawCountBuffer();
-    outCmd.IndirectMaxDrawCount = kDrawCountValue; // 1
+    outCmd.FixedIndirectCount = true;
+    outCmd.IndirectMaxDrawCount = 1;
     outCmd.IndirectStride = kIndirectDrawStrideBytes; // 20 = VkDrawIndexedIndirectCommand
     // Draw the VISIBLE-stream record (Classify frustum-culls into it); its indexCount
     // is bounded by PrepareBisectorIndirect's clamp (3*POOL), same as the ALL record,

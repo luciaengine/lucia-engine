@@ -3446,6 +3446,51 @@ TEST(MetalCommandList, DrawIndexedIndirectCountDrawsEachRecordWithItsOwnArgument
     device->Shutdown();
 }
 
+TEST(MetalCommandList, FixedIndexedIndirectDrawUsesTheRecordOffset)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+    {
+        GTEST_SKIP() << "Metal backend unavailable";
+    }
+
+    const DrawRecord records[] = {
+        {kQuadIndexCount, 1, 0, 0, 0},
+        {kQuadIndexCount, 1, 0, static_cast<int32_t>(4 * kQuadVertexCount), 0},
+    };
+    const uint32_t indices[kQuadIndexCount] = {0, 1, 2, 1, 3, 2};
+    const BufferHandle arguments = CreateBufferWithData(
+        *device, static_cast<uint32_t>(BufferUsage::Indirect), records, sizeof(records));
+    const BufferHandle indexBuffer = CreateBufferWithData(
+        *device, static_cast<uint32_t>(BufferUsage::Index), indices, sizeof(indices));
+    const PipelineHandle pipeline = CreateCellQuadPipeline(*device, TextureFormat::BGRA8_UNORM, /*additive=*/false);
+    const TextureHandle target = CreateCellTarget(*device, TextureFormat::BGRA8_UNORM);
+    const BufferHandle readback = CreateCellReadback(*device, 4);
+    ASSERT_TRUE(arguments.IsValid());
+    ASSERT_TRUE(indexBuffer.IsValid());
+    ASSERT_TRUE(pipeline.IsValid());
+    ASSERT_TRUE(target.IsValid());
+    ASSERT_TRUE(readback.IsValid());
+
+    auto commands = device->CreateCommandList(IDevice::QueueType::Graphics);
+    commands->Begin();
+    BeginCellPass(*commands, target, pipeline, indexBuffer, IndexType::Uint32);
+    commands->DrawIndexedIndirect(arguments, 1, sizeof(DrawRecord), sizeof(DrawRecord));
+    commands->EndRenderPass();
+    commands->CopyTextureToBuffer(target, readback, kCellTargetDim, kCellTargetDim);
+    commands->End();
+    device->ExecuteCommandLists({commands.get()});
+    device->WaitForIdle();
+
+    EXPECT_EQ(ReadLitCells(*device, readback), (std::vector<uint32_t>{4u}));
+
+    device->DestroyBuffer(readback);
+    device->DestroyTexture(target);
+    device->DestroyBuffer(indexBuffer);
+    device->DestroyBuffer(arguments);
+    device->Shutdown();
+}
+
 // A call whose maxDrawCount spans several indirect command pages still draws
 // exactly min(count, maxDrawCount) records, each once: record i adds 1.0 to
 // cell i % 16, so every cell must hold exactly its share of the count.
