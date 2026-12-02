@@ -892,7 +892,19 @@ MTL::Function* MetalDevice::NewStageFunction(const std::vector<uint8_t>& source,
     NS::Error* error = nullptr;
     MTL::CompileOptions* compileOptions = MakeMetalCompileOptions(stage);
     const auto libraryStart = std::chrono::steady_clock::now();
-    MTL::Library* library = m_Device->newLibrary(MakeNSString(msl), compileOptions, &error);
+    NS::String* sourceString = MakeNSString(msl);
+    MTL::Library* library = m_Device->newLibrary(sourceString, compileOptions, &error);
+#if defined(GE_PLATFORM_IOS)
+    if (library == nullptr && stage == MetalShaderStage::Fragment && !m_Capabilities.supportsBindlessResources)
+    {
+        // Older iOS compilers can fail optimizing large compatibility fragments.
+        // Retry with size optimization while preserving source and math settings.
+        compileOptions->setOptimizationLevel(MTL::LibraryOptimizationLevelSize);
+        library = m_Device->newLibrary(sourceString, compileOptions, &error);
+        if (library != nullptr)
+            Logger::Log::Info("MetalDevice: compiled '{}' with size optimization after a compiler failure", debugName);
+    }
+#endif
     timing.LibraryMs += msSince(libraryStart);
     compileOptions->release();
     m_CompiledStageCount.fetch_add(1, std::memory_order_relaxed);
