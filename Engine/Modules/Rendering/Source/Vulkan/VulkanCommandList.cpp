@@ -35,6 +35,43 @@ VkFormat GetVulkanFormat(TextureFormat format);
 
 namespace
 {
+// Vulkan expresses pitches in texels, including for formats stored in 4x4 blocks.
+bool SetBufferCopyPitches(VkBufferImageCopy& region, TextureFormat format, uint32_t width, uint32_t height,
+                          size_t rowPitch, size_t slicePitch)
+{
+    if (rowPitch == 0 && slicePitch == 0)
+        return true;
+    // Buffer/image copies of combined depth-stencil textures select the depth aspect.
+    if (format == TextureFormat::D32_SFLOAT_S8_UINT)
+        format = TextureFormat::D32_FLOAT;
+    const TightCopyRows tight = ComputeTightCopyRows(format, width, height);
+    const uint32_t blockBytes = BytesPerBlock(format);
+    const uint32_t unitBytes = blockBytes ? blockBytes : BytesPerPixel(format);
+    const uint32_t unitTexels = blockBytes ? kBlockCompressedBlockDim : 1;
+    const size_t effectiveRow = rowPitch ? rowPitch : tight.RowBytes;
+    if (!unitBytes || !effectiveRow || effectiveRow < tight.RowBytes || effectiveRow % unitBytes ||
+        effectiveRow / unitBytes > UINT32_MAX / unitTexels)
+    {
+        Logger::Log::Error("Vulkan texture copy: row pitch {} cannot represent a {}-texel row of format {}",
+                           rowPitch, width, static_cast<uint32_t>(format));
+        return false;
+    }
+    if (rowPitch)
+        region.bufferRowLength = static_cast<uint32_t>(rowPitch / unitBytes) * unitTexels;
+    if (slicePitch)
+    {
+        const size_t rows = slicePitch / effectiveRow;
+        if (slicePitch % effectiveRow || rows < tight.RowCount || rows > UINT32_MAX / unitTexels)
+        {
+            Logger::Log::Error("Vulkan texture copy: slice pitch {} cannot represent {} texel rows at row pitch {}",
+                               slicePitch, height, effectiveRow);
+            return false;
+        }
+        region.bufferImageHeight = static_cast<uint32_t>(rows) * unitTexels;
+    }
+    return true;
+}
+
 // A combined depth/stencil target supplies both dynamic-rendering attachment views.
 VkFormat StencilAttachmentFormat(VkFormat depthFormat)
 {
@@ -3981,38 +4018,9 @@ void VulkanCommandList::CopyTextureToBuffer(TextureHandle srcTexture, BufferHand
     // Prepare copy region
     VkBufferImageCopy region{};
     region.bufferOffset = DstOffsetBytes;
-    // Compute rowLength in texels from dstRowPitchBytes when specified
-    VkFormat vkFmt = m_Device->GetVkImageFormat(srcTexture);
-    uint32_t bpp = 0;
-    switch (vkFmt)
-    {
-    case VK_FORMAT_R8G8B8A8_UNORM:
-    case VK_FORMAT_R8G8B8A8_SRGB:
-    case VK_FORMAT_B8G8R8A8_UNORM:
-    case VK_FORMAT_B8G8R8A8_SRGB:
-        bpp = 4;
-        break;
-    case VK_FORMAT_R16G16B16A16_SFLOAT:
-        bpp = 8;
-        break;
-    case VK_FORMAT_R32G32_SFLOAT:
-        bpp = 8;
-        break;
-    case VK_FORMAT_R32G32B32A32_SFLOAT:
-        bpp = 16;
-        break;
-    case VK_FORMAT_D32_SFLOAT:
-        bpp = 4;
-        break; // depth copy support is limited
-    case VK_FORMAT_D24_UNORM_S8_UINT:
-        bpp = 4;
-        break; // packed
-    default:
-        bpp = 0;
-        break;
-    }
-    region.bufferRowLength = (dstRowPitchBytes && bpp) ? static_cast<uint32_t>(dstRowPitchBytes / bpp) : 0; // 0 = tightly packed
-    region.bufferImageHeight = 0;
+    if (!SetBufferCopyPitches(region, m_Device->GetTextureFormat(srcTexture), width, height, dstRowPitchBytes, 0))
+        return;
+    const VkFormat vkFmt = m_Device->GetVkImageFormat(srcTexture);
     // Use only one valid aspect for copy (depth if depth/stencil, else color)
     VkImageAspectFlags aspectCopy = VK_IMAGE_ASPECT_COLOR_BIT;
     switch (vkFmt)
@@ -4051,8 +4059,7 @@ void VulkanCommandList::CopyTextureToBuffer(TextureHandle srcTexture, BufferHand
         toHost.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         toHost.buffer = dstVkBuffer;
         toHost.offset = region.bufferOffset;
-        VkDeviceSize approxSize = (region.bufferRowLength ? static_cast<VkDeviceSize>(region.bufferRowLength) : static_cast<VkDeviceSize>(width)) * (region.bufferImageHeight ? region.bufferImageHeight : height) * (bpp ? bpp : 4);
-        toHost.size = approxSize;
+        toHost.size = VK_WHOLE_SIZE;
         vkCmdPipelineBarrier(
             m_CommandBuffer,
             VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -4085,6 +4092,12 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
         TextureUsagePolicy::RecordTransferUse(srcTexture, TextureUsage::TransferSrc,
                                              "CopyTextureSubresourceToBuffer(src)");
     }
+
+    VkBufferImageCopy region{};
+    region.bufferOffset = DstOffsetBytes;
+    if (!SetBufferCopyPitches(region, m_Device->GetTextureFormat(srcTexture), width, height,
+                              dstRowPitchBytes, dstSlicePitchBytes))
+        return;
 
     // Ensure the specific subresource is in TRANSFER_SRC_OPTIMAL (use tracked layout if available)
     // We will use a DEPTH-only aspect for the copy region, but for depth-stencil formats
@@ -4278,13 +4291,6 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
     // If requested via env var, perform a diagnostic blit of the source mip into a temporary 1-mip image,
     // then use the known-good CopyTextureToBuffer path on that temp. This is to isolate readback behavior.
     vkFmt = m_Device->GetVkImageFormat(srcTexture);
-    // Single source of truth for texel size — see BytesPerPixel(TextureFormat) in
-    // Device.h. bpp sizes the trailing transfer→host buffer barrier: a table that
-    // misses a format would claim a range past the readback buffer's end
-    // (VUID-VkBufferMemoryBarrier-size-01189) for every format narrower than the
-    // 4-byte fallback. Returns 0 only for block-compressed sources.
-    uint32_t bpp = BytesPerPixel(m_Device->GetTextureFormat(srcTexture));
-
     if (GameEngine::Platform::EnvironmentSwitchEnabled("GE_DEBUG_BLIT_READBACK", false) && mip != 0)
     {
         // Create a transient temp image (1 mip) with transfer src/dst usage
@@ -4412,18 +4418,10 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
             1, &tempToSrc);
 
         // Now copy temp mip0 to buffer using the simple path (tightly packed)
-        // Reuse this function's bpp for row pitch calculation
         CopyTextureToBuffer(temp, dstBuffer, width, height, 0, 0, DstOffsetBytes, dstRowPitchBytes);
         return;
     }
 
-    VkBufferImageCopy region{};
-    region.bufferOffset = DstOffsetBytes;
-    // bufferRowLength / bufferImageHeight are in TEXELS. 0 = tightly packed from imageExtent.
-    region.bufferRowLength = (dstRowPitchBytes && bpp) ? static_cast<uint32_t>(dstRowPitchBytes / bpp) : 0;
-    region.bufferImageHeight = (dstSlicePitchBytes && dstRowPitchBytes)
-                                   ? static_cast<uint32_t>(dstSlicePitchBytes / dstRowPitchBytes)
-                                   : 0;
     // Use only one valid aspect for copy (depth if depth/stencil, else color)
     VkImageAspectFlags aspectCopy = aspectSingle;
     region.imageSubresource.aspectMask = aspectCopy;
@@ -4495,10 +4493,7 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
     toHost.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     toHost.buffer = dstVkBuffer;
     toHost.offset = region.bufferOffset;
-    const VkDeviceSize rowsPerSlice = region.bufferImageHeight ? region.bufferImageHeight : height;
-    const VkDeviceSize widthTexels = region.bufferRowLength ? region.bufferRowLength : width;
-    const VkDeviceSize approxSize = widthTexels * rowsPerSlice * (bpp ? bpp : 4) * (is3DTexture ? copyDepth : 1u);
-    toHost.size = approxSize;
+    toHost.size = VK_WHOLE_SIZE;
     vkCmdPipelineBarrier(
         m_CommandBuffer,
         VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -4598,10 +4593,6 @@ void VulkanCommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, T
                                              "CopyBufferToTextureSubresource(dst)");
     }
 
-    // Single source of truth for texel size — see BytesPerPixel(TextureFormat) in Device.h.
-    // Returns 0 for block-compressed formats; row-pitch validation skips when bpp is 0.
-    const uint32_t bpp = BytesPerPixel(m_Device->GetTextureFormat(dstTexture));
-
     VkExtent3D dstExtent = m_Device->GetVkImageExtent(dstTexture);
     const bool is3DTexture = dstExtent.depth > 1;
 
@@ -4669,33 +4660,11 @@ void VulkanCommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, T
         return;
     }
 
-    if (srcSlicePitchBytes && srcRowPitchBytes && (srcSlicePitchBytes % srcRowPitchBytes) != 0u)
-    {
-        Logger::Log::Error(
-            "CopyBufferToTextureSubresource: srcSlicePitchBytes ({}) must be a multiple of srcRowPitchBytes ({})",
-            srcSlicePitchBytes, srcRowPitchBytes);
+    VkBufferImageCopy region{};
+    region.bufferOffset = srcOffsetBytes;
+    if (!SetBufferCopyPitches(region, m_Device->GetTextureFormat(dstTexture), width, height,
+                              srcRowPitchBytes, srcSlicePitchBytes))
         return;
-    }
-
-    if (srcSlicePitchBytes && srcRowPitchBytes)
-    {
-        const uint32_t rowsPerSlice = static_cast<uint32_t>(srcSlicePitchBytes / srcRowPitchBytes);
-        if (rowsPerSlice < height)
-        {
-            Logger::Log::Error(
-                "CopyBufferToTextureSubresource: slice pitch implies {} row(s) but copy height is {}",
-                rowsPerSlice, height);
-            return;
-        }
-    }
-
-    if (srcRowPitchBytes && bpp && (srcRowPitchBytes % bpp) != 0u)
-    {
-        Logger::Log::Error(
-            "CopyBufferToTextureSubresource: srcRowPitchBytes ({}) is not a multiple of texel size ({} bytes)",
-            srcRowPitchBytes, bpp);
-        return;
-    }
 
     const bool isSubRegion = dstX != 0u || dstY != 0u || width < mipW || height < mipH;
 
@@ -4770,12 +4739,6 @@ void VulkanCommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, T
         1, &toDst);
     RecordTransferLayout(dstTexture, mip, range.baseArrayLayer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
-    // Issue copy. bufferRowLength/bufferImageHeight are in texels (Vulkan spec).
-    // 0 means "tightly packed" — let the driver compute from imageExtent.
-    VkBufferImageCopy region{};
-    region.bufferOffset = srcOffsetBytes;
-    region.bufferRowLength = (srcRowPitchBytes && bpp) ? static_cast<uint32_t>(srcRowPitchBytes / bpp) : 0;
-    region.bufferImageHeight = (srcSlicePitchBytes && srcRowPitchBytes) ? static_cast<uint32_t>(srcSlicePitchBytes / srcRowPitchBytes) : 0;
     // Buffer copies name one aspect; combined depth/stencil uploads carry depth.
     region.imageSubresource.aspectMask = (range.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT)
         ? static_cast<VkImageAspectFlags>(VK_IMAGE_ASPECT_DEPTH_BIT) : range.aspectMask;
