@@ -208,6 +208,7 @@ class ParticleRuntime
     void UpdateFrame(const ParticleSimulationInput& input);
     void SetFrameTransform(const float* transform);
     void SetFrameBetweenFrames(const float* current, double fraction);
+    bool PrepareMotion(const ParticleSimulationInput& input, double deltaSeconds);
     void RestartMotion(const ParticleSimulationInput& input);
     uint32 Limit(const ParticleSimulationInput& input) const;
     void TrimTo(uint32 count);
