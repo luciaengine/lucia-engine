@@ -244,6 +244,21 @@ protected:
     }
 };
 
+TEST_F(PhysicsHeightFieldSeamTests, SingleHitRayFindsEitherSideOfTheSurface)
+{
+    AddPage(0.0f, 0.0f, Apron::FromSurface);
+    for (float32 direction : {-1.0f, 1.0f})
+    {
+        RayCastQuery ray{};
+        ray.origin = {30.25f, kGround - direction, 30.5f};
+        ray.direction = {0.0f, direction, 0.0f};
+        ray.maxDistance = 2.0f;
+        RayCastResult hit{};
+        ASSERT_TRUE(world->RayCast(ray, hit)) << direction;
+        EXPECT_EQ(hit.body, lastPage);
+    }
+}
+
 TEST_F(PhysicsHeightFieldSeamTests, ASphereRollsAcrossAFlatSeamInEachDirectionWithoutAHop)
 {
     AddFourPages(&Flat);
