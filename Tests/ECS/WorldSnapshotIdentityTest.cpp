@@ -400,4 +400,47 @@ TEST(WorldSnapshotIdentity, ARestoreKeepsASlotWithNoVersionLeftOutOfUse)
     EXPECT_NE(next.index, worn.index) << "a restore put a slot with no version left back in use";
     EXPECT_FALSE(world.IsValid(worn));
 }
+TEST(WorldSnapshotIdentity, CapacityRefusesCreatesWithoutAliasingLiveEntities)
+{
+    World world(nullptr);
+    const auto first = world.CreateHandle(SnapshotValue{17});
+    const auto remaining = world.CreateBatchHandle(kEntityIndexMask - 1u);
+    ASSERT_EQ(remaining.size(), kEntityIndexMask - 1u);
+
+    EXPECT_TRUE(world.CreateBatchHandle(2).empty());
+    EXPECT_TRUE(world.CreateBatchHandle(2, SnapshotValue{1}).empty());
+    EXPECT_TRUE(world.CreateBatchWithInit<SnapshotValue>(2, [](std::size_t, SnapshotValue&) {
+        ADD_FAILURE() << "A rejected batch must not call its initializer";
+    }).empty());
+    ASSERT_EQ(world.GetEntityCount(), kEntityIndexMask);
+
+    auto final = world.CreateEntity();
+    ASSERT_EQ(final.index, kEntityIndexMask);
+    EXPECT_FALSE(world.CreateEntity().IsValid());
+    EXPECT_FALSE(world.CreateHandle(SnapshotValue{2}).IsValid());
+    EXPECT_FALSE(world.CloneEntity(first).IsValid());
+    ASSERT_EQ(world.GetEntityCount(), kEntityIndexMask + 1u);
+    ASSERT_NE(world.GetComponent<SnapshotValue>(first), nullptr);
+    EXPECT_EQ(world.GetComponent<SnapshotValue>(first)->Value, 17);
+
+    while (final.version < kEntityVersionMask - 1u)
+    {
+        const auto previous = final;
+        world.DestroyEntityImmediate(previous);
+        final = world.CreateEntity();
+        ASSERT_TRUE(final.IsValid());
+        ASSERT_EQ(final.index, previous.index);
+        ASSERT_GT(final.version, previous.version);
+    }
+
+    world.DestroyEntityImmediate(final);
+    EXPECT_TRUE(world.CreateBatchHandle(1).empty());
+    EXPECT_FALSE(world.CreateEntity().IsValid());
+    EXPECT_EQ(world.GetEntityCount(), kEntityIndexMask);
+    world.DestroyEntityImmediate(first);
+    const auto reused = world.CreateEntity();
+    EXPECT_TRUE(world.IsValid(reused));
+    EXPECT_EQ(reused.index, first.index);
+    EXPECT_NE(reused, first);
+}
 } // namespace

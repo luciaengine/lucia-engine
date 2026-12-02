@@ -552,26 +552,9 @@ void World::RecordRemovedForSignature(const ComponentSignature& sig, EntityHandl
 
 EntityHandle World::CreateEntity()
 {
-    EntityIndex index;
-    EntityVersion version;
-
-    {
-        CheckRemovalReentry();
-        std::unique_lock lock(worldMutex);
-
-        index = AcquireEntitySlot();
-
-        auto& metadata = entityMetadata[index];
-        metadata.version = NextIssuedVersion(index);
-        metadata.alive = true;
-        metadata.archetype = nullptr;
-        metadata.SetLocation(0, 0);
-        version = metadata.version;
-    }
-
-    entityCount.fetch_add(1, std::memory_order_relaxed);
-
-    return EntityHandle(index, version);
+    CheckRemovalReentry();
+    std::unique_lock lock(worldMutex);
+    return CreateEntityUnsafe();
 }
 
 EntityIndex World::AcquireEntitySlot()
@@ -581,11 +564,35 @@ EntityIndex World::AcquireEntitySlot()
         const EntityIndex index = freeIndices.back();
         freeIndices.pop_back();
         entityMetadata[index].onFreeList = false;
-        if (NextIssuedVersion(index) <= kEntityVersionMask)
+        if (CanReuseEntitySlot(index))
             return index;
     }
+    if (entityMetadata.size() > kEntityIndexMask)
+        return kInvalidEntity;
     entityMetadata.emplace_back();
     return static_cast<EntityIndex>(entityMetadata.size() - 1);
+}
+
+bool World::CanReuseEntitySlot(EntityIndex index) const
+{
+    const EntityVersion version = NextIssuedVersion(index);
+    return version <= kEntityVersionMask && EntityHandle(index, version).IsValid();
+}
+
+bool World::HasEntitySlots(std::size_t count) const
+{
+    const std::size_t unused = (kEntityIndexMask + std::size_t{1}) - entityMetadata.size();
+    if (count <= unused)
+        return true;
+    std::size_t needed = count - unused;
+    if (needed > freeIndices.size())
+        return false;
+    for (const EntityIndex index : freeIndices)
+    {
+        if (CanReuseEntitySlot(index) && --needed == 0)
+            return true;
+    }
+    return false;
 }
 
 EntityVersion World::NextIssuedVersion(EntityIndex index) const
@@ -600,6 +607,8 @@ EntityHandle World::CreateEntityUnsafe()
 {
     // This method assumes worldMutex is already held by the caller
     const EntityIndex index = AcquireEntitySlot();
+    if (index == kInvalidEntity)
+        return {};
 
     auto& metadata = entityMetadata[index];
     metadata.version = NextIssuedVersion(index);
@@ -2184,12 +2193,13 @@ void World::Clear()
 
 std::vector<EntityHandle> World::CreateBatchHandle(size_t count)
 {
-    std::vector<EntityHandle> entities;
-    entities.reserve(count);
-
     CheckRemovalReentry();
     std::unique_lock lock(worldMutex);
+    if (!HasEntitySlots(count))
+        return {};
 
+    std::vector<EntityHandle> entities;
+    entities.reserve(count);
     size_t currentSize = entityMetadata.size();
     size_t requiredSize = currentSize + count;
     if (requiredSize > entityMetadata.capacity())
@@ -2224,7 +2234,7 @@ std::vector<Entity> World::CreateBatch(size_t count)
 {
     auto handles = CreateBatchHandle(count);
     std::vector<Entity> entities;
-    entities.reserve(count);
+    entities.reserve(handles.size());
 
     for (auto handle : handles)
     {
@@ -2273,25 +2283,7 @@ void World::EndBulkOperations()
 
 EntityHandle World::CreateDirect()
 {
-    if (!bulkOperationMode)
-    {
-        return CreateEntity();
-    }
-
-    CheckRemovalReentry();
-    std::unique_lock lock(worldMutex);
-
-    const EntityIndex index = AcquireEntitySlot();
-
-    auto& metadata = entityMetadata[index];
-    metadata.version = NextIssuedVersion(index);
-    metadata.alive = true;
-    metadata.archetype = nullptr;
-    metadata.SetLocation(0, 0);
-
-    entityCount.fetch_add(1, std::memory_order_relaxed);
-
-    return EntityHandle(index, metadata.version);
+    return CreateEntity();
 }
 
 Archetype* World::GetEntityArchetype(EntityHandle entity) const
@@ -2386,6 +2378,8 @@ EntityHandle World::CloneEntity(EntityHandle source)
     }
 
     EntityHandle newHandle = CreateEntityUnsafe();
+    if (!newHandle.IsValid())
+        return {};
     auto& metadata = entityMetadata[newHandle.index];
     metadata.archetype = sourceArchetype;
     EntityLocation newLoc = sourceArchetype->AddEntityUnsafe(newHandle);
@@ -2925,6 +2919,8 @@ EntityHandle World::CreateFromBundleHandle(const ComponentBundle& bundle)
     Archetype* archetype = GetOrCreateArchetype(withRequired);
 
     EntityHandle entity = CreateEntityUnsafe();
+    if (!entity.IsValid())
+        return {};
     auto& metadata = entityMetadata[entity.index];
     metadata.archetype = archetype;
     EntityLocation loc = archetype->AddEntityUnsafe(entity);
@@ -2969,6 +2965,8 @@ EntityHandle World::CreateFromSignatureHandle(const ComponentSignature& signatur
     Archetype* archetype = GetOrCreateArchetype(withRequired);
 
     EntityHandle entity = CreateEntityUnsafe();
+    if (!entity.IsValid())
+        return {};
     auto& metadata = entityMetadata[entity.index];
     metadata.archetype = archetype;
     EntityLocation loc = archetype->AddEntityUnsafe(entity);
@@ -3193,6 +3191,9 @@ bool World::CreateBatchFromWorld(const World& source, const ClonePlan& plan, Ent
     CheckRemovalReentry();
     std::unique_lock lock(worldMutex);
 
+    if (!HasEntitySlots(count))
+        return false;
+
     // The target archetype keeps the source signature: every column is copied, so the
     // source row already holds what its requirements need.
     remap.m_Targets.resize(count);
@@ -3277,6 +3278,8 @@ std::vector<EntityHandle> World::CreateBatchFromBundle(size_t count, const Compo
 
     CheckRemovalReentry();
     std::unique_lock lock(worldMutex);
+    if (!HasEntitySlots(count))
+        return {};
 
     for (ComponentTypeId typeId : signature.GetComponents())
     {
