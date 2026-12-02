@@ -187,7 +187,8 @@ void ParticleRuntime::Configure()
     m_PhaseOrder.assign(capacity, 0);
     m_PhaseBegin.assign(phases + 1, 0);
     m_Subset.assign(capacity, 0);
-    m_Group.assign(capacity, 0);
+    // The same scratch holds phase cursors during batching and particle indices during transitions.
+    m_Group.assign(std::max<size_t>(capacity, phases), 0);
     m_Kills.clear();
     m_Kills.reserve(capacity);
     m_Pending.clear();
