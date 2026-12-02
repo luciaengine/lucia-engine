@@ -345,6 +345,41 @@ TEST(FileWatchingService, RecursiveSubscriptionWidensAnExistingWatcherAtTheSameP
     service.StopWatching();
 }
 
+TEST(FileWatchingService, ReportsMeshChangesInsideFoldersWithBuildNames)
+{
+    FileWatchingService& service = FileWatchingService::GetInstance();
+    service.StopWatching();
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("ge_watch_authored_mesh"));
+    const auto directory = root.Path() / "Debug" / "bin" / "build" / "Release";
+    std::filesystem::create_directories(directory);
+    const auto model = directory / "Tree.obj";
+    std::atomic<bool> created = false;
+    std::atomic<bool> modified = false;
+    std::atomic<bool> deleted = false;
+    auto subscription = service.Subscribe(FilePattern(root.Path(), ".*", {".obj"}), [&](const FileChangeEvent& event)
+    {
+        if (event.Path.filename() != model.filename())
+            return;
+        if (event.Type == FileChangeType::Created)
+            created.store(true);
+        if (event.Type == FileChangeType::Modified)
+            modified.store(true);
+        if (event.Type == FileChangeType::Deleted)
+            deleted.store(true);
+    });
+    ASSERT_TRUE(service.StartWatching());
+
+    EXPECT_TRUE(RewriteUntil(model, [&] { return created.load(); }));
+    EXPECT_TRUE(RewriteUntil(model, [&] { return modified.load(); }));
+    ASSERT_TRUE(std::filesystem::remove(model));
+    const auto deadline = std::chrono::steady_clock::now() + kEventDeadline;
+    while (!deleted.load() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+
+    EXPECT_TRUE(deleted.load());
+    service.StopWatching();
+}
+
 TEST(FileWatchingService, RecursiveParentConsolidatesExistingDescendantWatchers)
 {
     namespace fs = std::filesystem;

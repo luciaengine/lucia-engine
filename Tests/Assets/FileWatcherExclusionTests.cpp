@@ -44,6 +44,11 @@ class FileWatcherExclusionTest : public ::testing::Test
 
     // Cases are written relative to the watch root so they read identically on
     // every platform and cannot re-introduce a host-specific absolute path.
+    bool WatchesFile(const std::string& relativePath)
+    {
+        return watcher.ShouldWatchFile(WatchRoot() / relativePath);
+    }
+
     bool IsExcluded(const std::string& relativePath)
     {
         return watcher.ShouldExcludeDirectory(WatchRoot() / relativePath);
@@ -83,17 +88,11 @@ TEST_F(FileWatcherExclusionTest, ExcludesVsDirItself)
     EXPECT_TRUE(IsExcluded(".vs"));
 }
 
-TEST_F(FileWatcherExclusionTest, ExcludesBuildDir)
+TEST_F(FileWatcherExclusionTest, ExcludesBuildSystemIntermediateDirectories)
 {
-    EXPECT_TRUE(IsExcluded("build/CMakeCache.txt"));
-    EXPECT_TRUE(IsExcluded("build"));
-}
-
-TEST_F(FileWatcherExclusionTest, ExcludesBinAndObjDirs)
-{
-    EXPECT_TRUE(IsExcluded("bin/Debug/app.exe"));
+    EXPECT_TRUE(IsExcluded("build/CMakeFiles/compiler.cpp"));
+    EXPECT_TRUE(IsExcluded("build/CMakeFiles"));
     EXPECT_TRUE(IsExcluded("obj/Release/temp.o"));
-    EXPECT_TRUE(IsExcluded("bin"));
     EXPECT_TRUE(IsExcluded("obj"));
 }
 
@@ -153,7 +152,7 @@ TEST_F(FileWatcherExclusionTest, ExcludesWithBackslashSeparators)
 TEST_F(FileWatcherExclusionTest, AllowsDemoResourcesEvenInExcludedParent)
 {
     // The special exception for Demo/Resources should take precedence.
-    EXPECT_FALSE(IsExcluded("build/Demo/Resources/test.txt"));
+    EXPECT_FALSE(IsExcluded("obj/Demo/Resources/test.txt"));
 }
 
 // --- Nested excluded dirs ---
@@ -779,5 +778,17 @@ TEST(FileWatcherWindowsLostEvents, ABurstThatOverflowsTheBufferIsReportedByTheRe
     EXPECT_TRUE(heardAll) << "heard " << heard << " of " << kBurstFileCount + 1 << " files";
 }
 #endif // _WIN32
+
+TEST_F(FileWatcherExclusionTest, ContentNamesAreWatchedRegardlessOfBuildConventions)
+{
+    EXPECT_TRUE(WatchesFile("models/Tree.obj"));
+    EXPECT_TRUE(WatchesFile("game/Debug/scene.scene"));
+    EXPECT_TRUE(WatchesFile("game/Release/scene.scene"));
+    EXPECT_TRUE(WatchesFile("game/build/scene.scene"));
+    EXPECT_TRUE(WatchesFile("game/bin/scene.scene"));
+    EXPECT_TRUE(WatchesFile("plugins/runtime.dll"));
+    EXPECT_TRUE(WatchesFile("plugins/runtime.lib"));
+    EXPECT_TRUE(WatchesFile("plugins/runtime.exe"));
+}
 
 } // namespace GameEngine
