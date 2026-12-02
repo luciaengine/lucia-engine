@@ -198,3 +198,20 @@ TEST_F(PlayerSourcePreparation, EmptyManifestCannotProduceAnEmptyExecutable)
     EXPECT_NE(Error.find("nonempty"), std::string::npos);
     EXPECT_FALSE(fs::exists(Generated));
 }
+
+TEST(PlayerCMakeTemplate, WritesMarkerNamesInValuesLiterally)
+{
+    const GameEngine::PlayerCMakeTemplateValues values{
+        .GameName = "Game@GE_SDK_CMAKE_DIR@",
+        .SdkCMakeDir = "sdk/cmake",
+        .DiscoveredSources = "Source/@GE_APP_ICON_SECTION@.cpp",
+        .UserIncludeDirs = "",
+        .AppIconSection = "icons",
+    };
+    EXPECT_EQ(GameEngine::ExpandPlayerCMakeTemplate(
+                  "@GE_GAME_NAME@ @GE_SDK_CMAKE_DIR@ @GE_DISCOVERED_SOURCES@", values),
+              "Game@GE_SDK_CMAKE_DIR@ sdk/cmake Source/@GE_APP_ICON_SECTION@.cpp");
+    EXPECT_EQ(GameEngine::ExpandPlayerCMakeTemplate(
+                  "@unknown@@GE_USER_INCLUDE_DIRS@@GE_APP_ICON_SECTION@@GE_APP_ICON_SECTION@", values),
+              "@unknown@iconsicons");
+}

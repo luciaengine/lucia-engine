@@ -1128,27 +1128,11 @@ bool BuildPipeline::PreparePlayerProject(const BuildSettings& s, const fs::path&
         }
     }
 
-    // Substitute template variables.
-    auto replaceAll = [](std::string& str, const std::string& from, const std::string& to) {
-        size_t pos = 0;
-        while ((pos = str.find(from, pos)) != std::string::npos)
-        {
-            str.replace(pos, from.length(), to);
-            pos += to.length();
-        }
-    };
-
     // Sanitize game name for cmake project() — remove characters that break cmake syntax.
     std::string safeName = s.playerConfig.gameName;
     for (char& c : safeName)
         if (c == '"' || c == '\\' || c == ';')
             c = '_';
-    replaceAll(templateContent, "@GE_GAME_NAME@", safeName);
-    replaceAll(templateContent, "@GE_SDK_CMAKE_DIR@",
-               (s.editorSDKPath / "cmake").generic_string());
-    replaceAll(templateContent, "@GE_DISCOVERED_SOURCES@", sourcesList);
-    replaceAll(templateContent, "@GE_USER_INCLUDE_DIRS@", includeDirsList);
-
     std::string iconCmakeSection = "# No application icon configured\n";
     const AppIconGenerationResult iconResult = GenerateApplicationIcons(s, buildDir);
     if (!iconResult.error.empty())
@@ -1157,7 +1141,6 @@ bool BuildPipeline::PreparePlayerProject(const BuildSettings& s, const fs::path&
         iconCmakeSection = iconResult.cmakeIconSection;
     for (const std::string& warning : iconResult.warnings)
         m_Progress.warnings.push_back("Application icon: " + warning);
-    replaceAll(templateContent, "@GE_APP_ICON_SECTION@", iconCmakeSection);
 
     const fs::path outputCMake = buildDir / "CMakeLists.txt";
     std::ofstream out(outputCMake);
@@ -1166,7 +1149,13 @@ bool BuildPipeline::PreparePlayerProject(const BuildSettings& s, const fs::path&
         m_Progress.errors.push_back("Failed to write " + outputCMake.string());
         return false;
     }
-    out << templateContent;
+    out << ExpandPlayerCMakeTemplate(templateContent, {
+        .GameName = safeName,
+        .SdkCMakeDir = (s.editorSDKPath / "cmake").generic_string(),
+        .DiscoveredSources = sourcesList,
+        .UserIncludeDirs = includeDirsList,
+        .AppIconSection = iconCmakeSection,
+    });
     if (!out.good())
     {
         m_Progress.errors.push_back("Failed to write " + outputCMake.string());
