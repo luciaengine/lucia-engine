@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -166,6 +165,41 @@ inline std::optional<double> ParseDouble(std::string_view s, size_t* charsConsum
     return value;
 }
 
+namespace Detail
+{
+inline constexpr std::string_view kNumberWhitespace = " \t\n\r\f\v";
+
+// Both conversion backends receive the same prefix. libc accepts extra signs
+// or whitespace if they become the start of a second parse.
+inline std::string_view SkipNumberPrefix(std::string_view text)
+{
+    const auto first = text.find_first_not_of(kNumberWhitespace);
+    if (first == std::string_view::npos)
+        return {};
+    text.remove_prefix(first);
+    if (text.front() == '+')
+    {
+        text.remove_prefix(1);
+        if (text.empty() || text.front() == '+' || text.front() == '-' ||
+            kNumberWhitespace.find(text.front()) != std::string_view::npos)
+            return {};
+    }
+    return text;
+}
+
+inline std::string_view StrictDecimalToken(std::string_view text)
+{
+    auto number = SkipNumberPrefix(text);
+    if (number.empty())
+        return {};
+    number = number.substr(0, number.find_last_not_of(kNumberWhitespace) + 1);
+    const auto magnitude = number.front() == '-' ? number.substr(1) : number;
+    if (magnitude.starts_with("0x") || magnitude.starts_with("0X"))
+        return {};
+    return number;
+}
+} // namespace Detail
+
 // The number at the start of `text` as std::stof reads one, without its throw: leading ASCII
 // space and one '+' are skipped, then ParseFloat reads the number, locale-independent. With
 // std::from_chars for float that reads decimal numbers, inf, infinity and nan as std::stof does,
@@ -176,60 +210,21 @@ inline std::optional<double> ParseDouble(std::string_view s, size_t* charsConsum
 // catching.
 inline std::optional<float> ParseLeadingFloat(std::string_view text, size_t* charsConsumed = nullptr)
 {
-    size_t skipped = 0;
-    while (skipped < text.size() && std::isspace(static_cast<unsigned char>(text[skipped])))
-        ++skipped;
-    if (skipped < text.size() && text[skipped] == '+')
-    {
-        ++skipped;
-        // std::stof refuses a second sign after '+'; ParseFloat would read the '-'.
-        if (skipped < text.size() && text[skipped] == '-')
-            return std::nullopt;
-    }
+    const auto number = Detail::SkipNumberPrefix(text);
     size_t consumed = 0;
-    const std::optional<float> value = ParseFloat(text.substr(skipped), &consumed);
+    const auto value = ParseFloat(number, &consumed);
     if (value && charsConsumed)
-        *charsConsumed = skipped + consumed;
+        *charsConsumed = text.size() - number.size() + consumed;
     return value;
 }
 
-// Strict decimal parse: the intersection of what std::from_chars and strtod_l
-// accept, so a string parses identically on every platform. ParseFloat and
-// ParseDouble above differ across platforms at the edges — strtod_l takes hex
-// ("0x10") and inf/nan, from_chars does not — and both stop at the first
-// character they cannot use. This one allows one leading '+', refuses hex, inf
-// and nan, refuses anything left over after the number, and refuses a non-finite
-// result. Surrounding ASCII space is allowed and trimmed.
-//
-// Use it wherever a string has to mean the same number on Windows and macOS:
-// authored values, serialized fields, anything a user typed.
+// A finite decimal with an optional sign and surrounding ASCII whitespace.
+// The entire token must parse, and hex notation is refused on both backends.
 inline bool ParseStrictDecimal(std::string_view text, double& outValue)
 {
-    std::size_t begin = 0;
-    while (begin < text.size() && std::isspace(static_cast<unsigned char>(text[begin])))
-        ++begin;
-    std::size_t end = text.size();
-    while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1])))
-        --end;
-    std::string_view number = text.substr(begin, end - begin);
-    if (number.empty())
-        return false;
-
-    if (number[0] == '+')
-        number.remove_prefix(1);
-    // A second '+' would be left over, and from_chars would stop before it.
-    if (number.empty() || number[0] == '+')
-        return false;
-
-    std::string_view hexProbe = number;
-    if (hexProbe[0] == '-')
-        hexProbe.remove_prefix(1);
-    if (hexProbe.size() >= 2 && hexProbe[0] == '0' && (hexProbe[1] == 'x' || hexProbe[1] == 'X'))
-        return false;
-
+    const auto number = Detail::StrictDecimalToken(text);
     std::size_t consumed = 0;
     const std::optional<double> parsed = ParseDouble(number, &consumed);
-    // isfinite rejects the inf and nan that strtod_l would have taken.
     if (!parsed || consumed != number.size() || !std::isfinite(*parsed))
         return false;
     outValue = *parsed;
@@ -240,10 +235,26 @@ inline bool ParseStrictDecimal(std::string_view text, double& outValue)
 // float's largest finite value. A refusal leaves outValue unchanged.
 inline bool ParseStrictDecimalFloat(std::string_view text, float& outValue)
 {
-    double parsed = 0.0;
-    if (!ParseStrictDecimal(text, parsed) || std::abs(parsed) > std::numeric_limits<float>::max())
+    const auto number = Detail::StrictDecimalToken(text);
+    size_t consumed = 0;
+    float value = 0.0f;
+    const auto status = ParseFloat(number, value, consumed);
+    if (status == ParseNumberStatus::NoNumber)
         return false;
-    outValue = static_cast<float>(parsed);
+    if (status == ParseNumberStatus::Ok && (consumed != number.size() || !std::isfinite(value)))
+        return false;
+
+    // Check the wider range only at the boundaries. A value just above float max
+    // can round down to it. Underflow within double range may round to signed zero.
+    if (status == ParseNumberStatus::OutOfRange || std::abs(value) == std::numeric_limits<float>::max())
+    {
+        const auto wide = ParseDouble(number, &consumed);
+        if (!wide || consumed != number.size() || std::abs(*wide) > std::numeric_limits<float>::max())
+            return false;
+        if (status == ParseNumberStatus::OutOfRange)
+            value = std::copysign(0.0f, static_cast<float>(*wide));
+    }
+    outValue = value;
     return true;
 }
 
@@ -253,6 +264,8 @@ inline bool ParseStrictDecimalFloat(std::string_view text, float& outValue)
 // or it is past int64_t's range.
 inline std::optional<int64_t> ParseInt(std::string_view text)
 {
+    if (text.empty())
+        return std::nullopt;
     int64_t value = 0;
     const char* end = text.data() + text.size();
     const auto [ptr, ec] = std::from_chars(text.data(), end, value);
@@ -263,9 +276,11 @@ inline std::optional<int64_t> ParseInt(std::string_view text)
 
 // ParseInt above for an unsigned integer: digits only, so "-1" is refused rather than wrapped as
 // std::stoull wraps it. Nullopt past uint64_t's range. Base 16 reads hex digits of either case,
-// with no "0x" prefix.
+// with no "0x" prefix. Bases outside [2, 36] are refused.
 inline std::optional<uint64_t> ParseUnsigned(std::string_view text, int base = 10)
 {
+    if (text.empty() || base < 2 || base > 36)
+        return std::nullopt;
     uint64_t value = 0;
     const char* end = text.data() + text.size();
     const auto [ptr, ec] = std::from_chars(text.data(), end, value, base);

@@ -39,3 +39,11 @@ TEST(ParseIntegerTests, ParseUnsignedReadsHexDigitsOfEitherCaseInBase16)
     for (const char* text : {"", "0x4c", "4g", "-1"})
         EXPECT_FALSE(ParseUnsigned(text, 16).has_value()) << "'" << text << "'";
 }
+
+TEST(ParseIntegerTests, ValidatesTheRadixBeforeConversion)
+{
+    for (int base : {-1, 0, 1, 37})
+        EXPECT_FALSE(ParseUnsigned("10", base).has_value());
+    EXPECT_EQ(ParseUnsigned("10", 2), 2u);
+    EXPECT_EQ(ParseUnsigned("z", 36), 35u);
+}
