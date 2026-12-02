@@ -15,6 +15,7 @@ namespace Components {
 enum class DirectionalShadowMode : uint32 {
     Cascades = 0,
     RayTraced,
+    // Camera-centered cached far maps. MaxShadowDistance sets the outer reach.
     DistantClipmaps,
 };
 
@@ -80,7 +81,7 @@ struct ShadowSettingsEffect {
     DirectionalShadowMode Mode {DirectionalShadowMode::Cascades};
     // Ray budget for Mode == RayTraced; ignored under Cascades.
     RayTracedShadowQuality RayTracedQuality {RayTracedShadowQuality::Performance};
-    // Cascade filter for Mode == Cascades. Default matches the render feature's
+    // Cascade filter for the raster shadow modes. Default matches the render feature's
     // own default, so a volume that predates this field keeps its look.
     DirectionalShadowFilter Filter {DirectionalShadowFilter::PCSS};
     // Far distance (world units) at which directional shadows fade out, over its

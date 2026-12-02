@@ -1518,7 +1518,7 @@ bool ShadowMapRenderFeature::SunReadsVirtualPages(RenderServices& rs, Rendering:
     const auto* virtualShadows = rs.GetFeature<VirtualShadowRenderFeature>();
     const auto* view = rs.Views().FindViewDesc(viewId);
     if (!virtualShadows || !virtualShadows->IsEnabled() || !view ||
-        rs.GetWorldShadowSettings(view->worldId).Mode == Components::DirectionalShadowMode::RayTraced)
+        rs.GetWorldShadowSettings(view->worldId).Mode != Components::DirectionalShadowMode::Cascades)
         return false;
     const ShadowFilterQuality quality = ResolveEffectiveFilterQuality(rs, viewId);
     return quality == ShadowFilterQuality::PoissonPCF || quality == ShadowFilterQuality::PCSS;
