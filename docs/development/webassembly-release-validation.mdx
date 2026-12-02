@@ -3,6 +3,8 @@ title: WebAssembly Release validation
 description: Build the Release Web Library and verify release candidates and retarget timing on physical hardware.
 ---
 
+Ensure `python3` on your PATH is Python 3.10 or newer for the pinned Emscripten SDK.
+
 Run the threaded Release gate from the candidate checkout on Apple Silicon. It builds with the pinned Emscripten and shader toolchains, cooks and validates the engine pack, runs the facade and declaration checks, and runs all ABI tests against the Release module.
 
 ```bash title="Build and validate the threaded Release"
