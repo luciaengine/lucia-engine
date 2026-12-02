@@ -203,7 +203,6 @@ class HierarchyDataProvider final : public TreeChangeTrackingProvider
 
     // (Re)build the child→parent position index from the current adjacency. Called at the end
     // of every full Rebuild so the incremental ops have correct bookkeeping to mutate.
-    void SeedParentKeyIndex();
 
     World* m_World = nullptr; // not owned
     std::vector<EntityHandle> m_Roots;

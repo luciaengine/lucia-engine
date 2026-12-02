@@ -90,6 +90,7 @@ public:
     Scene::SceneHierarchyUi CaptureHierarchyUiForSceneSave();
 
     void Refresh(bool restoreHierarchyUiFromSceneAfterCommit = false);
+    void OnMountVisibilityChanged(bool isVisible) override;
 
     /// Per-frame poll (wired via EditorPanelManager::RegisterUpdateCallback). Catches world
     /// structural mutations that arrive from paths which don't emit EditorChangeNotifications —
@@ -251,6 +252,10 @@ private:
     Editor::EditorChangeNotifications::SubscriptionToken m_NameChangedSub{};
     Editor::EditorChangeNotifications::SubscriptionToken m_DecorationChangedSub{};
     bool m_RefreshQueued = false;
+    bool m_IsMounted = false;
+    bool m_RefreshOnMount = false;
+    bool m_RestoreSceneUiOnRefresh = false;
+    void QueueRefresh(bool restoreSceneUi = false);
     // Coalesces the Name-changed label rebuild, which deliberately bypasses m_RefreshQueued
     // (a queued label rebuild must never swallow a pending structure refresh). Update()'s
     // value-change scan checks both flags so it never schedules a redundant rebuild.

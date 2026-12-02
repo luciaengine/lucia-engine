@@ -645,19 +645,7 @@ HierarchyPanel::HierarchyPanel()
     m_LastWorldStructuralVersion = world ? world->GetStructureVersionIgnoringEntityActivity() : 0;
     ArmValueChangeGate();
     ReseedIncrementalBaselines();
-    // Defer the initial hierarchy build until after startup/world mutation finishes.
-    // Some startup paths clear/reseed the world shortly after UI creation; rebuilding while the
-    // ECS is mid-mutation can lead to iterator/pointer invalidation.
-    this->PostAction([this]()
-                     {
-                         if (m_Provider)
-                             m_Provider->Rebuild();
-                         // Re-seed against the world the provider was just rebuilt from.
-                         m_LastWorldStructuralVersion = m_World ? m_World->GetStructureVersionIgnoringEntityActivity() : 0;
-                         ArmValueChangeGate();
-                         ReseedIncrementalBaselines();
-                         if (m_Tree)
-                             m_Tree->RefreshFromProvider(); });
+    m_RefreshOnMount = true;
 
     // Selection wiring
     m_Tree->SetOnSelectionChanged([this](TreeId id)
@@ -3240,18 +3228,7 @@ void HierarchyPanel::SetChangeNotifications(Editor::EditorChangeNotifications* n
             if (e.world != m_World || e.change == Editor::WorldStructureChange::EntityEnableState)
                 return;
 
-            // Always defer refresh to avoid re-entrancy while the world is mid-mutation (e.g. World::Clear()).
-            // Coalesce multiple notifications into a single refresh.
-            if (m_RefreshQueued)
-                return;
-            m_RefreshQueued = true;
-            const bool restoreHierarchyUiFromScene = (e.kind == Editor::EditorChangeNotifications::ChangeKind::Commit);
-            if (!PostAction([this, restoreHierarchyUiFromScene]()
-                            {
-                                m_RefreshQueued = false;
-                                Refresh(restoreHierarchyUiFromScene);
-                            }))
-                m_RefreshQueued = false;
+            QueueRefresh(e.kind == Editor::EditorChangeNotifications::ChangeKind::Commit);
         });
 
     // Live hierarchy icon tint: follow color-picker drags on Light.Color.
@@ -3271,13 +3248,7 @@ void HierarchyPanel::SetChangeNotifications(Editor::EditorChangeNotifications* n
         {
             if (e.world != m_World || e.componentType != meshRendererTypeId)
                 return;
-            if (m_RefreshQueued)
-                return;
-            m_RefreshQueued = true;
-            this->PostAction([this]()
-                             {
-                                 m_RefreshQueued = false;
-                                 this->Refresh(false); });
+            QueueRefresh();
         });
 
     // A committed edit can change what a registered row decoration shows on the edited entity's
@@ -3308,6 +3279,11 @@ void HierarchyPanel::SetChangeNotifications(Editor::EditorChangeNotifications* n
                 return;
             if (e.kind == Editor::EditorChangeNotifications::ChangeKind::Preview)
                 return;
+            if (!m_IsMounted)
+            {
+                m_RefreshOnMount = true;
+                return;
+            }
             if (HierarchyIncrementalEnabled())
             {
                 // Defer (avoid re-entrancy while the world is mid-mutation), then apply the
@@ -3315,7 +3291,9 @@ void HierarchyPanel::SetChangeNotifications(Editor::EditorChangeNotifications* n
                 const ECS::EntityHandle entity = e.entity;
                 this->PostAction([this, entity]()
                                  {
-                                     if (m_Tree && m_Provider)
+                                     if (!m_IsMounted)
+                                         m_RefreshOnMount = true;
+                                     else if (m_Tree && m_Provider)
                                      {
                                          m_Provider->ApplyRenamed(entity);
                                          m_Provider->FlushPendingResorts(); // single rename: resort now
@@ -3337,6 +3315,11 @@ void HierarchyPanel::SetChangeNotifications(Editor::EditorChangeNotifications* n
             this->PostAction([this]()
                              {
                                  m_NameRebuildQueued = false;
+                                 if (!m_IsMounted)
+                                 {
+                                     m_RefreshOnMount = true;
+                                     return;
+                                 }
                                  if (!m_Tree || !m_Provider)
                                      return;
                                  ArmValueChangeGate();
@@ -3584,8 +3567,13 @@ void HierarchyPanel::ArmValueChangeGate()
 
 void HierarchyPanel::Update()
 {
-    if (!m_World || !m_Provider || !m_Tree)
+    if (!m_IsMounted || !m_World || !m_Provider || !m_Tree)
         return;
+    if (m_RefreshOnMount && !m_RefreshQueued)
+    {
+        Refresh(m_RestoreSceneUiOnRefresh);
+        return;
+    }
 
     m_RowActivity.Refresh(*m_World, *m_Tree, *m_Provider);
     if (m_RowEye && m_RowEye->ConsumeShownChange())
@@ -3902,6 +3890,27 @@ void HierarchyPanel::ReseedIncrementalBaselines()
     m_LastLifecycleSwapGen = m_World->GetLifecycleSwapGeneration();
 }
 
+void HierarchyPanel::OnMountVisibilityChanged(bool isVisible)
+{
+    m_IsMounted = isVisible;
+    if (m_IsMounted && m_RefreshOnMount)
+        QueueRefresh();
+}
+
+void HierarchyPanel::QueueRefresh(bool restoreSceneUi)
+{
+    m_RefreshOnMount = true;
+    m_RestoreSceneUiOnRefresh |= restoreSceneUi;
+    if (!m_IsMounted || m_RefreshQueued)
+        return;
+    m_RefreshQueued = PostAction([this]()
+    {
+        m_RefreshQueued = false;
+        if (m_IsMounted && m_RefreshOnMount)
+            Refresh(m_RestoreSceneUiOnRefresh);
+    });
+}
+
 void HierarchyPanel::Refresh(bool restoreHierarchyUiFromSceneAfterCommit)
 {
     if (!m_Tree || !m_Provider)
@@ -3937,8 +3946,12 @@ void HierarchyPanel::Refresh(bool restoreHierarchyUiFromSceneAfterCommit)
     // memoized on file identity, so this costs no provider process.
     if (m_VcsController)
         m_VcsController->Refresh();
-    if (restoreHierarchyUiFromSceneAfterCommit)
+    if (restoreHierarchyUiFromSceneAfterCommit || m_RestoreSceneUiOnRefresh)
+    {
+        m_RestoreSceneUiOnRefresh = false;
         RestoreHierarchyUiFromSceneAfterSceneCommit();
+    }
+    m_RefreshOnMount = false;
 
     if (m_PlayModeSelectionStash.has_value())
         RestoreStashedSelectionAfterPlayModeTransition();
@@ -4170,6 +4183,9 @@ Scene::SceneHierarchyUi HierarchyPanel::CaptureHierarchyUiForSceneSave()
     Scene::SceneHierarchyUi out{};
     if (!m_Tree || !m_World)
         return out;
+
+    if (m_RestoreSceneUiOnRefresh)
+        Refresh(true);
 
     m_Tree->ForEachExpanded([&](TreeId id)
                             {
