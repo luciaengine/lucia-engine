@@ -360,6 +360,8 @@ EntityHandle World::CreateHandle(const Components&... components) {
     }
 
     EntityHandle entity = CreateEntityUnsafe();
+    if (!entity.IsValid())
+        return {};
     auto& metadata = entityMetadata[entity.index];
     metadata.archetype = archetype;
     EntityLocation loc = archetype->AddEntityUnsafe(entity);
@@ -404,6 +406,8 @@ EntityHandle World::CreateInArchetypeHandle() {
     Archetype* archetype = GetOrCreateArchetype(signature);
 
     EntityHandle entity = CreateEntityUnsafe();
+    if (!entity.IsValid())
+        return {};
     auto& metadata = entityMetadata[entity.index];
     metadata.archetype = archetype;
     EntityLocation loc = archetype->AddEntityUnsafe(entity);
@@ -427,6 +431,8 @@ std::vector<EntityHandle> World::CreateBatchHandle(size_t count, const Component
 
     CheckRemovalReentry();
     std::unique_lock lock(worldMutex);
+    if (!HasEntitySlots(count))
+        return {};
 
     ((componentSizes.try_emplace(GetComponentTypeId<Components>(), sizeof(Components))), ...);
 
@@ -502,6 +508,8 @@ std::vector<EntityHandle> World::CreateBatchWithInit(size_t count, InitFn&& init
 
     CheckRemovalReentry();
     std::unique_lock lock(worldMutex);
+    if (!HasEntitySlots(count))
+        return {};
 
     ((componentSizes.try_emplace(GetComponentTypeId<Components>(), sizeof(Components))), ...);
 
@@ -593,7 +601,7 @@ std::vector<Entity> World::CreateBatch(size_t count, const Components&... compon
     auto handles = CreateBatchHandle<Components...>(count, components...);
 
     std::vector<Entity> entities;
-    entities.reserve(count);
+    entities.reserve(handles.size());
 
     for (EntityHandle handle : handles) {
         entities.push_back(Entity(this, handle));

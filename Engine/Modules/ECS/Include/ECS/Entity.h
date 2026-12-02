@@ -642,7 +642,7 @@ public:
         }
     }
 
-    // Entity creation (PascalCase)
+    /// Create an entity, or return an invalid handle if the world has no usable slot.
     EntityHandle CreateEntity();
     Entity Create() { return Entity(this, CreateEntity()); }
 
@@ -664,7 +664,7 @@ public:
     template<Component... Components>
     EntityHandle CreateInArchetypeHandle();
 
-    // BATCH CREATION APIs - High Performance Entity Creation
+    // Batch creation returns an empty result if there are too few usable slots.
 
     // Batch entity creation - creates multiple entities efficiently
     std::vector<EntityHandle> CreateBatchHandle(size_t count);
@@ -1514,6 +1514,8 @@ private:
     // else a new slot. A slot that issued every version an EntityHandle can hold stays dead and
     // off the free list, so no handle of the run is issued twice. Caller holds worldMutex.
     EntityIndex AcquireEntitySlot();
+    bool CanReuseEntitySlot(EntityIndex index) const;
+    bool HasEntitySlots(std::size_t count) const;
     // The version the next entity in `index` takes: one past the highest the slot issued in
     // this run of handles. Caller holds worldMutex.
     EntityVersion NextIssuedVersion(EntityIndex index) const;
