@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -50,10 +51,8 @@ class FunctionRef<Result(Arguments...)>
     template <typename Callable>
     static Result InvokeCallable(std::uintptr_t callable, Arguments... arguments)
     {
-        if constexpr (std::is_void_v<Result>)
-            (*reinterpret_cast<Callable*>(callable))(std::forward<Arguments>(arguments)...);
-        else
-            return (*reinterpret_cast<Callable*>(callable))(std::forward<Arguments>(arguments)...);
+        return static_cast<Result>(std::invoke(*reinterpret_cast<Callable*>(callable),
+                                               std::forward<Arguments>(arguments)...));
     }
 
     std::uintptr_t m_Callable;
