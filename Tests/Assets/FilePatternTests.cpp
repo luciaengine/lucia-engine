@@ -308,6 +308,43 @@ TEST(FileWatchingService, MixedCaseAncestorReusesWatcherOnWindows)
 #endif
 }
 
+TEST(FileWatchingService, RecursiveSubscriptionWidensAnExistingWatcherAtTheSamePath)
+{
+    FileWatchingService& service = FileWatchingService::GetInstance();
+    service.StopWatching();
+
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("ge_filewatcher_widen"));
+    const auto nestedDirectory = root.Path() / "nested";
+    std::filesystem::create_directory(nestedDirectory);
+    const auto nestedFile = nestedDirectory / "probe.txt";
+    const auto rootFile = root.Path() / "probe.txt";
+    std::atomic<bool> narrowSawRoot{false};
+    std::atomic<bool> narrowSawNested{false};
+    std::atomic<bool> wideSawNested{false};
+
+    auto narrow = service.Subscribe(FilePattern(root.Path(), ".*", {}, false), [&](const FileChangeEvent& event)
+    {
+        if (event.Path.filename() != rootFile.filename())
+            return;
+        if (event.Path.parent_path().filename() == nestedDirectory.filename())
+            narrowSawNested.store(true);
+        else
+            narrowSawRoot.store(true);
+    });
+    ASSERT_TRUE(service.StartWatching());
+    auto wide = service.Subscribe(FilePattern(root.Path(), ".*", {}, true), [&](const FileChangeEvent& event)
+    {
+        if (event.Path.filename() == nestedFile.filename()
+            && event.Path.parent_path().filename() == nestedDirectory.filename())
+            wideSawNested.store(true);
+    });
+
+    EXPECT_TRUE(RewriteUntil(rootFile, [&] { return narrowSawRoot.load(); }));
+    EXPECT_TRUE(RewriteUntil(nestedFile, [&] { return wideSawNested.load(); }));
+    EXPECT_FALSE(narrowSawNested.load());
+    service.StopWatching();
+}
+
 TEST(FileWatchingService, RecursiveParentConsolidatesExistingDescendantWatchers)
 {
     namespace fs = std::filesystem;
