@@ -951,6 +951,8 @@ void RGFrame::Execute()
             m_Stats.ExecutionRejected = true;
             return;
         }
+    if (m_TransientPool)
+        m_TransientPool->ReclaimCompleted();
     const size_t passCount = m_Graph.PassCount();
     if (passCount == 0)
         return;
@@ -974,6 +976,8 @@ void RGFrame::Execute()
     m_Graph.Compile();
     m_Stats.CompileMs = elapsedMs(compileBegin);
 
+    std::array<IDevice::GpuSyncToken, kQueueCount> submissions{};
+    size_t submittedQueueCount = 0;
     if (m_Graph.LivePassCount() == 0)
     {
         // The classic immediate-mode trap: everything declared, nothing anchored.
@@ -1042,7 +1046,14 @@ void RGFrame::Execute()
             return;
         }
         const auto recordBegin = RGClock::now();
+        std::array<uint64_t, kQueueCount> previousSignals{};
+        std::ranges::copy(m_LastSignaled, previousSignals.begin());
         RecordAndSubmit();
+        for (size_t queue = 0; queue < kQueueCount; ++queue)
+        {
+            if (m_LastSignaled[queue] != previousSignals[queue])
+                submissions[submittedQueueCount++] = {m_QueueTimelines[queue], m_LastSignaled[queue]};
+        }
         m_Stats.RecordAndSubmitMs = elapsedMs(recordBegin);
         // Only a frame that reached submission counts: an abandoned or
         // all-culled frame leaves the count where it was, which is what the
@@ -1085,12 +1096,12 @@ void RGFrame::Execute()
 
     // Pool maintenance every frame (also when everything culled): transients
     // free, idle entries — incl. a hidden view's persistents — age out.
-    MaintainPools();
+    MaintainPools(std::span(submissions).first(submittedQueueCount));
 }
 
-void RGFrame::MaintainPools()
+void RGFrame::MaintainPools(std::span<const IDevice::GpuSyncToken> submissions)
 {
-    m_TransientPool->ReleaseFrame(m_FrameIndex);
+    m_TransientPool->ReleaseFrame(m_FrameIndex, submissions);
     m_TransientPool->EvictIdle(m_FrameIndex, kTransientMaxIdleFrames);
     // The frame that retires a physical can still read it, and that frame is complete only after the
     // device's BeginFrame GetFramesInFlight() frames later. So the retire window is the device's pacing.

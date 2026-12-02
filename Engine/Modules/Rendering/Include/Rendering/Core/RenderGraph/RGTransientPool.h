@@ -1,15 +1,15 @@
 #pragma once
 
 // Bounded pool of single-frame transient resources, over the engine's real
-// IDevice. Acquired during compile (realization), released at frame end, reused
-// next frame when a free entry of matching desc exists. Frame-age eviction + an
-// optional byte budget keep VRAM bounded — a stable-shape graph reaches a
-// steady-state pool size with zero new allocations after warmup (the anti-goal
-// is the old transient pool's unbounded growth: 273MB -> 700MB).
+// IDevice. A resource becomes available after every queue that used its frame
+// completes. Frame-age eviction and an optional byte budget bound idle storage.
 
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/RenderGraph/RGTypes.h"
 
+#include <array>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace GameEngine::Rendering::RenderGraph
@@ -27,11 +27,12 @@ class RGTransientPool
     TextureHandle AcquireTexture(const TextureDesc& desc, uint64_t frameIndex);
     BufferHandle AcquireBuffer(const BufferDesc& desc, uint64_t frameIndex);
 
-    // Mark every entry acquired so far as free again (call at frame end). Callers
-    // honoring frames-in-flight should only release once the frame's GPU work is
-    // known complete; reuse safety is the caller's contract. While the device
-    // fills new resources with NaN, every entry is destroyed here instead.
-    void ReleaseFrame(uint64_t frameIndex);
+    /// Release the frame's acquisitions after its submission tokens complete.
+    /// An empty span means the frame submitted no work.
+    void ReleaseFrame(uint64_t frameIndex, std::span<const IDevice::GpuSyncToken> submissions = {});
+
+    /// Poll pending releases once before acquiring and before destroying their timelines.
+    void ReclaimCompleted();
 
     // Destroy free entries idle for more than maxIdleFrames, then (if a budget is
     // set) destroy least-recently-used free entries until under budget.
@@ -50,6 +51,7 @@ class RGTransientPool
     {
         m_Textures.clear();
         m_Buffers.clear();
+        m_RetiredFrames.clear();
     }
 
     // 0 == unlimited.
@@ -87,6 +89,7 @@ class RGTransientPool
         uint64_t Bytes;
         uint64_t LastUsedFrame;
         bool InUse;
+        uint64_t RetirementId = 0;
     };
     struct BufEntry
     {
@@ -95,9 +98,18 @@ class RGTransientPool
         uint64_t Bytes;
         uint64_t LastUsedFrame;
         bool InUse;
+        uint64_t RetirementId = 0;
+    };
+
+    struct RetiredFrame
+    {
+        uint64_t Id;
+        std::array<IDevice::GpuSyncToken, kQueueCount> Submissions{};
     };
 
     IDevice* m_Device = nullptr;
+    uint64_t m_NextRetirementId = 0;
+    std::vector<RetiredFrame> m_RetiredFrames;
     std::vector<TexEntry> m_Textures;
     std::vector<BufEntry> m_Buffers;
     uint64_t m_TextureBudget = 0;
