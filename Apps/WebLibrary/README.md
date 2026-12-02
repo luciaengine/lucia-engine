@@ -87,7 +87,7 @@ On a Pixel 6 with a one-megapixel drawing buffer, TAA at a render scale of 0.5 m
 
 `entity.transform` and `entity.get` make one engine call per field, which is right for a few entities and too slow for thousands every frame. `scene.query([Light], { write: [Transform] })` names the entities that have every listed component, and its `forEachChunk(chunk => ...)` hands them over a chunk at a time, about a hundred per engine call. `chunk.count` is how many the chunk holds and `chunk.entity(i)` returns one as an `Entity`. `chunk.floats(Transform, 'basis')` returns the field for the whole chunk as floats: element `k` of entity `i` is `values[offset + i * stride + k]`.
 
-- A component listed in `write` is the engine's own memory: assigning to `values` changes the entities, and the engine sees the change (a moved `Transform` moves its entity on the next frame).
+- For a component listed in `write`, the callback gets a packed array containing only the requested field. Changes are applied when the callback exits. A moved `Transform` moves its entity on the next frame.
 - Listing a component in `write` marks every entity the walk visits as changed, whether or not the page assigned to it: the engine then recomputes those entities' world transforms and uploads them again the next frame. A component the page only reads belongs in `read`.
 - A component listed only in `read` comes as a copy.
 - `floats` reads `Float`, vector, `Quat`, `Color` and `Mat4` fields. A transform basis has three column-major columns of three floats. Use `entity.transform.position` for the double-precision position.

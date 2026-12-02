@@ -116,3 +116,47 @@ test('queries share one block in module memory: making a query every frame alloc
     const seventeen = Array.from({ length: 17 }, () => Light);
     assert.throws(() => engine.scene.query(seventeen), { code: 'InvalidArgument', message: /takes at most 16 components; this one lists 17/ });
 });
+
+test('a writable float column owns only its field across every row', async () => {
+    const abi = new StubAbi();
+    const schema = JSON.parse(abi.reflectionJson());
+    const light = schema.components.find((component) => component.name === 'Light');
+    light.fields.find((field) => field.name === 'Intensity').readOnly = true;
+    abi.reflectionJson = () => JSON.stringify(schema);
+    const engine = await createEngine({ canvas: fakeCanvas() }, new FakeHost(), async () => abi,
+        { version: '0.1.0', fingerprint: null });
+    const lamps = Array.from({ length: 7 }, () => engine.scene.create());
+    for (const lamp of lamps) lamp.set(Light, { color: [1, 2, 3] });
+    const intensities = lamps.map((lamp) => lamp.get(Light).intensity);
+    let retained;
+    engine.scene.query([], { write: [Light] }).forEachChunk((chunk) => {
+        const color = chunk.floats(Light, 'color');
+        assert.equal(color.values.buffer.byteLength, chunk.count * 3 * Float32Array.BYTES_PER_ELEMENT);
+        color.values.fill(8);
+        assert.equal(chunk.floats(Light, 'color').values[0], 8);
+        retained = color.values;
+    });
+    retained.fill(0);
+    for (const [i, lamp] of lamps.entries()) {
+        assert.deepEqual(lamp.get(Light).color, [8, 8, 8]);
+        assert.equal(lamp.get(Light).intensity, intensities[i]);
+    }
+});
+
+test('edits made before a chunk callback throws are committed before ending the walk', async () => {
+    const { engine } = await startEngine();
+    const entity = engine.scene.create();
+    entity.set(Light, { color: [1, 2, 3], intensity: 1 });
+    assert.throws(() => engine.scene.query([], { write: [Light] }).forEachChunk((chunk) => {
+        for (let i = 0; i < chunk.count; ++i) {
+            if (chunk.entity(i).id !== entity.id) continue;
+            const color = chunk.floats(Light, 'color');
+            const intensity = chunk.floats(Light, 'intensity');
+            color.values[color.offset + i * color.stride + 1] = 4;
+            intensity.values[intensity.offset + i * intensity.stride] = 5;
+            throw new Error('stop here');
+        }
+    }), /stop here/);
+    assert.deepEqual(entity.get(Light).color, [1, 4, 3]);
+    assert.equal(entity.get(Light).intensity, 5);
+});
