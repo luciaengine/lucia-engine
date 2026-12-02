@@ -3681,12 +3681,15 @@ void VulkanDevice::QueryDeviceCapabilities()
     {
         m_Capabilities.vendorId = m_DeviceProperties.vendorID;
         m_Capabilities.vendor   = ClassifyGpuVendor(m_DeviceProperties.vendorID);
+        const bool legacyAdreno630 =
+            m_DeviceProperties.vendorID == 0x5143u &&
+            std::strstr(m_DeviceProperties.deviceName, "Adreno") != nullptr &&
+            std::strstr(m_DeviceProperties.deviceName, "630") != nullptr &&
+            m_DeviceProperties.apiVersion < VK_API_VERSION_1_2;
         m_Capabilities.prefersForwardShaderSpecialization =
-            m_Capabilities.vendor == GpuVendor::Amd ||
-            (m_DeviceProperties.vendorID == 0x5143u &&
-             std::strstr(m_DeviceProperties.deviceName, "Adreno") != nullptr &&
-             std::strstr(m_DeviceProperties.deviceName, "630") != nullptr &&
-             m_DeviceProperties.apiVersion < VK_API_VERSION_1_2);
+            m_Capabilities.vendor == GpuVendor::Amd || legacyAdreno630;
+        m_Capabilities.prefersOptimizedCompatibilityFragments = legacyAdreno630;
+        m_Capabilities.prefersPassScopedSubmissions = legacyAdreno630;
         const bool isAmd = m_Capabilities.vendor == GpuVendor::Amd;
         const char* deviceName = m_DeviceProperties.deviceName;
         const bool isRadeon = std::strstr(deviceName, "Radeon") != nullptr;
@@ -9058,6 +9061,32 @@ IDevice::GpuSyncToken VulkanDevice::LastSubmissionToken(QueueType queue) const
     if (!context.HasTimeline())
         return {};
     return GpuSyncToken{context.Timeline(), context.LastSignalled()};
+}
+
+bool VulkanDevice::WaitForSubmittedQueueWork(QueueType queue)
+{
+    DeviceRebuildSharedGuard rebuildGuard(*this, DeviceRebuildSharedGuard::Kind::Access);
+    auto& context = SubmitContextFor(queue);
+    if (context.HasTimeline())
+        return IDevice::WaitForSubmittedQueueWork(queue);
+    if (m_Device == VK_NULL_HANDLE || context.Queue() == VK_NULL_HANDLE)
+        return false;
+
+    // Vulkan 1.1 adapters can lack timeline semaphores. A fence-only submit
+    // retires earlier work on the same queue, including descriptor readers.
+    VkFenceCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    VkFence fence = VK_NULL_HANDLE;
+    if (vkCreateFence(m_Device, &info, nullptr, &fence) != VK_SUCCESS)
+        return false;
+    const VkResult submitted = context.WithQueueLocked([&] {
+        return vkQueueSubmit(context.Queue(), 0, nullptr, fence);
+    });
+    const VkResult completed = submitted == VK_SUCCESS
+        ? vkWaitForFences(m_Device, 1, &fence, VK_TRUE, UINT64_MAX)
+        : submitted;
+    vkDestroyFence(m_Device, fence, nullptr);
+    return completed == VK_SUCCESS;
 }
 
 uint64_t VulkanDevice::GetGraphicsTimelineCompletedValue() const

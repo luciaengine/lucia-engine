@@ -298,7 +298,8 @@ class RGGraph
     // devices whose compute/transfer alias the graphics queue (MoltenVK), the
     // remap collapses adjacent runs into one submission and skips pointless
     // same-queue semaphores. Default is the identity (3 distinct queues).
-    void BuildSubmissionPlan(const uint8_t physicalQueueOfLogical[3]);
+    // Devices with a short GPU watchdog can opt into one submission per pass.
+    void BuildSubmissionPlan(const uint8_t physicalQueueOfLogical[3], bool submitPassesIndividually = false);
     void BuildSubmissionPlan()
     {
         static constexpr uint8_t kIdentity[3] = {0, 1, 2};

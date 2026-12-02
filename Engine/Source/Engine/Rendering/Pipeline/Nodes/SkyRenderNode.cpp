@@ -388,7 +388,7 @@ void SkyRenderNode::EnsureDescriptorSetDescs(const Rendering::SkyRenderer& rende
         {slots.SkyViewLut.MultiscatterLUT, DescriptorType::CombinedImageSampler, 1, kCompute}
     };
         m_SkyViewLutDSD.layout.bindings[0].storageTexelFormat = static_cast<uint32_t>(
-            Rendering::SkyRenderer::SkyViewLutFormat(renderer.GetDevice()->PreferredShaderSource()));
+            renderer.SkyViewLutFormat());
     for (auto& b : m_SkyViewLutDSD.layout.bindings)
         if (b.type == DescriptorType::CombinedImageSampler)
             b.imageFilterableFloat = true;
@@ -524,7 +524,7 @@ void SkyRenderNode::Declare(RenderPipelineInstance& instance, const PipelineDecl
         "Sky_View_LUT", renderer.GetSkyViewLutTexture(),
         skyViewCurrent ? Rendering::ResourceState::ShaderResource
                        : Rendering::ResourceState::Common,
-        Rendering::SkyRenderer::SkyViewLutFormat(renderer.GetDevice()->PreferredShaderSource()));
+        renderer.SkyViewLutFormat());
 
     // Later frames import computed LUTs as shader resources. Keep that resting
     // layout even when this frame has no sampled consumer.

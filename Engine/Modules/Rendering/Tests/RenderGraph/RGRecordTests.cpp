@@ -1345,6 +1345,59 @@ TEST(RGRecord, TransientsAreReusedOnlyAfterSubmittedWorkCompletes)
     EXPECT_EQ(pools.Transient.Allocs(), 2u);
 }
 
+TEST(RGRecord, SingleVulkanQueueWaitsBeforeReusingTransientsWithoutATimeline)
+{
+    class LegacyFrameDevice final : public VulkanDevice
+    {
+    public:
+        SemaphoreHandle CreateTimelineSemaphore(uint64_t initialValue) override
+        {
+            return RefuseFrameTimelines ? SemaphoreHandle{} : VulkanDevice::CreateTimelineSemaphore(initialValue);
+        }
+
+        bool WaitForSubmittedQueueWork(QueueType queue) override
+        {
+            EXPECT_EQ(queue, QueueType::Graphics);
+            ++QueueWaits;
+            return VulkanDevice::WaitForSubmittedQueueWork(queue);
+        }
+
+        bool RefuseFrameTimelines = false;
+        uint32_t QueueWaits = 0;
+    };
+
+    LegacyFrameDevice device;
+    DeviceDesc desc{};
+    desc.preferredAPI = GraphicsAPI::Vulkan;
+    desc.enableDynamicRendering = true;
+    desc.enableSwapchain = false;
+    if (!device.Initialize(desc))
+        GTEST_SKIP() << "Headless Vulkan device unavailable";
+    device.RefuseFrameTimelines = true;
+    FramePools pools(&device);
+    RGFrame frame(&device, &pools.Persistent, &pools.Transient, &pools.Ring);
+    const auto execute = [&](uint64_t frameIndex)
+    {
+        frame.BeginFrame(frameIndex);
+        const auto color = frame.CreateTexture("Color", ColorDesc());
+        frame.AddPass("Clear", 0, [color](RGPassBuilder& pass)
+        {
+            pass.AttachColor(0, color, {.Load = RGLoadOp::Clear});
+        }, [](RGContext&) {});
+        frame.MarkOutput(color);
+        frame.Execute();
+        return frame.PhysicalTexture(color);
+    };
+
+    const auto first = execute(0);
+    ASSERT_TRUE(first.IsValid());
+    EXPECT_FALSE(frame.SubmissionToken().IsValid());
+    EXPECT_EQ(device.QueueWaits, 1u);
+    EXPECT_EQ(execute(1), first);
+    EXPECT_EQ(device.QueueWaits, 2u);
+    EXPECT_EQ(pools.Transient.Allocs(), 1u);
+}
+
 TEST(RGRecord, BindlessSlotsWaitForEverySubmittingQueue)
 {
     class QueueCompletionDevice final : public VulkanDevice

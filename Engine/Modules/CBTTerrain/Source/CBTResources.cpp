@@ -663,11 +663,11 @@ bool CBTResources::WaitForSourceReaders()
 
 bool CBTResources::WaitForGraphicsReaders()
 {
+    if (m_Device->GetAPI() == GraphicsAPI::Vulkan)
+        return m_Device->WaitForSubmittedQueueWork(IDevice::QueueType::Graphics);
     const auto submitted = m_Device->LastSubmissionToken(IDevice::QueueType::Graphics);
     if (submitted.IsValid())
         return m_Device->WaitGpuSyncToken(submitted);
-    if (m_Device->GetAPI() == GraphicsAPI::Vulkan)
-        return false;
 
     // A queue signal orders all earlier graphics work without a device-wide idle claim.
     auto command = m_Device->CreateCommandList(IDevice::QueueType::Graphics);

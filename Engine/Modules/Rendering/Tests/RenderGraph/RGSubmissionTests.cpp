@@ -119,6 +119,36 @@ TEST(RGSubmission, SingleGraphicsQueueIsOneSubmissionWithNoWaits)
     EXPECT_EQ(g.Submissions()[0].SignalValue, 1u);
 }
 
+TEST(RGSubmission, PassScopedSubmissionsKeepSameQueueDependenciesOrdered)
+{
+    RGGraph g;
+    g.BeginFrame();
+    const RGResourceId depth = Tex(g, "Depth");
+    const RGResourceId color = Tex(g, "Color");
+    g.MarkExternal(color);
+    const RGPassId pre = g.AddPass({"DepthPrepass"});
+    g.Write(pre, depth, RGAccess::DepthWrite);
+    const RGPassId world = g.AddPass({"World"});
+    g.Read(world, depth, RGAccess::DepthRead);
+    g.Write(world, color, RGAccess::ColorAttachment);
+
+    g.Compile();
+    g.Schedule();
+    g.GenerateBarriers(RGGraph::kIdentityQueueMap);
+    g.BuildSubmissionPlan(RGGraph::kIdentityQueueMap, true);
+
+    ASSERT_EQ(g.Submissions().size(), 2u);
+    for (uint32_t i = 0; i < g.Submissions().size(); ++i)
+    {
+        const auto& submission = g.Submissions()[i];
+        EXPECT_EQ(submission.Queue, RGQueue::Graphics);
+        EXPECT_EQ(submission.ScheduledFirst, i);
+        EXPECT_EQ(submission.ScheduledCount, 1u);
+        EXPECT_EQ(submission.WaitCount, 0u);
+        EXPECT_EQ(submission.SignalValue, i + 1u);
+    }
+}
+
 TEST(RGSubmission, AsyncComputeForkJoinProducesTimelineWaits)
 {
     RGGraph g;

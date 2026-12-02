@@ -14,6 +14,7 @@ constexpr uint32_t kCompatibilityBit = 1u << 2u;
 constexpr uint32_t kInterpolationBit = 1u << 3u;
 constexpr uint32_t kClipDistanceBit = 1u << 4u;
 constexpr uint32_t kFragmentDemoteBit = 1u << 5u;
+constexpr uint32_t kOptimizeCompatibilityFragmentsBit = 1u << 6u;
 std::atomic<uint32_t> s_CompileTarget{ShaderCompileTarget{}.Hash()};
 
 void ReplaceTargetBits(uint32_t mask, uint32_t value)
@@ -31,7 +32,8 @@ ShaderCompileTarget CurrentShaderCompileTarget()
     const uint32_t packed = s_CompileTarget.load(std::memory_order_relaxed);
     return {static_cast<SpirvTarget>(packed & kSpirvMask),
             (packed & kCompatibilityBit) != 0u, (packed & kInterpolationBit) != 0u,
-            (packed & kClipDistanceBit) != 0u, (packed & kFragmentDemoteBit) != 0u};
+            (packed & kClipDistanceBit) != 0u, (packed & kFragmentDemoteBit) != 0u,
+            (packed & kOptimizeCompatibilityFragmentsBit) != 0u};
 }
 
 bool IsCompatShaderProfile()
@@ -79,8 +81,10 @@ void ApplyShaderCompileProfile(const RendererProfile& profile)
     const uint32_t value = (profile.IsCompat() ? kCompatibilityBit : 0u) |
                            (profile.UseInterpolationFunctions ? kInterpolationBit : 0u) |
                            (profile.UseClipDistance ? kClipDistanceBit : 0u) |
-                           (profile.UseFragmentDemote && !profile.IsCompat() ? kFragmentDemoteBit : 0u);
-    ReplaceTargetBits(kCompatibilityBit | kInterpolationBit | kClipDistanceBit | kFragmentDemoteBit, value);
+                           (profile.UseFragmentDemote && !profile.IsCompat() ? kFragmentDemoteBit : 0u) |
+                           (profile.OptimizeCompatibilityFragments ? kOptimizeCompatibilityFragmentsBit : 0u);
+    ReplaceTargetBits(kCompatibilityBit | kInterpolationBit | kClipDistanceBit | kFragmentDemoteBit |
+                          kOptimizeCompatibilityFragmentsBit, value);
 }
 
 void ApplyShaderCompileProfile(const ShaderCompileTarget& target)
