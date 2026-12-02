@@ -14,7 +14,6 @@ target_compile_features(VCSIntegration PUBLIC cxx_std_20)
 target_include_directories(VCSIntegration
     PUBLIC
         ${CMAKE_SOURCE_DIR}/Engine/Modules/VCSIntegration/Include
-        ${CMAKE_SOURCE_DIR}/Engine/Include
     PRIVATE
         Source
 )

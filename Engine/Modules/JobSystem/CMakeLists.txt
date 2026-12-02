@@ -44,7 +44,7 @@ target_compile_features(JobSystem PUBLIC cxx_std_20)
 
 # Include directories
 target_include_directories(JobSystem PUBLIC Include)
-target_include_directories(JobSystem PRIVATE Source ${CMAKE_SOURCE_DIR}/Engine/Include)
+target_include_directories(JobSystem PRIVATE Source ${CMAKE_SOURCE_DIR}/Engine/Modules/Platform/Include)
 
 # Dependencies
 # The imported target owns its include requirements. Publishing guessed vcpkg

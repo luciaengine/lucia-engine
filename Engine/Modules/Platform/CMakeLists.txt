@@ -141,14 +141,12 @@ if(APPLE AND NOT GE_MOBILE)
     set_target_properties(Platform PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
 endif()
 
-# Public headers live under Engine/Modules/Platform/Include; Engine/Include
-# still holds Platform/Thread.h.
 target_include_directories(Platform
     PUBLIC
         ${CMAKE_SOURCE_DIR}/Engine/Modules/Platform/Include
-        ${CMAKE_SOURCE_DIR}/Engine/Include
     PRIVATE
         Source
+        ${CMAKE_SOURCE_DIR}/Engine/Include
         # Capabilities.cpp reads the JobSystem's blocking-thread ceiling and available processors.
         # Its call to JobSystem::AvailableProcessors::Query links through Engine, which links JobSystem.
         ${CMAKE_SOURCE_DIR}/Engine/Modules/JobSystem/Include

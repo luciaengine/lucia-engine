@@ -46,9 +46,8 @@ target_compile_features(AssetCore PUBLIC cxx_std_20)
 # Include directories
 target_include_directories(AssetCore PUBLIC Include)
 target_include_directories(AssetCore PRIVATE Source)
-# Engine/Include for Platform/Thread.h: SharedFileRead waits between open retries with
-# Platform::SleepPrecise. PRIVATE: no AssetCore header includes it.
-target_include_directories(AssetCore PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Include)
+# SharedFileRead uses the header-only Platform thread utilities.
+target_include_directories(AssetCore PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Modules/Platform/Include)
 
 # Link to core Types module for StringId and shared aliases
 if(TARGET Types)
