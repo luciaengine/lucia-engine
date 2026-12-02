@@ -83,6 +83,8 @@ shared uint sTileRadianceRG[kTileTexels];
 shared uint sTileRadianceBA[kTileTexels];
 shared uint sTileNormalOct[kTileTexels];
 shared uint sTileRoughDepth[kTileTexels];
+// One bit per column. A zero-confidence tap contributes no weight.
+shared uint sConfidentTaps[kTileSpan];
 
 // Drive calibration, in coefficient of variation. These are the two points a
 // dense-box prototype measured on this fringe: engagement at cv 0.03, saturation
@@ -147,10 +149,9 @@ struct TileSample
     float LinearZ;
 };
 
-TileSample LoadTileSample(int index)
+TileSample LoadTileSample(int index, vec2 ba)
 {
     vec2 rg = unpackHalf2x16(sTileRadianceRG[index]);
-    vec2 ba = unpackHalf2x16(sTileRadianceBA[index]);
     vec2 oct = unpackHalf2x16(sTileNormalOct[index]);
     vec2 roughDepth = unpackHalf2x16(sTileRoughDepth[index]);
     TileSample s;
@@ -226,6 +227,20 @@ void main()
     }
     barrier();
 
+    uint row = gl_LocalInvocationIndex;
+    if (row < uint(kTileSpan) && tileTexelsToLoad != 0u)
+    {
+        uint confidenceMask = 0u;
+        uint rowStart = row * uint(kTileSpan);
+        for (uint column = 0u; column < uint(kTileSpan); ++column)
+        {
+            float confidence = unpackHalf2x16(sTileRadianceBA[rowStart + column]).y;
+            confidenceMask |= uint(confidence != 0.0) << column;
+        }
+        sConfidentTaps[row] = confidenceMask;
+    }
+    barrier();
+
     // An edge tile's out-of-image threads have done their share of the load and
     // are finished. Past this point every thread owns a real pixel.
 #if defined(GE_COMPAT_PROFILE)
@@ -257,7 +272,7 @@ void main()
 
     int centerIndex = (int(gl_LocalInvocationID.y) + kTileApron) * kTileSpan +
                       int(gl_LocalInvocationID.x) + kTileApron;
-    TileSample center = LoadTileSample(centerIndex);
+    TileSample center = LoadTileSample(centerIndex, unpackHalf2x16(sTileRadianceBA[centerIndex]));
     float centerRoughness = GE_Roughness(centerNR);
     vec3 centerNormal = GE_DecodeNormalVS(centerNR);
     float centerLinZ = LinearizeReverseZ(centerRawZ, ge_depthTerms);
@@ -343,25 +358,36 @@ void main()
     vec4 sum = vec4(center.Radiance, center.Confidence) * centerWeight;
     float weightSum = centerWeight;
 
-    for (int y = -kRadiusAliased; y <= kRadiusAliased; ++y)
-    for (int x = -kRadiusAliased; x <= kRadiusAliased; ++x)
+    uint footprintMask = (1u << uint(radius * 2 + 1)) - 1u;
+    int firstColumn = int(gl_LocalInvocationID.x) + kTileApron - radius;
+    int centerRow = int(gl_LocalInvocationID.y) + kTileApron;
+    // Visit the weighted taps in the dense filter's row-major order. The
+    // center already has its own sample and its own confidence floor.
+    for (int y = -radius; y <= radius; ++y)
     {
-        if (abs(x) > radius || abs(y) > radius || (x == 0 && y == 0))
-            continue;
-        TileSample q = LoadTileSample(centerIndex + y * kTileSpan + x);
-        // Three exponential edge stops share one exp(): depth, roughness and the
-        // spatial falloff are all e^-x, and folding them saves two
-        // transcendentals per tap across the footprint.
-        float depthTerm = abs(centerLinZ - q.LinearZ) /
-                          max(centerLinZ * kDepthSigmaRelative, kDepthSigmaFloor);
-        float roughnessTerm = abs(centerRoughness - q.Roughness) * kRoughnessSigma;
-        float spatialTerm = float(x * x + y * y) / reachSq;
-        float normalWeight = pow(max(dot(centerNormal, q.NormalVS), 0.0), kNormalSigma);
-        float w = exp(-(depthTerm + roughnessTerm + spatialTerm)) * normalWeight *
-                  RadianceWeight(avgRadiance, avgLuminance, q.Radiance) * neighborAmplitude *
-                  q.Confidence;
-        sum += vec4(q.Radiance, q.Confidence) * w;
-        weightSum += w;
+        uint taps = (sConfidentTaps[centerRow + y] >> uint(firstColumn)) & footprintMask;
+        if (y == 0)
+            taps &= ~(1u << uint(radius));
+        while (taps != 0u)
+        {
+            int x = findLSB(taps) - radius;
+            taps &= taps - 1u;
+            int index = centerIndex + y * kTileSpan + x;
+            TileSample q = LoadTileSample(index, unpackHalf2x16(sTileRadianceBA[index]));
+            // Three exponential edge stops share one exp(): depth, roughness and the
+            // spatial falloff are all e^-x, and folding them saves two
+            // transcendentals per tap across the footprint.
+            float depthTerm = abs(centerLinZ - q.LinearZ) /
+                              max(centerLinZ * kDepthSigmaRelative, kDepthSigmaFloor);
+            float roughnessTerm = abs(centerRoughness - q.Roughness) * kRoughnessSigma;
+            float spatialTerm = float(x * x + y * y) / reachSq;
+            float normalWeight = pow(max(dot(centerNormal, q.NormalVS), 0.0), kNormalSigma);
+            float w = exp(-(depthTerm + roughnessTerm + spatialTerm)) * normalWeight *
+                      RadianceWeight(avgRadiance, avgLuminance, q.Radiance) * neighborAmplitude *
+                      q.Confidence;
+            sum += vec4(q.Radiance, q.Confidence) * w;
+            weightSum += w;
+        }
     }
 
     imageStore(uFiltered, pixel, weightSum > kMinWeightSum ? sum / weightSum : vec4(0.0));

@@ -90,6 +90,25 @@ TEST(MathInterpolation, WrapFoldsIntoThePeriodAndPassesANonPositivePeriod)
     EXPECT_FLOAT_EQ(Wrap(5.0f, 0.0f), 5.0f);
 }
 
+TEST(MathInterpolation, FractionJustBelowZeroStaysInTheLastUnitIntervalCell)
+{
+    const float fraction = Fract(-0x1p-30f);
+    EXPECT_EQ(fraction, std::nextafter(1.0f, 0.0f));
+    EXPECT_EQ(static_cast<int>(fraction * 8.0f), 7);
+    EXPECT_EQ(Fract(-1.0f), 0.0f);
+}
+
+TEST(MathInterpolation, WrapKeepsNegativeRemaindersBelowThePeriod)
+{
+    for (float period : {0.25f, 1.0f, 10.0f, 256.0f})
+    {
+        const float wrapped = Wrap(-0x1p-30f, period);
+        EXPECT_EQ(wrapped, std::nextafter(period, 0.0f)) << period;
+        EXPECT_EQ(Wrap(wrapped, period), wrapped) << period;
+        EXPECT_EQ(Wrap(-period, period), 0.0f) << period;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // LerpColorARGB
 // ---------------------------------------------------------------------------

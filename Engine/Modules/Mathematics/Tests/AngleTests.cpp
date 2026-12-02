@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <numbers>
 
 using GameEngine::Mathematics::SignedAngleDifference;
@@ -46,4 +47,27 @@ TEST(Angle, SignedAngleDifferenceTakesShortestTurnAcrossSeam)
     EXPECT_NEAR(SignedAngleDifference(ToRadians(-170.0f), ToRadians(170.0f)), ToRadians(-20.0f), kAngleTolerance);
     EXPECT_NEAR(SignedAngleDifference(ToRadians(10.0f), ToRadians(30.0f)), ToRadians(20.0f), kAngleTolerance);
     EXPECT_NEAR(SignedAngleDifference(ToRadians(30.0f), ToRadians(390.0f)), 0.0f, kAngleTolerance);
+}
+
+TEST(Angle, SignedAngleDifferenceKeepsTheSmallerAngleAcrossManyTurns)
+{
+    const float wholeTurns = std::ldexp(2.0f * kPi, 100);
+    EXPECT_EQ(SignedAngleDifference(0.25f, wholeTurns), -0.25f);
+    EXPECT_EQ(SignedAngleDifference(wholeTurns, 0.25f), 0.25f);
+    EXPECT_EQ(SignedAngleDifference(-wholeTurns, wholeTurns), 0.0f);
+
+    const float largest = std::numeric_limits<float>::max();
+    const float expected = WrapAngle(2.0f * WrapAngle(largest));
+    EXPECT_EQ(SignedAngleDifference(-largest, largest), expected);
+}
+
+TEST(Angle, SignedAngleDifferenceKeepsTheDirectionOnEitherSideOfAHalfTurn)
+{
+    const float small = 1e-20f;
+    const float positiveLimit = std::nextafter(kPi, 0.0f);
+    EXPECT_EQ(SignedAngleDifference(small, kPi), positiveLimit);
+    EXPECT_EQ(SignedAngleDifference(-small, kPi), -kPi);
+    EXPECT_EQ(SignedAngleDifference(kPi, -small), positiveLimit);
+    EXPECT_EQ(SignedAngleDifference(0.0f, kPi), -kPi);
+    EXPECT_EQ(SignedAngleDifference(kPi, 0.0f), -kPi);
 }
