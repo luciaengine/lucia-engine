@@ -114,6 +114,12 @@
   "default-features": [ "video", "physics", "nav", "ui-extras", "tests", "editor-workspaces" ],
 
   "features": {
+    "web-validation-tools": {
+      "description": "Host tools for cooking the threaded Web Library validation pack",
+      "dependencies": [
+        { "name": "spirv-tools", "features": [ "tools" ], "host": true }
+      ]
+    },
     "editor-workspaces": {
       "description": "Apple Silicon Editor workspaces for video editing and image compositing.",
       "dependencies": [
