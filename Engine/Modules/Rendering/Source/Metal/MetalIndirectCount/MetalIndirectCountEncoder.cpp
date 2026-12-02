@@ -254,6 +254,7 @@ void MetalIndirectCountEncoder::FinishCommandBuffer(MTL::CommandBuffer* commandB
     CloseTranslation();
     if (m_Arena != nullptr)
     {
+        m_Resources->CommitResidency();
         // The handler keeps the pool alive past a device shutdown that races
         // the command buffer's completion.
         std::shared_ptr<MetalIndirectCountResources> resources = m_Resources;
