@@ -284,3 +284,23 @@ TEST(VulkanQueueFamilySelection, GraphicsOnlyLayoutKeepsTheFirstGraphicsFamily)
     EXPECT_EQ(selection.Graphics, 0u);
     EXPECT_EQ(selection.Present, 0u);
 }
+
+TEST(VulkanQueueFamilySelection, CoarseUploadGranularityAllowsAlignedRegionsAndMipEdges)
+{
+    const VkExtent3D texels{33, 17, 1};
+    const VkExtent3D limit{4, 4, 1};
+    EXPECT_TRUE(FitsUploadGranularity(limit, texels, {8, 17, 1}, 0, 1));
+    EXPECT_FALSE(FitsUploadGranularity(limit, texels, {7, 17, 1}, 0, 1));
+    EXPECT_TRUE(FitsUploadGranularity(limit, texels, {16, 17, 1}, 0, 4));
+    EXPECT_FALSE(FitsUploadGranularity(limit, texels, {8, 17, 1}, 0, 4));
+}
+
+TEST(VulkanQueueFamilySelection, WholeMipAndDepthGranularityPreserveSliceRestrictions)
+{
+    const VkExtent3D wholeMip{0, 0, 0};
+    EXPECT_TRUE(FitsUploadGranularity(wholeMip, {7, 5, 1}, {7, 5, 1}, 0, 4));
+    EXPECT_FALSE(FitsUploadGranularity(wholeMip, {7, 5, 1}, {7, 4, 1}, 0, 4));
+    EXPECT_FALSE(FitsUploadGranularity(wholeMip, {7, 5, 3}, {7, 5, 1}, 2, 1));
+    EXPECT_TRUE(FitsUploadGranularity({4, 4, 2}, {7, 5, 3}, {7, 5, 1}, 2, 1));
+    EXPECT_FALSE(FitsUploadGranularity({4, 4, 2}, {7, 5, 3}, {7, 5, 1}, 1, 1));
+}

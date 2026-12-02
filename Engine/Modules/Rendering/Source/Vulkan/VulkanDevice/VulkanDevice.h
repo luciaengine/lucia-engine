@@ -1736,6 +1736,7 @@ class VulkanDevice : public IDevice
     VkQueue m_TransferQueue = VK_NULL_HANDLE;
     uint32_t m_ComputeQueueFamily = kInvalidQueueFamilyIndex;
     uint32_t m_TransferQueueFamily = kInvalidQueueFamilyIndex;
+    VkExtent3D m_TransferImageGranularity{1, 1, 1};
 
     // One submit chokepoint per PHYSICAL queue (see QueueSubmitContext). Storage holds the
     // distinct queues; m_SubmitContextByRole points each role at the context of the queue its
