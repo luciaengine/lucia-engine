@@ -34,6 +34,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -2281,3 +2282,19 @@ TEST(ParticleChannelsDeathTest, ReadingAChannelNoProcessorDeclaredStopsAtTheRead
     ASSERT_DEATH(RunTheUndeclaredReader(), "read a channel no processor of its stack declared");
 }
 #endif
+
+TEST(ParticleRuntime, BatchedNormalizedRampsMatchAuthoredCurvesAtAndBeyondTheirKeys)
+{
+    const std::array<float, 5> inputs{-1.0f, 0.0f, 0.25f, 1.0f, 2.0f};
+    const std::array<uint32, 5> indices{0, 1, 2, 3, 4};
+    ParticleChannels channels;
+    channels.Configure(0, indices.size());
+    ParticleScratch scratch;
+    scratch.Configure(indices.size());
+    const ParticleEmitterFrame emitter{};
+    ParticleProcessorContext context{.Channels = channels, .Particles = indices, .Emitter = emitter, .Scratch = scratch};
+    const auto ramp = ParticleValue::MakeCurve({{0.0f, 1e10f}, {1.0f, 1.0f}});
+    const auto values = context.SampleValue(ramp, inputs, 1, 1);
+    for (size_t i = 0; i < inputs.size(); ++i)
+        EXPECT_EQ(values[i], EvaluateParticleValue(ramp, inputs[i], 0.0f));
+}

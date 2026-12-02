@@ -742,6 +742,11 @@ void ParticleRuntime::ProcessMotionRules(float dt)
 
 void ParticleRuntime::ProcessAgeRules()
 {
+    const bool anyAgeRules = std::any_of(m_Stack->Phases.begin(), m_Stack->Phases.end(), [](const CompiledPhase& phase) {
+        return !phase.RulesFor(ParticleEventTrigger::Age).empty() || !phase.RulesFor(ParticleEventTrigger::PhaseAge).empty();
+    });
+    if (!anyAgeRules)
+        return;
     const uint32 count = m_Channels.Count();
     const auto phaseOf = m_Channels.Phases();
     for (uint32 index = 0; index < count; ++index)

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 
 GE_REFLECT(GameEngine::Particles::ParticleNoiseParameters, Mode, Algorithm, Octaves, OctaveMultiplier, OctaveScale,
            Axes, Rotation, SizeModulation, Input, Strength, Wavelength, Scroll);
@@ -153,7 +154,7 @@ ParticleChannelMask Channels(const void* parameters)
 void Execute(ParticleProcessorContext& context)
 {
     const auto& parameters = context.Params<Parameters>();
-    const ParticleValue values[] = {parameters.Strength, parameters.Wavelength, parameters.Scroll};
+    const std::array values{std::cref(parameters.Strength), std::cref(parameters.Wavelength), std::cref(parameters.Scroll)};
     const auto samples = SampleParticleValues(context, parameters.Input, values);
     auto positions = context.Channels.Positions();
     auto velocities = context.Channels.Velocities();

@@ -153,6 +153,19 @@ std::span<const float> ParticleProcessorContext::SampleValue(const ParticleValue
                                 ParticleRandom(Emitter.Seed, spawns[Particles[k]], ProcessorId, stream));
         break;
     case ParticleValueMode::Curve:
+        // A two-key linear ramp over normalized life needs no segment search.
+        if (value.MinimumCurve.KeyCount == 2 && value.MinimumCurve.Keys[0].Time == 0.0f &&
+            value.MinimumCurve.Keys[1].Time == 1.0f && value.MinimumCurve.Keys[0].Interp == Math::CurveInterp::Linear)
+        {
+            const float start = value.MinimumCurve.Keys[0].Value;
+            const float end = value.MinimumCurve.Keys[1].Value;
+            for (size_t k = 0; k < count; ++k)
+            {
+                const float t = inputs[k];
+                out[k] = t <= 0.0f ? start : (t >= 1.0f ? end : Math::Lerp(start, end, t));
+            }
+            break;
+        }
         for (size_t k = 0; k < count; ++k)
             out[k] = Math::EvaluateCurveKeys(value.MinimumCurve.Keys, value.MinimumCurve.KeyCount, inputs[k]);
         break;

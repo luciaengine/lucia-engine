@@ -23,17 +23,18 @@ struct ParticleValueSamples
 
 // Samples `values` (at most four) over the batch. Scratch array 0 holds the inputs and array
 // 1 + n value n; random streams are 1 + n so the values of a processor pick independently.
-inline ParticleValueSamples SampleParticleValues(ParticleProcessorContext& context, const ParticleValueInput& input,
-                                                 std::span<const ParticleValue> values)
+template <typename Values>
+ParticleValueSamples SampleParticleValues(ParticleProcessorContext& context, const ParticleValueInput& input,
+                                                 const Values& values)
 {
     ParticleValueSamples samples;
     bool needsInput = false;
-    for (const auto& value : values)
+    for (const ParticleValue& value : values)
         needsInput |= value.UsesCurve();
     const auto inputs = context.SampleInputs(input, needsInput, 0);
-    for (uint32 index = 0; index < values.size() && index < 4; ++index)
+    for (uint32 index = 0; index < std::size(values) && index < 4; ++index)
     {
-        const auto& value = values[index];
+        const ParticleValue& value = values[index];
         samples.IsUniform[index] = value.Mode == ParticleValueMode::Constant;
         if (samples.IsUniform[index])
             samples.Uniform[index] = value.Minimum;
