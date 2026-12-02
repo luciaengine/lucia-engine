@@ -48,7 +48,7 @@ public:
             return panel;
         };
         EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
-        EditorMenuRegistry::Get().RegisterMenuItem({"Tools/Lighting Bake", 0, [this] {
+        m_BakeMenuItem = EditorMenuRegistry::Get().RegisterMenuItem({"Tools/Lighting Bake", 0, [this] {
             if (m_Service)
                 EditorPanelRegistry::Get().OpenPanel("LightmapBaking");
         }});
@@ -71,6 +71,7 @@ public:
 
     void OnEditorShutdown() override
     {
+        m_BakeMenuItem.Reset();
         if (m_Service)
             m_Service->Shutdown();
         for (auto* panel : m_Panels)
@@ -103,6 +104,7 @@ public:
     }
 
 private:
+    ScopedSubscription m_BakeMenuItem;
     EditorHostServices m_Host;
     std::shared_ptr<LightmapBakeService> m_Service;
     std::vector<LightmapBakingPanel*> m_Panels;
