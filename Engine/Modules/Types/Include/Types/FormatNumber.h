@@ -2,9 +2,11 @@
 
 #include "Types/StringUtils.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <system_error>
@@ -24,9 +26,11 @@ namespace GameEngine
 
 inline void AppendFloat(std::string& out, float value, int significantDigits = 0)
 {
-    char buf[32];
+    // A binary float has at most this many fractional decimal places, even at its smallest subnormal.
+    constexpr int kExactDigits = std::numeric_limits<float>::digits - std::numeric_limits<float>::min_exponent;
+    char buf[kExactDigits + 8];
     const auto res = significantDigits > 0
-        ? std::to_chars(buf, buf + sizeof(buf), value, std::chars_format::general, significantDigits)
+        ? std::to_chars(buf, buf + sizeof(buf), value, std::chars_format::general, std::min(significantDigits, kExactDigits))
         : std::to_chars(buf, buf + sizeof(buf), value);
     if (res.ec == std::errc{})
         out.append(buf, res.ptr);
@@ -63,8 +67,11 @@ inline std::string FormatDouble(double value)
 // Infinity and NaN read "inf", "-inf" and "nan".
 inline std::string FormatFixed(double value, int decimals)
 {
-    char buf[512];
-    const auto res = std::to_chars(buf, buf + sizeof(buf), value, std::chars_format::fixed, decimals);
+    // Digits beyond the exact decimal expansion are zeros and would be trimmed.
+    constexpr int kFractionDigits = std::numeric_limits<double>::digits - std::numeric_limits<double>::min_exponent;
+    constexpr int kIntegerDigits = std::numeric_limits<double>::max_exponent10 + 1;
+    char buf[kIntegerDigits + kFractionDigits + 2]; // Sign and decimal point.
+    const auto res = std::to_chars(buf, buf + sizeof(buf), value, std::chars_format::fixed, std::min(decimals, kFractionDigits));
     if (res.ec != std::errc{})
         return "0";
     std::string out(buf, res.ptr);

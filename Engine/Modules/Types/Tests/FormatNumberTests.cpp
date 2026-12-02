@@ -57,3 +57,11 @@ TEST(FormatNumberTests, AppendHexBytesAppendsTwoLowercaseDigitsPerByte)
     AppendHexBytes(text, bytes);
     EXPECT_EQ(text, "id:000a7fff");
 }
+
+TEST(FormatNumberTests, HighPrecisionPreservesFiniteValues)
+{
+    EXPECT_EQ(GameEngine::FormatFloat(std::numeric_limits<float>::max(), 64),
+              "340282346638528859811704183484516925440");
+    EXPECT_EQ(FormatFixed(1.25, 600), "1.25");
+    EXPECT_EQ(FormatFixed(-std::numeric_limits<double>::denorm_min(), 1074).size(), 1077u);
+}
