@@ -194,6 +194,27 @@ std::string LossFrameSchedule()
 
 } // namespace
 
+#if defined(_WIN32)
+TEST(DeviceLifecycle, DirectX12UsesClassicBindingWithoutDescriptorRetirement)
+{
+    if (!DeviceFactory::IsAPISupported(GraphicsAPI::DirectX12))
+        GTEST_SKIP() << "DirectX 12 backend is disabled";
+    const ScopedEnvVar api("GE_GFX_API", "dx12");
+    DeviceDesc desc{};
+    desc.preferredAPI = GraphicsAPI::DirectX12;
+    desc.enableDebugLayer = false;
+    desc.enableSwapchain = false;
+    auto device = DeviceFactory::CreateDevice(desc);
+    ASSERT_TRUE(device);
+    if (!device->Initialize(desc))
+        GTEST_SKIP() << "No headless DirectX 12 device available";
+    const auto caps = device->GetCapabilities();
+    EXPECT_FALSE(caps.supportsBindlessResources);
+    EXPECT_EQ(caps.maxBindlessTextures, 0u);
+    EXPECT_EQ(caps.maxBindlessBuffers, 0u);
+}
+#endif
+
 TEST(DeviceLifecycle, RayQueryDisablePolicyIsRealAndSurvivesRecovery)
 {
     ScopedEnvVar policy("GE_VK_DISABLE_RAY_QUERY", "0");

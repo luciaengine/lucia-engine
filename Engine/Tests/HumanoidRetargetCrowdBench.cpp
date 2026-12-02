@@ -73,11 +73,6 @@ constexpr int      kBenchSampleFrames = 32;
 
 // 20% gate tolerance per round-3 audit.
 constexpr double   kGateTolerance = 0.20;
-#if defined(NDEBUG)
-constexpr bool kOptimizedBuild = true;
-#else
-constexpr bool kOptimizedBuild = false;
-#endif
 
 // Synthetic 60-bone humanoid skeleton:
 //   24 body  : Hips + Spine x3 + Neck + Head + per-side
@@ -593,7 +588,7 @@ TEST(HumanoidRetargetCrowdBench, RAMBudget_PerCharacterUnder16KB)
 // =====================================================================
 TEST(HumanoidRetargetPerfGateTests, OneHundredCharacterMedian_WithinTolerance)
 {
-    if (!kOptimizedBuild)
+    if (!GE_RETARGET_RELEASE_BUILD)
         GTEST_SKIP() << "The timing gate runs in a Release build only";
     const char* baselineFile = std::getenv("GE_RETARGET_BASELINE");
     if (!baselineFile || baselineFile[0] == '\0')

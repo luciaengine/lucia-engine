@@ -133,6 +133,8 @@ private:
 
     void RemoveListenerEntry(const std::shared_ptr<ListenerEntry>& entry);
 
+    // A listener can remove itself or another listener from its callback.
+    std::recursive_mutex m_ListenerInvocationMutex;
     mutable std::mutex m_Mutex;
     Vector<std::shared_ptr<ListenerEntry>> m_Listeners;
     std::unordered_map<uint32, AssetEventCallback> m_Callbacks;

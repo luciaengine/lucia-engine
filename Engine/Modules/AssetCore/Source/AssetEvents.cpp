@@ -64,6 +64,7 @@ void AssetEventDispatcher::DispatchEvent(const AssetEvent& event) {
 
     for (const auto& entry : listenersCopy)
     {
+        std::lock_guard dispatchLock(m_ListenerInvocationMutex);
         std::lock_guard invocationLock(entry->Mutex);
         if (entry->Listener)
             entry->Listener->OnAssetEvent(event);
