@@ -270,8 +270,9 @@ bool CBTResources::Initialize(IDevice& device, const CBTKernelSet& kernelSet, ui
     }
     m_HeightChainWords = kCBTHeightChainHeaderWords;
     m_PersistentBytes += static_cast<uint64_t>(m_HeightChainWords) * sizeof(uint32_t);
-    // Leave the normal chain absent on devices that cannot write its storage format.
-    if (device.GetCapabilities().supportsRG16FloatStorage && !CreateNormalChain(1u, 1u, 1u))
+    // The narrow kernels never bind the far-field normal chain.
+    if (!kernelSet.IsNarrowHeap() && device.GetCapabilities().supportsRG16FloatStorage &&
+        !CreateNormalChain(1u, 1u, 1u))
     {
         Logger::Log::Error("CBTResources: failed to create the normal chain placeholder");
         Shutdown();
