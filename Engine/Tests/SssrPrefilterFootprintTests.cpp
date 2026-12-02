@@ -1,7 +1,7 @@
 // Footprint contract on the SSSR prefilter's groupshared tile.
 //
-// The prefilter loads a neighbourhood into LDS once and takes a sparse, rotated,
-// variance-scaled tap set out of it. Three things about that are load-bearing and
+// The prefilter loads a neighbourhood into LDS once and takes a variance-scaled
+// window of contributing taps out of it. Three things about that are load-bearing and
 // invisible in a screenshot:
 //
 //  1. THE APRON BOUNDS THE FOOTPRINT. Every tap indexes the LDS tile directly. A
@@ -27,9 +27,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
@@ -106,9 +108,11 @@ TEST(SssrPrefilterFootprint, WidestTapLandsInsideTheGroupsharedApron)
     EXPECT_NE(prefilter.find("const int kTileApron = kRadiusAliased;"), std::string::npos)
         << "the apron must BE the widest radius, not a separately tuned number: every tap reads "
            "the LDS tile directly, so a footprint wider than the apron reads the wrong texels";
-    EXPECT_NE(prefilter.find("for (int y = -kRadiusAliased; y <= kRadiusAliased; ++y)"),
+    EXPECT_NE(prefilter.find("mix(float(kRadiusNarrow), float(kRadiusAliased), aliasing)"),
               std::string::npos)
-        << "the loop must be bounded by the same constant the apron is";
+        << "the radius must be bounded by the same constant the apron is";
+    EXPECT_NE(prefilter.find("for (int y = -radius; y <= radius; ++y)"), std::string::npos)
+        << "the loop's rows must fit the current radius";
 
     // The sparse tap set upstream ships is deliberately absent: measured on this
     // artifact, a subsampled kernel re-samples a static alias instead of
@@ -121,7 +125,7 @@ TEST(SssrPrefilterFootprint, WidestTapLandsInsideTheGroupsharedApron)
            "binding nothing reads is dead weight in the descriptor set";
 }
 
-// The tile is four uint arrays over (8 + 2*apron)^2 texels. Groupshared memory is
+// The tile is four uint arrays over (8 + 2*apron)^2 texels and a mask per row. Groupshared memory is
 // what caps how many of these groups a CU can hold, and Vulkan only guarantees
 // 16 KB, so the budget is pinned rather than left to whoever next widens the
 // apron.
@@ -140,7 +144,8 @@ TEST(SssrPrefilterFootprint, GroupsharedTileFitsTheGuaranteedComputeLimit)
     // Four packed uint arrays: radiance.rg, radiance.ba, the octahedral normal,
     // and (roughness, rawDepth).
     constexpr long long kArrays = 4;
-    const long long bytes = kArrays * span * span * 4;
+    EXPECT_NE(prefilter.find("shared uint sConfidentTaps[kTileSpan];"), std::string::npos);
+    const long long bytes = (kArrays * span * span + span) * 4;
     // VkPhysicalDeviceLimits::maxComputeSharedMemorySize floor.
     constexpr long long kGuaranteedSharedMemory = 16384;
     EXPECT_LE(bytes, kGuaranteedSharedMemory)
@@ -153,6 +158,53 @@ TEST(SssrPrefilterFootprint, GroupsharedTileFitsTheGuaranteedComputeLimit)
     EXPECT_EQ(arrayCount, static_cast<std::size_t>(kArrays))
         << "the byte budget above counts " << kArrays << " arrays; the shader declares "
         << arrayCount;
+}
+
+TEST(SssrPrefilterFootprint, RowMasksVisitEveryContributingNeighborInOrder)
+{
+    const std::string prefilter = ReadSssrShaderSource("ScreenSpaceReflections/sssr_prefilter.comp");
+    const auto narrow = ParseLiteralConstant(prefilter, "kRadiusNarrow");
+    const auto wide = ParseLiteralConstant(prefilter, "kRadiusAliased");
+    ASSERT_TRUE(narrow.has_value());
+    ASSERT_TRUE(wide.has_value());
+    const int apron = static_cast<int>(*wide);
+    constexpr int kWorkgroupWidth = 8;
+    const int span = kWorkgroupWidth + 2 * apron;
+    ASSERT_LT(span, 32);
+    EXPECT_NE(prefilter.find("uint(confidence != 0.0) << column"), std::string::npos);
+    EXPECT_NE(prefilter.find("(sConfidentTaps[centerRow + y] >> uint(firstColumn)) & footprintMask"),
+              std::string::npos);
+    EXPECT_NE(prefilter.find("taps &= ~(1u << uint(radius));"), std::string::npos);
+    EXPECT_NE(prefilter.find("int x = findLSB(taps) - radius;"), std::string::npos);
+    EXPECT_NE(prefilter.find("taps &= taps - 1u;"), std::string::npos);
+
+    for (int center = 0; center < kWorkgroupWidth; ++center)
+    for (int radius = static_cast<int>(*narrow); radius <= apron; ++radius)
+    for (const uint32_t row : {0u, 0x55555555u, 0xAAAAAAAAu, 0xFFFFFFFFu})
+    for (const bool centerRow : {false, true})
+    {
+        const int centerColumn = center + apron;
+        const int firstColumn = centerColumn - radius;
+        ASSERT_GE(firstColumn, 0);
+        ASSERT_LT(centerColumn + radius, span);
+
+        std::vector<int> expected;
+        for (int x = -radius; x <= radius; ++x)
+            if ((row & (1u << (centerColumn + x))) != 0u && (!centerRow || x != 0))
+                expected.push_back(x);
+
+        const uint32_t footprint = (1u << (2 * radius + 1)) - 1u;
+        uint32_t taps = (row >> firstColumn) & footprint;
+        if (centerRow)
+            taps &= ~(1u << radius);
+        std::vector<int> actual;
+        while (taps != 0u)
+        {
+            actual.push_back(std::countr_zero(taps) - radius);
+            taps &= taps - 1u;
+        }
+        EXPECT_EQ(actual, expected);
+    }
 }
 
 // Invariant 2. The average-radiance reference is produced by the FULL-SCREEN
