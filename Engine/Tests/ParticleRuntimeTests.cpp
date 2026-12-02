@@ -2373,3 +2373,47 @@ TEST(ParticleRuntime, CollisionPlaneDirectionIsIndependentOfNormalMagnitude)
     ASSERT_EQ(runtime.Count(), 1u);
     EXPECT_GE(runtime.Channels().Positions()[0].y, 2.0f);
 }
+
+TEST(ParticleRuntime, BirthOffsetsRetainEmitterShearAtRestAndDuringMotion)
+{
+    auto document = EmptyStack(10.0f);
+    Append(document, Processor(ParticleEmitRateProcessor(), ParticleEmitRateParameters{.Rate = 60.0f}));
+    Append(document, Processor(ParticleShapeProcessor(),
+                               ParticleShapeParameters{.Radius = 0.0f, .Offset = {0, 1, 0}}));
+    ParticleRuntime runtime;
+    runtime.Bind(Compile(document), 16);
+    auto input = Input();
+    float transform[16] = {1, 0, 0, 0, 2, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    input.Transform = transform;
+    runtime.Advance(input, kFrame);
+    transform[4] = 4;
+    runtime.Advance(input, 2 * kFrame);
+    ASSERT_EQ(runtime.Count(), 3u);
+    EXPECT_FLOAT_EQ(runtime.Channels().Positions()[0].x, 2);
+    EXPECT_FLOAT_EQ(runtime.Channels().Positions()[1].x, 3);
+    EXPECT_FLOAT_EQ(runtime.Channels().Positions()[2].x, 4);
+}
+
+TEST(ParticleRuntime, ManualStepsMeasureEmitterVelocityForTheirOwnTick)
+{
+    auto document = EmptyStack(5.0f);
+    Append(document, Processor(ParticleEmitRateProcessor(), ParticleEmitRateParameters{.Rate = 60.0f}));
+    Append(document, Processor(ParticleVelocityConeProcessor(), ParticleVelocityConeParameters{
+        .Spread = 0, .Speed = 0, .InheritEmitterVelocity = 1}));
+    ParticleRuntime runtime;
+    runtime.Bind(Compile(document), 16);
+    auto input = Input();
+    float transform[16];
+    RotationAboutY(0, 0, transform);
+    input.Transform = transform;
+    runtime.Step(input);
+    transform[12] = 1;
+    runtime.Step(input);
+    runtime.Step(input);
+    ASSERT_EQ(runtime.Count(), 3u);
+    EXPECT_FLOAT_EQ(runtime.Channels().Velocities()[1].x, 60);
+    EXPECT_EQ(runtime.Channels().Velocities()[2].x, 0);
+    runtime.Advance(input, kFrame);
+    ASSERT_EQ(runtime.Count(), 4u);
+    EXPECT_EQ(runtime.Channels().Velocities()[3].x, 0);
+}

@@ -2,6 +2,7 @@
 
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Quaternion.h"
+#include "Mathematics/Vector3F64.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -65,6 +66,11 @@ bool SplitTransform(const float* m, TransformParts& parts)
             return false;
         axes[axis] /= parts.Scale[axis];
     }
+    constexpr float kOrthogonalityTolerance = 1e-5f;
+    if (std::abs(glm::dot(axes[0], axes[1])) > kOrthogonalityTolerance ||
+        std::abs(glm::dot(axes[1], axes[2])) > kOrthogonalityTolerance ||
+        std::abs(glm::dot(axes[2], axes[0])) > kOrthogonalityTolerance)
+        return false;
     if (glm::dot(glm::cross(axes[0], axes[1]), axes[2]) < 0.0f)
     {
         parts.Scale.x = -parts.Scale.x;
@@ -261,12 +267,17 @@ void ParticleRuntime::SetFrameTransform(const float* m)
 void ParticleRuntime::SetFrameBetweenFrames(const float* current, double fraction)
 {
     const float t = static_cast<float>(std::clamp(fraction, 0.0, 1.0));
+    if (t == 1.0f || t == 0.0f)
+    {
+        SetFrameTransform(t == 1.0f ? current : m_PreviousTransform.data());
+        return;
+    }
     std::array<float, 16> between{};
     TransformParts from;
     TransformParts to;
     if (!SplitTransform(m_PreviousTransform.data(), from) || !SplitTransform(current, to))
     {
-        // A collapsed axis has no rotation to turn through: blend the matrices themselves.
+        // Shear or a collapsed axis has no rotation and diagonal scale decomposition.
         for (size_t element = 0; element < between.size(); ++element)
             between[element] = m_PreviousTransform[element] + (current[element] - m_PreviousTransform[element]) * t;
         SetFrameTransform(between.data());
@@ -290,6 +301,23 @@ void ParticleRuntime::SetFrameBetweenFrames(const float* current, double fractio
     between[14] = translation.z;
     between[15] = 1.0f;
     SetFrameTransform(between.data());
+}
+
+bool ParticleRuntime::PrepareMotion(const ParticleSimulationInput& input, double deltaSeconds)
+{
+    const float* current = EmitterTransform(input);
+    m_Frame.Velocity = {};
+    if (std::equal(m_PreviousTransform.begin(), m_PreviousTransform.end(), current))
+        return false;
+    const Vector3 previousOrigin{m_PreviousTransform[12], m_PreviousTransform[13], m_PreviousTransform[14]};
+    const Vector3 displacement = m_Frame.Origin - previousOrigin;
+    if (displacement.Length() > kTeleportDistance * EmitterScale(current))
+    {
+        RestartMotion(input);
+        return false;
+    }
+    m_Frame.Velocity = static_cast<Vector3>(Mathematics::Vector3F64(displacement) / deltaSeconds);
+    return true;
 }
 
 void ParticleRuntime::RestartMotion(const ParticleSimulationInput& input)
@@ -365,13 +393,7 @@ void ParticleRuntime::Advance(const ParticleSimulationInput& input, double delta
     if (speed == 0.0)
         return;
     const float* current = EmitterTransform(input);
-    const Vector3 previousOrigin{m_PreviousTransform[12], m_PreviousTransform[13], m_PreviousTransform[14]};
-    // A jump no emitter makes in one frame (a pooled effect placed again, an owner that respawned) is
-    // a teleport: the frame's particles start at the new place with the emitter at rest.
-    if ((m_Frame.Origin - previousOrigin).Length() > kTeleportDistance * EmitterScale(current))
-        RestartMotion(input);
-    const Vector3 startOrigin{m_PreviousTransform[12], m_PreviousTransform[13], m_PreviousTransform[14]};
-    m_Frame.Velocity = (m_Frame.Origin - startOrigin) * static_cast<float>(1.0 / deltaTime);
+    const bool moving = PrepareMotion(input, deltaTime);
     const double scaled = std::min(deltaTime * speed, kMaxFrameTime);
     // Each tick sees the emitter where it was when that tick ended, between the previous frame's
     // transform and this one's, so the ticks of one frame do not share where the frame ends and a
@@ -383,11 +405,12 @@ void ParticleRuntime::Advance(const ParticleSimulationInput& input, double delta
             std::clamp(std::ceil(accepted / kVariableStep), 1.0, static_cast<double>(kMaxStepsPerFrame)));
         for (uint32 step = 0; step < steps; ++step)
         {
-            SetFrameBetweenFrames(current, static_cast<double>(step + 1) / steps);
+            if (moving)
+                SetFrameBetweenFrames(current, static_cast<double>(step + 1) / steps);
             Tick(input, static_cast<float>(accepted / steps));
         }
-        SetFrameTransform(current);
-        std::copy_n(current, m_PreviousTransform.size(), m_PreviousTransform.begin());
+        if (moving)
+            std::copy_n(current, m_PreviousTransform.size(), m_PreviousTransform.begin());
         m_StepsLastFrame = steps;
         m_DroppedTime += scaled - accepted;
         m_Accumulator = 0.0;
@@ -401,11 +424,15 @@ void ParticleRuntime::Advance(const ParticleSimulationInput& input, double delta
     const auto steps = static_cast<uint32>(std::min(available, static_cast<double>(kMaxStepsPerFrame)));
     for (uint32 step = 0; step < steps; ++step)
     {
-        SetFrameBetweenFrames(current, (static_cast<double>(step + 1) * tick - carried) / scaled);
+        if (moving)
+            SetFrameBetweenFrames(current, (static_cast<double>(step + 1) * tick - carried) / scaled);
         Tick(input, static_cast<float>(tick));
     }
-    SetFrameTransform(current);
-    std::copy_n(current, m_PreviousTransform.size(), m_PreviousTransform.begin());
+    if (moving)
+    {
+        SetFrameTransform(current);
+        std::copy_n(current, m_PreviousTransform.size(), m_PreviousTransform.begin());
+    }
     m_StepsLastFrame = steps;
     m_DroppedTime += std::max(0.0, available - steps) * tick;
     m_Accumulator = std::max(0.0, m_Accumulator - available * tick);
@@ -417,7 +444,10 @@ void ParticleRuntime::Step(const ParticleSimulationInput& input)
     if (!BeginFrame(input))
         return;
     m_Prewarm = {};
-    Tick(input, static_cast<float>(TickDuration(input)));
+    const double tick = TickDuration(input);
+    PrepareMotion(input, tick);
+    Tick(input, static_cast<float>(tick));
+    std::copy_n(EmitterTransform(input), m_PreviousTransform.size(), m_PreviousTransform.begin());
     m_StepsLastFrame = 1;
     m_Accumulator = 0.0;
     m_Interpolation = 1.0f;
