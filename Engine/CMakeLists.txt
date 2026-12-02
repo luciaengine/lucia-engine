@@ -2156,7 +2156,9 @@ endif()
                 # Loads "Shaders/<name>.shaderpkg"; the edge resolves at generate time.
                 add_dependencies(${target_name} CompileShaderPkgs)
                 if(NOT GE_RENDER_TEST_OPT_IN)
-                    add_test(NAME ${target_name} COMMAND $<TARGET_FILE:${target_name}>)
+                    # The suites read "Shaders/..." relative to the build root.
+                    add_test(NAME ${target_name} COMMAND $<TARGET_FILE:${target_name}>
+                        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
                 endif()
             endfunction()
 

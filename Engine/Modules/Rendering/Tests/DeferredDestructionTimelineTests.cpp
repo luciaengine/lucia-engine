@@ -516,6 +516,10 @@ std::optional<std::chrono::duration<double>> TimeBufferDestroyDrain(IDevice& dev
 // drain stalls every thread that creates a buffer.
 TEST(DeferredDestructionTimeline, BufferDestroyDrainIsLinearInBatchSize)
 {
+#if defined(__APPLE__)
+    // MoltenVK removes a destroyed buffer from a per-device list with a linear search.
+    GTEST_SKIP() << "The driver's own buffer destroy is not constant time on MoltenVK";
+#endif
     auto dev = MakeHeadlessDevice();
     if (!dev)
     {
