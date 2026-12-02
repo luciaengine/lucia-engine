@@ -2,6 +2,8 @@
 
 #include "Types/NearestName.h"
 
+#include "Memory/AllocationCountScope.h"
+
 #include <limits>
 #include <string>
 #include <vector>
@@ -82,4 +84,28 @@ TEST(NearestNameTests, MaximumCapReturnsTheDistanceAndClosestCandidate)
     EXPECT_EQ(LevenshteinCapped("ab", "cd", kMaximum), 2u);
     const std::vector<std::string> candidates = {"far", "cut", "cot"};
     EXPECT_EQ(NearestName("cat", candidates, kMaximum), "cut");
+}
+
+TEST(NearestNameTests, ALocalizedEditNeedsNoDistanceTable)
+{
+    size_t distance = 0;
+    size_t allocations = 0;
+    {
+        const Memory::AllocationCountScope scope(Memory::CountWindow::ThisThread);
+        distance = LevenshteinCapped("r16g16b16a16_floet", "r16g16b16a16_float", 2);
+        allocations = scope.Count();
+    }
+    EXPECT_EQ(distance, 1u);
+    EXPECT_EQ(allocations, 0u);
+}
+
+TEST(NearestNameTests, ALongUnmatchedMiddleStillHonorsTheCutoff)
+{
+    std::string first = "prefix" + std::string(48, 'a') + "suffix";
+    std::string second = first;
+    second[6] = 'b';
+    second[53] = 'b';
+    second.insert(30, 1, 'c');
+    EXPECT_EQ(LevenshteinCapped(first, second, 3), 3u);
+    EXPECT_EQ(LevenshteinCapped(second, first, 1), 2u);
 }
