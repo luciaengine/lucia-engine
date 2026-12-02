@@ -57,12 +57,13 @@ bool PlayerBenchmark::Advance(ECS::World& world, Rendering::RenderGraph::RGFrame
         RecordTimingFrame(*frameMs, device);
     else if (m_Phase == Phase::Profiled && frame)
         RecordProfiledFrame(*frame);
-    ++m_PhaseFrames;
+    if (frameMs)
+        ++m_PhaseFrames;
 
     switch (m_Phase)
     {
         case Phase::Warmup:
-            if (m_PhaseFrames > m_Plan.WarmupFrames)
+            if (m_PhaseFrames >= m_Plan.WarmupFrames)
                 EnterPhase(Phase::Timing, frame);
             break;
         case Phase::Timing:
@@ -79,7 +80,7 @@ bool PlayerBenchmark::Advance(ECS::World& world, Rendering::RenderGraph::RGFrame
                 if (frame)
                     frame->SetProfilingEnabled(false);
                 if (++m_PoseIndex < m_Plan.Poses.size())
-                    EnterPhase(Phase::Warmup, frame);
+                    EnterPhase(m_Plan.WarmupFrames == 0 ? Phase::Timing : Phase::Warmup, frame);
                 else
                     EnterPhase(Phase::Done, frame);
             }
