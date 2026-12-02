@@ -546,9 +546,7 @@ TEST(ParticleRuntime, TheDefaultNoiseDiffersBetweenEmitterSeeds)
     EXPECT_GT(widest, 0.35f) << "eight seeds pushed their first particle within " << widest << " radians of each other";
 }
 
-// A scroll each particle picks for itself wraps the analytic field's clock in float, from a clock split once
-// per tick; one every particle shares is wrapped once per tick in double. The two agree across the
-// field's period boundaries: a range of one value moves a cloud exactly as the constant does.
+// Across field periods, a range with equal endpoints moves the cloud like a constant scroll speed.
 TEST(ParticleRuntime, APerParticleScrollWrapsTheFieldClockAsASharedOneDoes)
 {
     constexpr uint32 kCloud = 64;
@@ -2416,4 +2414,55 @@ TEST(ParticleRuntime, ManualStepsMeasureEmitterVelocityForTheirOwnTick)
     runtime.Advance(input, kFrame);
     ASSERT_EQ(runtime.Count(), 4u);
     EXPECT_EQ(runtime.Channels().Velocities()[3].x, 0);
+}
+
+TEST(ParticleRuntime, FastPerParticleNoiseScrollTracksTheEmitterClock)
+{
+    constexpr float kScroll = 1e12f;
+    const auto stack = [](ParticleValue scroll)
+    {
+        auto document = EmptyStack(10.0f);
+        Append(document, Processor(ParticleEmitBurstProcessor(), ParticleEmitBurstParameters{.Count = 1}));
+        ParticleNoiseParameters noise;
+        noise.Scroll = scroll;
+        Append(document, Processor(ParticleNoiseProcessor(), noise));
+        return Compile(document);
+    };
+    ParticleRuntime uniform;
+    ParticleRuntime individual;
+    uniform.Bind(stack(ParticleValue{kScroll}), 1);
+    individual.Bind(stack(ParticleValue{kScroll, kScroll}), 1);
+    AdvanceFrames(uniform, Input(), 5);
+    AdvanceFrames(individual, Input(), 5);
+    ASSERT_EQ(uniform.Count(), 1u);
+    ASSERT_EQ(individual.Count(), 1u);
+    const auto expected = uniform.Channels().Velocities()[0];
+    EXPECT_GT(expected.Length(), 0.001f);
+    EXPECT_LT((individual.Channels().Velocities()[0] - expected).Length(), 1e-5f);
+}
+
+TEST(ParticleRuntime, SharedOctaveFrequenciesMatchPerParticleWavelengths)
+{
+    const auto velocity = [](ParticleNoiseAlgorithm algorithm, ParticleValue wavelength, uint32 octaves, float multiplier)
+    {
+        auto document = EmptyStack(10.0f);
+        Append(document, Processor(ParticleEmitBurstProcessor(), ParticleEmitBurstParameters{.Count = 1}));
+        Append(document, Processor(ParticleShapeProcessor(), ParticleShapeParameters{.Radius = 3.0f}));
+        ParticleNoiseParameters noise{.Algorithm = algorithm, .Octaves = octaves, .OctaveMultiplier = multiplier};
+        noise.Wavelength = wavelength;
+        Append(document, Processor(ParticleNoiseProcessor(), noise));
+        ParticleRuntime runtime;
+        runtime.Bind(Compile(document), 1);
+        AdvanceFrames(runtime, Input(), 5);
+        return runtime.Channels().Velocities()[0];
+    };
+    for (const auto algorithm : {ParticleNoiseAlgorithm::Analytic, ParticleNoiseAlgorithm::Gradient})
+    {
+        const auto shared = velocity(algorithm, ParticleValue{0.25f}, 4, 0.5f);
+        const auto individual = velocity(algorithm, ParticleValue{0.25f, 0.25f}, 4, 0.5f);
+        EXPECT_LT((shared - individual).Length(), 1e-5f);
+        const auto first = velocity(algorithm, ParticleValue{0.25f}, 1, 0.0f);
+        const auto zeroTail = velocity(algorithm, ParticleValue{0.25f}, 4, 0.0f);
+        EXPECT_EQ((first - zeroTail).Length(), 0.0f);
+    }
 }
