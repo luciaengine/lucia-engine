@@ -4,6 +4,8 @@
 
 #include <cstddef>
 #include <numeric>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace GameEngine
@@ -20,8 +22,11 @@ class DisjointSets
 
     /// Puts each item 0 to count - 1 in a set of its own.
     /// Keeps the storage, so a count at or below the largest count so far does not allocate.
+    /// Throws std::length_error if the last item cannot be represented by a 32-bit index.
     void Reset(std::size_t count)
     {
+        if (count != 0 && !std::in_range<uint32>(count - 1))
+            throw std::length_error("DisjointSets item index exceeds uint32");
         m_Parent.resize(count);
         std::iota(m_Parent.begin(), m_Parent.end(), 0u);
     }
