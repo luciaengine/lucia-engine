@@ -1,6 +1,8 @@
 #include "Engine/Build/PlayerSourcePreparation.h"
 
 #include <algorithm>
+#include <array>
+#include <utility>
 #include <fstream>
 #include <iterator>
 #include <unordered_set>
@@ -9,6 +11,39 @@ namespace GameEngine
 {
 
 namespace fs = std::filesystem;
+
+std::string ExpandPlayerCMakeTemplate(std::string_view source, const PlayerCMakeTemplateValues& values)
+{
+    using Marker = std::pair<std::string_view, std::string_view>;
+    const std::array markers{
+        Marker{"@GE_GAME_NAME@", values.GameName},
+        Marker{"@GE_SDK_CMAKE_DIR@", values.SdkCMakeDir},
+        Marker{"@GE_DISCOVERED_SOURCES@", values.DiscoveredSources},
+        Marker{"@GE_USER_INCLUDE_DIRS@", values.UserIncludeDirs},
+        Marker{"@GE_APP_ICON_SECTION@", values.AppIconSection},
+    };
+    std::string result;
+    result.reserve(source.size());
+    for (size_t at = source.find('@'); at != std::string_view::npos; at = source.find('@'))
+    {
+        result.append(source.substr(0, at));
+        source.remove_prefix(at);
+        const auto match = std::find_if(markers.begin(), markers.end(),
+            [source](const Marker& marker) { return source.starts_with(marker.first); });
+        if (match == markers.end())
+        {
+            result += '@';
+            source.remove_prefix(1);
+        }
+        else
+        {
+            result.append(match->second);
+            source.remove_prefix(match->first.size());
+        }
+    }
+    result.append(source);
+    return result;
+}
 
 std::vector<fs::path> CollectCustomPlayerSources(const fs::path& assetRoot)
 {
