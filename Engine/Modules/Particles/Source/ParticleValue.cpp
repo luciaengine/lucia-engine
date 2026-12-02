@@ -3,6 +3,7 @@
 #include "Mathematics/Interpolation.h"
 #include "Particles/ParticleProcessor/ParticleProcessorRegistry.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -87,19 +88,23 @@ float ParticleRandom(uint32 seed, uint32 particle, uint32 processor, uint32 stre
 
 float RemapParticleInput(const ParticleValueInput& input, float driver)
 {
-    const float span = input.Maximum - input.Minimum;
-    float normalized = span != 0.0f ? (driver - input.Minimum) / span : 0.0f;
-    switch (input.Wrap)
+    const double span = static_cast<double>(input.Maximum) - input.Minimum;
+    if (span == 0.0)
+        return 0.0f;
+    if (input.Wrap != ParticleWrap::Repeat && input.Wrap != ParticleWrap::Mirror)
     {
-    case ParticleWrap::Repeat:
-        return normalized - std::floor(normalized);
-    case ParticleWrap::Mirror:
-        normalized -= std::floor(normalized * 0.5f) * 2.0f;
-        return normalized > 1.0f ? 2.0f - normalized : normalized;
-    case ParticleWrap::Clamp:
-    default:
-        return Math::Clamp01(normalized);
+        const double normalized = (static_cast<double>(driver) - input.Minimum) / span;
+        return static_cast<float>(std::clamp(normalized, 0.0, 1.0));
     }
+
+    // Reduce both positions before subtraction to preserve the phase across distant cycles.
+    const double period = input.Wrap == ParticleWrap::Mirror ? 2.0 * span : span;
+    const double offset = std::remainder(driver, period) - std::remainder(input.Minimum, period);
+    const double phase = std::remainder(offset, period) / span;
+    if (input.Wrap == ParticleWrap::Mirror)
+        return static_cast<float>(std::abs(phase));
+    const float fraction = static_cast<float>(phase < 0.0 ? 1.0 + phase : phase);
+    return fraction == 1.0f ? std::nextafter(1.0f, 0.0f) : fraction;
 }
 
 float EvaluateParticleValue(const ParticleValue& value, float input, float random)
