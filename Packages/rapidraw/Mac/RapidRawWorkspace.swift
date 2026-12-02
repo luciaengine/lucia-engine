@@ -462,11 +462,14 @@ private struct RapidRawView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottomLeading) {
                         if !workspace.status.isEmpty || !workspace.exportStatus.isEmpty {
-                            Text(workspace.status.isEmpty ? workspace.exportStatus : workspace.status)
-                                .foregroundStyle(.secondary)
-                                .padding(8)
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
-                                .padding(12)
+                            VStack(alignment: .leading) {
+                                if !workspace.status.isEmpty { Text(workspace.status) }
+                                if !workspace.exportStatus.isEmpty { Text(workspace.exportStatus) }
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(8)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                            .padding(12)
                         }
                     }
                     if !workspace.sourcePhotos.isEmpty {
