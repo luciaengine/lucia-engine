@@ -89,3 +89,17 @@ TEST(FunctionRefTests, BindingAndCallingDoNotAllocate)
     EXPECT_EQ(scope.Count(), 0u);
     EXPECT_EQ(result, 11);
 }
+
+TEST(FunctionRefTest, InvokesAMemberPointerAndCanDiscardItsResult)
+{
+    struct Counter
+    {
+        int Value = 0;
+        int Increment() { return ++Value; }
+    };
+    Counter counter;
+    auto increment = &Counter::Increment;
+    GameEngine::FunctionRef<void(Counter&)> call(increment);
+    call(counter);
+    EXPECT_EQ(counter.Value, 1);
+}

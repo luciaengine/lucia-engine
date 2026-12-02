@@ -111,3 +111,32 @@ TEST(MoveOnlyFunctionTest, AConstFunctionCallsItsCallableWithItsOwnState)
     EXPECT_EQ(counter(), 1);
     EXPECT_EQ(counter(), 2) << "the callable keeps its state between calls, as std::function does";
 }
+
+TEST(MoveOnlyFunctionTest, InvokesPointersToMembers)
+{
+    struct Counter
+    {
+        int Value;
+        int Add(int step) { return Value += step; }
+    };
+    Counter counter{3};
+    MoveOnlyFunction<int(Counter&, int)> add = &Counter::Add;
+    MoveOnlyFunction<int&(Counter&)> value = &Counter::Value;
+    EXPECT_EQ(add(counter, 4), 7);
+    value(counter) = 9;
+    EXPECT_EQ(counter.Value, 9);
+    int Counter::*empty = nullptr;
+    EXPECT_FALSE(MoveOnlyFunction<int&(Counter&)>(empty));
+}
+
+TEST(MoveOnlyFunctionTest, ACallableCanReturnFalseFromItsBooleanConversion)
+{
+    struct Callback
+    {
+        explicit operator bool() const { return false; }
+        int operator()() const { return 7; }
+    };
+    MoveOnlyFunction<int()> callback = Callback{};
+    ASSERT_TRUE(callback);
+    EXPECT_EQ(callback(), 7);
+}

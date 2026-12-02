@@ -23,7 +23,7 @@ inline size_t LevenshteinCapped(std::string_view a, std::string_view b, size_t c
 {
     const size_t n = a.size();
     const size_t m = b.size();
-    if (n > m + cap || m > n + cap)
+    if (std::max(n, m) - std::min(n, m) > cap)
         return cap + 1;
     std::vector<size_t> prev(m + 1);
     std::vector<size_t> cur(m + 1);
@@ -43,7 +43,7 @@ inline size_t LevenshteinCapped(std::string_view a, std::string_view b, size_t c
             return cap + 1;
         std::swap(prev, cur);
     }
-    return prev[m];
+    return prev[m] > cap ? cap + 1 : prev[m];
 }
 
 /// The candidate closest to `target` within `maxDistance`, or an empty string
@@ -54,18 +54,20 @@ std::string NearestName(std::string_view target, const Range& candidates,
                         size_t maxDistance = kNearestNameMaxDistance)
 {
     std::string best;
-    size_t bestDist = maxDistance + 1;
+    size_t limit = maxDistance;
     for (const auto& candidate : candidates)
     {
         const std::string_view sv(candidate);
-        const size_t d = LevenshteinCapped(target, sv, maxDistance);
-        if (d < bestDist)
+        const size_t d = LevenshteinCapped(target, sv, limit);
+        if (d <= limit)
         {
-            bestDist = d;
             best.assign(sv);
+            if (d == 0)
+                break;
+            limit = d - 1;
         }
     }
-    return bestDist <= maxDistance ? best : std::string();
+    return best;
 }
 
 /// " (did you mean 'X'?)" for the nearest candidate, or "" when none is close.

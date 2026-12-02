@@ -2,6 +2,7 @@
 
 #include "Types/NearestName.h"
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -67,4 +68,18 @@ TEST(NearestNameTests, TiesResolveToTheFirstCandidate)
 {
     const std::vector<std::string> candidates = {"CAT", "COT"};
     EXPECT_EQ(NearestName("CUT", candidates), "CAT");
+}
+
+TEST(NearestNameTests, FinalCellAboveTheCapReportsCapPlusOne)
+{
+    EXPECT_EQ(LevenshteinCapped("aa", "bbbb", 2), 3u);
+    EXPECT_EQ(LevenshteinCapped("abc", "abcde", 2), 2u);
+}
+
+TEST(NearestNameTests, MaximumCapReturnsTheDistanceAndClosestCandidate)
+{
+    constexpr auto kMaximum = std::numeric_limits<size_t>::max();
+    EXPECT_EQ(LevenshteinCapped("ab", "cd", kMaximum), 2u);
+    const std::vector<std::string> candidates = {"far", "cut", "cot"};
+    EXPECT_EQ(NearestName("cat", candidates, kMaximum), "cut");
 }
