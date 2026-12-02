@@ -20,8 +20,8 @@ public:
     // Non-copyable but movable
     GenerationalManager(const GenerationalManager&) = delete;
     GenerationalManager& operator=(const GenerationalManager&) = delete;
-    GenerationalManager(GenerationalManager&&) = default;
-    GenerationalManager& operator=(GenerationalManager&&) = default;
+    GenerationalManager(GenerationalManager&& other) noexcept;
+    GenerationalManager& operator=(GenerationalManager&& other) noexcept;
 
     /**
      * @brief Create a new handle
