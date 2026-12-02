@@ -31,7 +31,8 @@ constexpr const char* kName = "test_space_src";
 TEST(UITextureSpaceTests, EncodedFormatsAcceptOnlyAuthoredSrgb)
 {
     for (TextureFormat f : {TextureFormat::RGBA8_SRGB, TextureFormat::BGRA8_SRGB,
-                            TextureFormat::BC7_SRGB, TextureFormat::BC1_SRGB})
+                            TextureFormat::BC7_SRGB, TextureFormat::BC1_SRGB, TextureFormat::ASTC_4x4_SRGB,
+                            TextureFormat::ETC2_RGBA8_SRGB})
     {
         EXPECT_EQ(CheckTextureSpaceAgainstFormat(f, UITextureSpace::SrgbAuthored()),
                   UITextureSpaceCheck::Valid);
@@ -49,7 +50,7 @@ TEST(UITextureSpaceTests, EncodedFormatsAcceptOnlyAuthoredSrgb)
 TEST(UITextureSpaceTests, EightBitUnormHoldsEncodedBytesButNotLinearContent)
 {
     for (TextureFormat f : {TextureFormat::RGBA8_UNORM, TextureFormat::BGRA8_UNORM,
-                            TextureFormat::BC7_UNORM})
+                            TextureFormat::BC7_UNORM, TextureFormat::ASTC_4x4_UNORM, TextureFormat::ETC2_RGBA8_UNORM})
     {
         EXPECT_EQ(CheckTextureSpaceAgainstFormat(f, UITextureSpace::SrgbAuthored()),
                   UITextureSpaceCheck::Valid);

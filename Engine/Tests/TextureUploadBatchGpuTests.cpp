@@ -104,6 +104,11 @@ class UploadCountingDevice final : public VulkanDevice
 {
   public:
     uint32_t CommandLists = 0, Submits = 0, StagingRequests = 0, RefuseStagingAt = 0;
+    std::optional<RenderingDeviceCapabilities> CapabilitiesOverride;
+    const RenderingDeviceCapabilities& GetCapabilities() const override
+    {
+        return CapabilitiesOverride ? *CapabilitiesOverride : VulkanDevice::GetCapabilities();
+    }
     bool RefuseCommandLists = false;
     BufferHandle CreateBuffer(const BufferDesc& desc) override
     {
@@ -259,6 +264,29 @@ class TextureUploadBatch : public testing::Test
 
 // A hot swap whose new texture gets no bindless slot keeps the old texture: a material that
 // took the new one would sample bindless index 0, which holds undefined data.
+TEST_F(TextureUploadBatch, DeviceCapabilitiesSelectTheBasisTranscodeTarget)
+{
+    auto caps = m_Device.GetCapabilities();
+    const auto previous = TextureAsset::GetGpuTranscodeTarget();
+    for (unsigned mask = 0; mask < 8; ++mask)
+    {
+        caps.supportsTextureCompressionBC = (mask & 4) != 0;
+        caps.supportsTextureCompressionASTC = (mask & 2) != 0;
+        caps.supportsTextureCompressionETC2 = (mask & 1) != 0;
+        m_Device.CapabilitiesOverride = caps;
+        Engine::Renderer::TextureService service;
+        ASSERT_TRUE(service.Initialize(&m_Device, m_Materials, RendererProfile::FromCapabilities(caps)));
+        const auto expected = mask >= 4 ? TextureGpuTranscodeTarget::BC7
+                            : mask >= 2 ? TextureGpuTranscodeTarget::ASTC4x4
+                            : mask == 1 ? TextureGpuTranscodeTarget::ETC2RGBA8
+                                        : TextureGpuTranscodeTarget::RGBA32;
+        EXPECT_EQ(TextureAsset::GetGpuTranscodeTarget(), expected) << mask;
+        service.Shutdown();
+    }
+    m_Device.CapabilitiesOverride.reset();
+    TextureAsset::SetGpuTranscodeTarget(previous);
+}
+
 TEST_F(TextureUploadBatch, AHotSwapThatGetsNoBindlessSlotKeepsTheBoundTexture)
 {
     if (m_Textures.GetMaterialIndexingMode() != Engine::Renderer::TextureService::MaterialIndexingMode::Bindless ||

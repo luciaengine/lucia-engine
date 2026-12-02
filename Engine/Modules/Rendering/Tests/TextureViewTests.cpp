@@ -2,6 +2,7 @@
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Utils/TextureUploadHelpers.h"
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -214,4 +215,117 @@ TEST(TextureViewTests, Texture3D_UploadReadback_RoundTrips) {
     device->DestroyBuffer(readback);
     device->DestroyTexture(tex);
     device->Shutdown();
+}
+
+class PitchedTextureCopy : public ::testing::TestWithParam<TextureFormat> {};
+
+TEST_P(PitchedTextureCopy, UploadAndBothReadbackPathsPreserveRowPadding)
+{
+    auto device = CreateVulkanDevice("PitchedTextureCopy");
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    const TextureFormat format = GetParam();
+    if (IsBlockCompressedFormat(format) && !device->GetCapabilities().supportsTextureCompressionBC)
+        GTEST_SKIP() << "BC texture compression is unavailable";
+
+    TextureDesc desc{};
+    desc.width = 8;
+    desc.height = 8;
+    desc.format = static_cast<uint32_t>(format);
+    desc.usage = static_cast<uint32_t>(TextureUsage::TransferSrc | TextureUsage::TransferDst);
+    const auto texture = device->CreateTexture(desc);
+    ASSERT_TRUE(texture.IsValid());
+
+    const TightCopyRows rows = ComputeTightCopyRows(format, desc.width, desc.height);
+    const size_t sourcePitch = 2 * rows.RowBytes;
+    const size_t destinationPitch = 3 * rows.RowBytes;
+    constexpr uint8_t kPadding = 0xa5;
+    std::vector<uint8_t> source(sourcePitch * rows.RowCount, 0xee);
+    std::vector<uint8_t> expected(destinationPitch * rows.RowCount, kPadding);
+    for (uint32_t row = 0; row < rows.RowCount; ++row)
+        for (size_t byte = 0; byte < rows.RowBytes; ++byte)
+            expected[row * destinationPitch + byte] = source[row * sourcePitch + byte] =
+                static_cast<uint8_t>(row * 19 + byte);
+
+    const auto upload = device->CreateUploadBuffer(source.size());
+    const auto readback = device->CreateReadbackBuffer(expected.size());
+    ASSERT_TRUE(upload.IsValid() && readback.IsValid());
+    device->UpdateBuffer(upload, 0, source.size(), source.data());
+    for (bool subresource : {false, true})
+    {
+        const std::vector<uint8_t> initial(expected.size(), kPadding);
+        device->UpdateBuffer(readback, 0, initial.size(), initial.data());
+        auto commands = device->CreateCommandList(IDevice::QueueType::Graphics);
+        ASSERT_TRUE(commands);
+        commands->Begin();
+        commands->CopyBufferToTextureSubresource(upload, texture, 0, 0, desc.width, desc.height, 0, sourcePitch);
+        commands->Barrier(ResourceBarrier::CreateTextureBarrier(texture, ResourceState::CopyDest, ResourceState::CopySource));
+        if (subresource)
+            commands->CopyTextureSubresourceToBuffer(texture, 0, 0, readback, desc.width, desc.height, 0, 0, 0, destinationPitch);
+        else
+            commands->CopyTextureToBuffer(texture, readback, desc.width, desc.height, 0, 0, 0, destinationPitch);
+        commands->End();
+        device->ExecuteCommandLists({commands.get()});
+        device->WaitForIdle();
+        const auto* bytes = static_cast<const uint8_t*>(device->MapBuffer(readback));
+        ASSERT_NE(bytes, nullptr);
+        EXPECT_TRUE(std::equal(expected.begin(), expected.end(), bytes)) << "subresource=" << subresource;
+        device->UnmapBuffer(readback);
+    }
+    device->DestroyBuffer(readback);
+    device->DestroyBuffer(upload);
+    device->DestroyTexture(texture);
+}
+
+INSTANTIATE_TEST_SUITE_P(Vulkan, PitchedTextureCopy,
+                         ::testing::Values(TextureFormat::R8_UNORM, TextureFormat::BC1_UNORM, TextureFormat::BC7_UNORM));
+
+TEST(TextureViewTests, GappedVolumeCopiesAcceptAnImplicitTightRow)
+{
+    auto device = CreateVulkanDevice("GappedVolumeCopy");
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    TextureDesc desc{};
+    desc.width = 4;
+    desc.height = 3;
+    desc.depth = 2;
+    desc.format = static_cast<uint32_t>(TextureFormat::R8_UNORM);
+    desc.usage = static_cast<uint32_t>(TextureUsage::TransferSrc | TextureUsage::TransferDst);
+    const auto texture = device->CreateTexture(desc);
+    ASSERT_TRUE(texture.IsValid());
+
+    constexpr size_t kSliceBytes = 12;
+    constexpr size_t kSourcePitch = 16;
+    constexpr size_t kDestinationPitch = 20;
+    std::vector<uint8_t> source(kSourcePitch + kSliceBytes, 0xee);
+    std::vector<uint8_t> expected(kDestinationPitch + kSliceBytes, 0xa5);
+    for (size_t z = 0; z < desc.depth; ++z)
+        for (size_t byte = 0; byte < kSliceBytes; ++byte)
+            expected[z * kDestinationPitch + byte] = source[z * kSourcePitch + byte] =
+                static_cast<uint8_t>(z * kSliceBytes + byte);
+
+    const auto upload = device->CreateUploadBuffer(source.size());
+    const auto readback = device->CreateReadbackBuffer(expected.size());
+    ASSERT_TRUE(upload.IsValid() && readback.IsValid());
+    device->UpdateBuffer(upload, 0, source.size(), source.data());
+    const std::vector<uint8_t> initial(expected.size(), 0xa5);
+    device->UpdateBuffer(readback, 0, initial.size(), initial.data());
+    auto commands = device->CreateCommandList(IDevice::QueueType::Graphics);
+    ASSERT_TRUE(commands);
+    commands->Begin();
+    commands->CopyBufferToTextureSubresource(upload, texture, 0, 0, desc.width, desc.height,
+                                             0, 0, desc.depth, kSourcePitch);
+    commands->CopyTextureSubresourceToBuffer(texture, 0, 0, readback, desc.width, desc.height,
+                                             0, 0, 0, 0, desc.depth, kDestinationPitch);
+    commands->End();
+    device->ExecuteCommandLists({commands.get()});
+    device->WaitForIdle();
+    const auto* bytes = static_cast<const uint8_t*>(device->MapBuffer(readback));
+    ASSERT_NE(bytes, nullptr);
+    EXPECT_TRUE(std::equal(expected.begin(), expected.end(), bytes));
+    device->UnmapBuffer(readback);
+    device->DestroyBuffer(readback);
+    device->DestroyBuffer(upload);
+    device->DestroyTexture(texture);
 }

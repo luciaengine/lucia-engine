@@ -45,7 +45,9 @@ enum class TextureFormat {
     BC4,
     BC5,
     BC6H,
-    BC7
+    BC7,
+    ASTC4x4,
+    ETC2RGBA8
 };
 
 // True when the format holds GPU block-compressed blocks (not addressable as
@@ -58,6 +60,8 @@ inline bool IsBlockCompressedTextureFormat(TextureFormat fmt)
     case TextureFormat::BC4:
     case TextureFormat::BC5:
     case TextureFormat::BC6H:
+    case TextureFormat::ASTC4x4:
+    case TextureFormat::ETC2RGBA8:
     case TextureFormat::BC7:
         return true;
     default:
@@ -69,10 +73,12 @@ inline bool IsBlockCompressedTextureFormat(TextureFormat fmt)
 // The renderer sets this once at device init from the device's block-compression
 // caps; asset decode (worker threads) reads it when picking the libktx transcode
 // format. Default RGBA32 preserves the uncompressed pipeline on devices without
-// BC support and before renderer init.
+// a supported compressed target and before renderer init.
 enum class TextureGpuTranscodeTarget : uint8 {
     RGBA32 = 0,
-    BC7
+    BC7,
+    ASTC4x4,
+    ETC2RGBA8
 };
 
 /**
@@ -196,7 +202,7 @@ public:
      * @brief Set/get the process-wide GPU transcode target for container
      * formats (KTX2). Set once by the renderer after device caps are known.
      */
-    static void SetGpuTranscodeTarget(TextureGpuTranscodeTarget target);
+    static void SetGpuTranscodeTarget(TextureGpuTranscodeTarget target, bool requireBlockAlignedBase = false);
     static TextureGpuTranscodeTarget GetGpuTranscodeTarget();
 
     /** The cooked artifacts a load of `sourceBytes` adopts, in order, with their normal-variance companions, and
@@ -394,7 +400,8 @@ private:
 
     // Replace a loaded block-compressed payload with its decode, every level, for a CPU reader
     // of a package (whose source the export removed): RGBA32F for BC6H, RGBA8 otherwise.
-    bool DecodeBlockPayloadForCpuReaders();
+    bool DecodeBlockPayloadToPixels();
+    bool ExpandMisalignedBlockPayload();
 
     /**
      * @brief Loads the source image file's bytes through the cook, or decodes them with
@@ -429,7 +436,8 @@ private:
      * @brief Load KTX/KTX2 texture from memory data. `file` names the file that holds `data`,
      * for GetLevelFile(); empty when no file does.
      */
-    bool LoadWithKTXFromData(std::span<const uint8> data, const std::filesystem::path& file);
+    bool LoadWithKTXFromData(std::span<const uint8> data, const std::filesystem::path& file,
+                             TextureGpuTranscodeTarget target = GetGpuTranscodeTarget());
 
     /// Loads the KTX2 file in `data`. A container with no Basis payload, no supercompression and no
     /// gaps between its levels puts them in place inside `data`, which becomes the payload with no
@@ -461,7 +469,8 @@ private:
      * The caller destroys the ktx texture. A non-null `file` holds the image data
      * (LoadWithKTXFromOwnedData) and becomes the payload in place when its levels have no gaps.
      */
-    bool PopulateFromKtxTexture(void* ktxTexture2Ptr, const char* sourceName, ByteBuffer* file);
+    bool PopulateFromKtxTexture(void* ktxTexture2Ptr, const char* sourceName, ByteBuffer* file,
+                                TextureGpuTranscodeTarget targetFormat);
 #endif
 
 

@@ -449,6 +449,11 @@ bool WebGpuDevice::CreateLogicalDevice(const DeviceDesc& desc)
     }
 #endif
 
+    for (const auto feature : {WGPUFeatureName_TextureCompressionBC, WGPUFeatureName_TextureCompressionASTC,
+                               WGPUFeatureName_TextureCompressionETC2})
+        if (wgpuAdapterHasFeature(m_Adapter, feature))
+            features.push_back(feature);
+
     WGPUDeviceDescriptor deviceDesc{};
     deviceDesc.label = WebGpu::MakeStringView(desc.applicationName.c_str());
     deviceDesc.requiredLimits = &requiredLimits;
@@ -578,6 +583,8 @@ void WebGpuDevice::PopulateCapabilities()
     caps.supportsIndependentBlend = true;
     caps.supportsTextureCompressionBC =
         wgpuDeviceHasFeature(m_Device, WGPUFeatureName_TextureCompressionBC) != 0;
+    caps.supportsTextureCompressionASTC = wgpuDeviceHasFeature(m_Device, WGPUFeatureName_TextureCompressionASTC) != 0;
+    caps.supportsTextureCompressionETC2 = wgpuDeviceHasFeature(m_Device, WGPUFeatureName_TextureCompressionETC2) != 0;
 
     caps.maxBindlessTextures = 0;
     caps.maxBindlessBuffers = 0;

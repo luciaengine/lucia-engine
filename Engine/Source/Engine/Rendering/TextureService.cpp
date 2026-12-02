@@ -198,13 +198,6 @@ bool TextureService::Initialize(IDevice* device, MaterialRegistry& materials,
             "bind through classic per-material descriptor sets instead of the global bindless "
             "texture array.");
 
-    // Publish the device's block-compression support to the asset layer:
-    // KTX2/BasisU decode (worker threads) picks its libktx transcode target
-    // from this — BC7 when supported, RGBA32 otherwise (unchanged pipeline).
-    TextureAsset::SetGpuTranscodeTarget(caps.supportsTextureCompressionBC
-                                            ? TextureGpuTranscodeTarget::BC7
-                                            : TextureGpuTranscodeTarget::RGBA32);
-
     return CreateDeviceScopedResources();
 }
 
@@ -219,6 +212,16 @@ bool TextureService::Initialize(IDevice* device, MaterialRegistry& materials,
 bool TextureService::CreateDeviceScopedResources()
 {
     Rendering::IDevice* const dev = m_Device;
+
+    const auto& caps = dev->GetCapabilities();
+    TextureGpuTranscodeTarget target = TextureGpuTranscodeTarget::RGBA32;
+    if (caps.supportsTextureCompressionBC)
+        target = TextureGpuTranscodeTarget::BC7;
+    else if (caps.supportsTextureCompressionASTC)
+        target = TextureGpuTranscodeTarget::ASTC4x4;
+    else if (caps.supportsTextureCompressionETC2)
+        target = TextureGpuTranscodeTarget::ETC2RGBA8;
+    TextureAsset::SetGpuTranscodeTarget(target, dev->GetAPI() == Rendering::GraphicsAPI::WebGPU);
 
     if (m_IndexingMode == MaterialIndexingMode::Bindless)
         CreateBindlessResources();
@@ -1540,28 +1543,40 @@ static std::optional<Rendering::TextureFormat> ResolveContainerGpuFormat(const R
             return Rendering::TextureFormat::R32G32B32A32_FLOAT;
         return srgb ? Rendering::TextureFormat::RGBA8_SRGB : Rendering::TextureFormat::RGBA8_UNORM;
     }
-    if (!device.GetCapabilities().supportsTextureCompressionBC)
-        return std::nullopt;
     char swz[4];
     if (!texAsset.IsSwizzleBaked() && ResolveTextureSwizzle(path, swz))
     {
         Logger::Log::Warning("TextureService: swizzle meta on block-compressed texture '{}' cannot be applied; ignoring",
                              path.string());
     }
+    Rendering::TextureFormat format{};
     switch (texAsset.GetFormat())
     {
+    case GameEngine::TextureFormat::ASTC4x4:
+        format = srgb ? Rendering::TextureFormat::ASTC_4x4_SRGB : Rendering::TextureFormat::ASTC_4x4_UNORM;
+        break;
+    case GameEngine::TextureFormat::ETC2RGBA8:
+        format = srgb ? Rendering::TextureFormat::ETC2_RGBA8_SRGB : Rendering::TextureFormat::ETC2_RGBA8_UNORM;
+        break;
     case GameEngine::TextureFormat::BC1:
-        return srgb ? Rendering::TextureFormat::BC1_SRGB : Rendering::TextureFormat::BC1_UNORM;
+        format = srgb ? Rendering::TextureFormat::BC1_SRGB : Rendering::TextureFormat::BC1_UNORM;
+        break;
     case GameEngine::TextureFormat::BC4:
-        return Rendering::TextureFormat::BC4_UNORM;
+        format = Rendering::TextureFormat::BC4_UNORM;
+        break;
     case GameEngine::TextureFormat::BC5:
-        return Rendering::TextureFormat::BC5_UNORM;
+        format = Rendering::TextureFormat::BC5_UNORM;
+        break;
     case GameEngine::TextureFormat::BC6H:
-        return Rendering::TextureFormat::BC6H_UF16;
+        format = Rendering::TextureFormat::BC6H_UF16;
+        break;
     case GameEngine::TextureFormat::BC7:
+        format = srgb ? Rendering::TextureFormat::BC7_SRGB : Rendering::TextureFormat::BC7_UNORM;
+        break;
     default:
-        return srgb ? Rendering::TextureFormat::BC7_SRGB : Rendering::TextureFormat::BC7_UNORM;
+        return std::nullopt;
     }
+    return device.GetCapabilities().SupportsBlockFormat(format) ? std::optional(format) : std::nullopt;
 }
 
 // A new 2D texture and a staging buffer that holds every level of `levels`, ready to submit.
@@ -2479,7 +2494,7 @@ void TextureService::LogUploadTiming(const PreparedTextureUpload& prepared, cons
     if (prepared.Container)
         Logger::Log::Info("[ModelLoad]     Texture '{}' {}x{} ({} mips{}): load {:.1f}ms on the {}, {} {:.1f}ms",
                           prepared.Path.filename().string(), prepared.Width, prepared.Height,
-                          prepared.Container->GetMipmapLevels(), prepared.Container->IsBlockCompressed() ? ", BC" : "",
+                          prepared.Container->GetMipmapLevels(), prepared.Container->IsBlockCompressed() ? ", block-compressed" : "",
                           prepared.LoadMs, preparedWhere, step, stepMs);
     else
         Logger::Log::Info(

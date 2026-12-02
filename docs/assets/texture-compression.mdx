@@ -21,7 +21,17 @@ file. Two settings in the Texture Inspector decide the format: **Compression** a
 | BC1 (RGB, size-critical) | BC1, 4 bits per texel. | Only where size matters more than smooth gradients, which band. |
 | Uncompressed | RGBA8, or RGBA32F for HDR. | Pixel-exact content; still mipmapped. |
 
-With **Auto**, Color and Packed usage cook to BC7, Normal to BC5, Mask to BC4 and
+A portable Basis Universal KTX2 color texture chooses its GPU format when it loads.
+Lucia prefers BC7, then ASTC 4×4 RGBA, then ETC2 RGBA8, according to the compression
+features enabled on the device. RGBA8 covers devices without those features.
+All four choices retain alpha, authored color space, and the supplied mip chain.
+On an ASTC- or ETC2-only device, Auto imports of ordinary LDR material textures
+use a portable cached mip chain. Authored lossless settings, HDR precision, and
+alpha-coverage requirements take precedence. A packaged native BC payload can
+expand to pixels on a device with a software BC decoder. WebGPU uses pixels for
+base dimensions that cannot form a legal compressed texture.
+
+On a BC-capable device with **Auto**, Color and Packed usage cook to BC7, Normal to BC5, Mask to BC4 and
 an HDR image to BC6H. A texture whose usage is unknown stays uncompressed until a
 material slot that binds it tags its usage. Auto never picks BC1.
 
@@ -46,8 +56,7 @@ until their textures are ready.
 An exported game ships one cooked form of each texture: the compressed format its
 settings choose, or uncompressed pixels when **Compression** is set to None or no
 material says how an LDR texture is used (an HDR image ships as BC6H unless its
-Compression is None). Every desktop target (Windows, Linux, macOS,
-Steam Deck) samples these formats, so nothing ships twice. The export reuses a cooked
+Compression is None). A BC-capable device uses the shipped blocks directly. The export reuses a cooked
 texture from the project's `.Cache/Tex` when one matches, and puts each texture it
 cooks there too, so the editor does not cook it again. A cooked texture in a game that
 fails to load is reported in the log with the fix, "rebuild the package": export the game again.

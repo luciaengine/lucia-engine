@@ -136,7 +136,8 @@ enum class TextureCookOutput : uint8 {
     BC4,
     BC5,
     BC6H,
-    BC7
+    BC7,
+    UASTC
 };
 
 // True when the BCn encoders are compiled in (bc7e + DirectXTex + libktx writer).
