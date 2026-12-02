@@ -294,6 +294,9 @@ TEST(WindowTargetPendingCreation, FailedJobMakesBeginFrameFailAndMarksTheTarget)
 {
 #if !defined(HAVE_GLFW)
     GTEST_SKIP() << "GLFW not available on this build agent";
+#elif defined(__APPLE__)
+    // MoltenVK gives a second swapchain on a window that has one, so no creation fails here.
+    GTEST_SKIP() << "The driver does not refuse a second swapchain on one window on MoltenVK";
 #else
     PendingCreationFixture fixture;
     if (!fixture.Start())

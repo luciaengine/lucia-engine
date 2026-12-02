@@ -93,7 +93,7 @@ const expiredText = `timing: 4242, window; owner pid 31337 on lockhost; expires 
 // What each tool prints once it is past the gate, with no build or editor to act on.
 const kTools = [
   { name: 'build_engine', args: ['build_engine'], ran: /BUILD (OK|FAILED)/ },
-  { name: 'run_tests', args: ['run_tests'], ran: /TESTS (PASSED|FAILED)/ },
+  { name: 'run_tests', args: ['run_tests', '--suite', 'EditorTests'], ran: /ctest could not list the tests|No test suite named EditorTests/ },
   { name: 'launch_editor', args: ['launch_editor'], ran: /Editor not found at/ },
   { name: 'editor_full_cycle', args: ['editor_full_cycle'], ran: /BUILD FAILED|Editor exe not found/ },
 ];

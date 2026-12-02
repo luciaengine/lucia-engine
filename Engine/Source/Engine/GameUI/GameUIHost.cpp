@@ -30,7 +30,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <mutex>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -132,7 +134,11 @@ void GameUIHost::ConfigureFonts(const std::filesystem::path& assetsDir)
         return;
 
     auto& reg = m_AssetManager->GetRegistry();
-    const std::filesystem::path fontPath = assetsDir / kDefaultFontPath;
+    // A project without the font uses the copy another mounted source holds: the runtime's staged assets.
+    std::filesystem::path fontPath = assetsDir / kDefaultFontPath;
+    std::error_code error;
+    if (!std::filesystem::exists(fontPath, error))
+        fontPath = m_AssetManager->ResolveAssetPath(kDefaultFontPath);
     if (!reg.IsAssetRegistered(fontPath))
         reg.RegisterAsset(fontPath);
     const GUID fontGuid = reg.GetAssetGUID(fontPath);

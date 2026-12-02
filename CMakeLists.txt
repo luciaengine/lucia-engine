@@ -555,12 +555,8 @@ if(CMAKE_CONFIGURATION_TYPES)
 endif()
 # Seed DebugFast flags from Debug, then strip /RTC1 (runtime checks are the big single
 # overhead that /W4 + ASAN already cover). /MDd → /MD is handled by CMAKE_MSVC_RUNTIME_LIBRARY.
-set(CMAKE_C_FLAGS_DEBUGFAST                "${CMAKE_C_FLAGS_DEBUG}"                CACHE STRING "")
-set(CMAKE_CXX_FLAGS_DEBUGFAST              "${CMAKE_CXX_FLAGS_DEBUG}"              CACHE STRING "")
-set(CMAKE_EXE_LINKER_FLAGS_DEBUGFAST       "${CMAKE_EXE_LINKER_FLAGS_DEBUG}"       CACHE STRING "")
-set(CMAKE_SHARED_LINKER_FLAGS_DEBUGFAST    "${CMAKE_SHARED_LINKER_FLAGS_DEBUG}"    CACHE STRING "")
-set(CMAKE_STATIC_LINKER_FLAGS_DEBUGFAST    "${CMAKE_STATIC_LINKER_FLAGS_DEBUG}"    CACHE STRING "")
-set(CMAKE_MODULE_LINKER_FLAGS_DEBUGFAST    "${CMAKE_MODULE_LINKER_FLAGS_DEBUG}"    CACHE STRING "")
+include(cmake/DebugFastFlags.cmake)
+ge_seed_debugfast_flags()
 
 # Route IMPORTED targets (vcpkg deps) in DebugFast to their Release variants.
 # Without this, CMake's fallback for unknown configs can pick the first entry of

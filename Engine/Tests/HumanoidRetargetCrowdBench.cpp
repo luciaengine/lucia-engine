@@ -4,11 +4,9 @@
 //   * per-character CPU sample ns (clip onto source skeleton)
 //   * per-character palette emit ns
 //   * per-character resident RAM (Memory::AllocationCategory::Animation)
-// Records baselines to Engine/Tests/Baselines/Retarget/ on first run
-// and compares against the recorded baseline on subsequent runs with the
-// 20% tolerance band per round-3 audit ("20% threshold initial 4 weeks,
-// ratchet to 10% after baselines"). The 100-char workload is the gate;
-// the 500-char stretch is informational.
+// The timing gate compares the 100-character median against a baseline recorded on the same
+// machine in Release (GE_RETARGET_BASELINE names the file), with a 20% tolerance. The
+// 500-character stretch is informational.
 //
 // CPU-only by design: the GPU path requires a Vulkan device + render-graph
 // extraction wiring. The CPU baseline still validates LOD distribution,
@@ -75,6 +73,11 @@ constexpr int      kBenchSampleFrames = 32;
 
 // 20% gate tolerance per round-3 audit.
 constexpr double   kGateTolerance = 0.20;
+#if defined(NDEBUG)
+constexpr bool kOptimizedBuild = true;
+#else
+constexpr bool kOptimizedBuild = false;
+#endif
 
 // Synthetic 60-bone humanoid skeleton:
 //   24 body  : Hips + Spine x3 + Neck + Head + per-side
@@ -464,20 +467,6 @@ CrowdMeasurement RunCrowdWorkload(uint32 charCount,
     return m;
 }
 
-// Resolve the baseline JSON path. DEV-TREE EXEMPTION (deliberate, visible):
-// the bench WRITES baselines that get committed, so they must land in the
-// source tree at Engine/Tests/Baselines/Retarget/ — not in the staged
-// build output. GE_DEV_SOURCE_TREE_DIR is the self-declaring dev-only stamp;
-// builds without a source tree fall back to <cwd>/Baselines.
-std::filesystem::path BaselinesDir()
-{
-#ifdef GE_DEV_SOURCE_TREE_DIR
-    return std::filesystem::path(GE_DEV_SOURCE_TREE_DIR) / "Engine" / "Tests" / "Baselines" / "Retarget";
-#else
-    return std::filesystem::current_path() / "Baselines";
-#endif
-}
-
 bool WriteBaselineJSON(const std::filesystem::path& path, const CrowdMeasurement& m)
 {
     std::error_code ec;
@@ -490,8 +479,7 @@ bool WriteBaselineJSON(const std::filesystem::path& path, const CrowdMeasurement
         << "  \"p95FrameMs\": "     << m.P95FrameMs      << ",\n"
         << "  \"meanPerCharUs\": "  << m.MeanPerCharUs   << ",\n"
         << "  \"residentRamBytes\": " << m.ResidentRamBytes << ",\n"
-        << "  \"hardware\": \"modern desktop CPU 8+ cores AVX2 (per plan §6)\",\n"
-        << "  \"buildConfig\": \"Debug\",\n"
+        << "  \"buildConfig\": \"Release\",\n"
         << "  \"toleranceFrac\": "  << kGateTolerance    << "\n"
         << "}\n";
     return out.good();
@@ -598,59 +586,40 @@ TEST(HumanoidRetargetCrowdBench, RAMBudget_PerCharacterUnder16KB)
 }
 
 // =====================================================================
-// CI perf gate. 100-char median frame compared against a recorded baseline
-// JSON in Engine/Tests/Baselines/Retarget/. First run records the
-// baseline; subsequent runs compare with 20% tolerance.
+// Timing gate: the 100-character median frame against a baseline with 20% tolerance.
+// A time from one machine or one configuration says nothing about another, so the gate
+// runs in Release only, against the file GE_RETARGET_BASELINE names. The first run writes
+// that file; delete it to record a new baseline.
 // =====================================================================
 TEST(HumanoidRetargetPerfGateTests, OneHundredCharacterMedian_WithinTolerance)
 {
+    if (!kOptimizedBuild)
+        GTEST_SKIP() << "The timing gate runs in a Release build only";
+    const char* baselineFile = std::getenv("GE_RETARGET_BASELINE");
+    if (!baselineFile || baselineFile[0] == '\0')
+        GTEST_SKIP() << "Set GE_RETARGET_BASELINE to a file for this machine's baseline; the first run writes it";
+    const std::filesystem::path baselinePath = baselineFile;
+
     auto m = RunCrowdWorkload(100u,
                               ::GameEngine::Components::HumanoidRetargetLOD::Full,
                               /*useLODOverride=*/false);
 
-    const std::filesystem::path baselineDir  = BaselinesDir();
-    const std::filesystem::path baselinePath = baselineDir / "humanoid_retarget_100char_Debug.json";
     std::error_code ec;
     if (!std::filesystem::exists(baselinePath, ec))
     {
         ASSERT_TRUE(WriteBaselineJSON(baselinePath, m))
-            << "Failed to write fresh baseline: " << baselinePath;
-        std::printf("[PERF-GATE] Wrote fresh baseline at %s\n",
-                    baselinePath.string().c_str());
-        SUCCEED() << "Recorded fresh baseline; future runs compare against it.";
+            << "Failed to write the baseline: " << baselinePath;
+        std::printf("[PERF-GATE] Wrote the baseline at %s\n", baselinePath.string().c_str());
         return;
     }
 
     double baselineMs = 0.0;
     ASSERT_TRUE(ReadBaselineDouble(baselinePath, "medianFrameMs", baselineMs))
-        << "Failed to parse medianFrameMs from baseline JSON";
+        << "Failed to parse medianFrameMs from " << baselinePath;
 
     const double tolerance = baselineMs * (1.0 + kGateTolerance);
     std::printf("[PERF-GATE] median=%.3fms baseline=%.3fms tolerance=%.3fms (+%.0f%%)\n",
                 m.MedianFrameMs, baselineMs, tolerance, kGateTolerance * 100.0);
-
-    // Allow a refresh path: the `GE_RETARGET_BASELINE_REFRESH=1` env var
-    // overwrites the baseline rather than gating against it. Useful when
-    // hardware changes invalidate the baseline.
-#if defined(_WIN32)
-    char* refresh = nullptr; size_t len = 0;
-    bool refreshFlag = false;
-    if (_dupenv_s(&refresh, &len, "GE_RETARGET_BASELINE_REFRESH") == 0 && refresh)
-    {
-        refreshFlag = (len > 1 && refresh[0] == '1');
-        free(refresh);
-    }
-#else
-    const char* refresh = std::getenv("GE_RETARGET_BASELINE_REFRESH");
-    const bool refreshFlag = (refresh && refresh[0] == '1');
-#endif
-    if (refreshFlag)
-    {
-        ASSERT_TRUE(WriteBaselineJSON(baselinePath, m));
-        std::printf("[PERF-GATE] Refreshed baseline.\n");
-        SUCCEED() << "Refresh requested; baseline overwritten.";
-        return;
-    }
 
     EXPECT_LE(m.MedianFrameMs, tolerance)
         << "100-char median frame regressed beyond " << (kGateTolerance * 100.0)

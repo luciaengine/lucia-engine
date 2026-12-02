@@ -14,6 +14,7 @@
 #include "Types/ColorUtils.h" // ColorUtils::LinearRec709Luminance
 
 #include <cmath>
+#include <cstddef>
 
 namespace GameEngine {
 namespace Components {
@@ -509,6 +510,8 @@ struct SkyEnvironment {
     /// Observer: Camera, the default, draws every star in its catalog color with no glare; Eye draws the
     /// stars as a dark-adapted eye sees them (glare, faint stars fading to white).
     StarObserverKind StarObserver = StarObserverKind::Camera;
+    /// Artistic: the star's shape. Point is physical; Sparkle is the four-pointed star.
+    StarShapeKind StarShape = StarShapeKind::Point;
     /// Artistic: the star's core size, 0.5 to 3. 1 is physical (a 0.7 px sigma point); smaller is a
     /// tighter, brighter point.
     float32 StarCoreScale = 0.75f;
@@ -517,9 +520,9 @@ struct SkyEnvironment {
     float32 StarSpikes = 0.2f;
     /// Artistic: the spikes' falloff length, in glow radii (0.5 to 4): an arm fades to a third over it.
     float32 StarSpikeLength = 0.6f;
-    /// Artistic: the star's shape. Point is physical; Sparkle is the four-pointed star.
-    StarShapeKind StarShape = StarShapeKind::Point;
 };
+// No tail padding: the undo history compares a component's bytes, and a copy leaves tail padding as it is.
+static_assert(offsetof(SkyEnvironment, StarSpikeLength) + sizeof(float32) == sizeof(SkyEnvironment));
 
 } // namespace Components
 } // namespace GameEngine

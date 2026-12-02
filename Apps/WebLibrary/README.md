@@ -71,7 +71,7 @@ By default the camera draws with 4x MSAA at the drawing buffer's full resolution
 A render scale works with every anti-aliasing mode. With MSAA the camera draws and resolves its samples at the lower resolution, then scales the resolved image up to the canvas.
 
 ```js
-import { Camera, Engine } from '@game-crafters-guild/openengine-web';
+import { Camera, Engine } from '@openengine/web';
 
 const canvas = document.querySelector('canvas');
 if (!canvas) throw new Error('The page needs a <canvas> element.');
