@@ -123,8 +123,14 @@ bool SceneLoader::IsLoading() const
     return m_Current != nullptr || !m_Queued.empty();
 }
 
+const SceneLoadTracker::LoadStatus* SceneLoader::GetStatus(const SceneLoadOperation& load) const
+{
+    return m_Current && m_Current == load.m_State && m_CurrentHasSnapshot ? &m_Tracker.GetStatus() : nullptr;
+}
+
 void SceneLoader::Tick(Clock::time_point now, Microseconds gpuWait)
 {
+    m_CurrentHasSnapshot = m_Current != nullptr;
     const Clock::time_point tickStart = Clock::now();
     // A cancelled load is released here, on the main thread, once its read has ended.
     std::erase_if(m_Draining,
@@ -209,6 +215,7 @@ void SceneLoader::Begin(const std::shared_ptr<SceneLoadState>& state)
         m_ReadCategory.BeginWork(m_Tracker.Intern(state->SceneFile.generic_string()), 1.0);
     state->Current = SceneLoadState::Step::WaitingForScan;
     m_Current = state;
+    m_CurrentHasSnapshot = false;
     // A load with the switch takes over the pauses of the load that it replaces, so no frame draws the
     // world between the two. A load without the switch resumes them.
     if (state->Request.PauseWorldDrawing)

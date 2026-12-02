@@ -170,7 +170,7 @@ namespace GameEngine.Scripting
         public float AnchorEndY;
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 4652)]
+    [StructLayout(LayoutKind.Explicit, Size = 4648)]
     [BuiltInComponent("GameEngine::Components::SkyEnvironment")]
     public partial struct SkyEnvironment : IComponent
     {
@@ -480,16 +480,7 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "SkyEnvironment.StarObserver is Eye or Camera.");
         }
 
-        [FieldOffset(4636)]
-        public float StarCoreScale;
-
-        [FieldOffset(4640)]
-        public float StarSpikes;
-
-        [FieldOffset(4644)]
-        public float StarSpikeLength;
-
-        [FieldOffset(4648)]
+        [FieldOffset(4633)]
         private StarShapeKind m_StarShape;
         public StarShapeKind StarShape
         {
@@ -498,5 +489,14 @@ namespace GameEngine.Scripting
                 ? value
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "SkyEnvironment.StarShape is Point or Sparkle.");
         }
+
+        [FieldOffset(4636)]
+        public float StarCoreScale;
+
+        [FieldOffset(4640)]
+        public float StarSpikes;
+
+        [FieldOffset(4644)]
+        public float StarSpikeLength;
     }
 }

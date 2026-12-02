@@ -1580,9 +1580,11 @@ bool ParseDocument(const std::filesystem::path& filePath,
     return true;
 }
 
+using EntityIds = FastHashMap<std::string_view, int>;
+
 // Records `id` as used by the section on `headerLine`. False, with the cause and the fix, when an
 // earlier section already uses it: entity and prefab-instance ids share one namespace.
-static bool ClaimEntityId(std::unordered_map<std::string, int>& firstLineById, const std::string& id,
+static bool ClaimEntityId(EntityIds& firstLineById, const std::string& id,
                           int headerLine, std::string* outError, int* outErrorLine)
 {
     const auto [it, inserted] = firstLineById.emplace(id, headerLine);
@@ -1710,6 +1712,59 @@ static bool NamesInstanceMember(const SceneDoc& doc, std::string_view parent)
                        [instanceId](const auto& b) { return b.id == instanceId; });
 }
 
+// Parent targets without an outgoing link end a walk. Only the current walk can contain Visiting nodes.
+static bool HasParentCycle(const SceneDoc& document)
+{
+    enum class Visit : uint8_t
+    {
+        Unvisited,
+        Visiting,
+        Complete,
+    };
+
+    struct ParentLink
+    {
+        std::string_view Parent;
+        Visit State = Visit::Unvisited;
+    };
+
+    FastHashMap<std::string_view, ParentLink> links;
+    for (const auto& entity : document.entities)
+    {
+        if (entity.parent && !entity.id.empty())
+            links.emplace(entity.id, ParentLink{*entity.parent});
+    }
+    for (const auto& instance : document.prefabInstances)
+    {
+        if (instance.parent && !instance.id.empty())
+            links.emplace(instance.id, ParentLink{*instance.parent});
+    }
+
+    std::vector<ParentLink*> path;
+    for (auto& entry : links)
+    {
+        ParentLink& link = entry.second;
+        if (link.State == Visit::Complete)
+            continue;
+
+        path.clear();
+        ParentLink* current = &link;
+        while (current && current->State == Visit::Unvisited)
+        {
+            current->State = Visit::Visiting;
+            path.push_back(current);
+            const auto parent = links.find(current->Parent);
+            current = parent == links.end() ? nullptr : &parent->second;
+        }
+        if (current && current->State == Visit::Visiting)
+            return true;
+        for (ParentLink* visited : path)
+            visited->State = Visit::Complete;
+    }
+
+    return false;
+}
+
 bool ValidateDocument(const SceneDoc& doc, std::string* outError, int* outErrorLine)
 {
     if (outErrorLine)
@@ -1754,7 +1809,7 @@ bool ValidateDocument(const SceneDoc& doc, std::string* outError, int* outErrorL
     }
 
     // id -> header line of its first use, so the message can point at both sections.
-    std::unordered_map<std::string, int> ids;
+    EntityIds ids;
     ids.reserve(doc.entities.size() + doc.prefabInstances.size());
     for (const auto& e : doc.entities)
     {
@@ -1833,57 +1888,13 @@ bool ValidateDocument(const SceneDoc& doc, std::string* outError, int* outErrorL
         }
     }
 
-    // Included embed/resource ids are already merged into doc; just ensure embeds don't collide with resources ids? (allowed)
-
-    // Cycle detection for base entities only (prefab instance roots participate too).
-    std::unordered_map<std::string, std::optional<std::string>> parentMap;
-    for (const auto& e : doc.entities)
-        parentMap[e.id] = e.parent;
-    for (const auto& b : doc.prefabInstances)
-        parentMap[b.id] = b.parent;
-
-    enum class Mark : uint8_t
+    if (HasParentCycle(doc))
     {
-        None,
-        Temp,
-        Perm
-    };
-    std::unordered_map<std::string, Mark> marks;
-    for (const auto& kv : parentMap)
-        marks[kv.first] = Mark::None;
-
-    std::function<bool(const std::string&)> dfs = [&](const std::string& id) -> bool
-    {
-        Mark& m = marks[id];
-        if (m == Mark::Perm)
-            return true;
-        if (m == Mark::Temp)
-            return false;
-        m = Mark::Temp;
-        const auto it = parentMap.find(id);
-        if (it != parentMap.end() && it->second.has_value())
-        {
-            const std::string& p = *it->second;
-            if (parentMap.find(p) != parentMap.end())
-            {
-                if (!dfs(p))
-                    return false;
-            }
-        }
-        m = Mark::Perm;
-        return true;
-    };
-
-    for (const auto& kv : parentMap)
-    {
-        if (!dfs(kv.first))
-        {
-            if (outError)
-                *outError = "Cycle detected in parent chain";
-            if (outErrorLine)
-                *outErrorLine = 0;
-            return false;
-        }
+        if (outError)
+            *outError = "Cycle detected in parent chain";
+        if (outErrorLine)
+            *outErrorLine = 0;
+        return false;
     }
 
     // Validate and scan value references in all parsed property values (schema-agnostic).

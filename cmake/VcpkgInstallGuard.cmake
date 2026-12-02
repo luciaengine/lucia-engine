@@ -153,6 +153,9 @@ function(z_ge_vcpkg_installed_depends statusFile triplet outVar)
         string(REPLACE "," ";" dependencies "${CMAKE_MATCH_1}")
         foreach(dependency IN LISTS dependencies)
             string(STRIP "${dependency}" dependency)
+            if(dependency MATCHES ":([^:]+)$" AND NOT triplet STREQUAL "" AND NOT CMAKE_MATCH_1 STREQUAL triplet)
+                continue()
+            endif()
             string(REGEX REPLACE "[:[].*$" "" dependency "${dependency}")
             if(NOT dependency STREQUAL "" AND NOT dependency IN_LIST "z_ge_depends_${name}")
                 list(APPEND "z_ge_depends_${name}" "${dependency}")
@@ -447,11 +450,9 @@ function(z_ge_vcpkg_touch_installed_headers installedDir triplet currentText nam
         endif()
         set(listFile "${installedDir}/vcpkg/info/${name}_${CMAKE_MATCH_2}_${triplet}.list")
         if(NOT EXISTS "${listFile}")
-            message(WARNING
-                "vcpkg install set: adopted ${name} has no file list at ${listFile}, so its "
-                "headers were not touched and objects that include them may not recompile. "
-                "Delete the build directory and reconfigure if the build misbehaves.")
-            continue()
+            message(FATAL_ERROR
+                "vcpkg install set: cannot adopt ${name} without its file list at ${listFile}. "
+                "Restore the installed package and reconfigure so its headers can be touched.")
         endif()
         file(STRINGS "${listFile}" entries REGEX "^${triplet}/include/.*[^/]$")
         list(TRANSFORM entries PREPEND "${installedDir}/")
@@ -519,9 +520,6 @@ function(ge_check_vcpkg_install_set_unchanged installedDir triplet buildDir)
         # the set comparable when it returns, and what stops a truncated status
         # database from quietly shrinking the record.
         z_ge_vcpkg_merged_set("${recordedText}" "${currentText}" mergedText)
-        if(NOT mergedText STREQUAL recordedText)
-            file(WRITE "${stampFile}" "${mergedText}\n")
-        endif()
         string(REPLACE "\n" ";" mergedLines "${mergedText}")
         list(LENGTH mergedLines packageCount)
         if(moved STREQUAL "")
@@ -539,6 +537,9 @@ function(ge_check_vcpkg_install_set_unchanged installedDir triplet buildDir)
                 "against moved and were adopted in place; their installed headers were "
                 "touched, so the next build recompiles the objects that include them:"
                 "\n      ${movedText}")
+        endif()
+        if(NOT mergedText STREQUAL recordedText)
+            file(WRITE "${stampFile}" "${mergedText}\n")
         endif()
         return()
     endif()

@@ -3,7 +3,7 @@ title: Scene readiness
 description: Check whether a loaded scene is ready to show.
 ---
 
-A game can read the scene readiness snapshot from a native C++ system update.
+A game can read scene readiness from a system update. C++ can read the engine-wide snapshot, and C# can read the snapshot for a scene load it starts.
 The snapshot is taken at the start of the frame and includes pending model and
 material resolution, editor scene opening, material shader compilation,
 draw variant compilation, device pipeline builds, and material texture binds.
@@ -38,9 +38,11 @@ over several frames, wait for several consecutive ready snapshots before
 revealing the world. `GetStatus()` gives the pending counts by category and
 `Describe()` gives the details for a stalled load. Read both on the main thread.
 
-:::caution[C# binding pending]
-No managed call yet. The native call is `SceneLoadTracker::IsReadyToShow`.
-:::
+::::
+
+::::tab[C#]
+
+Poll `SceneLoader.IsReadyToShow(load)` with the operation returned by `SceneLoader.Load`. A load that pauses world drawing counts its own ready frames before this returns true. See [Show load progress](scene-loader.mdx#show-load-progress).
 
 ::::
 :::::
@@ -75,6 +77,25 @@ SceneLoadTracker: no progress for 10.2 s; pending: shader.base-compile: 0 queued
 ```
 
 A gate's reason is fixed text, such as a string literal: the snapshot keeps a view of it, and the detail adds the gate's pending count before it.
+
+### Show categories in a C# loading screen
+
+Read the category indices during one main-thread update. Keep rows keyed by the category ID because indices can move between snapshots. The engine-wide snapshot includes other tracked work in progress during the load.
+
+```csharp
+uint count = SceneLoader.GetCategoryCount(load);
+for (uint index = 0; index < count; ++index)
+{
+    string id = SceneLoader.GetCategoryId(load, index);
+    string label = SceneLoader.GetCategoryLabel(load, index);
+    SceneLoadCategoryStatus row = SceneLoader.GetCategoryStatus(load, index);
+    UpdateLoadingRow(id, label, row.Queued, row.Running, row.GatePending);
+}
+```
+
+The count is zero while the load is queued, until its first snapshot, and after the load ends. The snapshot remains available while a ready load waits for `Reveal`. An index outside the snapshot or an operation replaced by a newer C# load throws `EngineCallException`.
+
+`Queued` and `Running` count work needed for the frame. `Background` counts work that can continue after reveal. `Done` and `Failed` are session totals. `WaitingGates` counts gate conditions holding readiness and `GatePending` counts the pending work reported by those gates. `SecondsRemaining` estimates how long the category's readiness work will take.
 
 ## Reporting work of your own
 
