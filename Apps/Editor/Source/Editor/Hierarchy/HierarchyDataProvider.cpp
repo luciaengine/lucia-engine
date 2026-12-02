@@ -84,8 +84,9 @@ void HierarchyDataProvider::Rebuild()
         m_Labels.clear();
         return;
     }
-    // m_Labels is intentionally retained across rebuilds: strings are reused in place
-    // below (assign keeps each buffer) and stale entries are pruned at the end.
+    const bool sortUsesNames = m_SortMode != HierarchySortMode::Custom;
+    if (!sortUsesNames)
+        m_Labels.clear();
 
     // Collect alive entities from the World's canonical metadata.
     // This avoids observing transient archetype-move states and eliminates the need for
@@ -113,16 +114,15 @@ void HierarchyDataProvider::Rebuild()
             m_Roots.push_back(entity);
         }
         m_EntityParentKey.emplace(static_cast<uint32_t>(Encode(entity)), parentKey);
-        BuildLabel(entity);
+        if (sortUsesNames)
+            BuildLabel(entity);
     }
 
-    // Sibling order: either scene-authored (HierarchyOrder) or overridden by the
-    // view-only sort mode configured on the panel. The decorate-sort keys and comparator
-    // (KeyOf / KeyLess, via SortGroup) are the SAME ones the incremental sorted-inserts
-    // use — comparator parity is the correctness crux, so both paths share one helper.
-    SortGroup(m_Roots);
+    const bool sortByEntityId = !sortUsesNames &&
+        m_World->Query<ECS::Read<Components::HierarchyOrder>>().IncludeDisabled().Count() == 0;
+    SortGroup(m_Roots, sortByEntityId);
     for (auto& kv : m_Children)
-        SortGroup(kv.second);
+        SortGroup(kv.second, sortByEntityId);
 
     for (auto it = m_Labels.begin(); it != m_Labels.end();)
     {
@@ -205,7 +205,8 @@ void HierarchyDataProvider::ApplyCreated(const EntityHandle& e)
     else
         SortedInsert(m_Children[static_cast<uint32_t>(parentKey)], e);
     m_EntityParentKey[childKey] = parentKey;
-    BuildLabel(e);
+    if (m_SortMode != HierarchySortMode::Custom)
+        BuildLabel(e);
     MarkStructureChanged();
 }
 
@@ -273,13 +274,15 @@ void HierarchyDataProvider::ApplyRenamed(const EntityHandle& e)
         return; // not tracked — idempotent
 
     const TreeId tid = Encode(e);
+    auto label = m_Labels.find(tid);
+    if (label == m_Labels.end() && m_SortMode == HierarchySortMode::Custom)
+        return;
     ComputeLabel(e, m_LabelScratch);
-    auto lit = m_Labels.find(tid);
-    const bool changed = (lit == m_Labels.end()) || (lit->second != m_LabelScratch);
+    const bool changed = label == m_Labels.end() || label->second != m_LabelScratch;
     if (!changed)
         return; // F2: no actual label change (filters the chunk-stamp over-report)
-    if (lit != m_Labels.end())
-        lit->second = m_LabelScratch;
+    if (label != m_Labels.end())
+        label->second = m_LabelScratch;
     else
         m_Labels.emplace(tid, m_LabelScratch);
 
@@ -317,6 +320,13 @@ void HierarchyDataProvider::DebugVerifyAgainstRebuild()
     std::unordered_map<uint32_t, TreeId> incParentKey = m_EntityParentKey;
 
     Rebuild(); // authoritative; overwrites members
+
+    if (m_SortMode == HierarchySortMode::Custom)
+    {
+        for (const auto& entry : incLabels)
+            if (m_EntityParentKey.contains(static_cast<uint32_t>(entry.first)))
+                BuildLabel(Decode(entry.first));
+    }
 
     const bool ok = (incRoots == m_Roots) && (incChildren == m_Children) && (incLabels == m_Labels);
     if (!ok)
@@ -410,10 +420,17 @@ const char* HierarchyDataProvider::GetLabel(TreeId id) const
         const auto ghost = m_GhostLabels.find(id);
         return ghost != m_GhostLabels.end() ? ghost->second.c_str() : "";
     }
-    auto it = m_Labels.find(id);
-    if (it != m_Labels.end())
+    if (const auto it = m_Labels.find(id); it != m_Labels.end())
         return it->second.c_str();
-    return "";
+    if (!m_World || !m_EntityParentKey.contains(static_cast<uint32_t>(id)))
+        return "";
+    const EntityHandle entity = Decode(id);
+    if (!m_World->IsValid(entity))
+        return "";
+
+    std::string& label = m_Labels[id];
+    ComputeLabel(entity, label);
+    return label.c_str();
 }
 
 bool HierarchyDataProvider::IsExpandable(TreeId id) const
@@ -532,10 +549,21 @@ bool HierarchyDataProvider::KeyLessAsc(const SortKey& a, const SortKey& b) const
     }
 }
 
-void HierarchyDataProvider::SortGroup(std::vector<EntityHandle>& group)
+void HierarchyDataProvider::SortGroup(std::vector<EntityHandle>& group, bool sortByEntityId)
 {
     if (group.size() < 2)
         return;
+    if (sortByEntityId)
+    {
+        const auto lessId = [this](const EntityHandle left, const EntityHandle right)
+        {
+            return m_SortDirection == HierarchySortDirection::Descending ? right.id < left.id : left.id < right.id;
+        };
+        if (!std::is_sorted(group.begin(), group.end(), lessId))
+            std::sort(group.begin(), group.end(), lessId);
+        return;
+    }
+
     m_SortScratch.clear();
     m_SortScratch.reserve(group.size());
     for (const EntityHandle& e : group)
