@@ -68,42 +68,7 @@ endif()
 # CMake behaviour change that might treat "" as the current working directory.
 list(FILTER _ge_search_dirs EXCLUDE REGEX "^$")
 
-# Refresh already-staged runtime libraries from the search dirs BEFORE the
-# dependency scan. file(GET_RUNTIME_DEPENDENCIES) emulates the platform
-# loader: on Windows a scanned module's imports resolve against the module's
-# OWN directory before any DIRECTORIES entry. The executable is scanned in the
-# staged destination, so its first-party imports (Engine.dll, EditorSDK.dll,
-# ...) resolve to the PREVIOUS build's staged copies and the scan reads THEIR
-# import tables. A dependency edge added since the last staging run (e.g.
-# Engine.dll gaining a DirectXTex.dll import) is invisible to that first scan:
-# the stale table names no such import, the new transitive DLL is never
-# discovered, and the build stays green while the staged app dies at launch
-# with STATUS_DLL_NOT_FOUND. Search-dir ORDER cannot prevent this — the
-# own-directory probe runs before DIRECTORIES — so make the staged copies
-# current first; the scan then reads current import tables everywhere. The
-# next-newest staged state heals on the SECOND build, which is exactly the
-# trap: warm trees miss a freshly merged dependency once per config, silently.
-file(REAL_PATH "${GE_RUNTIME_DEPS_DEST_DIR}" _ge_pre_refresh_dest_real)
-file(GLOB _ge_pre_refresh_staged
-    "${GE_RUNTIME_DEPS_DEST_DIR}/*.dll"
-    "${GE_RUNTIME_DEPS_DEST_DIR}/*.dylib"
-    "${GE_RUNTIME_DEPS_DEST_DIR}/*.so")
-foreach(_ge_pre_staged IN LISTS _ge_pre_refresh_staged)
-  get_filename_component(_ge_pre_name "${_ge_pre_staged}" NAME)
-  foreach(_ge_pre_dir IN LISTS _ge_search_dirs)
-    if(NOT EXISTS "${_ge_pre_dir}/${_ge_pre_name}")
-      continue()
-    endif()
-    # The destination itself is one of the search dirs — never "refresh" a
-    # staged file from itself; keep looking for a real source further down.
-    file(REAL_PATH "${_ge_pre_dir}" _ge_pre_dir_real)
-    if(_ge_pre_dir_real STREQUAL _ge_pre_refresh_dest_real)
-      continue()
-    endif()
-    ge_staged_copy("${_ge_pre_dir}/${_ge_pre_name}" "${GE_RUNTIME_DEPS_DEST_DIR}" "StageRuntimeDependencies")
-    break()
-  endforeach()
-endforeach()
+file(REAL_PATH "${GE_RUNTIME_DEPS_DEST_DIR}" _ge_dest_real)
 
 # Filter out OS/system libraries; we only want app-local deps.
 # Note: We intentionally do NOT exclude MSVC runtime DLLs here because that choice
@@ -286,7 +251,7 @@ function(_ge_stage_from_get_runtime_deps _mode_or_libs)
     if(EXISTS "${_dep}")
       if(APPLE)
         file(REAL_PATH "${_dep}" _embedded_dep)
-        file(RELATIVE_PATH _embedded_dep_path "${_ge_pre_refresh_dest_real}" "${_embedded_dep}")
+        file(RELATIVE_PATH _embedded_dep_path "${_ge_dest_real}" "${_embedded_dep}")
         # Embedded frameworks retain their versioned directories, resources, and helpers.
         if(_embedded_dep_path MATCHES "^[^/]+[.]framework/")
           continue()
