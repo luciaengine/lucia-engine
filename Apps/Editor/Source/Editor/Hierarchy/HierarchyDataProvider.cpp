@@ -22,7 +22,8 @@ namespace GameEngine
 
 bool HierarchyDataProvider::IsListed(const World& world, const EntityHandle& e)
 {
-    return !world.HasComponent<Components::PhysicsWorldSettingsComponent>(e) &&
+    return !world.HasComponent<ECS::PendingActivation>(e) &&
+           !world.HasComponent<Components::PhysicsWorldSettingsComponent>(e) &&
            !world.HasComponent<Components::RuntimeOnlyEntity>(e);
 }
 
