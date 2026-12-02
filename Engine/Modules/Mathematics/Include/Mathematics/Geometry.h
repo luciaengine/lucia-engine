@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <vector>
@@ -47,6 +48,11 @@ struct AABB
 
 	void Expand(const Vector3& point)
 	{
+		if (IsEmpty())
+		{
+			min = max = point;
+			return;
+		}
 		min.x = std::min(min.x, point.x);
 		min.y = std::min(min.y, point.y);
 		min.z = std::min(min.z, point.z);
@@ -58,6 +64,13 @@ struct AABB
 	// Component-wise union; expanding by an Empty() box leaves this box unchanged.
 	void Expand(const AABB& other)
 	{
+		if (other.IsEmpty())
+			return;
+		if (IsEmpty())
+		{
+			*this = other;
+			return;
+		}
 		min.x = std::min(min.x, other.min.x);
 		min.y = std::min(min.y, other.min.y);
 		min.z = std::min(min.z, other.min.z);
@@ -100,12 +113,12 @@ struct AABB
 	// Full surface area, 2 * (xy + yz + zx). An inverted (empty) box has area 0.
 	float SurfaceArea() const
 	{
-		const float dx = max.x - min.x;
-		const float dy = max.y - min.y;
-		const float dz = max.z - min.z;
+		const double dx = static_cast<double>(max.x) - min.x;
+		const double dy = static_cast<double>(max.y) - min.y;
+		const double dz = static_cast<double>(max.z) - min.z;
 		if (dx < 0.0f || dy < 0.0f || dz < 0.0f)
 			return 0.0f;
-		return 2.0f * (dx * dy + dy * dz + dz * dx);
+		return static_cast<float>(2.0 * (dx * dy + dy * dz + dz * dx));
 	}
 };
 
@@ -123,7 +136,10 @@ struct BoundingBox
 
 	float Radius() const
 	{
-		return std::sqrt(RadiusSquared());
+		const double x = halfExtents.x;
+		const double y = halfExtents.y;
+		const double z = halfExtents.z;
+		return static_cast<float>(std::sqrt(x * x + y * y + z * z));
 	}
 
 	AABB ToAABB() const
@@ -133,7 +149,8 @@ struct BoundingBox
 
 	static BoundingBox FromMinMax(const Vector3& min, const Vector3& max)
 	{
-		return {(min + max) * 0.5f, (max - min) * 0.5f};
+		return {{std::midpoint(min.x, max.x), std::midpoint(min.y, max.y), std::midpoint(min.z, max.z)},
+		        {std::midpoint(max.x, -min.x), std::midpoint(max.y, -min.y), std::midpoint(max.z, -min.z)}};
 	}
 
 	// Compute a world-space AABB by transforming through a 4x4 column-major
@@ -233,11 +250,11 @@ inline bool IntersectRayAABB(const Ray3D& ray,
 	                         float& outTMin,
 	                         float& outTMax)
 {
-	const float kInfinity = std::numeric_limits<float>::infinity();
-	const float kEpsilon  = 1e-8f;
+	if (box.IsEmpty())
+		return false;
 
-	float tMin = 0.0f;
-	float tMax = kInfinity;
+	double tMin = 0.0;
+	double tMax = std::numeric_limits<double>::infinity();
 
 	for (int axis = 0; axis < 3; ++axis)
 	{
@@ -246,9 +263,9 @@ inline bool IntersectRayAABB(const Ray3D& ray,
 	    const float bmin   = box.min[axis];
 	    const float bmax   = box.max[axis];
 
-	    if (std::fabs(dir) < kEpsilon)
+	    if (dir == 0.0f)
 	    {
-	        // Ray is nearly parallel to this slab; reject if origin is outside.
+	        // A parallel ray stays on the same side of both faces.
 	        if (origin < bmin || origin > bmax)
 	        {
 	            return false;
@@ -256,9 +273,9 @@ inline bool IntersectRayAABB(const Ray3D& ray,
 	        continue;
 	    }
 
-	    const float invD = 1.0f / dir;
-	    float t0 = (bmin - origin) * invD;
-	    float t1 = (bmax - origin) * invD;
+	    const double inverseDirection = 1.0 / dir;
+	    double t0 = (static_cast<double>(bmin) - origin) * inverseDirection;
+	    double t1 = (static_cast<double>(bmax) - origin) * inverseDirection;
 	    if (t0 > t1)
 	    {
 	        std::swap(t0, t1);
@@ -272,8 +289,8 @@ inline bool IntersectRayAABB(const Ray3D& ray,
 	    }
 	}
 
-	outTMin = tMin;
-	outTMax = tMax;
+	outTMin = static_cast<float>(tMin);
+	outTMax = static_cast<float>(tMax);
 	return true;
 }
 
