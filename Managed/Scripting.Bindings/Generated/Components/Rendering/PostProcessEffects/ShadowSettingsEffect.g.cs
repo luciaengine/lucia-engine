@@ -15,6 +15,7 @@ namespace GameEngine.Scripting
     {
         Cascades = 0,
         RayTraced = 1,
+        DistantClipmaps = 2,
     }
 
     public enum RayTracedShadowQuality : uint

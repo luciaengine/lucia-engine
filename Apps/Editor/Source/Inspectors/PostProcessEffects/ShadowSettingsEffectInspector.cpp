@@ -71,11 +71,13 @@ void RegisterShadowSettingsEffectInspector()
         static const std::vector<Dropdown::Option> kModeOptions = {
             {"0", "Cascades"},
             {"1", "Ray Traced (Experimental)"},
+            {"2", "Distant Clipmaps"},
         };
         auto* mode = InspectorUI::AddDropdownRow(
             ctx.Parent, "Mode", kModeOptions, static_cast<int>(effect->Mode),
             "Directional shadow sampling for opaque receivers. Cascades = shadow maps "
-            "(default). Ray Traced = per-pixel ray-query mask: hard edges, no "
+            "(default). Distant Clipmaps keeps the near shadow sharp and caches progressively wider "
+            "sun maps around the camera out to Max Shadow Distance. Ray Traced = per-pixel ray-query mask: hard edges, no "
             "peter-panning; applies live, no restart. Experimental gaps: skinned and "
             "terrain casters don't cast, cutout foliage casts solid, and transparent "
             "receivers keep cascades. While casters are moving the mask rebuilds and "
@@ -204,12 +206,15 @@ void RegisterShadowSettingsEffectInspector()
             "over the last tenth, 0 ends them on a hard edge, 0.5 (the most) over the far half.",
             {}, 0.0f, Shadow::kDistanceFadeFractionMax);
 
-        AddComponentFloatRowWithDrag<Shadow>(ctx.Parent, "Split Lambda",
-            Math::Clamp01(effect->SplitLambda), w, e, n, undo, "Change Shadow Split Lambda",
-            [](Shadow& u, float v) { u.SplitLambda = Math::Clamp01(v); },
-            0.75f,
-            "Cascade split blend: 0 = uniform, 1 = logarithmic (packs resolution nearer the camera).",
-            {}, 0.0f, 1.0f);
+        if (effect->Mode != Components::DirectionalShadowMode::DistantClipmaps)
+        {
+            AddComponentFloatRowWithDrag<Shadow>(ctx.Parent, "Split Lambda",
+                Math::Clamp01(effect->SplitLambda), w, e, n, undo, "Change Shadow Split Lambda",
+                [](Shadow& u, float v) { u.SplitLambda = Math::Clamp01(v); },
+                0.75f,
+                "Cascade split blend: 0 = uniform, 1 = logarithmic (packs resolution nearer the camera).",
+                {}, 0.0f, 1.0f);
+        }
 
         AddComponentFloatRowWithDrag<Shadow>(ctx.Parent, "Depth Bias",
             effect->DepthBias, w, e, n, undo, "Change Shadow Depth Bias",

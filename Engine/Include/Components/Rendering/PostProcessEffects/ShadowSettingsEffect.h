@@ -15,6 +15,7 @@ namespace Components {
 enum class DirectionalShadowMode : uint32 {
     Cascades = 0,
     RayTraced,
+    DistantClipmaps,
 };
 
 // Ray budget of the RayTraced mask. Performance traces one cone-jittered ray per
@@ -61,7 +62,7 @@ struct ShadowSettingsEffect {
     // Highest serialized DirectionalShadowMode value this build understands;
     // the scene schema maps anything above it (a future mode) to Cascades.
     static constexpr uint32 kDirectionalShadowModeLast =
-        static_cast<uint32>(DirectionalShadowMode::RayTraced);
+        static_cast<uint32>(DirectionalShadowMode::DistantClipmaps);
     static constexpr uint32 kRayTracedShadowQualityLast =
         static_cast<uint32>(RayTracedShadowQuality::Quality);
     static constexpr uint32 kDirectionalShadowFilterLast =

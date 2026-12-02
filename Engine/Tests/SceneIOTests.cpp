@@ -3490,6 +3490,16 @@ TEST(SceneIO, Load_ShadowSettingsEffectModeDefaultsAndFutureFallback)
     ASSERT_NE(s2, nullptr);
     EXPECT_EQ(s2->Mode, Components::DirectionalShadowMode::Cascades);
 
+    std::string clipmap = text;
+    clipmap.replace(pos, modeLine.size(), "ShadowSettingsEffect.mode = 2");
+    rewriteScene(clipmap);
+    {
+        ECS::World loaded;
+        ASSERT_TRUE(Scene::ReadSceneInto(loaded, scenePath, Scene::SceneReadOptions{}));
+        const auto* settings = loaded.GetComponent<Components::ShadowSettingsEffect>(FindByTag(loaded, "shm"));
+        ASSERT_NE(settings, nullptr);
+        EXPECT_EQ(settings->Mode, Components::DirectionalShadowMode::DistantClipmaps);
+    }
     std::string future = text;
     future.replace(pos, modeLine.size(), "ShadowSettingsEffect.mode = 99");
     rewriteScene(future);
