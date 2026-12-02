@@ -1118,6 +1118,7 @@ public:
             std::string value;
             const bool found = assetManager.GetRegistry().TryGetMetaValue(metadata.Path, kProbeMetaKey, value);
             ReadMetaValue.store(found && value == kProbeMetaValue, std::memory_order_release);
+            FoundResident.store(assetManager.GetAsset(ResidentGuid) != nullptr, std::memory_order_release);
         }
         return m_Inner.Parse(metadata, assetManager);
     }
@@ -1125,6 +1126,8 @@ public:
     std::atomic<bool> Entered{false};
     std::atomic<bool> SawCancel{false};
     std::atomic<bool> ReadMetaValue{false};
+    std::atomic<bool> FoundResident{false};
+    GUID ResidentGuid;
 
 private:
     BinaryAssetParser m_Inner;
@@ -1132,7 +1135,7 @@ private:
 
 } // namespace
 
-TEST(AssetManagerShutdown, KeepsTheRegistryUntilRunningDecodesFinish) {
+TEST(AssetManagerShutdown, KeepsRegistryAndResidentAssetsUntilRunningDecodesFinish) {
     // A decode still running when Shutdown starts reads the registry. Shutdown
     // cancels the decode and waits for it before it shuts the registry down, so
     // the read finds the asset's value instead of a released store. The asset
@@ -1144,6 +1147,8 @@ TEST(AssetManagerShutdown, KeepsTheRegistryUntilRunningDecodesFinish) {
     {
         std::ofstream file(path, std::ios::binary);
         file << payload;
+        std::ofstream residentFile(root / "Assets" / "resident.bin", std::ios::binary);
+        residentFile << payload;
     }
 
     JobSystem::WorkStealingThreadPool pool(2);
@@ -1153,6 +1158,9 @@ TEST(AssetManagerShutdown, KeepsTheRegistryUntilRunningDecodesFinish) {
     assets.WaitForStartupScan();
     auto probe = std::make_shared<ShutdownProbeParser>();
     ASSERT_TRUE(assets.GetParserRegistry().RegisterParser(probe, probe->GetPriority()));
+    probe->ResidentGuid = assets.ResolveAssetGuid("resident.bin");
+    ASSERT_FALSE(probe->ResidentGuid.IsNull());
+    ASSERT_NE(assets.LoadAssetAsync(probe->ResidentGuid, AssetLoadPriority::High).get(), nullptr);
     const GUID guid = assets.ResolveAssetGuid("hold_shutdown.bin");
     ASSERT_FALSE(guid.IsNull());
     ASSERT_TRUE(assets.GetRegistry().SetMetaValue(path, kProbeMetaKey, kProbeMetaValue));
@@ -1169,6 +1177,9 @@ TEST(AssetManagerShutdown, KeepsTheRegistryUntilRunningDecodesFinish) {
         << "Shutdown returned without cancelling the running decode";
     EXPECT_TRUE(probe->ReadMetaValue.load(std::memory_order_acquire))
         << "the running decode read the registry after Shutdown had shut it down";
+    EXPECT_TRUE(probe->FoundResident.load(std::memory_order_acquire))
+        << "Shutdown dropped the resident cache while the decode was still reading it";
+    EXPECT_EQ(assets.GetAsset(probe->ResidentGuid), nullptr);
     EXPECT_EQ(future.wait_for(std::chrono::milliseconds(0)), std::future_status::ready)
         << "the load was not resolved when Shutdown returned";
     EXPECT_EQ(assets.GetInFlightLoadCount(), 0u) << "the in-flight entry survived Shutdown";

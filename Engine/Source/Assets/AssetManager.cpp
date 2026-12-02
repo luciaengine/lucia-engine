@@ -466,17 +466,6 @@ void AssetManager::Shutdown()
         m_WatchedFileChanges.clear();
     }
 
-    // Unload all assets. Locked: decode jobs still run until the drain below
-    // and register/suppress concurrently under these same mutexes.
-    {
-        std::unique_lock<std::shared_mutex> lk(m_LoadedAssetsMutex);
-        m_LoadedAssets.clear();
-    }
-    {
-        std::lock_guard<std::mutex> lk(m_SuppressedLoadMutex);
-        m_SuppressedLoads.clear();
-    }
-    InvalidateResolveMemo();
     m_Registry.SetGuidRemapCallback(nullptr);
 
     // Withdraw async reload pipelines before stopping the IO service: flags
@@ -591,6 +580,21 @@ void AssetManager::Shutdown()
     {
         std::lock_guard<std::mutex> lk(m_InFlightMutex);
         m_ReloadsRequestedDuringLoad.clear();
+    }
+
+    // Keep resident assets available to active decodes until their drain finishes.
+    {
+        std::unique_lock<std::shared_mutex> lk(m_LoadedAssetsMutex);
+        m_LoadedAssets.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(m_SuppressedLoadMutex);
+        m_SuppressedLoads.clear();
+    }
+    InvalidateResolveMemo();
+    {
+        std::lock_guard lock(m_ReloadMutex);
+        m_PendingReloads.clear();
     }
 
     // The registry shuts down after the IO service stops and every decode and
@@ -2829,8 +2833,7 @@ bool AssetManager::RenameAssetPath(const std::filesystem::path& oldPath, const s
     AssetMetadata metadata;
     if (SharedPtr<Asset> asset = GetLoadedAsset(guid); asset && m_Registry.TryGetAssetMetadata(guid, metadata))
     {
-        asset->SetPath(metadata.Path);
-        asset->SetName(metadata.Name);
+        asset->SetFileIdentity(std::move(metadata.Path), std::move(metadata.Name));
     }
     return true;
 }

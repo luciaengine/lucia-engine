@@ -6,6 +6,7 @@
 #include "Types/Types.h"
 #include <atomic>
 #include <filesystem>
+#include <mutex>
 #include <span>
 #include <limits>
 #include <utility>
@@ -77,7 +78,7 @@ public:
      * @return The file path to this asset, in the registry's normalized form: case-folded on
      * case-insensitive volumes, so it is a lookup key, not text to show. Show GetName().
      */
-    const std::filesystem::path& GetPath() const { return m_Path; }
+    std::filesystem::path GetPath() const;
 
     /**
      * @brief Get asset loading state
@@ -288,14 +289,14 @@ private:
      * AssetManager::RenameAssetPath, which keeps the registry binding and this path in step.
      */
     friend class AssetManager;
-    void SetPath(std::filesystem::path path) { m_Path = std::move(path); }
-    /** The file's spelling, from the registry. Set where the path is set, by the AssetManager. */
-    void SetName(String name) { m_Name = std::move(name); }
+    void SetFileIdentity(std::filesystem::path path, String name);
+    void SetName(String name);
 
     GUID m_Guid;                                                    ///< Unique identifier
     AssetType m_Type;                                              ///< Asset type
     AssetTypeId m_TypeId = 0;                                      ///< Programmable type id hash
     String m_TypeIdString;                                         ///< Programmable type id string
+    mutable std::mutex m_FileIdentityMutex;
     std::filesystem::path m_Path;                                  ///< File path
     String m_Name;                                                 ///< File name as spelled; empty = the path's stem
     // Relaxed atomic: a script reads IsLoaded from any thread while a loader thread sets it.

@@ -415,3 +415,24 @@ TEST(InlineReloadDeferral, ExternalChangesNotifyOnTheUpdateThread)
     ASSERT_TRUE(delivered) << "the external edit did not dispatch an asset event";
     EXPECT_EQ(targetDelivery.load(), 1);
 }
+
+TEST(InlineReloadDeferral, APathSnapshotSurvivesRenamingTheResidentAsset)
+{
+    InlineReloadFixture fixture("ge_asset_rename_path_snapshot");
+    ASSERT_TRUE(fixture.Initialized);
+    const auto oldName = std::string("before") + kTestExtension;
+    const auto oldPath = fixture.Root / "Assets" / oldName;
+    const auto newPath = fixture.Root / "Assets" / (std::string("after") + kTestExtension);
+    WriteTextFile(oldPath, "payload");
+    const auto asset = fixture.AddLoadedAsset(oldName);
+    ASSERT_NE(asset, nullptr);
+
+    const auto& pathSnapshot = asset->GetPath();
+    std::error_code error;
+    std::filesystem::rename(oldPath, newPath, error);
+    ASSERT_FALSE(error) << error.message();
+    ASSERT_TRUE(fixture.Manager->RenameAssetPath(oldPath, newPath));
+    EXPECT_EQ(asset->GetPath().filename(), newPath.filename());
+    EXPECT_EQ(asset->GetName(), "after");
+    EXPECT_EQ(pathSnapshot, oldPath);
+}
