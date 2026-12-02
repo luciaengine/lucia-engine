@@ -353,11 +353,16 @@ TEST(FileWatchingService, ReportsMeshChangesInsideFoldersWithBuildNames)
     const auto directory = root.Path() / "Debug" / "bin" / "build" / "Release";
     std::filesystem::create_directories(directory);
     const auto model = directory / "Tree.obj";
+    const auto readyFile = root.Path() / "Ready.obj";
+    std::ofstream(readyFile) << "initial";
+    std::atomic<bool> watcherReady = false;
     std::atomic<bool> created = false;
     std::atomic<bool> modified = false;
     std::atomic<bool> deleted = false;
     auto subscription = service.Subscribe(FilePattern(root.Path(), ".*", {".obj"}), [&](const FileChangeEvent& event)
     {
+        if (event.Path.filename() == readyFile.filename() && event.Type == FileChangeType::Modified)
+            watcherReady.store(true);
         if (event.Path.filename() != model.filename())
             return;
         if (event.Type == FileChangeType::Created)
@@ -368,6 +373,7 @@ TEST(FileWatchingService, ReportsMeshChangesInsideFoldersWithBuildNames)
             deleted.store(true);
     });
     ASSERT_TRUE(service.StartWatching());
+    ASSERT_TRUE(RewriteUntil(readyFile, [&] { return watcherReady.load(); }));
 
     EXPECT_TRUE(RewriteUntil(model, [&] { return created.load(); }));
     EXPECT_TRUE(RewriteUntil(model, [&] { return modified.load(); }));

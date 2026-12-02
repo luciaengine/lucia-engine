@@ -671,15 +671,15 @@ TEST_F(FileWatcherLostEventsTest, AWarmPollOfAnUnchangedTreeAllocatesNothing)
     const std::string longName = "a_file_name_longer_than_the_small_string_buffer_";
     const std::string deep = "sub/a_directory_with_a_long_name/another_directory_with_a_long_name/";
     std::filesystem::create_directories(m_Root / deep);
-    std::filesystem::create_directories(m_Root / "build");
+    std::filesystem::create_directories(m_Root / "build" / "CMakeFiles");
     constexpr int kFilesPerDirectory = 8;
     for (const std::string& directory : {std::string(), std::string("sub/"), deep})
     {
         for (int i = 0; i < kFilesPerDirectory; ++i)
             Write((directory + longName + std::to_string(i) + ".glsl").c_str(), "x");
     }
-    // Files the filters skip: an excluded directory, a build extension in upper case, a dot file.
-    Write("build/excluded_by_its_directory.glsl", "x");
+    // Files the filters skip: an excluded directory, a temporary save extension in upper case, a dot file.
+    Write("build/CMakeFiles/excluded_by_its_directory.glsl", "x");
     Write("sub/stale_safe_save_intermediate.TMP", "x");
     Write("sub/.hidden_dot_file", "x");
     // A link to a file is watched as that file. The walk does not follow a link to a directory.
