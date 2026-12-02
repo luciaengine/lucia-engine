@@ -53,7 +53,7 @@ public:
      * @brief Get the current size (number of allocated slots)
      * @return Number of slots that have been allocated
      */
-    size_t Size() const { return m_Generations.size(); }
+    size_t Size() const { return m_NextUnusedIndex; }
 
     /**
      * @brief Get the number of currently alive handles
@@ -80,10 +80,11 @@ private:
 
     std::vector<SlotInfo> m_Generations;
     std::vector<Handle::IndexType> m_FreeList;
+    // Clear rewinds allocation but keeps the generation history of each slot.
+    Handle::IndexType m_NextUnusedIndex = 0;
     size_t m_AliveCount = 0;
 
     Handle::IndexType AllocateSlot();
-    void FreeSlot(Handle::IndexType index);
 };
 
 } // namespace GenerationalVector
