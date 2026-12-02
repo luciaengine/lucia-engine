@@ -77,6 +77,30 @@ inline float ResolveKeySlope(const CurveKey* keys, uint32_t count, uint32_t inde
            std::max(1e-4f, keys[index + 1].Time - keys[index - 1].Time);
 }
 
+namespace CurveDetail
+{
+// First key at or after t, including the first of a run of coincident keys.
+inline uint32_t RightKey(const CurveKey* keys, uint32_t count, float t)
+{
+    const auto* key = std::lower_bound(keys + 1, keys + count, t,
+                                       [](const CurveKey& k, float time) { return k.Time < time; });
+    return static_cast<uint32_t>(key - keys);
+}
+
+// The evaluators already handle the authored range and its adjacent closing gap.
+// Reduce more distant cycles relative to the first key, which can have any time.
+inline float CycleTime(float t, float first, float last, float period)
+{
+    if (period > 0.0f && (t < first || t > last) &&
+        (static_cast<double>(t) <= static_cast<double>(last) - period ||
+         static_cast<double>(t) >= static_cast<double>(first) + period))
+    {
+        return first + Wrap(Wrap(t, period) - Wrap(first, period), period);
+    }
+    return t;
+}
+} // namespace CurveDetail
+
 // Evaluate a Time-sorted key array at `t`, clamped to the key range (flat before the first
 // key and after the last). The single evaluator shared by every curve container so fixed
 // and growable curves never diverge.
@@ -89,12 +113,12 @@ inline float EvaluateCurveKeys(const CurveKey* keys, uint32_t count, float t)
     if (t >= keys[count - 1].Time)
         return keys[count - 1].Value;
 
-    uint32_t i = 1;
-    while (i < count && t > keys[i].Time)
-        ++i;
+    const uint32_t i = CurveDetail::RightKey(keys, count, t);
 
     const CurveKey& a = keys[i - 1];
     const CurveKey& b = keys[i];
+    if (t == b.Time && a.Interp != CurveInterp::Step)
+        return b.Value;
     const float span = b.Time - a.Time;
     if (span <= 1e-6f)
         return b.Value;
@@ -133,6 +157,7 @@ inline float EvaluateCurveKeysWrapped(const CurveKey* keys, uint32_t count, floa
     {
         const float first = keys[0].Time;
         const float last = keys[count - 1].Time;
+        t = CurveDetail::CycleTime(t, first, last, period);
         if (t < first || t > last)
         {
             const float wrapSpan = (first + period) - last;
@@ -197,6 +222,7 @@ inline float EvaluateCurveKeysLogarithmic(const CurveKey* keys, uint32_t count, 
 
     const float first = keys[0].Time;
     const float last = keys[count - 1].Time;
+    t = CurveDetail::CycleTime(t, first, last, period);
     if (period > 0.0f && (t < first || t > last))
     {
         const float wrapSpan = (first + period) - last;
@@ -212,13 +238,22 @@ inline float EvaluateCurveKeysLogarithmic(const CurveKey* keys, uint32_t count, 
     if (t >= last)
         return ValueOrZero(keys[count - 1].Value, floorValue);
 
-    uint32_t i = 1;
-    while (i < count && t > keys[i].Time)
-        ++i;
+    const uint32_t i = CurveDetail::RightKey(keys, count, t);
     if (keys[i - 1].Interp == CurveInterp::Step)
         return ValueOrZero(keys[i - 1].Value, floorValue);
     if (t == keys[i].Time)
         return ValueOrZero(keys[i].Value, floorValue);
+
+    if (keys[i - 1].Interp == CurveInterp::Linear)
+    {
+        const CurveKey& a = keys[i - 1];
+        const CurveKey& b = keys[i];
+        const float span = b.Time - a.Time;
+        if (span <= 1e-6f)
+            return ValueOrZero(b.Value, floorValue);
+        const float u = (t - a.Time) / span;
+        return ValueOfLog(Lerp(LogOfValue(a.Value, floorValue), LogOfValue(b.Value, floorValue), u), floorValue);
+    }
 
     // The segment's two keys plus the neighbour on each side that an Auto tangent reads, with their
     // values in log2: the linear evaluator over this window is the curve in the log domain.
