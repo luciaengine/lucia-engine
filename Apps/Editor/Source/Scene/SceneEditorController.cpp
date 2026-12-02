@@ -113,7 +113,6 @@ struct SceneEditorController::PendingSceneRead
 
     JobSystem::TaskHandle Task;
     std::shared_ptr<Output> Result;
-    std::filesystem::file_time_type LastWriteTime;
 };
 
 SceneEditorController::SceneEditorController() = default;
@@ -717,8 +716,8 @@ bool SceneEditorController::IsPendingSceneReadReady(PendingAction& action)
     {
         if (!action.SceneRead->Task.IsDone() || (m_Doc && m_Doc->IsSaveBlockedByPlayMode()))
             return false;
-        const auto modified = std::filesystem::last_write_time(contentPath, error);
-        if (!error && modified == action.SceneRead->LastWriteTime)
+        const auto& preparation = action.SceneRead->Result->Preparation;
+        if (!preparation || Scene::IsSceneReadPreparationCurrent(*preparation, contentPath))
             return true;
         action.SceneRead.reset();
     }
@@ -731,9 +730,6 @@ bool SceneEditorController::IsPendingSceneReadReady(PendingAction& action)
         return false;
 
     auto read = std::make_shared<PendingSceneRead>();
-    read->LastWriteTime = std::filesystem::last_write_time(contentPath, error);
-    if (error)
-        return true;
     read->Result = std::make_shared<PendingSceneRead::Output>();
     read->Task = EngineCore::GetInstance().GetJobSystem().Submit([result = read->Result, contentPath]
     {

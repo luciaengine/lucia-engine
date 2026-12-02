@@ -2399,12 +2399,22 @@ std::string PrefabCycleMessage(const std::vector<std::filesystem::path>& chain, 
            ", which closes the loop.";
 }
 
+// A failed timestamp lookup is part of the snapshot. A missing include may appear before the open.
+static std::filesystem::file_time_type ReadSceneWriteTime(const std::filesystem::path& path)
+{
+    std::error_code error;
+    return std::filesystem::last_write_time(path, error);
+}
+
+using SceneInputTimes = std::vector<std::pair<std::filesystem::path, std::filesystem::file_time_type>>;
+
 static bool ExpandIncludes(const std::filesystem::path& ownerFile,
                            SceneDoc& doc,
                            std::unordered_set<std::string>& visited,
                            std::string* outError,
                            std::filesystem::path* outErrorFile = nullptr,
-                           int* outErrorLine = nullptr)
+                           int* outErrorLine = nullptr,
+                           SceneInputTimes* inputTimes = nullptr)
 {
     const std::string key = ownerFile.lexically_normal().string();
     if (visited.count(key) > 0)
@@ -2421,6 +2431,8 @@ static bool ExpandIncludes(const std::filesystem::path& ownerFile,
 
     for (const auto& inc : doc.includes)
     {
+        if (inputTimes)
+            inputTimes->emplace_back(inc.path, ReadSceneWriteTime(inc.path));
         std::string text;
         if (!ReadTextFile(inc.path, text))
         {
@@ -2462,7 +2474,7 @@ static bool ExpandIncludes(const std::filesystem::path& ownerFile,
             return false;
         }
 
-        if (!ExpandIncludes(inc.path, included, visited, &err, outErrorFile, outErrorLine))
+        if (!ExpandIncludes(inc.path, included, visited, &err, outErrorFile, outErrorLine, inputTimes))
         {
             if (outError)
                 *outError = err;
@@ -3705,7 +3717,7 @@ static std::filesystem::path ChainPath(const std::filesystem::path& sceneFilePat
 
 // Shared root parser for worker documents and parser-only runtime projections.
 static bool ReadRootDocument(const std::filesystem::path& path, SceneDoc& document,
-                             SceneReadTimings& timings, SceneIOError& error)
+                             SceneReadTimings& timings, SceneIOError& error, SceneInputTimes* inputTimes = nullptr)
 {
     using Clock = std::chrono::steady_clock;
     auto phaseStart = Clock::now();
@@ -3714,6 +3726,8 @@ static bool ReadRootDocument(const std::filesystem::path& path, SceneDoc& docume
         elapsed = std::chrono::duration<double, std::milli>(now - phaseStart).count();
         phaseStart = now;
     };
+    if (inputTimes)
+        inputTimes->emplace_back(path, ReadSceneWriteTime(path));
     error = SceneIOError{path};
     std::string text;
     if (path.empty() || !ReadTextFile(path, text))
@@ -3726,7 +3740,7 @@ static bool ReadRootDocument(const std::filesystem::path& path, SceneDoc& docume
         return false;
     std::unordered_set<std::string> visited;
     std::filesystem::path errorFile;
-    if (!ExpandIncludes(path, document, visited, &error.message, &errorFile, &error.line))
+    if (!ExpandIncludes(path, document, visited, &error.message, &errorFile, &error.line, inputTimes))
     {
         if (!errorFile.empty())
             error.file = errorFile;
@@ -3803,6 +3817,7 @@ SceneReadResult ReadSceneDocument(const std::filesystem::path& path, const Scene
 struct SceneReadPreparation
 {
     std::filesystem::path Path;
+    SceneInputTimes InputTimes;
     std::optional<SceneDoc> Root;
     std::optional<SceneIOError> Error;
     SceneReadTimings Timings;
@@ -3814,11 +3829,21 @@ std::shared_ptr<SceneReadPreparation> PrepareSceneDocumentRead(const std::filesy
     preparation->Path = sceneFilePath;
     SceneDoc document;
     SceneIOError error;
-    if (ReadRootDocument(sceneFilePath, document, preparation->Timings, error))
+    if (ReadRootDocument(sceneFilePath, document, preparation->Timings, error, &preparation->InputTimes))
         preparation->Root.emplace(std::move(document));
     else
         preparation->Error.emplace(std::move(error));
     return preparation;
+}
+
+bool IsSceneReadPreparationCurrent(const SceneReadPreparation& preparation, const std::filesystem::path& path)
+{
+    if (path != preparation.Path)
+        return false;
+    for (const auto& [inputPath, writeTime] : preparation.InputTimes)
+        if (ReadSceneWriteTime(inputPath) != writeTime)
+            return false;
+    return true;
 }
 
 SceneReadResult CompleteSceneDocumentRead(SceneReadPreparation& preparation, const SceneReadOptions& options)
