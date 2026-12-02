@@ -212,6 +212,7 @@ class SceneEditorController
     }
 
   private:
+    struct PendingSceneRead;
     struct PendingAction
     {
         enum class Kind
@@ -230,8 +231,10 @@ class SceneEditorController
         OpenRestorePolicy restorePolicy = OpenRestorePolicy::Prompt;
         // The user already chose Don't Save for the action this open completes.
         bool outgoingChangesDiscarded = false;
+        std::shared_ptr<PendingSceneRead> SceneRead;
     };
 
+    bool IsPendingSceneReadReady(PendingAction& action);
     void Execute(const PendingAction& a);
     // A replace-open that failed AFTER World::Clear leaves an undo stack whose
     // entries name a world that no longer exists. Called on the failure branch
@@ -304,6 +307,7 @@ class SceneEditorController
 
     std::optional<PendingAction> m_Pending;
     std::optional<PendingAction> m_AfterPrompt;
+    std::shared_ptr<PendingSceneRead> m_SceneReadInFlight;
     bool m_IgnoreDirtyForNextPending = false;
 
     // Web scene-persistence prompts. Auto-save only runs once a scene has a file

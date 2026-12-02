@@ -394,6 +394,12 @@ struct SceneInstantiateResult
 // worker thread when options.AssetResolver can. It refuses a source loop, and the error is in the result.
 SceneReadResult ReadSceneDocument(const std::filesystem::path& sceneFilePath, const SceneReadOptions& options = {});
 
+// Parse and validate the root and its includes without an asset resolver. A worker can prepare
+// while the editor keeps the outgoing world live. Complete the read once with the resolver.
+struct SceneReadPreparation;
+std::shared_ptr<SceneReadPreparation> PrepareSceneDocumentRead(const std::filesystem::path& sceneFilePath);
+SceneReadResult CompleteSceneDocumentRead(SceneReadPreparation& preparation, const SceneReadOptions& options = {});
+
 // Put a document's entities into the world, on the main thread. It reads no file and resolves no source
 // path again. When options.ClearWorldFirst is false, the scene's entity ids get a unique "import_N." prefix.
 SceneInstantiateResult InstantiateSceneDocument(ECS::World& world,

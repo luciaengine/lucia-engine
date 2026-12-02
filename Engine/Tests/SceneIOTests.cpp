@@ -13165,6 +13165,25 @@ TEST(SceneIO, ReadOnAWorkerThenInstantiateEqualsOneCall)
     }
 }
 
+TEST(SceneIO, CompletesPreparedRootWithSourcesAndPreservesAuthoredProperties)
+{
+    std::vector<std::filesystem::path> sources;
+    const auto scenePath = WriteSplitReaderScene(sources);
+    auto preparation = Scene::PrepareSceneDocumentRead(scenePath);
+    ASSERT_TRUE(std::filesystem::remove(scenePath));
+    ASSERT_TRUE(std::filesystem::remove(sources.front()));
+    const auto read = Scene::CompleteSceneDocumentRead(*preparation);
+    ASSERT_TRUE(read) << read.Error->message;
+
+    ECS::World world;
+    const auto placed = Scene::InstantiateSceneDocument(world, read.Document);
+    ASSERT_TRUE(placed) << placed.Error->message;
+    EXPECT_TRUE(FindByTag(world, "own").IsValid());
+    EXPECT_TRUE(FindByTag(world, "crate_b.lid").IsValid());
+    EXPECT_TRUE(FindByTag(world, "part.in_area").IsValid());
+    EXPECT_FALSE(Scene::CompleteSceneDocumentRead(*preparation));
+}
+
 // A source that does not parse fails the read on the worker, and the result carries the source's file
 // and line to the main thread.
 TEST(SceneIO, AReadErrorCarriesFileAndLineAcrossThreads)

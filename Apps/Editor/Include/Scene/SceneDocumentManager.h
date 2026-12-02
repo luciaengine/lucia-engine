@@ -136,12 +136,14 @@ class SceneDocumentManager
     void MarkClean();
 
     // Replace the world contents with the given scene.
-    bool OpenSceneReplace(const std::filesystem::path& scenePath);
+    bool OpenSceneReplace(const std::filesystem::path& scenePath,
+                          Scene::SceneReadPreparation* preparation = nullptr);
     // Crash-recovery accept: load the backup scene's CONTENT but keep `scenePath`
     // as the document identity, and open dirty — the recovered state is unsaved
     // until the user explicitly saves it.
     bool OpenSceneRecovered(const std::filesystem::path& backupScenePath,
-                            const std::filesystem::path& scenePath);
+                            const std::filesystem::path& scenePath,
+                            Scene::SceneReadPreparation* preparation = nullptr);
     // Add entities from a scene into the current world.
     bool LoadSceneAdditive(const std::filesystem::path& scenePath);
     // Clears the world and starts a new untitled scene seeded by SeedDefaultSceneEntities.
@@ -252,7 +254,8 @@ class SceneDocumentManager
     // finishes (crash-recovery: the recovered state is unsaved).
     bool OpenSceneFromFile(const std::filesystem::path& contentPath,
                            const std::filesystem::path& documentPath,
-                           bool openAsDirty);
+                           bool openAsDirty,
+                           Scene::SceneReadPreparation* preparation);
 
     // Run the one-shot tail of a scene open once the resolve pump drains: HLOD
     // reconcile (skipped when `renderServices` is null — headless), structure
