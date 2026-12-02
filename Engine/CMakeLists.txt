@@ -3438,8 +3438,8 @@ endif()
 	    add_test(NAME HumanoidRetargetSystemTests COMMAND $<TARGET_FILE:HumanoidRetargetSystemTests>)
 
 	    # Engine tests: Phase 8 crowd benchmark + perf gate. Drives 100 + 500
-	    # retargeted characters through the CPU fallback and gates against a
-	    # baseline JSON in Engine/Tests/Baselines/Retarget/. CPU-only by
+	    # retargeted characters through the CPU fallback. Its timing gate runs in
+	    # Release against the baseline file GE_RETARGET_BASELINE names. CPU-only by
 	    # design; GPU integration adds GPU-time columns when wired.
 	    add_executable(HumanoidRetargetCrowdBench
 	        Tests/HumanoidRetargetCrowdBench.cpp
@@ -3448,11 +3448,6 @@ endif()
 	    target_link_libraries(HumanoidRetargetCrowdBench PRIVATE
 	        Engine GameEngine.Native
 	        GTest::gtest GTest::gtest_main)
-	    # Dev-only: the bench WRITES committed baselines back into the source
-	    # tree (Engine/Tests/Baselines/Retarget). Self-declaring name; the
-	    # bench falls back to <cwd>/Baselines when built without a source tree.
-	    target_compile_definitions(HumanoidRetargetCrowdBench PRIVATE
-	        GE_DEV_SOURCE_TREE_DIR="${CMAKE_SOURCE_DIR}")
 	    set_target_properties(HumanoidRetargetCrowdBench PROPERTIES
 	        CXX_STANDARD 20
 	        CXX_STANDARD_REQUIRED ON
