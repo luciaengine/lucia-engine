@@ -162,9 +162,6 @@ bool D3D12Device::Initialize(const DeviceDesc& desc)
     m_HdrState.targetDisplay = desc.hdrTargetDisplay;
     m_HdrState.staticMetadata = desc.hdrStaticMetadata;
 
-    // Respect config toggle for bindless support gating
-    m_ForceDisableBindlessResources = desc.forceDisableBindlessResources;
-
     // Temporarily disable debug layer to avoid device hung issues during development
     // Enable debug layer if requested
     if (false && m_DebugLayerEnabled)
@@ -404,9 +401,10 @@ void D3D12Device::QueryDeviceCapabilities()
     m_Capabilities.dedicatedVideoMemory = adapterDesc.DedicatedVideoMemory;
     m_Capabilities.supportsRayTracing = false;  // Check for DXR support
     m_Capabilities.supportsMeshShaders = false; // Check for mesh shader support
-    // Bindless/resource binding capability gating
+    // Recycling bindless slots requires observable queue completion and frame advancement.
     m_Capabilities.supportsBindlessResources = false;
     m_Capabilities.maxBindlessTextures = 0;
+    m_Capabilities.maxBindlessBuffers = 0;
     m_Capabilities.maxTextureArrayLayers = D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION;
 
     // memoryTopology is left DISENGAGED on purpose, and that is the honest
@@ -423,24 +421,6 @@ void D3D12Device::QueryDeviceCapabilities()
     // largestHostVisibleDeviceLocalHeapBytes, and the same segment's Budget for
     // deviceLocalHeapBytesTotal. Whoever adds them must verify on real
     // hardware, not by symmetry with the Vulkan path.
-
-    // Check for additional features
-    D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
-    if (SUCCEEDED(m_Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))))
-    {
-        // Consider bindless viable on ResourceBindingTier >= 2 (descriptor tables, large heaps)
-        if (options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_2)
-        {
-            m_Capabilities.supportsBindlessResources = true;
-            m_Capabilities.maxBindlessTextures = 1000000; // Policy ceiling; actual chosen heap size may be lower
-        }
-    }
-    if (m_ForceDisableBindlessResources)
-    {
-        m_Capabilities.supportsBindlessResources = false;
-        m_Capabilities.maxBindlessTextures = 0;
-        m_Capabilities.maxBindlessBuffers = 0;
-    }
 
     // D3D12 does not currently expose a direct analogue of Vulkan's
     // minStorageBufferOffsetAlignment through this abstraction layer. Leave the
