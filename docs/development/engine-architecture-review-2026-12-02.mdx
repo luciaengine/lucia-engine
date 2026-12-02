@@ -1,0 +1,163 @@
+---
+title: Engine architecture review, 2026-12-02
+description: Defects and structure findings from a code review of the engine core at revision 3b80243d.
+---
+
+This page records a review of the engine core at `main` revision `3b80243d`. The review found 17 defects that a second reading confirmed, 20 reported defects that only one reviewer read, and 8 structure problems. No code was changed.
+
+## Method
+
+- Six reviewers each read one subsystem: the ECS, the job system and memory, the asset pipeline, the engine lifecycle, the scripting boundary, and the rendering core.
+- A script built the include graph of `Engine/Modules`, `Engine/Include`, and `Engine/Source`. The script resolves an include against the public `Include/` tree of each module. It does not see relative includes or link-only dependencies.
+- Nothing was built, run, or captured. No finding is reproduced.
+- Tier: **confirmed** means the reviewer and a second reader both read the cited lines. **Reported** means only the reviewer read them. A reported finding is a hypothesis.
+
+## Confirmed defects
+
+The table is in order of severity.
+
+| # | Area | Defect | Where |
+|---|---|---|---|
+| 1 | ECS | Entity generations overflow the handle. The metadata version has 16 bits and the handle field has 12 bits. `NextIssuedVersion` returns `issued + 1` with no mask and no slot retirement. The free list is last in, first out, so one spawn and one destroy per frame reuse one slot. After 4,095 reuses, `Create` returns a handle that `IsValid` always refuses. The entity stays in its archetype, and no call can address or destroy it. | `Engine/Modules/ECS/Source/World.cpp:591-597`, `Engine/Modules/ECS/Include/ECS/ECS.h:71,78` |
+| 2 | Rendering | The per-frame GPU rings stop when the number of presents per tick is a multiple of 3. The device has one frame index that wraps at 3, and each present of each window advances it. `RenderingLoop` gives that index to `PerFrameWritePool::BeginFrame` one time per tick. The allocator moves to the next ring only when the index changes. With 3 windows, the index is the same at each tick. Instance data, material parameters, and bone palettes are then written into a ring that frames in flight still read. | `Engine/Modules/Rendering/Source/Vulkan/VulkanDevice/VulkanDevice.cpp:9278-9285`, `Engine/Source/Engine/Rendering/RenderingLoop.cpp:158-159`, `Engine/Modules/Rendering/Include/Rendering/Core/FrameBufferAllocator.h:259-262` |
+| 3 | Scripting | `AnimatorApi` and `TimelineApi` send asset GUIDs in the wrong byte order. They call `Guid.ToByteArray()`, which writes the first three groups in little-endian order. The native side copies the bytes in text order. A script that plays a clip, a graph, or a timeline by `Guid` looks up a different GUID. `ModelApi.cs:43` uses the correct call. | `Managed/Scripting.ABI/AnimatorApi.cs:27,40,61`, `Managed/Scripting.ABI/TimelineApi.cs:95,133`, `Engine/Modules/AssetCore/Source/GUID.cpp:21-25` |
+| 4 | Assets | `UnloadAssetAsync` returns a future from a promise that the unload task does not receive. The promise is destroyed at return. Two editor callers call `.wait()` and continue before the unload runs. | `Engine/Source/Assets/AssetManager.cpp:1768-1773` |
+| 5 | Lifecycle | A failed `EngineCore::Initialize` rolls back only part of the engine. The job system, the asset manager, and the script managers stay alive while the lifecycle state is `Uninitialized`. `Shutdown` then returns early and does not stop them. | `Engine/Source/Core/Engine.cpp:398-409` |
+| 6 | Lifecycle | `Initialize` constructs the startup job channel two times. The second construction destroys the channel that the startup hook received. A destroyed channel cancels its queued jobs. | `Engine/Source/Core/Engine.cpp:648`, `Engine/Source/Core/Engine.cpp:984` |
+| 7 | Player | The crash handlers call `Logger::Log::Error`, which only queues the record, and then stop the process. No code in `Apps/Player` calls `FlushForCrash`. The log of a shipped game can end before the crash line. The Editor handlers flush. | `Apps/Player/Source/main.cpp:53-93` |
+| 8 | Assets | `DispatchEvent` copies raw listener pointers under the lock and calls them after it releases the lock. `RemoveListener` does not wait for a dispatch in progress. A listener that removes itself and is then destroyed can still receive a call. | `Engine/Modules/AssetCore/Source/AssetEvents.cpp:36-61` |
+| 9 | Assets | The file watcher drops `.obj`, `.lib`, `.exe`, and `.dll` files and each path that contains `/Debug/`, `/Release/`, `/build/`, or `/bin/`, for all subscribers. A Wavefront model and a game folder with one of those names get no hot reload and no create or delete events. | `Engine/Modules/FileWatcher/Source/FileWatcher.cpp:39-62` |
+| 10 | Assets | A recursive subscription on a directory that already has a non-recursive watcher gets that watcher. The subscriber receives no events from subdirectories and no error. | `Engine/Source/Assets/FileWatchingService.cpp:606-609` |
+| 11 | Scripting | The timeline method listener has no exception guard and no unload hook. A listener that throws unwinds into native playback frames. After a hot reload, the static field keeps the old script code subscribed. | `Managed/Scripting.ABI/TimelineApi.cs:160-185` |
+| 12 | Scripting | After a native user system has a hard fault, the error line calls the virtual `system->Name()` outside the guard, on the object that failed. | `Engine/Modules/NativeScripting/Source/UserSystemRegistry.cpp:95` |
+| 13 | ECS | `World::Clear()` erases the command-buffer mapping of the calling thread and does not free the buffer. Each undo restore, play-mode stop, and scene load leaks one buffer of 32,768 commands. | `Engine/Modules/ECS/Source/World.cpp:2205` |
+| 14 | ECS | When the deferred command buffer is full, the new command runs immediately. It runs before the commands that the thread queued earlier, so an older value can overwrite a newer one at the flush. | `Engine/Modules/ECS/Include/ECS/WorldTemplateImplementations.inl:24-26` |
+| 15 | Foundation | `GenerationalVector::Clear()` clears the generations. A handle from before the clear is equal to the first handle after it. | `Engine/Modules/GenerationalVector/Source/GenerationalManager.cpp:58-62` |
+| 16 | Logger | The destructor of `LoggerState` stops the drain thread and notifies it without the queue mutex. The drain thread can miss the notification, and `join()` then does not return. The Player exits through this path. | `Engine/Modules/Logger/Source/LoggerInternals.h:48-56` |
+| 17 | Hot reload | The `.g.cs` suffix test compares the match position with `size() - 4`. The suffix has 5 characters, so the test is always false. | `Engine/Source/Jobs/HotReloadTasks.cpp:1249` |
+
+For row 2, the second reader confirmed the frame index, the token, and the ring logic. The second reader did not trace the per-window present loop of the editor line by line. Do a live check with two floating windows open before a fix.
+
+## Reported defects
+
+Only one reviewer read these lines.
+
+### ECS
+
+| Defect | Where |
+|---|---|
+| A query iterates without the world lock, and no guard refuses a structural change during iteration. A `Create` inside `Each` can reallocate the chunk vector that the loop reads. | `Engine/Modules/ECS/Include/ECS/Query.h:542-630` |
+| `Changed<>` can miss a write permanently when the writer and the consumer are in the same wave. The writer takes its stamp before it stores the stamp. | `Engine/Modules/ECS/Include/ECS/Query.h:539,584` |
+| Add, set, and remove hooks run under the exclusive world lock with no reentry guard. A hook that reads or creates locks the same mutex again on the same thread. | `Engine/Modules/ECS/Source/World.cpp:1579-1634` |
+| Release builds do not check the limit of 2^20 entity slots or the limit of 2^16 chunks per archetype. Slot 1,048,576 gives a handle that addresses slot 0. | `Engine/Modules/ECS/Source/World.cpp:574,612` |
+| `ChainBuilder::Commit` stores a function that holds a shared pointer to itself. No chain is freed. | `Engine/Modules/Scheduler/Source/Scheduler.cpp:98-99` |
+
+### Rendering
+
+| Defect | Where |
+|---|---|
+| The transient pool frees each entry at the end of the CPU frame. The next frame can get the same resource on a different queue, and only imported resources have cross-frame ordering. | `RGTransientPool.cpp:53-74`, `RGBarriers.cpp:114-131` |
+| `m_TimelineSemaphores` is a map with no lock. The main thread inserts and erases while deferred-destroy calls from job threads search it. | `VulkanDevice.h:1887`, `VulkanDevice.cpp:6820-6836` |
+| A bindless slot retires after 3 changes of the frame index. The third change can be seen before the fence of the frame that last read the slot. | `BindlessResourceManager.cpp:241-257` |
+| A submission plan takes timeline values and records cross-frame accesses before it records commands. When the plan does not submit, later frames wait on values that no submit signals. | `RGSubmission.cpp:95,369-391` |
+
+### Scripting
+
+| Defect | Where |
+|---|---|
+| With asynchronous hot reload off, which is the engine default, the domain swap runs on a job thread. Module initializers can then migrate component layouts while the main thread ticks. | `Engine/Source/Scripting/ScriptManager.cpp:1996-2021` |
+| A watchdog drains queued main-thread work on a pool thread after 3 seconds. A stall on the main thread runs user initialization code on another thread. | `Managed/HotReload/HotReloadManager.cs:223-255` |
+| The managed pump closure keeps a pointer to `CoreCLRHost` after the engine shuts down. A later dispatch reads freed memory. | `Engine/Source/Scripting/CoreCLRHost.cpp:681-683` |
+| A UI event subscription is released only by the last `-=` or by a context unload. An element that the native side destroys leaks its handle and closure. | `Managed/Scripting.ABI/UI/EventSubscription.cs:47-48,180` |
+| The temporary assembly name uses a thread-id hash instead of a process id on platforms other than Windows. Two processes can write the same file. | `Engine/Source/Scripting/ScriptingABI.cpp:841-850` |
+
+### Assets
+
+| Defect | Where |
+|---|---|
+| On Windows, the watcher filters a record before it pairs rename records. A rename to or from a filtered name leaves a stale old path, and a later rename can move a GUID to the wrong file. | `Engine/Modules/FileWatcher/Source/FileWatcher.cpp:677,722-753` |
+| `RenameAssetPath` writes `Asset::m_Path` on the watcher thread while other threads read it through a reference. | `Engine/Source/Assets/AssetManager.cpp:2801-2805` |
+| `Shutdown` clears the loaded-asset map before it cancels and drains loads in flight. A decode that completes in that window registers its asset again. | `Engine/Source/Assets/AssetManager.cpp:466-469,525-553` |
+| An unload cancels the shared load in flight for all requesters. Another requester gets `ImportFailed` for a good file. | `Engine/Source/Assets/AssetManager.cpp:1749,3136-3173` |
+
+### Jobs
+
+| Defect | Where |
+|---|---|
+| An exception that is not a `std::exception` leaves `ProcessGraphActions` before it queues the released dependents. Those tasks stay pending until shutdown. | `Engine/Modules/JobSystem/Source/WorkStealingThreadPool.cpp:2303-2377` |
+| A worker steals from only half of the ring. A worker that cannot reach a counted task loops at full CPU instead of parking. The header documents this behavior as accepted. | `Engine/Modules/JobSystem/Source/WorkStealingThreadPool.cpp:2045-2049` |
+
+## Structure findings
+
+### The engine layer and the feature modules include each other
+
+The module-to-module include graph has no cycle. But 29 modules include headers from `Engine/Include`, and `Engine/Source` includes those modules.
+
+| Module | Includes of `Engine/Include` | Most-used header | The engine includes the module at |
+|---|---|---|---|
+| SplineRecipes | 146 | `Components/Spline/SplineExtrude.h` | `Engine/Source/Core/Engine.cpp:84` |
+| TerrainECS | 118 | `Components/Terrain/Terrain.h` | `Engine/Source/Core/Engine.cpp:71` |
+| Ocean | 77 | `Engine/Rendering/RenderServices.h` | `Engine/Include/Engine/Rendering/OceanDepthCacheBaker.h:3` |
+| CBTTerrainECS | 36 | `Engine/Rendering/RenderServices.h` | `Engine/Source/Core/Engine.cpp:76` |
+| PathfindingECS | 30 | `Components/Transform.h` | `Engine/Source/Core/Engine.cpp:70` |
+
+The modules link only because all of them go into one `Engine.dll`. There are two causes:
+
+- The shared components (`Transform`, the terrain components, the spline components) are in `Engine/Include/Components`, above the modules that use them.
+- `RenderServices` is the interface that Ocean, CBTTerrainECS, TerrainGrass, VolumetricFog, and TileMapECS include. `CLAUDE.md` names `RenderServices` as a hub that feature code must not reach into.
+
+### Rendering has two homes
+
+`Engine/Modules/Rendering` holds approximately 190,000 lines. `Engine/Source/Engine/Rendering` and `Engine/Include/Engine/Rendering` hold approximately 151,000 more, which include `MaterialSystem`, `MeshGPURegistry`, `RenderPipeline`, `RenderExtractionSystem`, and `TextureService`. The review did not find the rule that puts a file on one side or the other.
+
+### Foundation modules include an engine-level header
+
+`Platform/Thread.h` is in `Engine/Include/Platform`. Its implementation is in `Engine/Modules/Platform/Source/Thread.cpp`. JobSystem, AssetCore, FileWatcher, and VCSIntegration include it, so they put all of `Engine/Include` on their include path (`Engine/Modules/JobSystem/CMakeLists.txt:47`, `Engine/Modules/AssetCore/CMakeLists.txt:51`). A foundation module can then include any engine header. The header belongs in the public folder of the Platform module.
+
+### Edges that point up or across
+
+The review located these includes and did not read the code around them.
+
+| From | To | Where |
+|---|---|---|
+| Platform | Engine assets | `Engine/Modules/Platform/Source/MenuIconBitmap_Win32.cpp:7` |
+| AssetRuntime | Rendering | `Engine/Modules/AssetRuntime/Source/Shader/ShaderProgramAsset.cpp:11` |
+| Scene (public headers) | Rendering | `Engine/Modules/Scene/Include/Scene/TlasInstance.h:5` |
+| PathfindingECS | SplineRecipes | `Engine/Modules/PathfindingECS/Source/Systems/NavigationSurfaceSystem.cpp:29` |
+| PhysicsECS | SplineECS | `Engine/Modules/PhysicsECS/Source/Systems/MovingPlatformSystem.cpp:14` |
+| NativeScripting GameSDK | AIECS, TerrainECS | `GameSDK/AiNames.h:7`, `GameSDK/TerrainHeightFunction.h:8` |
+| Physics | Platform | `Engine/Modules/Physics/Source/Backend/JoltPhysicsBackend.cpp:6` |
+
+### Frame progress has no owner
+
+Three subsystems each calculate "the GPU completed frame X" from the frame index that wraps: the `FrameBufferAllocator` token, the bindless generation counter, and the profiling stash of `RGFrame`. Confirmed defect 2 and the bindless retire defect come from this design. The device already has a timeline per queue. One counter of frames begun and one completed value per queue on `IDevice` would replace all three calculations.
+
+### The scheduler does not see component access
+
+`SystemScheduleBuilder` builds waves from name edges only (`Engine/Include/ECS/SystemScheduling.h:438-466`). The read and write sets of a query go to a prototype `ECS::Scheduler` that has no production caller. The scheduler can thus put a reader and a writer of one column in the same wave. The first two reported ECS defects follow from this.
+
+### File changes are applied on the watcher thread
+
+`ApplyFileChange` changes the registry, renames loaded assets, and dispatches events on the thread that reported the change. Pending reloads already go through a queue that the main thread drains. If file changes use the same queue, confirmed defect 8 and the `m_Path` race are removed.
+
+### Subsystem lifetime is written four times
+
+`Initialize`, `Shutdown`, the rollback, and the destructor of `EngineCore` each hold the subsystem order. Confirmed defect 5 is a difference between two of them. One table of started subsystems, unwound in reverse order, would serve all four. The two hosts also have separate crash handlers and separate logger exit sequences, which caused confirmed defects 7 and 16.
+
+### Other observations
+
+- The interop wrappers written by hand (`AnimatorApi`, `TimelineApi`, `ModelApi`) are older than the generated tables that carry a hash check. Confirmed defects 3 and 11 are in those wrappers.
+- `Engine/Modules/Scripting` has 34 lines of source. The scripting layer is the 14,700 lines in `Engine/Source/Scripting`.
+- `Engine/Modules/VolumetricClouds` has no C++ source.
+- `Engine/Modules/Memory/Source/MemoryManager.cpp` includes a file that does not exist, and no CMake file compiles it. `Engine/Source/Memory/MimallocOverrides.cpp` is an unused copy of the file in the Memory module.
+- `VulkanDevice.cpp` has 16,709 lines. Comments are the only record of which members a job thread can touch.
+- `AssetManager.cpp` has two copies of the routine that joins or creates a load. The copies differ in how they resolve a GUID.
+- `.claude/rules/rendering.md` says that `PerFrameWritePool` is double-buffered. The code uses a ring of 5 slots.
+
+## Not reviewed
+
+- The asset review read approximately 9,000 of 90,000 lines. It did not cover GUID collisions, duplicate `.meta` files, the reload order of the dependency graph, or how a parser handles corrupt input.
+- The UI module, the editor apart from its frame loop, Physics, Animation, Terrain, Ocean, and the particle modules.
+- Shaders, feature passes, the draw stream code, and the rendering backends other than Vulkan.
+- Scene serialization.
+- All tests.
