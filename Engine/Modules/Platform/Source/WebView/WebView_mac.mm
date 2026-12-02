@@ -1069,6 +1069,11 @@ private:
     bool m_PointerDragActive = false;
 };
 
+bool IsWebViewAvailable()
+{
+    return true;
+}
+
 std::unique_ptr<IWebView> CreateWebView(Window* parentWindow, const std::filesystem::path& /*userDataFolder*/) {
     if (!parentWindow) {
         return nullptr;

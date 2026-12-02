@@ -2,29 +2,65 @@ import Darwin
 import Foundation
 import ImageIO
 
+struct RapidRawPreview {
+    let image: CGImage
+    let width: Int
+    let height: Int
+}
+
 enum RapidRawRenderer {
-    static var executable: String? {
+    static var executable: String? { installation?.executable }
+    static var application: URL? { installation?.application }
+
+    private static var installation: (application: URL, executable: String)? {
         let files = FileManager.default
         let configured = ProcessInfo.processInfo.environment["LUCIA_RAPIDRAW_APP"]
         let applications = configured.map { [URL(fileURLWithPath: $0)] } ?? [
             URL(fileURLWithPath: "/Applications/RapidRAW.app"),
             files.homeDirectoryForCurrentUser.appendingPathComponent("Applications/RapidRAW.app"),
         ]
-        return applications.lazy.compactMap { Bundle(url: $0)?.executableURL }.compactMap { url -> String? in
+        for application in applications {
             // Tauri requires the physical executable path. Foundation may shorten /private/tmp to /tmp.
-            guard let path = realpath(url.path, nil) else { return nil }
+            guard let url = Bundle(url: application)?.executableURL,
+                  let path = realpath(url.path, nil) else { continue }
             defer { free(path) }
-            return String(cString: path)
-        }.first { files.isExecutableFile(atPath: $0) }
+            let executable = String(cString: path)
+            if files.isExecutableFile(atPath: executable) { return (application, executable) }
+        }
+        return nil
     }
 
-    static func preview(source: URL, adjustments: Data, executable: String) throws -> CGImage {
+    static func preview(source: URL, adjustments: Data, executable: String) throws -> RapidRawPreview {
+        try render(source: source, adjustments: adjustments, executable: executable) { output in
+            guard let image = CGImageSourceCreateWithURL(output as CFURL, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  let thumbnail = CGImageSourceCreateThumbnailAtIndex(image, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 2048,
+                  ] as CFDictionary) else {
+                throw RapidRawError.message("RapidRAW returned an unreadable preview.")
+            }
+            return RapidRawPreview(image: thumbnail, width: width, height: height)
+        }
+    }
+
+    static func exportJPEG(source: URL, adjustments: Data, executable: String, destination: URL) throws {
+        try render(source: source, adjustments: adjustments, executable: executable) { output in
+            try Data(contentsOf: output, options: .mappedIfSafe).write(to: destination, options: .atomic)
+        }
+    }
+
+    private static func render<Output>(source: URL, adjustments: Data, executable: String,
+                                       consume: (URL) throws -> Output) throws -> Output {
         let files = FileManager.default
         let scratch = files.temporaryDirectory.appendingPathComponent("lucia-rapidraw-" + UUID().uuidString)
         try files.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? files.removeItem(at: scratch) }
         let input = scratch.appendingPathComponent(source.lastPathComponent)
-        let output = scratch.appendingPathComponent("preview.jpg")
+        let output = scratch.appendingPathComponent("rendered.jpg")
         let preset = scratch.appendingPathComponent("adjustments.json")
         let diagnostics = scratch.appendingPathComponent("renderer.log")
         // Keep RapidRAW's export and metadata updates away from the original photo.
@@ -51,15 +87,9 @@ enum RapidRawRenderer {
             Thread.sleep(forTimeInterval: 0.25)
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             process.waitUntilExit()
-            throw RapidRawError.message("RapidRAW did not finish rendering the preview.")
+            throw RapidRawError.message("RapidRAW did not finish rendering the photo.")
         }
-        guard process.terminationStatus == 0,
-              let image = CGImageSourceCreateWithURL(output as CFURL, nil),
-              let thumbnail = CGImageSourceCreateThumbnailAtIndex(image, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 2048,
-              ] as CFDictionary) else {
+        guard process.terminationStatus == 0, files.fileExists(atPath: output.path) else {
             if let reader = try? FileHandle(forReadingFrom: diagnostics) {
                 defer { try? reader.close() }
                 let detail = (try? reader.read(upToCount: 4096)) ?? Data()
@@ -68,6 +98,6 @@ enum RapidRawRenderer {
             }
             throw RapidRawError.message("RapidRAW could not render this photo.")
         }
-        return thumbnail
+        return try consume(output)
     }
 }

@@ -29,7 +29,8 @@ class MediaWorkspacePlugin final : public IEditorPlugin
     void OnEditorAttach(const EditorHostServices& host) override
     {
         m_NativeHostForPanel = host.NativeHostForPanel;
-        RegisterPanel();
+        if (m_NativeHostForPanel && MediaWorkspacePanel::IsHostAvailable(m_Descriptor.DisplayName, m_Descriptor.Id))
+            RegisterPanel();
     }
 
     void OnEditorUpdate() override

@@ -2,6 +2,11 @@
 #include "Logger/Logger.h"
 namespace GameEngine::Platform
 {
+bool IsWebViewAvailable()
+{
+    return false;
+}
+
 std::unique_ptr<IWebView> CreateWebView(Window*, const std::filesystem::path&)
 {
     Logger::Log::Error("Embedded browser views are unavailable in the mobile Player.");

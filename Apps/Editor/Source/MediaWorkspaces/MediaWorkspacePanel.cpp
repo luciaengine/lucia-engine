@@ -22,6 +22,31 @@
 
 namespace GameEngine::Editor
 {
+namespace
+{
+struct WorkspacePaths
+{
+    std::filesystem::path Bundle;
+    std::filesystem::path Executable;
+};
+
+WorkspacePaths GetWorkspacePaths(const std::string& name, const std::string& packageId)
+{
+    const auto hostRoot = ApplicationPaths::GetExecutableDirectory() / "Packages" / packageId / "Host";
+#if defined(__APPLE__)
+    const auto bundle = hostRoot / (name + ".app");
+    return {bundle, bundle / "Contents" / "MacOS" / name};
+#else
+    const auto bundle = hostRoot / name;
+#if defined(_WIN32)
+    return {bundle, bundle / "LuciaMediaWorkspace.dll"};
+#else
+    return {bundle, bundle / "libLuciaMediaWorkspace.so"};
+#endif
+#endif
+}
+}
+
 struct MediaWorkspacePanel::Workspace
 {
     using Preview = void (*)(const char*, const uint8_t*, uint32_t, uint32_t, size_t);
@@ -36,6 +61,7 @@ struct MediaWorkspacePanel::Workspace
 
     void* Image = nullptr;
     void* View = nullptr;
+    Create CreateView = nullptr;
     Place PlaceView = nullptr;
     Destroy DestroyView = nullptr;
     Confirm ConfirmViewClose = nullptr;
@@ -104,6 +130,25 @@ struct MediaWorkspacePanel::Workspace
 #endif
     }
 
+    bool Bind(const std::filesystem::path& executable)
+    {
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(executable, error) || !Load(executable))
+            return false;
+
+        CreateView = Symbol<Create>("LuciaCreateProjectMediaWorkspace");
+        PlaceView = Symbol<Place>("LuciaPlaceMediaWorkspace");
+        DestroyView = Symbol<Destroy>("LuciaDestroyMediaWorkspace");
+        ConfirmViewClose = Symbol<Confirm>("LuciaConfirmMediaWorkspaceClose");
+        PumpEvents = Symbol<Pump>("LuciaPumpMediaWorkspaceEvents");
+        RunDocumentCommand = Symbol<DocumentCommand>("LuciaRunMediaDocumentCommand");
+        if (CreateView && PlaceView && DestroyView)
+            return true;
+
+        Logger::Log::Warning("Media workspace {} is incompatible with this Editor build.", PathToUtf8(executable));
+        return false;
+    }
+
     ~Workspace()
     {
         if (View)
@@ -125,6 +170,12 @@ MediaWorkspacePanel::MediaWorkspacePanel(std::string name, std::string packageId
 }
 
 MediaWorkspacePanel::~MediaWorkspacePanel() = default;
+
+bool MediaWorkspacePanel::IsHostAvailable(const std::string& name, const std::string& packageId)
+{
+    Workspace workspace;
+    return workspace.Bind(GetWorkspacePaths(name, packageId).Executable);
+}
 
 bool MediaWorkspacePanel::HasCloseConfirmation() const
 {
@@ -162,39 +213,17 @@ void MediaWorkspacePanel::LoadWorkspace()
         return;
     }
 
-    const auto hostRoot = ApplicationPaths::GetExecutableDirectory() / "Packages" / m_PackageId / "Host";
-#if defined(__APPLE__)
-    const auto bundle = hostRoot / (m_Name + ".app");
-    const auto executable = bundle / "Contents" / "MacOS" / m_Name;
-#else
-    const auto bundle = hostRoot / m_Name;
-#if defined(_WIN32)
-    const auto executable = bundle / "LuciaMediaWorkspace.dll";
-#else
-    const auto executable = bundle / "libLuciaMediaWorkspace.so";
-#endif
-#endif
+    const auto paths = GetWorkspacePaths(m_Name, m_PackageId);
     auto workspace = std::make_unique<Workspace>();
-    if (!workspace->Load(executable))
+    if (!workspace->Bind(paths.Executable))
     {
         SetStatus("This build does not include the " + m_Name + " workspace host.");
         return;
     }
 
-    const auto create = workspace->Symbol<Workspace::Create>("LuciaCreateProjectMediaWorkspace");
-    workspace->PlaceView = workspace->Symbol<Workspace::Place>("LuciaPlaceMediaWorkspace");
-    workspace->DestroyView = workspace->Symbol<Workspace::Destroy>("LuciaDestroyMediaWorkspace");
-    workspace->ConfirmViewClose = workspace->Symbol<Workspace::Confirm>("LuciaConfirmMediaWorkspaceClose");
-    workspace->PumpEvents = workspace->Symbol<Workspace::Pump>("LuciaPumpMediaWorkspaceEvents");
-    workspace->RunDocumentCommand = workspace->Symbol<Workspace::DocumentCommand>("LuciaRunMediaDocumentCommand");
-    if (!create || !workspace->PlaceView || !workspace->DestroyView)
-    {
-        SetStatus("The workspace host is incompatible with this Editor build.");
-        return;
-    }
     const auto projectAssets = assets->GetRegistry().GetSourceRoot("project");
-    workspace->View = create(PathToUtf8(bundle).c_str(), PathToUtf8(projectAssets).c_str(),
-                             Workspace::UpdateTexturePreview);
+    workspace->View = workspace->CreateView(PathToUtf8(paths.Bundle).c_str(), PathToUtf8(projectAssets).c_str(),
+                                            Workspace::UpdateTexturePreview);
     if (!workspace->View)
     {
         SetStatus("The workspace could not start.");

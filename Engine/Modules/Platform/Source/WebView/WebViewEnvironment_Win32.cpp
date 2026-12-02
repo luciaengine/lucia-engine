@@ -3,6 +3,7 @@
 #include "WebViewEnvironment_Win32.h"
 
 #include "Logger/Logger.h"
+#include "Platform/WebView.h"
 
 #include <delayimp.h>
 #include <wrl/event.h>
@@ -30,6 +31,18 @@ std::weak_ptr<WebViewEnvironment_Win32>& SharedEnvironment()
 }
 
 } // namespace
+
+bool IsWebViewAvailable()
+{
+    if (FAILED(__HrLoadAllImportsForDll(kLoaderDll)))
+        return false;
+
+    LPWSTR version = nullptr;
+    const bool available = SUCCEEDED(GetAvailableCoreWebView2BrowserVersionString(nullptr, &version)) &&
+                           version && *version;
+    CoTaskMemFree(version);
+    return available;
+}
 
 std::shared_ptr<WebViewEnvironment_Win32> WebViewEnvironment_Win32::Acquire(const std::filesystem::path& userDataFolder)
 {

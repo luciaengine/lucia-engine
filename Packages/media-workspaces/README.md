@@ -1,20 +1,13 @@
 # Media Workspaces
 
 Editroom and Compositor open as dockable Lucia Editor panels on Apple Silicon with macOS 15 or later.
-Enable the Media Workspaces package for your project, then choose **Editroom**
-or **Compositor** from the Window menu.
-Compositor’s Camera Raw highlight recovery uses a system feature available on
-macOS 26 or later.
+The Apple Silicon Editor build bundles both native hosts by default. Both
+packages are enabled in new projects. Choose **Editroom** or **Compositor**
+from the Window menu. Compositor’s Camera Raw highlight recovery uses a system
+feature available on macOS 26 or later.
 
-Build the Editor with the optional vcpkg feature to include the native workspaces:
-
-```sh
-cmake --preset macos-arm64-ninja -DVCPKG_MANIFEST_FEATURES=editor-workspaces
-cmake --build --preset macos-arm64-ninja --target Editor
-```
-
-When switching the feature in an existing build, pass `-U PKG_CONFIG_EXECUTABLE`
-to the configure command so CMake resolves the current pkg-config executable.
+When configuring with `VCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON`, add
+`editor-workspaces` to `VCPKG_MANIFEST_FEATURES` to bundle the hosts.
 
 The vcpkg ports pin [Editroom](https://github.com/robbietilton/Editroom) and
 [Compositor](https://github.com/robbietilton/Compositor). The native bundles
