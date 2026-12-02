@@ -81,6 +81,12 @@ LONG WINAPI UnhandledSEHFilter(EXCEPTION_POINTERS* info)
 
 static std::sig_atomic_t gSignalCount = 0;
 
+#ifndef _WIN32
+// The handler each signal had before the Player installed its own. The platform's crash
+// reporter is one of them on Android (debuggerd, which writes the tombstone).
+struct sigaction gPreviousSignalActions[NSIG];
+#endif
+
 void SignalHandler(int sig)
 {
     if (gSignalCount < 3)
@@ -88,8 +94,24 @@ void SignalHandler(int sig)
         ++gSignalCount;
         Logger::Log::Error("Caught signal: {}", sig);
     }
+#ifdef _WIN32
     std::signal(sig, SIG_DFL);
+#else
+    sigaction(sig, &gPreviousSignalActions[sig], nullptr);
+#endif
     std::raise(sig);
+}
+
+void InstallSignalHandler(int sig)
+{
+#ifdef _WIN32
+    std::signal(sig, SignalHandler);
+#else
+    struct sigaction action = {};
+    action.sa_handler = SignalHandler;
+    sigemptyset(&action.sa_mask);
+    sigaction(sig, &action, &gPreviousSignalActions[sig]);
+#endif
 }
 
 // The directory the build stages game.config and Assets/ in: the executable's directory, or
@@ -338,13 +360,13 @@ static int PlayerMainImpl(int argc, char** argv)
 #ifdef _WIN32
     SetUnhandledExceptionFilter(UnhandledSEHFilter);
 #endif
-    std::signal(SIGABRT, SignalHandler);
+    InstallSignalHandler(SIGABRT);
 #ifdef SIGSEGV
-    std::signal(SIGSEGV, SignalHandler);
+    InstallSignalHandler(SIGSEGV);
 #endif
 #ifdef SIGTRAP
     // A failed libc++ check in DebugFast traps (SIGTRAP on arm64).
-    std::signal(SIGTRAP, SignalHandler);
+    InstallSignalHandler(SIGTRAP);
 #endif
 
     // Initialize logger. The Player is a WIN32-subsystem app in every config, so

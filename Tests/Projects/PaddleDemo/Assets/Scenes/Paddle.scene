@@ -1,0 +1,303 @@
+[scene name="Paddle" version=1]
+; Paddle demo: two paddles, one ball. PaddleGameSystem (Assets/Game) moves the named entities.
+
+[entity id="e_cam"]
+Camera.enabled = true
+Camera.perspective = true
+Camera.fovY = 60
+Camera.nearZ = 0.1
+Camera.farZ = 100
+Camera.exposureControl = 1
+Camera.manualExposureEV = 15
+Name.value = "Main Camera"
+Transform.position = (0, 0, -20)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="e_sun"]
+Light.enabled = true
+Light.type = 0
+Light.color = (1, 1, 1)
+Light.intensity = 100000
+Light.intensityUnit = Lux
+Light.castsLight = true
+Light.castsShadows = false
+Name.value = "Sun"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="e_backdrop"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Backdrop.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "Backdrop"
+Transform.position = (0, 0, 1.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (36, 20, 1)
+
+[entity id="e_wall_top"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Wall.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "WallTop"
+Transform.position = (0, 9.5, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (34, 0.5, 1)
+
+[entity id="e_wall_bottom"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Wall.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "WallBottom"
+Transform.position = (0, -9.5, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (34, 0.5, 1)
+
+[entity id="e_net0"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Wall.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "Net0"
+Transform.position = (0, -8, 0.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.2, 0.9, 0.2)
+
+[entity id="e_net1"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Wall.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "Net1"
+Transform.position = (0, -6, 0.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.2, 0.9, 0.2)
+
+[entity id="e_net2"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Wall.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "Net2"
+Transform.position = (0, -4, 0.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.2, 0.9, 0.2)
+
+[entity id="e_net3"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Wall.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "Net3"
+Transform.position = (0, -2, 0.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.2, 0.9, 0.2)
+
+[entity id="e_net4"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Wall.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "Net4"
+Transform.position = (0, 0, 0.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.2, 0.9, 0.2)
+
+[entity id="e_net5"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Wall.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "Net5"
+Transform.position = (0, 2, 0.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.2, 0.9, 0.2)
+
+[entity id="e_net6"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Wall.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "Net6"
+Transform.position = (0, 4, 0.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.2, 0.9, 0.2)
+
+[entity id="e_net7"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Wall.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "Net7"
+Transform.position = (0, 6, 0.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.2, 0.9, 0.2)
+
+[entity id="e_net8"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Wall.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "Net8"
+Transform.position = (0, 8, 0.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.2, 0.9, 0.2)
+
+[entity id="e_player"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/PlayerPaddle.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "PlayerPaddle"
+Transform.position = (-15, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.6, 4, 1)
+
+[entity id="e_rival"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/RivalPaddle.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "RivalPaddle"
+Transform.position = (15, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.6, 4, 1)
+
+[entity id="e_ball"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Ball.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "Ball"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.7, 0.7, 0.7)
+
+[entity id="e_pp0"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/PlayerPaddle.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "PlayerPip0"
+Transform.position = (-6, 8.2, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.6, 0.6, 0.6)
+
+[entity id="e_rp0"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/RivalPaddle.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "RivalPip0"
+Transform.position = (6, 8.2, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.6, 0.6, 0.6)
+
+[entity id="e_pp1"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/PlayerPaddle.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "PlayerPip1"
+Transform.position = (-5, 8.2, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.6, 0.6, 0.6)
+
+[entity id="e_rp1"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/RivalPaddle.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "RivalPip1"
+Transform.position = (5, 8.2, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.6, 0.6, 0.6)
+
+[entity id="e_pp2"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/PlayerPaddle.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "PlayerPip2"
+Transform.position = (-4, 8.2, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.6, 0.6, 0.6)
+
+[entity id="e_rp2"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/RivalPaddle.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "RivalPip2"
+Transform.position = (4, 8.2, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.6, 0.6, 0.6)
+
+[entity id="e_pp3"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/PlayerPaddle.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "PlayerPip3"
+Transform.position = (-3, 8.2, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.6, 0.6, 0.6)
+
+[entity id="e_rp3"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/RivalPaddle.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "RivalPip3"
+Transform.position = (3, 8.2, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.6, 0.6, 0.6)
+
+[entity id="e_pp4"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/PlayerPaddle.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "PlayerPip4"
+Transform.position = (-2, 8.2, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.6, 0.6, 0.6)
+
+[entity id="e_rp4"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/RivalPaddle.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = false
+Name.value = "RivalPip4"
+Transform.position = (2, 8.2, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.6, 0.6, 0.6)
