@@ -185,6 +185,36 @@ TEST(ControllerMappingDatabaseTests, InvertedHalfAxisPastTheReadingReadsReleased
     EXPECT_FLOAT_EQ(Axis(slot, GamepadAxis::RightTrigger), 0.0f);
 }
 
+TEST(ControllerMappingDatabaseTests, MissingAxesReleaseTriggersAndCenterSticks)
+{
+    const auto database = ControllerMappingDatabase::Parse(
+        "030000004c050000e60c000000000000,Short reading,lefttrigger:a1,righttrigger:a2~,leftx:+a3,platform:Windows,",
+        "Windows");
+    const auto* mapping = database.Find(kSonyVendorId, kDualSenseProductId);
+    ASSERT_NE(mapping, nullptr);
+    GamepadFrame::Slot slot;
+    mapping->Apply({}, slot);
+    EXPECT_FLOAT_EQ(Axis(slot, GamepadAxis::LeftTrigger), 0.0f);
+    EXPECT_FLOAT_EQ(Axis(slot, GamepadAxis::RightTrigger), 0.0f);
+    EXPECT_FLOAT_EQ(Axis(slot, GamepadAxis::LeftX), 0.0f);
+}
+
+TEST(ControllerMappingDatabaseTests, FullAxesPreserveSmallMovementsAndButtonThresholds)
+{
+    const auto database = ControllerMappingDatabase::Parse(
+        "030000004c050000e60c000000000000,Precise axes,leftx:a0,rightx:a1~,a:a0,b:a1~,platform:Windows,",
+        "Windows");
+    const auto* mapping = database.Find(kSonyVendorId, kDualSenseProductId);
+    ASSERT_NE(mapping, nullptr);
+    const float axes[] = {1e-8f, -1e-8f};
+    GamepadFrame::Slot slot;
+    mapping->Apply({axes, {}, {}}, slot);
+    EXPECT_EQ(Axis(slot, GamepadAxis::LeftX), axes[0]);
+    EXPECT_EQ(Axis(slot, GamepadAxis::RightX), -axes[1]);
+    EXPECT_TRUE(Button(slot, GamepadButton::A));
+    EXPECT_TRUE(Button(slot, GamepadButton::B));
+}
+
 TEST(ControllerMappingDatabaseTests, ShippedDatabaseParsesWithoutRefusalsAndHasTheDualSenseAndSwitchPro)
 {
     const ControllerMappingDatabase database = ControllerMappingDatabase::ParseShipped("Windows");

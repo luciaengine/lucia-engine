@@ -10,15 +10,7 @@ set(INPUT_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Gamepad/GamepadEdgeTracker.cpp
 )
 
-# One gamepad backend per platform (Source/Gamepad/): GameInput on Windows, Apple's Game Controller
-# framework on macOS, GLFW's joystick API on Linux and in the browser (Emscripten's GLFW).
-if(WIN32)
-    list(APPEND INPUT_SOURCES
-        ${CMAKE_CURRENT_SOURCE_DIR}/Source/Gamepad/GamepadBackend_GameInput.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/Source/Gamepad/GameInputReading.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/Source/Gamepad/ControllerMapping/ControllerMapping.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/Source/Gamepad/ControllerMapping/ControllerMappingDatabase.cpp)
-
+if(WIN32 OR BUILD_TESTING)
     # GameInput's controller kind reads a non-Xbox pad as raw controls; the community mapping
     # database (Data/gamecontrollerdb.txt) maps them. The build compiles the file into the module,
     # so every executable and every exported game carries it with no staged file.
@@ -33,7 +25,17 @@ if(WIN32)
         DEPENDS ${INPUT_CONTROLLER_MAPPINGS_TXT} ${CMAKE_SOURCE_DIR}/cmake/EmbedTextFile.cmake
         COMMENT "Embedding the controller mapping database"
         VERBATIM)
-    list(APPEND INPUT_SOURCES ${INPUT_CONTROLLER_MAPPINGS_HEADER})
+endif()
+
+# One gamepad backend per platform (Source/Gamepad/): GameInput on Windows, Apple's Game Controller
+# framework on macOS, GLFW's joystick API on Linux and in the browser (Emscripten's GLFW).
+if(WIN32)
+    list(APPEND INPUT_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/Source/Gamepad/GamepadBackend_GameInput.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Source/Gamepad/GameInputReading.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Source/Gamepad/ControllerMapping/ControllerMapping.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Source/Gamepad/ControllerMapping/ControllerMappingDatabase.cpp
+        ${INPUT_CONTROLLER_MAPPINGS_HEADER})
 elseif(GE_MOBILE AND NOT APPLE)
     list(APPEND INPUT_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/Source/Gamepad/GamepadBackend_Sdl.cpp)
 elseif(APPLE)
@@ -96,14 +98,25 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/InputScriptApiTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/InputSystemTests.cpp
     )
-    # The mapping database is built only with the Windows backend. The GameInput reading's tests
-    # build its state struct, so they take GameInput's header.
     if(WIN32)
         target_sources(InputSystemTests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ControllerMappingDatabaseTests.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/Tests/GamepadBackendGameInputTests.cpp)
         target_include_directories(InputSystemTests PRIVATE
             $<TARGET_PROPERTY:Microsoft::GameInput,INTERFACE_INCLUDE_DIRECTORIES>)
+    else()
+        # The Windows mapping logic and its database can be tested without the GameInput runtime.
+        add_executable(ControllerMappingTests
+            Tests/ControllerMappingDatabaseTests.cpp
+            Source/Gamepad/ControllerMapping/ControllerMapping.cpp
+            Source/Gamepad/ControllerMapping/ControllerMappingDatabase.cpp
+            ${INPUT_CONTROLLER_MAPPINGS_HEADER})
+        target_include_directories(ControllerMappingTests PRIVATE Include Source ${CMAKE_CURRENT_BINARY_DIR}/generated
+            $<TARGET_PROPERTY:Mathematics,INTERFACE_INCLUDE_DIRECTORIES>)
+        target_link_libraries(ControllerMappingTests PRIVATE Types GTest::gtest_main)
+        ge_set_output_tests(ControllerMappingTests)
+        ge_stage_runtime_dependencies(ControllerMappingTests)
+        add_test(NAME ControllerMappingTests COMMAND ControllerMappingTests)
     endif()
     # The macOS backend's tests post the framework's snapshot controllers; no pad is needed.
     if(APPLE)
