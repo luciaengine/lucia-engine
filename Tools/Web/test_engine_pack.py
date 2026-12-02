@@ -127,7 +127,7 @@ def MissingRenderScaleCrossing(entries: list[gepak.PackEntry]) -> list[str]:
 
 kProgramIndexPath = ".workspace/.Cache/Shaders/program-index.bin"
 # kShaderProgramIndexVersion (ShaderProgramIndex.h): the layout ProgramIndexSources reads.
-kProgramIndexVersion = 3
+kProgramIndexVersion = 4
 
 
 def ProgramIndexSources(index: bytes) -> list[str]:

@@ -11,6 +11,7 @@
 #include <array>
 #include <bit>
 #include <cstring>
+#include <utility>
 
 namespace GameEngine::Engine::Renderer
 {
@@ -124,6 +125,9 @@ std::optional<ForestPlacementCull::DrawBuffers> ForestPlacementCull::Declare(RGF
         std::bit_ceil(static_cast<uint32>(pages.size()))));
     const uint32 visibleStride = m_Splats ? sizeof(ForestPlacementGpuVisibleSplat) : sizeof(ForestPlacementGpuVisible);
     const uint64 visibleBytes = std::min(slotPlacements, uint64{visiblePages} * kSlotSize) * visibleStride;
+    if (!std::in_range<size_t>(visibleBytes))
+        return std::nullopt;
+
     const auto pageUpload = frame.AllocUpload(pages.size_bytes());
     const auto viewUpload = frame.AllocUpload(sizeof(view));
     // The card shader always binds this SSBO, even when no page is fading.
@@ -177,7 +181,7 @@ std::optional<ForestPlacementCull::DrawBuffers> ForestPlacementCull::Declare(RGF
             return std::nullopt;
     }
 
-    const BufferDesc visibleDesc{.size = visibleBytes,
+    const BufferDesc visibleDesc{.size = static_cast<size_t>(visibleBytes),
         .usage = static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferSrc),
         .memoryUsage = BufferMemoryUsage::DeviceLocal, .stride = visibleStride};
     const BufferDesc argsDesc{.size = sizeof(initialDraw),
