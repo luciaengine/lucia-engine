@@ -13,13 +13,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <atomic>
 #include <cstring>
 #include <string>
 
 namespace
 {
 
-GE_Timeline_ManagedMethodListenerFn g_AbiManagedMethodListener = nullptr;
+std::atomic<GE_Timeline_ManagedMethodListenerFn> g_AbiManagedMethodListener{nullptr};
 
 using namespace GameEngine;
 using namespace GameEngine::Animation;
@@ -373,9 +374,10 @@ static void ForwardManagedMethodListener(uint64_t entityId,
                                          const char* methodNameUtf8,
                                          const char* argumentsUtf8)
 {
-    if (!g_AbiManagedMethodListener)
+    const auto listener = g_AbiManagedMethodListener.load(std::memory_order_acquire);
+    if (!listener)
         return;
-    g_AbiManagedMethodListener(entityId,
+    listener(entityId,
                                methodNameUtf8,
                                methodNameUtf8 ? static_cast<uint32_t>(std::strlen(methodNameUtf8)) : 0u,
                                argumentsUtf8,
@@ -384,7 +386,7 @@ static void ForwardManagedMethodListener(uint64_t entityId,
 
 GE_API void GE_CDECL GE_Timeline_SetManagedMethodListener(GE_Timeline_ManagedMethodListenerFn listener)
 {
-    g_AbiManagedMethodListener = listener;
+    g_AbiManagedMethodListener.store(listener, std::memory_order_release);
     Engine::Renderer::SetManagedTimelineMethodListener(listener ? ForwardManagedMethodListener : nullptr);
 }
 

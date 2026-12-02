@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <atomic>
 #include <cstring>
 #include <glm/gtc/quaternion.hpp>
 #include <mutex>
@@ -41,7 +42,7 @@ using Mathematics::Vector3;
 
 std::mutex g_MethodCallbackMutex;
 std::unordered_map<std::string, TimelineMethodCallback> g_MethodCallbacks;
-ManagedTimelineMethodListener g_ManagedMethodListener = nullptr;
+std::atomic<ManagedTimelineMethodListener> g_ManagedMethodListener{nullptr};
 
 float32 DbToLinear(float32 volumeDb)
 {
@@ -451,7 +452,7 @@ void ClearTimelineMethodCallbacks()
 
 void SetManagedTimelineMethodListener(ManagedTimelineMethodListener listener)
 {
-    g_ManagedMethodListener = listener;
+    g_ManagedMethodListener.store(listener, std::memory_order_release);
 }
 
 void DispatchTimelineMethodEvents(ECS::World& world,
@@ -460,9 +461,9 @@ void DispatchTimelineMethodEvents(ECS::World& world,
 {
     for (const auto& event : events)
     {
-        if (g_ManagedMethodListener)
+        if (const auto listener = g_ManagedMethodListener.load(std::memory_order_acquire))
         {
-            g_ManagedMethodListener(static_cast<uint64_t>(rootEntity.id),
+            listener(static_cast<uint64_t>(rootEntity.id),
                                     event.MethodName.c_str(),
                                     event.Arguments.c_str());
         }
@@ -474,7 +475,7 @@ void DispatchTimelineMethodEvents(ECS::World& world,
         const auto it = g_MethodCallbacks.find(event.MethodName);
         if (it != g_MethodCallbacks.end())
             it->second(world, rootEntity, event);
-        else if (!g_ManagedMethodListener)
+        else if (!g_ManagedMethodListener.load(std::memory_order_acquire))
             Logger::Log::Debug("Timeline method event '{}' had no registered callback", event.MethodName);
     }
 }

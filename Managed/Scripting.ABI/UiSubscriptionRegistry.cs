@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 
@@ -162,10 +161,7 @@ namespace GameEngine.Scripting
             {
                 foreach (Delegate d in listener.GetInvocationList())
                 {
-                    // The bound target's type first: a closure instance carries the user
-                    // assembly's identity even when the method body was emitted elsewhere.
-                    AssemblyLoadContext? owner = CollectibleContextOf(d.Target?.GetType().Assembly)
-                                                 ?? CollectibleContextOf(d.Method.Module.Assembly);
+                    AssemblyLoadContext? owner = CollectibleDelegate.GetOwner(d);
                     if (owner != null)
                         return owner;
                 }
@@ -176,19 +172,5 @@ namespace GameEngine.Scripting
             return null;
         }
 
-        private static AssemblyLoadContext? CollectibleContextOf(Assembly? assembly)
-        {
-            if (assembly == null)
-                return null;
-            try
-            {
-                AssemblyLoadContext? alc = AssemblyLoadContext.GetLoadContext(assembly);
-                return (alc != null && alc.IsCollectible) ? alc : null;
-            }
-            catch
-            {
-                return null;
-            }
-        }
     }
 }

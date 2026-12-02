@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Runtime.Loader;
+using System.Threading;
 using System.Text;
 using GameEngine.ECS;
 
@@ -157,21 +160,64 @@ namespace GameEngine.Scripting
                 throw new InvalidOperationException($"Timeline Seek failed: {(NativeResult)rc}");
         }
 
+        private static readonly object s_MethodListenerLock = new();
+        private static HashSet<AssemblyLoadContext> s_MethodListenerOwners = new();
+        private static readonly Native.ManagedMethodListenerDelegate s_MethodListenerThunk = OnManagedMethodEvent;
         private static Action<ulong, string, string>? s_MethodListener;
-        private static Native.ManagedMethodListenerDelegate? s_MethodListenerThunk;
 
+        /// <summary>
+        /// Registers the timeline method listener. Each invocation is logged if it throws.
+        /// Unloading a script removes the invocations that belong to its context.
+        /// </summary>
         public static void SetMethodListener(Action<ulong, string, string>? listener)
         {
-            s_MethodListener = listener;
-            if (listener == null)
+            lock (s_MethodListenerLock)
+                UpdateMethodListener(listener);
+        }
+
+        private static void UpdateMethodListener(Action<ulong, string, string>? listener)
+        {
+            var nextOwners = new HashSet<AssemblyLoadContext>();
+            if (listener != null)
             {
-                Native.SetManagedMethodListener(null);
-                s_MethodListenerThunk = null;
-                return;
+                foreach (Delegate invocation in listener.GetInvocationList())
+                {
+                    if (CollectibleDelegate.GetOwner(invocation) is { } owner)
+                        nextOwners.Add(owner);
+                }
             }
 
-            s_MethodListenerThunk ??= OnManagedMethodEvent;
-            Native.SetManagedMethodListener(s_MethodListenerThunk);
+            foreach (AssemblyLoadContext owner in s_MethodListenerOwners)
+            {
+                if (!nextOwners.Contains(owner))
+                    owner.Unloading -= OnListenerContextUnloading;
+            }
+            foreach (AssemblyLoadContext owner in nextOwners)
+            {
+                if (!s_MethodListenerOwners.Contains(owner))
+                    owner.Unloading += OnListenerContextUnloading;
+            }
+            s_MethodListenerOwners = nextOwners;
+
+            Volatile.Write(ref s_MethodListener, listener);
+            Native.SetManagedMethodListener(listener == null ? null : s_MethodListenerThunk);
+        }
+
+        private static void OnListenerContextUnloading(AssemblyLoadContext context)
+        {
+            lock (s_MethodListenerLock)
+            {
+                if (!s_MethodListenerOwners.Contains(context) || s_MethodListener == null)
+                    return;
+
+                Action<ulong, string, string>? remaining = null;
+                foreach (Action<ulong, string, string> invocation in s_MethodListener.GetInvocationList())
+                {
+                    if (!ReferenceEquals(CollectibleDelegate.GetOwner(invocation), context))
+                        remaining += invocation;
+                }
+                UpdateMethodListener(remaining);
+            }
         }
 
         private static void OnManagedMethodEvent(ulong entityId,
@@ -180,12 +226,30 @@ namespace GameEngine.Scripting
                                                  IntPtr argumentsUtf8,
                                                  uint argumentsLength)
         {
-            if (s_MethodListener == null)
-                return;
+            try
+            {
+                var listener = Volatile.Read(ref s_MethodListener);
+                if (listener == null)
+                    return;
 
-            string method = ReadUtf8(methodNameUtf8, methodNameLength);
-            string args = ReadUtf8(argumentsUtf8, argumentsLength);
-            s_MethodListener(entityId, method, args);
+                string method = ReadUtf8(methodNameUtf8, methodNameLength);
+                string args = ReadUtf8(argumentsUtf8, argumentsLength);
+                foreach (Action<ulong, string, string> invocation in listener.GetInvocationList())
+                {
+                    try { invocation(entityId, method, args); }
+                    catch (Exception exception) { ReportMethodListenerException(exception); }
+                }
+            }
+            catch (Exception exception)
+            {
+                ReportMethodListenerException(exception);
+            }
+        }
+
+        private static void ReportMethodListenerException(Exception exception)
+        {
+            try { ConsoleDiagnostics.Report("TimelineApi.SetMethodListener", exception.ToString()); }
+            catch { }
         }
 
         private static string ReadUtf8(IntPtr ptr, uint length)

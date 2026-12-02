@@ -50,6 +50,11 @@ GE_Result CheckAssetGuid(const uint8_t bytes[16])
 }
 }
 
+namespace
+{
+GE_Timeline_ManagedMethodListenerFn s_TimelineListener = nullptr;
+}
+
 extern "C" {
 
 GE_API GE_Result GE_CDECL GE_Animator_PlayStateClipOnEntity(GE_Handle, uint64_t, const uint8_t guid[16])
@@ -78,6 +83,19 @@ GE_API GE_Result GE_CDECL GE_Timeline_PlayOnEntity(GE_Handle, uint64_t, const ui
     return CheckAssetGuid(guid);
 }
 
+
+GE_API void GE_CDECL GE_Timeline_SetManagedMethodListener(GE_Timeline_ManagedMethodListenerFn listener)
+{
+    s_TimelineListener = listener;
+}
+
+GE_API int32_t GE_CDECL GE_TestTimeline_DispatchMethodEvent()
+{
+    if (!s_TimelineListener)
+        return 0;
+    s_TimelineListener(42, "OnMarker", 8, "payload", 7);
+    return 1;
+}
 
 GE_API uint32_t GE_CDECL GE_ScriptingGetAbiVersion(void)
 {
