@@ -23,7 +23,14 @@ GenerationalManager& GenerationalManager::operator=(GenerationalManager&& other)
 }
 
 Handle GenerationalManager::Create() {
-    Handle::IndexType index = AllocateSlot();
+    return PublishSlot(PrepareSlot());
+}
+
+Handle GenerationalManager::PublishSlot(Handle::IndexType index) noexcept {
+    if (!m_FreeList.empty())
+        m_FreeList.pop_back();
+    else
+        ++m_NextUnusedIndex;
     Handle::GenerationType generation = m_Generations[index].Generation;
     
     m_Generations[index].Alive = true;
@@ -86,11 +93,9 @@ void GenerationalManager::Clear() {
     m_AliveCount = 0;
 }
 
-Handle::IndexType GenerationalManager::AllocateSlot() {
+Handle::IndexType GenerationalManager::PrepareSlot() {
     if (!m_FreeList.empty()) {
-        const auto index = m_FreeList.back();
-        m_FreeList.pop_back();
-        return index;
+        return m_FreeList.back();
     }
 
     // A generation that wraps to zero retires the slot permanently.
@@ -104,7 +109,7 @@ Handle::IndexType GenerationalManager::AllocateSlot() {
     if (m_NextUnusedIndex == m_Generations.size()) {
         m_Generations.emplace_back();
     }
-    return m_NextUnusedIndex++;
+    return m_NextUnusedIndex;
 }
 
 } // namespace GenerationalVector

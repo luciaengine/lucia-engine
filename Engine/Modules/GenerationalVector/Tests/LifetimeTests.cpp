@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <numeric>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -152,4 +153,40 @@ TEST(GenerationalVectorLifetime, MoveTransfersSlotsAndLeavesEachSourceReusable) 
     const auto recycled = destination.Create(6);
     EXPECT_EQ(recycled.Index(), freed.Index());
     EXPECT_GT(recycled.Generation(), freed.Generation());
+}
+
+TEST(GenerationalVectorLifetime, ReserveRelocatesOnlyLiveObjects) {
+    GenerationalVector::GenerationalVector<BalanceCounted> container;
+    container.Reserve(2);
+    const auto removed = container.Create(1);
+    const auto kept = container.Create(2);
+    container.Destroy(removed);
+    const int constructed = BalanceCounted::Constructed;
+    const int destroyed = BalanceCounted::Destroyed;
+    container.Reserve(8);
+    EXPECT_EQ(BalanceCounted::Constructed - constructed, 1);
+    EXPECT_EQ(BalanceCounted::Destroyed - destroyed, 1);
+    EXPECT_EQ(container[kept].Payload.front(), 2);
+    EXPECT_FALSE(container.IsValid(removed));
+}
+
+TEST(GenerationalVectorLifetime, FailedConstructionLeavesNewAndRecycledSlotsAvailable) {
+    struct Payload {
+        explicit Payload(bool fail) {
+            if (fail)
+                throw std::runtime_error("construction refused");
+        }
+    };
+    GenerationalVector::GenerationalVector<Payload> container;
+    EXPECT_THROW(container.Create(true), std::runtime_error);
+    EXPECT_TRUE(container.Empty());
+    const auto first = container.Create(false);
+    EXPECT_EQ(first.Index(), 0u);
+    container.Destroy(first);
+    EXPECT_THROW(container.Create(true), std::runtime_error);
+    EXPECT_TRUE(container.Empty());
+    EXPECT_FALSE(container.IsValid(first));
+    const auto reused = container.Create(false);
+    EXPECT_EQ(reused.Index(), first.Index());
+    EXPECT_GT(reused.Generation(), first.Generation());
 }

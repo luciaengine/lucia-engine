@@ -162,7 +162,7 @@ private:
     GenerationalManager m_Manager;
     std::vector<std::aligned_storage_t<sizeof(T), alignof(T)>> m_Data;
 
-    void EnsureCapacity(Handle::IndexType index);
+    void ReserveStorage(size_t capacity);
 
     T* GetStorage(Handle::IndexType index) {
         return reinterpret_cast<T*>(&m_Data[index]);
