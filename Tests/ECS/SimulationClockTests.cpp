@@ -10,6 +10,7 @@
 #include "ECS/World.h"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -103,6 +104,48 @@ TEST(SimulationClock, FloatFrameDeltaJustUnderWholeStepsRunsTheWholeSteps)
     clock.Advance(static_cast<float64>(3.0f / 60.0f));
     EXPECT_EQ(clock.GetStepsThisFrame(), 3u);
     EXPECT_EQ(clock.GetAlpha(), 0.0f);
+}
+
+TEST(SimulationClock, RoundedUpStepLeavesNoStepForTheNextFrame)
+{
+    SimulationClock clock;
+    clock.SetFixedDeltaSeconds(0.1);
+    clock.Advance(0.1 * (1.0 - 1.0e-5));
+    EXPECT_EQ(clock.GetStepsThisFrame(), 1u);
+    EXPECT_FLOAT_EQ(clock.GetAlpha(), 0.0f);
+    clock.Advance(0.0);
+    EXPECT_EQ(clock.GetStepsThisFrame(), 0u);
+}
+
+TEST(SimulationClock, InfiniteSettingsKeepTheConfiguredCadence)
+{
+    SimulationClock clock;
+    clock.SetTimeScale(std::numeric_limits<float64>::infinity());
+    clock.SetFixedDeltaSeconds(std::numeric_limits<float64>::infinity());
+    EXPECT_DOUBLE_EQ(clock.GetTimeScale(), 1.0);
+    EXPECT_DOUBLE_EQ(clock.GetFixedDeltaSeconds(), kStep);
+}
+
+TEST(SimulationClock, InvalidFramePreservesThePartialStepForTheNextFrame)
+{
+    SimulationClock clock;
+    clock.Advance(kStep * 0.5);
+    clock.Advance(std::numeric_limits<float64>::quiet_NaN());
+    EXPECT_EQ(clock.GetStepsThisFrame(), 0u);
+    EXPECT_FLOAT_EQ(clock.GetAlpha(), 0.5f);
+    clock.Advance(kStep * 0.5);
+    EXPECT_EQ(clock.GetStepsThisFrame(), 1u);
+}
+
+TEST(SimulationClock, StepCapKeepsTheFractionOfTheNextStep)
+{
+    SimulationClock clock;
+    clock.SetMaxStepsPerFrame(2);
+    clock.Advance(kStep * 5.5);
+    EXPECT_EQ(clock.GetStepsThisFrame(), 2u);
+    EXPECT_FLOAT_EQ(clock.GetAlpha(), 0.5f);
+    clock.Advance(kStep * 0.5);
+    EXPECT_EQ(clock.GetStepsThisFrame(), 1u);
 }
 
 TEST(SimulationClock, LongFrameAddsAtMostAQuarterSecond)
