@@ -27,6 +27,9 @@ namespace Rendering {
     void RecordDiagnosticMarker(const char* name);
     std::string DumpRecentDiagnosticMarkers();
 
+    // Bytes through the last stored row, excluding its trailing padding. Zero means invalid.
+    size_t ComputeVulkanUploadByteCount(TextureFormat format, uint32_t width, uint32_t height, size_t rowPitch);
+
     void RecordIndirectDraws(PFN_vkCmdDrawIndirect record, VkCommandBuffer commands, VkBuffer arguments,
                              VkDeviceSize offset, uint32_t count, uint32_t stride, uint32_t batchLimit);
 

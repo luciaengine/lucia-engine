@@ -7346,14 +7346,10 @@ IDevice::GpuSyncToken VulkanDevice::SubmitTextureUploads(const TextureUploadRequ
     if (m_RecoveryEnabled && !m_Health.IsDeviceUsable())
         return {};
 
-    // Require a dedicated transfer queue and its timeline. The context caches the VkSemaphore,
-    // so this worker never touches the m_TimelineSemaphores map.
-    QueueSubmitContext& transferContext = SubmitContextFor(QueueType::Transfer);
-    if (m_TransferQueue == VK_NULL_HANDLE || !transferContext.HasTimeline())
-    {
-        Logger::Log::Warning("SubmitTextureUploads: no dedicated transfer queue available");
+    const QueueType uploadQueue = m_TransferQueue ? QueueType::Transfer : QueueType::Graphics;
+    QueueSubmitContext& uploadContext = SubmitContextFor(uploadQueue);
+    if (!uploadContext.HasTimeline())
         return {};
-    }
 
     // 1. Create staging buffers and copy pixel data (thread-safe via VMA).
     constexpr uint32_t kStackCapacity = 4;
@@ -7367,21 +7363,26 @@ IDevice::GpuSyncToken VulkanDevice::SubmitTextureUploads(const TextureUploadRequ
     for (uint32_t i = 0; i < count; ++i)
     {
         const auto& req = requests[i];
-        const size_t uploadSize = static_cast<size_t>(req.Height) * req.RowPitchBytes;
-        staging[i] = CreateUploadBuffer(uploadSize, "TexUploadStaging");
-        if (staging[i].IsValid())
-            UpdateBuffer(staging[i], 0, uploadSize, req.Pixels);
+        const size_t uploadSize = ComputeVulkanUploadByteCount(GetTextureFormat(req.Texture), req.Width,
+                                                               req.Height, req.RowPitchBytes);
+        if (uploadSize && req.Pixels)
+            staging[i] = CreateUploadBuffer(uploadSize, "TexUploadStaging");
+        if (!staging[i].IsValid())
+        {
+            for (uint32_t previous = 0; previous < i; ++previous)
+                DestroyBuffer(staging[previous]);
+            return {};
+        }
+        UpdateBuffer(staging[i], 0, uploadSize, req.Pixels);
     }
 
-    // 2. Record the copies on a transfer list. CopyBufferToTextureSubresource moves each
-    // subresource to CopyDest. On this queue the CopyDest → ShaderResource barrier keeps the
+    // 2. Record the copies on the upload queue. CopyBufferToTextureSubresource moves each
+    // subresource to CopyDest. On a transfer-only queue the CopyDest → ShaderResource barrier keeps the
     // layout change and drops the shader stages; the consumer's submission waits on the token.
-    auto cl = CreateCommandList(QueueType::Transfer);
+    auto cl = CreateCommandList(uploadQueue);
     cl->Begin();
     for (uint32_t i = 0; i < count; ++i)
     {
-        if (!staging[i].IsValid())
-            continue;
         const auto& req = requests[i];
         cl->CopyBufferToTextureSubresource(
             staging[i], req.Texture, req.MipLevel, req.ArrayLayer,
@@ -7402,15 +7403,15 @@ IDevice::GpuSyncToken VulkanDevice::SubmitTextureUploads(const TextureUploadRequ
         return {};
     }
 
-    // 3. Submit to transfer queue with timeline signal.
+    // 3. Submit to the upload queue with timeline signal.
     //    Uses the context's cached VkSemaphore to avoid a m_TimelineSemaphores map race.
     //    Uses legacy vkQueueSubmit path (compatible with Vulkan 1.2 without sync2).
     //    The routing below is this path's own (it defers staging buffers alongside the CB),
     //    so it takes the value the chokepoint returns rather than going through
     //    SubmitBatchToQueue.
-    const VkSemaphore transferTimelineSem = transferContext.TimelineSemaphore();
+    const VkSemaphore uploadTimelineSem = uploadContext.TimelineSemaphore();
     const QueueSubmitContext::SubmitResult submitted =
-        transferContext.SubmitAndSignal([&](uint64_t signalValue)
+        uploadContext.SubmitAndSignal([&](uint64_t signalValue)
     {
         VkSubmitInfo si{};
         si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -7424,9 +7425,9 @@ IDevice::GpuSyncToken VulkanDevice::SubmitTextureUploads(const TextureUploadRequ
         tsInfo.pSignalSemaphoreValues = signalValues;
         si.pNext = &tsInfo;
         si.signalSemaphoreCount = 1;
-        si.pSignalSemaphores = &transferTimelineSem;
+        si.pSignalSemaphores = &uploadTimelineSem;
 
-        const VkResult result = vkQueueSubmit(m_TransferQueue, 1, &si, VK_NULL_HANDLE);
+        const VkResult result = vkQueueSubmit(uploadContext.Queue(), 1, &si, VK_NULL_HANDLE);
         if (result != VK_SUCCESS)
         {
             Logger::Log::Error("SubmitTextureUploads: vkQueueSubmit failed ({})", (int)result);
@@ -7454,33 +7455,33 @@ IDevice::GpuSyncToken VulkanDevice::SubmitTextureUploads(const TextureUploadRequ
         return {};
     }
 
-    // 4. Under one lock, defer everything keyed to this submit's transfer-timeline value:
+    // 4. Under one lock, defer everything keyed to this submit's upload-timeline value:
     //    the command buffer for recycling and the staging buffers for destruction. The CB was
     //    submitted with a timeline signal and a NULL fence, so the per-frame transfer fence
     //    does not cover it — recycling it by frame slot (as RecycleThreadPoolsForFrame does,
     //    unconditionally) could reset a CB still pending on the GPU. RetireDeferredRecycle-
     //    CommandBuffers returns it to its owning pool's freelist once the GPU passes the
     //    signaled value. Runs on worker threads, so it deliberately never reads m_CurrentFrame
-    //    (the transfer timeline is guaranteed valid here, so the frame-slot fallback in
+    //    (the upload timeline is guaranteed valid here, so the frame-slot fallback in
     //    RouteThreadPoolCmdBufferForRecycle is not needed and not used).
-    const SemaphoreHandle transferTimeline = transferContext.Timeline();
+    const SemaphoreHandle uploadTimeline = uploadContext.Timeline();
     {
         auto* threadPool = static_cast<ThreadCommandPoolEntry*>(vcl->GetThreadPoolOwner());
         std::lock_guard<std::mutex> lock(m_DeferredStagingMutex);
         if (threadPool && cb != VK_NULL_HANDLE)
         {
             m_DeferredRecycleCmdBuffers.push_back(
-                {threadPool, cb, QueueOrdinal(QueueType::Transfer), transferTimeline, signaledValue});
+                {threadPool, cb, QueueOrdinal(uploadQueue), uploadTimeline, signaledValue});
         }
         for (uint32_t i = 0; i < count; ++i)
         {
             if (staging[i].IsValid())
-                m_DeferredStagingBuffers.push_back({staging[i], transferTimeline, signaledValue});
+                m_DeferredStagingBuffers.push_back({staging[i], uploadTimeline, signaledValue});
         }
     }
-    vcl->OnSubmitted(transferTimeline, signaledValue);
+    vcl->OnSubmitted(uploadTimeline, signaledValue);
 
-    return GpuSyncToken{transferTimeline, signaledValue};
+    return GpuSyncToken{uploadTimeline, signaledValue};
 }
 
 std::unique_ptr<CommandList> VulkanDevice::CreateCommandList(QueueType queue)
