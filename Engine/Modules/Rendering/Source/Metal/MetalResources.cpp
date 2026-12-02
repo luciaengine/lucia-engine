@@ -436,7 +436,10 @@ TextureHandle MetalDevice::CreateTexture(const TextureDesc& desc)
     td->release();
     if (texture == nullptr)
     {
-        Logger::Log::Error("MetalDevice::CreateTexture: creation failed ({}x{})", desc.width, desc.height);
+        Logger::Log::Error(
+            "MetalDevice::CreateTexture: creation failed for '{}' ({}x{}, format={}, usage={}, {} bytes allocated)",
+            desc.debugName ? desc.debugName : "", desc.width, desc.height, ToString(format), desc.usage,
+            m_Device->currentAllocatedSize());
         return INVALID_TEXTURE_HANDLE;
     }
 
