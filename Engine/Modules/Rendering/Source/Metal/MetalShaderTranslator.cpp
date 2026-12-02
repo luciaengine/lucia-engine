@@ -550,7 +550,11 @@ bool SpirvFragmentMayReadTextures(const std::vector<uint8_t>& spirv)
     std::memcpy(words.data(), spirv.data(), spirv.size());
     try
     {
-        const spirv_cross::Compiler compiler(std::move(words));
+        spirv_cross::Compiler compiler(std::move(words));
+        const auto entries = compiler.get_entry_points_and_stages();
+        if (entries.empty())
+            return true;
+        compiler.set_entry_point(entries.front().name, spv::ExecutionModelFragment);
         const auto resources = compiler.get_shader_resources(compiler.get_active_interface_variables());
         return !resources.sampled_images.empty() || !resources.separate_images.empty() ||
                !resources.storage_images.empty() || !resources.subpass_inputs.empty();
