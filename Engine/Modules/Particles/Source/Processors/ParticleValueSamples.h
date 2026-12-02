@@ -28,15 +28,27 @@ ParticleValueSamples SampleParticleValues(ParticleProcessorContext& context, con
                                                  const Values& values)
 {
     ParticleValueSamples samples;
+    const bool sharedDriver = input.Driver == ParticleDriver::EmitterSpeed;
     bool needsInput = false;
+    bool needsSharedInput = false;
     for (const ParticleValue& value : values)
-        needsInput |= value.UsesCurve();
+    {
+        if (value.Mode == ParticleValueMode::Curve && sharedDriver)
+            needsSharedInput = true;
+        else
+            needsInput |= value.UsesCurve();
+    }
     const auto inputs = context.SampleInputs(input, needsInput, 0);
+    const float sharedInput = needsSharedInput ? RemapParticleInput(input, context.Emitter.Velocity.Length()) : 0.0f;
     for (uint32 index = 0; index < std::size(values) && index < 4; ++index)
     {
         const ParticleValue& value = values[index];
-        samples.IsUniform[index] = value.Mode == ParticleValueMode::Constant;
-        if (samples.IsUniform[index])
+        const bool sharedCurve = sharedDriver && value.Mode == ParticleValueMode::Curve;
+        samples.IsUniform[index] = sharedCurve || value.Mode == ParticleValueMode::Constant ||
+                                   (value.Mode == ParticleValueMode::Range && value.Minimum == value.Maximum);
+        if (sharedCurve)
+            samples.Uniform[index] = EvaluateParticleValue(value, sharedInput, 0.0f);
+        else if (samples.IsUniform[index])
             samples.Uniform[index] = value.Minimum;
         else
             samples.PerParticle[index] = context.SampleValue(value, inputs, 1 + index, 1 + index);
