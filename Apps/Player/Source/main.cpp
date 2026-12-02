@@ -135,14 +135,17 @@ std::optional<GameEngine::Video::VideoWriterOptions> ParseMovieOptions(int argc,
             if (i + 1 < argc && GameEngine::TryParsePlayerFrameRate(argv[++i], fps))
                 options.fps = fps;
             else
+            {
                 Logger::Log::Error("Player: {} requires a positive numeric FPS", arg);
+                return std::nullopt;
+            }
         }
         else if (arg == "--movie-codec")
         {
-            if (i + 1 >= argc)
+            if (i + 1 >= argc || std::string_view(argv[i + 1]).starts_with("--"))
             {
                 Logger::Log::Error("Player: --movie-codec requires a codec name");
-                continue;
+                return std::nullopt;
             }
             const std::string codecName(argv[++i]);
             const auto codec = GameEngine::Video::ParseVideoCodecName(codecName, GameEngine::Video::VideoCodec::Auto);
@@ -160,7 +163,10 @@ std::optional<GameEngine::Video::VideoWriterOptions> ParseMovieOptions(int argc,
             if (i + 1 < argc && GameEngine::TryParsePlayerUint64(argv[++i], bitrateKbps) && bitrateKbps > 0)
                 options.bitrateKbps = static_cast<uint32_t>(std::min<uint64_t>(bitrateKbps, 1000000ull));
             else
+            {
                 Logger::Log::Error("Player: --movie-bitrate requires a positive bitrate in Kbps");
+                return std::nullopt;
+            }
         }
         else if (arg == "--movie-width")
         {
@@ -168,7 +174,10 @@ std::optional<GameEngine::Video::VideoWriterOptions> ParseMovieOptions(int argc,
             if (i + 1 < argc && GameEngine::TryParsePlayerUint64(argv[++i], width) && width > 0)
                 options.width = static_cast<uint32_t>(std::min<uint64_t>(width, 16384ull));
             else
+            {
                 Logger::Log::Error("Player: --movie-width requires a positive pixel width");
+                return std::nullopt;
+            }
         }
         else if (arg == "--movie-height")
         {
@@ -176,7 +185,10 @@ std::optional<GameEngine::Video::VideoWriterOptions> ParseMovieOptions(int argc,
             if (i + 1 < argc && GameEngine::TryParsePlayerUint64(argv[++i], height) && height > 0)
                 options.height = static_cast<uint32_t>(std::min<uint64_t>(height, 16384ull));
             else
+            {
                 Logger::Log::Error("Player: --movie-height requires a positive pixel height");
+                return std::nullopt;
+            }
         }
         else if (arg == "--movie-audio")
         {
@@ -204,15 +216,20 @@ std::optional<GameEngine::Video::VideoWriterOptions> ParseMovieOptions(int argc,
         }
         else if (arg == "--movie-fade-color")
         {
-            if (i + 1 >= argc)
+            if (i + 1 >= argc || std::string_view(argv[i + 1]).starts_with("--"))
             {
                 Logger::Log::Error("Player: --movie-fade-color requires black or white");
-                continue;
+                return std::nullopt;
             }
             std::string color(argv[++i]);
             std::transform(color.begin(), color.end(), color.begin(), [](unsigned char c) {
                 return static_cast<char>(std::tolower(c));
             });
+            if (color != "black" && color != "white")
+            {
+                Logger::Log::Error("Player: --movie-fade-color requires black or white");
+                return std::nullopt;
+            }
             options.fadeColor = color == "white" ? GameEngine::Video::FadeColor::White : GameEngine::Video::FadeColor::Black;
         }
         else if (arg == "--movie-fade-duration")
@@ -221,7 +238,10 @@ std::optional<GameEngine::Video::VideoWriterOptions> ParseMovieOptions(int argc,
             if (i + 1 < argc && GameEngine::TryParsePlayerDouble(argv[++i], seconds) && seconds > 0.0)
                 options.fadeDurationSeconds = std::clamp(seconds, 0.01, 60.0);
             else
+            {
                 Logger::Log::Error("Player: --movie-fade-duration requires a positive duration in seconds");
+                return std::nullopt;
+            }
         }
         else if (arg == "--require-hardware-encoder")
         {
@@ -368,6 +388,8 @@ static int PlayerMainImpl(int argc, char** argv)
 
 #if GE_PLAYER_MOVIE_RECORDER
     auto movieOptions = ParseMovieOptions(argc, argv, runOptions->MoviePath);
+    if (!runOptions->MoviePath.empty() && !movieOptions)
+        return 1;
     if (movieOptions)
     {
         constexpr GameEngine::uint32 kMaxMovieWindowWidth = 1920;
