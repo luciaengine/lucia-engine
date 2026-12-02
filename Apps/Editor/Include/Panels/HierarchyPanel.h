@@ -255,6 +255,7 @@ private:
     bool m_IsMounted = false;
     bool m_RefreshOnMount = false;
     bool m_RestoreSceneUiOnRefresh = false;
+    std::optional<uint64> m_ScenePickResetGeneration;
     void QueueRefresh(bool restoreSceneUi = false);
     // Coalesces the Name-changed label rebuild, which deliberately bypasses m_RefreshQueued
     // (a queued label rebuild must never swallow a pending structure refresh). Update()'s

@@ -3481,6 +3481,7 @@ std::vector<ECS::EntityHandle> HierarchyPanel::ResolveRowActionTargets(
 void HierarchyPanel::SetWorld(ECS::World* world)
 {
     m_World = world;
+    m_ScenePickResetGeneration.reset();
     // Seed the poll baseline to the world we're about to rebuild against, so the first Update()
     // after a world swap doesn't spuriously rebuild an already-current provider. The change gate
     // needs the same seeding: version streams are per-World, so a gate carried across a swap
@@ -4265,6 +4266,11 @@ void HierarchyPanel::RestoreHierarchyUiFromSceneAfterSceneCommit()
 
     m_Tree->RefreshFromProvider();
 
+    const bool userPickedAfterOpen = m_ScenePickResetGeneration == m_World->GetLifecycleResetGeneration();
+    m_ScenePickResetGeneration.reset();
+    if (userPickedAfterOpen)
+        return;
+
     if (pending->Ui)
     {
         const auto& ordered = pending->Ui->selectionSceneEntityTagsOrdered;
@@ -5015,6 +5021,8 @@ void HierarchyPanel::SyncSelectionWithSceneViewPick(ECS::EntityHandle entity)
 
     if (entity.IsValid() && !m_World->IsValid(entity))
         return;
+    if (m_RestoreSceneUiOnRefresh)
+        m_ScenePickResetGeneration = m_World->GetLifecycleResetGeneration();
     // A generated entity has no row: the row of its nearest listed ancestor shows the pick.
     entity = HierarchyDataProvider::ListedSelfOrAncestor(*m_World, entity);
 
@@ -5066,6 +5074,8 @@ void HierarchyPanel::SelectEntities(const std::vector<ECS::EntityHandle>& entiti
 {
     if (!m_Provider || !m_Tree || !m_World || !m_Selection || entities.empty())
         return;
+    if (m_RestoreSceneUiOnRefresh)
+        m_ScenePickResetGeneration = m_World->GetLifecycleResetGeneration();
 
     // A hierarchy click is forwarded to the Scene View so its gizmos and transform tool stay
     // synchronized. The Scene View reports the resulting full selection back through this method;
