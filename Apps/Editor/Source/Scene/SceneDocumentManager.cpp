@@ -545,6 +545,13 @@ void SceneDocumentManager::StepScenePlacement(std::chrono::microseconds budget)
                           std::chrono::duration<double, std::milli>(completed->CpuTime).count());
         BeginSceneResolve(completed->DocumentPath, completed->Document, completed->OpenAsDirty,
                           activation.Degradation());
+
+        // The published scene no longer needs the parsed document or its placement table.
+        // Revoke the tracker registrations here while the session is still on the owner thread.
+        completed->Gate = {};
+        completed->Category = {};
+        EngineCore::GetInstance().GetJobSystem().Submit(
+            [retired = std::move(completed)]() mutable { retired.reset(); }, JobSystem::JobPriority::Background);
     }
 }
 
