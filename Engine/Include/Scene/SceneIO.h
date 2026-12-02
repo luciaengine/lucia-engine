@@ -398,6 +398,8 @@ SceneReadResult ReadSceneDocument(const std::filesystem::path& sceneFilePath, co
 // while the editor keeps the outgoing world live. Complete the read once with the resolver.
 struct SceneReadPreparation;
 std::shared_ptr<SceneReadPreparation> PrepareSceneDocumentRead(const std::filesystem::path& sceneFilePath);
+/// Check whether the root and includes still match the worker read before opening the scene.
+bool IsSceneReadPreparationCurrent(const SceneReadPreparation& preparation, const std::filesystem::path& path);
 SceneReadResult CompleteSceneDocumentRead(SceneReadPreparation& preparation, const SceneReadOptions& options = {});
 
 // Put a document's entities into the world, on the main thread. It reads no file and resolves no source
