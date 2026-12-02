@@ -8,6 +8,7 @@
 #include "Rendering/Core/QueryPool.h"
 #include "Types/StringId.h"
 #include <vulkan/vulkan.h>
+#include <array>
 #include <vector>
 #include <string>
 #include <chrono>
@@ -35,7 +36,8 @@ namespace Rendering {
      */
     class VulkanQueryPool : public IQueryPool {
     public:
-        VulkanQueryPool(VkDevice device, VkPhysicalDevice physicalDevice, const Config& config = {});
+        VulkanQueryPool(VkDevice device, VkPhysicalDevice physicalDevice, const std::array<uint32_t, 3>& queueFamilies,
+                        const Config& config);
         ~VulkanQueryPool() override;
 
         // Non-copyable, non-movable
@@ -64,11 +66,7 @@ namespace Rendering {
         }
         uint32_t GetTimestampUnitId(uint32_t) const override { return kInvalidTimestampUnit; }
         bool GetTimestampSpanTicks(uint32_t, uint32_t, uint64_t&) const override { return false; }
-        // Vulkan-specific raw-cmd-buffer variant used by the device's per-frame
-        // bracket (the present-transition cmd buffer doesn't go through a
-        // VulkanCommandList wrapper). Behaves identically to WriteTimestamp:
-        // claims a slot in the current frame's slice, records vkCmdWriteTimestamp,
-        // returns the query index (UINT32_MAX if the slot cap is hit).
+        // The frame-end command buffer belongs to the graphics queue.
         uint32_t WriteTimestampRaw(VkCommandBuffer cmd, const std::string& name = "");
         uint32_t BeginOcclusionQuery(CommandList* commandList, const std::string& name = "") override;
         void EndOcclusionQuery(CommandList* commandList, uint32_t queryIndex) override;
@@ -136,6 +134,9 @@ namespace Rendering {
 
         // Device properties
         double m_TimestampPeriod = 1.0;
+        // Indexed by IDevice::QueueType, including queues that share a family.
+        std::array<uint32_t, 3> m_QueueFamilies;
+        std::array<bool, 3> m_QueueTimestamps{};
         bool m_TimestampSupported = false;
         bool m_OcclusionSupported = false;
         bool m_PipelineStatsSupported = false;
@@ -147,6 +148,7 @@ namespace Rendering {
         bool CreateQueryPools();
         void DestroyQueryPools();
         bool CheckQuerySupport();
+        uint32_t RecordTimestamp(VkCommandBuffer commandBuffer, const std::string& name);
         void CollectResults(uint32_t frameIndex);
         void CollectPipelineStatsResults(uint32_t frameIndex);
         void ResetTimestampPoolSlice(uint32_t frameIndex);

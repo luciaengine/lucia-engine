@@ -891,7 +891,8 @@ bool VulkanDevice::CreateDeviceAndResources(const DeviceDesc& desc)
     // Enable dynamic rendering only if requested and supported.
     m_EnableDynamicRendering = desc.enableDynamicRendering && m_SupportsDynamicRendering;
 
-    m_QueryPool = std::make_unique<VulkanQueryPool>(m_Device, m_PhysicalDevice, queryConfig);
+    const std::array queueFamilies{GetGraphicsQueueFamilyIndex(), GetComputeQueueFamilyIndex(), GetTransferQueueFamilyIndex()};
+    m_QueryPool = std::make_unique<VulkanQueryPool>(m_Device, m_PhysicalDevice, queueFamilies, queryConfig);
     if (!m_QueryPool->Initialize())
     {
         Logger::Log::Error("Failed to initialize QueryPool");
