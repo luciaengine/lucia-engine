@@ -191,6 +191,54 @@ TEST_F(SceneLoaderScriptApiTest, AScriptPollsALoadToReadyAndRevealsItWhenTheGame
     EXPECT_TRUE(ScriptIsReadyToShow(load)) << "the operation stays readable after its load ends";
 }
 
+TEST_F(SceneLoaderScriptApiTest, CategorySnapshotIsAvailableOnlyForTheActiveLoad)
+{
+    auto& tracker = EngineCore::GetInstance().GetSceneLoadTracker();
+    auto category = tracker.RegisterCategory({.Id = "tests.scene-loading", .Label = "Test work"});
+    auto ticket = category.BeginWork(tracker.Intern("Pending test work"), 1.0);
+    ticket.Start();
+
+    ScriptOperation load = ScriptLoad("Scenes/A.scene", ScriptRevealPolicy::WhenGameReleases);
+    std::uint32_t count = 0;
+    ASSERT_EQ(Table().GetCategoryCount(&load, &count), GE_Result_Ok);
+    EXPECT_EQ(count, 0u);
+    ASSERT_TRUE(TickUntil([&load, &count]
+                          {
+                              EXPECT_EQ(Table().GetCategoryCount(&load, &count), GE_Result_Ok);
+                              return count != 0;
+                          }));
+
+    std::optional<std::uint32_t> rowIndex;
+    for (std::uint32_t index = 0; index < count; ++index)
+    {
+        char id[128]{};
+        int32_t length = 0;
+        ASSERT_EQ(Table().GetCategoryId(&load, index, id, sizeof(id), &length), GE_Result_Ok);
+        if (std::string_view(id, static_cast<std::size_t>(length)) == "tests.scene-loading")
+            rowIndex = index;
+    }
+    ASSERT_TRUE(rowIndex.has_value());
+    char label[128]{};
+    int32_t labelLength = 0;
+    ASSERT_EQ(Table().GetCategoryLabel(&load, *rowIndex, label, sizeof(label), &labelLength), GE_Result_Ok);
+    EXPECT_EQ(std::string_view(label, static_cast<std::size_t>(labelLength)), "Test work");
+    Loading::Script::SceneLoadCategoryStatus row{};
+    ASSERT_EQ(Table().GetCategoryStatus(&load, *rowIndex, &row), GE_Result_Ok);
+    EXPECT_EQ(row.Running, 1u);
+    EXPECT_EQ(row.Done, 0u);
+    EXPECT_NE(Table().GetCategoryStatus(&load, count, &row), GE_Result_Ok);
+    EXPECT_NE(LastScriptError().find("category index"), std::string::npos);
+
+    ticket.Complete();
+    ASSERT_TRUE(TickUntil([load] { return ScriptIsReadyToShow(load); }));
+    ASSERT_EQ(Table().GetCategoryCount(&load, &count), GE_Result_Ok);
+    EXPECT_GT(count, 0u);
+    ASSERT_EQ(Table().Reveal(&load), GE_Result_Ok);
+    ASSERT_TRUE(TickUntil([] { return !ScriptIsLoading(); }));
+    ASSERT_EQ(Table().GetCategoryCount(&load, &count), GE_Result_Ok);
+    EXPECT_EQ(count, 0u);
+}
+
 TEST_F(SceneLoaderScriptApiTest, AScriptLoadThatPausesWorldDrawingPausesTheCamerasUntilTheWorldDrawsAgain)
 {
     const ScriptOperation load = ScriptLoad("Scenes/Camera.scene", ScriptRevealPolicy::AtReady, true);
