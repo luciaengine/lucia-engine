@@ -178,7 +178,7 @@ class HierarchyDataProvider final : public TreeChangeTrackingProvider
     bool KeyLessAsc(const SortKey& a, const SortKey& b) const;
 
     // Decorate-sort one sibling list in place (Rebuild + rename escalation).
-    void SortGroup(std::vector<EntityHandle>& group);
+    void SortGroup(std::vector<EntityHandle>& group, bool sortByEntityId = false);
 
     // Insert e into a sorted sibling list at the position dictated by KeyLess (the same total
     // order SortGroup produces), so a sequence of inserts equals a full std::sort of the set.
@@ -203,12 +203,11 @@ class HierarchyDataProvider final : public TreeChangeTrackingProvider
 
     // (Re)build the child→parent position index from the current adjacency. Called at the end
     // of every full Rebuild so the incremental ops have correct bookkeeping to mutate.
-    void SeedParentKeyIndex();
 
     World* m_World = nullptr; // not owned
     std::vector<EntityHandle> m_Roots;
     std::unordered_map<uint32_t, std::vector<EntityHandle>> m_Children; // key = parent id
-    std::unordered_map<TreeId, std::string> m_Labels;
+    mutable std::unordered_map<TreeId, std::string> m_Labels;
 
     // Child key (Encode as uint32) → its sibling list key: kRootId for a root, else the parent's
     // TreeId. Doubles as the tracked-entity membership set for the identity diff and the O(1)

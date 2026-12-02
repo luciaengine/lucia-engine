@@ -2,10 +2,23 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace GameEngine
 {
+
+struct PlayerCMakeTemplateValues
+{
+    std::string_view GameName;
+    std::string_view SdkCMakeDir;
+    std::string_view DiscoveredSources;
+    std::string_view UserIncludeDirs;
+    std::string_view AppIconSection;
+};
+
+/// Expands the SDK Player CMake template. Values are literal text and can contain marker names.
+std::string ExpandPlayerCMakeTemplate(std::string_view source, const PlayerCMakeTemplateValues& values);
 
 /// The Editor's conventional custom Player source tree. Native gameplay sources
 /// elsewhere in Assets belong to the separately staged user module.

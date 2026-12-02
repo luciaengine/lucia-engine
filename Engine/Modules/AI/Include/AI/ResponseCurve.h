@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <span>
 
 namespace GameEngine::Math
@@ -39,9 +40,11 @@ public:
     /// `midpoint` is the center (Logistic, Logit) or the threshold (Step). Values clamp to [0, 1].
     static ResponseCurve FromPreset(CurvePreset preset, float32 shape, float32 midpoint);
 
-    /// The curve at x. x clamps to [0, 1].
+    /// The curve at x. x clamps to [0, 1]; a missing numeric input scores zero.
     float32 Evaluate(float32 x) const
     {
+        if (std::isnan(x))
+            return 0.0f;
         const float32 position = Math::Clamp01(x) * static_cast<float32>(kSampleCount - 1);
         const uint32 index = std::min(static_cast<uint32>(position), kSampleCount - 2);
         const float32 fraction = position - static_cast<float32>(index);

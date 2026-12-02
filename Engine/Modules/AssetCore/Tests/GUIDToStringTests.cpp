@@ -51,4 +51,35 @@ TEST(GUIDToString, MakesAtMostOneAllocationPerCall)
     EXPECT_LE(compactAllocations, 1u) << compact;
 }
 
+TEST(GUIDParse, RequiresEveryHexDigit)
+{
+    const String compact = FixedGuid().ToCompactString();
+    for (size_t i = 0; i < compact.size(); ++i)
+    {
+        String malformed = compact;
+        malformed[i] = 'Z';
+        EXPECT_TRUE(GUID(malformed).IsNull()) << i;
+    }
+    EXPECT_TRUE(GUID(compact.substr(1)).IsNull());
+    EXPECT_TRUE(GUID(compact + "0").IsNull());
+}
+
+TEST(GUIDParse, AcceptsExistingFormsWithoutAllocation)
+{
+    const GUID expected = FixedGuid();
+    for (const String& text : {expected.ToString(), expected.ToCompactString(),
+                               String("-0-01A2B3C4D5E6F708192A3B4C5D6E7FF--")})
+    {
+        GUID parsed;
+        std::uint64_t allocations;
+        {
+            Memory::AllocationCountScope scope(Memory::CountWindow::ThisThread);
+            parsed = GUID(text);
+            allocations = scope.Count();
+        }
+        EXPECT_EQ(parsed, expected);
+        EXPECT_EQ(allocations, 0u);
+    }
+}
+
 } // namespace

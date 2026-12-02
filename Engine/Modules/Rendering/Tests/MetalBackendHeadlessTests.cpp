@@ -3457,8 +3457,8 @@ TEST(MetalCommandList, DrawIndexedIndirectCountDrawsEachCountedRecordOnceAcrossL
         GTEST_SKIP() << "Metal backend unavailable";
     }
 
-    constexpr uint32_t kMaxDrawCount = 5000;
-    constexpr uint32_t kCounts[] = {2041u, 4500u, 7000u};
+    constexpr uint32_t kMaxDrawCount = 20000;
+    constexpr uint32_t kCounts[] = {2041u, 16417u, 25000u};
     constexpr uint32_t kPassCount = static_cast<uint32_t>(std::size(kCounts));
     constexpr uint32_t kHalfBytes = 2;
 

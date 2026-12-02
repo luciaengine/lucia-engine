@@ -210,3 +210,35 @@ TEST(CurveEvaluation, LogarithmicKeepsAFlatKeyFlat)
         (2.0f * kStepHours);
     EXPECT_NEAR(slope, 0.0f, 0.05f);
 }
+
+TEST(CurveEvaluation, LinearReturnsTheAuthoredValueAtAnInteriorKey)
+{
+    const std::vector<Math::CurveKey> keys = {Key(0.0f, 1e10f), Key(0.5f, 1.0f), Key(1.0f, 2.0f)};
+    EXPECT_EQ(Linear(keys, 0.5f), 1.0f);
+}
+
+TEST(CurveEvaluation, CyclicSamplingRepeatsBothTheKeySegmentsAndTheClosingGap)
+{
+    const std::vector<Math::CurveKey> keys = {Key(6.0f, 10.0f), Key(12.0f, 90.0f), Key(18.0f, 30.0f)};
+    for (float hour : {0.0f, 6.0f, 9.0f, 12.0f, 18.0f, 21.0f})
+    {
+        const float linear = Math::EvaluateCurveKeysWrapped(keys.data(), 3, hour, 24.0f);
+        const float logarithmic = Logarithmic(keys, hour, 24.0f);
+        for (int cycle : {-3, -1, 1, 4})
+        {
+            const float repeated = hour + 24.0f * cycle;
+            EXPECT_EQ(Math::EvaluateCurveKeysWrapped(keys.data(), 3, repeated, 24.0f), linear);
+            EXPECT_EQ(Logarithmic(keys, repeated, 24.0f), logarithmic);
+        }
+    }
+}
+
+TEST(CurveEvaluation, CoincidentKeysKeepTheirOrderAndStepKeepsItsLeftValue)
+{
+    const std::vector<Math::CurveKey> keys = {Key(0.0f, 4.0f, Math::CurveInterp::Step),
+                                              Key(1.0f, 8.0f), Key(1.0f, 16.0f), Key(2.0f, 16.0f)};
+    EXPECT_EQ(Linear(keys, 1.0f), 4.0f);
+    EXPECT_EQ(Logarithmic(keys, 1.0f), 4.0f);
+    EXPECT_EQ(Linear(keys, 1.5f), 16.0f);
+    EXPECT_EQ(Logarithmic(keys, 1.5f), 16.0f);
+}

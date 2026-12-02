@@ -87,3 +87,78 @@ TEST(RecordStoreTests, ClearSeenAreaRemovesUnrenewedRecordsInTheArea)
     store.ClearSeenArea(Mathematics::Vector3(20.0f, 0.0f, 0.0f), 10.0f, 9);
     EXPECT_EQ(store.GetCount(), 2u);
 }
+
+TEST(RecordStoreTests, CapacityReductionTakesEffectOnTheNextSighting)
+{
+    AI::RecordStore store;
+    for (uint32 id = 1; id <= 4; ++id)
+        store.Observe(At(id, 0), id);
+    store.Capacity = 2;
+    store.Observe(At(1, 0), 5);
+    EXPECT_EQ(store.GetCount(), 2u);
+    EXPECT_NE(store.Find(1), AI::RecordStore::kNoRecord);
+    EXPECT_NE(store.Find(4), AI::RecordStore::kNoRecord);
+    store.Capacity = 1;
+    store.Forget(6);
+    EXPECT_EQ(store.GetCount(), 1u);
+    EXPECT_NE(store.Find(1), AI::RecordStore::kNoRecord);
+    store.Capacity = 0;
+    store.Observe(At(6, 0), 6);
+    EXPECT_EQ(store.GetCount(), 0u);
+}
+
+TEST(RecordStoreTests, EvictionUsesElapsedTimeAcrossTickRollover)
+{
+    AI::RecordStore store;
+    store.Capacity = 2;
+    store.Observe(At(1, 0), UINT32_MAX);
+    store.Observe(At(2, 0), 0);
+    store.Observe(At(3, 0), 1);
+    EXPECT_EQ(store.Find(1), AI::RecordStore::kNoRecord);
+    EXPECT_NE(store.Find(2), AI::RecordStore::kNoRecord);
+}
+
+TEST(RecordStoreTests, SeenAreaRecognizesThePreviousTickAcrossRollover)
+{
+    AI::RecordStore store;
+    store.Observe(At(1, 0), UINT32_MAX);
+    store.Observe(At(2, 0), 0);
+    store.ClearSeenArea({}, 1.0f, 0);
+    EXPECT_EQ(store.Find(1), AI::RecordStore::kNoRecord);
+    EXPECT_NE(store.Find(2), AI::RecordStore::kNoRecord);
+}
+
+TEST(RecordStoreTests, NegativeSightRadiusDoesNotEraseRecords)
+{
+    AI::RecordStore store;
+    store.Observe(At(1, 1), 0);
+    store.ClearSeenArea({}, -2.0f, 1);
+    EXPECT_EQ(store.GetCount(), 1u);
+}
+
+TEST(RecordStoreTests, FiniteSightRadiusPreservesMoreDistantRecordsAtLargeScales)
+{
+    AI::RecordStore store;
+    store.Observe(At(1, 1e30f), 0);
+    store.Observe(At(2, 2e30f), 0);
+    store.ClearSeenArea({}, 1e30f, 1);
+    EXPECT_EQ(store.Find(1), AI::RecordStore::kNoRecord);
+    EXPECT_NE(store.Find(2), AI::RecordStore::kNoRecord);
+}
+
+TEST(RecordStoreTests, EmptyRestoreClearsTheIndexAndEveryColumn)
+{
+    AI::RecordStore store;
+    store.Observe(At(1, 2), 3);
+    store.Restore({});
+    EXPECT_TRUE(store.GetSubjects().empty());
+    EXPECT_TRUE(store.GetOwners().empty());
+    EXPECT_TRUE(store.GetKinds().empty());
+    EXPECT_TRUE(store.GetPositions().empty());
+    EXPECT_TRUE(store.GetStrengths().empty());
+    EXPECT_TRUE(store.GetValues0().empty());
+    EXPECT_TRUE(store.GetValues1().empty());
+    EXPECT_TRUE(store.GetFirstSeen().empty());
+    EXPECT_TRUE(store.GetLastSeen().empty());
+    EXPECT_EQ(store.Find(1), AI::RecordStore::kNoRecord);
+}

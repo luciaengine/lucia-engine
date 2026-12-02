@@ -10,63 +10,50 @@ namespace
 using Reading = ControllerMapping::Reading;
 using Source = ControllerMapping::Source;
 
-// A source's reading as a fraction of its range, 0 to 1: a button or a hat direction reads 0 or 1;
-// a full axis reads 0 at -1 and 1 at +1; a half axis reads 0 at the center and 1 at its end. An
-// inverted source reads the reverse.
-struct SourceReading
+bool ButtonDown(const Source& source, const Reading& reading)
 {
-    float Fraction = 0.0f;
-    bool Digital = false;
-};
+    return source.Index < reading.Buttons.size() && reading.Buttons[source.Index];
+}
 
-SourceReading ReadSource(const Source& source, const Reading& reading)
+float ReadFullAxis(const Source& source, const Reading& reading, float startValue, float endValue)
+{
+    if (source.Index >= reading.Axes.size())
+        return 0.0f;
+    const float raw = std::clamp(reading.Axes[source.Index], -1.0f, 1.0f);
+    const float directed = source.Inverted ? -raw : raw;
+    if (startValue == -1.0f && endValue == 1.0f)
+        return directed;
+    return startValue + (directed + 1.0f) * 0.5f * (endValue - startValue);
+}
+
+// A missing control or a released digital control leaves the destination at neutral.
+float ReadAxisRange(const Source& source, const Reading& reading, float startValue, float endValue)
 {
     switch (source.SourceKind)
     {
     case Source::Kind::Button:
-    {
-        const bool down = source.Index < reading.Buttons.size() && reading.Buttons[source.Index];
-        return {down ? 1.0f : 0.0f, true};
-    }
+        return ButtonDown(source, reading) ? endValue : 0.0f;
     case Source::Kind::Hat:
-    {
-        const bool down = source.Index < reading.Hats.size() && (reading.Hats[source.Index] & source.HatMask) != 0;
-        return {down ? 1.0f : 0.0f, true};
-    }
+        return source.Index < reading.Hats.size() && (reading.Hats[source.Index] & source.HatMask) != 0
+                   ? endValue
+                   : 0.0f;
     case Source::Kind::Axis:
     {
-        const bool present = source.Index < reading.Axes.size();
-        const float value = present ? std::clamp(reading.Axes[source.Index], -1.0f, 1.0f) : 0.0f;
         if (source.Range == Source::AxisRange::Full)
-            return {((source.Inverted ? -value : value) + 1.0f) * 0.5f, false};
-        // "~" reverses a half axis inside its own half; a value outside the half reads 0.
-        const float half = source.Range == Source::AxisRange::Positive ? value : -value;
-        if (!present || half < 0.0f)
-            return {};
-        return {source.Inverted ? 1.0f - half : half, false};
+            return ReadFullAxis(source, reading, startValue, endValue);
+        if (source.Index >= reading.Axes.size())
+            return 0.0f;
+        const float raw = std::clamp(reading.Axes[source.Index], -1.0f, 1.0f);
+        const float half = source.Range == Source::AxisRange::Positive ? raw : -raw;
+        if (half < 0.0f)
+            return startValue;
+        const float fraction = source.Inverted ? 1.0f - half : half;
+        return startValue + fraction * (endValue - startValue);
     }
     case Source::Kind::None:
-        break;
-    }
-    return {};
-}
-
-// A button is down past the middle of its source's range. A full axis at rest (the center) reads up.
-bool ReadButton(const Source& source, const Reading& reading)
-{
-    return source.SourceKind != Source::Kind::None && ReadSource(source, reading).Fraction > 0.5f;
-}
-
-// The source's reading mapped onto [restValue, endValue]. A released digital source reads 0, so a
-// button bound to a whole stick axis rests at the center.
-float ReadAxisRange(const Source& source, const Reading& reading, float restValue, float endValue)
-{
-    if (source.SourceKind == Source::Kind::None)
         return 0.0f;
-    const SourceReading value = ReadSource(source, reading);
-    if (value.Digital)
-        return value.Fraction * endValue;
-    return restValue + value.Fraction * (endValue - restValue);
+    }
+    return 0.0f;
 }
 
 bool IsTrigger(int axis)
@@ -85,19 +72,30 @@ void ControllerMapping::Apply(const Reading& reading, GamepadFrame::Slot& slot) 
 {
     slot.connected = true;
     for (int button = 0; button < kGamepadButtonCount; ++button)
-        slot.buttons[button] = ReadButton(Buttons[button], reading);
+    {
+        const Source& source = Buttons[button];
+        if (source.SourceKind == Source::Kind::Button)
+            slot.buttons[button] = ButtonDown(source, reading);
+        else
+            slot.buttons[button] = ReadAxisRange(source, reading, -1.0f, 1.0f) > 0.0f;
+    }
 
     for (int axis = 0; axis < kGamepadAxisCount; ++axis)
     {
         // A trigger reads 0 to 1; a stick reads -1 to 1.
         const float restValue = IsTrigger(axis) ? 0.0f : -1.0f;
         float value = 0.0f;
-        if (Axes[axis].SourceKind != Source::Kind::None)
-            value = ReadAxisRange(Axes[axis], reading, restValue, 1.0f);
+        const Source& source = Axes[axis];
+        if (source.SourceKind == Source::Kind::Axis && source.Range == Source::AxisRange::Full)
+            value = ReadFullAxis(source, reading, restValue, 1.0f);
+        else if (source.SourceKind != Source::Kind::None)
+            value = ReadAxisRange(source, reading, restValue, 1.0f);
         else
+        {
             value = ReadAxisRange(PositiveHalfAxes[axis], reading, 0.0f, 1.0f) +
                     ReadAxisRange(NegativeHalfAxes[axis], reading, 0.0f, -1.0f);
-        value = std::clamp(value, restValue, 1.0f);
+            value = std::clamp(value, restValue, 1.0f);
+        }
         // The database reads a stick +Y down; GamepadAxis reads it +Y up.
         slot.axes[axis] = IsStickY(axis) ? -value : value;
     }

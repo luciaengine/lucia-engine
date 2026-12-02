@@ -5,10 +5,12 @@
 // pipeline resource refs, material shader keywords — so one spelling of the
 // suggestion rule serves them all.
 
+#include "Types/InlineVector.h"
+
 #include <algorithm>
+#include <numeric>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace GameEngine
 {
@@ -21,29 +23,48 @@ inline constexpr size_t kNearestNameMaxDistance = 2;
 /// early-out keeps a long candidate list cheap.
 inline size_t LevenshteinCapped(std::string_view a, std::string_view b, size_t cap)
 {
-    const size_t n = a.size();
-    const size_t m = b.size();
-    if (std::max(n, m) - std::min(n, m) > cap)
+    if (a.size() < b.size())
+        std::swap(a, b);
+    if (a.size() - b.size() > cap)
         return cap + 1;
-    std::vector<size_t> prev(m + 1);
-    std::vector<size_t> cur(m + 1);
-    for (size_t j = 0; j <= m; ++j)
-        prev[j] = j;
-    for (size_t i = 1; i <= n; ++i)
+    if (cap == 0)
+        return a == b ? 0 : 1;
+
+    // Equal ends do not contribute to edit distance.
+    while (!b.empty() && a.front() == b.front())
     {
-        cur[0] = i;
-        size_t rowMin = cur[0];
-        for (size_t j = 1; j <= m; ++j)
+        a.remove_prefix(1);
+        b.remove_prefix(1);
+    }
+    while (!b.empty() && a.back() == b.back())
+    {
+        a.remove_suffix(1);
+        b.remove_suffix(1);
+    }
+    if (b.empty() || a.size() == 1)
+        return a.size();
+
+    // Keep the shorter name on the row. Each cell replaces the one directly above it.
+    InlineVector<size_t, 32> row;
+    row.Resize(b.size() + 1, 0);
+    std::iota(row.begin(), row.end(), size_t{0});
+    for (size_t i = 1; i <= a.size(); ++i)
+    {
+        size_t diagonal = row[0];
+        row[0] = i;
+        size_t rowMin = i;
+        for (size_t j = 1; j <= b.size(); ++j)
         {
-            const size_t cost = (a[i - 1] == b[j - 1]) ? 0u : 1u;
-            cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost});
-            rowMin = std::min(rowMin, cur[j]);
+            const size_t above = row[j];
+            const size_t cost = a[i - 1] == b[j - 1] ? 0u : 1u;
+            row[j] = std::min({above + 1, row[j - 1] + 1, diagonal + cost});
+            rowMin = std::min(rowMin, row[j]);
+            diagonal = above;
         }
         if (rowMin > cap)
             return cap + 1;
-        std::swap(prev, cur);
     }
-    return prev[m] > cap ? cap + 1 : prev[m];
+    return row[b.size()] > cap ? cap + 1 : row[b.size()];
 }
 
 /// The candidate closest to `target` within `maxDistance`, or an empty string
