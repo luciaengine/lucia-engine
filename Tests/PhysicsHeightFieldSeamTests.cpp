@@ -395,6 +395,74 @@ TEST_F(PhysicsHeightFieldSeamTests, ASphereJustPastEachBorderRestsOnTheRidgeThat
             << "sphere " << index << " fell off its border";
 }
 
+TEST_F(PhysicsHeightFieldSeamTests, QueriesIgnoreAnApronPastTheOwnedPage)
+{
+    AddPage(0.0f, 0.0f, Apron::FromSurface);
+    world->OptimizeBroadphase();
+
+    RayCastQuery ray;
+    ray.origin = {kSeam + 0.5f, kGround + 5.0f, 30.0f};
+    ray.direction = {0.0f, -1.0f, 0.0f};
+    ray.maxDistance = 10.0f;
+    RayCastResult closest;
+    std::vector<RayCastResult> all;
+    EXPECT_FALSE(world->RayCast(ray, closest));
+    EXPECT_FALSE(world->RayCastAll(ray, all));
+
+    BoxOverlapQuery box;
+    box.center = {ray.origin.X, kGround + 0.05f, ray.origin.Z};
+    box.halfExtents = {0.1f, 0.1f, 0.1f};
+    std::vector<OverlapResult> overlaps;
+    EXPECT_FALSE(world->BoxOverlap(box, overlaps));
+
+    ray.origin.X = kSeam - 0.5f;
+    box.center.X = ray.origin.X;
+    ASSERT_TRUE(world->RayCast(ray, closest));
+    EXPECT_EQ(closest.body, lastPage);
+    ASSERT_TRUE(world->RayCastAll(ray, all));
+    ASSERT_EQ(all.size(), 1u);
+    EXPECT_EQ(all.front().body, lastPage);
+    ASSERT_TRUE(world->BoxOverlap(box, overlaps));
+    ASSERT_EQ(overlaps.size(), 1u);
+    EXPECT_EQ(overlaps.front().body, lastPage);
+}
+
+TEST_F(PhysicsHeightFieldSeamTests, AKinematicCharacterFallsPastAnApronWithoutANeighbor)
+{
+    AddPage(0.0f, 0.0f, Apron::FromSurface);
+    world->OptimizeBroadphase();
+
+    CharacterSettings settings;
+    settings.motor = CharacterMotor::Kinematic;
+    settings.layer = Layers::Kinematic;
+    settings.radius = 0.4f;
+    settings.height = 1.8f;
+    settings.position = {kSeam + 0.65f, kGround + 0.1f, 30.0f};
+    const CharacterHandle character = world->CreateCharacter(settings);
+    ASSERT_TRUE(character.IsValid());
+    constexpr int kFrames = 30;
+    for (int frame = 0; frame < kFrames; ++frame)
+        world->Step(kDt, 1);
+
+    EXPECT_FALSE(world->IsCharacterGrounded(character));
+    EXPECT_LT(world->GetCharacterTransform(character).position.Y, kGround - 0.5f);
+}
+
+TEST_F(PhysicsHeightFieldSeamTests, AContinuousBodyFallsPastAnApronWithoutANeighbor)
+{
+    AddPage(0.0f, 0.0f, Apron::FromSurface);
+    world->OptimizeBroadphase();
+
+    // The center is more than one sphere radius beyond the owned page.
+    constexpr float32 kPastThePage = 0.65f;
+    constexpr float32 kFallSpeed = 60.0f;
+    const BodyHandle body = AddBody(BodyShape::Sphere, kSeam + kPastThePage, 30.0f,
+                                    {0.0f, -kFallSpeed, 0.0f}, 0.35f, true);
+    world->Step(kDt, 1);
+    EXPECT_LT(world->GetBodyTransform(body).position.Y, kGround);
+    EXPECT_LT(world->GetLinearVelocity(body).y, -kFallSpeed);
+}
+
 // A region update with a new apron changes a built page in place: its -X border is a ledge, then a seam.
 TEST_F(PhysicsHeightFieldSeamTests, ANewApronOnABuiltPageTurnsItsLedgeIntoASeam)
 {
@@ -413,6 +481,29 @@ TEST_F(PhysicsHeightFieldSeamTests, ANewApronOnABuiltPageTurnsItsLedgeIntoASeam)
     for (int frame = 0; frame < 60; ++frame)
         world->Step(kDt, 1);
     EXPECT_NEAR(world->GetLinearVelocity(pastTheSeam).x, 0.0f, 0.01f) << "the seam border touched the sphere";
+}
+
+TEST_F(PhysicsHeightFieldSeamTests, ARegionUpdateCannotWriteOutsideThePageGrid)
+{
+    AddPage(0.0f, 0.0f, Apron::Holes);
+    const std::vector<float32> holes(HeightFieldApronSize(kPageSamples), kHeightFieldNoCollision);
+    const std::vector<float32> flat(HeightFieldApronSize(kPageSamples), kGround);
+    EXPECT_FALSE(world->UpdateHeightFieldRegion(lastPage, lastPageShape, lastPageSamples.data(), kPageSamples,
+                                                kPageSamples, 0u, 1u, 1u, holes));
+    EXPECT_FALSE(world->UpdateHeightFieldRegion(lastPage, lastPageShape, lastPageSamples.data(), kPageSamples,
+                                                0u, kPageSamples, 1u, 1u, flat));
+    EXPECT_FALSE(world->UpdateHeightFieldRegion(lastPage, lastPageShape, lastPageSamples.data(), kPageSamples - 1u,
+                                                0u, 0u, 1u, 1u, {}));
+}
+
+TEST_F(PhysicsHeightFieldSeamTests, ARegionUpdateCannotMoveAnotherPage)
+{
+    AddPage(0.0f, 0.0f, Apron::Holes);
+    const BodyHandle firstPage = lastPage;
+    AddPage(kSeam, 0.0f, Apron::Holes);
+    const std::vector<float32> holes(HeightFieldApronSize(kPageSamples), kHeightFieldNoCollision);
+    EXPECT_FALSE(world->UpdateHeightFieldRegion(firstPage, lastPageShape, lastPageSamples.data(), kPageSamples,
+                                                0u, 0u, 1u, 1u, holes));
 }
 
 // A page with an apron has one more cell on each side inside the backend. A region update of one
