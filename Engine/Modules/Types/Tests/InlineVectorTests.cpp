@@ -1,6 +1,7 @@
 #include "Types/InlineVector.h"
 
 #include "Memory/AllocationCountScope.h"
+#include "Memory/Testing/ScopedAllocationFault.h"
 
 #include <gtest/gtest.h>
 
@@ -313,3 +314,49 @@ TEST(InlineVectorDeathTest, ACopyOfAMovedFromVectorIsStillMovedFrom)
         "InlineVector read after it was moved from");
 }
 #endif
+
+TEST(InlineVectorTests, CopiesArrayElementsAcrossInlineAndHeapGrowth)
+{
+    InlineVector<int[2], 1> values;
+    const int first[2] = {3, 5};
+    values.PushBack(first);
+    values.PushBack(values[0]);
+    values.Resize(9, values[1]);
+    ASSERT_EQ(values.Size(), 9u);
+    for (const auto& pair : values)
+    {
+        EXPECT_EQ(pair[0], 3);
+        EXPECT_EQ(pair[1], 5);
+    }
+}
+
+TEST(InlineVectorTests, GeometricCapacityRespectsSmallLimits)
+{
+    EXPECT_EQ(GameEngine::NextGeometricCapacity(0, 0), 0u);
+    EXPECT_EQ(GameEngine::NextGeometricCapacity(1, 3), 3u);
+}
+
+TEST(InlineVectorTests, RejectsCapacityThatCannotFitInBytes)
+{
+    InlineVector<std::uint64_t, 1> values;
+    values.PushBack(42);
+    EXPECT_THROW(values.Reserve(SIZE_MAX / sizeof(std::uint64_t) + 1), std::length_error);
+    ASSERT_EQ(values.Size(), 1u);
+    EXPECT_EQ(values[0], 42u);
+}
+
+TEST(InlineVectorTests, FailedCopyAssignmentPreservesTheDestination)
+{
+    InlineVector<int, 1> source;
+    source.Resize(3, 5);
+    InlineVector<int, 1> destination;
+    destination.PushBack(7);
+    {
+        GameEngine::Memory::Testing::ScopedAllocationFault fault{
+            3 * sizeof(int), 1, GameEngine::Memory::Testing::FaultRepeat::Once};
+        EXPECT_THROW(destination = source, std::bad_alloc);
+        EXPECT_TRUE(fault.Fired());
+    }
+    ASSERT_EQ(destination.Size(), 1u);
+    EXPECT_EQ(destination[0], 7);
+}
