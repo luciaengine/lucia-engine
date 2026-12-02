@@ -22,7 +22,7 @@ namespace Rendering
 /// VkQueue is an externally-synchronised parameter to every call that takes it, and the values
 /// one queue signals on a timeline semaphore must strictly increase. Both properties belong to
 /// the queue the work actually runs on, and this device's roles do not map one-to-one onto
-/// queues: presentation always resolves to the graphics queue, the compute and transfer roles
+/// queues: presentation can share the graphics queue, the compute and transfer roles
 /// resolve to a single shared family whenever that family is the most dedicated candidate for
 /// both, and either role falls back to graphics when no dedicated family exists. Keyed on
 /// QueueType, every one of those aliases would run concurrently under separate locks against

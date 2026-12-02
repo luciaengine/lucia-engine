@@ -2475,7 +2475,7 @@ bool VulkanDevice::SelectPhysicalDevice()
                   "Queue-family sentinels must agree");
     const QueueFamilySelection selection = SelectQueueFamilies(queueFamilies);
     m_GraphicsQueueFamily = selection.Graphics;
-    m_PresentQueueFamily = selection.Graphics; // Presentation is assumed to follow graphics.
+    m_PresentQueueFamily = m_UseSwapchain ? selection.Present : selection.Graphics;
     m_ComputeQueueFamily = selection.Compute;
     m_TransferQueueFamily = selection.Transfer;
 
@@ -13050,11 +13050,8 @@ bool VulkanDevice::PresentImage(uint32_t imageIndex)
     presentInfo.pImageIndices = &imageIndex;
     presentInfo.pResults = nullptr;
 
-    // The present queue always resolves to the graphics family (see SelectPhysicalDevice), so
-    // m_PresentQueue IS the graphics VkQueue. vkQueuePresentKHR takes that externally-
-    // synchronised handle exactly as vkQueueSubmit does, so presentation and the marker submit
-    // that follows it both run under the graphics queue lock — and under one acquisition, so
-    // no other thread's submit can interleave between the present and its completion marker.
+    // Serialize presentation and its completion marker with graphics submissions.
+    // The two roles can share one externally synchronized VkQueue.
     QueueSubmitContext& presentContext = SubmitContextFor(QueueType::Graphics);
     const auto t0 = std::chrono::high_resolution_clock::now();
     VkResult result = presentContext.WithQueueLocked([&] {

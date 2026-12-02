@@ -70,12 +70,20 @@ QueueFamilySelection SelectQueueFamilies(std::span<const VkQueueFamilyProperties
 
     for (uint32_t i = 0; i < families.size(); ++i)
     {
-        if ((families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0)
+        const VkQueueFlags flags = families[i].queueFlags;
+        if ((flags & VK_QUEUE_GRAPHICS_BIT) == 0)
+            continue;
+        if (selection.Present == QueueFamilySelection::kInvalidQueueFamily)
+            selection.Present = i;
+        if ((flags & VK_QUEUE_COMPUTE_BIT) != 0)
         {
             selection.Graphics = i;
             break;
         }
     }
+
+    if (selection.Graphics == QueueFamilySelection::kInvalidQueueFamily)
+        selection.Graphics = selection.Present;
 
     selection.Compute = SelectMostDedicated(families, VK_QUEUE_COMPUTE_BIT);
     selection.Transfer = SelectMostDedicated(families, VK_QUEUE_TRANSFER_BIT);
