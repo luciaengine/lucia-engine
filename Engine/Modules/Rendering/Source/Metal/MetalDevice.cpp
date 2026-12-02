@@ -993,19 +993,38 @@ IDevice::GpuSyncToken MetalDevice::SubmitTextureUploads(const TextureUploadReque
     {
         return {};
     }
-    if (!m_UploadSemaphore.IsValid())
+    struct UploadRegion
     {
-        m_UploadSemaphore = CreateTimelineSemaphore(0);
-        if (!m_UploadSemaphore.IsValid())
-        {
-            return {};
-        }
-    }
-
+        NS::SharedPtr<MTL::Texture> Destination;
+        TightCopyRows Rows;
+        size_t Offset;
+    };
+    std::vector<UploadRegion> regions;
+    regions.reserve(count);
     size_t totalBytes = 0;
-    for (uint32_t i = 0; i < count; ++i)
     {
-        totalBytes += requests[i].RowPitchBytes * requests[i].Height;
+        std::lock_guard lock(m_ResourceMutex);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const TextureUploadRequest& req = requests[i];
+            const MetalTexture* tex = m_Textures.Get(ToGeneric(req.Texture));
+            if (!tex || !tex->texture || !req.Pixels || !req.Width || !req.Height ||
+                req.MipLevel >= tex->mipLevels || req.ArrayLayer >= tex->arrayLayers ||
+                req.Width > std::max(1u, tex->width >> req.MipLevel) ||
+                req.Height > std::max(1u, tex->height >> req.MipLevel))
+                return {};
+            const TightCopyRows rows = ComputeTightCopyRows(tex->format, req.Width, req.Height);
+            if (!rows.ByteCount(req.RowPitchBytes))
+                return {};
+            const size_t alignment = std::max(BytesPerBlock(tex->format), BytesPerPixel(tex->format));
+            const size_t padding = (alignment - totalBytes % alignment) % alignment;
+            const size_t bytes = rows.ByteCount();
+            if (padding > SIZE_MAX - totalBytes || bytes > SIZE_MAX - totalBytes - padding)
+                return {};
+            totalBytes += padding;
+            regions.push_back({NS::RetainPtr(tex->texture), rows, totalBytes});
+            totalBytes += bytes;
+        }
     }
     MTL::Buffer* staging = m_Device->newBuffer(totalBytes, MTL::ResourceStorageModeShared);
     if (staging == nullptr)
@@ -1014,7 +1033,6 @@ IDevice::GpuSyncToken MetalDevice::SubmitTextureUploads(const TextureUploadReque
     }
 
     uint8_t* dst = static_cast<uint8_t*>(staging->contents());
-    size_t offset = 0;
     MTL::CommandBuffer* cb = m_TransferQueue->commandBuffer();
     MTL::BlitCommandEncoder* blit = cb != nullptr ? cb->blitCommandEncoder() : nullptr;
     if (blit == nullptr)
@@ -1025,20 +1043,31 @@ IDevice::GpuSyncToken MetalDevice::SubmitTextureUploads(const TextureUploadReque
     for (uint32_t i = 0; i < count; ++i)
     {
         const TextureUploadRequest& req = requests[i];
-        const size_t bytes = req.RowPitchBytes * req.Height;
-        std::memcpy(dst + offset, req.Pixels, bytes);
-
-        MetalTexture* tex = GetMetalTexture(req.Texture);
-        if (tex != nullptr && tex->texture != nullptr)
+        const UploadRegion& region = regions[i];
+        const TightCopyRows& rows = region.Rows;
+        if (!req.RowPitchBytes || req.RowPitchBytes == rows.RowBytes)
+            std::memcpy(dst + region.Offset, req.Pixels, rows.ByteCount());
+        else
         {
-            blit->copyFromBuffer(staging, offset, req.RowPitchBytes, 0,
-                                 MTL::Size(req.Width, req.Height, 1), tex->texture, req.ArrayLayer,
-                                 req.MipLevel, MTL::Origin(0, 0, 0));
+            const auto* source = static_cast<const uint8_t*>(req.Pixels);
+            for (size_t row = 0; row < rows.RowCount; ++row)
+                std::memcpy(dst + region.Offset + row * rows.RowBytes, source + row * req.RowPitchBytes, rows.RowBytes);
         }
-        offset += bytes;
+        blit->copyFromBuffer(staging, region.Offset, rows.RowBytes, 0,
+                             MTL::Size(req.Width, req.Height, 1), region.Destination.get(), req.ArrayLayer,
+                             req.MipLevel, MTL::Origin(0, 0, 0));
     }
     blit->endEncoding();
 
+    // Assign the timeline value and enqueue in the same order across upload workers.
+    std::lock_guard submitLock(m_UploadSubmitMutex);
+    if (!m_UploadSemaphore.IsValid())
+        m_UploadSemaphore = CreateTimelineSemaphore(0);
+    if (!m_UploadSemaphore.IsValid())
+    {
+        staging->release();
+        return {};
+    }
     const uint64_t value = ++m_UploadCounter;
     {
         std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);

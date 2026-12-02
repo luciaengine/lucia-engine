@@ -153,10 +153,7 @@ size_t ComputeVulkanUploadByteCount(TextureFormat format, uint32_t width, uint32
     BufferCopyRows rows{};
     if (!ResolveBufferCopyRows(format, width, height, rowPitch, rows))
         return 0;
-    const size_t precedingRows = rows.Tight.RowCount - 1;
-    if (precedingRows > (SIZE_MAX - rows.Tight.RowBytes) / rows.Pitch)
-        return 0;
-    return precedingRows * rows.Pitch + rows.Tight.RowBytes;
+    return rows.Tight.ByteCount(rows.Pitch);
 }
 
 VulkanCommandList::VulkanCommandList(VulkanDevice* device, IDevice::QueueType queue, VkCommandBuffer commandBuffer, VkCommandPool commandPool)
