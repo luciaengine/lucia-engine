@@ -1,6 +1,6 @@
 #include "Vulkan/VulkanCommandList.h"
-#include <gtest/gtest.h>
 #include <vector>
+#include <gtest/gtest.h>
 
 namespace GameEngine::Rendering
 {
@@ -14,40 +14,40 @@ struct Draw
     bool operator==(const Draw&) const = default;
 };
 
-thread_local std::vector<Draw> recorded;
+thread_local std::vector<Draw> s_RecordedDraws;
 
 VKAPI_ATTR void VKAPI_CALL CaptureDraw(VkCommandBuffer, VkBuffer, VkDeviceSize offset, uint32_t count, uint32_t stride)
 {
-    recorded.push_back({offset, count, stride});
+    s_RecordedDraws.push_back({offset, count, stride});
 }
 
 TEST(VulkanIndirectDraw, SingleDrawDevicePreservesPaddedOffsetsAboveFourGiB)
 {
-    constexpr VkDeviceSize offset = VkDeviceSize{1} << 32;
-    recorded.clear();
-    RecordIndirectDraws(CaptureDraw, VK_NULL_HANDLE, VK_NULL_HANDLE, offset, 3, 32, 1);
-    EXPECT_EQ(recorded, (std::vector<Draw>{{offset, 1, 32}, {offset + 32, 1, 32}, {offset + 64, 1, 32}}));
+    constexpr VkDeviceSize kBaseOffset = VkDeviceSize{1} << 32;
+    s_RecordedDraws.clear();
+    RecordIndirectDraws(CaptureDraw, VK_NULL_HANDLE, VK_NULL_HANDLE, kBaseOffset, 3, 32, 1);
+    EXPECT_EQ(s_RecordedDraws, (std::vector<Draw>{{kBaseOffset, 1, 32}, {kBaseOffset + 32, 1, 32}, {kBaseOffset + 64, 1, 32}}));
 }
 
 TEST(VulkanIndirectDraw, BatchesUpToTheDeviceLimit)
 {
-    recorded.clear();
+    s_RecordedDraws.clear();
     RecordIndirectDraws(CaptureDraw, VK_NULL_HANDLE, VK_NULL_HANDLE, 16, 5, 20, 3);
-    EXPECT_EQ(recorded, (std::vector<Draw>{{16, 3, 20}, {76, 2, 20}}));
+    EXPECT_EQ(s_RecordedDraws, (std::vector<Draw>{{16, 3, 20}, {76, 2, 20}}));
 }
 
 TEST(VulkanIndirectDraw, SupportedBatchRemainsOneCommand)
 {
-    recorded.clear();
+    s_RecordedDraws.clear();
     RecordIndirectDraws(CaptureDraw, VK_NULL_HANDLE, VK_NULL_HANDLE, 0, 5, 16, 8);
-    EXPECT_EQ(recorded, (std::vector<Draw>{{0, 5, 16}}));
+    EXPECT_EQ(s_RecordedDraws, (std::vector<Draw>{{0, 5, 16}}));
 }
 
 TEST(VulkanIndirectDraw, EmptyRangeRecordsNothing)
 {
-    recorded.clear();
+    s_RecordedDraws.clear();
     RecordIndirectDraws(CaptureDraw, VK_NULL_HANDLE, VK_NULL_HANDLE, 0, 0, 16, 1);
-    EXPECT_TRUE(recorded.empty());
+    EXPECT_TRUE(s_RecordedDraws.empty());
 }
 } // namespace
 } // namespace GameEngine::Rendering
