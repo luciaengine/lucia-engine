@@ -218,7 +218,7 @@ void MetalQueryPool::ResolveSlice(uint32_t frameIndex)
     {
         return;
     }
-    const auto* samples = static_cast<const MTL::CounterResultTimestamp*>(data->mutableBytes());
+    const auto* samples = static_cast<const MTL::CounterResultTimestamp*>(data->bytes());
     slice.cachedValues.assign(slice.queryCount, 0);
     slice.cachedUnits.assign(slice.queryCount, kInvalidIndex);
     slice.cachedSlots.assign(slice.queryCount, kInvalidIndex);
