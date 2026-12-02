@@ -2,7 +2,9 @@
 
 #include <gtest/gtest.h>
 
-#include <deque>
+#include <algorithm>
+#include <cstddef>
+#include <vector>
 
 using GameEngine::Memory::BlockReuseResource;
 
@@ -33,23 +35,25 @@ TEST(BlockReuseResourceTests, BlockOfAnotherSizeOrAlignmentIsNotReused)
     resource.deallocate(otherAlignment, 256, 64);
 }
 
-TEST(BlockReuseResourceTests, DequeReusesItsBlocksAcrossBatches)
+TEST(BlockReuseResourceTests, EveryReturnedBlockIsHandedOutAgain)
 {
-    constexpr int kBatchSize = 4096;
+    constexpr std::size_t kBlockCount = 64;
+    constexpr std::size_t kBlockBytes = 4096;
+    constexpr std::size_t kBlockAlignment = 16;
     BlockReuseResource resource;
-    std::pmr::deque<int> queue(&resource);
-    for (int value = 0; value < kBatchSize; ++value)
-        queue.push_back(value);
-    const int* firstBatchFront = &queue.front();
-    while (!queue.empty())
-        queue.pop_front();
-    queue.shrink_to_fit();
+    std::vector<void*> firstBatch;
+    for (std::size_t index = 0; index < kBlockCount; ++index)
+        firstBatch.push_back(resource.allocate(kBlockBytes, kBlockAlignment));
+    for (void* block : firstBatch)
+        resource.deallocate(block, kBlockBytes, kBlockAlignment);
 
-    for (int value = 0; value < kBatchSize; ++value)
-        queue.push_back(value);
+    std::vector<void*> secondBatch;
+    for (std::size_t index = 0; index < kBlockCount; ++index)
+        secondBatch.push_back(resource.allocate(kBlockBytes, kBlockAlignment));
 
-    bool reusedFirstBlock = false;
-    for (const int& value : queue)
-        reusedFirstBlock = reusedFirstBlock || (&value == firstBatchFront);
-    EXPECT_TRUE(reusedFirstBlock);
+    std::sort(firstBatch.begin(), firstBatch.end());
+    std::sort(secondBatch.begin(), secondBatch.end());
+    EXPECT_EQ(firstBatch, secondBatch);
+    for (void* block : secondBatch)
+        resource.deallocate(block, kBlockBytes, kBlockAlignment);
 }
