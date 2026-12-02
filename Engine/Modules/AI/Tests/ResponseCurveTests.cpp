@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <limits>
 
 using namespace GameEngine;
 
@@ -57,4 +58,10 @@ TEST(ResponseCurveTests, InputClampsToTheUnitRange)
     const AI::ResponseCurve linear = AI::ResponseCurve::FromPreset(AI::CurvePreset::Linear, 1.0f, 0.5f);
     EXPECT_FLOAT_EQ(linear.Evaluate(-3.0f), 0.0f);
     EXPECT_FLOAT_EQ(linear.Evaluate(7.0f), 1.0f);
+}
+
+TEST(ResponseCurveTests, MissingNumericInputContributesNoUtility)
+{
+    const AI::ResponseCurve curve = AI::ResponseCurve::FromPreset(AI::CurvePreset::Logistic, 1.0f, 0.5f);
+    EXPECT_EQ(curve.Evaluate(std::numeric_limits<float>::quiet_NaN()), 0.0f);
 }
