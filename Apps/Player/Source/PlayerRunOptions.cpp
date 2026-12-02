@@ -2,7 +2,10 @@
 
 #include "Logger/Logger.h"
 
-#include <cstdlib>
+#include "Types/ParseNumber.h"
+
+#include <cctype>
+#include <limits>
 #include <string_view>
 
 namespace GameEngine
@@ -92,23 +95,29 @@ bool TryParsePlayerDouble(const char* text, double& out)
 {
     if (!text)
         return false;
-    char* end = nullptr;
-    const double value = std::strtod(text, &end);
-    if (end == text || (end && *end != '\0'))
+    const std::string_view token(text);
+    return !token.empty() && !std::isspace(static_cast<unsigned char>(token.back())) &&
+           ParseStrictDecimal(token, out);
+}
+
+bool TryParsePlayerFrameRate(const char* text, double& out)
+{
+    double fps = 0.0;
+    if (!TryParsePlayerDouble(text, fps) || fps <= 0.0)
         return false;
-    out = value;
+    const double step = 1.0 / fps;
+    if (step > std::numeric_limits<float>::max() || static_cast<float>(step) == 0.0f)
+        return false;
+    out = fps;
     return true;
 }
 
 bool TryParsePlayerUint64(const char* text, uint64_t& out)
 {
-    if (!text || text[0] == '-')
+    const auto value = text ? ParseUnsigned(text) : std::nullopt;
+    if (!value)
         return false;
-    char* end = nullptr;
-    const auto value = std::strtoull(text, &end, 10);
-    if (end == text || (end && *end != '\0'))
-        return false;
-    out = static_cast<uint64_t>(value);
+    out = *value;
     return true;
 }
 
@@ -139,7 +148,7 @@ std::optional<PlayerRunOptions> ParsePlayerRunOptions(int argc, const char* cons
         return options;
     }
 
-    if (present && (!TryParsePlayerDouble(fixedFps, options.HeadlessFps) || options.HeadlessFps <= 0.0))
+    if (present && !TryParsePlayerFrameRate(fixedFps, options.HeadlessFps))
     {
         Logger::Log::Error("Player: --fixed-fps requires a positive numeric rate, for example --fixed-fps 60");
         return std::nullopt;

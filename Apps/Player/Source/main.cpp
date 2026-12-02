@@ -163,7 +163,7 @@ std::optional<GameEngine::Video::VideoWriterOptions> ParseMovieOptions(int argc,
         else if (arg == "--movie-fps" || arg == "--fixed-fps")
         {
             double fps = 0.0;
-            if (i + 1 < argc && GameEngine::TryParsePlayerDouble(argv[++i], fps) && fps > 0.0)
+            if (i + 1 < argc && GameEngine::TryParsePlayerFrameRate(argv[++i], fps))
                 options.fps = fps;
             else
                 Logger::Log::Error("Player: {} requires a positive numeric FPS", arg);
