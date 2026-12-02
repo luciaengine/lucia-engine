@@ -1413,6 +1413,19 @@ void VulkanCommandList::DrawMeshTasksIndirect(BufferHandle argsBuffer, size_t ar
     dispatch(m_CommandBuffer, buffer, argsOffsetBytes, 1, sizeof(VkDrawMeshTasksIndirectCommandEXT));
 }
 
+void RecordIndirectDraws(PFN_vkCmdDrawIndirect record, VkCommandBuffer commands, VkBuffer arguments,
+                         VkDeviceSize offset, uint32_t count, uint32_t stride, uint32_t batchLimit)
+{
+    assert(batchLimit > 0);
+    while (count > 0)
+    {
+        const uint32_t batchCount = std::min(count, batchLimit);
+        record(commands, arguments, offset, batchCount, stride);
+        offset += static_cast<VkDeviceSize>(batchCount) * stride;
+        count -= batchCount;
+    }
+}
+
 void VulkanCommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride)
 {
     if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording)
@@ -1425,7 +1438,8 @@ void VulkanCommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCo
     {
         ApplyRasterState();
         MaybeCaptureDescriptorState();
-        vkCmdDrawIndirect(m_CommandBuffer, vkBuffer, 0, drawCount, stride);
+        RecordIndirectDraws(vkCmdDrawIndirect, m_CommandBuffer, vkBuffer, 0, drawCount, stride,
+                            m_Device->GetIndirectDrawBatchLimit());
     }
 }
 
@@ -1441,7 +1455,8 @@ void VulkanCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t
     {
         ApplyRasterState();
         MaybeCaptureDescriptorState();
-        vkCmdDrawIndexedIndirect(m_CommandBuffer, vkBuffer, 0, drawCount, stride);
+        RecordIndirectDraws(vkCmdDrawIndexedIndirect, m_CommandBuffer, vkBuffer, 0, drawCount, stride,
+                            m_Device->GetIndirectDrawBatchLimit());
     }
 }
 
@@ -1482,30 +1497,8 @@ void VulkanCommandList::DrawIndexedIndirectCount(BufferHandle commandBuffer,
         // record slot beyond the count they actually emit, so the trailing
         // entries become degenerate (indexCount=0) no-ops. See
         // GPUDrawStreamBuilder::ScheduleUnified for the producer-side fill.
-        const VkDeviceSize baseOffset = static_cast<VkDeviceSize>(commandBufferOffset);
-        if (m_Device->SupportsMultiDrawIndirect())
-        {
-            // Single batched call. The driver iterates `maxDrawCount` records
-            // internally — strictly cheaper than the N-call CPU loop below.
-            vkCmdDrawIndexedIndirect(
-                m_CommandBuffer, vkCmdBuf, baseOffset, maxDrawCount, stride);
-        }
-        else
-        {
-            // Driver doesn't expose multi-draw indirect either: emit one call
-            // per record. Rare on MoltenVK builds we care about, but kept as
-            // a defensive last-resort path.
-            const VkDeviceSize recordStride = static_cast<VkDeviceSize>(stride);
-            for (uint32_t i = 0; i < maxDrawCount; ++i)
-            {
-                vkCmdDrawIndexedIndirect(
-                    m_CommandBuffer,
-                    vkCmdBuf,
-                    baseOffset + (static_cast<VkDeviceSize>(i) * recordStride),
-                    1,
-                    stride);
-            }
-        }
+        RecordIndirectDraws(vkCmdDrawIndexedIndirect, m_CommandBuffer, vkCmdBuf, commandBufferOffset,
+                            maxDrawCount, stride, m_Device->GetIndirectDrawBatchLimit());
         return;
     }
 

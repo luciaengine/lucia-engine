@@ -400,7 +400,10 @@ class VulkanDevice : public IDevice
     // Synchronization2 capability: Vulkan 1.3 core or VK_KHR_synchronization2 on 1.2
     bool SupportsSynchronization2() const { return m_SupportsSync2; }
     bool SupportsDrawIndirectCount() const { return m_SupportsDrawIndirectCount; }
-    bool SupportsMultiDrawIndirect() const { return m_SupportsMultiDrawIndirect; }
+    uint32_t GetIndirectDrawBatchLimit() const
+    {
+        return m_SupportsMultiDrawIndirect ? m_DeviceProperties.limits.maxDrawIndirectCount : 1u;
+    }
     // sync2 helpers
     void CmdPipelineBarrier2(VkCommandBuffer cmd, const VkDependencyInfo* dep);
 
