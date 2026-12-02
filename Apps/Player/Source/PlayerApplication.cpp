@@ -1,4 +1,5 @@
 #include "PlayerApplication.h"
+#include "PlayerRunOptions.h"
 
 #include "Benchmark/PlayerBenchmark.h"
 
@@ -160,6 +161,7 @@ PlayerApplication::PlayerApplication(const ApplicationConfig& config, const Game
     , m_QuitAfterFrames(quitAfterFrames)
 #if GE_PLAYER_MOVIE_RECORDER
     , m_MovieOptions(std::move(movieOptions))
+    , m_MovieSucceeded(!m_MovieOptions)
     , m_MovieFrameLimit(quitAfterFrames)
 #endif
     , m_ScreenshotPath(std::move(screenshotPath))
@@ -175,14 +177,7 @@ PlayerApplication::PlayerApplication(const ApplicationConfig& config, const Game
     // the default: GE_SCREENSHOT_WARMUP_FRAMES raises it for headless verification.
     if (!m_ScreenshotPath.empty())
     {
-        constexpr uint32_t kDefaultScreenshotWarmupFrames = 12;
-        m_ScreenshotWarmupFrames = kDefaultScreenshotWarmupFrames;
-        if (const char* env = std::getenv("GE_SCREENSHOT_WARMUP_FRAMES"))
-        {
-            const long parsed = std::strtol(env, nullptr, 10);
-            if (parsed > 0)
-                m_ScreenshotWarmupFrames = static_cast<uint32_t>(parsed);
-        }
+        m_ScreenshotWarmupFrames = PlayerScreenshotWarmupFrames(std::getenv("GE_SCREENSHOT_WARMUP_FRAMES"));
         // A comparison of two builds or settings needs the same wind, sway and sky in every arm:
         // GE_SCREENSHOT_FROZEN_TIME=1 holds the animation clock at 0, however many frames the load
         // takes. The frame delta also reads 0, so game UI transitions do not move. Off by default, so
@@ -764,9 +759,13 @@ void PlayerApplication::SetBenchmark(std::unique_ptr<PlayerBenchmark> benchmark)
     m_Benchmark = std::move(benchmark);
 }
 
-bool PlayerApplication::BenchmarkSucceeded() const
+bool PlayerApplication::CaptureSucceeded() const
 {
-    return !m_Benchmark || m_Benchmark->Succeeded();
+#if GE_PLAYER_MOVIE_RECORDER
+    if (!m_MovieSucceeded)
+        return false;
+#endif
+    return (!m_Benchmark || m_Benchmark->Succeeded()) && (m_ScreenshotPath.empty() || m_ScreenshotWritten);
 }
 
 bool PlayerApplication::AdvanceBenchmark(bool previousFrameSubmitted)
@@ -884,6 +883,7 @@ void PlayerApplication::PollScreenshot()
         if (!rgba.empty() &&
             Image::WritePngFile(m_ScreenshotPath, rgba, shot.width, shot.height))
         {
+            m_ScreenshotWritten = true;
             Logger::Log::Info("Player: wrote screenshot '{}' ({}x{})", m_ScreenshotPath, shot.width, shot.height);
         }
         else
@@ -893,7 +893,6 @@ void PlayerApplication::PollScreenshot()
         }
         m_ScreenshotTicket.reset();
         m_ScreenshotSpace.reset();
-        m_ScreenshotWritten = true;
         RequestExit();
     }
 }
@@ -1027,17 +1026,16 @@ void PlayerApplication::PollMovieFrames()
             Logger::Log::Error("Player: Movie capture ended: {}", MovieEncoderFailureReason());
             m_PendingMovieEncodeFrame.reset();
             m_MovieOptions.reset();
+            RequestExit();
             return;
         }
     }
-
-    if (m_MovieReadbacks.empty())
-        return;
 
     for (auto it = m_MovieReadbacks.begin(); it != m_MovieReadbacks.end();)
     {
         if (!it->Ticket)
         {
+            --m_MovieFramesScheduled;
             it = m_MovieReadbacks.erase(it);
             continue;
         }
@@ -1050,6 +1048,7 @@ void PlayerApplication::PollMovieFrames()
                 // The readback died (declaring frame abandoned, or the device
                 // was rebuilt): it can never resolve. Drop the frame instead of
                 // wedging the in-order drain at the head forever.
+                --m_MovieFramesScheduled;
                 it = m_MovieReadbacks.erase(it);
                 continue;
             }
@@ -1071,6 +1070,7 @@ void PlayerApplication::PollMovieFrames()
         {
             Logger::Log::Error("Player: Movie capture got unsupported readback format {}", static_cast<uint32_t>(result.format));
             m_MovieOptions.reset();
+            RequestExit();
             it = m_MovieReadbacks.erase(it);
             // Return, not continue: the reset above ended the recording, and a
             // later readback resolving in this same drain would dereference the
@@ -1110,6 +1110,7 @@ void PlayerApplication::PollMovieFrames()
             Logger::Log::Error("Player: Movie capture ended at frame {}: {}", m_MovieFramesWritten,
                                MovieEncoderFailureReason());
             m_MovieOptions.reset();
+            RequestExit();
             it = m_MovieReadbacks.erase(it);
             return;
         }
@@ -1173,6 +1174,7 @@ bool PlayerApplication::EnsureMovieRecorder(uint32_t width, uint32_t height)
     {
         Logger::Log::Error("Player: Movie codec '{}' is not supported by this platform/build", Video::ToString(options.codec));
         m_MovieOptions.reset();
+        RequestExit();
         return false;
     }
 
@@ -1182,6 +1184,7 @@ bool PlayerApplication::EnsureMovieRecorder(uint32_t width, uint32_t height)
     {
         Logger::Log::Error("Player: Failed to open movie recorder '{}': {}", options.path, error);
         m_MovieOptions.reset();
+        RequestExit();
         return false;
     }
     {
@@ -1333,10 +1336,13 @@ void PlayerApplication::FinishMovieCapture()
         frame.Format = m_LastMovieFrameFormat;
         const std::string path = m_MovieOptions ? m_MovieOptions->path : std::string{};
         const uint64_t framesWritten = m_MovieFramesWritten;
+        const bool complete = m_MovieOptions && framesWritten > 0 &&
+                              (m_MovieFrameLimit == 0 || framesWritten == m_MovieFrameLimit);
         recorder->Finish(
             std::move(frame),
             "Recording finished.",
-            [path, framesWritten](bool ok, const std::string& message) {
+            [this, path, framesWritten, complete](bool ok, const std::string& message) {
+                m_MovieSucceeded = ok && complete;
                 if (ok)
                     Logger::Log::Info("Player: Finished movie capture '{}' ({} frames)", path, framesWritten);
                 else

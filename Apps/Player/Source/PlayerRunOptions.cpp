@@ -52,20 +52,29 @@ Audio::AudioOutput ResolveAudioOutput(int argc, const char* const* argv, const c
     return Audio::AudioOutput::Device;
 }
 
-// --benchmark <plan> and --benchmark-output <result>: both or neither, in a run that renders and
-// whose length the plan sets.
-bool ParseBenchmarkPaths(int argc, const char* const* argv, PlayerRunOptions& options)
+bool ReadPath(int argc, const char* const* argv, const char* flag, const std::filesystem::path& launchDirectory,
+              std::filesystem::path& path)
 {
-    bool planPresent = false;
-    bool outputPresent = false;
-    const char* plan = ValueAfter(argc, argv, "--benchmark", planPresent);
-    const char* output = ValueAfter(argc, argv, "--benchmark-output", outputPresent);
-    if (!planPresent && !outputPresent)
+    bool present = false;
+    const char* value = ValueAfter(argc, argv, flag, present);
+    if (!present)
         return true;
-    if (!plan || plan[0] == '\0' || plan[0] == '-' || !output || output[0] == '\0' || output[0] == '-')
+    if (!value || !*value || std::string_view(value).starts_with("--"))
     {
-        Logger::Log::Error("Player: a benchmark run needs both paths, for example --benchmark plan.json "
-                           "--benchmark-output result.json");
+        Logger::Log::Error("Player: {} requires a file or directory path", flag);
+        return false;
+    }
+    path = launchDirectory / value;
+    return true;
+}
+
+bool ValidateBenchmarkPaths(const PlayerRunOptions& options)
+{
+    if (options.BenchmarkPlanPath.empty() && options.BenchmarkOutputPath.empty())
+        return true;
+    if (options.BenchmarkPlanPath.empty() || options.BenchmarkOutputPath.empty())
+    {
+        Logger::Log::Error("Player: provide both --benchmark <plan> and --benchmark-output <result>");
         return false;
     }
     if (options.Headless)
@@ -80,8 +89,6 @@ bool ParseBenchmarkPaths(int argc, const char* const* argv, PlayerRunOptions& op
                            "--quit-after. Remove --quit-after.");
         return false;
     }
-    options.BenchmarkPlanPath = plan;
-    options.BenchmarkOutputPath = output;
     return true;
 }
 
@@ -90,6 +97,15 @@ constexpr const char* kDeviceOnlyFlags[] = {"--write-movie",   "--screenshot",  
                                             "--hdr-mode",      "--hdr-bit-depth", "--hdr-swapchain-bit-depth",
                                             "--allow-hdr-toggle"};
 } // namespace
+
+uint32_t PlayerScreenshotWarmupFrames(const char* text)
+{
+    constexpr uint32_t kDefaultFrames = 12;
+    uint64_t frames = 0;
+    if (TryParsePlayerUint64(text, frames) && frames > 0 && frames <= std::numeric_limits<uint32_t>::max())
+        return static_cast<uint32_t>(frames);
+    return kDefaultFrames;
+}
 
 bool TryParsePlayerDouble(const char* text, double& out)
 {
@@ -122,7 +138,8 @@ bool TryParsePlayerUint64(const char* text, uint64_t& out)
 }
 
 std::optional<PlayerRunOptions> ParsePlayerRunOptions(int argc, const char* const* argv,
-                                                      const char* audioOutputEnvironment)
+                                                      const char* audioOutputEnvironment,
+                                                      const std::filesystem::path& launchDirectory)
 {
     PlayerRunOptions options;
     options.Headless = HasFlag(argc, argv, "--headless");
@@ -136,7 +153,13 @@ std::optional<PlayerRunOptions> ParsePlayerRunOptions(int argc, const char* cons
         return std::nullopt;
     }
 
-    if (!ParseBenchmarkPaths(argc, argv, options))
+    if (!ReadPath(argc, argv, "--config", launchDirectory, options.ConfigPath) ||
+        !ReadPath(argc, argv, "--asset-root", launchDirectory, options.AssetRoot) ||
+        !ReadPath(argc, argv, "--screenshot", launchDirectory, options.ScreenshotPath) ||
+        !ReadPath(argc, argv, "--write-movie", launchDirectory, options.MoviePath) ||
+        !ReadPath(argc, argv, "--benchmark", launchDirectory, options.BenchmarkPlanPath) ||
+        !ReadPath(argc, argv, "--benchmark-output", launchDirectory, options.BenchmarkOutputPath) ||
+        !ValidateBenchmarkPaths(options))
         return std::nullopt;
 
     const char* fixedFps = ValueAfter(argc, argv, "--fixed-fps", present);

@@ -47,8 +47,8 @@ public:
 
     /// --benchmark: runs the benchmark once the startup scene is ready and exits when it is done.
     void SetBenchmark(std::unique_ptr<PlayerBenchmark> benchmark);
-    /// False when a benchmark ran and could not write its result.
-    bool BenchmarkSucceeded() const;
+    /// Whether the requested benchmark and screenshot outputs were written.
+    bool CaptureSucceeded() const;
 
 protected:
     void Update(float64 deltaTime) override;
@@ -128,6 +128,7 @@ private:
     uint64_t m_QuitAfterFrames = 0;
 #if GE_PLAYER_MOVIE_RECORDER
     std::optional<Video::VideoWriterOptions> m_MovieOptions;
+    bool m_MovieSucceeded = true;
     std::shared_ptr<Video::AsyncVideoRecorder> m_MovieRecorder;
     // Movie-frame readback tickets. The RenderGraph path captures the final
     // rendered output and drains these in order before submitting to the encoder.
