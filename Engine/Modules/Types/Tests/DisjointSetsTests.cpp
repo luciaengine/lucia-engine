@@ -1,9 +1,11 @@
 #include "Types/DisjointSets.h"
 
 #include "Memory/AllocationCountScope.h"
+#include "Memory/Testing/ScopedAllocationFault.h"
 
 #include <algorithm>
 #include <array>
+#include <stdexcept>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -97,6 +99,7 @@ TEST(DisjointSetsTests, ResetSplitsEverySetAndKeepsTheStorage)
     for (uint32 item = 1; item < kCount; ++item)
         sets.Join(0, item);
     AllocationCountScope scope(CountWindow::ThisThread);
+    sets.Reset(0);
     sets.Reset(kCount / 2);
     sets.Reset(kCount);
     for (uint32 item = 0; item < kCount; ++item)
@@ -113,3 +116,26 @@ TEST(DisjointSetsTests, FindOnAChainOfAMillionItemsDoesNotOverflowTheStack)
         sets.Join(item - 1, item);
     EXPECT_EQ(sets.Find(kCount - 1), 0u);
 }
+
+#if SIZE_MAX > UINT32_MAX
+TEST(DisjointSetsTests, ResetRejectsAnUnrepresentableItemAndPreservesExistingJoins)
+{
+    constexpr std::size_t kFirstInvalidCount = std::size_t{UINT32_MAX} + 2;
+    DisjointSets sets(3);
+    sets.Join(0, 2);
+    GameEngine::Memory::Testing::ScopedAllocationFault fault{
+        kFirstInvalidCount * sizeof(uint32), 1, GameEngine::Memory::Testing::FaultRepeat::Once};
+    EXPECT_THROW(sets.Reset(kFirstInvalidCount), std::length_error);
+    EXPECT_FALSE(fault.Fired());
+    EXPECT_EQ(sets.Find(2), 0u);
+}
+
+TEST(DisjointSetsTests, LargestRepresentableItemCanReachAllocation)
+{
+    constexpr std::size_t kValidCount = std::size_t{UINT32_MAX} + 1;
+    GameEngine::Memory::Testing::ScopedAllocationFault fault{
+        kValidCount * sizeof(uint32), 1, GameEngine::Memory::Testing::FaultRepeat::Once};
+    EXPECT_THROW((void)DisjointSets(kValidCount), std::bad_alloc);
+    EXPECT_TRUE(fault.Fired());
+}
+#endif
