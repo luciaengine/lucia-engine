@@ -21,7 +21,7 @@ public:
 
     /// Adds the frame delta, clamped to [0, kMaxFrameDeltaSeconds], times the time scale. This
     /// frame runs the whole steps the clock holds, at most the step cap; the clock drops the
-    /// whole steps over the cap.
+    /// whole steps over the cap. A NaN frame delta adds no time.
     void Advance(float64 frameDeltaSeconds);
 
     /// Starts the next step of this frame and advances the tick.
@@ -46,14 +46,14 @@ public:
     float32 GetAlpha() const { return m_Alpha; }
 
     float64 GetFixedDeltaSeconds() const { return m_FixedDeltaSeconds; }
-    /// Sets the length of one step. A value of 0 or less is refused.
+    /// Sets the length of one step. The value must be finite and positive.
     void SetFixedDeltaSeconds(float64 seconds);
     /// Sets the most steps one frame runs. 0 is refused.
     void SetMaxStepsPerFrame(uint32 steps);
 
     float64 GetTimeScale() const { return m_TimeScale; }
     /// Sets the speed of simulated time against the frame time: 1 is real time, 2 is twice
-    /// as fast, 0 is the pause (no step runs, the alpha stays). A negative value is refused.
+    /// as fast, 0 is the pause (no step runs, the alpha stays). The scale must be finite and nonnegative.
     void SetTimeScale(float64 scale);
 
 private:
