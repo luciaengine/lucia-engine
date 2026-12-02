@@ -696,10 +696,10 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
     const Rendering::CameraData& camera, float nearPlane, float farPlane,
     const Vector3& lightDir, const SDSMBounds* sdsmBounds,
     Rendering::ViewId viewId, const SceneBoundsRel* sceneBounds,
-    const ShadowReceiverMeasurement* receivers)
+    const ShadowReceiverMeasurement* receivers, uint32_t distantClipmapLevels)
 {
     CascadeFrameData result{};
-    result.NumCascades = m_Config.NumCascades;
+    result.NumCascades = distantClipmapLevels ? std::min(distantClipmapLevels, m_Config.NumCascades) : m_Config.NumCascades;
     result.DepthBias = m_Config.DepthBias;
     result.NormalBias = m_Config.NormalBias;
     result.MaxShadowDistance = m_Config.MaxShadowDistance;
@@ -725,8 +725,18 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
                                             std::min(farPlane, m_Config.MaxShadowDistance),
                                             tanHalfY, aspect);
 
-    ComputeSplits(nearPlane, farPlane, tanHalfY, aspect, worldTexelBase, result.SplitDistances,
-                  sdsmBounds);
+    if (distantClipmapLevels)
+    {
+        float reach = std::max(nearPlane, std::min(farPlane, m_Config.MaxShadowDistance));
+        for (uint32_t level = result.NumCascades; level > 0; --level)
+        {
+            result.SplitDistances[level - 1] = reach;
+            reach = nearPlane + (reach - nearPlane) * 0.25f;
+        }
+        receivers = nullptr;
+    }
+    else
+        ComputeSplits(nearPlane, farPlane, tanHalfY, aspect, worldTexelBase, result.SplitDistances, sdsmBounds);
 
     // Camera-relative rendering: the whole cascade fit runs in the
     // render-origin-relative frame, against the same origin the world pass uses.
@@ -791,7 +801,7 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
     // The eye, render-origin-relative: the sun glare looks the cascades up there.
     const Vector3 eyeRel = CameraEyeRelativeToOrigin(camera);
 
-    for (uint32_t c = 0; c < m_Config.NumCascades; ++c)
+    for (uint32_t c = 0; c < result.NumCascades; ++c)
     {
         float cascadeNear = ((c == 0 ? cascade0Start : result.SplitDistances[c - 1]) - nearPlane) /
                             frustumRange;
@@ -823,6 +833,24 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
         // measurement are a large share of it, and a box narrowed to them
         // changes its texel size as the camera moves.
         CascadeFitBounds bounds = SliceFitBounds(lightRot, cascadeCornersRel, sceneBounds);
+        const bool distant = distantClipmapLevels &&
+            (c > 0 || result.NumCascades == 1 || m_Config.Projection == ShadowProjection::WorldTexel);
+        if (distant)
+        {
+            // Enclose every receiver at this view depth in any viewing direction. Snap the
+            // radius upward so rounding a rotated frustum corner cannot resize the cache.
+            float radius = 0.0f;
+            for (const Vector3& corner : cascadeCornersRel)
+                radius = std::max(radius, (corner - eyeRel).Length());
+            const float quantum = std::exp2(std::floor(std::log2(std::max(radius, 0.001f))) - 4.0f);
+            radius = quantum * (1.0f + std::ceil(radius / quantum));
+            const Vector3 center = lightRot.TransformPoint(eyeRel);
+            const Vector3 reach{radius, radius, radius};
+            bounds.Box = {center - reach, center + reach};
+            bounds.SphereCenterXLS = center.x;
+            bounds.SphereCenterYLS = center.y;
+            bounds.ClipmapHalfExtent = radius * 1.125f;
+        }
         if (c == 0 && measured)
         {
             Vector3 fromNearCornersRel[8];
@@ -859,7 +887,7 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
         }
         // The casters are culled to what the box was fitted to hold. Cascade 0
         // keeps its full box: a false cull there is the most visible.
-        const bool footprintApplies = IsCasterReductionEnabled() && c > 0;
+        const bool footprintApplies = !distant && IsCasterReductionEnabled() && c > 0;
 
         // Fit freeze: while the frozen record still covers this frame's bounds
         // (coverage box, footprint drift, LOD drift — see FrozenCascadeFit),
@@ -872,7 +900,7 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
 
         const float sliceFarDist = result.SplitDistances[c];
         CascadeFit fit;
-        if (frozen && frozen->Valid &&
+        if (frozen && frozen->Valid && frozen->ClipmapHalfExtent == bounds.ClipmapHalfExtent &&
             CanReuseFrozenCascadeFit(*frozen, bounds, ldNorm, camPos, c, m_Config.Resolution,
                                      result.RenderOriginSector, footprintApplies,
                                      m_Config.Projection))
@@ -888,6 +916,7 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
             if (frozen)
             {
                 frozen->Fit = fit;
+                frozen->ClipmapHalfExtent = bounds.ClipmapHalfExtent;
                 frozen->LightDir = ldNorm;
                 frozen->CameraPos = camPos;
                 frozen->CullCameraViewProj = camera.viewProj;
@@ -984,7 +1013,7 @@ bool ShadowMapRenderFeature::CanReuseFrozenCascadeFit(
     // the fresh-extent arithmetic below reconstructs a FITTED extent, which this
     // mode never emits, so running it would compare the frozen box against a
     // quantity the fit never produced and refit every frame.
-    if (projection != ShadowProjection::WorldTexel)
+    if (fresh.ClipmapHalfExtent == 0.0f && projection != ShadowProjection::WorldTexel)
     {
         const CascadeFitTuning tuning = GetCascadeFitTuning(cascadeIndex);
         // MUST mirror ComputeCascadeLightVP's extent source for the SAME projection
@@ -1204,7 +1233,9 @@ ShadowMapRenderFeature::CascadeFit ShadowMapRenderFeature::ComputeCascadeLightVP
     // the shrink hysteresis — has nothing to act on and is skipped. The extent is
     // already the most stable value it can be: a constant.
     float halfExtent;
-    if (worldTexel)
+    if (bounds.ClipmapHalfExtent > 0.0f)
+        halfExtent = bounds.ClipmapHalfExtent;
+    else if (worldTexel)
     {
         // The SAME resolved base ComputeSplits used. Re-resolving AUTO here
         // would let the extents and the splits disagree whenever the solve's
@@ -1288,7 +1319,7 @@ ShadowMapRenderFeature::CascadeFit ShadowMapRenderFeature::ComputeCascadeLightVP
     // containment only holds if the box is centred on the point its extent was
     // measured against — and the derived splits sized this cascade so the slice
     // sphere fits inside the authored box.
-    const bool useSphereCentre = stable || worldTexel;
+    const bool useSphereCentre = stable || worldTexel || bounds.ClipmapHalfExtent > 0.0f;
     float centerXLS = useSphereCentre ? sphereCenterXLS : (minLS.x + maxLS.x) * 0.5f;
     float centerYLS = useSphereCentre ? sphereCenterYLS : (minLS.y + maxLS.y) * 0.5f;
     float centerZLS = (minZSnapped + maxZSnapped) * 0.5f;

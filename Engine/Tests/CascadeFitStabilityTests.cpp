@@ -1983,3 +1983,33 @@ TEST(CascadeCasterInclusion, NearPlaneRetirementAdmitsAMeasuredNumberOfExtraCast
             << " deg — a plane that cannot reject must not remove anything";
     }
 }
+
+TEST(CascadeFitStability, DistantClipmapsRetainFarDepthWhenTheEyeTurns)
+{
+    ShadowMapRenderFeature feature;
+    const auto sample = [&](float yaw, uint32_t levels)
+    {
+        const auto camera = MakeCamera(kOverviewPos, YawPitchForward(yaw, -6.0f));
+        return feature.ComputeCascades(camera, kNearPlane, kFarPlane, kLightDir.Normalize(), nullptr,
+                                       14, nullptr, nullptr, levels);
+    };
+    const auto first = sample(0, 4);
+    const auto turned = sample(90, 4);
+    ASSERT_EQ(turned.NumCascades, 4u);
+    AssertSliceCovered(MakeCamera(kOverviewPos, YawPitchForward(90, -6.0f)), turned);
+    for (uint32_t level = 1; level < 4; ++level)
+    {
+        EXPECT_GT(turned.SplitDistances[level], turned.SplitDistances[level - 1]);
+        EXPECT_GT(turned.OrthoHalfExtent[level], turned.OrthoHalfExtent[level - 1]);
+        EXPECT_EQ(std::memcmp(first.LightVPRel[level].Data(), turned.LightVPRel[level].Data(),
+                              16 * sizeof(float)), 0);
+    }
+    const auto camera = MakeCamera(kOverviewPos, YawPitchForward(90, -6.0f));
+    const auto differentSun = feature.ComputeCascades(camera, kNearPlane, kFarPlane, {0, -1, 0},
+                                                       nullptr, 14, nullptr, nullptr, 4);
+    EXPECT_NE(std::memcmp(turned.LightVPRel[3].Data(), differentSun.LightVPRel[3].Data(),
+                          16 * sizeof(float)), 0);
+    const auto two = sample(90, 2);
+    EXPECT_EQ(two.NumCascades, 2u);
+    EXPECT_EQ(two.SplitDistances[1], turned.SplitDistances[3]);
+}
