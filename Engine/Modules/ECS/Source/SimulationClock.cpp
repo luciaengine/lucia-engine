@@ -18,7 +18,8 @@ constexpr float64 kStepTolerance = 1.0e-5;
 
 void SimulationClock::Advance(float64 frameDeltaSeconds)
 {
-    m_FrameSeconds = std::clamp(frameDeltaSeconds, 0.0, kMaxFrameDeltaSeconds) * m_TimeScale;
+    const float64 elapsed = std::isnan(frameDeltaSeconds) ? 0.0 : std::clamp(frameDeltaSeconds, 0.0, kMaxFrameDeltaSeconds);
+    m_FrameSeconds = elapsed * m_TimeScale;
     m_AccumulatedSeconds += m_FrameSeconds;
     CountSteps();
 }
@@ -41,8 +42,10 @@ void SimulationClock::CountSteps()
         ++m_StepsThisFrame;
     }
     // The whole steps over the cap never run, so a hitch gives no burst on the next frames.
-    const float64 stepsOverCap = std::floor(m_AccumulatedSeconds / m_FixedDeltaSeconds + kStepTolerance);
-    m_AccumulatedSeconds = std::max(m_AccumulatedSeconds - stepsOverCap * m_FixedDeltaSeconds, 0.0);
+    if (m_AccumulatedSeconds >= m_FixedDeltaSeconds)
+        m_AccumulatedSeconds = std::fmod(m_AccumulatedSeconds, m_FixedDeltaSeconds);
+    if (m_AccumulatedSeconds < 0.0 || m_AccumulatedSeconds >= stepThreshold)
+        m_AccumulatedSeconds = 0.0;
     m_Alpha = Math::Clamp01(static_cast<float32>(m_AccumulatedSeconds / m_FixedDeltaSeconds));
 }
 
@@ -70,9 +73,9 @@ void SimulationClock::RestartSteps()
 
 void SimulationClock::SetFixedDeltaSeconds(float64 seconds)
 {
-    if (!(seconds > 0.0))
+    if (!std::isfinite(seconds) || seconds <= 0.0)
     {
-        Logger::Log::Error("[ECS] SimulationClock: fixed delta {} s refused; give a value above 0", seconds);
+        Logger::Log::Error("[ECS] SimulationClock: fixed delta {} s refused; give a finite value above 0", seconds);
         return;
     }
     m_FixedDeltaSeconds = seconds;
@@ -90,9 +93,9 @@ void SimulationClock::SetMaxStepsPerFrame(uint32 steps)
 
 void SimulationClock::SetTimeScale(float64 scale)
 {
-    if (!(scale >= 0.0))
+    if (!std::isfinite(scale) || scale < 0.0)
     {
-        Logger::Log::Error("[ECS] SimulationClock: time scale {} refused; give 0 or more", scale);
+        Logger::Log::Error("[ECS] SimulationClock: time scale {} refused; give a finite value of 0 or more", scale);
         return;
     }
     m_TimeScale = scale;
