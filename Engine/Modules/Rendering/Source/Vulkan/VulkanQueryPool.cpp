@@ -13,11 +13,13 @@
 namespace GameEngine {
 namespace Rendering {
 
-    VulkanQueryPool::VulkanQueryPool(VkDevice device, VkPhysicalDevice physicalDevice, const Config& config)
+    VulkanQueryPool::VulkanQueryPool(VkDevice device, VkPhysicalDevice physicalDevice,
+                                     const std::array<uint32_t, 3>& queueFamilies, const Config& config)
         : m_Device(device)
         , m_PhysicalDevice(physicalDevice)
         , m_Config(config)
         , m_FramesInFlight(config.FramesInFlight)
+        , m_QueueFamilies(queueFamilies)
     {
         // Initialize per-frame query tracking
         m_TimestampQueries.resize(m_FramesInFlight);
@@ -176,42 +178,19 @@ namespace Rendering {
             return UINT32_MAX;
         }
 
-        if (m_CurrentTimestampQuery >= m_Config.MaxTimestampQueries) {
-            return UINT32_MAX;
-        }
-        if (m_CurrentTimestampQuery == 0) {
-            InvalidateCachedTimestampResults(m_CurrentFrame);
-        }
-        const uint32_t queryIndex = GetFrameQueryIndex(m_CurrentTimestampQuery, m_Config.MaxTimestampQueries);
-
-        // Record timestamp query (only if command buffer is valid and recording)
         auto* vkCL = static_cast<VulkanCommandList*>(commandList);
-        if (!vkCL || !vkCL->IsRecording()) {
+        if (!vkCL->IsRecording() || !m_QueueTimestamps[static_cast<size_t>(vkCL->GetQueueType())])
             return UINT32_MAX;
-        }
-        VkCommandBuffer commandBuffer = vkCL->GetVkCommandBuffer();
-        if (commandBuffer == VK_NULL_HANDLE) {
-            return UINT32_MAX;
-        }
-
-        // Use a broadly-supported stage for timing markers.
-        vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                            m_TimestampPool, queryIndex);
-
-        // Track query info
-        QueryInfo info;
-        info.NameId = name.empty() ? 0 : HashStringId(name);
-        info.Type = QueryType::Timestamp;
-        info.FrameIndex = m_CurrentFrame;
-        info.CpuTimestamp = std::chrono::high_resolution_clock::now();
-        info.Active = true;
-
-        m_TimestampQueries[m_CurrentFrame].push_back(info);
-        ++m_CurrentTimestampQuery;
-        return queryIndex;
+        return RecordTimestamp(vkCL->GetVkCommandBuffer(), name);
     }
 
     uint32_t VulkanQueryPool::WriteTimestampRaw(VkCommandBuffer commandBuffer, const std::string& name) {
+        if (!m_QueueTimestamps[static_cast<size_t>(IDevice::QueueType::Graphics)])
+            return UINT32_MAX;
+        return RecordTimestamp(commandBuffer, name);
+    }
+
+    uint32_t VulkanQueryPool::RecordTimestamp(VkCommandBuffer commandBuffer, const std::string& name) {
         if (!m_TimestampSupported || m_TimestampPool == VK_NULL_HANDLE || commandBuffer == VK_NULL_HANDLE) {
             return UINT32_MAX;
         }
@@ -491,27 +470,19 @@ namespace Rendering {
         VkPhysicalDeviceProperties deviceProperties;
         vkGetPhysicalDeviceProperties(m_PhysicalDevice, &deviceProperties);
 
-        // Timestamp support:
-        // `timestampComputeAndGraphics` is a conservative flag (all graphics+compute queues).
-        // For profiling, we can use timestamps as long as *some* queue family supports them.
         m_TimestampPeriod = deviceProperties.limits.timestampPeriod;
-        bool anyQueueFamilySupportsTimestamps = false;
-        uint32_t qCount = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(m_PhysicalDevice, &qCount, nullptr);
-        if (qCount > 0)
+        uint32_t count = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(m_PhysicalDevice, &count, nullptr);
+        std::vector<VkQueueFamilyProperties> families(count);
+        vkGetPhysicalDeviceQueueFamilyProperties(m_PhysicalDevice, &count, families.data());
+        for (size_t queue = 0; queue < m_QueueFamilies.size(); ++queue)
         {
-            std::vector<VkQueueFamilyProperties> qProps(qCount);
-            vkGetPhysicalDeviceQueueFamilyProperties(m_PhysicalDevice, &qCount, qProps.data());
-            for (const auto& q : qProps)
-            {
-                if (q.timestampValidBits > 0)
-                {
-                    anyQueueFamilySupportsTimestamps = true;
-                    break;
-                }
-            }
+            const uint32_t family = m_QueueFamilies[queue];
+            m_QueueTimestamps[queue] = m_TimestampPeriod > 0.0 && family < count &&
+                                       families[family].timestampValidBits != 0;
         }
-        m_TimestampSupported = anyQueueFamilySupportsTimestamps && (m_TimestampPeriod > 0.0);
+        m_TimestampSupported = std::any_of(m_QueueTimestamps.begin(), m_QueueTimestamps.end(),
+                                           [](bool supported) { return supported; });
 
         // Check occlusion query support (generally supported on all devices)
         m_OcclusionSupported = true;

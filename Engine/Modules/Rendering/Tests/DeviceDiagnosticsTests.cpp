@@ -3593,3 +3593,43 @@ TEST(DeviceDiagnostics, ATimestampBeforeTheFirstFrameWritesAResetQuery)
     dev->WaitForIdle();
     EXPECT_EQ(dev->GetValidationStats().ErrorCount, 0u) << "the timestamp wrote a query that was never reset";
 }
+
+TEST(DeviceDiagnostics, MissingComputeTimestampFamilyLeavesGraphicsQueriesAvailable)
+{
+    class DeviceWithoutComputeTimestamps final : public VulkanDevice
+    {
+    public:
+        uint32_t GetComputeQueueFamilyIndex() const override { return VK_QUEUE_FAMILY_IGNORED; }
+    };
+
+    SetEnvHeadless();
+    DeviceWithoutComputeTimestamps device;
+    DeviceDesc description{};
+    description.enableSwapchain = false;
+    ASSERT_TRUE(device.Initialize(description));
+    IQueryPool* queries = device.GetQueryPool();
+    ASSERT_NE(queries, nullptr);
+
+    auto compute = device.CreateCommandList(IDevice::QueueType::Compute);
+    ASSERT_TRUE(compute);
+    compute->Begin();
+    EXPECT_EQ(queries->WriteTimestamp(compute.get(), TimestampPoint::SpanBegin), UINT32_MAX);
+    compute->End();
+    ASSERT_TRUE(device.QueueSubmit(IDevice::QueueType::Compute, {compute.get()}, {}, {}));
+    device.WaitForIdle();
+
+    auto graphics = device.CreateCommandList(IDevice::QueueType::Graphics);
+    ASSERT_TRUE(graphics);
+    graphics->Begin();
+    queries->ResetQueries(graphics.get());
+    const uint32_t index = queries->WriteTimestamp(graphics.get(), TimestampPoint::SpanBegin);
+    graphics->End();
+    device.ExecuteCommandLists({graphics.get()});
+    device.WaitForIdle();
+
+    uint32_t count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(device.GetVkPhysicalDevice(), &count, nullptr);
+    std::vector<VkQueueFamilyProperties> families(count);
+    vkGetPhysicalDeviceQueueFamilyProperties(device.GetVkPhysicalDevice(), &count, families.data());
+    EXPECT_EQ(index, families[device.GetGraphicsQueueFamilyIndex()].timestampValidBits ? 0u : UINT32_MAX);
+}
