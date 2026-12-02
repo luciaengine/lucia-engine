@@ -451,7 +451,7 @@ private struct RapidRawView: View {
                                                  documentID: document.id)
                                     .padding(16)
                                     .accessibilityLabel("RAW Preview")
-                                    .help("Scroll or pinch to zoom. Drag to pan. Double-click to fit.")
+                                    .help("Scroll or pinch to zoom. Drag to pan. Double-click to toggle zoom.")
                             }
                         } else if workspace.rendering {
                             ProgressView("Rendering RAW preview…")

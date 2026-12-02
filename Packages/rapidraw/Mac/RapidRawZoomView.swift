@@ -53,14 +53,17 @@ struct RapidRawZoomView: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
             if event.clickCount == 2 {
-                zoom = 1
-                offset = .zero
-                needsDisplay = true
+                toggleZoom(around: point)
                 return
             }
             guard zoom > 1 else { return }
-            dragPoint = convert(event.locationInWindow, from: nil)
+            dragPoint = point
+        }
+
+        private func toggleZoom(around point: CGPoint) {
+            updateZoom(by: zoom > 1 ? 1 / zoom : 2, around: point)
         }
 
         override func mouseDragged(with event: NSEvent) {
