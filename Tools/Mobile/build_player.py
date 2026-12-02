@@ -146,9 +146,27 @@ def sdl_java(installed, scratch):
     return list(java.glob('*.java'))
 
 
+def require_android_player_configuration(native, llvm, expected):
+    nm = llvm / ('llvm-nm.exe' if os.name == 'nt' else 'llvm-nm')
+    prefix = 'lucia_android_player_configuration_'
+    symbols = subprocess.run(
+        [str(nm), '--dynamic', '--defined-only', '--format=just-symbols', str(native)],
+        check=True, capture_output=True, text=True).stdout.splitlines()
+    configurations = [symbol.removeprefix(prefix) for symbol in symbols if symbol.startswith(prefix)]
+    if configurations != [expected]:
+        found = ', '.join(configurations) or 'no configuration marker'
+        raise RuntimeError(f'Android Player build configuration mismatch: expected {expected}, found {found}. '
+                           f'Rebuild the native Player in {expected} before packaging.')
+
+
 def android_package(request, cache, installed, scratch, identifier, name):
     chain = request['toolchain']
     sdk = android_sdk(chain)
+    ndk = Path(chain['androidNDK']) if chain.get('androidNDK') else latest_directory(sdk / 'ndk')
+    llvm = latest_directory(ndk / 'toolchains/llvm/prebuilt') / 'bin'
+    native = scratch / 'libmain.so'
+    shutil.copyfile(cache / 'mobile/libmain.so', native)
+    require_android_player_configuration(native, llvm, request['configuration'])
     tools = latest_directory(sdk / 'build-tools')
     platform = latest_directory(sdk / 'platforms')
     android_jar = platform / 'android.jar'
@@ -185,10 +203,6 @@ def android_package(request, cache, installed, scratch, identifier, name):
     run(tool_path('java'), '-cp', tools / 'lib/d8.jar', 'com.android.tools.r8.D8', '--min-api', '28', '--lib', android_jar, '--output', dex, *classes.rglob('*.class'))
     unsigned = scratch / 'unsigned.apk'
     run(tools / ('aapt2.exe' if os.name == 'nt' else 'aapt2'), 'link', '-o', unsigned, '-I', android_jar, '--manifest', manifest, *resources)
-    ndk = Path(chain['androidNDK']) if chain.get('androidNDK') else latest_directory(sdk / 'ndk')
-    native = scratch / 'libmain.so'
-    shutil.copyfile(cache / 'mobile/libmain.so', native)
-    llvm = latest_directory(ndk / 'toolchains/llvm/prebuilt') / 'bin'
     run(llvm / ('llvm-strip.exe' if os.name == 'nt' else 'llvm-strip'), '--strip-debug', native)
     with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED) as apk:
         apk.write(dex / 'classes.dex', 'classes.dex')
