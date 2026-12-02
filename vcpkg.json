@@ -111,11 +111,11 @@
     { "name": "webview2", "platform": "windows" }
   ],
 
-  "default-features": [ "video", "physics", "nav", "ui-extras", "tests" ],
+  "default-features": [ "video", "physics", "nav", "ui-extras", "tests", "editor-workspaces" ],
 
   "features": {
     "editor-workspaces": {
-      "description": "Optional macOS Editor workspaces for video editing and image compositing.",
+      "description": "Apple Silicon Editor workspaces for video editing and image compositing.",
       "dependencies": [
         { "name": "lucia-editroom-workspace", "platform": "osx & arm64" },
         { "name": "lucia-compositor-workspace", "platform": "osx & arm64" }

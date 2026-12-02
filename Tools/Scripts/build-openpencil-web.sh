@@ -14,13 +14,50 @@ if [[ -e "$output" ]]; then
 fi
 
 version=0.17.0
-if [[ "$(bun --version)" != 1.3.14 ]]; then
-    printf 'Building OpenPencil %s requires Bun 1.3.14.\n' "$version" >&2
-    exit 2
-fi
-
+bun_version=1.3.14
+platform="$(uname -s)-$(uname -m)"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
+
+if [[ "$(bun --version 2>/dev/null || true)" != "$bun_version" ]] || ! command -v bunx >/dev/null; then
+    if [[ "$platform" != Darwin-arm64 ]]; then
+        printf 'Building OpenPencil %s requires Bun %s.\n' "$version" "$bun_version" >&2
+        exit 2
+    fi
+
+    curl -fLsS --retry 2 "https://github.com/oven-sh/bun/releases/download/bun-v$bun_version/bun-darwin-aarch64.zip" \
+        -o "$scratch/bun.zip"
+    (
+        cd "$scratch"
+        shasum -a 256 -c <<'SUMS'
+d8b96221828ad6f97ac7ac0ab7e95872341af763001e8803e8267652c2652620  bun.zip
+SUMS
+        /usr/bin/ditto -x -k bun.zip .
+    )
+    ln -s bun "$scratch/bun-darwin-aarch64/bunx"
+    export PATH="$scratch/bun-darwin-aarch64:$PATH"
+fi
+
+if [[ "$platform" == Darwin-arm64 ]]; then
+    installed_node="$(node --version 2>/dev/null || true)"
+    node_major="${installed_node#v}"
+    node_major="${node_major%%.*}"
+    if ! [[ "$node_major" =~ ^[0-9]+$ && "$node_major" -ge 24 ]]; then
+        node_version=24.22.3
+        node_directory="node-v$node_version-darwin-arm64"
+        curl -fLsS --retry 2 "https://nodejs.org/dist/v$node_version/$node_directory.tar.gz" \
+            -o "$scratch/node.tar.gz"
+        (
+            cd "$scratch"
+            shasum -a 256 -c <<'SUMS'
+ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd  node.tar.gz
+SUMS
+            tar -xf node.tar.gz "$node_directory/bin/node"
+        )
+        export PATH="$scratch/$node_directory/bin:$PATH"
+    fi
+fi
+
 curl -fLsS --retry 2 "https://codeload.github.com/open-pencil/open-pencil/tar.gz/refs/tags/v$version" \
     -o "$scratch/source.tar.gz"
 curl -fLsS --retry 2 "https://registry.npmjs.org/@open-pencil/html-engine/-/html-engine-$version.tgz" \
