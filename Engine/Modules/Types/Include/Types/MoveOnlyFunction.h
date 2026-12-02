@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -108,7 +109,7 @@ class MoveOnlyFunction<Result(Arguments...)>
     template <typename Callable>
     static Result InvokeInPlace(void* storage, Arguments&&... arguments)
     {
-        return static_cast<Result>(InPlace<Callable>(storage)(std::forward<Arguments>(arguments)...));
+        return static_cast<Result>(std::invoke(InPlace<Callable>(storage), std::forward<Arguments>(arguments)...));
     }
 
     template <typename Callable>
@@ -128,7 +129,7 @@ class MoveOnlyFunction<Result(Arguments...)>
     template <typename Callable>
     static Result InvokeOnHeap(void* storage, Arguments&&... arguments)
     {
-        return static_cast<Result>((*OnHeap<Callable>(storage))(std::forward<Arguments>(arguments)...));
+        return static_cast<Result>(std::invoke(*OnHeap<Callable>(storage), std::forward<Arguments>(arguments)...));
     }
 
     template <typename Callable>
@@ -152,15 +153,31 @@ class MoveOnlyFunction<Result(Arguments...)>
                                                   &DestroyOnHeap<Callable>};
 
     template <typename Callable>
+    static bool HasNoTarget(const Callable& callable)
+    {
+        if constexpr (std::is_pointer_v<Callable> || std::is_member_pointer_v<Callable>)
+            return callable == nullptr;
+        return false;
+    }
+
+    template <typename Signature>
+    static bool HasNoTarget(const std::function<Signature>& callable)
+    {
+        return !callable;
+    }
+
+    template <typename Signature>
+    static bool HasNoTarget(const MoveOnlyFunction<Signature>& callable)
+    {
+        return !callable;
+    }
+
+    template <typename Callable>
     void Store(Callable&& callable)
     {
         using Stored = std::decay_t<Callable>;
-        // A function pointer and a std::function can be empty; a lambda that converts to bool is never empty.
-        if constexpr (std::is_constructible_v<bool, const Stored&>)
-        {
-            if (!static_cast<bool>(callable))
-                return;
-        }
+        if (HasNoTarget(callable))
+            return;
 
         if constexpr (kStoredInPlace<Stored>)
         {
