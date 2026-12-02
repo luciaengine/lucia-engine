@@ -1,6 +1,11 @@
 set(_ge_rapidraw_dir "${CMAKE_CURRENT_LIST_DIR}")
 set(_ge_rapidraw_sources
+    "${_ge_rapidraw_dir}/RapidRawCropView.swift"
+    "${_ge_rapidraw_dir}/RapidRawCurve.swift"
+    "${_ge_rapidraw_dir}/RapidRawCurveEditor.swift"
     "${_ge_rapidraw_dir}/RapidRawDocument.swift"
+    "${_ge_rapidraw_dir}/RapidRawDropView.swift"
+    "${_ge_rapidraw_dir}/RapidRawLibrary.swift"
     "${_ge_rapidraw_dir}/RapidRawRenderer.swift"
     "${_ge_rapidraw_dir}/RapidRawTrack.swift"
     "${_ge_rapidraw_dir}/RapidRawWorkspace.swift"
@@ -46,7 +51,9 @@ add_custom_command(TARGET Editor POST_BUILD
 if(BUILD_TESTING)
     set(_ge_rapidraw_tests "${_ge_rapidraw_build}/RapidRawDocumentTests")
     set(_ge_rapidraw_test_sources
+        "${_ge_rapidraw_dir}/RapidRawCurve.swift"
         "${_ge_rapidraw_dir}/RapidRawDocument.swift"
+        "${_ge_rapidraw_dir}/RapidRawDropView.swift"
         "${_ge_rapidraw_dir}/Tests/RapidRawDocumentTests.swift")
     add_custom_command(OUTPUT "${_ge_rapidraw_tests}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ge_rapidraw_build}"
