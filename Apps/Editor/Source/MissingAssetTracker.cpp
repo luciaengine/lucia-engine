@@ -4,7 +4,6 @@
 #include "Assets/AssetRegistry.h"
 #include "Core/DeferredActionQueue.h"
 #include "Components/SceneEntityTag.h"
-#include "ECS/Component/ComponentRegistry.h"
 #include "ECS/UnresolvedComponentStore.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
@@ -41,8 +40,7 @@ std::vector<SchemaPresence> BuildPresenceTable(
     {
         if (!schema)
             continue;
-        table.push_back({schema, ECS::ComponentRegistry::GetComponentTypeId(
-                                     std::string(schema->GetComponentName()))});
+        table.push_back({schema, Scene::SceneSchemaRegistry::ComponentTypeForSchema(*schema)});
     }
     return table;
 }
