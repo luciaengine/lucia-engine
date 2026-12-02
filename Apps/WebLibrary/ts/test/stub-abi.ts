@@ -5,6 +5,7 @@
 
 import type { Abi, EntityId, FieldKind, Ptr, ReflectionJson, TypeId } from '../src/abi.js';
 import { kInvalidEntity } from '../src/abi.js';
+import { matrixBasis, matrixFromBasis, type Mat4, type Vec3 } from '../src/math.js';
 
 interface StubField { name: string; tsName: string; kind: FieldKind; size: number; count: number; enum?: Array<{ name: string; value: number }> }
 interface StubComponent { name: string; typeId: bigint; fields: StubField[]; offsets: number[]; size: number }
@@ -26,7 +27,7 @@ function field(name: string, kind: FieldKind, size: number, count = 1, enumTable
 const kSchema: Array<[string, StubField[]]> = [
     ['Name', [field('value', 'String', 64)]],
     ['Parent', [field('Entity', 'EntityHandle', 4)]],
-    ['Transform', [field('matrix', 'Float', 64, 16)]],
+    ['Transform', [field('Position', 'Double', 24, 3), field('Basis', 'Float', 36, 9)]],
     ['Light', [field('Type', 'UInt32', 4, 1, kLightTypes), field('Color', 'Float', 12, 3), field('Intensity', 'Float', 4),
         field('CastsShadows', 'Bool', 1), field('IntensityUnit', 'UInt32', 4, 1, kLightUnits)]],
     ['Camera', [field('Perspective', 'Bool', 1), field('FovY', 'Float', 4)]],
@@ -88,15 +89,17 @@ export class StubAbi implements Abi {
         kSchema.forEach(([name, fields], index) => {
             const offsets: number[] = [];
             let size = 0;
-            // C++ layout: a field of four bytes or more starts on a four-byte boundary, and the
-            // component's size is padded to one.
+            // The component stride follows its strictest field alignment.
             const align = (at: number, to: number) => Math.ceil(at / to) * to;
+            let alignment = 4;
             for (const f of fields) {
-                size = align(size, f.size / f.count >= 4 ? 4 : 1);
+                const fieldAlignment = f.kind === 'Double' ? 8 : f.size / f.count >= 4 ? 4 : 1;
+                size = align(size, fieldAlignment);
+                alignment = Math.max(alignment, fieldAlignment);
                 offsets.push(size);
                 size += f.size;
             }
-            size = align(size, 4);
+            size = align(size, alignment);
             this.m_Components.set(name, { name, typeId: 0x1000n + BigInt(index) * 0x10001n, fields, offsets, size });
         });
     }
@@ -252,7 +255,10 @@ export class StubAbi implements Abi {
         const component = this.byType(typeId);
         if (!components || !component) return this.fail(`cannot add ${typeId} to ${entity}`);
         const bytes = new Uint8Array(component.size);
-        if (component.name === 'Transform') new Float32Array(bytes.buffer).set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+        if (component.name === 'Transform') {
+            const basisOffset = component.offsets[1];
+            new Float32Array(bytes.buffer, basisOffset, 9).set([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+        }
         if (component.name === 'Parent') new DataView(bytes.buffer).setUint32(0, kInvalidEntity, true);
         if (component.name === 'Camera') new DataView(bytes.buffer).setFloat32(component.offsets[1], 60, true);
         if (component.name === 'Light') new DataView(bytes.buffer).setFloat32(16, 1, true);
@@ -408,6 +414,29 @@ export class StubAbi implements Abi {
             })),
         };
         return JSON.stringify(document);
+    }
+
+    /** The engine's translation bytes as three doubles. */
+    transformPosition(entity: EntityId): Vec3 {
+        const component = this.component('Transform');
+        const view = new DataView(this.bytes(entity, component.typeId)!.buffer);
+        const offset = component.offsets[0];
+        return [view.getFloat64(offset, true), view.getFloat64(offset + 8, true), view.getFloat64(offset + 16, true)];
+    }
+
+    setTransformPosition(entity: EntityId, position: Vec3): void {
+        const component = this.component('Transform');
+        const view = new DataView(this.bytes(entity, component.typeId)!.buffer);
+        position.forEach((value, axis) => view.setFloat64(component.offsets[0] + 8 * axis, value, true));
+    }
+
+    transformMatrix(entity: EntityId): Mat4 {
+        return matrixFromBasis(this.floats(entity, 'Transform', 'Basis'), this.transformPosition(entity));
+    }
+
+    setTransformMatrix(entity: EntityId, matrix: Mat4): void {
+        this.setTransformPosition(entity, [matrix[12], matrix[13], matrix[14]]);
+        this.setFloats(entity, 'Transform', 'Basis', matrixBasis(matrix));
     }
 
     /** An engine-side write, as physics or the sky would make it. */

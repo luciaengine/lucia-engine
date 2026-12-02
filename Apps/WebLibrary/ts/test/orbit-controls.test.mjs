@@ -72,7 +72,7 @@ async function controlsAt(target, yaw, pitch, distance) {
     controls.target.set(...target);
     controls.enableDamping = false;
     controls.update();
-    const matrix = () => abi.floats(camera.id, 'Transform', 'matrix');
+    const matrix = () => abi.transformMatrix(camera.id);
     return { controls, element, matrix, camera };
 }
 
@@ -96,7 +96,7 @@ test('the camera sits and looks where the rig puts it, on three poses', async ()
 test('pitch reads the elevation, sets it on the next update, holds it short of the pole and refuses a non-number', async () => {
     const { target, yaw, pitch, distance } = kPoses[0];
     const { controls, matrix } = await controlsAt(target, yaw, pitch, distance);
-    assert.ok(Math.abs(controls.pitch - pitch) <= 1e-4, `starts at ${controls.pitch}`);   // read back from the camera's float32 position
+    assert.ok(Math.abs(controls.pitch - pitch) <= 1e-4, `starts at ${controls.pitch}`);
     controls.pitch = -10;
     controls.update();
     const m = matrix();

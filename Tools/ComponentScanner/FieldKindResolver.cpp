@@ -147,6 +147,11 @@ ResolvedKind Resolve(const ReflectedField& field, const std::map<std::string, st
     if (const EnumDecl* aliasedEnum = enums.Match(name))
         return {ResolveScalar(aliasedEnum->Underlying.value_or("int"), aliases), nullptr, name};
 
+    if (name == "WorldPosition")
+        return {FieldKind::Double, nullptr, name, "3"};
+    if (name == "Matrix3x3")
+        return {FieldKind::Float, nullptr, name, "9"};
+
     return {ResolveScalar(name, aliases), nullptr, name};
 }
 

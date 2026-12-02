@@ -1,6 +1,6 @@
 #pragma once
 
-// Teaches GE_REFLECT about the engine's Mathematics vector/quaternion types.
+// Maps Mathematics types to ECS reflection kinds.
 //
 // FieldTypeIdOf<T>() consults FieldTypeTraits<T> before the scalar/array ladder,
 // so specializing it here maps a reflected Vector3 member to FieldTypeId::Vec3
@@ -17,10 +17,12 @@
 // macro expands and evaluates FieldTypeIdOf for each field.
 
 #include "ECS/Reflection.h"
+#include "Mathematics/Matrix3x3.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
 #include "Mathematics/Quaternion.h"
+#include "Mathematics/WorldPosition.h"
 
 namespace GameEngine {
 namespace ECS {
@@ -48,6 +50,22 @@ struct FieldTypeTraits<Mathematics::Quaternion>
 {
     static constexpr FieldTypeId kType = FieldTypeId::Quat;
 };
+
+// These types reflect as runs of their scalar elements.
+template <>
+struct FieldTypeTraits<Mathematics::WorldPosition>
+{
+    static constexpr FieldTypeId kType = FieldTypeId::Double;
+};
+
+template <>
+struct FieldTypeTraits<Mathematics::Matrix3x3>
+{
+    static constexpr FieldTypeId kType = FieldTypeId::Float;
+};
+
+static_assert(sizeof(Mathematics::WorldPosition) == 3 * FieldElementSize(FieldTypeId::Double));
+static_assert(sizeof(Mathematics::Matrix3x3) == 9 * FieldElementSize(FieldTypeId::Float));
 
 // A composite's hardcoded FieldElementSize must equal the mapped C++ type's byte
 // layout, or array-count derivation (count = Size / FieldElementSize) silently

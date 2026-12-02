@@ -33,7 +33,7 @@ export function componentDoor(entity: Entity): void {
     entity.transform.parent = null;
     entity.set(SkyEnvironment, { sunLight: entity });
     entity.set(SkyEnvironment, { sunLight: null });
-    entity.set(Transform, { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] });
+    entity.set(Transform, { position: [1, 2, 3], basis: [1, 0, 0, 0, 1, 0, 0, 0, 1] });
 }
 
 export function animation(model: Entity): void {
@@ -50,7 +50,7 @@ export function animation(model: Entity): void {
 export function batched(scene: Scene): void {
     const turning = scene.query([Light], { write: [Transform] });
     turning.forEachChunk((chunk) => {
-        const { values, offset, stride } = chunk.floats(Transform, 'matrix');
+        const { values, offset, stride } = chunk.floats(Transform, 'basis');
         for (let i = 0; i < chunk.count; ++i) values[offset + i * stride + 12] += 1;
         const first: Entity = chunk.entity(0);
         void first;
@@ -58,7 +58,7 @@ export function batched(scene: Scene): void {
     // @ts-expect-error the written components are a list
     scene.query([Light], { write: Transform });
     // @ts-expect-error a chunk's columns are floats, not a component view
-    turning.forEachChunk((chunk) => chunk.floats(Transform, 'matrix').intensity);
+    turning.forEachChunk((chunk) => chunk.floats(Transform, 'basis').intensity);
 }
 
 export function misuse(entity: Entity, error: OpenEngineError): void {

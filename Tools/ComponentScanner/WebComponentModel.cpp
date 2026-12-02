@@ -73,7 +73,10 @@ std::optional<WebComponentModel> WebComponentModel::Build(const std::vector<Refl
             }
             if (resolved.Enum)
                 usedEnums[resolved.Enum->Name] = resolved.Enum;
-            component.Fields.push_back(WebField{f.Name, CamelCase(f.Name), resolved.Kind, resolved.Enum, f.ArrayExtent,
+            std::optional<std::string> elementCount = f.ArrayExtent;
+            if (resolved.ElementCount)
+                elementCount = f.ArrayExtent ? *resolved.ElementCount + " * (" + *f.ArrayExtent + ")" : *resolved.ElementCount;
+            component.Fields.push_back(WebField{f.Name, CamelCase(f.Name), resolved.Kind, resolved.Enum, elementCount,
                                                 f.ReadOnly, f.Tooltip, f.Label, f.Range});
         }
         model.Components.push_back(std::move(component));

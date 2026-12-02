@@ -35,8 +35,19 @@ function columnLength(m: Mat4, first: number): number {
     return Math.hypot(m[first], m[first + 1], m[first + 2]);
 }
 
-export function matrixPosition(m: Mat4): Vec3 {
-    return [m[12], m[13], m[14]];
+/** The affine matrix of three column-major basis vectors and a translation. */
+export function matrixFromBasis(basis: readonly number[], position: Vec3): Mat4 {
+    return [
+        basis[0], basis[1], basis[2], 0,
+        basis[3], basis[4], basis[5], 0,
+        basis[6], basis[7], basis[8], 0,
+        position[0], position[1], position[2], 1,
+    ];
+}
+
+/** The three column-major basis vectors of an affine matrix. */
+export function matrixBasis(matrix: Mat4): number[] {
+    return [matrix[0], matrix[1], matrix[2], matrix[4], matrix[5], matrix[6], matrix[8], matrix[9], matrix[10]];
 }
 
 export function matrixScale(m: Mat4): Vec3 {

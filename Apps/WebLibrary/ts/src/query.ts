@@ -124,6 +124,10 @@ class ChunkImpl implements QueryChunk {
             throw new OpenEngineError('InvalidArgument',
                 `chunk.floats reads float fields; ${info.name}.${field.jsName} is ${field.kind}. Use entity.get(${info.name}) for it.`);
         }
+        if (write && field.readOnly) {
+            throw new OpenEngineError('InvalidArgument',
+                `chunk.floats cannot write ${info.name}.${field.jsName}. List ${info.name} in the query's read components.`);
+        }
         if (stride % 4 !== 0 || field.offset % 4 !== 0) {
             throw new OpenEngineError('InvalidArgument', `${info.name} is not laid out in whole floats; use entity.get(${info.name}) for it.`);
         }
