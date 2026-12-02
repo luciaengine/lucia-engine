@@ -4,9 +4,9 @@
 // its compressed bytes.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import http from 'node:http';
 import { register } from 'node:module';
 import test from 'node:test';
+import { Worker } from 'node:worker_threads';
 import zlib from 'node:zlib';
 import { loadCore } from '../../opengine-core-binding.js';
 import { downloadTracker } from '../dist/src/progress.js';
@@ -22,24 +22,35 @@ export async function load(url, context, next) {
     return { format: 'module', source: await (await fetch(url)).text(), shortCircuit: true };
 }`));
 
+// The server runs on its own thread: node holds the main thread while a module hook loads the glue.
+const kServer = `
+const http = require('node:http');
+const zlib = require('node:zlib');
+const { parentPort, workerData } = require('node:worker_threads');
+const server = http.createServer((request, response) => {
+    const file = workerData.get(new URL(request.url, 'http://host').pathname);
+    if (!file) return response.writeHead(404).end();
+    const body = file.gzip ? zlib.gzipSync(file.body) : Buffer.from(file.body);
+    response.writeHead(200, { ...(file.chunked ? {} : { 'Content-Length': body.length }), ...(file.gzip ? { 'Content-Encoding': 'gzip' } : {}) });
+    // Several writes, so the reader sees the body arrive in pieces.
+    for (let at = 0; at < body.length; at += 64 * 1024) response.write(body.subarray(at, at + 64 * 1024));
+    response.end();
+});
+server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port));`;
+
 /**
  * Serves `files` (path to { body, gzip, chunked }) on a local port; resolves to its origin and
  * closer. A chunked file is sent without Content-Length, as a host that compresses on the fly does.
  */
 function serve(files) {
-    const server = http.createServer((request, response) => {
-        const file = files.get(new URL(request.url, 'http://host').pathname);
-        if (!file) return response.writeHead(404).end();
-        const body = file.gzip ? zlib.gzipSync(file.body) : file.body;
-        response.writeHead(200, { ...(file.chunked ? {} : { 'Content-Length': body.length }), ...(file.gzip ? { 'Content-Encoding': 'gzip' } : {}) });
-        // Several writes, so the reader sees the body arrive in pieces.
-        for (let at = 0; at < body.length; at += 64 * 1024) response.write(body.subarray(at, at + 64 * 1024));
-        response.end();
+    const worker = new Worker(kServer, { eval: true, workerData: files });
+    return new Promise((resolve, reject) => {
+        worker.once('error', reject);
+        worker.once('message', (port) => resolve({
+            origin: `http://127.0.0.1:${port}`,
+            close: () => worker.terminate(),
+        }));
     });
-    return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({
-        origin: `http://127.0.0.1:${server.address().port}`,
-        close: () => new Promise((done) => server.close(done)),
-    })));
 }
 
 /** A valid empty wasm module carrying `size` bytes in one custom section. */

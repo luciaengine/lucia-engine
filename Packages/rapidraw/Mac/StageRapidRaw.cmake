@@ -64,6 +64,7 @@ if(BUILD_TESTING)
             ${_ge_rapidraw_test_sources} -o "${_ge_rapidraw_tests}"
         DEPENDS ${_ge_rapidraw_test_sources}
         VERBATIM)
-    add_custom_target(RapidRawDocumentTests DEPENDS "${_ge_rapidraw_tests}")
+    # In the default build: ctest names the file, so nothing else builds it.
+    add_custom_target(RapidRawDocumentTests ALL DEPENDS "${_ge_rapidraw_tests}")
     add_test(NAME RapidRawDocumentTests COMMAND "${_ge_rapidraw_tests}")
 endif()

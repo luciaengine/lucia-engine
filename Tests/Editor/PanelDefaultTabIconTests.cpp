@@ -99,6 +99,8 @@ const std::map<std::string, std::string> kNamedPanelFactoryClasses = {
     {"MakeMaterialGraphPanel", "GraphPanel"},
     {"MakeAnimationGraphPanel", "GraphPanel"},
     {"MakeGameLogicGraphPanel", "GraphPanel"},
+    {"MakeOpenPencilPanel", "WebPanel"},
+    {"MakeLocalOpenPencilPanel", "WebPanel"},
 };
 
 // Body of kBuiltInPanelTypes, the table of every panel type a dock-config row may name.
