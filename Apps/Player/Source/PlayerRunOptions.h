@@ -41,8 +41,10 @@ struct PlayerRunOptions
 std::optional<PlayerRunOptions> ParsePlayerRunOptions(int argc, const char* const* argv,
                                                       const char* audioOutputEnvironment);
 
-/// The whole of `text` as a number; false for empty, partial or trailing text.
+/// The whole of `text` as a finite decimal number; false for empty, partial or trailing text.
 bool TryParsePlayerDouble(const char* text, double& out);
+/// A positive FPS whose reciprocal is representable as a positive finite simulation step.
+bool TryParsePlayerFrameRate(const char* text, double& out);
 /// The whole of `text` as a non-negative integer; false for a sign, partial or trailing text.
 bool TryParsePlayerUint64(const char* text, uint64_t& out);
 

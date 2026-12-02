@@ -107,3 +107,21 @@ TEST(PlayerRunOptions, ABenchmarkWithoutBothPathsOrWithAnotherRunLengthIsRefused
     EXPECT_FALSE(Parse({"--headless", "--benchmark", "plan.json", "--benchmark-output", "result.json"}));
     EXPECT_FALSE(Parse({"--quit-after", "60", "--benchmark", "plan.json", "--benchmark-output", "result.json"}));
 }
+
+TEST(PlayerRunOptions, FrameCountMustFitUint64AndContainOnlyDigits)
+{
+    for (const char* invalid : {"18446744073709551616", " -1", "+1"})
+        EXPECT_FALSE(Parse({"--quit-after", invalid})) << invalid;
+    const auto maximum = Parse({"--quit-after", "18446744073709551615"});
+    ASSERT_TRUE(maximum);
+    EXPECT_EQ(maximum->QuitAfterFrames, UINT64_MAX);
+}
+
+TEST(PlayerRunOptions, FixedRateMustProduceAPositiveFiniteSimulationStep)
+{
+    for (const char* rate : {"NaN", "inf", "1e999", "1e-310", "1e300"})
+        EXPECT_FALSE(Parse({"--headless", "--fixed-fps", rate})) << rate;
+    const auto fractional = Parse({"--headless", "--fixed-fps", "59.94"});
+    ASSERT_TRUE(fractional);
+    EXPECT_DOUBLE_EQ(fractional->HeadlessFps, 59.94);
+}
