@@ -1,0 +1,62 @@
+name: Mobile Player builds
+
+on:
+  push:
+    branches: [feature/mobile-device-builds]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  player:
+    name: ${{ matrix.preset }} Release
+    runs-on: macos-26
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [android-arm64, ios-arm64]
+    env:
+      VCPKG_MAX_CONCURRENCY: '3'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install host shader compiler and build tools
+        run: brew install shaderc autoconf automake libtool
+
+      - name: Select Android NDK r29
+        if: matrix.preset == 'android-arm64'
+        shell: bash
+        run: |
+          ndk="$ANDROID_HOME/ndk/29.0.14206865"
+          if [[ ! -f "$ndk/source.properties" ]]; then
+            sdkmanager --install "ndk;29.0.14206865"
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+
+      - name: Configure and build the Release Player
+        shell: bash
+        env:
+          PLAYER_PRESET: ${{ matrix.preset }}
+        run: |
+          cmake --preset "$PLAYER_PRESET" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGLSLC_EXECUTABLE="$(command -v glslc)"
+          cmake --build "build/$PLAYER_PRESET" --config Release --target Player --parallel 3
+
+      - name: Verify the native Player output
+        shell: bash
+        env:
+          PLAYER_PRESET: ${{ matrix.preset }}
+        run: |
+          if [[ "$PLAYER_PRESET" == android-arm64 ]]; then
+            player="$(find "build/$PLAYER_PRESET" -name libmain.so -type f -print -quit)"
+          else
+            player="build/$PLAYER_PRESET/bin/Release/Player.app/Player"
+          fi
+          test -s "$player"
+          file "$player"
