@@ -37,7 +37,7 @@ public:
     };
 
     /// The most records the store keeps. When it is full, a new subject replaces the record seen
-    /// longest ago; a tie goes to the lower subject id.
+    /// longest ago; a tie goes to the lower subject id. Observe and Forget apply a reduced capacity.
     uint32 Capacity = 64;
     /// Forget removes a record when more than this number of ticks passed since its last sighting.
     uint32 ForgetTicks = 200;
@@ -76,7 +76,8 @@ private:
     void Write(uint32 index, const Sighting& sighting, uint32 tick);
     // Adds a record of zeros at the end of every column.
     void AppendEmpty();
-    uint32 OldestRecord() const;
+    void TrimToCount(uint32 count, uint32 tick);
+    uint32 OldestRecord(uint32 tick) const;
     // Moves the last record into `index` and drops the last slot.
     void Remove(uint32 index);
 
