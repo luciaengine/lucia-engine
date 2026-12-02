@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -64,4 +65,15 @@ TEST(FormatNumberTests, HighPrecisionPreservesFiniteValues)
               "340282346638528859811704183484516925440");
     EXPECT_EQ(FormatFixed(1.25, 600), "1.25");
     EXPECT_EQ(FormatFixed(-std::numeric_limits<double>::denorm_min(), 1074).size(), 1077u);
+}
+
+TEST(FormatNumberTests, DisplayFormatsGiveBothNaNSignsTheSameSpelling)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (double value : {std::copysign(nan, 1.0), std::copysign(nan, -1.0)})
+    {
+        EXPECT_EQ(FormatFixed(value, 2), "nan");
+        EXPECT_EQ(FormatMeters(value, 2), "nan m");
+        EXPECT_EQ(FormatGroupedWholeNumber(value), "nan");
+    }
 }
