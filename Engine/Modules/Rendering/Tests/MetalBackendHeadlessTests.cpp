@@ -1488,7 +1488,8 @@ void main()
     EXPECT_NE(translation.Msl.find("uTlas [[id(3)]]"), std::string::npos) << translation.Msl;
 }
 
-static void ExpectTexturedQuadWithDescriptorSet(bool indirect = false, uint32_t indirectCount = 1)
+static void ExpectTexturedQuadWithDescriptorSet(bool indirect = false, uint32_t indirectCount = 1,
+                                               bool sampleTexture = true)
 {
     auto device = CreateHeadlessMetalDevice();
     if (!device)
@@ -1518,7 +1519,17 @@ void main()
 }
 )";
     std::vector<uint8_t> vertSpv = CompileGlsl(kVert, shaderc_vertex_shader, "quad.vert");
-    std::vector<uint8_t> fragSpv = CompileGlsl(kFrag, shaderc_fragment_shader, "quad.frag");
+    static constexpr char kFragWithoutTextureRead[] = R"(
+#version 450
+layout(location = 0) out vec4 outColor;
+layout(set = 0, binding = 1) uniform Tint { vec4 tint; } uTint;
+void main()
+{
+    outColor = vec4(0.0, uTint.tint.g, 0.0, uTint.tint.a);
+}
+)";
+    const auto fragSpv =
+        CompileGlsl(sampleTexture ? kFrag : kFragWithoutTextureRead, shaderc_fragment_shader, "quad.frag");
     ASSERT_FALSE(vertSpv.empty());
     ASSERT_FALSE(fragSpv.empty());
 
@@ -1618,6 +1629,12 @@ void main()
     }
     PipelineHandle pipeline = device->CreatePipeline(pipelineDesc);
     ASSERT_TRUE(pipeline.IsValid());
+    if (!sampleTexture)
+    {
+        const auto* metal = static_cast<MetalDevice&>(*device).GetMetalPipeline(pipeline);
+        ASSERT_NE(metal, nullptr);
+        EXPECT_TRUE(metal->renderPipeline->supportIndirectCommandBuffers());
+    }
 
     DescriptorSetDesc setDesc{};
     setDesc.layout = layout;
@@ -1707,7 +1724,7 @@ void main()
     const uint8_t* center = mapped + ((kRtDim / 2) * kRtDim + kRtDim / 2) * 4;
     EXPECT_EQ(center[0], 0u) << "B";
     EXPECT_NEAR(center[1], indirect ? std::min(indirectCount, 2u) * 127.5f : 127.5f, 2)
-        << "G (counted texture * UBO tint)";
+        << "G (counted quad tint)";
     EXPECT_EQ(center[2], 0u) << "R";
     EXPECT_EQ(center[3], 255u) << "A";
 
@@ -1742,6 +1759,12 @@ TEST(MetalSpirvPipeline, IndirectCountSamplesCopiedHdrTextureAndHonorsCount)
         SCOPED_TRACE(count);
         ExpectTexturedQuadWithDescriptorSet(true, count);
     }
+}
+
+TEST(MetalSpirvPipeline, IndirectCountRendersWithAnUnusedFragmentTextureSlot)
+{
+    ExpectTexturedQuadWithDescriptorSet(true, 0, false);
+    ExpectTexturedQuadWithDescriptorSet(true, 1, false);
 }
 
 namespace
