@@ -10,9 +10,8 @@ namespace Rendering
 namespace
 {
 
-// Fixed-function media/vision engines. They advertise TRANSFER because copying is
-// how a codec is fed, not because they are general copy engines — never schedule
-// engine uploads there.
+constexpr VkQueueFlags kCopyEngineFlags = VK_QUEUE_TRANSFER_BIT | VK_QUEUE_SPARSE_BINDING_BIT | VK_QUEUE_PROTECTED_BIT;
+
 constexpr VkQueueFlags kSpecializedEngineFlags =
     VK_QUEUE_VIDEO_DECODE_BIT_KHR | VK_QUEUE_VIDEO_ENCODE_BIT_KHR | VK_QUEUE_OPTICAL_FLOW_BIT_NV;
 
@@ -47,6 +46,8 @@ uint32_t SelectMostDedicated(std::span<const VkQueueFamilyProperties> families, 
             continue;
         if ((flags & VK_QUEUE_GRAPHICS_BIT) != 0)
             continue;
+        if (required == VK_QUEUE_TRANSFER_BIT && (flags & ~kCopyEngineFlags) != 0)
+            continue;
         if ((flags & kSpecializedEngineFlags) != 0)
             continue;
 
@@ -78,6 +79,8 @@ QueueFamilySelection SelectQueueFamilies(std::span<const VkQueueFamilyProperties
 
     selection.Compute = SelectMostDedicated(families, VK_QUEUE_COMPUTE_BIT);
     selection.Transfer = SelectMostDedicated(families, VK_QUEUE_TRANSFER_BIT);
+    if (selection.Transfer == QueueFamilySelection::kInvalidQueueFamily)
+        selection.Transfer = selection.Compute; // Compute queues support copies even without the transfer bit.
 
     return selection;
 }
