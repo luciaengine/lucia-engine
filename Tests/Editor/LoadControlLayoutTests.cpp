@@ -86,7 +86,7 @@ const std::array<ControlLayout, 51> kControlLayouts = {{
     {"PlayModeChangeReviewRow", "UI/controls/PlayModeChangeReviewModal/PlayModeChangeReviewRow.uxml", {}},
     {"SaveSceneAsModal",
      "UI/controls/SaveSceneAsModal/SaveSceneAsModal.uxml",
-     {"save-scene-as-name", "save-scene-as-browse", "save-scene-as-directory", "save-scene-as-folders",
+     {"save-scene-as-title", "save-scene-as-name-label", "save-scene-as-name", "save-scene-as-browse", "save-scene-as-directory", "save-scene-as-folders",
       "save-scene-as-warning", "save-scene-as-cancel", "save-scene-as-save"}},
     {"SaveSceneAsFolderRow", "UI/controls/SaveSceneAsModal/SaveSceneAsFolderRow.uxml", {}},
     {"AddTagModal", "UI/controls/AddTagModal/AddTagModal.uxml", {"add-tag-window", "add-tag-header", "add-tag-scroll"}},
