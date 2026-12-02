@@ -563,17 +563,7 @@ EntityHandle World::CreateEntity()
         CheckRemovalReentry();
         std::unique_lock lock(worldMutex);
 
-        if (!freeIndices.empty())
-        {
-            index = freeIndices.back();
-            freeIndices.pop_back();
-            entityMetadata[index].onFreeList = false;
-        }
-        else
-        {
-            index = static_cast<EntityIndex>(entityMetadata.size());
-            entityMetadata.emplace_back();
-        }
+        index = AcquireEntitySlot();
 
         auto& metadata = entityMetadata[index];
         metadata.version = NextIssuedVersion(index);
@@ -588,6 +578,20 @@ EntityHandle World::CreateEntity()
     return EntityHandle(index, version);
 }
 
+EntityIndex World::AcquireEntitySlot()
+{
+    while (!freeIndices.empty())
+    {
+        const EntityIndex index = freeIndices.back();
+        freeIndices.pop_back();
+        entityMetadata[index].onFreeList = false;
+        if (NextIssuedVersion(index) <= kEntityVersionMask)
+            return index;
+    }
+    entityMetadata.emplace_back();
+    return static_cast<EntityIndex>(entityMetadata.size() - 1);
+}
+
 EntityVersion World::NextIssuedVersion(EntityIndex index) const
 {
     EntityVersion issued = entityMetadata[index].version;
@@ -599,19 +603,7 @@ EntityVersion World::NextIssuedVersion(EntityIndex index) const
 EntityHandle World::CreateEntityUnsafe()
 {
     // This method assumes worldMutex is already held by the caller
-    EntityIndex index;
-
-    if (!freeIndices.empty())
-    {
-        index = freeIndices.back();
-        freeIndices.pop_back();
-        entityMetadata[index].onFreeList = false;
-    }
-    else
-    {
-        index = static_cast<EntityIndex>(entityMetadata.size());
-        entityMetadata.emplace_back();
-    }
+    const EntityIndex index = AcquireEntitySlot();
 
     auto& metadata = entityMetadata[index];
     metadata.version = NextIssuedVersion(index);
@@ -2224,19 +2216,7 @@ std::vector<EntityHandle> World::CreateBatchHandle(size_t count)
 
     for (size_t i = 0; i < count; ++i)
     {
-        EntityIndex index;
-
-        if (!freeIndices.empty())
-        {
-            index = freeIndices.back();
-            freeIndices.pop_back();
-            entityMetadata[index].onFreeList = false;
-        }
-        else
-        {
-            index = static_cast<EntityIndex>(entityMetadata.size());
-            entityMetadata.emplace_back();
-        }
+        const EntityIndex index = AcquireEntitySlot();
 
         auto& metadata = entityMetadata[index];
         metadata.version = NextIssuedVersion(index);
@@ -2318,18 +2298,7 @@ EntityHandle World::CreateDirect()
     CheckRemovalReentry();
     std::unique_lock lock(worldMutex);
 
-    EntityIndex index;
-    if (!freeIndices.empty())
-    {
-        index = freeIndices.back();
-        freeIndices.pop_back();
-        entityMetadata[index].onFreeList = false;
-    }
-    else
-    {
-        index = static_cast<EntityIndex>(entityMetadata.size());
-        entityMetadata.emplace_back();
-    }
+    const EntityIndex index = AcquireEntitySlot();
 
     auto& metadata = entityMetadata[index];
     metadata.version = NextIssuedVersion(index);

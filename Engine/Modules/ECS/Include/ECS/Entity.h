@@ -1454,6 +1454,10 @@ private:
     // each part of a run whose source rows are consecutive in one source chunk.
     void CopyGroupRows(const World& source, const ClonePlan& plan, uint32 group, Archetype& target,
                        const EntityRemap& remap);
+    // The slot the next entity takes: the last freed slot that still has a version to issue,
+    // else a new slot. A slot that issued every version an EntityHandle can hold stays dead and
+    // off the free list, so no handle of the run is issued twice. Caller holds worldMutex.
+    EntityIndex AcquireEntitySlot();
     // The version the next entity in `index` takes: one past the highest the slot issued in
     // this run of handles. Caller holds worldMutex.
     EntityVersion NextIssuedVersion(EntityIndex index) const;

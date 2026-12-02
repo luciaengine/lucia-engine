@@ -343,4 +343,61 @@ TEST(WorldSnapshotIdentity, RejectsTruncatedAndInvalidEnvelopesWithoutClearingTh
     world.DeserializeWorld(trailing);
     expectUnchanged();
 }
+
+// An EntityHandle holds kEntityVersionMask versions of one slot. A slot that issued all of them
+// takes no more entities: the next create gets a valid handle in another slot, and no handle of
+// the run is issued twice.
+TEST(WorldSnapshotIdentity, ASlotThatIssuedEveryVersionTakesNoMoreEntities)
+{
+    World world(nullptr);
+    EntityHandle last;
+    for (uint32_t i = 0; i < kEntityVersionMask; ++i)
+    {
+        last = world.CreateHandle(SnapshotValue{static_cast<int>(i)});
+        ASSERT_TRUE(world.IsValid(last)) << "create " << i << " returned a handle the world refuses";
+        ASSERT_EQ(last.index, 0u);
+        world.DestroyEntityImmediate(last);
+    }
+    ASSERT_EQ(last.version, kEntityVersionMask);
+
+    const auto single = world.CreateHandle(SnapshotValue{7});
+    const auto batch = world.CreateBatchHandle(2);
+
+    ASSERT_TRUE(world.IsValid(single));
+    EXPECT_NE(single.index, last.index) << "a slot with no version left took an entity";
+    ASSERT_NE(world.GetComponent<SnapshotValue>(single), nullptr);
+    EXPECT_EQ(world.GetComponent<SnapshotValue>(single)->Value, 7);
+    for (const auto handle : batch)
+    {
+        EXPECT_TRUE(world.IsValid(handle));
+        EXPECT_NE(handle.index, last.index);
+    }
+    EXPECT_FALSE(world.IsValid(last));
+    EXPECT_EQ(world.GetEntityCount(), 3u);
+}
+
+// A snapshot records a slot with no version left as dead and not free. A restore of that
+// snapshot keeps the slot out of use and keeps the entities around it.
+TEST(WorldSnapshotIdentity, ARestoreKeepsASlotWithNoVersionLeftOutOfUse)
+{
+    World world(nullptr);
+    EntityHandle worn;
+    for (uint32_t i = 0; i < kEntityVersionMask; ++i)
+    {
+        worn = world.CreateEntity();
+        world.DestroyEntityImmediate(worn);
+    }
+    const auto kept = world.CreateHandle(SnapshotValue{5});
+    const auto snapshot = world.SerializeWorld();
+
+    world.DestroyEntityImmediate(kept);
+    world.DeserializeWorld(snapshot);
+
+    ASSERT_TRUE(world.IsValid(kept));
+    EXPECT_EQ(world.GetComponent<SnapshotValue>(kept)->Value, 5);
+    const auto next = world.CreateEntity();
+    EXPECT_TRUE(world.IsValid(next));
+    EXPECT_NE(next.index, worn.index) << "a restore put a slot with no version left back in use";
+    EXPECT_FALSE(world.IsValid(worn));
+}
 } // namespace
