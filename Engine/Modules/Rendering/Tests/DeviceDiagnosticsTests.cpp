@@ -495,7 +495,8 @@ TEST(DeviceDiagnostics, ReadbackAfterTheListMovedTheTextureCopiesFromTheRecorded
     auto dev = DeviceFactory::CreateDevice(dd);
     ASSERT_TRUE(dev);
     ASSERT_TRUE(dev->Initialize(dd));
-    ASSERT_TRUE(dev->GetValidationStats().Enabled);
+    if (!dev->GetValidationStats().Enabled)
+        GTEST_SKIP() << "Validation layer not available on this machine";
     ASSERT_TRUE(dev->BeginFrame());
     dev->ResetValidationStats();
 
@@ -521,7 +522,8 @@ TEST(DeviceDiagnostics, RegionUploadAfterTheListMovedTheTextureUsesTheRecordedLa
     auto dev = DeviceFactory::CreateDevice(dd);
     ASSERT_TRUE(dev);
     ASSERT_TRUE(dev->Initialize(dd));
-    ASSERT_TRUE(dev->GetValidationStats().Enabled);
+    if (!dev->GetValidationStats().Enabled)
+        GTEST_SKIP() << "Validation layer not available on this machine";
     ASSERT_TRUE(dev->BeginFrame());
     dev->ResetValidationStats();
 
@@ -717,7 +719,8 @@ TEST(DeviceDiagnostics, ShaderInt64PreservesSignedAndUnsignedValuesBeyond32Bits)
         GTEST_SKIP() << "The physical device does not support shaderInt64";
     }
     EXPECT_TRUE(device->GetCapabilities().supportsShaderInt64);
-    ASSERT_TRUE(device->GetValidationStats().Enabled);
+    if (!device->GetValidationStats().Enabled)
+        GTEST_SKIP() << "Validation layer not available on this machine";
     ASSERT_TRUE(device->BeginFrame());
     device->ResetValidationStats();
 
@@ -823,7 +826,8 @@ TEST(DeviceDiagnostics, ShaderFloat64PreservesDifferencesBelowFloat32Precision)
         GTEST_SKIP() << "The physical device does not support shaderFloat64";
     }
     EXPECT_TRUE(device->GetCapabilities().supportsShaderFloat64);
-    ASSERT_TRUE(device->GetValidationStats().Enabled);
+    if (!device->GetValidationStats().Enabled)
+        GTEST_SKIP() << "Validation layer not available on this machine";
     ASSERT_TRUE(device->BeginFrame());
     device->ResetValidationStats();
 
@@ -3131,7 +3135,8 @@ TEST(BufferDeviceAddress, AddresslessBufferReturnsZeroWithoutValidationErrors)
     auto dev = DeviceFactory::CreateDevice(dd);
     ASSERT_TRUE(dev);
     ASSERT_TRUE(dev->Initialize(dd));
-    ASSERT_TRUE(dev->GetValidationStats().Enabled);
+    if (!dev->GetValidationStats().Enabled)
+        GTEST_SKIP() << "Validation layer not available on this machine";
     if (!dev->GetCapabilities().supportsBufferDeviceAddress)
         GTEST_SKIP() << "buffer-device-address feature unavailable";
     ASSERT_FALSE(dev->IsDescriptorBufferEnabled());
@@ -3168,7 +3173,8 @@ TEST(BufferDeviceAddress, DescriptorBuffersPreserveImplicitAddressability)
     auto dev = DeviceFactory::CreateDevice(dd);
     ASSERT_TRUE(dev);
     ASSERT_TRUE(dev->Initialize(dd));
-    ASSERT_TRUE(dev->GetValidationStats().Enabled);
+    if (!dev->GetValidationStats().Enabled)
+        GTEST_SKIP() << "Validation layer not available on this machine";
     if (!dev->IsDescriptorBufferEnabled())
         GTEST_SKIP() << "descriptor-buffer extension unavailable";
     BufferDesc desc{};
@@ -3195,7 +3201,8 @@ TEST(BufferDeviceAddress, ForcedCompatibilityHandlesAddresslessInstances)
     auto dev = DeviceFactory::CreateDevice(dd);
     ASSERT_TRUE(dev);
     ASSERT_TRUE(dev->Initialize(dd));
-    ASSERT_TRUE(dev->GetValidationStats().Enabled);
+    if (!dev->GetValidationStats().Enabled)
+        GTEST_SKIP() << "Validation layer not available on this machine";
     ASSERT_FALSE(dev->GetCapabilities().supportsBufferDeviceAddress);
     ASSERT_FALSE(dev->IsDescriptorBufferEnabled());
     BufferDesc desc{};
@@ -3322,7 +3329,8 @@ TEST(DeviceDiagnostics, SubmittedLegacyFramebufferOutlivesItsCommandList)
     auto device = DeviceFactory::CreateDevice(desc);
     ASSERT_TRUE(device);
     ASSERT_TRUE(device->Initialize(desc));
-    ASSERT_TRUE(device->GetValidationStats().Enabled);
+    if (!device->GetValidationStats().Enabled)
+        GTEST_SKIP() << "Validation layer not available on this machine";
     TextureDesc texture{};
     texture.width = 64;
     texture.height = 64;
@@ -3451,7 +3459,8 @@ TEST(DeviceDiagnostics, StaticDepthWritePipelineSupportsReadOnlyLegacyPass)
     auto device = DeviceFactory::CreateDevice(description);
     ASSERT_TRUE(device);
     ASSERT_TRUE(device->Initialize(description));
-    ASSERT_TRUE(device->GetValidationStats().Enabled);
+    if (!device->GetValidationStats().Enabled)
+        GTEST_SKIP() << "Validation layer not available on this machine";
     PipelineDesc pipelineDescription{};
     pipelineDescription.vertexShader = GameEngine::Rendering::Tests::ReadSpirvBytes("fullscreen_noinput.vert.spv");
     ASSERT_FALSE(pipelineDescription.vertexShader.empty());
@@ -3542,7 +3551,8 @@ TEST(DeviceDiagnostics, ATimestampBeforeTheFirstFrameWritesAResetQuery)
     auto dev = DeviceFactory::CreateDevice(dd);
     ASSERT_TRUE(dev);
     ASSERT_TRUE(dev->Initialize(dd));
-    ASSERT_TRUE(dev->GetValidationStats().Enabled);
+    if (!dev->GetValidationStats().Enabled)
+        GTEST_SKIP() << "Validation layer not available on this machine";
     IQueryPool* queries = dev->GetQueryPool();
     if (!queries || !queries->IsValid())
         GTEST_SKIP() << "no query pool on this device";
