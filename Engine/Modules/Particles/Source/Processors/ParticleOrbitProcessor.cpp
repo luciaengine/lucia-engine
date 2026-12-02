@@ -4,7 +4,9 @@
 #include "Processors/ParticleProcessorOptions.h"
 #include "Processors/ParticleValueSamples.h"
 
+#include <array>
 #include <cmath>
+#include <functional>
 
 GE_REFLECT(GameEngine::Particles::ParticleOrbitParameters, Axis, Input, Radial, Tangential);
 
@@ -39,7 +41,7 @@ void Validate(const ParticleValidationContext& context)
 void Execute(ParticleProcessorContext& context)
 {
     const auto& parameters = context.Params<Parameters>();
-    const ParticleValue values[] = {parameters.Radial, parameters.Tangential};
+    const std::array values{std::cref(parameters.Radial), std::cref(parameters.Tangential)};
     const auto samples = SampleParticleValues(context, parameters.Input, values);
     const auto positions = context.Channels.Positions();
     auto velocities = context.Channels.Velocities();
