@@ -54,6 +54,7 @@ set(EDITOR_SOURCES
     Source/EditorTreeTitleIconVars.cpp
     Source/Editor/Settings/Render/RenderPipelineSettings.cpp
     Source/Editor/Assets/AssetRelativePath.cpp
+    Source/Editor/BuildExporters/MobileBuildExporter.cpp
     Source/Editor/BuildExporters/SteamDeckBuildExporter.cpp
     Source/Editor/BuildExporters/WebBuildExporter.cpp
     Source/Editor/Settings/BuildRenderPipelineSettings.cpp
@@ -1996,6 +1997,8 @@ endif()
 # name a config (Release, RelWithDebInfo and MinSizeRel all define NDEBUG; DebugFast defines
 # neither macro). Scoped to the Editor target, the sole consumer.
 target_compile_definitions(Editor PRIVATE GE_BUILD_CONFIG="$<CONFIG>")
+# The default "Engine checkout" of a mobile build: the Player compiles from the engine source.
+target_compile_definitions(Editor PRIVATE GE_MOBILE_ENGINE_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
 
 find_path(RENDERDOC_APP_API_INCLUDE_DIR NAMES renderdoc_app.h REQUIRED)
 
@@ -2804,6 +2807,27 @@ add_custom_command(OUTPUT "${_GE_EDITOR_ASSETS_STAMP}"
 add_custom_target(StageEditorAssets DEPENDS "${_GE_EDITOR_ASSETS_STAMP}")
 set_target_properties(StageEditorAssets PROPERTIES FOLDER "Apps/Editor")
 add_dependencies(Editor StageEditorAssets)
+
+# StageMobileTools: the Android and iOS exports run build_player.py from the editor's
+# Tools/Mobile (EditorGlobalPaths::installToolsRoot). The script reads the Android activity
+# and the demo overlay from its own folder, and the Player's shader build needs a compiler
+# for this machine.
+if(APPLE)
+	set(_GE_MOBILE_TOOLS_DEST "$<TARGET_FILE_DIR:Editor>/../Resources/Tools/Mobile")
+else()
+	set(_GE_MOBILE_TOOLS_DEST "$<TARGET_FILE_DIR:Editor>/Tools/Mobile")
+endif()
+set(_GE_MOBILE_TOOLS_COMMANDS
+	COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/Tools/Mobile" "${_GE_MOBILE_TOOLS_DEST}")
+if(GLSLC_EXECUTABLE)
+	list(APPEND _GE_MOBILE_TOOLS_COMMANDS
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${GLSLC_EXECUTABLE}" "${_GE_MOBILE_TOOLS_DEST}")
+endif()
+add_custom_target(StageMobileTools
+	${_GE_MOBILE_TOOLS_COMMANDS}
+	COMMENT "Staging Android and iOS export tools"
+	VERBATIM)
+add_dependencies(Editor StageMobileTools)
 
 # StageSteamDeckTools (macOS): the macOS Steam Deck export runs these scripts
 # from the editor's Resources/Tools/SteamDeck (EditorGlobalPaths::installToolsRoot)
