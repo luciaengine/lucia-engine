@@ -3838,8 +3838,6 @@ TEST(Physics, APageBodyHoldsTheSamplesOneStepPastItsBordersAsItsApron)
     PagedTE::TerrainPhysicsSystem terrainPhysics;
     const Mathematics::Vector3 camera = terrain.At(300.0f, 300.0f);
     ASSERT_TRUE(terrain.ProvisionUntil(world, terrainPhysics, camera, 4));
-    // One frame more: a page that got its body before the next pages were on the CPU reads its apron again.
-    terrain.Frame(world, terrainPhysics, camera);
 
     const ECS::EntityHandle page = PagedColliderTerrain::FindPageCollider(world, 1, 1);
     ASSERT_TRUE(page.IsValid());

@@ -50,10 +50,8 @@ public:
     bool UpdateHeightFieldRegion(BodyHandle body, ShapeHandle shape,
                                  const float32* allSamples, uint32 gridN,
                                  uint32 x, uint32 z,
-                                 uint32 sizeX, uint32 sizeZ);
-
-    /// Replaces the apron of a built heightfield (HeightFieldShapeDef::Apron). Not during a step.
-    void SetHeightFieldApron(BodyHandle body, ShapeHandle shape, std::span<const float32> apron);
+                                 uint32 sizeX, uint32 sizeZ,
+                                 std::span<const float32> apron);
 
     // Wake all dynamic bodies whose broadphase AABB intersects the box.
     // Required after any heightfield geometry change so sleeping bodies
