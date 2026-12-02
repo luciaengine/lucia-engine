@@ -526,3 +526,20 @@ TEST(UIManagerRenderRGTests, LargeUiGrowsThePrimitiveRing)
     }
     dev->Shutdown();
 }
+
+TEST(UIManagerRenderRGTests, FrameRingKeepsSnapshotOnInvalidFrameAndAcceptsEmptyDirtyUpload)
+{
+    auto device = MakeHeadlessDevice();
+    ASSERT_TRUE(device);
+    UI::FrameBufferRing<uint32_t> ring;
+    ring.Create(device.get(), 2, 0);
+    uint32_t value = 27;
+    ASSERT_TRUE(ring.UploadIfChanged(0, &value, 1, 1));
+    const auto buffer = ring.GetBuffer();
+    EXPECT_FALSE(ring.Upload(2, &value, 1));
+    EXPECT_EQ(ring.GetBuffer(), buffer);
+    ring.MarkAllRangesDirty();
+    EXPECT_TRUE(ring.UploadIfChanged(0, nullptr, 0, 2));
+    ring.Destroy();
+    EXPECT_FALSE(ring.UploadIfChanged(0, &value, 1, 2));
+}

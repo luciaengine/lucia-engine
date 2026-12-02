@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
+#include <limits>
 
 #include "Rendering/Core/Device.h"
 
@@ -41,13 +43,18 @@ struct RingBuffer
     // For GPUOnly mode, 'gpuBuffer' is bound, and 'buffer' is the staging upload buffer.
     BufferHandle buffer{INVALID_HANDLE};    // staging or upload buffer (CPU-visible)
     BufferHandle gpuBuffer{INVALID_HANDLE}; // GPU-only buffer (GPUOnly mode)
-    uint32_t framesInFlight{2};
+    uint32_t framesInFlight{0};
     size_t capacityPerFrame{0};
     size_t heads[8]{}; // bytes written per frame
     bool overflowed[8]{};
     bool persistentlyMapped{true}; // for Upload mode only
     RingBufferMode mode{RingBufferMode::GPUOnly};
     void* stagingMapped{nullptr}; // mapped base for staging (GPUOnly), persistent
+
+    size_t RemainingElements(uint32_t frameIndex) const
+    {
+        return frameIndex < framesInFlight ? (capacityPerFrame - heads[frameIndex]) / sizeof(T) : 0;
+    }
 };
 
 struct RingBufferAlloc
@@ -69,12 +76,15 @@ inline RingBuffer<T> CreateRingBuffer(IDevice* device,
                                       BufferCreateFlags flags = BufferCreateFlags::PersistentlyMapped)
 {
     RingBuffer<T> rb{};
-    if (!device || framesInFlight == 0 || countPerFrame == 0)
+    if (!device || framesInFlight == 0 || framesInFlight > std::size(rb.heads) ||
+        countPerFrame > std::numeric_limits<size_t>::max() / sizeof(T) / framesInFlight)
         return rb;
 
     rb.framesInFlight = framesInFlight;
     rb.capacityPerFrame = countPerFrame * sizeof(T);
     rb.mode = mode;
+    if (countPerFrame == 0)
+        return rb;
 
     const size_t totalSize = rb.capacityPerFrame * framesInFlight;
 
@@ -88,6 +98,9 @@ inline RingBuffer<T> CreateRingBuffer(IDevice* device,
         gpu.debugName = name;
         rb.gpuBuffer = device->CreateBuffer(gpu);
 
+        if (!rb.gpuBuffer.IsValid())
+            return {};
+
         BufferDesc staging{};
         staging.size = totalSize;
         staging.usage = static_cast<uint32_t>(BufferUsage::TransferSrc | BufferUsage::Uniform | BufferUsage::Storage);
@@ -95,6 +108,11 @@ inline RingBuffer<T> CreateRingBuffer(IDevice* device,
         staging.flags = BufferCreateFlags::PersistentlyMapped;
         staging.debugName = name;
         rb.buffer = device->CreateBuffer(staging);
+        if (!rb.buffer.IsValid())
+        {
+            device->DestroyBuffer(rb.gpuBuffer);
+            return {};
+        }
         rb.stagingMapped = device->MapBuffer(rb.buffer);
     }
     else
@@ -134,6 +152,12 @@ inline RingBufferAlloc MapRingBuffer(IDevice* device, RingBuffer<T>& rb, uint32_
     if (!device || count == 0 || frameIndex >= rb.framesInFlight)
         return out;
 
+    if (count > rb.RemainingElements(frameIndex))
+    {
+        rb.overflowed[frameIndex] = true;
+        return out;
+    }
+
     // Validate buffers depending on mode
     if (rb.mode == RingBufferMode::GPUOnly)
     {
@@ -146,13 +170,7 @@ inline RingBufferAlloc MapRingBuffer(IDevice* device, RingBuffer<T>& rb, uint32_
             return out;
     }
 
-    size_t bytes = count * sizeof(T);
-    if (rb.heads[frameIndex] + bytes > rb.capacityPerFrame)
-    {
-        rb.overflowed[frameIndex] = true;
-        return out;
-    }
-
+    const size_t bytes = count * sizeof(T);
     size_t baseFrameOffset = size_t(frameIndex) * rb.capacityPerFrame;
     out.byteOffset = baseFrameOffset + rb.heads[frameIndex];
     out.sizeBytes = bytes;
@@ -183,7 +201,8 @@ inline RingBufferAlloc MapRingBuffer(IDevice* device, RingBuffer<T>& rb, uint32_
 // Issue copy from staging to GPU buffer for current frame in GPUOnly mode
 inline void FlushRingBufferWrites(IDevice* device, CommandList* cmd, uint32_t frameIndex, size_t bytesToCopy, BufferHandle staging, BufferHandle gpu, size_t frameSize)
 {
-    if (!device || !cmd)
+    if (!device || !cmd || bytesToCopy == 0 || bytesToCopy > frameSize ||
+        frameIndex > (std::numeric_limits<size_t>::max() - bytesToCopy) / frameSize)
         return;
     if (!staging.IsValid() || !gpu.IsValid())
         return;
@@ -216,6 +235,11 @@ inline void AdvanceRingBuffer(RingBuffer<T>& rb, uint32_t frameIndex, size_t cou
 {
     if (frameIndex >= rb.framesInFlight)
         return;
+    if (count > rb.RemainingElements(frameIndex))
+    {
+        rb.overflowed[frameIndex] = true;
+        return;
+    }
     rb.heads[frameIndex] += count * sizeof(T);
 }
 
@@ -240,16 +264,14 @@ inline void DestroyRingBuffer(IDevice* device, RingBuffer<T>& rb)
     {
         if (rb.buffer.IsValid())
         {
-            device->UnmapBuffer(rb.buffer);
+            if (rb.stagingMapped)
+                device->UnmapBuffer(rb.buffer);
             device->DestroyBuffer(rb.buffer);
-            rb.buffer = INVALID_HANDLE;
         }
         if (rb.gpuBuffer.IsValid())
         {
             device->DestroyBuffer(rb.gpuBuffer);
-            rb.gpuBuffer = INVALID_HANDLE;
         }
-        rb.stagingMapped = nullptr;
     }
     else
     {
@@ -258,9 +280,9 @@ inline void DestroyRingBuffer(IDevice* device, RingBuffer<T>& rb)
             if (!rb.persistentlyMapped)
                 device->UnmapBuffer(rb.buffer);
             device->DestroyBuffer(rb.buffer);
-            rb.buffer = INVALID_HANDLE;
         }
     }
+    rb = {};
 }
 
 } // namespace Rendering
