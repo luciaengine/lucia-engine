@@ -24,17 +24,12 @@
 namespace GameEngine
 {
 
-// The virtual IsPresent's default infers presence by running the schema's full
-// Serialize (string formatting of every property) — per (entity x schema) that
-// made a 21k-entity rescan a ~40 s main-thread block in Debug. Schemas whose
-// name maps to a registered ECS component get an O(1) signature test instead;
-// unmapped names keep the serialize probe (correct, just slow).
 namespace
 {
 struct SchemaPresence
 {
     const Scene::ISceneComponentSchema* Schema = nullptr;
-    ECS::ComponentTypeId TypeId = 0; // 0 = no ECS mapping; use schema->IsPresent
+    ECS::ComponentTypeId TypeId = 0; // Zero means the schema has no ECS mapping.
 };
 
 std::vector<SchemaPresence> BuildPresenceTable(
@@ -58,13 +53,10 @@ bool IsSchemaPresent(const SchemaPresence& sp, const ECS::World& world, ECS::Ent
                           : sp.Schema->IsPresent(world, handle);
 }
 
-// The schemas holding the asset references of every entity in `arch`: the hand-written schemas
-// present on the entity, then the reflection schemas of its reflected components no hand-written
-// schema serializes (the ones the scene save writes through reflection).
-void AppendReflectionSchemas(const ECS::Archetype& arch, std::vector<const Scene::ISceneComponentSchema*>& out)
+// Match the reflection fallback used by the scene writer for unhandled components.
+void AppendReflectionSchemas(const ECS::Archetype& archetype, std::vector<const Scene::ISceneComponentSchema*>& out)
 {
-    out.clear();
-    for (ECS::ComponentTypeId typeId : arch.GetSignature().GetComponents())
+    for (ECS::ComponentTypeId typeId : archetype.GetSignature().GetComponents())
         if (const auto* schema = Scene::SceneSchemaRegistry::ReflectionSchemaForUnhandledType(typeId))
             out.push_back(schema);
 }
@@ -151,9 +143,7 @@ bool MissingAssetTracker::Rescan(ECS::World& world, AssetRegistry& registry)
         for (const auto& presenceEntry : presence)
             if (presenceEntry.TypeId == 0 || signature.Contains(presenceEntry.TypeId))
                 candidates.push_back(presenceEntry.Schema);
-        for (const auto typeId : signature.GetComponents())
-            if (const auto* reflected = Scene::SceneSchemaRegistry::ReflectionSchemaForUnhandledType(typeId))
-                candidates.push_back(reflected);
+        AppendReflectionSchemas(*archetype, candidates);
 
         for (const auto handle : archetype->CollectEntities())
         {
@@ -233,6 +223,7 @@ size_t MissingAssetTracker::ClearAllReferencesTo(ECS::World& world,
     {
         if (!arch)
             continue;
+        reflected.clear();
         AppendReflectionSchemas(*arch, reflected);
         for (const auto& handle : arch->CollectEntities())
         {
