@@ -302,6 +302,45 @@ TEST_F(AssetCoreArchitectureTest, RemovingALiveListenerWaitsForItsCall)
     EXPECT_EQ(dispatcher.GetListenerCount(), 0u);
 }
 
+TEST_F(AssetCoreArchitectureTest, ActiveListenerCanRevokeAnotherDuringConcurrentDispatch)
+{
+    using namespace std::chrono_literals;
+    AssetEventDispatcher dispatcher;
+    std::promise<void> enteredSecond;
+    std::promise<void> releaseSecond;
+    auto released = releaseSecond.get_future();
+    std::promise<void> firstCalled;
+    CallbackAssetListener first([&](const AssetEvent& event)
+    {
+        if (event.AssetPath == "first")
+            firstCalled.set_value();
+    });
+    CallbackAssetListener second([&](const AssetEvent& event)
+    {
+        if (event.AssetPath == "second")
+        {
+            enteredSecond.set_value();
+            released.wait();
+            dispatcher.RemoveListener(&first);
+        }
+    });
+    dispatcher.AddListener(&first);
+    dispatcher.AddListener(&second);
+    const auto dispatch = [&](const char* path)
+    {
+        dispatcher.DispatchEvent(AssetEvents::AssetModified({}, AssetType::Unknown, path));
+    };
+    auto active = std::async(std::launch::async, dispatch, "second");
+    enteredSecond.get_future().wait();
+    auto concurrent = std::async(std::launch::async, dispatch, "first");
+    auto called = firstCalled.get_future();
+    EXPECT_EQ(called.wait_for(100ms), std::future_status::timeout);
+    releaseSecond.set_value();
+    active.get();
+    concurrent.get();
+    EXPECT_EQ(called.wait_for(0ms), std::future_status::timeout);
+}
+
 TEST_F(AssetCoreArchitectureTest, ListenerCanRemoveItself)
 {
     AssetEventDispatcher dispatcher;

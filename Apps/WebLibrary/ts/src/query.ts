@@ -6,7 +6,7 @@ import type { ComponentType, Entity, FloatColumn, Query, QueryChunk } from '../o
 import { kOk, type EntityId, type FieldKind } from './abi.js';
 import type { Bridge } from './bridge.js';
 import { OpenEngineError } from './errors.js';
-import type { ComponentInfo } from './reflection.js';
+import type { ComponentInfo, FieldInfo } from './reflection.js';
 
 const kFloatKinds = new Set<FieldKind>(['Float', 'Vec2', 'Vec3', 'Vec4', 'Quat', 'Color', 'Mat4']);
 /** The most components one query takes (the module's limit, ge_query_begin). */
@@ -75,7 +75,11 @@ export class QueryImpl implements Query {
                 // A heap growth replaces the buffer: read it again for every chunk.
                 const buffer = abi.HEAPU8.buffer;
                 chunk.point(Array.from(new Uint32Array(buffer, addresses, n + 1)), new Uint32Array(buffer, count, 1)[0]);
-                visit(chunk);
+                try {
+                    visit(chunk);
+                } finally {
+                    if (!bridge.contract.disposed) chunk.commitWrites();
+                }
                 // engine.dispose() from the callback shut the engine down, which ended the walk.
                 if (bridge.contract.disposed) return;
             }
@@ -89,6 +93,9 @@ export class QueryImpl implements Query {
 /** The chunk forEachChunk hands its callback, pointed at each chunk in turn. */
 class ChunkImpl implements QueryChunk {
     count = 0;
+    private readonly m_Writes = new Map<FieldInfo, {
+        address: number; rowStride: number; width: number; words: Uint32Array; original: Uint32Array;
+    }>();
     private readonly m_Owner: QueryOwner;
     private readonly m_Columns: readonly Column[];
     /** The entity ids' address, then each column's. */
@@ -102,6 +109,21 @@ class ChunkImpl implements QueryChunk {
     point(addresses: number[], count: number): void {
         this.m_Addresses = addresses;
         this.count = count;
+    }
+
+    commitWrites(): void {
+        if (this.m_Writes.size === 0) return;
+        // A callback can grow the heap. Resolve it again and preserve any independent engine writes.
+        const heap = new Uint32Array(this.m_Owner.bridge.abi.HEAPU8.buffer);
+        for (const { address, rowStride, width, words, original } of this.m_Writes.values()) {
+            for (let source = 0, target = address; source < words.length; source += width, target += rowStride) {
+                for (let element = 0; element < width; ++element) {
+                    const value = words[source + element];
+                    if (value !== original[source + element]) heap[target + element] = value;
+                }
+            }
+        }
+        this.m_Writes.clear();
     }
 
     entity(index: number): Entity {
@@ -131,12 +153,20 @@ class ChunkImpl implements QueryChunk {
         if (stride % 4 !== 0 || field.offset % 4 !== 0) {
             throw new OpenEngineError('InvalidArgument', `${info.name} is not laid out in whole floats; use entity.get(${info.name}) for it.`);
         }
-        const heap = this.m_Owner.bridge.abi.HEAPU8;
-        const address = this.m_Addresses[1 + at];
-        const bytes = this.count * stride;
-        const values = write
-            ? new Float32Array(heap.buffer, address, bytes / 4)
-            : new Float32Array(heap.buffer.slice(address, address + bytes));
-        return { values, offset: field.offset / 4, stride: stride / 4 };
+        const width = field.size / Float32Array.BYTES_PER_ELEMENT;
+        const pending = this.m_Writes.get(field);
+        if (pending) return { values: new Float32Array(pending.words.buffer), offset: 0, stride: width };
+
+        const address = (this.m_Addresses[1 + at] + field.offset) / 4;
+        const rowStride = stride / 4;
+        const heap = new Uint32Array(this.m_Owner.bridge.abi.HEAPU8.buffer);
+        const words = new Uint32Array(this.count * width);
+        for (let row = 0; row < this.count; ++row) {
+            for (let element = 0; element < width; ++element) {
+                words[row * width + element] = heap[address + row * rowStride + element];
+            }
+        }
+        if (write) this.m_Writes.set(field, { address, rowStride, width, words, original: words.slice() });
+        return { values: new Float32Array(words.buffer), offset: 0, stride: width };
     }
 }

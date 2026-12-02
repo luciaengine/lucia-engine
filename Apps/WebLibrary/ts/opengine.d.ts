@@ -277,7 +277,7 @@ export interface QueryChunk {
     /**
      * The field `field` of `component` for every entity in the chunk, as 32-bit floats: element
      * `k` of entity `i` is `values[offset + i * stride + k]`. For a component the query writes,
-     * `values` is the engine's own memory, and assigning to it changes the entities. For a
+     * changes to the field are applied when the callback exits. For a
      * component it reads, `values` is a copy. Valid until the callback returns or calls into the
      * engine. Read-only fields require a read component. The field must hold floats (`Float`, `Vec2`, `Vec3`, `Vec4`, `Quat`, `Color`, `Mat4`;
      * a `Mat4` is column-major).

@@ -85,7 +85,8 @@ export class Bridge {
     }
 
     failure(call: string): OpenEngineError {
-        return new OpenEngineError('Engine', `${call} failed: ${this.readString(this.abi.ge_last_error())}`);
+        // The native diagnostic remains available after a failed shutdown.
+        return new OpenEngineError('Engine', `${call} failed: ${this.readString(this.m_Raw.ge_last_error())}`);
     }
 
     hasComponent(entity: EntityId, component: ComponentInfo): boolean {

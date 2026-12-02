@@ -361,6 +361,9 @@ expect_guard_ok("a removed package reinstalled at a new version" ${_setArgs})
 package_paragraph(curl 8.22.0 "" abi-curl-new "install ok installed" _curlNew)
 write_status("${_curlNew}" "${_curlFeature}" "${_shadercOld}" "${_hostNew}"
              "${_tinyexpr}" "${_glfwBack}")
+expect_guard_refused("file list unavailable during adoption"
+    "curl_8.22.0_${_triplet}.list" -- ${_setArgs})
+expect_record_holds("adoption can retry after the file list is restored" "curl|8.21.0#1|abi-curl-old")
 file(WRITE "${_installed}/vcpkg/info/curl_8.22.0_${_triplet}.list"
      "${_triplet}/\n${_triplet}/include/\n${_triplet}/include/curl/\n"
      "${_triplet}/include/curl/curl.h\n${_triplet}/lib/libcurl.lib\n")
@@ -430,6 +433,7 @@ expect_record_holds("a package purged from the set" "tinyexpr|1.1.1#0|abi-tinyex
 package_paragraph(tinyexpr 2.0 "" abi-tinyexpr-new "install ok installed" _tinyexprBack)
 write_status("${_curlOld}" "${_curlFeature}" "${_shadercNew}" "${_hostNew}"
              "${_tinyexpr}" "${_glfwBack}" "${_tinyexprGone}" "${_tinyexprBack}")
+file(WRITE "${_installed}/vcpkg/info/tinyexpr_2.0_${_triplet}.list" "")
 expect_guard_adopted("a purged package reinstalled at a new version"
     "tinyexpr 1.1.1#0 -> 2.0#0"
     -- ${_setArgs})
@@ -468,14 +472,17 @@ function(dependent_paragraph name version abi depends outVar)
 endfunction()
 package_paragraph(zlib 1.3.1 "" abi-zlib-old "install ok installed" _zlibOld)
 package_paragraph(zlib 1.3.2 "" abi-zlib-new "install ok installed" _zlibNew)
-dependent_paragraph(libpng 1.6.50 abi-png-old "vcpkg-cmake:x64-windows, zlib" _pngOld)
-dependent_paragraph(libpng 1.6.50 abi-png-new "vcpkg-cmake:x64-windows, zlib" _pngNew)
-dependent_paragraph(libpng 1.6.50 abi-png-newer "vcpkg-cmake:x64-windows, zlib" _pngNewer)
+dependent_paragraph(libpng 1.6.50 abi-png-old "vcpkg-cmake:x64-windows, zlib:x64-windows" _pngOld)
+dependent_paragraph(libpng 1.6.50 abi-png-new "vcpkg-cmake:x64-windows, zlib:x64-windows" _pngNew)
+dependent_paragraph(libpng 1.6.50 abi-png-newer "vcpkg-cmake:x64-windows, zlib:x64-windows" _pngNewer)
 dependent_paragraph(freetype 2.13.3 abi-ft-old "libpng[core]" _ftOld)
 dependent_paragraph(freetype 2.13.3 abi-ft-new "libpng[core]" _ftNew)
 write_status("${_zlibOld}" "${_pngOld}" "${_ftOld}" "${_shadercOld}")
 expect_guard_ok("first sight of a dependency chain" ${_setArgs})
 write_status("${_zlibNew}" "${_pngNew}" "${_ftNew}" "${_shadercOld}")
+foreach(packageVersion IN ITEMS zlib_1.3.2 libpng_1.6.50 freetype_2.13.3)
+    file(WRITE "${_installed}/vcpkg/info/${packageVersion}_${_triplet}.list" "")
+endforeach()
 expect_guard_adopted("dependents rebuilt against a moved dependency"
     "zlib 1.3.1#0 -> 1.3.2#0" "libpng 1.6.50#0 (rebuilt against zlib)"
     "freetype 2.13.3#0 (rebuilt against libpng)"
@@ -501,5 +508,16 @@ expect_guard_refused("a version move together with an unrelated ABI-only change"
     "shaderc 2026.3#0 (ABI only)" "delete ${_build} and reconfigure"
     -- ${_setArgs})
 expect_record_holds("a refused mixed move" "zlib|1.3.1#0|abi-zlib-old")
+
+# A dependency for a different triplet cannot account for this target's ABI change.
+file(REMOVE_RECURSE "${_build}")
+file(MAKE_DIRECTORY "${_build}")
+dependent_paragraph(tool-user 1.0 abi-old "zlib:arm64-windows" _toolOld)
+dependent_paragraph(tool-user 1.0 abi-new "zlib:arm64-windows" _toolNew)
+write_status("${_zlibOld}" "${_toolOld}")
+expect_guard_ok("before a foreign-triplet dependency changes ABI" ${_setArgs})
+write_status("${_zlibNew}" "${_toolNew}")
+expect_guard_refused("only a same-named target port moved"
+    "tool-user 1.0#0 (ABI only)" -- ${_setArgs})
 
 file(REMOVE_RECURSE "${WORK}")
