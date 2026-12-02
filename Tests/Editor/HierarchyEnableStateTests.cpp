@@ -292,6 +292,34 @@ TEST(HierarchyEnableStateTests, SwitchingAParentOffWritesOnlyItsOwnState)
     EXPECT_TRUE(Entity(&world, child).IsEnabledInHierarchy());
 }
 
+TEST(HierarchyEnableStateTests, ActivityChangesPreserveHierarchyStructureVersion)
+{
+    World world;
+    DisabledInHierarchySystem pass;
+    const EntityHandle root = MakeNode(world, "Root");
+    const EntityHandle child = MakeNode(world, "Child", root);
+    const auto structureVersion = world.GetStructureVersionIgnoringEntityActivity();
+    const auto structuralChangeVersion = world.GetStructuralChangeVersion();
+
+    UndoRedoService undo;
+    const EntityHandle selection[] = {root};
+    CommitEntityEnabledToggle(world, &undo, nullptr, selection, false);
+    pass.Update(world, 0.0f);
+    EXPECT_FALSE(Entity(&world, child).IsEnabledInHierarchy());
+    EXPECT_GT(world.GetStructuralChangeVersion(), structuralChangeVersion);
+    EXPECT_EQ(world.GetStructureVersionIgnoringEntityActivity(), structureVersion);
+
+    undo.Undo();
+    pass.Update(world, 0.0f);
+    EXPECT_TRUE(Entity(&world, child).IsEnabledInHierarchy());
+    EXPECT_EQ(world.GetStructureVersionIgnoringEntityActivity(), structureVersion);
+
+    Entity(&world, child).SetEnabled(false);
+    EXPECT_EQ(world.GetStructureVersionIgnoringEntityActivity(), structureVersion);
+    MakeNode(world, "New entity");
+    EXPECT_GT(world.GetStructureVersionIgnoringEntityActivity(), structureVersion);
+}
+
 // A click on a multi-selection is one undo step, and undo puts back each entity's own state: an
 // entity that was already off stays off.
 TEST(HierarchyEnableStateTests, AMultiSelectionIsOneUndoStepThatRestoresEachEntity)
