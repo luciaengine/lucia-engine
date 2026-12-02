@@ -22,11 +22,14 @@ struct QueueFamilySelection
     uint32_t Graphics = kInvalidQueueFamily;
     uint32_t Compute = kInvalidQueueFamily;
     uint32_t Transfer = kInvalidQueueFamily;
+    uint32_t Present = kInvalidQueueFamily;
 };
 
 /// Resolves the graphics, async-compute and async-transfer families for a device.
 ///
-/// Graphics is the first family advertising GRAPHICS.
+/// Mixed graphics command lists prefer the first family with graphics and compute.
+/// Presentation keeps the first graphics family. It also serves graphics when no
+/// family supports both operations.
 ///
 /// Transfer prefers a copy-only family, which may also support sparse binding and
 /// protected operations. Without one it shares the async-compute family. When

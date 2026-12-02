@@ -267,3 +267,20 @@ TEST(VulkanQueueFamilySelection, UnknownSpecializedCopyEngineLeavesGraphicsFallb
                                   Family(VK_QUEUE_TRANSFER_BIT | kSpecializedBit)};
     EXPECT_EQ(SelectQueueFamilies(families).Transfer, kInvalid);
 }
+
+TEST(VulkanQueueFamilySelection, MixedGraphicsCommandsPreferAComputeCapableGraphicsFamily)
+{
+    const std::vector families = {Family(VK_QUEUE_GRAPHICS_BIT), Family(VK_QUEUE_COMPUTE_BIT),
+                                  Family(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)};
+    const QueueFamilySelection selection = SelectQueueFamilies(families);
+    EXPECT_EQ(selection.Graphics, 2u);
+    EXPECT_EQ(selection.Present, 0u);
+}
+
+TEST(VulkanQueueFamilySelection, GraphicsOnlyLayoutKeepsTheFirstGraphicsFamily)
+{
+    const std::vector families = {Family(VK_QUEUE_GRAPHICS_BIT), Family(VK_QUEUE_GRAPHICS_BIT)};
+    const QueueFamilySelection selection = SelectQueueFamilies(families);
+    EXPECT_EQ(selection.Graphics, 0u);
+    EXPECT_EQ(selection.Present, 0u);
+}

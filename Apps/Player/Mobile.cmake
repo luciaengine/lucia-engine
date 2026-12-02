@@ -6,6 +6,9 @@ list(APPEND sources Source/PlayerDemoControls.cpp Source/PlayerDemoControls.h)
 if(ANDROID)
     add_library(Player SHARED ${sources})
     set_target_properties(Player PROPERTIES OUTPUT_NAME main)
+    # Packaging checks the linked configuration because the cache can hold an older binary.
+    target_link_options(Player PRIVATE
+        "LINKER:--defsym=lucia_android_player_configuration_$<CONFIG>=1")
 else()
     set(GE_MOBILE_APP_IDENTIFIER "org.openengine.player" CACHE STRING "Mobile application identifier")
     add_executable(Player MACOSX_BUNDLE ${sources})

@@ -510,11 +510,16 @@ if(TARGET Editor AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
             -P ${CMAKE_SOURCE_DIR}/cmake/Tests/EngineSdkPlayerLinkTest.cmake)
 endif()
 
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME AndroidPlayerPackagingConfiguration
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/Tools/Mobile/test_android_packaging_configuration.py)
+endif()
+
 # Opt into a shader parity review against a pinned Git baseline. This is not a
 # permanent no-change rule: main must remain free to improve native rendering,
 # and an explicit baseline keeps squash merges from invalidating the control.
 # Reports SKIPPED when the toolchain or the revision is absent.
-find_package(Python3 COMPONENTS Interpreter QUIET)
 set(GE_DESKTOP_SHADER_PARITY_BASELINE "" CACHE STRING
     "Git revision for optional desktop shader compatibility validation")
 if(GE_DESKTOP_SHADER_PARITY_BASELINE AND Python3_Interpreter_FOUND AND GLSLC_EXECUTABLE)
