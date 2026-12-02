@@ -3446,6 +3446,7 @@ endif()
 	        Tests/HumanoidRetargetCrowdBench.cpp
 	        Tests/RetargetSafetyTests.cpp
 	        )
+	    target_compile_definitions(HumanoidRetargetCrowdBench PRIVATE GE_RETARGET_RELEASE_BUILD=$<CONFIG:Release>)
 	    target_link_libraries(HumanoidRetargetCrowdBench PRIVATE
 	        Engine GameEngine.Native
 	        GTest::gtest GTest::gtest_main)
