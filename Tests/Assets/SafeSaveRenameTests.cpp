@@ -518,6 +518,16 @@ protected:
         ArmWatcher();
     }
 
+    bool WaitFor(const std::function<bool()>& predicate,
+                 std::chrono::milliseconds timeout = std::chrono::seconds(10))
+    {
+        return ::WaitFor([this, &predicate]()
+        {
+            assetManager->Update();
+            return predicate();
+        }, timeout);
+    }
+
     // StartWatching only spawns the watch thread; anything written before it
     // registers the directory handle is never reported, so a fixed sleep here
     // decides by luck whether a test's first write is observable at all — and a

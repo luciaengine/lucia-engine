@@ -21,29 +21,46 @@ Asset::Asset(const GUID& guid, AssetType type, const std::filesystem::path& path
     m_LastChecked = std::chrono::file_clock::now();
 }
 
-String Asset::GetName() const {
+std::filesystem::path Asset::GetPath() const
+{
+    std::lock_guard lock(m_FileIdentityMutex);
+    return m_Path;
+}
+
+String Asset::GetName() const
+{
+    std::lock_guard lock(m_FileIdentityMutex);
     return m_Name.empty() ? m_Path.stem().string() : m_Name;
 }
 
-String Asset::GetExtension() const {
-    return m_Path.extension().string();
+void Asset::SetFileIdentity(std::filesystem::path path, String name)
+{
+    std::lock_guard lock(m_FileIdentityMutex);
+    m_Path = std::move(path);
+    m_Name = std::move(name);
 }
 
-std::filesystem::file_time_type Asset::GetLastModified() const {
-    if (Exists()) {
-        try {
-            return std::filesystem::last_write_time(m_Path);
-        } catch (...) {
-            // Return cached value if filesystem operation fails
-            return m_LastModified;
-        }
-    }
-    return m_LastModified;
+void Asset::SetName(String name)
+{
+    std::lock_guard lock(m_FileIdentityMutex);
+    m_Name = std::move(name);
+}
+
+String Asset::GetExtension() const
+{
+    return GetPath().extension().string();
+}
+
+std::filesystem::file_time_type Asset::GetLastModified() const
+{
+    std::error_code error;
+    const auto modified = std::filesystem::last_write_time(GetPath(), error);
+    return error ? m_LastModified : modified;
 }
 
 bool Asset::Exists() const {
     try {
-        return std::filesystem::exists(m_Path);
+        return std::filesystem::exists(GetPath());
     } catch (...) {
         return false;
     }
@@ -53,13 +70,16 @@ ReloadOutcome Asset::Reload() {
     // Sample the timestamp before the read, not after: a write that lands while
     // we are reading leaves a newer one on disk, and stamping that would retire
     // bytes we never saw. Stamping an older timestamp only costs another pass.
-    const std::filesystem::file_time_type observed = GetLastModified();
+    const auto path = GetPath();
+    std::error_code timestampError;
+    const auto modified = std::filesystem::last_write_time(path, timestampError);
+    const auto observed = timestampError ? m_LastModified : modified;
 
     // Read first. Unloading before the read is what lets a deleted file, a
     // half-written save or a sharing violation strip a perfectly good loaded
     // asset; the bytes have to be in hand before the live payload is touched.
     ByteBuffer data;
-    if (!ReadFileBytesShared(m_Path, data, GetMaximumReadBytes())) {
+    if (!ReadFileBytesShared(path, data, GetMaximumReadBytes())) {
         return ReloadOutcome::Failed;
     }
 
@@ -122,14 +142,12 @@ bool Asset::NeedsReload() const {
     return currentModified > m_LastModified;
 }
 
-void Asset::UpdateLastModifiedTime() const {
-    if (Exists()) {
-        try {
-            m_LastModified = std::filesystem::last_write_time(m_Path);
-        } catch (...) {
-            // Ignore filesystem errors
-        }
-    }
+void Asset::UpdateLastModifiedTime() const
+{
+    std::error_code error;
+    const auto modified = std::filesystem::last_write_time(GetPath(), error);
+    if (!error)
+        m_LastModified = modified;
 }
 
 } // namespace GameEngine

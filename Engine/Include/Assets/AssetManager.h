@@ -860,22 +860,12 @@ private:
 
     friend class ExpectedAssetWrite;
 
-    /**
-     * @brief Handle a file change the watcher reported.
-     *
-     * The one place the two sources of change meet: a change that repeats a write this
-     * process announced has already been delivered by the writer's own report and stops
-     * here. Everything else is an edit nobody in this process made and is applied.
-     */
-    void OnWatchedFileChanged(const FileChangeEvent& event, std::string_view sourceAliasHint = {});
+    /// Filter write echoes and queue external changes from the watcher thread.
+    void OnWatchedFileChanged(const FileChangeEvent& event, uint64 watchId);
+    void DrainWatchedFileChanges();
 
-    /**
-     * @brief Apply a file change: registry sync, asset event, dependent fan-out, reload mark.
-     *
-     * Runs on whichever thread reported the change — the file watcher's for an external
-     * edit, the writer's for a save. Only the reload is deferred (m_PendingReloads,
-     * drained on the main thread by Update); everything here runs inline.
-     */
+    /// Sync the registry, notify subscribers, and mark the affected assets for reload.
+    /// Update drives external changes. Reports from an asset writer are synchronous.
     void ApplyFileChange(const FileChangeEvent& event, std::string_view sourceAliasHint = {});
 
     /// Drive the pipeline for a file a writer just produced, and remember the bytes it
@@ -1125,6 +1115,7 @@ private:
     {
         AssetSourceDesc Desc;
         std::optional<FileWatchSubscription> WatchSubscription;
+        uint64 WatchId = 0;
     };
 
     // One entry per eject that could not finish inside its own call. Main
@@ -1191,6 +1182,14 @@ private:
 
     bool m_Initialized = false;
     std::vector<RegisteredAssetSource> m_AssetSources;
+    uint64 m_NextSourceWatchId = 0; // Main thread only.
+    struct WatchedFileChange
+    {
+        FileChangeEvent Event;
+        uint64 WatchId;
+    };
+    std::vector<WatchedFileChange> m_WatchedFileChanges;
+    std::mutex m_WatchedFileChangesMutex;
     std::atomic<uint64_t> m_SourceSetVersion{0};
     AssetRegistry m_Registry;
     ParserRegistry m_ParserRegistry;
