@@ -7,6 +7,11 @@ if [[ $# != 1 ]]; then
     exit 2
 fi
 
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+    echo "The pinned Emscripten SDK requires Python 3.10 or newer. Put a supported python3 on PATH." >&2
+    exit 2
+fi
+
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 mkdir -p "$1"
 out="$(cd "$1" && pwd)"
