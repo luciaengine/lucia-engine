@@ -210,3 +210,17 @@ TEST(StringUtilsTests, CountOccurrencesCountsWithoutOverlap)
     EXPECT_EQ(CountOccurrences("aaaa", "aa"), 2u) << "a match does not overlap the one before it";
     EXPECT_EQ(CountOccurrences("abc", ""), 0u) << "an empty needle counts nothing";
 }
+
+TEST(StringUtilsTests, ReplaceAllUsesTheOriginalPatternWhenItComesFromTheInput)
+{
+    std::string source = "ID first, ID second, ID third, ID fourth";
+    const std::string_view pattern(source.data(), 2);
+    EXPECT_EQ(ReplaceAll(std::move(source), pattern, "OK"), "OK first, OK second, OK third, OK fourth");
+}
+
+TEST(StringUtilsTests, ReplaceAllUsesTheOriginalReplacementWhenItComesFromTheInput)
+{
+    std::string source = "TOKEN:A TOKEN:B TOKEN:C TOKEN:D";
+    const std::string_view replacement(source.data() + 6, 1);
+    EXPECT_EQ(ReplaceAll(std::move(source), "TOKEN", replacement), "A:A A:B A:C A:D");
+}
