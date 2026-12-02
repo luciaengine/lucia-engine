@@ -116,3 +116,22 @@ TEST(PlayerBenchmarkPlan, ARouteRequiresOnePoseForEveryTimingFrame)
         "timingFrames": 2, "poses": [{"position": [0, 9, 0]}, {"position": [0, 7, 1]}],
         "timingPath": [{"position": [0, 7, 1]}, {"position": [0, 3, 2]}]})"));
 }
+
+TEST(PlayerBenchmarkPlan, AcceptsWholeCountsFromAnInMemoryPlan)
+{
+    auto document = nlohmann::json::parse(R"({"poses":[{"position":[0,0,0]}]})");
+    document["timingFrames"] = 3;
+    std::string error;
+    const auto plan = ParsePlayerBenchmarkPlan(document, error);
+    ASSERT_TRUE(plan) << error;
+    EXPECT_EQ(plan->TimingFrames, 3u);
+}
+
+TEST(PlayerBenchmarkPlan, PreservesOrientationAcrossManyFullTurns)
+{
+    PlayerBenchmarkPose pose;
+    pose.YawDeg = 360.0 * 1000000000.0 + 90.0;
+    ExpectLooksAlong(pose, 1, 0, 0);
+    pose.PitchDeg = -360.0 * 1000000000.0 + 90.0;
+    ExpectLooksAlong(pose, 0, 1, 0);
+}

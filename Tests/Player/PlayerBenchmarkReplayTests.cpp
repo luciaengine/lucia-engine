@@ -90,5 +90,26 @@ TEST(PlayerBenchmarkReplay, RefusesToMeasureAFrameThatWasNotSubmitted)
     EXPECT_FALSE(std::filesystem::exists(output));
 }
 
+
+TEST(PlayerBenchmarkReplay, EveryPoseUsesTheRequestedNumberOfWarmupFrames)
+{
+    for (uint32_t warmup : {0u, 2u})
+    {
+        PlayerBenchmarkPlan plan;
+        plan.WarmupFrames = warmup;
+        plan.TimingFrames = 2;
+        plan.ProfiledFrames = 1;
+        plan.Poses.resize(2);
+        const TestUtils::ScopedTempDir scratch(TestUtils::MakeUniqueTempDirectory("ge_benchmark_warmup"));
+        ECS::World world(nullptr);
+        PlayerBenchmark benchmark(plan, scratch.Path() / "frames.json");
+        const auto expectedFrames = 2 * (warmup + plan.TimingFrames + 4 + plan.ProfiledFrames);
+        for (uint32_t frame = 0; frame < expectedFrames; ++frame)
+            ASSERT_FALSE(benchmark.Advance(world, nullptr, nullptr, true));
+        EXPECT_TRUE(benchmark.Advance(world, nullptr, nullptr, true));
+        EXPECT_TRUE(benchmark.Succeeded());
+    }
+}
+
 } // namespace
 } // namespace GameEngine
