@@ -1747,7 +1747,8 @@ TEST(MetalSpirvPipeline, IndirectCountSamplesCopiedHdrTextureAndHonorsCount)
 namespace
 {
 // Whether Metal built the pipeline for indirect command buffers.
-bool PipelineSupportsIndirectCommandBuffers(IDevice& device, bool fragmentSamplesTexture)
+bool PipelineSupportsIndirectCommandBuffers(IDevice& device, bool fragmentSamplesTexture,
+                                           bool layoutHasTexture = false)
 {
     static const char* kVert = R"(
 #version 450
@@ -1771,7 +1772,7 @@ layout(set = 0, binding = 1) uniform Tint { vec4 tint; } uTint;
 void main() { outColor = texture(uTex, gl_FragCoord.xy) * uTint.tint; }
 )";
     DescriptorSetLayoutDesc layout{};
-    if (fragmentSamplesTexture)
+    if (fragmentSamplesTexture || layoutHasTexture)
         layout.bindings.push_back({0, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment});
     layout.bindings.push_back({1, DescriptorType::UniformBuffer, 1, kShaderStageFragment});
     PipelineDesc desc{};
@@ -1805,6 +1806,7 @@ TEST(MetalSpirvPipeline, TexturedPipelineRequiresOptInForIndirectCommandBuffers)
     EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, true),
               supportsIndirectCommands && tryTexturedIndirectCommands);
     EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, false), supportsIndirectCommands);
+    EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, false, true), supportsIndirectCommands);
     device->Shutdown();
 }
 

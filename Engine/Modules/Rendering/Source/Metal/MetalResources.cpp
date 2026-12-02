@@ -109,8 +109,8 @@ std::vector<MetalArgumentBufferLayout> MakeDirectSetLayouts(const std::vector<De
     return ComputeMetalDirectBindings(layouts);
 }
 
-// Whether a fragment stage reads a texture through any of the pipeline's sets.
-bool FragmentSamplesTextures(const std::vector<DescriptorSetLayoutDesc>& layouts)
+// Whether a pipeline layout allows fragment texture reads.
+bool FragmentLayoutHasTextures(const std::vector<DescriptorSetLayoutDesc>& layouts)
 {
     for (const DescriptorSetLayoutDesc& layout : layouts)
         for (const DescriptorBinding& binding : layout.bindings)
@@ -912,7 +912,9 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
     }
     const SpecializationConstants* specialization =
         gd.Specialization.has_value() ? &gd.Specialization.value() : nullptr;
-    const bool fragmentSamplesTextures = FragmentSamplesTextures(layoutValues);
+    const bool fragmentSamplesTextures =
+        gd.PixelShader && !gd.PixelShader->empty() && FragmentLayoutHasTextures(layoutValues) &&
+        (!IsSpirvModule(*gd.PixelShader) || SpirvFragmentMayReadTextures(*gd.PixelShader));
     static const bool s_TryTexturedIndirectCommands =
         Platform::EnvironmentSwitchEnabled("GE_METAL_TRY_TEXTURED_ICB", false);
     const bool supportsIndirectCommands = m_Capabilities.supportsDrawIndirectCountNative &&

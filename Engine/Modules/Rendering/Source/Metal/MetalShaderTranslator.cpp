@@ -541,6 +541,26 @@ MetalShaderTranslation TranslateSpirvToMsl(const std::vector<uint8_t>& spirv,
     return result;
 }
 
+bool SpirvFragmentMayReadTextures(const std::vector<uint8_t>& spirv)
+{
+    if (spirv.size() < 5 * sizeof(uint32_t) || spirv.size() % sizeof(uint32_t) != 0)
+        return true;
+
+    std::vector<uint32_t> words(spirv.size() / sizeof(uint32_t));
+    std::memcpy(words.data(), spirv.data(), spirv.size());
+    try
+    {
+        const spirv_cross::Compiler compiler(std::move(words));
+        const auto resources = compiler.get_shader_resources(compiler.get_active_interface_variables());
+        return !resources.sampled_images.empty() || !resources.separate_images.empty() ||
+               !resources.storage_images.empty() || !resources.subpass_inputs.empty();
+    }
+    catch (const std::exception&)
+    {
+        return true;
+    }
+}
+
 #ifndef NDEBUG
 void AppendWrittenStorageBindings(const std::vector<uint8_t>& spirv, std::vector<MetalWrittenBinding>& written)
 {
