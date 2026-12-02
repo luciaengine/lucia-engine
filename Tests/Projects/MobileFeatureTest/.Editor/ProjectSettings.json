@@ -4,6 +4,7 @@
   "project.displayName": "Mobile Feature Test",
   "project.startupScene": "Scenes/MobileFeatureTest.scene",
   "rendering": {
+    "aaMode": "off",
     "msaa": "1"
   }
 }
