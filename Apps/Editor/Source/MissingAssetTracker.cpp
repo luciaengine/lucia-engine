@@ -78,6 +78,7 @@ struct MissingAssetScan
     std::unordered_map<GUID, std::string> LastKnownPaths;
     std::vector<MissingAssetEntry> Entries;
     std::unordered_set<GUID> MissingGuids;
+    std::unordered_set<GUID> AuthoredGuids;
     FlatSet<GUID> ReferencedGuids;
     ECS::EntityHandle Entity;
     const Scene::ISceneComponentSchema* Schema = nullptr;
@@ -85,13 +86,15 @@ struct MissingAssetScan
     void RecordReference(const GUID& guid, AssetType type,
                          std::string_view authoredPath, std::string_view propertyName)
     {
-        if (guid.IsNull())
+        if (guid.IsNull() || !AuthoredGuids.insert(guid).second)
             return;
         const GUID canonical = Registry.ResolveGuid(guid);
-        ReferencedGuids.Insert(canonical);
-        AssetMetadata metadata;
-        if (Registry.TryGetAssetMetadata(canonical, metadata) || !MissingGuids.insert(canonical).second)
+        if (!ReferencedGuids.Insert(canonical))
             return;
+        AssetMetadata metadata;
+        if (Registry.TryGetAssetMetadata(canonical, metadata))
+            return;
+        MissingGuids.insert(canonical);
 
         MissingAssetEntry entry{};
         entry.Guid = canonical;
@@ -141,12 +144,16 @@ bool MissingAssetTracker::Rescan(ECS::World& world, AssetRegistry& registry)
             continue;
 
         const auto& signature = archetype->GetSignature();
+        if (signature.Contains(ECS::GetComponentTypeId<ECS::PendingActivation>()))
+            continue;
         candidates.clear();
         // Mapped schemas are present on every entity in this archetype.
         for (const auto& presenceEntry : presence)
             if (presenceEntry.TypeId == 0 || signature.Contains(presenceEntry.TypeId))
                 candidates.push_back(presenceEntry.Schema);
         AppendReflectionSchemas(*archetype, candidates);
+        if (candidates.empty())
+            continue;
 
         for (const auto handle : archetype->CollectEntities())
         {
