@@ -115,7 +115,8 @@ bool FragmentLayoutHasTextures(const std::vector<DescriptorSetLayoutDesc>& layou
     for (const DescriptorSetLayoutDesc& layout : layouts)
         for (const DescriptorBinding& binding : layout.bindings)
             if ((binding.shaderStages & kShaderStageFragment) != 0 &&
-                (binding.type == DescriptorType::CombinedImageSampler || binding.type == DescriptorType::Texture))
+                (binding.type == DescriptorType::CombinedImageSampler || binding.type == DescriptorType::Texture ||
+                 binding.type == DescriptorType::StorageImage))
                 return true;
     return false;
 }
