@@ -217,6 +217,15 @@ add_custom_command(TARGET Player POST_BUILD
 )
 
 if(BUILD_TESTING)
+    find_package(GTest REQUIRED)
+    add_executable(PlayerCrashHandlerTests Tests/PlayerCrashHandlerTests.cpp Source/PlayerCrashHandlers.cpp)
+    target_include_directories(PlayerCrashHandlerTests PRIVATE Source ${CMAKE_SOURCE_DIR}/Tests)
+    target_link_libraries(PlayerCrashHandlerTests PRIVATE Logger GTest::gtest_main)
+    ge_set_output_tests(PlayerCrashHandlerTests)
+    ge_stage_runtime_dependencies(PlayerCrashHandlerTests)
+    add_test(NAME PlayerCrashHandlerTests COMMAND PlayerCrashHandlerTests)
+    set_tests_properties(PlayerCrashHandlerTests PROPERTIES TIMEOUT 20)
+
     add_test(NAME PlayerParticleShaderStaging
         COMMAND ${CMAKE_COMMAND} "-DPLAYER_CONTENT_DIR=${_GE_PLAYER_CONTENT_DIR}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/VerifyParticleShaderStaging.cmake")
