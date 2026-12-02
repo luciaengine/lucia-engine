@@ -271,7 +271,7 @@ MeshRenderer.renderLayers = [0]
 MeshRenderer.shadowCasting = On
 MeshRenderer.receiveShadows = true
 Transform.position = (-7, 2, 1)
-Transform.rotation = (0, 0.383, 0, 0.924)
+Transform.rotation = (0, 0.9659258, 0, 0.2588190)
 Transform.scale = (1.35, 1.35, 1.35)
 
 [entity id="water"]
