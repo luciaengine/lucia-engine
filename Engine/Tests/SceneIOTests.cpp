@@ -14403,6 +14403,47 @@ TEST(SceneIO, StagedActivation_CountAndZeroTimeBudgetsKeepNewEntitiesHidden)
 }
 
 
+TEST(SceneIO, StagedReplacementPreservesAuthoredIdentityAndParenting)
+{
+    const auto path = MakeTempPath("staged_replace.scene");
+    ASSERT_TRUE(WriteFile(path,
+        "[scene name=\"Replacement\" version=1]\n"
+        "[entity id=\"child\" parent=\"root\"]\n"
+        "SkyEnvironment.SunLight = \"root\"\n"
+        "[entity id=\"root\"]\nName.value = \"Authored root\"\nLight.intensity = 2\n"));
+    ECS::World world;
+    const auto outgoing = world.CreateEntity();
+    world.AddComponentImmediate(outgoing, Components::Name{});
+    auto read = Scene::ReadSceneDocument(path);
+    ASSERT_TRUE(read);
+    auto activation = Scene::BeginStagedSceneReplacement(world, read.Document);
+    ASSERT_TRUE(activation) << Scene::GetLastSceneIOError().message;
+    EXPECT_EQ(world.GetEntityCount(), 0u);
+    read.Document = {};
+
+    BuildStagedToReady(*activation);
+    EXPECT_EQ(world.Query<ECS::Read<Components::Name>>().Count(), 0u);
+    ASSERT_TRUE(activation->RequestPublish());
+    EXPECT_EQ(activation->Step(1, std::chrono::seconds(1)), 1u);
+    EXPECT_EQ(activation->Phase(), Scene::SceneActivationPhase::Publishing);
+    EXPECT_EQ(activation->Step(1, std::chrono::seconds(1)), 1u);
+    ASSERT_EQ(activation->Phase(), Scene::SceneActivationPhase::Complete);
+    activation.reset();
+
+    const auto child = FindByTag(world, "child");
+    const auto root = FindByTag(world, "root");
+    ASSERT_TRUE(world.IsValid(child));
+    ASSERT_TRUE(world.IsValid(root));
+    ASSERT_NE(world.GetComponent<Components::Name>(child), nullptr);
+    EXPECT_STREQ(world.GetComponent<Components::Name>(child)->value, "child");
+    ASSERT_NE(world.GetComponent<Components::Name>(root), nullptr);
+    EXPECT_STREQ(world.GetComponent<Components::Name>(root)->value, "Authored root");
+    ASSERT_NE(world.GetComponent<Components::Parent>(child), nullptr);
+    EXPECT_EQ(world.GetComponent<Components::Parent>(child)->Entity, root);
+    ASSERT_NE(world.GetComponent<Components::SkyEnvironment>(child), nullptr);
+    EXPECT_EQ(world.GetComponent<Components::SkyEnvironment>(child)->SunLight, root);
+}
+
 TEST(SceneIO, StagedActivation_CachedQueriesRefreshOnlyAtPublication)
 {
     const auto path = MakeTempPath("staged_cached_query.scene");

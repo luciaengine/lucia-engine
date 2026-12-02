@@ -21,6 +21,8 @@
 #include "ECS/Entity.h"
 #include "Input/InputSystem.h"
 #include "JobSystem/WorkStealingThreadPool.h"
+
+#include <utility>
 #include "Logger/Logger.h"
 #include "Platform/Shell.h"
 #include "TerrainECS/TerrainService.h"
@@ -331,6 +333,15 @@ void SceneEditorController::Update(Input::InputSystem* inputSystem)
     // scene materializes progressively over subsequent frames. No-op when idle.
     if (m_Doc)
         m_Doc->PumpSceneBuild(kSceneBuildFrameBudget);
+
+    if (m_DeferredOpen && m_Doc && !m_Doc->IsSceneBuildInProgress())
+    {
+        auto open = std::exchange(m_DeferredOpen, std::nullopt);
+        if (m_Doc->GetLastLoadFailure())
+            ShowLoadFailure(open->Kind, open->Outgoing);
+        else
+            AddRecentScenePath(open->DocumentPath);
+    }
 
     MaybePromptSaveUntitledScene();
 }
@@ -748,6 +759,7 @@ void SceneEditorController::Execute(const PendingAction& a)
         return;
     if (!m_Doc)
         return;
+    m_DeferredOpen.reset();
     auto* preparation = a.SceneRead ? a.SceneRead->Result->Preparation.get() : nullptr;
 
     // Every action here replaces or adds to the world, so a failure notice still
@@ -804,7 +816,10 @@ void SceneEditorController::Execute(const PendingAction& a)
         const OutgoingWorld outgoing = CaptureOutgoingWorld();
         if (m_Doc->OpenSceneReplace(a.path, preparation))
         {
-            AddRecentScenePath(a.path);
+            if (m_Doc->IsSceneBuildInProgress())
+                m_DeferredOpen = DeferredOpen{a.path, LoadFailureKind::Replace, outgoing};
+            else
+                AddRecentScenePath(a.path);
             // A replace-open builds a brand-new world; the outgoing scene's undo
             // history no longer applies to it (mirrors NewScene). Without this, a
             // Ctrl+Z during the new scene's deferred build would restore the OLD
@@ -826,7 +841,10 @@ void SceneEditorController::Execute(const PendingAction& a)
         const OutgoingWorld outgoing = CaptureOutgoingWorld();
         if (m_Doc->OpenSceneRecovered(backup, a.path, preparation))
         {
-            AddRecentScenePath(a.path);
+            if (m_Doc->IsSceneBuildInProgress())
+                m_DeferredOpen = DeferredOpen{a.path, LoadFailureKind::Recovered, outgoing};
+            else
+                AddRecentScenePath(a.path);
             if (m_UndoRedo)
                 m_UndoRedo->Clear();
         }
