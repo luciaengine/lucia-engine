@@ -539,6 +539,33 @@ TEST_F(PhysicsHeightFieldSeamTests, ARegionUpdateOfAPageWithAnApronChangesTheSam
     EXPECT_NEAR(kRayTop - hit.distance, beside, kNear) << "the sample beside the named one is raised";
 }
 
+// The ring cells of a page are ground of the next page. Inside a compound, or behind a center of mass
+// offset, nothing keeps them out of contacts and queries, so the backend refuses both.
+TEST_F(PhysicsHeightFieldSeamTests, APageWithAnApronIsRefusedAsACompoundChildAndWithACenterOfMassOffset)
+{
+    surface = &Flat;
+    AddPage(0.0f, 0.0f, Apron::FromSurface);
+    const ShapeHandle withApron = lastPageShape;
+    AddPage(0.0f, 400.0f, Apron::None);
+    const ShapeHandle withoutApron = lastPageShape;
+
+    CompoundShapeDef compound;
+    compound.children.push_back({withApron});
+    EXPECT_FALSE(world->CreateShape(compound).IsValid()) << "a compound took a page with an apron";
+    compound.children[0].shape = withoutApron;
+    EXPECT_TRUE(world->CreateShape(compound).IsValid()) << "a compound refused a page without an apron";
+
+    BodySettings settings;
+    settings.motionType = MotionType::Static;
+    settings.layer = Layers::Static;
+    settings.position = {0.0, 0.0, 800.0};
+    settings.centerOfMassOffset = {0.0f, 1.0f, 0.0f};
+    settings.shape = withApron;
+    EXPECT_FALSE(world->CreateBody(settings).IsValid()) << "a body with an offset took a page with an apron";
+    settings.shape = withoutApron;
+    EXPECT_TRUE(world->CreateBody(settings).IsValid()) << "a body with an offset refused a page without an apron";
+}
+
 TEST_F(PhysicsHeightFieldSeamTests, ASphereOnTheTopOfAPyramidOnTheCornerOfFourPagesDoesNotFallThrough)
 {
     AddFourPages(&Pyramid);

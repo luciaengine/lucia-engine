@@ -44,7 +44,7 @@ public:
     void DestroyShape(ShapeHandle shape);
     bool IsShapeValid(ShapeHandle shape) const;
 
-    // Update the original sample grid of the heightfield used by body. See IPhysicsBackend.
+    // Updates a region of the sample grid of the heightfield that `body` has as its shape. See IPhysicsBackend.
     // Returns false when the backend cannot update in place — caller falls
     // back to the destroy+recreate path.
     bool UpdateHeightFieldRegion(BodyHandle body, ShapeHandle shape,

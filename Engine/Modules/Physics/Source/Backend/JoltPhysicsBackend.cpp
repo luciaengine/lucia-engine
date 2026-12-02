@@ -557,6 +557,13 @@ struct JoltPhysicsBackend::Impl
     // others. The writes and reads follow the invariant on contactBodyData.
     std::vector<std::shared_ptr<const HeightFieldRing>> heightFieldRingByBody;
 
+    // True for the handle of a heightfield shape built with its apron as a ring of cells.
+    bool IsRingedHeightField(uint64_t shapeHandleValue) const
+    {
+        const auto info = heightFieldInfoByShapeHandle.find(shapeHandleValue);
+        return info != heightFieldInfoByShapeHandle.end() && info->second.ring != nullptr;
+    }
+
     // The simulation's body-against-body collision. Jolt puts the body with the higher motion type
     // first, so a static heightfield is the second body.
     void CollideBodies(const JPH::Body& body1, const JPH::Body& body2, JPH::Mat44Arg transform1, JPH::Mat44Arg transform2,
@@ -1146,6 +1153,13 @@ ShapeHandle JoltPhysicsBackend::CreateShape(const ShapeDefinition& definition, c
                         const JPH::ShapeRefC* baseRef = m_Impl->shapes.Get(baseH);
                         if (!baseRef || !baseRef->GetPtr())
                             return std::nullopt;
+                        // The ring cells of a child would collide as ground of the compound.
+                        if (m_Impl->IsRingedHeightField(baseH.Value()))
+                        {
+                            Logger::Log::Error("[Physics] A heightfield with an apron cannot be a child of a compound shape. "
+                                               "Give the heightfield a body of its own, or leave its apron empty.");
+                            return std::nullopt;
+                        }
 
                         JPH::ShapeRefC childShape = *baseRef;
 
@@ -1465,6 +1479,13 @@ BodyHandle JoltPhysicsBackend::CreateBody(const BodySettings& settings)
 
     JPH::ShapeRefC bodyShape = *shapeRef;
     const JPH::Vec3 comOffset(settings.centerOfMassOffset.x, settings.centerOfMassOffset.y, settings.centerOfMassOffset.z);
+    // The ring cells of a wrapped heightfield would collide as ground of the body.
+    if (!comOffset.IsNearZero() && m_Impl->IsRingedHeightField(shapeH.Value()))
+    {
+        Logger::Log::Error("[Physics] A body with a center of mass offset cannot have a heightfield with an apron as its "
+                           "shape. Set the offset to zero, or leave the apron empty.");
+        return {};
+    }
     if (!comOffset.IsNearZero())
     {
         JPH::OffsetCenterOfMassShapeSettings offsetSettings(comOffset, bodyShape.GetPtr());
