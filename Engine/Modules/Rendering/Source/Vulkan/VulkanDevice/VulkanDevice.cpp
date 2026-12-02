@@ -9643,19 +9643,11 @@ bool VulkanDevice::IsFenceSignaled(VkFence fence) const
 
 bool VulkanDevice::IsPreviousFrameGraphicsComplete() const
 {
-    // Non-blocking poll of the graphics timeline (vkGetSemaphoreCounterValue via
-    // GetTimelineSemaphoreValue). The graphics context's last signalled value is
-    // what the most recent graphics submission signals; when the GPU has reached
-    // it, that submission — and any per-frame GPU->CPU copy it carried (e.g. the
-    // scatter cursor readback) — is complete. Nothing submitted yet ⇒ no stale
-    // mirror to guard. Never waits.
-    const uint64_t submitted = SubmitContextFor(QueueType::Graphics).LastSignalled();
-    if (!HasGraphicsTimelineSemaphore() || submitted == 0)
-        return true;
-    uint64_t completed = 0;
-    if (!GetTimelineSemaphoreValue(m_GraphicsTimeline, completed))
+    const GpuSyncToken submission = LastSubmissionToken(QueueType::Graphics);
+    if (!submission.sem.IsValid())
         return false;
-    return completed >= submitted;
+    // A tracked queue starts at zero and advances on its first successful submission.
+    return submission.value == 0 || QueryGpuSyncToken(submission) == GpuSyncStatus::Complete;
 }
 
 bool VulkanDevice::WaitForFence(VkFence fence, uint64_t timeoutNs)
