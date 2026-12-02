@@ -22,7 +22,7 @@ inline constexpr size_t kMinimumGeometricCapacity = 8;
 {
     if (current > maximum / 2)
         return maximum;
-    return std::max(kMinimumGeometricCapacity, current * 2);
+    return std::min(maximum, std::max(kMinimumGeometricCapacity, current * 2));
 }
 
 // Reserve room for at least `required` elements without shrinking.

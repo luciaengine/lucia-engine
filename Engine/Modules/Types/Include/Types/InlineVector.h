@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <stdexcept>
 #include <type_traits>
@@ -18,7 +19,7 @@ namespace GameEngine
 /// allocates; past `N` it moves its elements into one heap block, taken through the global
 /// `operator new` so the allocation counter sees it. `PushBack` grows the block geometrically
 /// (`NextGeometricCapacity`): the first spill holds `2N` elements (8 when `N` is less than 4),
-/// and each later block doubles, up to 2^32 - 1 elements.
+/// and each later block doubles, up to the element count or byte size limit.
 ///
 /// It suits a member or a local whose element count is small in the common case: the sector
 /// keys of one entity, the residents of one descriptor set. Choose `N` from a measured count:
@@ -51,7 +52,6 @@ class InlineVector
     {
         if (this != &other)
         {
-            m_Size = 0;
             CopyElementsFrom(other);
         }
         return *this;
@@ -93,38 +93,43 @@ class InlineVector
     {
         static_assert(offsetof(InlineVector, m_HeapCapacity) > offsetof(InlineVector, m_Size) + sizeof(m_Size),
                       "m_Heap sits between m_Size and m_HeapCapacity; side by side they stall every PushBack");
-        MarkHoldsAValue();
         if (m_Size == Capacity())
         {
-            // `value` may be one of this vector's elements; copy it before the block moves.
-            const T copy = value;
-            Grow(CapacityForOneMore());
-            Storage()[m_Size++] = copy;
-            return;
+            if (m_Size == kMaxCapacity)
+                throw std::length_error("InlineVector exceeds maximum capacity");
+            GrowAndFill(NextGeometricCapacity(m_Size, kMaxCapacity), std::size_t{m_Size} + 1, value);
         }
-        Storage()[m_Size++] = value;
+        else
+        {
+            std::memcpy(Storage() + m_Size, std::addressof(value), sizeof(T));
+            ++m_Size;
+        }
+        MarkHoldsAValue();
     }
 
     /// Shrinks to `count`, or grows to `count` filling the new elements with `value`. Growing
     /// past the capacity allocates a block of exactly `count`.
     void Resize(std::size_t count, const T& value)
     {
-        MarkHoldsAValue();
         if (count > Capacity())
+            GrowAndFill(count, count, value);
+        else
         {
-            const T copy = value;
-            Grow(count);
-            FillTo(count, copy);
-            return;
+            Fill(Storage(), m_Size, count, value);
+            m_Size = static_cast<std::uint32_t>(count);
         }
-        FillTo(count, value);
+        MarkHoldsAValue();
     }
 
     /// Allocates a block of exactly `capacity` when the current storage is smaller.
     void Reserve(std::size_t capacity)
     {
         if (capacity > Capacity())
-            Grow(capacity);
+        {
+            T* block = Allocate(capacity);
+            std::memcpy(block, Storage(), m_Size * sizeof(T));
+            ReplaceHeap(block, capacity);
+        }
     }
 
     /// Keeps the storage, inline or heap.
@@ -156,32 +161,24 @@ class InlineVector
         return Storage();
     }
 
-    void FillTo(std::size_t count, const T& value) noexcept
+    static void Fill(T* storage, std::size_t first, std::size_t count, const T& value) noexcept
     {
-        T* storage = Storage();
-        for (std::size_t index = m_Size; index < count; ++index)
-            storage[index] = value;
+        for (std::size_t index = first; index < count; ++index)
+            std::memcpy(storage + index, std::addressof(value), sizeof(T));
+    }
+
+    void GrowAndFill(std::size_t capacity, std::size_t count, const T& value)
+    {
+        T* block = Allocate(capacity);
+        std::memcpy(block, Storage(), m_Size * sizeof(T));
+        // The fill value can refer to an element in the old block.
+        Fill(block, m_Size, count, value);
+        ReplaceHeap(block, capacity);
         m_Size = static_cast<std::uint32_t>(count);
     }
 
-    /// The capacity `PushBack` grows a full vector to: the next geometric step, computed in
-    /// `std::size_t` so it cannot wrap. A vector that already holds `kMaxCapacity` elements asks
-    /// for one more than that, which `Grow` refuses.
-    std::size_t CapacityForOneMore() const noexcept
+    void ReplaceHeap(T* block, std::size_t capacity) noexcept
     {
-        return std::max(std::size_t{m_Size} + 1, NextGeometricCapacity(m_Size, kMaxCapacity));
-    }
-
-    /// Moves the elements into a new heap block of at least `minimumCapacity` (and never less
-    /// than `N`). The new block is taken before anything changes, so a throw leaves the vector
-    /// as it was.
-    void Grow(std::size_t minimumCapacity)
-    {
-        const std::size_t capacity = minimumCapacity > N ? minimumCapacity : N;
-        if (capacity > kMaxCapacity)
-            throw std::length_error("InlineVector capacity past 2^32 - 1 elements");
-        T* block = Allocate(capacity);
-        std::memcpy(block, Storage(), m_Size * sizeof(T));
         ReleaseHeap();
         m_Heap = block;
         m_HeapCapacity = static_cast<std::uint32_t>(capacity);
@@ -189,6 +186,8 @@ class InlineVector
 
     static T* Allocate(std::size_t capacity)
     {
+        if (capacity > kMaxCapacity)
+            throw std::length_error("InlineVector exceeds maximum capacity");
         return static_cast<T*>(::operator new(capacity * sizeof(T)));
     }
 
@@ -201,13 +200,18 @@ class InlineVector
         m_HeapCapacity = 0;
     }
 
-    /// Appends `other`'s elements to this vector's (emptied) storage, growing it to exactly
-    /// their count when they do not fit.
     void CopyElementsFrom(const InlineVector& other)
     {
         if (other.m_Size > Capacity())
-            Grow(other.m_Size);
-        std::memcpy(Storage(), other.Storage(), other.m_Size * sizeof(T));
+        {
+            T* block = Allocate(other.m_Size);
+            std::memcpy(block, other.Storage(), other.m_Size * sizeof(T));
+            ReplaceHeap(block, other.m_Size);
+        }
+        else
+        {
+            std::memcpy(Storage(), other.Storage(), other.m_Size * sizeof(T));
+        }
         m_Size = other.m_Size;
         CopyMovedFromState(other);
     }
@@ -262,7 +266,8 @@ class InlineVector
 #endif
     }
 
-    static constexpr std::size_t kMaxCapacity = UINT32_MAX;
+    static constexpr std::size_t kMaxCapacity = std::min<std::size_t>(UINT32_MAX, SIZE_MAX / sizeof(T));
+    static_assert(N <= kMaxCapacity);
 
     // m_Inline is first, so its alignment adds no padding (MSVC C4324). m_Heap keeps m_Size apart from
     // m_HeapCapacity: side by side, arm64 reads both in one paired load, which waits for the store of
