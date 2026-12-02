@@ -35,39 +35,55 @@ VkFormat GetVulkanFormat(TextureFormat format);
 
 namespace
 {
+struct BufferCopyRows
+{
+    TightCopyRows Tight;
+    size_t Pitch;
+    uint32_t UnitBytes;
+    uint32_t UnitTexels;
+};
+
+bool ResolveBufferCopyRows(TextureFormat format, uint32_t width, uint32_t height, size_t rowPitch, BufferCopyRows& rows)
+{
+    // Combined depth-stencil copies use the depth aspect.
+    if (format == TextureFormat::D32_SFLOAT_S8_UINT)
+        format = TextureFormat::D32_FLOAT;
+    rows.Tight = ComputeTightCopyRows(format, width, height);
+    const uint32_t blockBytes = BytesPerBlock(format);
+    rows.UnitBytes = blockBytes ? blockBytes : BytesPerPixel(format);
+    rows.UnitTexels = blockBytes ? kBlockCompressedBlockDim : 1;
+    rows.Pitch = rowPitch ? rowPitch : rows.Tight.RowBytes;
+    if (!rows.UnitBytes || !rows.Tight.RowBytes || !rows.Tight.RowCount || rows.Pitch < rows.Tight.RowBytes ||
+        rows.Pitch % rows.UnitBytes || rows.Pitch / rows.UnitBytes > UINT32_MAX / rows.UnitTexels)
+    {
+        Logger::Log::Error("Vulkan texture copy: row pitch {} cannot represent a {}-texel row of format {}",
+                           rowPitch, width, static_cast<uint32_t>(format));
+        return false;
+    }
+    return true;
+}
+
 // Vulkan expresses pitches in texels, including for formats stored in 4x4 blocks.
 bool SetBufferCopyPitches(VkBufferImageCopy& region, TextureFormat format, uint32_t width, uint32_t height,
                           size_t rowPitch, size_t slicePitch)
 {
     if (rowPitch == 0 && slicePitch == 0)
         return true;
-    // Buffer/image copies of combined depth-stencil textures select the depth aspect.
-    if (format == TextureFormat::D32_SFLOAT_S8_UINT)
-        format = TextureFormat::D32_FLOAT;
-    const TightCopyRows tight = ComputeTightCopyRows(format, width, height);
-    const uint32_t blockBytes = BytesPerBlock(format);
-    const uint32_t unitBytes = blockBytes ? blockBytes : BytesPerPixel(format);
-    const uint32_t unitTexels = blockBytes ? kBlockCompressedBlockDim : 1;
-    const size_t effectiveRow = rowPitch ? rowPitch : tight.RowBytes;
-    if (!unitBytes || !effectiveRow || effectiveRow < tight.RowBytes || effectiveRow % unitBytes ||
-        effectiveRow / unitBytes > UINT32_MAX / unitTexels)
-    {
-        Logger::Log::Error("Vulkan texture copy: row pitch {} cannot represent a {}-texel row of format {}",
-                           rowPitch, width, static_cast<uint32_t>(format));
+    BufferCopyRows rows{};
+    if (!ResolveBufferCopyRows(format, width, height, rowPitch, rows))
         return false;
-    }
     if (rowPitch)
-        region.bufferRowLength = static_cast<uint32_t>(rowPitch / unitBytes) * unitTexels;
+        region.bufferRowLength = static_cast<uint32_t>(rows.Pitch / rows.UnitBytes) * rows.UnitTexels;
     if (slicePitch)
     {
-        const size_t rows = slicePitch / effectiveRow;
-        if (slicePitch % effectiveRow || rows < tight.RowCount || rows > UINT32_MAX / unitTexels)
+        const size_t count = slicePitch / rows.Pitch;
+        if (slicePitch % rows.Pitch || count < rows.Tight.RowCount || count > UINT32_MAX / rows.UnitTexels)
         {
             Logger::Log::Error("Vulkan texture copy: slice pitch {} cannot represent {} texel rows at row pitch {}",
-                               slicePitch, height, effectiveRow);
+                               slicePitch, height, rows.Pitch);
             return false;
         }
-        region.bufferImageHeight = static_cast<uint32_t>(rows) * unitTexels;
+        region.bufferImageHeight = static_cast<uint32_t>(count) * rows.UnitTexels;
     }
     return true;
 }
@@ -131,6 +147,17 @@ SrcStageAccess SrcMasksForOldLayout(VkImageLayout layout)
     }
 }
 } // namespace
+
+size_t ComputeVulkanUploadByteCount(TextureFormat format, uint32_t width, uint32_t height, size_t rowPitch)
+{
+    BufferCopyRows rows{};
+    if (!ResolveBufferCopyRows(format, width, height, rowPitch, rows))
+        return 0;
+    const size_t precedingRows = rows.Tight.RowCount - 1;
+    if (precedingRows > (SIZE_MAX - rows.Tight.RowBytes) / rows.Pitch)
+        return 0;
+    return precedingRows * rows.Pitch + rows.Tight.RowBytes;
+}
 
 VulkanCommandList::VulkanCommandList(VulkanDevice* device, IDevice::QueueType queue, VkCommandBuffer commandBuffer, VkCommandPool commandPool)
     : m_Device(device), m_CommandPool(commandPool)

@@ -221,3 +221,81 @@ TEST_P(TextureUploadSynchronization, GraphicsSamplesEveryUploadedMipAndLayerWith
 INSTANTIATE_TEST_SUITE_P(HostAndQueueWaits, TextureUploadSynchronization, ::testing::Bool(),
                          [](const ::testing::TestParamInfo<bool>& info)
                          { return info.param ? "HostThenQueueWait" : "QueueWait"; });
+
+class TextureUploadFootprint : public ::testing::TestWithParam<TextureFormat> {};
+
+TEST_P(TextureUploadFootprint, StagesOnlyThroughTheLastStoredRowAndRoundTrips)
+{
+    class ObservedDevice final : public VulkanDevice
+    {
+    public:
+        const void* Source = nullptr;
+        size_t SourceSize = 0;
+        size_t CopiedBytes = 0;
+        void UpdateBuffer(BufferHandle handle, size_t offset, size_t size, const void* data) override
+        {
+            if (data == Source)
+            {
+                CopiedBytes = size;
+                if (size > SourceSize)
+                    return;
+            }
+            VulkanDevice::UpdateBuffer(handle, offset, size, data);
+        }
+    };
+
+    ObservedDevice device;
+    DeviceDesc description{};
+    description.enableSwapchain = false;
+    ASSERT_TRUE(device.Initialize(description));
+    const TextureFormat format = GetParam();
+    if (IsBlockCompressedFormat(format) && !device.GetCapabilities().supportsTextureCompressionBC)
+        GTEST_SKIP() << "BC compression is unavailable";
+
+    TextureDesc desc{};
+    desc.width = 7;
+    desc.height = 9;
+    desc.format = static_cast<uint32_t>(format);
+    desc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferSrc | TextureUsage::TransferDst);
+    const auto rows = ComputeTightCopyRows(format, desc.width, desc.height);
+    const size_t tightSize = rows.RowBytes * rows.RowCount;
+    for (const size_t pitch : {rows.RowBytes * 2, size_t{0}})
+    {
+        const size_t stride = pitch ? pitch : rows.RowBytes;
+        std::vector<uint8_t> source(stride * (rows.RowCount - 1) + rows.RowBytes, 0xee);
+        std::vector<uint8_t> expected(tightSize);
+        for (uint32_t row = 0; row < rows.RowCount; ++row)
+            for (size_t byte = 0; byte < rows.RowBytes; ++byte)
+                source[row * stride + byte] = expected[row * rows.RowBytes + byte] = static_cast<uint8_t>(31 * row + byte);
+        device.Source = source.data();
+        device.SourceSize = source.size();
+        device.CopiedBytes = 0;
+        auto texture = device.CreateTexture(desc);
+        ASSERT_TRUE(texture.IsValid());
+        const IDevice::TextureUploadRequest request{texture, source.data(), desc.width, desc.height, pitch};
+        const auto token = device.SubmitTextureUploads(&request, 1);
+        ASSERT_TRUE(token.IsValid());
+        ASSERT_TRUE(device.WaitGpuSyncToken(token, kTimeoutNanoseconds));
+        ASSERT_EQ(device.CopiedBytes, source.size());
+        device.Source = nullptr;
+
+        auto readback = device.CreateReadbackBuffer(tightSize);
+        ASSERT_TRUE(readback.IsValid());
+        auto commands = device.CreateCommandList(IDevice::QueueType::Graphics);
+        commands->Begin();
+        commands->Barrier(ResourceBarrier::CreateTextureBarrier(texture, ResourceState::ShaderResource, ResourceState::CopySource));
+        commands->CopyTextureSubresourceToBuffer(texture, 0, 0, readback, desc.width, desc.height);
+        commands->End();
+        ASSERT_TRUE(device.QueueSubmit(IDevice::QueueType::Graphics, {commands.get()}, {{token.sem, token.value}}, {}));
+        device.WaitForIdle();
+        const auto* actual = static_cast<const uint8_t*>(device.MapBuffer(readback));
+        ASSERT_NE(actual, nullptr);
+        EXPECT_TRUE(std::equal(expected.begin(), expected.end(), actual));
+        device.UnmapBuffer(readback);
+        device.DestroyBuffer(readback);
+        device.DestroyTexture(texture);
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(Vulkan, TextureUploadFootprint,
+                         ::testing::Values(TextureFormat::RGBA8_UNORM, TextureFormat::BC1_UNORM, TextureFormat::BC7_UNORM));

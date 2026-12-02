@@ -2239,7 +2239,7 @@ class IDevice
         uint32_t ArrayLayer = 0;
     };
 
-    // Submit one or more texture uploads to the dedicated transfer queue.
+    // Submit one or more texture uploads to an available upload queue.
     // CPU pixel data is copied into internal staging buffers before the call
     // returns — the caller may free source buffers immediately.
     //
@@ -2252,7 +2252,7 @@ class IDevice
     //
     // Thread safety: may be called from any thread.
     //
-    // Requires a dedicated transfer queue. Returns an invalid token if none exists.
+    // Returns an invalid token when the backend cannot submit a tracked upload.
     virtual GpuSyncToken SubmitTextureUploads(const TextureUploadRequest* /*requests*/, uint32_t /*count*/)
     {
         return {};
