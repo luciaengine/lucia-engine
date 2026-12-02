@@ -19,7 +19,7 @@ import browser_gate as gate
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--artifact", type=Path, required=True, help="downloaded webassembly-release artifact")
+    parser.add_argument("--artifact", type=Path, required=True, help="artifact directory from the threaded Release gate")
     parser.add_argument("--out", type=Path, required=True, help="new directory for captures and logs")
     parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[2],
                         help="trusted release candidate checkout matching the artifact")

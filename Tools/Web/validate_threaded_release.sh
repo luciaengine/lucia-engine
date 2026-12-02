@@ -14,6 +14,11 @@ artifacts="$out/artifacts"
 mkdir -p "$artifacts"
 rm -f "$artifacts/revision.txt"
 cd "$repo"
+if ! git diff --quiet || ! git diff --cached --quiet; then
+    echo "Use a clean candidate checkout for the Release gate." >&2
+    exit 2
+fi
+revision="$(git rev-parse HEAD)"
 jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
 
 run() {
@@ -59,4 +64,7 @@ for file in opengine-core-binding.js opengine-core.mt.js opengine-core.mt.wasm; 
 done
 mkdir -p "$artifacts/facade"
 cp -R Apps/WebLibrary/ts/dist/src/. "$artifacts/facade/"
-git rev-parse HEAD > "$artifacts/revision.txt"
+test "$(git rev-parse HEAD)" = "$revision"
+git diff --quiet
+git diff --cached --quiet
+printf '%s\n' "$revision" > "$artifacts/revision.txt"

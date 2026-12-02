@@ -1,20 +1,23 @@
 ---
 title: WebAssembly Release validation
-description: Build the Release Web Library in CI and verify release candidates and retarget timing on physical hardware.
+description: Build the Release Web Library and verify release candidates and retarget timing on physical hardware.
 ---
 
-The **WebAssembly Release** workflow builds the threaded Web Library on GitHub-hosted arm64 macOS. It uses the pinned Emscripten and shader toolchains, cooks and validates the engine pack, runs the facade and declaration checks, and runs the full ABI suite against the Release module. It runs on pull requests into `main`, pushes to `main`, `v*-rc*` tags, and published prereleases. Use **Run workflow** to start a check manually.
+Run the threaded Release gate from the candidate checkout on Apple Silicon. It builds with the pinned Emscripten and shader toolchains, cooks and validates the engine pack, runs the facade and declaration checks, and runs all ABI tests against the Release module.
 
-A successful run uploads `webassembly-release` with the threaded module, facade, engine pack, test reports, and tested Git revision. The hosted runner uses a fresh VM. Its results cover compilation, packaging, and the headless ABI.
+```bash title="Build and validate the threaded Release"
+bash Tools/Web/validate_threaded_release.sh /tmp/lucia-webassembly-release
+```
+
+The `artifacts` directory holds the threaded module, facade, engine pack, test reports, and tested Git revision. Use a fresh checkout or a dedicated validation worktree for the command.
 
 ## Check a release candidate in a headed browser
 
-On a trusted Apple Silicon Mac with Chrome and WebGPU, open a logged-in desktop session. Check out the release candidate revision. Download and unpack its successful workflow artifact into an external directory. Use the artifact from that release run on the trusted machine.
+On a trusted Apple Silicon Mac with Chrome and WebGPU, open a logged-in desktop session. Check out the same release candidate revision. Run the headed smoke with the output from a successful Release gate.
 
-```bash title="Download the release candidate artifact and run the headed smoke"
-gh run download RUN_ID --name webassembly-release --dir /tmp/lucia-webassembly-release
+```bash title="Run the headed release candidate smoke"
 python3 Tools/Web/headed_release_smoke.py \
-    --artifact /tmp/lucia-webassembly-release \
+    --artifact /tmp/lucia-webassembly-release/artifacts \
     --out /tmp/lucia-headed-evidence
 ```
 
@@ -22,7 +25,7 @@ Set `GE_CHROME` to an absolute executable path when Chrome is outside its standa
 
 ## Run retarget timing on a quiet machine
 
-Run timing on a dedicated measurement machine outside public CI. Build `HumanoidRetargetCrowdBench` in a single-configuration Release tree. A new measurement machine records its own baseline with the benchmark and keeps the file outside the repository. The timing command checks that a stored baseline exists before it runs a comparison.
+Run timing on a quiet measurement machine. Build `HumanoidRetargetCrowdBench` in a single-configuration Release tree. A new measurement machine records its own baseline with the benchmark and keeps the file outside the repository. The timing command checks that a stored baseline exists before it runs a comparison.
 
 ```bash title="Compare Release retarget timing with the machine's baseline"
 export GE_RETARGET_BASELINE="/absolute/path/to/this-machine-baseline.json"
