@@ -205,18 +205,25 @@ namespace GameEngine.Scripting
 
         private static void OnListenerContextUnloading(AssemblyLoadContext context)
         {
-            lock (s_MethodListenerLock)
+            try
             {
-                if (!s_MethodListenerOwners.Contains(context) || s_MethodListener == null)
-                    return;
-
-                Action<ulong, string, string>? remaining = null;
-                foreach (Action<ulong, string, string> invocation in s_MethodListener.GetInvocationList())
+                lock (s_MethodListenerLock)
                 {
-                    if (!ReferenceEquals(CollectibleDelegate.GetOwner(invocation), context))
-                        remaining += invocation;
+                    if (!s_MethodListenerOwners.Contains(context) || s_MethodListener == null)
+                        return;
+
+                    Action<ulong, string, string>? remaining = null;
+                    foreach (Action<ulong, string, string> invocation in s_MethodListener.GetInvocationList())
+                    {
+                        if (!ReferenceEquals(CollectibleDelegate.GetOwner(invocation), context))
+                            remaining += invocation;
+                    }
+                    UpdateMethodListener(remaining);
                 }
-                UpdateMethodListener(remaining);
+            }
+            catch (Exception exception)
+            {
+                ReportMethodListenerException(exception);
             }
         }
 
