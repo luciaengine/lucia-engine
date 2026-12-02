@@ -578,6 +578,17 @@ bool VolumetricFogRenderer::CreateJitterAtlasTexture()
         }
     }
 
+    // The atlas tiles: a coordinate one step outside wraps to the other side. The neighbor
+    // coordinates come from this table and not from a modulo in the inner loop: Apple clang at
+    // -O3 vectorizes the modulo form into loads that read past the end of `base`.
+    constexpr uint32_t kNeighborCount = 3;
+    uint32_t wrapped[kNeighborCount][kJitterAtlasSize];
+    for (uint32_t offset = 0; offset < kNeighborCount; ++offset)
+    {
+        for (uint32_t coordinate = 0; coordinate < atlasSize; ++coordinate)
+            wrapped[offset][coordinate] = (coordinate + offset + atlasSize - 1u) % atlasSize;
+    }
+
     std::vector<uint8_t> voxels(atlasSize * atlasSize * atlasSize, 0u);
     for (uint32_t z = 0; z < atlasSize; ++z)
     {
@@ -586,17 +597,12 @@ bool VolumetricFogRenderer::CreateJitterAtlasTexture()
             for (uint32_t x = 0; x < atlasSize; ++x)
             {
                 float neighborhood = 0.0f;
-                for (int dz = -1; dz <= 1; ++dz)
+                for (uint32_t dz = 0; dz < kNeighborCount; ++dz)
                 {
-                    for (int dy = -1; dy <= 1; ++dy)
+                    for (uint32_t dy = 0; dy < kNeighborCount; ++dy)
                     {
-                        for (int dx = -1; dx <= 1; ++dx)
-                        {
-                            const uint32_t sx = static_cast<uint32_t>((static_cast<int>(x) + dx + static_cast<int>(atlasSize)) % static_cast<int>(atlasSize));
-                            const uint32_t sy = static_cast<uint32_t>((static_cast<int>(y) + dy + static_cast<int>(atlasSize)) % static_cast<int>(atlasSize));
-                            const uint32_t sz = static_cast<uint32_t>((static_cast<int>(z) + dz + static_cast<int>(atlasSize)) % static_cast<int>(atlasSize));
-                            neighborhood += base[indexOf(sx, sy, sz)];
-                        }
+                        for (uint32_t dx = 0; dx < kNeighborCount; ++dx)
+                            neighborhood += base[indexOf(wrapped[dx][x], wrapped[dy][y], wrapped[dz][z])];
                     }
                 }
                 neighborhood *= 1.0f / 27.0f;
