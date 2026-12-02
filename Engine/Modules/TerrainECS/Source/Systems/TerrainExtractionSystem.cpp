@@ -765,7 +765,7 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
 
     // A CHANGE TOKEN for the params ring, not an element index — UploadTerrainParamsArray
     // unwraps it so all kMaxFrames elements rotate (see its declaration).
-    const uint32 deviceFrameIndex = device->GetFrameIndex();
+    const uint32 deviceFrameToken = device->GetFrameAdvanceToken();
 
     // One monotonic atlas clock per REAL frame, shared by every tiled terrain's
     // controller. Incremented once here (not per terrain) so the Risk 2 quarantine
@@ -2627,7 +2627,7 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
     // Upload the params array (one entry per terrain) and the material table its LayerRole
     // indices address, in one call so both land on the same ring element. Called even when empty
     // so per-frame counts do not retain stale terrain/grass state.
-    feature->UploadTerrainParamsArray(paramsArray, activeInfos, materialTable, deviceFrameIndex);
+    feature->UploadTerrainParamsArray(paramsArray, activeInfos, materialTable, deviceFrameToken);
     // Same published slot as the params, so a grass draw binds the volumes extracted with
     // the params it reads.
     const auto& windVolumes = m_GrassWindVolumes.Extract(world);

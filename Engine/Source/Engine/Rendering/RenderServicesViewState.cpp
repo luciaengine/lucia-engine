@@ -488,10 +488,10 @@ void RenderServices::WriteViewLightBuffer(ViewId viewId)
     if (!view || !m_Device)
         return;
 
-    // The unwrapped counter rotates the whole ring; GetFrameIndex() names only the pacing's slots.
+    // Each view uses the same ring position for a given device frame token.
     auto& perView = m_ViewRegistry.PerView(viewId);
     auto& lightBuffer = perView.SelectLightBuffer(static_cast<uint32_t>(
-        m_LightRingFrameCounter.Tick(m_Device->GetFrameIndex()) % m_Device->GetFrameRingDepth()));
+        m_LightRingFrameCounter.Tick(m_Device->GetFrameAdvanceToken()) % m_Device->GetFrameRingDepth()));
     if (!lightBuffer.IsValid())
     {
         Rendering::BufferDesc bufferDescription{};

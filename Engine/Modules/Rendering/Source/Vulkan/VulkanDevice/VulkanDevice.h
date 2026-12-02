@@ -573,6 +573,7 @@ class VulkanDevice : public IDevice
     // Frames-in-flight introspection
     uint32_t GetFramesInFlight() const override { return static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT); }
     uint32_t GetFrameIndex() const override { return m_CurrentFrame.load(std::memory_order_relaxed); }
+    uint32_t GetFrameAdvanceToken() const override { return m_FrameAdvanceToken.load(std::memory_order_relaxed); }
     uint32_t GetFrameIndexForWindowTarget(WindowTargetHandle target) const override;
     uint32_t GetActiveWindowTargetFrameIndex() const override;
     TextureFormat GetWindowTargetSwapchainFormat(WindowTargetHandle target) const override;
@@ -1322,6 +1323,7 @@ class VulkanDevice : public IDevice
     // observer), and a stale observation merely delays a parked descriptor
     // index's retirement — the conservative direction.
     std::atomic<uint32_t> m_CurrentFrame{0};
+    std::atomic<uint32_t> m_FrameAdvanceToken{0};
     // True while the slot m_CurrentFrame names has had its fences waited: set by
     // BeginFrame once all three queue waits pass and by a successful WaitForIdle,
     // cleared by AdvanceFrameIndex.

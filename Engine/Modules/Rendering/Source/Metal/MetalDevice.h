@@ -356,6 +356,7 @@ class MetalDevice : public IDevice
     bool SetHdrOutputMode(HdrOutputMode mode, const HdrStaticMetadata* metadata = nullptr,
                           HdrSwapchainBitDepth bitDepth = HdrSwapchainBitDepth::Bit10) override;
     uint32_t GetFrameIndex() const override { return m_FrameIndex.load(std::memory_order_relaxed); }
+    uint32_t GetFrameAdvanceToken() const override { return m_FrameAdvanceToken.load(std::memory_order_relaxed); }
 
     // Window targets / swapchain
     WindowTargetHandle CreateWindowTarget(void* windowHandle, uint32_t width, uint32_t height) override;
@@ -572,6 +573,7 @@ class MetalDevice : public IDevice
     // bounds and corrupt the recycle accounting (manifests only under release
     // optimization, as a GPU page fault from recycling in-flight resources).
     std::atomic<uint32_t> m_FrameIndex{0};
+    std::atomic<uint32_t> m_FrameAdvanceToken{0};
     bool m_FrameSyncIssued = false;
     // Read by TrackFrameCommandBuffer, which worker threads also call.
     std::atomic<bool> m_FrameActive{false};

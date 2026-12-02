@@ -131,10 +131,10 @@ void GPUAnimationDataStore::ResetInstances()
     m_DispatchScheduledThisFrame = false;
 }
 
-void GPUAnimationDataStore::BeginFrame(uint32_t frameIndex)
+void GPUAnimationDataStore::BeginFrame(uint32_t frameToken)
 {
     ResetInstances();
-    m_InstanceAllocator.BeginFrame(frameIndex);
+    m_InstanceAllocator.BeginFrame(frameToken);
     m_InstanceFrameActive = true;
 }
 
