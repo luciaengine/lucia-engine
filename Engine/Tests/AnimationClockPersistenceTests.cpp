@@ -172,3 +172,15 @@ TEST(AnimationClockPersistence, ScrollClockWrapsAtPeriod)
     // The unbounded clock keeps climbing past the wrap window.
     EXPECT_GT(rs.GetShaderAnimationTimeSeconds(), static_cast<float>(kScrollAnimationPeriodSeconds));
 }
+
+TEST(AnimationClockPersistence, NegativeDeterministicStepHoldsTimeUntilReleased)
+{
+    const double before = Time::GetCumulativeSeconds();
+    Time::SetDeterministicStep(-0.5f);
+    Time::Detail::SetFrameDeltaTime(0.125f);
+    EXPECT_FLOAT_EQ(Time::GetDeltaTime(), 0.0f);
+    EXPECT_DOUBLE_EQ(Time::GetCumulativeSeconds(), before);
+    Time::SetDeterministicStep(std::nullopt);
+    Time::Detail::SetFrameDeltaTime(0.125f);
+    EXPECT_DOUBLE_EQ(Time::GetCumulativeSeconds(), before + 0.125);
+}

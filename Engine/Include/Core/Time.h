@@ -40,7 +40,8 @@ double GetCumulativeSeconds();
 
 // Force GetDeltaTime() to report a fixed step regardless of real frame timing.
 // Pass a value (e.g. 1.0f/60.0f) to pin the cadence for deterministic runs
-// (editor UI replay, golden screenshots); pass std::nullopt to resume reporting
+// (editor UI replay, golden screenshots). Negative steps clamp to zero.
+// Pass std::nullopt to resume reporting
 // the measured per-frame delta. Tooling/editor use, not gameplay.
 void SetDeterministicStep(std::optional<float> stepSeconds);
 

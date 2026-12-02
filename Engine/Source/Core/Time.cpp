@@ -47,7 +47,7 @@ double GetCumulativeSeconds()
 
 void SetDeterministicStep(std::optional<float> stepSeconds)
 {
-    s_DeterministicStep.store(stepSeconds.has_value() ? *stepSeconds
+    s_DeterministicStep.store(stepSeconds.has_value() ? std::max(*stepSeconds, 0.0f)
                                                       : std::numeric_limits<float>::quiet_NaN(),
                               std::memory_order_relaxed);
 }
