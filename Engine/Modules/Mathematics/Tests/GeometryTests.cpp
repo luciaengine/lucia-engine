@@ -410,3 +410,66 @@ TEST(GeometryTests, SegmentBoundsKeepTouchingAndDegenerateCases)
     EXPECT_FALSE(SegmentsIntersect({0, 1}, {0, 1}, {0, 0}, {2, 2}));
     EXPECT_FALSE(SegmentsIntersect({0, 0}, {0, 0}, {1, 1}, {1, 1}));
 }
+
+TEST(GeometryTests, PartialInversionContributesNoPointsToUnion)
+{
+    const AABB inverted{{-100, 1, -100}, {100, -1, 100}};
+    const AABB unit{{0, 0, 0}, {1, 1, 1}};
+    auto merged = unit;
+    merged.Expand(inverted);
+    EXPECT_EQ(merged, unit);
+    merged = inverted;
+    merged.Expand(unit);
+    EXPECT_EQ(merged, unit);
+    merged = inverted;
+    merged.Expand(Vector3{2, 2, 2});
+    const AABB point{{2, 2, 2}, {2, 2, 2}};
+    EXPECT_EQ(merged, point);
+}
+
+TEST(GeometryTests, FullWidthLineHasZeroSurfaceArea)
+{
+    constexpr float kMax = std::numeric_limits<float>::max();
+    const AABB line{{-kMax, 0, 0}, {kMax, 0, 0}};
+    EXPECT_EQ(line.SurfaceArea(), 0.0f);
+}
+
+TEST(GeometryTests, ExtremeCornersProduceFiniteCenterAndHalfExtents)
+{
+    constexpr float kMax = std::numeric_limits<float>::max();
+    const auto box = GameEngine::Mathematics::BoundingBox::FromMinMax({kMax, -kMax, 0}, {kMax, kMax, 0});
+    EXPECT_EQ(box.center.x, kMax);
+    EXPECT_EQ(box.halfExtents.y, kMax);
+}
+
+TEST(GeometryTests, RadiusHandlesLargeAndSmallRepresentableLengths)
+{
+    GameEngine::Mathematics::BoundingBox box;
+    for (float extent : {1e30f, 1e-30f})
+    {
+        box.halfExtents = {extent, 0, 0};
+        EXPECT_EQ(box.Radius(), extent);
+    }
+}
+
+TEST(GeometryTests, RayMissesAnInvertedSlab)
+{
+    const AABB inverted{{-1, -1, 2}, {1, 1, 1}};
+    float entry = -1;
+    float exit = -1;
+    EXPECT_FALSE(IntersectRayAABB(RayAlongZ(0), inverted, entry, exit));
+    EXPECT_EQ(entry, -1);
+    EXPECT_EQ(exit, -1);
+}
+
+TEST(GeometryTests, ShallowRayCrossesADistantSlab)
+{
+    const AABB box{{1, -1, 0}, {2, 1, 3e9f}};
+    auto ray = RayAlongZ(0);
+    ray.direction.x = 1e-9f;
+    float entry = -1;
+    float exit = -1;
+    ASSERT_TRUE(IntersectRayAABB(ray, box, entry, exit));
+    EXPECT_FLOAT_EQ(entry, 1e9f);
+    EXPECT_FLOAT_EQ(exit, 2e9f);
+}
