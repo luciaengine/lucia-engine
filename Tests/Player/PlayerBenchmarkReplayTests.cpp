@@ -1,5 +1,6 @@
 #include "Benchmark/PlayerBenchmark.h"
 
+#include "Components/Hierarchy.h"
 #include "Components/Rendering/Camera.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
@@ -102,6 +103,10 @@ TEST(PlayerBenchmarkReplay, EveryPoseUsesTheRequestedNumberOfWarmupFrames)
         plan.Poses.resize(2);
         const TestUtils::ScopedTempDir scratch(TestUtils::MakeUniqueTempDirectory("ge_benchmark_warmup"));
         ECS::World world(nullptr);
+        const auto camera = world.Create().GetHandle();
+        world.ProcessCommands();
+        world.AddComponentImmediate<Components::Camera>(camera, {});
+        world.AddComponentImmediate<Components::Transform>(camera, {});
         PlayerBenchmark benchmark(plan, scratch.Path() / "frames.json");
         const auto expectedFrames = 2 * (warmup + plan.TimingFrames + 4 + plan.ProfiledFrames);
         for (uint32_t frame = 0; frame < expectedFrames; ++frame)
@@ -109,6 +114,29 @@ TEST(PlayerBenchmarkReplay, EveryPoseUsesTheRequestedNumberOfWarmupFrames)
         EXPECT_TRUE(benchmark.Advance(world, nullptr, nullptr, true));
         EXPECT_TRUE(benchmark.Succeeded());
     }
+}
+
+TEST(PlayerBenchmarkReplay, HeldPosesRequireACameraAndASubmittedFrame)
+{
+    PlayerBenchmarkPlan plan;
+    plan.Poses.resize(1);
+    const TestUtils::ScopedTempDir scratch(TestUtils::MakeUniqueTempDirectory("ge_benchmark_held"));
+    const auto output = scratch.Path() / "result.json";
+    ECS::World world(nullptr);
+    PlayerBenchmark missingCamera(plan, output);
+    EXPECT_TRUE(missingCamera.Advance(world, nullptr, nullptr, false));
+    const auto camera = world.Create().GetHandle();
+    const auto parent = world.Create().GetHandle();
+    world.ProcessCommands();
+    world.AddComponentImmediate<Components::Camera>(camera, {});
+    world.AddComponentImmediate<Components::Transform>(camera, {});
+    PlayerBenchmark missingSubmission(plan, output);
+    ASSERT_FALSE(missingSubmission.Advance(world, nullptr, nullptr, false));
+    EXPECT_TRUE(missingSubmission.Advance(world, nullptr, nullptr, false));
+    world.AddComponentImmediate<Components::Parent>(camera, {.Entity = parent});
+    PlayerBenchmark parentedCamera(plan, output);
+    EXPECT_TRUE(parentedCamera.Advance(world, nullptr, nullptr, false));
+    EXPECT_FALSE(std::filesystem::exists(output));
 }
 
 } // namespace

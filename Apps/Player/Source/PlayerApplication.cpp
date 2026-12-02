@@ -744,8 +744,6 @@ void PlayerApplication::Update(float64 deltaTime)
         RequestExit();
 
     PollRuntimeDisplayControls();
-    if (m_Benchmark && !m_Benchmark->UsesTimingPath())
-        AdvanceBenchmark(true);
 
     // --quit-after: this is the last frame when it is frame number m_QuitAfterFrames.
     // A movie capture ends on its written frames instead (PollMovieFrames).
@@ -810,15 +808,14 @@ void PlayerApplication::Render()
         PollMovieFrames();
 #endif
 
-    const bool replayingTimingPath = m_Benchmark && m_Benchmark->UsesTimingPath();
-    if (replayingTimingPath && AdvanceBenchmark(m_BenchmarkFrameSubmitted))
+    if (m_Benchmark && AdvanceBenchmark(m_BenchmarkFrameSubmitted))
         return;
 
-    // Apply a path pose after the ECS update, before the host snapshots the camera.
-    const auto* previousFrame = replayingTimingPath ? m_Host->GetRenderGraphFrame() : nullptr;
+    // Apply the benchmark pose after the ECS update, before the host snapshots the camera.
+    const auto* previousFrame = m_Benchmark ? m_Host->GetRenderGraphFrame() : nullptr;
     const uint64_t submittedBefore = previousFrame ? previousFrame->SubmittedFrameCount() : 0;
     m_Host->Render(m_LastRenderDeltaTime);
-    if (replayingTimingPath)
+    if (m_Benchmark)
     {
         const auto* frame = m_Host->GetRenderGraphFrame();
         m_BenchmarkFrameSubmitted = frame && frame->SubmittedFrameCount() > submittedBefore;

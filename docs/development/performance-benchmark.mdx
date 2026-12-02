@@ -36,7 +36,7 @@ Known limits of the set:
 
 ## What one run measures
 
-`Player --benchmark <plan> --benchmark-output <raw>` runs one scene. Once the startup scene is ready, it holds the active camera at each pose of the plan:
+`Player --benchmark <plan> --benchmark-output <raw>` runs one scene. Each benchmark needs an active root camera with a Transform. After the startup scene is ready, the Player applies each pose immediately before rendering and stops the run if a frame fails to submit.
 
 1. It renders the warm-up frames (300).
 2. It records the timing frames (600) with GPU profiling off. Each frame gives the frame time and the CPU time.
@@ -55,7 +55,7 @@ The runner refuses a scene, and marks it not valid, when the Player exits with a
 
 ### Custom camera paths
 
-To measure a moving camera in a custom `Player --benchmark` plan, supply one warm-up pose in `poses` and an ordered `timingPath` of exactly `timingFrames` poses. Each path entry uses the same position, yaw, and pitch fields as a held pose. The scene needs an active root camera with a Transform.
+To measure a moving camera in a custom `Player --benchmark` plan, supply one warm-up pose in `poses` and an ordered `timingPath` of exactly `timingFrames` poses. Each path entry uses the same position, yaw, and pitch fields as a held pose.
 
 The Player applies one path entry per timed frame. It stops the run if a frame cannot be submitted. It holds the final path pose during GPU profiling. The raw result lists the timed path in `timingPath` and the held profiling pose in `profiledPose`. Before comparing two flyovers, verify that these fields match the plan and that the scene feature you intend to measure ran on the path.
 
