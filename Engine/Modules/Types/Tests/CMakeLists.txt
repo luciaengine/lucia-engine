@@ -15,6 +15,7 @@ endif()
 add_executable(TypesTests
     FunctionRefTests.cpp
     MoveOnlyFunctionTests.cpp
+    ScopedSubscriptionTests.cpp
     InlineVectorTests.cpp
     ByteBufferTests.cpp
     Base64Tests.cpp
