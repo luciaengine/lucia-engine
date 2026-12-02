@@ -26,9 +26,10 @@ struct alignas(16) ForestCardParameters
     Mathematics::Vector4 Wind;
     std::array<uint32, 4> Material;
     Mathematics::Vector4 Viewer;
-    Mathematics::Vector4 DistanceGrowth; // x = start in meters; y = maximum fractional enlargement
+    Mathematics::Vector4 DistanceGrowth; // x = start in meters from GrowthEye; y = maximum fractional enlargement
+    Mathematics::Vector4 GrowthEye;      // The camera eye relative to the render origin, in every pass.
 };
-static_assert(sizeof(ForestCardParameters) == 80);
+static_assert(sizeof(ForestCardParameters) == 96);
 
 // The buffers that a card draw binds and the graph buffers that its pass reads.
 struct ForestCardBindings
@@ -62,14 +63,15 @@ bool IsForestDrawMaterial(const Material* material, std::string_view vertexModif
            material->GetGpuSceneMaterialIndex() != 0xFFFFFFFFu;
 }
 
+// Uploads the forestCard block of the draw's vertex modifier and binds it with the placement buffers.
 std::optional<ForestCardBindings> PrepareForestBindings(Rendering::RenderGraph::RGFrame& frame,
-    const ForestPlacementCull::DrawBuffers& buffers, const ForestCardParameters& params,
+    const ForestPlacementCull::DrawBuffers& buffers, std::span<const std::byte> params,
     const DrawBindings::BufferEntry* extra = nullptr)
 {
-    const auto paramUpload = frame.AllocUpload(sizeof(params));
+    const auto paramUpload = frame.AllocUpload(params.size());
     if (!paramUpload.Valid())
         return std::nullopt;
-    std::memcpy(paramUpload.Ptr, &params, sizeof(params));
+    std::memcpy(paramUpload.Ptr, params.data(), params.size());
     const auto parameterBuffer = frame.ImportExternalBuffer("Forest.CardParameters", paramUpload.Buffer);
     auto& bindings = *frame.AllocatePassData<std::array<DrawBindings::BufferEntry, 6>>();
     bindings = {{
@@ -77,16 +79,25 @@ std::optional<ForestCardBindings> PrepareForestBindings(Rendering::RenderGraph::
         {HashStringId("ForestPlacementPages"), frame.PhysicalBuffer(buffers.Pages), buffers.PagesOffset, buffers.PagesBytes},
         {HashStringId("ForestVisiblePlacements"), frame.PhysicalBuffer(buffers.Visible), 0, buffers.VisibleBytes},
         {HashStringId("forestView"), frame.PhysicalBuffer(buffers.View), buffers.ViewOffset, sizeof(ForestPlacementGpuView)},
-        {HashStringId("forestCard"), paramUpload.Buffer, paramUpload.Offset, sizeof(params)},
+        {HashStringId("forestCard"), paramUpload.Buffer, paramUpload.Offset, params.size()},
     }};
     if (extra)
         bindings[5] = *extra;
     return ForestCardBindings{std::span(bindings).first(extra ? 6u : 5u), parameterBuffer, frame.PhysicalBuffer(buffers.Args)};
 }
 
+// The camera of the view, when it has an eye in an active render origin.
+const Rendering::CameraData* FindCardCamera(RenderServices& services, Rendering::ViewId viewId)
+{
+    const auto* view = services.Views().FindViewDesc(viewId);
+    const auto* camera = view ? services.Views().FindCameraData(view->cameraId) : nullptr;
+    return camera && camera->renderOriginSector[3] != 0 ? camera : nullptr;
+}
+
 std::optional<ForestCardBindings> PrepareForestCard(Rendering::RenderGraph::RGFrame& frame,
     const ForestPlacementCull::DrawBuffers& buffers, const Material& material, const ImpostorFoliageSway& sway,
-    const Mathematics::Vector4& viewer, bool singleQuad, const Mathematics::Vector2& distanceGrowth = {})
+    const Mathematics::Vector4& viewer, bool singleQuad, const Rendering::CameraData& camera,
+    const Mathematics::Vector2& distanceGrowth)
 {
     ForestCardParameters params{};
     if (!material.GetVector(HashStringId("impostorAtlas"), params.Atlas.v, 4u) || params.Atlas.x < 1.0f)
@@ -97,12 +108,13 @@ std::optional<ForestCardBindings> PrepareForestCard(Rendering::RenderGraph::RGFr
     params.Material[2] = static_cast<uint32>(material.GetFloat(HashStringId("impostorSilhouetteFrameSize")));
     params.Viewer = viewer;
     params.DistanceGrowth = {distanceGrowth.x, distanceGrowth.y, 0, 0};
+    params.GrowthEye = ForestCardEyeViewer(camera);
     params.Material[3] = singleQuad ? 1u : 0u;
 
     const DrawBindings::BufferEntry fadeBinding{
         HashStringId("ForestCardFades"), frame.PhysicalBuffer(buffers.CardFades),
         buffers.CardFadesOffset, buffers.CardFadesBytes};
-    return PrepareForestBindings(frame, buffers, params, &fadeBinding);
+    return PrepareForestBindings(frame, buffers, std::as_bytes(std::span(&params, 1)), &fadeBinding);
 }
 
 bool EmitForestPlacementDraw(const ForwardEmitContext& context, const ForestPlacementCull::DrawBuffers& buffers,
@@ -146,15 +158,13 @@ bool EmitForestImpostorDraw(const ForwardEmitContext& context, const ForestPlace
     if (!context.Frame || !context.Services || context.Purpose != ForwardEmitPurpose::World ||
         !cardIndices.IsValid() || !IsForestDrawMaterial(color.Material, "VertexModifiers/forest_impostor.glsl"))
         return false;
-    auto& services = *context.Services;
-    const auto* view = services.Views().FindViewDesc(context.ViewId);
-    const auto* camera = view ? services.Views().FindCameraData(view->cameraId) : nullptr;
-    if (!camera || camera->renderOriginSector[3] == 0)
+    const auto* camera = FindCardCamera(*context.Services, context.ViewId);
+    if (!camera)
         return false;
 
     auto& frame = *context.Frame;
     const auto card = PrepareForestCard(frame, buffers, *color.Material, sway, ForestCardEyeViewer(*camera),
-                                        singleQuad, distanceGrowth);
+                                        singleQuad, *camera, distanceGrowth);
     if (!card)
         return false;
     return EmitForestPlacementDraw(context, buffers, cardIndices, *card, nullptr, color);
@@ -162,7 +172,7 @@ bool EmitForestImpostorDraw(const ForwardEmitContext& context, const ForestPlace
 
 bool EmitForestImpostorShadowDraw(const DepthEmitContext& context, uint32 cascade,
     const ForestPlacementCull::DrawBuffers& buffers, Rendering::BufferHandle cardIndices,
-    const ImpostorFoliageSway& sway, DrawCommand card, bool singleQuad)
+    const ImpostorFoliageSway& sway, DrawCommand card, bool singleQuad, const Mathematics::Vector2& distanceGrowth)
 {
     using namespace Rendering::RenderGraph;
     if (!context.Frame || !context.Services || !context.Cascades || cascade >= context.Cascades->Count ||
@@ -170,6 +180,9 @@ bool EmitForestImpostorShadowDraw(const DepthEmitContext& context, uint32 cascad
         return false;
 
     auto& services = *context.Services;
+    const auto* camera = FindCardCamera(services, context.ViewId);
+    if (!camera)
+        return false;
     const auto& material = *card.Material;
     constexpr auto pass = DepthPassType::ShadowCascade;
     const auto materialKeywords = material.GetVariantKey().materialKeywords;
@@ -184,10 +197,11 @@ bool EmitForestImpostorShadowDraw(const DepthEmitContext& context, uint32 cascad
         (head.ReadsTextures && !services.Textures().IsMaterialTextureBindingComplete(material.GetGuid())))
         return false;
 
-    // A cascade is orthographic: every card faces the light along one direction (w = 0).
+    // A cascade is orthographic: every card faces the light along one direction (w = 0). It grows with
+    // its distance from the camera eye, as the color card does.
     auto& frame = *context.Frame;
     const auto prepared = PrepareForestCard(frame, buffers, *card.Material, sway,
-                                            {context.Cascades->TowardLight, 0.0f}, singleQuad);
+                                            {context.Cascades->TowardLight, 0.0f}, singleQuad, *camera, distanceGrowth);
     if (!prepared)
         return false;
     services.EmitCascadeDepthBufferRead(frame, context.ViewId, cascade, buffers.Slots, RGBufferRead::Storage);
@@ -215,12 +229,12 @@ bool EmitForestSplatDraw(const ForwardEmitContext& context, const ForestPlacemen
     const auto prepare = [&context, &color](const ForestSplatGeometry& geometry,
         const ForestPlacementCull::DrawBuffers& drawBuffers, DrawBindings::BufferEntry& cellBinding) {
         const auto& cells = *geometry.Cells;
-        ForestCardParameters params{};
-        params.Atlas = {cells.Origin.x, cells.Origin.y, cells.Origin.z, cells.CellSize};
+        ForestSplatParameters params{};
+        params.Grid = {cells.Origin.x, cells.Origin.y, cells.Origin.z, cells.CellSize};
         params.Material[0] = color.Material->GetGpuSceneMaterialIndex();
         cellBinding = {HashStringId("ForestSplatCells"), geometry.CellBuffer, 0,
                        cells.Cells.size() * sizeof(ForestSplatCell)};
-        return PrepareForestBindings(*context.Frame, drawBuffers, params, &cellBinding);
+        return PrepareForestBindings(*context.Frame, drawBuffers, std::as_bytes(std::span(&params, 1)), &cellBinding);
     };
     DrawBindings::BufferEntry fineCellBinding{};
     const auto fineBindings = prepare(splats, buffers, fineCellBinding);

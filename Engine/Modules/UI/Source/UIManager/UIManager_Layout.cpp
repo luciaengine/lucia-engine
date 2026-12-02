@@ -568,13 +568,8 @@ void RemoveAllYogaChildren(YGNodeRef node)
            "Yoga mutation inside cascade-compute region (MT-4.0 seam violation)");
     if (!node)
         return;
-    while (YGNodeGetChildCount(node) > 0)
-    {
-        YGNodeRef c = YGNodeGetChild(node, 0);
-        if (!c)
-            break;
-        YGNodeRemoveChild(node, c);
-    }
+    // One pass. Removing child 0 until none remain shifts the list each time: O(N^2).
+    YGNodeRemoveAllChildren(node);
 }
 
 void ApplyBlockFlowShrinkDefault(YGNodeRef node,
@@ -598,11 +593,10 @@ void ApplyBlockFlowShrinkDefault(YGNodeRef node,
 // pulling yoga/Yoga.h into UIManager.h.
 //
 // Idempotent on already-null `node` (default-constructed instance never
-// allocated a YGNode). When called via ~UIElement: children destruct
-// before this element's m_YogaState (m_YogaState is declared earlier in
-// UIElement, so it lives longer), so by the time we reach here the
-// children have already detached themselves — RemoveAllYogaChildren is a
-// no-op in the steady-state and a safety net otherwise.
+// allocated a YGNode). When called via ~UIElement: the element released
+// its Yoga children (ReleaseChildren) before its children destructed, so
+// RemoveAllYogaChildren is a no-op in the steady state and a safety net
+// otherwise.
 RetainedYogaNode::~RetainedYogaNode()
 {
     if (!Node)
@@ -614,6 +608,11 @@ RetainedYogaNode::~RetainedYogaNode()
     YGNodeSetContext(Node, nullptr);
     YogaAdapter::DestroyNode(Node);
     Node = nullptr;
+}
+
+void RetainedYogaNode::ReleaseChildren()
+{
+    RemoveAllYogaChildren(Node);
 }
 
 void UIManager::ResetRetainedYogaTree()

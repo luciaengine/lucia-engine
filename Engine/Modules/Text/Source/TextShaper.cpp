@@ -10,6 +10,7 @@
 #include <unicode/utf8.h>
 #include <unicode/utf16.h>
 
+#include <array>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -56,7 +57,30 @@ void AppendShapedRun(hb_buffer_t* buffer, unsigned face, bool rtl, uint32_t byte
         out.clusterStart.push_back(info[index].cluster);
         out.clusterEnd.push_back(end == boundaries.end() ? byteEnd : *end);
         out.clusterRTL.push_back(rtl);
+        out.unsafeToBreak.push_back((hb_glyph_info_get_glyph_flags(&info[index]) & HB_GLYPH_FLAG_UNSAFE_TO_BREAK) != 0);
     }
+}
+
+// True when `text` is printable ASCII and `face` maps every code point in it. One scan collects
+// the code points, then each distinct one is looked up once.
+bool CoversPrintableAscii(FT_Face face, std::string_view text)
+{
+    if (!face)
+        return false;
+    // Branch-free scan: the text can be a whole document.
+    std::array<bool, 128> present{};
+    bool outside = false;
+    for (const unsigned char character : text)
+    {
+        outside |= static_cast<unsigned char>(character - 0x20u) >= 0x5fu;
+        present[character & 0x7fu] = true;
+    }
+    if (outside)
+        return false;
+    for (unsigned codepoint = 0x20; codepoint < 0x7f; ++codepoint)
+        if (present[codepoint] && FT_Get_Char_Index(face, codepoint) == 0)
+            return false;
+    return true;
 }
 
 bool CoversCluster(FT_Face face, std::string_view text)
@@ -181,11 +205,7 @@ void TextShaper::Shape(FreeTypeLib& library, FreeTypeFace& primary, HBFont& prim
     end = std::min(end, utf8.size());
     if (begin >= end) return;
     // The common single-script path does not need bidi or grapheme segmentation.
-    const bool simpleAscii = std::all_of(utf8.begin(), utf8.end(), [](unsigned char character)
-    {
-        return character >= 0x20 && character < 0x7f;
-    });
-    if (simpleAscii && CoversCluster(primary.Face(), utf8))
+    if (CoversPrintableAscii(primary.Face(), utf8))
     {
         hb_buffer_t* buffer = Detail::GetThreadLocalHBBuffer();
         hb_buffer_add_utf8(buffer, utf8.data(), static_cast<int>(utf8.size()), static_cast<unsigned>(begin), static_cast<int>(end-begin));

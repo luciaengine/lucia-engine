@@ -3288,6 +3288,11 @@ struct RetainedYogaNode
     // then destroys it. Idempotent on already-null `Node`.
     ~RetainedYogaNode();
 
+    // Removes every child from `Node` in one pass. ~UIElement calls it before
+    // its children destruct: a child that detaches itself searches the child
+    // list of `Node`, so N children detaching one by one cost O(N^2).
+    void ReleaseChildren();
+
     RetainedYogaNode(const RetainedYogaNode&) = delete;
     RetainedYogaNode& operator=(const RetainedYogaNode&) = delete;
     RetainedYogaNode(RetainedYogaNode&&) = delete;
