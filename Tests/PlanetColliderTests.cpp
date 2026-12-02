@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "PageStreaming/PageStore/PageStoreFormat.h"
+#include "Physics/PhysicsShapes.h"
 #include "TerrainECS/Planet/PlanetChart.h"
 #include "Planet/PlanetPageBodyFill.h"
 #include "TerrainECS/SurfaceHeightQuery.h"
@@ -80,7 +81,7 @@ struct WidePoint
 
 // A body sample's planet-local point: the plane point of grid sample (column, row) moved `height`
 // meters along the chart's Up.
-WidePoint BodySamplePoint(const PlanetChart& chart, const PlanetPageBodyRect& rect, uint32 column, uint32 row,
+WidePoint BodySamplePoint(const PlanetChart& chart, const PlanetPageBodyRect& rect, float64 column, float64 row,
                           float64 height)
 {
     constexpr float64 kLast = kFinestPageGridSamples - 1u;
@@ -149,6 +150,50 @@ TEST(PlanetPageBody, SamplesLieOnTheDrawnSurfaceWithinOneCentimeter)
             worst = std::max(worst, std::abs(length - kRadius - heights.At(facePoint.X, facePoint.Z)));
         }
     EXPECT_LT(worst, kSurfaceTolerance) << "worst distance from the drawn surface, meters";
+}
+
+// The apron continues the body's grid one sample past each border: on a planet of constant height H,
+// each apron sample lies on the sphere of radius R + H, as the body's own samples do.
+TEST(PlanetPageBody, ApronSamplesLieOnTheSphereOneSamplePastEachBorder)
+{
+    constexpr float64 kHeight = 35.0;
+    constexpr uint32 kGrid = kFinestPageGridSamples;
+    constexpr int32 kBefore = -1;
+    constexpr int32 kPast = static_cast<int32>(kGrid);
+    using Physics::HeightFieldApronIndex;
+    using Physics::HeightFieldBorder;
+    const PlanetPageBodyInput input = MakeBodyInput(LatticeHeights{kHeight, 0.0, 0.0});
+    std::vector<float32> apron(Physics::HeightFieldApronSize(kGrid));
+    ASSERT_TRUE(FillPlanetPageBodyApron(input, apron));
+    const PlanetChart chart = MakePlanetChartOfPage(input.Layout, kRadius, kBodyPage.Face, kBodyPage.X, kBodyPage.Z);
+    const PlanetPageBodyRect rect = PlanetPageBodyRectOf(input.Layout, kRadius, chart, kBodyPage.X, kBodyPage.Z);
+    // Each apron sample with its grid column and row.
+    struct ApronSample
+    {
+        int32 Column;
+        int32 Row;
+        float32 Height;
+    };
+    std::vector<ApronSample> placed;
+    for (uint32 along = 0; along < kGrid; ++along)
+    {
+        const int32 index = static_cast<int32>(along);
+        placed.push_back({kBefore, index, apron[HeightFieldApronIndex(HeightFieldBorder::MinX, along, kGrid)]});
+        placed.push_back({kPast, index, apron[HeightFieldApronIndex(HeightFieldBorder::MaxX, along, kGrid)]});
+        placed.push_back({index, kBefore, apron[HeightFieldApronIndex(HeightFieldBorder::MinZ, along, kGrid)]});
+        placed.push_back({index, kPast, apron[HeightFieldApronIndex(HeightFieldBorder::MaxZ, along, kGrid)]});
+    }
+    for (const bool maxZ : {false, true})
+        for (const bool maxX : {false, true})
+            placed.push_back({maxX ? kPast : kBefore, maxZ ? kPast : kBefore,
+                              apron[Physics::HeightFieldApronCornerIndex(maxX, maxZ, kGrid)]});
+    float64 worst = 0.0;
+    for (const ApronSample& sample : placed)
+    {
+        const WidePoint point = BodySamplePoint(chart, rect, sample.Column, sample.Row, sample.Height);
+        worst = std::max(worst, std::abs(point.Length() - kRadius - kHeight));
+    }
+    EXPECT_LT(worst, kSurfaceTolerance) << "worst distance from the sphere of radius R + H, meters";
 }
 
 // A body whose reads lack a page it needs is not filled.

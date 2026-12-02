@@ -31,7 +31,11 @@ public:
 
     // No-op success: a physics-free build must not force callers onto the
     // (equally no-op but more expensive to orchestrate) rebuild path.
-    bool UpdateHeightFieldRegion(BodyHandle, ShapeHandle, const float32*, uint32, uint32, uint32, uint32, uint32) override { return true; }
+    bool UpdateHeightFieldRegion(BodyHandle, ShapeHandle, const float32*, uint32, uint32, uint32, uint32, uint32,
+                                 std::span<const float32>) override
+    {
+        return true;
+    }
     void ActivateBodiesInAABB(const AABB&) override {}
     void GetDynamicBodiesInAABB(const AABB&, std::vector<BodyBounds>& outBodies) const override { outBodies.clear(); }
     float32 GetContactDistance() const override { return 0.0f; }
@@ -163,9 +167,10 @@ bool PhysicsWorld::IsShapeValid(ShapeHandle shape) const
 bool PhysicsWorld::UpdateHeightFieldRegion(BodyHandle body, ShapeHandle shape,
                                            const float32* allSamples, uint32 gridN,
                                            uint32 x, uint32 z,
-                                           uint32 sizeX, uint32 sizeZ)
+                                           uint32 sizeX, uint32 sizeZ,
+                                           std::span<const float32> apron)
 {
-    return m_Backend ? m_Backend->UpdateHeightFieldRegion(body, shape, allSamples, gridN, x, z, sizeX, sizeZ) : false;
+    return m_Backend ? m_Backend->UpdateHeightFieldRegion(body, shape, allSamples, gridN, x, z, sizeX, sizeZ, apron) : false;
 }
 
 void PhysicsWorld::ActivateBodiesInAABB(const AABB& worldBox)

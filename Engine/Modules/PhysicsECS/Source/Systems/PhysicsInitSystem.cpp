@@ -270,6 +270,7 @@ Physics::HeightFieldShapeDef MakeHeightFieldShapeDef(const HeightFieldData& data
     const uint32 n = data.sampleCount;
     Physics::HeightFieldShapeDef def;
     def.Samples.assign(data.samples, data.samples + static_cast<size_t>(n) * n);
+    def.Apron.assign(data.apron.begin(), data.apron.end());
     def.SampleCount = n;
     def.Offset = Physics::Vector3(-shape.sizeX * 0.5f, 0.0f, -shape.sizeZ * 0.5f);
     def.Scale = Physics::Vector3(shape.sizeX / static_cast<float32>(n - 1), shape.heightScale,
@@ -407,7 +408,8 @@ void PhysicsInitSystem::Update(ECS::World& world, float32 deltaTime)
                                                         static_cast<uint32>(hfData.regionMinX),
                                                         static_cast<uint32>(hfData.regionMinZ),
                                                         static_cast<uint32>(hfData.regionMaxX - hfData.regionMinX),
-                                                        static_cast<uint32>(hfData.regionMaxZ - hfData.regionMinZ));
+                                                        static_cast<uint32>(hfData.regionMaxZ - hfData.regionMinZ),
+                                                        hfData.apron);
                         if (inPlaceEligible && !inPlaceApplied)
                             shape.inPlaceFailedVersion = hfData.version;
                         if (inPlaceApplied)

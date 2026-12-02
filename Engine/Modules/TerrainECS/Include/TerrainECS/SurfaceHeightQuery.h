@@ -159,6 +159,11 @@ public:
     /// False, writing nothing, unless that page is on the CPU at level 0.
     bool FillFinestPage(uint32 pageX, uint32 pageZ, std::span<float32> out) const;
 
+    /// Writes the lattice samples one step past each border of finest page (pageX, pageZ)'s grid to
+    /// `out` (Physics::HeightFieldApronSize of kFinestPageGridSamples). A sample of a next page that is
+    /// not on the CPU is Physics::kHeightFieldNoCollision. False unless the page is on the CPU at level 0.
+    bool FillFinestPageApron(uint32 pageX, uint32 pageZ, std::span<float32> out) const;
+
     /// The level-0 page over world (x, z): the page a false RequireFinest sample there waits on.
     /// False off a paged terrain with a source, or outside the footprint.
     bool FinestPageAt(float32 worldX, float32 worldZ, uint32& outPageX, uint32& outPageZ) const;
@@ -216,6 +221,11 @@ public:
     bool FinestPageChangedSince(const SurfaceHeightPageStamp& since, uint32 pageX, uint32 pageZ) const;
 
 private:
+    /// The sample at grid index (x, z) of finest page (pageX, pageZ), each from -1 to
+    /// kFinestPageGridSamples (the second sample of the next page), with the modifier overlay.
+    /// False when the page that holds it is not on the CPU at level 0.
+    bool FinestPageGridSample(uint32 pageX, uint32 pageZ, int32 x, int32 z, float32& out) const;
+
     bool SamplePaged(float32 u, float32 v, SurfaceHeightPolicy policy, SurfaceHeightSample& out) const;
     bool SampleSphere(const Mathematics::Vector3& worldPoint, SurfaceHeightPolicy policy, SurfaceHeightSample& out) const;
     // The lattice's extent in world meters: the span the uv of every page lookup is relative to.

@@ -17,6 +17,7 @@
 #include "ECS/ECSTemplates.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Logger/Logger.h"
+#include "Physics/PhysicsShapes.h"
 #include "PhysicsECS/HeightFieldDataProvider.h"
 #include "PhysicsECS/PhysicsWorldService.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
@@ -46,6 +47,7 @@ struct PlanetPageFill
 
     PlanetPageBodyInput Input;
     std::vector<float32> Samples;
+    std::vector<float32> Apron;
     bool Filled = false;
     std::atomic<bool> Done{false};
 
@@ -53,7 +55,7 @@ struct PlanetPageFill
     void Run()
     {
         GE_CPU_PROFILE_SCOPE("Terrain.PlanetBodyFill");
-        Filled = FillPlanetPageBody(Input, Samples);
+        Filled = FillPlanetPageBody(Input, Samples) && FillPlanetPageBodyApron(Input, Apron);
         Input.Pages = {};
         Done.store(true, std::memory_order_release);
     }
@@ -542,11 +544,12 @@ PlanetBodyRecord LandPlanetFill(ECS::World& world, TerrainService& service, ECS:
         auto* tag = world.GetComponentForWrite<Components::TerrainPlanetPageCollider>(fill.Body);
         if (!tag || tag->PhysicsHandleIndex != fill.Slot.Index || tag->PhysicsHandleGeneration != fill.Slot.Generation)
             return {};
-        service.RefillPlanetPagePhysicsHandle(fill.Slot, fill.Samples);
+        service.RefillPlanetPagePhysicsHandle(fill.Slot, fill.Samples, fill.Apron);
         tag->LayerVersion = fill.LayerVersion;
         return {};
     }
-    const TerrainService::PagePhysicsHandle slot = service.AcquirePlanetPagePhysicsHandle(std::move(fill.Samples));
+    const TerrainService::PagePhysicsHandle slot =
+        service.AcquirePlanetPagePhysicsHandle(std::move(fill.Samples), std::move(fill.Apron));
     if (slot.Index == 0)
         return {};
     PlanetBodyRecord record{key, {}, {}};
@@ -588,6 +591,7 @@ std::shared_ptr<PlanetPageFill> StartPlanetFill(ECS::World& world, const Terrain
     fill->Input.ReferenceRadius = view.ReferenceRadius;
     fill->Input.Page = page;
     fill->Samples.resize(static_cast<size_t>(kFinestPageGridSamples) * kFinestPageGridSamples);
+    fill->Apron.resize(Physics::HeightFieldApronSize(kFinestPageGridSamples));
     if (JobSystem::WorkStealingThreadPool* pool = world.GetJobSystem())
         pool->Submit([fill]() { fill->Run(); });
     else
