@@ -139,6 +139,7 @@ class ISceneComponentSchema
     // this. Schemas that do should call `visitor` once per asset slot, passing
     // the GUID, the asset type, the authored path (may be empty), and the
     // property name (e.g. "material", "clip", "HDRI").
+    // Report nothing if the entity has no component. Invoke the visitor before returning.
     using AssetRefVisitor = std::function<void(const GUID& guid,
                                                AssetType type,
                                                std::string_view authoredPath,
