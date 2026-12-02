@@ -89,16 +89,24 @@ TEST(GeneratedEntityGuard, HierarchyListsStagedEntitiesAfterPublication)
     World world;
     const auto visible = world.CreateHandle(MakeName("Visible"));
     const auto staged = world.CreateHandle(MakeName("Staged"), GameEngine::ECS::PendingActivation{});
+    const auto bare = world.CreateEntity();
+    GameEngine::Components::Parent parent{};
+    parent.Entity = staged;
+    world.AddComponentImmediate(visible, parent);
     GameEngine::HierarchyDataProvider provider(&world);
     provider.Rebuild();
 
-    ASSERT_EQ(provider.GetChildCount(provider.GetRootId(0)), 1);
+    const auto root = provider.GetRootId(0);
+    ASSERT_EQ(provider.GetChildCount(root), 2);
+    EXPECT_EQ(provider.GetChildId(root, 1), provider.Encode(bare));
     EXPECT_STREQ(provider.GetLabel(provider.Encode(visible)), "Visible");
     EXPECT_STREQ(provider.GetLabel(provider.Encode(staged)), "");
 
     world.RemoveComponentImmediate<GameEngine::ECS::PendingActivation>(staged);
     provider.Rebuild();
-    EXPECT_EQ(provider.GetChildCount(provider.GetRootId(0)), 2);
+    EXPECT_EQ(provider.GetChildCount(root), 2);
+    ASSERT_EQ(provider.GetChildCount(provider.Encode(staged)), 1);
+    EXPECT_EQ(provider.GetChildId(provider.Encode(staged), 0), provider.Encode(visible));
     EXPECT_STREQ(provider.GetLabel(provider.Encode(staged)), "Staged");
 }
 
