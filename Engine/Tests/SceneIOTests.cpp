@@ -14418,6 +14418,7 @@ TEST(SceneIO, StagedReplacementPreservesAuthoredIdentityAndParenting)
     ASSERT_TRUE(read);
     auto activation = Scene::BeginStagedSceneReplacement(world, read.Document);
     ASSERT_TRUE(activation) << Scene::GetLastSceneIOError().message;
+    EXPECT_TRUE(Scene::IsStagedSceneReplacementInProgress(world));
     EXPECT_EQ(world.GetEntityCount(), 0u);
     read.Document = {};
 
@@ -14426,8 +14427,10 @@ TEST(SceneIO, StagedReplacementPreservesAuthoredIdentityAndParenting)
     ASSERT_TRUE(activation->RequestPublish());
     EXPECT_EQ(activation->Step(1, std::chrono::seconds(1)), 1u);
     EXPECT_EQ(activation->Phase(), Scene::SceneActivationPhase::Publishing);
+    EXPECT_TRUE(Scene::IsStagedSceneReplacementInProgress(world));
     EXPECT_EQ(activation->Step(1, std::chrono::seconds(1)), 1u);
     ASSERT_EQ(activation->Phase(), Scene::SceneActivationPhase::Complete);
+    EXPECT_FALSE(Scene::IsStagedSceneReplacementInProgress(world));
     activation.reset();
 
     const auto child = FindByTag(world, "child");
@@ -14442,6 +14445,26 @@ TEST(SceneIO, StagedReplacementPreservesAuthoredIdentityAndParenting)
     EXPECT_EQ(world.GetComponent<Components::Parent>(child)->Entity, root);
     ASSERT_NE(world.GetComponent<Components::SkyEnvironment>(child), nullptr);
     EXPECT_EQ(world.GetComponent<Components::SkyEnvironment>(child)->SunLight, root);
+}
+
+TEST(SceneIO, StagedReplacementMarkerBelongsToTheCurrentWorldGeneration)
+{
+    const auto path = MakeTempPath("staged_marker.scene");
+    ASSERT_TRUE(WriteFile(path, "[scene name=\"Replacement\" version=1]\n[entity id=\"a\"]\n"));
+    ECS::World world;
+    const auto read = Scene::ReadSceneDocument(path);
+    ASSERT_TRUE(read);
+    auto old = Scene::BeginStagedSceneReplacement(world, read.Document);
+    ASSERT_TRUE(old);
+    auto current = Scene::BeginStagedSceneReplacement(world, read.Document);
+    ASSERT_TRUE(current);
+    old.reset();
+    EXPECT_TRUE(Scene::IsStagedSceneReplacementInProgress(world));
+    ASSERT_EQ(current->Step(1, std::chrono::seconds(1)), 1u);
+    current->RequestCancel();
+    EXPECT_TRUE(Scene::IsStagedSceneReplacementInProgress(world));
+    current.reset();
+    EXPECT_FALSE(Scene::IsStagedSceneReplacementInProgress(world));
 }
 
 TEST(SceneIO, StagedActivation_CachedQueriesRefreshOnlyAtPublication)
