@@ -525,9 +525,14 @@ void RenderServices::NotifyShadowCasterContentChanged(
     if (affectsRigidCasters)
         changes.RigidVersion = changes.Version;
     changes.Scope = scope;
-    // The stored set explains exactly the advance to `Version`; the planner
-    // applies it only across that single step (any gap globalizes there).
-    changes.Spheres.assign(changedCasterSpheres.begin(), changedCasterSpheres.end());
+    if (scope == ShadowCasterChangeScope::VertexDeformation)
+    {
+        ++changes.DeformationVersion;
+        return;
+    }
+    ++changes.SpatialVersion;
+    changes.SpatialScope = scope;
+    changes.SpatialSpheres.assign(changedCasterSpheres.begin(), changedCasterSpheres.end());
 }
 
 const RenderServices::PointShadowAssignment& RenderServices::EnsurePointShadowAssignment(
@@ -668,11 +673,9 @@ const RenderServices::PointShadowAssignment& RenderServices::EnsurePointShadowAs
     // advance. The span aliases the per-world store, which the single-writer
     // discipline keeps stable for the rest of this frame; Plan() does not
     // retain it.
-    if (const ShadowCasterChanges* changes = m_ShadowCasterChanges.Find(worldId))
-    {
-        cache.ChangedCasters = changes->Spheres;
-        cache.Unattributed = changes->Scope != ShadowCasterChangeScope::Bounded;
-    }
+    const auto changes = GetShadowCasterChanges(worldId);
+    cache.ChangedCasters = changes.Spheres;
+    cache.Unattributed = changes.Scope != ShadowCasterChangeScope::Bounded;
 
     const auto plan = m_PointShadowPlanners[viewId].Plan(
         planInputs, m_PointShadowBudget, kDefaultPointShadowCooldownFrames, deviceFrame, cache);

@@ -81,32 +81,31 @@ bool AnyCasterOverlapsCascade(std::span<const ShadowCasterChangeSphere> spheres,
 } // namespace
 
 CascadeShadowCache::CasterEpochs CascadeShadowCache::TrackCasterChanges(
-    uint32_t viewId, uint32_t slot, uint64_t worldId, const ShadowCasterChangeSet& changes,
+    uint32_t viewId, uint32_t slot, uint64_t worldId, const DirectionalShadowCasterChanges& changes,
     const float lightVP[16], uint32_t resolution)
 {
     assert(slot < kSlotsPerView);
     SlotState& state = m_Views[viewId].Slots[slot];
+    const auto& spatial = changes.Spatial;
     if (!state.HasObservedCasters || state.ObservedWorldId != worldId ||
-        state.ObservedCasterEpoch != changes.Version)
+        state.ObservedCasterEpoch != spatial.Version)
     {
         const bool oneStep = state.HasObservedCasters && state.ObservedWorldId == worldId &&
-            changes.Version > state.ObservedCasterEpoch &&
-            changes.Version - state.ObservedCasterEpoch == 1u;
+            spatial.Version > state.ObservedCasterEpoch &&
+            spatial.Version - state.ObservedCasterEpoch == 1u;
         // Motion scheduling can retain the OLD fit for another frame. A mover
         // touching that footprint must force an immediate refresh even when it
         // misses the newly requested fit, or deferral would serve a stale shadow.
-        if (oneStep && changes.Scope == ShadowCasterChangeScope::VertexDeformation)
-            state.DeformationEpoch = changes.Version;
-        else if (!oneStep || changes.Scope != ShadowCasterChangeScope::Bounded ||
-                 AnyCasterOverlapsCascade(changes.Spheres, lightVP, resolution) ||
-                 (state.HasRendered && AnyCasterOverlapsCascade(changes.Spheres,
+        if (!oneStep || spatial.Scope != ShadowCasterChangeScope::Bounded ||
+            AnyCasterOverlapsCascade(spatial.Spheres, lightVP, resolution) ||
+            (state.HasRendered && AnyCasterOverlapsCascade(spatial.Spheres,
                      state.Rendered.LightVP, state.Rendered.Resolution)))
-            state.RelevantCasterEpoch = changes.Version;
+            state.RelevantCasterEpoch = spatial.Version;
         state.ObservedWorldId = worldId;
-        state.ObservedCasterEpoch = changes.Version;
+        state.ObservedCasterEpoch = spatial.Version;
         state.HasObservedCasters = true;
     }
-    return {state.RelevantCasterEpoch, state.DeformationEpoch};
+    return {state.RelevantCasterEpoch, changes.DeformationVersion};
 }
 
 CascadeShadowCache::Decision CascadeShadowCache::Evaluate(uint32_t viewId, uint32_t slot,

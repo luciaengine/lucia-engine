@@ -132,7 +132,7 @@ CascadeRenderInputs BuildCascadeCacheInputs(RenderServices& rs, ViewId viewId,
     {
         in.WorldId = viewDesc->worldId;
         const auto epochs = cache.TrackCasterChanges(viewId, cacheSlot, in.WorldId,
-            rs.GetShadowCasterChanges(in.WorldId), in.LightVP, resolution);
+            rs.GetDirectionalShadowCasterChanges(in.WorldId), in.LightVP, resolution);
         in.CasterEpoch = epochs.Content;
         in.DeformationEpoch = epochs.Deformation;
         in.Layers = viewDesc->ActiveRenderLayerMask();
