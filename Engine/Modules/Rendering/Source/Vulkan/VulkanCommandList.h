@@ -27,6 +27,9 @@ namespace Rendering {
     void RecordDiagnosticMarker(const char* name);
     std::string DumpRecentDiagnosticMarkers();
 
+    void RecordIndirectDraws(PFN_vkCmdDrawIndirect record, VkCommandBuffer commands, VkBuffer arguments,
+                             VkDeviceSize offset, uint32_t count, uint32_t stride, uint32_t batchLimit);
+
     // Forward declaration
     class VulkanDevice;
     struct VulkanPipeline;
