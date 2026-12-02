@@ -48,11 +48,18 @@ struct Log::LoggerState
     ~LoggerState()
     {
         if (DrainThread.joinable())
+            StopDrainThread();
+    }
+
+    void StopDrainThread()
+    {
         {
+            std::lock_guard lock(QueueMutex);
             DrainRunning.store(false, std::memory_order_release);
-            QueueCV.notify_one();
-            DrainThread.join();
         }
+        QueueCV.notify_one();
+        if (DrainThread.joinable())
+            DrainThread.join();
     }
 };
 
