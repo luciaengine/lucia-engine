@@ -520,4 +520,41 @@ write_status("${_zlibNew}" "${_toolNew}")
 expect_guard_refused("only a same-named target port moved"
     "tool-user 1.0#0 (ABI only)" -- ${_setArgs})
 
+# Superseded records cannot explain an ABI change in the current package.
+# Exercise both a core dependency that was dropped and a feature that was removed.
+foreach(history IN ITEMS replaced-core removed-feature)
+    file(REMOVE_RECURSE "${_build}")
+    file(MAKE_DIRECTORY "${_build}")
+    dependent_paragraph(tool-user 1.0 abi-old "zlib" _oldCore)
+    package_paragraph(tool-user 1.0 "" abi-new "install ok installed" _newCore)
+    set(_feature "Package: tool-user\nFeature: optional\nArchitecture: ${_triplet}\nDepends: zlib")
+    set(_oldFeature "${_feature}\nStatus: install ok installed")
+    set(_removedFeature "${_feature}\nStatus: purge ok not-installed")
+    if(history STREQUAL "removed-feature")
+        package_paragraph(tool-user 1.0 "" abi-old "install ok installed" _oldCore)
+        write_status("${_zlibOld}" "${_oldCore}" "${_oldFeature}")
+    else()
+        write_status("${_zlibOld}" "${_oldCore}")
+    endif()
+    expect_guard_ok("before ${history}" ${_setArgs})
+    if(history STREQUAL "removed-feature")
+        write_status("${_zlibNew}" "${_oldCore}" "${_oldFeature}" "${_newCore}" "${_removedFeature}")
+    else()
+        write_status("${_zlibNew}" "${_oldCore}" "${_newCore}")
+    endif()
+    foreach(packageVersion IN ITEMS zlib_1.3.2 tool-user_1.0)
+        file(WRITE "${_installed}/vcpkg/info/${packageVersion}_${_triplet}.list" "")
+    endforeach()
+    expect_guard_refused("${history} cannot explain the ABI change"
+        "tool-user 1.0#0 (ABI only)" -- ${_setArgs})
+    expect_record_holds("${history} keeps the previous record" "tool-user|1.0#0|abi-old")
+endforeach()
+
+# Other active features of the same package still contribute their dependencies.
+file(APPEND "${_installed}/vcpkg/status"
+     "Package: tool-user\nFeature: active\nArchitecture: ${_triplet}\n"
+     "Description: enables compression; uses zlib\nDepends: zlib\nStatus: install ok installed\n\n")
+expect_guard_adopted("a separate active feature explains the ABI change"
+    "tool-user 1.0#0 (rebuilt against zlib)" -- ${_setArgs})
+
 file(REMOVE_RECURSE "${WORK}")
