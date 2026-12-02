@@ -40,6 +40,7 @@
 #include <filesystem>
 #include <functional>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -1706,7 +1707,9 @@ void main()
     if (indirect)
     {
         cl->SetIndexBuffer(indices, IndexType::Uint32);
+        cl->BeginEvent("RenderEntities[Metal texture readback]");
         cl->DrawIndexedIndirectCount(records, count, 2, 20, 0, 0);
+        cl->EndEvent();
     }
     else
     {
@@ -1770,8 +1773,8 @@ TEST(MetalSpirvPipeline, IndirectCountRendersWithAnUnusedFragmentTextureSlot)
 namespace
 {
 // Whether Metal built the pipeline for indirect command buffers.
-bool PipelineSupportsIndirectCommandBuffers(IDevice& device, bool fragmentSamplesTexture,
-                                           bool layoutHasTexture = false)
+bool PipelineSupportsIndirectCommandBuffers(IDevice& device, bool readsImage,
+                                           std::optional<DescriptorType> imageBinding)
 {
     static const char* kVert = R"(
 #version 450
@@ -1794,15 +1797,24 @@ layout(set = 0, binding = 0) uniform sampler2D uTex;
 layout(set = 0, binding = 1) uniform Tint { vec4 tint; } uTint;
 void main() { outColor = texture(uTex, gl_FragCoord.xy) * uTint.tint; }
 )";
+    static const char* kStorageFrag = R"(
+#version 450
+layout(location = 0) out vec4 outColor;
+layout(set = 0, binding = 0, rgba8) readonly uniform image2D uImage;
+layout(set = 0, binding = 1) uniform Tint { vec4 tint; } uTint;
+void main() { outColor = imageLoad(uImage, ivec2(gl_FragCoord.xy)) * uTint.tint; }
+)";
+    const char* fragment = kPlainFrag;
+    if (readsImage)
+        fragment = imageBinding == DescriptorType::StorageImage ? kStorageFrag : kTexturedFrag;
     DescriptorSetLayoutDesc layout{};
-    if (fragmentSamplesTexture || layoutHasTexture)
-        layout.bindings.push_back({0, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment});
+    if (imageBinding)
+        layout.bindings.push_back({0, *imageBinding, 1, kShaderStageFragment});
     layout.bindings.push_back({1, DescriptorType::UniformBuffer, 1, kShaderStageFragment});
     PipelineDesc desc{};
     desc.type = PipelineType::Graphics;
     desc.vertexShader = CompileGlsl(kVert, shaderc_vertex_shader, "icb.vert");
-    desc.pixelShader = CompileGlsl(fragmentSamplesTexture ? kTexturedFrag : kPlainFrag, shaderc_fragment_shader,
-                                   "icb.frag");
+    desc.pixelShader = CompileGlsl(fragment, shaderc_fragment_shader, "icb.frag");
     desc.descriptorSetLayouts = {layout};
     desc.colorAttachmentFormats = {static_cast<uint32_t>(TextureFormat::BGRA8_UNORM)};
     desc.depthStencilState.depthTestEnable = false;
@@ -1817,19 +1829,25 @@ void main() { outColor = texture(uTex, gl_FragCoord.xy) * uTint.tint; }
 }
 } // namespace
 
-TEST(MetalSpirvPipeline, TexturedPipelineRequiresOptInForIndirectCommandBuffers)
+TEST(MetalSpirvPipeline, TexturedForwardPipelineSupportsCountedDrawsOnAppleGpus)
 {
     auto device = CreateHeadlessMetalDevice();
     if (!device)
         GTEST_SKIP() << "Metal backend unavailable";
     const auto& caps = device->GetCapabilities();
     const bool supportsIndirectCommands = caps.supportsDrawIndirectCountNative && caps.supportsBindlessResources;
-    const bool tryTexturedIndirectCommands = GameEngine::Platform::EnvironmentSwitchEnabled(
-        "GE_METAL_TRY_TEXTURED_ICB", false);
-    EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, true),
-              supportsIndirectCommands && tryTexturedIndirectCommands);
-    EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, false), supportsIndirectCommands);
-    EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, false, true), supportsIndirectCommands);
+    const bool appleGpu = static_cast<MetalDevice&>(*device).GetMTLDevice()->supportsFamily(MTL::GPUFamilyApple7);
+    const bool sampledIndirect = GameEngine::Platform::EnvironmentSwitchEnabled("GE_METAL_TRY_TEXTURED_ICB", appleGpu);
+    const bool storageIndirect = GameEngine::Platform::EnvironmentSwitchEnabled("GE_METAL_TRY_TEXTURED_ICB", false);
+    EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, true, DescriptorType::CombinedImageSampler),
+              supportsIndirectCommands && sampledIndirect);
+    EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, false, std::nullopt), supportsIndirectCommands);
+    EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, false, DescriptorType::CombinedImageSampler),
+              supportsIndirectCommands);
+    EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, true, DescriptorType::StorageImage),
+              supportsIndirectCommands && storageIndirect);
+    EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, false, DescriptorType::StorageImage),
+              supportsIndirectCommands);
     device->Shutdown();
 }
 

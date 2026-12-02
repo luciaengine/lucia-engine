@@ -109,15 +109,25 @@ std::vector<MetalArgumentBufferLayout> MakeDirectSetLayouts(const std::vector<De
     return ComputeMetalDirectBindings(layouts);
 }
 
-// Whether a pipeline layout allows fragment texture reads.
-bool FragmentLayoutHasTextures(const std::vector<DescriptorSetLayoutDesc>& layouts)
+struct FragmentImageBindings
 {
+    bool HasSampledImage = false;
+    bool HasStorageImage = false;
+};
+
+FragmentImageBindings ClassifyFragmentImageBindings(const std::vector<DescriptorSetLayoutDesc>& layouts)
+{
+    FragmentImageBindings bindings;
     for (const DescriptorSetLayoutDesc& layout : layouts)
         for (const DescriptorBinding& binding : layout.bindings)
-            if ((binding.shaderStages & kShaderStageFragment) != 0 &&
-                (binding.type == DescriptorType::CombinedImageSampler || binding.type == DescriptorType::Texture))
-                return true;
-    return false;
+        {
+            if ((binding.shaderStages & kShaderStageFragment) == 0)
+                continue;
+            bindings.HasSampledImage |= binding.type == DescriptorType::CombinedImageSampler ||
+                                        binding.type == DescriptorType::Texture;
+            bindings.HasStorageImage |= binding.type == DescriptorType::StorageImage;
+        }
+    return bindings;
 }
 
 // A pass binds a combined depth-stencil target as its stencil attachment too,
@@ -912,15 +922,18 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
     }
     const SpecializationConstants* specialization =
         gd.Specialization.has_value() ? &gd.Specialization.value() : nullptr;
-    const bool fragmentSamplesTextures =
-        gd.PixelShader && !gd.PixelShader->empty() && FragmentLayoutHasTextures(layoutValues) &&
-        (!IsSpirvModule(*gd.PixelShader) || SpirvFragmentMayReadTextures(*gd.PixelShader));
-    static const bool s_TryTexturedIndirectCommands =
-        Platform::EnvironmentSwitchEnabled("GE_METAL_TRY_TEXTURED_ICB", false);
+    const FragmentImageBindings fragmentImages = ClassifyFragmentImageBindings(layoutValues);
+    const bool hasFragmentShader = gd.PixelShader && !gd.PixelShader->empty();
+    const bool spirvFragment = hasFragmentShader && IsSpirvModule(*gd.PixelShader);
+    const bool fragmentSamplesTextures = hasFragmentShader &&
+        (fragmentImages.HasSampledImage || fragmentImages.HasStorageImage) &&
+        (!spirvFragment || SpirvFragmentMayReadTextures(*gd.PixelShader));
     const bool supportsIndirectCommands = m_Capabilities.supportsDrawIndirectCountNative &&
                                           m_Capabilities.supportsBindlessResources;
-    const bool tryTexturedIndirectCommands = fragmentSamplesTextures && s_TryTexturedIndirectCommands &&
-                                             supportsIndirectCommands;
+    const bool countedTextureDefault = spirvFragment && !fragmentImages.HasStorageImage &&
+                                       m_Device->supportsFamily(MTL::GPUFamilyApple7);
+    const bool tryTexturedIndirectCommands = fragmentSamplesTextures && supportsIndirectCommands &&
+        Platform::EnvironmentSwitchEnabled("GE_METAL_TRY_TEXTURED_ICB", countedTextureDefault);
     bool usesTexturedIndirectCommands = false;
 
     // GE_METAL_DUMP_PIPELINE_TIMING=1: per-pipeline stage costs (translate /
@@ -1134,13 +1147,11 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
         if (pso != nullptr)
         {
             usesTexturedIndirectCommands = pso->supportIndirectCommandBuffers();
-            if (usesTexturedIndirectCommands)
-                Logger::Log::Info("Metal textured counted draws: indirect command buffer for '{}'", gd.DebugName);
         }
         else
         {
-            Logger::Log::Warning("Metal textured counted draws: padded draws for '{}' ({})", gd.DebugName,
-                                 error != nullptr ? error->localizedDescription()->utf8String() : "unknown error");
+            Logger::Log::Debug("Metal textured counted draws: padded draws for '{}' ({})", gd.DebugName,
+                               error != nullptr ? error->localizedDescription()->utf8String() : "unknown error");
             pd->setSupportIndirectCommandBuffers(false);
             error = nullptr;
             pso = m_Device->newRenderPipelineState(pd, &error);
