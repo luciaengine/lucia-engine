@@ -293,6 +293,8 @@ public static GamepadRuntimeState GetGamepadRuntimeState();
 
 On Linux, macOS, the Steam Deck and in the browser the state changes from `Starting` to `Available` in the first frames and does not change after that.
 
+For a controller-operated scene preview, set `GE_GAMEPAD_FLY_CAMERA=1` before launch. The game owns its camera controls by default.
+
 ## Touch and rumble
 
 The Player reports each finger separately through the native `InputSystem`. `GetTouches()` gives the current contacts. `GetTouchEvents()` gives this frame's events in order, even when a finger begins and ends in one frame. A touch ID identifies a contact until it ends or is canceled.

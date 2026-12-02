@@ -101,15 +101,18 @@ void AddRenderingSystemsToSchedule(ECS::SystemScheduleBuilder& schedule, RenderS
     schedule.Add<RigidAnimationSystem>(kRigidAnim, SystemPhase::Animation, 5, {kAnim});
     schedule.Add<SkinningUploadSystem>(kSkin, SystemPhase::Skinning, 0, {kAnim, kHumanoidRetarget, kAnimGraph}, renderServices);
 
-    // Gamepad fly camera writes local Transform before hierarchy propagates to WorldTransform.
-    schedule.Add<GamepadCameraControllerSystem>(
-        kGamepadCamera, SystemPhase::Extraction, 0, {kSkin}, EngineCore::GetInstance().GetInputSystem());
+    // The fly camera is a preview tool. Games own the controls of their authored cameras.
+    if (Platform::EnvironmentSwitchEnabled("GE_GAMEPAD_FLY_CAMERA", false))
+    {
+        schedule.Add<GamepadCameraControllerSystem>(
+            kGamepadCamera, SystemPhase::Extraction, 0, {kSkin}, EngineCore::GetInstance().GetInputSystem());
+    }
 
     // After the sky too: the sky turns its driven sun light, and that rotation reaches this frame's
     // WorldTransform here.
     schedule.Add<TransformHierarchySystem>(
         kHierarchy, SystemPhase::Extraction, 1,
-        {kTimelinePlayback, kAnim, kCurve, kRigidAnim, kSkin, kGamepadCamera, kSkyEnv});
+        {kTimelinePlayback, kAnim, kCurve, kRigidAnim, kSkin, OptionalDependency(kGamepadCamera), kSkyEnv});
     schedule.Add<MorphTargetSystem>(kMorph, SystemPhase::Extraction, 2, {kHierarchy}, renderServices);
 
     // HLOD residency switch: evicts/re-admits cluster members vs their proxy so

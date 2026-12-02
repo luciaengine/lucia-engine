@@ -3,12 +3,16 @@
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
+#include "ECS/SystemScheduling.h"
 #include "ECSModules/Rendering/Systems/GamepadCameraControllerSystem.h"
+#include "ECSModules/Rendering/Systems/RegisterRenderingSystems.h"
+#include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
 #include "Input/GamepadCodes.h"
 #include "Input/InputScriptApi.h"
 #include "Input/InputSystem.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector3.h"
+#include "../Modules/Rendering/Tests/ScopedEnvVar.h"
 
 #include <gtest/gtest.h>
 
@@ -20,6 +24,28 @@ using GameEngine::Mathematics::Vector3;
 
 namespace
 {
+
+TEST(GamepadCameraScheduleTests, TheDefaultScheduleDoesNotDriveAnAuthoredCamera)
+{
+    const Rendering::Tests::ScopedEnvVar flyCamera("GE_GAMEPAD_FLY_CAMERA", "");
+    Rendering::Tests::UnsetEnvVar("GE_GAMEPAD_FLY_CAMERA");
+    ECS::SystemScheduleBuilder builder;
+    ECS::SystemManager manager;
+    Engine::Renderer::AddRenderingSystemsToSchedule(builder, nullptr);
+    builder.BuildAndRegisterWithWaves(manager);
+    EXPECT_EQ(manager.GetSystem<GamepadCameraControllerSystem>(), nullptr);
+    EXPECT_NE(manager.GetSystem<Engine::Renderer::TransformHierarchySystem>(), nullptr);
+}
+
+TEST(GamepadCameraScheduleTests, APreviewCanOptIntoTheFlyCamera)
+{
+    const Rendering::Tests::ScopedEnvVar flyCamera("GE_GAMEPAD_FLY_CAMERA", "1");
+    ECS::SystemScheduleBuilder builder;
+    ECS::SystemManager manager;
+    Engine::Renderer::AddRenderingSystemsToSchedule(builder, nullptr);
+    builder.BuildAndRegisterWithWaves(manager);
+    EXPECT_NE(manager.GetSystem<GamepadCameraControllerSystem>(), nullptr);
+}
 
 constexpr int kFirstPad = 0;
 constexpr float kFrameSeconds = 0.1f;
