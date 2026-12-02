@@ -1953,7 +1953,9 @@ bool JoltPhysicsBackend::RayCast(const RayCastQuery& query, RayCastResult& outRe
 
     JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> closest;
     HeightFieldRayCollector collector(closest, ray, m_Impl->heightFieldRingByBody);
-    m_Impl->physicsSystem.GetNarrowPhaseQuery().CastRay(ray, JPH::RayCastSettings{}, collector,
+    JPH::RayCastSettings settings;
+    settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
+    m_Impl->physicsSystem.GetNarrowPhaseQuery().CastRay(ray, settings, collector,
                                                         QueryBroadPhaseLayerFilter(query.filter),
                                                         QueryLayerFilter(query.filter),
                                                         QueryBodyFilter(query.filter.ignoreSensors));
