@@ -222,6 +222,13 @@ test('engine.dispose resolves only when ge_shutdown does, and nothing reaches th
     assert.equal(disposed, true);
 });
 
+test('a failed shutdown reports its engine error and keeps the facade disposed', async () => {
+    const { abi, engine } = await startEngine();
+    abi.ge_shutdown = async () => abi.fail('shutdown refused');
+    await assert.rejects(engine.dispose(), { code: 'Engine', message: 'engine.dispose failed: shutdown refused' });
+    assert.throws(() => engine.run(), { code: 'Disposed' });
+});
+
 test('every call after engine.dispose throws Disposed', async () => {
     const { abi, engine } = await startEngine();
     const lamp = engine.scene.create('lamp');

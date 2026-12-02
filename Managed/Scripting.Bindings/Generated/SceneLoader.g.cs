@@ -20,6 +20,37 @@ namespace GameEngine.Scripting
     }
 
     /// <summary>
+    /// Counts and time estimate for one category in the last scene readiness snapshot.
+    /// </summary>
+    [StructLayout(LayoutKind.Explicit, Size = 48)]
+    public struct SceneLoadCategoryStatus
+    {
+        /// <summary>
+        /// Creates the record with the default of every field.
+        /// </summary>
+        public SceneLoadCategoryStatus()
+        {
+        }
+
+        [FieldOffset(0)]
+        public uint Queued;
+        [FieldOffset(4)]
+        public uint Running;
+        [FieldOffset(8)]
+        public uint Background;
+        [FieldOffset(12)]
+        public uint WaitingGates;
+        [FieldOffset(16)]
+        public ulong Done;
+        [FieldOffset(24)]
+        public ulong Failed;
+        [FieldOffset(32)]
+        public ulong GatePending;
+        [FieldOffset(40)]
+        public double SecondsRemaining;
+    }
+
+    /// <summary>
     /// One scene load that a script started. Load returns it, and the other functions read it.
     /// </summary>
     [StructLayout(LayoutKind.Explicit, Size = 8)]
@@ -41,14 +72,18 @@ namespace GameEngine.Scripting
     /// </summary>
     public static unsafe partial class SceneLoader
     {
-        private static readonly BindingTable s_Table = BindingTable.Acquire("SceneLoader", 0x74971FB8AE2A2B78UL, 7);
+        private static readonly BindingTable s_Table = BindingTable.Acquire("SceneLoader", 0x618B17A49BDC7316UL, 11);
         private static readonly delegate* unmanaged[Cdecl]<SceneLoadOperation*, double*, int> s_EstimatedSecondsRemaining = (delegate* unmanaged[Cdecl]<SceneLoadOperation*, double*, int>)s_Table[0];
-        private static readonly delegate* unmanaged[Cdecl]<byte*, int> s_IsLoading = (delegate* unmanaged[Cdecl]<byte*, int>)s_Table[1];
-        private static readonly delegate* unmanaged[Cdecl]<SceneLoadOperation*, byte*, int> s_IsProgressShown = (delegate* unmanaged[Cdecl]<SceneLoadOperation*, byte*, int>)s_Table[2];
-        private static readonly delegate* unmanaged[Cdecl]<SceneLoadOperation*, byte*, int> s_IsReadyToShow = (delegate* unmanaged[Cdecl]<SceneLoadOperation*, byte*, int>)s_Table[3];
-        private static readonly delegate* unmanaged[Cdecl]<byte*, int, SceneRevealPolicy, byte, SceneLoadOperation*, int> s_Load = (delegate* unmanaged[Cdecl]<byte*, int, SceneRevealPolicy, byte, SceneLoadOperation*, int>)s_Table[4];
-        private static readonly delegate* unmanaged[Cdecl]<SceneLoadOperation*, float*, int> s_Progress = (delegate* unmanaged[Cdecl]<SceneLoadOperation*, float*, int>)s_Table[5];
-        private static readonly delegate* unmanaged[Cdecl]<SceneLoadOperation*, int> s_Reveal = (delegate* unmanaged[Cdecl]<SceneLoadOperation*, int>)s_Table[6];
+        private static readonly delegate* unmanaged[Cdecl]<SceneLoadOperation*, uint*, int> s_GetCategoryCount = (delegate* unmanaged[Cdecl]<SceneLoadOperation*, uint*, int>)s_Table[1];
+        private static readonly delegate* unmanaged[Cdecl]<SceneLoadOperation*, uint, byte*, int, int*, int> s_GetCategoryId = (delegate* unmanaged[Cdecl]<SceneLoadOperation*, uint, byte*, int, int*, int>)s_Table[2];
+        private static readonly delegate* unmanaged[Cdecl]<SceneLoadOperation*, uint, byte*, int, int*, int> s_GetCategoryLabel = (delegate* unmanaged[Cdecl]<SceneLoadOperation*, uint, byte*, int, int*, int>)s_Table[3];
+        private static readonly delegate* unmanaged[Cdecl]<SceneLoadOperation*, uint, SceneLoadCategoryStatus*, int> s_GetCategoryStatus = (delegate* unmanaged[Cdecl]<SceneLoadOperation*, uint, SceneLoadCategoryStatus*, int>)s_Table[4];
+        private static readonly delegate* unmanaged[Cdecl]<byte*, int> s_IsLoading = (delegate* unmanaged[Cdecl]<byte*, int>)s_Table[5];
+        private static readonly delegate* unmanaged[Cdecl]<SceneLoadOperation*, byte*, int> s_IsProgressShown = (delegate* unmanaged[Cdecl]<SceneLoadOperation*, byte*, int>)s_Table[6];
+        private static readonly delegate* unmanaged[Cdecl]<SceneLoadOperation*, byte*, int> s_IsReadyToShow = (delegate* unmanaged[Cdecl]<SceneLoadOperation*, byte*, int>)s_Table[7];
+        private static readonly delegate* unmanaged[Cdecl]<byte*, int, SceneRevealPolicy, byte, SceneLoadOperation*, int> s_Load = (delegate* unmanaged[Cdecl]<byte*, int, SceneRevealPolicy, byte, SceneLoadOperation*, int>)s_Table[8];
+        private static readonly delegate* unmanaged[Cdecl]<SceneLoadOperation*, float*, int> s_Progress = (delegate* unmanaged[Cdecl]<SceneLoadOperation*, float*, int>)s_Table[9];
+        private static readonly delegate* unmanaged[Cdecl]<SceneLoadOperation*, int> s_Reveal = (delegate* unmanaged[Cdecl]<SceneLoadOperation*, int>)s_Table[10];
 
         /// <summary>
         /// The estimate of the seconds until the new scene is ready to show, at the last frame the load ran. 0 once it is ready, and from the frame a pauseWorldDrawing load resumes the world.
@@ -60,6 +95,88 @@ namespace GameEngine.Scripting
             int code = s_EstimatedSecondsRemaining(&load, &result);
             if (code != 0 && code != BindingErrors.NotInitialized)
                 BindingErrors.Throw(code, "SceneLoader.EstimatedSecondsRemaining");
+            return result;
+        }
+
+        /// <summary>
+        /// Number of category rows in the current load's last snapshot. Returns zero until the load has a snapshot and after it ends. Read indices again each frame and use category IDs to track rows.
+        /// </summary>
+        /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+        public static uint GetCategoryCount(SceneLoadOperation load)
+        {
+            uint result = default;
+            int code = s_GetCategoryCount(&load, &result);
+            if (code != 0 && code != BindingErrors.NotInitialized)
+                BindingErrors.Throw(code, "SceneLoader.GetCategoryCount");
+            return result;
+        }
+
+        /// <summary>
+        /// Stable ID for a zero-based category index. An out-of-range index is refused.
+        /// </summary>
+        /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+        public static string GetCategoryId(SceneLoadOperation load, uint index)
+        {
+            ScriptText.Out resultUtf8 = new ScriptText.Out(stackalloc byte[ScriptText.StackBytes]);
+            try
+            {
+                while (true)
+                {
+                    int resultLength = 0;
+                    int code;
+                    fixed (byte* resultPointer = resultUtf8.Bytes)
+                        code = s_GetCategoryId(&load, index, resultPointer, resultUtf8.Bytes.Length, &resultLength);
+                    if (code != 0 && code != BindingErrors.NotInitialized)
+                        BindingErrors.Throw(code, "SceneLoader.GetCategoryId");
+                    if (!resultUtf8.TryRead(resultLength, out string result))
+                        continue;
+                    return result;
+                }
+            }
+            finally
+            {
+                resultUtf8.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Display label for a zero-based category index. An out-of-range index is refused.
+        /// </summary>
+        /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+        public static string GetCategoryLabel(SceneLoadOperation load, uint index)
+        {
+            ScriptText.Out resultUtf8 = new ScriptText.Out(stackalloc byte[ScriptText.StackBytes]);
+            try
+            {
+                while (true)
+                {
+                    int resultLength = 0;
+                    int code;
+                    fixed (byte* resultPointer = resultUtf8.Bytes)
+                        code = s_GetCategoryLabel(&load, index, resultPointer, resultUtf8.Bytes.Length, &resultLength);
+                    if (code != 0 && code != BindingErrors.NotInitialized)
+                        BindingErrors.Throw(code, "SceneLoader.GetCategoryLabel");
+                    if (!resultUtf8.TryRead(resultLength, out string result))
+                        continue;
+                    return result;
+                }
+            }
+            finally
+            {
+                resultUtf8.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Count and time estimate for a zero-based category index. An out-of-range index is refused.
+        /// </summary>
+        /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+        public static SceneLoadCategoryStatus GetCategoryStatus(SceneLoadOperation load, uint index)
+        {
+            SceneLoadCategoryStatus result = default;
+            int code = s_GetCategoryStatus(&load, index, &result);
+            if (code != 0 && code != BindingErrors.NotInitialized)
+                BindingErrors.Throw(code, "SceneLoader.GetCategoryStatus");
             return result;
         }
 

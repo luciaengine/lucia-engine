@@ -42,6 +42,9 @@ class SceneLoader
     SceneLoadOperation Load(SceneLoadRequest request);
     /// True while a load of either mode is queued or in progress, also while it waits for Reveal().
     bool IsLoading() const;
+    /// The frame's tracker snapshot for the current load, borrowed until the next frame.
+    /// Queued and finished loads have no snapshot.
+    const SceneLoadTracker::LoadStatus* GetStatus(const SceneLoadOperation& load) const;
     /// True while a Single load is queued or in progress, also while it waits for Reveal(). False
     /// for an Additive load. A game that pauses its match while the shown scene is replaced reads it.
     bool IsReplacingScene() const;
@@ -98,5 +101,6 @@ class SceneLoader
     std::chrono::steady_clock::time_point m_LastTick{};
     std::chrono::microseconds m_LastTickWork{0};
     bool m_BudgetActive = false;
+    bool m_CurrentHasSnapshot = false;
 };
 } // namespace GameEngine

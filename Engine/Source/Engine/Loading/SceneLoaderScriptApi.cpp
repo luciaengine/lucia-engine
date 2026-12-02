@@ -47,6 +47,19 @@ GameEngine::SceneLoadOperation& Find(SceneLoadOperation load)
             load.Id, newest.Id));
     throw std::invalid_argument(std::format("no Load returned load {}", load.Id));
 }
+const SceneLoadTracker::LoadStatus* Status(SceneLoadOperation load)
+{
+    const GameEngine::SceneLoadOperation& operation = Find(load);
+    return EngineCore::GetInstance().GetSceneLoader().GetStatus(operation);
+}
+
+const SceneLoadTracker::CategoryStatus& Category(SceneLoadOperation load, std::uint32_t index)
+{
+    const auto* status = Status(load);
+    if (!status || index >= status->Categories.size())
+        throw std::invalid_argument(std::format("category index {} is outside the load's snapshot", index));
+    return status->Categories[index];
+}
 } // namespace
 
 SceneLoadOperation Load(std::string_view scene, SceneRevealPolicy reveal, bool pauseWorldDrawing)
@@ -83,6 +96,35 @@ double EstimatedSecondsRemaining(SceneLoadOperation load)
 bool IsReadyToShow(SceneLoadOperation load)
 {
     return Find(load).IsReadyToShow();
+}
+
+std::uint32_t GetCategoryCount(SceneLoadOperation load)
+{
+    const auto* status = Status(load);
+    return status ? static_cast<std::uint32_t>(status->Categories.size()) : 0;
+}
+
+SceneLoadCategoryStatus GetCategoryStatus(SceneLoadOperation load, std::uint32_t index)
+{
+    const auto& row = Category(load, index);
+    return {.Queued = row.Queued,
+            .Running = row.Running,
+            .Background = row.Background,
+            .WaitingGates = row.WaitingGates,
+            .Done = row.Done,
+            .Failed = row.Failed,
+            .GatePending = row.GatePending,
+            .SecondsRemaining = row.SecondsRemaining};
+}
+
+std::string GetCategoryId(SceneLoadOperation load, std::uint32_t index)
+{
+    return Category(load, index).Id;
+}
+
+std::string GetCategoryLabel(SceneLoadOperation load, std::uint32_t index)
+{
+    return Category(load, index).Label;
 }
 
 void Reveal(SceneLoadOperation load)
