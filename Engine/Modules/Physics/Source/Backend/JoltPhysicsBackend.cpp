@@ -1200,7 +1200,7 @@ bool JoltPhysicsBackend::UpdateHeightFieldRegion(BodyHandle body, ShapeHandle sh
 {
     if (!m_Impl || !m_Impl->initialized || !m_Impl->tempAllocator)
         return false;
-    if (!allSamples || gridN < 2 || sizeX == 0 || sizeZ == 0)
+    if (!allSamples || gridN < 2 || x >= gridN || z >= gridN || sizeX == 0 || sizeZ == 0)
         return false;
 
     const auto shapeH = GenerationalVector::Handle(static_cast<uint64_t>(shape.Value()));
@@ -1217,8 +1217,15 @@ bool JoltPhysicsBackend::UpdateHeightFieldRegion(BodyHandle body, ShapeHandle sh
     if (infoIt == m_Impl->heightFieldInfoByShapeHandle.end())
         return false;
     Impl::HeightFieldCreationInfo& info = infoIt->second;
-    if (info.scale.y <= 0.0f)
+    if (gridN != info.sampleCount || info.scale.y <= 0.0f)
         return false;
+
+    auto& bi = m_Impl->physicsSystem.GetBodyInterface();
+    if (bi.GetShape(*bodyId).GetPtr() != shapeRef->GetPtr())
+        return false;
+
+    sizeX = std::min(sizeX, gridN - x);
+    sizeZ = std::min(sizeZ, gridN - z);
 
     // A shape built without a ring has no cells for an apron, and a ringed shape takes an apron of
     // its own size only: the caller rebuilds. A new apron rewrites the whole ringed grid.
@@ -1248,14 +1255,6 @@ bool JoltPhysicsBackend::UpdateHeightFieldRegion(BodyHandle body, ShapeHandle sh
     assert(m_Impl->activeQueryCount.load(std::memory_order_relaxed) == 0 &&
            "UpdateHeightFieldRegion while a physics query is in flight — Jolt SetHeights races queries");
     auto* hf = const_cast<JPH::HeightFieldShape*>(static_cast<const JPH::HeightFieldShape*>(shapeRef->GetPtr()));
-
-    // A region entirely outside the grid means the provider misbehaved;
-    // reject so the caller takes the rebuild path instead of silently
-    // consuming the edit (advancing lastBuiltVersion with no shape change).
-    if (x >= gridN || z >= gridN)
-        return false;
-    sizeX = std::min(sizeX, gridN - x);
-    sizeZ = std::min(sizeZ, gridN - z);
 
     // SetHeights requires block-aligned regions; the shape's sample count is
     // itself rounded up to a block multiple (cells past gridN are permanent
@@ -1315,8 +1314,7 @@ bool JoltPhysicsBackend::UpdateHeightFieldRegion(BodyHandle body, ShapeHandle sh
 
     // Capture the pre-mutation center of mass: NotifyShapeChanged needs it to
     // keep the body's position bookkeeping consistent.
-    auto& bi = m_Impl->physicsSystem.GetBodyInterface();
-    const JPH::Vec3 prevCOM = bi.GetShape(*bodyId)->GetCenterOfMass();
+    const JPH::Vec3 prevCOM = hf->GetCenterOfMass();
 
     hf->SetHeights(x0, z0, spanX, spanZ, localHeights.data(), spanX, *m_Impl->tempAllocator);
     if (apronChanged)

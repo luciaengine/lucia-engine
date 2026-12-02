@@ -415,6 +415,29 @@ TEST_F(PhysicsHeightFieldSeamTests, ANewApronOnABuiltPageTurnsItsLedgeIntoASeam)
     EXPECT_NEAR(world->GetLinearVelocity(pastTheSeam).x, 0.0f, 0.01f) << "the seam border touched the sphere";
 }
 
+TEST_F(PhysicsHeightFieldSeamTests, ARegionUpdateCannotWriteOutsideThePageGrid)
+{
+    AddPage(0.0f, 0.0f, Apron::Holes);
+    const std::vector<float32> holes(HeightFieldApronSize(kPageSamples), kHeightFieldNoCollision);
+    const std::vector<float32> flat(HeightFieldApronSize(kPageSamples), kGround);
+    EXPECT_FALSE(world->UpdateHeightFieldRegion(lastPage, lastPageShape, lastPageSamples.data(), kPageSamples,
+                                                kPageSamples, 0u, 1u, 1u, holes));
+    EXPECT_FALSE(world->UpdateHeightFieldRegion(lastPage, lastPageShape, lastPageSamples.data(), kPageSamples,
+                                                0u, kPageSamples, 1u, 1u, flat));
+    EXPECT_FALSE(world->UpdateHeightFieldRegion(lastPage, lastPageShape, lastPageSamples.data(), kPageSamples - 1u,
+                                                0u, 0u, 1u, 1u, {}));
+}
+
+TEST_F(PhysicsHeightFieldSeamTests, ARegionUpdateCannotMoveAnotherPage)
+{
+    AddPage(0.0f, 0.0f, Apron::Holes);
+    const BodyHandle firstPage = lastPage;
+    AddPage(kSeam, 0.0f, Apron::Holes);
+    const std::vector<float32> holes(HeightFieldApronSize(kPageSamples), kHeightFieldNoCollision);
+    EXPECT_FALSE(world->UpdateHeightFieldRegion(firstPage, lastPageShape, lastPageSamples.data(), kPageSamples,
+                                                0u, 0u, 1u, 1u, holes));
+}
+
 // A page with an apron has one more cell on each side inside the backend. A region update of one
 // sample of the page changes the surface at that sample, and not one sample beside it.
 TEST_F(PhysicsHeightFieldSeamTests, ARegionUpdateOfAPageWithAnApronChangesTheSampleItNames)
