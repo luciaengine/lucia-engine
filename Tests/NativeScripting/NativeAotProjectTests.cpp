@@ -43,3 +43,22 @@ TEST(NativeAotProject, PrebuiltModuleWithoutSourcesIsReferencedAndRooted)
         << xml;
     EXPECT_NE(xml.find("<TrimmerRootAssembly Include=\"ClosedPack\" />"), std::string::npos) << xml;
 }
+
+TEST(NativeAotProject, MobilePublishSelectsLibraryTypesAndSuppliesPlayerLinkInputs)
+{
+    NativeAotProjectDesc desc;
+    desc.ScriptSources = "X:/game/Assets";
+    const std::string desktop = GenerateNativeAotCsprojXml(desc);
+
+    desc.Mobile = true;
+    const std::string mobile = GenerateNativeAotCsprojXml(desc);
+    EXPECT_EQ(desktop.find("<NativeLib"), std::string::npos);
+    EXPECT_NE(mobile.find(R"xml(<NativeLib Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">Static</NativeLib>)xml"),
+              std::string::npos);
+    EXPECT_NE(mobile.find(R"xml(<NativeLib Condition="'$(RuntimeIdentifier)' == 'android-arm64'">Shared</NativeLib>)xml"),
+              std::string::npos);
+    EXPECT_NE(mobile.find("<PublishAotUsingRuntimePack>true</PublishAotUsingRuntimePack>"), std::string::npos);
+    EXPECT_NE(mobile.find("<DirectPInvoke Include=\"GameEngine.Native\" />"), std::string::npos);
+    EXPECT_NE(mobile.find("Lines=\"@(NativeLibrary)\""), std::string::npos);
+    EXPECT_NE(mobile.find("UnmanagedEntryPointsAssembly Include=\"GameEngine.Scripting.Runtime\""), std::string::npos);
+}

@@ -13,6 +13,7 @@ add_executable(MemoryTests
     ArenaImagePinTests.cpp
     ArenaTests.cpp
     ArenaUseTests.cpp
+    BlockReuseResourceTests.cpp
     FrameJoinedScopeTests.cpp
     FrameMemoryTests.cpp
     ObjectPoolTests.cpp

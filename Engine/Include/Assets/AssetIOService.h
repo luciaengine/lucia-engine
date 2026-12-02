@@ -4,6 +4,9 @@
 #include "AssetCore/AssetTypes.h"
 #include "AssetCore/GUID.h"
 #include "Assets/AssetDecodeInputFiles.h"
+#if defined(GE_PLATFORM_IOS)
+#include "Memory/BlockReuseResource.h"
+#endif
 #include "Types/ByteBuffer.h"
 #include "Types/FunctionRef.h"
 #include "Types/MoveOnlyFunction.h"
@@ -207,7 +210,11 @@ class AssetIOService
         std::mutex Mutex;
         std::condition_variable Changed; // a request queued, a slot released, or Stop
         // Reuses deque blocks across read batches. The admission mutex protects all queues and their pool.
+#if defined(GE_PLATFORM_IOS)
+        Memory::BlockReuseResource QueueBlocks;
+#else
         std::pmr::unsynchronized_pool_resource QueueBlocks;
+#endif
         ReadQueue Queues[kPriorityLevels]{
             ReadQueue(&QueueBlocks), ReadQueue(&QueueBlocks), ReadQueue(&QueueBlocks), ReadQueue(&QueueBlocks)};
         bool Running = false;

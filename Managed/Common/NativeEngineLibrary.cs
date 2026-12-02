@@ -32,6 +32,18 @@ namespace GameEngine.Interop
         /// </summary>
         internal static nint Load(string? explicitPath, out string loadedFrom)
         {
+            // The engine ABI lives in the iOS executable or the Android libmain.so.
+            if (OperatingSystem.IsIOS())
+            {
+                loadedFrom = "iOS Player";
+                return NativeLibrary.GetMainProgramHandle();
+            }
+            if (OperatingSystem.IsAndroid())
+            {
+                loadedFrom = "libmain.so";
+                return NativeLibrary.Load(loadedFrom);
+            }
+
             string? nativeDir = null;
             try { nativeDir = Environment.GetEnvironmentVariable(kNativeDirEnv); } catch { }
 
