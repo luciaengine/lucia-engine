@@ -178,6 +178,9 @@ class BindlessResourceManager
     bool Initialize(uint32_t maxBindlessTextures = 1000000, uint32_t maxBindlessBuffers = 1000000);
     void Shutdown();
 
+    /// Poll the device timelines on the render thread and reclaim finished slots.
+    void CollectRetiredDescriptors();
+
     // Descriptor set management
     DescriptorSetHandle CreateDescriptorSet(const BindlessDescriptorSetLayoutDesc& desc);
     void DestroyDescriptorSet(DescriptorSetHandle handle);

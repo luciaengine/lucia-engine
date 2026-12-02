@@ -292,8 +292,8 @@ TEST(RGFrame, TransientCopyAccessDerivesTransferUsage)
     EXPECT_EQ(pools.Transient.Allocs(), 3u)
         << "the copy source and destination each need a usage frame 0's entry lacks";
 
-    // Frame 2 — identical shape: the derived descs match the pooled entries, so
-    // derivation is stable rather than per-frame churn.
+    // After retirement the same shape must match the derived descriptors.
+    frame.WaitForPendingWork();
     const uint64_t hitsBefore = pools.Transient.Hits();
     frame.BeginFrame(2);
     RGTexture src2{};
@@ -321,6 +321,7 @@ TEST(RGFrame, CulledCopyPassDerivesNoTransferUsage)
     ASSERT_EQ(pools.Transient.Allocs(), 1u);
 
     // Frame 1: the copy destination reaches no sink, so the copy pass is culled.
+    frame.WaitForPendingWork();
     frame.BeginFrame(1);
     RGTexture live = frame.CreateTexture("Scene", ColorDesc());
     RGTexture orphan = frame.CreateTexture("Snapshot", ColorDesc());
@@ -477,6 +478,7 @@ TEST(RGFrame, RequireTransferUsageRealizesATransientWithItThisFrame)
     frame.Execute();
     EXPECT_EQ(pools.Transient.Allocs(), 2u) << "the required usage is part of the realized desc";
 
+    frame.WaitForPendingWork();
     frame.BeginFrame(2);
     drawnOutput(/*required*/ true);
     frame.Execute();

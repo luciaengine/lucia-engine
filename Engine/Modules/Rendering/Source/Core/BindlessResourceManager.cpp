@@ -5,11 +5,14 @@
 
 #include "Rendering/Core/BindlessResourceManager.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/DeviceFrameCounter.h"
 #include "Logger/Logger.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <format>
+#include <optional>
 #include <string>
 
 namespace GameEngine::Rendering
@@ -154,27 +157,18 @@ class BindlessResourceManager::Impl
     uint32_t m_NextBufferHandle = 1;
     uint32_t m_NextDescriptorSetHandle = 1;
 
-    // Generational free: descriptor indices freed by DestroyBindlessTexture
-    // are parked here keyed by a manager-internal monotonic generation. They
-    // are not returned to the heap's free pool until framesInFlight
-    // generations have elapsed, so any in-flight GPU work referencing the
-    // slot has drained.
-    //
-    // Why a manager-internal generation and not IDevice::GetFrameIndex():
-    // GetFrameIndex returns the frame slot modulo MAX_FRAMES_IN_FLIGHT, so
-    // it wraps (0,1,0,1,...). Using it directly makes the retire predicate
-    // `frameWhenFreed + framesInFlight <= current` unsatisfiable and parked
-    // entries leak forever. The manager observes the wrapped value and
-    // advances its own monotonic generation whenever the slot changes.
+    static constexpr std::array kSubmissionQueues{
+        IDevice::QueueType::Graphics, IDevice::QueueType::Compute, IDevice::QueueType::Transfer};
+    using QueueSubmissions = std::array<IDevice::GpuSyncToken, kSubmissionQueues.size()>;
+
     struct PendingFreeIndex
     {
-        uint32_t descriptorIndex;
-        uint64_t generationWhenFreed;
+        uint32_t DescriptorIndex;
+        uint64_t FreedGeneration;
+        std::optional<QueueSubmissions> Submissions;
     };
-    std::vector<PendingFreeIndex> m_PendingFreeTextureIndices;
-    std::vector<PendingFreeIndex> m_PendingFreeBufferIndices;
-    uint64_t m_GenerationCounter = 0;
-    uint32_t m_LastObservedFrameSlot = UINT32_MAX;
+    std::vector<PendingFreeIndex> m_PendingFrees;
+    DeviceFrameCounter m_FrameCounter;
 
     // Thread safety
     mutable std::mutex m_Mutex;
@@ -226,45 +220,56 @@ class BindlessResourceManager::Impl
         m_StatsValid = false;
     }
 
-    // Retires parked descriptor indices older than framesInFlight generations
-    // back into the heap's free pool. Caller must hold m_Mutex. Also advances
-    // the manager's monotonic generation counter when the observed device
-    // frame slot changes, which is the trigger for "a new frame boundary has
-    // crossed." Called lazily from the allocate / destroy paths.
+    // Published indices can survive in recorded work that has not submitted yet.
+    // Seal a slot after the recording grace period, then require GPU completion.
     void RetireExpiredFreesLocked()
     {
-        if (!m_Device)
+        if (!m_Device || m_PendingFrees.empty())
             return;
-        // Advance generation on observed frame-slot change. The device returns
-        // the slot modulo framesInFlight, so any inequality means we've
-        // crossed a frame boundary.
-        const uint32_t currentFrameSlot = m_Device->GetFrameIndex();
-        if (currentFrameSlot != m_LastObservedFrameSlot)
-        {
-            ++m_GenerationCounter;
-            m_LastObservedFrameSlot = currentFrameSlot;
-        }
-        const uint64_t currentGeneration = m_GenerationCounter;
-        const uint32_t framesInFlight = std::max<uint32_t>(m_Device->GetFramesInFlight(), 1);
+        const uint64_t generation = m_FrameCounter.Tick(m_Device->GetFrameAdvanceToken());
 
-        auto retire = [&](std::vector<PendingFreeIndex>& pending, DescriptorHeap* heap)
+        const uint32_t grace = std::max<uint32_t>(m_Device->GetFramesInFlight(), 1);
+        if (generation - m_PendingFrees.front().FreedGeneration < grace)
+            return;
+
+        QueueSubmissions latest{};
+        std::array<uint64_t, kSubmissionQueues.size()> completed{};
+        std::array<bool, kSubmissionQueues.size()> observed{};
+        for (size_t queue = 0; queue < kSubmissionQueues.size(); ++queue)
         {
-            if (!heap)
-                return;
-            auto newEnd = std::remove_if(pending.begin(), pending.end(),
-                [&](const PendingFreeIndex& p)
-                {
-                    if (p.generationWhenFreed + framesInFlight <= currentGeneration)
-                    {
-                        heap->FreeDescriptor(p.descriptorIndex);
-                        return true;
-                    }
+            latest[queue] = m_Device->LastSubmissionToken(kSubmissionQueues[queue]);
+            if (latest[queue].IsValid())
+                observed[queue] = m_Device->GetTimelineSemaphoreValue(latest[queue].sem, completed[queue]);
+        }
+        const bool hasTimeline = std::ranges::any_of(latest, &IDevice::GpuSyncToken::IsValid);
+        if (!hasTimeline)
+            return;
+
+        for (PendingFreeIndex& pending : m_PendingFrees)
+        {
+            if (!pending.Submissions && generation - pending.FreedGeneration >= grace)
+                pending.Submissions = latest;
+        }
+        std::erase_if(m_PendingFrees, [this, &latest, &completed, &observed](const PendingFreeIndex& pending)
+        {
+            if (!pending.Submissions)
+                return false;
+            for (size_t queue = 0; queue < kSubmissionQueues.size(); ++queue)
+            {
+                const auto& token = (*pending.Submissions)[queue];
+                if (token.IsValid() && (!observed[queue] || latest[queue].sem.id != token.sem.id ||
+                                        completed[queue] < token.value))
                     return false;
-                });
-            pending.erase(newEnd, pending.end());
-        };
-        retire(m_PendingFreeTextureIndices, m_MainHeap.get());
-        retire(m_PendingFreeBufferIndices, m_MainHeap.get());
+            }
+            m_MainHeap->FreeDescriptor(pending.DescriptorIndex);
+            return true;
+        });
+    }
+
+    void ParkDescriptorLocked(uint32_t descriptorIndex)
+    {
+        const uint64_t generation = m_Device ? m_FrameCounter.Tick(m_Device->GetFrameAdvanceToken()) : 0;
+        m_PendingFrees.push_back({descriptorIndex, generation, std::nullopt});
     }
 };
 
@@ -353,10 +358,18 @@ void BindlessResourceManager::Shutdown()
     m_Impl->m_BindlessTextures.clear();
     m_Impl->m_BindlessBuffers.clear();
     m_Impl->m_DescriptorSets.clear();
+    m_Impl->m_PendingFrees.clear();
+    m_Impl->m_FrameCounter = {};
     m_Impl->m_MainHeap.reset();
     m_Impl->m_SamplerHeap.reset();
 
     m_Impl->m_Initialized = false;
+}
+
+void BindlessResourceManager::CollectRetiredDescriptors()
+{
+    std::lock_guard lock(m_Impl->m_Mutex);
+    m_Impl->RetireExpiredFreesLocked();
 }
 
 // Descriptor set management
@@ -420,10 +433,6 @@ BindlessTextureHandle BindlessResourceManager::CreateBindlessTexture(const Bindl
         Logger::Log::Error("BindlessResourceManager: CreateBindlessTexture got an invalid texture handle");
         return kInvalidBindlessTexture;
     }
-
-    // Retire any parked freed indices whose frame-drain window has elapsed, so
-    // we can hand them back out without racing a still-in-flight GPU read.
-    m_Impl->RetireExpiredFreesLocked();
 
     // Allocate descriptor index
     uint32_t descriptorIndex = m_Impl->m_MainHeap->AllocateDescriptor();
@@ -500,18 +509,7 @@ void BindlessResourceManager::DestroyBindlessTexture(BindlessTextureHandle handl
 
     const auto& resource = it->second;
 
-    // Park the descriptor index instead of freeing it immediately. It is
-    // returned to the heap's free pool only after framesInFlight generations
-    // have elapsed, which guarantees any in-flight GPU work referencing the
-    // slot has drained before the index can be reissued. Fixes the DB-path
-    // slot-recycle race.
-    //
-    // Advance generation first so we tag this park with the current, post-
-    // advance value; that way entries freed within the same frame as the
-    // last retirement still serialise correctly.
-    m_Impl->RetireExpiredFreesLocked();
-    m_Impl->m_PendingFreeTextureIndices.push_back(
-        { resource.descriptorIndex, m_Impl->m_GenerationCounter });
+    m_Impl->ParkDescriptorLocked(resource.descriptorIndex);
 
     Logger::Log::Debug("BindlessResourceManager: destroyed bindless texture '{}' handle={}",
                        resource.debugName,
@@ -537,8 +535,6 @@ BindlessBufferHandle BindlessResourceManager::CreateBindlessBuffer(const Bindles
         Logger::Log::Error("BindlessResourceManager: CreateBindlessBuffer got an invalid buffer handle");
         return kInvalidBindlessBuffer;
     }
-
-    m_Impl->RetireExpiredFreesLocked();
 
     // Allocate descriptor index
     uint32_t descriptorIndex = m_Impl->m_MainHeap->AllocateDescriptor();
@@ -615,10 +611,7 @@ void BindlessResourceManager::DestroyBindlessBuffer(BindlessBufferHandle handle)
 
     const auto& resource = it->second;
 
-    // Park the descriptor index (see DestroyBindlessTexture for rationale).
-    m_Impl->RetireExpiredFreesLocked();
-    m_Impl->m_PendingFreeBufferIndices.push_back(
-        { resource.descriptorIndex, m_Impl->m_GenerationCounter });
+    m_Impl->ParkDescriptorLocked(resource.descriptorIndex);
 
     Logger::Log::Debug("BindlessResourceManager: destroyed bindless buffer '{}' handle={}",
                        resource.debugName,

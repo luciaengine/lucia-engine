@@ -2790,6 +2790,8 @@ void TextureService::FlushPendingUploads()
     // drains.
     assert(std::this_thread::get_id() == m_RenderThreadId &&
            "TextureService discard drain reached from a non-render thread");
+    if (m_Bindless)
+        m_Bindless->CollectRetiredDescriptors();
     {
         std::vector<PendingGpuDiscard> discards;
         {
@@ -3735,9 +3737,7 @@ TextureService::BindlessCacheEntry TextureService::RegisterTextureBindless(
         // Concurrent-safe from workers: the device serializes the view
         // bookkeeping this reads, and descriptor writes to distinct array
         // elements are disjoint (see WriteDescriptorBufferUpdate). What is
-        // NOT synchronized is the GPU still reading a slot, which the
-        // generational park in BindlessResourceManager covers — idx here is
-        // either virgin or has outlived framesInFlight frame boundaries.
+        // BindlessResourceManager reissues a slot after its GPU readers finish.
         if (view.IsValid())
         {
             m_Device->UpdateImageBinding(
