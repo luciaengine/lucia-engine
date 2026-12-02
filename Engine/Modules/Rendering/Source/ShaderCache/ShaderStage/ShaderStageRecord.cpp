@@ -103,6 +103,12 @@ bool IsSpirvModule(std::span<const uint8_t> bytes)
     return magic == kSpirvMagic;
 }
 
+bool IsShaderStageRecordLine(std::string_view line)
+{
+    ShaderStageRecord parsed;
+    return ParseShaderStageRecord(line, parsed);
+}
+
 std::filesystem::path ShaderStageRecordFile(const std::filesystem::path& workspaceRoot)
 {
     return workspaceRoot / ".Cache" / "Pipelines" / "ShaderStages.txt";

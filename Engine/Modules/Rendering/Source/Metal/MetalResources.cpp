@@ -838,22 +838,29 @@ MTL::Function* MetalDevice::NewStageFunction(const std::vector<uint8_t>& source,
     if (IsSpirvModule(source))
     {
         const PrecompiledShaderFiles files = GetPrecompiledShaderFiles();
+        // The key finds the shipped library, and a pipeline record names the stage by it.
+        std::optional<uint64_t> key;
+        if (!files.MetalLibraries.empty() || !files.MetalPipelineRecord.empty())
+            key = ComputeTranslationHash(source, stage, setLayouts, specialization,
+                                         m_Capabilities.supportsBindlessResources);
         if (!files.MetalLibraries.empty())
         {
             const auto lookupStart = std::chrono::steady_clock::now();
             MTL::Function* shipped = m_ShippedLibraries.NewFunction(
-                m_Device, files.MetalLibraries, ComputeMetalLibraryOptionsHash(MetalFastMathEnabled()),
-                ComputeTranslationHash(source, stage, setLayouts, specialization, m_Capabilities.supportsBindlessResources), outTranslation);
+                m_Device, files.MetalLibraries, ComputeMetalLibraryOptionsHash(MetalFastMathEnabled()), *key,
+                outTranslation);
             timing.LibraryMs += msSince(lookupStart);
             if (shipped != nullptr)
             {
                 m_ShippedStageCount.fetch_add(1, std::memory_order_relaxed);
                 ++timing.ShippedStages;
+                outTranslation.Key = key;
                 return shipped;
             }
         }
         const auto translateStart = std::chrono::steady_clock::now();
         outTranslation = TranslateSpirvToMsl(source, stage, setLayouts, specialization, m_Capabilities.supportsBindlessResources);
+        outTranslation.Key = key;
         timing.TranslateMs += msSince(translateStart);
         if (!outTranslation.Success)
         {
@@ -953,11 +960,12 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
 
     // Each stage is either SPIR-V (a shipped library, or translated through SPIRV-Cross; entry
     // "main0") or raw MSL text (bring-up/test path, entry "<stage>_main").
-    auto compileStage = [&](const std::vector<uint8_t>& source, MetalShaderStage stage,
-                            const char* rawEntry) -> MTL::Function* {
+    auto compileStage = [&](const std::vector<uint8_t>& source, MetalShaderStage stage, const char* rawEntry,
+                            std::optional<uint64_t>& outKey) -> MTL::Function* {
         MetalShaderTranslation translation;
         MTL::Function* fn =
             NewStageFunction(source, stage, rawEntry, setLayouts, specialization, gd.DebugName, timing, translation);
+        outKey = translation.Key;
 #ifndef NDEBUG
         if (fn != nullptr && IsSpirvModule(source))
         {
@@ -973,12 +981,17 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
         return fn;
     };
 
+    const PrecompiledShaderFiles files = GetPrecompiledShaderFiles();
+    // A stage given as MSL text has no key; a pipeline with one is not recorded.
+    std::optional<uint64_t> firstKey;
+    std::optional<uint64_t> objectKey;
+    std::optional<uint64_t> fragmentKey;
     MTL::RenderPipelineState* pso = nullptr;
     if (isMesh)
     {
         // Mesh pipeline: object (optional amplification) + mesh + fragment, built
         // through MTL::MeshRenderPipelineDescriptor instead of the vertex path.
-        MTL::Function* meshFn = compileStage(*gd.MeshShader, MetalShaderStage::Mesh, "mesh_main");
+        MTL::Function* meshFn = compileStage(*gd.MeshShader, MetalShaderStage::Mesh, "mesh_main", firstKey);
         if (meshFn == nullptr)
         {
             return INVALID_PIPELINE_HANDLE;
@@ -986,7 +999,7 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
         MTL::Function* objectFn = nullptr;
         if (gd.AmplificationShader && !gd.AmplificationShader->empty())
         {
-            objectFn = compileStage(*gd.AmplificationShader, MetalShaderStage::Object, "object_main");
+            objectFn = compileStage(*gd.AmplificationShader, MetalShaderStage::Object, "object_main", objectKey);
             if (objectFn == nullptr)
             {
                 meshFn->release();
@@ -996,7 +1009,7 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
         MTL::Function* meshFragmentFn = nullptr;
         if (gd.PixelShader && !gd.PixelShader->empty())
         {
-            meshFragmentFn = compileStage(*gd.PixelShader, MetalShaderStage::Fragment, "fragment_main");
+            meshFragmentFn = compileStage(*gd.PixelShader, MetalShaderStage::Fragment, "fragment_main", fragmentKey);
             if (meshFragmentFn == nullptr)
             {
                 meshFn->release();
@@ -1038,7 +1051,12 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
         md->setStencilAttachmentPixelFormat(StencilPixelFormat(fk));
 
         NS::Error* meshError = nullptr;
-        pso = m_Device->newRenderPipelineState(md, MTL::PipelineOptionNone, nullptr, &meshError);
+        pso = m_ShippedPipelines.NewRenderPipelineState(m_Device, files.MetalPipelines, md, &meshError);
+        const bool recordable = firstKey && (objectFn == nullptr || objectKey) &&
+                                (meshFragmentFn == nullptr || fragmentKey);
+        if (pso != nullptr && recordable && !files.MetalPipelineRecord.empty())
+            m_PipelineRecorder.Record(files.MetalPipelineRecord,
+                                      FormatMetalPipelineRecord(DescribeMeshRenderPipeline(*md, objectKey, *firstKey, fragmentKey)));
         md->release();
         meshFn->release();
         if (objectFn != nullptr) objectFn->release();
@@ -1052,7 +1070,7 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
     }
     else
     {
-    MTL::Function* vertexFn = compileStage(*gd.VertexShader, MetalShaderStage::Vertex, "vertex_main");
+    MTL::Function* vertexFn = compileStage(*gd.VertexShader, MetalShaderStage::Vertex, "vertex_main", firstKey);
     if (vertexFn == nullptr)
     {
         return INVALID_PIPELINE_HANDLE;
@@ -1060,7 +1078,7 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
     MTL::Function* fragmentFn = nullptr;
     if (gd.PixelShader && !gd.PixelShader->empty())
     {
-        fragmentFn = compileStage(*gd.PixelShader, MetalShaderStage::Fragment, "fragment_main");
+        fragmentFn = compileStage(*gd.PixelShader, MetalShaderStage::Fragment, "fragment_main", fragmentKey);
         if (fragmentFn == nullptr)
         {
             vertexFn->release();
@@ -1143,7 +1161,7 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
 
     error = nullptr;
     const auto psoStart = std::chrono::steady_clock::now();
-    pso = m_Device->newRenderPipelineState(pd, &error);
+    pso = m_ShippedPipelines.NewRenderPipelineState(m_Device, files.MetalPipelines, pd, &error);
     if (tryTexturedIndirectCommands)
     {
         if (pso != nullptr)
@@ -1156,7 +1174,7 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
                                error != nullptr ? error->localizedDescription()->utf8String() : "unknown error");
             pd->setSupportIndirectCommandBuffers(false);
             error = nullptr;
-            pso = m_Device->newRenderPipelineState(pd, &error);
+            pso = m_ShippedPipelines.NewRenderPipelineState(m_Device, files.MetalPipelines, pd, &error);
         }
     }
     if (DumpPipelineTiming())
@@ -1166,6 +1184,9 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
             gd.DebugName, msSince(creationStart), timing.TranslateMs, timing.LibraryMs, msSince(psoStart),
             timing.ShippedStages);
     }
+    if (pso != nullptr && firstKey && (fragmentFn == nullptr || fragmentKey) && !files.MetalPipelineRecord.empty())
+        m_PipelineRecorder.Record(files.MetalPipelineRecord,
+                                  FormatMetalPipelineRecord(DescribeRenderPipeline(*pd, *firstKey, fragmentKey)));
     pd->release();
     vertexFn->release();
     if (fragmentFn != nullptr)
@@ -1297,7 +1318,15 @@ PipelineHandle MetalDevice::CreateConcreteComputePipeline(const ComputePipelineD
 
     NS::Error* error = nullptr;
     const auto psoStart = std::chrono::steady_clock::now();
-    MTL::ComputePipelineState* pso = m_Device->newComputePipelineState(fn, &error);
+    const PrecompiledShaderFiles files = GetPrecompiledShaderFiles();
+    MTL::ComputePipelineDescriptor* descriptor = MTL::ComputePipelineDescriptor::alloc()->init();
+    descriptor->setComputeFunction(fn);
+    MTL::ComputePipelineState* pso =
+        m_ShippedPipelines.NewComputePipelineState(m_Device, files.MetalPipelines, descriptor, &error);
+    if (pso != nullptr && translation.Key && !files.MetalPipelineRecord.empty())
+        m_PipelineRecorder.Record(files.MetalPipelineRecord,
+                                  FormatMetalPipelineRecord(DescribeComputePipeline(*descriptor, *translation.Key)));
+    descriptor->release();
     fn->release();
     if (DumpPipelineTiming())
     {
