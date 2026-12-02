@@ -13165,6 +13165,29 @@ TEST(SceneIO, ReadOnAWorkerThenInstantiateEqualsOneCall)
     }
 }
 
+TEST(SceneIO, PreparedSceneTracksNestedIncludeChangesAndMissingFiles)
+{
+    std::vector<std::filesystem::path> sources;
+    const auto scene = WriteSplitReaderScene(sources);
+    const auto nested = scene.parent_path() / "nested_reader_include.scene";
+    ASSERT_TRUE(WriteFile(sources.front(), "[scene name=\"Include\" version=1]\n"
+                                         "[include path=\"nested_reader_include.scene\"]\n"));
+    ASSERT_TRUE(WriteFile(nested, "[scene name=\"Nested\" version=1]\n"
+                                  "[resource id=\"crate\" path=\"split_reader_crate.prefab\"]\n"));
+    const auto prepared = Scene::PrepareSceneDocumentRead(scene);
+    EXPECT_TRUE(Scene::IsSceneReadPreparationCurrent(*prepared, scene));
+    EXPECT_FALSE(Scene::IsSceneReadPreparationCurrent(*prepared, nested));
+    const auto modified = std::filesystem::last_write_time(nested);
+    std::filesystem::last_write_time(nested, modified + std::chrono::seconds(2));
+    EXPECT_FALSE(Scene::IsSceneReadPreparationCurrent(*prepared, scene));
+
+    ASSERT_TRUE(std::filesystem::remove(nested));
+    const auto missing = Scene::PrepareSceneDocumentRead(scene);
+    EXPECT_TRUE(Scene::IsSceneReadPreparationCurrent(*missing, scene));
+    ASSERT_TRUE(WriteFile(nested, "[scene name=\"Nested\" version=1]\n"));
+    EXPECT_FALSE(Scene::IsSceneReadPreparationCurrent(*missing, scene));
+}
+
 TEST(SceneIO, CompletesPreparedRootWithSourcesAndPreservesAuthoredProperties)
 {
     std::vector<std::filesystem::path> sources;
