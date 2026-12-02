@@ -34,11 +34,10 @@ class PlayerBenchmark
   public:
     PlayerBenchmark(PlayerBenchmarkPlan plan, std::filesystem::path outputPath);
 
-    /// Poses the active camera before rendering and records the previous frame. Route mode
+    /// Poses the active camera before rendering and records the previous frame. A benchmark
     /// requires a submitted previous frame after the first call. True when the caller should exit.
     bool Advance(ECS::World& world, Rendering::RenderGraph::RGFrame* frame, const Rendering::IDevice* device,
                  bool previousFrameSubmitted);
-    bool UsesTimingPath() const { return !m_Plan.TimingPath.empty(); }
 
     /// False when the result could not be written; the reason is logged.
     bool Succeeded() const { return m_Succeeded; }
@@ -79,7 +78,7 @@ class PlayerBenchmark
     void RecordTimingFrame(double frameMs, const Rendering::IDevice* device);
     void RecordProfiledFrame(const Rendering::RenderGraph::RGFrame& frame);
     void EnterPhase(Phase phase, Rendering::RenderGraph::RGFrame* frame);
-    bool FailRoute(const char* reason, Rendering::RenderGraph::RGFrame* frame);
+    bool FailRun(const char* reason, Rendering::RenderGraph::RGFrame* frame);
     void WriteResult();
 
     PlayerBenchmarkPlan m_Plan;
