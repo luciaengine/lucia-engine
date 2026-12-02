@@ -91,6 +91,20 @@ currentThread = 202; Asyncify.state = 0;
 runNext(); assert.deepEqual(calls, []); assert.equal(pending.length, 0);
 ''')
 
+    def test_debug_runtime_with_comments_and_whitespace(self):
+        debug = RUNTIME.replace("var checkMailbox=()=>{", "var checkMailbox = () => {")
+        debug = debug.replace(
+            "callUserCallback(()=>{__emscripten_thread_mailbox_await(pthread_ptr);__emscripten_check_mailbox()})",
+            """callUserCallback(() => {
+    // Register the wait before processing the mailbox.
+    __emscripten_thread_mailbox_await(pthread_ptr);
+    __emscripten_check_mailbox();
+  })""",
+        )
+        self.path.write_text(debug)
+        self.patch()
+        self.run_case("checkMailbox(); runNext(); runNext(); assert.deepEqual(calls, [[\"await\", 101], [\"pump\", 101]]);")
+
     def test_reapplying_patch_is_idempotent(self):
         original = self.path.read_text()
         self.patch()

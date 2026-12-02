@@ -245,13 +245,11 @@ test('ge_reflection_json lists what the scanner emits for the same build', () =>
     const scannedByName = new Map(scanned.components.map((c) => [c.name, c]));
 
     assert.match(live.engineVersion, /^\d+\.\d+\.\d+$/);
-    // Reflected by hand-written registrations outside the scanner's headers, or scanned but
-    // registered elsewhere: counted so the list cannot grow unnoticed.
     const onlyLive = [...liveByName.keys()].filter((n) => !scannedByName.has(n)).sort();
     const onlyScanned = [...scannedByName.keys()].filter((n) => !liveByName.has(n)).sort();
     report.reflection = { liveComponents: live.components.length, scannedComponents: scanned.components.length, onlyLive, onlyScanned };
     assert.deepEqual(onlyScanned, [], 'components the scanner emits but the module does not reflect');
-    assert.deepEqual(onlyLive, ['CubeLutEffect', 'LensFlareSource', 'UIDocument'], 'hand-registered components outside the scanner');
+    assert.deepEqual(onlyLive, [], 'hand-registered components outside the scanner');
 
     // The scanner writes an extent it cannot evaluate (`kMaxWeights`) as its text; the module
     // reports the number. Those fields compare on everything else.
@@ -262,7 +260,7 @@ test('ge_reflection_json lists what the scanner emits for the same build', () =>
         kind: field.kind,
         count: typeof field.count === 'string' ? (symbolicCounts.push(`${field.name}[${field.count}]`), liveField?.count) : field.count ?? 1,
         readOnly: field.readonly === true,
-        enum: field.enum ? enums.get(field.enum) : undefined,
+        enum: field.enum ? enums.get(field.enum).map(({ name, value }) => ({ name, value })) : undefined,
     });
     const projectLive = (field) => ({
         name: field.name,
@@ -459,12 +457,10 @@ test('fields: the bytes of every field kind the registry reflects round-trip, an
         }
     }
     report.fieldKinds = covered;
-    // Vec3 appears only in ParticleCollisionEvent, an array element struct no entity holds, so
-    // no component on an entity carries one. Pinned, so a Vec3 field on a component turns this red.
     const noEntityComponent = kinds.filter((kind) => tried[kind].length === 0);
     report.fieldKindsOnNoEntityComponent = noEntityComponent;
-    assert.deepEqual(noEntityComponent, ['Vec3']);
-    for (const kind of kinds.filter((k) => tried[k].length > 0)) {
+    assert.deepEqual(noEntityComponent, [], 'each scanned kind needs an entity field');
+    for (const kind of kinds) {
         assert.ok(covered[kind], `no ${kind} field round-tripped (tried ${tried[kind].join(', ')})`);
     }
 
