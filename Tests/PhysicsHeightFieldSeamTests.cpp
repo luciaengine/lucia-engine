@@ -395,6 +395,53 @@ TEST_F(PhysicsHeightFieldSeamTests, ASphereJustPastEachBorderRestsOnTheRidgeThat
             << "sphere " << index << " fell off its border";
 }
 
+TEST_F(PhysicsHeightFieldSeamTests, QueriesIgnoreAnApronPastTheOwnedPage)
+{
+    AddPage(0.0f, 0.0f, Apron::FromSurface);
+    world->OptimizeBroadphase();
+
+    RayCastQuery ray;
+    ray.origin = {kSeam + 0.5f, kGround + 5.0f, 30.0f};
+    ray.direction = {0.0f, -1.0f, 0.0f};
+    ray.maxDistance = 10.0f;
+    RayCastResult closest;
+    std::vector<RayCastResult> all;
+    EXPECT_FALSE(world->RayCast(ray, closest));
+    EXPECT_FALSE(world->RayCastAll(ray, all));
+
+    BoxOverlapQuery box;
+    box.center = {ray.origin.X, kGround + 0.05f, ray.origin.Z};
+    box.halfExtents = {0.1f, 0.1f, 0.1f};
+    std::vector<OverlapResult> overlaps;
+    EXPECT_FALSE(world->BoxOverlap(box, overlaps));
+
+    ray.origin.X = kSeam - 0.5f;
+    box.center.X = ray.origin.X;
+    ASSERT_TRUE(world->RayCast(ray, closest));
+    EXPECT_EQ(closest.body, lastPage);
+    ASSERT_TRUE(world->RayCastAll(ray, all));
+    ASSERT_EQ(all.size(), 1u);
+    EXPECT_EQ(all.front().body, lastPage);
+    ASSERT_TRUE(world->BoxOverlap(box, overlaps));
+    ASSERT_EQ(overlaps.size(), 1u);
+    EXPECT_EQ(overlaps.front().body, lastPage);
+}
+
+TEST_F(PhysicsHeightFieldSeamTests, AContinuousBodyFallsPastAnApronWithoutANeighbor)
+{
+    AddPage(0.0f, 0.0f, Apron::FromSurface);
+    world->OptimizeBroadphase();
+
+    // The center is more than one sphere radius beyond the owned page.
+    constexpr float32 kPastThePage = 0.65f;
+    constexpr float32 kFallSpeed = 60.0f;
+    const BodyHandle body = AddBody(BodyShape::Sphere, kSeam + kPastThePage, 30.0f,
+                                    {0.0f, -kFallSpeed, 0.0f}, 0.35f, true);
+    world->Step(kDt, 1);
+    EXPECT_LT(world->GetBodyTransform(body).position.Y, kGround);
+    EXPECT_LT(world->GetLinearVelocity(body).y, -kFallSpeed);
+}
+
 // A region update with a new apron changes a built page in place: its -X border is a ledge, then a seam.
 TEST_F(PhysicsHeightFieldSeamTests, ANewApronOnABuiltPageTurnsItsLedgeIntoASeam)
 {

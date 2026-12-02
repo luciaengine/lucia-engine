@@ -329,6 +329,24 @@ WorldPosition FromJoltPos(JPH::RVec3Arg p)
 
 } // namespace
 
+namespace
+{
+const std::shared_ptr<const HeightFieldRing>& RingForBody(
+    std::span<const std::shared_ptr<const HeightFieldRing>> rings, const JPH::Body& body)
+{
+    static const std::shared_ptr<const HeightFieldRing> empty;
+    const uint32 index = body.GetID().GetIndex();
+    return index < rings.size() ? rings[index] : empty;
+}
+
+bool IsPastHeightFieldBorder(const HeightFieldRing& ring, JPH::RMat44Arg worldToField, JPH::RVec3Arg worldPoint)
+{
+    const JPH::RVec3 point = worldToField * worldPoint;
+    return ring.IsPastTheBorder(JPH::Vec3(static_cast<float32>(point.GetX()), static_cast<float32>(point.GetY()),
+                                       static_cast<float32>(point.GetZ())));
+}
+} // namespace
+
 struct JoltPhysicsBackend::Impl
 {
     enum class RawEventType : uint8
@@ -381,8 +399,16 @@ struct JoltPhysicsBackend::Impl
                                               JPH::RVec3Arg inBaseOffset,
                                               const JPH::CollideShapeResult& inCollisionResult) override
         {
+            // Jolt's continuous shape cast bypasses the discrete contact collector.
+            const auto* motion = inBody1.GetMotionPropertiesUnchecked();
+            const auto* ring = motion && motion->GetMotionQuality() == JPH::EMotionQuality::LinearCast
+                ? RingForBody(m_Impl.heightFieldRingByBody, inBody2).get()
+                : nullptr;
+            if (ring && IsPastHeightFieldBorder(*ring, inBody2.GetInverseCenterOfMassTransform(),
+                                               inBaseOffset + JPH::RVec3(inCollisionResult.mContactPointOn2)))
+                return JPH::ValidateResult::RejectContact;
             if (!m_Impl.contactModifyCallback)
-                return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+                return ring ? JPH::ValidateResult::AcceptContact : JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
 
             // Validate carries no manifold, so the normal comes from the
             // penetration axis. Jolt documents both it and ContactManifold::
@@ -537,8 +563,7 @@ struct JoltPhysicsBackend::Impl
                        JPH::CollideShapeSettings& ioSettings, JPH::CollideShapeCollector& ioCollector,
                        const JPH::ShapeFilter& shapeFilter) const
     {
-        const uint32_t index = body2.GetID().GetIndex();
-        if (const HeightFieldRing* ring = index < heightFieldRingByBody.size() ? heightFieldRingByBody[index].get() : nullptr)
+        if (const HeightFieldRing* ring = RingForBody(heightFieldRingByBody, body2).get())
             ring->Collide(body1, body2, transform1, transform2, ioSettings, ioCollector, shapeFilter);
         else
             JPH::PhysicsSystem::sDefaultSimCollideBodyVsBody(body1, body2, transform1, transform2, ioSettings, ioCollector,
@@ -1746,6 +1771,55 @@ private:
     bool m_IgnoreSensors;
 };
 
+// A query snapshots the ring and transform while Jolt has the body read lock.
+class HeightFieldQueryBounds
+{
+public:
+    explicit HeightFieldQueryBounds(std::span<const std::shared_ptr<const HeightFieldRing>> rings) : m_Rings(rings) {}
+
+    void SetBody(const JPH::Body& body)
+    {
+        m_Ring = RingForBody(m_Rings, body);
+        if (m_Ring)
+            m_WorldToField = body.GetInverseCenterOfMassTransform();
+    }
+
+    bool Includes(JPH::RVec3Arg point) const
+    {
+        return !m_Ring || !IsPastHeightFieldBorder(*m_Ring, m_WorldToField, point);
+    }
+
+private:
+    std::span<const std::shared_ptr<const HeightFieldRing>> m_Rings;
+    std::shared_ptr<const HeightFieldRing> m_Ring;
+    JPH::RMat44 m_WorldToField = JPH::RMat44::sIdentity();
+};
+
+class HeightFieldRayCollector final : public JPH::CastRayCollector
+{
+public:
+    HeightFieldRayCollector(JPH::CastRayCollector& next, const JPH::RRayCast& ray,
+                            std::span<const std::shared_ptr<const HeightFieldRing>> rings)
+        : m_Next(next), m_Ray(ray), m_Bounds(rings)
+    {
+    }
+
+    void OnBody(const JPH::Body& body) override { m_Bounds.SetBody(body); }
+
+    void AddHit(const JPH::RayCastResult& hit) override
+    {
+        if (!m_Bounds.Includes(m_Ray.GetPointOnRay(hit.mFraction)))
+            return;
+        m_Next.AddHit(hit);
+        UpdateEarlyOutFraction(m_Next.GetEarlyOutFraction());
+    }
+
+private:
+    JPH::CastRayCollector& m_Next;
+    const JPH::RRayCast& m_Ray;
+    HeightFieldQueryBounds m_Bounds;
+};
+
 // Keeps each body's nearest hit along a ray: a mesh or a compound reports one hit per triangle or
 // child it crosses, and RayCastAll returns bodies, not surface crossings.
 class NearestHitPerBodyCollector final : public JPH::CastRayCollector
@@ -1827,13 +1901,16 @@ bool JoltPhysicsBackend::RayCast(const RayCastQuery& query, RayCastResult& outRe
     if (!MakeQueryRay(query, ray))
         return false;
 
-    JPH::RayCastResult hit;
-    if (!m_Impl->physicsSystem.GetNarrowPhaseQuery().CastRay(ray, hit, QueryBroadPhaseLayerFilter(query.filter),
-                                                             QueryLayerFilter(query.filter),
-                                                             QueryBodyFilter(query.filter.ignoreSensors)))
+    JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> closest;
+    HeightFieldRayCollector collector(closest, ray, m_Impl->heightFieldRingByBody);
+    m_Impl->physicsSystem.GetNarrowPhaseQuery().CastRay(ray, JPH::RayCastSettings{}, collector,
+                                                        QueryBroadPhaseLayerFilter(query.filter),
+                                                        QueryLayerFilter(query.filter),
+                                                        QueryBodyFilter(query.filter.ignoreSensors));
+    if (!closest.HadHit())
         return false;
 
-    outResult = m_Impl->RayHit(ray, query.maxDistance, hit);
+    outResult = m_Impl->RayHit(ray, query.maxDistance, closest.mHit);
     return true;
 }
 
@@ -1848,14 +1925,15 @@ bool JoltPhysicsBackend::RayCastAll(const RayCastQuery& query, std::vector<RayCa
     if (!MakeQueryRay(query, ray))
         return false;
 
-    // Default settings, as the single-hit cast: convex shapes are solid, back faces are not hit.
-    NearestHitPerBodyCollector collector;
+    // Convex shapes are solid, and back faces are not hit.
+    NearestHitPerBodyCollector nearest;
+    HeightFieldRayCollector collector(nearest, ray, m_Impl->heightFieldRingByBody);
     m_Impl->physicsSystem.GetNarrowPhaseQuery().CastRay(ray, JPH::RayCastSettings{}, collector,
                                                         QueryBroadPhaseLayerFilter(query.filter),
                                                         QueryLayerFilter(query.filter),
                                                         QueryBodyFilter(query.filter.ignoreSensors));
 
-    std::vector<JPH::RayCastResult>& hits = collector.hits;
+    std::vector<JPH::RayCastResult>& hits = nearest.hits;
     std::sort(hits.begin(), hits.end(), IsNearerHit);
     hits.resize(std::min<size_t>(hits.size(), maxResults));
 
@@ -1910,18 +1988,22 @@ bool JoltPhysicsBackend::BoxOverlap(const BoxOverlapQuery& query, std::vector<Ov
     public:
         struct Hit { JPH::BodyID body; uint64 userData; };
         std::vector<Hit> hits;
-        explicit OverlapCollector(uint32 max) : m_MaxCount(max) {}
+        OverlapCollector(uint32 max, JPH::RVec3Arg center, std::span<const std::shared_ptr<const HeightFieldRing>> rings)
+            : m_MaxCount(max), m_Center(center), m_Bounds(rings)
+        {
+        }
 
         void OnBody(const JPH::Body& body) override
         {
             // NarrowPhaseQuery holds the body read lock here; AddHit runs after
             // releasing it, with the transformed shape kept alive by Jolt.
             m_UserData = static_cast<uint64>(body.GetUserData());
+            m_Bounds.SetBody(body);
         }
 
         void AddHit(const JPH::CollideShapeResult& hit) override
         {
-            if (ShouldEarlyOut() || std::any_of(hits.begin(), hits.end(), [&](const Hit& old)
+            if (ShouldEarlyOut() || !m_Bounds.Includes(m_Center + JPH::RVec3(hit.mContactPointOn2)) || std::any_of(hits.begin(), hits.end(), [&](const Hit& old)
                 { return old.body == hit.mBodyID2; }))
                 return;
             // A mesh/compound may report several contacts for one body. Count
@@ -1932,6 +2014,8 @@ bool JoltPhysicsBackend::BoxOverlap(const BoxOverlapQuery& query, std::vector<Ov
         }
     private:
         uint32 m_MaxCount;
+        JPH::RVec3 m_Center;
+        HeightFieldQueryBounds m_Bounds;
         uint64 m_UserData = 0;
     };
 
@@ -1945,7 +2029,7 @@ bool JoltPhysicsBackend::BoxOverlap(const BoxOverlapQuery& query, std::vector<Ov
     JPH::CollideShapeSettings settings;
     // Overlap has no travel direction; both sides of a mesh can obstruct it.
     settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
-    OverlapCollector collector(maxResults);
+    OverlapCollector collector(maxResults, center, m_Impl->heightFieldRingByBody);
     m_Impl->physicsSystem.GetNarrowPhaseQuery().CollideShape(
         &box, JPH::Vec3::sReplicate(1.0f), JPH::RMat44::sRotationTranslation(rotation, center),
         settings, center, collector, {}, layerFilter, bodyFilter);
