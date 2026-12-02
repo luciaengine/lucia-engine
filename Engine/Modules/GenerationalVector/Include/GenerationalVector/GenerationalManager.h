@@ -84,7 +84,9 @@ private:
     Handle::IndexType m_NextUnusedIndex = 0;
     size_t m_AliveCount = 0;
 
-    Handle::IndexType AllocateSlot();
+    template<typename T> friend class GenerationalVector;
+    Handle::IndexType PrepareSlot();
+    Handle PublishSlot(Handle::IndexType index) noexcept;
 };
 
 } // namespace GenerationalVector

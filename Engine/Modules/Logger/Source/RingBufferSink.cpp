@@ -37,7 +37,7 @@ RingBufferSink::MessageQueryResult RingBufferSink::GetMessages(const MessageQuer
 
     const size_t oldest = (m_Head + m_Capacity - m_Count) % m_Capacity;
     const std::uint64_t oldestSequence = m_Buffer[oldest].Sequence;
-    if (oldestSequence > query.AfterSequence + 1)
+    if (oldestSequence > query.AfterSequence)
         result.Overwritten = oldestSequence - query.AfterSequence - 1;
 
     // Sequence numbers rise from the oldest entry to the newest, so the entries
