@@ -1,0 +1,72 @@
+---
+title: Heightfield seams
+description: How two heightfield bodies that share a border collide as one surface, and what an apron is.
+---
+
+A large surface is often more than one heightfield body: the terrain streams one body for each page. A body that rolls or slides from one heightfield to the next must not feel the border between them.
+
+The terrain supplies this for its own page bodies. Read this page when a game builds its own tiled heightfields with `PhysicsWorld::CreateShape`.
+
+## The apron
+
+A heightfield does not know what lies past its border, so the physics engine treats each outer edge as a ledge. A sphere that rolls onto the next heightfield then touches that ledge from the side and is kicked up.
+
+An apron tells the heightfield how its surface continues. It is the row of height samples one step past each of the four borders, and the four corner samples. With an apron, the edges of the border collide as edges inside one surface.
+
+```cpp title="Physics/PhysicsShapes.h"
+struct HeightFieldShapeDef
+{
+    std::vector<float32> Samples;
+    uint32 SampleCount = 0;
+    Vector3 Offset{0.0f, 0.0f, 0.0f};
+    Vector3 Scale{1.0f, 1.0f, 1.0f};
+    std::vector<float32> Apron;
+};
+
+constexpr std::size_t HeightFieldApronSize(uint32 sampleCount);
+constexpr std::size_t HeightFieldApronIndex(HeightFieldBorder border, uint32 along, uint32 sampleCount);
+constexpr std::size_t HeightFieldApronCornerIndex(bool maxX, bool maxZ, uint32 sampleCount);
+```
+
+An apron has `HeightFieldApronSize(SampleCount)` values in the units of `Samples`. `HeightFieldApronIndex` gives the index of the sample past a border: `along` is the Z index on an X border and the X index on a Z border. `HeightFieldApronCornerIndex` gives the index of a corner sample.
+
+```cpp title="The apron of a tile whose surface is the function Height(x, z)"
+using namespace GameEngine::Physics;
+
+HeightFieldShapeDef tile;
+tile.SampleCount = count;
+// ... fill tile.Samples, tile.Offset and tile.Scale ...
+
+const float32 before = -1.0f;
+const float32 past = static_cast<float32>(count);
+tile.Apron.resize(HeightFieldApronSize(count));
+for (uint32 along = 0; along < count; ++along)
+{
+    const float32 step = static_cast<float32>(along);
+    tile.Apron[HeightFieldApronIndex(HeightFieldBorder::MinX, along, count)] = Height(originX + before, originZ + step);
+    tile.Apron[HeightFieldApronIndex(HeightFieldBorder::MaxX, along, count)] = Height(originX + past, originZ + step);
+    tile.Apron[HeightFieldApronIndex(HeightFieldBorder::MinZ, along, count)] = Height(originX + step, originZ + before);
+    tile.Apron[HeightFieldApronIndex(HeightFieldBorder::MaxZ, along, count)] = Height(originX + step, originZ + past);
+}
+for (const bool maxZ : {false, true})
+    for (const bool maxX : {false, true})
+        tile.Apron[HeightFieldApronCornerIndex(maxX, maxZ, count)] =
+            Height(originX + (maxX ? past : before), originZ + (maxZ ? past : before));
+```
+
+## Where the surface ends
+
+A border with no surface past it stays a ledge. Leave `Apron` empty when no border has a neighbor. Set a sample to `kHeightFieldNoCollision` where one border, or a part of it, has none.
+
+The apron describes the neighbor. It does not replace it. A body that moves past the border of a heightfield stands on the next heightfield body, so that body must exist. Rays, overlaps, and characters also see a heightfield only up to its own border.
+
+## Rules
+
+- Two neighbors must share the samples on their common border, and each apron must hold the samples of the other. A gap or a step between them is a real ledge.
+- A heightfield with an apron must be the shape of its own body. `CreateShape` refuses it as a child of a compound shape, and `CreateBody` refuses it with a center of mass offset.
+- When the neighbor's samples change, pass the new apron to `PhysicsWorld::UpdateHeightFieldRegion`. A shape that was created without an apron cannot take one later. Create the shape again.
+
+```cpp title="Physics/PhysicsWorld.h"
+bool UpdateHeightFieldRegion(BodyHandle body, ShapeHandle shape, const float32* allSamples, uint32 gridN,
+                             uint32 x, uint32 z, uint32 sizeX, uint32 sizeZ, std::span<const float32> apron);
+```

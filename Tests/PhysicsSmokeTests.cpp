@@ -855,6 +855,104 @@ TEST(Physics, LayerMatrixCanDisableDynamicVsStatic)
     // With filtering disabled, it should fall through y=0 plane.
     EXPECT_LT(t.position.Y, -1.0f);
 }
+namespace
+{
+enum class MeshFloorWrap
+{
+    CompoundChild,
+    CenterOfMassOffset
+};
+
+// Rolls a sphere at 6 m/s over a static triangle mesh that is a wide dome (1 m cells, 2 km radius of
+// curvature), with the mesh inside a compound or behind a center of mass offset. Returns the highest
+// that the sphere's lowest point gets above the dome, in meters.
+GameEngine::float32 HighestRollOverAWrappedDomeMesh(MeshFloorWrap wrap)
+{
+    using namespace GameEngine;
+    using namespace GameEngine::Physics;
+    constexpr int32 kHalfCells = 32;
+    constexpr float32 kCurvatureRadius = 2000.0f;
+    constexpr float32 kBallRadius = 0.5f;
+    constexpr float32 kDt = 1.0f / 60.0f;
+    const auto domeHeight = [](float32 x, float32 z) { return -(x * x + z * z) / (2.0f * kCurvatureRadius); };
+
+    PhysicsWorld world(SmallDeterministicSettings());
+    MeshShapeDef mesh;
+    constexpr int32 kSide = 2 * kHalfCells + 1;
+    for (int32 z = -kHalfCells; z <= kHalfCells; ++z)
+        for (int32 x = -kHalfCells; x <= kHalfCells; ++x)
+            mesh.vertices.push_back(Vector3(static_cast<float32>(x), domeHeight(static_cast<float32>(x), static_cast<float32>(z)),
+                                            static_cast<float32>(z)));
+    for (int32 z = 0; z + 1 < kSide; ++z)
+        for (int32 x = 0; x + 1 < kSide; ++x)
+        {
+            const uint32 corner = static_cast<uint32>(z * kSide + x);
+            const uint32 nextRow = corner + static_cast<uint32>(kSide);
+            mesh.indices.insert(mesh.indices.end(), {corner, nextRow, nextRow + 1u, corner, nextRow + 1u, corner + 1u});
+        }
+    BodySettings ground{};
+    ground.shape = world.CreateShape(mesh);
+    ground.motionType = MotionType::Static;
+    ground.layer = Layers::Static;
+    if (wrap == MeshFloorWrap::CompoundChild)
+    {
+        // A second child keeps the compound a compound: the backend's shape for one child is that child.
+        CompoundShapeDef compound;
+        compound.children.push_back({ground.shape});
+        CompoundShapeChild marker;
+        marker.shape = world.CreateShape(BoxShapeDef{{0.5f, 0.5f, 0.5f}});
+        marker.position = Vector3(0.0f, -50.0f, 0.0f);
+        compound.children.push_back(marker);
+        ground.shape = world.CreateShape(compound);
+    }
+    else
+    {
+        ground.centerOfMassOffset = Vector3(0.0f, 1.0f, 0.0f);
+    }
+    EXPECT_TRUE(world.CreateBody(ground).IsValid());
+    world.OptimizeBroadphase();
+
+    constexpr float32 kStartX = -24.0f;
+    constexpr float32 kSpeed = 6.0f;
+    BodySettings ball{};
+    ball.shape = world.CreateShape(SphereShapeDef{kBallRadius});
+    ball.motionType = MotionType::Dynamic;
+    ball.layer = Layers::Dynamic;
+    ball.restitution = 0.0f;
+    ball.allowSleep = false;
+    ball.position = WorldPosition::FromVector3(Vector3(kStartX, domeHeight(kStartX, 0.0f) + kBallRadius, 0.0f));
+    ball.linearVelocity = Vector3(kSpeed, 0.0f, 0.0f);
+    ball.angularVelocity = Vector3(0.0f, 0.0f, -kSpeed / kBallRadius);
+    const BodyHandle body = world.CreateBody(ball);
+    EXPECT_TRUE(body.IsValid());
+
+    float32 highest = 0.0f;
+    for (int frame = 0; frame < 420; ++frame)
+    {
+        world.Step(kDt, 1);
+        const WorldPosition position = world.GetBodyTransform(body).position;
+        const float32 x = static_cast<float32>(position.X);
+        const float32 z = static_cast<float32>(position.Z);
+        highest = std::max(highest, static_cast<float32>(position.Y) - kBallRadius - domeHeight(x, z));
+    }
+    return highest;
+}
+} // namespace
+
+// Edge removal reaches a mesh that is not the body's own shape: without it the sphere bounces on the
+// edges between the triangles of the dome.
+TEST(Physics, ASphereRollsOverACurvedMeshInsideACompoundWithoutABounce)
+{
+    constexpr GameEngine::float32 kContactTolerance = 0.005f;
+    EXPECT_LE(HighestRollOverAWrappedDomeMesh(MeshFloorWrap::CompoundChild), kContactTolerance);
+}
+
+TEST(Physics, ASphereRollsOverACurvedMeshBehindACenterOfMassOffsetWithoutABounce)
+{
+    constexpr GameEngine::float32 kContactTolerance = 0.005f;
+    EXPECT_LE(HighestRollOverAWrappedDomeMesh(MeshFloorWrap::CenterOfMassOffset), kContactTolerance);
+}
+
 TEST(Physics, HeightFieldShapeBlocksSphere)
 {
     using namespace GameEngine::Physics;
