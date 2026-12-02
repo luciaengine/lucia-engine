@@ -289,6 +289,10 @@ public static class SceneLoader // main thread
     public static bool IsProgressShown(SceneLoadOperation load);             // draw the bar while true
     public static double EstimatedSecondsRemaining(SceneLoadOperation load); // until ready to show; 0 once ready
     public static bool IsReadyToShow(SceneLoadOperation load);
+    public static uint GetCategoryCount(SceneLoadOperation load);
+    public static SceneLoadCategoryStatus GetCategoryStatus(SceneLoadOperation load, uint index);
+    public static string GetCategoryId(SceneLoadOperation load, uint index);
+    public static string GetCategoryLabel(SceneLoadOperation load, uint index);
     public static void Reveal(SceneLoadOperation load);                      // releases a WhenGameReleases load
 }
 ```
@@ -296,6 +300,7 @@ public static class SceneLoader // main thread
 A script keeps the operation that `Load` returns and gives it to the other calls. The calls answer as the native getters do. Call them on the main thread, where a system's update runs today. A call from another thread throws `EngineCallException`.
 
 - The operation stays readable after its load ends.
+- To show which work is pending, read the [category snapshot](scene-ready-to-show.mdx#show-categories-in-a-c-loading-screen).
 - After a newer `SceneLoader.Load`, a call with an older operation throws `EngineCallException`. The message tells you to use the operation that the newest `Load` returned. A single load that native code starts also cancels the script's load, but the script's operation stays readable, and its `IsReadyToShow` stays false.
 - `new SceneLoadOperation()` is no load: it answers 0 and false, and `Reveal` does nothing.
 

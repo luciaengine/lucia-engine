@@ -3782,6 +3782,12 @@ add_test(NAME TransferLayoutTrackingTests COMMAND $<TARGET_FILE:TransferLayoutTr
   # ResourceState -> Vulkan stage/access/layout barrier mapping and the present-mode
   # log field (no device needed)
   if(RENDERING_HAS_VULKAN)
+    add_executable(VulkanIndirectDrawTests Tests/VulkanIndirectDrawTests.cpp)
+    target_link_libraries(VulkanIndirectDrawTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest_main)
+    target_include_directories(VulkanIndirectDrawTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+    set_target_properties(VulkanIndirectDrawTests PROPERTIES FOLDER "Rendering/Tests")
+    add_test(NAME VulkanIndirectDrawTests COMMAND VulkanIndirectDrawTests)
+
     add_executable(VulkanResourceStateMappingTests
       Tests/VulkanResourceStateMappingTests.cpp
       Tests/VulkanPresentModeLogFieldTests.cpp)
