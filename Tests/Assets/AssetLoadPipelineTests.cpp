@@ -607,6 +607,19 @@ TEST_F(AssetLoadPipelineTest, BurstScanCompletesAllAndDrainsInFlight) {
     }
 }
 
+TEST_F(AssetLoadPipelineTest, UnloadFutureReportsCompletionAfterAssetIsRemoved) {
+    const GUID guid = CreatePngFleet(1, "unload_completion_").front().Guid;
+    auto loaded = assetManager->LoadAssetAsync(guid, AssetLoadPriority::Normal);
+    ASSERT_EQ(loaded.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+    ASSERT_NE(loaded.get(), nullptr);
+    ASSERT_TRUE(assetManager->IsAssetLoaded(guid));
+
+    auto unloaded = assetManager->UnloadAssetAsync(guid);
+    ASSERT_EQ(unloaded.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+    EXPECT_NO_THROW(unloaded.get());
+    EXPECT_FALSE(assetManager->IsAssetLoaded(guid));
+}
+
 TEST_F(AssetLoadPipelineTest, CancelledLoadDoesNotSuppressRetry) {
     // Cancelled ≠ Suppressed (design §3.2): a cancelled load is a withdrawn
     // request, not a failure — a later legitimate load of the same GUID must
