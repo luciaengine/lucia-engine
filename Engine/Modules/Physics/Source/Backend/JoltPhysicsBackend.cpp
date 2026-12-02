@@ -622,10 +622,39 @@ struct JoltPhysicsBackend::Impl
     moodycamel::ConcurrentQueue<RawEvent> rawEvents;
     std::unordered_map<JPH::SubShapeIDPair, CachedPair> pairCache;
 
+    class GE_CharacterContactListener final : public JPH::CharacterContactListener
+    {
+    public:
+        explicit GE_CharacterContactListener(Impl& impl) : m_Impl(impl) {}
+
+        bool OnContactValidate(const JPH::CharacterVirtual*, const JPH::CharacterContact& contact) override
+        {
+            if (contact.mBodyB.IsInvalid())
+                return true;
+
+            // Character updates and body registration run in separate waves.
+            const uint32 index = contact.mBodyB.GetIndex();
+            if (index >= m_Impl.heightFieldRingByBody.size() || !m_Impl.heightFieldRingByBody[index])
+                return true;
+
+            JPH::BodyLockRead lock(m_Impl.physicsSystem.GetBodyLockInterface(), contact.mBodyB);
+            if (!lock.Succeeded())
+                return true;
+
+            const JPH::Body& field = lock.GetBody();
+            const auto& ring = RingForBody(m_Impl.heightFieldRingByBody, field);
+            return !ring || !IsPastHeightFieldBorder(*ring, field.GetInverseCenterOfMassTransform(), contact.mPosition);
+        }
+
+    private:
+        Impl& m_Impl;
+    };
+
     GE_ContactListener contactListener;
+    GE_CharacterContactListener characterContactListener;
 
     Impl()
-        : contactListener(*this)
+        : contactListener(*this), characterContactListener(*this)
     {
         pairCache.reserve(4096);
     }
@@ -2248,6 +2277,7 @@ CharacterHandle JoltPhysicsBackend::CreateCharacter(const CharacterSettings& set
         vs.mCharacterPadding = static_cast<float>(settings.skinWidth);
         slot.kinematic =
             new JPH::CharacterVirtual(&vs, pos, rot, settings.userData, &m_Impl->physicsSystem);
+        slot.kinematic->SetListener(&m_Impl->characterContactListener);
     }
 
     const GenerationalVector::Handle h = m_Impl->characters.Create(std::move(slot));

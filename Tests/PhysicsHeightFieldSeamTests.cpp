@@ -427,6 +427,27 @@ TEST_F(PhysicsHeightFieldSeamTests, QueriesIgnoreAnApronPastTheOwnedPage)
     EXPECT_EQ(overlaps.front().body, lastPage);
 }
 
+TEST_F(PhysicsHeightFieldSeamTests, AKinematicCharacterFallsPastAnApronWithoutANeighbor)
+{
+    AddPage(0.0f, 0.0f, Apron::FromSurface);
+    world->OptimizeBroadphase();
+
+    CharacterSettings settings;
+    settings.motor = CharacterMotor::Kinematic;
+    settings.layer = Layers::Kinematic;
+    settings.radius = 0.4f;
+    settings.height = 1.8f;
+    settings.position = {kSeam + 0.65f, kGround + 0.1f, 30.0f};
+    const CharacterHandle character = world->CreateCharacter(settings);
+    ASSERT_TRUE(character.IsValid());
+    constexpr int kFrames = 30;
+    for (int frame = 0; frame < kFrames; ++frame)
+        world->Step(kDt, 1);
+
+    EXPECT_FALSE(world->IsCharacterGrounded(character));
+    EXPECT_LT(world->GetCharacterTransform(character).position.Y, kGround - 0.5f);
+}
+
 TEST_F(PhysicsHeightFieldSeamTests, AContinuousBodyFallsPastAnApronWithoutANeighbor)
 {
     AddPage(0.0f, 0.0f, Apron::FromSurface);
