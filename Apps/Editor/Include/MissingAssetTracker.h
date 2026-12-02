@@ -5,6 +5,7 @@
 #include "Events/Event.h"
 #include "Types/FlatSet.h"
 
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -16,6 +17,7 @@
 namespace GameEngine
 {
 namespace ECS { class World; }
+namespace Editor { enum class WorldStructureChange : std::uint8_t; }
 class AssetRegistry;
 class DeferredActionQueue;
 struct EditorContext;
@@ -66,6 +68,7 @@ class MissingAssetTracker
     // use these — the explicit-arg forms are private to keep the active-
     // world lookup in one place.
     void RescanActive();
+    void OnWorldStructureChanged(ECS::World* world, Editor::WorldStructureChange change);
     size_t ClearAllReferencesToActive(const GUID& guid);
 
     // Snapshot accessors. Returned references are stable until the next Rescan.
