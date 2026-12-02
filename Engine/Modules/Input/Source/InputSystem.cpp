@@ -2,8 +2,10 @@
 #include "Input/KeyCodes.h"
 #include "Input/GamepadCodes.h"
 #include "Input/Gamepad/GamepadPoller.h"
+#include "Platform/InputHaptics.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -17,6 +19,7 @@ namespace {
 // GLFW key codes range 0..348 (GLFW_KEY_LAST). Mouse buttons 0..7.
 constexpr int kMaxKeyCode = 349;
 constexpr int kMaxMouseButton = 8;
+constexpr std::chrono::milliseconds kMaxRumbleDuration{30'000};
 
 // A poll claims the code it reads for this many frames past the frame it was
 // made in. Wider than a single frame so a caller that polls at less than frame
@@ -117,6 +120,10 @@ public:
     Mathematics::Vector2 m_MousePosition;
     bool m_PointerInWindow = false;
     bool m_WindowFocused = false;
+    bool m_Rumbling = false;
+    std::vector<Platform::TouchEvent> m_Touches;
+    std::vector<Platform::TouchEvent> m_PendingTouchEvents;
+    std::vector<Platform::TouchEvent> m_FrameTouchEvents;
     // Accumulates only between two positions inside the window: a pointer
     // arriving from outside has not travelled from anywhere this sink saw.
     Mathematics::Vector2 m_MouseDelta;
@@ -253,13 +260,48 @@ InputSystem::InputSystem(SinkRole role)
     m_Impl->m_Role = role;
 }
 
-InputSystem::~InputSystem() = default;
+InputSystem::~InputSystem()
+{
+    if (m_Impl->m_Rumbling)
+        Platform::StopInputRumble();
+}
+
+std::span<const Platform::TouchEvent> InputSystem::GetTouches() const
+{
+    return m_Impl->m_Touches;
+}
+
+std::span<const Platform::TouchEvent> InputSystem::GetTouchEvents() const
+{
+    return m_Impl->m_FrameTouchEvents;
+}
+
+bool InputSystem::Rumble(RumbleEffect effect)
+{
+    if (!m_Impl->m_WindowFocused || !std::isfinite(effect.LowFrequency) ||
+        !std::isfinite(effect.HighFrequency) || effect.Duration.count() < 0)
+        return false;
+    const float low = std::clamp(effect.LowFrequency, 0.0f, 1.0f);
+    const float high = std::clamp(effect.HighFrequency, 0.0f, 1.0f);
+    if ((low == 0.0f && high == 0.0f) || effect.Duration.count() == 0)
+    {
+        if (m_Impl->m_Rumbling)
+            Platform::StopInputRumble();
+        m_Impl->m_Rumbling = false;
+        return true;
+    }
+    const auto duration = std::min(effect.Duration, kMaxRumbleDuration);
+    m_Impl->m_Rumbling = Platform::PlayInputRumble(low, high, static_cast<std::uint32_t>(duration.count()));
+    return m_Impl->m_Rumbling;
+}
 
 void InputSystem::Update(float /*deltaTime*/) {
     // Frame boundary for poll claims: polls made from here until the next Update
     // belong to this frame, and the events that arrive before that next Update
     // see them as the current frame's claims.
     ++m_Impl->m_Frame;
+    m_Impl->m_FrameTouchEvents.swap(m_Impl->m_PendingTouchEvents);
+    m_Impl->m_PendingTouchEvents.clear();
 
     // Recompute action states from current key state.
     m_Impl->UpdateActionsFromKeys();
@@ -318,6 +360,19 @@ void InputSystem::Update(float /*deltaTime*/) {
 
 void InputSystem::ResetState()
 {
+    for (auto touch : m_Impl->m_Touches)
+    {
+        touch.Phase = Platform::TouchPhase::Canceled;
+        m_Impl->m_PendingTouchEvents.push_back(touch);
+    }
+    m_Impl->m_Touches.clear();
+    m_Impl->m_FrameTouchEvents.clear();
+    if (m_Impl->m_Rumbling)
+    {
+        Platform::StopInputRumble();
+        m_Impl->m_Rumbling = false;
+    }
+
     for (int i = 0; i < kMaxKeyCode; ++i)
     {
         KeyState& ks = m_Impl->m_Keys[i];
@@ -834,6 +889,33 @@ void InputSystem::OnMouseMove(Mathematics::Vector2 position) {
 
 void InputSystem::OnMouseLeave() {
     m_Impl->m_PointerInWindow = false;
+}
+
+void InputSystem::OnTouch(const Platform::TouchEvent& event)
+{
+    using Platform::TouchPhase;
+    auto& touches = m_Impl->m_Touches;
+    const auto existing = std::find_if(touches.begin(), touches.end(), [&event](const auto& touch)
+    {
+        return touch.Id == event.Id;
+    });
+
+    if (event.Phase == TouchPhase::Began)
+    {
+        if (existing != touches.end())
+            return;
+        touches.push_back(event);
+    }
+    else
+    {
+        if (existing == touches.end())
+            return;
+        if (event.Phase == TouchPhase::Moved)
+            *existing = event;
+        else
+            touches.erase(existing);
+    }
+    m_Impl->m_PendingTouchEvents.push_back(event);
 }
 
 void InputSystem::OnWindowFocus(bool focused) {

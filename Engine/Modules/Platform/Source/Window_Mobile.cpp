@@ -1,5 +1,6 @@
 #include "Platform/Window.h"
 #include "Logger/Logger.h"
+#include "Platform/TouchEvent.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <vector>
@@ -32,6 +33,7 @@ int KeyCode(SDL_Keycode key)
     }
 }
 }
+Window::Window() = default;
 Window::~Window() { Destroy(); }
 bool Window::Initialize()
 {
@@ -95,14 +97,10 @@ void Window::DispatchMobileEvent(const SDL_Event& event)
         }
         return;
     }
-    if (event.type == SDL_EVENT_GAMEPAD_REMOVED)
-    {
-        if (auto* gamepad = SDL_GetGamepadFromID(event.gdevice.which)) SDL_CloseGamepad(gamepad);
-        return;
-    }
     SDL_WindowID id = 0;
     if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) id = event.window.windowID;
-    else if (event.type == SDL_EVENT_FINGER_DOWN || event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_MOTION) id = event.tfinger.windowID;
+    else if (event.type == SDL_EVENT_FINGER_DOWN || event.type == SDL_EVENT_FINGER_UP ||
+             event.type == SDL_EVENT_FINGER_MOTION || event.type == SDL_EVENT_FINGER_CANCELED) id = event.tfinger.windowID;
     else if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) id = event.key.windowID;
     else if (event.type == SDL_EVENT_MOUSE_MOTION) id = event.motion.windowID;
     else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) id = event.button.windowID;
@@ -118,6 +116,12 @@ void Window::DispatchMobileEvent(const SDL_Event& event)
         break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
     case SDL_EVENT_WINDOW_FOCUS_LOST:
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && self->m_MobilePointerDown)
+        {
+            self->m_MobilePointerDown = false;
+            if (self->m_MouseButton)
+                self->m_MouseButton(0, false, 0);
+        }
         if (self->m_Focus) self->m_Focus(event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
         break;
     case SDL_EVENT_KEY_DOWN:
@@ -127,15 +131,27 @@ void Window::DispatchMobileEvent(const SDL_Event& event)
     case SDL_EVENT_FINGER_DOWN:
     case SDL_EVENT_FINGER_MOTION:
     case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_CANCELED:
     {
+        if (!s_Active)
+            break;
+        const auto device = static_cast<std::uint64_t>(event.tfinger.touchID);
+        const auto finger = static_cast<std::uint64_t>(event.tfinger.fingerID);
+        const TouchPhase phase = event.type == SDL_EVENT_FINGER_DOWN ? TouchPhase::Began
+            : event.type == SDL_EVENT_FINGER_MOTION ? TouchPhase::Moved
+            : event.type == SDL_EVENT_FINGER_UP ? TouchPhase::Ended : TouchPhase::Canceled;
+        if (self->m_Touch)
+            self->m_Touch({{device, finger}, phase, {event.tfinger.x, event.tfinger.y}});
+
         if (event.type == SDL_EVENT_FINGER_DOWN)
         {
             if (self->m_MobilePointerDown) break;
             self->m_MobilePointerDown = true;
-            self->m_MobileFinger = event.tfinger.fingerID;
+            self->m_MobileTouchDevice = device;
+            self->m_MobileFinger = finger;
         }
-        else if (!self->m_MobilePointerDown || self->m_MobileFinger != event.tfinger.fingerID) break;
-        if (event.type == SDL_EVENT_FINGER_UP) self->m_MobilePointerDown = false;
+        else if (!self->m_MobilePointerDown || self->m_MobileTouchDevice != device || self->m_MobileFinger != finger) break;
+        if (phase == TouchPhase::Ended || phase == TouchPhase::Canceled) self->m_MobilePointerDown = false;
         int width = 0, height = 0;
         SDL_GetWindowSize(window, &width, &height);
         if (self->m_MouseMove) self->m_MouseMove(event.tfinger.x * width, event.tfinger.y * height);

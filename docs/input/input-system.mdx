@@ -293,6 +293,27 @@ public static GamepadRuntimeState GetGamepadRuntimeState();
 
 On Linux, macOS, the Steam Deck and in the browser the state changes from `Starting` to `Available` in the first frames and does not change after that.
 
+## Touch and rumble
+
+The Player reports each finger separately through the native `InputSystem`. `GetTouches()` gives the current contacts. `GetTouchEvents()` gives this frame's events in order, even when a finger begins and ends in one frame. A touch ID identifies a contact until it ends or is canceled.
+
+Touch coordinates run from `(0, 0)` at the top left of the window to `(1, 1)` at the bottom right. The first mobile finger also drives the pointer for controls that use mouse input. Use the touch events to handle a drag without counting the same movement twice.
+
+Android and iOS supply direct touch. The desktop Player can also read a direct touch display through Windows pointer input, AppKit on macOS, or XInput 2.2 on Linux and SteamOS when the display server exposes those contacts. A device that only supplies pointer events continues to use the mouse API.
+
+`Rumble()` plays a timed pulse on a compatible controller, or through the device's haptics on mobile. Set the low- and high-frequency motor strengths from 0 to 1. A device with one actuator uses the stronger value. A pulse lasts up to 30 seconds. Two zero strengths, zero duration, or loss of focus stops the pulse. Some iPhones provide a short tap through UIKit when they cannot play a continuous pulse.
+
+```cpp title="Read a touch and play a short pulse"
+for (const auto& event : input.GetTouchEvents())
+{
+    if (event.Phase == GameEngine::Platform::TouchPhase::Began)
+        input.Rumble({.LowFrequency = 0.5f, .HighFrequency = 0.25f,
+                      .Duration = std::chrono::milliseconds(80)});
+}
+```
+
+The touch and rumble calls use the native C++ API.
+
 ## In the editor
 
 - The game's input is live while play runs and the Game View is the active tab of its window.

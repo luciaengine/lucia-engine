@@ -117,6 +117,12 @@ void WindowInputRouter::BindBasicHandlers(const WindowInputRouterConfig& config)
     window->SetMouseMoveHandler([window, config](float x, float y)
                                 { RouteMouseMove(config, window, x, y); });
 
+    window->SetTouchHandler([config](const Platform::TouchEvent& event)
+    {
+        if (Input::InputSystem* input = config.getInput ? config.getInput() : nullptr)
+            input->OnTouch(event);
+    });
+
     window->SetCursorEnterHandler([config](bool entered) { RouteCursorEnter(config, entered); });
 
     window->SetFocusHandler([config](bool focused)

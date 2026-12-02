@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,8 @@ namespace GameEngine
 {
 namespace Platform
 {
+struct TouchEvent;
+class WindowTouchListener;
 
 struct WindowDesc
 {
@@ -44,6 +47,7 @@ class Window
 {
   public:
     using MouseMoveHandler = std::function<void(float x, float y)>;
+    using TouchHandler = std::function<void(const TouchEvent&)>;
     using MouseButtonHandler = std::function<void(int button, bool pressed, int mods)>;
     using CursorEnterHandler = std::function<void(bool entered)>; // true when cursor enters window, false on leave
     using FocusHandler = std::function<void(bool focused)>;
@@ -61,7 +65,7 @@ class Window
     /// Return **false** to allow the platform default (window will close normally).
     using CloseRequestedHandler = std::function<bool()>;
 
-    Window() = default;
+    Window();
     ~Window();
 
     // Create a window (no graphics context) suitable for external rendering APIs.
@@ -127,6 +131,7 @@ class Window
 
     // Input handlers (optional)
     void SetMouseMoveHandler(MouseMoveHandler h) { m_MouseMove = std::move(h); }
+    void SetTouchHandler(TouchHandler h) { m_Touch = std::move(h); }
     void SetMouseButtonHandler(MouseButtonHandler h) { m_MouseButton = std::move(h); }
     void SetCursorEnterHandler(CursorEnterHandler h) { m_CursorEnter = std::move(h); }
     void SetFocusHandler(FocusHandler h) { m_Focus = std::move(h); }
@@ -279,10 +284,14 @@ class Window
 #endif
 
     GLFWwindow* m_Handle = nullptr;
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    std::unique_ptr<WindowTouchListener> m_TouchListener;
+#endif
 #if defined(GE_PLATFORM_MOBILE)
     void* m_MobileHandle = nullptr;
     bool m_MobileShouldClose = false;
     bool m_MobilePointerDown = false;
+    uint64_t m_MobileTouchDevice = 0;
     uint64_t m_MobileFinger = 0;
     // Where the cursor was when the lock began. UnlockCursor puts it back there.
     float m_MobileLockOriginX = 0.0f;
@@ -311,6 +320,7 @@ class Window
     int m_LastMonitorIndex = -1;
 
     MouseMoveHandler m_MouseMove;
+    TouchHandler m_Touch;
     MouseButtonHandler m_MouseButton;
     CursorEnterHandler m_CursorEnter;
     FocusHandler m_Focus;

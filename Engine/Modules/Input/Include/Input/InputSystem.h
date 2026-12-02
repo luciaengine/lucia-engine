@@ -2,11 +2,14 @@
 
 #include "Input/GamepadCodes.h"
 #include "Input/InputScriptApi.h"
+#include "Platform/TouchEvent.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include "Mathematics/Vector2.h"
@@ -109,6 +112,13 @@ enum class SinkRole
     Gameplay,
 };
 
+struct RumbleEffect
+{
+    float LowFrequency = 0.0f;
+    float HighFrequency = 0.0f;
+    std::chrono::milliseconds Duration{};
+};
+
 // Sink for raw input events from the platform layer.
 //
 // The press-like entries answer whether this sink consumed the event; the router
@@ -196,6 +206,18 @@ class InputSystem : public IRawInputSink
     // stuck down: OnWindowFocus(false) does this, and so does the editor when it
     // switches game input off. Leaves the pointer and focus states alone.
     void ResetState();
+
+    /// All current contacts. A contact leaves this list when it ends or is canceled.
+    std::span<const Platform::TouchEvent> GetTouches() const;
+
+    /// Ordered touch events from the current input frame, including brief taps.
+    std::span<const Platform::TouchEvent> GetTouchEvents() const;
+
+    /// Play a pulse on a connected controller or the device's haptics.
+    /// Motor strengths are in [0, 1]. A single actuator uses the stronger value.
+    /// Pulses last up to 30 seconds. Zero duration or two zero strengths stops feedback.
+    /// Returns false when input is unfocused or the platform cannot start the pulse.
+    bool Rumble(RumbleEffect effect);
 
     // Clear all action registrations, context stack, and listeners, and withdraw
     // a pointer lock request. Called when the runtime input session ends (e.g.
@@ -336,6 +358,7 @@ class InputSystem : public IRawInputSink
     void OnChar(unsigned int codepoint) override;
     bool OnMouseButton(int button, bool down, int mods) override;
     void OnMouseMove(Mathematics::Vector2 position) override;
+    void OnTouch(const Platform::TouchEvent& event);
     void OnMouseLeave() override;
     void OnWindowFocus(bool focused) override;
     bool OnMouseScroll(Mathematics::Vector2 delta, int mods) override;

@@ -12,6 +12,8 @@
 
 using namespace GameEngine::Input;
 using GameEngine::Mathematics::Vector2;
+using GameEngine::Platform::TouchId;
+using GameEngine::Platform::TouchPhase;
 
 namespace
 {
@@ -36,6 +38,56 @@ constexpr ActionId kActionA = HashInput("ActionA");
 constexpr ActionId kActionB = HashInput("ActionB");
 
 } // namespace
+
+TEST(InputSystemTests, TouchTracksMultipleDevicesAndPreservesOrderedFrameEvents)
+{
+    InputSystem input;
+    constexpr TouchId first{1, 7};
+    constexpr TouchId second{2, 7};
+    input.OnTouch({first, TouchPhase::Began, {0.25f, 0.5f}});
+    input.OnTouch({second, TouchPhase::Began, {0.75f, 0.5f}});
+    input.OnTouch({first, TouchPhase::Moved, {0.25f, 0.75f}});
+    input.OnTouch({first, TouchPhase::Ended, {0.25f, 0.8f}});
+    input.Update(0.016f);
+
+    ASSERT_EQ(input.GetTouches().size(), 1u);
+    EXPECT_EQ(input.GetTouches().front().Id, second);
+    const auto events = input.GetTouchEvents();
+    ASSERT_EQ(events.size(), 4u);
+    EXPECT_EQ(events[0].Phase, TouchPhase::Began);
+    EXPECT_EQ(events[2].Position, Vector2(0.25f, 0.75f));
+    EXPECT_EQ(events[3].Phase, TouchPhase::Ended);
+
+    input.Update(0.016f);
+    EXPECT_TRUE(input.GetTouchEvents().empty());
+    ASSERT_EQ(input.GetTouches().size(), 1u);
+    EXPECT_EQ(input.GetTouches().front().Id, second);
+}
+
+TEST(InputSystemTests, TouchFocusLossCancelsEveryContact)
+{
+    InputSystem input;
+    constexpr TouchId first{1, 2};
+    input.OnWindowFocus(true);
+    input.OnTouch({first, TouchPhase::Began, {0.1f, 0.2f}});
+    input.Update(0.016f);
+
+    input.OnWindowFocus(false);
+    input.OnTouch({first, TouchPhase::Moved, {0.5f, 0.8f}});
+    input.Update(0.016f);
+
+    EXPECT_TRUE(input.GetTouches().empty());
+    const auto events = input.GetTouchEvents();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events.front().Phase, TouchPhase::Canceled);
+    EXPECT_EQ(events.front().Position, Vector2(0.1f, 0.2f));
+}
+
+TEST(InputSystemTests, RumbleDoesNotStartWithoutFocus)
+{
+    InputSystem input;
+    EXPECT_FALSE(input.Rumble({1.0f, 0.25f, std::chrono::milliseconds(100)}));
+}
 
 TEST(InputSystemTests, ModifierShortcutDistinguishesShiftAFromPlainA)
 {

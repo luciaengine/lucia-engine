@@ -63,6 +63,31 @@ void ControllerFeedback::Stop()
     }
 }
 
+bool ControllerFeedback::Pulse(float low, float high, std::uint32_t milliseconds)
+{
+    Update(0.0f, true);
+    auto& state = *m_Impl;
+    const auto lowMotor = static_cast<Uint16>(low * 65535.0f);
+    const auto highMotor = static_cast<Uint16>(high * 65535.0f);
+    for (auto& device : state.devices)
+    {
+        if (device.id == state.active && SDL_GameControllerRumble(device.controller, lowMotor, highMotor, milliseconds) == 0)
+        {
+            device.sent = std::max(lowMotor, highMotor);
+            return true;
+        }
+    }
+    for (auto& device : state.devices)
+    {
+        if (device.id != state.active && SDL_GameControllerRumble(device.controller, lowMotor, highMotor, milliseconds) == 0)
+        {
+            device.sent = std::max(lowMotor, highMotor);
+            return true;
+        }
+    }
+    return false;
+}
+
 void ControllerFeedback::Update(float intensity, bool focused)
 {
     auto& state = *m_Impl;

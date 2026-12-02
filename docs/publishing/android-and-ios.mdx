@@ -104,7 +104,7 @@ An iOS device runs only a signed app. Set Signing team and Device UDID, build, t
 - arm64 devices only. There is no iOS Simulator build and no x86 Android build.
 - C# game code does not run on a mobile platform. A project that has C# sources is refused at export.
 - The app runs in landscape.
-- One touch drives the pointer. Additional touches are not reported.
+- The first finger also drives the pointer. Native games can read every contact and request device feedback using the [shared input API](../input/input-system.mdx#touch-and-rumble).
 - Textures ship in the desktop block formats. A device that cannot sample them holds them uncompressed, which uses more memory.
 - The Android package is a debug-signed APK. There is no app bundle (AAB) and no release signing.
 - The iOS package is an app bundle. There is no archive or `.ipa` export.

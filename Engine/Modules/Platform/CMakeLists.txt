@@ -4,6 +4,7 @@ project(Platform VERSION 1.0.0 LANGUAGES CXX)
 
 set(PLATFORM_SOURCES
 	Source/Capabilities.cpp
+	Source/InputHaptics.cpp
 	Source/Thread.cpp
 )
 
@@ -19,6 +20,12 @@ if(NOT EMSCRIPTEN AND NOT GE_MOBILE)
 		Source/Shell.cpp
 		Source/HttpClient.cpp
 	)
+    if(APPLE)
+        list(APPEND PLATFORM_SOURCES Source/WindowTouchListener_mac.mm)
+        set_source_files_properties(Source/WindowTouchListener_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    else()
+        list(APPEND PLATFORM_SOURCES Source/WindowTouchListener.cpp)
+    endif()
 endif()
 
 # Path-to-menu-tree construction: pure string work, every platform.
@@ -159,6 +166,11 @@ if(GE_MOBILE)
     find_package(SDL3 CONFIG REQUIRED)
     find_package(CURL REQUIRED)
     target_link_libraries(Platform PUBLIC SDL3::SDL3 PRIVATE CURL::libcurl)
+    if(APPLE)
+        target_sources(Platform PRIVATE Source/InputHaptics_ios.mm)
+        set_source_files_properties(Source/InputHaptics_ios.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+        target_link_libraries(Platform PRIVATE "-framework CoreHaptics" "-framework UIKit")
+    endif()
 endif()
 target_link_libraries(Platform PUBLIC Logger Types Mathematics PRIVATE Image)
 if(NOT EMSCRIPTEN AND NOT GE_MOBILE)
@@ -173,7 +185,7 @@ endif()
 	    # OpenScriptWithProject, and for DwmSetWindowAttribute used by
 	    # the theme helpers. dxgi: per-monitor HDR luminance via IDXGIOutput6::GetDesc1.
 	    # Advapi32: the Credential Manager calls of the secret store.
-	    target_link_libraries(Platform PRIVATE Shlwapi Dwmapi dwrite ole32 uuid User32 dxgi Advapi32)
+	    target_link_libraries(Platform PRIVATE Shlwapi Dwmapi dwrite ole32 uuid User32 dxgi Advapi32 Comctl32)
 
 	    # WebView2: the loader's import library and <WebView2.h>, from the webview2 port vcpkg.json
 	    # declares for Windows. The Windows web view has no build without them.
@@ -214,6 +226,10 @@ if (UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND NOT GE_MOBILE)
     find_package(X11 QUIET)
     if (X11_FOUND)
         target_link_libraries(Platform PRIVATE X11::X11)
+        if(TARGET X11::Xi)
+            target_link_libraries(Platform PRIVATE X11::Xi)
+            target_compile_definitions(Platform PRIVATE GE_HAVE_XINPUT_TOUCH=1)
+        endif()
     endif()
 
     # The web view is WebKitGTK 4.1 (GTK 3) in its own module, PlatformWebViewGtk, which

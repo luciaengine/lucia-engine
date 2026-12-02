@@ -9,9 +9,13 @@
 namespace
 {
 Uint16 strength = 0;
+Uint16 lowStrength = 0;
+Uint16 highStrength = 0;
 int SDLCALL Rumble(void*, Uint16 low, Uint16 high)
 {
     strength = low > high ? low : high;
+    lowStrength = low;
+    highStrength = high;
     return 0;
 }
 void Require(bool condition, std::source_location location = std::source_location::current())
@@ -55,6 +59,11 @@ int main()
         Require(strength == 0);
         feedback.Update(2.f, true);
         Require(strength == 65535);
+        feedback.Stop();
+        Require(strength == 0);
+        Require(feedback.Pulse(.25f, .5f, 100));
+        Require(lowStrength == 16383);
+        Require(highStrength == 32767);
         feedback.Stop();
         Require(strength == 0);
         feedback.Update(.18f, true);

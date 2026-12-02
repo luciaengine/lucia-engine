@@ -2,6 +2,10 @@
 #include "Platform/Display.h"
 #include "Platform/SystemTheme.h"
 #include "Logger/Logger.h"
+#if !defined(__EMSCRIPTEN__)
+#include "Platform/TouchEvent.h"
+#include "WindowTouchListener.h"
+#endif
 
 #include <algorithm>
 #include <filesystem>
@@ -308,6 +312,8 @@ namespace GameEngine
 namespace Platform
 {
 
+Window::Window() = default;
+
 Window::~Window()
 {
     Destroy();
@@ -480,6 +486,30 @@ bool Window::Create(const WindowDesc& desc)
     // Use GLFW user pointer to store this wrapper pointer
     glfwSetWindowUserPointer(m_Handle, this);
     s_Windows.push_back(this);
+#if !defined(__EMSCRIPTEN__)
+    if (glfwGetPlatform() != GLFW_PLATFORM_NULL)
+    {
+        if (void* nativeWindow = GetNativeViewHost())
+        {
+            m_TouchListener = std::make_unique<WindowTouchListener>(nativeWindow, [this](const TouchEvent& event, bool emulatePointer)
+            {
+                if (m_Touch)
+                    m_Touch(event);
+                // X11 sends touch to the listener instead of sending its pointer button events.
+                if (!emulatePointer)
+                    return;
+                int width = 0;
+                int height = 0;
+                GetWindowSize(width, height);
+                if (m_MouseMove)
+                    m_MouseMove(event.Position.x * static_cast<float>(width),
+                                event.Position.y * static_cast<float>(height));
+                if (m_MouseButton && event.Phase != TouchPhase::Moved)
+                    m_MouseButton(0, event.Phase == TouchPhase::Began, 0);
+            });
+        }
+    }
+#endif
 
     // Wire callbacks to thunks
     glfwSetCursorPosCallback(m_Handle, &Window::CursorPosThunk);
@@ -702,6 +732,9 @@ void Window::Destroy()
 {
     if (!m_Handle)
         return;
+#if !defined(__EMSCRIPTEN__)
+    m_TouchListener.reset();
+#endif
     // Remove title bar right-click monitor before destroying
 #if defined(__APPLE__)
     if (m_TitleBarRightClickMonitor)
@@ -1091,6 +1124,11 @@ void Window::PollEvents()
     PumpWebViewDialogs();
 #elif defined(__linux__)
     PumpWebViewEvents();
+    for (Window* window : s_Windows)
+    {
+        if (window->m_TouchListener)
+            window->m_TouchListener->Poll();
+    }
 #endif
     if (s_DisplayConfigurationChanged)
     {

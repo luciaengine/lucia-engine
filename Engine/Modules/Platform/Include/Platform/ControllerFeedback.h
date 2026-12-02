@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <memory>
 
 namespace GameEngine::Platform
@@ -14,6 +15,7 @@ public:
     ControllerFeedback(const ControllerFeedback&) = delete;
     ControllerFeedback& operator=(const ControllerFeedback&) = delete;
     void Update(float intensity, bool focused);
+    bool Pulse(float low, float high, std::uint32_t milliseconds);
     void Stop();
 private:
     struct Impl;

@@ -93,24 +93,60 @@ float PaddleGameSystem::ReadPlayerMove(float deltaTime)
         return 0.0f;
 
     float move = 0.0f;
-    // Pointer Y grows down the screen.
-    const float pointerY = input->GetMousePosition().y;
-    const bool pointerDown = input->IsMouseButtonDown(0);
-    if (pointerDown && m_PointerWasDown)
-        move += (m_PreviousPointerY - pointerY) * (2.0f * kFieldHalfHeight / kDragPixelsPerField);
-    m_PreviousPointerY = pointerY;
-    m_PointerWasDown = pointerDown;
+    if (!input->GetTouchEvents().empty() || !input->GetTouches().empty())
+    {
+        move += ReadTouchDrag(*input);
+        m_PointerWasDown = false;
+    }
+    else
+    {
+        // Pointer Y grows down the screen.
+        const float pointerY = input->GetMousePosition().y;
+        const bool pointerDown = input->IsMouseButtonDown(0);
+        if (pointerDown && m_PointerWasDown)
+            move += (m_PreviousPointerY - pointerY) * (2.0f * kFieldHalfHeight / kDragPixelsPerField);
+        m_PreviousPointerY = pointerY;
+        m_PointerWasDown = pointerDown;
+    }
 
-    // Stick Y grows down, as the pointer does.
+    // The shared gamepad API reports positive stick Y up.
     const float stick = input->GetGamepadAxis(0, GameEngine::Input::GamepadAxis::LeftY);
     if (std::abs(stick) > kStickDeadZone)
-        move -= stick * kPlayerSpeed * deltaTime;
+        move += stick * kPlayerSpeed * deltaTime;
 
     using GameEngine::Input::Key;
     if (input->IsKeyDown(static_cast<int>(Key::W)) || input->IsKeyDown(static_cast<int>(Key::Up)))
         move += kPlayerSpeed * deltaTime;
     if (input->IsKeyDown(static_cast<int>(Key::S)) || input->IsKeyDown(static_cast<int>(Key::Down)))
         move -= kPlayerSpeed * deltaTime;
+    return move;
+}
+
+float PaddleGameSystem::ReadTouchDrag(const GameEngine::Input::InputSystem& input)
+{
+    using GameEngine::Platform::TouchPhase;
+    float move = 0.0f;
+    for (const auto& event : input.GetTouchEvents())
+    {
+        if (!m_Touch && event.Phase == TouchPhase::Began)
+        {
+            m_Touch = event.Id;
+            m_PreviousTouchY = event.Position.y;
+        }
+        if (m_Touch != event.Id)
+            continue;
+        if (event.Phase == TouchPhase::Moved || event.Phase == TouchPhase::Ended)
+            move += (m_PreviousTouchY - event.Position.y) * 2.0f * kFieldHalfHeight;
+        m_PreviousTouchY = event.Position.y;
+        if (event.Phase == TouchPhase::Ended || event.Phase == TouchPhase::Canceled)
+            m_Touch.reset();
+    }
+    const auto touches = input.GetTouches();
+    if (!m_Touch && !touches.empty())
+    {
+        m_Touch = touches.front().Id;
+        m_PreviousTouchY = touches.front().Position.y;
+    }
     return move;
 }
 
@@ -173,5 +209,8 @@ void PaddleGameSystem::BounceFromPaddle(float paddleX, float paddleY, float dire
     m_BallVelocityY = speed * deflection;
     m_BallVelocityX = directionX * std::sqrt(speed * speed - m_BallVelocityY * m_BallVelocityY);
     m_BallX = paddleX + directionX * (kPaddleHalfWidth + kBallHalfSize);
+    constexpr GameEngine::Input::RumbleEffect kHitPulse{0.5f, 0.25f, std::chrono::milliseconds(80)};
+    if (auto* input = GameEngine::EngineCore::GetInstance().GetRuntimeInput())
+        input->Rumble(kHitPulse);
 }
 } // namespace PaddleDemo

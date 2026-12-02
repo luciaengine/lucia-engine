@@ -1,6 +1,11 @@
 #pragma once
 
 #include <GameSDK/System.h>
+#include "Platform/TouchEvent.h"
+
+#include <optional>
+
+namespace GameEngine::Input { class InputSystem; }
 
 namespace PaddleDemo
 {
@@ -14,6 +19,7 @@ struct PaddleGameSystem : ECS::SystemBase
 
   private:
     float ReadPlayerMove(float deltaTime);
+    float ReadTouchDrag(const GameEngine::Input::InputSystem& input);
     void Serve(float directionX);
     void StepBall(float deltaTime);
     void BounceFromPaddle(float paddleX, float paddleY, float directionX);
@@ -26,7 +32,9 @@ struct PaddleGameSystem : ECS::SystemBase
     float m_BallVelocityY = 0.0f;
     float m_ServeDelay = 0.0f;
     float m_PreviousPointerY = 0.0f;
+    float m_PreviousTouchY = 0.0f;
     bool m_PointerWasDown = false;
+    std::optional<GameEngine::Platform::TouchId> m_Touch;
     int m_PlayerScore = 0;
     int m_RivalScore = 0;
     int m_ServeCount = 0;
