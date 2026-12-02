@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <string>
 
 namespace
@@ -45,6 +46,16 @@ TEST(RingBufferSinkQuery, AfterSequenceReturnsOnlyNewerEntriesAndCountsOverwritt
     sink.Clear();
     Log(sink, LogLevel::Info, "after clear");
     EXPECT_EQ(sink.GetMessages({}).Messages.at(0).Sequence, 8u) << "a cursor stays valid across Clear";
+}
+
+TEST(RingBufferSinkQuery, MaximumCursorHasNoNewOrOverwrittenEntries)
+{
+    RingBufferSink sink(4);
+    Log(sink, LogLevel::Info, "one");
+    const auto result = sink.GetMessages({.AfterSequence = std::numeric_limits<std::uint64_t>::max()});
+    EXPECT_TRUE(result.Messages.empty());
+    EXPECT_EQ(result.Overwritten, 0u);
+    EXPECT_EQ(result.LastSequence, 1u);
 }
 
 } // namespace
