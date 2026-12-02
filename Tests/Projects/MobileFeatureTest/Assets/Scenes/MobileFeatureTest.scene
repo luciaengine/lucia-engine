@@ -1,0 +1,317 @@
+[scene name="Mobile Feature Test" version=1]
+
+[entity id="camera"]
+Name.value = "Main Camera"
+Camera.enabled = true
+Camera.perspective = true
+Camera.fovY = 58
+Camera.nearZ = 0.1
+Camera.farZ = 180
+Camera.exposureControl = 1
+Camera.manualExposureEV = 14.8
+Transform.position = (0, 6, -13)
+Transform.rotation = (0.131, 0, 0, 0.991382)
+Transform.scale = (1, 1, 1)
+
+[entity id="sun"]
+Name.value = "Directional Shadow Light"
+Light.enabled = true
+Light.type = 0
+Light.color = (1, 0.96, 0.88)
+Light.intensity = 95000
+Light.intensityUnit = Lux
+Light.castsShadows = true
+Light.castsLight = true
+Light.cascadeCount = 3
+Transform.position = (0, 10, 0)
+Transform.rotation = (0.408218, -0.23457, 0.109382, 0.875426)
+Transform.scale = (1, 1, 1)
+
+[entity id="ambient"]
+Name.value = "Ambient Light"
+Light.enabled = true
+Light.type = 3
+Light.color = (0.65, 0.77, 1)
+Light.intensity = 15000
+Light.intensityUnit = Lux
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="point"]
+Name.value = "Blue Point Light"
+Light.enabled = true
+Light.type = 1
+Light.color = (0.1, 0.4, 1)
+Light.intensity = 18000
+Light.intensityUnit = Lumen
+Light.castsLight = true
+Transform.position = (4, 2, 2)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="sky"]
+Name.value = "Gradient Sky"
+SkyEnvironment.Enabled = true
+SkyEnvironment.Mode = 1
+SkyEnvironment.GradientSkyTopColor = (0.12, 0.34, 0.74)
+SkyEnvironment.GradientSkyHorizonColor = (0.65, 0.8, 0.95)
+SkyEnvironment.GradientSkyBottomColor = (0.32, 0.3, 0.28)
+SkyEnvironment.GradientSkyIntensity = 18000
+SkyEnvironment.AutoSunMoon = false
+SkyEnvironment.TimeOfDayDrivesSunLight = false
+SkyEnvironment.SunLight = "sun"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="terrain"]
+Name.value = "Procedural Terrain and Grass"
+Terrain.enabled = true
+Terrain.sizeX = 128
+Terrain.sizeZ = 128
+Terrain.heightScale = 10
+Terrain.samplesPerMeter = 1
+Terrain.renderLayers = [0]
+Terrain.castShadows = true
+Terrain.receiveShadows = true
+TerrainGrass.enabled = true
+TerrainGrass.bladesPerSquareMeter = 6
+TerrainGrass.bladeHeight = 0.55
+TerrainGrass.bladeWidth = 0.04
+TerrainGrass.bladeSegments = 3
+TerrainGrass.layerIndex = 0
+TerrainGrass.maskThreshold = 0.45
+TerrainGrass.range = 36
+Transform.position = (0, -7, 26)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="noise"]
+Name.value = "Rolling Hills"
+TerrainModifierVolume.shape = 4
+TerrainNoiseEffect.enabled = true
+TerrainNoiseEffect.mode = 1
+TerrainNoiseEffect.preset = 0
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="post_fx"]
+Name.value = "Device Test Post FX"
+PostProcessVolume.enabled = true
+PostProcessVolume.isGlobal = true
+PostProcessVolume.weight = 1
+BloomEffect.enabled = true
+BloomEffect.threshold = 0.25
+BloomEffect.intensity = 0.65
+VignetteEffect.enabled = true
+VignetteEffect.intensity = 0.35
+HeightFogEffect.enabled = true
+AmbientOcclusionEffect.enabled = true
+AmbientOcclusionEffect.intensity = 1
+AmbientOcclusionEffect.radius = 1.5
+AmbientOcclusionEffect.thickness = 1
+ScreenSpaceReflectionsEffect.enabled = true
+ScreenSpaceReflectionsEffect.intensity = 1
+ScreenSpaceReflectionsEffect.maxDistance = 35
+ScreenSpaceReflectionsEffect.maxSteps = 24
+ScreenSpaceReflectionsEffect.sampleQuality = 1
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="physics"]
+Name.value = "Physics Settings"
+PhysicsWorldSettingsComponent.gravity = (0, -9.81, 0)
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="stage"]
+Name.value = "Concrete Platform"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Concrete.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = true
+PhysicsBody.motionType = 0
+PhysicsCollider.layer = 0
+PlaneColliderShape.normal = (0, 1, 0)
+Transform.position = (0, -0.25, 4)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (22, 0.5, 20)
+
+[entity id="mirror"]
+Name.value = "Reflection Pad"
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Materials/Mirror.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = true
+Transform.position = (2.8, 0.025, 4)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (7, 1, 10)
+
+[entity id="checker"]
+Name.value = "Texture Calibration Cube"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Checker.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = On
+MeshRenderer.receiveShadows = true
+Transform.position = (-5, 1.1, 2)
+Transform.rotation = (0, 0.259, 0, 0.966)
+Transform.scale = (2.2, 2.2, 2.2)
+
+[entity id="sphere"]
+Name.value = "Copper Sphere"
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Materials/Copper.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = On
+MeshRenderer.receiveShadows = true
+Transform.position = (0, 1.3, 4)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (2.5, 2.5, 2.5)
+
+[entity id="capsule"]
+Name.value = "Rough Teal Capsule"
+MeshRenderer.meshPrimitive = Capsule
+MeshRenderer.material = [path="Materials/Teal.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = On
+MeshRenderer.receiveShadows = true
+Transform.position = (5, 1.3, 5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (2.15, 2.15, 2.15)
+
+[entity id="signal"]
+Name.value = "Bloom and Input Beacon"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Signal.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = On
+MeshRenderer.receiveShadows = true
+Transform.position = (0, 2, 8)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.65, 3, 0.65)
+
+[entity id="body_0"]
+Name.value = "Falling Body 1"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Copper.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = On
+MeshRenderer.receiveShadows = true
+PhysicsBody.motionType = 2
+PhysicsCollider.layer = 1
+BoxColliderShape.halfExtents = (0.5, 0.5, 0.5)
+Transform.position = (-3, 4, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="body_1"]
+Name.value = "Falling Body 2"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Teal.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = On
+MeshRenderer.receiveShadows = true
+PhysicsBody.motionType = 2
+PhysicsCollider.layer = 1
+BoxColliderShape.halfExtents = (0.5, 0.5, 0.5)
+Transform.position = (-1.6, 6, 0.45)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="body_2"]
+Name.value = "Falling Body 3"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Checker.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = On
+MeshRenderer.receiveShadows = true
+PhysicsBody.motionType = 2
+PhysicsCollider.layer = 1
+BoxColliderShape.halfExtents = (0.5, 0.5, 0.5)
+Transform.position = (3.2, 7, -0.4)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="particles"]
+Name.value = "Smoke Particles"
+ParticleEmitter3D.enabled = true
+ParticleEmitter3D.Stack = [path="Particles/Smoke.particlestack"]
+ParticleEmitter3D.Amount = 128
+ParticleEmitter3D.TicksPerSecond = 30
+ParticleEmitter3D.Seed = 1337
+Transform.position = (6, 0.2, 8)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="audio"]
+Name.value = "Startup Chime"
+AudioEmitter.clipGuid = [path="Audio/StartupChime.wav"]
+AudioEmitter.enabled = true
+AudioEmitter.spatialized = false
+AudioEmitter.loop = false
+AudioEmitter.playOnStart = true
+AudioEmitter.bus = 2
+AudioEmitter.volume = 0.4
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="model"]
+Name.value = "Imported glTF LOD Marker"
+MeshRenderer.meshAsset = [path="Models/LodMarker.gltf"]
+MeshRenderer.material = [path="Materials/Teal.material"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = On
+MeshRenderer.receiveShadows = true
+Transform.position = (-7, 2, 1)
+Transform.rotation = (0, 0.383, 0, 0.924)
+Transform.scale = (1.35, 1.35, 1.35)
+
+[entity id="water"]
+Name.value = "Water Surface"
+OceanSurface.Enabled = true
+OceanSurface.Spray = false
+OceanSurface.Underwater = false
+OceanSurface.PlanarReflections = false
+OceanWaveSpectrum.Multiplier = 0.25
+OceanWaterBody.Enabled = true
+OceanWaterBody.ExtentX = 12
+OceanWaterBody.ExtentZ = 20
+OceanWaterBody.ConfineSurface = true
+OceanWaterBody.UnderwaterVolume = false
+Transform.position = (15, -0.5, 15)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hud"]
+Name.value = "Runtime HUD"
+UIDocument.Enabled = true
+UIDocument.Layout = [path="UI/TestHud.uxml"]
+UIDocument.Style = [path="UI/TestHud.css"]
+UIDocument.SortOrder = 0
+UIDocument.RenderMode = Overlay
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="fox"]
+Name.value = "Skinned Animation Test"
+MeshRenderer.meshAsset = [path="Models/Fox/Fox.glb"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = On
+MeshRenderer.receiveShadows = true
+Animator.active = true
+Animator.loop = true
+Animator.source = "Clip"
+Animator.assignedAnimation = "Run"
+Animator.autoPlayOnEnterPlayMode = true
+Transform.position = (-3, 0, 6)
+Transform.rotation = (0, 0.38, 0, 0.924986)
+Transform.scale = (0.023, 0.023, 0.023)

@@ -1,0 +1,4 @@
+<uielement class="test-hud">
+    <label class="test-hud-title" text="Mobile Feature Test" />
+    <label class="test-hud-instructions" text="Tap or press the bottom face button to compare post effects." />
+</uielement>

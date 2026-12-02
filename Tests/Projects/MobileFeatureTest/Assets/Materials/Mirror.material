@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Mirror",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "doubleSided": false,
+  "surfaceShader": "Surfaces/standard_pbr.glsl",
+  "properties": {
+    "baseColor": [
+      0.08,
+      0.1,
+      0.13,
+      1
+    ],
+    "metallic": 0.87,
+    "roughness": 0.055
+  },
+  "textures": {}
+}

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Copper",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "doubleSided": false,
+  "surfaceShader": "Surfaces/standard_pbr.glsl",
+  "properties": {
+    "baseColor": [
+      0.72,
+      0.24,
+      0.085,
+      1
+    ],
+    "metallic": 0.84,
+    "roughness": 0.25
+  },
+  "textures": {}
+}

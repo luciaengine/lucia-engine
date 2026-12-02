@@ -1,0 +1,18 @@
+.test-hud {
+    position: absolute;
+    top: 24px;
+    left: 28px;
+    padding: 10px 14px;
+    background-color: #13202bea;
+    pointer-events: none;
+}
+
+.test-hud-title {
+    color: #ffffff;
+    font-size: 24px;
+}
+
+.test-hud-instructions {
+    color: #d3e2e8;
+    font-size: 16px;
+}

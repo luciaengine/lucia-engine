@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Signal",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "doubleSided": false,
+  "surfaceShader": "Surfaces/standard_pbr.glsl",
+  "properties": {
+    "baseColor": [
+      0.75,
+      0.22,
+      0.025,
+      1
+    ],
+    "metallic": 0,
+    "roughness": 0.32,
+    "emissive": [
+      1,
+      0.31,
+      0.06
+    ],
+    "emissionLuminance": 1800,
+    "emissiveExposureWeight": 0
+  },
+  "textures": {}
+}

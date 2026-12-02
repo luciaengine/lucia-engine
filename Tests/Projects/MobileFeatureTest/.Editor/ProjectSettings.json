@@ -1,0 +1,6 @@
+{
+  "build.gameName": "Mobile Feature Test",
+  "build.globalScenes": "Scenes/MobileFeatureTest.scene",
+  "project.displayName": "Mobile Feature Test",
+  "project.startupScene": "Scenes/MobileFeatureTest.scene"
+}
