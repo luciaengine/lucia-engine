@@ -238,6 +238,8 @@ TEST(PlanarReflectionSystem, SharedCaptureTracksWorldMaskAndReleasesItsRegistryE
     ASSERT_NE(view,nullptr);
     EXPECT_FALSE(view->activeRenderPipeline);
     EXPECT_EQ(view->purpose,Rendering::ViewPurpose::UtilityCapture);
+    ASSERT_NE(services.Views().FindPerView(id), nullptr);
+    EXPECT_TRUE(services.Views().FindPerView(id)->SchedulesOwnWorldBucketer);
     EXPECT_EQ(view->worldId,12u);
     EXPECT_EQ(view->renderLayerMask.Bits,0x5u);
     const auto ranges = services.Views().FindCameraRanges(capture.Camera);
@@ -251,6 +253,7 @@ TEST(PlanarReflectionSystem, SharedCaptureTracksWorldMaskAndReleasesItsRegistryE
     ReleaseMirrorCaptureView(services,capture);
     EXPECT_EQ(capture.View,0u);
     EXPECT_EQ(services.Views().FindViewDesc(id),nullptr);
+    EXPECT_EQ(services.Views().FindPerView(id), nullptr);
 }
 TEST(PlanarReflectionSystem, DisabledAndRemovedComponentsStopContributing)
 {

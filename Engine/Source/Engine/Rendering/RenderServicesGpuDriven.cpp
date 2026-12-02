@@ -704,9 +704,11 @@ uint32_t RenderServices::ScheduleWorldBucketerCommon()
         if (view.ActiveRenderLayerMask() == Rendering::RenderLayerMask::None())
             continue;
 
-        // Main-view / thumbnail / picking slice (cascadeIndex = none).
-        registerViewBatches(view.id,
-                            Rendering::GPUDrawStreamBuilder::kCascadeIndexNone);
+        // A mirror shares culling with the main views. Its own world pass schedules the color
+        // slice explicitly, so registering it here would scatter the same view a second time.
+        const auto* resources = m_ViewRegistry.FindPerView(view.id);
+        if (!resources || !resources->SchedulesOwnWorldBucketer)
+            registerViewBatches(view.id, Rendering::GPUDrawStreamBuilder::kCascadeIndexNone);
 
         // Per-cascade dispatches. ShadowMapRenderFeature::OnScheduleCulling
         // submits one CascadeCullingGroup per shadow view; GPUCullingPipeline
@@ -871,14 +873,8 @@ bool RenderServices::ScheduleBucketerDispatchesForViewSlices(
     // One Color-table slice per requested cascade index, all selecting LODs
     // from the view's camera; the scatter resolves batches from the table.
     // APPENDS to the app frame's arena (BeginArenaFrame ran on the spine).
-    // No dwell band on utility views (planar reflection, raster depth capture,
-    // probe faces): they have no measured pop to fix. Note the World spine also
-    // registers a cascade-None slice for every view with an active layer, so a utility
-    // view registering cascade None here ends up with two slices under one
-    // range-map key; whichever call runs later wins the published range. A
-    // fan-out (probe faces at their own indices) never collides with it.
-    // Keeping these band-less means the utility path adds no history of its
-    // own, but it does not by itself guarantee a stateless pick for these views.
+    // Utility views have no dwell band on this path. Views that schedule their own world bucketer
+    // (such as mirrors) have no earlier camera slice from the shared spine.
     Rendering::GPUDrawStreamBuilder::ViewLODParams lod = MakeViewLODParams(
         m_ViewRegistry.ResolveCameraData(viewId), m_LODGlobalBias, ResolveViewForceLOD(viewId),
         m_SmallObjectCullCoverage, ComputeViewSseScales(viewId), m_LODCrossfadeDuration, 0.0f);

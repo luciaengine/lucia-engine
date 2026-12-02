@@ -215,6 +215,9 @@ public:
         // grass placement treats 0 as "size unknown" and applies no width floor.
         uint32_t WorldViewportHeight = 0;
 
+        // A utility pass explicitly schedules this view's world draw records after the shared cull.
+        bool SchedulesOwnWorldBucketer = false;
+
         // Sample count of the world pass's color attachment, snapshotted at the
         // same point as WorldViewportHeight (and one frame stale across an MSAA
         // toggle the same way). Grass reads it at the earlier forward-emit point
