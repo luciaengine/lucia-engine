@@ -17,13 +17,13 @@ mkdir -p "$1"
 out="$(cd "$1" && pwd)"
 artifacts="$out/artifacts"
 mkdir -p "$artifacts"
-rm -f "$artifacts/revision.txt"
 cd "$repo"
 if ! git diff --quiet || ! git diff --cached --quiet; then
     echo "Use a clean candidate checkout for the Release gate." >&2
     exit 2
 fi
 revision="$(git rev-parse HEAD)"
+rm -f "$artifacts/revision.txt"
 jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
 
 run() {
@@ -67,8 +67,8 @@ run abi node --test-reporter=spec --test-reporter-destination=stdout \
 for file in opengine-core-binding.js opengine-core.mt.js opengine-core.mt.wasm; do
     cp "$out/wasm/bin/$file" "$artifacts/$file"
 done
-mkdir -p "$artifacts/facade"
-cp -R Apps/WebLibrary/ts/dist/src/. "$artifacts/facade/"
+rm -rf "$artifacts/facade"
+cp -R Apps/WebLibrary/ts/dist/src "$artifacts/facade"
 test "$(git rev-parse HEAD)" = "$revision"
 git diff --quiet
 git diff --cached --quiet
