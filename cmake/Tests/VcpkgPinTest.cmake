@@ -190,4 +190,32 @@ if(rc EQUAL 0 OR EXISTS "${retry}" OR staging)
 endif()
 expect_states("provisioning at an unreachable pin" "${text}" "${missingSha}" "fetch --depth=1 --no-tags")
 
+# --- a python3 too old for Meson gives way to a newer one ---------------------
+
+if(NOT CMAKE_HOST_WIN32)
+    foreach(fake IN ITEMS "oldbin;3.9.6" "newbin;3.12.1")
+        list(GET fake 0 dir)
+        list(GET fake 1 version)
+        file(MAKE_DIRECTORY "${WORK}/${dir}")
+        file(WRITE "${WORK}/${dir}/python3" "#!/bin/sh\necho \"Python ${version}\"\n")
+        file(CHMOD "${WORK}/${dir}/python3" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    endforeach()
+    set(reportPython "execute_process(COMMAND python3 --version OUTPUT_VARIABLE now)\nmessage(STATUS \"configure runs \${now}\")")
+
+    run_pin(rc text "${firstSha}"
+        "set(ENV{PATH} \"${WORK}/oldbin:/usr/bin:/bin\")\nge_put_vcpkg_python_on_path(\"${WORK}/shim\" \"${WORK}/newbin\")\n${reportPython}")
+    expect_states("an old python3 with a newer one to find" "${text}" "configure runs Python 3.12.1")
+
+    run_pin(rc text "${firstSha}"
+        "set(ENV{PATH} \"${WORK}/newbin:/usr/bin:/bin\")\nge_put_vcpkg_python_on_path(\"${WORK}/shim2\" \"${WORK}/oldbin\")\n${reportPython}")
+    expect_states("a python3 that is new enough" "${text}" "configure runs Python 3.12.1")
+    if(EXISTS "${WORK}/shim2")
+        message(FATAL_ERROR "a python3 that is new enough: the configure put another one before it")
+    endif()
+
+    run_pin(rc text "${firstSha}"
+        "set(ENV{PATH} \"${WORK}/oldbin:/usr/bin:/bin\")\nge_put_vcpkg_python_on_path(\"${WORK}/shim3\" \"${WORK}/oldbin\")")
+    expect_states("an old python3 and no newer one" "${text}" "need Python 3.10 or newer" "brew install python")
+endif()
+
 file(REMOVE_RECURSE "${WORK}")

@@ -138,7 +138,7 @@ The engine hosts .NET 10: the managed assemblies target `net10.0` and run on the
 | **.NET 10 SDK** | C# scripting host and managed assemblies; the arm64 build on Apple Silicon. | [dotnet.microsoft.com](https://dotnet.microsoft.com/download/dotnet/10.0) |
 | **Node.js 20 or newer** *(optional)* | Same use as on Windows. | `brew install node` |
 | **sccache** *(optional)* | Compiler cache for the `macos-arm64-ninja-sccache` preset: a fresh worktree reuses objects other trees compiled. Run `./Tools/Scripts/sccache-worktrees.sh` after `git worktree add`. | `brew install sccache` |
-| **Python 3.10 or newer** *(optional)* | Same use as on Windows, and the macOS editor's Steam Deck export. The `python3` that ships with Xcode is 3.9, which is too old. | `brew install python` |
+| **Python 3.10 or newer** | Required on `PATH` for Meson-based vcpkg ports when building dependencies from source. Also used by the macOS editor's Steam Deck export. Use Homebrew Python if Xcode's `python3` is older. | `brew install python` |
 
 Open Xcode once to finish installing its tools. `xcode-select -p` should point at the selected full Xcode installation. The Vulkan SDK is discovered under `~/VulkanSDK/<version>/macOS`; set `VULKAN_SDK` to that SDK directory if installed elsewhere.
 
@@ -146,7 +146,8 @@ Homebrew installs into `/opt/homebrew` on Apple Silicon; add `eval "$(/opt/homeb
 
 ```bash
 xcode-select -p && cmake --version && ninja --version && dotnet --list-sdks
-node --version && python3 --version    # optional tools
+python3 --version
+node --version    # optional
 ```
 
 ### Linux
@@ -159,7 +160,7 @@ node --version && python3 --version    # optional tools
 | **Vulkan driver and tools** | Runtime requirement, plus the validation layers. | `sudo apt install mesa-vulkan-drivers vulkan-tools vulkan-validationlayers` |
 | **.NET 10 SDK** | C# scripting host and managed assemblies. | [Linux installation guide](https://learn.microsoft.com/en-us/dotnet/core/install/linux) |
 | **Node.js 20 or newer** *(optional)* | Same use as on Windows. | your distribution's `nodejs` package, or [nodejs.org](https://nodejs.org/) |
-| **Python 3.10 or newer** *(optional)* | Same use as on Windows. | your distribution's `python3` package |
+| **Python 3.10 or newer** | Required on `PATH` for Meson-based vcpkg ports when building dependencies from source. Also runs the publishing scripts. | your distribution's `python3` package |
 
 If a port needs another system package, the vcpkg configure error prints the install command. `vcpkg.json` builds the Vulkan loader with X11 and Wayland surface support; GLFW is built for X11, so a Wayland session needs XWayland. For a pure Wayland session, add the `wayland` feature to `glfw3` in `vcpkg.json` and install your distribution's Wayland development packages.
 
