@@ -13,14 +13,16 @@ layout(set = 0, binding = 1, r32f) uniform writeonly image2D uDepthResolved;
 
 void main()
 {
+    // Keep specialization arithmetic in the shader body for the WGSL cook.
+    int tileSize = kFarthestTileSize;
     const ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(tile, imageSize(uDepthResolved))))
         return;
-    const ivec2 first = tile * kFarthestTileSize;
+    const ivec2 first = tile * tileSize;
     float depth = texelFetch(uDepth, first, 0).r;
-    if (kFarthestTileSize > 1)
+    if (tileSize > 1)
     {
-        const ivec2 last = min(first + kFarthestTileSize, textureSize(uDepth, 0));
+        const ivec2 last = min(first + tileSize, textureSize(uDepth, 0));
         for (int y = first.y; y < last.y && depth > 0.0; ++y)
             for (int x = first.x; x < last.x && depth > 0.0; ++x)
                 depth = min(depth, texelFetch(uDepth, ivec2(x, y), 0).r);
