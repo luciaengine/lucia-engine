@@ -251,12 +251,8 @@ World::~World()
     }
     // The weak subscription marker may remain lockable during member teardown.
     // Unsubscribe must resolve the World through the registry, where it is gone.
-    // Do NOT call World::Clear() here — Clear() touches the thread_local
-    // `tlBuffers.PerWorldBuffer` map which may already be destroyed during
-    // process shutdown (TLS destructors can run before static singletons).
-    // Stale entries in other threads' tlBuffers are safe: the key is this
-    // World's monotonic WorldId, which is never reused, so no future lookup
-    // can ever match them.
+    // Thread-local buffer mappings can outlive the world. The WorldId key is
+    // monotonic, so future worlds cannot match these stale entries.
     //
     // We still want to fire OnRemove hooks so user code can release external
     // resources (asset refs, GPU handles) deterministically. InvokeAllRemoveHooks
@@ -1354,9 +1350,7 @@ void World::ProcessCommands()
 
     // Snapshot buffer pointers under a shared lock so a concurrent
     // GetCommandBuffer() allocation branch can't reallocate the vector and
-    // invalidate our iterator. CommandBuffer lifetimes are safe because
-    // destruction of the owning unique_ptrs only happens in Clear()/~World(),
-    // which are specified to run only when no other thread is active.
+    // invalidate our iterator. A registered buffer lives until world destruction.
     std::vector<CommandBuffer*> bufferSnapshot;
     {
         std::shared_lock readLock(worldMutex);
@@ -2189,12 +2183,6 @@ void World::Clear()
     // bumps the generation consumers key their full-reset on. OnRemove
     // hooks still fired per-entity above (HookParity carves out Clear).
     m_LifecycleEvents.SignalReset();
-
-    // Reset thread-local buffer mapping for this World on the caller's thread.
-    // Other threads' entries stay valid: their buffers were drained above but
-    // never destroyed (only ~World frees them), and uint64 WorldId keys are
-    // immune to address reuse.
-    tlBuffers.PerWorldBuffer.erase(m_WorldId);
 }
 
 // BATCH CREATION IMPLEMENTATIONS
