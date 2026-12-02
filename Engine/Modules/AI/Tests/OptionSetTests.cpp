@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <limits>
 #include <vector>
 
 using namespace GameEngine;
@@ -168,4 +169,43 @@ TEST(OptionSetTests, NoiseDrawsAmongOptionsNearTheBest)
     EXPECT_GT(wins[0], 0u);
     EXPECT_GT(wins[1], 0u);
     EXPECT_EQ(wins[2], 0u);
+}
+
+TEST(OptionSetTests, NotANumberWeightCannotDisplaceAPositiveOption)
+{
+    auto set = MakeSet({{}, {}}, {2, 1});
+    set.Options[0].Weight = std::numeric_limits<float>::quiet_NaN();
+    const std::array<AI::OptionSet::Row, 1> rows{};
+    std::array<uint16, 1> chosen{};
+    std::array<float32, 1> scores{};
+    set.Select({}, rows, 0, 0, chosen, scores);
+    EXPECT_EQ(chosen[0], 1u);
+    EXPECT_EQ(scores[0], 1.0f);
+}
+
+TEST(OptionSetTests, FiniteConsiderationsNormalizeAcrossTheFullFloatRange)
+{
+    auto set = MakeSet({{0}}, {0});
+    const float limit = std::numeric_limits<float>::max();
+    set.Considerations[0].Min = -limit;
+    set.Considerations[0].Max = limit;
+    const std::array<float32, 1> columns{};
+    const std::array<AI::OptionSet::Row, 1> rows{};
+    std::array<uint16, 1> chosen{};
+    std::array<float32, 1> scores{};
+    set.Select(columns, rows, 0, 0, chosen, scores);
+    EXPECT_EQ(chosen[0], 0u);
+    EXPECT_FLOAT_EQ(scores[0], 0.5f);
+}
+
+TEST(OptionSetTests, ExtraEntriesDoNotHideRepresentableOptionIndices)
+{
+    AI::OptionSet set;
+    set.Options.resize(static_cast<size_t>(AI::OptionSet::kNoOption) + 1);
+    set.Options[1].Rank = 2;
+    const std::array<AI::OptionSet::Row, 1> rows{};
+    std::array<uint16, 1> chosen{};
+    std::array<float32, 1> scores{};
+    set.Select({}, rows, 0, 0, chosen, scores);
+    EXPECT_EQ(chosen[0], 1u);
 }
