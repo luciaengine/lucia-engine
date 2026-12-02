@@ -5,6 +5,7 @@
 
 #include "Assets/TextureAsset.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Utils/TextureUploadHelpers.h"
 
 #if defined(GE_HAVE_KTX)
 #include <ktx.h>
@@ -172,6 +173,64 @@ TEST_F(TextureAssetKtx2Test, MobileFormatsRetainAlphaColorSpaceAndEveryMip)
         }
     }
 }
+
+class MobileBasisGpuUpload : public TextureAssetKtx2Test,
+                             public ::testing::WithParamInterface<TextureGpuTranscodeTarget> {};
+
+TEST_P(MobileBasisGpuUpload, EveryTranscodedMipReachesTheTexture)
+{
+    namespace R = GameEngine::Rendering;
+    R::DeviceDesc deviceDesc{};
+    deviceDesc.preferredAPI = R::GraphicsAPI::Vulkan;
+    deviceDesc.enableSwapchain = false;
+    auto device = R::DeviceFactory::CreateDevice(deviceDesc);
+    if (!device || !device->Initialize(deviceDesc))
+        GTEST_SKIP() << "Headless Vulkan unavailable";
+    const auto format = GetParam() == TextureGpuTranscodeTarget::ASTC4x4
+                             ? R::TextureFormat::ASTC_4x4_SRGB : R::TextureFormat::ETC2_RGBA8_SRGB;
+    if (!device->GetCapabilities().SupportsBlockFormat(format))
+        GTEST_SKIP() << "Adapter does not support this compressed format";
+    TextureAsset::SetGpuTranscodeTarget(GetParam());
+    TextureAsset asset(GUID::Null(), "MobileUpload.ktx2");
+    ASSERT_TRUE(asset.LoadFromData(EncodeTestKtx2(true)));
+    R::TextureDesc desc{};
+    desc.width = asset.GetWidth();
+    desc.height = asset.GetHeight();
+    desc.mipLevels = asset.GetMipmapLevels();
+    desc.format = static_cast<uint32>(format);
+    desc.usage = static_cast<uint32>(R::TextureUsage::ShaderResource | R::TextureUsage::TransferSrc |
+                                     R::TextureUsage::TransferDst);
+    const auto texture = device->CreateTexture(desc);
+    ASSERT_TRUE(texture.IsValid());
+    std::vector<R::TextureMipUploadEntry> levels;
+    for (const auto& mip : asset.GetMipChain())
+        levels.push_back({asset.GetPixelData() + mip.Offset, static_cast<size_t>(mip.Size), mip.Width, mip.Height});
+    ASSERT_TRUE(R::UploadTextureMips(device.get(), texture, levels.data(), desc.mipLevels, format));
+    const auto readback = device->CreateReadbackBuffer(asset.GetDataSize());
+    ASSERT_TRUE(readback.IsValid());
+    auto commands = device->CreateCommandList(R::IDevice::QueueType::Graphics);
+    ASSERT_TRUE(commands);
+    commands->Begin();
+    for (uint32 level = 0; level < desc.mipLevels; ++level)
+    {
+        const auto& mip = asset.GetMipChain()[level];
+        commands->Barrier(R::ResourceBarrier::CreateTextureBarrier(texture, R::ResourceState::ShaderResource,
+                                                                   R::ResourceState::CopySource, level, 1));
+        commands->CopyTextureSubresourceToBuffer(texture, level, 0, readback, mip.Width, mip.Height, 0, 0, mip.Offset);
+    }
+    commands->End();
+    device->ExecuteCommandLists({commands.get()});
+    device->WaitForIdle();
+    const void* mapped = device->MapBuffer(readback);
+    ASSERT_NE(mapped, nullptr);
+    EXPECT_EQ(std::memcmp(mapped, asset.GetPixelData(), asset.GetDataSize()), 0);
+    device->UnmapBuffer(readback);
+    device->DestroyBuffer(readback);
+    device->DestroyTexture(texture);
+}
+
+INSTANTIATE_TEST_SUITE_P(Vulkan, MobileBasisGpuUpload,
+                         ::testing::Values(TextureGpuTranscodeTarget::ASTC4x4, TextureGpuTranscodeTarget::ETC2RGBA8));
 
 TEST_F(TextureAssetKtx2Test, OnlyBlockAlignedBackendsNeedPixelsForAnOddBase)
 {
