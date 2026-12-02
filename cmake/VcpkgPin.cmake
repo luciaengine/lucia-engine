@@ -174,6 +174,53 @@ function(ge_vcpkg_use_shared_downloads_root)
     message(STATUS "vcpkg downloads root: ${root} (shared by every tree on this machine)")
 endfunction()
 
+# The oldest Python that vcpkg's Meson can run on.
+set(GE_VCPKG_MINIMUM_PYTHON "3.10")
+
+# Sets ${versionVar} to the version that ${interpreter} --version reports, or to
+# an empty string when it does not run.
+function(z_ge_python_version versionVar interpreter)
+    execute_process(COMMAND "${interpreter}" --version
+        OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE rc)
+    set(version "")
+    if(rc STREQUAL "0" AND out MATCHES "([0-9]+\\.[0-9]+(\\.[0-9]+)?)")
+        set(version "${CMAKE_MATCH_1}")
+    endif()
+    set(${versionVar} "${version}" PARENT_SCOPE)
+endfunction()
+
+# vcpkg builds its Meson ports with the first python3 on PATH of a macOS or
+# Linux host, and Meson refuses one older than GE_VCPKG_MINIMUM_PYTHON (Xcode's
+# is 3.9). When that python3 is too old, this puts a newer one from
+# ${searchDirs} first on PATH for the configure, through a link in ${shimDir}.
+function(ge_put_vcpkg_python_on_path shimDir searchDirs)
+    if(CMAKE_HOST_WIN32)
+        return()
+    endif()
+    z_ge_python_version(onPath python3)
+    if(onPath AND NOT onPath VERSION_LESS GE_VCPKG_MINIMUM_PYTHON)
+        return()
+    endif()
+    foreach(dir IN LISTS searchDirs)
+        file(GLOB candidates "${dir}/python3" "${dir}/python3.[0-9]*")
+        foreach(candidate IN LISTS candidates)
+            z_ge_python_version(version "${candidate}")
+            if(version AND NOT version VERSION_LESS GE_VCPKG_MINIMUM_PYTHON)
+                file(MAKE_DIRECTORY "${shimDir}")
+                file(CREATE_LINK "${candidate}" "${shimDir}/python3" SYMBOLIC)
+                set(ENV{PATH} "${shimDir}:$ENV{PATH}")
+                message(STATUS "vcpkg ports build with Python ${version} (${candidate}); python3 on PATH is '${onPath}'")
+                return()
+            endif()
+        endforeach()
+    endforeach()
+    message(WARNING
+        "python3 on PATH is '${onPath}', and vcpkg's Meson ports need Python "
+        "${GE_VCPKG_MINIMUM_PYTHON} or newer: a port that is not in the binary cache fails to build.\n"
+        "  Install one and configure again (macOS: brew install python; Linux: the "
+        "distribution's python3 package).")
+endfunction()
+
 # Resolves the tools whose versions enter every port's ABI hash, fetching the
 # pinned version when this machine has not got it yet, and reports what each one
 # resolved to. That report is the whole diagnosis when a configure misses the

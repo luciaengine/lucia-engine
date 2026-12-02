@@ -140,6 +140,10 @@ unset(_GE_TOOLCHAIN_PATH)
 # the second time.
 ge_seed_vcpkg_pinned_tools("${VCPKG_EXECUTABLE_PATH}")
 
+# The manifest install at project() builds Meson ports with the python3 on PATH.
+ge_put_vcpkg_python_on_path("${CMAKE_BINARY_DIR}/vcpkg-python"
+    "/opt/homebrew/bin;/usr/local/bin;$ENV{HOME}/.local/bin")
+
 # MSVC debug-info format must be decided before project(): CMP0141 is read at
 # language initialization, and under OLD /Zi is baked into the default Debug
 # flags where neither this variable nor any preset can reach it. With the
