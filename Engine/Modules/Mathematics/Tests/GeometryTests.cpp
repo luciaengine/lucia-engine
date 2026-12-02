@@ -348,3 +348,65 @@ TEST(GeometryTests, ClosestSegmentParameterProjectsOntoTheSegmentAndClampsToItsE
     EXPECT_FLOAT_EQ(ClosestSegmentParameter({0.0f, 0.0f}, {4.0f, 0.0f}, {9.0f, -1.0f}), 1.0f);
     EXPECT_FLOAT_EQ(ClosestSegmentParameter({1.0f, 1.0f}, {1.0f, 1.0f}, {5.0f, 5.0f}), 0.0f);
 }
+
+TEST(GeometryTests, LargeTriangleContainsItsInteriorInEitherWinding)
+{
+    std::array<Vector2, 3> triangle{{{0, 0}, {1e30f, 1e30f}, {0, 1e30f}}};
+    for (int winding = 0; winding < 2; ++winding)
+    {
+        EXPECT_TRUE(PointInPolygon({2.5e29f, 5e29f}, triangle));
+        EXPECT_FALSE(PointInPolygon({7.5e29f, 5e29f}, triangle));
+        std::swap(triangle[0], triangle[2]);
+    }
+}
+
+TEST(GeometryTests, ThinTriangleKeepsItsSignedArea)
+{
+    const std::array<Vector2, 3> triangle{{{0, 0}, {8192, 8191}, {8193, 8192}}};
+    EXPECT_EQ(GameEngine::Mathematics::PolygonDoubledSignedArea(triangle), 1.0f);
+}
+
+TEST(GeometryTests, ConvexHullKeepsANoncollinearCorner)
+{
+    const std::array<Vector2, 3> triangle{{{0, 0}, {8192, 8191}, {8193, 8192}}};
+    EXPECT_EQ(GameEngine::Mathematics::ConvexHull(triangle).size(), 3u);
+}
+
+TEST(GeometryTests, NearbySegmentsOnTheSameSideDoNotTouch)
+{
+    EXPECT_FALSE(GameEngine::Mathematics::SegmentsIntersect({0, 0}, {8193, 8192}, {8192, 8191}, {8192, 8190}));
+}
+
+TEST(GeometryTests, CrossingLargeSegmentsReturnFiniteFractions)
+{
+    const auto hit = GameEngine::Mathematics::SegmentIntersectionFractions({0, 0}, {1e30f, 1e30f},
+                                                                            {0, 1e30f}, {1e30f, 0});
+    ASSERT_TRUE(hit.has_value());
+    EXPECT_EQ(hit->x, 0.5f);
+    EXPECT_EQ(hit->y, 0.5f);
+}
+
+TEST(GeometryTests, ProjectionWorksOnVeryShortAndVeryLongPlanarSegments)
+{
+    for (const float length : {1e-30f, 1e30f})
+    {
+        const Vector2 sample{length * 0.5f, 1.0f};
+        EXPECT_EQ(GameEngine::Mathematics::ClosestSegmentParameter({}, {length, 0}, sample), 0.5f);
+        EXPECT_EQ(GameEngine::Mathematics::ClosestPointOnSegment(sample, {}, {length, 0}).x, sample.x);
+    }
+}
+
+TEST(GeometryTests, DistanceToSegmentKeepsRepresentableLargeDistances)
+{
+    EXPECT_EQ(GameEngine::Mathematics::DistanceToSegment({0.5f, 1e30f}, {0, 0}, {1, 0}), 1e30f);
+}
+
+TEST(GeometryTests, SegmentBoundsKeepTouchingAndDegenerateCases)
+{
+    using GameEngine::Mathematics::SegmentsIntersect;
+    EXPECT_TRUE(SegmentsIntersect({0, 0}, {2, 0}, {2, 0}, {3, 0}));
+    EXPECT_TRUE(SegmentsIntersect({0, 0}, {2, 0}, {1, 0}, {3, 0}));
+    EXPECT_TRUE(SegmentsIntersect({1, 1}, {1, 1}, {0, 0}, {2, 2}));
+    EXPECT_FALSE(SegmentsIntersect({0, 1}, {0, 1}, {0, 0}, {2, 2}));
+    EXPECT_FALSE(SegmentsIntersect({0, 0}, {0, 0}, {1, 1}, {1, 1}));
+}
