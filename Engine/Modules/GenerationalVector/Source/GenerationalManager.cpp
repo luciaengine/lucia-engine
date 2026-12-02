@@ -1,8 +1,26 @@
 #include "GenerationalVector/GenerationalManager.h"
 
 #include <stdexcept>
+#include <utility>
 
 namespace GenerationalVector {
+
+GenerationalManager::GenerationalManager(GenerationalManager&& other) noexcept
+{
+    *this = std::move(other);
+}
+
+GenerationalManager& GenerationalManager::operator=(GenerationalManager&& other) noexcept
+{
+    if (this != &other)
+    {
+        m_Generations = std::move(other.m_Generations);
+        m_FreeList = std::move(other.m_FreeList);
+        m_NextUnusedIndex = std::exchange(other.m_NextUnusedIndex, 0);
+        m_AliveCount = std::exchange(other.m_AliveCount, 0);
+    }
+    return *this;
+}
 
 Handle GenerationalManager::Create() {
     Handle::IndexType index = AllocateSlot();

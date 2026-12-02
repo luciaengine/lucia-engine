@@ -127,3 +127,29 @@ TEST(GenerationalVectorLifetime, ClearDestroysRecycledSlotElements) {
     EXPECT_EQ(container.Size(), 0u);
     EXPECT_EQ(BalanceCounted::Constructed, BalanceCounted::Destroyed);
 }
+
+TEST(GenerationalVectorLifetime, MoveTransfersSlotsAndLeavesEachSourceReusable) {
+    using Vector = GenerationalVector::GenerationalVector<HeapPayload>;
+    Vector source;
+    const auto live = source.Create(1);
+    const auto freed = source.Create(2);
+    source.Destroy(freed);
+
+    Vector intermediate(std::move(source));
+    EXPECT_TRUE(source.Empty());
+    EXPECT_FALSE(source.IsValid(live));
+    const auto reusedSource = source.Create(3);
+    EXPECT_EQ(source[reusedSource].Values.front(), 3);
+
+    Vector destination;
+    destination.Create(4);
+    destination = std::move(intermediate);
+    EXPECT_TRUE(intermediate.Empty());
+    intermediate.Clear();
+    const auto reusedIntermediate = intermediate.Create(5);
+    EXPECT_EQ(intermediate[reusedIntermediate].Values.front(), 5);
+    EXPECT_EQ(destination[live].Values.front(), 1);
+    const auto recycled = destination.Create(6);
+    EXPECT_EQ(recycled.Index(), freed.Index());
+    EXPECT_GT(recycled.Generation(), freed.Generation());
+}
