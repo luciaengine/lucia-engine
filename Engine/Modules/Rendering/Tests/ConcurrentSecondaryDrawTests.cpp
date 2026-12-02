@@ -44,6 +44,31 @@ void main() {
     return device.CreatePipeline(description);
 }
 
+void RecordStrip(IDevice& device, std::unique_ptr<CommandList>& commands, PipelineHandle pipeline,
+                 BufferHandle indexBuffer, uint32_t index)
+{
+    commands = device.CreateSecondaryCommandList(IDevice::QueueType::Graphics);
+    ASSERT_TRUE(commands);
+    CommandList::SecondaryBeginInfo inheritance{};
+    inheritance.colorAttachmentCount = 1;
+    inheritance.colorFormats[0] = kFormat;
+    commands->BeginSecondary(inheritance);
+    commands->SetPipeline(pipeline);
+    commands->SetViewport(0, 0, kWidth, kHeight);
+    commands->SetScissor(index * kStripWidth, 0, kStripWidth, kHeight);
+    commands->SetPushConstants(index);
+    if (index == 0)
+        commands->Draw(3);
+    else if (index == 1)
+        commands->Draw(3, 1, 0, 0);
+    else
+    {
+        commands->SetIndexBuffer(indexBuffer);
+        commands->DrawIndexed(3, 1, 0, 0, 0);
+    }
+    commands->End();
+}
+
 TEST(ConcurrentSecondaryDraws, EveryWorkerStripSurvivesPrimarySubmission)
 {
     DeviceDesc description{};
@@ -76,27 +101,7 @@ TEST(ConcurrentSecondaryDraws, EveryWorkerStripSurvivesPrimarySubmission)
     JobSystem::WorkStealingThreadPool workers(kStripCount);
     std::array<std::unique_ptr<CommandList>, kStripCount> segments;
     auto record = [&device, &segments, pipeline, indexBuffer](size_t index) {
-        auto& commands = segments[index];
-        commands = device->CreateSecondaryCommandList(IDevice::QueueType::Graphics);
-        ASSERT_TRUE(commands);
-        CommandList::SecondaryBeginInfo inheritance{};
-        inheritance.colorAttachmentCount = 1;
-        inheritance.colorFormats[0] = kFormat;
-        commands->BeginSecondary(inheritance);
-        commands->SetPipeline(pipeline);
-        commands->SetViewport(0, 0, kWidth, kHeight);
-        commands->SetScissor(static_cast<uint32_t>(index) * kStripWidth, 0, kStripWidth, kHeight);
-        commands->SetPushConstants(static_cast<uint32_t>(index));
-        if (index == 0)
-            commands->Draw(3);
-        else if (index == 1)
-            commands->Draw(3, 1, 0, 0);
-        else
-        {
-            commands->SetIndexBuffer(indexBuffer);
-            commands->DrawIndexed(3, 1, 0, 0, 0);
-        }
-        commands->End();
+        RecordStrip(*device, segments[index], pipeline, indexBuffer, static_cast<uint32_t>(index));
     };
     ASSERT_TRUE(JobSystem::ParallelFor(&workers, segments.size(), record));
     std::array<CommandList*, kStripCount> ordered;
