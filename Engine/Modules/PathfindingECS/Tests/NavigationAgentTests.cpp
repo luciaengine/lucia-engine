@@ -107,7 +107,7 @@ protected:
     }
 
     // Orders `count` agents standing 1.2 m apart in rows of up to 10 on a baked mesh to one point,
-    // walks them for 1,200 frames at 1/60 s, and counts those that read Arrived.
+    // walks them for kGroupWalkFrames frames at 1/60 s, and counts those that read Arrived.
     int ArrivedOfAGroupOrderedToOnePoint(int count)
     {
         CreateMeshSurface(16.0f);
@@ -122,7 +122,10 @@ protected:
         }
         for (auto& agent : agents)
             EXPECT_TRUE(Navigation::SetDestination(*world, agent.GetHandle(), {6.0f, 0.0f, 0.0f}));
-        Walk(1200);
+        // 30 seconds. The last of forty agents joins the pile after about 21 seconds: it walks
+        // around the agents that stand there, and how long that takes differs by platform.
+        constexpr uint32 kGroupWalkFrames = 1800;
+        Walk(kGroupWalkFrames);
         int arrived = 0;
         for (auto& agent : agents)
             if (Navigation::GetStatus(*world, agent.GetHandle()).State == AgentState::Arrived)

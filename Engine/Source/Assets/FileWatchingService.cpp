@@ -602,8 +602,8 @@ FileWatchingService::DirectoryWatcher* FileWatchingService::GetOrCreateWatcher(
 
     const std::string key = NormalizeWatcherKey(directory);
 
-    // 1) Exact-match reuse — same directory, same OS watcher.
-    if (auto it = m_Watchers.find(key); it != m_Watchers.end()) {
+    // 1) Reuse a watcher that already covers the requested depth.
+    if (auto it = m_Watchers.find(key); it != m_Watchers.end() && (!recursive || it->second->Recursive)) {
         outOwnerKey = it->first;
         return it->second.get();
     }
@@ -624,16 +624,14 @@ FileWatchingService::DirectoryWatcher* FileWatchingService::GetOrCreateWatcher(
         }
     }
 
-    // 3) Consolidation — if the new subscription is recursive, any existing
-    //    watchers strictly under this directory become redundant: their
-    //    subscriptions move to the new wider watcher and the absorbed
-    //    watchers are handed to the caller, which parks them (see
-    //    CollectWatchersToStop).
+    // 3) A recursive watcher subsumes a non-recursive watcher at its root
+    //    and every watcher below it. Their subscriptions move to the new
+    //    watcher, and the caller parks the old ones with CollectWatchersToStop.
     std::vector<std::string> toAbsorb;
     if (recursive) {
         for (auto& [existingKey, w] : m_Watchers) {
             const std::filesystem::path existingAbs = MakeAbsoluteLexical(w->Directory);
-            if (IsStrictAncestor(newAbs, existingAbs)) {
+            if (existingKey == key || IsStrictAncestor(newAbs, existingAbs)) {
                 toAbsorb.push_back(existingKey);
             }
         }

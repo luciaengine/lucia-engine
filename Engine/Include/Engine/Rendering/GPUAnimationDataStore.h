@@ -108,7 +108,7 @@ public:
 
     // Call once per frame before any AnimationSystem::Update runs.
     // frameIndex is a device-frame change token, not a ring-slot selector.
-    void BeginFrame(uint32_t frameIndex);
+    void BeginFrame(uint32_t frameToken);
 
     /// Returns a GPU header index, or kNotUploaded for missing topology or kernel overflow.
     /// Uploads are serialized across animation waves and main-thread previews.

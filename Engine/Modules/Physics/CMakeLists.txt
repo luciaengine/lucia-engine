@@ -47,7 +47,7 @@ endif()
 if(GE_PHYSICS_BACKEND_JOLT)
     # JoltPhysicsBackend.cpp includes <Jolt/Jolt.h> unconditionally, so only
     # compile it when Jolt is present.
-    target_sources(Physics PRIVATE Source/Backend/JoltPhysicsBackend.cpp)
+    target_sources(Physics PRIVATE Source/Backend/JoltPhysicsBackend.cpp Source/Backend/HeightFieldRing.cpp)
     if(TARGET Jolt::Jolt)
         target_link_libraries(Physics PRIVATE Jolt::Jolt)
     elseif(TARGET Jolt)

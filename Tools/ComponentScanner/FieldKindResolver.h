@@ -4,6 +4,7 @@
 #include "ReflectedModel.h"
 
 #include <map>
+#include <optional>
 #include <string>
 
 namespace GameEngine::ComponentScanner
@@ -16,6 +17,7 @@ struct ResolvedKind
     FieldKind Kind = FieldKind::Unknown;
     const EnumDecl* Enum = nullptr;
     std::string TypeName;
+    std::optional<std::string> ElementCount = std::nullopt;
 };
 
 // Resolves a reflected field's C++ type text to the FieldKind its registration gets from
@@ -29,7 +31,7 @@ struct ResolvedKind
 //                    the engine's scalar aliases (Types/Types.h, Types/StringId.h)
 //   - arrays      -> the element's kind; a plain char array is String
 //   - composites  -> the types that carry a FieldTypeTraits specialization (ColorLinear,
-//                    EntityHandle, the Mathematics vectors and quaternion, AssetRef)
+//                    EntityHandle, Mathematics types, AssetRef)
 //   - otherwise   -> Unknown
 namespace FieldKindResolver
 {

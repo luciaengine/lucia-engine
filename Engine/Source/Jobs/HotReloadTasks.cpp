@@ -1246,7 +1246,7 @@ class CompileServerCompiler : public Jobs::ICompiler
                     // skipping above already prevents us from recursing into bin/obj trees
                     // that belong to MSBuild outputs.
                     if (fileName == "AssemblyInfo.cs" ||
-                        (fileName.size() >= 4 && fileName.rfind(".g.cs") == fileName.size() - 4) ||
+                        fileName.ends_with(".g.cs") ||
                         pstr.find(".NETCoreApp,Version=") != std::string::npos ||
                         pstr.find("/obj/") != std::string::npos)
                     {

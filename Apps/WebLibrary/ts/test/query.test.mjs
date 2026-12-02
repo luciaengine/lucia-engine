@@ -5,7 +5,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Light, MeshRenderer, Transform } from '../dist/src/components.js';
-import { startEngine } from '../dist/test/harness.js';
+import { createEngine } from '../dist/src/engine.js';
+import { FakeHost, fakeCanvas, startEngine } from '../dist/test/harness.js';
+import { StubAbi } from '../dist/test/stub-abi.js';
 
 test('a query visits every entity with its components once, across chunks', async () => {
     const { abi, engine } = await startEngine();
@@ -32,18 +34,40 @@ test('a written column changes the entities; a read column is a copy', async () 
     const lamps = Array.from({ length: 4 }, () => engine.scene.create());
     lamps.forEach((lamp) => lamp.set(Light, { intensity: 2 }));
     engine.scene.query([Light], { write: [Transform] }).forEachChunk((chunk) => {
-        const matrix = chunk.floats(Transform, 'matrix');
+        const basis = chunk.floats(Transform, 'basis');
         const intensity = chunk.floats(Light, 'intensity');
         for (let i = 0; i < chunk.count; ++i) {
-            matrix.values[matrix.offset + i * matrix.stride + 12] = 10 + chunk.entity(i).id;
+            basis.values[basis.offset + i * basis.stride] = 10 + chunk.entity(i).id;
             intensity.values[intensity.offset + i * intensity.stride] = 99;
         }
     });
     for (const lamp of lamps) {
-        assert.equal(abi.floats(lamp.id, 'Transform', 'matrix')[12], 10 + lamp.id, 'the write did not land');
-        assert.equal(lamp.transform.position.x, 10 + lamp.id);
+        assert.equal(abi.floats(lamp.id, 'Transform', 'Basis')[0], 10 + lamp.id, 'the write did not land');
+        assert.equal(lamp.transform.scale.x, 10 + lamp.id);
         assert.equal(lamp.get(Light).intensity, 2, 'a read column was written through');
     }
+});
+
+test('a read-only float field can be read but cannot be exposed as a write column', async () => {
+    const abi = new StubAbi();
+    const reflection = JSON.parse(abi.reflectionJson());
+    const transform = reflection.components.find((component) => component.name === 'Transform');
+    transform.fields.find((field) => field.name === 'Basis').readOnly = true;
+    abi.reflectionJson = () => JSON.stringify(reflection);
+    const engine = await createEngine({ canvas: fakeCanvas() }, new FakeHost(), async () => abi,
+        { version: '0.1.0', fingerprint: null });
+    engine.scene.create();
+
+    let read = false;
+    engine.scene.query([Transform]).forEachChunk((chunk) => {
+        const { values, offset } = chunk.floats(Transform, 'basis');
+        assert.equal(values[offset], 1);
+        read = true;
+    });
+    assert.ok(read);
+    assert.throws(() => engine.scene.query([], { write: [Transform] }).forEachChunk((chunk) => {
+        chunk.floats(Transform, 'basis');
+    }), { code: 'InvalidArgument', message: /cannot write Transform.basis/ });
 });
 
 test('a callback that throws ends the query in the engine, and misuse names the fix', async () => {

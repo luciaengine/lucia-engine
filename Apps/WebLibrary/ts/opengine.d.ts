@@ -92,7 +92,7 @@ export interface QuaternionView {
 
 /**
  * The entity's Transform, local to its parent (world space for a root entity). Each
- * property reads the engine's matrix on access; nothing is cached.
+ * property reads the engine's live Transform fields.
  */
 export interface TransformView {
     /** Meters. */
@@ -279,7 +279,7 @@ export interface QueryChunk {
      * `k` of entity `i` is `values[offset + i * stride + k]`. For a component the query writes,
      * `values` is the engine's own memory, and assigning to it changes the entities. For a
      * component it reads, `values` is a copy. Valid until the callback returns or calls into the
-     * engine. The field must hold floats (`Float`, `Vec2`, `Vec3`, `Vec4`, `Quat`, `Color`, `Mat4`;
+     * engine. Read-only fields require a read component. The field must hold floats (`Float`, `Vec2`, `Vec3`, `Vec4`, `Quat`, `Color`, `Mat4`;
      * a `Mat4` is column-major).
      */
     floats(component: ComponentType, field: string): FloatColumn;

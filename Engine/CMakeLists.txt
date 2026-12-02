@@ -1863,6 +1863,7 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     add_test(NAME EngineApplicationTickTests COMMAND $<TARGET_FILE:EngineApplicationTickTests>)
     if(TARGET GameEngine.Native)
         add_executable(EngineApplicationExitTests Tests/ApplicationExitTests.cpp)
+        target_include_directories(EngineApplicationExitTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests)
         target_link_libraries(EngineApplicationExitTests PRIVATE Engine GameEngine.Native GTest::gtest GTest::gtest_main)
         set_target_properties(EngineApplicationExitTests PROPERTIES
             CXX_STANDARD 20
@@ -2173,7 +2174,9 @@ endif()
                 # Loads "Shaders/<name>.shaderpkg"; the edge resolves at generate time.
                 add_dependencies(${target_name} CompileShaderPkgs)
                 if(NOT GE_RENDER_TEST_OPT_IN)
-                    add_test(NAME ${target_name} COMMAND $<TARGET_FILE:${target_name}>)
+                    # The suites read "Shaders/..." relative to the build root.
+                    add_test(NAME ${target_name} COMMAND $<TARGET_FILE:${target_name}>
+                        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
                 endif()
             endfunction()
 
@@ -3453,8 +3456,8 @@ endif()
 	    add_test(NAME HumanoidRetargetSystemTests COMMAND $<TARGET_FILE:HumanoidRetargetSystemTests>)
 
 	    # Engine tests: Phase 8 crowd benchmark + perf gate. Drives 100 + 500
-	    # retargeted characters through the CPU fallback and gates against a
-	    # baseline JSON in Engine/Tests/Baselines/Retarget/. CPU-only by
+	    # retargeted characters through the CPU fallback. Its timing gate runs in
+	    # Release against the baseline file GE_RETARGET_BASELINE names. CPU-only by
 	    # design; GPU integration adds GPU-time columns when wired.
 	    add_executable(HumanoidRetargetCrowdBench
 	        Tests/HumanoidRetargetCrowdBench.cpp
@@ -3463,11 +3466,6 @@ endif()
 	    target_link_libraries(HumanoidRetargetCrowdBench PRIVATE
 	        Engine GameEngine.Native
 	        GTest::gtest GTest::gtest_main)
-	    # Dev-only: the bench WRITES committed baselines back into the source
-	    # tree (Engine/Tests/Baselines/Retarget). Self-declaring name; the
-	    # bench falls back to <cwd>/Baselines when built without a source tree.
-	    target_compile_definitions(HumanoidRetargetCrowdBench PRIVATE
-	        GE_DEV_SOURCE_TREE_DIR="${CMAKE_SOURCE_DIR}")
 	    set_target_properties(HumanoidRetargetCrowdBench PROPERTIES
 	        CXX_STANDARD 20
 	        CXX_STANDARD_REQUIRED ON

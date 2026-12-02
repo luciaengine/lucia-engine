@@ -2263,6 +2263,8 @@ class IDevice
     uint32_t GetFrameRingDepth() const { return FrameRingDepth(GetFramesInFlight()); }
     // Current frame slot index in [0, GetFramesInFlight()) when applicable (default 0).
     virtual uint32_t GetFrameIndex() const { return 0u; }
+    /// Changes on every device frame advance, including when a pacing slot repeats.
+    virtual uint32_t GetFrameAdvanceToken() const { return GetFrameIndex(); }
     // Multi-window frame slot index for a specific presentation target.
     // Single-target backends can forward to GetFrameIndex().
     virtual uint32_t GetFrameIndexForWindowTarget(WindowTargetHandle target) const

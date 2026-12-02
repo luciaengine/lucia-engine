@@ -76,6 +76,27 @@ TEST(GenerationalVectorBasicTest, HandleReuse) {
     EXPECT_TRUE(container.IsValid(handle2));
 }
 
+TEST(GenerationalVectorBasicTest, ClearKeepsOlderHandlesInvalidAfterReusingSlots) {
+    GenerationalVector::GenerationalVector<int> container;
+    const auto first = container.Create(1);
+    const auto destroyed = container.Create(2);
+    container.Destroy(destroyed);
+    const auto recycled = container.Create(3);
+
+    container.Clear();
+    ASSERT_TRUE(container.Empty());
+
+    const auto nextFirst = container.Create(4);
+    const auto nextSecond = container.Create(5);
+    EXPECT_EQ(nextFirst.Index(), first.Index());
+    EXPECT_EQ(nextSecond.Index(), recycled.Index());
+    EXPECT_FALSE(container.IsValid(first));
+    EXPECT_FALSE(container.IsValid(destroyed));
+    EXPECT_FALSE(container.IsValid(recycled));
+    EXPECT_EQ(container[nextFirst], 4);
+    EXPECT_EQ(container[nextSecond], 5);
+}
+
 namespace {
 
 struct TestData {

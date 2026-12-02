@@ -1990,7 +1990,8 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     # .shaderpkg, and the .spv target GameEngineRendering already pulls in does
     # not produce one.
     add_dependencies(RenderGraphTests CompileShaderPkgs)
-    add_test(NAME RenderGraphTests COMMAND RenderGraphTests)
+    # The copy pipeline tests read "Shaders/copy.shaderpkg" relative to the build root.
+    add_test(NAME RenderGraphTests COMMAND RenderGraphTests WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
     # Queue-family selection policy: pure table tests, no device required.
     add_executable(VulkanQueueFamilySelectionTests Tests/VulkanQueueFamilySelectionTests.cpp)

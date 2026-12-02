@@ -413,15 +413,16 @@ TEST_F(GameViewPointerDeliveryTests, ReconcileReresolvesTheViewportAndLayoutPass
 
 TEST_F(GameViewPointerDeliveryTests, ReconcileKeepingTheViewportDoesNotWireItTwice)
 {
-    int forwards = 0;
-    Panel->SetPointerCallbacks([&](bool, float, float, int) { ++forwards; }, {});
+    // Shared with the callback: TearDown delivers one more pointer leave after this body returns.
+    const auto forwards = std::make_shared<int>(0);
+    Panel->SetPointerCallbacks([forwards](bool, float, float, int) { ++*forwards; }, {});
     Editor.GetDispatcher()->Drain();
 
     AnnounceReconcile();
     ASSERT_EQ(Panel->GetViewportElement(), Viewport) << "the reconcile kept the viewport, so it must stay resolved";
-    forwards = 0;
+    *forwards = 0;
     Send(kEventMouseMove);
-    EXPECT_EQ(forwards, 1) << "the preserved viewport was wired again and forwards each event twice";
+    EXPECT_EQ(*forwards, 1) << "the preserved viewport was wired again and forwards each event twice";
 }
 
 TEST_F(GameViewPointerDeliveryTests, RebindingSinkCancelsOldHostAndDoesNotReplayQueuedPress)

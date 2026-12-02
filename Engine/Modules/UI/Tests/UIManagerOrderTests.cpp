@@ -1761,6 +1761,38 @@ TEST(UIManagerDockingIntegrationTests, DockedPanelsReceiveOwnerManager)
     EXPECT_EQ(tfRaw->GetOwnerManager(), &ui);
 }
 
+TEST(UIManagerDockingIntegrationTests, SavedTabsStayHiddenUntilTheirPanelsRegister)
+{
+    UIElement availablePanel;
+    UIElement latePanel;
+    DockingManager docking;
+    docking.RegisterPanel("Available", &availablePanel);
+    auto layout = DockNode::MakeLeaf();
+    layout->AddTab("Available");
+    layout->AddTab("Late");
+    ASSERT_TRUE(layout->ActivateTab("Late"));
+    docking.SetRoot(std::move(layout));
+
+    DockspaceElement dock;
+    dock.BindModel(&docking);
+    dock.RebuildFromModel();
+
+    EXPECT_EQ(dock.FindById("tab:Late"_sid), nullptr);
+    EXPECT_EQ(dock.FindById("mount:Late"_sid), nullptr);
+    ASSERT_NE(dock.FindById("tab:Available"_sid), nullptr);
+    EXPECT_TRUE(dock.FindById("tab:Available"_sid)->HasClass("active"));
+    EXPECT_NE(dock.FindById("mount:Available"_sid), nullptr);
+    EXPECT_EQ(docking.GetRoot()->GetActivePanelId(), "Late");
+
+    docking.RegisterPanel("Late", &latePanel);
+    dock.RebuildFromModel();
+
+    ASSERT_NE(dock.FindById("tab:Late"_sid), nullptr);
+    EXPECT_TRUE(dock.FindById("tab:Late"_sid)->HasClass("active"));
+    EXPECT_NE(dock.FindById("mount:Late"_sid), nullptr);
+    EXPECT_EQ(dock.FindById("mount:Available"_sid), nullptr);
+}
+
 // Every dockspace that requests a rebuild rebuilds in the same Update.
 TEST(UIManagerDockingIntegrationTests, EveryRequestingDockspaceRebuildsInOneUpdate)
 {

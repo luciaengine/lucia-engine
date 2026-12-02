@@ -1,13 +1,13 @@
 #pragma once
 
-// FrameBufferAllocator: double-buffered per-frame linear allocator for
+// FrameBufferAllocator: per-frame linear allocator for
 // CPU-written GPU buffers (SSBOs, UBOs, instance indirection, etc.).
 //
 // Design:
 //   - Owns N BufferRings and advances a cursor through them, one ring per
 //     device frame. N is a RING DEPTH the caller sizes from its write phase and
 //     its readers, not the device's pacing — see BeginFrame for the rule.
-//   - BeginFrame(deviceFrameIndex) steps the cursor. The argument is a CHANGE
+//   - BeginFrame(deviceFrameToken) steps the cursor. The argument is a CHANGE
 //     TOKEN, not a ring selector — see BeginFrame.
 //   - Suballocations within the current frame's ring are contiguous and aligned.
 //   - The returned (BufferHandle, offset, size) triple is used for descriptor binding.
@@ -20,7 +20,7 @@
 // Usage:
 //   allocator.Initialize(device, capacity, usage, slotCount);
 //   // Each frame:
-//   allocator.BeginFrame(device->GetFrameIndex());
+//   allocator.BeginFrame(device->GetFrameAdvanceToken());
 //   auto alloc = allocator.Allocate(dataSize);
 //   memcpy(alloc.ptr, data, dataSize);
 //   // Bind alloc.buffer + alloc.offset in descriptor
@@ -79,7 +79,7 @@ class FrameBufferAllocator
         , m_SlotCount(other.m_SlotCount)
         , m_CurrentSlot(other.m_CurrentSlot)
         , m_PreviousSlot(other.m_PreviousSlot)
-        , m_LastDeviceFrameIndex(other.m_LastDeviceFrameIndex)
+        , m_LastDeviceFrameToken(other.m_LastDeviceFrameToken)
         , m_HasCurrentSlot(other.m_HasCurrentSlot)
         , m_HasPreviousSlot(other.m_HasPreviousSlot)
         , m_Initialized(other.m_Initialized)
@@ -102,7 +102,7 @@ class FrameBufferAllocator
             m_SlotCount = other.m_SlotCount;
             m_CurrentSlot = other.m_CurrentSlot;
             m_PreviousSlot = other.m_PreviousSlot;
-            m_LastDeviceFrameIndex = other.m_LastDeviceFrameIndex;
+            m_LastDeviceFrameToken = other.m_LastDeviceFrameToken;
             m_HasCurrentSlot = other.m_HasCurrentSlot;
             m_HasPreviousSlot = other.m_HasPreviousSlot;
             m_Initialized = other.m_Initialized;
@@ -159,7 +159,7 @@ class FrameBufferAllocator
         m_Initialized = true;
         m_CurrentSlot = 0;
         m_PreviousSlot = 0;
-        m_LastDeviceFrameIndex = 0;
+        m_LastDeviceFrameToken = 0;
         m_HasCurrentSlot = false;
         m_HasPreviousSlot = false;
         return true;
@@ -225,13 +225,9 @@ class FrameBufferAllocator
     // recreating this slot's BufferRing — safe because at BeginFrame the GPU has
     // finished its work on this slot from N frames ago.
     //
-    // `deviceFrameIndex` is a CHANGE TOKEN, never a ring index. Backends report
-    // a frame slot in [0, devicePacing) — VulkanDevice::GetFrameIndex() wraps at
-    // MAX_FRAMES_IN_FLIGHT — so using its VALUE to select a ring would cap the
-    // effective rotation at the device's pacing and leave every ring beyond it
-    // unreachable, silently deleting the margin a deeper ring pays for.
-    // Only the fact that it CHANGED is used: it changes exactly when the device
-    // advances a frame, which is what the rule below is stated in.
+    // Use GetFrameAdvanceToken to distinguish device frame advances when the
+    // pacing slot wraps. Rotate once per observed advance, independent of how
+    // many presents occurred between calls.
     //
     // HOW DEEP THE RING MUST BE. IDevice::BeginFrame waits the fences of the slot
     // it is about to use, so after tick N's BeginFrame every tick through
@@ -246,7 +242,7 @@ class FrameBufferAllocator
     // The update phase costs exactly one extra slot. Sizing an update-phase ring at
     // devicePacing hands the CPU a slot a frame in flight is still reading, which is
     // silent corruption, not a stall.
-    void BeginFrame(uint32_t deviceFrameIndex)
+    void BeginFrame(uint32_t deviceFrameToken)
     {
         assert(m_Initialized);
         // Previous slot is tracked, not derived from index arithmetic: a caller
@@ -258,10 +254,10 @@ class FrameBufferAllocator
             m_HasPreviousSlot = true;
             // Same token means the device did not advance, so this frame writes
             // over the ring it already owns rather than claiming the next one.
-            if (deviceFrameIndex != m_LastDeviceFrameIndex)
+            if (deviceFrameToken != m_LastDeviceFrameToken)
                 m_CurrentSlot = (m_CurrentSlot + 1) % m_SlotCount;
         }
-        m_LastDeviceFrameIndex = deviceFrameIndex;
+        m_LastDeviceFrameToken = deviceFrameToken;
         m_HasCurrentSlot = true;
         // The ring about to be reset cannot also serve as "previous": either the
         // device did not advance, or there is only one ring to go round.
@@ -484,7 +480,7 @@ class FrameBufferAllocator
     uint32_t m_CurrentSlot = 0;
     uint32_t m_PreviousSlot = 0;
     // Last token BeginFrame was called with, to detect device frame advances.
-    uint32_t m_LastDeviceFrameIndex = 0;
+    uint32_t m_LastDeviceFrameToken = 0;
     bool m_HasCurrentSlot = false;  // false until the first BeginFrame
     bool m_HasPreviousSlot = false; // false until the second BeginFrame
     bool m_Initialized = false;

@@ -37,7 +37,7 @@
 # pinned tools into it makes that resolution identical everywhere, and costs a
 # download once per machine instead of once per tree.
 
-set(GE_VCPKG_COMMIT "a4f7741c53c97354fc43222fea17955c657dd549")
+set(GE_VCPKG_COMMIT "11bfbc66fc5fe53d5ce651a6dfaa8554d77d2f75")
 
 # Reports whether ${cloneDir} is checked out at GE_VCPKG_COMMIT. Runs on every
 # configure, including the ones that provision nothing.
@@ -91,41 +91,58 @@ function(ge_check_vcpkg_clone_pin cloneDir)
         "  machine, including this one, still has to be moved by the line above.")
 endfunction()
 
-# Checks GE_VCPKG_COMMIT out in a checkout this configure has just created.
-# Fatal on failure: a fresh checkout on the wrong commit has nothing worth
-# keeping, and every port behind it would compile from source.
-function(ge_vcpkg_checkout_pin cloneDir)
-    z_ge_vcpkg_checkout_commit(rc err "${cloneDir}")
-    if(NOT rc EQUAL 0)
-        # A checkout that does not contain the pin — a filtered or shallow
-        # clone, or a pin that is not an ancestor of the default branch — can
-        # still ask the remote for that one commit by name.
-        execute_process(COMMAND git -C "${cloneDir}" fetch --quiet origin "${GE_VCPKG_COMMIT}"
-            RESULT_VARIABLE fetchRc ERROR_QUIET)
-        if(fetchRc EQUAL 0)
-            z_ge_vcpkg_checkout_commit(rc err "${cloneDir}")
+# Creates ${cloneDir} as a checkout of ${repository} at GE_VCPKG_COMMIT with
+# that one commit and no history. The checkout is made beside ${cloneDir} and
+# renamed into place when it is complete, so a failure leaves no ${cloneDir}.
+function(ge_vcpkg_clone_pin cloneDir repository)
+    message(STATUS "Fetching vcpkg at the pinned commit ${GE_VCPKG_COMMIT} (depth 1)...")
+    string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef nonce)
+    set(stagingDir "${cloneDir}.fetch-${nonce}")
+
+    execute_process(COMMAND git init --quiet "${stagingDir}"
+        RESULT_VARIABLE rc ERROR_VARIABLE err)
+    if(rc STREQUAL "0")
+        execute_process(COMMAND git -C "${stagingDir}" remote add origin "${repository}"
+            RESULT_VARIABLE rc ERROR_VARIABLE err)
+    endif()
+    if(rc STREQUAL "0")
+        execute_process(COMMAND git -C "${stagingDir}" fetch --depth=1 --no-tags origin "${GE_VCPKG_COMMIT}"
+            RESULT_VARIABLE rc)
+        if(NOT rc STREQUAL "0")
+            set(err "git fetch exited with ${rc}; see its output above.")
         endif()
     endif()
-    if(NOT rc EQUAL 0)
+    if(rc STREQUAL "0")
+        execute_process(COMMAND git -C "${stagingDir}" checkout --quiet --detach "${GE_VCPKG_COMMIT}"
+            RESULT_VARIABLE rc ERROR_VARIABLE err)
+    endif()
+    if(rc STREQUAL "0")
+        if(EXISTS "${cloneDir}")
+            set(rc 1)
+            set(err "The destination already exists.")
+        else()
+            file(RENAME "${stagingDir}" "${cloneDir}" RESULT rc)
+            set(err "${rc}")
+        endif()
+    endif()
+    if(NOT rc STREQUAL "0")
+        file(REMOVE_RECURSE "${stagingDir}")
+        if(err STREQUAL "")
+            set(err "git: ${rc}")
+        endif()
         message(FATAL_ERROR
-            "vcpkg was cloned into ${cloneDir} but could not be checked out at the pinned "
-            "commit ${GE_VCPKG_COMMIT} (cmake/VcpkgPin.cmake).\n"
-            "  Git error:\n"
-            "    ${err}\n"
-            "  Every port's ABI hash covers the checkout, so continuing on another commit "
-            "would compile every port from source instead of restoring it from the binary "
-            "cache.\n"
-            "  Run this by hand to see the full output, then re-run cmake:\n"
-            "    git -C ${cloneDir} fetch origin ${GE_VCPKG_COMMIT} && git -C ${cloneDir} checkout --detach ${GE_VCPKG_COMMIT}")
+            "Could not provision vcpkg into ${cloneDir} at the pinned commit "
+            "${GE_VCPKG_COMMIT} (cmake/VcpkgPin.cmake).\n"
+            "  ${err}\n"
+            "  Ensure git is on PATH and ${repository} is reachable, then retry.\n"
+            "  To provision manually, run:\n"
+            "    git init \"${cloneDir}\"\n"
+            "    git -C \"${cloneDir}\" remote add origin \"${repository}\"\n"
+            "    git -C \"${cloneDir}\" fetch --depth=1 --no-tags origin ${GE_VCPKG_COMMIT}\n"
+            "    git -C \"${cloneDir}\" checkout --detach ${GE_VCPKG_COMMIT}\n"
+            "  Or point VCPKG_ROOT at an existing checkout and use a non-local preset.")
     endif()
     message(STATUS "vcpkg checked out at the pinned commit ${GE_VCPKG_COMMIT}")
-endfunction()
-
-function(z_ge_vcpkg_checkout_commit rcVar errVar cloneDir)
-    execute_process(COMMAND git -C "${cloneDir}" checkout --quiet --detach "${GE_VCPKG_COMMIT}"
-        RESULT_VARIABLE rc ERROR_VARIABLE err)
-    set(${rcVar} "${rc}" PARENT_SCOPE)
-    set(${errVar} "${err}" PARENT_SCOPE)
 endfunction()
 
 # Points vcpkg's downloads root at a per-user directory every tree on the
@@ -172,6 +189,53 @@ function(ge_vcpkg_use_shared_downloads_root)
     file(MAKE_DIRECTORY "${root}")
     set(ENV{VCPKG_DOWNLOADS} "${root}")
     message(STATUS "vcpkg downloads root: ${root} (shared by every tree on this machine)")
+endfunction()
+
+# The oldest Python that vcpkg's Meson can run on.
+set(GE_VCPKG_MINIMUM_PYTHON "3.10")
+
+# Sets ${versionVar} to the version that ${interpreter} --version reports, or to
+# an empty string when it does not run.
+function(z_ge_python_version versionVar interpreter)
+    execute_process(COMMAND "${interpreter}" --version
+        OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE rc)
+    set(version "")
+    if(rc STREQUAL "0" AND out MATCHES "([0-9]+\\.[0-9]+(\\.[0-9]+)?)")
+        set(version "${CMAKE_MATCH_1}")
+    endif()
+    set(${versionVar} "${version}" PARENT_SCOPE)
+endfunction()
+
+# vcpkg builds its Meson ports with the first python3 on PATH of a macOS or
+# Linux host, and Meson refuses one older than GE_VCPKG_MINIMUM_PYTHON (Xcode's
+# is 3.9). When that python3 is too old, this puts a newer one from
+# ${searchDirs} first on PATH for the configure, through a link in ${shimDir}.
+function(ge_put_vcpkg_python_on_path shimDir searchDirs)
+    if(CMAKE_HOST_WIN32)
+        return()
+    endif()
+    z_ge_python_version(onPath python3)
+    if(onPath AND NOT onPath VERSION_LESS GE_VCPKG_MINIMUM_PYTHON)
+        return()
+    endif()
+    foreach(dir IN LISTS searchDirs)
+        file(GLOB candidates "${dir}/python3" "${dir}/python3.[0-9]*")
+        foreach(candidate IN LISTS candidates)
+            z_ge_python_version(version "${candidate}")
+            if(version AND NOT version VERSION_LESS GE_VCPKG_MINIMUM_PYTHON)
+                file(MAKE_DIRECTORY "${shimDir}")
+                file(CREATE_LINK "${candidate}" "${shimDir}/python3" SYMBOLIC)
+                set(ENV{PATH} "${shimDir}:$ENV{PATH}")
+                message(STATUS "vcpkg ports build with Python ${version} (${candidate}); python3 on PATH is '${onPath}'")
+                return()
+            endif()
+        endforeach()
+    endforeach()
+    message(WARNING
+        "python3 on PATH is '${onPath}', and vcpkg's Meson ports need Python "
+        "${GE_VCPKG_MINIMUM_PYTHON} or newer: a port that is not in the binary cache fails to build.\n"
+        "  Install one and configure again (macOS: brew install python; Linux: the "
+        "distribution's python3 package).")
 endfunction()
 
 # Resolves the tools whose versions enter every port's ABI hash, fetching the

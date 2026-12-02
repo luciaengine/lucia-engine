@@ -2,7 +2,7 @@
 // wrap, full/empty boundary conditions, reuse after drain. Pins the ring
 // contract so index-arithmetic changes (e.g. modulo -> pow2 mask) are gated.
 #include <gtest/gtest.h>
-#include "ECS/Entity.h"
+#include "ECS/ECSTemplates.h"
 
 using namespace GameEngine::ECS;
 
@@ -77,4 +77,20 @@ TEST(CommandBufferRing, NonPowerOfTwoCapacityRoundsUp) {
         ++pushed;
     }
     EXPECT_EQ(pushed, 127u);
+}
+
+TEST(CommandBufferRing, DeferredAddsKeepTheirOrderWhenTheRingFills)
+{
+    struct Counter { int Value; };
+    WorldConfig config;
+    config.CommandBufferSize = 2;
+    World world(config, nullptr);
+    const auto entity = world.CreateHandle(Counter{0});
+
+    for (int value = 1; value <= 4; ++value)
+        world.AddComponent(entity, Counter{value});
+
+    EXPECT_EQ(world.GetComponent<Counter>(entity)->Value, 0);
+    world.ProcessCommands();
+    EXPECT_EQ(world.GetComponent<Counter>(entity)->Value, 4);
 }

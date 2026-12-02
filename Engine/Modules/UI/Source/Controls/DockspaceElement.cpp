@@ -490,6 +490,11 @@ bool DockspaceElement::RequestTabRemoval(const std::string& panelId)
         Fallback(DockPatchFallbackReason::SourceLeafCollapsed);
         return false;
     }
+    if (wasActive && !m_Model->GetPanel(postLeaf->GetActivePanelId()))
+    {
+        Fallback(DockPatchFallbackReason::TabVectorMismatch);
+        return false;
+    }
 
     // Remove the DockTab element from the tab bar.
     UIElement* tabToRemove = nullptr;
@@ -680,97 +685,72 @@ void DockspaceElement::BuildFromNode(const DockNode* n, UIElement* parent, const
         auto leaf = std::make_unique<DockLeaf>();
         leaf->AddClass("dock-leaf");
         leaf->SetId(std::string("leaf:") + path);
-        const auto& tabs = n->GetTabs();
-        const size_t activeIdx = n->GetActiveIndex();
-        const bool hideSingleTabBar = IsFloatingDockspace(this) && tabs.size() <= 1;
+        struct RegisteredTab
+        {
+            const std::string* Id;
+            UIElement* Panel;
+        };
+        std::vector<RegisteredTab> registeredTabs;
+        for (const std::string& id : n->GetTabs())
+        {
+            if (UIElement* panel = m_Model->GetPanel(id))
+                registeredTabs.push_back({&id, panel});
+        }
 
-        // Tab bar row
-        if (!hideSingleTabBar)
+        // A saved tab can register later. Keep its saved position in the model.
+        const auto& activePanelId = n->GetActivePanelId();
+        const auto active = std::ranges::find_if(registeredTabs, [&activePanelId](const RegisteredTab& tab) {
+            return *tab.Id == activePanelId;
+        });
+        const auto shown = active != registeredTabs.end() ? active : registeredTabs.begin();
+        const bool hideTabBar = registeredTabs.empty() || (IsFloatingDockspace(this) && registeredTabs.size() == 1);
+        if (!hideTabBar)
         {
             auto bar = std::make_unique<DockTabBar>();
             bar->AddClass("tabbar");
             bar->SetId(std::string("tabbar:") + path);
             bar->SetAccentColor(m_AccentColor);
-            for (size_t i = 0; i < tabs.size(); ++i) {
+            for (auto entry = registeredTabs.begin(); entry != registeredTabs.end(); ++entry)
+            {
                 auto tab = std::make_unique<DockTab>();
                 tab->AddClass("tab");
-                // Encode the panel id into the element id for click handling
-                tab->SetId(std::string("tab:") + tabs[i]);
-                if (i == activeIdx) tab->AddClass("active");
-                // Use the registered panel's title when available (DockPanel), otherwise fallback to id.
-                std::string label = tabs[i];
-                if (m_Model)
-                {
-                    if (UIElement* panel = m_Model->GetPanel(tabs[i]))
-                    {
-                        if (auto* dp = dynamic_cast<DockPanel*>(panel))
-                        {
-                            if (!dp->GetTitle().empty())
-                                label = dp->GetTitle();
-                        }
-                    }
-                }
-                tab->SetText(label);
-                if (m_Model)
-                {
-                    if (UIElement* panel = m_Model->GetPanel(tabs[i]))
-                    {
-                        if (auto* dp = dynamic_cast<DockPanel*>(panel))
-                            tab->SetIconClass(dp->GetTabIcon());
-                    }
-                }
+                tab->SetId(std::string("tab:") + *entry->Id);
+                if (entry == shown)
+                    tab->AddClass("active");
+                const auto* panel = dynamic_cast<const DockPanel*>(entry->Panel);
+                tab->SetText(panel && !panel->GetTitle().empty() ? panel->GetTitle() : *entry->Id);
+                if (panel)
+                    tab->SetIconClass(panel->GetTabIcon());
                 bar->AddTabChild(std::move(tab));
             }
             leaf->AddChild(std::move(bar));
         }
-        else
+        else if (!registeredTabs.empty())
         {
             leaf->AddClass("single-tab-floating");
         }
 
-        // Content placeholder (fills remaining space)
         auto content = std::make_unique<UIElement>();
         content->AddClass("dock-content");
         content->SetId(std::string("content:") + path);
-        // Stable per-panel hook for the theme. The element id encodes the dock
-        // path, which changes when panels are dragged, so it cannot serve.
-        if (!tabs.empty())
+        if (shown != registeredTabs.end())
         {
-            const size_t activeForClass = n->GetActiveIndex();
-            if (activeForClass < tabs.size())
-                content->AddClass("dock-content-" + tabs[activeForClass]);
-        }
-        // Allow overflow when the mounted panel needs it (e.g. Scene View camera bookmark preview)
-        if (!tabs.empty() && m_Model) {
-            size_t idx = n->GetActiveIndex();
-            if (idx < tabs.size()) {
-                if (UIElement* panel = m_Model->GetPanel(tabs[idx])) {
-                    if (auto* dp = dynamic_cast<DockPanel*>(panel)) {
-                        if (dp->WantsDockContentOverflowVisible()) {
-                            content->AddClass("overflow-visible");
-                            leaf->AddClass("overflow-visible");
-                        }
-                    }
-                }
+            content->AddClass("dock-content-" + *shown->Id);
+            const auto* panel = dynamic_cast<const DockPanel*>(shown->Panel);
+            if (panel && panel->WantsDockContentOverflowVisible())
+            {
+                content->AddClass("overflow-visible");
+                leaf->AddClass("overflow-visible");
             }
-        }
-        // Mount the active panel into the content area without transferring ownership.
-        // Ensure the mounted panel's subtree is associated with this UIManager so that
-        // pointer routing, font resolution, and focus logic work correctly.
-        if (!tabs.empty() && m_Model) {
-            size_t idx = n->GetActiveIndex();
-            if (idx < tabs.size()) {
-                if (UIElement* panel = m_Model->GetPanel(tabs[idx])) {
-                    if (UIManager* owner = GetOwnerManager()) {
-                        panel->SetOwnerManager(owner);
-                    }
-                    auto mount = std::make_unique<Mount>();
-                    mount->SetId(std::string("mount:") + tabs[idx]);
-                    mount->AddClass("mount");
-                    mount->SetTarget(panel);
-                    content->AddChild(std::move(mount));
-                }
-            }
+
+            // Mount without transferring ownership.
+            if (UIManager* owner = GetOwnerManager())
+                shown->Panel->SetOwnerManager(owner);
+            auto mount = std::make_unique<Mount>();
+            mount->SetId(std::string("mount:") + *shown->Id);
+            mount->AddClass("mount");
+            mount->SetTarget(shown->Panel);
+            content->AddChild(std::move(mount));
         }
         leaf->AddChild(std::move(content));
 

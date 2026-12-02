@@ -1,5 +1,6 @@
 #include "Physics/Backend/JoltPhysicsBackend.h"
 
+#include "HeightFieldRing.h"
 #include "JobSystem/AvailableProcessors.h"
 #include "Logger/Logger.h"
 #include "Platform/Capabilities.h"
@@ -38,7 +39,9 @@
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/CompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/PlaneShape.h>
@@ -174,22 +177,49 @@ private:
 static_assert(kHeightFieldNoCollision == JPH::HeightFieldShapeConstants::cNoCollisionValue,
               "a hole sample of a HeightFieldShapeDef is Jolt's no-collision value");
 
+// True when the definition has an apron of the right size: its shape is built with the ring.
+bool HasHeightFieldRing(const HeightFieldShapeDef& definition)
+{
+    if (definition.Apron.empty())
+        return false;
+    if (definition.Apron.size() == HeightFieldApronSize(definition.SampleCount))
+        return true;
+    Logger::Log::Error("[Physics] A heightfield apron has {} values; {} samples on a side need {}. "
+                       "Fill it with HeightFieldApronIndex. The shape is built without it.",
+                       definition.Apron.size(), definition.SampleCount, HeightFieldApronSize(definition.SampleCount));
+    return false;
+}
+
 JPH::ShapeRefC BuildHeightFieldShape(const HeightFieldShapeDef& d)
 {
     if (d.Samples.empty() || d.SampleCount == 0)
         return {};
 
+    // A definition with an apron makes a ringed shape: one more cell on each side, from the apron.
+    std::span<const float32> samples = d.Samples;
+    uint32 sampleCount = d.SampleCount;
+    JPH::Vec3 offset(d.Offset.x, d.Offset.y, d.Offset.z);
+    std::vector<float32> ringedSamples;
+    if (HasHeightFieldRing(d))
+    {
+        sampleCount = HeightFieldRing::RingedSampleCount(d.SampleCount);
+        ringedSamples.resize(static_cast<size_t>(sampleCount) * sampleCount);
+        for (uint32 z = 0; z < sampleCount; ++z)
+            for (uint32 x = 0; x < sampleCount; ++x)
+                ringedSamples[static_cast<size_t>(z) * sampleCount + x] =
+                    HeightFieldRing::RingedSample(d.Samples, d.Apron, d.SampleCount, x, z);
+        samples = ringedSamples;
+        offset -= JPH::Vec3(d.Scale.x, 0.0f, d.Scale.z);
+    }
+
     // Jolt HeightFieldShapeSettings expects a flat float array of NxN samples.
     // The offset and scale map from sample-space to world-space.
-    JPH::HeightFieldShapeSettings settings(
-        d.Samples.data(),
-        JPH::Vec3(d.Offset.x, d.Offset.y, d.Offset.z),
-        JPH::Vec3(d.Scale.x, d.Scale.y, d.Scale.z),
-        d.SampleCount);
+    JPH::HeightFieldShapeSettings settings(samples.data(), offset, JPH::Vec3(d.Scale.x, d.Scale.y, d.Scale.z),
+                                           sampleCount);
 
     float32 rawMin = std::numeric_limits<float32>::max();
     float32 rawMax = std::numeric_limits<float32>::lowest();
-    for (const float32 s : d.Samples)
+    for (const float32 s : samples)
     {
         if (s == JPH::HeightFieldShapeConstants::cNoCollisionValue)
             continue;
@@ -217,13 +247,56 @@ JPH::ShapeRefC BuildHeightFieldShape(const HeightFieldShapeDef& d)
     return shape;
 }
 
+// True for a shape with a surface of triangles that share edges: a mesh or a heightfield, also
+// inside a compound or a decorated shape. A body that moves over such edges gets contacts whose normal
+// points along the surface.
+bool HasTriangleSurface(const JPH::Shape& shape)
+{
+    switch (shape.GetType())
+    {
+    case JPH::EShapeType::Mesh:
+    case JPH::EShapeType::HeightField:
+        return true;
+    case JPH::EShapeType::Decorated:
+        return HasTriangleSurface(*static_cast<const JPH::DecoratedShape&>(shape).GetInnerShape());
+    case JPH::EShapeType::Compound:
+    {
+        const JPH::CompoundShape& compound = static_cast<const JPH::CompoundShape&>(shape);
+        for (JPH::uint child = 0; child < compound.GetNumSubShapes(); ++child)
+            if (HasTriangleSurface(*compound.GetSubShape(child).mShape))
+                return true;
+        return false;
+    }
+    default:
+        return false;
+    }
+}
+
+JPH::Vec3 ToJoltVec3(const Vector3& v)
+{
+    return JPH::Vec3(v.x, v.y, v.z);
+}
+
+// The ring of a heightfield whose definition has an apron; null without one.
+std::shared_ptr<const HeightFieldRing> MakeHeightFieldRing(const HeightFieldShapeDef& definition)
+{
+    if (!HasHeightFieldRing(definition))
+        return nullptr;
+    return std::make_shared<const HeightFieldRing>(definition.SampleCount, ToJoltVec3(definition.Offset),
+                                                   ToJoltVec3(definition.Scale));
+}
+
+
 // A heightfield built by PrepareJoltHeightFieldShape, with the mapping UpdateHeightFieldRegion needs.
 class JoltPreparedHeightFieldShape final : public PreparedHeightFieldShape
 {
 public:
     JPH::ShapeRefC Shape;
-    float32 OffsetY = 0.0f;
-    float32 ScaleY = 1.0f;
+    uint32 SampleCount = 0;
+    Vector3 Offset{0.0f, 0.0f, 0.0f};
+    Vector3 Scale{1.0f, 1.0f, 1.0f};
+    std::shared_ptr<const HeightFieldRing> Ring;
+    std::vector<float32> Apron;
 };
 
 // The backend's HeightFieldShapeBuilder: Jolt's factory and allocators are process-wide and
@@ -235,8 +308,12 @@ std::shared_ptr<const PreparedHeightFieldShape> PrepareJoltHeightFieldShape(cons
         return nullptr;
     auto prepared = std::make_shared<JoltPreparedHeightFieldShape>();
     prepared->Shape = std::move(shape);
-    prepared->OffsetY = definition.Offset.y;
-    prepared->ScaleY = definition.Scale.y;
+    prepared->SampleCount = definition.SampleCount;
+    prepared->Offset = definition.Offset;
+    prepared->Scale = definition.Scale;
+    prepared->Ring = MakeHeightFieldRing(definition);
+    if (prepared->Ring)
+        prepared->Apron = definition.Apron;
     return prepared;
 }
 
@@ -250,6 +327,24 @@ WorldPosition FromJoltPos(JPH::RVec3Arg p)
     return WorldPosition{p.GetX(), p.GetY(), p.GetZ()};
 }
 
+} // namespace
+
+namespace
+{
+const std::shared_ptr<const HeightFieldRing>& RingForBody(
+    std::span<const std::shared_ptr<const HeightFieldRing>> rings, const JPH::Body& body)
+{
+    static const std::shared_ptr<const HeightFieldRing> empty;
+    const uint32 index = body.GetID().GetIndex();
+    return index < rings.size() ? rings[index] : empty;
+}
+
+bool IsPastHeightFieldBorder(const HeightFieldRing& ring, JPH::RMat44Arg worldToField, JPH::RVec3Arg worldPoint)
+{
+    const JPH::RVec3 point = worldToField * worldPoint;
+    return ring.IsPastTheBorder(JPH::Vec3(static_cast<float32>(point.GetX()), static_cast<float32>(point.GetY()),
+                                       static_cast<float32>(point.GetZ())));
+}
 } // namespace
 
 struct JoltPhysicsBackend::Impl
@@ -304,8 +399,16 @@ struct JoltPhysicsBackend::Impl
                                               JPH::RVec3Arg inBaseOffset,
                                               const JPH::CollideShapeResult& inCollisionResult) override
         {
+            // Jolt's continuous shape cast bypasses the discrete contact collector.
+            const auto* motion = inBody1.GetMotionPropertiesUnchecked();
+            const auto* ring = motion && motion->GetMotionQuality() == JPH::EMotionQuality::LinearCast
+                ? RingForBody(m_Impl.heightFieldRingByBody, inBody2).get()
+                : nullptr;
+            if (ring && IsPastHeightFieldBorder(*ring, inBody2.GetInverseCenterOfMassTransform(),
+                                               inBaseOffset + JPH::RVec3(inCollisionResult.mContactPointOn2)))
+                return JPH::ValidateResult::RejectContact;
             if (!m_Impl.contactModifyCallback)
-                return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+                return ring ? JPH::ValidateResult::AcceptContact : JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
 
             // Validate carries no manifold, so the normal comes from the
             // penetration axis. Jolt documents both it and ContactManifold::
@@ -408,8 +511,12 @@ struct JoltPhysicsBackend::Impl
     // created with. Keyed by ShapeHandle::Value(); erased in DestroyShape.
     struct HeightFieldCreationInfo
     {
-        float32 offsetY = 0.0f;
-        float32 scaleY = 1.0f;
+        uint32 sampleCount = 0;
+        Vector3 offset{0.0f, 0.0f, 0.0f};
+        Vector3 scale{1.0f, 1.0f, 1.0f};
+        // Set for a shape built with its apron as a ring of cells, with the apron the ring holds now.
+        std::shared_ptr<const HeightFieldRing> ring;
+        std::vector<float32> apron;
     };
     std::unordered_map<uint64_t, HeightFieldCreationInfo> heightFieldInfoByShapeHandle;
 
@@ -445,6 +552,30 @@ struct JoltPhysicsBackend::Impl
     std::vector<ContactBody> contactBodyData;
     ContactModifyCallback contactModifyCallback = nullptr;
     void* contactModifyContext = nullptr;
+
+    // The ring of the ringed heightfield each body has as its shape, by body index; null for the
+    // others. The writes and reads follow the invariant on contactBodyData.
+    std::vector<std::shared_ptr<const HeightFieldRing>> heightFieldRingByBody;
+
+    // True for the handle of a heightfield shape built with its apron as a ring of cells.
+    bool IsRingedHeightField(uint64_t shapeHandleValue) const
+    {
+        const auto info = heightFieldInfoByShapeHandle.find(shapeHandleValue);
+        return info != heightFieldInfoByShapeHandle.end() && info->second.ring != nullptr;
+    }
+
+    // The simulation's body-against-body collision. Jolt puts the body with the higher motion type
+    // first, so a static heightfield is the second body.
+    void CollideBodies(const JPH::Body& body1, const JPH::Body& body2, JPH::Mat44Arg transform1, JPH::Mat44Arg transform2,
+                       JPH::CollideShapeSettings& ioSettings, JPH::CollideShapeCollector& ioCollector,
+                       const JPH::ShapeFilter& shapeFilter) const
+    {
+        if (const HeightFieldRing* ring = RingForBody(heightFieldRingByBody, body2).get())
+            ring->Collide(body1, body2, transform1, transform2, ioSettings, ioCollector, shapeFilter);
+        else
+            JPH::PhysicsSystem::sDefaultSimCollideBodyVsBody(body1, body2, transform1, transform2, ioSettings, ioCollector,
+                                                            shapeFilter);
+    }
 
     const ContactBody& ContactDataFor(const JPH::Body& body) const
     {
@@ -498,10 +629,39 @@ struct JoltPhysicsBackend::Impl
     moodycamel::ConcurrentQueue<RawEvent> rawEvents;
     std::unordered_map<JPH::SubShapeIDPair, CachedPair> pairCache;
 
+    class GE_CharacterContactListener final : public JPH::CharacterContactListener
+    {
+    public:
+        explicit GE_CharacterContactListener(Impl& impl) : m_Impl(impl) {}
+
+        bool OnContactValidate(const JPH::CharacterVirtual*, const JPH::CharacterContact& contact) override
+        {
+            if (contact.mBodyB.IsInvalid())
+                return true;
+
+            // Character updates and body registration run in separate waves.
+            const uint32 index = contact.mBodyB.GetIndex();
+            if (index >= m_Impl.heightFieldRingByBody.size() || !m_Impl.heightFieldRingByBody[index])
+                return true;
+
+            JPH::BodyLockRead lock(m_Impl.physicsSystem.GetBodyLockInterface(), contact.mBodyB);
+            if (!lock.Succeeded())
+                return true;
+
+            const JPH::Body& field = lock.GetBody();
+            const auto& ring = RingForBody(m_Impl.heightFieldRingByBody, field);
+            return !ring || !IsPastHeightFieldBorder(*ring, field.GetInverseCenterOfMassTransform(), contact.mPosition);
+        }
+
+    private:
+        Impl& m_Impl;
+    };
+
     GE_ContactListener contactListener;
+    GE_CharacterContactListener characterContactListener;
 
     Impl()
-        : contactListener(*this)
+        : contactListener(*this), characterContactListener(*this)
     {
         pairCache.reserve(4096);
     }
@@ -601,9 +761,16 @@ bool JoltPhysicsBackend::Initialize(const PhysicsWorldSettings& settings)
     // Sized once for the body budget and never resized: workers index it
     // without synchronization (see the invariant on contactBodyData).
     m_Impl->contactBodyData.assign(maxBodies, ContactBody{});
+    m_Impl->heightFieldRingByBody.assign(maxBodies, nullptr);
 
     // Event hooks
     m_Impl->physicsSystem.SetContactListener(&m_Impl->contactListener);
+    m_Impl->physicsSystem.SetSimCollideBodyVsBody(
+        [impl = m_Impl](const JPH::Body& body1, const JPH::Body& body2, JPH::Mat44Arg transform1, JPH::Mat44Arg transform2,
+                        JPH::CollideShapeSettings& ioSettings, JPH::CollideShapeCollector& ioCollector,
+                        const JPH::ShapeFilter& shapeFilter) {
+            impl->CollideBodies(body1, body2, transform1, transform2, ioSettings, ioCollector, shapeFilter);
+        });
 
     // Collision filtering (layer matrix).
     // Copy into Impl-owned storage so filters can hold a stable pointer.
@@ -986,6 +1153,13 @@ ShapeHandle JoltPhysicsBackend::CreateShape(const ShapeDefinition& definition, c
                         const JPH::ShapeRefC* baseRef = m_Impl->shapes.Get(baseH);
                         if (!baseRef || !baseRef->GetPtr())
                             return std::nullopt;
+                        // The ring cells of a child would collide as ground of the compound.
+                        if (m_Impl->IsRingedHeightField(baseH.Value()))
+                        {
+                            Logger::Log::Error("[Physics] A heightfield with an apron cannot be a child of a compound shape. "
+                                               "Give the heightfield a body of its own, or leave its apron empty.");
+                            return std::nullopt;
+                        }
 
                         JPH::ShapeRefC childShape = *baseRef;
 
@@ -1048,11 +1222,17 @@ ShapeHandle JoltPhysicsBackend::CreateShape(const ShapeDefinition& definition, c
     // Heightfields remember their creation mapping so UpdateHeightFieldRegion
     // can convert raw provider samples into the shape's local height space.
     if (const auto* hfDef = std::get_if<HeightFieldShapeDef>(&definition))
-        m_Impl->heightFieldInfoByShapeHandle[h.Value()] = Impl::HeightFieldCreationInfo{hfDef->Offset.y, hfDef->Scale.y};
+    {
+        Impl::HeightFieldCreationInfo info{hfDef->SampleCount, hfDef->Offset, hfDef->Scale, MakeHeightFieldRing(*hfDef), {}};
+        if (info.ring)
+            info.apron = hfDef->Apron;
+        m_Impl->heightFieldInfoByShapeHandle[h.Value()] = std::move(info);
+    }
     else if (const auto* preparedDef = std::get_if<PreparedHeightFieldShapeDef>(&definition))
     {
         const auto* prepared = static_cast<const JoltPreparedHeightFieldShape*>(preparedDef->Shape.get());
-        m_Impl->heightFieldInfoByShapeHandle[h.Value()] = Impl::HeightFieldCreationInfo{prepared->OffsetY, prepared->ScaleY};
+        m_Impl->heightFieldInfoByShapeHandle[h.Value()] = Impl::HeightFieldCreationInfo{
+            prepared->SampleCount, prepared->Offset, prepared->Scale, prepared->Ring, prepared->Apron};
     }
 
     return ShapeHandle(h.Value());
@@ -1083,11 +1263,12 @@ bool JoltPhysicsBackend::IsShapeValid(ShapeHandle shape) const
 bool JoltPhysicsBackend::UpdateHeightFieldRegion(BodyHandle body, ShapeHandle shape,
                                                  const float32* allSamples, uint32 gridN,
                                                  uint32 x, uint32 z,
-                                                 uint32 sizeX, uint32 sizeZ)
+                                                 uint32 sizeX, uint32 sizeZ,
+                                                 std::span<const float32> apron)
 {
     if (!m_Impl || !m_Impl->initialized || !m_Impl->tempAllocator)
         return false;
-    if (!allSamples || gridN < 2 || sizeX == 0 || sizeZ == 0)
+    if (!allSamples || gridN < 2 || x >= gridN || z >= gridN || sizeX == 0 || sizeZ == 0)
         return false;
 
     const auto shapeH = GenerationalVector::Handle(static_cast<uint64_t>(shape.Value()));
@@ -1103,9 +1284,33 @@ bool JoltPhysicsBackend::UpdateHeightFieldRegion(BodyHandle body, ShapeHandle sh
     const auto infoIt = m_Impl->heightFieldInfoByShapeHandle.find(shapeH.Value());
     if (infoIt == m_Impl->heightFieldInfoByShapeHandle.end())
         return false;
-    const Impl::HeightFieldCreationInfo& info = infoIt->second;
-    if (info.scaleY <= 0.0f)
+    Impl::HeightFieldCreationInfo& info = infoIt->second;
+    if (gridN != info.sampleCount || info.scale.y <= 0.0f)
         return false;
+
+    auto& bi = m_Impl->physicsSystem.GetBodyInterface();
+    if (bi.GetShape(*bodyId).GetPtr() != shapeRef->GetPtr())
+        return false;
+
+    sizeX = std::min(sizeX, gridN - x);
+    sizeZ = std::min(sizeZ, gridN - z);
+
+    // A shape built without a ring has no cells for an apron, and a ringed shape takes an apron of
+    // its own size only: the caller rebuilds. A new apron rewrites the whole ringed grid.
+    const bool ringed = info.ring != nullptr;
+    if (ringed ? (!apron.empty() && apron.size() != HeightFieldApronSize(gridN)) : !apron.empty())
+        return false;
+    const bool apronChanged = ringed && !std::ranges::equal(info.apron, apron);
+    const std::span<const float32> gridSamples(allSamples, static_cast<size_t>(gridN) * gridN);
+    const uint32 sourceN = gridN;
+    if (ringed)
+    {
+        gridN = HeightFieldRing::RingedSampleCount(sourceN);
+        x = apronChanged ? 0u : x + 1u;
+        z = apronChanged ? 0u : z + 1u;
+        sizeX = apronChanged ? gridN : sizeX;
+        sizeZ = apronChanged ? gridN : sizeZ;
+    }
 
     // The backend owns the shape table; ShapeRefC is const only because Jolt
     // bodies share shapes immutably. This is the one sanctioned mutation site
@@ -1118,14 +1323,6 @@ bool JoltPhysicsBackend::UpdateHeightFieldRegion(BodyHandle body, ShapeHandle sh
     assert(m_Impl->activeQueryCount.load(std::memory_order_relaxed) == 0 &&
            "UpdateHeightFieldRegion while a physics query is in flight — Jolt SetHeights races queries");
     auto* hf = const_cast<JPH::HeightFieldShape*>(static_cast<const JPH::HeightFieldShape*>(shapeRef->GetPtr()));
-
-    // A region entirely outside the grid means the provider misbehaved;
-    // reject so the caller takes the rebuild path instead of silently
-    // consuming the edit (advancing lastBuiltVersion with no shape change).
-    if (x >= gridN || z >= gridN)
-        return false;
-    sizeX = std::min(sizeX, gridN - x);
-    sizeZ = std::min(sizeZ, gridN - z);
 
     // SetHeights requires block-aligned regions; the shape's sample count is
     // itself rounded up to a block multiple (cells past gridN are permanent
@@ -1166,13 +1363,14 @@ bool JoltPhysicsBackend::UpdateHeightFieldRegion(BodyHandle body, ShapeHandle sh
                 row[sx] = JPH::HeightFieldShapeConstants::cNoCollisionValue;
                 continue;
             }
-            const float32 raw = allSamples[static_cast<size_t>(gz) * gridN + gx];
+            const float32 raw = ringed ? HeightFieldRing::RingedSample(gridSamples, apron, sourceN, gx, gz)
+                                       : allSamples[static_cast<size_t>(gz) * gridN + gx];
             if (raw == JPH::HeightFieldShapeConstants::cNoCollisionValue)
             {
                 row[sx] = raw;
                 continue;
             }
-            const float32 local = info.offsetY + info.scaleY * raw;
+            const float32 local = info.offset.y + info.scale.y * raw;
             row[sx] = local;
             localMin = std::min(localMin, local);
             localMax = std::max(localMax, local);
@@ -1184,10 +1382,11 @@ bool JoltPhysicsBackend::UpdateHeightFieldRegion(BodyHandle body, ShapeHandle sh
 
     // Capture the pre-mutation center of mass: NotifyShapeChanged needs it to
     // keep the body's position bookkeeping consistent.
-    auto& bi = m_Impl->physicsSystem.GetBodyInterface();
-    const JPH::Vec3 prevCOM = bi.GetShape(*bodyId)->GetCenterOfMass();
+    const JPH::Vec3 prevCOM = hf->GetCenterOfMass();
 
     hf->SetHeights(x0, z0, spanX, spanZ, localHeights.data(), spanX, *m_Impl->tempAllocator);
+    if (apronChanged)
+        info.apron.assign(apron.begin(), apron.end());
 
     // Mandatory: SetHeights rebuilds the shape's local bounds, but the body's
     // broadphase AABB only refreshes via NotifyShapeChanged. Without it,
@@ -1280,6 +1479,13 @@ BodyHandle JoltPhysicsBackend::CreateBody(const BodySettings& settings)
 
     JPH::ShapeRefC bodyShape = *shapeRef;
     const JPH::Vec3 comOffset(settings.centerOfMassOffset.x, settings.centerOfMassOffset.y, settings.centerOfMassOffset.z);
+    // The ring cells of a wrapped heightfield would collide as ground of the body.
+    if (!comOffset.IsNearZero() && m_Impl->IsRingedHeightField(shapeH.Value()))
+    {
+        Logger::Log::Error("[Physics] A body with a center of mass offset cannot have a heightfield with an apron as its "
+                           "shape. Set the offset to zero, or leave the apron empty.");
+        return {};
+    }
     if (!comOffset.IsNearZero())
     {
         JPH::OffsetCenterOfMassShapeSettings offsetSettings(comOffset, bodyShape.GetPtr());
@@ -1304,6 +1510,8 @@ BodyHandle JoltPhysicsBackend::CreateBody(const BodySettings& settings)
     bcs.mLinearVelocity = JPH::Vec3(settings.linearVelocity.x, settings.linearVelocity.y, settings.linearVelocity.z);
     bcs.mAngularVelocity = JPH::Vec3(settings.angularVelocity.x, settings.angularVelocity.y, settings.angularVelocity.z);
     bcs.mMotionQuality = settings.continuousCollision ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
+    // Jolt removes the contacts with the edges inside this body's surface when either body of a pair asks.
+    bcs.mEnhancedInternalEdgeRemoval = HasTriangleSurface(*bodyShape);
 
     // Mass override (dynamic only). If mass <= 0, let Jolt compute from shape.
     if (mt == JPH::EMotionType::Dynamic && settings.mass > 0.0f)
@@ -1336,6 +1544,11 @@ BodyHandle JoltPhysicsBackend::CreateBody(const BodySettings& settings)
         data.materialIndex = settings.materialIndex;
         data.friction = settings.friction;
         data.restitution = settings.restitution;
+
+        // A ring is in the space of its shape, so only a body with the ringed shape itself as its shape has it.
+        const auto info = m_Impl->heightFieldInfoByShapeHandle.find(shapeH.Value());
+        if (info != m_Impl->heightFieldInfoByShapeHandle.end() && bodyShape->GetSubType() == JPH::EShapeSubType::HeightField)
+            m_Impl->heightFieldRingByBody[bodyIndex] = info->second.ring;
     }
 
     const JPH::EActivation act =
@@ -1362,7 +1575,10 @@ void JoltPhysicsBackend::DestroyBody(BodyHandle body)
     // Cleared after removal from the simulation: the slot is reused by the
     // next body Jolt hands out at this index.
     if (const uint32_t bodyIndex = id->GetIndex(); bodyIndex < m_Impl->contactBodyData.size())
+    {
         m_Impl->contactBodyData[bodyIndex] = ContactBody{};
+        m_Impl->heightFieldRingByBody[bodyIndex] = nullptr;
+    }
 
     m_Impl->bodyHandleByBodyIdKey.erase(id->GetIndexAndSequenceNumber());
     m_Impl->bodies.Destroy(h);
@@ -1605,6 +1821,55 @@ private:
     bool m_IgnoreSensors;
 };
 
+// A query snapshots the ring and transform while Jolt has the body read lock.
+class HeightFieldQueryBounds
+{
+public:
+    explicit HeightFieldQueryBounds(std::span<const std::shared_ptr<const HeightFieldRing>> rings) : m_Rings(rings) {}
+
+    void SetBody(const JPH::Body& body)
+    {
+        m_Ring = RingForBody(m_Rings, body);
+        if (m_Ring)
+            m_WorldToField = body.GetInverseCenterOfMassTransform();
+    }
+
+    bool Includes(JPH::RVec3Arg point) const
+    {
+        return !m_Ring || !IsPastHeightFieldBorder(*m_Ring, m_WorldToField, point);
+    }
+
+private:
+    std::span<const std::shared_ptr<const HeightFieldRing>> m_Rings;
+    std::shared_ptr<const HeightFieldRing> m_Ring;
+    JPH::RMat44 m_WorldToField = JPH::RMat44::sIdentity();
+};
+
+class HeightFieldRayCollector final : public JPH::CastRayCollector
+{
+public:
+    HeightFieldRayCollector(JPH::CastRayCollector& next, const JPH::RRayCast& ray,
+                            std::span<const std::shared_ptr<const HeightFieldRing>> rings)
+        : m_Next(next), m_Ray(ray), m_Bounds(rings)
+    {
+    }
+
+    void OnBody(const JPH::Body& body) override { m_Bounds.SetBody(body); }
+
+    void AddHit(const JPH::RayCastResult& hit) override
+    {
+        if (!m_Bounds.Includes(m_Ray.GetPointOnRay(hit.mFraction)))
+            return;
+        m_Next.AddHit(hit);
+        UpdateEarlyOutFraction(m_Next.GetEarlyOutFraction());
+    }
+
+private:
+    JPH::CastRayCollector& m_Next;
+    const JPH::RRayCast& m_Ray;
+    HeightFieldQueryBounds m_Bounds;
+};
+
 // Keeps each body's nearest hit along a ray: a mesh or a compound reports one hit per triangle or
 // child it crosses, and RayCastAll returns bodies, not surface crossings.
 class NearestHitPerBodyCollector final : public JPH::CastRayCollector
@@ -1686,13 +1951,16 @@ bool JoltPhysicsBackend::RayCast(const RayCastQuery& query, RayCastResult& outRe
     if (!MakeQueryRay(query, ray))
         return false;
 
-    JPH::RayCastResult hit;
-    if (!m_Impl->physicsSystem.GetNarrowPhaseQuery().CastRay(ray, hit, QueryBroadPhaseLayerFilter(query.filter),
-                                                             QueryLayerFilter(query.filter),
-                                                             QueryBodyFilter(query.filter.ignoreSensors)))
+    JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> closest;
+    HeightFieldRayCollector collector(closest, ray, m_Impl->heightFieldRingByBody);
+    m_Impl->physicsSystem.GetNarrowPhaseQuery().CastRay(ray, JPH::RayCastSettings{}, collector,
+                                                        QueryBroadPhaseLayerFilter(query.filter),
+                                                        QueryLayerFilter(query.filter),
+                                                        QueryBodyFilter(query.filter.ignoreSensors));
+    if (!closest.HadHit())
         return false;
 
-    outResult = m_Impl->RayHit(ray, query.maxDistance, hit);
+    outResult = m_Impl->RayHit(ray, query.maxDistance, closest.mHit);
     return true;
 }
 
@@ -1707,14 +1975,15 @@ bool JoltPhysicsBackend::RayCastAll(const RayCastQuery& query, std::vector<RayCa
     if (!MakeQueryRay(query, ray))
         return false;
 
-    // Default settings, as the single-hit cast: convex shapes are solid, back faces are not hit.
-    NearestHitPerBodyCollector collector;
+    // Convex shapes are solid, and back faces are not hit.
+    NearestHitPerBodyCollector nearest;
+    HeightFieldRayCollector collector(nearest, ray, m_Impl->heightFieldRingByBody);
     m_Impl->physicsSystem.GetNarrowPhaseQuery().CastRay(ray, JPH::RayCastSettings{}, collector,
                                                         QueryBroadPhaseLayerFilter(query.filter),
                                                         QueryLayerFilter(query.filter),
                                                         QueryBodyFilter(query.filter.ignoreSensors));
 
-    std::vector<JPH::RayCastResult>& hits = collector.hits;
+    std::vector<JPH::RayCastResult>& hits = nearest.hits;
     std::sort(hits.begin(), hits.end(), IsNearerHit);
     hits.resize(std::min<size_t>(hits.size(), maxResults));
 
@@ -1769,18 +2038,22 @@ bool JoltPhysicsBackend::BoxOverlap(const BoxOverlapQuery& query, std::vector<Ov
     public:
         struct Hit { JPH::BodyID body; uint64 userData; };
         std::vector<Hit> hits;
-        explicit OverlapCollector(uint32 max) : m_MaxCount(max) {}
+        OverlapCollector(uint32 max, JPH::RVec3Arg center, std::span<const std::shared_ptr<const HeightFieldRing>> rings)
+            : m_MaxCount(max), m_Center(center), m_Bounds(rings)
+        {
+        }
 
         void OnBody(const JPH::Body& body) override
         {
             // NarrowPhaseQuery holds the body read lock here; AddHit runs after
             // releasing it, with the transformed shape kept alive by Jolt.
             m_UserData = static_cast<uint64>(body.GetUserData());
+            m_Bounds.SetBody(body);
         }
 
         void AddHit(const JPH::CollideShapeResult& hit) override
         {
-            if (ShouldEarlyOut() || std::any_of(hits.begin(), hits.end(), [&](const Hit& old)
+            if (ShouldEarlyOut() || !m_Bounds.Includes(m_Center + JPH::RVec3(hit.mContactPointOn2)) || std::any_of(hits.begin(), hits.end(), [&](const Hit& old)
                 { return old.body == hit.mBodyID2; }))
                 return;
             // A mesh/compound may report several contacts for one body. Count
@@ -1791,6 +2064,8 @@ bool JoltPhysicsBackend::BoxOverlap(const BoxOverlapQuery& query, std::vector<Ov
         }
     private:
         uint32 m_MaxCount;
+        JPH::RVec3 m_Center;
+        HeightFieldQueryBounds m_Bounds;
         uint64 m_UserData = 0;
     };
 
@@ -1804,7 +2079,7 @@ bool JoltPhysicsBackend::BoxOverlap(const BoxOverlapQuery& query, std::vector<Ov
     JPH::CollideShapeSettings settings;
     // Overlap has no travel direction; both sides of a mesh can obstruct it.
     settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
-    OverlapCollector collector(maxResults);
+    OverlapCollector collector(maxResults, center, m_Impl->heightFieldRingByBody);
     m_Impl->physicsSystem.GetNarrowPhaseQuery().CollideShape(
         &box, JPH::Vec3::sReplicate(1.0f), JPH::RMat44::sRotationTranslation(rotation, center),
         settings, center, collector, {}, layerFilter, bodyFilter);
@@ -2023,6 +2298,7 @@ CharacterHandle JoltPhysicsBackend::CreateCharacter(const CharacterSettings& set
         vs.mCharacterPadding = static_cast<float>(settings.skinWidth);
         slot.kinematic =
             new JPH::CharacterVirtual(&vs, pos, rot, settings.userData, &m_Impl->physicsSystem);
+        slot.kinematic->SetListener(&m_Impl->characterContactListener);
     }
 
     const GenerationalVector::Handle h = m_Impl->characters.Create(std::move(slot));

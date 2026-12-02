@@ -257,6 +257,7 @@ class WebGpuDevice : public IDevice
     void FinalizeFrame() override;
     uint32_t GetFramesInFlight() const override { return kFramesInFlight; }
     uint32_t GetFrameIndex() const override { return m_FrameIndex; }
+    uint32_t GetFrameAdvanceToken() const override { return m_FrameAdvanceToken.load(std::memory_order_relaxed); }
     void SetVsync(bool vsync) override;
     bool IsVsyncEnabled() const override { return m_Desc.vsync; }
 
@@ -437,6 +438,7 @@ class WebGpuDevice : public IDevice
     RenderingDeviceCapabilities m_Capabilities{};
     bool m_Initialized = false;
     uint32_t m_FrameIndex = 0;
+    std::atomic<uint32_t> m_FrameAdvanceToken{0};
 
     mutable std::recursive_mutex m_ResourceMutex;
     GenerationalVector<WebGpuBuffer> m_Buffers;

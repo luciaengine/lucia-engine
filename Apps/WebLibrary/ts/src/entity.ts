@@ -6,7 +6,7 @@ import { kInvalidEntity, type EntityId } from './abi.js';
 import { AnimationViewImpl } from './animation-view.js';
 import type { Bridge } from './bridge.js';
 import { OpenEngineError } from './errors.js';
-import { matrixMultiply, transformBox, type Mat4 } from './math.js';
+import { matrixFromBasis, matrixMultiply, transformBox, type Mat4, type Vec3 } from './math.js';
 import type { ComponentInfo, FieldInfo } from './reflection.js';
 import { TransformViewImpl } from './transform-view.js';
 import { Vector3 } from './vector3.js';
@@ -39,11 +39,13 @@ export class EntityImpl implements Entity, FieldAccess {
         this.id = id;
         this.animation = new AnimationViewImpl(owner.bridge, id, () => this.assertAlive());
         this.transform = new TransformViewImpl({
-            readMatrix: () => this.readField(this.component('Transform'), 'matrix') as Mat4,
-            writeMatrix: (matrix) => this.writeField(this.component('Transform'), 'matrix', matrix),
+            readPosition: () => this.readField(this.component('Transform'), 'position') as Vec3,
+            writePosition: (position) => this.writeField(this.component('Transform'), 'position', position),
+            readBasis: () => this.readBasis(),
+            writeBasis: (basis) => this.writeField(this.component('Transform'), 'basis', basis),
             readParent: () => this.readParent(),
             readChildren: () => this.readChildren(),
-            readParentWorldMatrix: () => this.readParentWorldMatrix(),
+            readParentWorldBasisMatrix: () => this.readParentWorldBasisMatrix(),
             writeParent: (parent) => this.writeParent(parent),
         });
     }
@@ -57,7 +59,8 @@ export class EntityImpl implements Entity, FieldAccess {
         this.assertAlive();
         const box = this.owner.bridge.entityBounds(this.id);
         if (!box) return null;
-        const matrix = this.readField(this.component('Transform'), 'matrix') as Mat4;
+        const transform = this.component('Transform');
+        const matrix = matrixFromBasis(this.readBasis(), this.readField(transform, 'position') as Vec3);
         const { center, half } = transformBox(matrix, box.center, box.half);
         return {
             center: new Vector3(...center),
@@ -157,10 +160,14 @@ export class EntityImpl implements Entity, FieldAccess {
         return this.owner.bridge.entityChildren(this.id).map((id) => this.owner.entityFor(id));
     }
 
-    private readParentWorldMatrix(): Mat4 {
+    private readBasis(): number[] {
+        return this.readField(this.component('Transform'), 'basis') as number[];
+    }
+
+    private readParentWorldBasisMatrix(): Mat4 {
         let world: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
         for (let parent = this.readParent() as EntityImpl | null; parent; parent = parent.readParent() as EntityImpl | null)
-            world = matrixMultiply(parent.readField(parent.component('Transform'), 'matrix') as Mat4, world);
+            world = matrixMultiply(matrixFromBasis(parent.readBasis(), [0, 0, 0]), world);
         return world;
     }
 

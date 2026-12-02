@@ -1,6 +1,6 @@
 // The instancing page's arithmetic: where copy `index` sits on the sunflower spiral, how far the
 // spiral's first copies reach, which the orbit frames, and the turn of a chunk of copies'
-// matrices. It makes no engine call; main.js hands it the numbers and the arrays.
+// bases. It makes no engine calls.
 
 const kStep = 0.6;                                   // meters: neighbors on the spiral sit about 1 m apart
 const kGoldenAngle = Math.PI * (3 - Math.sqrt(5));   // radians between consecutive copies
@@ -25,16 +25,16 @@ export function framedRadius(count) {
 }
 
 /**
- * Turns `count` matrices `degrees` about world up through their own positions, +Z toward +X: the
- * matrices' layout as a query chunk hands it (QueryChunk.floats), element `k` of matrix `i` at
- * `values[offset + i * stride + k]`. A matrix is column-major: its first three columns are the
- * copy's axes and turn; the fourth, its position, stays.
+ * Turns each copy's three basis columns about world +Y, from +Z toward +X.
+ * The chunk stores each column as three consecutive floats.
+ * The first axis of copy `i` starts at `offset + i * stride`.
  * @param {Float32Array} values @param {number} offset @param {number} stride @param {number} count @param {number} degrees
  */
 export function turnAboutUp(values, offset, stride, count, degrees) {
     const c = Math.cos((degrees * Math.PI) / 180), s = Math.sin((degrees * Math.PI) / 180);
     for (let i = 0; i < count; ++i) {
-        for (let column = offset + i * stride; column < offset + i * stride + 12; column += 4) {
+        const first = offset + i * stride;
+        for (let column = first; column < first + 9; column += 3) {
             const x = values[column], z = values[column + 2];
             values[column] = c * x + s * z;
             values[column + 2] = c * z - s * x;

@@ -289,9 +289,9 @@ struct WorldTransform
     static constexpr bool NotToggleable = true;
 
     // World meters. The bottom row is always 0, 0, 0, 1.
-    Mathematics::WorldPosition Position;
+    Mathematics::WorldPosition Position; // @ge-readonly
     // Rotation times scale, column-major.
-    Mathematics::Matrix3x3 Basis;
+    Mathematics::Matrix3x3 Basis; // @ge-readonly
     uint32 Version = 0u;
 
     Mathematics::WorldPosition GetPosition() const { return Position; }

@@ -237,14 +237,66 @@ bool ReadPageColliderSamples(const SurfaceHeightQuery& query, uint32 pageX, uint
     return true;
 }
 
+// Reads the apron of finest page (pageX, pageZ)'s body (SurfaceHeightQuery::FillFinestPageApron) into
+// `out`, the samples outside the footprint holes: no ground past the edge. False, `out` unspecified,
+// when the page is not on the CPU at level 0.
+bool ReadPageColliderApron(const SurfaceHeightQuery& query, uint32 pageX, uint32 pageZ, std::span<float32> out)
+{
+    if (!query.FillFinestPageApron(pageX, pageZ, out))
+        return false;
+    constexpr uint32 kGrid = kFinestPageGridSamples;
+    const uint64 firstX = static_cast<uint64>(pageX) * PageStreaming::kPageOwnedSamples;
+    const uint64 firstZ = static_cast<uint64>(pageZ) * PageStreaming::kPageOwnedSamples;
+    const uint64 samplesX =
+        FootprintSamples(query.FootprintSizeX(), query.LatticeSpacingX(), query.LatticeSamplesX());
+    const uint64 samplesZ =
+        FootprintSamples(query.FootprintSizeZ(), query.LatticeSpacingZ(), query.LatticeSamplesZ());
+    // Lattice sample -1 does not exist, and neither does a sample from the footprint's count on.
+    const bool beforeX = firstX == 0u;
+    const bool beforeZ = firstZ == 0u;
+    const bool pastX = firstX + kGrid >= samplesX;
+    const bool pastZ = firstZ + kGrid >= samplesZ;
+    using Physics::HeightFieldApronIndex;
+    using Physics::HeightFieldBorder;
+    for (uint32 along = 0; along < kGrid; ++along)
+    {
+        const bool outsideX = firstX + along >= samplesX;
+        const bool outsideZ = firstZ + along >= samplesZ;
+        if (beforeX || outsideZ)
+            out[HeightFieldApronIndex(HeightFieldBorder::MinX, along, kGrid)] = Physics::kHeightFieldNoCollision;
+        if (pastX || outsideZ)
+            out[HeightFieldApronIndex(HeightFieldBorder::MaxX, along, kGrid)] = Physics::kHeightFieldNoCollision;
+        if (beforeZ || outsideX)
+            out[HeightFieldApronIndex(HeightFieldBorder::MinZ, along, kGrid)] = Physics::kHeightFieldNoCollision;
+        if (pastZ || outsideX)
+            out[HeightFieldApronIndex(HeightFieldBorder::MaxZ, along, kGrid)] = Physics::kHeightFieldNoCollision;
+    }
+    for (const bool maxZ : {false, true})
+        for (const bool maxX : {false, true})
+            if ((maxX ? pastX : beforeX) || (maxZ ? pastZ : beforeZ))
+                out[Physics::HeightFieldApronCornerIndex(maxX, maxZ, kGrid)] = Physics::kHeightFieldNoCollision;
+    return true;
+}
+
 // True when an overlay edit over level-0 samples `rect` (inclusive) touches a sample of finest page
-// (pageX, pageZ)'s body: lattice samples 128 pageX to 128 pageX + 128 on X, the same on Z.
+// (pageX, pageZ)'s body or of its apron: lattice samples 128 pageX - 1 to 128 pageX + 129 on X, the
+// same on Z.
 bool OverlayRectReachesPage(const PageStreaming::PageSampleRect& rect, uint32 pageX, uint32 pageZ)
 {
     const uint64 firstX = static_cast<uint64>(pageX) * PageStreaming::kPageOwnedSamples;
     const uint64 firstZ = static_cast<uint64>(pageZ) * PageStreaming::kPageOwnedSamples;
-    return rect.MaxX >= firstX && rect.MinX <= firstX + PageStreaming::kPageOwnedSamples && rect.MaxZ >= firstZ &&
-           rect.MinZ <= firstZ + PageStreaming::kPageOwnedSamples;
+    constexpr uint64 kLast = kFinestPageGridSamples;
+    return rect.MaxX + 1u >= firstX && rect.MinX <= firstX + kLast && rect.MaxZ + 1u >= firstZ &&
+           rect.MinZ <= firstZ + kLast;
+}
+
+// True when finest page (pageX, pageZ), or a next page that its body's apron reads, changed since `since`.
+bool PageColliderPagesChangedSince(const SurfaceHeightQuery& query, const SurfaceHeightPageStamp& since, uint32 pageX,
+                                   uint32 pageZ)
+{
+    return query.FinestPageChangedSince(since, pageX, pageZ) || query.FinestPageChangedSince(since, pageX + 1u, pageZ) ||
+           query.FinestPageChangedSince(since, pageX, pageZ + 1u) ||
+           query.FinestPageChangedSince(since, pageX + 1u, pageZ + 1u);
 }
 
 // The bounds of the samples where two page body grids (kFinestPageGridSamples squared) differ; empty
@@ -557,6 +609,7 @@ void TerrainService::Initialize()
         // scheme the handle carries: a page body buffer or a single-terrain heightfield. Both
         // feed the same region tail.
         const float32* samples = nullptr;
+        std::span<const float32> apron;
         uint32 sampleCount = 0;
         uint64 version = 0;
         const DirtyRegionLog* dirtyLog = nullptr;
@@ -565,6 +618,7 @@ void TerrainService::Initialize()
             if (const auto* page = svc->ResolvePageCollider(handle, generation))
             {
                 samples = page->Samples.data();
+                apron = page->Apron;
                 sampleCount = kFinestPageGridSamples;
                 version = page->Version;
                 dirtyLog = &page->DirtyLog;
@@ -584,6 +638,7 @@ void TerrainService::Initialize()
 
         PhysicsECS::HeightFieldData out;
         out.samples = samples;
+        out.apron = apron;
         out.sampleCount = sampleCount;
         out.version = version;
 
@@ -1699,7 +1754,9 @@ TerrainService::PagePhysicsHandle TerrainService::AcquirePagePhysicsHandle(const
         return {};
     PageColliderData data;
     data.Samples.resize(static_cast<std::size_t>(kFinestPageGridSamples) * kFinestPageGridSamples);
-    if (!ReadPageColliderSamples(query, pageX, pageZ, data.Samples))
+    data.Apron.resize(Physics::HeightFieldApronSize(kFinestPageGridSamples));
+    if (!ReadPageColliderSamples(query, pageX, pageZ, data.Samples) ||
+        !ReadPageColliderApron(query, pageX, pageZ, data.Apron))
         return {};
     data.Version = 1;
     constexpr int32 kGrid = static_cast<int32>(kFinestPageGridSamples);
@@ -1732,7 +1789,7 @@ void TerrainService::RefreshPagePhysicsHandle(const SurfaceHeightQuery& query, u
     if (!pagesMoved && !overlayMoved)
         return;
 
-    bool reread = pagesMoved && query.FinestPageChangedSince(data->ReadAt, pageX, pageZ);
+    bool reread = pagesMoved && PageColliderPagesChangedSince(query, data->ReadAt, pageX, pageZ);
     if (overlayMoved && !reread)
         reread = edits.OverlayChangedSince != data->OverlayVersion ||
                  OverlayRectReachesPage(edits.OverlayChanged, pageX, pageZ);
@@ -1740,15 +1797,21 @@ void TerrainService::RefreshPagePhysicsHandle(const SurfaceHeightQuery& query, u
     if (reread)
     {
         m_PageColliderScratch.resize(data->Samples.size());
-        if (!ReadPageColliderSamples(query, pageX, pageZ, m_PageColliderScratch))
+        m_PageColliderApronScratch.resize(data->Apron.size());
+        if (!ReadPageColliderSamples(query, pageX, pageZ, m_PageColliderScratch) ||
+            !ReadPageColliderApron(query, pageX, pageZ, m_PageColliderApronScratch))
             return;
         changed = DifferingSamples(data->Samples, m_PageColliderScratch);
+        // A new apron goes to the body with a region update, so an apron change alone marks one sample.
+        if (changed.IsEmpty() && !std::ranges::equal(data->Apron, m_PageColliderApronScratch))
+            changed = DirtyRegionLog::Region{0, 0, 1, 1};
     }
 
     std::lock_guard<std::mutex> lock(m_Mutex);
     if (!changed.IsEmpty())
     {
         std::copy(m_PageColliderScratch.begin(), m_PageColliderScratch.end(), data->Samples.begin());
+        std::copy(m_PageColliderApronScratch.begin(), m_PageColliderApronScratch.end(), data->Apron.begin());
         ++data->Version;
         data->DirtyLog.Append(data->Version, changed);
     }
@@ -1781,11 +1844,14 @@ const TerrainService::PageColliderData* TerrainService::ResolvePageCollider(uint
     return m_PagePhysicsSlots.Get(GenerationalVector::Handle(handleIndex & ~kPagePhysicsHandleBit, generation));
 }
 
-TerrainService::PagePhysicsHandle TerrainService::AcquirePlanetPagePhysicsHandle(std::vector<float32>&& meters)
+TerrainService::PagePhysicsHandle TerrainService::AcquirePlanetPagePhysicsHandle(std::vector<float32>&& meters,
+                                                                                 std::vector<float32>&& apron)
 {
     assert(meters.size() == static_cast<std::size_t>(kFinestPageGridSamples) * kFinestPageGridSamples);
+    assert(apron.size() == Physics::HeightFieldApronSize(kFinestPageGridSamples));
     PageColliderData data;
     data.Samples = std::move(meters);
+    data.Apron = std::move(apron);
     data.Version = 1;
     constexpr int32 kGrid = static_cast<int32>(kFinestPageGridSamples);
     data.DirtyLog.Append(data.Version, DirtyRegionLog::Region{0, 0, kGrid, kGrid});
@@ -1796,7 +1862,8 @@ TerrainService::PagePhysicsHandle TerrainService::AcquirePlanetPagePhysicsHandle
     return PagePhysicsHandle{slot.Index() | kPagePhysicsHandleBit, slot.Generation()};
 }
 
-void TerrainService::RefillPlanetPagePhysicsHandle(PagePhysicsHandle handle, std::span<const float32> meters)
+void TerrainService::RefillPlanetPagePhysicsHandle(PagePhysicsHandle handle, std::span<const float32> meters,
+                                                   std::span<const float32> apron)
 {
     if ((handle.Index & kPagePhysicsHandleBit) == 0)
         return;
@@ -1806,6 +1873,7 @@ void TerrainService::RefillPlanetPagePhysicsHandle(PagePhysicsHandle handle, std
     if (!data || data->Samples.size() != meters.size())
         return;
     std::copy(meters.begin(), meters.end(), data->Samples.begin());
+    data->Apron.assign(apron.begin(), apron.end());
     ++data->Version;
     constexpr int32 kGrid = static_cast<int32>(kFinestPageGridSamples);
     data->DirtyLog.Append(data->Version, DirtyRegionLog::Region{0, 0, kGrid, kGrid});

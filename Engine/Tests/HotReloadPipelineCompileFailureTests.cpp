@@ -13,7 +13,11 @@
 #include "JobSystem/JobChannel.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Jobs/HotReloadTasks.h"
+#include "Jobs/HotReloadTestHooks.h"
+#include "Jobs/CompileServerTestDoubles.h"
+#include "Jobs/ScopedHotReloadTestHooks.h"
 #include "Jobs/MockHotReloadDependencies.h" // Tests/Jobs
+#include "TestEnvVar.h"
 #include "TestTempDir.h"
 
 #include <chrono>
@@ -22,6 +26,8 @@
 #include <future>
 #include <memory>
 #include <thread>
+
+#include <nlohmann/json.hpp>
 
 using namespace GameEngine;
 using namespace std::chrono_literals;
@@ -41,6 +47,38 @@ constexpr auto kQueueDeadline = 10s;
 constexpr const char* kMockCompilerError = "Mock error: Syntax error on line 42";
 
 } // namespace
+
+TEST(HotReloadPipelineCompileFailure, GeneratedSourcesStayOutOfCompileRequest)
+{
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("GE_Pipeline_GeneratedSources"));
+    const auto source = workspace.Path() / "User.cs";
+    const auto generated = workspace.Path() / "GlobalUsings.g.cs";
+    std::ofstream(source) << "public class User {}";
+    std::ofstream(generated) << "global using System;";
+    const auto assemblies = workspace.Path() / "Assemblies";
+    std::filesystem::create_directory(assemblies);
+    const auto assembly = assemblies / "GameEngine.Scripts.dll";
+
+    Testing::SetEnvVar("GE_DISABLE_COMPILE_SERVER", "0");
+    std::string request;
+    Tests::ScopedHotReloadTestHooks hookGuard;
+    SetOnCompileServerJsonBuiltForTests([&request](const std::string& json) { request = json; });
+    SetCompileServerTransportFactoryForTests([](const std::string&)
+    {
+        return std::make_unique<Tests::RefusingTransport>();
+    });
+
+    JobSystem::WorkStealingThreadPool pool(4);
+    JobSystem::JobChannel compiles(pool, JobSystem::JobChannelDesc{.Name = "Script compiles", .MaxRunning = 1});
+    HotReloadPipeline pipeline(pool, compiles);
+    auto future = pipeline.ExecuteAsync(assembly.string());
+    ASSERT_EQ(future.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+    (void)future.get();
+    ASSERT_FALSE(request.empty());
+
+    const auto files = nlohmann::json::parse(request).at("AllFiles").get<std::vector<std::string>>();
+    EXPECT_EQ(files, (std::vector<std::string>{std::filesystem::weakly_canonical(source).generic_string()}));
+}
 
 TEST(HotReloadPipelineCompileFailure, FailedCompileFailsThePipelineWithTheCompilerMessage)
 {

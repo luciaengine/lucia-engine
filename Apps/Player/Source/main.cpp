@@ -4,6 +4,7 @@
 #endif
 
 #include "PlayerApplication.h"
+#include "PlayerCrashHandlers.h"
 #include "Benchmark/PlayerBenchmark.h"
 #include "PlayerHdrOptions.h"
 #include "PlayerLog.h"
@@ -34,7 +35,6 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <csignal>
 #include <cstdlib>
 #include <cstdint>
 #include <exception>
@@ -49,70 +49,6 @@ namespace {
 
 // A --benchmark run whose plan is refused or whose result is not written.
 constexpr int kBenchmarkFailedExitCode = 3;
-
-void TerminateHandler() noexcept
-{
-    Logger::Log::Error("std::terminate called");
-    try
-    {
-        auto eptr = std::current_exception();
-        if (eptr)
-            std::rethrow_exception(eptr);
-    }
-    catch (const std::exception& e)
-    {
-        Logger::Log::Error("Unhandled exception at terminate: {}", e.what());
-    }
-    catch (...)
-    {
-        Logger::Log::Error("Unhandled non-std exception at terminate");
-    }
-    std::abort();
-}
-
-#ifdef _WIN32
-LONG WINAPI UnhandledSEHFilter(EXCEPTION_POINTERS* info)
-{
-    unsigned code = info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionCode : 0;
-    Logger::Log::Error("Unhandled SEH exception: 0x{:08X}", code);
-    return EXCEPTION_EXECUTE_HANDLER;
-}
-#endif
-
-static std::sig_atomic_t gSignalCount = 0;
-
-#ifndef _WIN32
-// The handler each signal had before the Player installed its own. The platform's crash
-// reporter is one of them on Android (debuggerd, which writes the tombstone).
-struct sigaction gPreviousSignalActions[NSIG];
-#endif
-
-void SignalHandler(int sig)
-{
-    if (gSignalCount < 3)
-    {
-        ++gSignalCount;
-        Logger::Log::Error("Caught signal: {}", sig);
-    }
-#ifdef _WIN32
-    std::signal(sig, SIG_DFL);
-#else
-    sigaction(sig, &gPreviousSignalActions[sig], nullptr);
-#endif
-    std::raise(sig);
-}
-
-void InstallSignalHandler(int sig)
-{
-#ifdef _WIN32
-    std::signal(sig, SignalHandler);
-#else
-    struct sigaction action = {};
-    action.sa_handler = SignalHandler;
-    sigemptyset(&action.sa_mask);
-    sigaction(sig, &action, &gPreviousSignalActions[sig]);
-#endif
-}
 
 // The directory the build stages game.config and Assets/ in: the executable's directory, or
 // Contents/Resources inside a macOS app bundle.
@@ -355,19 +291,7 @@ static int PlayerMainImpl(int argc, char** argv)
     // own startup.
     Logger::Log::RedirectToSharedState(GameEngine::GetEngineLoggerState());
 
-    // Install crash handlers.
-    std::set_terminate(TerminateHandler);
-#ifdef _WIN32
-    SetUnhandledExceptionFilter(UnhandledSEHFilter);
-#endif
-    InstallSignalHandler(SIGABRT);
-#ifdef SIGSEGV
-    InstallSignalHandler(SIGSEGV);
-#endif
-#ifdef SIGTRAP
-    // A failed libc++ check in DebugFast traps (SIGTRAP on arm64).
-    InstallSignalHandler(SIGTRAP);
-#endif
+    GameEngine::InstallPlayerCrashHandlers();
 
     // Initialize logger. The Player is a WIN32-subsystem app in every config, so
     // a console sink alone writes nowhere a player (or a shipped game's crash

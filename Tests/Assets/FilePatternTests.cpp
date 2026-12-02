@@ -308,6 +308,84 @@ TEST(FileWatchingService, MixedCaseAncestorReusesWatcherOnWindows)
 #endif
 }
 
+TEST(FileWatchingService, RecursiveSubscriptionWidensAnExistingWatcherAtTheSamePath)
+{
+    FileWatchingService& service = FileWatchingService::GetInstance();
+    service.StopWatching();
+
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("ge_filewatcher_widen"));
+    const auto nestedDirectory = root.Path() / "nested";
+    std::filesystem::create_directory(nestedDirectory);
+    const auto nestedFile = nestedDirectory / "probe.txt";
+    const auto rootFile = root.Path() / "probe.txt";
+    std::atomic<bool> narrowSawRoot{false};
+    std::atomic<bool> narrowSawNested{false};
+    std::atomic<bool> wideSawNested{false};
+
+    auto narrow = service.Subscribe(FilePattern(root.Path(), ".*", {}, false), [&](const FileChangeEvent& event)
+    {
+        if (event.Path.filename() != rootFile.filename())
+            return;
+        if (event.Path.parent_path().filename() == nestedDirectory.filename())
+            narrowSawNested.store(true);
+        else
+            narrowSawRoot.store(true);
+    });
+    ASSERT_TRUE(service.StartWatching());
+    auto wide = service.Subscribe(FilePattern(root.Path(), ".*", {}, true), [&](const FileChangeEvent& event)
+    {
+        if (event.Path.filename() == nestedFile.filename()
+            && event.Path.parent_path().filename() == nestedDirectory.filename())
+            wideSawNested.store(true);
+    });
+
+    EXPECT_TRUE(RewriteUntil(rootFile, [&] { return narrowSawRoot.load(); }));
+    EXPECT_TRUE(RewriteUntil(nestedFile, [&] { return wideSawNested.load(); }));
+    EXPECT_FALSE(narrowSawNested.load());
+    service.StopWatching();
+}
+
+TEST(FileWatchingService, ReportsMeshChangesInsideFoldersWithBuildNames)
+{
+    FileWatchingService& service = FileWatchingService::GetInstance();
+    service.StopWatching();
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("ge_watch_authored_mesh"));
+    const auto directory = root.Path() / "Debug" / "bin" / "build" / "Release";
+    std::filesystem::create_directories(directory);
+    const auto model = directory / "Tree.obj";
+    const auto readyFile = root.Path() / "Ready.obj";
+    std::ofstream(readyFile) << "initial";
+    std::atomic<bool> watcherReady = false;
+    std::atomic<bool> created = false;
+    std::atomic<bool> modified = false;
+    std::atomic<bool> deleted = false;
+    auto subscription = service.Subscribe(FilePattern(root.Path(), ".*", {".obj"}), [&](const FileChangeEvent& event)
+    {
+        if (event.Path.filename() == readyFile.filename() && event.Type == FileChangeType::Modified)
+            watcherReady.store(true);
+        if (event.Path.filename() != model.filename())
+            return;
+        if (event.Type == FileChangeType::Created)
+            created.store(true);
+        if (event.Type == FileChangeType::Modified)
+            modified.store(true);
+        if (event.Type == FileChangeType::Deleted)
+            deleted.store(true);
+    });
+    ASSERT_TRUE(service.StartWatching());
+    ASSERT_TRUE(RewriteUntil(readyFile, [&] { return watcherReady.load(); }));
+
+    EXPECT_TRUE(RewriteUntil(model, [&] { return created.load(); }));
+    EXPECT_TRUE(RewriteUntil(model, [&] { return modified.load(); }));
+    ASSERT_TRUE(std::filesystem::remove(model));
+    const auto deadline = std::chrono::steady_clock::now() + kEventDeadline;
+    while (!deleted.load() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+
+    EXPECT_TRUE(deleted.load());
+    service.StopWatching();
+}
+
 TEST(FileWatchingService, RecursiveParentConsolidatesExistingDescendantWatchers)
 {
     namespace fs = std::filesystem;

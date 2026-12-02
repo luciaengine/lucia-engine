@@ -66,6 +66,15 @@ const WebViewGtkModule* LoadModule()
 
 } // namespace
 
+bool IsWebViewAvailable()
+{
+#if GE_HAVE_WEBKITGTK
+    return glfwGetPlatform() == GLFW_PLATFORM_X11 && LoadModule() != nullptr;
+#else
+    return false;
+#endif
+}
+
 std::unique_ptr<IWebView> CreateWebView(Window* parentWindow, const std::filesystem::path& /*userDataFolder*/)
 {
 #if GE_HAVE_WEBKITGTK

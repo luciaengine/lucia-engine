@@ -49,7 +49,7 @@ engine.run();
 
 Every entity is a set of components, and `entity.set(Component, values)` is the one call that adds one: `lamp.set(Light, { type: 'Point', intensity: 800 })` gives the entity a `Light` when it has none and otherwise updates the named fields, leaving the rest as they are. `entity.add(Light)` adds a component with the engine's defaults (and throws if the entity already has one), `entity.remove(Light)` takes it off, and `entity.has(Light)` asks. `entity.get(Light)` returns a live view, or `undefined` when the entity has no `Light`: reading `view.intensity` reads the engine, and assigning it writes the engine, so a value the engine changes (physics, animation, the sky driving the sun) is what the page sees next. The types name the components and their fields, so an editor completes them and a typo is a compile error: `Light`, `Camera`, `MeshRenderer`, `SkyEnvironment`, `DDGIVolume`, `LocalBounds` and `Transform` are exported beside `Engine` today, with their fields in camelCase and their units in the documentation of each field; the generated types that replace this first set name every component. A field that refers to another entity takes and returns an `Entity`, or null for none (`sky.set(SkyEnvironment, { sunLight: sun })`), and an asset field an `AssetRef` (`{ guid }`). `Transform` is on every entity, so `add` and `remove` do not take it.
 
-Two views are written by hand rather than generated from a component: `entity.transform` (position, rotation and scale over the Transform matrix, and the hierarchy: `parent` and `children`) and `entity.bounds` (the LocalBounds box, which has no reflected field type, read for the page by the engine module). `entity.transform.children` lists the entities parented to it: a loaded model's root has its meshes below it, each with a `MeshRenderer` a page can read or copy onto entities of its own.
+Two views are written by hand rather than generated from a component: `entity.transform` (position, rotation and scale over the Transform fields, and the hierarchy: `parent` and `children`) and `entity.bounds` (the LocalBounds box, which has no reflected field type, read for the page by the engine module). `entity.transform.children` lists the entities parented to it: a loaded model's root has its meshes below it, each with a `MeshRenderer` a page can read or copy onto entities of its own.
 
 ## A floor and global illumination
 
@@ -71,7 +71,7 @@ By default the camera draws with 4x MSAA at the drawing buffer's full resolution
 A render scale works with every anti-aliasing mode. With MSAA the camera draws and resolves its samples at the lower resolution, then scales the resolved image up to the canvas.
 
 ```js
-import { Camera, Engine } from '@game-crafters-guild/openengine-web';
+import { Camera, Engine } from '@openengine/web';
 
 const canvas = document.querySelector('canvas');
 if (!canvas) throw new Error('The page needs a <canvas> element.');
@@ -85,12 +85,12 @@ On a Pixel 6 with a one-megapixel drawing buffer, TAA at a render scale of 0.5 m
 
 ## Many entities at once
 
-`entity.transform` and `entity.get` make one engine call per field, which is right for a few entities and too slow for thousands every frame. `scene.query([Light], { write: [Transform] })` names the entities that have every listed component, and its `forEachChunk(chunk => ...)` hands them over a chunk at a time, about a hundred per engine call. `chunk.count` is how many the chunk holds and `chunk.entity(i)` returns one as an `Entity`. `chunk.floats(Transform, 'matrix')` returns the field for the whole chunk as floats: element `k` of entity `i` is `values[offset + i * stride + k]`.
+`entity.transform` and `entity.get` make one engine call per field, which is right for a few entities and too slow for thousands every frame. `scene.query([Light], { write: [Transform] })` names the entities that have every listed component, and its `forEachChunk(chunk => ...)` hands them over a chunk at a time, about a hundred per engine call. `chunk.count` is how many the chunk holds and `chunk.entity(i)` returns one as an `Entity`. `chunk.floats(Transform, 'basis')` returns the field for the whole chunk as floats: element `k` of entity `i` is `values[offset + i * stride + k]`.
 
 - A component listed in `write` is the engine's own memory: assigning to `values` changes the entities, and the engine sees the change (a moved `Transform` moves its entity on the next frame).
 - Listing a component in `write` marks every entity the walk visits as changed, whether or not the page assigned to it: the engine then recomputes those entities' world transforms and uploads them again the next frame. A component the page only reads belongs in `read`.
 - A component listed only in `read` comes as a copy.
-- `floats` reads `Float`, vector, `Quat`, `Color` and `Mat4` fields; a `Mat4` is column-major, with the translation at elements 12 to 14.
+- `floats` reads `Float`, vector, `Quat`, `Color` and `Mat4` fields. A transform basis has three column-major columns of three floats. Use `entity.transform.position` for the double-precision position.
 
 While `forEachChunk` runs, the world holds still. Creating or destroying entities, adding or removing components and reparenting throw; make them after it returns. The arrays are valid until the callback returns or calls into the engine. Make the query once and run it every frame.
 
@@ -100,11 +100,14 @@ import { Engine, MeshRenderer, Transform } from '@openengine/web';
 const canvas = document.querySelector('canvas');
 if (!canvas) throw new Error('The page needs a <canvas> element.');
 const engine = await Engine.create({ canvas });
-const rising = engine.scene.query([MeshRenderer], { write: [Transform] });
-engine.onFrame((dt) => rising.forEachChunk((chunk) => {
-    const { values, offset, stride } = chunk.floats(Transform, 'matrix');
-    for (let i = 0; i < chunk.count; ++i) values[offset + i * stride + 13] += 0.5 * dt; // up 0.5 m/s
-}));
+const stretch = engine.scene.query([MeshRenderer], { write: [Transform] });
+stretch.forEachChunk((chunk) => {
+    const { values, offset, stride } = chunk.floats(Transform, 'basis');
+    for (let i = 0; i < chunk.count; ++i) {
+        const localY = offset + i * stride + 3;
+        for (let axis = 0; axis < 3; ++axis) values[localY + axis] *= 2;
+    }
+});
 engine.run();
 ```
 

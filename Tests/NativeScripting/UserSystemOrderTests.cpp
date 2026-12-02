@@ -7,6 +7,7 @@
 #include "NativeScripting/UserSystemRegistry.h"
 
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -33,16 +34,24 @@ struct Recorder : ns::IUserSystem
     void OnUpdate(ECS::World&, float) override
     {
         Calls().push_back(std::string("update ") + m_Name);
+        if (Throws)
+            throw std::runtime_error("update failed");
 #ifdef _WIN32
         if (Faults)
             *reinterpret_cast<volatile int*>(g_FaultAddress) = 0x0BADC0DE; // access violation
 #endif
     }
     void OnDestroy(ECS::World&) override { Calls().push_back(std::string("destroy ") + m_Name); }
-    const char* Name() const override { return m_Name; }
+    const char* Name() const override
+    {
+        ++NameCalls;
+        return m_Name;
+    }
     int Order() const override { return m_Order; }
 
     bool Faults = false;
+    bool Throws = false;
+    mutable int NameCalls = 0;
 
   private:
     const char* m_Name;
@@ -209,6 +218,21 @@ TEST_F(UserSystemOrder, EqualOrdersKeepTheirPlacesWhicheverModuleReloads)
     EXPECT_EQ(Names(), (std::vector<std::string>{"Flight", "PackageMover"}));
 }
 
+TEST_F(UserSystemOrder, LoggingAFailedHookDoesNotCallBackIntoTheSystem)
+{
+    Recorder faulty("Faulty", 0), healthy("Healthy", 1);
+    faulty.Throws = true;
+    ASSERT_TRUE(ns::RegisterUserSystem(&faulty));
+    ASSERT_TRUE(ns::RegisterUserSystem(&healthy));
+    const int registrationNameCalls = faulty.NameCalls;
+
+    ECS::World world;
+    ns::TickUserSystems(world, 1.0f / 60.0f);
+
+    EXPECT_EQ(faulty.NameCalls, registrationNameCalls);
+    EXPECT_EQ(Calls(), (std::vector<std::string>{"update Faulty", "update Healthy"}));
+}
+
 #ifdef _WIN32
 TEST_F(UserSystemOrder, ADisabledSystemKeepsItsPlace)
 {
@@ -216,9 +240,11 @@ TEST_F(UserSystemOrder, ADisabledSystemKeepsItsPlace)
     turrets.Faults = true;
     ns::RegisterUserSystem(&turrets);
     ns::RegisterUserSystem(&rules);
+    const int registrationNameCalls = turrets.NameCalls;
 
     ECS::World world;
     ns::TickUserSystems(world, 1.0f / 60.0f); // Turrets hard-faults and is disabled
+    EXPECT_EQ(turrets.NameCalls, registrationNameCalls);
     ASSERT_EQ(Names(), (std::vector<std::string>{"(disabled)", "Rules"}));
 
     Recorder sound("Sound", 0), weather("Weather", 0);

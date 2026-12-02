@@ -44,6 +44,11 @@ class FileWatcherExclusionTest : public ::testing::Test
 
     // Cases are written relative to the watch root so they read identically on
     // every platform and cannot re-introduce a host-specific absolute path.
+    bool WatchesFile(const std::string& relativePath)
+    {
+        return watcher.ShouldWatchFile(WatchRoot() / relativePath);
+    }
+
     bool IsExcluded(const std::string& relativePath)
     {
         return watcher.ShouldExcludeDirectory(WatchRoot() / relativePath);
@@ -83,17 +88,11 @@ TEST_F(FileWatcherExclusionTest, ExcludesVsDirItself)
     EXPECT_TRUE(IsExcluded(".vs"));
 }
 
-TEST_F(FileWatcherExclusionTest, ExcludesBuildDir)
+TEST_F(FileWatcherExclusionTest, ExcludesBuildSystemIntermediateDirectories)
 {
-    EXPECT_TRUE(IsExcluded("build/CMakeCache.txt"));
-    EXPECT_TRUE(IsExcluded("build"));
-}
-
-TEST_F(FileWatcherExclusionTest, ExcludesBinAndObjDirs)
-{
-    EXPECT_TRUE(IsExcluded("bin/Debug/app.exe"));
+    EXPECT_TRUE(IsExcluded("build/CMakeFiles/compiler.cpp"));
+    EXPECT_TRUE(IsExcluded("build/CMakeFiles"));
     EXPECT_TRUE(IsExcluded("obj/Release/temp.o"));
-    EXPECT_TRUE(IsExcluded("bin"));
     EXPECT_TRUE(IsExcluded("obj"));
 }
 
@@ -153,7 +152,7 @@ TEST_F(FileWatcherExclusionTest, ExcludesWithBackslashSeparators)
 TEST_F(FileWatcherExclusionTest, AllowsDemoResourcesEvenInExcludedParent)
 {
     // The special exception for Demo/Resources should take precedence.
-    EXPECT_FALSE(IsExcluded("build/Demo/Resources/test.txt"));
+    EXPECT_FALSE(IsExcluded("obj/Demo/Resources/test.txt"));
 }
 
 // --- Nested excluded dirs ---
@@ -672,15 +671,15 @@ TEST_F(FileWatcherLostEventsTest, AWarmPollOfAnUnchangedTreeAllocatesNothing)
     const std::string longName = "a_file_name_longer_than_the_small_string_buffer_";
     const std::string deep = "sub/a_directory_with_a_long_name/another_directory_with_a_long_name/";
     std::filesystem::create_directories(m_Root / deep);
-    std::filesystem::create_directories(m_Root / "build");
+    std::filesystem::create_directories(m_Root / "build" / "CMakeFiles");
     constexpr int kFilesPerDirectory = 8;
     for (const std::string& directory : {std::string(), std::string("sub/"), deep})
     {
         for (int i = 0; i < kFilesPerDirectory; ++i)
             Write((directory + longName + std::to_string(i) + ".glsl").c_str(), "x");
     }
-    // Files the filters skip: an excluded directory, a build extension in upper case, a dot file.
-    Write("build/excluded_by_its_directory.glsl", "x");
+    // Files the filters skip: an excluded directory, a temporary save extension in upper case, a dot file.
+    Write("build/CMakeFiles/excluded_by_its_directory.glsl", "x");
     Write("sub/stale_safe_save_intermediate.TMP", "x");
     Write("sub/.hidden_dot_file", "x");
     // A link to a file is watched as that file. The walk does not follow a link to a directory.
@@ -779,5 +778,17 @@ TEST(FileWatcherWindowsLostEvents, ABurstThatOverflowsTheBufferIsReportedByTheRe
     EXPECT_TRUE(heardAll) << "heard " << heard << " of " << kBurstFileCount + 1 << " files";
 }
 #endif // _WIN32
+
+TEST_F(FileWatcherExclusionTest, ContentNamesAreWatchedRegardlessOfBuildConventions)
+{
+    EXPECT_TRUE(WatchesFile("models/Tree.obj"));
+    EXPECT_TRUE(WatchesFile("game/Debug/scene.scene"));
+    EXPECT_TRUE(WatchesFile("game/Release/scene.scene"));
+    EXPECT_TRUE(WatchesFile("game/build/scene.scene"));
+    EXPECT_TRUE(WatchesFile("game/bin/scene.scene"));
+    EXPECT_TRUE(WatchesFile("plugins/runtime.dll"));
+    EXPECT_TRUE(WatchesFile("plugins/runtime.lib"));
+    EXPECT_TRUE(WatchesFile("plugins/runtime.exe"));
+}
 
 } // namespace GameEngine

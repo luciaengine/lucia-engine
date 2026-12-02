@@ -253,7 +253,7 @@ void CBTRenderNode::DeclareForView(Pipeline::ViewDeclare& d)
     // The device's own index is a CHANGE TOKEN, not a slot — reducing its wrapped value by
     // the ring depth strands element kCBTFrameParamsRing-1 forever, which is the whole
     // write-after-fence margin (see CBTFrameRingSlot). Per view, so idempotent within a frame.
-    const uint32_t frameCounter = feature.GetInstance().AdvanceFrameCounter(device->GetFrameIndex());
+    const uint32_t frameCounter = feature.GetInstance().AdvanceFrameCounter(device->GetFrameAdvanceToken());
 
     // Restart the tree from its roots when the domain changed, the drawn terrain was retired above or
     // replaced in the last BuildFrameParams, or the depth cap was lowered. Repeats within CBTTreeSeed's

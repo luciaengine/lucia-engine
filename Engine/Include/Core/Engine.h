@@ -437,6 +437,7 @@ class EngineCore
     // Caller holds m_AudioInitMutex. Runs or joins this lifetime's audio init if one is
     // outstanding; false when it ran and failed.
     bool JoinAudioInitLocked();
+    void ShutdownStartupServices();
 
     std::atomic<EngineLifecycleState> m_Lifecycle{EngineLifecycleState::Uninitialized};
     // Thread running Initialize(); default id whenever no Initialize is in flight.

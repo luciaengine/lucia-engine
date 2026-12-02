@@ -400,10 +400,8 @@ class EngineCore::InitializeTransaction
         if (m_Committed)
             return;
         m_Engine.DiscardAudioInitAfterFailedInitialize();
-        m_Engine.m_StartupChannel.reset();
         m_Engine.m_StartupJobsHook = nullptr;
-        m_Engine.m_ShaderHookState.reset();
-        m_Engine.SetPostGate(PostGate::ShutDown);
+        m_Engine.ShutdownStartupServices();
         m_Engine.m_InitializingThread.store(std::thread::id{}, std::memory_order_release);
         m_Engine.m_Lifecycle.store(EngineLifecycleState::Uninitialized, std::memory_order_release);
     }
@@ -981,8 +979,6 @@ bool EngineCore::Initialize(const ApplicationConfig& config)
     // A headless host opens no audio device: the engine runs as it does when the device
     // fails to open, with no AudioSystem and no audio systems in the schedule.
     tPhase = std::chrono::high_resolution_clock::now();
-    m_StartupChannel = MakeUnique<JobSystem::JobChannel>(
-        *m_JobSystem, JobSystem::JobChannelDesc{.Name = "Engine startup", .MaxRunning = 2});
     if (config.Headless)
     {
         Logger::Log::Info("[Startup] AudioSystem: none (headless)");
@@ -1185,6 +1181,14 @@ void EngineCore::Shutdown()
         PhysicsECS::PhysicsWorldService::Shutdown();
     }
 
+    ShutdownStartupServices();
+
+    m_Lifecycle.store(EngineLifecycleState::Uninitialized, std::memory_order_release);
+    Logger::Log::Info("Game Engine shutdown complete");
+}
+
+void EngineCore::ShutdownStartupServices()
+{
     // Close posting before the script manager shuts down.
     SetPostGate(PostGate::ShutDown);
     // Shutdown subsystems in reverse order
@@ -1241,14 +1245,12 @@ void EngineCore::Shutdown()
         Logger::Log::Info("Asset manager shutdown");
     }
 
-    // Shutdown job system last (after all subsystems that use it). The primary
-    // world (wired to this pool at EnsurePrimaryWorld) was destroyed above —
-    // keep that order. The lifecycle returns to Uninitialized only below, so there
-    // is a window where IsInitialized() still reads true with a dead pool; it is
-    // unreachable because systems take pools from World::GetJobSystem() (never
-    // EngineCore) and everything ticking worlds stopped at DisableRenderingLoop().
+    // A world prepared before Initialize survives a failed startup.
+    // Detach it from this pool before destroying the pool.
     if (m_JobSystem)
     {
+        if (m_PrimaryWorld && m_PrimaryWorld->GetJobSystem() == m_JobSystem.get())
+            m_PrimaryWorld->SetJobSystem(nullptr);
         m_JobSystem.reset();
         Logger::Log::Info("Job system shutdown");
     }
@@ -1263,9 +1265,6 @@ void EngineCore::Shutdown()
     // Host application may outlive Engine shutdown in test harnesses; clear non-owning pointers.
     m_InputSystem = nullptr;
     m_RuntimeInput = nullptr;
-
-    m_Lifecycle.store(EngineLifecycleState::Uninitialized, std::memory_order_release);
-    Logger::Log::Info("Game Engine shutdown complete");
 }
 
 void EngineCore::SetWorkspaceRoot(const std::filesystem::path& newRoot)

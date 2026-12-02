@@ -138,7 +138,7 @@ The engine hosts .NET 10: the managed assemblies target `net10.0` and run on the
 | **.NET 10 SDK** | C# scripting host and managed assemblies; the arm64 build on Apple Silicon. | [dotnet.microsoft.com](https://dotnet.microsoft.com/download/dotnet/10.0) |
 | **Node.js 20 or newer** *(optional)* | Same use as on Windows. | `brew install node` |
 | **sccache** *(optional)* | Compiler cache for the `macos-arm64-ninja-sccache` preset: a fresh worktree reuses objects other trees compiled. Run `./Tools/Scripts/sccache-worktrees.sh` after `git worktree add`. | `brew install sccache` |
-| **Python 3.10 or newer** *(optional)* | Same use as on Windows, and the macOS editor's Steam Deck export. The `python3` that ships with Xcode is 3.9, which is too old. | `brew install python` |
+| **Python 3.10 or newer** | Required on `PATH` for Meson-based vcpkg ports when building dependencies from source. Also used by the macOS editor's Steam Deck export. Use Homebrew Python if Xcode's `python3` is older. | `brew install python` |
 
 Open Xcode once to finish installing its tools. `xcode-select -p` should point at the selected full Xcode installation. The Vulkan SDK is discovered under `~/VulkanSDK/<version>/macOS`; set `VULKAN_SDK` to that SDK directory if installed elsewhere.
 
@@ -146,7 +146,8 @@ Homebrew installs into `/opt/homebrew` on Apple Silicon; add `eval "$(/opt/homeb
 
 ```bash
 xcode-select -p && cmake --version && ninja --version && dotnet --list-sdks
-node --version && python3 --version    # optional tools
+python3 --version
+node --version    # optional
 ```
 
 ### Linux
@@ -159,7 +160,7 @@ node --version && python3 --version    # optional tools
 | **Vulkan driver and tools** | Runtime requirement, plus the validation layers. | `sudo apt install mesa-vulkan-drivers vulkan-tools vulkan-validationlayers` |
 | **.NET 10 SDK** | C# scripting host and managed assemblies. | [Linux installation guide](https://learn.microsoft.com/en-us/dotnet/core/install/linux) |
 | **Node.js 20 or newer** *(optional)* | Same use as on Windows. | your distribution's `nodejs` package, or [nodejs.org](https://nodejs.org/) |
-| **Python 3.10 or newer** *(optional)* | Same use as on Windows. | your distribution's `python3` package |
+| **Python 3.10 or newer** | Required on `PATH` for Meson-based vcpkg ports when building dependencies from source. Also runs the publishing scripts. | your distribution's `python3` package |
 
 If a port needs another system package, the vcpkg configure error prints the install command. `vcpkg.json` builds the Vulkan loader with X11 and Wayland surface support; GLFW is built for X11, so a Wayland session needs XWayland. For a pure Wayland session, add the `wayland` feature to `glfw3` in `vcpkg.json` and install your distribution's Wayland development packages.
 
@@ -168,10 +169,10 @@ If a port needs another system package, the vcpkg configure error prints the ins
 On every platform (`cmake --list-presets` lists every configuration):
 
 - After a `git pull` that touched `mcp/`, build `McpServer` again.
-- Skip a heavy optional dependency through a [manifest feature](#vcpkg-manifest-features), for example FFmpeg: `-DVCPKG_MANIFEST_FEATURES="physics;nav;ui-extras;tests"`.
+- Skip a heavy optional dependency through a [manifest feature](#vcpkg-manifest-features), for example FFmpeg: `-DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON -DVCPKG_MANIFEST_FEATURES="physics;nav;ui-extras;tests"`.
 - On an offline machine, prime the binary cache by hand with `./Tools/Scripts/fetch-vcpkg-cache.ps1` (`.sh` on macOS and Linux). Online, the configure fetches the prebuilt archives itself when GitHub CLI is logged in; `GE_NO_CACHE_FETCH=1` turns that off.
 
-To include the offline OpenPencil tab, run `Tools/Scripts/build-openpencil-web.sh <output-directory>` in a Bash environment with Bun 1.3.14 and network access. Configure the desktop Editor with `-DGE_OPENPENCIL_WEB_ROOT=<absolute-output-directory>`. The built tab loads from the installed bundle and can open and save designs offline.
+The Apple Silicon desktop Editor bundles Editroom, Compositor, RapidRAW, and offline OpenPencil by default. The first OpenPencil build needs network access to fetch the pinned sources and tools. Use `GE_OPENPENCIL_WEB_ROOT` to stage a prebuilt web app, or run `Tools/Scripts/build-openpencil-web.sh <output-directory>` with Bun 1.3.14 and Node.js 24 to prepare one for other supported desktop builds. The bundled tab can open and save designs offline.
 
 Windows requires the Microsoft Edge WebView2 Runtime. Linux requires WebKitGTK 4.1 version 2.40 or newer and GTK 3 with X11 support. Install `libwebkit2gtk-4.1-dev` and `libgtk-3-dev` on Debian or Ubuntu to build the Linux Editor with the tab. Linux packages need the corresponding runtime libraries and an X11 or XWayland session.
 
@@ -337,9 +338,10 @@ The heavier optional dependencies are manifest features, all on by default excep
 | `nav` | `recastnavigation` | Pathfinding compiles as a stub backend |
 | `ui-extras` | `lexbor`, `thorvg` | No HTML parsing or SVG rasterization; degrades gracefully |
 | `tests` | `gtest`, `benchmark` | Pair with `BUILD_TESTING` / `BUILD_BENCHMARKS` |
+| `editor-workspaces` | Editroom and Compositor hosts (Apple Silicon) | Omit the native media hosts and the default OpenPencil web build |
 | `docs` | `graphviz` | Off by default |
 
-Select a subset with `-DVCPKG_MANIFEST_FEATURES="physics;nav;ui-extras;tests"` (skips FFmpeg), or `""` for the minimum.
+Set `VCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON` to skip the defaults. List the features to keep in `VCPKG_MANIFEST_FEATURES`.
 
 ## Troubleshooting
 

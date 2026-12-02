@@ -74,7 +74,7 @@ std::string FieldType(const WebField& f)
         element = f.ArrayExtent ? "(Entity | null)" : "Entity | null";
     if (!f.ArrayExtent)
         return element;
-    if (f.Kind == FieldKind::Float && !f.Enum)
+    if ((f.Kind == FieldKind::Float || f.Kind == FieldKind::Double) && !f.Enum)
     {
         if (const std::optional<int> extent = LiteralExtent(*f.ArrayExtent))
         {

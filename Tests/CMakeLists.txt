@@ -236,11 +236,57 @@ add_test(NAME PruneStagedMirrorOrphans.MirrorOwnership
           -DWORK=${CMAKE_BINARY_DIR}/Tests/PruneStagedMirrorOrphansScratch
           -P ${CMAKE_SOURCE_DIR}/cmake/Tests/PruneStagedMirrorOrphansTest.cmake)
 
-add_test(NAME EngineSdk.HeaderStaging
+# Deleted and renamed SDK headers leave all three mirrors on an ordinary rebuild.
+add_test(NAME EngineSdk.HeaderMirrorsPruneRemovedFiles
   COMMAND ${CMAKE_COMMAND}
-          -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/StageSdkHeaders.cmake
-          -DWORK=${CMAKE_BINARY_DIR}/Tests/SdkHeaderStagingScratch
-          -P ${CMAKE_SOURCE_DIR}/cmake/Tests/SdkHeaderStagingTest.cmake)
+          -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/GameEngineSDK.cmake
+          -DWORK=${CMAKE_BINARY_DIR}/Tests/StageSdkHeadersScratch
+          -DGENERATOR=${CMAKE_GENERATOR}
+          -P ${CMAKE_SOURCE_DIR}/cmake/Tests/StageSdkHeadersTest.cmake)
+
+# The SDK ships to other machines, and a build depfile in it names the build tree's paths.
+# Needs the Editor built (its SDK staged).
+if(TARGET Editor)
+  add_test(NAME EngineSdk.ShipsNoBuildDepfiles
+    COMMAND ${CMAKE_COMMAND} -DSDK_DIR=$<TARGET_FILE_DIR:Editor>/SDK
+            -P ${CMAKE_SOURCE_DIR}/cmake/Tests/EngineSdkDepfilesTest.cmake)
+endif()
+
+# Shader staging must recover a failed copy or fail the build, for both formats.
+foreach(_ge_shader_extension IN ITEMS shaderpkg spv)
+  add_test(NAME StageShaderPkgs.CopyFailures_${_ge_shader_extension}
+    COMMAND ${CMAKE_COMMAND}
+            -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/StageShaderPkgs.cmake
+            -DWORK=${CMAKE_BINARY_DIR}/Tests/StageShaderPkgsScratch_${_ge_shader_extension}
+            -DEXTENSION=${_ge_shader_extension}
+            -P ${CMAKE_SOURCE_DIR}/cmake/Tests/StageShaderPkgsTest.cmake)
+endforeach()
+
+# A tree that names DebugFast before project(), as a single-config DebugFast tree does,
+# has the Debug compiler and linker flags in DebugFast.
+add_test(NAME DebugFastFlags.DebugFastHasTheDebugFlags
+  COMMAND ${CMAKE_COMMAND}
+          -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/DebugFastFlags.cmake
+          -DWORK=${CMAKE_BINARY_DIR}/Tests/DebugFastFlagsScratch
+          "-DGENERATOR=${CMAKE_GENERATOR}"
+          "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+          -P ${CMAKE_SOURCE_DIR}/cmake/Tests/DebugFastFlagsTest.cmake)
+
+# An interface definition or include directory of Engine or a module that
+# cmake/EnginePublicInterface.cmake does not list fails configure.
+add_test(NAME EnginePublicInterface.RefusesUnreviewedEntries
+  COMMAND ${CMAKE_COMMAND}
+          -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/EnginePublicInterface.cmake
+          -DWORK=${CMAKE_BINARY_DIR}/Tests/EnginePublicInterfaceScratch
+          -P ${CMAKE_SOURCE_DIR}/cmake/Tests/EnginePublicInterfaceTest.cmake)
+
+# A .NET that a Linux distribution builds has its host pack under the distribution's
+# runtime identifier. The search visits the portable pack first, then that one.
+add_test(NAME DotnetLinuxHostRids.PortableThenDistroPacks
+  COMMAND ${CMAKE_COMMAND}
+          -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/DotnetLinuxHostRids.cmake
+          -DWORK=${CMAKE_BINARY_DIR}/Tests/DotnetLinuxHostRidsScratch
+          -P ${CMAKE_SOURCE_DIR}/cmake/Tests/DotnetLinuxHostRidsTest.cmake)
 
 add_test(NAME RuntimeDependencies.CurrentImportClosure
   COMMAND ${CMAKE_COMMAND}
@@ -373,6 +419,15 @@ add_test(NAME VcpkgPin.PinsAndReportsTheVcpkgCheckout
           -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/VcpkgPin.cmake
           -DWORK=${CMAKE_BINARY_DIR}/Tests/VcpkgPinScratch
           -P ${CMAKE_SOURCE_DIR}/cmake/Tests/VcpkgPinTest.cmake)
+
+# vcpkg's helper for Autotools ports must keep the configure paths with an omitted or
+# empty exclusion filter under the argument rules of CMake before 3.31: without them a
+# port configures to /usr/local and cannot find the packages it installed.
+add_test(NAME VcpkgMakeOptions.KeepsDefaultInstallPaths
+  COMMAND ${CMAKE_COMMAND}
+          -DSCRIPT=${Z_VCPKG_ROOT_DIR}/ports/vcpkg-make/vcpkg_make_common.cmake
+          -DVCPKG_DIR=${Z_VCPKG_ROOT_DIR}
+          -P ${CMAKE_SOURCE_DIR}/cmake/Tests/VcpkgMakeOptionsTest.cmake)
 
 add_test(NAME VcpkgManifestInstall.PreservesTheToolchainsInstallPolicy
   COMMAND ${CMAKE_COMMAND}
@@ -1097,6 +1152,12 @@ if(GE_PHYSICS_BACKEND_JOLT)
   ge_stage_runtime_dependencies(PhysicsRayCastTests)
   add_test(NAME PhysicsRayCastTests COMMAND $<TARGET_FILE:PhysicsRayCastTests>)
   set_tests_properties(PhysicsRayCastTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  add_executable(PhysicsHeightFieldSeamTests PhysicsHeightFieldSeamTests.cpp)
+  target_link_libraries(PhysicsHeightFieldSeamTests PRIVATE Engine GTest::gtest)
+  ge_set_output_tests(PhysicsHeightFieldSeamTests)
+  ge_stage_runtime_dependencies(PhysicsHeightFieldSeamTests)
+  add_test(NAME PhysicsHeightFieldSeamTests COMMAND $<TARGET_FILE:PhysicsHeightFieldSeamTests>)
+  set_tests_properties(PhysicsHeightFieldSeamTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
   add_executable(PhysicsBoxOverlapTests PhysicsBoxOverlapTests.cpp)
   target_link_libraries(PhysicsBoxOverlapTests PRIVATE Engine GTest::gtest)
   ge_set_output_tests(PhysicsBoxOverlapTests)

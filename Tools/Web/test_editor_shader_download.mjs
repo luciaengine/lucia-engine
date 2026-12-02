@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 const host = new URL('../../Managed/Scripting.Web/EditorHost/main.mjs', import.meta.url);
 const source = await readFile(process.argv[2] ?? host, 'utf8');
 const begin = source.indexOf('function createShaderDownload(');
-const end = source.indexOf('function createScriptSession(', begin);
+const end = source.indexOf('async function downloadCompilerAssembly(', begin);
 assert.ok(begin >= 0 && end > begin);
 const create = new Function(source.slice(begin, end) + ';return createShaderDownload;')();
 const flush = () => new Promise(resolve => setImmediate(resolve));

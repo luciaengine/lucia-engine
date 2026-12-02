@@ -18,6 +18,8 @@ class MediaWorkspacePanel final : public AssetBoundDockPanel
     MediaWorkspacePanel(std::string name, std::string packageId);
     ~MediaWorkspacePanel() override;
 
+    static bool IsHostAvailable(const std::string& name, const std::string& packageId);
+
     bool HasCloseConfirmation() const;
     void ConfirmClose(std::function<void(bool)> done);
 
