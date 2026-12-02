@@ -1,10 +1,10 @@
 #include "AssetCore/GUID.h"
 #include "Types/Fnv1a.h"
 #include "Types/FormatNumber.h"
+#include "Types/ParseNumber.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <charconv>
 #include <cstring>
 #include <random>
 #include <span>
@@ -29,22 +29,30 @@ void GUID::WriteBytes(uint8 (&out)[kSize]) const {
 }
 
 GUID::GUID(const String& str) {
-    // Parse string format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-    String cleanStr = str;
-    cleanStr.erase(std::remove(cleanStr.begin(), cleanStr.end(), '-'), cleanStr.end());
-
-    if (cleanStr.length() != kSize * 2) {
+    std::array<char, kSize * 2> digits;
+    size_t count = 0;
+    for (char ch : str) {
+        if (ch == '-') {
+            continue;
+        }
+        if (count == digits.size()) {
+            m_Data.fill(0);
+            return;
+        }
+        digits[count++] = ch;
+    }
+    if (count != digits.size()) {
         m_Data.fill(0);
         return;
     }
 
     for (size_t i = 0; i < kSize; ++i) {
-        String byteStr = cleanStr.substr(i * 2, 2);
-        if (std::from_chars(byteStr.c_str(), byteStr.c_str() + 2, m_Data[i], 16).ec != std::errc())
-        {
+        const auto byte = ParseUnsigned(std::string_view(digits.data() + i * 2, 2), 16);
+        if (!byte) {
             m_Data.fill(0);
             return;
         }
+        m_Data[i] = static_cast<uint8>(*byte);
     }
 }
 
