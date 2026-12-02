@@ -7353,20 +7353,22 @@ IDevice::GpuSyncToken VulkanDevice::SubmitTextureUploads(const TextureUploadRequ
     if (m_TransferQueue && (granularity.width != 1 || granularity.height != 1 || granularity.depth != 1))
     {
         // Keep the batch on one timeline even when just one region needs the graphics queue.
-        for (uint32_t i = 0; i < count; ++i)
+        for (uint32_t index = 0; index < count; ++index)
         {
-            const auto& req = requests[i];
-            const VulkanTexture* tex = GetVulkanTextureConst(req.Texture);
-            if (!tex || req.MipLevel >= tex->mipLevels)
+            const auto& request = requests[index];
+            const VulkanTexture* texture = GetVulkanTextureConst(request.Texture);
+            if (!texture || request.MipLevel >= texture->mipLevels)
             {
                 uploadQueue = QueueType::Graphics;
                 break;
             }
-            const auto atMip = [&](uint32_t dimension) { return std::max(1u, dimension >> req.MipLevel); };
-            const VkExtent3D mipExtent{atMip(tex->extent.width), atMip(tex->extent.height), atMip(tex->extent.depth)};
-            const uint32_t z = tex->extent.depth > 1 ? req.ArrayLayer : 0;
-            const uint32_t block = BytesPerBlock(GetTextureFormat(req.Texture)) ? kBlockCompressedBlockDim : 1;
-            if (!FitsUploadGranularity(granularity, mipExtent, {req.Width, req.Height, 1}, z, block))
+            const VkExtent3D mipExtent{
+                std::max(1u, texture->extent.width >> request.MipLevel),
+                std::max(1u, texture->extent.height >> request.MipLevel),
+                std::max(1u, texture->extent.depth >> request.MipLevel)};
+            const uint32_t z = texture->extent.depth > 1 ? request.ArrayLayer : 0;
+            const uint32_t block = BytesPerBlock(GetTextureFormat(request.Texture)) ? kBlockCompressedBlockDim : 1;
+            if (!FitsUploadGranularity(granularity, mipExtent, {request.Width, request.Height, 1}, z, block))
             {
                 uploadQueue = QueueType::Graphics;
                 break;
