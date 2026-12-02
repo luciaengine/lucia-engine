@@ -1,6 +1,6 @@
 // The view semantics: every read goes to the engine (a value the engine changes is what the
 // page sees next), set creates or updates, misuse throws before anything is written, and the
-// transform views speak degrees over the engine's matrix.
+// transform views speak degrees over the engine basis.
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -19,9 +19,13 @@ test('a transform read after an engine-side write sees the new value', async () 
     const box = engine.scene.create('box');
     const position = box.transform.position;
     near(position.x, 0, 'before');
-    abi.setFloats(box.id, 'Transform', 'matrix', [4, 5, 6], 12);
-    near(position.x, 4, 'x after the engine moved it');
+    const far = 1_000_000_000.125;
+    abi.setTransformPosition(box.id, [far, 5, 6]);
+    assert.equal(position.x, far, 'x after the engine moved it');
+    assert.equal(box.get(Transform).position[0], far);
     near(box.transform.position.z, 6, 'z after the engine moved it');
+    position.y = far + 1;
+    assert.deepEqual(abi.transformPosition(box.id), [far, far + 1, 6]);
 });
 
 test('a component view read after an engine-side write sees the new value', async () => {
@@ -99,14 +103,19 @@ test('rotation is in degrees: rotateY(90) turns the entity\'s +Z onto +X, and a 
     const { abi, engine } = await startEngine();
     const box = engine.scene.create('box');
     box.transform.rotateY(90);
-    const m = abi.floats(box.id, 'Transform', 'matrix');
-    near(m[8], 1, 'forward x');
-    near(m[10], 0, 'forward z');
+    const basis = abi.floats(box.id, 'Transform', 'Basis');
+    near(basis[6], 1, 'forward x');
+    near(basis[8], 0, 'forward z');
     near(box.transform.rotation.y, 90, 'rotation.y');
-    const rotationBytes = m.slice(0, 12);
-    box.transform.position.set(1, 2, 3);
-    assert.deepEqual(abi.floats(box.id, 'Transform', 'matrix').slice(0, 12), rotationBytes);
+    const position = [1_000_000_000.125, 2, 3];
+    abi.calls.length = 0;
+    box.transform.position.set(...position);
+    assert.deepEqual(abi.calls.filter((call) => call.startsWith('ge_field_set')), ['ge_field_set(Position)']);
+    assert.deepEqual(abi.floats(box.id, 'Transform', 'Basis'), basis);
+    abi.calls.length = 0;
     box.transform.scale.set(2, 2, 2);
+    assert.deepEqual(abi.calls.filter((call) => call.startsWith('ge_field_set')), ['ge_field_set(Basis)']);
+    assert.deepEqual(abi.transformPosition(box.id), position);
     near(box.transform.scale.x, 2, 'scale');
     near(box.transform.rotation.y, 90, 'rotation after a scale write');
 });
@@ -114,7 +123,7 @@ test('rotation is in degrees: rotateY(90) turns the entity\'s +Z onto +X, and a 
 test('rotateWorldY turns the entity about the world\'s up axis under turned and mirrored parents, and not at all under a degenerate one', async () => {
     const { abi, engine } = await startEngine();
     const turnY = (degrees) => composeMatrix([0, 0, 0], quatFromAxisDegrees([0, 1, 0], degrees), [1, 1, 1]);
-    const worldOf = (chain) => chain.reduce((world, entity) => matrixMultiply(world, abi.floats(entity.id, 'Transform', 'matrix')), turnY(0));
+    const worldOf = (chain) => chain.reduce((world, entity) => matrixMultiply(world, abi.transformMatrix(entity.id)), turnY(0));
     // Each case: the parents' local matrices, root first; the child starts tilted 30 degrees about X.
     const cases = {
         'three turned parents': [
@@ -127,7 +136,7 @@ test('rotateWorldY turns the entity about the world\'s up axis under turned and 
     for (const [name, matrices] of Object.entries(cases)) {
         const chain = matrices.map((matrix, index) => {
             const parent = engine.scene.create(`${name} ${index}`);
-            abi.setFloats(parent.id, 'Transform', 'matrix', matrix);
+            abi.setTransformMatrix(parent.id, matrix);
             return parent;
         });
         chain.forEach((entity, index) => { if (index > 0) entity.transform.parent = chain[index - 1]; });
@@ -149,9 +158,9 @@ test('rotateWorldY turns the entity about the world\'s up axis under turned and 
         const child = engine.scene.create('child of a degenerate parent');
         child.transform.parent = parent;
         child.transform.rotateX(30);
-        const local = abi.floats(child.id, 'Transform', 'matrix');
+        const local = abi.transformMatrix(child.id);
         child.transform.rotateWorldY(50);
-        assert.deepEqual(abi.floats(child.id, 'Transform', 'matrix'), local, `under a parent scaled ${scale}`);
+        assert.deepEqual(abi.transformMatrix(child.id), local, `under a parent scaled ${scale}`);
     }
 });
 
@@ -161,7 +170,7 @@ test('a positive turn takes +Y toward +Z about X, +Z toward +X about Y and +X to
     const turned = (turn, column) => {
         const box = engine.scene.create('box');
         turn(box.transform);
-        return abi.floats(box.id, 'Transform', 'matrix').slice(column * 4, column * 4 + 3);
+        return abi.floats(box.id, 'Transform', 'Basis').slice(column * 3, column * 3 + 3);
     };
     const expectAxis = (actual, expected, message) => expected.forEach((value, i) => near(actual[i], value, `${message} ${i}`));
     expectAxis(turned((t) => t.rotateX(90), 1), [0, 0, 1], 'rotateX: +Y onto +Z');

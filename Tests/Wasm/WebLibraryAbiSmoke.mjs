@@ -489,21 +489,25 @@ test('fields: the bytes of every field kind the registry reflects round-trip, an
 test('a frame\'s field reads and writes allocate nothing once the component has been touched', () => {
     boot();
     const transform = componentNamed(reflection(), 'Transform');
-    // The field the facade reads and writes every frame (ts/src/entity.ts).
-    const matrix = transform.fields.findIndex((f) => f.tsName === 'matrix');
-    assert.notEqual(matrix, -1, 'Transform reflects no matrix');
-    const size = transform.fields[matrix].size;
+    const position = transform.fields.findIndex((field) => field.tsName === 'position');
+    const basis = transform.fields.findIndex((field) => field.tsName === 'basis');
+    assert.notEqual(position, -1, 'Transform reflects no position');
+    assert.notEqual(basis, -1, 'Transform reflects no basis');
     const e = abi.ge_entity_create();
-    const ptr = core._malloc(size);
+    const ptr = core._malloc(Math.max(transform.fields[position].size, transform.fields[basis].size));
+    const readAndWrite = (field) => {
+        assert.equal(abi.ge_field_get(e, transform.typeId, field, ptr), kOk);
+        assert.equal(abi.ge_field_set(e, transform.typeId, field, ptr), kOk);
+    };
     try {
-        assert.equal(abi.ge_field_get(e, transform.typeId, matrix, ptr), kOk, lastError());
-        assert.equal(abi.ge_field_set(e, transform.typeId, matrix, ptr), kOk, lastError());
+        readAndWrite(position);
+        readAndWrite(basis);
         const before = core._smoke_main_thread_mallocs();
         for (let frame = 0; frame < 100; ++frame) {
-            assert.equal(abi.ge_field_get(e, transform.typeId, matrix, ptr), kOk);
-            assert.equal(abi.ge_field_set(e, transform.typeId, matrix, ptr), kOk);
+            readAndWrite(position);
+            readAndWrite(basis);
         }
-        assert.equal(core._smoke_main_thread_mallocs() - before, 0, 'mallocs over 100 get/set pairs');
+        assert.equal(core._smoke_main_thread_mallocs() - before, 0, 'mallocs over 200 get/set pairs');
     } finally {
         core._free(ptr);
         abi.ge_entity_destroy(e);
@@ -549,7 +553,8 @@ test('queries: every entity once across the chunks, writes land, and only a writ
     const document = reflection();
     const transform = componentNamed(document, 'Transform');
     const light = componentNamed(document, 'Light');
-    const matrix = transform.fields.find((f) => f.tsName === 'matrix');
+    const position = transform.fields.find((field) => field.tsName === 'position');
+    assert.ok(position, 'Transform reflects no position');
     // More entities than one chunk holds, so the walk crosses chunks.
     const entities = Array.from({ length: 600 }, () => {
         const e = abi.ge_entity_create();
@@ -566,20 +571,20 @@ test('queries: every entity once across the chunks, writes land, and only a writ
     assert.ok(chunks > 1, `600 entities fit one chunk (${chunks})`);
     for (const e of entities) assert.equal(seen.get(e), 1, `entity ${e} visited ${seen.get(e) ?? 0} times`);
     assert.equal(seen.size, entities.length, 'the query visited entities without a Light');
-    assert.ok(lightStride > 0 && transformStride >= matrix.offset + matrix.size, `strides ${lightStride}, ${transformStride}`);
+    assert.ok(lightStride > 0 && transformStride >= position.offset + position.size, `strides ${lightStride}, ${transformStride}`);
     assert.deepEqual(entities.map((e) => core._smoke_column_version(e, transform.typeId)), versionsBefore,
         'a read-only query stamped Transform');
 
-    // A write column: every entity's matrix translation set through the chunk's memory.
+    // Set each entity's X position through the write column.
     runQuery([light.typeId], [transform.typeId], (ids, [, transformColumn]) => {
-        const floats = new Float32Array(core.HEAPU8.buffer, transformColumn, (ids.length * transformStride) / 4);
-        ids.forEach((id, i) => { floats[(i * transformStride + matrix.offset) / 4 + 12] = id; });
+        const doubles = new Float64Array(core.HEAPU8.buffer, transformColumn, (ids.length * transformStride) / 8);
+        ids.forEach((id, i) => { doubles[(i * transformStride + position.offset) / 8] = 1_000_000_000.125 + id; });
     });
-    const out = core._malloc(matrix.size);
+    const out = core._malloc(position.size);
     try {
         for (const e of entities) {
-            assert.equal(abi.ge_field_get(e, transform.typeId, transform.fields.indexOf(matrix), out), kOk, lastError());
-            assert.equal(new Float32Array(core.HEAPU8.buffer, out, 16)[12], e, `entity ${e}'s write did not land`);
+            assert.equal(abi.ge_field_get(e, transform.typeId, transform.fields.indexOf(position), out), kOk, lastError());
+            assert.equal(new DataView(core.HEAPU8.buffer).getFloat64(out, true), 1_000_000_000.125 + e, `entity ${e}'s write did not land`);
         }
     } finally {
         core._free(out);

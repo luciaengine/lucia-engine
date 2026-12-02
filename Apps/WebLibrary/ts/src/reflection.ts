@@ -16,6 +16,7 @@ export interface FieldInfo {
     readonly offset: number;
     readonly size: number;
     readonly count: number;
+    readonly readOnly: boolean;
     readonly enumByName: ReadonlyMap<string, number> | null;
     readonly enumByValue: ReadonlyMap<number, string> | null;
 }
@@ -65,6 +66,7 @@ export class Reflection {
                 offset: field.offset,
                 size: field.size,
                 count: field.count,
+                readOnly: field.readOnly === true,
                 enumByName: field.enum ? new Map(field.enum.map((e) => [e.name, e.value])) : null,
                 enumByValue: field.enum ? new Map(field.enum.map((e) => [e.value, e.name])) : null,
             }));
