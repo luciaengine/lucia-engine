@@ -3076,6 +3076,7 @@ bool VulkanDevice::CreateLogicalDevice()
         // built with depthClampEnable regardless of which device path created the
         // device, and a PSO requesting it without the feature is invalid usage.
         minimalFeatures.depthClamp = supportedFeatures.depthClamp;
+        minimalFeatures.multiDrawIndirect = supportedFeatures.multiDrawIndirect;
         minimalFeatures.drawIndirectFirstInstance = supportedFeatures.drawIndirectFirstInstance;
         // Keep the core prerequisite enabled in both fallback attempts.
         minimalFeatures.sampleRateShading = supportedFeatures.sampleRateShading;
