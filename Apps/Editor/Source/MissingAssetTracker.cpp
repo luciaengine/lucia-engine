@@ -108,59 +108,62 @@ bool MissingAssetTracker::Rescan(ECS::World& world, AssetRegistry& registry)
     }
     const ECS::UnresolvedComponentStore* unresolved = world.TryGetUnresolvedComponents();
 
-    std::vector<const Scene::ISceneComponentSchema*> reflected;
-    std::vector<const Scene::ISceneComponentSchema*> schemas;
-    auto archetypes = world.GetAllArchetypes();
-    for (auto* arch : archetypes)
+    ECS::EntityHandle entity;
+    const Scene::ISceneComponentSchema* schema = nullptr;
+    const Scene::ISceneComponentSchema::AssetRefVisitor visitor =
+        [&registry, &referenced, &guids, &entries, &world, &entity, &schema, &lastKnownPaths, unresolved](
+            const GUID& guid, AssetType type, std::string_view authoredPath, std::string_view propertyName)
+        {
+            if (guid.IsNull())
+                return;
+            const GUID canonical = registry.ResolveGuid(guid);
+            referenced.Insert(canonical);
+            AssetMetadata metadata;
+            if (registry.TryGetAssetMetadata(canonical, metadata) || !guids.insert(canonical).second)
+                return;
+
+            MissingAssetEntry entry{};
+            entry.Guid = canonical;
+            entry.Type = type;
+            entry.AuthoredPath = std::string(authoredPath);
+            if (const std::string* recorded =
+                    unresolved ? unresolved->FindUnresolvedReference(canonical.ToString()) : nullptr;
+                recorded && !recorded->empty())
+                entry.LastKnownPath = *recorded;
+            else if (const auto tombstone = lastKnownPaths.find(canonical); tombstone != lastKnownPaths.end())
+                entry.LastKnownPath = tombstone->second;
+            if (const auto* tag = world.GetComponent<Components::SceneEntityTag>(entity))
+                entry.EntityTag.assign(tag->View());
+            entry.ComponentName = std::string(schema->GetComponentName());
+            entry.PropertyName = std::string(propertyName);
+            entries.push_back(std::move(entry));
+        };
+
+    std::vector<const Scene::ISceneComponentSchema*> candidates;
+    for (auto* archetype : world.GetAllArchetypes())
     {
-        if (!arch)
+        if (!archetype)
             continue;
-        AppendReflectionSchemas(*arch, reflected);
-        for (const auto& handle : arch->CollectEntities())
+
+        const auto& signature = archetype->GetSignature();
+        candidates.clear();
+        // Mapped schemas are present on every entity in this archetype.
+        for (const auto& presenceEntry : presence)
+            if (presenceEntry.TypeId == 0 || signature.Contains(presenceEntry.TypeId))
+                candidates.push_back(presenceEntry.Schema);
+        for (const auto typeId : signature.GetComponents())
+            if (const auto* reflected = Scene::SceneSchemaRegistry::ReflectionSchemaForUnhandledType(typeId))
+                candidates.push_back(reflected);
+
+        for (const auto handle : archetype->CollectEntities())
         {
             if (!handle.IsValid() || !world.IsValid(handle))
                 continue;
-
-            std::string entityTag;
-            if (const auto* tag = world.GetComponent<Components::SceneEntityTag>(handle))
-                entityTag.assign(tag->View());
-
-            CollectEntitySchemas(presence, reflected, world, handle, schemas);
-            for (const auto* schema : schemas)
+            entity = handle;
+            for (const auto* candidate : candidates)
             {
-                schema->EnumerateAssetReferences(world, handle,
-                    [&](const GUID& guid,
-                        AssetType type,
-                        std::string_view authoredPath,
-                        std::string_view propertyName)
-                    {
-                        if (guid.IsNull())
-                            return;
-                        const GUID canonical = registry.ResolveGuid(guid);
-                        referenced.Insert(canonical);
-                        AssetMetadata metaUnused;
-                        if (registry.TryGetAssetMetadata(canonical, metaUnused))
-                            return; // Known to the registry — not missing.
-
-                        if (!guids.insert(canonical).second)
-                            return; // Already seen this missing guid; skip duplicate.
-
-                        MissingAssetEntry e{};
-                        e.Guid = canonical;
-                        e.Type = type;
-                        e.AuthoredPath = std::string(authoredPath);
-                        if (const std::string* recorded =
-                                unresolved ? unresolved->FindUnresolvedReference(canonical.ToString()) : nullptr;
-                            recorded && !recorded->empty())
-                            e.LastKnownPath = *recorded;
-                        else if (const auto tomb = lastKnownPaths.find(canonical);
-                                 tomb != lastKnownPaths.end())
-                            e.LastKnownPath = tomb->second;
-                        e.EntityTag = entityTag;
-                        e.ComponentName = std::string(schema->GetComponentName());
-                        e.PropertyName = std::string(propertyName);
-                        entries.push_back(std::move(e));
-                    });
+                schema = candidate;
+                schema->EnumerateAssetReferences(world, entity, visitor);
             }
         }
     }
