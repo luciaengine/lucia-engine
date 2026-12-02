@@ -19,6 +19,12 @@ class World;
 
 namespace GameEngine::Editor
 {
+enum class WorldStructureChange : std::uint8_t
+{
+    General,
+    EntityEnableState,
+};
+
 // Lightweight publish/subscribe channel for editor-side state changes.
 // This intentionally stays small and concrete (no generic "event bus" naming)
 // and can be expanded with additional event types as the editor grows.
@@ -43,6 +49,7 @@ public:
     {
         ECS::World* world = nullptr;
         ChangeKind kind = ChangeKind::Commit;
+        WorldStructureChange change = WorldStructureChange::General;
     };
 
     using WorldStructureChangedCallback = std::function<void(const WorldStructureChangedEvent&)>;
@@ -231,14 +238,11 @@ private:
 };
 
 /** Publish a committed structure change of `world`. A null `notifications` is a no-op. */
-inline void NotifyWorldStructure(EditorChangeNotifications* notifications, ECS::World* world)
+inline void NotifyWorldStructure(EditorChangeNotifications* notifications, ECS::World* world,
+                                 WorldStructureChange change = WorldStructureChange::General)
 {
-    if (!notifications)
-        return;
-    EditorChangeNotifications::WorldStructureChangedEvent e{};
-    e.world = world;
-    e.kind = EditorChangeNotifications::ChangeKind::Commit;
-    notifications->NotifyWorldStructureChanged(e);
+    if (notifications)
+        notifications->NotifyWorldStructureChanged({world, EditorChangeNotifications::ChangeKind::Commit, change});
 }
 
 } // namespace GameEngine::Editor
