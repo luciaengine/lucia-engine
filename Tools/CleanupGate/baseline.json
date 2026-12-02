@@ -1156,7 +1156,7 @@
    "Apps/Editor/Source/Sky/SkyEnvironment/SkyEnvironmentCreation.cpp": 1,
    "Apps/Editor/Source/Terrain/TerrainBrushTool.cpp": 1,
    "Apps/Editor/Source/TileMap/TileLayerEdits.cpp": 1,
-   "Engine/Include/Platform/Thread.h": 1,
+   "Engine/Modules/Platform/Include/Platform/Thread.h": 1,
    "Engine/Modules/Logger/Include/Logger/LogSink.h": 1,
    "Engine/Source/Engine/Rendering/ModelEntityFactory.cpp": 4
   },

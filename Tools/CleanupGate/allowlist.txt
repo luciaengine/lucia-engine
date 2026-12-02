@@ -44,7 +44,7 @@ Apps/Editor/Source/main.cpp:debug_output:1                                      
 Apps/Editor/Source/main.cpp:printf_output:14                                                 # crash handler: writes to stderr after the logger may be gone
 Engine/Include/Engine/Build/ExportRequirements.h:named_for_a_function:1                      # the struct ExportRequirement; the rule ignores the classes a file defines (#5208)
 Engine/Include/Engine/Rendering/WorldDrawBuilder.h:std_thread_id_info:1                      # a thread-affinity check: the one off-pool submitter
-Engine/Include/Platform/Thread.h:sleep_poll:1                                                # Platform::SleepPrecise, the engine's one sleep
+Engine/Modules/Platform/Include/Platform/Thread.h:sleep_poll:1                                                # Platform::SleepPrecise, the engine's one sleep
 Engine/Include/Scripting/ScriptingABI.h:float_ptr:1                                          # C ABI out-parameter: a scalar, the bar's max, as every GE_UIElement getter returns one
 Engine/Modules/CBTTerrain/Source/CBTInstance.cpp:manual_barrier:20                           # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:create_buffer:6                            # the CBT shadow chain's resources and passes move into the render graph (#4809)

@@ -15,18 +15,13 @@ add_library(FileWatcher OBJECT ${FILEWATCHER_SOURCES})
 
 target_compile_features(FileWatcher PUBLIC cxx_std_20)
 
-# Public headers: FileWatcher/FileWatcher.h and FileWatcher/FileIdentity.h.
-# Engine/Include is PUBLIC as well: FileWatcher.cpp reads Platform/Thread.h
-# from it, and NativeScripting reaches its Engine headers through this
-# re-export. Engine's public headers include FileWatcher/FileWatcher.h
-# (AssetManager.h, ScriptManager.h, FileWatchingService.h), so Engine
-# re-exports this module's include dirs to every consumer.
+# The watcher implementation uses the header-only Platform thread utilities.
 target_include_directories(FileWatcher
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/Include
-        ${CMAKE_SOURCE_DIR}/Engine/Include
     PRIVATE
         Source
+        ${CMAKE_SOURCE_DIR}/Engine/Modules/Platform/Include
 )
 if(MSVC)
     target_compile_options(FileWatcher PRIVATE /W4)
