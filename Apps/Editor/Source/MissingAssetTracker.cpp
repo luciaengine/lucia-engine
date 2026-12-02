@@ -8,6 +8,7 @@
 #include "ECS/UnresolvedComponentStore.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
+#include "EditorChangeNotifications.h"
 #include "EditorContext.h"
 #include "Logger/Logger.h"
 #include "Scene/SceneSchemaRegistry.h"
@@ -304,6 +305,13 @@ bool MissingAssetTracker::ResolveActiveTargets(ECS::World*& outWorld,
     outWorld = m_BoundContext->World;
     outRegistry = &m_BoundContext->Assets->GetRegistry();
     return true;
+}
+
+void MissingAssetTracker::OnWorldStructureChanged(ECS::World* world, Editor::WorldStructureChange change)
+{
+    // The scan includes disabled entities, so changing enable state leaves its references intact.
+    if (world && change != Editor::WorldStructureChange::EntityEnableState)
+        RescanActive();
 }
 
 void MissingAssetTracker::RescanActive()

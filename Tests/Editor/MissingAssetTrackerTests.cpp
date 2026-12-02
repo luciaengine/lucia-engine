@@ -12,8 +12,12 @@
 #include "Core/DeferredActionQueue.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
+#include "ECS/Entity.h"
+#include "Editor/Hierarchy/HierarchyEnableState.h"
+#include "EditorChangeNotifications.h"
 #include "EditorContext.h"
 #include "MissingAssetTracker.h"
+#include "UndoRedo/UndoRedoService.h"
 
 #include <span>
 
@@ -53,6 +57,7 @@ GUID RegisterGraph(AssetRegistry& registry, const std::string& name)
 struct ScannedScene
 {
     ECS::World World;
+    ECS::EntityHandle ReferencingEntity{};
     DeferredActionQueue PreUiActions;
     EditorContext Context{};
     MissingAssetTracker Tracker;
@@ -63,7 +68,8 @@ struct ScannedScene
     {
         Components::GameLogicGraphRef reference{};
         reference.graphGuid = Components::AssetRef<AssetType::Graph>(graph);
-        World.AddComponentImmediate(World.CreateEntity(), reference);
+        ReferencingEntity = World.CreateEntity();
+        World.AddComponentImmediate(ReferencingEntity, reference);
         Context.World = &World;
         Context.Assets = &assets;
         Tracker.Bind(&Context, &PreUiActions);
@@ -138,4 +144,40 @@ TEST(MissingAssetTrackerTests, AReferenceAddedAfterTheScanIsFoundWhenItsAssetIsD
 
     EXPECT_EQ(scene.Notifications, 1);
     EXPECT_TRUE(scene.Tracker.IsAssetMissing(assigned));
+}
+
+
+TEST(MissingAssetTrackerTests, EntityEnableChangesDoNotRescanReferences)
+{
+    AssetManager& assets = StartedEngine().GetAssetManager();
+    const GUID graph = RegisterGraph(assets.GetRegistry(), "Toggle");
+    ScannedScene scene(assets, graph);
+    Editor::EditorChangeNotifications notifications;
+    const auto subscription = notifications.SubscribeWorldStructureChanged(
+        [&tracker = scene.Tracker](const Editor::EditorChangeNotifications::WorldStructureChangedEvent& event)
+        {
+            tracker.OnWorldStructureChanged(event.world, event.change);
+        });
+    Editor::UndoRedoService undo;
+    const ECS::Entity entity(&scene.World, scene.ReferencingEntity);
+    const ECS::EntityHandle targets[] = {scene.ReferencingEntity};
+    const uint32_t version = scene.Tracker.GetVersion();
+
+    Editor::CommitEntityEnabledToggle(scene.World, &undo, &notifications, targets, false);
+    EXPECT_FALSE(entity.IsEnabled());
+    EXPECT_EQ(scene.Tracker.GetVersion(), version);
+
+    undo.Undo();
+    EXPECT_TRUE(entity.IsEnabled());
+    EXPECT_EQ(scene.Tracker.GetVersion(), version);
+
+    undo.Redo();
+    EXPECT_FALSE(entity.IsEnabled());
+    EXPECT_EQ(scene.Tracker.GetVersion(), version);
+
+    assets.GetRegistry().UnregisterAsset(graph);
+    Editor::NotifyWorldStructure(&notifications, &scene.World);
+    EXPECT_EQ(scene.Tracker.GetVersion(), version + 1);
+    EXPECT_TRUE(scene.Tracker.IsAssetMissing(graph)) << "the rescan includes disabled entities";
+    notifications.Unsubscribe(subscription);
 }

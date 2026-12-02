@@ -2155,9 +2155,8 @@ bool EditorApplication::Initialize()
         m_ChangeNotifications->SubscribeWorldStructureChanged(
             [this](const Editor::EditorChangeNotifications::WorldStructureChangedEvent& e)
             {
-                if (!e.world || !m_MissingAssetTracker)
-                    return;
-                m_MissingAssetTracker->RescanActive();
+                if (m_MissingAssetTracker)
+                    m_MissingAssetTracker->OnWorldStructureChanged(e.world, e.change);
             });
     }
 
