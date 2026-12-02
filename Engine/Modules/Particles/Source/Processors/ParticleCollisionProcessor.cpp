@@ -1,5 +1,6 @@
 #include "Particles/Processors/ParticleCollisionProcessor.h"
 
+#include "Mathematics/Vector3F64.h"
 #include "Mathematics/Interpolation.h"
 #include "Particles/ParticleRuntime.h"
 #include "Processors/ParticleBuiltInProcessors.h"
@@ -50,8 +51,17 @@ constexpr ParticleParameterField kFields[] = {
 void Validate(const ParticleValidationContext& context)
 {
     const auto& parameters = *static_cast<const Parameters*>(context.Parameters);
-    if (parameters.Source == ParticleCollisionSource::Plane && parameters.PlaneNormal.Length() < kMinimumNormalLength)
+    if (parameters.Source == ParticleCollisionSource::Plane && Mathematics::Vector3F64(parameters.PlaneNormal).Length() < kMinimumNormalLength)
         context.Error("The collision plane needs a normal");
+}
+
+std::shared_ptr<const void> Compile(const ParticleProcessorCompileInput& input)
+{
+    const auto& parameters = *static_cast<const Parameters*>(input.Parameters);
+    if (parameters.Source != ParticleCollisionSource::Plane)
+        return {};
+    const Mathematics::Vector3F64 normal(parameters.PlaneNormal);
+    return std::make_shared<const Vector3>(static_cast<Vector3>(normal.Normalize()));
 }
 
 void Execute(ParticleProcessorContext& context)
@@ -66,7 +76,7 @@ void Execute(ParticleProcessorContext& context)
     auto contacts = context.Channels.Get<uint64>(ParticleChannel::Contacts);
     auto settled = context.Channels.Get<uint32>(ParticleChannel::Settled);
     const uint64 contactBit = uint64{1} << context.ProcessorOrdinal;
-    const Vector3 planeNormal = parameters.PlaneNormal.Length() < kMinimumNormalLength ? Vector3{0, 1, 0} : parameters.PlaneNormal.Normalize();
+    const auto* planeNormal = static_cast<const Vector3*>(context.Compiled);
     const float bounce = Math::Clamp01(parameters.Bounce);
     const float keep = 1.0f - Math::Clamp01(parameters.Damping);
     const bool settles = parameters.Damping >= 1.0f && bounce <= 0.0f;
@@ -75,24 +85,28 @@ void Execute(ParticleProcessorContext& context)
     {
         if (settled[i])
             continue;
-        const Vector3 from = frame.SimulationToWorldPoint(previous[i]);
-        const Vector3 to = frame.SimulationToWorldPoint(positions[i]);
+        const Vector3 to = frame.LocalSpace ? frame.LocalToWorldPoint(positions[i]) : positions[i];
         const float radius = std::max(0.0f, parameters.Radius) * sizes[i];
         CollisionHit hit;
-        bool contact = false;
-        if (parameters.Source == ParticleCollisionSource::Physics)
-            contact = context.Collision->Sweep(context.Collision->Context, from, to, radius, parameters.LayerMask, hit);
+        if (planeNormal)
+        {
+            const float distance = Vector3::Dot(to, *planeNormal) - parameters.PlaneOffset;
+            if (!(distance <= radius))
+            {
+                contacts[i] &= ~contactBit;
+                continue;
+            }
+            hit.Normal = *planeNormal;
+            hit.Position = to - *planeNormal * distance;
+        }
         else
         {
-            const float distance = Vector3::Dot(to, planeNormal) - parameters.PlaneOffset;
-            contact = distance <= radius;
-            hit.Normal = planeNormal;
-            hit.Position = to - planeNormal * distance;
-        }
-        if (!contact)
-        {
-            contacts[i] &= ~contactBit;
-            continue;
+            const Vector3 from = frame.SimulationToWorldPoint(previous[i]);
+            if (!context.Collision->Sweep(context.Collision->Context, from, to, radius, parameters.LayerMask, hit))
+            {
+                contacts[i] &= ~contactBit;
+                continue;
+            }
         }
         const bool firstContact = (contacts[i] & contactBit) == 0;
         contacts[i] |= contactBit;
@@ -131,6 +145,7 @@ ParticleProcessorDescriptor MakeCollisionProcessorDescriptor()
     descriptor.Writes = ChannelBits(ParticleChannel::Position, ParticleChannel::Velocity, ParticleChannel::Contacts,
                                     ParticleChannel::Settled);
     descriptor.Validate = Validate;
+    descriptor.Compile = Compile;
     descriptor.Execute = Execute;
     BindParticleParameters<Parameters>(descriptor, kFields);
     return descriptor;
