@@ -86,7 +86,10 @@ TEST_F(AssetMetaMaintenanceTest, RenamingAssetPreservesGuidWithoutMeta)
     const auto newAsset = root / "renamed.txt";
 
     WriteTextFile(oldAsset, "hello");
-    ASSERT_TRUE(WaitUntil([&]() { return !assetManager->GetRegistry().GetAssetGUID(oldAsset).IsNull(); }))
+    ASSERT_TRUE(WaitUntil([this, &oldAsset]() {
+        assetManager->Update();
+        return !assetManager->GetRegistry().GetAssetGUID(oldAsset).IsNull();
+    }))
         << "Expected asset to be registered: " << oldAsset.string();
 
     const GUID guidBefore = assetManager->GetRegistry().GetAssetGUID(oldAsset);
@@ -100,7 +103,10 @@ TEST_F(AssetMetaMaintenanceTest, RenamingAssetPreservesGuidWithoutMeta)
     std::filesystem::rename(oldAsset, newAsset, ec);
     ASSERT_FALSE(ec) << "Failed to rename asset: " << ec.message();
 
-    ASSERT_TRUE(WaitUntil([&]() { return assetManager->GetRegistry().GetAssetGUID(newAsset) == guidBefore; }))
+    ASSERT_TRUE(WaitUntil([this, &newAsset, guidBefore]() {
+        assetManager->Update();
+        return assetManager->GetRegistry().GetAssetGUID(newAsset) == guidBefore;
+    }))
         << "Expected GUID to be preserved across rename";
 
     EXPECT_FALSE(std::filesystem::exists(oldMeta));

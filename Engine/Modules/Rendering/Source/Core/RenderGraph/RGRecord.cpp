@@ -186,6 +186,8 @@ RGFrame::~RGFrame()
     // signals is a device-loss class bug (floating-window close path). Graph-
     // scoped — never a device-wide WaitForIdle (MoltenVK multi-window).
     WaitForPendingWork();
+    if (m_TransientPool)
+        m_TransientPool->ReclaimCompleted();
     for (uint32_t q = 0; q < kQueueCount; ++q)
         if (m_TimelineCreated[q])
             m_Device->DestroySemaphore(m_QueueTimelines[q]);

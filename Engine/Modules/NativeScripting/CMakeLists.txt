@@ -40,6 +40,7 @@ target_include_directories(NativeScripting
         ${CMAKE_CURRENT_SOURCE_DIR}/Include
     PRIVATE
         Source
+        ${CMAKE_SOURCE_DIR}/Engine/Include
 )
 
 if(MSVC)
@@ -50,10 +51,8 @@ endif()
 
 # Types: UniquePtr/String in the public header.
 # Logger: diagnostics (cpp only).
-# FileWatcher: exports its own FileWatcher/FileWatcher.h and re-exports
-#   Engine/Include, so the manager cpp resolves Assets/FileWatchingService.h
-#   and the Engine/Build headers. The FileWatchingService
-#   symbols themselves live in the AssetRuntime objects already inside Engine.dll.
+# FileWatcher: its public watcher types. NativeScriptManager also reads Engine's
+#   FileWatchingService and build headers.
 # AssetCore: AssetIgnoreRules — the directories a source walk and the generated
 #   user project both skip (cpp only; the objects reach the binary via the splice).
 # CMAKE_DL_LIBS: dlopen/dlsym on POSIX (empty on Windows).

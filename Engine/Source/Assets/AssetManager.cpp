@@ -461,18 +461,11 @@ void AssetManager::Shutdown()
         source.WatchSubscription.reset();
     }
     m_AssetSources.clear();
+    {
+        std::lock_guard lock(m_WatchedFileChangesMutex);
+        m_WatchedFileChanges.clear();
+    }
 
-    // Unload all assets. Locked: decode jobs still run until the drain below
-    // and register/suppress concurrently under these same mutexes.
-    {
-        std::unique_lock<std::shared_mutex> lk(m_LoadedAssetsMutex);
-        m_LoadedAssets.clear();
-    }
-    {
-        std::lock_guard<std::mutex> lk(m_SuppressedLoadMutex);
-        m_SuppressedLoads.clear();
-    }
-    InvalidateResolveMemo();
     m_Registry.SetGuidRemapCallback(nullptr);
 
     // Withdraw async reload pipelines before stopping the IO service: flags
@@ -589,6 +582,21 @@ void AssetManager::Shutdown()
         m_ReloadsRequestedDuringLoad.clear();
     }
 
+    // Keep resident assets available to active decodes until their drain finishes.
+    {
+        std::unique_lock<std::shared_mutex> lk(m_LoadedAssetsMutex);
+        m_LoadedAssets.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(m_SuppressedLoadMutex);
+        m_SuppressedLoads.clear();
+    }
+    InvalidateResolveMemo();
+    {
+        std::lock_guard lock(m_ReloadMutex);
+        m_PendingReloads.clear();
+    }
+
     // The registry shuts down after the IO service stops and every decode and
     // reload job is done: a decode reads it (a model's LOD slots, its meta
     // values) until its last instruction, and the registry releases the stores
@@ -647,6 +655,8 @@ void AssetManager::Update()
         GE_CPU_PROFILE_SCOPE("AssetManager.Update.DrainPendingEjects");
         DrainPendingEjects();
     }
+
+    DrainWatchedFileChanges();
 
     {
         GE_CPU_PROFILE_SCOPE("AssetManager.Update.TickPersistence");
@@ -719,8 +729,9 @@ bool AssetManager::RegisterSource(const AssetSourceDesc& source)
     {
         FilePattern pattern(normalized.Root, ".*", {}, true);
         auto& service = FileWatchingService::GetInstance();
-        state.WatchSubscription.emplace(service.Subscribe(pattern, [this, alias = normalized.Alias](const FileChangeEvent& event)
-                                                          { OnWatchedFileChanged(event, alias); }));
+        state.WatchId = ++m_NextSourceWatchId;
+        state.WatchSubscription.emplace(service.Subscribe(pattern, [this, watchId = state.WatchId](const FileChangeEvent& event)
+                                                          { OnWatchedFileChanged(event, watchId); }));
     }
     else
     {
@@ -1184,8 +1195,9 @@ bool AssetManager::CompleteRebindSource(const std::string& normalizedAlias, cons
     {
         FilePattern pattern(desc.NewRoot, ".*", {}, true);
         auto& service = FileWatchingService::GetInstance();
-        it->WatchSubscription.emplace(service.Subscribe(pattern, [this, alias = normalizedAlias](const FileChangeEvent& event)
-                                                        { OnWatchedFileChanged(event, alias); }));
+        it->WatchId = ++m_NextSourceWatchId;
+        it->WatchSubscription.emplace(service.Subscribe(pattern, [this, watchId = it->WatchId](const FileChangeEvent& event)
+                                                        { OnWatchedFileChanged(event, watchId); }));
     }
 
     // Update local descriptor.
@@ -1905,7 +1917,7 @@ SharedPtr<Asset> AssetManager::CreateAsset(const AssetMetadata& metadata)
     return nullptr;
 }
 
-void AssetManager::OnWatchedFileChanged(const FileChangeEvent& event, std::string_view sourceAliasHint)
+void AssetManager::OnWatchedFileChanged(const FileChangeEvent& event, uint64 watchId)
 {
     // A change that carries a write this process announced has already been delivered by
     // the writer's own report, and applying it again would re-sync the registry, dispatch
@@ -1923,7 +1935,26 @@ void AssetManager::OnWatchedFileChanged(const FileChangeEvent& event, std::strin
         return;
     }
 
-    ApplyFileChange(event, sourceAliasHint);
+    std::lock_guard lock(m_WatchedFileChangesMutex);
+    m_WatchedFileChanges.push_back({event, watchId});
+}
+
+void AssetManager::DrainWatchedFileChanges()
+{
+    std::vector<WatchedFileChange> changes;
+    {
+        std::lock_guard lock(m_WatchedFileChangesMutex);
+        changes.swap(m_WatchedFileChanges);
+    }
+    for (const auto& change : changes)
+    {
+        // A rebind or unmount can invalidate a change already in the queue.
+        const auto source = std::find_if(m_AssetSources.begin(), m_AssetSources.end(),
+                                        [&change](const RegisteredAssetSource& entry)
+                                        { return entry.WatchId == change.WatchId; });
+        if (source != m_AssetSources.end())
+            ApplyFileChange(change.Event, source->Desc.Alias);
+    }
 }
 
 void AssetManager::ApplyFileChange(const FileChangeEvent& event, std::string_view sourceAliasHint)
@@ -1979,11 +2010,6 @@ void AssetManager::ApplyFileChange(const FileChangeEvent& event, std::string_vie
         return std::filesystem::exists(p, ec) && std::filesystem::is_regular_file(p, ec);
     };
 
-    // Keep AssetRegistry in sync with on-disk changes.
-    // Note: this runs on whichever thread reported the change — the file watcher's for an
-    // external edit, the writer's own for a save — so keep work minimal and avoid
-    // touching UI. The reload it marks is drained on the main thread by Update().
-    //
     // Ownership handling:
     // - preserve explicit ownership when present (editor/project overlap safety),
     // - avoid assigning ownership in ambiguous overlap cases,
@@ -2191,9 +2217,7 @@ void AssetManager::ApplyFileChange(const FileChangeEvent& event, std::string_vie
         }
     }
 
-    // Marked, not performed: a reload runs on the main thread, so it is never done on the
-    // thread that reported the change — the file watcher's for an external edit, the
-    // writer's own for a save, where performing it here would import inside the save.
+    // The update drains reload marks. A synchronous save report must not import inside the save.
     if (m_HotReloadEnabled && (!guid.IsNull() || !dependentShaderPrograms.empty()))
     {
         std::lock_guard<std::mutex> rl(m_ReloadMutex);
@@ -2809,8 +2833,7 @@ bool AssetManager::RenameAssetPath(const std::filesystem::path& oldPath, const s
     AssetMetadata metadata;
     if (SharedPtr<Asset> asset = GetLoadedAsset(guid); asset && m_Registry.TryGetAssetMetadata(guid, metadata))
     {
-        asset->SetPath(metadata.Path);
-        asset->SetName(metadata.Name);
+        asset->SetFileIdentity(std::move(metadata.Path), std::move(metadata.Name));
     }
     return true;
 }

@@ -3,6 +3,7 @@
 #include "Rendering/Core/RenderGraph/RGRealize.h"
 
 #include <algorithm>
+#include <cassert>
 
 namespace GameEngine::Rendering::RenderGraph
 {
@@ -51,26 +52,78 @@ BufferHandle RGTransientPool::AcquireBuffer(const BufferDesc& desc, uint64_t fra
     return h;
 }
 
-void RGTransientPool::ReleaseFrame(uint64_t /*frameIndex*/)
+void RGTransientPool::ReleaseFrame(uint64_t frameIndex, std::span<const IDevice::GpuSyncToken> submissions)
 {
-    // Under the device's NaN fill nothing is recycled: every acquire creates,
-    // so a pass reading a transient before writing it reads the fill instead
-    // of the previous frame's contents. Destroys are deferred past the frames
-    // in flight by the device.
-    if (m_Device->DebugFillsNewResourcesWithNaN())
+    const auto belongsToFrame = [frameIndex](const auto& entry)
     {
-        for (const TexEntry& e : m_Textures)
-            m_Device->DestroyTexture(e.Handle);
-        for (const BufEntry& e : m_Buffers)
-            m_Device->DestroyBuffer(e.Handle);
-        m_Textures.clear();
-        m_Buffers.clear();
+        return entry.InUse && entry.RetirementId == 0 && entry.LastUsedFrame == frameIndex;
+    };
+    if (m_Device->DebugFillsNewResourcesWithNaN() ||
+        std::ranges::any_of(submissions, [](const auto& token) { return !token.IsValid(); }))
+    {
+        // Debug fill needs a fresh resource. A failed timeline also prevents reuse.
+        std::erase_if(m_Textures, [this, &belongsToFrame](const TexEntry& entry)
+        {
+            if (!belongsToFrame(entry))
+                return false;
+            m_Device->DestroyTexture(entry.Handle);
+            return true;
+        });
+        std::erase_if(m_Buffers, [this, &belongsToFrame](const BufEntry& entry)
+        {
+            if (!belongsToFrame(entry))
+                return false;
+            m_Device->DestroyBuffer(entry.Handle);
+            return true;
+        });
         return;
     }
-    for (TexEntry& e : m_Textures)
-        e.InUse = false;
-    for (BufEntry& e : m_Buffers)
-        e.InUse = false;
+
+    uint64_t retirementId = 0;
+    const auto release = [this, &belongsToFrame, &retirementId, submissions](auto& entry)
+    {
+        if (!belongsToFrame(entry))
+            return;
+        if (submissions.empty())
+        {
+            entry.InUse = false;
+            return;
+        }
+        if (retirementId == 0)
+        {
+            assert(submissions.size() <= kQueueCount);
+            retirementId = ++m_NextRetirementId;
+            RetiredFrame& retirement = m_RetiredFrames.emplace_back(RetiredFrame{retirementId});
+            std::ranges::copy(submissions, retirement.Submissions.begin());
+        }
+        entry.RetirementId = retirementId;
+    };
+    std::ranges::for_each(m_Textures, release);
+    std::ranges::for_each(m_Buffers, release);
+}
+
+void RGTransientPool::ReclaimCompleted()
+{
+    std::erase_if(m_RetiredFrames, [this](const RetiredFrame& retirement)
+    {
+        const auto completed = [this](const IDevice::GpuSyncToken& token)
+        {
+            return !token.IsValid() || m_Device->QueryGpuSyncToken(token) == IDevice::GpuSyncStatus::Complete;
+        };
+        if (!std::ranges::all_of(retirement.Submissions, completed))
+            return false;
+        const auto reclaim = [&retirement](auto& entry)
+        {
+            if (entry.RetirementId == retirement.Id)
+            {
+                entry.RetirementId = 0;
+                entry.InUse = false;
+            }
+        };
+        std::ranges::for_each(m_Textures, reclaim);
+        std::ranges::for_each(m_Buffers, reclaim);
+        return true;
+    });
 }
 
 void RGTransientPool::SetBudgetBytes(uint64_t textureBudget, uint64_t bufferBudget)

@@ -430,14 +430,11 @@ class EngineCore
     // Captured before this engine installs process-wide shader services; restored after its jobs stop.
     UniquePtr<ShaderHookState> m_ShaderHookState;
 
-    // Rollback half of a failed Initialize(): joins an AudioSystem init that this
-    // Initialize launched and discards that AudioSystem, so the next Initialize()
-    // starts clean instead of being refused.
-    void DiscardAudioInitAfterFailedInitialize() noexcept;
-    // Caller holds m_AudioInitMutex. Runs or joins this lifetime's audio init if one is
-    // outstanding; false when it ran and failed.
+    enum class Teardown { StartupRollback, Shutdown };
+    void ShutdownStartedServices(Teardown reason);
+    // Caller holds m_AudioInitMutex. Runs or joins an outstanding init.
     bool JoinAudioInitLocked();
-    void ShutdownStartupServices();
+    void ShutdownAudio();
 
     std::atomic<EngineLifecycleState> m_Lifecycle{EngineLifecycleState::Uninitialized};
     // Thread running Initialize(); default id whenever no Initialize is in flight.

@@ -18,6 +18,7 @@
 #include <string>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 
 // Include JobSystem implementation details locally (avoid exposing in Engine.h)
 #include "JobSystem/JobChannel.h"
@@ -399,9 +400,8 @@ class EngineCore::InitializeTransaction
     {
         if (m_Committed)
             return;
-        m_Engine.DiscardAudioInitAfterFailedInitialize();
         m_Engine.m_StartupJobsHook = nullptr;
-        m_Engine.ShutdownStartupServices();
+        m_Engine.ShutdownStartedServices(Teardown::StartupRollback);
         m_Engine.m_InitializingThread.store(std::thread::id{}, std::memory_order_release);
         m_Engine.m_Lifecycle.store(EngineLifecycleState::Uninitialized, std::memory_order_release);
     }
@@ -478,10 +478,7 @@ EngineCore::EngineCore()
 
 EngineCore::~EngineCore()
 {
-    if (IsInitialized())
-    {
-        Shutdown();
-    }
+    Shutdown();
     s_Instance = nullptr;
 }
 
@@ -1074,35 +1071,29 @@ GameEngine::ECS::World* GameEngine::EngineCore::EnsurePrimaryWorld()
     return m_PrimaryWorld.get();
 }
 
-void EngineCore::DiscardAudioInitAfterFailedInitialize() noexcept
+void EngineCore::ShutdownAudio()
 {
-    std::lock_guard<std::mutex> lock(m_AudioInitMutex);
-    const bool launched = m_AudioInit.IsValid();
-    if (!launched && !m_AudioInitDeferred)
+    std::lock_guard lock(m_AudioInitMutex);
+    // A deferred device was never opened. Only join work already submitted.
+    const bool wasDeferred = std::exchange(m_AudioInitDeferred, false);
+    if (!m_AudioSystem)
         return;
 
-    Logger::Log::Error("EngineCore::Initialize failed after launching the AudioSystem init; joining that init and "
-                       "discarding the AudioSystem so the engine can be initialized again");
-    m_AudioInitDeferred = false;
-    if (launched)
+    try
     {
-        m_AudioInit.Wait();
-        bool initialized = false;
-        const bool completed = m_AudioInit.TryGetResult(initialized);
-        m_AudioInit = JobSystem::TaskHandle();
-        try
+        if (!wasDeferred && JoinAudioInitLocked())
         {
-            if (completed && initialized && m_AudioSystem)
-                m_AudioSystem->Shutdown();
+            m_AudioSystem->Shutdown();
+            Logger::Log::Info("Audio system shutdown");
         }
-        catch (const std::exception& e)
-        {
-            Logger::Log::Error("AudioSystem teardown after a failed Initialize threw: {}", e.what());
-        }
-        catch (...)
-        {
-            Logger::Log::Error("AudioSystem teardown after a failed Initialize threw a non-std exception");
-        }
+    }
+    catch (const std::exception& error)
+    {
+        Logger::Log::Error("Audio system shutdown failed: {}", error.what());
+    }
+    catch (...)
+    {
+        Logger::Log::Error("Audio system shutdown failed with an unknown exception");
     }
     m_AudioSystem.reset();
 }
@@ -1143,52 +1134,32 @@ void EngineCore::Shutdown()
 
     Logger::Log::Info("Shutting down Game Engine");
 
-    // A read in flight uses the asset manager and the job system.
-    m_SceneLoader->Shutdown();
-
-    // Tear down engine-managed rendering loop and primary ECS world while the
-    // process is still in a well-defined state (before static destruction).
-    // This avoids lifetime issues during CRT atexit when the Engine singleton
-    // and thread-local ECS buffers are being torn down.
-
-    // Disable the optional engine-owned rendering loop first so no systems
-    // continue to reference the primary world during or after its destruction.
-    if (m_RenderingLoopEnabled || m_RenderingLoop)
-    {
-        DisableRenderingLoop();
-    }
-
-    // Destroy the primary ECS world explicitly during EngineCore::Shutdown so that
-    // World::~World() and its internal cleanup (including thread-local
-    // command-buffer mappings) run before the Engine singleton is destroyed at
-    // process exit.
-    if (m_PrimaryWorld)
-    {
-        // Release the per-World Scene TLAS before the World goes away: the
-        // TLAS lives in the Scene module's registry keyed by the World id, so
-        // dropping the World without releasing leaks the TLAS (~14 MB at 10⁵
-        // entities).
-        GameEngine::Scene::ReleaseSceneTlas(*m_PrimaryWorld);
-        m_PrimaryWorld.reset();
-        Logger::Log::Info("Primary ECS world destroyed");
-    }
-
-    ShutdownWorldServices();
-
-    // Shutdown the shared physics world after worlds/systems are torn down.
-    if (PhysicsECS::PhysicsWorldService::IsInitialized())
-    {
-        PhysicsECS::PhysicsWorldService::Shutdown();
-    }
-
-    ShutdownStartupServices();
+    ShutdownStartedServices(Teardown::Shutdown);
 
     m_Lifecycle.store(EngineLifecycleState::Uninitialized, std::memory_order_release);
     Logger::Log::Info("Game Engine shutdown complete");
 }
 
-void EngineCore::ShutdownStartupServices()
+void EngineCore::ShutdownStartedServices(Teardown reason)
 {
+    // A failed startup leaves the host's prepared world available for a retry.
+    if (reason == Teardown::Shutdown)
+    {
+        // Scene reads need the asset manager and its job system to finish.
+        m_SceneLoader->Shutdown();
+        if (m_RenderingLoopEnabled || m_RenderingLoop)
+            DisableRenderingLoop();
+        if (m_PrimaryWorld)
+        {
+            GameEngine::Scene::ReleaseSceneTlas(*m_PrimaryWorld);
+            m_PrimaryWorld.reset();
+            Logger::Log::Info("Primary ECS world destroyed");
+        }
+        ShutdownWorldServices();
+        if (PhysicsECS::PhysicsWorldService::IsInitialized())
+            PhysicsECS::PhysicsWorldService::Shutdown();
+    }
+
     // Close posting before the script manager shuts down.
     SetPostGate(PostGate::ShutDown);
     // Shutdown subsystems in reverse order
@@ -1208,19 +1179,9 @@ void EngineCore::ShutdownStartupServices()
         Logger::Log::Info("Native script manager shutdown");
     }
 
-    // Join the async audio init before tearing audio down: the init job must
-    // not outlive the AudioSystem it is initializing.
-    (void)GetAudioSystem();
-    // The startup jobs that use engine state are joined (the audio init above, an application's
-    // preloads by the application). The package-cache maintenance job uses process state only.
+    // Audio init and shutdown both use the asset manager.
+    ShutdownAudio();
     m_StartupChannel.reset();
-    // Shutdown audio before AssetManager so any clip resolution/handles are no longer used.
-    if (m_AudioSystem)
-    {
-        m_AudioSystem->Shutdown();
-        m_AudioSystem.reset();
-        Logger::Log::Info("Audio system shutdown");
-    }
 
     m_PrefabLibrary.reset();
     if (m_AssetManager)

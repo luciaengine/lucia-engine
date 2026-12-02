@@ -885,7 +885,7 @@ class RGFrame
   private:
     void ResetRecording();
     std::vector<std::weak_ptr<const void>> m_ExecutionLifetimes;
-    void MaintainPools();
+    void MaintainPools(std::span<const IDevice::GpuSyncToken> submissions = {});
     friend class RGPassBuilder;
     friend class RGContext;
     friend class RGPrepareContext;

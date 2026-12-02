@@ -5,6 +5,7 @@
 // during Stage-3 validation).
 
 #include "Rendering/Core/BarrierMapping.h"
+#include "Rendering/Core/BindlessResourceManager.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Source/Vulkan/TextureUsagePolicy.h"
 #include "Source/Vulkan/VulkanCommandList.h"
@@ -1277,3 +1278,130 @@ TEST(RGRecord, StoreOpNoneDegradesToStoreWhenWritesAreNotSuppressed)
     EXPECT_EQ(VulkanCommandList::ResolveStoreOp(SO::DontCare, false),
               VK_ATTACHMENT_STORE_OP_DONT_CARE);
 }
+
+#if defined(RENDERING_HAS_VULKAN)
+TEST(RGRecord, TransientsAreReusedOnlyAfterSubmittedWorkCompletes)
+{
+    class CompletionObservingDevice final : public VulkanDevice
+    {
+    public:
+        bool GetTimelineSemaphoreValue(SemaphoreHandle semaphore, uint64_t& completed) const override
+        {
+            if (DelayCompletion && semaphore.id == DelayedSemaphore.id)
+            {
+                completed = 0;
+                return true;
+            }
+            return VulkanDevice::GetTimelineSemaphoreValue(semaphore, completed);
+        }
+
+        SemaphoreHandle DelayedSemaphore{};
+        bool DelayCompletion = false;
+    };
+
+    const ScopedEnvVar fill("GE_VK_FILL_NEW_TARGETS_NAN", "0");
+    DeviceDesc deviceDesc{};
+    deviceDesc.preferredAPI = GraphicsAPI::Vulkan;
+    deviceDesc.enableDynamicRendering = true;
+    deviceDesc.enableSwapchain = false;
+    CompletionObservingDevice device;
+    if (!device.Initialize(deviceDesc))
+        GTEST_SKIP() << "no headless Vulkan device available";
+
+    FramePools pools(&device);
+    RGFrame frame(&device, &pools.Persistent, &pools.Transient, &pools.Ring);
+    const auto execute = [&frame](uint64_t frameIndex)
+    {
+        TextureDesc textureDesc{};
+        textureDesc.width = 32;
+        textureDesc.height = 32;
+        textureDesc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+        textureDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget);
+        frame.BeginFrame(frameIndex);
+        const RGTexture texture = frame.CreateTexture("PooledColor", textureDesc);
+        frame.AddPass("ClearPooledColor", 0, [texture](RGPassBuilder& pass)
+        {
+            pass.AttachColor(0, texture, {.Load = RGLoadOp::Clear});
+        }, [](RGContext&) {});
+        frame.MarkOutput(texture);
+        frame.Execute();
+        return frame.PhysicalTexture(texture);
+    };
+
+    const TextureHandle first = execute(0);
+    ASSERT_TRUE(first.IsValid());
+    const auto submitted = frame.SubmissionToken();
+    ASSERT_TRUE(submitted.IsValid());
+    frame.WaitForPendingWork();
+    device.DelayedSemaphore = submitted.sem;
+    device.DelayCompletion = true;
+    const TextureHandle second = execute(1);
+    ASSERT_TRUE(second.IsValid());
+    EXPECT_NE(second, first);
+    frame.WaitForPendingWork();
+
+    device.DelayCompletion = false;
+    EXPECT_EQ(execute(2), first);
+    EXPECT_EQ(pools.Transient.Allocs(), 2u);
+}
+
+TEST(RGRecord, BindlessSlotsWaitForEverySubmittingQueue)
+{
+    class QueueCompletionDevice final : public VulkanDevice
+    {
+    public:
+        uint32_t GetFramesInFlight() const override { return 3; }
+        uint32_t GetFrameIndex() const override { return Frame % GetFramesInFlight(); }
+        uint32_t GetFrameAdvanceToken() const override { return Frame; }
+
+        GpuSyncToken LastSubmissionToken(QueueType queue) const override
+        {
+            switch (queue)
+            {
+                case QueueType::Graphics: return {Graphics, 1};
+                case QueueType::Compute: return {Compute, 2};
+                case QueueType::Transfer: return {};
+            }
+            return {};
+        }
+
+        bool GetTimelineSemaphoreValue(SemaphoreHandle semaphore, uint64_t& completed) const override
+        {
+            if (semaphore.id == Graphics.id)
+                completed = 1;
+            else if (semaphore.id == Compute.id)
+                completed = ComputeCompleted;
+            else
+                return false;
+            return true;
+        }
+
+        const SemaphoreHandle Graphics{11};
+        const SemaphoreHandle Compute{12};
+        uint32_t Frame = 0;
+        uint64_t ComputeCompleted = 1;
+    };
+
+    QueueCompletionDevice device;
+    BindlessResourceManager manager(&device);
+    ASSERT_TRUE(manager.Initialize(2, 0));
+    BindlessTextureDesc texture{};
+    texture.textureHandle = TextureHandle{1};
+    const auto first = manager.CreateBindlessTexture(texture);
+    ASSERT_NE(first, kInvalidBindlessTexture);
+    const uint32_t index = manager.GetTextureDescriptorIndex(first);
+    manager.DestroyBindlessTexture(first);
+
+    for (device.Frame = 1; device.Frame <= device.GetFramesInFlight(); ++device.Frame)
+    {
+        manager.CollectRetiredDescriptors();
+        EXPECT_EQ(manager.CreateBindlessTexture(texture), kInvalidBindlessTexture);
+    }
+
+    device.ComputeCompleted = 2;
+    manager.CollectRetiredDescriptors();
+    const auto recycled = manager.CreateBindlessTexture(texture);
+    EXPECT_NE(recycled, kInvalidBindlessTexture);
+    EXPECT_EQ(manager.GetTextureDescriptorIndex(recycled), index);
+}
+#endif
