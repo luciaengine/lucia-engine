@@ -6,6 +6,7 @@
 // (Engine/Source/Engine/Loading/SceneLoaderScriptApi.cpp), beside the loader they ask.
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace GameEngine::Loading::Script
@@ -27,6 +28,20 @@ struct SceneLoadOperation
 {
     /// The load's number. 0 is no load: the functions answer 0 or false for it and Reveal does nothing.
     std::uint64_t Id = 0;
+};
+
+/// Counts and time estimate for one category in the last scene readiness snapshot.
+// @ge-script
+struct SceneLoadCategoryStatus
+{
+    std::uint32_t Queued = 0;
+    std::uint32_t Running = 0;
+    std::uint32_t Background = 0;
+    std::uint32_t WaitingGates = 0;
+    std::uint64_t Done = 0;
+    std::uint64_t Failed = 0;
+    std::uint64_t GatePending = 0;
+    double SecondsRemaining = 0.0;
 };
 
 /// Replaces the shown scene with `scene`, a .scene file relative to the project's asset root. The load starts at
@@ -61,6 +76,23 @@ double EstimatedSecondsRemaining(SceneLoadOperation load);
 /// and Progress is 1.
 // @ge-script
 bool IsReadyToShow(SceneLoadOperation load);
+
+/// Number of category rows in the current load's last snapshot. Returns zero until the load has a
+/// snapshot and after it ends. Read indices again each frame and use category IDs to track rows.
+// @ge-script
+std::uint32_t GetCategoryCount(SceneLoadOperation load);
+
+/// Count and time estimate for a zero-based category index. An out-of-range index is refused.
+// @ge-script
+SceneLoadCategoryStatus GetCategoryStatus(SceneLoadOperation load, std::uint32_t index);
+
+/// Stable ID for a zero-based category index. An out-of-range index is refused.
+// @ge-script
+std::string GetCategoryId(SceneLoadOperation load, std::uint32_t index);
+
+/// Display label for a zero-based category index. An out-of-range index is refused.
+// @ge-script
+std::string GetCategoryLabel(SceneLoadOperation load, std::uint32_t index);
 
 /// Reveals a WhenGameReleases load: in the frame it is ready when the call comes before that, else at
 /// the next frame boundary. It does nothing for an AtReady load and for a load that was revealed,
