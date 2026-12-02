@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RapidRawCurveEditor: View {
     let points: (RapidRawCurveChannel) -> [RapidRawCurvePoint]
+    let preview: (RapidRawCurveChannel, [RapidRawCurvePoint]) -> Void
     let change: (RapidRawCurveChannel, [RapidRawCurvePoint]) -> Void
     @State private var channel: RapidRawCurveChannel = .luma
     @State private var selected: Int?
@@ -105,6 +106,7 @@ struct RapidRawCurveEditor: View {
         }
         values[index] = RapidRawCurvePoint(x: input, y: y)
         draft = values
+        preview(channel, values)
     }
 
     private func deletePoint() {

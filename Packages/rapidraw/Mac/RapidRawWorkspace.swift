@@ -9,9 +9,14 @@ private final class RapidRawWorkspace: ObservableObject {
     private var revision = 0
     private var renderedRevision: Int?
     private var folderRequest: Task<Void, Never>?
+    private var interactiveEpoch = 0
+    private var interactiveBase: CGImage?
+    private var pendingInteractive: (image: CGImage, edit: RapidRawInteractivePreview.Edit, epoch: Int)?
+    private var renderingInteractive = false
     @Published private var draft: (field: RapidRawAdjustment, value: Double)?
     @Published private(set) var document: RapidRawDocument?
     @Published private(set) var preview: RapidRawPreview?
+    @Published private(set) var interactivePreview: CGImage?
     @Published private(set) var status = ""
     @Published private(set) var rendering = false
     @Published private(set) var exporting = false
@@ -103,6 +108,7 @@ private final class RapidRawWorkspace: ObservableObject {
         }
         let opened = try RapidRawDocument(source: url)
         draft = nil
+        clearInteractivePreview()
         document = opened
         cropping = false
         let folder = opened.source.deletingLastPathComponent()
@@ -170,10 +176,19 @@ private final class RapidRawWorkspace: ObservableObject {
     }
 
     func changeCurve(_ channel: RapidRawCurveChannel, points: [RapidRawCurvePoint]) {
-        guard let document, points != curve(channel) else { return }
+        interactiveBase = nil
+        if points == curve(channel) {
+            clearInteractivePreview()
+            return
+        }
+        guard let document else { return }
         var adjustments = document.adjustments
         RapidRawCurvePoint.write(points, for: channel, into: &adjustments)
         replaceAdjustments(adjustments)
+    }
+
+    func previewCurve(_ channel: RapidRawCurveChannel, points: [RapidRawCurvePoint]) {
+        requestInteractivePreview(.curve(channel, before: curve(channel), after: points))
     }
 
     func change(_ field: RapidRawAdjustment, to value: Double) {
@@ -186,19 +201,24 @@ private final class RapidRawWorkspace: ObservableObject {
     func previewChange(_ field: RapidRawAdjustment, to value: Double) {
         guard document != nil, value != self.value(field) else { return }
         draft = (field, value)
-        refreshPreview()
+        let committed = document?.adjustments[field.rawValue] as? Double ?? 0
+        requestInteractivePreview(.slider(field, value - committed))
     }
 
     func commitChange(_ field: RapidRawAdjustment) {
         guard let draft, draft.field == field, let document else { return }
         self.draft = nil
-        guard draft.value != value(field) else { return }
+        interactiveBase = nil
+        guard draft.value != value(field) else {
+            clearInteractivePreview()
+            return
+        }
         var values = document.adjustments
         values[field.rawValue] = draft.value
-        replaceAdjustments(values, refresh: false)
+        replaceAdjustments(values)
     }
 
-    private func replaceAdjustments(_ values: [String: Any], refresh: Bool = true) {
+    private func replaceAdjustments(_ values: [String: Any]) {
         guard var updated = document else { return }
         let before = updated.adjustments
         let beginGroup = !undoManager.isUndoing && !undoManager.isRedoing
@@ -209,7 +229,39 @@ private final class RapidRawWorkspace: ObservableObject {
         if beginGroup { undoManager.endUndoGrouping() }
         updated.adjustments = values
         document = updated
-        if refresh { refreshPreview() }
+        refreshPreview()
+    }
+
+    private func requestInteractivePreview(_ edit: RapidRawInteractivePreview.Edit) {
+        if interactiveBase == nil {
+            interactiveBase = interactivePreview ?? preview?.image
+            interactiveEpoch += 1
+        }
+        guard let interactiveBase else { return }
+        pendingInteractive = (interactiveBase, edit, interactiveEpoch)
+        if !renderingInteractive { renderInteractivePreview() }
+    }
+
+    private func renderInteractivePreview() {
+        guard let request = pendingInteractive else { return }
+        pendingInteractive = nil
+        renderingInteractive = true
+        Task { [weak self] in
+            let image = await Task.detached(priority: .userInitiated) {
+                RapidRawInteractivePreview.render(base: request.image, edit: request.edit)
+            }.value
+            guard let self else { return }
+            if request.epoch == interactiveEpoch, let image { interactivePreview = image }
+            renderingInteractive = false
+            renderInteractivePreview()
+        }
+    }
+
+    private func clearInteractivePreview() {
+        interactiveEpoch += 1
+        interactiveBase = nil
+        pendingInteractive = nil
+        interactivePreview = nil
     }
 
     func undo() { undoManager.undo() }
@@ -276,11 +328,8 @@ private final class RapidRawWorkspace: ObservableObject {
 
     private func renderPreview() {
         guard let document, let executable = RapidRawRenderer.executable else { return }
-        var values = document.adjustments
-        if let draft { values[draft.field.rawValue] = draft.value }
-        guard let adjustments = try? JSONSerialization.data(withJSONObject: values) else { return }
+        guard let adjustments = try? JSONSerialization.data(withJSONObject: document.adjustments) else { return }
         let source = document.source
-        let documentID = document.id
         let requested = revision
         rendering = true
         status = ""
@@ -292,14 +341,16 @@ private final class RapidRawWorkspace: ObservableObject {
             rendering = false
             let isLatest = requested == revision
             defer { if !isLatest { renderPreview() } }
-            guard isLatest || (draft != nil && documentID == self.document?.id) else { return }
+            guard isLatest else { return }
             switch result {
             case .success(let image):
                 preview = image
                 renderedRevision = requested
+                if interactiveBase == nil { clearInteractivePreview() }
                 status = ""
             case .failure(let error):
-                if isLatest { status = error.localizedDescription }
+                if interactiveBase == nil { clearInteractivePreview() }
+                status = error.localizedDescription
             }
         }
     }
@@ -389,16 +440,18 @@ private struct RapidRawView: View {
                 VStack(spacing: 0) {
                     ZStack {
                         Color(white: 0.12)
-                        if let preview = workspace.preview {
+                        if let preview = workspace.preview, let document = workspace.document {
                             if workspace.cropping {
                                 RapidRawCropView(preview: preview, apply: workspace.applyCrop) {
                                     workspace.cropping = false
                                 }
                             } else {
-                                Image(decorative: preview.image, scale: 1)
-                                    .resizable()
-                                    .scaledToFit()
+                                RapidRawZoomView(image: workspace.interactivePreview ?? preview.image,
+                                                 size: CGSize(width: preview.width, height: preview.height),
+                                                 documentID: document.id)
                                     .padding(16)
+                                    .accessibilityLabel("RAW Preview")
+                                    .help("Scroll or pinch to zoom. Drag to pan. Double-click to fit.")
                             }
                         } else if workspace.rendering {
                             ProgressView("Rendering RAW preview…")
@@ -433,7 +486,8 @@ private struct RapidRawView: View {
                         .pickerStyle(.segmented)
                         adjustmentSection("Light", fields: RapidRawAdjustment.light)
                         Text("Curves").fontWeight(.semibold)
-                        RapidRawCurveEditor(points: workspace.curve, change: workspace.changeCurve)
+                        RapidRawCurveEditor(points: workspace.curve, preview: workspace.previewCurve,
+                                            change: workspace.changeCurve)
                             .id(workspace.document?.id)
                         adjustmentSection("Color", fields: RapidRawAdjustment.color)
                         adjustmentSection("Detail", fields: RapidRawAdjustment.detail)

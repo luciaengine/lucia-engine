@@ -5,10 +5,12 @@ set(_ge_rapidraw_sources
     "${_ge_rapidraw_dir}/RapidRawCurveEditor.swift"
     "${_ge_rapidraw_dir}/RapidRawDocument.swift"
     "${_ge_rapidraw_dir}/RapidRawDropView.swift"
+    "${_ge_rapidraw_dir}/RapidRawInteractivePreview.swift"
     "${_ge_rapidraw_dir}/RapidRawLibrary.swift"
     "${_ge_rapidraw_dir}/RapidRawRenderer.swift"
     "${_ge_rapidraw_dir}/RapidRawTrack.swift"
     "${_ge_rapidraw_dir}/RapidRawWorkspace.swift"
+    "${_ge_rapidraw_dir}/RapidRawZoomView.swift"
     "${CMAKE_SOURCE_DIR}/cmake/macos-ports/lucia-media-controls/LuciaMediaControls.swift")
 set(_ge_rapidraw_arches "${CMAKE_OSX_ARCHITECTURES}")
 if(NOT _ge_rapidraw_arches)
