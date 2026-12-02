@@ -2298,3 +2298,65 @@ TEST(ParticleRuntime, BatchedNormalizedRampsMatchAuthoredCurvesAtAndBeyondTheirK
     for (size_t i = 0; i < inputs.size(); ++i)
         EXPECT_EQ(values[i], EvaluateParticleValue(ramp, inputs[i], 0.0f));
 }
+
+TEST(ParticleInput, NormalizesAcrossTheFullFiniteRange)
+{
+    constexpr float kMax = std::numeric_limits<float>::max();
+    ParticleValueInput input;
+    input.Minimum = -kMax;
+    input.Maximum = kMax;
+    EXPECT_EQ(RemapParticleInput(input, 0), 0.5f);
+    EXPECT_EQ(RemapParticleInput(input, kMax), 1.0f);
+}
+
+TEST(ParticleInput, MirrorIsSymmetricNearZero)
+{
+    ParticleValueInput input;
+    input.Wrap = ParticleWrap::Mirror;
+    EXPECT_EQ(RemapParticleInput(input, -1e-8f), RemapParticleInput(input, 1e-8f));
+}
+
+TEST(ParticleInput, RepeatStaysBelowTheUpperEndpoint)
+{
+    ParticleValueInput input;
+    input.Wrap = ParticleWrap::Repeat;
+    EXPECT_EQ(RemapParticleInput(input, -1e-8f), std::nextafter(1.0f, 0.0f));
+}
+
+TEST(ParticleInput, BatchSamplesUseTheSameClampAndEmitterWrapAsScalarInputs)
+{
+    const std::array<uint32, 3> indices{2, 0, 1};
+    ParticleChannels channels;
+    channels.Configure(0, indices.size());
+    channels.Append(indices.size());
+    channels.Ages()[0] = -1.0f;
+    channels.Ages()[1] = 0.25f;
+    channels.Ages()[2] = 2.0f;
+    ParticleScratch scratch;
+    scratch.Configure(indices.size());
+    ParticleEmitterFrame emitter{};
+    emitter.Velocity = {3, 4, 0};
+    ParticleProcessorContext context{.Channels = channels, .Particles = indices, .Emitter = emitter, .Scratch = scratch};
+    ParticleValueInput input;
+    input.Driver = ParticleDriver::Age;
+    const auto ages = context.SampleInputs(input, true, 0);
+    for (size_t i = 0; i < indices.size(); ++i)
+        EXPECT_EQ(ages[i], RemapParticleInput(input, channels.Ages()[indices[i]]));
+    input.Driver = ParticleDriver::EmitterSpeed;
+    input.Maximum = 4;
+    input.Wrap = ParticleWrap::Repeat;
+    for (float value : context.SampleInputs(input, true, 0))
+        EXPECT_EQ(value, 0.25f);
+}
+
+TEST(ParticleInput, WrapsLargeDriversBeforeTheyLoseTheirFractionalCycle)
+{
+    ParticleValueInput input;
+    input.Minimum = 1;
+    input.Maximum = 4;
+    const float driver = std::ldexp(1.0f, 81);
+    input.Wrap = ParticleWrap::Repeat;
+    EXPECT_FLOAT_EQ(RemapParticleInput(input, driver), 1.0f / 3.0f);
+    input.Wrap = ParticleWrap::Mirror;
+    EXPECT_FLOAT_EQ(RemapParticleInput(input, driver), 1.0f / 3.0f);
+}

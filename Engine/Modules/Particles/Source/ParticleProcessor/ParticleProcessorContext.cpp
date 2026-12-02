@@ -105,8 +105,8 @@ std::span<const float> ParticleProcessorContext::SampleInputs(const ParticleValu
     }
     case ParticleDriver::EmitterSpeed:
     {
-        std::fill(out.begin(), out.end(), Emitter.Velocity.Length());
-        break;
+        std::fill(out.begin(), out.end(), RemapParticleInput(input, Emitter.Velocity.Length()));
+        return out;
     }
     case ParticleDriver::Custom0:
     case ParticleDriver::Custom1:
@@ -133,6 +133,12 @@ std::span<const float> ParticleProcessorContext::SampleInputs(const ParticleValu
         }
         break;
     }
+    }
+    if (input.Minimum == 0.0f && input.Maximum == 1.0f && input.Wrap == ParticleWrap::Clamp)
+    {
+        for (auto& value : out)
+            value = Math::Clamp01(value);
+        return out;
     }
     for (auto& value : out)
         value = RemapParticleInput(input, value);
