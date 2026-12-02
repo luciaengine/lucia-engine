@@ -16,6 +16,7 @@
 // editor-preview / debug-build path.
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include "Animation/AnimationPose.h"
 #include "Animation/Humanoid/HumanoidImport.h"
@@ -477,23 +478,44 @@ bool WriteBaselineJSON(const std::filesystem::path& path, const CrowdMeasurement
         << "  \"buildConfig\": \"Release\",\n"
         << "  \"toleranceFrac\": "  << kGateTolerance    << "\n"
         << "}\n";
+    out.close();
     return out.good();
 }
 
-bool ReadBaselineDouble(const std::filesystem::path& path, const std::string& key, double& out)
+bool ReadReleaseBaseline(std::istream& input, uint32 expectedCharCount, double& medianMs)
 {
-    std::ifstream in(path);
-    if (!in) return false;
-    std::stringstream ss; ss << in.rdbuf();
-    const std::string text = ss.str();
-    const std::string needle = "\"" + key + "\":";
-    const auto pos = text.find(needle);
-    if (pos == std::string::npos) return false;
-    out = std::strtod(text.c_str() + pos + needle.size(), nullptr);
-    return true;
+    const auto baseline = nlohmann::json::parse(input, nullptr, false);
+    if (!baseline.is_object() || !baseline.contains("buildConfig") || baseline["buildConfig"] != "Release" ||
+        !baseline.contains("charCount") || baseline["charCount"] != expectedCharCount)
+        return false;
+
+    const auto median = baseline.find("medianFrameMs");
+    if (median == baseline.end() || !median->is_number())
+        return false;
+    medianMs = median->get<double>();
+    return std::isfinite(medianMs) && medianMs > 0.0;
 }
 
 } // namespace
+
+TEST(HumanoidRetargetPerfGateTests, BaselineMustMatchTheReleaseWorkload)
+{
+    double medianMs = 0.0;
+    for (const char* invalid : {
+             R"({"medianFrameMs":28,"charCount":100,"buildConfig":"Debug"})",
+             R"({"medianFrameMs":28,"charCount":500,"buildConfig":"Release"})",
+             R"({"medianFrameMs":0,"charCount":100,"buildConfig":"Release"})",
+             R"({"medianFrameMs":"28","charCount":100,"buildConfig":"Release"})",
+             R"({"medianFrameMs":1e999,"charCount":100,"buildConfig":"Release"})"})
+    {
+        std::istringstream input(invalid);
+        EXPECT_FALSE(ReadReleaseBaseline(input, 100u, medianMs)) << invalid;
+    }
+
+    std::istringstream input(R"({"buildConfig":"Release","charCount":100,"medianFrameMs" : 2.5})");
+    EXPECT_TRUE(ReadReleaseBaseline(input, 100u, medianMs));
+    EXPECT_DOUBLE_EQ(medianMs, 2.5);
+}
 
 // =====================================================================
 // 100-character workload at LOD::Full (FootLockOp active, plan §6 baseline).
@@ -609,8 +631,10 @@ TEST(HumanoidRetargetPerfGateTests, OneHundredCharacterMedian_WithinTolerance)
     }
 
     double baselineMs = 0.0;
-    ASSERT_TRUE(ReadBaselineDouble(baselinePath, "medianFrameMs", baselineMs))
-        << "Failed to parse medianFrameMs from " << baselinePath;
+    std::ifstream baselineInput(baselinePath);
+    ASSERT_TRUE(ReadReleaseBaseline(baselineInput, m.CharCount, baselineMs))
+        << "Expected a Release baseline for " << m.CharCount
+        << " characters with a positive finite medianFrameMs in " << baselinePath;
 
     const double tolerance = baselineMs * (1.0 + kGateTolerance);
     std::printf("[PERF-GATE] median=%.3fms baseline=%.3fms tolerance=%.3fms (+%.0f%%)\n",
