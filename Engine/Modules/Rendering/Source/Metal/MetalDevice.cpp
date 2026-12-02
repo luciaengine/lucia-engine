@@ -208,6 +208,8 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
     // layer, which picks a block-compressed cook artifact and the BC7 Basis
     // transcode target only when it is true.
     m_Capabilities.supportsTextureCompressionBC = m_Device->supportsBCTextureCompression();
+    m_Capabilities.supportsTextureCompressionASTC = m_Device->supportsFamily(MTL::GPUFamilyApple2);
+    m_Capabilities.supportsTextureCompressionETC2 = m_Device->supportsFamily(MTL::GPUFamilyApple1);
     // SPIRV-Cross translates interpolateAtOffset and its kin to MSL pull-model interpolation
     // (MSL 2.3 and later), so the device's own answer for that feature is the gate.
     m_Capabilities.supportsShaderInterpolationFunctions = m_Device->supportsPullModelInterpolation();

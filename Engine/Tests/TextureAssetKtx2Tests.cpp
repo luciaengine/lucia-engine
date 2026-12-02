@@ -28,13 +28,12 @@ constexpr ktx_uint32_t kVkFormatR8G8B8A8Srgb = 43;
 // Encode a 16x16 RGBA8 gradient with a full 5-level mip chain to UASTC KTX2,
 // returned as file bytes. `zstdSupercompress` mirrors the TextureCompiler
 // output (UASTC + Zstd), exercising the inflate path at load time.
-std::vector<uint8> EncodeTestKtx2(bool srgb, bool zstdSupercompress = false)
+std::vector<uint8> EncodeTestKtx2(bool srgb, bool zstdSupercompress = false, uint32_t baseSize = 16)
 {
-    constexpr uint32_t kBaseSize = 16;
     ktxTextureCreateInfo createInfo{};
     createInfo.vkFormat = srgb ? kVkFormatR8G8B8A8Srgb : kVkFormatR8G8B8A8Unorm;
-    createInfo.baseWidth = kBaseSize;
-    createInfo.baseHeight = kBaseSize;
+    createInfo.baseWidth = baseSize;
+    createInfo.baseHeight = baseSize;
     createInfo.baseDepth = 1;
     createInfo.numDimensions = 2;
     createInfo.numLevels = 5; // 16, 8, 4, 2, 1
@@ -50,7 +49,7 @@ std::vector<uint8> EncodeTestKtx2(bool srgb, bool zstdSupercompress = false)
 
     for (uint32_t level = 0; level < createInfo.numLevels; ++level)
     {
-        const uint32_t dim = kBaseSize >> level;
+        const uint32_t dim = baseSize >> level;
         std::vector<uint8> pixels(static_cast<size_t>(dim) * dim * 4);
         for (uint32_t y = 0; y < dim; ++y)
         {
@@ -60,7 +59,7 @@ std::vector<uint8> EncodeTestKtx2(bool srgb, bool zstdSupercompress = false)
                 px[0] = static_cast<uint8>((x * 255) / (dim > 1 ? dim - 1 : 1));
                 px[1] = static_cast<uint8>((y * 255) / (dim > 1 ? dim - 1 : 1));
                 px[2] = static_cast<uint8>(level * 40);
-                px[3] = 255;
+                px[3] = static_cast<uint8>(x < dim / 2 ? 80 : 255);
             }
         }
         EXPECT_EQ(ktxTexture_SetImageFromMemory(ktxTexture(texture), level, 0, 0,
@@ -151,6 +150,42 @@ TEST_F(TextureAssetKtx2Test, TranscodesToBc7WithFullMipChain)
     }
     EXPECT_EQ(asset.GetDataSize(), expectedOffset);
     EXPECT_EQ(chain[0].Offset, 0u); // GetPixelData() must address mip 0 at byte 0
+}
+
+TEST_F(TextureAssetKtx2Test, MobileFormatsRetainAlphaColorSpaceAndEveryMip)
+{
+    for (bool srgb : {false, true})
+    {
+        const auto file = EncodeTestKtx2(srgb);
+        ASSERT_FALSE(file.empty());
+        for (auto target : {TextureGpuTranscodeTarget::ASTC4x4, TextureGpuTranscodeTarget::ETC2RGBA8})
+        {
+            TextureAsset::SetGpuTranscodeTarget(target);
+            TextureAsset asset(GUID::Null(), "MobileTexture.ktx2");
+            ASSERT_TRUE(asset.LoadFromData(file));
+            EXPECT_EQ(asset.GetFormat(), target == TextureGpuTranscodeTarget::ASTC4x4
+                                             ? TextureFormat::ASTC4x4 : TextureFormat::ETC2RGBA8);
+            EXPECT_EQ(asset.GetColorSpace(), srgb ? TextureColorSpace::SRGB : TextureColorSpace::Linear);
+            EXPECT_EQ(asset.GetChannels(), 4u);
+            ASSERT_EQ(asset.GetMipChain().size(), 5u);
+            EXPECT_EQ(asset.GetDataSize(), 368u);
+        }
+    }
+}
+
+TEST_F(TextureAssetKtx2Test, OnlyBlockAlignedBackendsNeedPixelsForAnOddBase)
+{
+    const auto source = EncodeTestKtx2(true, false, 17);
+    ASSERT_FALSE(source.empty());
+    for (bool requireAligned : {false, true})
+    {
+        TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget::ASTC4x4, requireAligned);
+        TextureAsset asset(GUID::Null(), "OddBase.ktx2");
+        ASSERT_TRUE(asset.LoadFromData(source));
+        EXPECT_EQ(asset.GetFormat(), requireAligned ? TextureFormat::RGBA8 : TextureFormat::ASTC4x4);
+        EXPECT_EQ(asset.GetWidth(), 17u);
+        EXPECT_EQ(asset.GetMipmapLevels(), 5u);
+    }
 }
 
 TEST_F(TextureAssetKtx2Test, TranscodesToRgba32WhenTargetIsRgba32)

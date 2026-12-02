@@ -588,6 +588,8 @@ bool MetalDevice::IsTextureFormatSupported(TextureFormat format, uint32_t /*usag
     // all; that mapping is the dominant gate. (Per-usage caps — e.g. a format
     // usable as sampled but not as a render target — aren't probed here; texture
     // creation still validates against the actual descriptor.)
+    if (IsBlockCompressedFormat(format))
+        return m_Capabilities.SupportsBlockFormat(format);
     return MetalMappings::ToMTLPixelFormat(format) != MTL::PixelFormatInvalid;
 }
 

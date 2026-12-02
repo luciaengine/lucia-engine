@@ -141,6 +141,10 @@ VkFormat GetVulkanFormat(TextureFormat format)
     // Block compressed
     case TextureFormat::BC1_UNORM:
         return VK_FORMAT_BC1_RGB_UNORM_BLOCK;
+    case TextureFormat::ASTC_4x4_UNORM: return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+    case TextureFormat::ASTC_4x4_SRGB: return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
+    case TextureFormat::ETC2_RGBA8_UNORM: return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
+    case TextureFormat::ETC2_RGBA8_SRGB: return VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK;
     case TextureFormat::BC3_UNORM:
         return VK_FORMAT_BC3_UNORM_BLOCK;
     case TextureFormat::BC5_UNORM:

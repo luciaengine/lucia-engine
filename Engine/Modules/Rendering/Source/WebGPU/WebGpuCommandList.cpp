@@ -816,8 +816,8 @@ void WebGpuCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
     EnsureEncoder();
 
     const TextureFormat engineFormat = WebGpu::FromWgpuTextureFormat(texture->format);
-    const uint32_t bytesPerPixel = BytesPerPixel(engineFormat);
-    const uint32_t rowPitch = dstRowPitchBytes != 0 ? static_cast<uint32_t>(dstRowPitchBytes) : width * bytesPerPixel;
+    const TightCopyRows tight = ComputeTightCopyRows(engineFormat, width, height);
+    const uint32_t rowPitch = dstRowPitchBytes != 0 ? static_cast<uint32_t>(dstRowPitchBytes) : static_cast<uint32_t>(tight.RowBytes);
 
     // WebGPU rejects (wgpu-native: aborts on) texture->buffer copies whose
     // bytesPerRow is not 256-aligned. Unlike an upload this cannot be repacked
@@ -825,7 +825,7 @@ void WebGpuCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
     // about to map, so its layout is part of the contract. Refuse instead —
     // recording a copy the backend has already rejected invalidates the whole
     // command buffer, losing every other command in it too.
-    const bool readbackSingleRow = height <= 1 && depth <= 1;
+    const bool readbackSingleRow = tight.RowCount <= 1 && depth <= 1;
     if (!readbackSingleRow && rowPitch % kWebGpuCopyBytesPerRowAlignment != 0)
     {
         Logger::Log::Error(
@@ -847,9 +847,11 @@ void WebGpuCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
     destination.layout.offset = DstOffsetBytes;
     destination.layout.bytesPerRow = readbackSingleRow ? WGPU_COPY_STRIDE_UNDEFINED : rowPitch;
     destination.layout.rowsPerImage =
-        dstSlicePitchBytes != 0 && rowPitch != 0 ? static_cast<uint32_t>(dstSlicePitchBytes / rowPitch) : height;
+        dstSlicePitchBytes != 0 && rowPitch != 0 ? static_cast<uint32_t>(dstSlicePitchBytes / rowPitch) : tight.RowCount;
 
-    WGPUExtent3D extent{width, height, depth};
+    // WebGPU copies a compressed edge mip using its physical (whole-block) extent.
+    const uint32_t block = IsBlockCompressedFormat(engineFormat) ? kBlockCompressedBlockDim : 1;
+    WGPUExtent3D extent{static_cast<uint32_t>(AlignUp(width, block)), static_cast<uint32_t>(AlignUp(height, block)), depth};
     wgpuCommandEncoderCopyTextureToBuffer(m_Encoder, &source, &destination, &extent);
 }
 
@@ -869,21 +871,21 @@ void WebGpuCommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, T
     EnsureEncoder();
 
     const TextureFormat engineFormat = WebGpu::FromWgpuTextureFormat(texture->format);
-    const uint32_t bytesPerPixel = BytesPerPixel(engineFormat);
+    const TightCopyRows tight = ComputeTightCopyRows(engineFormat, width, height);
     const uint32_t sliceCount = depth != 0 ? depth : 1u;
-    const uint64_t tightRowBytes = static_cast<uint64_t>(width) * bytesPerPixel;
+    const uint64_t tightRowBytes = tight.RowBytes;
     const uint64_t rowPitch = srcRowPitchBytes != 0 ? srcRowPitchBytes : tightRowBytes;
-    const uint64_t slicePitch = srcSlicePitchBytes != 0 ? srcSlicePitchBytes : rowPitch * height;
+    const uint64_t slicePitch = srcSlicePitchBytes != 0 ? srcSlicePitchBytes : rowPitch * tight.RowCount;
 
     WGPUBuffer sourceBuffer = buffer->buffer;
     uint64_t sourceOffset = srcOffsetBytes;
     uint64_t bytesPerRow = rowPitch;
-    uint32_t rowsPerImage = slicePitch != 0 && rowPitch != 0 ? static_cast<uint32_t>(slicePitch / rowPitch) : height;
+    uint32_t rowsPerImage = slicePitch != 0 && rowPitch != 0 ? static_cast<uint32_t>(slicePitch / rowPitch) : tight.RowCount;
 
     // bytesPerRow is only meaningful — and only required to be 256-aligned —
     // when the copy spans rows, so a tight 1xN upload (dummy/white textures)
     // passes it undefined.
-    const bool singleRow = height <= 1 && sliceCount <= 1;
+    const bool singleRow = tight.RowCount <= 1 && sliceCount <= 1;
     if (!singleRow && rowPitch % kWebGpuCopyBytesPerRowAlignment != 0)
     {
         // A tightly packed row is the natural pitch for most image sources and
@@ -893,7 +895,7 @@ void WebGpuCommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, T
         const uint64_t paddedRowPitch = AlignUp(rowPitch, kWebGpuCopyBytesPerRowAlignment);
         const uint64_t rowBytes = tightRowBytes != 0 ? std::min(tightRowBytes, rowPitch) : rowPitch;
         WGPUBuffer scratch = RepackRowsToAlignedPitch(buffer->buffer, buffer->size, srcOffsetBytes, rowPitch,
-                                                      slicePitch, rowBytes, height, sliceCount, paddedRowPitch);
+                                                      slicePitch, rowBytes, tight.RowCount, sliceCount, paddedRowPitch);
         if (scratch == nullptr)
         {
             Logger::Log::Error(
@@ -906,7 +908,7 @@ void WebGpuCommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, T
         sourceBuffer = scratch;
         sourceOffset = 0;
         bytesPerRow = paddedRowPitch;
-        rowsPerImage = height;
+        rowsPerImage = tight.RowCount;
     }
 
     WGPUTexelCopyBufferInfo source{};
@@ -921,7 +923,9 @@ void WebGpuCommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, T
     destination.origin = WGPUOrigin3D{dstX, dstY, layer};
     destination.aspect = WGPUTextureAspect_All;
 
-    WGPUExtent3D extent{width, height, sliceCount};
+    // WebGPU copies a compressed edge mip using its physical (whole-block) extent.
+    const uint32_t block = IsBlockCompressedFormat(engineFormat) ? kBlockCompressedBlockDim : 1;
+    WGPUExtent3D extent{static_cast<uint32_t>(AlignUp(width, block)), static_cast<uint32_t>(AlignUp(height, block)), sliceCount};
     wgpuCommandEncoderCopyBufferToTexture(m_Encoder, &source, &destination, &extent);
 }
 

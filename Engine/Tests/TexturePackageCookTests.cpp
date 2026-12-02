@@ -961,7 +961,26 @@ TEST_P(TexturePackageCoverageTest, StagedCoverageKeepsExactCutoffAndLoadsBakedMi
 INSTANTIATE_TEST_SUITE_P(ProjectAndPackage, TexturePackageCoverageTest,
                         testing::Values("project", "art"));
 
-TEST_F(TexturePackageCookTest, CoveredBc7LoadsWithoutRuntimeEncodingOnlyWhereTheDeviceSamplesBc)
+TEST_F(TexturePackageCookTest, PortableCookServesMultipleCompressedDeviceFamiliesFromOneArtifact)
+{
+    const auto source = SmallTga(80, true, 16);
+    const auto inputs = Inputs(Meta);
+    std::vector<uint8> cooked;
+    ASSERT_TRUE(CookTexture(source.data(), source.size(), "Leaves.tga", ".tga", inputs,
+                            TextureCookOutput::UASTC, cooked, Error)) << Error;
+    for (auto target : {TextureGpuTranscodeTarget::ASTC4x4, TextureGpuTranscodeTarget::ETC2RGBA8,
+                        TextureGpuTranscodeTarget::BC7, TextureGpuTranscodeTarget::RGBA32})
+    {
+        TextureAsset::SetGpuTranscodeTarget(target);
+        TextureAsset asset(GUID::Null(), "Leaves.ktx2");
+        ASSERT_TRUE(asset.LoadFromData(Vector<uint8>(cooked.begin(), cooked.end())));
+        EXPECT_EQ(asset.IsBlockCompressed(), target != TextureGpuTranscodeTarget::RGBA32);
+        EXPECT_EQ(asset.GetMipmapLevels(), 5u);
+        EXPECT_EQ(asset.GetColorSpace(), TextureColorSpace::SRGB);
+    }
+}
+
+TEST_F(TexturePackageCookTest, CoveredBc7KeepsEveryMipOnDevicesWithoutBc)
 {
     if (!IsTextureCookEncoderAvailable()) GTEST_SKIP() << "BC encoder unavailable";
     Cutout = true;
@@ -977,17 +996,18 @@ TEST_F(TexturePackageCookTest, CoveredBc7LoadsWithoutRuntimeEncodingOnlyWhereThe
     EXPECT_EQ(texture->GetFormat(), TextureFormat::BC7);
     EXPECT_EQ(texture->GetMipmapLevels(), 5u);
 
-    std::vector<std::string> logLines;
+    for (auto target : {TextureGpuTranscodeTarget::ASTC4x4, TextureGpuTranscodeTarget::ETC2RGBA8,
+                        TextureGpuTranscodeTarget::RGBA32})
     {
-        TestLog::ScopedEngineLogCapture capture(&logLines);
-        TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget::RGBA32);
-        AssetManager::ScopedThreadAssetManager context(&Manager);
-        TextureAsset upload(Id, MountRoot / "Assets" / "Leaves.tga");
-        EXPECT_FALSE(upload.Load());
-        EXPECT_EQ(upload.GetState(), AssetState::Failed);
-        Logger::Log::Flush();
+        TextureAsset::SetGpuTranscodeTarget(target);
+        auto expanded = LoadInWorkerContext();
+        EXPECT_EQ(expanded->GetFormat(), TextureFormat::RGBA8);
+        EXPECT_EQ(expanded->GetColorSpace(), texture->GetColorSpace());
+        EXPECT_EQ(expanded->GetMipmapLevels(), texture->GetMipmapLevels());
+        ASSERT_EQ(expanded->GetMipChain().size(), texture->GetMipChain().size());
+        for (const auto& mip : expanded->GetMipChain())
+            EXPECT_EQ(mip.Size, mip.Width * mip.Height * 4u);
     }
-    EXPECT_EQ(TestLog::CountLinesContaining(logLines, "cannot sample block-compressed textures"), 1u);
 }
 
 // A package exported where a BC encoder exists ships a colour texture once, as

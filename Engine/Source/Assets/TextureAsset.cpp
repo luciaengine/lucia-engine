@@ -43,6 +43,16 @@
 
 namespace GameEngine {
 
+namespace
+{
+    struct TranscodePolicy
+    {
+        TextureGpuTranscodeTarget Target;
+        bool RequireBlockAlignedBase;
+    };
+    std::atomic<TranscodePolicy> s_TranscodePolicy{TranscodePolicy{TextureGpuTranscodeTarget::RGBA32, false}};
+}
+
 TextureColorSpace GuessTextureColorSpace(const std::string& extensionLower)
 {
     if (extensionLower == ".png" || extensionLower == ".jpg" || extensionLower == ".jpeg" ||
@@ -256,8 +266,9 @@ bool TextureAsset::Load() {
 
     if (const auto packaged = LoadPackagedTexture(nullptr))
     {
-        SetState(*packaged ? AssetState::Loaded : AssetState::Failed);
-        return *packaged;
+        const bool ready = *packaged && ExpandMisalignedBlockPayload();
+        SetState(ready ? AssetState::Loaded : AssetState::Failed);
+        return ready;
     }
 
     if (!Exists()) {
@@ -299,6 +310,7 @@ bool TextureAsset::Load() {
         success = DecodeSourceFile();
     }
 
+    success = success && ExpandMisalignedBlockPayload();
     if (success) {
         SetState(AssetState::Loaded);
         Logger::Log::Debug("Loaded texture: {}x{} {} channels", m_Width, m_Height, m_Channels);
@@ -320,8 +332,9 @@ bool TextureAsset::LoadFromData(std::span<const uint8> data) {
 
     if (const auto packaged = LoadPackagedTexture(&data))
     {
-        SetState(*packaged ? AssetState::Loaded : AssetState::Failed);
-        return *packaged;
+        const bool ready = *packaged && ExpandMisalignedBlockPayload();
+        SetState(ready ? AssetState::Loaded : AssetState::Failed);
+        return ready;
     }
 
     // A decode that the AssetIOService ran without the bytes adopts the artifacts of its plan (DecodeSourceBytes).
@@ -356,6 +369,7 @@ bool TextureAsset::LoadFromData(std::span<const uint8> data) {
         break;
     }
 
+    success = success && ExpandMisalignedBlockPayload();
     if (success) {
         SetState(AssetState::Loaded);
         Logger::Log::Debug("Loaded texture from data: {}x{} {} channels", m_Width, m_Height, m_Channels);
@@ -391,21 +405,22 @@ std::optional<bool> TextureAsset::LoadPackagedTexture([[maybe_unused]] const std
         return std::nullopt;
 #if defined(GE_HAVE_KTX)
     ByteBuffer bytes;
+    const auto target = gpuUpload ? GetGpuTranscodeTarget() : TextureGpuTranscodeTarget::RGBA32;
     if (!payload->empty() &&
-        (data ? LoadWithKTXFromData(*data, *payload)
-              : ReadFileBytesShared(*payload, bytes) && LoadWithKTXFromData(bytes, *payload)))
+        (data ? LoadWithKTXFromData(*data, *payload, target)
+              : ReadFileBytesShared(*payload, bytes) && LoadWithKTXFromData(bytes, *payload, target)))
     {
-        if (IsBlockCompressed() && gpuUpload && GetGpuTranscodeTarget() != TextureGpuTranscodeTarget::BC7)
-        {
-            Logger::Log::Error("TextureAsset[{}]: the packaged payload is block-compressed and this device "
-                               "cannot sample block-compressed textures; export the game for a target whose "
-                               "GPU samples BC formats", GetName());
-            return false;
-        }
-        if (IsBlockCompressed() && !gpuUpload && !DecodeBlockPayloadForCpuReaders())
-            return false;
         if (gpuUpload && !LoadPackagedVarianceCompanion(registry, *payload))
             return false;
+        // A native BC package cannot transcode. Expand every mip if the consumer needs pixels.
+        const bool bcPayload = IsBlockCompressed() && m_Format != TextureFormat::ASTC4x4 &&
+                               m_Format != TextureFormat::ETC2RGBA8;
+        if (bcPayload && (!gpuUpload || target != TextureGpuTranscodeTarget::BC7))
+        {
+            if (!DecodeBlockPayloadToPixels() ||
+                (m_NormalVarianceCompanion && !m_NormalVarianceCompanion->DecodeBlockPayloadToPixels()))
+                return false;
+        }
         AssetMetadata metadata;
         std::string swizzle;
         char channels[4]{};
@@ -422,7 +437,16 @@ std::optional<bool> TextureAsset::LoadPackagedTexture([[maybe_unused]] const std
     return false;
 }
 
-bool TextureAsset::DecodeBlockPayloadForCpuReaders()
+bool TextureAsset::ExpandMisalignedBlockPayload()
+{
+    if (!s_TranscodePolicy.load(std::memory_order_relaxed).RequireBlockAlignedBase)
+        return true;
+    if (m_NormalVarianceCompanion && !m_NormalVarianceCompanion->ExpandMisalignedBlockPayload())
+        return false;
+    return !IsBlockCompressed() || (m_Width % 4 == 0 && m_Height % 4 == 0) || DecodeBlockPayloadToPixels();
+}
+
+bool TextureAsset::DecodeBlockPayloadToPixels()
 {
     std::vector<TextureMipDesc> levels = m_MipChain;
     if (levels.empty())
@@ -447,8 +471,7 @@ bool TextureAsset::DecodeBlockPayloadForCpuReaders()
                                          decoded[level]);
         if (!ok)
         {
-            Logger::Log::Error("TextureAsset[{}]: this packaged block-compressed payload cannot be decoded for a CPU "
-                               "reader; rebuild the package", GetName());
+            Logger::Log::Error("TextureAsset[{}]: this packaged block-compressed payload cannot be decoded to pixels; export a portable texture", GetName());
             return false;
         }
         total += decoded[level].size();
@@ -686,9 +709,17 @@ namespace
 
         // BC viability mirrors the KTX2 transcode target: TextureService publishes
         // BC7 exactly when the device reported textureCompressionBC.
-        const bool deviceSupportsBC = TextureAsset::GetGpuTranscodeTarget() == TextureGpuTranscodeTarget::BC7;
-        const TextureCookOutput output = ResolveTextureCookOutput(
+        const auto target = TextureAsset::GetGpuTranscodeTarget();
+        const bool deviceSupportsBC = target == TextureGpuTranscodeTarget::BC7;
+        TextureCookOutput output = ResolveTextureCookOutput(
             plan.Inputs.Settings, extensionLower == ".hdr", deviceSupportsBC, /*encoderAvailable=*/true);
+
+        // A mobile color texture keeps the cooked swizzle and mip chain in a portable cache entry.
+        if ((target == TextureGpuTranscodeTarget::ASTC4x4 || target == TextureGpuTranscodeTarget::ETC2RGBA8) &&
+            extensionLower != ".hdr" && !plan.Inputs.Settings.PreserveAlphaCoverage &&
+            plan.Inputs.Settings.Compression == TextureCookCompression::Auto &&
+            plan.Inputs.Settings.Usage != TextureCookUsage::Auto)
+            output = TextureCookOutput::UASTC;
 
         // A cook that neither compresses, mips, nor bakes a swizzle would be
         // byte-equivalent to the raw decode — skip the cache churn.
@@ -713,7 +744,8 @@ namespace
 
         // A development build with no BC encoder linked can still adopt the
         // uncompressed artifact. Artifact reads themselves never require an encoder.
-        if (output != TextureCookOutput::Uncompressed && !IsTextureCookEncoderAvailable())
+        if (output != TextureCookOutput::Uncompressed && output != TextureCookOutput::UASTC &&
+            !IsTextureCookEncoderAvailable())
         {
             plan.MissOutput = TextureCookOutput::Uncompressed;
             plan.CooksOnMiss = NeedsTextureCook(plan.Inputs, TextureCookOutput::Uncompressed);
@@ -1214,19 +1246,14 @@ bool TextureAsset::LoadDDSFromData([[maybe_unused]] std::span<const uint8> data)
     return false;
 }
 
-namespace
+void TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget target, bool requireBlockAlignedBase)
 {
-    // Written once by the renderer at device init, read by asset decode on
-    // worker threads (see TextureGpuTranscodeTarget in the header).
-    std::atomic<TextureGpuTranscodeTarget> s_GpuTranscodeTarget{TextureGpuTranscodeTarget::RGBA32};
+    s_TranscodePolicy.store({target, requireBlockAlignedBase}, std::memory_order_relaxed);
 }
 
-void TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget target) {
-    s_GpuTranscodeTarget.store(target, std::memory_order_relaxed);
-}
-
-TextureGpuTranscodeTarget TextureAsset::GetGpuTranscodeTarget() {
-    return s_GpuTranscodeTarget.load(std::memory_order_relaxed);
+TextureGpuTranscodeTarget TextureAsset::GetGpuTranscodeTarget()
+{
+    return s_TranscodePolicy.load(std::memory_order_relaxed).Target;
 }
 
 #if defined(GE_HAVE_KTX)
@@ -1241,7 +1268,8 @@ bool TextureAsset::LoadWithKTX() {
     return LoadWithKTXFromData(bytes, GetPath());
 }
 
-bool TextureAsset::LoadWithKTXFromData(std::span<const uint8> data, const std::filesystem::path& file) {
+bool TextureAsset::LoadWithKTXFromData(std::span<const uint8> data, const std::filesystem::path& file,
+                                       TextureGpuTranscodeTarget target) {
     if (data.empty()) {
         Logger::Log::Error("TextureAsset KTX loader: empty data for '{}'", GetName());
         return false;
@@ -1258,7 +1286,7 @@ bool TextureAsset::LoadWithKTXFromData(std::span<const uint8> data, const std::f
         return false;
     }
 
-    const bool ok = PopulateFromKtxTexture(ktexture, GetName().c_str(), nullptr);
+    const bool ok = PopulateFromKtxTexture(ktexture, GetName().c_str(), nullptr, target);
     ktxTexture2_Destroy(ktexture);
     if (ok)
         AdoptLevelFile(file.empty() ? std::nullopt : TextureLevelFile::Parse(data, file), data.size());
@@ -1293,7 +1321,7 @@ bool TextureAsset::LoadWithKTXFromOwnedData(ByteBuffer data, const std::filesyst
 
     // libktx reads the levels where they are in the file. The bytes stay ours: libktx must not free them.
     ktexture->pData = data.Data() + levelFile->Levels().back().Offset;
-    const bool ok = PopulateFromKtxTexture(ktexture, GetName().c_str(), &data);
+    const bool ok = PopulateFromKtxTexture(ktexture, GetName().c_str(), &data, GetGpuTranscodeTarget());
     ktexture->pData = nullptr;
     ktxTexture2_Destroy(ktexture);
     if (ok)
@@ -1316,7 +1344,8 @@ void TextureAsset::AdoptLevelFile(std::optional<TextureLevelFile> levelFile, uin
     m_LevelFile = std::move(levelFile);
 }
 
-bool TextureAsset::PopulateFromKtxTexture(void* ktxTexture2Ptr, const char* sourceName, ByteBuffer* file) {
+bool TextureAsset::PopulateFromKtxTexture(void* ktxTexture2Ptr, const char* sourceName, ByteBuffer* file,
+                                TextureGpuTranscodeTarget targetFormat) {
     auto* ktexture = static_cast<ktxTexture2*>(ktxTexture2Ptr);
     ktxTexture* base = ktxTexture(ktexture);
 
@@ -1326,27 +1355,44 @@ bool TextureAsset::PopulateFromKtxTexture(void* ktxTexture2Ptr, const char* sour
         return false;
     }
 
-    // BasisU/UASTC payloads transcode to the GPU-appropriate target: BC7 when
-    // the renderer reported block-compression support, RGBA32 otherwise.
+    // Universal LDR payloads transcode for the consumer. Native payloads retain their encoding.
     // Non-transcoding containers may carry raw BCn payloads directly (the
     // import cook writes those); map their vkFormat to the asset format.
     bool isBlockCompressed = false;
     TextureFormat blockFormat = TextureFormat::Unknown;
     uint32 blockChannels = 0;
+    // WebGPU requires the base dimensions of a compressed texture to be whole blocks.
+    const bool requirePixels = s_TranscodePolicy.load(std::memory_order_relaxed).RequireBlockAlignedBase &&
+                               (base->baseWidth % 4 != 0 || base->baseHeight % 4 != 0);
     if (ktxTexture2_NeedsTranscoding(ktexture)) {
-        const bool wantBC7 = GetGpuTranscodeTarget() == TextureGpuTranscodeTarget::BC7;
-        const ktx_transcode_fmt_e target = wantBC7 ? KTX_TTF_BC7_RGBA : KTX_TTF_RGBA32;
-        const KTX_error_code kerr = ktxTexture2_TranscodeBasis(ktexture, target, KTX_TF_HIGH_QUALITY);
-        if (kerr != KTX_SUCCESS) {
+        if (requirePixels)
+            targetFormat = TextureGpuTranscodeTarget::RGBA32;
+        ktx_transcode_fmt_e target = KTX_TTF_RGBA32;
+        switch (targetFormat)
+        {
+        case TextureGpuTranscodeTarget::BC7:
+            target = KTX_TTF_BC7_RGBA;
+            blockFormat = TextureFormat::BC7;
+            break;
+        case TextureGpuTranscodeTarget::ASTC4x4:
+            target = KTX_TTF_ASTC_4x4_RGBA;
+            blockFormat = TextureFormat::ASTC4x4;
+            break;
+        case TextureGpuTranscodeTarget::ETC2RGBA8:
+            target = KTX_TTF_ETC2_RGBA;
+            blockFormat = TextureFormat::ETC2RGBA8;
+            break;
+        case TextureGpuTranscodeTarget::RGBA32:
+            break;
+        }
+        const KTX_error_code result = ktxTexture2_TranscodeBasis(ktexture, target, KTX_TF_HIGH_QUALITY);
+        if (result != KTX_SUCCESS) {
             Logger::Log::Error("Failed to transcode Basis KTX2 texture '{}' (target {}): {}",
-                               sourceName, wantBC7 ? "BC7" : "RGBA32", ktxErrorString(kerr));
+                               sourceName, static_cast<int>(target), ktxErrorString(result));
             return false;
         }
-        if (wantBC7) {
-            isBlockCompressed = true;
-            blockFormat = TextureFormat::BC7;
-            blockChannels = 4;
-        }
+        isBlockCompressed = blockFormat != TextureFormat::Unknown;
+        blockChannels = 4;
     } else {
         switch (ktexture->vkFormat) {
         case VK_FORMAT_BC1_RGB_UNORM_BLOCK:

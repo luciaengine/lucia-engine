@@ -504,7 +504,11 @@ enum class TextureFormat : uint32_t
     // BC1 sRGB view, single-channel BC4, and HDR BC6H (unsigned half).
     BC1_SRGB,
     BC4_UNORM,
-    BC6H_UF16
+    BC6H_UF16,
+    ASTC_4x4_UNORM,
+    ASTC_4x4_SRGB,
+    ETC2_RGBA8_UNORM,
+    ETC2_RGBA8_SRGB
 };
 
 // Texture usage flags
@@ -704,6 +708,10 @@ inline uint32_t BytesPerPixel(TextureFormat fmt)
     case TextureFormat::BC5_UNORM:
     case TextureFormat::BC6H_UF16:
     case TextureFormat::BC7_UNORM:
+    case TextureFormat::ASTC_4x4_UNORM:
+    case TextureFormat::ASTC_4x4_SRGB:
+    case TextureFormat::ETC2_RGBA8_UNORM:
+    case TextureFormat::ETC2_RGBA8_SRGB:
     case TextureFormat::BC7_SRGB:
         return 0; // block compressed; use block rules (BytesPerBlock below)
     default:
@@ -725,6 +733,10 @@ inline bool IsBlockCompressedFormat(TextureFormat fmt)
     case TextureFormat::BC5_UNORM:
     case TextureFormat::BC6H_UF16:
     case TextureFormat::BC7_UNORM:
+    case TextureFormat::ASTC_4x4_UNORM:
+    case TextureFormat::ASTC_4x4_SRGB:
+    case TextureFormat::ETC2_RGBA8_UNORM:
+    case TextureFormat::ETC2_RGBA8_SRGB:
     case TextureFormat::BC7_SRGB:
         return true;
     default:
@@ -745,6 +757,10 @@ inline uint32_t BytesPerBlock(TextureFormat fmt)
     case TextureFormat::BC5_UNORM:
     case TextureFormat::BC6H_UF16:
     case TextureFormat::BC7_UNORM:
+    case TextureFormat::ASTC_4x4_UNORM:
+    case TextureFormat::ASTC_4x4_SRGB:
+    case TextureFormat::ETC2_RGBA8_UNORM:
+    case TextureFormat::ETC2_RGBA8_SRGB:
     case TextureFormat::BC7_SRGB:
         return 16;
     default:
@@ -911,6 +927,23 @@ struct RenderingDeviceCapabilities
     // available). Gates BC1/3/5/7 texture creation; loaders fall back to
     // uncompressed RGBA when false (MoltenVK on some Apple GPUs).
     bool supportsTextureCompressionBC = false;
+    bool supportsTextureCompressionASTC = false;
+    bool supportsTextureCompressionETC2 = false;
+
+    bool SupportsBlockFormat(TextureFormat format) const
+    {
+        switch (format)
+        {
+        case TextureFormat::ASTC_4x4_UNORM:
+        case TextureFormat::ASTC_4x4_SRGB:
+            return supportsTextureCompressionASTC;
+        case TextureFormat::ETC2_RGBA8_UNORM:
+        case TextureFormat::ETC2_RGBA8_SRGB:
+            return supportsTextureCompressionETC2;
+        default:
+            return IsBlockCompressedFormat(format) && supportsTextureCompressionBC;
+        }
+    }
     // True when dual-source blending is enabled on the logical device (Vulkan
     // dualSrcBlend + maxFragmentDualSrcAttachments >= 1; same support==enabled
     // contract as shaderInt64). Gates pipelines whose blend factors reference

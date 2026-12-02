@@ -47,6 +47,7 @@ const std::vector<TextureFormat>& AllFormats()
         TextureFormat::R8_UNORM,         TextureFormat::R8G8_UNORM,
         TextureFormat::D32_FLOAT,        TextureFormat::D24_UNORM_S8_UINT,
         TextureFormat::D32_SFLOAT_S8_UINT,
+        TextureFormat::ASTC_4x4_UNORM, TextureFormat::ASTC_4x4_SRGB, TextureFormat::ETC2_RGBA8_UNORM, TextureFormat::ETC2_RGBA8_SRGB,
     };
     return kAll;
 }
@@ -75,7 +76,7 @@ TEST(TextureFormatTables, EveryNamedUncompressedFormatHasATexelSize)
     for (TextureFormat f : AllFormats())
     {
         const std::string name = ToString(f);
-        if (name.rfind("BC", 0) == 0)
+        if (GameEngine::Rendering::IsBlockCompressedFormat(f))
             continue; // block-compressed
         EXPECT_GT(BytesPerPixel(f), 0u)
             << "format " << name << " is named but has no texel size";

@@ -62,6 +62,10 @@ WGPUTextureFormat ToWgpuTextureFormat(TextureFormat format)
     case TextureFormat::X8_D24_UNORM_PACK32:  return WGPUTextureFormat_Depth24Plus;
     case TextureFormat::BC1_UNORM:            return WGPUTextureFormat_BC1RGBAUnorm;
     case TextureFormat::BC1_SRGB:             return WGPUTextureFormat_BC1RGBAUnormSrgb;
+    case TextureFormat::ASTC_4x4_UNORM: return WGPUTextureFormat_ASTC4x4Unorm;
+    case TextureFormat::ASTC_4x4_SRGB: return WGPUTextureFormat_ASTC4x4UnormSrgb;
+    case TextureFormat::ETC2_RGBA8_UNORM: return WGPUTextureFormat_ETC2RGBA8Unorm;
+    case TextureFormat::ETC2_RGBA8_SRGB: return WGPUTextureFormat_ETC2RGBA8UnormSrgb;
     case TextureFormat::BC3_UNORM:            return WGPUTextureFormat_BC3RGBAUnorm;
     case TextureFormat::BC4_UNORM:            return WGPUTextureFormat_BC4RUnorm;
     case TextureFormat::BC5_UNORM:            return WGPUTextureFormat_BC5RGUnorm;
@@ -122,6 +126,10 @@ TextureFormat FromWgpuTextureFormat(WGPUTextureFormat format)
     case WGPUTextureFormat_Depth24Plus:           return TextureFormat::X8_D24_UNORM_PACK32;
     case WGPUTextureFormat_BC1RGBAUnorm:          return TextureFormat::BC1_UNORM;
     case WGPUTextureFormat_BC1RGBAUnormSrgb:      return TextureFormat::BC1_SRGB;
+    case WGPUTextureFormat_ASTC4x4Unorm: return TextureFormat::ASTC_4x4_UNORM;
+    case WGPUTextureFormat_ASTC4x4UnormSrgb: return TextureFormat::ASTC_4x4_SRGB;
+    case WGPUTextureFormat_ETC2RGBA8Unorm: return TextureFormat::ETC2_RGBA8_UNORM;
+    case WGPUTextureFormat_ETC2RGBA8UnormSrgb: return TextureFormat::ETC2_RGBA8_SRGB;
     case WGPUTextureFormat_BC3RGBAUnorm:          return TextureFormat::BC3_UNORM;
     case WGPUTextureFormat_BC4RUnorm:             return TextureFormat::BC4_UNORM;
     case WGPUTextureFormat_BC5RGUnorm:            return TextureFormat::BC5_UNORM;

@@ -361,6 +361,56 @@ TEST(WebGpuDeviceSmoke, UnalignedUploadRowPitchRoundTrips)
     device->Shutdown();
 }
 
+TEST(WebGpuDeviceSmoke, EnabledCompressionFamiliesRoundTripTightRowsAndTheLastMip)
+{
+    auto device = CreateWebGpuDevice();
+    ASSERT_NE(device, nullptr);
+    const auto& caps = device->GetCapabilities();
+    if (!caps.supportsTextureCompressionBC && !caps.supportsTextureCompressionASTC && !caps.supportsTextureCompressionETC2)
+        GTEST_SKIP() << "The adapter exposes no compressed texture family";
+    constexpr uint32_t kPitch = 256;
+    for (TextureFormat format : {TextureFormat::BC7_UNORM, TextureFormat::ASTC_4x4_UNORM, TextureFormat::ETC2_RGBA8_UNORM})
+    {
+        if (!caps.SupportsBlockFormat(format))
+            continue;
+        TextureDesc desc{};
+        desc.width = desc.height = 8;
+        desc.mipLevels = 4;
+        desc.format = static_cast<uint32_t>(format);
+        desc.usage = static_cast<uint32_t>(TextureUsage::TransferDst | TextureUsage::TransferSrc | TextureUsage::ShaderResource);
+        const auto texture = device->CreateTexture(desc);
+        ASSERT_TRUE(texture.IsValid());
+        for (uint32_t mip = 0; mip < desc.mipLevels; ++mip)
+        {
+            const uint32_t dim = desc.width >> mip;
+            const auto rows = ComputeTightCopyRows(format, dim, dim);
+            std::vector<uint8_t> source(rows.RowBytes * rows.RowCount);
+            for (size_t byte = 0; byte < source.size(); ++byte)
+                source[byte] = static_cast<uint8_t>(byte + 13 * mip);
+            const auto upload = device->CreateUploadBuffer(source.size());
+            const auto readback = device->CreateReadbackBuffer(kPitch * rows.RowCount);
+            ASSERT_TRUE(upload.IsValid() && readback.IsValid());
+            device->UpdateBuffer(upload, 0, source.size(), source.data());
+            auto commands = device->CreateCommandList(IDevice::QueueType::Graphics);
+            ASSERT_TRUE(commands);
+            commands->Begin();
+            commands->CopyBufferToTextureSubresource(upload, texture, mip, 0, dim, dim);
+            commands->CopyTextureSubresourceToBuffer(texture, mip, 0, readback, dim, dim, 0, 0, 0, kPitch);
+            commands->End();
+            device->ExecuteCommandLists({commands.get()});
+            device->WaitForIdle();
+            const auto* mapped = static_cast<const uint8_t*>(device->MapBuffer(readback));
+            ASSERT_NE(mapped, nullptr);
+            for (uint32_t row = 0; row < rows.RowCount; ++row)
+                EXPECT_EQ(std::memcmp(mapped + row * kPitch, source.data() + row * rows.RowBytes, rows.RowBytes), 0);
+            device->UnmapBuffer(readback);
+            device->DestroyBuffer(readback);
+            device->DestroyBuffer(upload);
+        }
+        device->DestroyTexture(texture);
+    }
+}
+
 TEST(WebGpuDeviceSmoke, ComputeDispatchThroughSpirvIngestion)
 {
     auto device = CreateWebGpuDevice();

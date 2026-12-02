@@ -947,7 +947,7 @@ bool WebGpuDevice::IsTextureFormatSupported(TextureFormat format, uint32_t usage
     {
         return false;
     }
-    if (IsBlockCompressedFormat(format) && !m_Capabilities.supportsTextureCompressionBC)
+    if (IsBlockCompressedFormat(format) && !m_Capabilities.SupportsBlockFormat(format))
     {
         return false;
     }

@@ -193,6 +193,7 @@ const char* TextureCookOutputName(TextureCookOutput output)
     case TextureCookOutput::BC5:          return "BC5";
     case TextureCookOutput::BC6H:         return "BC6H";
     case TextureCookOutput::BC7:          return "BC7";
+    case TextureCookOutput::UASTC:        return "UASTC";
     }
     return "Unknown";
 }
@@ -983,6 +984,8 @@ uint64 ComputeTextureCookConfigHash(const TextureCookInputs& inputs, TextureCook
         static const char* const isa = Bc7eInstructionSet();
         key += "|enc=bc7e-"; key += kBc7eVersion; key += '-'; key += isa;
     }
+    else if (output == TextureCookOutput::UASTC)
+        key += "|enc=uastc-default-v1";
     else if (output != TextureCookOutput::Uncompressed)
     {
         key += "|enc=dxtex-"; key += std::to_string(kDirectXTexVersion);
@@ -1616,6 +1619,34 @@ namespace
     }
 
     // A failed cook leaves no bytes in either output. Returns false for the caller to return.
+    bool EncodePortableColor(std::vector<uint8>& bytes, std::string& error)
+    {
+        ktxTexture2* texture = nullptr;
+        KTX_error_code result = ktxTexture2_CreateFromMemory(bytes.data(), bytes.size(),
+                                                            KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &texture);
+        if (result == KTX_SUCCESS)
+        {
+            ktxBasisParams params{};
+            params.structSize = sizeof(params);
+            params.uastc = KTX_TRUE;
+            params.uastcFlags = KTX_PACK_UASTC_LEVEL_DEFAULT;
+            params.threadCount = 1; // the asset job already owns a worker
+            result = ktxTexture2_CompressBasisEx(texture, &params);
+        }
+        ktx_uint8_t* file = nullptr;
+        ktx_size_t size = 0;
+        if (result == KTX_SUCCESS)
+            result = ktxTexture_WriteToMemory(ktxTexture(texture), &file, &size);
+        if (result == KTX_SUCCESS)
+            bytes.assign(file, file + size);
+        else
+            error = std::string("portable texture encode failed: ") + ktxErrorString(result);
+        std::free(file);
+        if (texture)
+            ktxTexture_Destroy(ktxTexture(texture));
+        return result == KTX_SUCCESS;
+    }
+
     bool DropCookOutputs(std::vector<uint8>& outKtx2Bytes, std::vector<uint8>* outVarianceCompanionKtx2)
     {
         outKtx2Bytes.clear();
@@ -1646,6 +1677,17 @@ bool CookTexture(const uint8* srcBytes, size_t srcSize, std::string_view sourceN
     {
         outError = kTextureCookCancelledError;
         return false;
+    }
+
+    const bool portable = output == TextureCookOutput::UASTC;
+    if (portable)
+    {
+        if (extLower == ".hdr" || inputs.Settings.PreserveAlphaCoverage)
+        {
+            outError = "portable color compression requires ordinary LDR texels";
+            return false;
+        }
+        output = TextureCookOutput::Uncompressed;
     }
 
 #if !defined(GE_TEXTURE_COOK_ENCODER)
@@ -1743,7 +1785,8 @@ bool CookTexture(const uint8* srcBytes, size_t srcSize, std::string_view sourceN
     if (cookCompanion && !CookNormalVarianceCompanion(chain[0], mipCount, arena, *outVarianceCompanionKtx2,
                                                       outError, cancelRequested, workers))
         return DropCookOutputs(outKtx2Bytes, outVarianceCompanionKtx2);
-    if (!EncodeLevels(chain, isFloat, output, file, outError, cancelRequested, workers) || !file.Finish(outError))
+    if (!EncodeLevels(chain, isFloat, output, file, outError, cancelRequested, workers) || !file.Finish(outError) ||
+        (portable && !EncodePortableColor(outKtx2Bytes, outError)))
         return DropCookOutputs(outKtx2Bytes, outVarianceCompanionKtx2);
     return true;
 }
