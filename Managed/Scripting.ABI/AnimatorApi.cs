@@ -24,7 +24,7 @@ namespace GameEngine.Scripting
 
         public static void PlayState(WorldHandle world, uint entityId, Guid clipGuid)
         {
-            int rc = Native.PlayStateClipOnEntity(world.Handle, entityId, clipGuid.ToByteArray());
+            int rc = Native.PlayStateClipOnEntity(world.Handle, entityId, clipGuid.ToByteArray(bigEndian: true));
             ThrowIfFailed(rc, "PlayState");
         }
 
@@ -37,7 +37,7 @@ namespace GameEngine.Scripting
 
         public static void CrossFadeSeconds(WorldHandle world, uint entityId, Guid clipGuid, float blendSeconds)
         {
-            int rc = Native.CrossFadeSecondsClipOnEntity(world.Handle, entityId, clipGuid.ToByteArray(), blendSeconds);
+            int rc = Native.CrossFadeSecondsClipOnEntity(world.Handle, entityId, clipGuid.ToByteArray(bigEndian: true), blendSeconds);
             ThrowIfFailed(rc, "CrossFadeSeconds");
         }
 
@@ -58,7 +58,7 @@ namespace GameEngine.Scripting
 
         public static void PlayGraph(WorldHandle world, uint entityId, Guid graphGuid)
         {
-            int rc = Native.PlayGraphOnEntity(world.Handle, entityId, graphGuid.ToByteArray());
+            int rc = Native.PlayGraphOnEntity(world.Handle, entityId, graphGuid.ToByteArray(bigEndian: true));
             ThrowIfFailed(rc, "PlayGraph");
         }
 

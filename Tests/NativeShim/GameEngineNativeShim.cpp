@@ -1,6 +1,10 @@
 #define GE_SCRIPTING_BUILD 1
 #include "Scripting/ScriptingABI.h"
 
+#include "Scripting/AnimatorABI.h"
+#include "Scripting/TimelineABI.h"
+
+#include <algorithm>
 #include <cstdint>
 
 static GE_Result GE_CDECL Shim_Log(GE_LogLevel /*level*/, const char* /*msg*/, uint32_t /*len*/) { return GE_Result_Ok; }
@@ -34,7 +38,46 @@ static const GE_Interface_v1 g_InterfaceV1 = {
     /*ECS_GetEntityCount*/ Shim_ECS_GetEntityCount
 };
 
+namespace
+{
+GE_Result CheckAssetGuid(const uint8_t bytes[16])
+{
+    // 01234567-89ab-cdef-1020-304050607080 in the engine's text byte order.
+    constexpr uint8_t kExpected[] = {
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80
+    };
+    return std::equal(kExpected, kExpected + sizeof(kExpected), bytes) ? GE_Result_Ok : GE_Result_NotFound;
+}
+}
+
 extern "C" {
+
+GE_API GE_Result GE_CDECL GE_Animator_PlayStateClipOnEntity(GE_Handle, uint64_t, const uint8_t guid[16])
+{
+    return CheckAssetGuid(guid);
+}
+
+GE_API GE_Result GE_CDECL GE_Animator_CrossFadeSecondsClipOnEntity(GE_Handle, uint64_t, const uint8_t guid[16], float)
+{
+    return CheckAssetGuid(guid);
+}
+
+GE_API GE_Result GE_CDECL GE_Animator_PlayGraphOnEntity(GE_Handle, uint64_t, const uint8_t guid[16])
+{
+    return CheckAssetGuid(guid);
+}
+
+GE_API int32_t GE_CDECL GE_Timeline_EvaluateAssetGuid(const uint8_t guid[16], float, float,
+                                                    const GE_Timeline_EvaluateOptions*, char*, uint32_t)
+{
+    return CheckAssetGuid(guid);
+}
+
+GE_API GE_Result GE_CDECL GE_Timeline_PlayOnEntity(GE_Handle, uint64_t, const uint8_t guid[16], int32_t, int32_t)
+{
+    return CheckAssetGuid(guid);
+}
+
 
 GE_API uint32_t GE_CDECL GE_ScriptingGetAbiVersion(void)
 {

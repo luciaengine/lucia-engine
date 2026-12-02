@@ -92,7 +92,7 @@ namespace GameEngine.Scripting
                                            bool loop = false,
                                            float durationOverride = 0.0f)
         {
-            byte[] guidBytes = timelineAssetGuid.ToByteArray();
+            byte[] guidBytes = timelineAssetGuid.ToByteArray(bigEndian: true);
             int required = 4096;
             for (int attempt = 0; attempt < 6; ++attempt)
             {
@@ -130,7 +130,7 @@ namespace GameEngine.Scripting
 
         public static void Play(WorldHandle world, uint entityId, Guid timelineAssetGuid, bool loop = true, bool autoPlay = true)
         {
-            byte[] guidBytes = timelineAssetGuid.ToByteArray();
+            byte[] guidBytes = timelineAssetGuid.ToByteArray(bigEndian: true);
             int rc = Native.PlayOnEntity(world.Handle, entityId, guidBytes, loop ? 1 : 0, autoPlay ? 1 : 0);
             if (rc != 0)
                 throw new InvalidOperationException($"Timeline Play failed: {(NativeResult)rc}");
