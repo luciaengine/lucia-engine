@@ -1707,7 +1707,9 @@ void main()
     if (indirect)
     {
         cl->SetIndexBuffer(indices, IndexType::Uint32);
+        cl->BeginEvent("RenderEntities[Metal texture readback]");
         cl->DrawIndexedIndirectCount(records, count, 2, 20, 0, 0);
+        cl->EndEvent();
     }
     else
     {
@@ -1827,22 +1829,23 @@ void main() { outColor = imageLoad(uImage, ivec2(gl_FragCoord.xy)) * uTint.tint;
 }
 } // namespace
 
-TEST(MetalSpirvPipeline, TexturedPipelineRequiresOptInForIndirectCommandBuffers)
+TEST(MetalSpirvPipeline, TexturedForwardPipelineSupportsCountedDrawsOnAppleGpus)
 {
     auto device = CreateHeadlessMetalDevice();
     if (!device)
         GTEST_SKIP() << "Metal backend unavailable";
     const auto& caps = device->GetCapabilities();
     const bool supportsIndirectCommands = caps.supportsDrawIndirectCountNative && caps.supportsBindlessResources;
-    const bool tryTexturedIndirectCommands = GameEngine::Platform::EnvironmentSwitchEnabled(
-        "GE_METAL_TRY_TEXTURED_ICB", false);
+    const bool appleGpu = static_cast<MetalDevice&>(*device).GetMTLDevice()->supportsFamily(MTL::GPUFamilyApple7);
+    const bool sampledIndirect = GameEngine::Platform::EnvironmentSwitchEnabled("GE_METAL_TRY_TEXTURED_ICB", appleGpu);
+    const bool storageIndirect = GameEngine::Platform::EnvironmentSwitchEnabled("GE_METAL_TRY_TEXTURED_ICB", false);
     EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, true, DescriptorType::CombinedImageSampler),
-              supportsIndirectCommands && tryTexturedIndirectCommands);
+              supportsIndirectCommands && sampledIndirect);
     EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, false, std::nullopt), supportsIndirectCommands);
     EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, false, DescriptorType::CombinedImageSampler),
               supportsIndirectCommands);
     EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, true, DescriptorType::StorageImage),
-              supportsIndirectCommands && tryTexturedIndirectCommands);
+              supportsIndirectCommands && storageIndirect);
     EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, false, DescriptorType::StorageImage),
               supportsIndirectCommands);
     device->Shutdown();
