@@ -6,6 +6,7 @@
 #include "Components/Rendering/MeshGPUData.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Transform.h"
+#include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "Rendering/Core/GPUScene.h"
 
