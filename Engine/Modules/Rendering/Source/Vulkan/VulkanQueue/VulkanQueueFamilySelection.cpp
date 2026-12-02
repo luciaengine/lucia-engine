@@ -64,6 +64,20 @@ uint32_t SelectMostDedicated(std::span<const VkQueueFamilyProperties> families, 
 
 } // namespace
 
+bool FitsUploadGranularity(VkExtent3D granularity, VkExtent3D mipExtent, VkExtent3D uploadExtent,
+                           uint32_t zOffset, uint32_t blockDimension)
+{
+    const auto fitsAxis = [](uint32_t offset, uint32_t size, uint32_t limit, uint64_t step) {
+        const uint64_t end = uint64_t{offset} + size;
+        if (step == 0)
+            return offset == 0 && size == limit;
+        return size > 0 && end <= limit && offset % step == 0 && (end == limit || size % step == 0);
+    };
+    return fitsAxis(0, uploadExtent.width, mipExtent.width, uint64_t{granularity.width} * blockDimension)
+        && fitsAxis(0, uploadExtent.height, mipExtent.height, uint64_t{granularity.height} * blockDimension)
+        && fitsAxis(zOffset, uploadExtent.depth, mipExtent.depth, granularity.depth);
+}
+
 QueueFamilySelection SelectQueueFamilies(std::span<const VkQueueFamilyProperties> families)
 {
     QueueFamilySelection selection;

@@ -42,6 +42,10 @@ struct QueueFamilySelection
 /// (see VulkanQueueFamilySelectionTests).
 QueueFamilySelection SelectQueueFamilies(std::span<const VkQueueFamilyProperties> families);
 
+/// Upload rectangles start at (0, 0) and may address a depth slice of a volume.
+bool FitsUploadGranularity(VkExtent3D granularity, VkExtent3D mipExtent, VkExtent3D uploadExtent,
+                           uint32_t zOffset, uint32_t blockDimension);
+
 /// Renders one family's capabilities as "GRAPHICS|COMPUTE|TRANSFER|SPARSE", for logs.
 /// Bits with no name are appended as hex so an unrecognised capability still shows up.
 std::string DescribeQueueFlags(VkQueueFlags flags);

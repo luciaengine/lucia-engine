@@ -2478,6 +2478,8 @@ bool VulkanDevice::SelectPhysicalDevice()
     m_PresentQueueFamily = m_UseSwapchain ? selection.Present : selection.Graphics;
     m_ComputeQueueFamily = selection.Compute;
     m_TransferQueueFamily = selection.Transfer;
+    if (selection.Transfer != kInvalidQueueFamilyIndex)
+        m_TransferImageGranularity = queueFamilies[selection.Transfer].minImageTransferGranularity;
 
     Logger::Log::Info("Vulkan queue families: {}, present={}",
                       DescribeQueueFamilySelection(selection, queueFamilies), m_PresentQueueFamily);
@@ -7346,7 +7348,31 @@ IDevice::GpuSyncToken VulkanDevice::SubmitTextureUploads(const TextureUploadRequ
     if (m_RecoveryEnabled && !m_Health.IsDeviceUsable())
         return {};
 
-    const QueueType uploadQueue = m_TransferQueue ? QueueType::Transfer : QueueType::Graphics;
+    QueueType uploadQueue = m_TransferQueue ? QueueType::Transfer : QueueType::Graphics;
+    const VkExtent3D granularity = m_TransferImageGranularity;
+    if (m_TransferQueue && (granularity.width != 1 || granularity.height != 1 || granularity.depth != 1))
+    {
+        // Keep the batch on one timeline even when just one region needs the graphics queue.
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const auto& req = requests[i];
+            const VulkanTexture* tex = GetVulkanTextureConst(req.Texture);
+            if (!tex || req.MipLevel >= tex->mipLevels)
+            {
+                uploadQueue = QueueType::Graphics;
+                break;
+            }
+            const auto atMip = [&](uint32_t dimension) { return std::max(1u, dimension >> req.MipLevel); };
+            const VkExtent3D mipExtent{atMip(tex->extent.width), atMip(tex->extent.height), atMip(tex->extent.depth)};
+            const uint32_t z = tex->extent.depth > 1 ? req.ArrayLayer : 0;
+            const uint32_t block = BytesPerBlock(GetTextureFormat(req.Texture)) ? kBlockCompressedBlockDim : 1;
+            if (!FitsUploadGranularity(granularity, mipExtent, {req.Width, req.Height, 1}, z, block))
+            {
+                uploadQueue = QueueType::Graphics;
+                break;
+            }
+        }
+    }
     QueueSubmitContext& uploadContext = SubmitContextFor(uploadQueue);
     if (!uploadContext.HasTimeline())
         return {};
