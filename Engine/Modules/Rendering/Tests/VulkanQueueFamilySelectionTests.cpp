@@ -243,3 +243,27 @@ TEST(VulkanQueueFamilySelection, DescribeSelectionReportsUnresolvedRolesAsNone)
     EXPECT_EQ(DescribeQueueFamilySelection(SelectQueueFamilies(families), families),
               "graphics=0 [GRAPHICS|COMPUTE|TRANSFER], compute=none, transfer=none");
 }
+
+TEST(VulkanQueueFamilySelection, CopyEngineWinsEvenWhenItAdvertisesMoreCapabilities)
+{
+    const std::vector families = {
+        Family(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT),
+        Family(VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT),
+        Family(VK_QUEUE_TRANSFER_BIT | VK_QUEUE_SPARSE_BINDING_BIT | VK_QUEUE_PROTECTED_BIT),
+    };
+    EXPECT_EQ(SelectQueueFamilies(families).Transfer, 2u);
+}
+
+TEST(VulkanQueueFamilySelection, ComputeSupportsCopiesWithoutAnExplicitTransferBit)
+{
+    const std::vector families = {Family(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT), Family(VK_QUEUE_COMPUTE_BIT)};
+    EXPECT_EQ(SelectQueueFamilies(families).Transfer, 1u);
+}
+
+TEST(VulkanQueueFamilySelection, UnknownSpecializedCopyEngineLeavesGraphicsFallback)
+{
+    constexpr VkQueueFlags kSpecializedBit = 0x00001000;
+    const std::vector families = {Family(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT),
+                                  Family(VK_QUEUE_TRANSFER_BIT | kSpecializedBit)};
+    EXPECT_EQ(SelectQueueFamilies(families).Transfer, kInvalid);
+}
