@@ -301,11 +301,18 @@ MTL::Buffer* MetalIndirectCountResources::CreateUploadPage(size_t bytes)
 
 void MetalIndirectCountResources::MakeResident(const MTL::Allocation* allocation)
 {
-    // Committed at once: the command buffer that triggered the allocation is
-    // still recording, so the commit lands before that command buffer's.
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_ResidencySet->addAllocation(allocation);
+    m_ResidencyDirty = true;
+}
+
+void MetalIndirectCountResources::CommitResidency()
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (!m_ResidencyDirty)
+        return;
     m_ResidencySet->commit();
+    m_ResidencyDirty = false;
 }
 
 } // namespace Rendering

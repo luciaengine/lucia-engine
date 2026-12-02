@@ -63,7 +63,10 @@ bool AnimationPlayer::Queue(const std::string& animationName)
 
 void AnimationPlayer::Seek(float32 timeSeconds)
 {
-    m_Current.TimeSeconds = std::max(0.0f, timeSeconds);
+    const float32 time = std::max(0.0f, timeSeconds);
+    m_Current.TimeSeconds = m_Current.HasSection
+        ? std::clamp(time, m_Current.SectionStartSeconds, m_Current.SectionEndSeconds)
+        : time;
 }
 
 void AnimationPlayer::Pause()
@@ -101,27 +104,34 @@ void AnimationPlayer::Update(float32 deltaSeconds, float32 currentDurationSecond
     const float32 start = m_Current.HasSection ? m_Current.SectionStartSeconds : 0.0f;
     const float32 end = m_Current.HasSection ? m_Current.SectionEndSeconds : currentDurationSeconds;
     const float32 duration = std::max(0.0f, end - start);
-    if (duration <= 0.0f)
+    if (!m_Current.HasSection && duration <= 0.0f)
         return;
 
-    if (m_Current.TimeSeconds <= end)
+    if (m_Current.TimeSeconds < end)
         return;
 
     if (!m_QueuedName.empty())
     {
         const std::string queued = std::move(m_QueuedName);
         m_QueuedName.clear();
-        Play(queued);
-        return;
+        AnimationPlayerActive next;
+        if (Resolve(queued, next))
+        {
+            m_Current.TimeSeconds = end;
+            const float32 blendSeconds = next.DefaultBlendSeconds;
+            Start(std::move(next), blendSeconds);
+            return;
+        }
     }
 
-    if (m_Current.Loop)
+    if (m_Current.Loop && duration > 0.0f)
     {
         m_Current.TimeSeconds = start + Math::Wrap(m_Current.TimeSeconds - start, duration);
     }
     else
     {
         m_Current.TimeSeconds = end;
+        m_BlendElapsedSeconds = m_BlendDurationSeconds;
         m_Playing = false;
     }
 }

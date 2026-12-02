@@ -64,6 +64,7 @@ class MetalIndirectCommandArena
     struct CommandPage
     {
         MTL::IndirectCommandBuffer* Buffer = nullptr; // owned (+1)
+        uint32_t Capacity = 0;
         uint32_t Used = 0;
     };
 
@@ -74,6 +75,7 @@ class MetalIndirectCommandArena
     };
 
     MetalIndirectCountResources& m_Resources;
+    const uint32_t m_LargePageCapacity;
     std::vector<CommandPage> m_CommandPages;
     size_t m_CurrentCommandPage = 0;
     std::vector<UploadPage> m_UploadPages;
