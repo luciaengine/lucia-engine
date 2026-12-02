@@ -8,6 +8,7 @@
 #include "AssetCore/AssetEvents.h"
 #include "AssetCore/AssetReloadInvalidator.h"
 #include "Assets/AssetManager.h"
+#include "Assets/FileWatchingService.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "TestTempDir.h"
 
@@ -362,4 +363,55 @@ TEST(InlineReloadDeferral, AFileChangeInvalidatesTheGuidsThatRedirectToANonResid
 
     EXPECT_TRUE(contains(redirectSource))
         << "a cache holding the file under its redirect source is never told it changed";
+}
+
+TEST(InlineReloadDeferral, ExternalChangesNotifyOnTheUpdateThread)
+{
+    InlineReloadFixture fixture("ge_asset_watch_update_thread");
+    ASSERT_TRUE(fixture.Initialized);
+    ASSERT_TRUE(fixture.Registered);
+    const auto assets = fixture.Root / "Assets";
+    const auto target = assets / (std::string("watched") + kTestExtension);
+    const auto sentinel = assets / (std::string("watch-armed") + kTestExtension);
+    WriteTextFile(target, "before");
+    ASSERT_FALSE(fixture.Manager->ResolveAssetGuid(target).IsNull());
+
+    const auto updateThread = std::this_thread::get_id();
+    std::atomic<bool> watcherArmed{false};
+    std::atomic<int> targetDelivery{0};
+    AssetEventDispatcher& dispatcher = fixture.Manager->GetEventDispatcher();
+    const auto subscription = dispatcher.AddCallback([updateThread, &sentinel, &target, &watcherArmed, &targetDelivery](const AssetEvent& event)
+    {
+        const auto filename = std::filesystem::path(event.AssetPath).filename();
+        if (filename == sentinel.filename())
+            watcherArmed.store(true);
+        if (filename == target.filename() && event.EventType == AssetEventType::AssetModified)
+            targetDelivery.store(std::this_thread::get_id() == updateThread ? 1 : -1);
+    });
+    auto& watcher = FileWatchingService::GetInstance();
+    const bool started = watcher.StartWatching();
+    const bool armed = started && WaitUntil([&watcherArmed, &sentinel, &fixture]
+    {
+        if (!watcherArmed.load())
+            WriteTextFile(sentinel, "arm the watch");
+        fixture.Manager->Update();
+        return watcherArmed.load();
+    });
+    bool delivered = false;
+    if (armed)
+    {
+        WriteTextFile(target, "after");
+        delivered = WaitUntil([&fixture, &targetDelivery]
+        {
+            fixture.Manager->Update();
+            return targetDelivery.load() != 0;
+        });
+    }
+    fixture.Manager->Shutdown();
+    dispatcher.RemoveCallback(subscription);
+    watcher.StopWatching();
+    ASSERT_TRUE(started);
+    ASSERT_TRUE(armed) << "the file watcher did not report the sentinel";
+    ASSERT_TRUE(delivered) << "the external edit did not dispatch an asset event";
+    EXPECT_EQ(targetDelivery.load(), 1);
 }
