@@ -47,7 +47,7 @@ class ScopedSubscription
     {
         if (this != &other)
         {
-            Reset();
+            ScopedSubscription previous(std::move(*this));
             m_Keepalive = std::move(other.m_Keepalive);
             m_Unsubscribe = std::move(other.m_Unsubscribe);
             other.m_Keepalive.reset();
@@ -65,13 +65,13 @@ class ScopedSubscription
     // handle. Idempotent.
     void Reset()
     {
-        if (m_Unsubscribe)
+        auto unsubscribe = std::exchange(m_Unsubscribe, nullptr);
+        auto keepalive = std::move(m_Keepalive);
+        if (unsubscribe)
         {
-            if (const std::shared_ptr<void> alive = m_Keepalive.lock())
-                m_Unsubscribe();
-            m_Unsubscribe = nullptr;
+            if (const std::shared_ptr<void> alive = keepalive.lock())
+                unsubscribe();
         }
-        m_Keepalive.reset();
     }
 
     // True while this handle holds a registration (whether or not the broker
