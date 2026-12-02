@@ -705,16 +705,18 @@ bool WriteTextFileAtomic(const std::filesystem::path& p, const std::string& text
     return FileSystem::PublishFile(tmp, p);
 }
 
-static std::string Trim(std::string s)
+static std::string_view TrimSceneLine(std::string_view line)
 {
-    // Compute the trimmed bounds, then erase once from each end — the old front s.erase(begin())
-    // loop shifted the whole string per leading space (O(n^2)); erase(0, b) shifts once.
-    std::size_t b = 0, e = s.size();
-    while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r')) ++b;
-    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r')) --e;
-    s.erase(e);
-    s.erase(0, b);
-    return s;
+    constexpr std::string_view kWhitespace = " \t\r";
+    const auto first = line.find_first_not_of(kWhitespace);
+    if (first == std::string_view::npos)
+        return {};
+    return line.substr(first, line.find_last_not_of(kWhitespace) - first + 1);
+}
+
+static std::string Trim(std::string_view line)
+{
+    return std::string(TrimSceneLine(line));
 }
 
 static bool IsBlankLine(const std::string& line)
@@ -741,17 +743,16 @@ struct Section
 {
     std::string type; // scene, prefab, resource, entity, prefab(instance), subscene
     std::unordered_map<std::string, std::string> attrs; // raw attr values (already unquoted for strings)
-    std::vector<std::pair<int, std::string>> bodyLines; // {lineNo, text}
+    std::vector<std::pair<int, std::string_view>> bodyLines; // Views into the input text.
     int headerLine = 0;
 };
 
-static bool ParseSectionHeader(const std::string& line, std::string& outType, std::unordered_map<std::string, std::string>& outAttrs)
+static bool ParseSectionHeader(std::string_view line, std::string& outType, std::unordered_map<std::string, std::string>& outAttrs)
 {
-    std::string t = Trim(line);
+    std::string_view t = TrimSceneLine(line);
     if (t.size() < 2 || t.front() != '[' || t.back() != ']')
         return false;
-    t = t.substr(1, t.size() - 2);
-    t = Trim(t);
+    t = TrimSceneLine(t.substr(1, t.size() - 2));
     if (t.empty())
         return false;
 
@@ -866,7 +867,7 @@ static void SplitSemicolonSeparatedTags(std::string_view blob, std::vector<std::
 // registry matching key off the lowered form); outCompAuthored/outPropAuthored
 // receive the authored spelling so the unknown-component preservation path can
 // echo the input casing instead of the normalized one.
-static bool ParseComponentLine(const std::string& line, std::string& outComp, std::string& outProp,
+static bool ParseComponentLine(std::string_view line, std::string& outComp, std::string& outProp,
                                std::string& outValue,
                                std::string* outCompAuthored = nullptr,
                                std::string* outPropAuthored = nullptr)
@@ -875,8 +876,8 @@ static bool ParseComponentLine(const std::string& line, std::string& outComp, st
     const size_t eq = line.find('=');
     if (eq == std::string::npos)
         return false;
-    std::string left = Trim(line.substr(0, eq));
-    std::string right = Trim(line.substr(eq + 1));
+    const auto left = TrimSceneLine(line.substr(0, eq));
+    const auto right = TrimSceneLine(line.substr(eq + 1));
     const size_t dot = left.find('.');
     if (dot == std::string::npos)
         return false;
@@ -888,9 +889,9 @@ static bool ParseComponentLine(const std::string& line, std::string& outComp, st
     // component prefix first; only a REGISTERED qualified name wins. Unresolved
     // multi-dot lines keep the first-dot split so the preservation path
     // round-trips them byte-stably.
-    const std::string lowered = ToLowerAscii(left);
-    if (lowered.find('.', dot + 1) != std::string::npos)
+    if (left.find('.', dot + 1) != std::string_view::npos)
     {
+        const std::string lowered = ToLowerAscii(left);
         size_t split = lowered.rfind('.');
         while (split != std::string::npos && split > dot)
         {
@@ -911,20 +912,22 @@ static bool ParseComponentLine(const std::string& line, std::string& outComp, st
         }
     }
 
-    outComp = ToLowerAscii(Trim(left.substr(0, dot)));
-    outProp = ToLowerAscii(Trim(left.substr(dot + 1)));
+    const auto component = TrimSceneLine(left.substr(0, dot));
+    const auto property = TrimSceneLine(left.substr(dot + 1));
+    outComp = ToLowerAscii(component);
+    outProp = ToLowerAscii(property);
     outValue = right;
     if (outCompAuthored)
-        *outCompAuthored = Trim(left.substr(0, dot));
+        *outCompAuthored = component;
     if (outPropAuthored)
-        *outPropAuthored = Trim(left.substr(dot + 1));
+        *outPropAuthored = property;
     return !outComp.empty() && !outProp.empty();
 }
 
 // Reads a line that is a bare identifier as a component with no fields: the line such a component
 // writes. Apply adds a registered one and keeps any other one. A line that is not an identifier stays
 // unread. outComp is LOWERCASED.
-static bool ParseBareComponentLine(const std::string& line, std::string& outComp, std::string& outCompAuthored)
+static bool ParseBareComponentLine(std::string_view line, std::string& outComp, std::string& outCompAuthored)
 {
     const std::string name = Trim(line);
     if (name.empty() || std::isdigit(static_cast<unsigned char>(name.front())))
@@ -972,7 +975,7 @@ static void SetComponentProp(SceneDoc::ComponentProps& comp, const std::string& 
     comp.props.emplace_back(prop, std::move(value));
 }
 
-static bool ParsePropertyLine(const std::string& line, std::string& outKey, std::string& outValue)
+static bool ParsePropertyLine(std::string_view line, std::string& outKey, std::string& outValue)
 {
     const size_t eq = line.find('=');
     if (eq == std::string::npos)
@@ -1192,14 +1195,13 @@ bool ParseDocument(const std::filesystem::path& filePath,
     if (outErrorLine)
         *outErrorLine = 0;
 
-    std::istringstream in(text);
-    std::string line;
+    std::string_view remaining = text;
     int lineNo = 0;
 
     std::vector<Section> sections;
     Section* cur = nullptr;
 
-    auto pushSection = [&](const std::string& headerLine)
+    auto pushSection = [&sections, &cur, &lineNo](std::string_view headerLine)
     {
         std::string type;
         std::unordered_map<std::string, std::string> attrs;
@@ -1210,10 +1212,12 @@ bool ParseDocument(const std::filesystem::path& filePath,
         return true;
     };
 
-    while (std::getline(in, line))
+    while (!remaining.empty())
     {
         ++lineNo;
-        std::string t = Trim(line);
+        const auto newline = remaining.find('\n');
+        const auto t = TrimSceneLine(remaining.substr(0, newline));
+        remaining.remove_prefix(newline == std::string_view::npos ? remaining.size() : newline + 1);
         if (t.empty())
             continue;
         if (t[0] == ';')
@@ -1238,7 +1242,7 @@ bool ParseDocument(const std::filesystem::path& filePath,
                 *outErrorLine = lineNo;
             return false;
         }
-        cur->bodyLines.push_back({lineNo, std::move(t)});
+        cur->bodyLines.emplace_back(lineNo, t);
     }
 
     if (sections.empty())
@@ -1391,7 +1395,7 @@ bool ParseDocument(const std::filesystem::path& filePath,
                     continue;
                 }
                 SetComponentProp(FindOrAppendComponent(e.components, comp, compAuthored), prop,
-                                 SceneDoc::PropValue{value, ln, propAuthored});
+                                 SceneDoc::PropValue{std::move(value), ln, std::move(propAuthored)});
             }
 
             out.entities.push_back(std::move(e));
@@ -1420,7 +1424,7 @@ bool ParseDocument(const std::filesystem::path& filePath,
 
             for (const auto& [ln, l] : s.bodyLines)
             {
-                if (!ParseOverrideLine(l, ln, instance, outError))
+                if (!ParseOverrideLine(std::string(l), ln, instance, outError))
                 {
                     if (outErrorLine)
                         *outErrorLine = ln;
@@ -3794,6 +3798,41 @@ SceneReadResult ReadSceneDocument(const std::filesystem::path& path, const Scene
         return result;
     }
     return FreezeSceneDocument(path, std::move(document), options, result.Timings);
+}
+
+struct SceneReadPreparation
+{
+    std::filesystem::path Path;
+    std::optional<SceneDoc> Root;
+    std::optional<SceneIOError> Error;
+    SceneReadTimings Timings;
+};
+
+std::shared_ptr<SceneReadPreparation> PrepareSceneDocumentRead(const std::filesystem::path& sceneFilePath)
+{
+    auto preparation = std::make_shared<SceneReadPreparation>();
+    preparation->Path = sceneFilePath;
+    SceneDoc document;
+    SceneIOError error;
+    if (ReadRootDocument(sceneFilePath, document, preparation->Timings, error))
+        preparation->Root.emplace(std::move(document));
+    else
+        preparation->Error.emplace(std::move(error));
+    return preparation;
+}
+
+SceneReadResult CompleteSceneDocumentRead(SceneReadPreparation& preparation, const SceneReadOptions& options)
+{
+    if (preparation.Root)
+    {
+        auto document = FreezeSceneDocument(preparation.Path, std::move(*preparation.Root), options, preparation.Timings);
+        preparation.Root.reset();
+        return document;
+    }
+    SceneReadResult result;
+    result.Timings = preparation.Timings;
+    result.Error = preparation.Error.value_or(SceneIOError{preparation.Path, 0, "The prepared scene was already read"});
+    return result;
 }
 
 SceneInstantiateResult InstantiateSceneDocument(ECS::World& world,

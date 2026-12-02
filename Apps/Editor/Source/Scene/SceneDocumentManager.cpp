@@ -316,18 +316,20 @@ std::string SceneDocumentManager::DescribeDegradedRefusal(const std::filesystem:
                        outstanding.has_value() ? outstanding->DroppedCount() : 0);
 }
 
-bool SceneDocumentManager::OpenSceneReplace(const std::filesystem::path& scenePath)
+bool SceneDocumentManager::OpenSceneReplace(const std::filesystem::path& scenePath,
+                                             Scene::SceneReadPreparation* preparation)
 {
-    return OpenSceneFromFile(scenePath, scenePath, /*openAsDirty*/ false);
+    return OpenSceneFromFile(scenePath, scenePath, /*openAsDirty*/ false, preparation);
 }
 
 bool SceneDocumentManager::OpenSceneRecovered(const std::filesystem::path& backupScenePath,
-                                              const std::filesystem::path& scenePath)
+                                              const std::filesystem::path& scenePath,
+                                              Scene::SceneReadPreparation* preparation)
 {
     // The recovered state exists only in the backup until the user saves it, so
     // the document opens dirty. MarkDirty is deferred to FinishSceneBuild (the
     // resolve pump runs across frames and MarkClean lands at its tail).
-    if (!OpenSceneFromFile(backupScenePath, scenePath, /*openAsDirty*/ true))
+    if (!OpenSceneFromFile(backupScenePath, scenePath, /*openAsDirty*/ true, preparation))
         return false;
     Logger::Log::Info("SceneDocument: recovering '{}' from '{}'", scenePath.string(),
                       backupScenePath.filename().string());
@@ -336,7 +338,8 @@ bool SceneDocumentManager::OpenSceneRecovered(const std::filesystem::path& backu
 
 bool SceneDocumentManager::OpenSceneFromFile(const std::filesystem::path& contentPath,
                                              const std::filesystem::path& documentPath,
-                                             bool openAsDirty)
+                                             bool openAsDirty,
+                                             Scene::SceneReadPreparation* preparation)
 {
     if (!m_World)
         return false;
@@ -359,7 +362,8 @@ bool SceneDocumentManager::OpenSceneFromFile(const std::filesystem::path& conten
     const auto tLoad0 = std::chrono::steady_clock::now();
     Editor::HangWatchdogPhase watchdogPhase("SceneLoad.ParseInstantiate");
     const Scene::SceneInstantiateOptions instantiateOptions{.ClearWorldFirst = true, .EmbedMaterializer = &embedMat};
-    const Scene::SceneReadResult read = Scene::ReadSceneDocument(contentPath, readOptions);
+    const Scene::SceneReadResult read = preparation ? Scene::CompleteSceneDocumentRead(*preparation, readOptions)
+                                                    : Scene::ReadSceneDocument(contentPath, readOptions);
     if (!read)
     {
         // The read checks every file before the world is touched, so the outgoing
@@ -428,9 +432,9 @@ bool SceneDocumentManager::OpenSceneFromFile(const std::filesystem::path& conten
     }
 
     Logger::Log::Info("SceneDocument: loaded file '{}' in {:.0f}ms main thread "
-                      "(read {:.1f} / parse {:.1f} / validate {:.1f} / sources {:.1f} / clear {:.1f} / "
+                      "({}read {:.1f} / parse {:.1f} / validate {:.1f} / sources {:.1f} / clear {:.1f} / "
                       "instantiate {:.1f} ms); resolving {} entities across frames",
-                      documentPath.string(), loadMs, read.Timings.ReadMs, read.Timings.ParseMs,
+                      documentPath.string(), loadMs, preparation ? "worker " : "", read.Timings.ReadMs, read.Timings.ParseMs,
                       read.Timings.ValidateMs, read.Timings.SourcesMs, instantiated.Timings.ClearMs,
                       instantiated.Timings.InstantiateMs, m_BuildPump.TotalItems());
 

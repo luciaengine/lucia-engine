@@ -20,6 +20,7 @@
 #include "Core/Engine.h"
 #include "ECS/Entity.h"
 #include "Input/InputSystem.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Logger/Logger.h"
 #include "Platform/Shell.h"
 #include "TerrainECS/TerrainService.h"
@@ -102,6 +103,18 @@ std::string DescribeLoadFailureLocation(const std::filesystem::path& file, int l
     return location;
 }
 } // namespace
+
+struct SceneEditorController::PendingSceneRead
+{
+    struct Output
+    {
+        std::shared_ptr<Scene::SceneReadPreparation> Preparation;
+    };
+
+    JobSystem::TaskHandle Task;
+    std::shared_ptr<Output> Result;
+    std::filesystem::file_time_type LastWriteTime;
+};
 
 SceneEditorController::SceneEditorController() = default;
 
@@ -283,7 +296,7 @@ void SceneEditorController::Update(Input::InputSystem* inputSystem)
         }
     }
 
-    if (m_Pending.has_value() && m_Pending->kind != PendingAction::Kind::None)
+    if (m_Pending.has_value() && m_Pending->kind != PendingAction::Kind::None && IsPendingSceneReadReady(*m_Pending))
     {
         PendingAction a = *m_Pending;
         m_Pending.reset();
@@ -299,6 +312,8 @@ void SceneEditorController::Update(Input::InputSystem* inputSystem)
                                     && !a.outgoingChangesDiscarded;
         if (shouldPromptDirty)
         {
+            // Saving the outgoing scene can change the file this open reads.
+            a.SceneRead.reset();
             PromptIfDirtyThen(a);
         }
         else
@@ -307,6 +322,9 @@ void SceneEditorController::Update(Input::InputSystem* inputSystem)
             Execute(a);
         }
     }
+
+    if (m_SceneReadInFlight && m_SceneReadInFlight->Task.IsDone())
+        m_SceneReadInFlight.reset();
 
     // Drive the deferred scene-build resolve. Execute() above may have begun a
     // build this frame (OpenSceneReplace defers the per-entity GPU resolve); this
@@ -689,12 +707,52 @@ void SceneEditorController::ShowLoadFailure(LoadFailureKind kind, const Outgoing
     m_LoadFailedModal->ShowNotice(notice);
 }
 
+bool SceneEditorController::IsPendingSceneReadReady(PendingAction& action)
+{
+    if (action.kind != PendingAction::Kind::OpenReplace && action.kind != PendingAction::Kind::OpenRecovered)
+        return true;
+    const auto& contentPath = action.kind == PendingAction::Kind::OpenRecovered ? m_RecoveredBackupScenePath : action.path;
+    std::error_code error;
+    if (action.SceneRead)
+    {
+        if (!action.SceneRead->Task.IsDone() || (m_Doc && m_Doc->IsSaveBlockedByPlayMode()))
+            return false;
+        const auto modified = std::filesystem::last_write_time(contentPath, error);
+        if (!error && modified == action.SceneRead->LastWriteTime)
+            return true;
+        action.SceneRead.reset();
+    }
+
+    constexpr std::uintmax_t kMinimumBackgroundSceneBytes = 4 * 1024 * 1024;
+    const auto size = std::filesystem::file_size(contentPath, error);
+    if (error || size < kMinimumBackgroundSceneBytes)
+        return true;
+    if (m_SceneReadInFlight && !m_SceneReadInFlight->Task.IsDone())
+        return false;
+
+    auto read = std::make_shared<PendingSceneRead>();
+    read->LastWriteTime = std::filesystem::last_write_time(contentPath, error);
+    if (error)
+        return true;
+    read->Result = std::make_shared<PendingSceneRead::Output>();
+    read->Task = EngineCore::GetInstance().GetJobSystem().Submit([result = read->Result, contentPath]
+    {
+        result->Preparation = Scene::PrepareSceneDocumentRead(contentPath);
+    });
+    if (!read->Task.IsValid())
+        return true;
+    action.SceneRead = read;
+    m_SceneReadInFlight = std::move(read);
+    return false;
+}
+
 void SceneEditorController::Execute(const PendingAction& a)
 {
     if (m_UndoRedo && !m_UndoRedo->CommitPendingEdit())
         return;
     if (!m_Doc)
         return;
+    auto* preparation = a.SceneRead ? a.SceneRead->Result->Preparation.get() : nullptr;
 
     // Every action here replaces or adds to the world, so a failure notice still
     // on screen from an earlier open no longer describes it.
@@ -748,7 +806,7 @@ void SceneEditorController::Execute(const PendingAction& a)
             }
         }
         const OutgoingWorld outgoing = CaptureOutgoingWorld();
-        if (m_Doc->OpenSceneReplace(a.path))
+        if (m_Doc->OpenSceneReplace(a.path, preparation))
         {
             AddRecentScenePath(a.path);
             // A replace-open builds a brand-new world; the outgoing scene's undo
@@ -770,7 +828,7 @@ void SceneEditorController::Execute(const PendingAction& a)
         const std::filesystem::path backup = m_RecoveredBackupScenePath;
         m_RecoveredBackupScenePath.clear();
         const OutgoingWorld outgoing = CaptureOutgoingWorld();
-        if (m_Doc->OpenSceneRecovered(backup, a.path))
+        if (m_Doc->OpenSceneRecovered(backup, a.path, preparation))
         {
             AddRecentScenePath(a.path);
             if (m_UndoRedo)
