@@ -612,9 +612,7 @@ EntityHandle World::CreateEntityUnsafe()
     return EntityHandle(index, entityMetadata[index].version);
 }
 
-// Deferred: queues the destroy to the thread-local command buffer; falls back
-// to immediate execution when the buffer is full (unless structural-change
-// deferral is active, in which case the destroy is dropped with an error).
+// Queues the destroy for command playback.
 void World::DestroyEntity(EntityHandle entity)
 {
     if (IsDuplicateRemoval(entity))
@@ -623,16 +621,7 @@ void World::DestroyEntity(EntityHandle entity)
     Command cmd;
     cmd.type = Command::DESTROY_ENTITY;
     cmd.entity = entity;
-    if (!buffer.TryPush(std::move(cmd)))
-    {
-        if (m_DeferStructuralChanges)
-        {
-            Logger::Log::Error("[ECS] Command buffer full while deferral is active; destroy of entity {} dropped", entity.id);
-            return;
-        }
-
-        DestroyEntityImmediate(entity);
-    }
+    buffer.Push(std::move(cmd));
 }
 
 void World::DestroyEntityInternal(EntityHandle entity, bool preserveHandle)

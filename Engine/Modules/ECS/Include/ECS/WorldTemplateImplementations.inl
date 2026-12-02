@@ -12,18 +12,12 @@
 
 namespace GameEngine::ECS {
 
-// Deferred: queues the add to the thread-local command buffer; falls back to
-// immediate execution when full. The components T requires are decided at the
-// flush, by the unified add body: the world at push time does not know what the
-// commands queued before this one will add or remove by then.
+// Required components are resolved during command playback, in queue order.
 template<Component T>
 void World::AddComponent(EntityHandle entity, const T& component) {
     AutoComponentRegistrar<T>::EnsureRegistered();
 
-    auto& buffer = GetCommandBuffer();
-    if (!buffer.TryPush(Command::addComponent(entity, component))) {
-        AddComponentImmediate(entity, component);
-    }
+    GetCommandBuffer().Push(Command::addComponent(entity, component));
 }
 
 template<Component T>
@@ -33,8 +27,7 @@ void World::AddComponentImmediate(EntityHandle entity, const T& component) {
     AddComponentImpl(entity, component);
 }
 
-// Deferred: queues the remove to the thread-local command buffer; falls back
-// to immediate execution when full.
+// Queues the remove for command playback.
 //
 // No componentSizes ensure here (it used to take an exclusive world lock per
 // deferred remove): removal never needs T's size. The target archetype
@@ -49,9 +42,7 @@ void World::RemoveComponent(EntityHandle entity) {
     cmd.type = Command::REMOVE_COMPONENT;
     cmd.entity = entity;
     cmd.componentType = GetComponentTypeId<T>();
-    if (!buffer.TryPush(std::move(cmd))) {
-        RemoveComponentImpl<T>(entity);
-    }
+    buffer.Push(std::move(cmd));
 }
 
 template<Component T>
