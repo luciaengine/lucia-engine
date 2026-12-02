@@ -51,3 +51,26 @@ TEST(RingBufferHelpers, DestroyReleasesBuffer) {
 }
 
 
+
+TEST(RingBufferHelpers, RefusesUnsupportedFrameCountAndKeepsAdvanceInsideSlice)
+{
+    DeviceDesc desc{};
+    desc.preferredAPI = GraphicsAPI::Vulkan;
+    auto device = DeviceFactory::CreateDevice(desc);
+    ASSERT_TRUE(device && device->Initialize(desc));
+
+    auto unsupported = CreateRingBuffer<TestStruct>(device.get(), 9, 1);
+    EXPECT_FALSE(unsupported.buffer.IsValid());
+    DestroyRingBuffer(device.get(), unsupported);
+
+    auto ring = CreateRingBuffer<TestStruct>(device.get(), 8, 2);
+    ASSERT_TRUE(ring.buffer.IsValid());
+    AdvanceRingBuffer(ring, 7, 1);
+    AdvanceRingBuffer(ring, 7, 2);
+    EXPECT_TRUE(ring.overflowed[7]);
+    EXPECT_EQ(ring.heads[7], sizeof(TestStruct));
+    ResetRingBufferFrame(ring, 7);
+    EXPECT_EQ(ring.heads[7], 0u);
+    EXPECT_FALSE(ring.overflowed[7]);
+    DestroyRingBuffer(device.get(), ring);
+}

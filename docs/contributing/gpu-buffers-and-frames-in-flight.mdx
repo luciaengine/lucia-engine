@@ -52,7 +52,7 @@ be **safe across multiple frames in flight**.
 
 Characteristics:
 
-- The buffer is divided into `framesInFlight` equal **slices**.
+- The buffer supports one to eight frames in flight, with one equal-sized **slice** per frame.
 - Each slice has its own `head` and `overflowed` flag.
 - You write into the slice for the current device frame index.
 
@@ -64,7 +64,7 @@ Characteristics:
    - `ResetRingBufferFrame(rb, frameIndex);`
 3. To write N elements for that frame:
    - `auto alloc = MapRingBuffer(device, rb, frameIndex, N);`
-   - Fill `alloc.ptr`, then `AdvanceRingBuffer(rb, frameIndex, bytesWritten);`
+   - If `alloc.ptr` is non-null, write the elements and call `AdvanceRingBuffer(rb, frameIndex, elementsWritten);`
 4. If in GPUOnly mode, enqueue the copy for this frame via `FlushRingBufferWrites`.
 
 **Rules and caveats:**
@@ -73,7 +73,7 @@ Characteristics:
 - Do not write to slice _i_ for frame _N+1_ until the device has signaled that frame _N_ using slice
   _i_ is complete.
 - Capacity is per frame. If you overflow a slice you will get `nullptr` from `MapRingBuffer` and
-  `overflowed[frameIndex]` becomes `true`.
+  `overflowed[frameIndex]` becomes `true`. Advancing beyond capacity also sets this flag and leaves the head in place.
 
 Use `RingBuffer<T>` for things like UI vertices/indices or other streaming data that must be
 consistent with the engine's frames-in-flight model.

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace GameEngine
@@ -64,9 +65,9 @@ public:
         m_Mode = mode;
         m_Ring = Rendering::CreateRingBuffer<T>(
             device, framesInFlight, initialCapacity, m_DebugName, mode);
-        m_SliceVersion.assign(framesInFlight, 0u);
-        m_PendingLo.assign(framesInFlight, kNoPending);
-        m_PendingHi.assign(framesInFlight, 0u);
+        m_SliceVersion.assign(m_Ring.framesInFlight, 0u);
+        m_PendingLo.assign(m_Ring.framesInFlight, kNoPending);
+        m_PendingHi.assign(m_Ring.framesInFlight, 0u);
     }
 
     // Record that elements [start, start+count) of the CPU snapshot changed.
@@ -81,7 +82,7 @@ public:
     {
         if (count == 0)
             return;
-        const size_t hi = start + count - 1;
+        const size_t hi = start + std::min(count - 1, std::numeric_limits<size_t>::max() - start);
         for (size_t i = 0; i < m_PendingLo.size(); ++i)
         {
             m_PendingLo[i] = std::min(m_PendingLo[i], start);
@@ -119,24 +120,36 @@ public:
         if (count == 0)
             return true;
 
-        auto alloc = Rendering::MapRingBuffer(m_Device, m_Ring, frameIndex, count);
-        if (!alloc.ptr)
+        if (!m_Device || !data || frameIndex >= m_Ring.framesInFlight)
+            return false;
+
+        Rendering::RingBufferAlloc alloc;
+        if (count > m_Ring.RemainingElements(frameIndex))
         {
-            // Overflow — grow and retry.
-            size_t currentCapacity = m_Ring.capacityPerFrame / sizeof(T);
-            size_t newCapacity = std::max(count, currentCapacity * 2);
+            const size_t maxCapacity = std::numeric_limits<size_t>::max() / sizeof(T) / m_Ring.framesInFlight;
+            if (count > maxCapacity)
+                return false;
+            const size_t currentCapacity = m_Ring.capacityPerFrame / sizeof(T);
+            size_t newCapacity = std::max(count, currentCapacity + std::min(currentCapacity, maxCapacity - currentCapacity));
             newCapacity = std::max(newCapacity, m_MinCapacity);
 
-            uint32_t framesInFlight = m_Ring.framesInFlight;
+            auto replacement = Rendering::CreateRingBuffer<T>(
+                m_Device, m_Ring.framesInFlight, newCapacity, m_DebugName, m_Mode);
+            alloc = Rendering::MapRingBuffer(m_Device, replacement, frameIndex, count);
+            if (!alloc.ptr)
+            {
+                Rendering::DestroyRingBuffer(m_Device, replacement);
+                return false;
+            }
             Rendering::DestroyRingBuffer(m_Device, m_Ring);
-            m_Ring = Rendering::CreateRingBuffer<T>(
-                m_Device, framesInFlight, newCapacity, m_DebugName, m_Mode);
-            Rendering::ResetRingBufferFrame(m_Ring, frameIndex);
+            m_Ring = replacement;
             // The new allocation holds garbage in every per-frame slice —
             // invalidate all recorded content versions so UploadIfChanged
             // re-uploads each slice the next time its frame comes around.
             std::fill(m_SliceVersion.begin(), m_SliceVersion.end(), 0u);
-
+        }
+        else
+        {
             alloc = Rendering::MapRingBuffer(m_Device, m_Ring, frameIndex, count);
             if (!alloc.ptr)
                 return false;
@@ -160,32 +173,28 @@ public:
     // touched slots instead of the whole store.
     bool UploadIfChanged(uint32_t frameIndex, const T* data, size_t count, uint64_t version)
     {
-        if (frameIndex < m_SliceVersion.size() && m_SliceVersion[frameIndex] == version)
+        if (!m_Device || frameIndex >= m_SliceVersion.size())
+            return false;
+        if (m_SliceVersion[frameIndex] == version)
             return true;
 
-        const bool sliceHasSnapshot =
-            frameIndex < m_SliceVersion.size() && m_SliceVersion[frameIndex] != 0;
-        if (sliceHasSnapshot && m_PendingLo[frameIndex] != kNoPending)
+        const bool sliceHasSnapshot = m_SliceVersion[frameIndex] != 0;
+        if (count != 0 && data && count <= GetCapacity() && sliceHasSnapshot && m_PendingLo[frameIndex] != kNoPending)
         {
             const size_t lo = m_PendingLo[frameIndex];
-            const size_t hi = std::min(m_PendingHi[frameIndex], count > 0 ? count - 1 : 0);
+            const size_t hi = std::min(m_PendingHi[frameIndex], count - 1);
             if (lo <= hi && UploadRange(frameIndex, data, lo, hi - lo + 1))
             {
                 m_SliceVersion[frameIndex] = version;
                 ClearPending(frameIndex);
                 return true;
             }
-            // Range write impossible (span exceeds capacity — growth needed)
-            // — fall through to the whole-slice path.
         }
 
         if (!Upload(frameIndex, data, count))
             return false;
-        if (frameIndex < m_SliceVersion.size())
-        {
-            m_SliceVersion[frameIndex] = version;
-            ClearPending(frameIndex);
-        }
+        m_SliceVersion[frameIndex] = version;
+        ClearPending(frameIndex);
         return true;
     }
 
@@ -240,8 +249,8 @@ private:
             return false;
         if (frameIndex >= m_Ring.framesInFlight || !m_Ring.buffer.IsValid())
             return false;
-        const size_t endBytes = (rangeStart + rangeCount) * sizeof(T);
-        if (endBytes > m_Ring.capacityPerFrame)
+        const size_t capacity = GetCapacity();
+        if (rangeStart > capacity || rangeCount > capacity - rangeStart)
             return false; // caller falls back to the whole-slice growth path
         void* base = m_Device->MapBuffer(m_Ring.buffer);
         if (!base)
