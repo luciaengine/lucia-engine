@@ -11,10 +11,35 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 import browser_gate as gate
 
+
+
+def verify_browser_events(events, observations):
+    errors = []
+    for event in events:
+        message = gate.ConsoleText(event)
+        text = message.lower()
+        if (any(marker in text for marker in ("webgpu error", "validation error", "memory access out of bounds",
+                                              "mailbox pump deferred", "exception uncaught"))
+                or ("no cooked program" in text and "ge_lod_crossfade" not in text)):
+            errors.append(message)
+    observations["errors"] = errors
+    if errors:
+        raise RuntimeError(f"Browser reported errors: {errors[:5]}")
+
+    for event in events:
+        if event.get("method") != "Network.responseReceived":
+            continue
+        response = event["params"]["response"]
+        if (urllib.parse.urlsplit(response["url"]).path.endswith("/opengine-core.mt.wasm")
+                and (200 <= response["status"] < 300 or response["status"] == 304)):
+            observations["threadedBinary"] = True
+            return
+    raise RuntimeError("No successful response for opengine-core.mt.wasm")
 
 
 def main() -> None:
@@ -119,7 +144,8 @@ def main() -> None:
                 command(method)
             command("Page.navigate", url=url)
             first = wait_for(sample, lambda s: s["modelId"] is not None and s["status"] == "Showing Fox", 90)
-            assert first["visible"] and first["isolated"] and first["webGPU"], first
+            if not (first["visible"] and first["isolated"] and first["webGPU"]):
+                raise RuntimeError(f"Opening viewer failed visibility, isolation or WebGPU checks: {first}")
             observations["openingModel"] = first["status"]
             evaluate("""(() => {
               globalThis.__smokeFrames = 0;
@@ -144,7 +170,8 @@ def main() -> None:
             switched = wait_for(sample, lambda s: s["modelId"] not in (None, after["modelId"]) and "Duck" in s["status"], 60)
             wait_for(sample, lambda s: s["frames"] >= switched["frames"] + 90, 30)
             final = capture("03-local-duck")
-            assert final["visible"], final
+            if not final["visible"]:
+                raise RuntimeError(f"The Duck viewer is hidden: {final}")
             for _ in range(2):
                 previous = sample()["modelId"]
                 evaluate("""(() => {
@@ -159,18 +186,11 @@ def main() -> None:
                 wait_for(sample, lambda s: s["visible"] and s["frames"] >= duck["frames"] + 60, 25)
             final = capture("04-after-repeated-switches")
             observations["additionalModelSwitches"] = 4
-            assert (evidence / "01-opening.png").read_bytes() != (evidence / "02-light-and-zoom.png").read_bytes()
-            assert (evidence / "02-light-and-zoom.png").read_bytes() != (evidence / "03-local-duck.png").read_bytes()
-            messages = [gate.ConsoleText(event) for event in cdp.events]
-            errors = [m for m in messages if any(marker in m.lower() for marker in (
-                "webgpu error", "validation error", "memory access out of bounds",
-                "mailbox pump deferred", "exception uncaught", "no cooked program")) and "ge_lod_crossfade" not in m.lower()]
-            observations["errors"] = errors
+            for before, after in (("01-opening", "02-light-and-zoom"), ("02-light-and-zoom", "03-local-duck")):
+                if (evidence / f"{before}.png").read_bytes() == (evidence / f"{after}.png").read_bytes():
+                    raise RuntimeError(f"Identical browser captures: {before} and {after}")
             observations["final"] = final
-            assert not errors, errors[:5]
-            requests = [ev["params"]["response"]["url"] for ev in cdp.events if ev.get("method") == "Network.responseReceived"]
-            assert any(u.endswith("opengine-core.mt.wasm") for u in requests), requests
-            observations["threadedBinary"] = True
+            verify_browser_events(cdp.events, observations)
             observations["result"] = "passed"
         except Exception as error:
             observations["error"] = repr(error)
