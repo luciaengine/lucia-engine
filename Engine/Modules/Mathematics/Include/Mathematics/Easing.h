@@ -20,30 +20,42 @@ enum class EasingFunction : uint8_t
     EaseInOut
 };
 
-// Evaluate a cubic bezier timing function y(x) for control points
-// (0,0)-(x1,y1)-(x2,y2)-(1,1). Uses Newton-Raphson to solve for t given x.
+namespace EasingDetail
+{
+// Invert a monotone unit cubic. Keep Newton steps inside the current bracket at flat tangents.
+inline float BezierParameter(float x1, float x2, float x)
+{
+    if (x <= 0.0f || x >= 1.0f)
+        return std::clamp(x, 0.0f, 1.0f);
+    if (x1 == 0.0f && x2 == 0.0f)
+        return std::cbrt(x);
+    double lo = 0.0;
+    double hi = 1.0;
+    double u = x;
+    for (int i = 0; i < 128; ++i)
+    {
+        const double v = 1.0 - u;
+        const double error = u * (3.0 * v * (v * x1 + u * x2) + u * u) - x;
+        if (error == 0.0)
+            break;
+        if (error < 0.0)
+            lo = u;
+        else
+            hi = u;
+        const double slope = 3.0 * (v * v * x1 + 2.0 * v * u * (static_cast<double>(x2) - x1) + u * u * (1.0 - x2));
+        const double next = slope > 0.0 ? u - error / slope : (lo + hi) * 0.5;
+        if (next == u)
+            break;
+        u = next > lo && next < hi ? next : (lo + hi) * 0.5;
+    }
+    return static_cast<float>(u);
+}
+} // namespace EasingDetail
+
+// Evaluate a cubic bezier timing function y(x) with endpoints (0,0) and (1,1).
 inline float CubicBezierEval(float x1, float y1, float x2, float y2, float x)
 {
-    if (x <= 0.0f) return 0.0f;
-    if (x >= 1.0f) return 1.0f;
-
-    // Newton-Raphson: find t such that bezierX(t) = x
-    float t = x;
-    for (int i = 0; i < 8; ++i)
-    {
-        float t2 = t * t;
-        float t3 = t2 * t;
-        float xt = 3.0f * (1.0f - t) * (1.0f - t) * t * x1
-                 + 3.0f * (1.0f - t) * t2 * x2
-                 + t3;
-        float dxt = 3.0f * (1.0f - t) * (1.0f - t) * x1
-                  + 6.0f * (1.0f - t) * t * (x2 - x1)
-                  + 3.0f * t2 * (1.0f - x2);
-        if (std::abs(dxt) < 1e-6f) break;
-        t -= (xt - x) / dxt;
-        t = std::clamp(t, 0.0f, 1.0f);
-    }
-
+    const float t = EasingDetail::BezierParameter(x1, x2, x);
     // Evaluate bezierY(t)
     float t2 = t * t;
     float t3 = t2 * t;
@@ -263,13 +275,6 @@ inline float EvalCubicBezierAnchored01(float anchorStartY, float anchorEndY,
     c2x = std::clamp(c2x, 0.0f, 1.0f);
     c2y = std::clamp(c2y, 0.0f, 1.0f);
 
-    auto sampleX = [](float c1, float c2, float u) {
-        const float inv = 1.0f - u;
-        return 3.0f * inv * inv * u * c1 +
-               3.0f * inv * u * u * c2 +
-               u * u * u;
-    };
-
     auto sampleY = [=](float u) {
         const float inv = 1.0f - u;
         const float inv3 = inv * inv * inv;
@@ -280,17 +285,7 @@ inline float EvalCubicBezierAnchored01(float anchorStartY, float anchorEndY,
                u3 * anchorEndY;
     };
 
-    float lo = 0.0f;
-    float hi = 1.0f;
-    float u = x;
-    for (int i = 0; i < 16; ++i)
-    {
-        u = (lo + hi) * 0.5f;
-        if (sampleX(c1x, c2x, u) < x)
-            lo = u;
-        else
-            hi = u;
-    }
+    const float u = EasingDetail::BezierParameter(c1x, c2x, x);
     return std::clamp(sampleY(u), 0.0f, 1.0f);
 }
 

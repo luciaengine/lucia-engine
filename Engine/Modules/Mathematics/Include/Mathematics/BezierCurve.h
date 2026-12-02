@@ -35,12 +35,15 @@ inline Vector3 CubicBezier(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float
 inline void SubdivideCubicBezier(Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3,
                                  std::vector<Vector2>& outPoints, int segments = 32)
 {
+    if (segments <= 0)
+        return;
     outPoints.reserve(outPoints.size() + static_cast<size_t>(segments) + 1);
-    for (int i = 0; i <= segments; ++i)
+    for (int i = 0; i < segments; ++i)
     {
         float t = static_cast<float>(i) / static_cast<float>(segments);
         outPoints.push_back(CubicBezier(p0, p1, p2, p3, t));
     }
+    outPoints.push_back(p3);
 }
 
 // Tangent (first derivative) of a cubic Bezier curve at parameter t.

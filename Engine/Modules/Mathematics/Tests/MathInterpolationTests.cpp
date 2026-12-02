@@ -2,6 +2,7 @@
 
 #include <limits>
 
+#include "Mathematics/BezierCurve.h"
 #include "Mathematics/Easing.h"
 #include "Mathematics/Interpolation.h"
 
@@ -288,4 +289,27 @@ TEST(MathInterpolation, OppositeFiniteExtremesHaveAFiniteMidpoint)
 TEST(MathInterpolation, RemappingKeepsARepresentableExtrapolatedResult)
 {
     EXPECT_FLOAT_EQ(Remap(0.0f, 1e-20f, 0.0f, 1e-20f, 1e30f), 1e30f);
+}
+
+TEST(MathInterpolation, TimingCurvesInvertAFlatStart)
+{
+    // With x control points at zero, x = u^3. With the chosen y controls, y = u.
+    constexpr float x = 1e-9f;
+    EXPECT_NEAR(CubicBezierEval(0, 1.0f / 3, 0, 2.0f / 3, x), 0.001f, 1e-8f);
+    EXPECT_NEAR(EvalCubicBezier01(0, 1.0f / 3, 0, 2.0f / 3, x), 0.001f, 1e-8f);
+}
+
+TEST(MathInterpolation, AnchoredTimingCurvesReturnAuthoredEndpoints)
+{
+    EXPECT_EQ(EvalCubicBezierAnchored01(0.25f, 0.75f, 0, 1, 1, 0, 0), 0.25f);
+    EXPECT_EQ(EvalCubicBezierAnchored01(0.25f, 0.75f, 0, 1, 1, 0, 1), 0.75f);
+}
+
+TEST(MathInterpolation, SubdivisionWithNoSegmentsLeavesTheDestinationIntact)
+{
+    std::vector<Vector2> points{{2, 3}};
+    SubdivideCubicBezier({}, {}, {}, {}, points, 0);
+    EXPECT_EQ(points.size(), 1u);
+    EXPECT_NO_THROW(SubdivideCubicBezier({}, {}, {}, {}, points, -10));
+    EXPECT_EQ(points.size(), 1u);
 }
