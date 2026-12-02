@@ -1706,7 +1706,9 @@ void main()
     if (indirect)
     {
         cl->SetIndexBuffer(indices, IndexType::Uint32);
+        cl->BeginEvent("RenderEntities[Metal texture readback]");
         cl->DrawIndexedIndirectCount(records, count, 2, 20, 0, 0);
+        cl->EndEvent();
     }
     else
     {
@@ -1817,15 +1819,16 @@ void main() { outColor = texture(uTex, gl_FragCoord.xy) * uTint.tint; }
 }
 } // namespace
 
-TEST(MetalSpirvPipeline, TexturedPipelineRequiresOptInForIndirectCommandBuffers)
+TEST(MetalSpirvPipeline, TexturedForwardPipelineSupportsCountedDrawsOnAppleGpus)
 {
     auto device = CreateHeadlessMetalDevice();
     if (!device)
         GTEST_SKIP() << "Metal backend unavailable";
     const auto& caps = device->GetCapabilities();
     const bool supportsIndirectCommands = caps.supportsDrawIndirectCountNative && caps.supportsBindlessResources;
+    const bool appleGpu = static_cast<MetalDevice&>(*device).GetMTLDevice()->supportsFamily(MTL::GPUFamilyApple7);
     const bool tryTexturedIndirectCommands = GameEngine::Platform::EnvironmentSwitchEnabled(
-        "GE_METAL_TRY_TEXTURED_ICB", false);
+        "GE_METAL_TRY_TEXTURED_ICB", appleGpu);
     EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, true),
               supportsIndirectCommands && tryTexturedIndirectCommands);
     EXPECT_EQ(PipelineSupportsIndirectCommandBuffers(*device, false), supportsIndirectCommands);

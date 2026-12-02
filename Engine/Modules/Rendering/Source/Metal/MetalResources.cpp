@@ -915,12 +915,10 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
     const bool fragmentSamplesTextures =
         gd.PixelShader && !gd.PixelShader->empty() && FragmentLayoutHasTextures(layoutValues) &&
         (!IsSpirvModule(*gd.PixelShader) || SpirvFragmentMayReadTextures(*gd.PixelShader));
-    static const bool s_TryTexturedIndirectCommands =
-        Platform::EnvironmentSwitchEnabled("GE_METAL_TRY_TEXTURED_ICB", false);
     const bool supportsIndirectCommands = m_Capabilities.supportsDrawIndirectCountNative &&
                                           m_Capabilities.supportsBindlessResources;
-    const bool tryTexturedIndirectCommands = fragmentSamplesTextures && s_TryTexturedIndirectCommands &&
-                                             supportsIndirectCommands;
+    const bool tryTexturedIndirectCommands = fragmentSamplesTextures && supportsIndirectCommands &&
+        Platform::EnvironmentSwitchEnabled("GE_METAL_TRY_TEXTURED_ICB", m_Device->supportsFamily(MTL::GPUFamilyApple7));
     bool usesTexturedIndirectCommands = false;
 
     // GE_METAL_DUMP_PIPELINE_TIMING=1: per-pipeline stage costs (translate /
@@ -1134,13 +1132,11 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
         if (pso != nullptr)
         {
             usesTexturedIndirectCommands = pso->supportIndirectCommandBuffers();
-            if (usesTexturedIndirectCommands)
-                Logger::Log::Info("Metal textured counted draws: indirect command buffer for '{}'", gd.DebugName);
         }
         else
         {
-            Logger::Log::Warning("Metal textured counted draws: padded draws for '{}' ({})", gd.DebugName,
-                                 error != nullptr ? error->localizedDescription()->utf8String() : "unknown error");
+            Logger::Log::Debug("Metal textured counted draws: padded draws for '{}' ({})", gd.DebugName,
+                               error != nullptr ? error->localizedDescription()->utf8String() : "unknown error");
             pd->setSupportIndirectCommandBuffers(false);
             error = nullptr;
             pso = m_Device->newRenderPipelineState(pd, &error);
