@@ -36,6 +36,30 @@
 using namespace GameEngine::Rendering;
 using GameEngine::Rendering::Tests::ScopedEnvVar;
 
+TEST(DeviceDiagnostics, UntrackedGraphicsSubmissionDoesNotProveReadbackReady)
+{
+    class DeviceWithoutTimelines final : public VulkanDevice
+    {
+      public:
+        SemaphoreHandle CreateTimelineSemaphore(uint64_t) override { return {}; }
+    };
+
+    const ScopedEnvVar headless("GE_HEADLESS_TEST", "1");
+    DeviceWithoutTimelines device;
+    DeviceDesc description{};
+    description.enableSwapchain = false;
+    if (!device.Initialize(description))
+        GTEST_SKIP() << "headless Vulkan initialization unavailable";
+    auto commands = device.CreateCommandList(IDevice::QueueType::Graphics);
+    ASSERT_TRUE(commands);
+    commands->Begin();
+    commands->End();
+    ASSERT_TRUE(device.QueueSubmit(IDevice::QueueType::Graphics, {commands.get()}, {}, {}));
+    EXPECT_FALSE(device.LastSubmissionToken(IDevice::QueueType::Graphics).IsValid());
+    EXPECT_FALSE(device.IsPreviousFrameGraphicsComplete());
+    device.WaitForIdle();
+}
+
 TEST(DeviceDiagnostics, NonReadyQueueBatchDoesNotReportSubmission)
 {
     const ScopedEnvVar headless("GE_HEADLESS_TEST", "1");
@@ -64,6 +88,7 @@ TEST(DeviceDiagnostics, NonReadyQueueBatchDoesNotReportSubmission)
     ASSERT_TRUE(submitted.IsValid());
     EXPECT_GT(submitted.value, before.value);
     ASSERT_TRUE(device->WaitGpuSyncToken(submitted));
+    EXPECT_TRUE(device->IsPreviousFrameGraphicsComplete());
     const auto validation = device->GetValidationStats();
     RecordProperty("validation_enabled", validation.Enabled ? 1 : 0);
     EXPECT_EQ(validation.ErrorCount, 0u);
