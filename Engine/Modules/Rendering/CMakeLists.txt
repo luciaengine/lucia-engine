@@ -2148,9 +2148,10 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     # A2.4-D5: per-thread command-pool free/used lists are level-segregated so a
     # retired secondary is never handed out as a primary. Device-gated (skips
     # without a Vulkan device).
-    add_executable(CommandPoolLevelSegregationTests Tests/CommandPoolLevelSegregationTests.cpp)
+    add_executable(CommandPoolLevelSegregationTests Tests/CommandPoolLevelSegregationTests.cpp Tests/ConcurrentSecondaryDrawTests.cpp)
     set_target_properties(CommandPoolLevelSegregationTests PROPERTIES FOLDER "Rendering/Tests")
     target_link_libraries(CommandPoolLevelSegregationTests PRIVATE
+        JobSystem
         GameEngineRendering
         FileSystemObjects
         GTest::gtest

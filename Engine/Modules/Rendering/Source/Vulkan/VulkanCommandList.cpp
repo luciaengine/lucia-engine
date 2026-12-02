@@ -1280,7 +1280,7 @@ void VulkanCommandList::Draw(uint32_t vertexCount, uint32_t instanceCount)
 
 #ifndef NDEBUG
     // Must be inside a render pass/rendering scope to draw
-    assert(m_DynamicRenderingBegun || m_LegacyRenderPassBegun);
+    assert(m_DynamicRenderingBegun || m_LegacyRenderPassBegun || m_IsSecondary);
     // Sanity: ensure a graphics pipeline is bound when drawing graphics
     if (m_CurrentBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS)
     {
@@ -1329,7 +1329,7 @@ void VulkanCommandList::Draw(uint32_t vertexCount, uint32_t instanceCount,
         return;
     }
 #ifndef NDEBUG
-    assert(m_DynamicRenderingBegun || m_LegacyRenderPassBegun);
+    assert(m_DynamicRenderingBegun || m_LegacyRenderPassBegun || m_IsSecondary);
 #endif
 #ifndef NDEBUG
     if (m_CurrentBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS && m_CurrentPipelineLayout == VK_NULL_HANDLE)
@@ -1355,7 +1355,7 @@ void VulkanCommandList::DrawIndexed(uint32_t indexCount, uint32_t instanceCount,
     }
 #ifndef NDEBUG
     // Must be in a rendering scope and have a pipeline bound for graphics draws
-    assert(m_DynamicRenderingBegun || m_LegacyRenderPassBegun);
+    assert(m_DynamicRenderingBegun || m_LegacyRenderPassBegun || m_IsSecondary);
     if (m_CurrentBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS && m_CurrentPipelineLayout == VK_NULL_HANDLE)
     {
         assert(false && "DrawIndexed called without a graphics pipeline bound (SetPipeline missing in this pass)");
