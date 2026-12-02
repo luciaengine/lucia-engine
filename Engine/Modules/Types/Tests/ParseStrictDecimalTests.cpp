@@ -145,3 +145,29 @@ TEST(ParseStrictDecimal, FloatRefusesValuesOutsideItsFiniteRange)
     EXPECT_TRUE(GameEngine::ParseStrictDecimalFloat(" 1.25 ", value));
     EXPECT_FLOAT_EQ(value, 1.25f);
 }
+
+TEST(ParseStrictDecimal, RequiresThePlusSignToTouchAnUnsignedNumber)
+{
+    for (const char* text : {"+-7", "+ 7", "+\t-7", "++7"})
+    {
+        EXPECT_TRUE(Rejects(text)) << text;
+        size_t consumed = 99;
+        EXPECT_FALSE(GameEngine::ParseLeadingFloat(text, &consumed)) << text;
+        EXPECT_EQ(consumed, 99u);
+    }
+    EXPECT_DOUBLE_EQ(Parsed(" \v+.25\f"), 0.25);
+    size_t consumed = 0;
+    EXPECT_EQ(GameEngine::ParseLeadingFloat("  +.25px", &consumed), 0.25f);
+    EXPECT_EQ(consumed, 6u);
+}
+
+TEST(ParseStrictDecimalFloat, RoundsTheAuthoredDecimalDirectlyToFloat)
+{
+    float value = 0.0f;
+    ASSERT_TRUE(GameEngine::ParseStrictDecimalFloat("+1.0000000596046447753906250001", value));
+    EXPECT_EQ(value, std::nextafter(1.0f, 2.0f));
+    ASSERT_TRUE(GameEngine::ParseStrictDecimalFloat("-1e-100", value));
+    EXPECT_EQ(value, 0.0f);
+    EXPECT_TRUE(std::signbit(value));
+    EXPECT_FALSE(GameEngine::ParseStrictDecimalFloat("3.40282347e38", value));
+}
