@@ -1,4 +1,7 @@
 #include <gtest/gtest.h>
+
+#include <chrono>
+#include <future>
 #include "AssetCore/Asset.h"
 #include "AssetCore/AssetTypes.h"
 #include "AssetCore/GUID.h"
@@ -242,4 +245,76 @@ TEST_F(AssetCoreArchitectureTest, MemoryManagementAndRAII) {
     }
     
     EXPECT_TRUE(true); // If we reach here, memory management is working correctly
+}
+
+namespace
+{
+class CallbackAssetListener final : public GameEngine::IAssetEventListener
+{
+public:
+    explicit CallbackAssetListener(GameEngine::AssetEventCallback callback)
+        : m_Callback(std::move(callback)) {}
+    void OnAssetEvent(const GameEngine::AssetEvent& event) override { m_Callback(event); }
+
+private:
+    GameEngine::AssetEventCallback m_Callback;
+};
+}
+
+TEST_F(AssetCoreArchitectureTest, RemovingALaterListenerRevokesTheDispatchSnapshot)
+{
+    AssetEventDispatcher dispatcher;
+    int calls = 0;
+    CallbackAssetListener later([&calls](const AssetEvent&) { ++calls; });
+    CallbackAssetListener first([&dispatcher, &later](const AssetEvent&) { dispatcher.RemoveListener(&later); });
+    dispatcher.AddListener(&first);
+    dispatcher.AddListener(&later);
+
+    dispatcher.DispatchEvent(AssetEvents::AssetModified(GUID::Generate(), AssetType::Unknown, "test.asset"));
+    EXPECT_EQ(calls, 0);
+}
+
+TEST_F(AssetCoreArchitectureTest, RemovingALiveListenerWaitsForItsCall)
+{
+    using namespace std::chrono_literals;
+    AssetEventDispatcher dispatcher;
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto released = release.get_future();
+    CallbackAssetListener listener([&entered, &released](const AssetEvent&)
+    {
+        entered.set_value();
+        released.wait();
+    });
+    dispatcher.AddListener(&listener);
+
+    auto dispatch = std::async(std::launch::async, [&dispatcher]
+    {
+        dispatcher.DispatchEvent(AssetEvents::AssetModified(GUID::Generate(), AssetType::Unknown, "test.asset"));
+    });
+    entered.get_future().wait();
+    auto remove = std::async(std::launch::async, [&dispatcher, &listener] { dispatcher.RemoveListener(&listener); });
+    const auto statusWhileRunning = remove.wait_for(100ms);
+    release.set_value();
+    dispatch.get();
+    remove.get();
+    EXPECT_EQ(statusWhileRunning, std::future_status::timeout);
+    EXPECT_EQ(dispatcher.GetListenerCount(), 0u);
+}
+
+TEST_F(AssetCoreArchitectureTest, ListenerCanRemoveItself)
+{
+    AssetEventDispatcher dispatcher;
+    int calls = 0;
+    CallbackAssetListener listener([&dispatcher, &listener, &calls](const AssetEvent&)
+    {
+        ++calls;
+        dispatcher.RemoveListener(&listener);
+    });
+    dispatcher.AddListener(&listener);
+    const auto event = AssetEvents::AssetModified(GUID::Generate(), AssetType::Unknown, "test.asset");
+
+    dispatcher.DispatchEvent(event);
+    dispatcher.DispatchEvent(event);
+    EXPECT_EQ(calls, 1);
 }

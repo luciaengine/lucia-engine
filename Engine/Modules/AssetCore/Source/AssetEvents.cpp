@@ -3,21 +3,38 @@
 
 namespace GameEngine {
 
-void AssetEventDispatcher::AddListener(IAssetEventListener* listener) {
+void AssetEventDispatcher::AddListener(IAssetEventListener* listener)
+{
     if (!listener)
         return;
-    std::lock_guard<std::mutex> lk(m_Mutex);
-    if (std::find(m_Listeners.begin(), m_Listeners.end(), listener) == m_Listeners.end()) {
-        m_Listeners.push_back(listener);
-    }
+
+    std::lock_guard lock(m_Mutex);
+    const auto matchesListener = [listener](const auto& entry) { return entry->Listener == listener; };
+    if (std::none_of(m_Listeners.begin(), m_Listeners.end(), matchesListener))
+        m_Listeners.push_back(std::make_shared<ListenerEntry>(listener));
 }
 
-void AssetEventDispatcher::RemoveListener(IAssetEventListener* listener) {
-    std::lock_guard<std::mutex> lk(m_Mutex);
-    auto it = std::find(m_Listeners.begin(), m_Listeners.end(), listener);
-    if (it != m_Listeners.end()) {
-        m_Listeners.erase(it);
+void AssetEventDispatcher::RemoveListener(IAssetEventListener* listener)
+{
+    std::shared_ptr<ListenerEntry> entry;
+    {
+        std::lock_guard lock(m_Mutex);
+        const auto matchesListener = [listener](const auto& registered) { return registered->Listener == listener; };
+        const auto found = std::find_if(m_Listeners.begin(), m_Listeners.end(), matchesListener);
+        if (found == m_Listeners.end())
+            return;
+        entry = *found;
     }
+    RemoveListenerEntry(entry);
+}
+
+void AssetEventDispatcher::RemoveListenerEntry(const std::shared_ptr<ListenerEntry>& entry)
+{
+    // Taking the entry lock waits for any dispatch already inside this listener.
+    std::lock_guard invocationLock(entry->Mutex);
+    std::lock_guard dispatcherLock(m_Mutex);
+    entry->Listener = nullptr;
+    std::erase(m_Listeners, entry);
 }
 
 uint32 AssetEventDispatcher::AddCallback(const AssetEventCallback& callback) {
@@ -33,7 +50,7 @@ void AssetEventDispatcher::RemoveCallback(uint32 handle) {
 }
 
 void AssetEventDispatcher::DispatchEvent(const AssetEvent& event) {
-    Vector<IAssetEventListener*> listenersCopy;
+    Vector<std::shared_ptr<ListenerEntry>> listenersCopy;
     Vector<AssetEventCallback> callbacksCopy;
     {
         std::lock_guard<std::mutex> lk(m_Mutex);
@@ -45,11 +62,11 @@ void AssetEventDispatcher::DispatchEvent(const AssetEvent& event) {
         }
     }
 
-    // Notify interface listeners
-    for (auto* listener : listenersCopy) {
-        if (listener) {
-            listener->OnAssetEvent(event);
-        }
+    for (const auto& entry : listenersCopy)
+    {
+        std::lock_guard invocationLock(entry->Mutex);
+        if (entry->Listener)
+            entry->Listener->OnAssetEvent(event);
     }
 
     // Notify callback listeners
@@ -60,10 +77,17 @@ void AssetEventDispatcher::DispatchEvent(const AssetEvent& event) {
     }
 }
 
-void AssetEventDispatcher::Clear() {
-    std::lock_guard<std::mutex> lk(m_Mutex);
-    m_Listeners.clear();
-    m_Callbacks.clear();
+void AssetEventDispatcher::Clear()
+{
+    Vector<std::shared_ptr<ListenerEntry>> listeners;
+    decltype(m_Callbacks) callbacks;
+    {
+        std::lock_guard lock(m_Mutex);
+        listeners = m_Listeners;
+        callbacks.swap(m_Callbacks);
+    }
+    for (const auto& entry : listeners)
+        RemoveListenerEntry(entry);
 }
 
 size_t AssetEventDispatcher::GetListenerCount() const {

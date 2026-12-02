@@ -4,6 +4,7 @@
 #include "AssetCore/AssetTypes.h"
 #include "Types/Types.h"
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 
@@ -86,7 +87,8 @@ public:
     void AddListener(IAssetEventListener* listener);
 
     /**
-     * @brief Remove an event listener
+     * @brief Removes a listener and waits for its invocation on another thread.
+     * A listener can remove itself. Concurrent listeners must avoid removing each other.
      * @param listener Pointer to the listener to remove
      */
     void RemoveListener(IAssetEventListener* listener);
@@ -122,8 +124,17 @@ public:
     size_t GetListenerCount() const;
 
 private:
+    struct ListenerEntry
+    {
+        explicit ListenerEntry(IAssetEventListener* listener) : Listener(listener) {}
+        std::recursive_mutex Mutex;
+        IAssetEventListener* Listener;
+    };
+
+    void RemoveListenerEntry(const std::shared_ptr<ListenerEntry>& entry);
+
     mutable std::mutex m_Mutex;
-    Vector<IAssetEventListener*> m_Listeners;
+    Vector<std::shared_ptr<ListenerEntry>> m_Listeners;
     std::unordered_map<uint32, AssetEventCallback> m_Callbacks;
     uint32 m_NextCallbackHandle = 1;
 
