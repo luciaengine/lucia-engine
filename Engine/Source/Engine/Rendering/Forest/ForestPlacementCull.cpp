@@ -235,7 +235,7 @@ std::optional<ForestPlacementCull::DrawBuffers> ForestPlacementCull::Declare(RGF
 
     const auto pass = frame.AddPass(useOcclusion ? "Forest.CullOccludedPlacements" : "Forest.CullPlacements",
         useOcclusion ? PassPhase::kDefault : PassPhase::kEarlySetup,
-        [=, this](RGPassBuilder& builder)
+        [=](RGPassBuilder& builder)
         {
             builder.UsePipeline(cullPipeline);
             builder.Read(slotBuffer, RGBufferRead::Storage);
