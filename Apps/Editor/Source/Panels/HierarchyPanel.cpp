@@ -642,7 +642,7 @@ HierarchyPanel::HierarchyPanel()
     // Seed the incremental baselines here too: the constructor binds a world directly (SetWorld
     // isn't guaranteed to run first), and default-0 generations would read as a swap-gen gap > 1
     // on the very first Update and force a spurious full Refresh.
-    m_LastWorldStructuralVersion = world ? world->GetStructuralChangeVersion() : 0;
+    m_LastWorldStructuralVersion = world ? world->GetStructureVersionIgnoringEntityActivity() : 0;
     ArmValueChangeGate();
     ReseedIncrementalBaselines();
     // Defer the initial hierarchy build until after startup/world mutation finishes.
@@ -653,7 +653,7 @@ HierarchyPanel::HierarchyPanel()
                          if (m_Provider)
                              m_Provider->Rebuild();
                          // Re-seed against the world the provider was just rebuilt from.
-                         m_LastWorldStructuralVersion = m_World ? m_World->GetStructuralChangeVersion() : 0;
+                         m_LastWorldStructuralVersion = m_World ? m_World->GetStructureVersionIgnoringEntityActivity() : 0;
                          ArmValueChangeGate();
                          ReseedIncrementalBaselines();
                          if (m_Tree)
@@ -3236,10 +3236,9 @@ void HierarchyPanel::SetChangeNotifications(Editor::EditorChangeNotifications* n
     m_StructureSub = m_ChangeNotifications->SubscribeWorldStructureChanged(
         [this](const Editor::EditorChangeNotifications::WorldStructureChangedEvent& e)
         {
-            if (e.world != m_World)
-            {
+            // The row activity presenter updates switches and inherited activity on bound rows.
+            if (e.world != m_World || e.change == Editor::WorldStructureChange::EntityEnableState)
                 return;
-            }
 
             // Always defer refresh to avoid re-entrancy while the world is mid-mutation (e.g. World::Clear()).
             // Coalesce multiple notifications into a single refresh.
@@ -3247,10 +3246,12 @@ void HierarchyPanel::SetChangeNotifications(Editor::EditorChangeNotifications* n
                 return;
             m_RefreshQueued = true;
             const bool restoreHierarchyUiFromScene = (e.kind == Editor::EditorChangeNotifications::ChangeKind::Commit);
-            this->PostAction([this, restoreHierarchyUiFromScene]()
-                             {
-                                 m_RefreshQueued = false;
-                                 this->Refresh(restoreHierarchyUiFromScene); });
+            if (!PostAction([this, restoreHierarchyUiFromScene]()
+                            {
+                                m_RefreshQueued = false;
+                                Refresh(restoreHierarchyUiFromScene);
+                            }))
+                m_RefreshQueued = false;
         });
 
     // Live hierarchy icon tint: follow color-picker drags on Light.Color.
@@ -3501,7 +3502,7 @@ void HierarchyPanel::SetWorld(ECS::World* world)
     // after a world swap doesn't spuriously rebuild an already-current provider. The change gate
     // needs the same seeding: version streams are per-World, so a gate carried across a swap
     // would compare against the wrong stream (a stale high value silently filters everything).
-    m_LastWorldStructuralVersion = world ? world->GetStructuralChangeVersion() : 0;
+    m_LastWorldStructuralVersion = world ? world->GetStructureVersionIgnoringEntityActivity() : 0;
     ArmValueChangeGate();
     ReseedIncrementalBaselines();
     if (!m_Tree)
@@ -3618,7 +3619,7 @@ void HierarchyPanel::Update()
     // Poll the world's structural-change version. Advance the baseline regardless of which
     // path services the change (mirrors the legacy path).
     bool structuralMoved = false;
-    const std::size_t worldVersion = m_World->GetStructuralChangeVersion();
+    const std::size_t worldVersion = m_World->GetStructureVersionIgnoringEntityActivity();
     if (worldVersion != m_LastWorldStructuralVersion)
     {
         m_LastWorldStructuralVersion = worldVersion;
@@ -3832,7 +3833,7 @@ void HierarchyPanel::Update()
 void HierarchyPanel::UpdateLegacyFullRebuild()
 {
     bool structuralMoved = false;
-    const std::size_t worldVersion = m_World->GetStructuralChangeVersion();
+    const std::size_t worldVersion = m_World->GetStructureVersionIgnoringEntityActivity();
     if (worldVersion != m_LastWorldStructuralVersion)
     {
         // The world's entity set changed since the last rebuild. Advance the baseline regardless
@@ -3927,7 +3928,7 @@ void HierarchyPanel::Refresh(bool restoreHierarchyUiFromSceneAfterCommit)
     // Rebuild; this covers the panel-side generation/version baselines.
     if (HierarchyIncrementalEnabled())
     {
-        m_LastWorldStructuralVersion = m_World ? m_World->GetStructuralChangeVersion() : 0;
+        m_LastWorldStructuralVersion = m_World ? m_World->GetStructureVersionIgnoringEntityActivity() : 0;
         ReseedIncrementalBaselines();
     }
     // Full VCS refresh, not just a tree repaint: a structural commit — undo

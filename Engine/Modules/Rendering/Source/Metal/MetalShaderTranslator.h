@@ -51,6 +51,9 @@ MetalShaderTranslation TranslateSpirvToMsl(const std::vector<uint8_t>& spirv,
                                            const std::vector<const DescriptorSetLayoutDesc*>& setLayouts,
                                            const SpecializationConstants* specialization, bool tier2ArgumentBuffers = true);
 
+// True if the fragment entry uses an image resource or its SPIR-V cannot be reflected.
+bool SpirvFragmentMayReadTextures(const std::vector<uint8_t>& spirv);
+
 // The translation key: a hash of every input TranslateSpirvToMsl reads and of the translator
 // version (kMslCacheVersion). It keys the MSL disk cache and the shipped Metal libraries.
 uint64_t ComputeTranslationHash(const std::vector<uint8_t>& spirv, MetalShaderStage stage,

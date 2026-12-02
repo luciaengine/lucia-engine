@@ -266,7 +266,7 @@ World::~World()
     componentSizes.clear();
     commandBuffers.clear();
     entityCount.store(0, std::memory_order_relaxed);
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
     ++m_WorldGeneration;
     bulkOperationMode = false;
 }
@@ -689,7 +689,7 @@ void World::DestroyPreparedEntityInternal(EntityHandle entity, bool preserveHand
         }
     }
     entityCount.fetch_sub(1, std::memory_order_relaxed);
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
 }
 
 void World::DestroyEntityImmediate(EntityHandle entity)
@@ -792,7 +792,7 @@ bool World::ReviveEntityImmediatePreserveHandle(EntityHandle entity)
     metadata.archetype = nullptr;
     metadata.SetLocation(0, 0);
     entityCount.fetch_add(1, std::memory_order_relaxed);
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
     return true;
 }
 
@@ -1049,6 +1049,12 @@ Archetype* World::GetOrCreateArchetypeForActivity(Archetype* source, bool disabl
     return target;
 }
 
+bool World::IsEntityActivityComponent(ComponentTypeId componentType)
+{
+    return componentType == GetComponentTypeId<Disabled>() ||
+           componentType == GetComponentTypeId<DisabledInHierarchy>();
+}
+
 bool World::SetEntityEnabledImmediate(EntityHandle entity, bool enabled)
 {
     CheckRemovalReentry();
@@ -1112,7 +1118,7 @@ bool World::SetEntityEnabledImmediate(EntityHandle entity, bool enabled)
     }
 
     EmitComponentDirty(disabledId, entity);
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion(true);
     return true;
 }
 
@@ -1563,7 +1569,7 @@ void World::RemoveComponentImpl(EntityHandle entity, ComponentTypeId typeId)
     {
         // C++ removal invalidates structural caches even when there is no column
         // to remove. Registered handler replay and typed calls use this same rule.
-        structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+        AdvanceStructureVersion(IsEntityActivityComponent(typeId));
     }
 }
 
@@ -1678,7 +1684,7 @@ bool World::AddOrSetComponentBytesInternal(EntityHandle entity,
     // data-only fast path above records nothing (SetIsNotAdd).
     RecordComponentAdded(typeId, entity);
 
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion(IsEntityActivityComponent(typeId));
     return true;
 }
 
@@ -1823,7 +1829,7 @@ World::RemoveComponentResult World::RemoveComponentInternal(EntityHandle entity,
     // record nothing.
     RecordComponentRemoved(typeId, entity);
 
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion(IsEntityActivityComponent(typeId));
     return RemoveComponentResult::Removed;
 }
 
@@ -1973,7 +1979,7 @@ bool World::MigrateComponentLayout(const ComponentLayoutChange& change)
     for (auto& [sig, archPtr] : archetypes)
         if (archPtr)
             archPtr->m_MovePlans.clear();
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
     return true;
 }
 
@@ -2145,7 +2151,7 @@ void World::Clear()
     entityMetadata.clear();
     freeIndices.clear();
     entityCount.store(0);
-    structuralChangeVersion.fetch_add(1);
+    AdvanceStructureVersion(false, std::memory_order_seq_cst);
     ++m_WorldGeneration; // Invalidate thread_local archetype caches in CreateHandle
     m_EntityHandleEpoch = ++m_LastEntityHandleEpoch;
     m_IssuedVersionFloor.clear();
@@ -2402,7 +2408,7 @@ EntityHandle World::CloneEntity(EntityHandle source)
     // clone never passes through the unified add body.
     RecordAddedForSignature(sourceArchetype->GetSignature(), newHandle);
 
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
     return newHandle;
 }
 
@@ -2944,7 +2950,7 @@ EntityHandle World::CreateFromBundleHandle(const ComponentBundle& bundle)
     // Lifecycle events (§6.1): bundle creation bypasses the unified add body.
     RecordAddedForSignature(archetype->GetSignature(), entity);
 
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
     return entity;
 }
 
@@ -2976,7 +2982,7 @@ EntityHandle World::CreateFromSignatureHandle(const ComponentSignature& signatur
     // entities without writing data — Added still fires per subscribed type.
     RecordAddedForSignature(archetype->GetSignature(), entity);
 
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
     return entity;
 }
 
@@ -3261,7 +3267,7 @@ bool World::CreateBatchFromWorld(const World& source, const ClonePlan& plan, Ent
                                          plan.m_Groups[group].Count);
     }
 
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
     return true;
 }
 
@@ -3320,7 +3326,7 @@ std::vector<EntityHandle> World::CreateBatchFromBundle(size_t count, const Compo
     // CreateFromBundleHandle — recorded per batch, per subscribed type.
     RecordAddedForSignatureBatch(archetype->GetSignature(), entities.data(), entities.size());
 
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
     return entities;
 }
 
@@ -3419,7 +3425,7 @@ size_t World::CompactAllChunks()
     // Chunk memory was freed (no row moved). Bump the structural version so that
     // caches keyed on it drop any chunk address they hold.
     if (totalFreed > 0)
-        structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+        AdvanceStructureVersion();
 
     return totalFreed;
 }
@@ -3468,7 +3474,7 @@ size_t World::PruneEmptyArchetypes()
 
     // Invalidate CachedQuery's archetype copies and the CreateHandle caches (so
     // thread_local cached Archetype* is discarded).
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
     ++m_WorldGeneration;
 
     Logger::Log::Info("[ECS] Pruned {} empty archetypes", prunedCount);

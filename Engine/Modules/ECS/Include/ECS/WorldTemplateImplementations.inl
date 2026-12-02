@@ -278,7 +278,7 @@ void World::SetBulkComponents(const std::vector<EntityHandle>& entities,
             SignalRequiredAdds(entity, *addedFrom, target->GetSignature(), typeId);
     }
 
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
 }
 
 // ============================================================================
@@ -377,7 +377,7 @@ EntityHandle World::CreateHandle(const Components&... components) {
     // Lifecycle events (§6.1): typed creation bypasses the unified add body.
     RecordAddedForSignature(archetype->GetSignature(), entity);
 
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
     return entity;
 }
 
@@ -417,7 +417,7 @@ EntityHandle World::CreateInArchetypeHandle() {
     // Lifecycle events (§6.1): archetype creation bypasses the unified add body.
     RecordAddedForSignature(archetype->GetSignature(), entity);
 
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
     return entity;
 }
 
@@ -487,7 +487,7 @@ std::vector<EntityHandle> World::CreateBatchHandle(size_t count, const Component
     // Lifecycle events (§6.1): one batched append per subscribed type.
     RecordAddedForSignatureBatch(archetype->GetSignature(), entities.data(), entities.size());
 
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
     return entities;
 }
 
@@ -584,7 +584,7 @@ std::vector<EntityHandle> World::CreateBatchWithInit(size_t count, InitFn&& init
     // DestroyEntityInternal, so it emits no Removed events either.
     RecordAddedForSignatureBatch(archetype->GetSignature(), entities.data(), entities.size());
 
-    structuralChangeVersion.fetch_add(1, std::memory_order_relaxed);
+    AdvanceStructureVersion();
     return entities;
 }
 
