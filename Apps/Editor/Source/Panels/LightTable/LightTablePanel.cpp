@@ -1,4 +1,5 @@
 #include "Panels/LightTablePanel.h"
+#include "Types/PathUtils.h"
 
 #include "Platform/HttpClient.h"
 
@@ -33,7 +34,7 @@ std::optional<Instance> ReadInstance()
     const char* path = std::getenv("LUCIA_LIGHTTABLE_INSTANCE_FILE");
     if (!path || !*path)
         return std::nullopt;
-    std::ifstream file(std::filesystem::u8path(path), std::ios::binary);
+    std::ifstream file(GameEngine::PathFromUtf8(path), std::ios::binary);
     std::array<char, 64 * 1024> bytes{};
     file.read(bytes.data(), bytes.size());
     if (!file.eof() || file.bad())

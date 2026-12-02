@@ -104,6 +104,7 @@ const char* AccessName(RG::RGAccess a)
     case RG::RGAccess::SampledCompute:  return "SampledCompute";
     case RG::RGAccess::SampledVertex:   return "SampledVertex";
     case RG::RGAccess::UniformRead:     return "Uniform";
+    case RG::RGAccess::MeshStorageRead: return "MeshStorageRead";
     case RG::RGAccess::StorageRead:     return "StorageRead";
     case RG::RGAccess::IndirectRead:    return "Indirect";
     case RG::RGAccess::IndexRead:       return "Index";
