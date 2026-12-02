@@ -374,6 +374,15 @@ add_test(NAME VcpkgPin.PinsAndReportsTheVcpkgCheckout
           -DWORK=${CMAKE_BINARY_DIR}/Tests/VcpkgPinScratch
           -P ${CMAKE_SOURCE_DIR}/cmake/Tests/VcpkgPinTest.cmake)
 
+# vcpkg's helper for Autotools ports must keep the configure paths with an omitted or
+# empty exclusion filter under the argument rules of CMake before 3.31: without them a
+# port configures to /usr/local and cannot find the packages it installed.
+add_test(NAME VcpkgMakeOptions.KeepsDefaultInstallPaths
+  COMMAND ${CMAKE_COMMAND}
+          -DSCRIPT=${Z_VCPKG_ROOT_DIR}/ports/vcpkg-make/vcpkg_make_common.cmake
+          -DVCPKG_DIR=${Z_VCPKG_ROOT_DIR}
+          -P ${CMAKE_SOURCE_DIR}/cmake/Tests/VcpkgMakeOptionsTest.cmake)
+
 add_test(NAME VcpkgManifestInstall.PreservesTheToolchainsInstallPolicy
   COMMAND ${CMAKE_COMMAND}
           -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/Dependencies.cmake
