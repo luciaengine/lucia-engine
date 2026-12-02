@@ -181,3 +181,20 @@ TEST(MissingAssetTrackerTests, EntityEnableChangesDoNotRescanReferences)
     EXPECT_TRUE(scene.Tracker.IsAssetMissing(graph)) << "the rescan includes disabled entities";
     notifications.Unsubscribe(subscription);
 }
+
+TEST(MissingAssetTrackerTests, AStagedReferenceBecomesMissingOnlyAfterPublication)
+{
+    AssetManager& assets = StartedEngine().GetAssetManager();
+    ScannedScene scene(assets, RegisterGraph(assets.GetRegistry(), "Visible"));
+    const GUID missing = GUID::Generate();
+    Components::GameLogicGraphRef reference{};
+    reference.graphGuid = Components::AssetRef<AssetType::Graph>(missing);
+    const auto staged = scene.World.CreateHandle(reference, ECS::PendingActivation{});
+
+    scene.Tracker.RescanActive();
+    EXPECT_FALSE(scene.Tracker.IsAssetMissing(missing));
+
+    scene.World.RemoveComponentImmediate<ECS::PendingActivation>(staged);
+    scene.Tracker.RescanActive();
+    EXPECT_TRUE(scene.Tracker.IsAssetMissing(missing));
+}
