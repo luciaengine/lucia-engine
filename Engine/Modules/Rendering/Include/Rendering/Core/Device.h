@@ -777,6 +777,15 @@ struct TightCopyRows
 {
     size_t RowBytes;
     uint32_t RowCount;
+
+    // Includes padding between stored rows. Zero pitch selects tightly packed rows.
+    size_t ByteCount(size_t rowPitch = 0) const
+    {
+        const size_t stride = rowPitch ? rowPitch : RowBytes;
+        if (!RowBytes || !RowCount || stride < RowBytes || RowCount - 1 > (SIZE_MAX - RowBytes) / stride)
+            return 0;
+        return (RowCount - 1) * stride + RowBytes;
+    }
 };
 
 inline TightCopyRows ComputeTightCopyRows(TextureFormat fmt, uint32_t width, uint32_t height)
@@ -2234,7 +2243,7 @@ class IDevice
         const void* Pixels;          // CPU pixel data — copied into staging before call returns
         uint32_t Width;
         uint32_t Height;
-        size_t RowPitchBytes;        // Bytes per row (e.g. Width * BytesPerPixel)
+        size_t RowPitchBytes;        // Bytes between stored rows (block rows for compressed formats), or zero for tight packing
         uint32_t MipLevel = 0;
         uint32_t ArrayLayer = 0;
     };
