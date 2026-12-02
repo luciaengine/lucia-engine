@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <limits>
+
 #include "Mathematics/Easing.h"
 #include "Mathematics/Interpolation.h"
 
@@ -267,4 +269,23 @@ TEST(MathInterpolation, CubicBezierBoundaries)
     EXPECT_FLOAT_EQ(CubicBezierEval(0.25f, 0.1f, 0.25f, 1.0f, 1.0f), 1.0f);
     EXPECT_FLOAT_EQ(CubicBezierEval(0.42f, 0.0f, 0.58f, 1.0f, 0.0f), 0.0f);
     EXPECT_FLOAT_EQ(CubicBezierEval(0.42f, 0.0f, 0.58f, 1.0f, 1.0f), 1.0f);
+}
+
+TEST(MathInterpolation, LerpReturnsTheAuthoredEndpointAfterALargeDescent)
+{
+    EXPECT_EQ(Lerp(1e20f, 1.0f, 1.0f), 1.0f);
+}
+
+TEST(MathInterpolation, OppositeFiniteExtremesHaveAFiniteMidpoint)
+{
+    constexpr float kMax = std::numeric_limits<float>::max();
+    EXPECT_EQ(Lerp(-kMax, kMax, 0.5f), 0.0f);
+    EXPECT_EQ(InverseLerp(-kMax, kMax, 0.0f), 0.5f);
+    EXPECT_EQ(SmoothStep(-kMax, kMax, 0.0f), 0.5f);
+    EXPECT_EQ(SmootherStep(kMax, -kMax, 0.0f), 0.5f);
+}
+
+TEST(MathInterpolation, RemappingKeepsARepresentableExtrapolatedResult)
+{
+    EXPECT_FLOAT_EQ(Remap(0.0f, 1e-20f, 0.0f, 1e-20f, 1e30f), 1e30f);
 }

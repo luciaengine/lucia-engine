@@ -9,13 +9,32 @@
 namespace GameEngine::Math
 {
 
-constexpr float Lerp(float a, float b, float t) { return MulAdd(b - a, t, a); }
-constexpr float InverseLerp(float a, float b, float v) { return (b != a) ? (v - a) / (b - a) : 0.0f; }
+namespace InterpolationDetail
+{
+constexpr double Fraction(float a, float b, float value)
+{
+    return (static_cast<double>(value) - a) / (static_cast<double>(b) - a);
+}
+
+constexpr float Blend(float a, float b, double t)
+{
+    if (t == 1.0)
+        return b;
+    return static_cast<float>(a + (static_cast<double>(b) - a) * t);
+}
+} // namespace InterpolationDetail
+
+constexpr float Lerp(float a, float b, float t) { return InterpolationDetail::Blend(a, b, t); }
+
+constexpr float InverseLerp(float a, float b, float value)
+{
+    return a != b ? static_cast<float>(InterpolationDetail::Fraction(a, b, value)) : 0.0f;
+}
 constexpr float Clamp01(float t) { return t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t); }
 
 constexpr float SmoothStep(float edge0, float edge1, float x)
 {
-    float t = Clamp01((x - edge0) / (edge1 - edge0));
+    const float t = static_cast<float>(std::clamp(InterpolationDetail::Fraction(edge0, edge1, x), 0.0, 1.0));
     return t * t * MulAdd(-2.0f, t, 3.0f);
 }
 
@@ -23,7 +42,7 @@ constexpr float SmoothStep(float edge0, float edge1, float x)
 // both edges.
 constexpr float SmootherStep(float edge0, float edge1, float x)
 {
-    float t = Clamp01((x - edge0) / (edge1 - edge0));
+    const float t = static_cast<float>(std::clamp(InterpolationDetail::Fraction(edge0, edge1, x), 0.0, 1.0));
     return t * t * t * MulAdd(t, MulAdd(t, 6.0f, -15.0f), 10.0f);
 }
 
@@ -54,8 +73,8 @@ inline float Wrap(float value, float period)
 
 constexpr float Remap(float inMin, float inMax, float outMin, float outMax, float v)
 {
-    float t = InverseLerp(inMin, inMax, v);
-    return Lerp(outMin, outMax, t);
+    const double t = inMin != inMax ? InterpolationDetail::Fraction(inMin, inMax, v) : 0.0;
+    return InterpolationDetail::Blend(outMin, outMax, t);
 }
 
 // Interpolates two 0xAARRGGBB colours in PREMULTIPLIED alpha, as css-color-4
