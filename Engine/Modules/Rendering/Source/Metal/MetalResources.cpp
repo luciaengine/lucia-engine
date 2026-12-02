@@ -174,6 +174,7 @@ BufferHandle MetalDevice::CreateBuffer(const BufferDesc& desc)
         buffer->setLabel(MakeNSString(wrapper.debugName));
     }
 
+    AddAllocationResidency(buffer);
     std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
     if ((wrapper.usage & BufferUsage::Indirect) != BufferUsage::None)
     {
@@ -218,6 +219,7 @@ void MetalDevice::DestroyBuffer(BufferHandle handle)
         }
     }
     ScrubResidency(buf->buffer);
+    RetireAllocationResidency(buf->buffer);
     DeferRelease(buf->buffer);
     buf->buffer = nullptr;
     m_Buffers.Destroy(ToGeneric(handle));
@@ -454,6 +456,7 @@ TextureHandle MetalDevice::CreateTexture(const TextureDesc& desc)
         texture->setLabel(MakeNSString(wrapper.debugName));
     }
 
+    AddAllocationResidency(texture);
     std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
     return FromGeneric<TextureTag>(m_Textures.Create(std::move(wrapper)));
 }
@@ -470,6 +473,7 @@ void MetalDevice::DestroyTexture(TextureHandle handle)
     if (!tex->isSwapchainSlot && tex->texture != nullptr)
     {
         ScrubResidency(tex->texture);
+        RetireAllocationResidency(tex->texture);
         DeferRelease(tex->texture);
     }
     tex->texture = nullptr;
@@ -1425,6 +1429,7 @@ DescriptorSetHandle MetalDevice::CreateDescriptorSet(const DescriptorSetDesc& de
             persistentBuffer->setLabel(NS::String::string(desc.debugName, NS::UTF8StringEncoding));
         }
         std::memset(persistentBuffer->contents(), 0, tableBytes);
+        AddAllocationResidency(persistentBuffer);
     }
 
     // The only lock of a create. A transient set reads the frame slot once under it: the slot
@@ -1491,6 +1496,10 @@ DescriptorSetHandle MetalDevice::CreateDescriptorSet(const DescriptorSetDesc& de
     if (table.Buffer == nullptr)
     {
         return DescriptorSetHandle{};
+    }
+    if (table.NewPage)
+    {
+        AddAllocationResidency(table.Buffer);
     }
     set.argumentBuffer = table.Buffer;
     set.argumentOffset = table.Offset;
@@ -1652,6 +1661,7 @@ void MetalDevice::DestroyDescriptorSet(DescriptorSetHandle descriptorSet)
     }
     if (set->ownsArgumentBuffer)
     {
+        RetireAllocationResidency(set->argumentBuffer);
         DeferRelease(set->argumentBuffer);
     }
     set->argumentBuffer = nullptr;

@@ -134,9 +134,28 @@ class MetalAccelerationStructures final : public IAccelerationStructureBackend
 
     // Builds the triangle descriptor for `geometry`, resolving the engine's
     // pool device addresses back to (MTLBuffer, offset) pairs. Returns an
-    // autoreleased descriptor, or nullptr when an address does not resolve.
-    MTL::PrimitiveAccelerationStructureDescriptor* MakeBlasDescriptor(
-        const BlasTriangleGeometry& geometry) const;
+    // autoreleased descriptor of the device's command path (an MTL4 descriptor
+    // on the Metal 4 path), or nullptr when an address does not resolve.
+    MTL::AccelerationStructureDescriptor* MakeBlasDescriptor(const BlasTriangleGeometry& geometry) const;
+    // The instance descriptor for `instanceCount` records in `instances`, which
+    // is null when the descriptor only sizes the structure. Autoreleased.
+    MTL::AccelerationStructureDescriptor* MakeTlasDescriptor(uint32_t instanceCount, MTL::Buffer* instances) const;
+    // Bytes of one instance record: the Metal 4 path references a BLAS by its
+    // resource ID, the Metal 3 path by its index in the descriptor's array.
+    uint64_t InstanceRecordBytes() const;
+    // A new structure, resident on the Metal 4 path. Owned (+1).
+    MTL::AccelerationStructure* NewStructure(uint64_t bytes, const char* label) const;
+    void ReleaseStructure(MTL::AccelerationStructure* as) const;
+    void RecordBuild(CommandList& cmd, MTL::AccelerationStructure* as, MTL::AccelerationStructureDescriptor* descriptor,
+                     MTL::Buffer* scratch, uint64_t scratchOffset, uint64_t scratchBytes) const;
+    // Writes the Metal 4 instance records and returns how many it wrote.
+    uint32_t WriteIndirectInstances(const TlasInstanceData* source, uint32_t count,
+                                    MTL::IndirectAccelerationStructureInstanceDescriptor* destination,
+                                    TlasSlot& slot) const;
+    // Writes the Metal 3 instance records and returns the BLAS array they index.
+    std::vector<const NS::Object*> WriteIndexedInstances(const TlasInstanceData* source, uint32_t count,
+                                                         MTL::AccelerationStructureUserIDInstanceDescriptor* destination,
+                                                         TlasSlot& slot) const;
 
     bool EnsureScratchCapacity(uint64_t bytes);
     void DeferDestroy(MTL::AccelerationStructure* as, BufferHandle storage);

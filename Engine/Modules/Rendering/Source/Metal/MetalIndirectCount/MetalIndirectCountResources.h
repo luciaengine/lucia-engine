@@ -81,6 +81,9 @@ class MetalIndirectCountResources
     // The device's queues must be idle.
     void Shutdown();
     bool IsAvailable() const { return m_ResidencySet != nullptr; }
+    // The set that keeps every arena allocation resident. The Metal 4 path attaches it to its own
+    // queues, because Initialize takes Metal 3 queues only.
+    MTL::ResidencySet* GetResidencySet() const { return m_ResidencySet; }
 
     // Compiled on first use; nullptr if the kernel failed to build.
     MTL::ComputePipelineState* GetTranslatePipeline();
