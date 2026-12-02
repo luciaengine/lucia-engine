@@ -21,11 +21,16 @@ namespace GameEngine.ManagedBindingTests
             Assert.That(SceneLoader.IsLoading(), Is.True);
             Assert.That(SceneLoader.Progress(load), Is.EqualTo(0f));
             Assert.That(SceneLoader.IsReadyToShow(load), Is.False);
+            Assert.That(SceneLoader.GetCategoryCount(load), Is.Zero);
+            EngineCallException invalidIndex =
+                Assert.Throws<EngineCallException>(() => SceneLoader.GetCategoryStatus(load, 0))!;
+            Assert.That(invalidIndex.Message, Does.Contain("category index"));
             Assert.DoesNotThrow(() => SceneLoader.Reveal(load));
 
             var none = new SceneLoadOperation();
             Assert.That(SceneLoader.Progress(none), Is.EqualTo(0f));
             Assert.That(SceneLoader.IsReadyToShow(none), Is.False);
+            Assert.That(SceneLoader.GetCategoryCount(none), Is.Zero);
             Assert.DoesNotThrow(() => SceneLoader.Reveal(none));
         }
 
