@@ -60,24 +60,26 @@
 # a comparison, not a fresh record, and a short read of the status database
 # cannot shrink the record into "nothing left to compare".
 
+# An unmatched bracket in a CMake list can join adjacent elements. Remove
+# description text before turning the status paragraphs into a list.
+function(z_ge_vcpkg_status_paragraphs statusFile outVar)
+    file(READ "${statusFile}" statusText)
+    string(REPLACE "\r\n" "\n" statusText "${statusText}")
+    set(statusText "\n${statusText}\n")
+    string(REGEX REPLACE "\nDescription:[^\n]*(\n[ \t][^\n]*)*" "" statusText "${statusText}")
+    string(REPLACE ";" "\;" statusText "${statusText}")
+    string(REGEX MATCHALL "\nPackage: [^\n]+\n([^\n]+\n)*" paragraphs "${statusText}")
+    set(${outVar} "${paragraphs}" PARENT_SCOPE)
+endfunction()
+
 # Reads ${statusFile} and returns, in ${outVar}, one "name|version#port-version|abi"
 # line per installed package of ${triplet}, sorted by name. An empty triplet
 # accepts every architecture. The status database is append-only: a package's
 # last paragraph is its current state, and a package whose last paragraph is
 # not "install ok installed" is not installed.
 function(z_ge_vcpkg_installed_set statusFile triplet outVar)
-    file(READ "${statusFile}" statusText)
-    # Normalize so every paragraph is "\nPackage: ...\n(line\n)*" regardless of
-    # position in the file, and CRLF cannot break line-anchored matching.
-    string(REPLACE "\r\n" "\n" statusText "${statusText}")
-    set(statusText "\n${statusText}\n")
-    # A ";" in the data (a Description carries prose) would otherwise split the
-    # matched paragraph into two list elements, one without its Package line and
-    # one without its Status line, dropping the package from the set unseen.
-    string(REPLACE ";" "\;" statusText "${statusText}")
-
+    z_ge_vcpkg_status_paragraphs("${statusFile}" paragraphs)
     set(names "")
-    string(REGEX MATCHALL "\nPackage: [^\n]+\n([^\n]+\n)*" paragraphs "${statusText}")
     foreach(paragraph IN LISTS paragraphs)
         # Feature paragraphs repeat the package name and carry no version.
         if(paragraph MATCHES "\nFeature: ")
@@ -131,15 +133,8 @@ endfunction()
 # fields of its installed paragraphs (the package and its features), each
 # dependency reduced to its port name.
 function(z_ge_vcpkg_installed_depends statusFile triplet outVar)
-    file(READ "${statusFile}" statusText)
-    string(REPLACE "\r\n" "\n" statusText "${statusText}")
-    set(statusText "\n${statusText}\n")
-    # Only control fields are read here. Keep punctuation in descriptions from splitting
-    # a paragraph when CMake reverses the list.
-    string(REPLACE ";" " " statusText "${statusText}")
-
+    z_ge_vcpkg_status_paragraphs("${statusFile}" paragraphs)
     set(names "")
-    string(REGEX MATCHALL "\nPackage: [^\n]+\n([^\n]+\n)*" paragraphs "${statusText}")
     # The latest status for each package feature replaces its earlier records, even
     # when it was removed or its replacement no longer lists any dependencies.
     list(REVERSE paragraphs)

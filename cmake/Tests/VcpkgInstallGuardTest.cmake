@@ -438,26 +438,30 @@ expect_guard_adopted("a purged package reinstalled at a new version"
     "tinyexpr 1.1.1#0 -> 2.0#0"
     -- ${_setArgs})
 
-# A ";" inside a paragraph — a Description carries prose — must not split the
-# package out of the comparison. Written directly rather than through
-# write_status(), whose own paragraph list would split it the same way. The
-# build directory starts again so the case stands on its own record.
+# Free-form text can contain list delimiters, including an unmatched bracket
+# on a continuation line. Write the raw status so the fixture preserves it.
 file(REMOVE_RECURSE "${_build}")
 file(MAKE_DIRECTORY "${_build}")
-set(_semiHead "Package: semicolon-port\nVersion: 1.0\nDescription: parses a; and also a b")
+set(_semiHead "Package: semicolon-port\nVersion: 1.0\nDescription: parses a; and also a b\n    Example token: [")
 set(_semiTail "Architecture: ${_triplet}\nMulti-Arch: same\nStatus: install ok installed")
 file(WRITE "${_installed}/vcpkg/status"
      "${_curlOld}\n\n${_semiHead}\n${_semiTail}\nAbi: abi-semi-old\n\n${_glfwBack}\n\n")
-expect_guard_ok("a package whose description contains a semicolon" ${_setArgs})
-expect_record_holds("a package whose description contains a semicolon"
+expect_guard_ok("a package whose description contains list delimiters" ${_setArgs})
+expect_record_holds("a package whose description contains list delimiters"
     "semicolon-port|1.0#0|abi-semi-old" "curl|8.21.0#1|abi-curl-old"
     "glfw3|3.5.1#0|abi-glfw-new")
 
 file(WRITE "${_installed}/vcpkg/status"
      "${_curlOld}\n\n${_semiHead}\n${_semiTail}\nAbi: abi-semi-new\n\n${_glfwBack}\n\n")
-expect_guard_refused("a changed package whose description contains a semicolon"
+expect_guard_refused("a changed package whose description contains list delimiters"
     "semicolon-port 1.0#0 (ABI only)" "delete ${_build} and reconfigure"
     -- ${_setArgs})
+
+string(REPLACE "abi-glfw-new" "abi-glfw-other" _glfwChanged "${_glfwBack}")
+file(WRITE "${_installed}/vcpkg/status"
+     "${_curlOld}\n\n${_semiHead}\n${_semiTail}\nAbi: abi-semi-old\n\n${_glfwChanged}\n\n")
+expect_guard_refused("an ABI change after a description containing an unmatched bracket"
+    "glfw3 3.5.1#0 (ABI only)" -- ${_setArgs})
 
 # A version move rebuilds the ports that depend on it at their own versions:
 # a new ABI with unchanged headers that is the consequence of a moved
@@ -553,7 +557,7 @@ endforeach()
 # Other active features of the same package still contribute their dependencies.
 file(APPEND "${_installed}/vcpkg/status"
      "Package: tool-user\nFeature: active\nArchitecture: ${_triplet}\n"
-     "Description: enables compression; uses zlib\nDepends: zlib\nStatus: install ok installed\n\n")
+     "Description: enables compression; uses zlib [\nDepends: zlib\nStatus: install ok installed\n\n")
 expect_guard_adopted("a separate active feature explains the ABI change"
     "tool-user 1.0#0 (rebuilt against zlib)" -- ${_setArgs})
 
