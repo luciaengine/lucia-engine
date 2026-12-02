@@ -2360,3 +2360,16 @@ TEST(ParticleInput, WrapsLargeDriversBeforeTheyLoseTheirFractionalCycle)
     input.Wrap = ParticleWrap::Mirror;
     EXPECT_FLOAT_EQ(RemapParticleInput(input, driver), 1.0f / 3.0f);
 }
+
+TEST(ParticleRuntime, CollisionPlaneDirectionIsIndependentOfNormalMagnitude)
+{
+    auto document = EmptyStack(1.0f);
+    Append(document, Processor(ParticleEmitBurstProcessor(), ParticleEmitBurstParameters{.Count = 1}));
+    Append(document, Processor(ParticleCollisionProcessor(),
+                               ParticleCollisionParameters{.PlaneNormal = {0, 1e30f, 0}, .PlaneOffset = 2.0f}));
+    ParticleRuntime runtime;
+    runtime.Bind(Compile(document), 1);
+    AdvanceFrames(runtime, Input(), 3);
+    ASSERT_EQ(runtime.Count(), 1u);
+    EXPECT_GE(runtime.Channels().Positions()[0].y, 2.0f);
+}
