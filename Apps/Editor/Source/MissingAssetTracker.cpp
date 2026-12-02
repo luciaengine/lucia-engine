@@ -4,6 +4,7 @@
 #include "Assets/AssetRegistry.h"
 #include "Components/SceneEntityTag.h"
 #include "Core/DeferredActionQueue.h"
+#include "ECS/Component/ComponentFieldRegistry.h"
 #include "ECS/Entity.h"
 #include "ECS/UnresolvedComponentStore.h"
 #include "ECS/World.h"
@@ -55,8 +56,17 @@ bool IsSchemaPresent(const SchemaPresence& sp, const ECS::World& world, ECS::Ent
 void AppendReflectionSchemas(const ECS::Archetype& archetype, std::vector<const Scene::ISceneComponentSchema*>& out)
 {
     for (ECS::ComponentTypeId typeId : archetype.GetSignature().GetComponents())
+    {
+        // A reflected schema without an authored asset slot would copy the component for every row
+        // only to reject all of its fields. Filter once for the whole archetype.
+        if (!std::ranges::any_of(ECS::ComponentFieldRegistry::Get(typeId), [](const ECS::FieldInfo& field) {
+                return field.Type == ECS::FieldTypeId::AssetGuid &&
+                       !ECS::HasAnyFlag(field.Flags, ECS::FieldFlags::Transient);
+            }))
+            continue;
         if (const auto* schema = Scene::SceneSchemaRegistry::ReflectionSchemaForUnhandledType(typeId))
             out.push_back(schema);
+    }
 }
 
 void CollectEntitySchemas(const std::vector<SchemaPresence>& presence,
