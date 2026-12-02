@@ -23,6 +23,7 @@
 
 #include "../Source/Metal/Metal4/Metal4CommandList.h"
 #include "../Source/Metal/MetalArgumentBufferLayout.h"
+#include "../Source/Metal/MetalDirectBindings.h"
 #include "../Source/Metal/MetalCommandList.h"
 #include "../Source/Metal/MetalCompletedHandler.h"
 #include "../Source/Metal/MetalDevice.h"
@@ -1635,8 +1636,33 @@ void main()
     EXPECT_NE(translation.Msl.find("uTlas [[id(3)]]"), std::string::npos) << translation.Msl;
 }
 
+TEST(MetalDirectBindings, ReservesTheVertexSizeTableBelowEveryMeshStream)
+{
+    for (uint32_t slot = 0; slot < VertexBinding::Count; ++slot)
+    {
+        EXPECT_LT(kMetalDirectVertexBufferSizesIndex, MetalVertexBufferIndex(slot))
+            << VertexBindingName(slot);
+    }
+
+    DescriptorSetLayoutDesc layout{};
+    layout.bindings = {{0, DescriptorType::StorageBuffer, 17, kShaderStageFragment},
+                       {50, DescriptorType::StorageBuffer, 2, kShaderStageVertex}};
+    const auto direct = ComputeMetalDirectBindings({ComputeMetalArgumentBufferLayout(layout)});
+    const auto* fragment = direct.front().FindBinding(0);
+    const auto* vertex = direct.front().FindBinding(50);
+    ASSERT_NE(fragment, nullptr);
+    ASSERT_NE(vertex, nullptr);
+    EXPECT_EQ(fragment->DirectVertexBufferId, MetalArgumentSlot::kUnused);
+    EXPECT_EQ(vertex->BufferId, 17u);
+    EXPECT_EQ(vertex->DirectVertexBufferId, 0u);
+    EXPECT_TRUE(MetalDirectVertexBufferFits(*vertex));
+    MetalArgumentSlot oversized = *vertex;
+    oversized.Count = kMetalDirectVertexBufferSizesIndex + 1;
+    EXPECT_FALSE(MetalDirectVertexBufferFits(oversized));
+}
+
 static void ExpectTexturedQuadWithDescriptorSet(bool indirect = false, uint32_t indirectCount = 1,
-                                               bool sampleTexture = true)
+                                               bool sampleTexture = true, bool useJointStream = false)
 {
     auto device = CreateHeadlessMetalDevice();
     if (!device)
@@ -1654,6 +1680,16 @@ void main()
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }
 )";
+    static const char* kVertexFromJointSlot = R"(
+#version 450
+layout(location = 0) in vec2 aPosition;
+layout(location = 0) out vec2 vUV;
+void main()
+{
+    vUV = aPosition;
+    gl_Position = vec4(aPosition * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
     static const char* kFrag = R"(
 #version 450
 layout(location = 0) in vec2 vUV;
@@ -1665,7 +1701,8 @@ void main()
     outColor = texture(uTex, vUV) * uTint.tint;
 }
 )";
-    std::vector<uint8_t> vertSpv = CompileGlsl(kVert, shaderc_vertex_shader, "quad.vert");
+    const auto vertSpv = CompileGlsl(useJointStream ? kVertexFromJointSlot : kVert,
+                                       shaderc_vertex_shader, "quad.vert");
     static constexpr char kFragWithoutTextureRead[] = R"(
 #version 450
 layout(location = 0) out vec4 outColor;
@@ -1766,6 +1803,19 @@ void main()
         const auto fragment = TranslateSpirvToMsl(fragSpv, MetalShaderStage::Fragment, {&layout}, nullptr, false);
         ASSERT_TRUE(fragment.Success) << fragment.Error;
     }
+    BufferHandle vertexBuffer{};
+    if (useJointStream)
+    {
+        const float positions[] = {0.0f, 0.0f, 2.0f, 0.0f, 0.0f, 2.0f};
+        BufferDesc desc{};
+        desc.size = sizeof(positions);
+        desc.usage = static_cast<uint32_t>(BufferUsage::Vertex);
+        vertexBuffer = device->CreateBuffer(desc);
+        ASSERT_TRUE(vertexBuffer.IsValid());
+        device->UpdateBuffer(vertexBuffer, 0, sizeof(positions), positions);
+        pipelineDesc.vertexBindings = {{VertexBinding::Joints, 2 * sizeof(float), 0}};
+        pipelineDesc.vertexAttributes = {{0, VertexBinding::Joints, Format::R32G32_FLOAT, 0}};
+    }
     if (indirect)
     {
         ColorBlendAttachmentState blend{};
@@ -1849,6 +1899,10 @@ void main()
     pass.clearDepth = false;
     cl->BeginRenderPass(pass);
     cl->SetPipeline(pipeline);
+    if (useJointStream)
+    {
+        cl->SetVertexBuffer(vertexBuffer, VertexBinding::Joints);
+    }
     cl->BindDescriptorSet(0, set, pipeline);
     cl->SetViewport(0.0f, 0.0f, static_cast<float>(kRtDim), static_cast<float>(kRtDim));
     cl->SetScissor(0, 0, kRtDim, kRtDim);
@@ -1885,6 +1939,10 @@ void main()
         device->DestroyBuffer(indices);
         device->DestroyBuffer(records);
         device->DestroyBuffer(count);
+    }
+    if (vertexBuffer.IsValid())
+    {
+        device->DestroyBuffer(vertexBuffer);
     }
     device->DestroyBuffer(readback);
     device->DestroyBuffer(ubo);
@@ -2041,11 +2099,11 @@ TEST(MetalSpirvPipeline, EachFailedVariantOfAPipelineDumpsItsOwnMsl)
     device->Shutdown();
 }
 
-TEST(MetalSpirvPipeline, CompatibilityDirectBindingsSampleTextureAndUniformBuffer)
+TEST(MetalSpirvPipeline, CompatibilityDirectBindingsPreserveTheJointStream)
 {
     ScopedMetalCompatibility compatibility;
     Logger::Log::Initialize({});
-    ExpectTexturedQuadWithDescriptorSet();
+    ExpectTexturedQuadWithDescriptorSet(false, 1, /*sampleTexture=*/true, /*useJointStream=*/true);
     Logger::Log::Shutdown();
 }
 

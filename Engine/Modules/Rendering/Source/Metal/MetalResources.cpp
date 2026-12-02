@@ -930,6 +930,24 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
     }
 
     const std::vector<DescriptorSetLayoutDesc> layoutValues = CopyDescriptorSetLayouts(gd.DescriptorSetLayouts);
+    std::vector<MetalArgumentBufferLayout> directSetLayouts;
+    if (!m_Capabilities.supportsBindlessResources)
+    {
+        directSetLayouts = MakeDirectSetLayouts(layoutValues);
+        for (size_t set = 0; set < layoutValues.size(); ++set)
+        {
+            for (const DescriptorBinding& binding : layoutValues[set].bindings)
+            {
+                const auto* slot = directSetLayouts[set].FindBinding(binding.binding);
+                if (slot != nullptr && !MetalDirectVertexBufferFits(*slot))
+                {
+                    Logger::Log::Error("MetalDevice: pipeline '{}' set {} binding {} exceeds the direct vertex buffer table",
+                                       gd.DebugName, set, binding.binding);
+                    return INVALID_PIPELINE_HANDLE;
+                }
+            }
+        }
+    }
     std::vector<const DescriptorSetLayoutDesc*> setLayouts;
     setLayouts.reserve(layoutValues.size());
     for (const DescriptorSetLayoutDesc& layout : layoutValues)
@@ -1225,10 +1243,7 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
     wrapper.setLayouts.reserve(layoutValues.size());
     wrapper.writtenStorage = std::move(writtenStorage);
     wrapper.primitiveType = MetalMappings::ToMTLPrimitiveType(gd.Topology);
-    if (!m_Capabilities.supportsBindlessResources)
-    {
-        wrapper.directSetLayouts = MakeDirectSetLayouts(layoutValues);
-    }
+    wrapper.directSetLayouts = std::move(directSetLayouts);
     wrapper.cullMode = MetalMappings::ToMTLCullMode(gd.Rasterization.cullMode);
     wrapper.winding = MetalMappings::ToMTLWinding(gd.Rasterization.frontFace);
     wrapper.fillMode = MetalMappings::ToMTLFillMode(gd.Rasterization.polygonMode);

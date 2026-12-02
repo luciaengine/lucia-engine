@@ -51,7 +51,7 @@ std::vector<std::pair<uint32_t, SpecializationConstants::Entry>> SortedSpecializ
 }
 
 // SPIR-V to MSL options. They are the same for every stage; ComputeMetalLibraryOptionsHash hashes them.
-spirv_cross::CompilerMSL::Options MakeMslOptions(bool tier2ArgumentBuffers = true)
+spirv_cross::CompilerMSL::Options MakeMslOptions(bool tier2ArgumentBuffers = true, MetalShaderStage stage = MetalShaderStage::Fragment)
 {
     spirv_cross::CompilerMSL::Options options{};
 #if defined(GE_PLATFORM_IOS)
@@ -62,7 +62,9 @@ spirv_cross::CompilerMSL::Options MakeMslOptions(bool tier2ArgumentBuffers = tru
     options.set_msl_version(3, 0);
 #endif
     options.argument_buffers = tier2ArgumentBuffers;
-    options.buffer_size_buffer_index = kMetalDirectBufferSizesIndex;
+    options.buffer_size_buffer_index = !tier2ArgumentBuffers && stage == MetalShaderStage::Vertex
+        ? kMetalDirectVertexBufferSizesIndex
+        : kMetalDirectBufferSizesIndex;
     options.argument_buffers_tier = tier2ArgumentBuffers
         ? spirv_cross::CompilerMSL::Options::ArgumentBuffersTier::Tier2
         : spirv_cross::CompilerMSL::Options::ArgumentBuffersTier::Tier1;
@@ -98,6 +100,11 @@ uint64_t ComputeTranslationHash(const std::vector<uint8_t>& spirv, MetalShaderSt
     hash = Hashing::Fnv1a64(spirv.data(), spirv.size(), hash);
     const uint32_t stageValue = static_cast<uint32_t>(stage);
     hash = Hashing::Fnv1a64(&stageValue, sizeof(stageValue), hash);
+    if (!tier2ArgumentBuffers && stage == MetalShaderStage::Vertex)
+    {
+        constexpr uint32_t kDirectVertexLayoutVersion = 2;
+        hash = Hashing::Fnv1a64(&kDirectVertexLayoutVersion, sizeof(kDirectVertexLayoutVersion), hash);
+    }
     for (const DescriptorSetLayoutDesc* layout : setLayouts)
     {
         const uint32_t marker = layout != nullptr ? 1u : 0u;
@@ -328,9 +335,12 @@ void AddLayoutBindings(spirv_cross::CompilerMSL& compiler, spv::ExecutionModel m
                 binding.basetype = spirv_cross::SPIRType::Void;
                 break;
             }
-            if (slot.BufferId != MetalArgumentSlot::kUnused)
+            const uint32_t bufferIndex = !tier2ArgumentBuffers && model == spv::ExecutionModelVertex
+                ? slot.DirectVertexBufferId
+                : slot.BufferId;
+            if (bufferIndex != MetalArgumentSlot::kUnused)
             {
-                binding.msl_buffer = slot.BufferId;
+                binding.msl_buffer = bufferIndex;
             }
             if (slot.AccelerationStructureId != MetalArgumentSlot::kUnused)
             {
@@ -466,7 +476,7 @@ MetalShaderTranslation TranslateSpirvToMsl(const std::vector<uint8_t>& spirv,
         const std::string spirvEntryName(compiler.get_entry_points_and_stages()[0].name);
         compiler.set_entry_point(spirvEntryName, model);
 
-        compiler.set_msl_options(MakeMslOptions(tier2ArgumentBuffers));
+        compiler.set_msl_options(MakeMslOptions(tier2ArgumentBuffers, stage));
 
         AddLayoutBindings(compiler, model, setLayouts, tier2ArgumentBuffers);
         ApplySpecializationConstants(compiler, specialization);
