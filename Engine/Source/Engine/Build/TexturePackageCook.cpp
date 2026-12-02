@@ -20,6 +20,10 @@
 #include <optional>
 #include <unordered_set>
 
+#if defined(GE_HAVE_KTX)
+#include <ktx.h>
+#endif
+
 namespace GameEngine
 {
 namespace fs = std::filesystem;
@@ -30,20 +34,39 @@ bool ValidArtifact(std::span<const uint8> bytes, TextureCookOutput output,
 {
     if (bytes.empty())
         return false;
+#if defined(GE_HAVE_KTX)
+    if (output == TextureCookOutput::UASTC)
+    {
+        ktxTexture2* header = nullptr;
+        if (ktxTexture2_CreateFromMemory(bytes.data(), bytes.size(), KTX_TEXTURE_CREATE_NO_FLAGS, &header) !=
+            KTX_SUCCESS)
+            return false;
+        const bool transcodable = ktxTexture2_NeedsTranscoding(header);
+        ktxTexture2_Destroy(header);
+        if (!transcodable)
+            return false;
+    }
+#endif
     TextureAsset texture(GUID::Null(), "cooked-validation.ktx2");
     if (!texture.LoadFromData(bytes) || !texture.GetWidth() || !texture.GetHeight())
         return false;
     // Indexed by TextureCookOutput: a new output must add its format here, or
     // validation would read past the table and accept whatever it found.
     const TextureFormat expected[] = {hdr ? TextureFormat::RGBA32F : TextureFormat::RGBA8,
-        TextureFormat::BC1, TextureFormat::BC4, TextureFormat::BC5, TextureFormat::BC6H, TextureFormat::BC7};
-    static_assert(std::size(expected) == static_cast<size_t>(TextureCookOutput::BC7) + 1,
+        TextureFormat::BC1, TextureFormat::BC4, TextureFormat::BC5, TextureFormat::BC6H, TextureFormat::BC7,
+        TextureFormat::Unknown};
+    static_assert(std::size(expected) == static_cast<size_t>(TextureCookOutput::UASTC) + 1,
                   "TextureCookOutput and the expected-format table must stay in step");
     const bool supportsSrgb = !hdr && (output == TextureCookOutput::Uncompressed ||
-        output == TextureCookOutput::BC1 || output == TextureCookOutput::BC7);
+        output == TextureCookOutput::BC1 || output == TextureCookOutput::BC7 ||
+        output == TextureCookOutput::UASTC);
     const auto expectedColorSpace = supportsSrgb ? inputs.ColorSpace : TextureColorSpace::Linear;
-    return texture.GetFormat() == expected[static_cast<size_t>(output)] &&
-           texture.GetColorSpace() == expectedColorSpace &&
+    const auto actualFormat = texture.GetFormat();
+    const bool validFormat = output == TextureCookOutput::UASTC
+        ? (actualFormat == TextureFormat::RGBA8 || actualFormat == TextureFormat::BC7 ||
+           actualFormat == TextureFormat::ASTC4x4)
+        : actualFormat == expected[static_cast<size_t>(output)];
+    return validFormat && texture.GetColorSpace() == expectedColorSpace &&
            texture.GetMipmapLevels() == ComputeTextureCookMipCount(
                texture.GetWidth(), texture.GetHeight(), inputs.Settings);
 }
@@ -248,7 +271,7 @@ bool StagePackagedTextureCooks(const fs::path& contentRoot,
                               JobSystem::WorkStealingThreadPool* manifestParsePool,
                               const std::function<bool()>& cancelRequested,
                               TexturePackageCookStats& stats,
-                              std::string& error)
+                              std::string& error, bool mobile)
 {
     stats = {};
     error.clear();
@@ -321,12 +344,16 @@ bool StagePackagedTextureCooks(const fs::path& contentRoot,
                                      entry.outputPath.string());
             }
             const bool hdr = extension == ".hdr";
-            // One form per texture: every target this export serves samples BC (Windows,
-            // Linux, macOS, Steam Deck; the web target exports through WebExportRunner), so
-            // the texture's settings alone choose it, and uncompressed pixels ship only for
-            // Compression None, an unclassified texture, or a host without the encoder.
-            const auto output = ResolveTextureCookOutput(inputs.Settings, hdr, /*deviceSupportsBC=*/true,
-                                                         IsTextureCookEncoderAvailable());
+            const bool encoderAvailable = IsTextureCookEncoderAvailable();
+            const auto usage = inputs.Settings.Usage;
+            const bool universal = mobile && !hdr && encoderAvailable &&
+                !inputs.Settings.PreserveAlphaCoverage && inputs.Settings.Compression != TextureCookCompression::None &&
+                (usage == TextureCookUsage::Color || usage == TextureCookUsage::Mask ||
+                 usage == TextureCookUsage::Packed);
+            // Mobile material textures can transcode against the runtime GPU.
+            // Keep normal maps, HDR and unclassified data portable as pixels.
+            const auto output = universal ? TextureCookOutput::UASTC :
+                ResolveTextureCookOutput(inputs.Settings, hdr, /*deviceSupportsBC=*/!mobile, encoderAvailable);
             if (!NeedsTextureCook(inputs, output))
                 continue;
             ByteBuffer sourceBytes;

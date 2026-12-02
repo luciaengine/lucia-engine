@@ -58,5 +58,5 @@ bool StagePackagedTextureCooks(const std::filesystem::path& contentRoot,
                               JobSystem::WorkStealingThreadPool* manifestParsePool,
                               const std::function<bool()>& cancelRequested,
                               TexturePackageCookStats& stats,
-                              std::string& error);
+                              std::string& error, bool mobile = false);
 } // namespace GameEngine

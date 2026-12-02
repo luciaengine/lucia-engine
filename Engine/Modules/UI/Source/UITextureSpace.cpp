@@ -30,6 +30,7 @@ FormatColorClass ClassifyFormat(Rendering::TextureFormat format)
     case TextureFormat::RGBA8_SRGB:
     case TextureFormat::BGRA8_SRGB:
     case TextureFormat::BC7_SRGB:
+    case TextureFormat::ASTC_4x4_SRGB:
     case TextureFormat::BC1_SRGB:
         return FormatColorClass::SrgbEncoded;
 
@@ -41,6 +42,7 @@ FormatColorClass ClassifyFormat(Rendering::TextureFormat format)
     case TextureFormat::BC3_UNORM:
     case TextureFormat::BC5_UNORM:
     case TextureFormat::BC7_UNORM:
+    case TextureFormat::ASTC_4x4_UNORM:
     case TextureFormat::BC4_UNORM:
         return FormatColorClass::Unorm8;
 

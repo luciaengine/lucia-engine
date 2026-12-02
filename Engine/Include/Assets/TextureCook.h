@@ -23,9 +23,8 @@ class TextureCookWorkers;
 // LOD cook — see ModelAsset::LoadOrGenerateLODs). Settings persist per-asset in
 // AssetDatabase KV meta (same pattern as assets.texture.colorSpace).
 //
-// The format axis is deliberately engine-level (TextureCookOutput), not BCn
-// specific: a future mobile/Apple axis adds ASTC outputs behind the same
-// resolve + encode seams without touching settings, keys, or the loader.
+// TextureCookOutput is independent of the authoring choice: mobile packages
+// can ship UASTC and let the Player transcode for the current GPU.
 
 // User-facing compression choice (inspector dropdown / meta value).
 enum class TextureCookCompression : uint8 {
@@ -136,7 +135,8 @@ enum class TextureCookOutput : uint8 {
     BC4,
     BC5,
     BC6H,
-    BC7
+    BC7,
+    UASTC
 };
 
 // True when the BCn encoders are compiled in (bc7e + DirectXTex + libktx writer).

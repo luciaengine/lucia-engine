@@ -274,11 +274,11 @@ protected:
         }
         Meta = record.kv;
     }
-    bool Bake()
+    bool Bake(bool mobile = false)
     {
         return StagePackagedTextureCooks(Temp.Path(), Manifest, Manager.GetRegistry(),
             /*encodeWorkers=*/nullptr, ManifestParsePool,
-            [this]() { return Cancel->load(); }, Stats, Error);
+            [this]() { return Cancel->load(); }, Stats, Error, mobile);
     }
     fs::path Artifact(TextureCookOutput output, uint8 red = 80) const
     {
@@ -1260,4 +1260,37 @@ TEST_F(TexturePackageCookTest, DoesNotRepublishValidStagedArtifacts)
     EXPECT_EQ(Stats.ReusedArtifacts, 1u);
     EXPECT_EQ(fs::last_write_time(artifact), timestamp);
     EXPECT_EQ(ReadWholeFile(artifact), bytes);
+}
+
+TEST_F(TexturePackageCookTest, MobileColorPayloadUsesTheCurrentGpuFormat)
+{
+    if (!IsTextureCookEncoderAvailable())
+        GTEST_SKIP() << "Texture encoder unavailable";
+    Meta.clear();
+    StageSource();
+    StageMaterialBindings({{"albedoMap", Id.ToString()}});
+    ASSERT_TRUE(Bake(/*mobile=*/true)) << Error;
+    EXPECT_TRUE(fs::exists(Artifact(TextureCookOutput::UASTC)));
+    EXPECT_FALSE(fs::exists(Artifact(TextureCookOutput::BC7)));
+
+    AssetManager player;
+    ASSERT_TRUE(player.Initialize());
+    ASSERT_TRUE(player.RegisterSource(MakePackageMount("project", MountRoot / "Assets")));
+    {
+        AssetManager::ScopedThreadAssetManager context(&player);
+        for (const auto& [target, format] :
+             {std::pair{TextureGpuTranscodeTarget::BC7, TextureFormat::BC7},
+              std::pair{TextureGpuTranscodeTarget::ASTC4x4, TextureFormat::ASTC4x4},
+              std::pair{TextureGpuTranscodeTarget::RGBA32, TextureFormat::RGBA8}})
+        {
+            TextureAsset::SetGpuTranscodeTarget(target);
+            TextureAsset texture(Id, MountRoot / "Assets" / "Leaves.tga");
+            ASSERT_TRUE(texture.Load());
+            EXPECT_EQ(texture.GetFormat(), format);
+            EXPECT_EQ(texture.GetMipmapLevels(), 4u);
+            EXPECT_EQ(texture.GetColorSpace(), TextureColorSpace::SRGB);
+            EXPECT_EQ(texture.GetLevelFile(), nullptr);
+        }
+    }
+    player.Shutdown();
 }

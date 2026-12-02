@@ -78,6 +78,8 @@ inline const char* ToString(TextureFormat f)
     case TextureFormat::BC6H_UF16:          return "BC6H_UF16";
     case TextureFormat::BC7_UNORM:          return "BC7_UNORM";
     case TextureFormat::BC7_SRGB:           return "BC7_SRGB";
+    case TextureFormat::ASTC_4x4_UNORM:    return "ASTC_4x4_UNORM";
+    case TextureFormat::ASTC_4x4_SRGB:     return "ASTC_4x4_SRGB";
     case TextureFormat::D16_UNORM:          return "D16_UNORM";
     case TextureFormat::S8_UINT:            return "S8_UINT";
     case TextureFormat::X8_D24_UNORM_PACK32: return "X8_D24_UNORM_PACK32";

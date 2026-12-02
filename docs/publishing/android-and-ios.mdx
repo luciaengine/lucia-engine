@@ -105,7 +105,8 @@ An iOS device runs only a signed app. Set Signing team and Device UDID, build, t
 - C# game code does not run on a mobile platform. A project that has C# sources is refused at export.
 - The app runs in landscape.
 - The first finger also drives the pointer. Native games can read every contact and request device feedback using the [shared input API](../input/input-system.mdx#touch-and-rumble).
-- Textures ship in the desktop block formats. A device that cannot sample them holds them uncompressed, which uses more memory.
+- Mobile exports cook eligible LDR material textures into UASTC KTX2. The Player transcodes the same payload to BC7 on a GPU that supports BC compression, ASTC 4×4 on a GPU that supports ASTC, or RGBA8 when neither is available. The choice comes from the current GPU's capabilities.
+- Normal maps, HDR, unclassified textures, and textures with explicit alpha-coverage preservation ship in portable pixel formats. A texture set to None retains its pixels. Desktop exports continue to use their existing BC choices. Imported DDS and KTX2 files keep their authored formats.
 - The Android package is a debug-signed APK. There is no app bundle (AAB) and no release signing.
 - The iOS package is an app bundle. There is no archive or `.ipa` export.
 

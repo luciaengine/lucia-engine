@@ -12,12 +12,12 @@ bool CookStagedContent(const std::filesystem::path& contentRoot, const AssetMani
                        TextureCookWorkers* textureWorkers,
                        JobSystem::WorkStealingThreadPool* manifestParsePool,
                        const std::function<bool()>& cancelRequested, TexturePackageCookStats& textureStats,
-                       std::string& error)
+                       std::string& error, bool mobile)
 {
     if (!StripEditorOnlyComponentsFromStagedScenes(contentRoot, manifest, cancelRequested, error))
         return false;
     if (!StagePackagedTextureCooks(contentRoot, manifest, registry, textureWorkers,
-                                   manifestParsePool, cancelRequested, textureStats, error))
+                                   manifestParsePool, cancelRequested, textureStats, error, mobile))
         return false;
     return CookStagedAssets(contentRoot, manifest, parsers, cancelRequested, error);
 }

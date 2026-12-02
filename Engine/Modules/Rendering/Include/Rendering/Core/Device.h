@@ -504,7 +504,9 @@ enum class TextureFormat : uint32_t
     // BC1 sRGB view, single-channel BC4, and HDR BC6H (unsigned half).
     BC1_SRGB,
     BC4_UNORM,
-    BC6H_UF16
+    BC6H_UF16,
+    ASTC_4x4_UNORM,
+    ASTC_4x4_SRGB
 };
 
 // Texture usage flags
@@ -705,13 +707,15 @@ inline uint32_t BytesPerPixel(TextureFormat fmt)
     case TextureFormat::BC6H_UF16:
     case TextureFormat::BC7_UNORM:
     case TextureFormat::BC7_SRGB:
+    case TextureFormat::ASTC_4x4_UNORM:
+    case TextureFormat::ASTC_4x4_SRGB:
         return 0; // block compressed; use block rules (BytesPerBlock below)
     default:
         return 0;
     }
 }
 
-// Block-compression rules. All supported BC formats use 4x4 texel blocks.
+// Block-compression rules. All supported formats use 4x4 texel blocks.
 inline constexpr uint32_t kBlockCompressedBlockDim = 4;
 
 inline bool IsBlockCompressedFormat(TextureFormat fmt)
@@ -726,6 +730,8 @@ inline bool IsBlockCompressedFormat(TextureFormat fmt)
     case TextureFormat::BC6H_UF16:
     case TextureFormat::BC7_UNORM:
     case TextureFormat::BC7_SRGB:
+    case TextureFormat::ASTC_4x4_UNORM:
+    case TextureFormat::ASTC_4x4_SRGB:
         return true;
     default:
         return false;
@@ -746,6 +752,8 @@ inline uint32_t BytesPerBlock(TextureFormat fmt)
     case TextureFormat::BC6H_UF16:
     case TextureFormat::BC7_UNORM:
     case TextureFormat::BC7_SRGB:
+    case TextureFormat::ASTC_4x4_UNORM:
+    case TextureFormat::ASTC_4x4_SRGB:
         return 16;
     default:
         return 0;
@@ -911,6 +919,7 @@ struct RenderingDeviceCapabilities
     // available). Gates BC1/3/5/7 texture creation; loaders fall back to
     // uncompressed RGBA when false (MoltenVK on some Apple GPUs).
     bool supportsTextureCompressionBC = false;
+    bool supportsTextureCompressionASTC = false;
     // True when dual-source blending is enabled on the logical device (Vulkan
     // dualSrcBlend + maxFragmentDualSrcAttachments >= 1; same support==enabled
     // contract as shaderInt64). Gates pipelines whose blend factors reference

@@ -67,6 +67,8 @@ inline MTL::PixelFormat ToMTLPixelFormat(TextureFormat format)
     case TextureFormat::BC6H_UF16:          return MTL::PixelFormatBC6H_RGBUfloat;
     case TextureFormat::BC7_UNORM:          return MTL::PixelFormatBC7_RGBAUnorm;
     case TextureFormat::BC7_SRGB:           return MTL::PixelFormatBC7_RGBAUnorm_sRGB;
+    case TextureFormat::ASTC_4x4_UNORM:    return MTL::PixelFormatASTC_4x4_LDR;
+    case TextureFormat::ASTC_4x4_SRGB:     return MTL::PixelFormatASTC_4x4_sRGB;
     case TextureFormat::D16_UNORM:          return MTL::PixelFormatDepth16Unorm;
     case TextureFormat::S8_UINT:            return MTL::PixelFormatStencil8;
     case TextureFormat::X8_D24_UNORM_PACK32: return MTL::PixelFormatDepth32Float;

@@ -2543,6 +2543,7 @@ bool VulkanDevice::CreateLogicalDevice()
     // MoltenVK reports it per Metal GPU family. Loaders check the capability
     // flag and fall back to uncompressed RGBA when absent.
     deviceFeatures.textureCompressionBC = supportedFeatures.textureCompressionBC;
+    deviceFeatures.textureCompressionASTC_LDR = supportedFeatures.textureCompressionASTC_LDR;
     // Dual-source blending (near-universal on desktop). Enabled whenever
     // supported so capability reporting can assume support == enabled; gates
     // pipelines whose blend factors reference SRC1 (subpixel RGB text AA).
@@ -3069,6 +3070,7 @@ bool VulkanDevice::CreateLogicalDevice()
         // Keep BC textures enabled in the fallback path too — capability
         // reporting assumes support == enabled (see caps fill).
         minimalFeatures.textureCompressionBC = supportedFeatures.textureCompressionBC;
+        minimalFeatures.textureCompressionASTC_LDR = supportedFeatures.textureCompressionASTC_LDR;
         // Same contract for dual-source blending.
         minimalFeatures.dualSrcBlend = supportedFeatures.dualSrcBlend;
         minimalFeatures.independentBlend = supportedFeatures.independentBlend;
@@ -3601,6 +3603,7 @@ void VulkanDevice::QueryDeviceCapabilities()
         // Same support == enabled contract as shaderInt64: CreateLogicalDevice
         // enables textureCompressionBC whenever the device reports it.
         m_Capabilities.supportsTextureCompressionBC = (baseFeatures.textureCompressionBC == VK_TRUE);
+        m_Capabilities.supportsTextureCompressionASTC = (baseFeatures.textureCompressionASTC_LDR == VK_TRUE);
         // Same contract for dualSrcBlend; the limit is checked as well because
         // dual-source pipelines consume one dual-src attachment slot.
         m_Capabilities.supportsDualSourceBlending =
@@ -12353,6 +12356,10 @@ static TextureFormat FromVkFormat(VkFormat f)
         return TextureFormat::BC7_UNORM;
     case VK_FORMAT_BC7_SRGB_BLOCK:
         return TextureFormat::BC7_SRGB;
+    case VK_FORMAT_ASTC_4x4_UNORM_BLOCK:
+        return TextureFormat::ASTC_4x4_UNORM;
+    case VK_FORMAT_ASTC_4x4_SRGB_BLOCK:
+        return TextureFormat::ASTC_4x4_SRGB;
     case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
         return TextureFormat::BC1_SRGB;
     case VK_FORMAT_BC4_UNORM_BLOCK:

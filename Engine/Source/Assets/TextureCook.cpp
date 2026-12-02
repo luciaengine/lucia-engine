@@ -27,6 +27,7 @@
 #include <cstring>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <string_view>
@@ -193,6 +194,7 @@ const char* TextureCookOutputName(TextureCookOutput output)
     case TextureCookOutput::BC5:          return "BC5";
     case TextureCookOutput::BC6H:         return "BC6H";
     case TextureCookOutput::BC7:          return "BC7";
+    case TextureCookOutput::UASTC:        return "UASTC";
     }
     return "Unknown";
 }
@@ -836,7 +838,7 @@ namespace
         (void)payload;
         (void)cancelRequested;
         (void)workers;
-        outError = "BC encoder not compiled in";
+        outError = "texture encoder not compiled in";
         return false;
 #endif
     }
@@ -982,6 +984,10 @@ uint64 ComputeTextureCookConfigHash(const TextureCookInputs& inputs, TextureCook
     {
         static const char* const isa = Bc7eInstructionSet();
         key += "|enc=bc7e-"; key += kBc7eVersion; key += '-'; key += isa;
+    }
+    else if (output == TextureCookOutput::UASTC)
+    {
+        key += "|enc=ktx-uastc-zstd-v1";
     }
     else if (output != TextureCookOutput::Uncompressed)
     {
@@ -1625,6 +1631,40 @@ namespace
     }
 } // namespace
 
+#if defined(GE_TEXTURE_COOK_ENCODER)
+static bool CompressUniversalTexture(std::vector<uint8>& bytes, std::string& error)
+{
+    ktxTexture2* texture = nullptr;
+    KTX_error_code result = ktxTexture2_CreateFromMemory(bytes.data(), bytes.size(),
+        KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &texture);
+    if (result != KTX_SUCCESS)
+    {
+        error = std::string("could not open the mip chain for UASTC: ") + ktxErrorString(result);
+        return false;
+    }
+
+    ktxBasisParams params{};
+    params.structSize = sizeof(params);
+    params.uastc = KTX_TRUE;
+    params.threadCount = 1;
+    params.uastcFlags = KTX_PACK_UASTC_LEVEL_DEFAULT;
+    result = ktxTexture2_CompressBasisEx(texture, &params);
+    if (result == KTX_SUCCESS)
+        result = ktxTexture2_DeflateZstd(texture, 9);
+    ktx_uint8_t* data = nullptr;
+    ktx_size_t size = 0;
+    if (result == KTX_SUCCESS)
+        result = ktxTexture_WriteToMemory(ktxTexture(texture), &data, &size);
+    ktxTexture2_Destroy(texture);
+    const std::unique_ptr<ktx_uint8_t, decltype(&std::free)> encoded(data, &std::free);
+    if (result == KTX_SUCCESS)
+        bytes.assign(encoded.get(), encoded.get() + size);
+    if (result != KTX_SUCCESS)
+        error = std::string("could not encode UASTC: ") + ktxErrorString(result);
+    return result == KTX_SUCCESS;
+}
+#endif
+
 bool CookTexture(const uint8* srcBytes, size_t srcSize, std::string_view sourceName, const std::string& extLower,
                  const TextureCookInputs& inputs, TextureCookOutput output,
                  std::vector<uint8>& outKtx2Bytes, std::string& outError,
@@ -1651,7 +1691,7 @@ bool CookTexture(const uint8* srcBytes, size_t srcSize, std::string_view sourceN
 #if !defined(GE_TEXTURE_COOK_ENCODER)
     if (output != TextureCookOutput::Uncompressed)
     {
-        outError = "BC encoder not compiled in";
+        outError = "texture encoder not compiled in";
         return false;
     }
 #endif
@@ -1660,8 +1700,14 @@ bool CookTexture(const uint8* srcBytes, size_t srcSize, std::string_view sourceN
     const bool srgb = inputs.ColorSpace == TextureColorSpace::SRGB && !isFloat;
     if (!ValidateTextureAlphaCoverageSettings(inputs.Settings, isFloat, outError))
         return false;
+    const bool universal = output == TextureCookOutput::UASTC;
+    if (universal && isFloat)
+    {
+        outError = "UASTC output requires an LDR source";
+        return false;
+    }
     if (inputs.Settings.PreserveAlphaCoverage && output != TextureCookOutput::Uncompressed &&
-        output != TextureCookOutput::BC7)
+        output != TextureCookOutput::BC7 && !universal)
     {
         outError = "alpha coverage output must retain RGBA";
         return false;
@@ -1712,11 +1758,12 @@ bool CookTexture(const uint8* srcBytes, size_t srcSize, std::string_view sourceN
     // An uncompressed chain is built where the file holds it. An encoded chain's levels above
     // the base, and the companion, live in one arena for the cook.
     const size_t bytesPerTexel = isFloat ? 4 * sizeof(float) : 4;
-    const bool encoded = output != TextureCookOutput::Uncompressed;
+    const auto mipFormat = universal ? TextureCookOutput::Uncompressed : output;
+    const bool encoded = mipFormat != TextureCookOutput::Uncompressed;
     Memory::Arena arena("Assets.TextureCook", CookArenaBytes(base, mipCount, bytesPerTexel, encoded,
                                                              cookCompanion ? CompanionLevelCount(mipCount) : 0));
     Ktx2InPlaceWriter file(outKtx2Bytes);
-    if (!file.Begin(output, srgb, isFloat, base.Width, base.Height, mipCount, outError))
+    if (!file.Begin(mipFormat, srgb, isFloat, base.Width, base.Height, mipCount, outError))
         return DropCookOutputs(outKtx2Bytes, outVarianceCompanionKtx2);
     MipChainStorage storage;
     const std::span<MipLevelView> chain = FillMipChainViews(
@@ -1743,8 +1790,17 @@ bool CookTexture(const uint8* srcBytes, size_t srcSize, std::string_view sourceN
     if (cookCompanion && !CookNormalVarianceCompanion(chain[0], mipCount, arena, *outVarianceCompanionKtx2,
                                                       outError, cancelRequested, workers))
         return DropCookOutputs(outKtx2Bytes, outVarianceCompanionKtx2);
-    if (!EncodeLevels(chain, isFloat, output, file, outError, cancelRequested, workers) || !file.Finish(outError))
+    if (!EncodeLevels(chain, isFloat, mipFormat, file, outError, cancelRequested, workers) || !file.Finish(outError))
         return DropCookOutputs(outKtx2Bytes, outVarianceCompanionKtx2);
+#if defined(GE_TEXTURE_COOK_ENCODER)
+    if (universal && !CompressUniversalTexture(outKtx2Bytes, outError))
+        return DropCookOutputs(outKtx2Bytes, outVarianceCompanionKtx2);
+#endif
+    if (isCancelled())
+    {
+        outError = kTextureCookCancelledError;
+        return DropCookOutputs(outKtx2Bytes, outVarianceCompanionKtx2);
+    }
     return true;
 }
 

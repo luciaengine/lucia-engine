@@ -30,7 +30,7 @@ bool CookStagedContent(const std::filesystem::path& contentRoot, const AssetMani
                        TextureCookWorkers* textureWorkers,
                        JobSystem::WorkStealingThreadPool* manifestParsePool,
                        const std::function<bool()>& cancelRequested, TexturePackageCookStats& textureStats,
-                       std::string& error);
+                       std::string& error, bool mobile = false);
 
 /// Rewrites every staged asset whose parser has a packaged form (AssetParser::CookForPackage)
 /// in place, under `contentRoot`, the directory the manifest's output paths are relative to.

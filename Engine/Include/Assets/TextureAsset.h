@@ -40,12 +40,13 @@ enum class TextureFormat {
     // TextureColorSpace, not the format: the GPU view format (e.g. BC7_SRGB
     // vs BC7_UNORM) is chosen at upload time. BC1/BC4 use 8 bytes/block, the
     // rest 16. Produced by the import cook (TextureCook) and by authored
-    // KTX2/BasisU containers (BC7 transcode target).
+    // KTX2/BasisU containers (BC7 and ASTC transcode targets).
     BC1,
     BC4,
     BC5,
     BC6H,
-    BC7
+    BC7,
+    ASTC4x4
 };
 
 // True when the format holds GPU block-compressed blocks (not addressable as
@@ -59,6 +60,7 @@ inline bool IsBlockCompressedTextureFormat(TextureFormat fmt)
     case TextureFormat::BC5:
     case TextureFormat::BC6H:
     case TextureFormat::BC7:
+    case TextureFormat::ASTC4x4:
         return true;
     default:
         return false;
@@ -69,10 +71,11 @@ inline bool IsBlockCompressedTextureFormat(TextureFormat fmt)
 // The renderer sets this once at device init from the device's block-compression
 // caps; asset decode (worker threads) reads it when picking the libktx transcode
 // format. Default RGBA32 preserves the uncompressed pipeline on devices without
-// BC support and before renderer init.
+// block-compression support and before renderer init.
 enum class TextureGpuTranscodeTarget : uint8 {
     RGBA32 = 0,
-    BC7
+    BC7,
+    ASTC4x4
 };
 
 /**
@@ -429,7 +432,7 @@ private:
      * @brief Load KTX/KTX2 texture from memory data. `file` names the file that holds `data`,
      * for GetLevelFile(); empty when no file does.
      */
-    bool LoadWithKTXFromData(std::span<const uint8> data, const std::filesystem::path& file);
+    bool LoadWithKTXFromData(std::span<const uint8> data, const std::filesystem::path& file, bool gpuUpload = true);
 
     /// Loads the KTX2 file in `data`. A container with no Basis payload, no supercompression and no
     /// gaps between its levels puts them in place inside `data`, which becomes the payload with no
@@ -461,7 +464,8 @@ private:
      * The caller destroys the ktx texture. A non-null `file` holds the image data
      * (LoadWithKTXFromOwnedData) and becomes the payload in place when its levels have no gaps.
      */
-    bool PopulateFromKtxTexture(void* ktxTexture2Ptr, const char* sourceName, ByteBuffer* file);
+    bool PopulateFromKtxTexture(void* ktxTexture2Ptr, const char* sourceName, ByteBuffer* file,
+                                bool gpuUpload = true);
 #endif
 
 

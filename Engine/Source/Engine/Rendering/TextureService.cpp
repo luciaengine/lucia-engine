@@ -198,12 +198,21 @@ bool TextureService::Initialize(IDevice* device, MaterialRegistry& materials,
             "bind through classic per-material descriptor sets instead of the global bindless "
             "texture array.");
 
-    // Publish the device's block-compression support to the asset layer:
-    // KTX2/BasisU decode (worker threads) picks its libktx transcode target
-    // from this — BC7 when supported, RGBA32 otherwise (unchanged pipeline).
-    TextureAsset::SetGpuTranscodeTarget(caps.supportsTextureCompressionBC
-                                            ? TextureGpuTranscodeTarget::BC7
-                                            : TextureGpuTranscodeTarget::RGBA32);
+    // Universal textures follow the device's supported upload formats.
+    auto target = TextureGpuTranscodeTarget::RGBA32;
+    const char* targetName = "RGBA8";
+    if (caps.supportsTextureCompressionBC)
+    {
+        target = TextureGpuTranscodeTarget::BC7;
+        targetName = "BC7";
+    }
+    else if (caps.supportsTextureCompressionASTC)
+    {
+        target = TextureGpuTranscodeTarget::ASTC4x4;
+        targetName = "ASTC 4x4";
+    }
+    TextureAsset::SetGpuTranscodeTarget(target);
+    Logger::Log::Info("TextureService: universal texture upload format is {}.", targetName);
 
     return CreateDeviceScopedResources();
 }
@@ -1540,7 +1549,9 @@ static std::optional<Rendering::TextureFormat> ResolveContainerGpuFormat(const R
             return Rendering::TextureFormat::R32G32B32A32_FLOAT;
         return srgb ? Rendering::TextureFormat::RGBA8_SRGB : Rendering::TextureFormat::RGBA8_UNORM;
     }
-    if (!device.GetCapabilities().supportsTextureCompressionBC)
+    const bool astc = texAsset.GetFormat() == GameEngine::TextureFormat::ASTC4x4;
+    const auto& caps = device.GetCapabilities();
+    if (astc ? !caps.supportsTextureCompressionASTC : !caps.supportsTextureCompressionBC)
         return std::nullopt;
     char swz[4];
     if (!texAsset.IsSwizzleBaked() && ResolveTextureSwizzle(path, swz))
@@ -1558,6 +1569,8 @@ static std::optional<Rendering::TextureFormat> ResolveContainerGpuFormat(const R
         return Rendering::TextureFormat::BC5_UNORM;
     case GameEngine::TextureFormat::BC6H:
         return Rendering::TextureFormat::BC6H_UF16;
+    case GameEngine::TextureFormat::ASTC4x4:
+        return srgb ? Rendering::TextureFormat::ASTC_4x4_SRGB : Rendering::TextureFormat::ASTC_4x4_UNORM;
     case GameEngine::TextureFormat::BC7:
     default:
         return srgb ? Rendering::TextureFormat::BC7_SRGB : Rendering::TextureFormat::BC7_UNORM;

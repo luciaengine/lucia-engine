@@ -16,6 +16,7 @@
 
 using GameEngine::Rendering::BytesPerPixel;
 using GameEngine::Rendering::ComputeTightCopyRows;
+using GameEngine::Rendering::IsBlockCompressedFormat;
 using GameEngine::Rendering::TextureFormat;
 using GameEngine::Rendering::TightCopyRows;
 using GameEngine::Rendering::ToString;
@@ -47,6 +48,7 @@ const std::vector<TextureFormat>& AllFormats()
         TextureFormat::R8_UNORM,         TextureFormat::R8G8_UNORM,
         TextureFormat::D32_FLOAT,        TextureFormat::D24_UNORM_S8_UINT,
         TextureFormat::D32_SFLOAT_S8_UINT,
+        TextureFormat::ASTC_4x4_UNORM, TextureFormat::ASTC_4x4_SRGB,
     };
     return kAll;
 }
@@ -75,7 +77,7 @@ TEST(TextureFormatTables, EveryNamedUncompressedFormatHasATexelSize)
     for (TextureFormat f : AllFormats())
     {
         const std::string name = ToString(f);
-        if (name.rfind("BC", 0) == 0)
+        if (IsBlockCompressedFormat(f))
             continue; // block-compressed
         EXPECT_GT(BytesPerPixel(f), 0u)
             << "format " << name << " is named but has no texel size";
@@ -120,6 +122,9 @@ TEST(TextureFormatTables, TightCopyRowsCountRowsOfBlocks)
     const TightCopyRows bc7 = ComputeTightCopyRows(TextureFormat::BC7_UNORM, 5, 3);
     EXPECT_EQ(bc7.RowBytes, 32u); // 2 blocks of 16 bytes
     EXPECT_EQ(bc7.RowCount, 1u);
+    const TightCopyRows astc = ComputeTightCopyRows(TextureFormat::ASTC_4x4_SRGB, 9, 7);
+    EXPECT_EQ(astc.RowBytes, 48u);
+    EXPECT_EQ(astc.RowCount, 2u);
     const TightCopyRows rgba8 = ComputeTightCopyRows(TextureFormat::RGBA8_UNORM, 5, 3);
     EXPECT_EQ(rgba8.RowBytes, 20u);
     EXPECT_EQ(rgba8.RowCount, 3u);
