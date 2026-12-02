@@ -29,10 +29,14 @@ constexpr float SmootherStep(float edge0, float edge1, float x)
 
 // The fractional part, in [0, 1): x - floor(x). Negative inputs wrap upward
 // (Fract(-0.25) is 0.75), as in shading languages.
-inline float Fract(float x) { return x - std::floor(x); }
+inline float Fract(float x)
+{
+    const float fraction = x - std::floor(x);
+    return fraction == 1.0f ? std::nextafter(1.0f, 0.0f) : fraction;
+}
 
-// value wrapped into [0, period): fmod, then a negative remainder moves up by
-// one period (a remainder within rounding of zero can land on period itself).
+// Wrap into [0, period). If a negative remainder rounds up to the finite period,
+// use the closest float below that endpoint.
 // A period of zero or less returns value unchanged.
 inline float Wrap(float value, float period)
 {
@@ -40,7 +44,11 @@ inline float Wrap(float value, float period)
         return value;
     float wrapped = std::fmod(value, period);
     if (wrapped < 0.0f)
+    {
         wrapped += period;
+        if (wrapped == period && std::isfinite(period))
+            return std::nextafter(period, 0.0f);
+    }
     return wrapped;
 }
 
