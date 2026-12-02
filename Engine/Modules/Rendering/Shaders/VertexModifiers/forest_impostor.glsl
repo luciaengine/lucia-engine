@@ -24,7 +24,10 @@ layout(std140, set = 2, binding = 4) uniform ForestCardParameters
     // What the card faces, relative to the render origin: the eye point (w = 1) in a color pass,
     // the unit direction toward the light (w = 0) in a sun cascade.
     vec4 viewer;
-    vec4 distanceGrowth; // x = start in meters; y = maximum fractional enlargement
+    vec4 distanceGrowth; // x = start in meters from growthEye; y = maximum fractional enlargement
+    // The camera eye relative to the render origin, in color and shadow passes, so that a shadow card
+    // grows with the card that the camera sees.
+    vec4 growthEye;
 } forestCard;
 
 const vec2 kForestStripCorners[4] = vec2[4](vec2(0, 0), vec2(1, 0), vec2(0, 1), vec2(1, 1));
@@ -44,7 +47,7 @@ void ModifyVertex(inout VertexOutput outputVertex, inout InstanceData instance)
     if (forestCard.distanceGrowth.y != 0.0)
     {
         const float start = forestCard.distanceGrowth.x;
-        const float distanceToRoot = distance(forestCard.viewer.xyz, root);
+        const float distanceToRoot = distance(forestCard.growthEye.xyz, root);
         scale *= 1.0 + forestCard.distanceGrowth.y * smoothstep(start, start * 3.0, distanceToRoot);
     }
     const float yaw = GE_ForestPlacementYaw(packed);

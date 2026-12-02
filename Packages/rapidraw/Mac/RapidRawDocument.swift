@@ -8,10 +8,37 @@ enum RapidRawError: LocalizedError {
 }
 
 enum RapidRawAdjustment: String, CaseIterable, Identifiable {
-    case exposure, contrast, highlights, shadows, whites, blacks, saturation
+    case exposure, contrast, highlights, shadows, whites, blacks, brightness
+    case temperature, tint, saturation, vibrance, hue
+    case sharpness, clarity, dehaze, structure, lumaNoiseReduction, colorNoiseReduction
+    case vignetteAmount, grainAmount
+
+    static let light: [Self] = [.exposure, .contrast, .highlights, .shadows, .whites, .blacks, .brightness]
+    static let color: [Self] = [.temperature, .tint, .saturation, .vibrance, .hue]
+    static let detail: [Self] = [.sharpness, .clarity, .dehaze, .structure, .lumaNoiseReduction, .colorNoiseReduction]
+    static let effects: [Self] = [.vignetteAmount, .grainAmount]
+
     var id: Self { self }
-    var range: ClosedRange<Double> { self == .exposure ? -5...5 : -100...100 }
-    var step: Double { self == .exposure ? 0.01 : 1 }
+    var title: String {
+        switch self {
+        case .lumaNoiseReduction: "Luma Noise"
+        case .colorNoiseReduction: "Color Noise"
+        case .vignetteAmount: "Vignette"
+        case .grainAmount: "Grain"
+        default: rawValue.capitalized
+        }
+    }
+
+    var range: ClosedRange<Double> {
+        switch self {
+        case .exposure, .brightness: -5...5
+        case .hue: -180...180
+        case .grainAmount, .lumaNoiseReduction, .colorNoiseReduction: 0...100
+        default: -100...100
+        }
+    }
+
+    var step: Double { self == .exposure || self == .brightness ? 0.01 : 1 }
 }
 
 struct RapidRawDocument {
@@ -55,6 +82,15 @@ struct RapidRawDocument {
 
     var dirty: Bool {
         !NSDictionary(dictionary: adjustments).isEqual(to: metadata["adjustments"] as? [String: Any] ?? [:])
+    }
+
+    static func photos(in folder: URL) throws -> [URL] {
+        let files = try FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
+        return files.filter {
+            extensions.contains($0.pathExtension.lowercased()) &&
+                (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 
     mutating func save() throws {

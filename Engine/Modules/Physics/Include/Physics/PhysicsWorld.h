@@ -44,16 +44,14 @@ public:
     void DestroyShape(ShapeHandle shape);
     bool IsShapeValid(ShapeHandle shape) const;
 
-    // In-place heightfield region update; see IPhysicsBackend for contract.
+    // Updates a region of the sample grid of the heightfield that `body` has as its shape. See IPhysicsBackend.
     // Returns false when the backend cannot update in place — caller falls
     // back to the destroy+recreate path.
     bool UpdateHeightFieldRegion(BodyHandle body, ShapeHandle shape,
                                  const float32* allSamples, uint32 gridN,
                                  uint32 x, uint32 z,
-                                 uint32 sizeX, uint32 sizeZ);
-
-    /// Replaces the apron of a built heightfield (HeightFieldShapeDef::Apron). Not during a step.
-    void SetHeightFieldApron(BodyHandle body, ShapeHandle shape, std::span<const float32> apron);
+                                 uint32 sizeX, uint32 sizeZ,
+                                 std::span<const float32> apron);
 
     // Wake all dynamic bodies whose broadphase AABB intersects the box.
     // Required after any heightfield geometry change so sleeping bodies

@@ -1685,9 +1685,9 @@ protected:
 public:
     // Owned per-element retained Yoga state (Stage 7 step 8). Allocated on
     // first BuildYogaRecursive visit; destroyed in ~UIElement when the
-    // owning element dies. Declared BEFORE m_Children so that children
-    // destruct first and detach their YGNodes from this element's YGNode
-    // before the parent's YGNode is freed by ~RetainedYogaNode.
+    // owning element dies. ~UIElement releases its Yoga children in one pass
+    // before m_Children destructs. Declared BEFORE m_Children so that the
+    // children destruct before the parent's YGNode is freed by ~RetainedYogaNode.
     //
     // Forward-declared so this header doesn't depend on UIManager.h. The
     // unique_ptr's destructor instantiates in UIElement.cpp (which does

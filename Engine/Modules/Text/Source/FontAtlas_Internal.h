@@ -164,12 +164,15 @@ struct ShapingOutput
     std::vector<uint32_t> clusterStart;
     std::vector<uint32_t> clusterEnd;
     std::vector<bool> clusterRTL;
+    // Per glyph, HarfBuzz paths only: text split before the glyph's cluster can shape differently.
+    std::vector<bool> unsafeToBreak;
 
     void Clear()
     {
         clusterStart.clear();
         clusterEnd.clear();
         clusterRTL.clear();
+        unsafeToBreak.clear();
         glyphIds.clear();
         baseXAdv.clear();
         xAdv.clear();

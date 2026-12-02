@@ -27,6 +27,7 @@
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Materials/MaterialBuildService.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Tests/ScopedEnvVar.h"
 #include "StagedTestPaths.h"
@@ -37,6 +38,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -523,7 +525,8 @@ TEST_F(ForestPlacementDrawTest, FinishKeepsTheNearOwnersOfASubmittedFrameAndDrop
 }
 
 Rendering::ViewId AddForestStandView(Engine::Renderer::RenderServices& services, double x,
-                                     uint64 world, Rendering::RenderLayerMask layers)
+                                     uint64 world, Rendering::RenderLayerMask layers,
+                                     Rendering::ViewPurpose purpose = Rendering::ViewPurpose::Game)
 {
     using namespace Engine::Renderer;
     using namespace Mathematics;
@@ -534,7 +537,7 @@ Rendering::ViewId AddForestStandView(Engine::Renderer::RenderServices& services,
     SetCameraEye(camera, {x, 8.0, 511'999'990.0});
     const auto cameraId = services.Views().AllocateCamera("ForestStandCamera");
     services.Views().SetCameraData(cameraId, camera, {});
-    const auto view = services.Views().AllocateView("ForestStandView", cameraId);
+    const auto view = services.Views().AllocateView("ForestStandView", cameraId, purpose);
     services.Views().SetViewWorldId(view, world);
     services.Views().SetViewRenderLayerMask(view, layers);
     return view;
@@ -848,6 +851,61 @@ TEST_F(ForestPlacementDrawTest, TheColorCardViewerIsTheEyePoint)
     EXPECT_EQ(viewer.w, 1.0f);
 }
 
+TEST_F(ForestPlacementDrawTest, SplatParametersMatchTheForestCardBlockOfTheSplatShader)
+{
+    using Engine::Renderer::ForestSplatParameters;
+    MaterialDocument splats{};
+    splats.materialName = "ForestSplatProbe";
+    splats.lightingModel = "StandardPBR";
+    splats.surfaceShader = "Surfaces/forest_splat.glsl";
+    splats.vertexModifier = "VertexModifiers/forest_splats.glsl";
+    splats.customVertexShader = true;
+    splats.alphaMode = MaterialAlphaMode::Mask;
+    const auto shaders = TestPaths::StagedRenderingShadersDir();
+    Rendering::MaterialBuildContext context{};
+    context.AdapterShaderDir = shaders;
+    context.IncludeDirs = {shaders};
+    context.CacheRoot = m_Scratch.Path() / "shader-cache";
+    const auto result = Rendering::BuildMaterialToShaderPackage(splats, m_Scratch.Path() / "ForestSplatProbe.material",
+        "ForestSplatProbe", context, Rendering::ShaderSourceKind::SpirV, Rendering::MaterialKeyword::ForwardPlus);
+    if (std::ranges::any_of(result.errors, [](const std::string& error)
+                            { return error.find("shaderc is not available") != std::string::npos; }))
+        GTEST_SKIP() << "shaderc not built into this target";
+    for (const auto& error : result.errors)
+        ADD_FAILURE() << error;
+    ASSERT_TRUE(result.success);
+    ASSERT_NE(result.package, nullptr);
+
+    // EmitForestSplatDraw uploads ForestSplatParameters as forestCard (set 2, binding 4).
+    const auto& sets = result.package->meta.Sets;
+    const auto set = std::ranges::find(sets, 2u, &Rendering::DescriptorSetMeta::Set);
+    ASSERT_NE(set, sets.end());
+    const auto binding = std::ranges::find(set->Bindings, 4u, &Rendering::DescriptorBindingMeta::Binding);
+    ASSERT_NE(binding, set->Bindings.end());
+    ASSERT_TRUE(binding->Block);
+    EXPECT_EQ(binding->Block->Size, sizeof(ForestSplatParameters));
+    struct Field
+    {
+        std::string Name;
+        size_t Offset;
+        size_t Size;
+    };
+    const std::array<Field, 3> fields{{
+        {"grid", offsetof(ForestSplatParameters, Grid), sizeof(ForestSplatParameters::Grid)},
+        {"wind", offsetof(ForestSplatParameters, Wind), sizeof(ForestSplatParameters::Wind)},
+        {"material", offsetof(ForestSplatParameters, Material), sizeof(ForestSplatParameters::Material)},
+    }};
+    const auto& members = binding->Block->Members;
+    ASSERT_EQ(members.size(), fields.size());
+    for (const auto& field : fields)
+    {
+        const auto member = std::ranges::find(members, field.Name, &Rendering::Member::Name);
+        ASSERT_NE(member, members.end()) << field.Name;
+        EXPECT_EQ(member->Offset, field.Offset) << field.Name;
+        EXPECT_EQ(member->Size, field.Size) << field.Name;
+    }
+}
+
 TEST_F(ForestPlacementDrawTest, BuildsPackedGpuPagesInTheCamerasRenderOrigin)
 {
     using namespace Engine::Renderer;
@@ -1029,14 +1087,16 @@ protected:
         return {.Device = m_Device.get(), .Services = &m_Services, .ViewId = view, .Frame = &graph};
     }
 
-    // The cascade draws that one frame of the casters gave a view, and the viewer of the first card in
-    // cascade 1.
+    // The cascade draws that one frame of the casters gave a view, and the viewer, distance growth and
+    // growth eye of the first card in cascade 1.
     struct CasterFrame
     {
         size_t Cascade0 = 0;
         size_t Cascade1 = 0;
         bool Indirect = false;
         std::optional<Mathematics::Vector4> Viewer;
+        Mathematics::Vector4 DistanceGrowth;
+        Mathematics::Vector4 GrowthEye;
         std::vector<Engine::Renderer::DrawSubCommand> Overview;
     };
 
@@ -1059,11 +1119,17 @@ protected:
             for (const auto& buffer : card.Bindings.Buffers)
                 if (buffer.Name == HashStringId("forestCard"))
                 {
-                    // forestCard: atlas, wind, material, then the viewer at byte 48.
+                    // forestCard: atlas, wind, material, then the viewer at byte 48, the distance growth
+                    // at byte 64 and the growth eye at byte 80.
                     const auto* bytes = static_cast<const std::byte*>(m_Device->MapBuffer(buffer.Buffer));
                     Mathematics::Vector4 viewer{};
                     if (bytes)
                         std::memcpy(viewer.v, bytes + buffer.Offset + 48, sizeof(viewer.v));
+                    if (bytes && buffer.Range >= 96)
+                    {
+                        std::memcpy(result.DistanceGrowth.v, bytes + buffer.Offset + 64, sizeof(viewer.v));
+                        std::memcpy(result.GrowthEye.v, bytes + buffer.Offset + 80, sizeof(viewer.v));
+                    }
                     result.Viewer = viewer;
                 }
         }
@@ -1499,6 +1565,75 @@ TEST_F(ForestPlacementSessionDeviceTest, TheCastersDrawLightFacingCardsIntoTheCa
     const auto off = EmitCasters(frame, view, cascades);
     EXPECT_EQ(off.Cascade0, 0u);
     EXPECT_EQ(off.Cascade1, 0u);
+}
+
+TEST_F(ForestPlacementSessionDeviceTest, FullRangeShadowCardsGrowLikeTheColorCardsOfTheCamera)
+{
+    using namespace Engine::Renderer;
+    ConfigureMaterialBuildContext();
+    const auto layers = Rendering::RenderLayerMask::Default();
+    const auto view = AddForestStandView(m_Services, 512'000'054.0, kWorld, layers, Rendering::ViewPurpose::EditorScene);
+    const auto casters = RegisterForestShadowCasters(m_Services, kWorld, layers, m_Session);
+    ASSERT_TRUE(casters);
+    ForestImpostorCard card{};
+    card.Material = RegisterCardMaterial();
+    ASSERT_FALSE(card.Material.IsNull());
+    card.Bounds = {0.0f, 5.0f, 0.0f, 2.0f};
+    // The detail distance control at its range end draws every placement as a card, 125 % in size at range.
+    ForestStageControls controls{};
+    controls.DistantShadows = false;
+    controls.DetailDistancePercent = kForestRangeEnd;
+    controls.ImpostorSizePercent = 125.0f;
+    m_Feature->SetStageControls(controls);
+
+    const auto* camera = m_Services.Views().FindCameraData(m_Services.Views().FindViewDesc(view)->cameraId);
+    ASSERT_NE(camera, nullptr);
+    DepthEmitCascades cascades{};
+    cascades.RenderOriginSector = CameraRenderOriginSector(*camera);
+    cascades.TowardLight = {0.0f, 1.0f, 0.0f};
+    cascades.Count = 2;
+    for (auto& cascade : cascades.Cascades)
+        cascade.CasterPlanes.fill({0.0f, 0.0f, 0.0f, 1.0f});
+    cascades.Cascades[0].CasterPlanes[0] = {0.0f, 0.0f, 0.0f, -1.0f};
+
+    EmitCasters(1, view, cascades);
+    m_Feature->PublishCard(kWorld, m_Model, card);
+    EmitCasters(2, view, cascades);
+    ASSERT_EQ(m_Session->Plan.Reads.size(), 1u);
+    const auto ticket = m_Session->Plan.Reads.front();
+    ASSERT_TRUE(m_Runtime->CompleteRead(ticket, kSecondPage));
+    ASSERT_TRUE(m_Runtime->CompleteUpload(ticket, ForestUploadResult::Published));
+    // The engine job system reads the archive into ArchiveCards; this fixture runs no engine, so a stand-in
+    // buffer marks the archive as uploaded. The resident casters do not read it.
+    m_Session->ArchiveCards = m_Device->CreateBuffer({.size = 16,
+        .usage = static_cast<uint32>(Rendering::BufferUsage::Storage),
+        .memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal, .debugName = "Test.ArchiveCards"});
+    ASSERT_TRUE(m_Session->ArchiveCards.IsValid());
+    CasterFrame drawn{};
+    uint64 frame = 3;
+    for (constexpr uint64 kLastFrame = 200; frame < kLastFrame && drawn.Cascade1 == 0; ++frame)
+        drawn = EmitCasters(frame, view, cascades);
+    ASSERT_EQ(drawn.Cascade1, 1u);
+    ASSERT_TRUE(drawn.Viewer);
+    EXPECT_EQ(drawn.Viewer->w, 0.0f) << "a cascade card faces a direction";
+
+    // The shadow card grows from the eye that the color card faces (ForestCardEyeViewer), not from the
+    // light direction. The color cards start to grow at the full-range detail distance (100 m at 150 %)
+    // and have 125 % of their size from three times that distance: the bound radius of 12 m holds a card
+    // that reaches 7.83 m from its root, grown by 25 %.
+    const auto eye = ForestCardEyeViewer(*camera);
+    EXPECT_EQ(drawn.GrowthEye.x, eye.x);
+    EXPECT_EQ(drawn.GrowthEye.y, eye.y);
+    EXPECT_EQ(drawn.GrowthEye.z, eye.z);
+    EXPECT_FLOAT_EQ(drawn.DistanceGrowth.x, 150.0f);
+    EXPECT_FLOAT_EQ(drawn.DistanceGrowth.y, 0.25f);
+
+    // At 100 % the cards keep their size at every distance.
+    controls.ImpostorSizePercent = 100.0f;
+    m_Feature->SetStageControls(controls);
+    const auto unscaled = EmitCasters(frame, view, cascades);
+    ASSERT_EQ(unscaled.Cascade1, 1u);
+    EXPECT_EQ(unscaled.DistanceGrowth.y, 0.0f);
 }
 
 } // namespace

@@ -243,6 +243,11 @@ class WebViewWeb final : public IWebView
 
 } // namespace
 
+bool IsWebViewAvailable()
+{
+    return true;
+}
+
 std::unique_ptr<IWebView> CreateWebView(Window* /*parentWindow*/, const std::filesystem::path& /*userDataFolder*/)
 {
     return std::make_unique<WebViewWeb>(NextWebViewId());

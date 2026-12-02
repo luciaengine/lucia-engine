@@ -138,6 +138,10 @@ public:
     virtual void RunBundledScript(const std::string&, std::function<void(std::string)> done) { done({}); }
 };
 
+/// Whether the current platform has the runtime needed to host an embedded browser.
+/// Called on the window thread after the window backend has been initialized.
+bool IsWebViewAvailable();
+
 // Factory function to create a platform-specific web view
 // parentWindow: The GLFW window that will host the web view
 // userDataFolder: a per-user folder the process can write, where the view keeps its profile

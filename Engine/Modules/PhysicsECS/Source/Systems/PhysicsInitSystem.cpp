@@ -408,12 +408,12 @@ void PhysicsInitSystem::Update(ECS::World& world, float32 deltaTime)
                                                         static_cast<uint32>(hfData.regionMinX),
                                                         static_cast<uint32>(hfData.regionMinZ),
                                                         static_cast<uint32>(hfData.regionMaxX - hfData.regionMinX),
-                                                        static_cast<uint32>(hfData.regionMaxZ - hfData.regionMinZ));
+                                                        static_cast<uint32>(hfData.regionMaxZ - hfData.regionMinZ),
+                                                        hfData.apron);
                         if (inPlaceEligible && !inPlaceApplied)
                             shape.inPlaceFailedVersion = hfData.version;
                         if (inPlaceApplied)
                         {
-                            pw->SetHeightFieldApron(body.body, body.shape, hfData.apron);
                             shape.lastBuiltVersion = hfData.version;
                             shape.lastSeenVersion = hfData.version;
                             shape.rebuildWaitSeconds = 0.0f;

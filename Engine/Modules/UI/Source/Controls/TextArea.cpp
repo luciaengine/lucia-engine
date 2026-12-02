@@ -129,6 +129,20 @@ static const ScrollView* FindScrollingAncestor(const UIElement* element)
 
 static constexpr uint64_t kFnv1aPrime = 0x100000001B3ull;
 
+// Length of the common prefix of `a` and `b`. Equal blocks compare with memcmp, which is
+// vectorized; a byte loop over a whole document costs more than the edit it serves.
+static size_t CommonPrefixLength(std::string_view a, std::string_view b)
+{
+    constexpr size_t kBlockBytes = 256;
+    const size_t common = std::min(a.size(), b.size());
+    size_t offset = 0;
+    while (offset + kBlockBytes <= common && std::memcmp(a.data() + offset, b.data() + offset, kBlockBytes) == 0)
+        offset += kBlockBytes;
+    while (offset < common && a[offset] == b[offset])
+        ++offset;
+    return offset;
+}
+
 static uint64_t HashMix(uint64_t h, uint64_t v)
 {
     h ^= v;
@@ -187,8 +201,7 @@ struct TextArea::TextRenderCache {
         const uint64_t shapingKey = TextLayout::ShapingContextKey(text);
         size_t keptLines = 0;
         if (key == StyleKey && shapingKey == ShapingKey && !Breaks.empty()) {
-            const auto difference = std::mismatch(CachedText.begin(), CachedText.end(), text.begin(), text.end());
-            const size_t changedByte = static_cast<size_t>(difference.first - CachedText.begin());
+            const size_t changedByte = CommonPrefixLength(CachedText, text);
             const auto affected = std::lower_bound(Breaks.begin(), Breaks.end(), changedByte,
                 [](const LineBreakInfo& line, size_t byte) { return line.ByteEnd < byte; });
             keptLines = static_cast<size_t>(affected - Breaks.begin());
