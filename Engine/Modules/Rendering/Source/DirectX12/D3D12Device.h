@@ -246,9 +246,6 @@ class D3D12Device : public IDevice
 
     // Resource management
     std::unique_ptr<ResourceManager> m_ResourceManager;
-
-    // Config: allow gating bindless support even if the device supports it
-    bool m_ForceDisableBindlessResources = false;
 };
 
 /**
