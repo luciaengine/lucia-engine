@@ -20,11 +20,21 @@
 namespace GameEngine
 {
 
+namespace
+{
+bool IsListedArchetype(const ECS::Archetype& archetype)
+{
+    const auto& signature = archetype.GetSignature();
+    return !signature.Contains(ECS::GetComponentTypeId<ECS::PendingActivation>()) &&
+           !signature.Contains(ECS::GetComponentTypeId<Components::PhysicsWorldSettingsComponent>()) &&
+           !signature.Contains(ECS::GetComponentTypeId<Components::RuntimeOnlyEntity>());
+}
+}
+
 bool HierarchyDataProvider::IsListed(const World& world, const EntityHandle& e)
 {
-    return !world.HasComponent<ECS::PendingActivation>(e) &&
-           !world.HasComponent<Components::PhysicsWorldSettingsComponent>(e) &&
-           !world.HasComponent<Components::RuntimeOnlyEntity>(e);
+    const auto* archetype = world.GetEntityArchetype(e);
+    return !archetype || IsListedArchetype(*archetype);
 }
 
 HierarchyDataProvider::EntityHandle HierarchyDataProvider::ListedSelfOrAncestor(const World& world, EntityHandle e)
@@ -94,18 +104,33 @@ void HierarchyDataProvider::Rebuild()
     // defensive de-duplication when components are added/removed immediately.
     m_World->GetAliveEntitiesSnapshot(m_SnapshotScratch);
 
-    m_SnapshotScratch.erase(
-        std::remove_if(m_SnapshotScratch.begin(), m_SnapshotScratch.end(), [this](const EntityHandle& e)
-                       { return !IsListed(*m_World, e); }),
-        m_SnapshotScratch.end());
+    // Hidden components are a property of the archetype, so inspect its signature once.
+    // Keep the canonical snapshot order, including live entities without components.
+    FastHashSet<EntityHandle, ECS::EntityHandleHash> hidden;
+    bool hasParents = false;
+    const auto parentType = ECS::GetComponentTypeId<Parent>();
+    for (const auto* archetype : m_World->GetAllArchetypes())
+    {
+        if (!archetype || archetype->GetEntityCount() == 0)
+            continue;
+        if (IsListedArchetype(*archetype))
+            hasParents |= archetype->GetSignature().Contains(parentType);
+        else
+        {
+            for (const auto entity : archetype->CollectEntities())
+                hidden.insert(entity);
+        }
+    }
 
     m_Roots.reserve(m_SnapshotScratch.size());
     m_EntityParentKey.reserve(m_SnapshotScratch.size());
     for (const EntityHandle entity : m_SnapshotScratch)
     {
+        if (hidden.contains(entity))
+            continue;
         TreeId parentKey = kRootId;
-        const auto* parent = m_World->GetComponent<Parent>(entity);
-        if (parent && m_World->IsValid(parent->Entity) && IsListed(*m_World, parent->Entity))
+        const auto* parent = hasParents ? m_World->GetComponent<Parent>(entity) : nullptr;
+        if (parent && m_World->IsValid(parent->Entity) && !hidden.contains(parent->Entity))
         {
             parentKey = Encode(parent->Entity);
             m_Children[static_cast<uint32_t>(parentKey)].push_back(entity);
@@ -318,7 +343,7 @@ void HierarchyDataProvider::DebugVerifyAgainstRebuild()
     std::vector<EntityHandle> incRoots = m_Roots;
     std::unordered_map<uint32_t, std::vector<EntityHandle>> incChildren = m_Children;
     std::unordered_map<TreeId, std::string> incLabels = m_Labels;
-    std::unordered_map<uint32_t, TreeId> incParentKey = m_EntityParentKey;
+    auto incParentKey = m_EntityParentKey;
 
     Rebuild(); // authoritative; overwrites members
 
