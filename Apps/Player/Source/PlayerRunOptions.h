@@ -3,8 +3,8 @@
 #include "Audio/AudioTypes.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
-#include <string>
 
 namespace GameEngine
 {
@@ -20,12 +20,17 @@ struct PlayerRunOptions
     uint64_t QuitAfterFrames = 0;
     /// --silent-audio, else GE_AUDIO_OUTPUT: where the game's audio goes.
     Audio::AudioOutput AudioOutput = Audio::AudioOutput::Device;
+    std::filesystem::path ConfigPath;
+    std::filesystem::path AssetRoot;
+    std::filesystem::path ScreenshotPath;
+    std::filesystem::path MoviePath;
     /// --benchmark: the benchmark plan to run; empty for a normal run.
-    std::string BenchmarkPlanPath;
+    std::filesystem::path BenchmarkPlanPath;
     /// --benchmark-output: where the benchmark run writes its result.
-    std::string BenchmarkOutputPath;
+    std::filesystem::path BenchmarkOutputPath;
 };
 
+/// Relative file arguments resolve against the launch directory.
 /// Parses --headless, --fixed-fps, --quit-after, --silent-audio, --benchmark and --benchmark-output.
 /// Nullopt, with the reason and its fix logged, when the command line is refused: a --quit-after
 /// that is not a non-negative frame count; --benchmark without both paths, with --headless or with
@@ -39,7 +44,11 @@ struct PlayerRunOptions
 /// unset); --silent-audio wins over it. A value that is neither "silent" nor "device"
 /// is logged and ignored, leaving the device output.
 std::optional<PlayerRunOptions> ParsePlayerRunOptions(int argc, const char* const* argv,
-                                                      const char* audioOutputEnvironment);
+                                                      const char* audioOutputEnvironment,
+                                                      const std::filesystem::path& launchDirectory);
+
+/// Positive GE_SCREENSHOT_WARMUP_FRAMES value, or the default capture warmup.
+uint32_t PlayerScreenshotWarmupFrames(const char* text);
 
 /// The whole of `text` as a finite decimal number; false for empty, partial or trailing text.
 bool TryParsePlayerDouble(const char* text, double& out);

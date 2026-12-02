@@ -47,37 +47,14 @@
 
 namespace {
 
-// A --benchmark run whose plan is refused or whose result is not written.
-constexpr int kBenchmarkFailedExitCode = 3;
+// A refused benchmark plan or an incomplete benchmark or screenshot capture.
+constexpr int kCaptureFailedExitCode = 3;
 
 // The directory the build stages game.config and Assets/ in: the executable's directory, or
 // Contents/Resources inside a macOS app bundle.
 std::filesystem::path StagedContentRoot()
 {
     return GameEngine::ApplicationPaths::InstallContentRootFor(GameEngine::ApplicationPaths::GetExecutableDirectory());
-}
-
-// Parse --config <path> from command line. Returns path to game.config.
-std::filesystem::path ParseConfigPath(int argc, char** argv)
-{
-    for (int i = 1; i < argc - 1; ++i)
-    {
-        if (std::string(argv[i]) == "--config")
-            return std::filesystem::path(argv[i + 1]);
-    }
-    // Default: the game.config the build staged.
-    return StagedContentRoot() / "game.config";
-}
-
-// Parse --asset-root <path> from command line; nullopt when it is not given.
-std::optional<std::filesystem::path> ParseAssetRoot(int argc, char** argv)
-{
-    for (int i = 1; i < argc - 1; ++i)
-    {
-        if (std::string(argv[i]) == "--asset-root")
-            return std::filesystem::path(argv[i + 1]);
-    }
-    return std::nullopt;
 }
 
 void ApplyWindowModeOverrides(int argc, char** argv, GameEngine::GameConfig& cfg)
@@ -135,7 +112,7 @@ void ApplyWindowModeOverrides(int argc, char** argv, GameEngine::GameConfig& cfg
 }
 
 #if GE_PLAYER_MOVIE_RECORDER
-std::optional<GameEngine::Video::VideoWriterOptions> ParseMovieOptions(int argc, char** argv)
+std::optional<GameEngine::Video::VideoWriterOptions> ParseMovieOptions(int argc, char** argv, const std::filesystem::path& path)
 {
     GameEngine::Video::VideoWriterOptions options{};
     options.recordAudio = true;
@@ -145,22 +122,14 @@ std::optional<GameEngine::Video::VideoWriterOptions> ParseMovieOptions(int argc,
     // fresh install's first recording fails. --require-hardware-encoder opts
     // back into the strict behavior.
     options.requireHardwareAcceleration = false;
-    bool hasMoviePath = false;
+    if (path.empty())
+        return std::nullopt;
+    options.path = path.string();
 
     for (int i = 1; i < argc; ++i)
     {
         const std::string arg(argv[i]);
-        if (arg == "--write-movie")
-        {
-            if (i + 1 >= argc)
-            {
-                Logger::Log::Error("Player: --write-movie requires an output path");
-                continue;
-            }
-            options.path = argv[++i];
-            hasMoviePath = true;
-        }
-        else if (arg == "--movie-fps" || arg == "--fixed-fps")
+        if (arg == "--movie-fps" || arg == "--fixed-fps")
         {
             double fps = 0.0;
             if (i + 1 < argc && GameEngine::TryParsePlayerFrameRate(argv[++i], fps))
@@ -270,8 +239,6 @@ std::optional<GameEngine::Video::VideoWriterOptions> ParseMovieOptions(int argc,
         }
     }
 
-    if (!hasMoviePath)
-        return std::nullopt;
     return options;
 }
 #endif // GE_PLAYER_MOVIE_RECORDER
@@ -314,29 +281,28 @@ static int PlayerMainImpl(int argc, char** argv)
     Logger::DeferredSink& heldLogRecords = GameEngine::StartPlayerLog();
 #endif
 
-    // Capture the LAUNCH working directory before it is rewritten below:
-    // relative --config/--asset-root arguments mean "relative to where the
-    // user ran the command", not to the exe dir the process pins itself to.
-    std::error_code launchCwdEc;
-    const std::filesystem::path launchCwd = std::filesystem::current_path(launchCwdEc);
-
-    // Ensure working directory matches executable for asset resolution.
+    std::error_code cwdError;
+    const auto launchDirectory = std::filesystem::current_path(cwdError);
+    const auto runOptions = GameEngine::ParsePlayerRunOptions(argc, argv, std::getenv("GE_AUDIO_OUTPUT"), launchDirectory);
+    if (cwdError || !runOptions)
+    {
+        if (cwdError)
+            Logger::Log::Error("Player: cannot determine the launch directory: {}", cwdError.message());
+#if LOGGER_ENABLE_FILE_LOGGING
+        GameEngine::OpenPlayerLogFile(heldLogRecords, GameEngine::StandardPaths::UserLogsRoot(GameEngine::GameConfig{}.gameName));
+#endif
+        return 1;
+    }
     GameEngine::ApplicationPaths::EnsureWorkingDirectoryMatchesExecutable();
-
-    // Load game config. A user-passed --config that does not exist is a hard
-    // error — silently falling back to defaults ("My Game", no scene) renders
-    // a black window with no explanation.
-    std::filesystem::path configPath = ParseConfigPath(argc, argv);
-    const bool configFromArgs = configPath != StagedContentRoot() / "game.config";
-    if (configPath.is_relative() && !launchCwdEc)
-        configPath = launchCwd / configPath;
+    const auto configPath = runOptions->ConfigPath.empty() ? StagedContentRoot() / "game.config" : runOptions->ConfigPath;
     GameEngine::GameConfig gameConfig = GameEngine::LoadGameConfig(configPath);
 #if LOGGER_ENABLE_FILE_LOGGING
     GameEngine::OpenPlayerLogFile(heldLogRecords, GameEngine::StandardPaths::UserLogsRoot(gameConfig.gameName));
 #endif
-    if (configFromArgs && !std::filesystem::exists(configPath))
+    std::error_code configError;
+    if (!runOptions->ConfigPath.empty() && !std::filesystem::is_regular_file(configPath, configError))
     {
-        Logger::Log::Error("Player: --config '{}' not found", configPath.string());
+        Logger::Log::Error("Player: --config '{}' must name a game configuration file", configPath.string());
         return 1;
     }
     ApplyWindowModeOverrides(argc, argv, gameConfig);
@@ -350,13 +316,6 @@ static int PlayerMainImpl(int argc, char** argv)
     gameConfig.hdrMode = hdrOptions.Mode;
     gameConfig.hdrSwapchainBitDepth = hdrOptions.BitDepth;
     const bool allowRuntimeHdrToggle = hdrOptions.AllowRuntimeToggle;
-
-    // --headless: no window, render device, audio device or input device; the
-    // project's scene, scripts and systems run on a fixed step paced to real time.
-    const std::optional<GameEngine::PlayerRunOptions> runOptions =
-        GameEngine::ParsePlayerRunOptions(argc, argv, std::getenv("GE_AUDIO_OUTPUT"));
-    if (!runOptions)
-        return 1;
 
     // The standalone Player is a runtime, not a dev tool: it should never spawn
     // the resident CompileServerHost (a hot-reload/incremental-compile helper that
@@ -381,18 +340,11 @@ static int PlayerMainImpl(int argc, char** argv)
     // Resolve the asset root to an absolute path. A relative value from the
     // command line resolves against the LAUNCH cwd (where the user ran the
     // command); without one, the root is the Assets/ the build staged.
-    std::filesystem::path assetRoot = GameEngine::ApplicationPaths::GetInstallAssetsRoot();
-    const std::optional<std::filesystem::path> cliAssetRoot = ParseAssetRoot(argc, argv);
-    if (cliAssetRoot)
-    {
-        assetRoot = *cliAssetRoot;
-        if (assetRoot.is_relative() && !launchCwdEc)
-            assetRoot = launchCwd / assetRoot;
-    }
+    auto assetRoot = runOptions->AssetRoot.empty() ? GameEngine::ApplicationPaths::GetInstallAssetsRoot() : runOptions->AssetRoot;
     assetRoot = GameEngine::AssetPaths::NormalizeMountRoot(assetRoot);
     appConfig.AssetDirectory = assetRoot.string();
 
-    if (cliAssetRoot)
+    if (!runOptions->AssetRoot.empty())
     {
         const auto projectDb = assetRoot.parent_path() / GameEngine::kDefaultAssetDatabaseFile;
         std::error_code dbEc;
@@ -415,7 +367,7 @@ static int PlayerMainImpl(int argc, char** argv)
     }
 
 #if GE_PLAYER_MOVIE_RECORDER
-    auto movieOptions = ParseMovieOptions(argc, argv);
+    auto movieOptions = ParseMovieOptions(argc, argv, runOptions->MoviePath);
     if (movieOptions)
     {
         constexpr GameEngine::uint32 kMaxMovieWindowWidth = 1920;
@@ -444,15 +396,10 @@ static int PlayerMainImpl(int argc, char** argv)
         }
     }
 #else
-    for (int i = 1; i < argc; ++i)
+    if (!runOptions->MoviePath.empty())
     {
-        if (std::string(argv[i]) == "--write-movie")
-        {
-            Logger::Log::Error(
-                "Player: movie recording is not compiled into this build "
-                "(reconfigure with -DPLAYER_MOVIE_RECORDER=ON)");
-            return 1;
-        }
+        Logger::Log::Error("Player: movie recording needs a build with PLAYER_MOVIE_RECORDER enabled");
+        return 1;
     }
 #endif
 
@@ -526,17 +473,6 @@ static int PlayerMainImpl(int argc, char** argv)
     }
 #endif
 
-    // --screenshot <path>: one-shot FinalColor readback -> PNG -> exit (unattended verification).
-    std::string screenshotPath;
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::string(argv[i]) == "--screenshot")
-        {
-            screenshotPath = argv[i + 1];
-            break;
-        }
-    }
-
     // Create and run the player application. Managed GameSystems tick through
     // ManagedSystemBridge in BOTH script modes (NativeAOT and CoreCLR packaged);
     // the Player has no PlayModeDriver to do it.
@@ -546,13 +482,13 @@ static int PlayerMainImpl(int argc, char** argv)
 #if GE_PLAYER_MOVIE_RECORDER
         movieOptions,
 #endif
-        runOptions->QuitAfterFrames, allowRuntimeHdrToggle, screenshotPath);
+        runOptions->QuitAfterFrames, allowRuntimeHdrToggle, runOptions->ScreenshotPath.string());
     if (!runOptions->BenchmarkPlanPath.empty())
     {
         std::optional<GameEngine::PlayerBenchmarkPlan> plan =
             GameEngine::LoadPlayerBenchmarkPlan(runOptions->BenchmarkPlanPath);
         if (!plan)
-            return kBenchmarkFailedExitCode;
+            return kCaptureFailedExitCode;
         app.SetBenchmark(
             std::make_unique<GameEngine::PlayerBenchmark>(std::move(*plan), runOptions->BenchmarkOutputPath));
     }
@@ -573,8 +509,8 @@ static int PlayerMainImpl(int argc, char** argv)
         }
         const int exitCode = app.Run();
         app.Shutdown();
-        if (exitCode == 0 && !app.BenchmarkSucceeded())
-            return kBenchmarkFailedExitCode;
+        if (exitCode == 0 && !app.CaptureSucceeded())
+            return kCaptureFailedExitCode;
         return exitCode;
     }
     catch (const std::exception& e)
