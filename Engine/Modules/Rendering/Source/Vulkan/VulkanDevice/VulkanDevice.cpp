@@ -16655,6 +16655,12 @@ void VulkanDevice::SetVkObjectName(VkObjectType objectType, uint64_t objectHandl
 {
     if (!m_SetVkObjectNameFn || !name || name[0] == '\0' || objectHandle == 0)
         return;
+#if defined(__ANDROID__)
+    // The Android Vulkan loader owns the swapchain and the surface. The driver gets a handle
+    // that is not one of its objects, and a driver that stores the name there corrupts the heap.
+    if (objectType == VK_OBJECT_TYPE_SWAPCHAIN_KHR || objectType == VK_OBJECT_TYPE_SURFACE_KHR)
+        return;
+#endif
     VkDebugUtilsObjectNameInfoEXT info{};
     info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
     info.objectType = objectType;
