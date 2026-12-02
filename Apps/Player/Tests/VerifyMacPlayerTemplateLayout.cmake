@@ -63,8 +63,12 @@ if(leftovers)
     message(FATAL_ERROR "The SDK Player.app template still carries render pipelines (every export would ship them): ${leftovers}")
 endif()
 
+# A notice folder holds the source a license requires an export to ship.
 set(development_files "")
 foreach(entry IN LISTS template_entries)
+    if(entry MATCHES "^Contents/Resources/ThirdPartyNotices/")
+        continue()
+    endif()
     get_filename_component(name "${entry}" NAME)
     if(entry STREQUAL "Contents/MacOS/Packages" OR name STREQUAL "EnginePackageAuthoringRoot.txt" OR
        name MATCHES "\\.Editor\\.(so|dylib)$" OR name MATCHES "\\.(c|cc|cpp|cxx|mm|h|hpp|inl)$")
