@@ -606,6 +606,7 @@ class MetalDevice : public IDevice
 
     // Texture upload tracking: one internal timeline, monotonically bumped
     // per SubmitTextureUploads batch.
+    std::mutex m_UploadSubmitMutex;
     SemaphoreHandle m_UploadSemaphore{};
     uint64_t m_UploadCounter = 0;
     // The graphics timeline: each committed graphics command buffer signals the next value.

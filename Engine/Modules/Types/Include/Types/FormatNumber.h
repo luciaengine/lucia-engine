@@ -67,6 +67,9 @@ inline std::string FormatDouble(double value)
 // Infinity and NaN read "inf", "-inf" and "nan".
 inline std::string FormatFixed(double value, int decimals)
 {
+    if (std::isnan(value))
+        return "nan";
+
     // Digits beyond the exact decimal expansion are zeros and would be trimmed.
     constexpr int kFractionDigits = std::numeric_limits<double>::digits - std::numeric_limits<double>::min_exponent;
     constexpr int kIntegerDigits = std::numeric_limits<double>::max_exponent10 + 1;
@@ -98,7 +101,9 @@ inline std::string FormatGroupedWholeNumber(double value)
 {
     constexpr double kGroupedLimit = 1e15;
     constexpr int kShortFormSignificantDigits = 3;
-    if (std::isnan(value) || std::abs(value) >= kGroupedLimit)
+    if (std::isnan(value))
+        return "nan";
+    if (std::abs(value) >= kGroupedLimit)
     {
         char text[32];
         const auto result = std::to_chars(text, text + sizeof(text), value, std::chars_format::general,

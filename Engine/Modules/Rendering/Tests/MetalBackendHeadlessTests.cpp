@@ -29,6 +29,8 @@
 #include "TestGlslCompile.h"
 
 #include <objc/runtime.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -489,6 +491,77 @@ TEST(MetalResources, TextureUploadAndReadback)
     device->DestroyTexture(texture);
     device->Shutdown();
 }
+
+class MetalTextureBatchUpload : public ::testing::TestWithParam<TextureFormat> {};
+
+TEST_P(MetalTextureBatchUpload, PaddedAndTightSourcesEndAtTheLastStoredByte)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+    const TextureFormat format = GetParam();
+    if (IsBlockCompressedFormat(format) && !device->GetCapabilities().SupportsBlockFormat(format))
+        GTEST_SKIP() << "Texture compression format unavailable";
+
+    TextureDesc desc{};
+    desc.width = 7;
+    desc.height = 9;
+    desc.format = static_cast<uint32_t>(format);
+    desc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferSrc | TextureUsage::TransferDst);
+    const auto texture = device->CreateTexture(desc);
+    ASSERT_TRUE(texture.IsValid());
+    TextureDesc prefix = desc;
+    prefix.width = prefix.height = 1;
+    prefix.format = static_cast<uint32_t>(TextureFormat::R8_UNORM);
+    const auto first = device->CreateTexture(prefix);
+    ASSERT_TRUE(first.IsValid());
+    const uint8_t prefixPixel = 17;
+    const auto rows = ComputeTightCopyRows(format, desc.width, desc.height);
+    std::vector<uint8_t> expected(rows.RowBytes * rows.RowCount);
+    const auto readback = device->CreateReadbackBuffer(expected.size());
+    ASSERT_TRUE(readback.IsValid());
+
+    const size_t page = static_cast<size_t>(getpagesize());
+    auto* memory = static_cast<uint8_t*>(mmap(nullptr, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
+    ASSERT_NE(static_cast<void*>(memory), MAP_FAILED);
+    ASSERT_EQ(mprotect(memory + page, page, PROT_NONE), 0);
+    for (const size_t pitch : {rows.RowBytes * 2, size_t{0}})
+    {
+        const size_t stride = pitch ? pitch : rows.RowBytes;
+        const size_t bytes = stride * (rows.RowCount - 1) + rows.RowBytes;
+        ASSERT_LE(bytes, page);
+        auto* source = memory + page - bytes;
+        for (uint32_t row = 0; row < rows.RowCount; ++row)
+            for (size_t byte = 0; byte < rows.RowBytes; ++byte)
+                source[stride * row + byte] = expected[rows.RowBytes * row + byte] =
+                    static_cast<uint8_t>(31 * row + byte + pitch);
+        const IDevice::TextureUploadRequest batch[] = {
+            {first, &prefixPixel, 1, 1, 1},
+            {texture, source, desc.width, desc.height, pitch}
+        };
+        auto token = device->SubmitTextureUploads(batch, 2);
+        ASSERT_TRUE(token.IsValid());
+        ASSERT_TRUE(device->WaitGpuSyncToken(token, 5'000'000'000ull));
+        auto commands = device->CreateCommandList(IDevice::QueueType::Graphics);
+        commands->Begin();
+        commands->CopyTextureSubresourceToBuffer(texture, 0, 0, readback, desc.width, desc.height);
+        commands->End();
+        device->ExecuteCommandLists({commands.get()});
+        device->WaitForIdle();
+        const auto* pixels = static_cast<const uint8_t*>(device->MapBuffer(readback));
+        ASSERT_NE(pixels, nullptr);
+        EXPECT_TRUE(std::equal(expected.begin(), expected.end(), pixels));
+        device->UnmapBuffer(readback);
+    }
+    munmap(memory, 2 * page);
+    device->DestroyBuffer(readback);
+    device->DestroyTexture(texture);
+    device->DestroyTexture(first);
+}
+
+INSTANTIATE_TEST_SUITE_P(Metal, MetalTextureBatchUpload, ::testing::Values(
+    TextureFormat::RGBA8_UNORM, TextureFormat::BC1_UNORM, TextureFormat::BC7_UNORM,
+    TextureFormat::ASTC_4x4_UNORM, TextureFormat::ETC2_RGBA8_UNORM));
 
 // The texture service publishes this capability to the asset layer, which
 // adopts a block-compressed cook artifact only when it is true: a device that
