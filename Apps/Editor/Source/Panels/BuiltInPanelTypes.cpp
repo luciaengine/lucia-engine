@@ -36,7 +36,9 @@
 #include "Panels/VisualProfilerPanel.h"
 #include "Panels/VramPanel.h"
 #include "Panels/WebPanel.h"
+#include "Platform/WebView.h"
 
+#include <filesystem>
 #include <memory>
 
 namespace GameEngine::Editor
@@ -60,13 +62,18 @@ std::unique_ptr<UIElement> MakePanel()
 
 std::unique_ptr<UIElement> MakeOpenPencilPanel()
 {
+    if (!Platform::IsWebViewAvailable())
+        return nullptr;
     return std::make_unique<WebPanel>("OpenPencil Online", "https://cloud.openpencil.dev/");
 }
 
 std::unique_ptr<UIElement> MakeLocalOpenPencilPanel()
 {
-    return std::make_unique<WebPanel>("OpenPencil", "",
-        GetEditorGlobalPaths().installToolsRoot.parent_path() / "Packages" / "open-pencil" / "Host");
+    const auto host = GetEditorGlobalPaths().installToolsRoot.parent_path() / "Packages" / "open-pencil" / "Host";
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(host / "index.html", error) || !Platform::IsWebViewAvailable())
+        return nullptr;
+    return std::make_unique<WebPanel>("OpenPencil", "", host);
 }
 
 std::unique_ptr<UIElement> MakeMaterialGraphPanel()
