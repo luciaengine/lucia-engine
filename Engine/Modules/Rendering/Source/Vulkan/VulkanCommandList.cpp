@@ -35,6 +35,14 @@ VkFormat GetVulkanFormat(TextureFormat format);
 
 namespace
 {
+// A combined depth/stencil target supplies both dynamic-rendering attachment views.
+VkFormat StencilAttachmentFormat(VkFormat depthFormat)
+{
+    if (depthFormat == VK_FORMAT_D24_UNORM_S8_UINT || depthFormat == VK_FORMAT_D32_SFLOAT_S8_UINT)
+        return depthFormat;
+    return VK_FORMAT_UNDEFINED;
+}
+
 #if !defined(NDEBUG)
 // Debug diagnostic for a render-graph barrier whose source or destination stage the recording
 // queue cannot express: log the first occurrence and every stride-th repeat, so a
@@ -177,6 +185,7 @@ void VulkanCommandList::BeginSecondary(const SecondaryBeginInfo& info)
         info.depthFormat == 0
             ? VK_FORMAT_UNDEFINED
             : VulkanResourceUtils::GetVulkanFormat(static_cast<TextureFormat>(info.depthFormat));
+    inheritance.stencilFormat = StencilAttachmentFormat(inheritance.depthFormat);
     inheritance.sampleCount = static_cast<VkSampleCountFlagBits>(info.sampleCount);
     inheritance.depthReadOnly = info.depthReadOnly;
     BeginSecondary(inheritance);
@@ -2516,9 +2525,7 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
         if (useDepth)
         {
             VkFormat dfmt = m_Device->GetVkImageFormat(desc.depthTarget);
-            bool hasStencilAspect = (dfmt == VK_FORMAT_D24_UNORM_S8_UINT || dfmt == VK_FORMAT_D32_SFLOAT_S8_UINT);
-            // Only enable stencil attachment when the depth format actually has a stencil aspect
-            useStencil = hasStencilAspect;
+            useStencil = StencilAttachmentFormat(dfmt) != VK_FORMAT_UNDEFINED;
             if (useStencil)
             {
                 stencilAttach.imageView = m_Device->GetVkImageView(desc.depthTarget);
