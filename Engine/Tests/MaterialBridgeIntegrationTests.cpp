@@ -44,6 +44,7 @@
 #include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Geometry/VertexAttributeFlags.h"
+#include "Rendering/Geometry/VertexLayoutBuilder.h"
 #include "Logger/CallbackSink.h"
 #include "Logger/Logger.h"
 #include "Engine/Rendering/ShaderCompilationCache.h"
@@ -352,6 +353,13 @@ TEST(MaterialGraphIntegration, WetMossExampleCompilesBothStagesWithItsAuthoredLo
     ASSERT_TRUE(built.package);
     EXPECT_FALSE(built.package->stageBytes.at("vs").empty());
     EXPECT_FALSE(built.package->stageBytes.at("fs").empty());
+    const auto depth = BuildMaterialToShaderPackage(doc, material, "WetMossRock", context,
+        ShaderSourceKind::SpirV, key.materialKeywords | MaterialKeyword::Instanced | MaterialKeyword::DepthOnlyFragment,
+        VertexAttributeFlags::StandardMesh);
+    ASSERT_TRUE(depth.success) << ::testing::PrintToString(depth.errors);
+    ASSERT_TRUE(depth.package);
+    for (const auto& input : depth.package->meta.Stages.at("vs").Inputs)
+        EXPECT_NE(input.Location, VertexLocation::Tangent);
     std::filesystem::remove_all(context.CacheRoot);
 }
 

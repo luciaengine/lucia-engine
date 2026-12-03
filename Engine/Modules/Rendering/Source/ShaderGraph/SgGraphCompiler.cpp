@@ -482,7 +482,12 @@ void EmitSurfaceFields(CompileContext& ctx, const SgGraphNode& node, const std::
             if (!edge || NormalInputUsesTangentSpace(ctx, *edge))
             {
                 RequireVariant(ctx, "HAS_TANGENT");
-                expr = "sIn.TBN * " + expr;
+                body += "#ifdef HAS_TANGENT\n";
+                body += "    " + target + "." + field.Member + " = normalize(sIn.TBN * " + expr + ");\n";
+                body += "#else\n    " + target + "." + field.Member + " = normalize(sIn.normalWS);\n#endif\n";
+                if (member == "coatNormalWS")
+                    RequireVariant(ctx, "GE_CLEARCOAT_ENABLED");
+                continue;
             }
             expr = "normalize(" + expr + ")";
             if (member == "coatNormalWS")

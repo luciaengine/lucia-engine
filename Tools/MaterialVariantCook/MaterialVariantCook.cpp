@@ -220,12 +220,7 @@ std::vector<MaterialKeyword> PrewarmedWorldPasses(const std::vector<VariantReque
     return worldPasses;
 }
 
-// The registration key the runtime prewarms `target` from (MaterialSystem::DeriveRegistrationVariantKey):
-// the document's own keywords and the vertex modifier's form, on the standard mesh layout. Registration
-// gives a graph surface that reads tangents the tangent layout; the build composes the tangent layout
-// for such a surface whatever layout it is asked for, so the standard layout names the same programs.
-// The relief march is taken from the height-map binding alone; the build narrows it away from a
-// surface that does not march.
+// Cook the registration key and every mesh layout used by instanced draws.
 ShaderVariantKey PrewarmBaseKey(const CookTarget& target, const MaterialBuildContext& context)
 {
     const MaterialDocument& document = target.Builder.GetDocument();

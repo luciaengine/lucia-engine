@@ -433,10 +433,15 @@ static void MergeSurfaceShaderVariantDefines(std::vector<std::string>& defines,
                                              const std::string& surfaceShader,
                                              const std::vector<std::string>& keywords,
                                              const std::string& surfaceSource,
-                                             const std::filesystem::path& materialDir)
+                                             const std::filesystem::path& materialDir,
+                                             const ShaderVariantKey& key)
 {
     auto addDefine = [&](const std::string& name)
     {
+        // An instanced draw binds the mesh streams named by its layout key.
+        if (name == "HAS_TANGENT" && HasKeyword(key.materialKeywords, MaterialKeyword::Instanced) &&
+            !HasFlag(key.vertexFlags, VertexAttributeFlags::HasTangent))
+            return;
         if (name.empty())
             return;
         if (std::find(defines.begin(), defines.end(), name) == defines.end())
@@ -866,7 +871,7 @@ ComposedShaderSource ShaderComposer::ComposeSources(const SourceInputs& source,
                            resolvedSurfacePath.generic_string());
     }
     if (haveSurface)
-        MergeSurfaceShaderVariantDefines(result.defines, source.surfaceShader, source.keywords, surfaceSource, materialDir);
+        MergeSurfaceShaderVariantDefines(result.defines, source.surfaceShader, source.keywords, surfaceSource, materialDir, key);
 
     // Either modifier form deforms vertices. The vertex adapter guards the InstanceData
     // clock fields on this one define, so a variant without a modifier composes exactly

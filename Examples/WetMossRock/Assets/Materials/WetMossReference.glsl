@@ -11,7 +11,11 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec3 graniteColor = mix(vec3(0.026, 0.029, 0.031), vec3(0.34, 0.30, 0.25), detail.r);
     vec3 mossColor = mix(vec3(0.015, 0.026, 0.007), vec3(0.22, 0.28, 0.046), detail.g);
     o.baseColor = mix(graniteColor, mossColor, moss);
+#ifdef HAS_TANGENT
     o.normalWS = normalize(sIn.TBN * GE_DecodeTangentNormal(texture(normalMap, sIn.uv0)));
+#else
+    o.normalWS = normalize(sIn.normalWS);
+#endif
     o.coatNormalWS = o.normalWS;
     o.roughness = mix(0.63, 0.91, moss);
     o.diffuseRoughness = mix(0.28, 0.84, moss);
