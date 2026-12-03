@@ -174,3 +174,5 @@ Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:add_child_ca
 Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:control_creations:1  # transient picker mounted on the window root for the selected component menu
 Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:files_assembling_ui:1  # transient picker mounted on the window root for the selected component menu
 Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:imperative_no_asset:1  # transient picker mounted on the window root for the selected component menu
+Apps/Editor/Source/Editor/Hierarchy/HierarchyLayerControls.cpp:add_child_calls:3  # pooled hierarchy rows create the two layer pickers and tag label when a bound entity needs them
+Apps/Editor/Source/Editor/Hierarchy/HierarchyLayerControls.cpp:control_creations:1  # pooled hierarchy rows create the two layer pickers and tag label when a bound entity needs them
