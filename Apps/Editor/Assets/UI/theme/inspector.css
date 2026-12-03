@@ -326,7 +326,7 @@
 	padding: 1px 8px;
 	border-radius: 10px;
 	font-size: 12px;
-	background-color: var(--ui_color_caption_hover);
+	background-color: var(--ui_color_inspector_header_fill);
 }
 
 .inspector-entity-tag-action {
@@ -1303,16 +1303,16 @@ button.flare-element-header-menu,
 	margin: 0;
 	padding: 5px 12px 5px 12px;
 	padding-left: calc(12px - var(--inspector-override-edge, 0px));
-	background-color: #222222;
+	background-color: var(--ui_color_inspector_header_fill);
 	border-radius: 0;
 }
 
 .inspector-filled-sections .inspector-section-header-row.expanded {
-	background-color: #222222;
+	background-color: var(--ui_color_inspector_header_fill);
 }
 
 .inspector-filled-sections .inspector-section-header-row:hover {
-	background-color: #222222;
+	background-color: var(--ui_color_inspector_header_fill);
 }
 
 /* Hosted section headers keep their indented, rounded leading edge but cross
