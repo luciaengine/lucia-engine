@@ -460,6 +460,9 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
 
     const std::string typeId = ResolveNodeTypeAlias(node.TypeId);
 
+    if (typeId == "MeshFieldCoordinates")
+        ctx.variantDefines.push_back("GE_MESH_FIELD_INPUTS");
+
     if (typeId == "FloatParameter" || typeId == "Vec2Parameter" || typeId == "Vec3Parameter" ||
         typeId == "Vec4Parameter" || typeId == "ColorParameter")
     {
