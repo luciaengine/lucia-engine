@@ -84,6 +84,19 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         message(FATAL_ERROR "EngineSdkPlayerLinkTest: the Player searches '${_rpath}${_runpath}' for its "
                             "libraries; a packaged game carries them beside the executable (\$ORIGIN)")
     endif()
+    set(_package "${WORK}/exported game")
+    execute_process(COMMAND "${CMAKE_COMMAND}" --install "${WORK}/build" --config Release --prefix "${_package}"
+                    COMMAND_ERROR_IS_FATAL ANY)
+    foreach(_runtime Player libEngine.so libGameEngine.Native.so)
+        if(NOT EXISTS "${_package}/${_runtime}")
+            message(FATAL_ERROR "Linux Player export is missing '${_runtime}'")
+        endif()
+    endforeach()
+    file(GLOB _host_runtime "${_package}/ld-linux*.so*" "${_package}/libc.so*")
+    if(_host_runtime)
+        message(FATAL_ERROR "Linux Player export includes host glibc: ${_host_runtime}")
+    endif()
+
 endif()
 
 file(REMOVE_RECURSE "${WORK}")

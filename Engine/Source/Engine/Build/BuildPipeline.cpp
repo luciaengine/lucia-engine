@@ -48,6 +48,7 @@
 #include "Core/Application.h" // PathUtils
 #include "Core/Engine.h"
 #include "Logger/Logger.h"
+#include "Platform/Process.h"
 #include "AssetDatabase/AssetStore_TextJsonl.h"
 #include "AssetDatabase/AssetRecord.h"
 #include "AssetCore/PathNormalization.h"
@@ -2250,7 +2251,7 @@ bool BuildPipeline::CopyThirdPartyNotices(const fs::path& contentRoot, const Bui
 // CopyRuntimeDependencies
 // ---------------------------------------------------------------------------
 
-bool BuildPipeline::CopyRuntimeDependencies(const fs::path& stagingDir, const BuildSettings& s)
+bool BuildPipeline::CopyWindowsPlayerRuntime(const fs::path& stagingDir, const BuildSettings& s)
 {
     std::error_code ec;
 
@@ -2330,6 +2331,30 @@ bool BuildPipeline::CopyRuntimeDependencies(const fs::path& stagingDir, const Bu
                                    m_Progress.errors))
         return false;
 
+    return true;
+}
+
+bool BuildPipeline::CopyRuntimeDependencies(const fs::path& stagingDir, const BuildSettings& s)
+{
+    if (CurrentBuildHost() == BuildHost::Linux)
+    {
+        ProcessLaunch install;
+        install.Executable = FindCmakeExecutable();
+        install.Arguments = {"--install", (s.projectRoot / ".Build" / "Player" / "build").string(),
+                             "--config", s.buildConfiguration, "--prefix", stagingDir.string()};
+        const ShellProcessResult result = RunProcess(install);
+        if (result.cancelled)
+            return FailIfCancelled(), false;
+        if (result.exitCode != 0)
+        {
+            m_Progress.errors.push_back("Failed to install the Linux Player runtime: " + result.stderrTail);
+            return false;
+        }
+    }
+    else if (!CopyWindowsPlayerRuntime(stagingDir, s))
+        return false;
+
+    std::error_code ec;
     // NativeAOT scripts (produced by CompileScripts for every ship-optimized
     // config) are self-contained: no CoreCLR hosting, no managed assemblies.
     const bool aotBuild = fs::exists(stagingDir / kNativeAotScriptsLibraryName, ec);

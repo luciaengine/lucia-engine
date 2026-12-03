@@ -29,6 +29,18 @@ else()
         BUILD_WITH_INSTALL_RPATH TRUE
         INSTALL_RPATH "$ORIGIN"
     )
+
+    # The shim is also loaded by name by game scripts, including games whose Player does not import it.
+    add_library(PlayerNativeShim SHARED IMPORTED)
+    set_target_properties(PlayerNativeShim PROPERTIES IMPORTED_LOCATION "${_GE_LIB_DIR}/libGameEngine.Native.so")
+    install(TARGETS Player RUNTIME_DEPENDENCY_SET PlayerLibraries RUNTIME DESTINATION .)
+    install(IMPORTED_RUNTIME_ARTIFACTS PlayerNativeShim RUNTIME_DEPENDENCY_SET PlayerLibraries LIBRARY DESTINATION .)
+    # The system loader and glibc must come from the same installation on the target machine.
+    install(RUNTIME_DEPENDENCY_SET PlayerLibraries
+        DIRECTORIES "${_GE_LIB_DIR}" "${_GE_SDK_DIR}/.."
+        PRE_EXCLUDE_REGEXES "^ld-linux.*[.]so" "^lib(anl|c|dl|m|pthread|resolv|rt|util)[.]so([.]|$)"
+        LIBRARY DESTINATION .
+    )
 endif()
 
 target_link_libraries(Player PRIVATE GameEngine::Engine)

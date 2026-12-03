@@ -126,7 +126,7 @@ struct BuildStep
 ///     every material of its enabled packages and the engine's built-in ones into the content root's
 ///     `.Cache/Shaders`, the read-only shader cache the packaged game probes first
 /// 10. hooks: PostAssetCopy
-/// 11. CopyRuntimeDependencies — Player.exe, DLLs, managed assemblies
+/// 11. CopyRuntimeDependencies — native Player, shared libraries, managed assemblies
 ///     11b. native user scripts; 11c. package code (native modules + C# assemblies)
 /// 12. WriteGameConfig        — emit game.config JSON
 /// 13. StageAssetManifest     — the read-only .assetmanifest per mount (project beside
@@ -267,6 +267,7 @@ private:
                             std::span<const Rendering::MetalBakedLibrary> libraries);
 #endif
     bool CopyThirdPartyNotices(const std::filesystem::path& contentRoot, const BuildSettings& s);
+    bool CopyWindowsPlayerRuntime(const std::filesystem::path& stagingDir, const BuildSettings& s);
     bool CopyRuntimeDependencies(const std::filesystem::path& stagingDir, const BuildSettings& s);
     bool WriteGameConfig(const std::filesystem::path& stagingDir, const BuildSettings& s);
     bool StageAssetManifest(const std::filesystem::path& contentRoot, const AssetManifest& manifest);
