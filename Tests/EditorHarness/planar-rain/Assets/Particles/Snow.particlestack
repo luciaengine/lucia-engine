@@ -15,7 +15,7 @@
           "parameters": {
             "rate": {
               "mode": "constant",
-              "value": 65
+              "value": 380
             }
           }
         },
@@ -71,8 +71,8 @@
             "value": [
               {
                 "mode": "range",
-                "minimum": 0.027,
-                "maximum": 0.045
+                "minimum": 0.045,
+                "maximum": 0.085
               }
             ]
           }

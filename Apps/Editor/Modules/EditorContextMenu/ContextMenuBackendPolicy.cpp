@@ -9,6 +9,7 @@ namespace
 
 std::atomic<ContextMenuBackend> s_Backend{DefaultContextMenuBackend()};
 std::atomic<unsigned> s_Generation{0};
+std::atomic<bool> s_ColoredIcons{false};
 std::atomic<bool> s_KeepOpenOnToggle{true};
 
 } // namespace
@@ -45,6 +46,17 @@ void SetContextMenuBackend(ContextMenuBackend backend)
 unsigned GetContextMenuBackendGeneration()
 {
     return s_Generation.load(std::memory_order_relaxed);
+}
+
+bool GetColoredContextMenuIcons()
+{
+    return s_ColoredIcons.load(std::memory_order_relaxed);
+}
+
+void SetColoredContextMenuIcons(bool colored)
+{
+    if (s_ColoredIcons.exchange(colored, std::memory_order_relaxed) != colored)
+        s_Generation.fetch_add(1, std::memory_order_relaxed);
 }
 
 bool GetContextMenuKeepOpenOnToggle()

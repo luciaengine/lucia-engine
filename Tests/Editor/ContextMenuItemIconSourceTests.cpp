@@ -7,6 +7,8 @@
 #include <gtest/gtest.h>
 
 #include "EditorContextMenu/UIContextMenu.h"
+#include "InspectorLayoutFixture.h"
+#include "Types/StringId.h"
 #include "UI/UIElement.h"
 #include "UI/UIManager.h"
 #include "UI/StyleProperties.h"
@@ -80,4 +82,52 @@ TEST(ContextMenuItemIconSource, AnAliasPathNamesItsSource)
     EXPECT_EQ(source.Kind, BackgroundImageSource::SourceKind::Path);
     EXPECT_EQ(source.SourceAlias, "editor");
     EXPECT_EQ(source.Value, "Icons/menulist.svg");
+}
+
+TEST(ContextMenuItemIconSource, ColoredStyleUsesTheThemeForSubmenusAndPackageActions)
+{
+    UIManager manager{nullptr};
+    manager.SetRoot(std::make_unique<UIElement>());
+    Stylesheet sheet{};
+    ASSERT_TRUE(UIParsing::CSSParser::ParseStylesFromString(
+        InspectorLayoutTesting::ReadEditorFile("Assets/UI/theme/tokens.css"), sheet));
+    auto& root = *manager.GetRootElement();
+    root.GetMutableResolvedStyle() = UIParsing::CSSParser::ComputeStyleFor(root, sheet, {});
+    const auto coral = manager.GetRootElement()->GetResolvedStyle().GetCustomColor(HashStringId("--menu-icon-coral"));
+    const auto gold = manager.GetRootElement()->GetResolvedStyle().GetCustomColor(HashStringId("--menu-icon-gold"));
+    ASSERT_TRUE(coral.has_value());
+    ASSERT_TRUE(gold.has_value());
+    EXPECT_NE(coral, gold);
+
+    const bool saved = GetColoredContextMenuIcons();
+    UIContextMenu::Register(FakeWindow(), &manager);
+    UIContextMenu menu;
+    for (const bool colored : {false, true, false})
+    {
+        SetColoredContextMenuIcons(colored);
+        menu.Clear();
+        const auto folder = menu.AddSubMenu(0, "Folder");
+        menu.SetSubMenuIcon(folder, "editor:Icons/folder_open.svg");
+        menu.AddItem(0, "Delete", 7);
+        menu.SetItemIcon(7, "package:Icons/trash.svg");
+        menu.AddItem(0, "Unavailable", 8, MenuItemFlag_Disabled);
+        menu.SetItemIcon(8, "editor:Icons/copy.svg");
+        menu.Show(FakeWindow(), 10, 10);
+        const auto* rows = FindFirstWithClass(*manager.GetRootElement(), "context-menu-rows");
+        EXPECT_NE(rows, nullptr);
+        if (!rows)
+            break;
+
+        std::vector<std::optional<uint32_t>> tints;
+        for (const auto& row : rows->GetChildren())
+        {
+            if (const auto* icon = FindFirstWithClass(*row, "context-menu-item-icon"))
+                tints.push_back(icon->Style().Get(Style::BackgroundTint));
+        }
+        const std::vector<std::optional<uint32_t>> expected{
+            colored ? gold : std::nullopt, colored ? coral : std::nullopt, std::nullopt};
+        EXPECT_EQ(tints, expected);
+    }
+    UIContextMenu::Unregister(FakeWindow());
+    SetColoredContextMenuIcons(saved);
 }

@@ -19,6 +19,10 @@ namespace
 constexpr const char* kContextMenuBackendPrefKey = "interface.contextMenuBackend";
 constexpr const char* kContextMenuKeepOpenPrefKey = "interface.contextMenuKeepOpenOnToggle";
 
+constexpr const char* kIconStyleKey = "interface.contextMenuIconStyle";
+constexpr const char* kCurrentIcons = "Current";
+constexpr const char* kColoredIcons = "Colored";
+
 constexpr const char* kBackendBuiltIn = "builtin";
 constexpr const char* kBackendNative = "native";
 
@@ -42,6 +46,10 @@ void ApplyStoredValues()
     if (prefs.TryGetString(kContextMenuBackendPrefKey, backend))
         SetContextMenuBackend(BackendFromValue(backend));
 
+    std::string iconStyle;
+    prefs.TryGetString(kIconStyleKey, iconStyle);
+    SetColoredContextMenuIcons(iconStyle == kColoredIcons);
+
     bool keepOpen = true;
     if (prefs.TryGetBool(kContextMenuKeepOpenPrefKey, keepOpen))
         SetContextMenuKeepOpenOnToggle(keepOpen);
@@ -56,7 +64,7 @@ void RegisterInterfaceSettingsCategory()
     interface_.Title = "Context Menus";
     interface_.Group = SettingsCategoryGroup::UIAppearance;
     interface_.SearchKeywords = "interface context menu native builtin popup right click appearance";
-    interface_.Description = "Which implementation the editor's right-click menus use.";
+    interface_.Description = "Appearance and behavior of right-click menus.";
 
     SettingsFieldDescriptor backend;
     backend.Label = "Context Menus";
@@ -82,6 +90,19 @@ void RegisterInterfaceSettingsCategory()
     dropdown.Set = [](const std::string& value) { SetContextMenuBackend(BackendFromValue(value)); };
     backend.Control = std::move(dropdown);
     interface_.Fields.push_back(std::move(backend));
+
+    SettingsFieldDescriptor icons;
+    icons.Label = "Icon Style";
+    icons.Tooltip = "Choose the current artwork or a colored version for context menu and Window menu icons.";
+    icons.SearchKeywords = "context menu icons color colored appearance";
+    icons.PrefKey = kIconStyleKey;
+    SettingsFieldDescriptor::DropdownField styles;
+    styles.Options = {kCurrentIcons, kColoredIcons};
+    styles.DefaultValue = kCurrentIcons;
+    styles.Get = [] { return std::string(GetColoredContextMenuIcons() ? kColoredIcons : kCurrentIcons); };
+    styles.Set = [](const std::string& value) { SetColoredContextMenuIcons(value == kColoredIcons); };
+    icons.Control = std::move(styles);
+    interface_.Fields.push_back(std::move(icons));
 
     SettingsFieldDescriptor keepOpen;
     keepOpen.Label = "Keep Menu Open When Toggling";

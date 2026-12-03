@@ -110,6 +110,29 @@ TEST(MenuIconBitmapTests, DecodesAPngIconToPremultipliedBgra)
     ExpectPremultiplied(px, "menu-icon-partial-alpha.png");
 }
 
+TEST(MenuIconBitmapTests, TintMultipliesColorAndPreservesAlpha)
+{
+    const std::string path = "editor:Icons/menu-icon-partial-alpha.png";
+    const int size = MenuIconPixelSize();
+    ScopedBitmap current(CreateMenuIconBitmap(path, size, size));
+    ScopedBitmap colored(CreateMenuIconBitmap(path, size, size, 0xFF4080FFu));
+    ASSERT_NE(current.Handle, nullptr);
+    ASSERT_NE(colored.Handle, nullptr);
+    BitmapPixels original;
+    BitmapPixels result;
+    ASSERT_TRUE(ReadBitmap(current.Handle, original));
+    ASSERT_TRUE(ReadBitmap(colored.Handle, result));
+    ASSERT_EQ(original.Bgra.size(), result.Bgra.size());
+    EXPECT_NE(original.Bgra, result.Bgra);
+    for (size_t i = 0; i < original.Bgra.size(); i += 4)
+    {
+        EXPECT_EQ(result.Bgra[i], original.Bgra[i]);
+        EXPECT_EQ(result.Bgra[i + 1], original.Bgra[i + 1] * 128 / 255);
+        EXPECT_EQ(result.Bgra[i + 2], original.Bgra[i + 2] * 64 / 255);
+        EXPECT_EQ(result.Bgra[i + 3], original.Bgra[i + 3]);
+    }
+}
+
 // SVG, through ThorVG. Four shipped panel icons are SVG, so a build without
 // SVG support silently drops them from the menu — this is what says so.
 TEST(MenuIconBitmapTests, DecodesAnSvgIconToPremultipliedBgra)

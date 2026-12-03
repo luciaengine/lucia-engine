@@ -1,5 +1,6 @@
 #include "Platform/Toolbar.h"
 #include "Platform/Window.h"
+#include "MenuIcon_mac.h"
 #include "Types/FlatMap.h"
 
 #if defined(__APPLE__)
@@ -229,15 +230,11 @@ public:
         [parent addItem:[NSMenuItem separatorItem]];
     }
 
-    void SetItemIcon(uint32_t commandId, const std::string& imagePath) override {
+    void SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t tint) override {
         auto* item = m_Items.Find(commandId);
         if (!item || !*item || imagePath.empty()) return;
-
-        NSString* path = ResolveIconPath(imagePath);
-        if (!path) return;
-        NSImage* image = [[NSImage alloc] initWithContentsOfFile:path];
+        NSImage* image = Platform::CreateMenuIconImage(imagePath, tint);
         if (!image) return;
-        [image setSize:NSMakeSize(16.0, 16.0)];
         [*item setImage:image];
         [image release];
     }
@@ -256,31 +253,6 @@ public:
     }
 
 private:
-    static NSString* ResolveIconPath(const std::string& imagePath) {
-        std::string path = imagePath;
-        bool editorAlias = false;
-        constexpr const char* kEditorColon = "editor:";
-        constexpr const char* kEditorSlash = "@editor/";
-        if (path.rfind(kEditorColon, 0) == 0) {
-            path = path.substr(std::char_traits<char>::length(kEditorColon));
-            editorAlias = true;
-        } else if (path.rfind(kEditorSlash, 0) == 0) {
-            path = path.substr(std::char_traits<char>::length(kEditorSlash));
-            editorAlias = true;
-        }
-
-        NSString* nsPath = [NSString stringWithUTF8String:path.c_str()];
-        if (!nsPath) return nil;
-        if ([nsPath isAbsolutePath]) return [nsPath stringByStandardizingPath];
-
-        NSString* base = [[NSBundle mainBundle] resourcePath];
-        if (!base) base = [[NSBundle mainBundle] bundlePath];
-        if (!base) return nil;
-        if (editorAlias)
-            base = [base stringByAppendingPathComponent:@"Assets"];
-        return [[base stringByAppendingPathComponent:nsPath] stringByStandardizingPath];
-    }
-
     NSMenu* GetMenuById(uint32_t id) const {
         auto* menu = m_Menus.Find(id);
         return menu ? *menu : nil;
