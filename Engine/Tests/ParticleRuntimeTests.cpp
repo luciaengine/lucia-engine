@@ -2492,3 +2492,12 @@ TEST(ParticleRuntime, EmitterDrivenSizeCurveUpdatesWhenTheEmitterStops)
     for (uint32 i = 0; i < runtime.Count(); ++i)
         EXPECT_FLOAT_EQ(runtime.Channels().Sizes()[i], 1.0f);
 }
+
+TEST(ParticleInput, RepeatWrapsTheAuthoredUpperEndpointAcrossWideRanges)
+{
+    ParticleValueInput input;
+    input.Minimum = -1;
+    input.Maximum = 1e30f;
+    input.Wrap = ParticleWrap::Repeat;
+    EXPECT_EQ(RemapParticleInput(input, input.Maximum), 0);
+}

@@ -97,6 +97,14 @@ float RemapParticleInput(const ParticleValueInput& input, float driver)
         return static_cast<float>(std::clamp(normalized, 0.0, 1.0));
     }
 
+    if (driver == input.Maximum)
+        return input.Wrap == ParticleWrap::Mirror ? 1.0f : 0.0f;
+    if (driver >= std::min(input.Minimum, input.Maximum) && driver <= std::max(input.Minimum, input.Maximum))
+    {
+        const float fraction = static_cast<float>((static_cast<double>(driver) - input.Minimum) / span);
+        return input.Wrap == ParticleWrap::Repeat && fraction == 1.0f ? std::nextafter(1.0f, 0.0f) : fraction;
+    }
+
     // Reduce both positions before subtraction to preserve the phase across distant cycles.
     const double period = input.Wrap == ParticleWrap::Mirror ? 2.0 * span : span;
     const double offset = std::remainder(driver, period) - std::remainder(input.Minimum, period);
