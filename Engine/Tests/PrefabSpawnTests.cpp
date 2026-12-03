@@ -3,6 +3,7 @@
 
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
+#include "Gameplay/GameplayTagMessages.h"
 #include "Components/Hierarchy.h"
 #include "Components/HierarchyQueries.h"
 #include "Components/Name.h"
@@ -15,6 +16,7 @@
 #include "ECS/Query.h"
 #include "ECS/World.h"
 #include "Scene/AssetManagerSceneResolver.h"
+#include "Scene/PrefabAuthoring.h"
 #include "Scene/PrefabSpawn.h"
 #include "Scene/SceneIO.h"
 #include "Scripting/ScriptsConfig.h"
@@ -115,6 +117,34 @@ std::vector<std::string> NamesInCreationOrder(ECS::World& world)
     for (auto& [index, name] : named)
         names.push_back(std::move(name));
     return names;
+}
+
+TEST_F(PrefabSpawnTests, SavedGameplayTagsMatchAfterPlacementInAnotherWorld)
+{
+    ECS::World authoring;
+    const auto source = authoring.CreateEntity();
+    authoring.AddComponentImmediate(source, Components::MakeName("Fire"));
+    authoring.AddComponentImmediate(source, Components::Transform{});
+    Components::GameplayTags tags{};
+    ASSERT_TRUE(tags.TryAdd("Damage.Fire"));
+    authoring.AddComponentImmediate(source, tags);
+    const auto file = EngineCore::GetInstance().GetResolvedAssetRoot() / "Fire.prefab";
+    std::string error;
+    const auto created = Scene::CreatePrefab(authoring, source, file, error);
+    ASSERT_FALSE(created.Prefab.IsNull()) << error;
+
+    ECS::World destination;
+    const auto instance = Scene::SpawnPrefab(destination, created.Prefab, Components::Transform{}, {});
+    ASSERT_TRUE(instance.IsValid());
+    const auto* placed = destination.GetComponent<Components::GameplayTags>(instance);
+    ASSERT_NE(placed, nullptr);
+    const auto& names = GameplayTagMessages::ForWorld(destination).Registry().Names();
+    EXPECT_NE(names.Find(HashStringId("Damage")), nullptr);
+    EXPECT_NE(names.Find(HashStringId("Damage.Fire")), nullptr);
+    EXPECT_TRUE(placed->Contains("Damage.Fire", true));
+    EXPECT_TRUE(placed->Contains("Damage"));
+    EXPECT_FALSE(placed->Contains("Damage", true));
+    EXPECT_FALSE(placed->Contains("Damage.Firearm"));
 }
 
 // Design 3.3: the k-th entity a spawn creates is the prefab's k-th entity in file order, so a save

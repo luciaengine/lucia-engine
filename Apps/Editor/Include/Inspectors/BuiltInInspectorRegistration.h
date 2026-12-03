@@ -11,4 +11,7 @@ void RegisterBuiltInInspectors();
 // Registers the editor traits of the components that need only names, a category, a tooltip and style classes.
 void RegisterBuiltInComponentTraits();
 
+/// Registers the searchable gameplay tag collection inspector.
+void RegisterGameplayTagInspector();
+
 } // namespace GameEngine

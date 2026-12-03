@@ -30,6 +30,7 @@ struct ReflectedField
     std::optional<std::string> Label;
     std::optional<FieldRange> Range;
     int Line = -1;
+    bool ManagedProperty = false;
 };
 
 // One reflected struct. The struct markers: @ge-no-add, [DoNotSerialize], @ge-editor-only,

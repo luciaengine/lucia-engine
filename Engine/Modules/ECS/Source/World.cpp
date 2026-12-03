@@ -2141,6 +2141,8 @@ void World::Clear()
     if (IsRemovingOnThisThread() && t_Removal.All)
         return;
     CheckRemovalReentry();
+    // Release world services after the lock, so their subscription destructors can run safely.
+    decltype(m_Resources) retiredResources;
     std::unique_lock lock(worldMutex);
 
     // Drop deferred commands before invalidating entity ids.
@@ -2166,6 +2168,7 @@ void World::Clear()
     m_IssuedVersionFloor.clear();
     bulkOperationMode = false;
     m_Singletons.clear();
+    retiredResources.swap(m_Resources);
 
     // Preserved scene components and field overrides are keyed by EntityHandle; entity indices are
     // recycled after Clear (versions restart with the metadata array), so a
