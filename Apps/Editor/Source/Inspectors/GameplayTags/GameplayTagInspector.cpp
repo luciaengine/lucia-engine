@@ -1,10 +1,11 @@
-#include "Inspectors/GameplayTags/GameplayTagInspector.h"
+#include "Inspectors/BuiltInInspectorRegistration.h"
 
 #include "ECS/ECSTemplates.h"
 #include "Gameplay/GameplayTagMessages.h"
 #include "InspectorRegistry.h"
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
+#include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/SearchDialog.h"
 #include "UI/UIManager.h"
@@ -156,13 +157,16 @@ void BuildTagInspector(const InspectorContext& ctx)
         if (refresh)
             refresh();
     };
-    auto button = std::make_unique<Button>();
-    button->SetText("Add Tag");
+    constexpr std::string_view kAddButtonId = "AddGameplayTag";
+    auto layout = Editor::ControlLayoutLoader::Load("UI/inspectors/GameplayTags/GameplayTags.uxml", {&kAddButtonId, 1});
+    auto* button = layout ? layout->FindById<Button>(HashStringId(kAddButtonId)).Get() : nullptr;
+    if (!button)
+        return;
     button->SetOnClick([resolveWorld, entities, choose](UIEvent& event) {
         if (auto* world = resolveWorld())
             OpenTagPicker(*event.CurrentTarget, *world, entities, choose);
     });
-    ctx.Parent->AddChild(std::move(button));
+    ctx.Parent->AddChild(std::move(layout));
 }
 }
 

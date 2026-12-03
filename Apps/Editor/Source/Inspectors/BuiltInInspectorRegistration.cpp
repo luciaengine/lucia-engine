@@ -33,7 +33,6 @@
 #include "Inspectors/LightInspector.h"
 #include "Inspectors/MaterialInspector.h"
 #include "Inspectors/MeasureInspector.h"
-#include "Inspectors/GameplayTags/GameplayTagInspector.h"
 #include "Inspectors/Navigation/NavigationAgentInspector.h"
 #include "Inspectors/Navigation/NavigationSurfaceInspector.h"
 #include "Inspectors/MeshRendererInspector.h"
