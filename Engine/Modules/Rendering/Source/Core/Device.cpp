@@ -1,4 +1,5 @@
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/TemporalUpscaler.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Pipeline/PipelineBuildTable.h"
@@ -57,6 +58,11 @@ std::string FormatGraphicsPipelineFailureKey(GraphicsPipelineId id,
            " stencil=" + ToString(fk.StencilFormat) +
            " samples=" + std::to_string(static_cast<uint32_t>(fk.RasterizationSamples));
 }
+}
+
+std::unique_ptr<ITemporalUpscaler> IDevice::CreateTemporalUpscaler(const TemporalUpscalerDesc&)
+{
+    return nullptr;
 }
 
 // Default: backend does not support secondary command lists. (Relocated from the

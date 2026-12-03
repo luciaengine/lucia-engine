@@ -981,6 +981,10 @@ endif()
 # Add platform-specific sources
 if(RENDERING_HAS_VULKAN)
     target_sources(GameEngineRendering PRIVATE ${RENDERING_VULKAN_SOURCES})
+    set(GE_DLSS_SDK_ROOT "" CACHE PATH "Optional NVIDIA DLSS SDK root for desktop Vulkan Super Resolution")
+    if(GE_DLSS_SDK_ROOT)
+        include(${CMAKE_CURRENT_SOURCE_DIR}/VulkanDlss.cmake)
+    endif()
     target_sources(GameEngineRendering PRIVATE Source/Vulkan/DescriptorSetAllocator.cpp)
     target_sources(GameEngineRendering PRIVATE Source/Vulkan/VulkanDescriptorBufferPool.cpp)
 

@@ -17,7 +17,7 @@ namespace GameEngine::Engine::Renderer::Pipeline
 {
 
 /// The temporal upscale of a TAA view (render scale below 1) through the upscaler the device provides
-/// (IDevice::CreateTemporalUpscaler: MetalFX). Three passes per view and frame:
+/// (IDevice::CreateTemporalUpscaler). Three passes per view and frame:
 ///   TemporalUpscalePrepare (internal extent): the color at the reference pre-exposure, motion for
 ///     every pixel and the tonemap's exposure (temporal_upscale_prepare.comp).
 ///   TemporalUpscale: the device upscaler; it keeps its own history.
@@ -69,11 +69,19 @@ class DeviceTemporalUpscale
                                      uint32_t renderWidth, uint32_t renderHeight);
 
   private:
+    struct FrameStatus
+    {
+        bool Prepared = false;
+        bool Encoded = false;
+    };
+
     struct ViewUpscaler
     {
         Rendering::TemporalUpscalerDesc Desc;
         // Shared with the passes that encode it: a later frame may replace it before they run.
-        std::shared_ptr<Rendering::ITemporalUpscaler> Upscaler;
+        std::unique_ptr<Rendering::ITemporalUpscaler> Upscaler;
+        bool Failed = false;
+        bool HasSubmittedHistory = false;
     };
 
     // What the prepare pass writes for the upscaler.
@@ -85,13 +93,13 @@ class DeviceTemporalUpscale
     };
 
     bool EnsureLoaded(Rendering::IDevice* device);
-    std::shared_ptr<Rendering::ITemporalUpscaler> AcquireUpscaler(Rendering::IDevice& device, uint32_t viewId,
+    std::shared_ptr<ViewUpscaler> AcquireUpscaler(Rendering::IDevice& device, uint32_t viewId,
                                                                   const Rendering::TemporalUpscalerDesc& desc,
                                                                   bool& outCreated);
     bool DeclarePrepare(ViewDeclare& d, const Inputs& inputs, const PreparedTextures& prepared,
-                        float referencePreExposure);
+                        float referencePreExposure, FrameStatus* status);
     void DeclareRestore(ViewDeclare& d, const Inputs& inputs, Rendering::RenderGraph::RGTexture upscaled,
-                        float referencePreExposure);
+                        float referencePreExposure, FrameStatus* status);
 
     Rendering::ComputePipelineId m_PreparePipelineId{};
     std::unique_ptr<Rendering::ShaderMeta> m_PrepareMeta;
@@ -100,10 +108,11 @@ class DeviceTemporalUpscale
     std::unique_ptr<Rendering::ShaderMeta> m_RestoreMeta;
     Rendering::DescriptorSetLayoutDesc m_RestoreSet0Layout{};
     Rendering::SamplerHandle m_Sampler{};
+    Rendering::SamplerHandle m_LinearSampler{};
     // The device the sampler was created on, for the destructor.
     Rendering::IDevice* m_Device = nullptr;
 
-    FlatMap<uint32_t, ViewUpscaler> m_Upscalers;
+    FlatMap<uint32_t, std::shared_ptr<ViewUpscaler>> m_Upscalers;
     // A device that made no upscaler for a desc is not asked again for that desc.
     Rendering::TemporalUpscalerDesc m_RefusedDesc{};
     bool m_HasRefusedDesc = false;

@@ -17,6 +17,7 @@ layout(push_constant) uniform PC
 {
     vec2 extent;                // display size
     float referencePreExposure; // R
+    uint spatialFallback;
 } pc;
 
 void main()
@@ -24,6 +25,13 @@ void main()
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p, ivec2(pc.extent))))
         return;
+    if (pc.spatialFallback != 0u)
+    {
+        // A failed encode binds the original scene at its current pre-exposure.
+        vec2 uv = (vec2(p) + 0.5) / pc.extent;
+        imageStore(uOutColor, p, vec4(Sanitize(textureLod(uUpscaled, uv, 0.0).rgb), 1.0));
+        return;
+    }
     vec3 color = texelFetch(uUpscaled, p, 0).rgb;
     imageStore(uOutColor, p, vec4(Sanitize(color * (GE_PreExposure() / pc.referencePreExposure)), 1.0));
 }
