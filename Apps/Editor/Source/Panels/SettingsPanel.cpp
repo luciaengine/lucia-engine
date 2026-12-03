@@ -6,6 +6,7 @@
 #include "Panels/HierarchyPanel.h"
 #include "EditorApplication/EditorApplication.h"
 #include "EditorContext.h"
+#include "Inspectors/InspectorColorSwatchRow.h"
 #include "Editor/Assets/AssetRelativePath.h"
 #include "Editor/Settings/BuildFolderDefaults.h"
 #include "Editor/Shortcuts/EditorShortcuts.h"
@@ -11487,10 +11488,7 @@ void SettingsPanel::CreateTagsSettingsContent()
         auto swatch = std::make_unique<UIElement>();
         std::string bgColor = tags[tagIndex].Color.empty() ? "#444" : tags[tagIndex].Color;
         const uint32_t swatchArgb = TagHexToArgb(bgColor);
-        swatch->Style()
-            .Set(Style::Width, StyleLength::Px(20.0f)).Set(Style::Height, StyleLength::Px(20.0f)).Set(Style::MinWidth, StyleLength::Px(20.0f)).Set(Style::MinHeight, StyleLength::Px(20.0f))
-            .Set(Style::BorderRadius, CornerRadiiTLTRBRBL{4.0f, 4.0f, 4.0f, 4.0f}).Set(Style::BorderWidth, Box4{1.0f, 1.0f, 1.0f, 1.0f}).Set(Style::BorderColor, BorderColorsTRBL{0xFF555555u, 0xFF555555u, 0xFF555555u, 0xFF555555u})
-            .Set(Style::BackgroundColor, (uint32_t)swatchArgb).Set(Style::FlexShrink, 0.0f).Set(Style::Cursor, CursorStyle::Pointer);
+        InspectorUI::StyleColorSwatch(swatch.get(), swatchArgb);
 
         swatch->RegisterEventHandler(kEventMouseDown, [this, tagIndex, hasProject](UIEvent& e) {
             if (e.Button != 0 || !hasProject) return;

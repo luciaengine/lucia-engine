@@ -5,7 +5,7 @@
 #include "EditorContext.h"
 #include "Gameplay/GameplayTagMessages.h"
 #include "Logger/Logger.h"
-#include "UI/StyleProperties.h"
+#include "Inspectors/InspectorColorSwatchRow.h"
 #include "UI/AssetField.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/CollapsibleInfoCard.h"
@@ -54,14 +54,13 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
                 ShowCategoryContent(SettingsCategory::Tags);
             });
         };
-        auto swatch = std::make_unique<Button>();
-        swatch->AddClass("settings-color-swatch");
+        auto swatch = std::make_unique<UIElement>();
+        InspectorUI::StyleColorSwatch(swatch.get(), appearance.Color.value_or(0xFF304158u));
         swatch->SetTooltip("Choose pill color for " + name);
-        if (appearance.Color)
-            swatch->Style().Set(Style::BackgroundColor, *appearance.Color);
-        else
-            swatch->AddClass("component-tag-default-color");
-        swatch->RegisterEventHandler(kEventButtonClick, [this, appearance = appearance, save](UIEvent&) {
+        swatch->RegisterEventHandler(kEventMouseDown, [this, appearance = appearance, save](UIEvent& event) {
+            if (event.Button != 0)
+                return;
+            event.Stop();
             OpenColorPicker(appearance.Color.value_or(0xFF304158u), [appearance, save](uint32_t color) mutable {
                 appearance.Color = color;
                 save(appearance);
