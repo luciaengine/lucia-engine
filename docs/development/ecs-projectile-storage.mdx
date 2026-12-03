@@ -5,7 +5,7 @@ description: Terrain FPS simulation measurements behind the decision to keep arc
 
 # ECS projectile storage measurements
 
-Keep archetype storage for Terrain FPS projectiles. An experimental implementation placed the projectile lifetime in 64-slot pages and exposed it through the existing ECS queries. Adding or removing a component still moved the entity between archetypes. The integrated experiment gave no simulation tick speedup on the M1 Max.
+Keep archetype storage for Terrain FPS projectiles. An experimental implementation placed the projectile lifetime in 64-slot pages and exposed it through the existing ECS queries. Adding or removing a component still moved the entity between archetypes. The M1 Max favored archetypes. The AMD Steam Machine showed a small median advantage for pages with substantial variation between runs. Neither result supports changing the default.
 
 ## Terrain FPS simulation
 
@@ -20,3 +20,29 @@ On December 3, 2026, the Apple M1 Max ran ten pairs of fresh Release processes u
 Paged storage had a higher p99 in eight of ten pairs. The median paired increase was 0.500 µs. Both policies fired 135 projectiles, peaked at 23 live projectiles and ended with zero projectiles and 18 physics bodies. Projectile lifetimes and all 48,600 sampled body positions produced identical checksums across the 20 processes.
 
 Timing included the launcher, deferred command playback, transform hierarchy, Jolt body initialization, physics stepping and transform writeback. It excluded setup, checksum collection, rendering, window input and first-person movement. The headless loader skipped 18 crate material references and two HUD references in both arms. These timings describe simulation work on this scene. They do not measure displayed frame rate.
+
+### AMD Steam Machine
+
+On December 3, 2026, the AMD Steam Machine (Custom CPU 1772) ran the same scene and launcher in a native Linux x86-64 Release build under its exclusive test lock. The driver used the same 3,600-tick schedule, ten fresh processes per policy and alternating pair order.
+
+| Simulation tick statistic | Archetypes | Paged projectile |
+| --- | ---: | ---: |
+| Median of process p50s | 17.448 µs | 17.398 µs |
+| Median of process p99s | 33.708 µs | 33.098 µs |
+| Range of process p99s | 30.256–35.316 µs | 29.605–48.972 µs |
+
+Paged storage had a lower p99 in six of ten pairs. The median paired reduction was 0.141 µs. The largest paged p99 was 48.972 µs in the first pair and is included. All 20 runs matched the M1 projectile counts and lifetime checksum. All 48,600 body position samples per run produced the same checksum across both policies on Linux. The position checksum differed between CPU platforms.
+
+## When a sparse set helped
+
+A separate synthetic comparison on the AMD Steam Machine (Custom CPU 1772) on December 3, 2026 measured the cost of changing component membership. The two CPU-only builds used Clang 21.1.8 with the same optimization, instruction set and link-time optimization flags. Each of three fresh processes measured 128 frames after 32 warm-up frames. Both implementations produced the expected final health checksum.
+
+| Membership toggles per frame across 16,384 entities | Archetype immediate p99 | Pinned sparse-set reference p99 |
+| ---: | ---: | ---: |
+| 0 | 7.174 µs | 56.176 µs |
+| 1,024 | 117.480 µs | 93.265 µs |
+| 8,192 | 770.212 µs | 164.888 µs |
+
+Values are medians of the three process p99s. The sparse-set reference used its native registry and views at revision `2492f0149b7b88d0a352a1acda0049c8e580dd18`. Its advantage at high churn applies to that implementation and workload. The integrated paged experiment retained archetype membership transitions.
+
+For scale, an M1 Max Release replay of just the Terrain FPS launch and expiration operations on the same date measured 1.292 µs p99 with immediate attachment, 1.334 µs with capacity reserved in advance and 1.625 µs with deferred attachment. Each of three processes measured 128 steady-state frames. All paths included deferred destruction and command playback. Revisit storage placement when a gameplay trace shows sustained membership changes consuming a material share of the simulation tick.
