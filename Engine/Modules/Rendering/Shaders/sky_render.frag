@@ -479,7 +479,8 @@ void main()
     // The planet hides the disc where the view ray meets it: the transmittance below is 0 there,
     // which sets the disc on the true horizon at any altitude.
     float sunDisk = 0.0;
-    if (sunRadius > 0.0 && muSun > 0.0)
+    float sunOuterRadius = max(sunRadius, 1e-6) * (1.0 + GE_SUN_DISC_LIMB_FRACTION);
+    if (sunRadius > 0.0 && muSun > 0.0 && muSun >= cos(min(sunOuterRadius, GE_SKY_PI)))
     {
         float angle = acos(clamp(muSun, -1.0, 1.0));
         sunDisk = clamp(GE_SunDiscProfile(angle, sunRadius), 0.0, 1.0);
