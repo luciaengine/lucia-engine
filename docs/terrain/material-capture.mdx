@@ -26,6 +26,8 @@ With `"placement": "camera"`, each view centers its square on its camera, snappi
 
 Multiply **Valid** by a contact mask, such as vertex red painted at the base of a rock or along a tree root. Use the result as the weight for both a color mix and a world-normal blend. Outside coverage the node returns black, world up, and zero validity, so a zero blend weight keeps the mesh's authored surface. The Rock and TreeRoot examples are in `Engine/Assets/Materials/Graph/Terrain/`.
 
+For a C# gameplay script that spawns a rock or root, assign the graph material to the prefab's Mesh Renderer in the Editor and spawn the prefab as usual. The shader samples the mesh's current world position when it renders, including after a scripted move. The render pipeline owns the capture textures for each view.
+
 ## Coverage and updates
 
 Each view captures the planar terrain selected by its CBT draw. Overlapping terrain follows the renderer's selection. Terrain surface pages, including their resident fallback, supply the same material inputs used to draw the ground. The capture stores linear color and coverage in RGBA16F and the encoded world normal in RGB of RGBA8. An orthographic D32 depth attachment selects the visible ground. These three textures require 16 bytes per texel before allocation alignment, or 1 MiB per view at resolution 256.
