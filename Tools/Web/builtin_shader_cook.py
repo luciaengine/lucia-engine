@@ -179,6 +179,8 @@ kEditorPackages: dict[str, dict[str, str]] = {
     "gtao_upsample": {"cs": "AmbientOcclusion/gtao_upsample.comp"},
     "gtao_temporal": {"cs": "AmbientOcclusion/gtao_temporal.comp"},
     "hzb_build": {"cs": "hzb_build.comp"},
+    "decal_projector_ms": {"vs": "fullscreen_noinput.vert", "fs": "decal_projector_ms.frag"},
+    "decal_projector": {"vs": "fullscreen_noinput.vert", "fs": "decal_projector.frag"},
     "lens_flare": {"vs": "lens_flare.vert", "fs": "lens_flare.frag"},
     "sun_glare": {"vs": "sun_glare.vert", "fs": "sun_glare.frag"},
     "sun_glare_ms": {"vs": "sun_glare_ms.vert", "fs": "sun_glare.frag"},

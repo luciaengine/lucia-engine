@@ -14,6 +14,7 @@
 #include "SceneView/SceneViewController.h"
 
 #include "Components/Hierarchy.h"
+#include "Components/Rendering/DecalProjector.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Spline/SplineComponent.h"
 #include "Components/Transform.h"
@@ -118,6 +119,164 @@ class SceneViewTransformToolTests : public ::testing::Test
     static constexpr float kPosEpsilon = 1.0e-4f;
     static constexpr float kRotEpsilon = 1.0e-4f;
 };
+
+TEST_F(SceneViewTransformToolTests, DraggingDecalFaceResizesTheFootprintAroundItsCenter)
+{
+    auto& world = *GetWorld();
+    Entity entity = world.Create();
+    entity.Set(GameEngine::Components::DecalProjector{});
+    entity.Set(Transform::FromTRS(WorldPosition{}, Quaternion(1, 0, 0, 0), Vector3(8, 2, 4)));
+    world.ProcessCommands();
+    TransformHierarchySystem hierarchy;
+    hierarchy.Update(world, 0);
+
+    TransformTool tool(world);
+    tool.SetTargetEntity(entity.GetHandle());
+    tool.SetPivot(Vector3{});
+    tool.SetMode(TransformMode::Scale);
+    GizmoCollector collector;
+    tool.GatherGizmos(collector);
+    ASSERT_EQ(collector.GetGizmos().size(), 1u);
+    auto* gizmo = collector.GetGizmos().front();
+    ScenePointerEvent event{};
+    event.button = PointerButton::Left;
+    event.ray.origin = {4, 0, -10};
+    event.ray.direction = {0, 0, 1};
+    const auto hit = gizmo->HitTest(event.ray);
+    ASSERT_TRUE(hit.hit);
+    ASSERT_EQ(hit.info.kind, GizmoHitKind::Axis);
+    ASSERT_EQ(hit.info.handleId, 0u);
+    event.phase = PointerPhase::Down;
+    ASSERT_TRUE(gizmo->HandlePointerEvent(event, hit.info));
+    event.phase = PointerPhase::Move;
+    event.ray.origin.x = 6;
+    ASSERT_TRUE(gizmo->HandlePointerEvent(event, hit.info));
+    event.phase = PointerPhase::Up;
+    ASSERT_TRUE(gizmo->HandlePointerEvent(event, hit.info));
+    const auto* local = world.GetComponent<Transform>(entity.GetHandle());
+    ASSERT_NE(local, nullptr);
+    EXPECT_NEAR(local->GetScale().x, 12, kPosEpsilon);
+    EXPECT_NEAR(local->GetScale().y, 2, kPosEpsilon);
+    EXPECT_NEAR(local->GetScale().z, 4, kPosEpsilon);
+    EXPECT_EQ(local->GetPosition().X, 0);
+}
+
+TEST_F(SceneViewTransformToolTests, DecalGizmoShowsTintAndFeatherAtTheAuthoredInset)
+{
+    auto& world = *GetWorld();
+    Entity entity = world.Create();
+    GameEngine::Components::DecalProjector decal;
+    decal.Tint = {1, 0, 0, 1};
+    decal.Opacity = 0.6f;
+    decal.EdgeFeather = 0.5f;
+    entity.Set(decal);
+    entity.Set(Transform::FromTRS(WorldPosition{}, Quaternion(1, 0, 0, 0), Vector3(8, 2, 4)));
+    world.ProcessCommands();
+    TransformHierarchySystem hierarchy;
+    hierarchy.Update(world, 0);
+
+    TransformTool tool(world);
+    tool.SetTargetEntity(entity.GetHandle());
+    tool.SetPivot(Vector3{});
+    tool.SetMode(TransformMode::Scale);
+    GizmoCollector collector;
+    tool.GatherGizmos(collector);
+    ASSERT_EQ(collector.GetGizmos().size(), 1u);
+    const ViewId view = 10;
+    ResetGizmoLineGroups(view);
+    ResetGizmoTriangleGroups(view);
+    GizmoRenderContext context(view, CameraId{1});
+    collector.GetGizmos().front()->Render(context);
+    const auto* groups = GetGizmoLineGroups(view);
+    ASSERT_NE(groups, nullptr);
+    size_t vertices = 0;
+    for (const auto& group : *groups)
+    {
+        if (group.depthMode != GizmoDepthMode::SceneDepth || group.color != GameEngine::Color(1, 0, 0, 0.6f))
+            continue;
+        for (size_t i = 0; i < group.vertices.size(); i += 3)
+        {
+            EXPECT_FLOAT_EQ(std::abs(group.vertices[i]), 2);
+            EXPECT_FLOAT_EQ(group.vertices[i + 1], 1);
+            EXPECT_FLOAT_EQ(std::abs(group.vertices[i + 2]), 1);
+            ++vertices;
+        }
+    }
+    EXPECT_EQ(vertices, 8u);
+    ResetGizmoLineGroups(view);
+    ResetGizmoTriangleGroups(view);
+}
+
+TEST_F(SceneViewTransformToolTests, DecalGuideDragsEditOneFadePropertyAndUndoInOneStep)
+{
+    using GameEngine::Components::DecalProjector;
+    auto& world = *GetWorld();
+    Entity entity = world.Create();
+    DecalProjector decal;
+    decal.AngleFade = true;
+    decal.EdgeFeather = 0.25f;
+    decal.StartAngle = 30;
+    decal.EndAngle = 60;
+    entity.Set(decal);
+    entity.Set(Transform::FromTRS(WorldPosition{}, Quaternion(1, 0, 0, 0), Vector3(8, 2, 4)));
+    world.ProcessCommands();
+    TransformHierarchySystem hierarchy;
+    hierarchy.Update(world, 0);
+
+    GameEngine::Editor::UndoRedoService undo;
+    TransformTool tool(world);
+    tool.SetUndoRedoService(&undo);
+    tool.SetTargetEntity(entity.GetHandle());
+    tool.SetPivot(Vector3{});
+    tool.SetMode(TransformMode::Scale);
+    GizmoCollector collector;
+    tool.GatherGizmos(collector);
+    ASSERT_EQ(collector.GetGizmos().size(), 1u);
+    auto* gizmo = collector.GetGizmos().front();
+    const auto drag = [&](Vector3 from, Vector3 to, Vector3 direction, float DecalProjector::*field,
+                          float expected) {
+        const float initial = world.GetComponent<DecalProjector>(entity.GetHandle())->*field;
+        const size_t labelIndex = field == &DecalProjector::EdgeFeather ? 0 : field == &DecalProjector::StartAngle ? 1 : 2;
+        const auto label = tool.GetDecalGuideLabels()[labelIndex];
+        ASSERT_TRUE(label.Visible);
+        EXPECT_NEAR((label.Anchor - from).Length(), 0, 0.001f);
+        ScenePointerEvent event{};
+        event.button = PointerButton::Left;
+        event.ray.direction = direction;
+        event.ray.origin = from - direction * 10;
+        const auto hit = gizmo->HitTest(event.ray);
+        ASSERT_TRUE(hit.hit);
+        ASSERT_EQ(hit.info.kind, GizmoHitKind::Custom);
+        event.phase = PointerPhase::Down;
+        ASSERT_TRUE(gizmo->HandlePointerEvent(event, hit.info));
+        event.phase = PointerPhase::Move;
+        event.ray.origin = (from + to) * 0.5f - direction * 10;
+        ASSERT_TRUE(gizmo->HandlePointerEvent(event, hit.info));
+        event.ray.origin = to - direction * 10;
+        ASSERT_TRUE(gizmo->HandlePointerEvent(event, hit.info));
+        EXPECT_NEAR(world.GetComponent<DecalProjector>(entity.GetHandle())->*field, expected, 0.001f);
+        EXPECT_EQ(tool.GetDecalGuideLabels()[labelIndex].Value, std::lround(expected * (labelIndex == 0 ? 100 : 1)));
+        event.phase = PointerPhase::Up;
+        ASSERT_TRUE(gizmo->HandlePointerEvent(event, hit.info));
+        undo.Undo();
+        EXPECT_FLOAT_EQ(world.GetComponent<DecalProjector>(entity.GetHandle())->*field, initial);
+        EXPECT_FALSE(undo.CanUndo());
+        undo.Redo();
+        EXPECT_NEAR(world.GetComponent<DecalProjector>(entity.GetHandle())->*field, expected, 0.001f);
+        undo.Undo();
+    };
+    const auto angleTip = [](float angle, float radius, float side) {
+        const float rad = GameEngine::Mathematics::ToRadians(angle);
+        return Vector3{side * radius * std::sin(rad), 1.0f + radius * std::cos(rad), 0};
+    };
+    drag({-3, 1, 1.82f}, {-1, 1, 0.82f}, {0, -1, 0}, &DecalProjector::EdgeFeather, 0.75f);
+    drag(angleTip(30, 0.504f, -1), angleTip(80, 0.504f, -1), {0, 0, 1}, &DecalProjector::StartAngle, 60);
+    drag(angleTip(60, 0.7f, 1), angleTip(20, 0.7f, 1), {0, 0, 1}, &DecalProjector::EndAngle, 30);
+    const Vector3 scale = world.GetComponent<Transform>(entity.GetHandle())->GetScale();
+    EXPECT_FLOAT_EQ(scale.x, 8);
+    EXPECT_FLOAT_EQ(scale.y, 2);
+    EXPECT_FLOAT_EQ(scale.z, 4);
+}
 
 TEST_F(SceneViewTransformToolTests, RootEntityTranslationUpdatesWorldAndPivot)
 {
