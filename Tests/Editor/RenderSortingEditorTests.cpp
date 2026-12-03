@@ -170,7 +170,10 @@ TEST_F(RenderSortingEditorTests, HierarchyTagsFollowTheDisplayToggleAndComponent
         if (auto* group = FindChildWithClass<UIElement>(row, "hierarchy-gameplay-tags"))
             for (const auto& child : group->GetChildren())
                 if (auto* pill = dynamic_cast<Label*>(child.get()); pill && pill->HasClass("gameplay-tag-pill"))
+                {
+                    EXPECT_EQ(pill->GetTooltip(), pill->GetText());
                     names.push_back(pill->GetText());
+                }
         return names;
     };
     EXPECT_TRUE(bind().empty());
