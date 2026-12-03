@@ -3353,6 +3353,13 @@ std::optional<std::size_t> SceneDocument::FlatEntityCount() const
     return Files->Scene.entities.size();
 }
 
+namespace
+{
+struct StagedSceneReplacementInProgress
+{
+};
+}
+
 struct StagedSceneActivation::Impl
 {
     ECS::World& World;
@@ -3396,6 +3403,13 @@ struct StagedSceneActivation::Impl
         Failed = true;
         Phase = SceneActivationPhase::Failed;
         return false; // Handles can alias a new scene after Clear; NEVER destroy them.
+    }
+
+    void ReleaseReplacementMarker()
+    {
+        if (ReplacesWorld && World.GetLifecycleResetGeneration() == ResetGeneration &&
+            World.HasSingleton<StagedSceneReplacementInProgress>())
+            World.RemoveSingleton<StagedSceneReplacementInProgress>();
     }
 
     void Fail(const char* message)
@@ -3517,6 +3531,7 @@ StagedSceneActivation::~StagedSceneActivation()
     RequestCancel();
     while (m_Impl->Phase == SceneActivationPhase::Cancelling)
         m_Impl->ProcessOne();
+    m_Impl->ReleaseReplacementMarker();
 }
 SceneActivationPhase StagedSceneActivation::Phase() const { return m_Impl->Phase; }
 std::span<const ECS::EntityHandle> StagedSceneActivation::CreatedEntities() const { return m_Impl->Entities.created; }
@@ -3541,6 +3556,9 @@ std::size_t StagedSceneActivation::Step(std::size_t maxOperations, std::chrono::
             break;
         ++processed;
     } while (processed < maxOperations && std::chrono::steady_clock::now() - start < budget);
+    if (m_Impl->Phase == SceneActivationPhase::Complete || m_Impl->Phase == SceneActivationPhase::Cancelled ||
+        m_Impl->Phase == SceneActivationPhase::Failed)
+        m_Impl->ReleaseReplacementMarker();
     return processed;
 }
 
@@ -3551,6 +3569,8 @@ bool StagedSceneActivation::RequestPublish()
     m_Impl->Cursor = 0;
     m_Impl->Phase = m_Impl->Entities.created.empty() ? SceneActivationPhase::Complete
                                                    : SceneActivationPhase::Publishing;
+    if (m_Impl->Phase == SceneActivationPhase::Complete)
+        m_Impl->ReleaseReplacementMarker();
     return true;
 }
 
@@ -3562,6 +3582,8 @@ void StagedSceneActivation::RequestCancel()
         return;
     m_Impl->Cursor = m_Impl->Entities.created.size();
     m_Impl->Phase = m_Impl->Cursor ? SceneActivationPhase::Cancelling : SceneActivationPhase::Cancelled;
+    if (m_Impl->Phase == SceneActivationPhase::Cancelled)
+        m_Impl->ReleaseReplacementMarker();
 }
 
 std::unique_ptr<StagedSceneActivation> BeginStagedSceneActivation(
@@ -3609,9 +3631,16 @@ std::unique_ptr<StagedSceneActivation> BeginStagedSceneReplacement(ECS::World& w
     world.Clear();
     if (doc.simulationTick)
         world.GetSimulationClock().Restore(*doc.simulationTick);
-    return std::unique_ptr<StagedSceneActivation>(new StagedSceneActivation(
+    auto activation = std::unique_ptr<StagedSceneActivation>(new StagedSceneActivation(
         std::make_unique<StagedSceneActivation::Impl>(world, std::shared_ptr<const SceneDoc>(document.Files, &doc),
                                                       document.Path, document.Files->ReadOptions, true)));
+    world.SetSingleton(StagedSceneReplacementInProgress{});
+    return activation;
+}
+
+bool IsStagedSceneReplacementInProgress(const ECS::World& world)
+{
+    return world.HasSingleton<StagedSceneReplacementInProgress>();
 }
 
 // The state of one ReadSceneDocument call while it reads the sources that the scene names.

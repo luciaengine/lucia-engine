@@ -1,5 +1,7 @@
 #include "Engine/Rendering/Impostors/MeshImpostorSystem.h"
 
+#include "Scene/SceneIO.h"
+
 #include "Assets/AssetManager.h"
 #include "Assets/ModelAsset.h"
 #include "Components/Rendering/MeshGPUData.h"
@@ -170,6 +172,20 @@ void MeshImpostorSystem::Update(ECS::World& world, float32 /*deltaTime*/)
         for (auto& [model, impostor] : m_Models)
             UnlinkModel(impostor);
         m_Models.Clear();
+    }
+
+    // Publication changes the visible mesh set every slice. The incoming scene can draw the
+    // original meshes until its complete placements are available for baking.
+    if (Scene::IsStagedSceneReplacementInProgress(world))
+    {
+        for (auto& [model, impostor] : m_Models)
+            UnlinkModel(impostor);
+        m_Models.Clear();
+        if (!m_Owners.Empty())
+            ApplyOwners();
+        m_RescanPending = true;
+        m_UpdatesUntilRescan = 0;
+        return;
     }
 
     const uint64 probeVersion = world.GetGlobalSystemVersion();
