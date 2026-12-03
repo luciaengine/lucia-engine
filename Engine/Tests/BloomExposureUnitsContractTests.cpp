@@ -29,7 +29,7 @@ TEST(BloomExposureUnitsContract, HighlightExtractorsBindTheSameExposureAsTonemap
         }
     }
     EXPECT_EQ(extracts, 3);
-    EXPECT_EQ(linearDownsamples, 14);
+    EXPECT_EQ(linearDownsamples, 18);
 }
 
 TEST(BloomExposureUnitsContract, HalationReadsOriginalHighlightsNotScatteringOrBloom)

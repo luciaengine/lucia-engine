@@ -340,9 +340,15 @@ protected:
         for (int i = 1; i < count; ++i)
         {
             auto previous = levels.back();
-            levels.push_back(Render("bloom_downsample", std::max(previous.Width / 2, 1u),
-                std::max(previous.Height / 2, 1u), {{"uSrc", previous}},
-                {}));
+            const auto width = std::max(previous.Width / 2, 1u);
+            const auto height = std::max(previous.Height / 2, 1u);
+            if (i <= 2)
+            {
+                auto horizontal = Render("bloom_downsample", width, previous.Height, {{"uSrc", previous}}, {{"axis", 1.0f}});
+                levels.push_back(Render("bloom_downsample", width, height, {{"uSrc", horizontal}}, {{"axis", 2.0f}}));
+            }
+            else
+                levels.push_back(Render("bloom_downsample", width, height, {{"uSrc", previous}}, {{"axis", 0.0f}}));
         }
         return levels;
     }
