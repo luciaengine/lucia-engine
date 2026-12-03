@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Managed/Scripting.ABI/GameEngine.Scripting.ABI.csproj" />
+    <ProjectReference Include="../../Managed/SourceGenerators/EntitySystemGenerator/EntitySystemGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <PackageReference Include="NUnit" Version="4.1.0" />
     <PackageReference Include="NUnit3TestAdapter" Version="4.5.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.10.0" />

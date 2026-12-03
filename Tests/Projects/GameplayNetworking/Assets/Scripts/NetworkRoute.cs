@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Numerics;
 using System.Threading;
+using GameEngine.ECS;
 using GameEngine.Scripting;
 using GameEngine.Scripting.Networking;
 
@@ -13,6 +14,10 @@ using GameEngine.Scripting.Networking;
 public sealed class NetworkRoute : GameSystem
 {
     private GameplayScene m_Scene = null!;
+    private readonly RouteScore m_Score = new();
+    private ReplicatedScript m_Calls = null!;
+    private ReplicatedComponent<RouteStats> m_Fields = null!;
+    private int m_AppliedScore;
     private readonly Stopwatch m_Clock = Stopwatch.StartNew();
     private GameplayServer? m_Server;
     private GameplayClient? m_Client;
@@ -31,6 +36,8 @@ public sealed class NetworkRoute : GameSystem
         m_Path = Environment.GetEnvironmentVariable("GE_ROUTE_LOG")!;
         if (string.IsNullOrEmpty(m_Path)) { Enabled = false; return; }
         m_Scene = new GameplayScene(Commands, _ => s_Marker);
+        m_Calls = ReplicatedScript.Bind(m_Score);
+        m_Fields = new ReplicatedComponent<RouteStats>(nameof(RouteStats.Points));
         m_Trace = new StreamWriter(m_Path) { AutoFlush = true };
         int port = int.Parse(Environment.GetEnvironmentVariable("GE_ROUTE_PORT")!);
         m_Destination = new IPEndPoint(IPAddress.Loopback, port);
@@ -41,7 +48,7 @@ public sealed class NetworkRoute : GameSystem
             for (int i = 0; i < 10; ++i) m_Server.Spawn(new Vector3(35 + i, 0, 0));
             m_Server.Send += (endpoint, data) => { m_Bytes += data.Length; m_Socket.Send(endpoint, data); };
             m_Server.AllowPredictedSpawn = _ => true;
-            m_Server.RemoteCall = (e, _, arg) => m_Server.SetProperty(e.Id, arg);
+            m_Server.RemoteCall = ApplyOwnerCall;
         }
         else
         {
@@ -95,7 +102,7 @@ public sealed class NetworkRoute : GameSystem
             });
             if (m_Inputs < 60 && client.Move(Vector3.UnitX * (m_Inputs < 40 ? m_Direction : -m_Direction))) ++m_Inputs;
             else if (m_Inputs == 60 && client.RequestSpawn()) ++m_Inputs;
-            else if (m_Inputs == 61 && client.Call(client.Avatar, 27)) ++m_Inputs;
+            else if (m_Inputs == 61 && client.Call(client.Avatar, 27, method: 1)) ++m_Inputs;
             else if (m_Inputs >= 62)
             {
                 if (m_RouteLength == 0 && File.Exists(m_Path + ".measure"))
@@ -107,8 +114,26 @@ public sealed class NetworkRoute : GameSystem
             byte[] outbound = client.Outgoing();
             m_Socket.Send(m_Destination, outbound);
             m_Scene.Synchronize(client, elapsed);
-            m_Trace.WriteLine(FormattableString.Invariant($"C {client.Tick} {client.Avatar} {client.Acknowledged} {m_Correction:F6} {m_Bytes} {State(client.Entities)} {outbound.Length} {m_Scene.Count}"));
+            if (client.Entities.TryGetValue(client.Avatar, out var avatar) && avatar.GetProperty() != m_AppliedScore &&
+                m_Scene.TryGetRoot(avatar.Id, out var root))
+            {
+                RouteStats stats = default;
+                m_Fields.Apply(avatar, ref stats);
+                ComponentType<RouteStats>.Set(World, root.Id, stats);
+                m_AppliedScore = ComponentType<RouteStats>.Get(World, root.Id).Points;
+            }
+            m_Trace.WriteLine(FormattableString.Invariant($"C {client.Tick} {client.Avatar} {client.Acknowledged} {m_Correction:F6} {m_Bytes} {State(client.Entities)} {outbound.Length} {m_Scene.Count} {m_AppliedScore}"));
         }
+    }
+
+    private void ApplyOwnerCall(NetworkEntity entity, byte method, int value)
+    {
+        if (!m_Scene.TryGetRoot(entity.Id, out var root)) return;
+        m_Score.Stats = new RouteStats { Points = entity.GetProperty() };
+        if (!m_Calls.Invoke(method, value)) return;
+        ComponentType<RouteStats>.Set(World, root.Id, m_Score.Stats);
+        var stats = ComponentType<RouteStats>.Get(World, root.Id);
+        m_Fields.Capture(m_Server!, entity.Id, stats);
     }
 
     private static string State(IReadOnlyDictionary<uint, NetworkEntity> entities)

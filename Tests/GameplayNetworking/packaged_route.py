@@ -138,6 +138,7 @@ def run(args):
         for client, direction in ((first, 1), (rejoined, -1)):
             avatar = next(e.split(",") for e in client[6].split(";") if e.split(",")[0] == client[2])
             assert abs(float(avatar[2]) - direction * 6) < .001 and avatar[5] == "27", avatar
+            assert int(client[9]) == 27, "replicated score did not reach the local ECS component"
 
         start_tick = int(server[1]) + args.warmup
         wait("server", lambda row: int(row[1]) >= start_tick)

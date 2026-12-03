@@ -21,7 +21,9 @@ Use `RequestSpawn` to start one predicted spawn. Display it at `PredictedSpawn` 
 
 ## Replicate script state
 
-Bind an instance with `ReplicatedScript.Bind(instance)`. Mark integer properties with `[Replicated(slot)]` using distinct slots 0 through 3. Capture the server instance before stepping and apply its replica after receiving a snapshot. For a method accepting one integer and returning void, use `[OwnerCall(id)]`. Send `client.Call(entityId, argument, method: id)`. Dispatch the server's `RemoteCall` through the target entity's binding with `Invoke(method, argument)`. The server validates connection ownership before dispatch. The game validates the meaning of each argument.
+Use `ReplicatedComponent<T>` for a C# ECS component. Supply up to four distinct reflected `int`, `uint`, or `float` field names in wire-slot order. Its binding resolves the same generator-emitted field table that the Inspector and scene serializer use. Capture the authoritative component and apply the replica into the local component before writing it with `ComponentType<T>.Set`. Unselected fields keep their local values.
+
+For a script object, bind an instance with `ReplicatedScript.Bind(instance)`. Mark integer properties with `[Replicated(slot)]` using distinct slots 0 through 3. Capture the server instance before stepping and apply its replica after receiving a snapshot. For a method accepting one integer and returning void, use `[OwnerCall(id)]`. Send `client.Call(entityId, argument, method: id)`. Dispatch the server's `RemoteCall` through the target entity's binding with `Invoke(method, argument)`. The server validates connection ownership before dispatch. The game validates the meaning of each argument.
 
 Open the route scene in `Tests/Projects/GameplayNetworking` to inspect its camera. Its game system reads the role, endpoint, and trace destination supplied by `Tests/GameplayNetworking/packaged_route.py`. That runner starts the packaged server and two client processes, reconnects the late joiner, and checks their end states.
 

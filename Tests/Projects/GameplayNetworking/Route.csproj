@@ -6,6 +6,8 @@
     <AssemblyName>GameEngine.Scripts</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../../Managed/SourceGenerators/EntitySystemGenerator/EntitySystemGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <Reference Include="GameEngine.Scripting.ABI">
       <HintPath>../../../Managed/Scripting.ABI/bin/$(EngineConfiguration)/GameEngine.Scripting.ABI.dll</HintPath>
       <Private>false</Private>
