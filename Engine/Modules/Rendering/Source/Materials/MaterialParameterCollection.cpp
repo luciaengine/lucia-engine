@@ -12,7 +12,7 @@ std::uint64_t MaterialCollectionParameterId(std::string_view collection, std::st
     return Hashing::Fnv1a64(parameter, hash);
 }
 
-bool MaterialCollectionOverrides::Set(std::uint64_t key, const std::array<float, 4>& value)
+bool MaterialCollectionOverrides::Set(std::uint64_t key, const Mathematics::Vector4& value)
 {
     const auto low = static_cast<std::uint32_t>(key);
     const auto high = static_cast<std::uint32_t>(key >> 32);

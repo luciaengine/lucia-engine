@@ -135,6 +135,7 @@ Engine/Source/Engine/Rendering/Forest/ForestPlacementSession.cpp:create_buffer:2
 Engine/Source/Engine/Rendering/Forest/ForestPlacementSession.cpp:destroy_resource:1               # the forest session owns its placement, index and splat cell buffers across graph frames; resident pages outlive the graph's idle eviction
 Engine/Source/Engine/Rendering/Impostors/ImpostorBaker.cpp:create_texture:3                   # the atlas cache owns textures and source mip views across render graph frames
 Engine/Source/Engine/Rendering/Impostors/ImpostorBaker.cpp:destroy_resource:2                 # atlas eviction releases its source mip views and textures together
+Engine/Include/Engine/Rendering/MaterialCollectionValues.h:free_functions_beside_hub:1       # per-world gameplay writes and extraction are callable before a MaterialSystem exists
 Engine/Source/Engine/Rendering/MaterialSystemTesting.h:free_functions_beside_hub:1           # test seams of MaterialSystem; the game-facing MaterialSystem.h holds no test-only symbol
 Engine/Source/Engine/Rendering/Pipeline/Nodes/RenderScaleUpscaleNode.cpp:raw_array:1         # GPU upload struct: the shader's layout
 Engine/Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp:raw_array:1     # GPU upload struct: the shader's layout

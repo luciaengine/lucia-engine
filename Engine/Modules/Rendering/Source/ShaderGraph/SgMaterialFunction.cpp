@@ -47,7 +47,7 @@ void ReflectMaterialFunction(const std::filesystem::path& path, const std::files
             (input ? signature.Inputs : signature.Outputs).push_back(std::move(port));
     }
     library.NodesByType.emplace(typeId, std::move(definition));
-    library.Functions.emplace(typeId, SgMaterialFunction{std::move(graph), path});
+    library.Functions.InsertOrAssign(typeId, SgMaterialFunction{std::move(graph), path});
 }
 
 } // namespace GameEngine::ShaderGraph

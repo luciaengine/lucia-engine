@@ -1076,5 +1076,7 @@ TEST(ShaderGraphCompilerTests, CollectionOverridesKeepCollidingScalarAndVectorWr
     ASSERT_TRUE(overrides.Set(key, {0.75f, 0, 0, 0}));
     const auto& buckets = overrides.GetUniforms();
     EXPECT_FLOAT_EQ(buckets[key % buckets.size()].Value[0], 0.75f);
-    EXPECT_EQ(buckets[(key + 1) % buckets.size()].Value, (std::array<float, 4>{1, 2, 3, 4}));
+    const auto& vector = buckets[(key + 1) % buckets.size()].Value;
+    for (unsigned i = 0; i < 4; ++i)
+        EXPECT_FLOAT_EQ(vector[i], static_cast<float>(i + 1));
 }

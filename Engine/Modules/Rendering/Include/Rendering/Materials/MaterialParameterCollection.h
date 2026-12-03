@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mathematics/Vector4.h"
+
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -12,7 +14,7 @@ namespace GameEngine::Rendering
 struct alignas(16) MaterialCollectionBucket
 {
     std::uint32_t Low{}, High{}, Occupied{}, Padding{};
-    std::array<float, 4> Value{};
+    Mathematics::Vector4 Value{};
 };
 
 using MaterialCollectionUniforms = std::array<MaterialCollectionBucket, 128>;
@@ -24,7 +26,7 @@ std::uint64_t MaterialCollectionParameterId(std::string_view collection, std::st
 class MaterialCollectionOverrides
 {
 public:
-    bool Set(std::uint64_t key, const std::array<float, 4>& value);
+    bool Set(std::uint64_t key, const Mathematics::Vector4& value);
     const MaterialCollectionUniforms& GetUniforms() const { return m_Uniforms; }
 
 private:
