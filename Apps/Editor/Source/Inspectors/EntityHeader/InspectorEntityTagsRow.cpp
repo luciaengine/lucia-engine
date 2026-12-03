@@ -7,6 +7,7 @@
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Label.h"
 #include "UI/EditorIcons.h"
+#include "UI/GameplayTagAppearance.h"
 #include "UI/Interaction/ContextMenuManipulator.h"
 
 namespace GameEngine
@@ -47,6 +48,9 @@ void InspectorPanel::RefreshEntityTagsRow(bool force)
 {
     if (!m_EntityTagList || !m_World || !m_World->IsValid(m_Entity))
         return;
+    const auto revision = GameplayTagStyles::Revision();
+    force |= revision != m_TagStyleRevision;
+    m_TagStyleRevision = revision;
     const auto entryVersion = m_World->GetGlobalSystemVersion();
     const auto structure = m_World->GetStructureVersionIgnoringEntityActivity();
     if (!force && structure == m_EntityTagsStructureVersion)
@@ -96,6 +100,9 @@ void InspectorPanel::AddEntityTagLabel(const std::string& name)
     auto label = std::make_unique<Label>();
     label->AddClass("gameplay-tag-pill");
     label->AddClass("inspector-entity-tag-action");
+    const auto& styles = GameplayTagStyles::All();
+    if (auto it = styles.find(name); it != styles.end())
+        it->second.Apply(*label, false);
     label->SetText(name.empty() ? "+ Tag" : name);
     label->SetTooltip(name.empty() ? "Add a gameplay tag to this object" : "Gameplay tag: " + name);
     auto anchor = UIElement::MakeWeakRef(label.get());

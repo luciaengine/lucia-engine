@@ -325,7 +325,7 @@
 	text-overflow: ellipsis;
 	padding: 1px 8px;
 	border-radius: 10px;
-	font-size: 16px;
+	font-size: 12px;
 	background-color: var(--ui_color_gameplay_tag_fill);
 }
 
@@ -3521,4 +3521,20 @@ button.inspector-button.inspector-new-material-button,
 
 .inspector-color-swatch-readonly {
     cursor: default;
+}
+
+.component-tag-default-color {
+	background-color: var(--ui_color_gameplay_tag_fill);
+}
+
+.gameplay-tag-pill.component-tag-with-icon {
+	padding-left: 21px;
+	background-repeat: no-repeat;
+	background-position: 4px 50%;
+	background-size: 13px 13px;
+	background-image-tint: white;
+}
+
+.gameplay-tag-pill.component-tag-custom-glyph {
+	background-image-tint: white;
 }

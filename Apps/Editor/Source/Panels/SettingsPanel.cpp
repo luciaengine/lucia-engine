@@ -11380,7 +11380,7 @@ void SettingsPanel::CreateTagsSettingsContent()
     // Section header with right-click context menu (Reset to defaults)
     {
         auto sectionHeader = std::make_unique<Label>();
-        sectionHeader->SetText("Project Tags");
+        sectionHeader->SetText("Asset Tags");
         sectionHeader->AddClass("settings-section-header");
         sectionHeader->SetFocusable(true);
         constexpr uint32_t kCmdResetTagsToDefaults = 1;
@@ -11697,6 +11697,7 @@ void SettingsPanel::CreateTagsSettingsContent()
         container->AddChild(std::move(noProject));
     }
 
+    AppendComponentTagSettings(*container);
     m_ContentBody->AddContent(std::move(container));
 }
 

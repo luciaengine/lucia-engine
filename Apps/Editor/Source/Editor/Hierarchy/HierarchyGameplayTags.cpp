@@ -5,6 +5,7 @@
 #include "Gameplay/GameplayTagMessages.h"
 #include "UI/Controls/SearchDialog.h"
 #include "UI/UIManager.h"
+#include "UI/GameplayTagAppearance.h"
 #include "UndoRedo/UndoRedoService.h"
 
 namespace GameEngine::Editor
@@ -48,7 +49,10 @@ class GameplayTagSearch final : public ISearchProvider
     {
         for (const auto& [id, name] : registry.Names())
             m_Names.push_back(name);
+        for (const auto& [name, style] : GameplayTagStyles::All())
+            m_Names.push_back(name);
         std::ranges::sort(m_Names);
+        m_Names.erase(std::unique(m_Names.begin(), m_Names.end()), m_Names.end());
     }
 
     std::string GetPlaceholderText() const override { return "Find a tag to add or remove"; }
@@ -62,10 +66,18 @@ class GameplayTagSearch final : public ISearchProvider
         {
             if (name.find(query) == name.npos)
                 continue;
+            auto tagIcon = icon;
+            const auto& styles = GameplayTagStyles::All();
+            if (auto it = styles.find(name); it != styles.end())
+            {
+                tagIcon.ImagePath = it->second.IconPath();
+                if (tagIcon.ImagePath.empty() && it->second.Color)
+                    tagIcon.SwatchArgb = *it->second.Color;
+            }
             if (CanAdd(m_Current, name))
-                items.push_back({HashStringId("+" + name), name, "Add tag", {}, icon});
+                items.push_back({HashStringId("+" + name), name, "Add tag", {}, tagIcon});
             if (std::ranges::any_of(m_Current, [&](const GameplayTags& tags) { return tags.Contains(name, true); }))
-                items.push_back({HashStringId("-" + name), name, "Remove tag", {}, icon, true});
+                items.push_back({HashStringId("-" + name), name, "Remove tag", {}, tagIcon, true});
         }
         if (!std::ranges::binary_search(m_Names, query) && CanAdd(m_Current, query))
             items.push_back({HashStringId("+" + query), query, "Create tag", {}, icon});

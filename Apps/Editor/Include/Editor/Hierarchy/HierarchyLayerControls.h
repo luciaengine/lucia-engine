@@ -60,6 +60,7 @@ class HierarchyLayerControls
     bool m_ShowRenderLayer = false;
     bool m_ShowSortingLayer = false;
     bool m_ShowTags = false;
+    uint64 m_TagStyleRevision = 0;
     float m_TagPanelWidth = 0.0f;
     ECS::ChangeGate m_TagChanges;
     std::size_t m_TagStructureVersion = 0;
