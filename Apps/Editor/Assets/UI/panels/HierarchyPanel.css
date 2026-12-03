@@ -139,6 +139,12 @@
 	overflow: hidden;
 }
 
+.hierarchy-gameplay-tags .gameplay-tag-pill {
+	height: 14px;
+	padding: 0 8px;
+	line-height: 14px;
+}
+
 .hierarchy-eye-off .hierarchy-gameplay-tags {
 	margin-right: 21px;
 }
