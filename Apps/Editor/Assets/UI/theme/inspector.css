@@ -909,7 +909,7 @@ button.flare-element-header-menu,
 	background-image: url("editor:Icons/SettingsTags.svg");
 }
 
-.inspector-section-icon-transform {
+.inspector-section-icon.inspector-section-icon-transform {
 	background-image: url("editor:Icons/vector.svg");
 }
 .inspector-section-icon.inspector-section-icon-mesh-renderer {
