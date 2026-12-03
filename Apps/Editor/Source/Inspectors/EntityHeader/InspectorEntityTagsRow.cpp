@@ -93,9 +93,7 @@ void InspectorPanel::RefreshEntityTagsRow(bool force)
 void InspectorPanel::AddEntityTagLabel(const std::string& name)
 {
     auto label = std::make_unique<Label>();
-    label->AddClass("inspector-entity-tag-label");
-    if (!name.empty())
-        label->AddClass("inspector-entity-tag-pill");
+    label->AddClass("inspector-entity-tag-pill");
     label->SetText(name.empty() ? "+ Tag" : name);
     label->SetTooltip(name.empty() ? "Add a tag" : name);
     auto anchor = UIElement::MakeWeakRef(label.get());
