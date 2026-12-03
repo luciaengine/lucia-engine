@@ -60,6 +60,25 @@ TEST(DeviceTemporalUpscaleTests, OnlyEligibleNvidiaDevicesQueryTheBackend)
     EXPECT_EQ(queries, 2u);
 }
 
+TEST(DeviceTemporalUpscaleTests, DetachedFeatureOutlivesItsLastInFlightSubmissions)
+{
+    DlssFeatureLifetime lifetime;
+    QueueTimelineProgress progress{};
+    EXPECT_FALSE(lifetime.CanRetire(progress));
+    progress.graphicsSubmitted = 4;
+    progress.computeSubmitted = 7;
+    lifetime.Detach();
+    EXPECT_FALSE(lifetime.CanRetire(progress));
+    progress.graphicsCompleted = 4;
+    progress.computeCompleted = 6;
+    EXPECT_FALSE(lifetime.CanRetire(progress));
+    // Newer submissions on this device are independent of the detached view.
+    progress.graphicsSubmitted = 5;
+    progress.computeSubmitted = 8;
+    progress.computeCompleted = 7;
+    EXPECT_TRUE(lifetime.CanRetire(progress));
+}
+
 TEST(DeviceTemporalUpscaleTests, NonNvidiaVulkanDeclinesDlss)
 {
     auto* device = SharedHeadlessDevice();

@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <optional>
 #include <string_view>
 
 namespace GameEngine::Rendering
@@ -44,7 +43,7 @@ struct DlssFeature
 {
     NVSDK_NGX_Parameter* Parameters = nullptr;
     NVSDK_NGX_Handle* Handle = nullptr;
-    std::optional<QueueRetireTags> RetireAfter;
+    DlssFeatureLifetime Lifetime;
 
     ~DlssFeature()
     {
@@ -53,7 +52,6 @@ struct DlssFeature
         if (Parameters)
             NVSDK_NGX_VULKAN_DestroyParameters(Parameters);
     }
-    std::atomic<bool> Attached{true};
 };
 
 class VulkanDlssView final : public ITemporalUpscaler
@@ -65,7 +63,7 @@ class VulkanDlssView final : public ITemporalUpscaler
     ~VulkanDlssView() override
     {
         if (auto feature = m_Feature.lock())
-            feature->Attached = false;
+            feature->Lifetime.Detach();
     }
     const TemporalUpscalerDesc& GetDesc() const override { return m_Desc; }
 
@@ -234,15 +232,9 @@ std::unique_ptr<ITemporalUpscaler> VulkanDlss::CreateView(const TemporalUpscaler
 
 void VulkanDlss::Retire(const QueueTimelineProgress& progress)
 {
-    // BeginFrame has submitted every previously recorded command list. Snapshot the last
-    // submissions once the view is gone, then keep the feature until they all complete.
     std::erase_if(m_Features, [&progress](const auto& feature)
     {
-        if (feature->Attached)
-            return false;
-        if (!feature->RetireAfter)
-            feature->RetireAfter = QueueRetireTags{progress.graphicsSubmitted, progress.computeSubmitted, progress.transferSubmitted};
-        return progress.Retires(*feature->RetireAfter);
+        return feature->Lifetime.CanRetire(progress);
     });
 }
 } // namespace GameEngine::Rendering
