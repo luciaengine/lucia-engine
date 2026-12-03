@@ -334,6 +334,8 @@ void Metal4CommandList::EndComputeEncoder()
     EndEncoderTimestamps();
     m_ComputeEncoder->release();
     m_ComputeEncoder = nullptr;
+    m_PendingEncoderBarrierAfter = 0;
+    m_PendingEncoderBarrierBefore = 0;
     m_Timestamps.LatchEncoderEnd();
 }
 
@@ -366,6 +368,15 @@ MTL4::ComputeCommandEncoder* Metal4CommandList::EnsureComputeEncoder()
 void Metal4CommandList::FlushBarriers(MTL4::CommandEncoder* encoder, MTL::Stages encoderStages)
 {
     m_EncoderFences.Flush(encoder, encoderStages);
+    if (encoder == m_ComputeEncoder && m_PendingEncoderBarrierBefore != 0)
+    {
+        const MTL::Stages after = m_PendingEncoderBarrierAfter & encoderStages;
+        const MTL::Stages beforeInEncoder = m_PendingEncoderBarrierBefore & encoderStages;
+        if (after != 0 && beforeInEncoder != 0)
+            encoder->barrierAfterEncoderStages(after, beforeInEncoder, MTL4::VisibilityOptionNone);
+        m_PendingEncoderBarrierAfter = 0;
+        m_PendingEncoderBarrierBefore = 0;
+    }
     const MTL::Stages before = m_PendingBarrierBefore & encoderStages;
     if (m_PendingBarrierAfter == 0 || before == 0)
         return;
@@ -1088,7 +1099,16 @@ void Metal4CommandList::Barrier(const ResourceBarrier& barrier)
 {
     const MTL::Stages destination = Metal4BarrierDestinationStages(barrier);
     if (m_EncoderFences.Order(barrier, destination))
+    {
+        // A barrier orders all earlier work in its source stages, not only the named resource. In
+        // the open compute encoder that costs an encoder barrier, not a queue barrier.
+        if (m_ComputeEncoder != nullptr)
+        {
+            m_PendingEncoderBarrierAfter |= Metal4BarrierSourceStages(barrier);
+            m_PendingEncoderBarrierBefore |= destination;
+        }
         return;
+    }
     StageBarrier(Metal4BarrierSourceStages(barrier), destination);
 }
 
