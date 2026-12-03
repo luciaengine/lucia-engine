@@ -19,6 +19,7 @@
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/SpecializationConstants.h"
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -82,7 +83,16 @@ struct GraphicsPipelineDesc
     // Deterministic content hash used by `PipelineCache::InternGraphicsPipeline`
     // for dedup. `DebugName` is NOT included.
     uint64_t ContentHash() const noexcept;
+
+    // The same hash, with the digests of the vertex, pixel, mesh and
+    // amplification shaders (in that order) supplied by the caller. Equal to
+    // ContentHash() when each digest is ShaderBlobDigest of that stage's blob.
+    uint64_t ContentHash(const std::array<uint64_t, 4>& shaderDigests) const noexcept;
 };
+
+// Digest of one shader blob: the value a graphics ContentHash folds in for
+// that stage. A null blob digests as an empty one.
+uint64_t ShaderBlobDigest(const std::shared_ptr<const std::vector<uint8_t>>& bytes) noexcept;
 
 // =====================================================================
 // ComputePipelineDesc

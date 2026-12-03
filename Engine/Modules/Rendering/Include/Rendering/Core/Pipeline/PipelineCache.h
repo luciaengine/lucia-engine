@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <list>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -241,6 +242,22 @@ private:
     // See GetInvalidationEpoch. Written under m_Mutex, so InsertConcrete's check
     // and an invalidation cannot interleave.
     std::atomic<uint64_t> m_InvalidationEpoch{0};
+
+    // Shader digests, memoized per blob so a desc that reuses a blob already
+    // seen is not hashed byte by byte again. Keyed by address; the weak
+    // reference proves the address still names the same blob, since a freed
+    // blob's address can be reissued. Expired entries are pruned when the map
+    // doubles. Guarded by its own mutex and never held with m_Mutex.
+    struct ShaderDigestEntry
+    {
+        std::weak_ptr<const std::vector<uint8_t>> Blob;
+        uint64_t Digest = 0;
+    };
+    uint64_t ShaderDigest(const std::shared_ptr<const std::vector<uint8_t>>& blob);
+    std::mutex m_ShaderDigestMutex;
+    std::unordered_map<const std::vector<uint8_t>*, ShaderDigestEntry> m_ShaderDigests;
+    size_t m_ShaderDigestPruneAt = 64;
+    std::atomic<uint64_t> m_ShaderBytesHashed{0};
 
     // Internal: caller holds m_Mutex.
     GraphicsPipelineId InternGraphicsPipeline_NoLock(GraphicsPipelineDesc desc, uint64_t hash);

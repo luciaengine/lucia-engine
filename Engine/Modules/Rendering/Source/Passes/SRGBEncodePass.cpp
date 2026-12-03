@@ -35,8 +35,8 @@ struct SRGBEncodeDeviceResources
 
 struct SRGBEncodeShaderBytes
 {
-	std::vector<uint8_t> vs;
-	std::vector<uint8_t> fs;
+	std::shared_ptr<const std::vector<uint8_t>> vs;
+	std::shared_ptr<const std::vector<uint8_t>> fs;
 	// Reflection meta — the single source of truth for the descriptor-set
 	// layout and push-constant block (never hand-mirrored from encode_srgb.frag;
 	// see TonemapPass for the drift-class rationale).
@@ -291,9 +291,9 @@ static SRGBEncodeShaderBytes& GetSRGBEncodeShaderBytes(const IDevice& device)
 			auto itVs = pkg.stageBytes.find("vs");
 			auto itFs = pkg.stageBytes.find("fs");
 			if (itVs != pkg.stageBytes.end())
-				s.vs = std::move(itVs->second);
+				s.vs = std::make_shared<const std::vector<uint8_t>>(std::move(itVs->second));
 			if (itFs != pkg.stageBytes.end())
-				s.fs = std::move(itFs->second);
+				s.fs = std::make_shared<const std::vector<uint8_t>>(std::move(itFs->second));
 			s.meta = std::move(pkg.meta);
 			uint32_t linearColorBinding = 0;
 			DescriptorType linearColorType{};
@@ -303,7 +303,7 @@ static SRGBEncodeShaderBytes& GetSRGBEncodeShaderBytes(const IDevice& device)
 		// Latch only on success: this is the TERMINAL encode — a one-shot
 		// failure latch here is a permanently black swapchain with no log.
 		// A not-yet-ready loader environment retries; the warning fires once.
-		s.loaded = !s.vs.empty() && !s.fs.empty();
+		s.loaded = s.vs && !s.vs->empty() && s.fs && !s.fs->empty();
 		if (!s.loaded && !s.warned)
 		{
 			s.warned = true;
@@ -494,15 +494,15 @@ RenderGraph::RGPass AddSRGBEncodePassRG(RenderGraph::RGFrame& frame, RenderGraph
 		return {};
 	}
 	const auto& shaders = GetSRGBEncodeShaderBytes(*device);
-	if (shaders.vs.empty() || shaders.fs.empty())
+	if (!shaders.vs || shaders.vs->empty() || !shaders.fs || shaders.fs->empty())
 		return {};
 
 	// Layout + push-constant block derived from the shaderpkg's reflection meta.
 	// Interned per device; the per-frame cost is the variant-cache hit.
 	GraphicsPipelineDesc pipelineDesc{};
 	pipelineDesc.Kind = GraphicsPipelineKind::VertexFragment;
-	pipelineDesc.VertexShader = std::make_shared<const std::vector<uint8_t>>(shaders.vs);
-	pipelineDesc.PixelShader = std::make_shared<const std::vector<uint8_t>>(shaders.fs);
+	pipelineDesc.VertexShader = shaders.vs;
+	pipelineDesc.PixelShader = shaders.fs;
 	pipelineDesc.Topology = PrimitiveTopology::TriangleList;
 	pipelineDesc.Rasterization.cullMode = CullModeFlagBits::None;
 	pipelineDesc.Rasterization.frontFace = FrontFace::CounterClockwise;
