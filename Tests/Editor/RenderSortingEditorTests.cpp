@@ -1,7 +1,9 @@
 #include "Editor/Hierarchy/HierarchyGameplayTags.h"
+#include "Editor/Settings/ComponentTagRename.h"
 #include "Components/GameplayTags.h"
 #include "UI/Controls/Label.h"
 #include <gtest/gtest.h>
+#include <fstream>
 
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/RenderSorting.h"
@@ -103,6 +105,29 @@ TEST_F(RenderSortingEditorTests, TagAppearancePersistsByProjectAndResetPreserves
     ASSERT_TRUE(settings.Load());
     EXPECT_EQ(settings.Json()["tags"][0]["color"], "#0000FF");
     EXPECT_EQ(settings.Json()["unrelated"], "keep");
+}
+
+TEST_F(RenderSortingEditorTests, ProjectTagRenameUpdatesExactTagsAndPrefabOverrides)
+{
+    const auto scene = ProjectRoot / "first.scene";
+    const auto prefab = ProjectRoot / "second.prefab";
+    std::ofstream(scene, std::ios::binary)
+        << "[scene version=1]\r\n[entity id=\"root\"]\r\n"
+           "GameplayTags.Names = \"State.Idle Team.Blue State.Idle.Child\"\r\n"
+           "Name.value = \"State.Idle\"\r\n";
+    std::ofstream(prefab) << "[prefab version=1]\n[prefab id=\"root\" source=\"asset\"]\n"
+                            "child/GameplayTags.Names = \"State.Idle\"\n";
+    std::vector<ComponentTagFileEdit> edits;
+    std::string error;
+    ASSERT_TRUE(PlanComponentTagFileEdits(ProjectRoot, "State.Idle", "State.Ready", edits, error)) << error;
+    ASSERT_EQ(edits.size(), 2u);
+    EXPECT_NE(edits[0].After.find("State.Ready Team.Blue State.Idle.Child\"\r\n"), std::string::npos);
+    EXPECT_NE(edits[0].After.find("Name.value = \"State.Idle\""), std::string::npos);
+    EXPECT_NE(edits[1].After.find("child/GameplayTags.Names = \"State.Ready\""), std::string::npos);
+    ASSERT_TRUE(ApplyComponentTagFileEdits(edits, false, error)) << error;
+    EXPECT_FALSE(ApplyComponentTagFileEdits(edits, false, error));
+    ASSERT_TRUE(ApplyComponentTagFileEdits(edits, true, error)) << error;
+    ASSERT_TRUE(ApplyComponentTagFileEdits(edits, false, error)) << error;
 }
 
 TEST_F(RenderSortingEditorTests, MultiSelectionUndoRestoresMissingComponentAndExistingOrder)

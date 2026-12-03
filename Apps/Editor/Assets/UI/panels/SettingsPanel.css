@@ -1267,3 +1267,12 @@ button.trash-icon,
     background-color: #1E1E1E;
     border-top: 1px solid #2E2E2E;
 }
+
+.component-tag-name {
+    cursor: text;
+}
+
+.component-tag-rename-field {
+    width: 37%;
+    flex-shrink: 0;
+}
