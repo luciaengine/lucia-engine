@@ -3,15 +3,15 @@
 #include "Assets/AssetManager.h"
 #include "Assets/MaterialAsset.h"
 #include "Core/Engine.h"
-#include "UI/ControlLayoutLoader.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Inspectors/MaterialInspectorSections.h"
 #include "Rendering/Materials/UserKeyword.h"
 #include "Types/PathUtils.h"
+#include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Button.h"
-#include "UI/Controls/Foldout.h"
 #include "UI/Controls/Dropdown.h"
+#include "UI/Controls/Foldout.h"
 #include "UI/Controls/TextField.h"
 
 #include <algorithm>
@@ -105,7 +105,7 @@ void AddMaterialInheritanceSection(UIElement* root, MaterialAsset& material, Und
             {
                 if (local.contains(group) && local.at(group).contains(entry.key()))
                     continue;
-                choices.push_back({std::string(group) + "/" + entry.key(), entry.key()});
+                choices.push_back({std::string(group) + ':' + entry.key(), entry.key()});
             }
         }
         if (choices.size() > 1)
@@ -113,7 +113,7 @@ void AddMaterialInheritanceSection(UIElement* root, MaterialAsset& material, Und
             auto* picker = InspectorUI::AddDropdownRow(content, "Override", choices, 0,
                 "Keep this value when the parent material changes.");
             picker->SetOnValueChanged([&material, change](const std::string& value) {
-                const auto separator = value.find('/');
+                const auto separator = value.find(':');
                 if (separator == std::string::npos)
                     return;
                 const auto group = value.substr(0, separator);
