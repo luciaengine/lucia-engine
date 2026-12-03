@@ -6,6 +6,7 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 #include "Logger/Logger.h"
+#include "Rendering/ShaderGraph/SgGraphFileIO.h"
 #include "Rendering/ShaderGraph/SgTagParser.h"
 #include "Types/StringUtils.h"
 
@@ -146,16 +147,9 @@ AssetDependencyInfo AssetDependencyExtractor::ExtractDependencies(const AssetMet
                 ShaderGraph::ParseShaderGraphSource(content).TagBlock);
             for (const auto& node : graph.Nodes)
             {
-                const std::string_view type(node.TypeId);
-                const auto slash = type.find('/');
-                if (slash == std::string_view::npos)
-                    continue;
-                const auto category = type.substr(0, slash);
-                if (category != "Function" && category != "Collection")
-                    continue;
-                const std::string path = std::string(type.substr(slash + 1)) +
-                    (category == "Function" ? ".function.glsl" : ".collection.glsl");
-                if (std::find(info.DependencyPaths.begin(), info.DependencyPaths.end(), path) == info.DependencyPaths.end())
+                const std::string path = ShaderGraph::ReferencedGraphAsset(node.TypeId).generic_string();
+                if (!path.empty() && std::find(info.DependencyPaths.begin(), info.DependencyPaths.end(), path)
+                        == info.DependencyPaths.end())
                     info.DependencyPaths.push_back(path);
             }
         }
