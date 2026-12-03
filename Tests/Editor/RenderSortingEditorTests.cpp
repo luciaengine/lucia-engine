@@ -1,3 +1,4 @@
+#include "Editor/Hierarchy/HierarchyGameplayTags.h"
 #include "Components/GameplayTags.h"
 #include "UI/Controls/Label.h"
 #include <gtest/gtest.h>
@@ -128,6 +129,33 @@ Picker* FindChildWithClass(UIElement& row, const char* className)
         if (child->HasClass(className))
             return dynamic_cast<Picker*>(child.get());
     return nullptr;
+}
+
+TEST_F(RenderSortingEditorTests, TagEditPreservesMixedSelectionAcrossUndoAndRejectsOverflow)
+{
+    using Tags = Components::GameplayTags;
+    const auto first = Mesh();
+    const auto second = Mesh();
+    World.AddComponentImmediate(second, Tags{"State.Stunned"});
+
+    ApplyHierarchyTagEdit(World, {first, second}, &Undo, nullptr, "Damage.Fire", false);
+    ASSERT_TRUE(World.GetComponent<Tags>(first));
+    EXPECT_STREQ(World.GetComponent<Tags>(first)->Names, "Damage.Fire");
+    EXPECT_STREQ(World.GetComponent<Tags>(second)->Names, "State.Stunned Damage.Fire");
+    Undo.Undo();
+    EXPECT_FALSE(World.HasComponent<Tags>(first));
+    EXPECT_STREQ(World.GetComponent<Tags>(second)->Names, "State.Stunned");
+    Undo.Redo();
+    ApplyHierarchyTagEdit(World, {first, second}, &Undo, nullptr, "Damage.Fire", true);
+    EXPECT_FALSE(World.HasComponent<Tags>(first));
+    EXPECT_STREQ(World.GetComponent<Tags>(second)->Names, "State.Stunned");
+
+    Tags full{};
+    ASSERT_TRUE(full.TryAdd(std::string(255, 'A')));
+    World.AddComponentImmediate(second, full);
+    ApplyHierarchyTagEdit(World, {first, second}, &Undo, nullptr, "Damage.Fire", false);
+    EXPECT_FALSE(World.HasComponent<Tags>(first));
+    EXPECT_STREQ(World.GetComponent<Tags>(second)->Names, full.Names);
 }
 
 TEST_F(RenderSortingEditorTests, HierarchyTagsFollowTheDisplayToggleAndComponentEdits)
