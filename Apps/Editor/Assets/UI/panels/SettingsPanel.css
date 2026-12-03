@@ -285,6 +285,10 @@
     font-style: normal;
 }
 
+.component-tag-icon-field {
+    flex: 1 1 0%;
+}
+
 .asset-field.component-tag-icon-field .asset-field-name {
     font-style: normal;
 }

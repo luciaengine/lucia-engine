@@ -173,7 +173,7 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
         row->AddChild(std::move(nameColumn));
 
         auto icon = std::make_unique<AssetField>();
-        icon->AddClass("settings-row-field");
+        icon->AddClass("dropdown-asset-field");
         icon->AddClass("component-tag-icon-field");
         icon->SetEmptyText("Choose icon…");
         if (m_EditorContext)
