@@ -353,6 +353,17 @@ MTL::ComputeCommandEncoder* MetalCommandList::EnsureComputeEncoder()
     return m_ComputeEncoder;
 }
 
+MTL::CommandBuffer* MetalCommandList::CommandBufferForExternalEncoding()
+{
+    if (m_CommandBuffer == nullptr || !m_IsRecording)
+    {
+        return nullptr;
+    }
+    m_Timestamps.MarkWork();
+    EndActiveEncoders();
+    return m_CommandBuffer;
+}
+
 MTL::AccelerationStructureCommandEncoder* MetalCommandList::EnsureAccelerationStructureEncoder()
 {
     if (m_CommandBuffer == nullptr || !m_IsRecording)

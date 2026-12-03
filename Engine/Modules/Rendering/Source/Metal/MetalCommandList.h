@@ -109,6 +109,11 @@ class MetalCommandList : public CommandList
     // builds against prior GPU work (Metal tracks the hazards itself).
     MTL::AccelerationStructureCommandEncoder* EnsureAccelerationStructureEncoder();
 
+    // Ends every open encoder and returns the command buffer, for a framework that encodes its own
+    // passes into it (MetalFX). Commands recorded after the call open new encoders. Null when the list
+    // is not recording.
+    MTL::CommandBuffer* CommandBufferForExternalEncoding();
+
     // Ends open encoders and hands the uncommitted command buffer (+1) to the
     // caller. The submit queue owns commit and submission-level waits.
     // Returns nullptr if nothing was recorded.

@@ -26,6 +26,8 @@ namespace Rendering
 // Forward declarations
 class CommandList;
 class IAccelerationStructureBackend;
+class ITemporalUpscaler;
+struct TemporalUpscalerDesc;
 
 class SpecializationConstants;
 class ResourceManager;
@@ -2126,6 +2128,13 @@ class IDevice
     // (extension missing, feature unsupported, or a fallback device-creation
     // path) — callers gate on it and the flag stays silently inert.
     virtual IAccelerationStructureBackend* GetAccelerationStructureBackend() { return nullptr; }
+
+    // A temporal upscaler that the GPU vendor provides (MetalFX), for one view. Null where the device
+    // has none: the caller then upscales with the engine's own temporal resolve.
+    virtual std::unique_ptr<ITemporalUpscaler> CreateTemporalUpscaler(const TemporalUpscalerDesc& /*desc*/)
+    {
+        return nullptr;
+    }
 
     // Command list creation (queue-specific)
     virtual std::unique_ptr<CommandList> CreateCommandList(QueueType queue) = 0;

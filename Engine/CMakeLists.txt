@@ -493,6 +493,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/DeformationMotionViewClassifier.cpp
 	Source/Engine/Rendering/Pipeline/RenderPipeline.cpp
 	Source/Engine/Rendering/Pipeline/DepthUpsamplePass.cpp
+	Source/Engine/Rendering/Pipeline/DeviceTemporalUpscale.cpp
 	Source/Engine/Rendering/Pipeline/PipelineEnumTables.cpp
 	Source/Engine/Rendering/Pipeline/ExpressionEvaluator.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/WorldRenderNode.cpp
