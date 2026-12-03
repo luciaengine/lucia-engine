@@ -6,6 +6,7 @@
 #include "Input/KeyCodes.h"
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Label.h"
+#include "UI/EditorIcons.h"
 #include "UI/Interaction/ContextMenuManipulator.h"
 
 namespace GameEngine
@@ -120,11 +121,11 @@ void InspectorPanel::AddEntityTagLabel(const std::string& name)
     });
     std::vector<ContextMenuManipulator::Item> items;
     if (!name.empty())
-        items.push_back({.Path = "Remove Tag", .OnActivate = [this, resolve, selection, name] {
+        items.push_back({.Path = "Remove Tag", .IconPath = EditorIcons::kTrash, .OnActivate = [this, resolve, selection, name] {
             if (auto* world = resolve())
                 Editor::ApplyHierarchyTagEdit(*world, selection(), m_Undo, m_ChangeNotifications, name, true);
         }});
-    items.push_back({.Path = "Manage Tags…", .OnActivate = openPicker});
+    items.push_back({.Path = "Manage Tags…", .IconPath = EditorIcons::kTag, .OnActivate = openPicker});
     label->AddManipulator(ContextMenuManipulator::Create(std::move(items)));
     m_EntityTagList->AddChild(std::move(label));
 }
