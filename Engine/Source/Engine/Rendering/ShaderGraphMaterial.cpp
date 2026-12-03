@@ -472,9 +472,9 @@ bool MergeShaderGraphTagsIntoDocument(const std::filesystem::path& graphGlslPath
 
     for (const auto& tex : graphDoc.Textures)
     {
-        if (doc.textures.count(tex.Name))
-            continue;
-        doc.textures[tex.Name] = tex.Guid;
+        std::string& binding = doc.textures[tex.Name];
+        if (binding.empty())
+            binding = tex.Guid;
     }
 
     return true;

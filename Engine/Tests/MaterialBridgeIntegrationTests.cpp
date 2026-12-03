@@ -318,9 +318,9 @@ TEST(MaterialGraphIntegration, WetMossExampleCompilesBothStagesWithItsAuthoredLo
 {
     const auto assets = TestPaths::ExecutableDirectory() / "WetMossRock" / "Assets";
     const auto material = assets / "Materials" / "WetMossRock.material";
-    MaterialDocument doc{};
+    MaterialDocument doc = MaterialDocument::CreateDefaultPBR("WetMossRock");
     doc.surfaceShader = "WetMossRock.glsl";
-    doc.lightingModel = "StandardPBR";
+    doc.textures["normalMap"] = "local-normal-override";
     AssetMetadata source{};
     source.Path = material.parent_path() / doc.surfaceShader;
     source.Type = AssetType::Shader;
@@ -345,6 +345,8 @@ TEST(MaterialGraphIntegration, WetMossExampleCompilesBothStagesWithItsAuthoredLo
     std::vector<std::string> errors;
     ASSERT_TRUE(PrepareMaterialDocumentForShaderPackage(doc, material, context, errors))
         << ::testing::PrintToString(errors);
+    EXPECT_EQ(doc.textures.at("metallicRoughnessMap"), "83e5b772-97f9-4511-8c0f-c701eae80531");
+    EXPECT_EQ(doc.textures.at("normalMap"), "local-normal-override");
     const auto built = BuildMaterialToShaderPackage(doc, material, "WetMossRock", context,
         ShaderSourceKind::SpirV, key.materialKeywords | MaterialKeyword::Instanced, key.vertexFlags);
     ASSERT_TRUE(built.success) << ::testing::PrintToString(built.errors);

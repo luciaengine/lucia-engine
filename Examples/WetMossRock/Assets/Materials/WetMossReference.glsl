@@ -1,3 +1,7 @@
+// @sg-graph WetMossReference
+// @sg-materialized true
+// @sg-variant HAS_TANGENT
+
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
     SurfaceOutput o = DefaultSurfaceOutput();

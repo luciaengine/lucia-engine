@@ -6,6 +6,9 @@ Camera.enabled = true
 Camera.fovY = 37
 Camera.nearZ = 0.05
 Camera.farZ = 80
+Camera.exposureControl = 1
+Camera.manualExposureEV = 14
+Camera.antiAliasing = 0
 Transform.position = (0, 1.85, -4.7)
 Transform.rotation = (0.1172, 0, 0, 0.9931)
 
@@ -22,12 +25,22 @@ Name.value = "Afternoon Sun"
 Light.type = 0
 Light.enabled = true
 Light.color = (1, 0.93, 0.82)
-Light.intensity = 5
+Light.intensity = 65000
+Light.intensityUnit = Lux
+Light.castsLight = true
 Light.castsShadows = true
 Transform.rotation = (0.42, -0.31, 0.16, 0.838)
 
 [entity id="sky"]
 Name.value = "Open Sky"
+SkyEnvironment.Enabled = true
+SkyEnvironment.Mode = 1
+SkyEnvironment.GradientSkyTopColor = (0.25, 0.34, 0.48)
+SkyEnvironment.GradientSkyHorizonColor = (0.52, 0.55, 0.57)
+SkyEnvironment.GradientSkyBottomColor = (0.15, 0.14, 0.12)
+SkyEnvironment.GradientSkyIntensity = 35000
+SkyEnvironment.AnimateTimeOfDay = false
+SkyEnvironment.TimeOfDayDrivesSunLight = false
 SkyEnvironment.TimeOfDayHours = 15
 SkyEnvironment.AutoSunMoon = false
 

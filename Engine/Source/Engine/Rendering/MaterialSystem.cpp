@@ -2930,7 +2930,7 @@ Rendering::ShaderVariantKey MaterialSystem::DeriveRegistrationVariantKey(
     // registry's StandardMesh.
     if (!materialAssetPath.empty())
         ApplyShaderGraphVariantRequirements(key, resolvedDoc, materialAssetPath,
-                                                                ResolveSurfacePath(resolvedDoc, materialAssetPath));
+                                            ResolveSurfacePath(resolvedDoc, materialAssetPath));
     // The modifier form runs on the empty-path case too — engine-authored
     // materials (grass, ocean, CBT) have no .material asset and reference their
     // modifier from a shader root, which ResolveShaderReference still finds.
