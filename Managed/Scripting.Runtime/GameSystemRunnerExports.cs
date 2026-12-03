@@ -11,13 +11,28 @@ namespace GameEngine.Scripting.Runtime
     /// CoreCLRHost::GetManagedFunction() (by .NET type+method name).
     /// The EntryPoint strings are ignored.
     ///
-    /// Under NativeAOT: These appear in the DLL export table by EntryPoint name.
-    /// The Player calls LoadLibrary + GetProcAddress("ge_scripts_*").
+    /// Under NativeAOT: The desktop Player resolves the native exports by
+    /// EntryPoint name. The mobile Player links the exports when it builds.
     ///
     /// In editor builds, PlayModeDriver calls GameSystemRunner directly instead.
     /// </summary>
     public static class GameSystemRunnerExports
     {
+        [UnmanagedCallersOnly(EntryPoint = "ge_scripts_register_ui", CallConvs = new[] { typeof(CallConvCdecl) })]
+        public static int NativeRegisterUI()
+        {
+            try
+            {
+                UiElementTypes.RegisterNativeAotTypes();
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[GameSystemRunner] NativeRegisterUI failed: {ex}");
+                return -1;
+            }
+        }
+
         [UnmanagedCallersOnly(EntryPoint = "ge_scripts_initialize", CallConvs = new[] { typeof(CallConvCdecl) })]
         public static int NativeInitialize(ulong worldHandle)
         {

@@ -20,8 +20,7 @@ inline constexpr std::string_view kNativeAotPublishedLibraryName = "GameEngine.S
 inline constexpr std::string_view kNativeAotPublishedLibraryName = "GameEngine.Scripts.AOT.so";
 #endif
 
-/// The .NET runtime identifier of this host, the only target the NativeAOT
-/// publish builds for (ILCompiler does not cross-compile between OSes).
+/// The .NET runtime identifier used by the desktop NativeAOT export.
 #if defined(_WIN32)
 #  if defined(_M_ARM64)
 inline constexpr std::string_view kNativeAotRuntimeIdentifier = "win-arm64";

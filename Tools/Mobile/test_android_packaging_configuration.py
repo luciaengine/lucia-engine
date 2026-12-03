@@ -22,7 +22,8 @@ class AndroidPlayerPackagingConfigurationTest(unittest.TestCase):
             with (patch.object(build_player, 'latest_directory', return_value=root),
                   patch.object(build_player.subprocess, 'run', return_value=result),
                   patch.object(build_player, 'sdl_java', side_effect=LookupError('native configuration accepted'))):
-                build_player.android_package(request, cache, None, scratch, 'org.example.test', 'Test')
+                build_player.android_package(request, cache, None, scratch, 'org.example.test', 'Test',
+                                        managed_library=None)
 
     def test_rejects_debugfast_binary_in_release_cache(self):
         with self.assertRaisesRegex(RuntimeError, 'expected Release, found DebugFast'):

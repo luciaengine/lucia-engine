@@ -436,7 +436,10 @@ TextureHandle MetalDevice::CreateTexture(const TextureDesc& desc)
     td->release();
     if (texture == nullptr)
     {
-        Logger::Log::Error("MetalDevice::CreateTexture: creation failed ({}x{})", desc.width, desc.height);
+        Logger::Log::Error(
+            "MetalDevice::CreateTexture: creation failed for '{}' ({}x{}, format={}, usage={}, {} bytes allocated)",
+            desc.debugName ? desc.debugName : "", desc.width, desc.height, ToString(format), desc.usage,
+            m_Device->currentAllocatedSize());
         return INVALID_TEXTURE_HANDLE;
     }
 
@@ -889,7 +892,19 @@ MTL::Function* MetalDevice::NewStageFunction(const std::vector<uint8_t>& source,
     NS::Error* error = nullptr;
     MTL::CompileOptions* compileOptions = MakeMetalCompileOptions(stage);
     const auto libraryStart = std::chrono::steady_clock::now();
-    MTL::Library* library = m_Device->newLibrary(MakeNSString(msl), compileOptions, &error);
+    NS::String* sourceString = MakeNSString(msl);
+    MTL::Library* library = m_Device->newLibrary(sourceString, compileOptions, &error);
+#if defined(GE_PLATFORM_IOS)
+    if (library == nullptr && stage == MetalShaderStage::Fragment && !m_Capabilities.supportsBindlessResources)
+    {
+        // Older iOS compilers can fail optimizing large compatibility fragments.
+        // Retry with size optimization while preserving source and math settings.
+        compileOptions->setOptimizationLevel(MTL::LibraryOptimizationLevelSize);
+        library = m_Device->newLibrary(sourceString, compileOptions, &error);
+        if (library != nullptr)
+            Logger::Log::Info("MetalDevice: compiled '{}' with size optimization after a compiler failure", debugName);
+    }
+#endif
     timing.LibraryMs += msSince(libraryStart);
     compileOptions->release();
     m_CompiledStageCount.fetch_add(1, std::memory_order_relaxed);
@@ -927,6 +942,24 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
     }
 
     const std::vector<DescriptorSetLayoutDesc> layoutValues = CopyDescriptorSetLayouts(gd.DescriptorSetLayouts);
+    std::vector<MetalArgumentBufferLayout> directSetLayouts;
+    if (!m_Capabilities.supportsBindlessResources)
+    {
+        directSetLayouts = MakeDirectSetLayouts(layoutValues);
+        for (size_t set = 0; set < layoutValues.size(); ++set)
+        {
+            for (const DescriptorBinding& binding : layoutValues[set].bindings)
+            {
+                const auto* slot = directSetLayouts[set].FindBinding(binding.binding);
+                if (slot != nullptr && !MetalDirectVertexBufferFits(*slot))
+                {
+                    Logger::Log::Error("MetalDevice: pipeline '{}' set {} binding {} exceeds the direct vertex buffer table",
+                                       gd.DebugName, set, binding.binding);
+                    return INVALID_PIPELINE_HANDLE;
+                }
+            }
+        }
+    }
     std::vector<const DescriptorSetLayoutDesc*> setLayouts;
     setLayouts.reserve(layoutValues.size());
     for (const DescriptorSetLayoutDesc& layout : layoutValues)
@@ -1222,10 +1255,7 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
     wrapper.setLayouts.reserve(layoutValues.size());
     wrapper.writtenStorage = std::move(writtenStorage);
     wrapper.primitiveType = MetalMappings::ToMTLPrimitiveType(gd.Topology);
-    if (!m_Capabilities.supportsBindlessResources)
-    {
-        wrapper.directSetLayouts = MakeDirectSetLayouts(layoutValues);
-    }
+    wrapper.directSetLayouts = std::move(directSetLayouts);
     wrapper.cullMode = MetalMappings::ToMTLCullMode(gd.Rasterization.cullMode);
     wrapper.winding = MetalMappings::ToMTLWinding(gd.Rasterization.frontFace);
     wrapper.fillMode = MetalMappings::ToMTLFillMode(gd.Rasterization.polygonMode);

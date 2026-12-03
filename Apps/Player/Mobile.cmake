@@ -24,7 +24,7 @@ target_compile_definitions(Player PRIVATE GE_PLAYER_MOVIE_RECORDER=0)
 if(ANDROID)
     target_link_libraries(Player PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,Engine>" SDL3::SDL3 log android)
 else()
-    target_link_libraries(Player PRIVATE Engine SDL3::SDL3)
+    target_link_libraries(Player PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,Engine>" SDL3::SDL3)
 endif()
 set_target_properties(Player PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/mobile" LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/mobile")
 
@@ -33,4 +33,29 @@ target_include_directories(Player PRIVATE
     ${CMAKE_SOURCE_DIR}/Engine/Modules/NativeScripting/GameSDK/Include)
 if(GE_MOBILE_GAME_SOURCES)
     include("${GE_MOBILE_GAME_SOURCES}")
+endif()
+
+if(GE_MOBILE_MANAGED_LINK_INPUTS)
+    include("${GE_MOBILE_MANAGED_LINK_INPUTS}")
+    target_compile_definitions(Player PRIVATE GE_MOBILE_MANAGED_GAME=1)
+    if(ANDROID)
+        target_link_libraries(Player PRIVATE ${GE_MOBILE_MANAGED_LIBRARIES})
+    else()
+        foreach(library IN LISTS GE_MOBILE_MANAGED_LIBRARIES)
+            get_filename_component(name "${library}" NAME)
+            if(name MATCHES "^libRuntime[.].*[.]a$")
+                # The .NET archive contains the unwinder for its runtime. On an
+                # older iOS version, libSystem lacks some of the unwind symbols
+                # advertised by the SDK used to link the Player.
+                target_link_libraries(Player PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${library}>")
+            else()
+                target_link_libraries(Player PRIVATE "${library}")
+            endif()
+        endforeach()
+        # The managed ABI resolves generated API tables by symbol name.
+        target_link_options(Player PRIVATE "LINKER:-exported_symbol,_GE_*")
+        foreach(framework IN LISTS GE_MOBILE_MANAGED_FRAMEWORKS)
+            target_link_libraries(Player PRIVATE "-framework ${framework}")
+        endforeach()
+    endif()
 endif()

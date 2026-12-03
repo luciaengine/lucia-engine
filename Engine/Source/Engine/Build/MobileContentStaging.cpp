@@ -1,5 +1,6 @@
 #include "Engine/Build/BuildPipeline.h"
 #include "Engine/Build/AppIconGenerator.h"
+#include "Engine/Build/NativeAotPublish.h"
 #include "Engine/Build/PackageBuildStaging.h"
 #include "Engine/Build/StagedAssetCook.h"
 #include "Engine/Build/TexturePackageCook.h"
@@ -60,21 +61,15 @@ bool BuildPipeline::PrepareMobileContent(const BuildSettings& settings, std::fil
         return false;
     }
     ResolvePackagesForBuild(settings);
-    if (ProjectHasCSharpSources(project / "Assets"))
-    {
-        error = "Mobile C# gameplay requires ahead-of-time compilation, which is not supported by this native Player build.";
-        return false;
-    }
+    bool hasManagedScripts = ProjectHasCSharpSources(project / "Assets");
     nlohmann::json modules = nlohmann::json::array();
     AppendModule(modules, project / "Assets", {}, project / ".Cache/NativeScripts/build", {});
     for (const auto& module : m_PackageRuntimeModules)
     {
-        if (module.Lang != PackageModuleRecord::ModuleLang::Cpp)
-        {
-            error = "Mobile C# package gameplay requires ahead-of-time compilation: " + module.AssemblyName;
-            return false;
-        }
-        AppendModule(modules, module.RootDir, module.PackageRootDir, module.CacheDir / "NativeScripts/build", module.Defines);
+        if (module.Lang == PackageModuleRecord::ModuleLang::CSharp)
+            hasManagedScripts = true;
+        else
+            AppendModule(modules, module.RootDir, module.PackageRootDir, module.CacheDir / "NativeScripts/build", module.Defines);
     }
     fs::create_directories(output);
     for (const auto* name : {"mobile-native-sources.json", ".mobile-icons"})
@@ -85,8 +80,37 @@ bool BuildPipeline::PrepareMobileContent(const BuildSettings& settings, std::fil
             return false;
         }
     }
+    nlohmann::json nativeInputs{{"modules", modules}};
+    if (hasManagedScripts)
+    {
+        fs::path scriptsProject;
+        fs::path dotnet;
+        bool noProject = false;
+        if (!PrepareScriptProject(settings, scriptsProject, dotnet, noProject))
+        {
+            error = m_Progress.errors.back();
+            return false;
+        }
+        if (noProject)
+            dotnet = ResolveDotnetForPackaging(settings.editorSDKPath, error);
+        if (dotnet.empty())
+            return false;
+        const fs::path aotProject = output / ".mobile-managed" / (std::string(kNativeAotProjectName) + ".csproj");
+        if (fs::is_symlink(aotProject.parent_path()) || fs::is_symlink(aotProject))
+        {
+            error = "Remove the symbolic link at the mobile C# project path.";
+            return false;
+        }
+        if (!WriteNativeAotProject(settings, scriptsProject, aotProject, true))
+        {
+            error = m_Progress.errors.back();
+            return false;
+        }
+        nativeInputs["managed"] = {{"project", aotProject.string()}, {"dotnet", dotnet.string()}};
+    }
     std::ofstream nativeList(output / "mobile-native-sources.json");
-    nativeList << nlohmann::json{{"modules", modules}}.dump(2);
+    nativeList << nativeInputs.dump(2);
+    nativeList.close();
     if (!nativeList) { error = "Cannot write mobile native source list."; return false; }
     contentRoot = output / ".content";
     if (fs::is_symlink(contentRoot))
