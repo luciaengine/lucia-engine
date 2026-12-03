@@ -171,6 +171,9 @@ struct MaterialDocument
     // when empty, so existing materials stay byte-identical.
     std::vector<std::string> keywords;
 
+    // Keys owned by a material instance. Graph defaults must not replace these values.
+    std::vector<std::string> graphPropertyOverrides;
+
     std::unordered_map<std::string, MaterialValue> properties;
     std::unordered_map<std::string, std::string> textures; // name -> GUID string (v3) or path (v2)
 

@@ -1,12 +1,15 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 
 namespace GameEngine
 {
 enum class MaterialPatternSymmetry : uint8_t;
+class MaterialAsset;
 class Dropdown;
 class Foldout;
 class Label;
@@ -19,6 +22,11 @@ struct SliderWithFloatValueRow;
 
 namespace Editor
 {
+
+class UndoRedoService;
+void AddMaterialInheritanceSection(UIElement* root, MaterialAsset& material, UndoRedoService* undo,
+                                   std::function<void(const std::filesystem::path&)> select,
+                                   std::function<bool(const std::string&)> save);
 
 // The material inspector's foldouts, the lines between its rows and the rows that are not a single
 // property toggle or slider. Each builder sets the classes that inspector.css spaces it by, so the

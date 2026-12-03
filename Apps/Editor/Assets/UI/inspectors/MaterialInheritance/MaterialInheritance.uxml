@@ -1,0 +1,13 @@
+<UIElement>
+  <Button id="CreateChildMaterial" class="rp-single-line-button" text="Create Child Material" />
+  <UIElement id="MaterialOverrideRows" />
+  <UIElement class="inspector-row">
+    <UIElement class="inspector-label-cell">
+      <Label class="inspector-label" text="Static Switch Name" />
+    </UIElement>
+    <UIElement class="inspector-field">
+      <TextField id="MaterialSwitchName" class="inspector-text-field" />
+    </UIElement>
+  </UIElement>
+  <Button id="AddMaterialSwitch" class="rp-single-line-button" text="Add Static Switch" />
+</UIElement>

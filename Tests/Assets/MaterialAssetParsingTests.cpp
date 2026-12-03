@@ -8,6 +8,7 @@
 #include <variant>
 
 #include "Assets/MaterialAsset.h"
+#include "Assets/Parsers/MaterialAssetParser.h"
 #include "Assets/MaterialXImport.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Materials/MaterialBuildService.h"
@@ -608,3 +609,72 @@ TEST(MaterialXImport, MinimalDoc_RoundTripsWithoutDefaultChurn)
 #pragma warning(pop)
 #endif
 
+
+TEST(MaterialInheritance, ChildAndGrandchildUseTheNearestOverrideAndSaveOnlyEdits)
+{
+    TestUtils::ScopedTempDir dir(TestUtils::MakeUniqueTempDirectory("material_instance"));
+    WriteTextFile(dir.Path() / "Base.material", R"({
+        "schemaVersion":3,"lightingModel":"StandardPBR","doubleSided":true,
+        "properties":{"metallic":0.2,"roughness":0.8},"staticSwitches":{"WET":false,"MOSS":true},
+        "textures":{"normalMap":{"guid":"normal","path":"Textures/normal.png"},"albedoMap":"base"}})");
+    WriteTextFile(dir.Path() / "Child.material", R"({"parent":"Base.material","properties":{"roughness":0.4},
+        "textures":{"albedoMap":"red"},"staticSwitches":{"WET":true}})");
+    const auto path = dir.Path() / "Grandchild.material";
+    WriteTextFile(path, R"({"parent":"Child.material","textures":{"normalMap":null},"staticSwitches":{"MOSS":false}})");
+    MaterialAsset material(GUID::Generate(), path);
+    ASSERT_TRUE(material.Load());
+    auto edited = material.GetDocument();
+    EXPECT_EQ(edited.materialName, "Grandchild");
+    EXPECT_TRUE(edited.doubleSided);
+    EXPECT_FLOAT_EQ(std::get<float>(edited.properties.at("roughness")), 0.4f);
+    EXPECT_FLOAT_EQ(std::get<float>(edited.properties.at("metallic")), 0.2f);
+    EXPECT_EQ(edited.textures.at("albedoMap"), "red");
+    EXPECT_TRUE(edited.textures.at("normalMap").empty());
+    EXPECT_FALSE(edited.texturePaths.contains("normalMap"));
+    EXPECT_EQ(edited.keywords, std::vector<std::string>{"WET"});
+    edited.properties["metallic"] = 0.9f;
+    const auto local = material.SerializeForSave(edited);
+    EXPECT_EQ(local["parent"], "Child.material");
+    EXPECT_EQ(local["properties"].size(), 1u);
+    EXPECT_TRUE(local["properties"].contains("metallic"));
+    EXPECT_FALSE(local.contains("lightingModel"));
+    EXPECT_TRUE(local["textures"]["normalMap"].is_null());
+    EXPECT_EQ(local["staticSwitches"].size(), 1u);
+}
+
+TEST(MaterialInheritance, InvalidReparentKeepsTheLastGoodDocument)
+{
+    TestUtils::ScopedTempDir dir(TestUtils::MakeUniqueTempDirectory("material_cycle"));
+    const auto base = dir.Path() / "Base.material";
+    const auto child = dir.Path() / "Child.material";
+    WriteTextFile(base, R"({"schemaVersion":3,"lightingModel":"Unlit"})");
+    WriteTextFile(child, R"({"parent":"Base.material"})");
+    MaterialAsset material(GUID::Generate(), child);
+    ASSERT_TRUE(material.Load());
+    WriteTextFile(base, R"({"parent":"Child.material"})");
+    EXPECT_EQ(material.Reload(), ReloadOutcome::Failed);
+    EXPECT_TRUE(ErrorsContain(material, "cycle"));
+    EXPECT_EQ(material.GetDocument().lightingModel, "Unlit");
+    WriteTextFile(base, R"({"parent":"Missing.material"})");
+    EXPECT_EQ(material.Reload(), ReloadOutcome::Failed);
+    EXPECT_TRUE(ErrorsContain(material, "Missing.material"));
+}
+
+TEST(MaterialInheritance, CookedChildLoadsFromBytesWithoutItsParents)
+{
+    TestUtils::ScopedTempDir dir(TestUtils::MakeUniqueTempDirectory("material_flatten"));
+    const auto source = dir.Path() / "Assets/Child.material";
+    const auto staged = dir.Path() / "Staged.material";
+    WriteTextFile(dir.Path() / "Assets/Base.material",
+                  R"({"schemaVersion":3,"lightingModel":"Unlit","properties":{"metallic":0.75}})");
+    WriteTextFile(source, R"({"parent":"Base.material","staticSwitches":{"WET":true}})");
+    MaterialAssetParser parser;
+    std::string error;
+    ASSERT_TRUE(parser.CookForPackage({source, staged, dir.Path()}, error)) << error;
+    MaterialAsset player(GUID::Generate(), dir.Path() / "Elsewhere/Child.material");
+    ASSERT_TRUE(player.LoadFromData(BytesOf(ReadTextFile(staged))));
+    EXPECT_EQ(player.GetDocument().lightingModel, "Unlit");
+    EXPECT_EQ(player.GetDocument().keywords, std::vector<std::string>{"WET"});
+    EXPECT_FLOAT_EQ(std::get<float>(player.GetDocument().properties.at("metallic")), 0.75f);
+    EXPECT_TRUE(player.GetParentChain().empty());
+}
