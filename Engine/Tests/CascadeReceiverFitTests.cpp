@@ -379,6 +379,10 @@ TEST(CascadeReceiverFit, Cascade0StartsAtTheNearPlaneWithoutAMeasurementOrOutsid
 namespace
 {
 
+// Fraction of a cascade's depth range that blends into the next cascade
+// (kCascadeBlendFraction in shadow_cascade_blend.glsl).
+constexpr float kCascadeBlendFraction = 0.175f;
+
 // Depth window cascade c is sampled over, as the shader selects it: its own
 // range plus the previous cascade's blend band (shadow_sampling.glsl).
 void CascadeDepthWindow(const CascadeFrameData& fd, uint32_t c, float& lo, float& hi)
@@ -387,8 +391,7 @@ void CascadeDepthWindow(const CascadeFrameData& fd, uint32_t c, float& lo, float
     if (c > 0)
     {
         const float prevStart = c == 1 ? 0.0f : fd.SplitDistances[c - 2];
-        const float band = std::max((fd.SplitDistances[c - 1] - prevStart) * 0.1f, 3.0f);
-        lo = fd.SplitDistances[c - 1] - band;
+        lo = fd.SplitDistances[c - 1] - (fd.SplitDistances[c - 1] - prevStart) * kCascadeBlendFraction;
     }
     hi = c + 1 == fd.NumCascades ? kMaxShadowDistance : fd.SplitDistances[c];
 }
@@ -819,9 +822,9 @@ namespace
 {
 
 // The number of `receivers` cascade c of `fd` serves whose light column (the
-// receiver and points above it toward the light) `feature` culls.
+// receiver and points above it toward the light `lightDir`) `feature` culls.
 uint32_t CulledShadowingCasters(const ShadowMapRenderFeature& feature, const CascadeFrameData& fd, uint32_t c,
-                                const std::vector<Receiver>& receivers, uint32_t& served)
+                                const std::vector<Receiver>& receivers, const Vector3& lightDir, uint32_t& served)
 {
     Vector4 planes[6]{};
     feature.CascadeCasterPlanes(fd, c, planes);
@@ -835,7 +838,7 @@ uint32_t CulledShadowingCasters(const ShadowMapRenderFeature& feature, const Cas
             continue;
         ++served;
         for (const float lift : {0.0f, 6.0f, 25.0f})
-            culled += Rendering::TestSphereFrustum(r.Position - kLightDir * lift, 0.25f, planes) ? 0u : 1u;
+            culled += Rendering::TestSphereFrustum(r.Position - lightDir * lift, 0.25f, planes) ? 0u : 1u;
     }
     return culled;
 }
@@ -899,37 +902,78 @@ TEST(CascadeReceiverFit, CastersDeeperThanTheReceiversACascadeServesAreCulled)
     }
 }
 
-TEST(CascadeReceiverFit, CastersKeepNoDepthFaceWhenTheLightPointsTowardTheCamera)
+TEST(CascadeReceiverFit, CastersNearerThanTheReceiversACascadeServesAreCulledWhenTheLightPointsTowardTheCamera)
 {
-    // Shadows then fall toward the camera, from casters at any depth.
+    // The light points toward the camera, so a shadow falls nearer in view
+    // than its caster. Past cascade 0, a caster nearer than the cascade's
+    // first receivers, past the filter's reach, shadows nothing the cascade
+    // serves. Cascade 0 keeps every caster: the sun glare reads it at the eye.
     const Pose pose = RtsPose(Vector3{0.0f, 0.0f, 20.0f});
     const Vector3 towardCamera = Vector3{0.35f, -0.3f, -0.9f}.Normalize();
     ASSERT_LT(Vector3::Dot(pose.Forward, towardCamera), 0.0f);
+    const Rendering::CameraData cam = MakeCamera(pose);
+    const std::vector<Receiver> receivers = CastReceivers(pose);
+    const ShadowReceiverMeasurement measured = Measure(pose, receivers, {}, towardCamera);
     ShadowMapRenderFeature::SDSMBounds sdsm{};
-    sdsm.nearDepth = kNear;
+    sdsm.nearDepth = measured.NearDepth;
     sdsm.farDepth = kMaxShadowDistance;
     sdsm.valid = true;
-    ShadowMapRenderFeature feature;
-    Configure(feature);
-    feature.SetFitFreezeEnabled(false);
-    const CascadeFrameData fd = feature.ComputeCascades(MakeCamera(pose), kNear, kFar, towardCamera, &sdsm, 1);
-    for (uint32_t c = 0; c < fd.NumCascades; ++c)
+    constexpr float kBeyondReach = 20.0f;
+
+    for (const bool withMeasurement : {true, false})
     {
-        SCOPED_TRACE(::testing::Message() << "cascade " << c);
-        EXPECT_FALSE(fd.CasterDepthPlaneApplies[c]);
-        Vector4 box[6]{};
-        ShadowMapRenderFeature::BuildCascadeCasterCullPlanes(fd.LightVPRel[c], box);
-        Vector4 planes[6]{};
-        feature.CascadeCasterPlanes(fd, c, planes);
-        EXPECT_EQ(std::memcmp(&planes[4], &box[4], sizeof(Vector4)), 0);
+        ShadowMapRenderFeature feature;
+        Configure(feature);
+        feature.SetFitFreezeEnabled(false);
+        const CascadeFrameData fd = feature.ComputeCascades(cam, kNear, kFar, towardCamera, &sdsm, 1, nullptr,
+                                                            withMeasurement ? &measured : nullptr);
+        uint32_t nearInBox = 0;
+        uint32_t served = 0;
+        for (uint32_t c = 0; c < fd.NumCascades; ++c)
+        {
+            SCOPED_TRACE(::testing::Message() << "cascade " << c << (withMeasurement ? " fitted" : " sliced"));
+            Vector4 box[6]{};
+            ShadowMapRenderFeature::BuildCascadeCasterCullPlanes(fd.LightVPRel[c], box);
+            Vector4 planes[6]{};
+            feature.CascadeCasterPlanes(fd, c, planes);
+            EXPECT_EQ(fd.CasterDepthPlaneApplies[c], c > 0);
+            if (c == 0)
+                EXPECT_EQ(std::memcmp(&planes[4], &box[4], sizeof(Vector4)), 0);
+            EXPECT_EQ(CulledShadowingCasters(feature, fd, c, receivers, towardCamera, served), 0u);
+            if (c == 0)
+                continue;
+            float lo = 0.0f;
+            float hi = 0.0f;
+            CascadeDepthWindow(fd, c, lo, hi);
+            uint32_t nearKept = 0;
+            for (float x = -400.0f; x <= 400.0f; x += 10.0f)
+            {
+                for (float z = -300.0f; z <= 300.0f; z += 10.0f)
+                {
+                    for (const float y : {0.0f, 15.0f, 40.0f})
+                    {
+                        const Vector3 caster{x, y, z};
+                        if (Vector3::Dot(caster - pose.Position, pose.Forward) > lo - kBeyondReach ||
+                            !Rendering::TestSphereFrustum(caster, 0.25f, box))
+                            continue;
+                        ++nearInBox;
+                        nearKept += Rendering::TestSphereFrustum(caster, 0.25f, planes) ? 1u : 0u;
+                    }
+                }
+            }
+            EXPECT_EQ(nearKept, 0u) << "casters nearer than the cascade's receivers in the box";
+        }
+        EXPECT_GT(nearInBox, 0u);
+        EXPECT_GT(served, 0u);
     }
 }
 
-TEST(CascadeReceiverFit, AFrozenDepthFaceKeepsTheCastersAsTheCameraMovesAndTurns)
+namespace
 {
-    // Under the fit freeze a cascade keeps the depth face built at its last
-    // refit. The camera flies forward and then turns: every caster above a
-    // receiver the current camera selects into a cascade stays kept.
+
+void ExpectFrozenDepthFacesKeepTheCastersAlongAFlight(const Vector3& light)
+{
+    SCOPED_TRACE(::testing::Message() << "light " << light.x << ", " << light.y << ", " << light.z);
     ShadowMapRenderFeature feature;
     Configure(feature);
     feature.SetFitFreezeEnabled(true);
@@ -948,34 +992,29 @@ TEST(CascadeReceiverFit, AFrozenDepthFaceKeepsTheCastersAsTheCameraMovesAndTurns
                                std::cos(yaw) * std::sqrt(1.0f - pose.Forward.y * pose.Forward.y)};
         pose.Position = pivot - pose.Forward * 62.4f;
         const std::vector<Receiver> receivers = CastReceivers(pose);
-        const ShadowReceiverMeasurement measured = Measure(pose, receivers);
+        const ShadowReceiverMeasurement measured = Measure(pose, receivers, {}, light);
         ShadowMapRenderFeature::SDSMBounds sdsm{};
         sdsm.nearDepth = measured.NearDepth;
         sdsm.farDepth = kMaxShadowDistance;
         sdsm.valid = true;
         const CascadeFrameData fd =
-            feature.ComputeCascades(MakeCamera(pose), kNear, kFar, kLightDir, &sdsm, 1, nullptr, &measured);
+            feature.ComputeCascades(MakeCamera(pose), kNear, kFar, light, &sdsm, 1, nullptr, &measured);
         for (uint32_t c = 0; c < fd.NumCascades; ++c)
         {
             SCOPED_TRACE(::testing::Message() << "frame " << frame << " cascade " << c);
-            ASSERT_EQ(CulledShadowingCasters(feature, fd, c, receivers, served), 0u);
+            ASSERT_EQ(CulledShadowingCasters(feature, fd, c, receivers, light, served), 0u);
         }
     }
     EXPECT_GT(served, 0u);
 }
 
-TEST(CascadeReceiverFit, AFrozenDepthFaceRefitsAsTheCameraMovesAlongTheLight)
+void ExpectFrozenDepthFacesKeepTheCastersAlongTheLight(const Vector3& forward)
 {
-    // Travel along the light leaves the light-space box in place but carries
-    // the receivers deeper in view than the frozen depth face holds. A camera
-    // in the air looks down the light and flies with it: every point the
-    // current camera selects into a cascade, and the casters above it toward
-    // the light, stay kept.
+    SCOPED_TRACE(::testing::Message() << "forward " << forward.x << ", " << forward.y << ", " << forward.z);
+    ASSERT_GT(std::abs(Vector3::Dot(forward, kLightDir)), 0.9f);
     ShadowMapRenderFeature feature;
     Configure(feature);
     feature.SetFitFreezeEnabled(true);
-    const Vector3 forward = (kLightDir + Vector3{0.0f, 0.3f, 0.0f}).Normalize();
-    ASSERT_GT(Vector3::Dot(forward, kLightDir), 0.9f);
     const Vector3 right = Vector3::Cross(Vector3{0.0f, 1.0f, 0.0f}, forward).Normalize();
     const Vector3 up = Vector3::Cross(forward, right);
     ShadowMapRenderFeature::SDSMBounds sdsm{};
@@ -1010,6 +1049,31 @@ TEST(CascadeReceiverFit, AFrozenDepthFaceRefitsAsTheCameraMovesAlongTheLight)
     }
 }
 
+} // namespace
+
+TEST(CascadeReceiverFit, AFrozenDepthFaceKeepsTheCastersAsTheCameraMovesAndTurns)
+{
+    // Under the fit freeze a cascade keeps the depth face built at its last
+    // refit. The camera flies forward and then turns, with the light away from
+    // it and toward it: every caster above a receiver the current camera
+    // selects into a cascade stays kept.
+    const Vector3 towardCamera = Vector3{0.35f, -0.3f, -0.9f}.Normalize();
+    for (const Vector3& light : {kLightDir, towardCamera})
+        ExpectFrozenDepthFacesKeepTheCastersAlongAFlight(light);
+}
+
+TEST(CascadeReceiverFit, AFrozenDepthFaceRefitsAsTheCameraMovesAlongTheLight)
+{
+    // Travel along the light leaves the light-space box in place but carries
+    // the receivers past the frozen depth face: deeper when the camera looks
+    // along the light, nearer when it looks into the light. A camera in the
+    // air flies with the light: every point the current camera selects into a
+    // cascade, and the casters above it toward the light, stay kept.
+    ExpectFrozenDepthFacesKeepTheCastersAlongTheLight((kLightDir + Vector3{0.0f, 0.3f, 0.0f}).Normalize());
+    ExpectFrozenDepthFacesKeepTheCastersAlongTheLight((Vector3{0.0f, 0.3f, 0.0f} - kLightDir).Normalize());
+}
+
+
 namespace
 {
 
@@ -1026,10 +1090,11 @@ CascadeFrameData FitLevelCameraAtYaw(ShadowMapRenderFeature& feature, const Vect
 
 TEST(CascadeReceiverFit, AFrozenFitTakesTheDepthFaceOnceTheCameraTurnsAwayFromTheLight)
 {
-    // A fit frozen while the light points toward the camera has no depth face.
-    // A small turn that points the light away from the camera keeps the box,
-    // but a fit without the face would keep every deep caster while the
-    // camera holds still: the cascades refit and take it.
+    // A fit frozen while the light points toward the camera has a near depth
+    // face past cascade 0 and none on cascade 0. A small turn that points the
+    // light away from the camera keeps the box, but the frozen faces would keep
+    // every deep caster while the camera holds still: the cascades refit and
+    // take the far face.
     ShadowMapRenderFeature feature;
     Configure(feature);
     feature.SetFitFreezeEnabled(true);
@@ -1043,8 +1108,10 @@ TEST(CascadeReceiverFit, AFrozenFitTakesTheDepthFaceOnceTheCameraTurnsAwayFromTh
     for (uint32_t c = 0; c < away.NumCascades; ++c)
     {
         SCOPED_TRACE(::testing::Message() << "cascade " << c);
-        EXPECT_FALSE(toward.CasterDepthPlaneApplies[c]);
-        EXPECT_TRUE(away.CasterDepthPlaneApplies[c]);
+        EXPECT_EQ(toward.CasterDepthPlaneApplies[c], c > 0);
+        ASSERT_TRUE(away.CasterDepthPlaneApplies[c]);
+        const Vector4& face = away.CasterDepthPlane[c];
+        EXPECT_LT(face.z, 0.0f) << "the far face keeps the casters nearer than it along +Z";
     }
 }
 

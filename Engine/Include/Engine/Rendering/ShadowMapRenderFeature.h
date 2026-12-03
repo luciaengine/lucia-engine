@@ -221,8 +221,8 @@ struct CascadeFrameData
     // instances (a terrain caster grid) reads the same rectangle.
     float CasterFootprint[kMaxShadowCascades][4]{};
     bool CasterFootprintApplies[kMaxShadowCascades]{};
-    // The far view-depth face of what the cascade's casters can shadow
-    // (CasterFarDepthPlane): render-origin-relative, a caster sphere with
+    // The view-depth face of what the cascade's casters can shadow
+    // (CasterDepthFacePlane): render-origin-relative, a caster sphere with
     // center c and radius r is kept when dot(xyz, c) + w >= -r. The cull puts
     // it in the retired near slot when CasterDepthPlaneApplies. Frozen with
     // the fit, with the camera it was built from.
@@ -1570,6 +1570,14 @@ class ShadowMapRenderFeature : public IRenderFeature
     // Adopts the newest signaled SDSM readback of a view, if any.
     void ResolveSdsmReadback(RenderServices& rs, Rendering::ViewId viewId);
 
+    // The view-depth face that bounds a cascade's casters (CasterDepthFacePlane).
+    enum class CasterDepthFace : uint8_t
+    {
+        None,
+        Far,  // The light points away from the camera: no caster deeper than the receivers.
+        Near, // The light points toward the camera: no caster nearer than the receivers.
+    };
+
     // ── Cascade fit freeze (GE_SHADOW_FIT_FREEZE) ──
     // One record per (view, cascade): the guard-banded fit plus the cull-
     // content inputs captured when it was built. Reuse requires, each frame:
@@ -1606,13 +1614,13 @@ class ShadowMapRenderFeature : public IRenderFeature
         // capture-time bounds' CasterBox through Fit: the rectangle the cull
         // tightens the side planes to while this record is reused.
         float Footprint[4]{};
-        // The capture-time caster depth plane, the camera forward it was built
-        // along and the receiver view depth it holds (CasterFarDepthPlane).
-        // CameraPos above is the eye it was built at.
+        // The capture-time caster depth face, its plane, the camera forward it
+        // was built along and the receiver view depth it holds
+        // (CasterDepthFacePlane). CameraPos above is the eye it was built at.
+        CasterDepthFace DepthFace = CasterDepthFace::None;
         Mathematics::Vector4 DepthPlane;
         Mathematics::Vector3 CameraForward;
-        float DepthPlaneFarDepth = 0.0f;
-        bool DepthPlaneApplies = false;
+        float DepthFaceLimit = 0.0f;
         int32 Sector[3]{};
         uint32_t Resolution = 0;
         bool Valid = false;
@@ -1696,28 +1704,33 @@ class ShadowMapRenderFeature : public IRenderFeature
                                          const Mathematics::Matrix4x4* measuredToCurrent,
                                          const Mathematics::AABB& fromNear, CascadeFitBounds& bounds);
 
-    // The depth face of the casters a cascade can need. A receiver selects a
-    // cascade only up to the cascade's far split (`farDepth`, view depth along
-    // the camera's unit `forward`). When the light points away from the camera
-    // (dot(forward, lightDir) >= 0), a caster's shadow lies only at greater
-    // view depth than the caster, so a caster deeper than farDepth plus the
-    // lookup reach `reachWorld` shadows nothing the cascade serves. The plane is
+    // The plane of a cascade's caster depth face. A receiver selects a cascade
+    // only between view depths (along the camera's unit `forward`) that the
+    // cascade serves. When the light points away from the camera, a shadow lies
+    // only deeper than its caster: a caster deeper than the far depth plus the
+    // lookup reach `reachWorld` shadows nothing the cascade serves (Far). When
+    // the light points toward the camera, a shadow lies only nearer than its
+    // caster: a caster nearer than the near depth less the reach shadows nothing
+    // (Near). `receiverDepth` is that far or near depth. The plane is
     // render-origin-relative (`eyeRel`): a caster sphere with center c and
-    // radius r is kept when dot(xyz, c) + w >= -r. Valid only when the light
-    // points away from the camera: otherwise the shadows fall toward it, and
-    // the casters have no far bound in view depth.
-    static Mathematics::Vector4 CasterFarDepthPlane(const Mathematics::Vector3& forward,
-                                                    const Mathematics::Vector3& eyeRel, float farDepth,
-                                                    float reachWorld);
+    // radius r is kept when dot(xyz, c) + w >= -r.
+    static Mathematics::Vector4 CasterDepthFacePlane(CasterDepthFace face, const Mathematics::Vector3& forward,
+                                                     const Mathematics::Vector3& eyeRel, float receiverDepth,
+                                                     float reachWorld);
 
-    // True while the depth plane `frozen` holds still keeps every caster the
-    // `current` camera's receivers up to view depth `currentFarDepth` can need,
-    // within `slackWorld`: a point's view depth from the frozen camera exceeds
-    // its depth from the current one by at most the eye's travel plus the turn
-    // of the forward axis times the point's distance from the eye.
-    static bool FrozenDepthPlaneHolds(const FrozenCascadeFit& frozen,
-                                      const ShadowReceiverMeasurement::Context& current,
-                                      float currentFarDepth, float slackWorld);
+    // The depth face of cascade `cascadeIndex` when the face `applies`, from the
+    // cosine between the camera forward and the light direction.
+    static CasterDepthFace SelectCasterDepthFace(bool applies, float forwardDotLight, uint32_t cascadeIndex);
+
+    // True while the depth face `frozen` holds still keeps every caster the
+    // `current` camera's receivers, between view depths `nearDepth` and
+    // `farDepth`, can need, within `slackWorld`. A point's view depth from the
+    // frozen camera differs from its depth from the current one by at most the
+    // eye's travel plus the turn of the forward axis times the point's distance
+    // from the eye.
+    static bool FrozenDepthFaceHolds(const FrozenCascadeFit& frozen,
+                                     const ShadowReceiverMeasurement::Context& current, float nearDepth,
+                                     float farDepth, float slackWorld);
 
     // Evaluate whether `frozen` still covers this frame's cascade. `fresh` are
     // the bounds ComputeCascades just built from the LIVE camera, splits and
