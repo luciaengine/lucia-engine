@@ -118,11 +118,11 @@ class SceneViewController
     // (gizmos/outline) land in 7e; bookmark previews stay old-arm (7g).
     bool DeclareTargetsRG(Rendering::RenderGraph::RGFrame& frame, uint32_t width, uint32_t height,
                            uint64_t windowId,
-                           Engine::Renderer::Pipeline::ViewTargetsRG& outTargets, bool allowSnapshot = false);
+                           Engine::Renderer::Pipeline::ViewTargetsRG& outTargets);
     /// Requests this view for the next extraction, and allocates the camera and the view on
     /// first use. A call before Engine Update lets the same frame's declare render the scene.
     void RequestFrame();
-    bool UsesPresentedSnapshot() const { return m_UsesPresentedSnapshot; }
+    bool IsWaitingForExtraction() const { return m_WaitingForExtractionRG; }
     bool UpdatePresentedSnapshotRG(Rendering::RenderGraph::RGFrame& frame,
                                    Rendering::RenderGraph::RGTexture source,
                                    UI::UITextureSpace sourceSpace);
@@ -682,9 +682,7 @@ class SceneViewController
     // Logical camera & view registered with RenderServices (shared with ECS rendering).
     Rendering::CameraId m_CameraId{0};
     Rendering::ViewId m_ViewId{0};
-    bool m_UsesPresentedSnapshot = false;
-    uint64_t m_PresentedWorld = 0;
-    uint64_t m_PresentedGeneration = 0;
+    bool m_WaitingForExtractionRG = false;
     Editor::ViewPresentationSnapshot m_PresentationSnapshot;
 
     // Preview camera for CameraBookmarks
