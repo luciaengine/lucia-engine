@@ -8,6 +8,9 @@
 #ifdef GE_HAS_NGX
 #include "../DLSS/VulkanDlss.h"
 #endif
+#ifdef GE_HAS_FSR
+#include "../FSR/VulkanFsr.h"
+#endif
 #include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/TextureFormatSupportGate.h"
 #include "Rendering/Common/Utils.h"
@@ -5777,6 +5780,15 @@ QueueRetireTags VulkanDevice::NextSubmitTagsLocked() const
 
 std::unique_ptr<ITemporalUpscaler> VulkanDevice::CreateTemporalUpscaler(const TemporalUpscalerDesc& desc)
 {
+#ifdef GE_HAS_FSR
+    if (ClassifyGpuVendor(m_DeviceProperties.vendorID) == GpuVendor::Amd && HasGraphicsTimelineSemaphore() &&
+        !Platform::EnvironmentSwitchEnabled("GE_VK_DISABLE_FSR", false))
+    {
+        if (!m_Fsr)
+            m_Fsr = std::make_shared<VulkanFsr>(*this);
+        return m_Fsr->CreateView(desc);
+    }
+#endif
 #ifdef GE_HAS_NGX
     if (m_DlssDeviceExtensions && HasGraphicsTimelineSemaphore())
     {
@@ -8772,6 +8784,10 @@ bool VulkanDevice::BeginFrame()
 #ifdef GE_HAS_NGX
         if (m_Dlss)
             m_Dlss->Retire(progress);
+#endif
+#ifdef GE_HAS_FSR
+        if (m_Fsr)
+            m_Fsr->Retire(progress);
 #endif
 
         std::vector<TextureViewHandle> views;
@@ -15972,6 +15988,7 @@ void VulkanDevice::CleanupVulkan()
         }
 
         CloseSemaphoreLedgerForDeviceGeneration();
+        m_Fsr.reset();
         m_Dlss.reset();
         vkDestroyDevice(m_Device, nullptr);
         m_Device = VK_NULL_HANDLE;

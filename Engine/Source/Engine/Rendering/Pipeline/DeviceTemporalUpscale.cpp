@@ -194,6 +194,10 @@ bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
 
     TemporalUpscalerFrame frame{};
     SetEngineConventions(frame, inputs.JitterX, inputs.JitterY, inputs.RenderWidth, inputs.RenderHeight);
+    frame.FrameTimeMilliseconds = inputs.FrameTimeMilliseconds;
+    frame.CameraNearMeters = inputs.CameraNearMeters;
+    frame.CameraFarMeters = inputs.CameraFarMeters;
+    frame.VerticalFovRadians = inputs.VerticalFovRadians;
     frame.PreExposure = referencePreExposure;
     frame.Reset = created || !inputs.HistoryValid;
     const RenderGraph::RGTexture depth = inputs.Depth;

@@ -1,5 +1,6 @@
 #if defined(RENDERING_HAS_VULKAN)
 #include "Engine/Rendering/Pipeline/DeviceTemporalUpscale.h"
+#include "VulkanQueue/TemporalFeatureLifetime.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Core/CommandList.h"
 #include "SharedHeadlessDevice.h"
@@ -62,7 +63,7 @@ TEST(DeviceTemporalUpscaleTests, OnlyEligibleNvidiaDevicesQueryTheBackend)
 
 TEST(DeviceTemporalUpscaleTests, DetachedFeatureOutlivesItsLastInFlightSubmissions)
 {
-    DlssFeatureLifetime lifetime;
+    TemporalFeatureLifetime lifetime;
     QueueTimelineProgress progress{};
     EXPECT_FALSE(lifetime.CanRetire(progress));
     progress.graphicsSubmitted = 4;
@@ -79,7 +80,7 @@ TEST(DeviceTemporalUpscaleTests, DetachedFeatureOutlivesItsLastInFlightSubmissio
     EXPECT_TRUE(lifetime.CanRetire(progress));
 }
 
-TEST(DeviceTemporalUpscaleTests, NonNvidiaVulkanDeclinesDlss)
+TEST(DeviceTemporalUpscaleTests, VulkanSelectsAProviderForEligibleHardware)
 {
     auto* device = SharedHeadlessDevice();
     if (!device || device->GetCapabilities().vendor == GpuVendor::Nvidia)
@@ -87,18 +88,18 @@ TEST(DeviceTemporalUpscaleTests, NonNvidiaVulkanDeclinesDlss)
     TemporalUpscalerDesc desc{};
     desc.InputWidth = desc.InputHeight = 32;
     desc.OutputWidth = desc.OutputHeight = 64;
+#ifdef GE_TEST_NATIVE_FSR
+    if (device->GetCapabilities().vendor == GpuVendor::Amd)
+    {
+        ASSERT_NE(device->CreateTemporalUpscaler(desc), nullptr);
+        return;
+    }
+#endif
     EXPECT_EQ(device->CreateTemporalUpscaler(desc), nullptr);
 }
 
-TEST(DeviceTemporalUpscaleTests, FailedEncodePresentsScenePixelsAndRefusesTheNextFrame)
+void CheckRenderedScene(VulkanDevice& device, bool expectTemporalHistory)
 {
-    DeviceWithFailingUpscaler device;
-    DeviceDesc deviceDesc{};
-    deviceDesc.enableSwapchain = false;
-    deviceDesc.enableDebugLayer = false;
-    deviceDesc.enableDynamicRendering = true;
-    if (!device.Initialize(deviceDesc))
-        GTEST_SKIP() << "requires a Vulkan device";
     RenderServices services;
     ASSERT_TRUE(services.Initialize(&device));
     RenderGraph::RGResourcePool persistent(&device);
@@ -127,6 +128,10 @@ TEST(DeviceTemporalUpscaleTests, FailedEncodePresentsScenePixelsAndRefusesTheNex
     inputs.RenderWidth = inputs.RenderHeight = 8;
     inputs.OutputWidth = inputs.OutputHeight = 16;
     inputs.StationaryScene = true;
+    inputs.CameraNearMeters = 0.1f;
+    inputs.CameraFarMeters = 500.0f;
+    inputs.FrameTimeMilliseconds = 16.0f;
+    inputs.VerticalFovRadians = 1.0f;
     auto exposure = frame.AllocUpload<std::array<float, 4>>();
     ASSERT_TRUE(exposure.Valid());
     exposure.Ptr->fill(1.f);
@@ -157,18 +162,41 @@ TEST(DeviceTemporalUpscaleTests, FailedEncodePresentsScenePixelsAndRefusesTheNex
     frame.Execute();
     device.FinalizeFrame();
     device.WaitForIdle();
-    EXPECT_EQ(device.Encodes, 1u);
     const auto* pixels = static_cast<const uint16_t*>(device.MapBuffer(readback));
     ASSERT_NE(pixels, nullptr);
     for (unsigned i = 0; i < 16 * 16; ++i)
     {
-        ASSERT_EQ(pixels[4 * i], 0x4000u);     // half-float 2
-        ASSERT_EQ(pixels[4 * i + 1], 0x3800u); // half-float 0.5
+        // The FSR history is quantized. The spatial failure path copies this constant exactly.
+        const int tolerance = expectTemporalHistory ? 8 : 0;
+        ASSERT_NEAR(pixels[4 * i], 0x4000, tolerance);     // half-float 2
+        ASSERT_NEAR(pixels[4 * i + 1], 0x3800, tolerance); // half-float 0.5
     }
     device.UnmapBuffer(readback);
     device.DestroyBuffer(readback);
-    EXPECT_FALSE(upscale.Declare(declare, inputs));
-    EXPECT_EQ(device.Requests, 1u);
+    EXPECT_EQ(upscale.Declare(declare, inputs), expectTemporalHistory);
 }
+
+TEST(DeviceTemporalUpscaleTests, FailedEncodePresentsScenePixelsAndRefusesTheNextFrame)
+{
+    DeviceWithFailingUpscaler device;
+    DeviceDesc deviceDesc{};
+    deviceDesc.enableSwapchain = false;
+    deviceDesc.enableDebugLayer = false;
+    deviceDesc.enableDynamicRendering = true;
+    if (!device.Initialize(deviceDesc))
+        GTEST_SKIP() << "requires a Vulkan device";
+    CheckRenderedScene(device, false);
+    EXPECT_EQ(device.Requests, 1u);
+    EXPECT_EQ(device.Encodes, 1u);
+}
+#ifdef GE_TEST_NATIVE_FSR
+TEST(DeviceTemporalUpscaleTests, AmdFsrReconstructsHdrAndKeepsTheViewActive)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device || device->GetCapabilities().vendor != GpuVendor::Amd)
+        GTEST_SKIP() << "requires an AMD Vulkan device";
+    CheckRenderedScene(*device, true);
+}
+#endif
 } // namespace
 #endif

@@ -1,0 +1,165 @@
+#include "VulkanFsr.h"
+
+#include "../VulkanCommandList.h"
+#include "../VulkanDevice/VulkanDevice.h"
+#include "../VulkanQueue/TemporalFeatureLifetime.h"
+#include "Logger/Logger.h"
+
+#include <FidelityFX/host/backends/vk/ffx_vk.h>
+#include <FidelityFX/host/ffx_fsr3upscaler.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace GameEngine::Rendering
+{
+static_assert(FFX_FSR3UPSCALER_VERSION_MAJOR == 3 && FFX_FSR3UPSCALER_VERSION_MINOR == 1 &&
+              FFX_FSR3UPSCALER_VERSION_PATCH == 4);
+
+struct FsrContext
+{
+    TemporalFeatureLifetime Lifetime;
+    std::vector<std::byte> Scratch;
+    FfxInterface Backend{};
+    FfxFsr3UpscalerContext Context{};
+    std::array<FfxResourceInternal, 3> Shared{};
+    size_t SharedCount = 0;
+    bool Initialized = false;
+    bool FirstDispatch = true;
+
+    ~FsrContext()
+    {
+        for (size_t i = 0; i < SharedCount; ++i)
+            Backend.fpDestroyResource(&Backend, Shared[i], 0);
+        if (Initialized)
+            ffxFsr3UpscalerContextDestroy(&Context);
+    }
+
+    bool Initialize(VulkanDevice& device, const TemporalUpscalerDesc& desc)
+    {
+        VkDeviceContext vk{device.GetVkDevice(), device.GetVkPhysicalDevice(), vkGetDeviceProcAddr,
+                           vkGetInstanceProcAddr, device.GetVkInstance()};
+        const auto ffxDevice = ffxGetDeviceVK(&vk);
+        Scratch.resize(ffxGetScratchMemorySizeVK(vk.vkPhysicalDevice, 1));
+        if (ffxGetInterfaceVK(&Backend, ffxDevice, Scratch.data(), Scratch.size(), 1) != FFX_OK)
+            return false;
+        FfxFsr3UpscalerContextDescription create{};
+        create.flags = FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE | FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED;
+        create.backendInterface = Backend;
+        create.maxRenderSize = {desc.InputWidth, desc.InputHeight};
+        create.maxUpscaleSize = {desc.OutputWidth, desc.OutputHeight};
+        Initialized = ffxFsr3UpscalerContextCreate(&Context, &create) == FFX_OK;
+        if (!Initialized)
+            return false;
+        FfxFsr3UpscalerSharedResourceDescriptions resources{};
+        if (ffxFsr3UpscalerGetSharedResourceDescriptions(&Context, &resources) != FFX_OK)
+            return false;
+        for (auto* resource : {&resources.dilatedDepth, &resources.dilatedMotionVectors,
+                               &resources.reconstructedPrevNearestDepth})
+        {
+            if (Backend.fpCreateResource(&Backend, resource, 0, &Shared[SharedCount]) != FFX_OK)
+                return false;
+            ++SharedCount;
+        }
+        return true;
+    }
+};
+
+namespace
+{
+FfxResource Image(VulkanDevice& device, TextureHandle texture, bool output = false)
+{
+    const VkImage image = device.GetVkImage(texture);
+    VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.format = device.GetVkImageFormat(texture);
+    info.extent = device.GetVkImageExtent(texture);
+    info.mipLevels = info.arrayLayers = 1;
+    info.usage = output ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_SAMPLED_BIT;
+    return ffxGetResourceVK(image, ffxGetImageResourceDescriptionVK(image, info), nullptr,
+                            output ? FFX_RESOURCE_STATE_UNORDERED_ACCESS : FFX_RESOURCE_STATE_COMPUTE_READ);
+}
+
+class FsrView final : public ITemporalUpscaler
+{
+  public:
+    FsrView(VulkanDevice& device, const TemporalUpscalerDesc& desc, const std::shared_ptr<FsrContext>& context)
+        : m_Device(device), m_Desc(desc), m_Context(context) {}
+    ~FsrView() override
+    {
+        if (auto context = m_Context.lock())
+            context->Lifetime.Detach();
+    }
+    const TemporalUpscalerDesc& GetDesc() const override { return m_Desc; }
+
+    bool Encode(CommandList& cmd, const TemporalUpscalerFrame& frame) override
+    {
+        auto context = m_Context.lock();
+        auto& commands = static_cast<VulkanCommandList&>(cmd);
+        if (!context || !commands.GetVkCommandBuffer() || !(frame.CameraNearMeters > 0.0f) ||
+            !(frame.CameraFarMeters > frame.CameraNearMeters) || !(frame.VerticalFovRadians > 0.0f) ||
+            !frame.Color.IsValid() || !frame.Output.IsValid() || !frame.Motion.IsValid() ||
+            !frame.Depth.IsValid() || !frame.Exposure.IsValid())
+            return false;
+        FfxFsr3UpscalerDispatchDescription dispatch{};
+        dispatch.commandList = ffxGetCommandListVK(commands.GetVkCommandBuffer());
+        dispatch.color = Image(m_Device, frame.Color);
+        dispatch.depth = Image(m_Device, frame.Depth);
+        dispatch.motionVectors = Image(m_Device, frame.Motion);
+        dispatch.exposure = Image(m_Device, frame.Exposure);
+        dispatch.output = Image(m_Device, frame.Output, true);
+        auto& backend = context->Backend;
+        dispatch.dilatedDepth = backend.fpGetResource(&backend, context->Shared[0]);
+        dispatch.dilatedMotionVectors = backend.fpGetResource(&backend, context->Shared[1]);
+        dispatch.reconstructedPrevNearestDepth = backend.fpGetResource(&backend, context->Shared[2]);
+        dispatch.motionVectorScale = {frame.MotionScaleX, frame.MotionScaleY};
+        dispatch.jitterOffset = {frame.JitterX, frame.JitterY};
+        dispatch.renderSize = {m_Desc.InputWidth, m_Desc.InputHeight};
+        dispatch.upscaleSize = {m_Desc.OutputWidth, m_Desc.OutputHeight};
+        dispatch.frameTimeDelta = frame.FrameTimeMilliseconds;
+        dispatch.preExposure = frame.PreExposure;
+        dispatch.reset = frame.Reset;
+        // The FSR dispatch contract swaps the physical clip planes for reverse-Z.
+        dispatch.cameraNear = frame.CameraFarMeters;
+        dispatch.cameraFar = frame.CameraNearMeters;
+        dispatch.cameraFovAngleVertical = frame.VerticalFovRadians;
+        dispatch.viewSpaceToMetersFactor = 1.0f;
+        commands.InvalidateExternalComputeBindings();
+        if (ffxFsr3UpscalerContextDispatch(&context->Context, &dispatch) != FFX_OK)
+            return false;
+        if (context->FirstDispatch)
+        {
+            Logger::Log::Info("FSR 3.1.4 Vulkan upscale: {}x{} to {}x{}", m_Desc.InputWidth, m_Desc.InputHeight,
+                              m_Desc.OutputWidth, m_Desc.OutputHeight);
+            context->FirstDispatch = false;
+        }
+        return true;
+    }
+
+  private:
+    VulkanDevice& m_Device;
+    TemporalUpscalerDesc m_Desc;
+    std::weak_ptr<FsrContext> m_Context;
+};
+} // namespace
+
+std::unique_ptr<ITemporalUpscaler> VulkanFsr::CreateView(const TemporalUpscalerDesc& desc)
+{
+    if (!desc.InputWidth || !desc.InputHeight || desc.InputWidth > desc.OutputWidth ||
+        desc.InputHeight > desc.OutputHeight || desc.ColorFormat != TextureFormat::R16G16B16A16_FLOAT ||
+        desc.OutputFormat != desc.ColorFormat || desc.MotionFormat != TextureFormat::R16G16_FLOAT ||
+        (desc.DepthFormat != TextureFormat::D32_FLOAT && desc.DepthFormat != TextureFormat::R32_FLOAT))
+        return nullptr;
+    auto context = std::make_shared<FsrContext>();
+    if (!context->Initialize(m_Device, desc))
+        return nullptr;
+    m_Contexts.push_back(context);
+    return std::make_unique<FsrView>(m_Device, desc, context);
+}
+
+void VulkanFsr::Retire(const QueueTimelineProgress& progress)
+{
+    std::erase_if(m_Contexts, [&progress](const auto& context) { return context->Lifetime.CanRetire(progress); });
+}
+} // namespace GameEngine::Rendering

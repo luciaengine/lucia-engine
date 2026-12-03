@@ -47,6 +47,10 @@ struct TemporalUpscalerFrame
     /// The scale the color was multiplied by. The upscaler divides by it before it blends history,
     /// and its output is at the same scale.
     float PreExposure = 1.0f;
+    float FrameTimeMilliseconds = 0.0f;
+    float CameraNearMeters = 0.0f;
+    float CameraFarMeters = 0.0f;
+    float VerticalFovRadians = 0.0f;
     /// Discards the history: a camera cut, or the first frame.
     bool Reset = false;
 };

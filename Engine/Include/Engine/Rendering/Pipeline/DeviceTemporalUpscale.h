@@ -41,6 +41,10 @@ class DeviceTemporalUpscale
         // ViewRegistry::ViewAntiAliasing::JitterX/Y: texels of the internal extent.
         float JitterX = 0.0f;
         float JitterY = 0.0f;
+        float FrameTimeMilliseconds = 0.0f;
+        float CameraNearMeters = 0.0f;
+        float CameraFarMeters = 0.0f;
+        float VerticalFovRadians = 0.0f;
         // Unjittered.
         Mathematics::Matrix4x4 InvViewProj;
         Mathematics::Matrix4x4 PrevViewProj;
