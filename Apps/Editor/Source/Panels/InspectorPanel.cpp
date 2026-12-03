@@ -3688,10 +3688,16 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
             {
                 if (!m_World || e.world != m_World)
                     return;
-                if (tracked == m_Entity && e.componentType == ECS::GetComponentTypeId<Components::GameplayTags>() &&
-                    (e.entity == m_Entity || std::ranges::find(m_Entities, e.entity) != m_Entities.end()))
+                if (e.componentType == ECS::GetComponentTypeId<Components::GameplayTags>())
                 {
-                    RefreshEntityTagsRow();
+                    if (m_EntityTagsButton && !m_EntityTagsRefreshPending)
+                    {
+                        m_EntityTagsRefreshPending = true;
+                        PostSafeAction([this] {
+                            m_EntityTagsRefreshPending = false;
+                            RefreshEntityTagsRow();
+                        });
+                    }
                     return;
                 }
                 if (tracked != m_Entity || e.entity != m_Entity)

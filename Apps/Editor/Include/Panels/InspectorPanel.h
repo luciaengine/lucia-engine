@@ -499,6 +499,7 @@ private:
     UIElement* m_EntityNameHeader = nullptr;
     UIElement* m_EntityNameField = nullptr;
     Button* m_EntityTagsButton = nullptr;
+    bool m_EntityTagsRefreshPending = false;
     std::function<void(ECS::World*, ECS::EntityHandle)> m_OnHistoryEntityNavigate;
     std::function<void(ECS::World*, const std::vector<ECS::EntityHandle>&)> m_OnHistoryEntitiesNavigate;
     std::function<void(const std::vector<std::filesystem::path>&)> m_OnHistoryAssetNavigate;
