@@ -2555,6 +2555,7 @@ endif()
                 Tests/ParticleNearFadeTests.cpp
                 Tests/SunDiscRadianceTests.cpp
                 Tests/MaterialNodeEdgeTests.cpp
+                Tests/MeshFieldSampleTests.cpp
                 Tests/SkyNightProbeTests.cpp
                 Tests/SunDiscSizeTests.cpp
                 Tests/StarModelTests.cpp
