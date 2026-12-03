@@ -170,34 +170,13 @@ const ViewRegistry::CameraExposure* ViewRegistry::FindCameraExposure(CameraId id
 
 CameraData ViewRegistry::ResolveCameraData(ViewId viewId) const
 {
-    const Mathematics::Matrix4x4 identity = Mathematics::Matrix4x4::Identity();
+    if (const auto* view = FindViewDesc(viewId))
+    {
+        if (const auto* camera = FindCameraData(view->cameraId))
+            return *camera;
+    }
     CameraData cam{};
-    cam.view = identity;
-    cam.proj = identity;
-    cam.viewProj = identity;
     SetCameraEye(cam, Mathematics::WorldPosition{});
-
-    CameraId cameraId = 0;
-    for (const auto& v : m_Views)
-    {
-        if (v.id == viewId)
-        {
-            cameraId = v.cameraId;
-            break;
-        }
-    }
-    if (cameraId != 0)
-    {
-        for (const auto& c : m_Cameras)
-        {
-            if (c.id == cameraId)
-            {
-                cam = c.data;
-                break;
-            }
-        }
-    }
-
     return cam;
 }
 

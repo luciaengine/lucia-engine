@@ -475,6 +475,20 @@ TEST(ViewRegistryTests, TwoAlwaysViewsAreBothRendered)
     EXPECT_TRUE(rs.Views().FindViewDesc(right)->RenderedByPipeline());
 }
 
+TEST(ViewRegistryTests, DetachedPreviewCameraResolvesAsUnset)
+{
+    RenderServices rs;
+    const CameraId camera = rs.Views().AllocateCamera("preview");
+    const ViewId view = rs.Views().AllocateView("preview", camera, ViewPurpose::Game);
+    rs.Views().SetViewCamera(view, 0);
+
+    const auto data = rs.Views().ResolveCameraData(view);
+    EXPECT_EQ(data.proj[0][0], 0.0f);
+    EXPECT_EQ(data.proj[1][1], 0.0f);
+    EXPECT_EQ(rs.Views().ResolveCameraRanges(view).CullingRange, 0.0f);
+    EXPECT_NE(data.renderOriginSector[3], 0);
+}
+
 // The derived near and culling range are the ranges the owner set, not values read from the
 // projection matrix: a matrix built for 0.5..100 m with ranges 0.25..300 m derives 0.25 and 300.
 TEST(ViewRegistryTests, TheDerivedCameraTakesTheCarriedRangesNotTheMatrix)
