@@ -9,6 +9,9 @@
   <!-- Axis orientation gizmo: top-right of the pane -->
   <ViewportRotationGizmo id="ViewportRotationGizmo" class="viewport-rotation-gizmo" />
   <!-- The name under the pointer, or the active tool's text, beside the pointer while it is in this pane -->
+  <Label id="DecalFeatherLabel" class="decal-guide-pill" />
+  <Label id="DecalStartAngleLabel" class="decal-guide-pill decal-guide-start" />
+  <Label id="DecalEndAngleLabel" class="decal-guide-pill decal-guide-end" />
   <SceneViewHoverPill id="SceneViewHoverPill" class="scene-view-hover-pill" />
   <UIElement id="SceneViewHdrTestPatternOverlay" class="scene-view-hdr-test-pattern-overlay" />
 </UIElement>

@@ -193,6 +193,16 @@ class TransformScaleGizmo : public IGizmo
     void SetHover(const GizmoHit& hit);
 
   private:
+    const Components::WorldTransform* ResolveHandles(float axisLength, Mathematics::Vector3& origin,
+                                                     GizmoAxisDirections& directions,
+                                                     Mathematics::Vector3& lengths) const;
+
+    bool HandleDecalGuide(const ScenePointerEvent& event, const GizmoHit& hit);
+    ECS::EntityHandle m_GuideEntity{};
+    float m_GuideStartValue = 0.0f;
+    float m_GuidePointerStart = 0.0f;
+    bool m_GuideScreenDrag = false;
+
     TransformTool* m_Owner = nullptr; // non-owning
     Mathematics::Vector3 m_Pivot{0.0f, 0.0f, 0.0f};
     float m_AxisLength = 1.0f;
@@ -237,6 +247,15 @@ class TransformTool : public ISceneTool
 
     void SetMode(TransformMode mode);
     TransformMode GetMode() const { return m_Mode; }
+
+    struct DecalGuideLabel
+    {
+        Mathematics::Vector3 Anchor;
+        int Value;
+        bool Visible = false;
+    };
+    // Feather (percent), start angle and end angle (degrees), in handle order.
+    std::array<DecalGuideLabel, 3> GetDecalGuideLabels() const;
 
     // Callback invoked after the transform mode changes (from keyboard or API).
     using OnModeChangedCallback = std::function<void(TransformMode)>;
@@ -432,7 +451,7 @@ class TransformTool : public ISceneTool
     void CollectMarqueePicks(std::vector<GameEngine::ECS::EntityHandle>& picked) const;
 
     // Interactive edit lifecycle used by gizmos for undo/redo.
-    void BeginTransformEdit(const char* name);
+    void BeginTransformEdit(const char* name, ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::Transform>());
     void CommitTransformEdit();
     bool HasExternalPointTarget() const;
     bool RefreshPivotFromExternalPointTarget();

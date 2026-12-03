@@ -182,6 +182,7 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/ProjectMaterialPrewarmService.cpp
 
 	Source/Engine/Rendering/Systems/RegisterRenderingSystems.cpp
+    Source/Engine/Weather/WeatherSystem.cpp
     Source/Engine/Rendering/Systems/SkyEnvironmentSystem.cpp
     Source/Engine/Rendering/Systems/AmbientLightSystem.cpp
     Source/Engine/Rendering/Systems/DDGIVolumeSystem.cpp
@@ -273,6 +274,7 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/ExposureCompensationCurve.h
     Include/Components/Rendering/Light.h
     Include/Components/Rendering/ReflectionProbe.h
+    Include/Components/Rendering/DecalProjector.h
     Include/Components/Rendering/PlanarReflection.h
     Include/Components/Rendering/LODGroup.h
     Include/Components/Rendering/PostProcessVolume.h
@@ -483,6 +485,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/PlanarReflectionMath.cpp
 	Source/Engine/Rendering/PlanarReflectionFeature.cpp
 	Source/Engine/Rendering/Systems/PlanarReflectionSystem.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/DecalProjectorNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/PlanarReflectionNode.cpp
 	Source/Engine/Rendering/RetargetRenderFeature.cpp
 	Source/Engine/Rendering/Pipeline/ReflectionsProvider.cpp
@@ -2436,6 +2439,8 @@ endif()
             target_include_directories(EngineVirtualShadowTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Tests")
 
             # Cluster LOD at run time: fine page residency, selection, graph leases and retirement.
+            ge_add_render_services_test(DecalProjectorTests Tests/DecalProjectionTests.cpp)
+
             ge_add_render_services_test(EngineClusterLODTests
                 Tests/ClusterLODRuntimeTests.cpp)
             # Engine/Tests: test helpers. Tests: TestTempDir.h. Modules/Rendering/Source: the Vulkan test access.
@@ -3914,6 +3919,7 @@ endif()
 	if(GTest_FOUND OR TARGET GTest::gtest)
 	    add_executable(EngineSceneIOTests
 	        Tests/WeatherWindTests.cpp
+            Tests/WeatherManagerTests.cpp
 	        Tests/SceneIOTests.cpp
 	        Tests/EmbeddedAnimationPersistenceTests.cpp
 	        Tests/PrefabLibraryTests.cpp

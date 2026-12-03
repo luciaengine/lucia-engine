@@ -12,6 +12,11 @@
 #include "Components/Rendering/SkyEnvironment.h"
 #include "Components/Rendering/Skybox.h"
 #include "Components/Rendering/WindVolume.h"
+#include "Components/Weather/WeatherManager.h"
+#include "Components/Weather/WeatherReceiver.h"
+#include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
+#include "Components/Rendering/PostProcessEffects/AtmosphericCloudLayer.h"
+#include "Components/Rendering/PostProcessEffects/RainSettingsEffect.h"
 #include "Components/Spline/SplineComponent.h"
 #include "Components/Terrain/TerrainModifierEffects.h"
 #include "Components/Terrain/TerrainModifierVolume.h"
@@ -193,6 +198,8 @@ const char* PresetUndoDisplayName(ComponentPreset p)
         return "Audio: Listener";
     case Preset::PostProcessVolume:
         return "Post Process Volume";
+    case Preset::WeatherManager:
+        return "Weather Manager";
     case Preset::WindVolume:
         return "Wind Volume";
     case Preset::TerrainSplineFlatten:
@@ -268,6 +275,14 @@ std::vector<ECS::ComponentTypeId> ComponentTypeIdsForPreset(ComponentPreset p)
         return {ECS::GetComponentTypeId<Components::AudioListener>()};
     case Preset::PostProcessVolume:
         return {ECS::GetComponentTypeId<Components::PostProcessVolume>()};
+    case Preset::WeatherManager:
+        return {ECS::GetComponentTypeId<Components::WeatherManager>(),
+                ECS::GetComponentTypeId<Components::WeatherReceiver>(),
+                ECS::GetComponentTypeId<Components::PostProcessVolume>(),
+                ECS::GetComponentTypeId<Components::WindVolume>(),
+                ECS::GetComponentTypeId<Components::HeightFogEffect>(),
+                ECS::GetComponentTypeId<Components::AtmosphericCloudLayer>(),
+                ECS::GetComponentTypeId<Components::RainSettingsEffect>()};
     case Preset::WindVolume:
         return {ECS::GetComponentTypeId<Components::WindVolume>()};
     case Preset::ParticleEmitter2D:
@@ -427,6 +442,19 @@ std::vector<ECS::ComponentTypeId> ApplyComponentPreset(ECS::World& world, ECS::E
     case Preset::PostProcessVolume:
         AddIfMissing(world, entity, Components::PostProcessVolume{}, added);
         break;
+    case Preset::WeatherManager:
+    {
+        Components::WindVolume wind{};
+        wind.IsGlobal = true;
+        AddIfMissing(world, entity, Components::WeatherManager{}, added);
+        AddIfMissing(world, entity, Components::WeatherReceiver{}, added);
+        AddIfMissing(world, entity, Components::PostProcessVolume{}, added);
+        AddIfMissing(world, entity, wind, added);
+        AddIfMissing(world, entity, Components::HeightFogEffect{}, added);
+        AddIfMissing(world, entity, Components::AtmosphericCloudLayer{}, added);
+        AddIfMissing(world, entity, Components::RainSettingsEffect{}, added);
+        break;
+    }
     case Preset::WindVolume:
         AddIfMissing(world, entity, Components::WindVolume{}, added);
         break;
@@ -475,6 +503,7 @@ std::vector<ECS::ComponentTypeId> ComponentTypeIdsOfferedOnlyByPresets()
     // its standalone entry.
     const ECS::ComponentTypeId volumeTypeId = ECS::GetComponentTypeId<Components::TerrainModifierVolume>();
     covered.erase(std::remove(covered.begin(), covered.end(), volumeTypeId), covered.end());
+    std::erase(covered, ECS::GetComponentTypeId<Components::WeatherReceiver>());
     return covered;
 }
 
@@ -500,6 +529,7 @@ const std::vector<ComponentPresetEntry>& ComponentPresetCatalog()
         Add("Emitter", "Audio", P::AudioEmitter, EditorIcons::kMusicNote);
         Add("Listener", "Audio", P::AudioListener, EditorIcons::kMusicNote);
         Add("Post Process Volume", "Rendering", P::PostProcessVolume, EditorIcons::kPostFx);
+        Add("Weather Manager", "Rendering", P::WeatherManager, EditorIcons::kSkyEnvironment);
         Add("Wind Volume", "Rendering", P::WindVolume, EditorIcons::kWind);
         // Terrain area presets come from the one table that pairs a preset with
         // its effect, so the picker cannot list a different set than the command

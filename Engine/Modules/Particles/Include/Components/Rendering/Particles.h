@@ -37,6 +37,8 @@ struct ParticleEmitter3D
     ParticleStackRef Stack{};
     // @ge-tooltip Spawn new particles. Particles already alive keep simulating when off
     bool Emitting = true;
+    // @ge-tooltip Fraction of the stack's authored emission. Existing particles keep their speed and lifetime.
+    float32 EmissionFraction = 1.0f; // @ge-range 0 1
     // @ge-tooltip Most live particles
     // @ge-range 0 4096
     uint32 Amount = 8u;

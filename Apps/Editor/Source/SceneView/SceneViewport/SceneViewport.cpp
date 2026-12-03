@@ -13,6 +13,8 @@
 #include "SceneView/SceneViewport/SceneViewCameraGesture.h"
 #include "SceneView/SceneViewController.h"
 #include "SceneView/SceneViewEvents.h"
+#include "SceneView/SceneViewProjection.h"
+#include "SceneView/TransformTool.h"
 #include "SceneView/SceneViewRenderCoordinator.h"
 #include "SceneView/SceneViewport/SceneViewHoverPill.h"
 #include "SceneView/SceneViewport/SceneViewHoverPillLabels.h"
@@ -341,6 +343,9 @@ void SceneViewport::SetSlot(const std::string& slot)
     m_Label = dynamic_cast<Label*>(layout->FindById(HashStringId(kLabelId)));
     m_MeasureOverlay = dynamic_cast<SceneViewMeasureOverlay*>(layout->FindById(HashStringId(kMeasureOverlayId)));
     m_RulerOverlay = dynamic_cast<SceneViewRulerOverlay*>(layout->FindById(HashStringId(kRulerOverlayId)));
+    constexpr std::array<const char*, 3> guideIds{"DecalFeatherLabel", "DecalStartAngleLabel", "DecalEndAngleLabel"};
+    for (size_t i = 0; i < guideIds.size(); ++i)
+        m_DecalGuideLabels[i] = dynamic_cast<Label*>(layout->FindById(HashStringId(guideIds[i])));
     m_HoverPill = dynamic_cast<SceneViewHoverPill*>(layout->FindById(HashStringId(kHoverPillId)));
     m_RotationGizmo = dynamic_cast<ViewportRotationGizmo*>(layout->FindById(HashStringId(kRotationGizmoId)));
     if (m_RotationGizmo)
@@ -876,8 +881,86 @@ void SceneViewport::OnKeyUp(UIEvent& ev)
         controller->GetToolContext().HandleKeyEvent(MakeKeyEvent(ev, false));
 }
 
+void SceneViewport::UpdateDecalGuideLabels()
+{
+    using namespace Editor::SceneTools;
+    auto* controller = m_Binding.Controller;
+    std::array<TransformTool::DecalGuideLabel, 3> guides{};
+    if (controller && controller->AreGizmosVisible() && controller->AreTransformGizmosVisible())
+    {
+        const auto* tool = controller->GetTransformTool();
+        if (tool && controller->GetToolContext().GetActiveTool() == tool)
+            guides = tool->GetDecalGuideLabels();
+    }
+
+    ScenePointerEvent view{};
+    view.viewW = GetLayoutWidth();
+    view.viewH = GetLayoutHeight();
+    std::array<Mathematics::Vector2, 3> anchors{};
+    if (std::any_of(guides.begin(), guides.end(), [](const auto& g) { return g.Visible; }))
+    {
+        controller->PopulatePointerCameraState(view);
+        for (size_t i = 0; i < guides.size(); ++i)
+        {
+            auto& at = anchors[i];
+            guides[i].Visible = guides[i].Visible && ProjectWorldToView(view, guides[i].Anchor, at) &&
+                at.x >= 0 && at.y >= 0 && at.x <= view.viewW && at.y <= view.viewH;
+        }
+    }
+
+    std::array<Mathematics::Rect, 3> placed{};
+    constexpr std::array<const char*, 3> names{"Feather", "Start angle", "End angle"};
+    for (size_t i = 0; i < guides.size(); ++i)
+    {
+        auto* label = m_DecalGuideLabels[i];
+        if (!label)
+            continue;
+        label->Style().Set(Style::Display, guides[i].Visible ? DisplayMode::Flex : DisplayMode::None);
+        if (!guides[i].Visible)
+            continue;
+        const auto caption = std::string(names[i]) + " " + std::to_string(guides[i].Value) + (i == 0 ? "%" : "°");
+        if (label->GetText() != caption)
+            label->SetText(caption);
+        const float width = label->GetLayoutWidth();
+        const float height = label->GetLayoutHeight();
+        if (width <= 0 || height <= 0)
+            continue;
+        const auto at = anchors[i];
+        const float left = at.x - width - 12, right = at.x + 12;
+        const float above = at.y - height - 8, below = at.y + 8;
+        const float nearX = i == 2 ? right : left, farX = i == 2 ? left : right;
+        const std::array<Mathematics::Vector2, 4> offsets{{{nearX, above}, {nearX, below}, {farX, above}, {farX, below}}};
+        // Prefer a free quadrant of the knob; keep every pill inside its own pane.
+        int bestScore = 100;
+        for (const auto& offset : offsets)
+        {
+            const Mathematics::Rect box{std::round(std::clamp(offset.x, 0.0f, std::max(0.0f, view.viewW - width))),
+                                        std::round(std::clamp(offset.y, 0.0f, std::max(0.0f, view.viewH - height))),
+                                        width, height};
+            int score = 0;
+            for (size_t j = 0; j < guides.size(); ++j)
+            {
+                if (guides[j].Visible && box.Overlaps({anchors[j].x - 6, anchors[j].y - 6, 12, 12}))
+                    ++score;
+                if (j < i && !placed[j].IsEmpty() && box.Overlaps(placed[j].Inflated(2)))
+                    score += 4;
+            }
+            if (score < bestScore)
+            {
+                placed[i] = box;
+                bestScore = score;
+            }
+            if (score == 0)
+                break;
+        }
+        label->Style().Set(Style::PositionLeft, StyleLength::Px(placed[i].X))
+                      .Set(Style::PositionTop, StyleLength::Px(placed[i].Y));
+    }
+}
+
 void SceneViewport::TickOverlays()
 {
+    UpdateDecalGuideLabels();
     if (m_RotationGizmo)
         m_RotationGizmo->Tick();
     if (m_RulerOverlay)

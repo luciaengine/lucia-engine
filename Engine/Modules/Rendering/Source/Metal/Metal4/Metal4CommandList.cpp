@@ -1105,6 +1105,15 @@ void Metal4CommandList::SetDepthBounds(float /*minDepth*/, float /*maxDepth*/)
 void Metal4CommandList::Barrier(const ResourceBarrier& barrier)
 {
     const MTL::Stages destination = Metal4BarrierDestinationStages(barrier);
+    // A render-graph barrier covers every later fragment consumer, including passes that
+    // reuse the same sampled layout without another barrier. A fence wait in the first
+    // render encoder alone cannot order those later encoders against a compute texture write.
+    if (m_ComputeEncoder != nullptr && barrier.type == ResourceBarrier::Texture &&
+        Metal4BarrierSourceWrites(barrier) && (Metal4BarrierSourceStages(barrier) & MTL::StageDispatch) != 0 &&
+        (destination & MTL::StageFragment) != 0)
+    {
+        m_ComputeEncoder->barrierAfterStages(MTL::StageDispatch, MTL::StageFragment, MTL4::VisibilityOptionNone);
+    }
     // An open translation waited only for the writers known when it was encoded.
     if (Metal4BarrierFeedsArguments(barrier))
         m_IndirectCount.InvalidateTranslation();

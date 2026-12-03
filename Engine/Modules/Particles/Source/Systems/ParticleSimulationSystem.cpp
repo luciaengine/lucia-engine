@@ -333,6 +333,7 @@ void ParticleSimulationSystem::Update(ECS::World& world, float32 deltaTime)
         input.LocalSpace = entry.Emitter.LocalSpace;
         input.Planar = entry.Emitter.Dimension == ParticleEmitterDimension::World2D;
         input.Emitting = entry.Emitter.Emitting;
+        input.EmissionFraction = entry.Emitter.EmissionFraction;
         input.PrewarmSeconds = entry.Emitter.PrewarmSeconds;
         input.Collision = &collisionWorld;
         auto* playback = world.GetComponentForWrite<ParticlePlayback>(entry.Entity);

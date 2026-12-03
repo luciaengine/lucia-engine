@@ -353,6 +353,7 @@ if(GLSLC_EXECUTABLE)
     list(APPEND VERTEX_SHADERS selection_mask.vert selection_mask_alpha.vert)
     # Lens flare (instanced additive screen-space quads)
     list(APPEND VERTEX_SHADERS lens_flare.vert)
+    list(APPEND FRAGMENT_SHADERS decal_projector.frag decal_projector_ms.frag)
     list(APPEND FRAGMENT_SHADERS lens_flare.frag)
 
     # 2D sprites (instanced world-space quads, unlit + alpha blended)
@@ -1454,6 +1455,8 @@ if (TARGET CompileShaders AND (TARGET ShaderReflect OR GE_SHADERREFLECT_EXECUTAB
         DEFINES -DGE_SKY_HEIGHT_FOG
         DEPENDS ${GE_SHADER_COMMON_INCLUDES}
         COMMENT "Compiling vertex shader: sky_stars_billboard_fog.vert")
+    _ge_add_shaderpkg_graphics(decal_projector_ms fullscreen_noinput.vert decal_projector_ms.frag)
+    _ge_add_shaderpkg_graphics(decal_projector fullscreen_noinput.vert decal_projector.frag)
     _ge_add_shaderpkg_graphics(lens_flare lens_flare.vert lens_flare.frag)
     _ge_add_shaderpkg_graphics(tilemap tilemap.vert tilemap.frag)
     _ge_add_shaderpkg_graphics(sprite2d sprite2d.vert sprite2d.frag)

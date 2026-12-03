@@ -2180,6 +2180,8 @@ void InspectorPanel::ClearContent()
     };
     clearRoot(m_TopRoot);
     clearRoot(m_ContentRoot);
+    if (m_ContentRoot)
+        m_ContentRoot->Style().Set(Style::FlexGrow, 0.0f);
     clearRoot(m_BottomRoot);
     m_EntityToggle = nullptr;
     m_EntityActivity.Bind(nullptr, nullptr, false);
@@ -2190,7 +2192,8 @@ void InspectorPanel::ClearContent()
     m_HeaderTitleField = nullptr;
     m_EntityNameHeader = nullptr;
     m_EntityNameField = nullptr;
-    m_EntityTagsButton = nullptr;
+    m_EntityTagList = nullptr;
+    m_PresentedTagNames.clear();
     m_EntityRefreshAfterTextEdit = false;
     m_SectionTypeIds.clear();
     m_SectionDragSource = nullptr;
@@ -3553,6 +3556,16 @@ bool InspectorPanel::TryGetLoadedComponentValues(
     return true;
 }
 
+static void ShowEmptyComponentMessage(UIElement& content, const char* text)
+{
+    // Scroll content normally fits its children. The empty hint uses the remaining viewport height.
+    content.Style().Set(Style::FlexGrow, 1.0f);
+    auto label = std::make_unique<Label>();
+    label->AddClass("inspector-empty-components-message");
+    label->SetText(text);
+    content.AddChild(std::move(label));
+}
+
 void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, bool keepMultiSelection)
 {
     if (m_Locked && !force)
@@ -3916,9 +3929,11 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
     if (UIElement* headerParent = m_TopRoot ? m_TopRoot : m_ContentRoot)
     {
         headerParent->AddChild(std::move(headerContainer));
-        MountEntityTagsRow(*headerParent);
         headerParent->AddChild(std::move(reasonLine));
     }
+
+    if (m_ContentRoot)
+        MountEntityTagsRow(*m_ContentRoot);
 
     // Generator output says so before its fields are read. It goes in the
     // scrolling content rather than the pinned strip: the notice wraps, and a
@@ -3958,10 +3973,7 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
     std::vector<ECS::ComponentTypeId> componentIds = archetype->GetSignature().GetComponents();
     if (componentIds.empty())
     {
-        auto label = std::make_unique<Label>();
-        label->AddClass("inspector-text");
-        label->SetText("(Entity has no components)");
-        m_ContentRoot->AddChild(std::move(label));
+        ShowEmptyComponentMessage(*m_ContentRoot, "(Entity has no components)");
         return;
     }
 
@@ -5062,10 +5074,7 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
     {
         m_SelectedComponentTypes.clear();
         m_ComponentSelectionAnchor = {};
-        auto label = std::make_unique<Label>();
-        label->AddClass("inspector-text");
-        label->SetText("(No visible components)");
-        m_ContentRoot->AddChild(std::move(label));
+        ShowEmptyComponentMessage(*m_ContentRoot, "(No visible components)");
     }
     else
     {

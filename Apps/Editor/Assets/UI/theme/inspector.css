@@ -306,18 +306,32 @@
 .inspector-entity-tags-row {
 	display: flex;
 	flex-direction: row;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px;
-	padding: 0 8px 0 48px;
+	gap: 4px;
+	margin-top: -6px;
+	padding: 0 8px 0 54px;
 	min-width: 0;
 }
 
-.inspector-entity-tags-edit {
-	flex-grow: 1;
+.inspector-entity-tag-label {
+	max-width: 100%;
 	min-width: 0;
-	text-align: left;
+	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+	cursor: pointer;
+}
+
+.inspector-entity-tag-pill {
+	padding: 1px 8px;
+	border-radius: 10px;
+	font-size: 12px;
+	background-color: var(--ui_color_caption_hover);
+}
+
+.inspector-entity-tag-label:focus {
+	color: var(--ui_color_accent);
 }
 
 /* Entity icon before the name: same artwork as Hierarchy (see views.css comma selectors).
@@ -1776,6 +1790,14 @@ button.flare-element-header-menu,
 	word-wrap: break-word;
 	word-break: break-word;
 	min-width: 0;
+}
+
+.inspector-empty-components-message {
+	align-self: center;
+	margin-top: auto;
+	margin-bottom: auto;
+	text-align: center;
+	color: var(--ui_color_text_soft);
 }
 
 /* A read-only value in a field column starts where the field inputs' text starts:

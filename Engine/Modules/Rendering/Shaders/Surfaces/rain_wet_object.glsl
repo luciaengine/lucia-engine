@@ -19,7 +19,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float waterTime = Light.uTimeParams.x * Light.uWeatherWindCount.z;
     vec4 weather = GE_WaterWeather(sIn.positionWS, waterTime);
     o.baseColor = Props.surfaceColor;
-    o.roughness = Props.surfaceRoughness;
+    o.baseColor *= mix(1.0, 0.8, Light.uClimate.y);
+    o.roughness = mix(Props.surfaceRoughness, min(0.24, Props.surfaceRoughness), Light.uClimate.y);
     o.metallic = Props.surfaceMetallic;
     o.normalWS = normalize(sIn.normalWS);
     vec3 n = normalize(sIn.normalWS), p = sIn.positionWS;

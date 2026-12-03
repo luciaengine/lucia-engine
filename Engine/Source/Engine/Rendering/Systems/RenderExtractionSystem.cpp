@@ -26,6 +26,8 @@
 #include "Components/Hierarchy.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/WindVolumeResolver.h"
+#include "Components/Weather/WeatherManager.h"
+#include "Engine/Weather/WeatherSystem.h"
 #include "Core/Engine.h"
 #include "Rendering/Common/MatrixUtils.h"
 
@@ -2683,7 +2685,14 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
 
     if (rs)
     {
-        rs->SetWorldWeatherWind(worldId, WindVolumeResolver::ExtractForGpu(world));
+        auto wind = WindVolumeResolver::ExtractForGpu(world);
+        const auto manager = WeatherSystem::FindManager(world);
+        if (manager.IsValid())
+        {
+            const auto* weather = world.GetComponent<Components::WeatherManager>(manager);
+            wind.Climate = {weather->Rain, weather->Wetness, weather->Snow, 1.0f};
+        }
+        rs->SetWorldWeatherWind(worldId, wind);
         if (const auto* values = FindMaterialCollectionUniforms(world))
             rs->SetWorldMaterialCollectionValues(worldId, *values);
     }
