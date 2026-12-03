@@ -7,6 +7,8 @@
 #include "StagedTestPaths.h"
 #include "TestGlslCompile.h"
 
+#include <bit>
+
 #if RENDERING_HAS_SHADERC
 using namespace GameEngine::Rendering;
 
@@ -14,6 +16,7 @@ TEST(StaticMeshletForward, ShippedStagesMatchIndexedCoverageDepthAndIdentities)
 {
     const Tests::ScopedEnvVar headless("GE_HEADLESS_TEST", "1");
     const Tests::ScopedEnvVar meshlets("GE_STATIC_MESHLETS", "1");
+    const Tests::ScopedEnvVar temporal("GE_TEMPORAL_MESHLETS", "1");
     DeviceDesc deviceDesc{};
     deviceDesc.preferredAPI = GraphicsAPI::Vulkan;
     deviceDesc.enableDynamicRendering = true;
@@ -50,7 +53,8 @@ TEST(StaticMeshletForward, ShippedStagesMatchIndexedCoverageDepthAndIdentities)
     const std::array<uint32_t, 20> topology{
         0, 0x00010000u, 2,              // uint16 index stream, padded to a word
         1, 13, 16,                     // one leaf, remaps and triangles relative to header
-        0,0,0,0, 0,0,0,0, 3,1,         // range
+        std::bit_cast<uint32_t>(-0.375f), std::bit_cast<uint32_t>(-0.75f), std::bit_cast<uint32_t>(0.625f), 0,
+        std::bit_cast<uint32_t>(0.375f), std::bit_cast<uint32_t>(0.75f), std::bit_cast<uint32_t>(0.625f), 0, 3, 1,
         0,1,2, 0x020100u};
     const std::array<uint32_t, 5> record{3, 2, 2, 1, 1};
     const uint32_t count = 1;
@@ -100,9 +104,22 @@ void main() {
     const auto indexBuffer = upload(topology, BufferUsage::Index);
     ASSERT_TRUE(indexBuffer.IsValid());
     constexpr uint32_t extent = 32, pixels = extent * extent;
-    std::array<std::array<uint32_t, pixels>, 2> colors{};
-    std::array<std::array<float, pixels>, 2> depths{};
-    for (uint32_t arm = 0; arm < 2; ++arm)
+    enum Arm { Indexed, Mesh, Occluded, PreviouslyHidden, Revealed, CameraCut, ArmCount };
+    const bool temporalSupported = device->GetCapabilities().supportsTemporalMeshlets;
+    const std::array<uint32_t, 65536> emptyHistory{};
+    struct TemporalPush
+    {
+        Push Geometry;
+        uint64_t Previous, Current, Counters;
+        uint32_t PreviousEpoch, CurrentEpoch, RecoveryOnly, Pad;
+    } history{push, 0, 0, 0, 0, 1, 0, 0};
+    static_assert(sizeof(history) == 120);
+    const auto empty = temporalSupported ? address(emptyHistory) : 0;
+    const auto hidden = temporalSupported ? address(emptyHistory) : 0;
+    history.Counters = temporalSupported ? address(std::array<uint32_t, 6>{}) : 0;
+    std::array<std::array<uint32_t, pixels>, ArmCount> colors{};
+    std::array<std::array<float, pixels>, ArmCount> depths{};
+    for (uint32_t arm = 0; arm < (temporalSupported ? ArmCount : Occluded); ++arm)
     {
         PipelineDesc pipe{};
         pipe.pixelShader = Tests::CompileGlsl(fragment, shaderc_fragment_shader, "identity.frag");
@@ -112,7 +129,10 @@ void main() {
         pipe.depthStencilState.depthWriteEnable = true;
         pipe.depthStencilState.depthCompareOp = CompareOp::GreaterOrEqual;
         pipe.rasterizationState.cullMode = CullModeFlagBits::None;
-        DescriptorSetHandle set{};
+        DescriptorSetHandle set{}, depthSet{};
+        TextureHandle pyramid{};
+        SamplerHandle sampler{};
+        const bool late = arm == Occluded || arm == Revealed;
         if (arm == 0)
         {
             pipe.type = PipelineType::Graphics;
@@ -121,11 +141,13 @@ void main() {
         else
         {
             pipe.type = PipelineType::Mesh;
-            pipe.meshShader = Utils::ReadFile((GameEngine::TestPaths::StagedRoot() / "Shaders/static_meshlet_forward.mesh.spv").string());
+            const char* meshFile = arm == Mesh ? "static_meshlet_forward.mesh.spv" :
+                late ? "static_meshlet_late.mesh.spv" : "static_meshlet_early.mesh.spv";
+            pipe.meshShader = Utils::ReadFile((GameEngine::TestPaths::StagedRoot() / "Shaders" / meshFile).string());
             pipe.amplificationShader = Utils::ReadFile((GameEngine::TestPaths::StagedRoot() / "Shaders/static_meshlet_forward.task.spv").string());
             ASSERT_FALSE(pipe.meshShader.empty());
             ASSERT_FALSE(pipe.amplificationShader.empty());
-            pipe.pushConstantSize = sizeof(push);
+            pipe.pushConstantSize = arm == Mesh ? sizeof(push) : sizeof(history);
             pipe.pushConstantStagesMask = kShaderStageMesh | kShaderStageTask;
             DescriptorSetDesc descriptor{};
             descriptor.layout.bindings.push_back({5, DescriptorType::UniformBuffer, 1, kShaderStageMesh});
@@ -133,6 +155,31 @@ void main() {
             set = device->CreateDescriptorSet(descriptor);
             ASSERT_TRUE(set.IsValid());
             device->UpdateBufferBinding(set, 5, cameraBuffer, 0, sizeof(camera));
+            if (arm >= Occluded)
+            {
+                history.Previous = arm == Occluded ? empty : hidden;
+                history.Current = arm == Occluded ? hidden : empty;
+                history.PreviousEpoch = arm == Occluded || arm == CameraCut ? 0u : 1u;
+                history.CurrentEpoch = arm == Occluded ? 1u : 2u;
+                history.RecoveryOnly = arm == Revealed;
+            }
+            if (late)
+            {
+                TextureDesc desc{};
+                desc.width = desc.height = extent;
+                desc.mipLevels = 6;
+                desc.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+                desc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+                pyramid = device->CreateTexture(desc);
+                sampler = device->CreateSampler({});
+                DescriptorSetDesc hzb{};
+                hzb.layout.bindings.push_back({0, DescriptorType::CombinedImageSampler, 1, kShaderStageMesh});
+                pipe.descriptorSetLayouts.emplace_back();
+                pipe.descriptorSetLayouts.push_back(hzb.layout);
+                depthSet = device->CreateDescriptorSet(hzb);
+                ASSERT_TRUE(depthSet.IsValid() && pyramid.IsValid() && sampler.IsValid());
+                device->UpdateCombinedImageSamplerBinding(depthSet, 0, pyramid, sampler);
+            }
         }
         const auto pipeline = device->CreatePipeline(pipe);
         ASSERT_TRUE(pipeline.IsValid());
@@ -149,6 +196,15 @@ void main() {
         ASSERT_TRUE(color.IsValid() && depth.IsValid() && colorOut.IsValid() && depthOut.IsValid());
         auto cmd = device->CreateCommandList(IDevice::QueueType::Graphics);
         cmd->Begin();
+        if (late)
+        {
+            // Moving the occluder out of view changes the current pyramid from near to clear.
+            const float value[4] = {arm == Occluded ? 0.875f : 0.0f};
+            for (uint32_t mip = 0; mip < 6; ++mip)
+                cmd->ClearColorImageSubresource(pyramid, mip, 0, value);
+            cmd->Barrier(ResourceBarrier::CreateTextureBarrier(pyramid, ResourceState::CopyDest,
+                ResourceState::ShaderResource, 0, 6, 0, 1));
+        }
         cmd->Barrier(ResourceBarrier::CreateTextureBarrier(color, ResourceState::Undefined, ResourceState::RenderTarget));
         cmd->Barrier(ResourceBarrier::CreateTextureBarrier(depth, ResourceState::Undefined, ResourceState::DepthWrite));
         RenderPassDesc pass{};
@@ -171,7 +227,9 @@ void main() {
         else
         {
             cmd->BindDescriptorSet(0, set, pipeline);
-            cmd->SetConstants(0, sizeof(push), &push);
+            if (late) cmd->BindDescriptorSet(2, depthSet, pipeline);
+            if (arm == Mesh) cmd->SetConstants(0, sizeof(push), &push);
+            else cmd->SetConstants(0, sizeof(history), &history);
             cmd->DrawMeshTasks(2); // the second record is outside the cursor
         }
         cmd->EndRenderPass();
@@ -191,6 +249,9 @@ void main() {
             device->UnmapBuffer(handle);
             device->DestroyBuffer(handle);
         }
+        if (depthSet.IsValid()) device->DestroyDescriptorSet(depthSet);
+        if (sampler.IsValid()) device->DestroySampler(sampler);
+        if (pyramid.IsValid()) device->DestroyTexture(pyramid);
         if (set.IsValid()) device->DestroyDescriptorSet(set);
         device->DestroyPipeline(pipeline);
         device->DestroyTexture(depth);
@@ -202,6 +263,16 @@ void main() {
     EXPECT_EQ(colors[0][16*extent+24] & 0xffffu, 37u | (14u << 8));
     EXPECT_EQ(colors[0], colors[1]);
     EXPECT_EQ(depths[0], depths[1]);
+    if (temporalSupported)
+    {
+        const std::array<float, pixels> clearDepth{};
+        EXPECT_EQ(depths[Occluded], clearDepth);
+        EXPECT_EQ(depths[PreviouslyHidden], clearDepth);
+        EXPECT_EQ(depths[Revealed], depths[Indexed]);
+        EXPECT_EQ(colors[Revealed], colors[Indexed]);
+        EXPECT_EQ(depths[CameraCut], depths[Indexed]);
+        EXPECT_EQ(colors[CameraCut], colors[Indexed]);
+    }
     for (const auto buffer : buffers) device->DestroyBuffer(buffer);
     device->Shutdown();
 }
