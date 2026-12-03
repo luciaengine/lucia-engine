@@ -94,28 +94,75 @@
    row's right edge and the eye 29..45, so the title's strip is 48 px. The layer
    controls sit left of both, so their reserved strips keep their widths here. */
 .hierarchy-panel .tree.tree-row-lock-enabled .tree-item .tree-title {
-	margin-right: 48px;
+	margin-right: var(--hierarchy-tagged-title-gap, 48px);
 }
 
 /* With the eye off, the title ends before the lock only. */
 .hierarchy-panel .tree.tree-row-lock-enabled.hierarchy-eye-off .tree-item .tree-title {
-	margin-right: 27px;
+	margin-right: var(--hierarchy-tagged-title-gap, 27px);
 }
 
 .hierarchy-panel .tree .tree-item.has-render-layer .tree-title,
 .hierarchy-panel .tree .tree-item.has-sorting-layer .tree-title {
-	margin-right: 163px;
+	margin-right: var(--hierarchy-tagged-title-gap, 163px);
 }
 
 .hierarchy-panel .tree .tree-item.has-render-layer.render-layer-narrow .tree-title,
 .hierarchy-panel .tree .tree-item.has-sorting-layer.render-layer-narrow .tree-title {
-	margin-right: 133px;
+	margin-right: var(--hierarchy-tagged-title-gap, 133px);
 }
 
 .hierarchy-panel .tree .tree-item.has-render-layer.has-sorting-layer .tree-title {
-	margin-right: 275px;
+	margin-right: var(--hierarchy-tagged-title-gap, 275px);
 }
 
 .hierarchy-panel .tree .tree-item.has-render-layer.has-sorting-layer.render-layer-narrow .tree-title {
-	margin-right: 219px;
+	margin-right: var(--hierarchy-tagged-title-gap, 219px);
+}
+
+/* The title takes spare space. Tagged rows flow their optional layer pickers
+   before the pills, keeping the final pill beside the eye at any row width. */
+.tree-item.has-gameplay-tags {
+	--hierarchy-tagged-title-gap: 6px;
+}
+
+.hierarchy-gameplay-tags {
+	order: 6;
+	flex-direction: row;
+	align-items: center;
+	align-self: center;
+	gap: 3px;
+	max-width: 48%;
+	min-width: 0;
+	flex-shrink: 1;
+	margin-right: 42px;
+	overflow: hidden;
+}
+
+.hierarchy-gameplay-tags .gameplay-tag-pill {
+	height: 14px;
+	padding: 0 8px;
+	line-height: 14px;
+}
+
+.hierarchy-eye-off .hierarchy-gameplay-tags {
+	margin-right: 21px;
+}
+
+.hierarchy-eye-off .has-vcs-diff .hierarchy-gameplay-tags {
+	margin-right: 42px;
+}
+
+.hierarchy-panel .tree .tree-item.has-gameplay-tags .hierarchy-render-layer-dropdown {
+	position: relative;
+	right: 0;
+	order: 5;
+	margin-right: 6px;
+}
+
+.hierarchy-panel .tree .tree-item.has-gameplay-tags .hierarchy-sorting-layer-dropdown {
+	position: relative;
+	right: 0;
+	order: 4;
+	margin-right: 6px;
 }

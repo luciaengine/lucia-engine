@@ -13,6 +13,7 @@
 #include "Rendering/RenderLayerMask.h"
 #include "Rendering/RenderLayersScriptApi.h"
 #include "Rendering/Sorting/RenderSortingEditor.h"
+#include "Types/StringUtils.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/TreeView.h"
@@ -165,23 +166,30 @@ void SetClass(UIElement& element, const char* name, bool enabled)
 void PresentTags(UIElement& row, const Components::GameplayTags* tags)
 {
     const auto names = tags ? FixedStringView(tags->Names) : std::string_view{};
-    auto* label = FindPicker<Label>(row, kTagClass);
-    if (!label && !names.empty())
+    auto* group = FindPicker<UIElement>(row, kTagClass);
+    if (!group && !names.empty())
     {
-        auto child = std::make_unique<Label>();
+        auto child = std::make_unique<UIElement>();
         child->AddClass(kTagClass);
-        label = child.get();
+        group = child.get();
         row.AddChild(std::move(child));
     }
-    if (!label)
+    if (!group || group->GetTooltip() == names)
         return;
-    if (label->GetText() != names)
+
+    group->SetTooltip(std::string(names));
+    group->RemoveAllChildren();
+    for (auto name : Split(names, ' '))
     {
-        label->SetText(std::string(names));
-        label->SetTooltip(std::string(names));
+        if (name.empty())
+            continue;
+        auto pill = std::make_unique<Label>();
+        pill->AddClass("gameplay-tag-pill");
+        pill->SetText(std::string(name));
+        group->AddChild(std::move(pill));
     }
     SetClass(row, "has-gameplay-tags", !names.empty());
-    UI::Layout::SetElementHidden(*label, names.empty());
+    UI::Layout::SetElementHidden(*group, names.empty());
 }
 
 template <typename Value>

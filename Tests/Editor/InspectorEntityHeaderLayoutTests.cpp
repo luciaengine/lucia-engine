@@ -77,8 +77,7 @@ TEST(InspectorEntityHeaderLayout, TagLabelsShareTheEntityNameInsetInANarrowInspe
     ASSERT_TRUE(GameEngine::UIParsing::XMLParser::ParseLayoutFromString(layout, row, "EntityTagsRow.uxml"));
     ASSERT_NE(row, nullptr);
     auto tag = std::make_unique<GameEngine::Label>();
-    tag->AddClass("inspector-entity-tag-label");
-    tag->AddClass("inspector-entity-tag-pill");
+    tag->AddClass("gameplay-tag-pill");
     tag->SetText("Environment.Outdoor");
     auto* tagView = tag.get();
     row->AddChild(std::move(tag));

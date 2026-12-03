@@ -309,28 +309,30 @@
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 4px;
-	margin-top: -6px;
+	margin-top: -8px;
+	margin-bottom: 15px;
 	padding: 0 8px 0 54px;
 	min-width: 0;
 }
 
-.inspector-entity-tag-label {
+.gameplay-tag-pill {
+	flex-shrink: 1;
 	max-width: 100%;
 	min-width: 0;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	cursor: pointer;
-}
-
-.inspector-entity-tag-pill {
 	padding: 1px 8px;
 	border-radius: 10px;
 	font-size: 12px;
 	background-color: var(--ui_color_caption_hover);
 }
 
-.inspector-entity-tag-label:focus {
+.inspector-entity-tag-action {
+	cursor: pointer;
+}
+
+.inspector-entity-tag-action:focus {
 	color: var(--ui_color_accent);
 }
 
