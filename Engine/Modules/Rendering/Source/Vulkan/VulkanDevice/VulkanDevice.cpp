@@ -9079,7 +9079,7 @@ bool VulkanDevice::WaitForSubmittedQueueWork(QueueType queue)
     VkFence fence = VK_NULL_HANDLE;
     if (vkCreateFence(m_Device, &info, nullptr, &fence) != VK_SUCCESS)
         return false;
-    const VkResult submitted = context.WithQueueLocked([&] {
+    const VkResult submitted = context.WithQueueLocked([&context, fence] {
         return vkQueueSubmit(context.Queue(), 0, nullptr, fence);
     });
     const VkResult completed = submitted == VK_SUCCESS

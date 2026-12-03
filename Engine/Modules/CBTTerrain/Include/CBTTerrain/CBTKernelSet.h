@@ -119,6 +119,7 @@ class CBTKernelSet
     void Shutdown();
 
     bool IsReady() const { return m_Ready; }
+    /// Return the warmed pipeline for the kernel and terrain domain.
     Rendering::PipelineHandle GetPipeline(CBTKernel kernel, bool spherical = false) const;
 
     // The descriptor-set layout every kernel binds at set 0 (14 storage buffers).

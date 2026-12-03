@@ -1376,7 +1376,7 @@ TEST(RGRecord, SingleVulkanQueueWaitsBeforeReusingTransientsWithoutATimeline)
     device.RefuseFrameTimelines = true;
     FramePools pools(&device);
     RGFrame frame(&device, &pools.Persistent, &pools.Transient, &pools.Ring);
-    const auto execute = [&](uint64_t frameIndex)
+    const auto execute = [&frame](uint64_t frameIndex)
     {
         frame.BeginFrame(frameIndex);
         const auto color = frame.CreateTexture("Color", ColorDesc());
