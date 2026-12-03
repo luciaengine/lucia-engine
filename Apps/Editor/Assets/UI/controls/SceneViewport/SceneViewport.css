@@ -114,3 +114,21 @@
     color: var(--ui_color_text);
     font-size: 12px;
 }
+
+.decal-guide-pill {
+    position: absolute;
+    display: none;
+    padding: 2px 7px;
+    background-color: rgba(18, 19, 23, 0.88);
+    color: #eef4fa;
+    font-family: var(--ui_font_family);
+    font-size: 11px;
+    font-weight: 500;
+    border-radius: 999px;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 72;
+}
+
+.decal-guide-start { color: #ffcd73; }
+.decal-guide-end { color: #ffa3c6; }

@@ -22,6 +22,7 @@ CrtEffect: game data, a full mirror
 CubeLutEffect: game data, a full mirror
 DDGIVolume: game data, a full mirror
 DebandEffect: game data, a full mirror
+DecalProjector: game data, a full mirror
 DepthOfFieldEffect: game data, a full mirror
 DepthPixelationEffect: game data, a full mirror
 ExposureAdjustmentEffect: game data, a full mirror
