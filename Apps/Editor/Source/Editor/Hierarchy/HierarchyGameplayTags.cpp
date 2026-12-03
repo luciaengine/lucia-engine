@@ -67,12 +67,11 @@ class GameplayTagSearch final : public ISearchProvider
             if (name.find(query) == name.npos)
                 continue;
             auto tagIcon = icon;
-            const auto& styles = GameplayTagStyles::All();
-            if (auto it = styles.find(name); it != styles.end())
+            if (auto appearance = GameplayTagStyles::Find(name))
             {
-                tagIcon.ImagePath = it->second.IconPath();
-                if (tagIcon.ImagePath.empty() && it->second.Color)
-                    tagIcon.SwatchArgb = *it->second.Color;
+                tagIcon.ImagePath = appearance->IconPath();
+                if (tagIcon.ImagePath.empty() && appearance->Color)
+                    tagIcon.SwatchArgb = *appearance->Color;
             }
             if (CanAdd(m_Current, name))
                 items.push_back({HashStringId("+" + name), name, "Add tag", {}, tagIcon});

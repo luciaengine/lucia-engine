@@ -210,9 +210,8 @@ void PresentTags(UIElement& row, const Components::GameplayTags* tags, float pan
         }
         else
             pill->SetText(std::string(name));
-        const auto& styles = GameplayTagStyles::All();
-        if (auto it = styles.find(std::string(name)); it != styles.end())
-            it->second.Apply(*pill, compact);
+        if (auto appearance = GameplayTagStyles::Find(std::string(name)))
+            appearance->Apply(*pill, compact);
         pill->SetTooltip(std::string(name));
         group->AddChild(std::move(pill));
     }

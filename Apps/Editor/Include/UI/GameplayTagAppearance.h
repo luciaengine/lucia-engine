@@ -25,6 +25,9 @@ namespace GameplayTagStyles
 {
 const std::map<std::string, GameplayTagAppearance>& All();
 uint64_t Revision();
+std::optional<GameplayTagAppearance> Find(const std::string& name);
+/// A transient color override for the editor surfaces that display this tag.
+void PreviewColor(const std::string& name, std::optional<uint32_t> color);
 bool Rename(const std::string& from, const std::string& to);
 bool Save(const std::string& name, const GameplayTagAppearance& appearance);
 }

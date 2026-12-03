@@ -79,14 +79,30 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
         auto swatch = std::make_unique<UIElement>();
         InspectorUI::StyleColorSwatch(swatch.get(), appearance.Color.value_or(0xFF304158u));
         swatch->SetTooltip("Choose pill color for " + name);
-        swatch->RegisterEventHandler(kEventMouseDown, [this, appearance = appearance, save](UIEvent& event) {
+        const auto chip = MakeWeakRef(swatch.get());
+        swatch->RegisterEventHandler(kEventMouseDown, [this, chip, name = name, project, appearance = appearance, save](UIEvent& event) {
             if (event.Button != 0)
                 return;
             event.Stop();
-            OpenColorPicker(appearance.Color.value_or(0xFF304158u), [appearance, save](uint32_t color) mutable {
+            const auto originalColor = appearance.Color.value_or(0xFF304158u);
+            const auto clear = [name, project] {
+                if (project == EngineCore::GetInstance().GetWorkspaceRoot())
+                    GameplayTagStyles::PreviewColor(name, std::nullopt);
+            };
+            m_PageColorPickers.AddCloseAction(clear);
+            OpenColorPicker(originalColor, [appearance, save, clear](uint32_t color) mutable {
                 appearance.Color = color;
+                clear();
                 save(appearance);
-            }, [] {});
+            }, [chip, originalColor, clear] {
+                clear();
+                InspectorUI::StyleColorSwatch(chip.Get(), originalColor);
+            }, [chip, name, project](uint32_t color) {
+                if (project != EngineCore::GetInstance().GetWorkspaceRoot())
+                    return;
+                InspectorUI::StyleColorSwatch(chip.Get(), color);
+                GameplayTagStyles::PreviewColor(name, color);
+            });
         });
         row->AddChild(std::move(swatch));
 
