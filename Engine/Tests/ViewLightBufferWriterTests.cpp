@@ -72,3 +72,41 @@ TEST(ViewLightBufferWriter, BeginWorldDrawFrameDoesNotTouchThePerViewLightBuffer
     rs.Shutdown();
     device->Shutdown();
 }
+
+TEST(ViewLightBufferWriter, MaterialCollectionOverrideReachesOnlyItsWorldsView)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    RenderServices services;
+    ASSERT_TRUE(services.Initialize(device.get()));
+    const auto wetView = services.Views().AllocateView("Wet", Rendering::CameraId{});
+    const auto dryView = services.Views().AllocateView("Dry", Rendering::CameraId{});
+    services.Views().SetViewWorldId(wetView, 1);
+    services.Views().SetViewWorldId(dryView, 2);
+    Rendering::MaterialCollectionOverrides overrides;
+    const auto rain = Rendering::MaterialCollectionParameterId("Collection/Weather", "Rain", false);
+    ASSERT_TRUE(overrides.Set(rain, {0.75f, 0, 0, 0}));
+    services.SetWorldMaterialCollectionValues(1, overrides.GetUniforms());
+
+    ASSERT_TRUE(device->BeginFrame());
+    for (const auto view : {wetView, dryView})
+    {
+        services.WriteViewLightBuffer(view);
+        const auto* perView = services.Views().FindPerView(view);
+        ASSERT_NE(perView, nullptr);
+        const auto buffer = perView->CurrentLightBuffer();
+        auto* mapped = static_cast<const std::byte*>(device->MapBuffer(buffer));
+        ASSERT_NE(mapped, nullptr);
+        const size_t slot = rain % overrides.GetUniforms().size();
+        Rendering::MaterialCollectionBucket bucket;
+        std::memcpy(&bucket, mapped + offsetof(ForwardLightUBO, CollectionOverrides) + slot * sizeof(bucket),
+                    sizeof(bucket));
+        device->UnmapBuffer(buffer);
+        EXPECT_EQ(bucket.Occupied, view == wetView ? 1u : 0u);
+        EXPECT_FLOAT_EQ(bucket.Value.x, view == wetView ? 0.75f : 0.f);
+    }
+    services.Shutdown();
+    device->Shutdown();
+}
