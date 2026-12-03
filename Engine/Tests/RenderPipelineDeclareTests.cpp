@@ -3960,7 +3960,10 @@ TEST(RenderPipelineDeclareTests, TheCascadeProducerSeesTheFrameAndTheFitBeforeTh
         EXPECT_EQ(std::memcmp(described.LightViewProjectionRel.Data(), fit->LightVPRel[cascade].Data(),
                               16 * sizeof(float)), 0) << "cascade " << cascade;
         EXPECT_EQ(described.OrthoHalfExtent, fit->OrthoHalfExtent[cascade]);
-        EXPECT_GT(described.CasterPlanes[4].w, 1.0e37f) << "the near plane passes every caster";
+        Mathematics::Vector4 casterPlanes[6]{};
+        feature->CascadeCasterPlanes(*fit, cascade, casterPlanes);
+        EXPECT_EQ(std::memcmp(described.CasterPlanes.data(), casterPlanes, sizeof(casterPlanes)), 0)
+            << "cascade " << cascade << ": the producer culls to the planes the cascade's casters are culled to";
     }
     // The sun shines down (directionWS -Y), so the light is up.
     EXPECT_NEAR(seen.Cascades.TowardLight.y, 1.0f, 1e-4f);

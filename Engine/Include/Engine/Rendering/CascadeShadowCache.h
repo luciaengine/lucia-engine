@@ -101,6 +101,9 @@ struct CascadeRenderInputs
     // (CascadeFrameData::CasterFootprint), all zero when the cascade keeps its
     // full planes. Frozen with the fit under the freeze.
     float CasterFootprint[4]{};
+    // The caster depth plane the cull adds (CascadeFrameData::CasterDepthPlane),
+    // all zero when it does not apply. Frozen with the fit under the freeze.
+    Mathematics::Vector4 CasterDepthPlane{};
     // Render-origin sector the fit was rebased against (Earth-scale lane).
     // LightVPRel covers it numerically; kept explicit so a sector step can
     // never alias through a coincidental matrix match.

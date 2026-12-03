@@ -888,6 +888,15 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
         // The casters are culled to what the box was fitted to hold. Cascade 0
         // keeps its full box: a false cull there is the most visible.
         const bool footprintApplies = !distant && IsCasterReductionEnabled() && c > 0;
+        // The caster depth face (CasterFarDepthPlane) applies to every cascade,
+        // 0 included: it follows from how the shader selects a cascade, not from
+        // a lagging measurement. A distant level serves receivers in every
+        // direction and keeps no such face.
+        const bool depthPlaneApplies = !distant && IsCasterReductionEnabled() &&
+                                       Vector3::Dot(currentCamera.CameraForward, ldNorm) >= 0.0f;
+        const float receiverFarDepth = c + 1 == result.NumCascades
+                                           ? std::max(m_Config.MaxShadowDistance, result.SplitDistances[c])
+                                           : result.SplitDistances[c];
 
         // Fit freeze: while the frozen record still covers this frame's bounds
         // (coverage box, footprint drift, LOD drift — see FrozenCascadeFit),
@@ -900,10 +909,15 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
 
         const float sliceFarDist = result.SplitDistances[c];
         CascadeFit fit;
+        Vector4 depthPlane{};
         if (frozen && frozen->Valid && frozen->ClipmapHalfExtent == bounds.ClipmapHalfExtent &&
             CanReuseFrozenCascadeFit(*frozen, bounds, ldNorm, camPos, c, m_Config.Resolution,
                                      result.RenderOriginSector, footprintApplies,
-                                     m_Config.Projection))
+                                     m_Config.Projection) &&
+            (frozen->DepthPlaneApplies
+                 ? FrozenDepthPlaneHolds(*frozen, currentCamera, receiverFarDepth,
+                                         kFreezeFootprintDriftFraction * frozen->Fit.OrthoHalfExtent)
+                 : !depthPlaneApplies))
         {
             fit = frozen->Fit;
         }
@@ -913,6 +927,9 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
             fit = ComputeCascadeLightVP(bounds, lightDir, m_Config.Resolution, viewId, c,
                                         result.RenderOriginSector, worldTexelBase,
                                         freeze ? tuning.FreezeGuardBandFraction : 0.0f);
+            if (depthPlaneApplies)
+                depthPlane = CasterFarDepthPlane(currentCamera.CameraForward, eyeRel, receiverFarDepth,
+                                                 ReceiverReachWorld(fit.OrthoHalfExtent));
             if (frozen)
             {
                 frozen->Fit = fit;
@@ -931,6 +948,10 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
                 // cull tightens to while this record is reused.
                 LightSpaceBoxToNdc(bounds.CasterBox, fit.CenterXLS, fit.CenterYLS,
                                    fit.OrthoHalfExtent, frozen->Footprint);
+                frozen->DepthPlaneApplies = depthPlaneApplies;
+                frozen->DepthPlane = depthPlane;
+                frozen->CameraForward = currentCamera.CameraForward;
+                frozen->DepthPlaneFarDepth = receiverFarDepth;
                 frozen->Valid = true;
             }
         }
@@ -945,6 +966,8 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
         {
             result.CullCameraViewProj[c] = frozen->CullCameraViewProj;
             std::memcpy(result.CasterFootprint[c], frozen->Footprint, sizeof(frozen->Footprint));
+            result.CasterDepthPlaneApplies[c] = frozen->DepthPlaneApplies;
+            result.CasterDepthPlane[c] = frozen->DepthPlane;
             result.LodCameraPos[c] = frozen->LodCameraPos;
             result.LodProjScaleY[c] = frozen->LodProjScaleY;
         }
@@ -953,6 +976,8 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
             result.CullCameraViewProj[c] = camera.viewProj;
             LightSpaceBoxToNdc(bounds.CasterBox, fit.CenterXLS, fit.CenterYLS, fit.OrthoHalfExtent,
                                result.CasterFootprint[c]);
+            result.CasterDepthPlaneApplies[c] = depthPlaneApplies;
+            result.CasterDepthPlane[c] = depthPlane;
             result.LodCameraPos[c] = camera.cameraPos;
             result.LodProjScaleY[c] = std::abs(camera.proj.Data()[5]);
         }
@@ -960,6 +985,27 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
     }
 
     return result;
+}
+
+Vector4 ShadowMapRenderFeature::CasterFarDepthPlane(const Vector3& forward, const Vector3& eyeRel,
+                                                   float farDepth, float reachWorld)
+{
+    // Kept: dot(forward, c - eyeRel) <= farDepth + reachWorld + r.
+    return Vector4{-forward.x, -forward.y, -forward.z,
+                   Vector3::Dot(forward, eyeRel) + farDepth + reachWorld};
+}
+
+bool ShadowMapRenderFeature::FrozenDepthPlaneHolds(const FrozenCascadeFit& frozen,
+                                                   const ShadowReceiverMeasurement::Context& current,
+                                                   float currentFarDepth, float slackWorld)
+{
+    // depth_frozen(p) - depth_current(p)
+    //   = (forward_frozen - forward_current) . (p - eye_current) + forward_frozen . (eye_current - eye_frozen),
+    // and a receiver at view depth up to currentFarDepth lies at most RayLength(currentFarDepth) from the eye.
+    const float travel = (current.CameraPosition - frozen.CameraPos).Length();
+    const float turn = (current.CameraForward - frozen.CameraForward).Length();
+    const float drift = travel + turn * current.RayLength(currentFarDepth);
+    return currentFarDepth + drift <= frozen.DepthPlaneFarDepth + slackWorld;
 }
 
 bool ShadowMapRenderFeature::CanReuseFrozenCascadeFit(
@@ -2356,14 +2402,21 @@ void ShadowMapRenderFeature::CascadeCasterPlanes(const CascadeFrameData& fit, ui
                                                  Mathematics::Vector4 outPlanes[6]) const
 {
     BuildCascadeCasterCullPlanes(fit.LightVPRel[cascade], outPlanes);
-    // Tighten the side planes to the caster footprint (light NDC; the slack covers the freeze drift).
-    // Near (4) is retired, far (5) is the fit's. GE_SHADOW_CASTER_REDUCTION=0 keeps the planes.
-    if (!IsCasterReductionEnabled() || !fit.CasterFootprintApplies[cascade])
+    // Tighten the side planes to the caster footprint (light NDC; the slack covers the freeze drift),
+    // and put the caster depth face in the retired near slot (4); far (5) is the fit's.
+    // GE_SHADOW_CASTER_REDUCTION=0 keeps the planes.
+    if (!IsCasterReductionEnabled())
         return;
     const float freezeDrift =
         m_FitFreezeEnabled ? kFreezeFootprintDriftFraction * fit.OrthoHalfExtent[cascade] : 0.0f;
-    TightenCascadeSidePlanes(fit.LightVPRel[cascade], fit.CasterFootprint[cascade],
-                             fit.OrthoHalfExtent[cascade], freezeDrift, outPlanes);
+    if (fit.CasterDepthPlaneApplies[cascade])
+    {
+        outPlanes[4] = fit.CasterDepthPlane[cascade];
+        outPlanes[4].w += freezeDrift;
+    }
+    if (fit.CasterFootprintApplies[cascade])
+        TightenCascadeSidePlanes(fit.LightVPRel[cascade], fit.CasterFootprint[cascade],
+                                 fit.OrthoHalfExtent[cascade], freezeDrift, outPlanes);
 }
 
 DepthEmitCascades ShadowMapRenderFeature::DescribeCascadesForDepthProducers(const CascadeFrameData& fit) const
