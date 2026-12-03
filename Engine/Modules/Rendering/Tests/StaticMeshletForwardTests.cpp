@@ -4,6 +4,7 @@
 #include "Rendering/Core/GPUScene.h"
 
 #include "ScopedEnvVar.h"
+#include "StagedTestPaths.h"
 #include "TestGlslCompile.h"
 
 #if RENDERING_HAS_SHADERC
@@ -120,8 +121,8 @@ void main() {
         else
         {
             pipe.type = PipelineType::Mesh;
-            pipe.meshShader = Utils::ReadFile(Utils::ResolveShaderPath("Shaders/static_meshlet_forward.mesh.spv"));
-            pipe.amplificationShader = Utils::ReadFile(Utils::ResolveShaderPath("Shaders/static_meshlet_forward.task.spv"));
+            pipe.meshShader = Utils::ReadFile((GameEngine::TestPaths::StagedRoot() / "Shaders/static_meshlet_forward.mesh.spv").string());
+            pipe.amplificationShader = Utils::ReadFile((GameEngine::TestPaths::StagedRoot() / "Shaders/static_meshlet_forward.task.spv").string());
             ASSERT_FALSE(pipe.meshShader.empty());
             ASSERT_FALSE(pipe.amplificationShader.empty());
             pipe.pushConstantSize = sizeof(push);
