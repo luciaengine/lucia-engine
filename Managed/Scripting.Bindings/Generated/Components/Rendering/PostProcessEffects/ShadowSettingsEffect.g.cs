@@ -34,7 +34,7 @@ namespace GameEngine.Scripting
         DilatedPCF = 5,
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 44)]
+    [StructLayout(LayoutKind.Explicit, Size = 48)]
     [BuiltInComponent("GameEngine::Components::ShadowSettingsEffect")]
     public partial struct ShadowSettingsEffect : IComponent
     {
@@ -54,9 +54,9 @@ namespace GameEngine.Scripting
         public DirectionalShadowMode Mode
         {
             readonly get => m_Mode;
-            set => m_Mode = (uint)value <= 1u
+            set => m_Mode = (uint)value <= 2u
                 ? value
-                : throw new ArgumentOutOfRangeException(nameof(value), value, "ShadowSettingsEffect.Mode is Cascades or RayTraced.");
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "ShadowSettingsEffect.Mode is Cascades, RayTraced or DistantClipmaps.");
         }
 
         [FieldOffset(8)]
@@ -99,5 +99,8 @@ namespace GameEngine.Scripting
 
         [FieldOffset(40)]
         public float ScreenSpaceShadowThickness;
+
+        [FieldOffset(44)]
+        public float FoliageShadowSwayDistance;
     }
 }

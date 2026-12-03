@@ -856,7 +856,7 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
     {
         const auto& idle = d.Services.GetIdleElisionFrameState();
         const Rendering::CameraData cam = d.Services.Views().ResolveCameraData(d.View.id);
-        static_assert(sizeof(Rendering::CameraData) == 352,
+        static_assert(sizeof(Rendering::CameraData) == 368,
                       "CameraData layout changed — padding-free memcmp assumption needs re-verify");
         elisionBlob.AppendBytes(&cam, sizeof(cam));
         elisionBlob.Append(d.RenderWidth);

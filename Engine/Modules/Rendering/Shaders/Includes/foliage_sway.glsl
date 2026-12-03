@@ -1,3 +1,4 @@
+#include "Includes/foliage_shadow_sway.glsl"
 #include "Includes/weather_wind_resolve.glsl"
 
 struct GE_FoliageWind

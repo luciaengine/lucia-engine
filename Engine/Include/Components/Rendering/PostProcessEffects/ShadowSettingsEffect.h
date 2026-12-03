@@ -115,6 +115,8 @@ struct ShadowSettingsEffect {
     // ten metres. Scale-free by construction, so one value holds from a prop
     // on a table to a building.
     float32 ScreenSpaceShadowThickness {0.005f};
+    // Directional foliage shadows use the rest pose beyond this distance in meters. Zero preserves sway.
+    float32 FoliageShadowSwayDistance {0.0f};
 };
 
 } // namespace Components
