@@ -36,7 +36,20 @@ float FlipbookFrame(const ParticleRenderer& renderer, float age, float lifetime,
     if (!std::isfinite(frame))
         return 0.0f;
     if (renderer.Loop && renderer.FrameRate > 0.0f)
-        frame -= std::floor(frame / frames) * frames;
+    {
+        const float period = static_cast<float>(frames);
+        if (frame < 0.0f || frame >= period)
+        {
+            frame = std::fmod(frame, period);
+            if (frame < 0.0f)
+            {
+                frame += period;
+                // Rounding a negative fraction up to the period would select a cell outside the sheet.
+                if (frame == period)
+                    frame = std::nextafter(period, 0.0f);
+            }
+        }
+    }
     else
         frame = std::clamp(frame, 0.0f, static_cast<float>(frames - 1));
     return frame;
