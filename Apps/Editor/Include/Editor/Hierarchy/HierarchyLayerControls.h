@@ -13,6 +13,7 @@ namespace GameEngine
 {
 class ContextMenuBuilder;
 class UIElement;
+class TreeView;
 namespace ECS { class World; }
 } // namespace GameEngine
 
@@ -44,6 +45,8 @@ class HierarchyLayerControls
     /// True once per change that the shown pickers must follow: for the sorting picker the project's sorting
     /// layers, a RenderSorting edit, another world or a world reset; for the render layer picker a layer rename.
     bool NeedsRefresh(ECS::World& world);
+    /// Updates changed tag labels on currently bound rows of the virtualized tree.
+    void RefreshBoundTags(ECS::World& world, const TreeView& tree);
 
   private:
     ECS::ChangeGate m_SortingChanges;
@@ -59,6 +62,7 @@ class HierarchyLayerControls
     bool m_ShowTags = false;
     ECS::ChangeGate m_TagChanges;
     std::size_t m_TagStructureVersion = 0;
+    std::vector<std::uint64_t> m_BoundIds;
 };
 
 } // namespace GameEngine::Editor

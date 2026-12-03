@@ -145,12 +145,14 @@ TEST_F(RenderSortingEditorTests, HierarchyTagsFollowTheDisplayToggleAndComponent
     ASSERT_TRUE(controls.HandleCommand(HierarchyCommandIds::kCmdShowTags));
     EXPECT_EQ(bind(), "Damage.Fire");
     controls.NeedsRefresh(World);
+    const auto unrelated = Mesh();
+    World.AddComponentImmediate(unrelated, Components::SkinnedMeshRenderer{});
     EXPECT_FALSE(controls.NeedsRefresh(World));
     World.AddComponentImmediate(entity, Components::GameplayTags{"State.Stunned Damage.Ice"});
-    EXPECT_TRUE(controls.NeedsRefresh(World));
+    EXPECT_FALSE(controls.NeedsRefresh(World));
     EXPECT_EQ(bind(), "State.Stunned Damage.Ice");
     World.RemoveComponentImmediate<Components::GameplayTags>(entity);
-    EXPECT_TRUE(controls.NeedsRefresh(World));
+    EXPECT_FALSE(controls.NeedsRefresh(World));
     EXPECT_EQ(bind(), "");
     ASSERT_TRUE(controls.HandleCommand(HierarchyCommandIds::kCmdShowTags));
     World.AddComponentImmediate(entity, Components::GameplayTags{"Damage.Fire"});

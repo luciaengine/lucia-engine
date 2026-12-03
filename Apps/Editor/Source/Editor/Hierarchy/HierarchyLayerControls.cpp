@@ -15,6 +15,8 @@
 #include "Rendering/Sorting/RenderSortingEditor.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/TreeView.h"
+#include "VersionControl/Ui/HierarchyVcsController.h"
 #include "UI/EditorIcons.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/UIElement.h"
@@ -305,21 +307,37 @@ bool HierarchyLayerControls::NeedsRefresh(ECS::World& world)
     m_SortingChanges.LastRunVersion = entryVersion;
     const bool namesChanged = m_RefreshedNamesRevision != m_NamesRevision;
     m_RefreshedNamesRevision = m_NamesRevision;
-    bool tagsChanged = false;
-    if (m_ShowTags)
+    return (changed && m_ShowSortingLayer) || (namesChanged && m_ShowRenderLayer);
+}
+
+void HierarchyLayerControls::RefreshBoundTags(ECS::World& world, const TreeView& tree)
+{
+    if (!m_ShowTags)
+        return;
+    const auto structure = world.GetStructureVersionIgnoringEntityActivity();
+    const auto version = world.GetGlobalSystemVersion();
+    bool changed = m_TagStructureVersion != structure || m_World != &world ||
+                   m_ResetGeneration != world.GetLifecycleResetGeneration();
+    if (!changed && version != m_TagChanges.LastRunVersion)
     {
-        const auto structure = world.GetStructureVersionIgnoringEntityActivity();
-        tagsChanged = otherWorld || m_TagStructureVersion != structure;
-        if (!tagsChanged && entryVersion != m_TagChanges.LastRunVersion)
-        {
-            auto query = world.Query<ECS::Read<Components::GameplayTags>>();
-            query.IncludeDisabled().Changed<Components::GameplayTags>(m_TagChanges).BatchEach(
-                [&tagsChanged](const Components::GameplayTags*, std::size_t) { tagsChanged = true; });
-        }
-        m_TagStructureVersion = structure;
-        m_TagChanges.LastRunVersion = entryVersion;
+        auto query = world.Query<ECS::Read<Components::GameplayTags>>();
+        query.IncludeDisabled().Changed<Components::GameplayTags>(m_TagChanges).BatchEach(
+            [&changed](const Components::GameplayTags*, std::size_t) { changed = true; });
     }
-    return tagsChanged || (changed && m_ShowSortingLayer) || (namesChanged && m_ShowRenderLayer);
+    m_TagStructureVersion = structure;
+    m_TagChanges.LastRunVersion = version;
+    if (!changed)
+        return;
+    tree.CollectBoundIds(m_BoundIds);
+    for (const auto id : m_BoundIds)
+    {
+        if (id == kHierarchyRootTreeId || IsGhostTreeId(id))
+            continue;
+        // An entity row ID is its packed ECS handle.
+        const ECS::EntityHandle entity(static_cast<uint32>(id));
+        if (auto* row = tree.FindBoundRow(id); row && world.IsValid(entity))
+            PresentTags(*row, world.GetComponent<Components::GameplayTags>(entity));
+    }
 }
 
 } // namespace GameEngine::Editor
