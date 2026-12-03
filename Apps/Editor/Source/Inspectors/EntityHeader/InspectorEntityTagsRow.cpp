@@ -21,6 +21,11 @@ public:
     }
 
 private:
+    UIElement::EventHandlerToken SubscribeStamped(UIElement& target, EventId id, UIElement::EventHandler handler) override
+    {
+        return Subscribe(target, id, std::move(handler), m_Open);
+    }
+
     void OnActivated(UIElement&, float, float) override { m_Open(); }
     std::function<void()> m_Open;
 };
