@@ -652,7 +652,6 @@ The variant key gets `HAS_TANGENT` set because the surface stack reads `WorldNor
 |---|---|---|
 | HLSL nodes | :badge[deferred]{variant=caution} | Engine is GLSL-first via shaderc. Adding HLSL means adding DXC, a second dialect of helper files, and a parallel compile path. Revisit only when there's a concrete backend that can't consume SPIR-V from GLSL. |
 | Procedural-geometry vertex graph (extended modifier) | :badge[deferred]{variant=caution} | The simple PositionOffset modifier covers wind, sway, displacement, vertex animation. The extended `HAS_VERTEX_OUTPUT_MODIFIER` form (terrain, water) needs a different sink layout and a different graph asset type. Revisit when a designer hits the wall. |
-| Subgraphs (graph-as-node) | :badge[deferred]{variant=caution} | Mechanically straightforward (a subgraph compiles to a synthesized helper file at use-site) but adds type-resolution complexity. Defer until a real duplication justifies it. |
 | Per-graph custom GLSL injection | :badge[rejected]{variant=danger} | The escape hatch for "I'll just hand-write this part" is the existing surface-shader path (a `.glsl` without `@sg-graph`). Don't muddy the graph with a per-graph text-edit pane. |
 | NormalOffset / TangentOffset on the vertex sink | :badge[future]{variant=note} | v1 has only PositionOffset (§7.2). Add the missing sinks if displacement-driven normal recomputation becomes a recurring need. |
 | Procedural texture nodes (no asset) | :badge[future]{variant=note} | Currently all texture samples require an `@sg-texture` binding. Pure procedural nodes (noise generators with no texture pin) work today. |
@@ -675,3 +674,54 @@ The variant key gets `HAS_TANGENT` set because the surface stack reads `WorldNor
 - Raw-shader mode and the extended vertex modifier are explicit future-products, not v1 features.
 
 :::
+
+## Mesh distance fields
+
+A mesh field stores the signed distance to one closed triangle mesh. Distances are negative inside the mesh and positive outside. The field follows the mesh in its authored local coordinates. Other instances and nearby geometry do not contribute to the samples.
+
+Build the `MeshDistanceFieldCook` target with `BUILD_TOOLS=ON`. Give the cooker a model, a zero-based submesh index, a resolution from 8 to 64 and a new KTX2 path. For example, `MeshDistanceFieldCook Wedge.gltf 0 32 WedgeField.ktx2` builds a 32 × 32 × 32 field. The cooker prints the local origin, width and sample spacing. Choose a spacing smaller than the thinnest feature you want to measure.
+
+Bind the texture to a material slot with linear filtering. Add **Mesh Field Coordinates**, enter the printed origin and width, and connect **Coordinates** to the sampling nodes. Use the same width on each node. Connect **Normal** to the occlusion and thickness nodes. These positions and normals come from the source mesh before deformation. Measurements are in mesh-local meters. Nonuniform instance scaling changes the rendered world thickness.
+
+| Node | Output |
+| --- | --- |
+| Mesh Distance Field | Signed distance, outward unit gradient and validity. A flat gradient uses local +Z. |
+| Mesh Distance Field Occlusion | Visibility along the local outward normal. One is unoccluded. |
+| Mesh Distance Field Thickness | Distance along the inward normal to the first exit, capped by the trace distance. A failed exit search returns zero. |
+
+Outside the cube, a missing field slot, or a mesh layout that uses the coordinate interpolators for particles or UV6/UV7, produces invalid coordinates or an invalid field. The neutral results are distance 1,000,000, gradient +Z, validity zero, visibility one and thickness zero. An explicitly connected position can sample any point in the cube.
+
+The linear texture stores XY slices side by side. A 32-sample field uses 128 KiB for the base level. A distance lookup reads two slices. Its gradient takes up to six additional distance lookups, and either trace takes up to 32 distance lookups. The example in `Tests/EditorHarness/mesh-field` uses thickness to shade a wax wedge.
+
+## Material functions
+
+Choose **Create → Material Function** in the Assets browser. In the graph, give each Function Input and Function Output a unique name and choose its scalar or vector width. Connect the nodes that compute each output and save. Other graphs list the asset in **Material Functions**, with a pin for each named input and output. Functions can call other functions. A recursive call produces a compiler diagnostic.
+
+For example, the graph at `Materials/Rock.function.glsl` under the project asset root has the node type `Function/Materials/Rock`. An output node of type `FunctionOutputVec3` with `name=Albedo` exposes the pin `Albedo`. A material can call both rock and moss functions and wire their outputs into a blend. Saving a function invalidates the materials compiled from it, including calls through another function.
+
+## Material parameter collections
+
+Choose **Create → Material Parameter Collection**, open the asset, and use the graph variables to name its float and float4 parameters and set their defaults. The **Parameter Collections** palette lists a node for the collection. Each output reads the named parameter's current value in the render world.
+
+For `Materials/Weather.collection.glsl`, the graph node type is `Collection/Materials/Weather`. Wire its `Rain` output to any number of materials. A gameplay write updates the shared value at the next render extraction. Each world supports 64 simultaneously overridden parameters. Authored defaults apply until gameplay supplies a value, and clearing the world restores the defaults.
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Update rain in the current world"
+#include "Engine/Rendering/MaterialCollectionValues.h"
+
+bool updated = GameEngine::Engine::Renderer::SetMaterialCollectionScalar(
+    world, "Materials/Weather", "Rain", 0.8f);
+```
+
+::::
+::::tab[C#]
+
+```csharp title="Update rain from a main-thread gameplay callback"
+var weather = new GameEngine.Scripting.MaterialParameterCollection("Materials/Weather");
+bool updated = weather.SetScalar("Rain", 0.8f);
+```
+
+::::
+:::::

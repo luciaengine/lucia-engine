@@ -65,6 +65,17 @@ bool IsPseudoNodeType(const std::string& typeId)
 
 void RegisterPseudoNodes(SgNodeLibraryIndex& index)
 {
+    for (const std::string type : {"Float", "Vec2", "Vec3", "Vec4"})
+    {
+        const std::string glsl = type == "Float" ? "float" : "vec" + type.substr(3);
+        const auto value = MakePort("value", glsl.c_str(), GlslTypeToGraphType(glsl).c_str(), "Value");
+        auto input = MakeSourceNode(("FunctionInput" + type).c_str(), ("Function Input " + type).c_str(),
+                                    "Material Functions", {value});
+        auto output = MakeSinkNode(("FunctionOutput" + type).c_str(), ("Function Output " + type).c_str(),
+                                   "Material Functions", {value}, SgShaderStage::Any);
+        index.NodesByType.emplace(input.TypeId, std::move(input));
+        index.NodesByType.emplace(output.TypeId, std::move(output));
+    }
     {
         std::vector<SgPortMeta> outs;
         outs.push_back(MakePort("UV0", "vec2", "float2", "UV0"));

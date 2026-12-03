@@ -604,6 +604,7 @@ bool EngineCore::Initialize(const ApplicationConfig& config)
                                         !assetDirName.is_absolute());
     }
     m_ResolvedAssetRoot = projectPaths.AssetRoot;
+    ShaderGraph::SetProjectGraphAssetsRoot(m_ResolvedAssetRoot);
     m_AuthoritativeAssetDbFile = projectPaths.AssetDatabaseFile;
     m_AssetDbCacheRoot = projectPaths.AssetDatabaseCacheRoot;
 
@@ -1228,6 +1229,7 @@ void EngineCore::ShutdownStartedServices(Teardown reason)
 
     m_WorkspaceRoot.clear();
     m_ResolvedAssetRoot.clear();
+    ShaderGraph::SetProjectGraphAssetsRoot({});
     m_AuthoritativeAssetDbFile.clear();
     m_AssetDbCacheRoot.clear();
 
@@ -1249,6 +1251,7 @@ void EngineCore::SetWorkspaceRoot(const std::filesystem::path& newRoot)
     m_WorkspaceRootIsFallback = false;
     const ProjectPaths projectPaths = ResolveProjectPaths(m_WorkspaceRoot, m_Config);
     m_ResolvedAssetRoot = projectPaths.AssetRoot;
+    ShaderGraph::SetProjectGraphAssetsRoot(m_ResolvedAssetRoot);
     m_AuthoritativeAssetDbFile = projectPaths.AssetDatabaseFile;
     m_AssetDbCacheRoot = projectPaths.AssetDatabaseCacheRoot;
     // An editor on a Mac records the stage inputs of the project it opens, so the next export of it compiles them.

@@ -1,4 +1,5 @@
 #include "Rendering/Materials/MaterialDocument.h"
+#include "Rendering/Materials/MaterialParameterCollection.h"
 #include "Rendering/ShaderGraph/SgGlslSignatureReader.h"
 #include "Rendering/ShaderGraph/SgGraphCompiler.h"
 #include "Rendering/ShaderGraph/SgGraphFileIO.h"
@@ -412,6 +413,60 @@ TEST(ShaderGraphCompilerTests, SampleTexture2DDefCarriesItsOwnOverloadsOnly)
     {
         EXPECT_EQ(o.Inputs.size(), 3u);
         EXPECT_EQ(o.Outputs.size(), 1u);
+    }
+}
+
+TEST(ShaderGraphCompilerTests, WaxWedgeKeepsMeshSpaceCoordinatesOnSaveAndReopen)
+{
+    const auto nodes = GetEngineGraphNodesRoot();
+    const auto graph = LoadGraphFile(nodes.parent_path() / "Examples" / "MeshField" / "Wax.glsl");
+    const auto library = SgNodeReflector::BuildIndex(nodes, {});
+    const auto compiled = SgGraphCompiler::Compile(graph.Document, library);
+    ASSERT_TRUE(compiled.Success) << (compiled.Errors.empty() ? "" : compiled.Errors.front().Message);
+    EXPECT_NE(compiled.Body.find("sIn.meshFieldPosition"), std::string::npos) << compiled.Body;
+    EXPECT_NE(compiled.Body.find("SG_MeshDistanceFieldThickness(metallicRoughnessMap"), std::string::npos);
+    EXPECT_NE(std::find(compiled.VariantDefines.begin(), compiled.VariantDefines.end(),
+                        "GE_MESH_FIELD_INPUTS"), compiled.VariantDefines.end());
+    const GameEngine::TestUtils::ScopedTempDir temp(GameEngine::TestUtils::MakeUniqueTempDirectory("wax-field"));
+    const auto saved = temp.Path() / "Wax.glsl";
+    ASSERT_TRUE(SaveCompiledGraphFile(saved, graph.Document, library));
+    const auto reopened = SgGraphCompiler::Compile(LoadGraphFile(saved).Document, library);
+    ASSERT_TRUE(reopened.Success);
+    EXPECT_EQ(reopened.Body, compiled.Body);
+}
+
+TEST(ShaderGraphCompilerTests, MeshFieldOutputsCompileAgainstTheStagedLibrary)
+{
+    const auto library = SgNodeReflector::BuildIndex(GetEngineGraphNodesRoot(), {});
+    struct Connection
+    {
+        const char* Node;
+        const char* Port;
+        const char* SurfacePort;
+    };
+    constexpr Connection connections[] = {
+        {"MeshDistanceField", "distanceValue", "Roughness"},
+        {"MeshDistanceField", "gradient", "Emissive"},
+        {"MeshDistanceField", "valid", "Opacity"},
+        {"MeshDistanceFieldOcclusion", "visibility", "AmbientOcclusion"},
+        {"MeshDistanceFieldThickness", "thickness", "Metallic"},
+    };
+    for (const Connection& connection : connections)
+    {
+        SCOPED_TRACE(connection.Port);
+        SgGraphDocument graph;
+        graph.Nodes.push_back({"query", connection.Node, 0.f, 0.f, {}});
+        graph.Nodes.push_back({"surface", "SurfaceOutput", 200.f, 0.f, {}});
+        graph.Edges.push_back({"query", connection.Port, "surface", connection.SurfacePort});
+        const auto result = SgGraphCompiler::Compile(graph, library);
+        ASSERT_TRUE(result.Success) << (result.Errors.empty() ? "" : result.Errors.front().Message);
+        if (std::string_view(connection.Port) == "visibility" || std::string_view(connection.Port) == "thickness")
+        {
+            EXPECT_NE(result.Body.find("sIn.meshFieldNormal"), std::string::npos);
+            EXPECT_NE(result.Body.find("sIn.meshFieldNormal, 0.25,"), std::string::npos) << result.Body;
+        }
+        EXPECT_NE(result.Body.find(std::string("SG_") + connection.Node + "(metallicRoughnessMap, vec3(-1.0), 1.0,"), std::string::npos)
+            << result.Body;
     }
 }
 
@@ -987,4 +1042,95 @@ TEST(ShaderGraphCompilerTests, QuotedValueIsOneSpanWhateverItContains)
     EXPECT_EQ(FindTagAttribute(attrs, "tooltip").value_or(""), "\"scene-linear; 1.0 == 203 nits\"");
     EXPECT_EQ(FindTagAttribute(attrs, "range").value_or(""), "0,4");
     EXPECT_FALSE(FindTagAttribute(attrs, "=").has_value());
+}
+
+TEST(ShaderGraphCompilerTests, NestedMaterialFunctionsTrackFilesAndReloadTypedCalls)
+{
+    using namespace GameEngine::TestUtils;
+    const ScopedTempDir root(MakeUniqueTempDirectory("material_functions"));
+    const auto rock = root.Path() / "Rock.function.glsl";
+    const auto moss = root.Path() / "Moss.function.glsl";
+
+    SgGraphDocument identity;
+    identity.Nodes = {{"i", "FunctionInputVec3", 0, 0, {{"name", "Tint"}}},
+                      {"o", "FunctionOutputVec3", 0, 0, {{"name", "Color"}}}};
+    identity.Edges = {{"i", "value", "o", "value"}};
+    ASSERT_TRUE(SaveGraphFile(rock, identity, {}));
+
+    auto nested = identity;
+    nested.Nodes.push_back({"rock", "Function/Rock", 0, 0, {}});
+    nested.Edges = {{"i", "value", "rock", "Tint"}, {"rock", "Color", "o", "value"}};
+    ASSERT_TRUE(SaveGraphFile(moss, nested, {}));
+
+    SgGraphDocument surface;
+    surface.Nodes = {{"first", "Function/Moss", 0, 0, {{"Tint", "vec3(0.125)"}}},
+                     {"second", "Function/Rock", 0, 0, {{"Tint", "vec3(0.875)"}}},
+                     {"out", "SurfaceOutput", 0, 0, {}}};
+    surface.Edges = {{"first", "Color", "out", "BaseColor"}, {"second", "Color", "out", "Emissive"}};
+    const auto library = GetSharedNodeLibraryIndex(root.Path());
+    const auto& signature = library->NodesByType.at("Function/Rock").Overloads.front();
+    EXPECT_EQ(signature.Inputs.front().GraphType, "float3");
+    EXPECT_EQ(signature.Outputs.front().Name, "Color");
+    const auto valid = SgGraphCompiler::Compile(surface, *library);
+    ASSERT_TRUE(valid.Success) << valid.Errors.front().Message;
+    EXPECT_EQ(valid.AssetDependencies.size(), 2u);
+    EXPECT_NE(valid.Body.find("vec3(0.125)"), std::string::npos);
+    EXPECT_NE(valid.Body.find("vec3(0.875)"), std::string::npos);
+
+    nested.Nodes.back().TypeId = "Function/Moss";
+    ASSERT_TRUE(SaveGraphFile(rock, nested, {}));
+    const auto edited = GetSharedNodeLibraryIndex(root.Path());
+    const auto cycle = SgGraphCompiler::Compile(surface, *edited);
+    EXPECT_FALSE(cycle.Success);
+    ASSERT_FALSE(cycle.Errors.empty());
+    EXPECT_NE(cycle.Errors.front().Message.find("Recursive"), std::string::npos);
+    EXPECT_TRUE(SgGraphCompiler::Compile(surface, *library).Success);
+}
+
+TEST(ShaderGraphCompilerTests, CollectionUsesNamedTypedDefaultsAndTracksEdits)
+{
+    using namespace GameEngine::TestUtils;
+    const ScopedTempDir root(MakeUniqueTempDirectory("parameter_collections"));
+    const auto weather = root.Path() / "Weather.collection.glsl";
+    SgGraphDocument collection;
+    SgGraphProperty rain;
+    rain.Name = "Rain";
+    rain.Type = "float";
+    rain.DefaultValue = "0.125";
+    SgGraphProperty tint;
+    tint.Name = "Tint";
+    tint.Type = "vec4";
+    tint.DefaultValue = "0.25, 0.5, 0.75, 1";
+    collection.Properties = {rain, tint};
+    ASSERT_TRUE(SaveGraphFile(weather, collection, {}));
+    SgGraphDocument surface;
+    surface.Nodes = {{"weather", "Collection/Weather", 0, 0, {}}, {"out", "SurfaceOutput", 0, 0, {}}};
+    surface.Edges = {{"weather", "Rain", "out", "Roughness"}};
+    const auto compiled = SgGraphCompiler::Compile(surface, *GetSharedNodeLibraryIndex(root.Path()));
+    ASSERT_TRUE(compiled.Success) << compiled.Errors.front().Message;
+    EXPECT_EQ(compiled.AssetDependencies, std::vector<std::filesystem::path>{weather});
+    EXPECT_NE(compiled.Body.find("GE_MaterialCollectionValue("), std::string::npos);
+    EXPECT_NE(compiled.Body.find("0.125"), std::string::npos);
+    surface.Edges.front().SourcePortId = "Tint";
+    EXPECT_FALSE(SgGraphCompiler::Compile(surface, *GetSharedNodeLibraryIndex(root.Path())).Success);
+    collection.Properties.push_back(rain);
+    ASSERT_TRUE(SaveGraphFile(weather, collection, {}));
+    surface.Edges.front().SourcePortId = "Rain";
+    EXPECT_FALSE(SgGraphCompiler::Compile(surface, *GetSharedNodeLibraryIndex(root.Path())).Success);
+}
+
+TEST(ShaderGraphCompilerTests, CollectionOverridesKeepCollidingScalarAndVectorWritesIndependent)
+{
+    using namespace GameEngine::Rendering;
+    MaterialCollectionOverrides overrides;
+    const auto key = MaterialCollectionParameterId("Collection/Weather", "Rain", false);
+    const auto second = key + overrides.GetUniforms().size();
+    ASSERT_TRUE(overrides.Set(key, {0.25f, 0, 0, 0}));
+    ASSERT_TRUE(overrides.Set(second, {1, 2, 3, 4}));
+    ASSERT_TRUE(overrides.Set(key, {0.75f, 0, 0, 0}));
+    const auto& buckets = overrides.GetUniforms();
+    EXPECT_FLOAT_EQ(buckets[key % buckets.size()].Value[0], 0.75f);
+    const auto& vector = buckets[(key + 1) % buckets.size()].Value;
+    for (unsigned i = 0; i < 4; ++i)
+        EXPECT_FLOAT_EQ(vector[i], static_cast<float>(i + 1));
 }

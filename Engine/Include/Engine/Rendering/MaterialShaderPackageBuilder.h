@@ -46,6 +46,7 @@ private:
     const Rendering::MaterialBuildContext& m_Context;
     std::filesystem::path m_GraphSourcePath;
     std::vector<std::string> m_Errors;
+    std::vector<std::filesystem::path> m_GraphDependencies;
     bool m_Prepared = false;
 };
 } // namespace GameEngine::Engine::Renderer
