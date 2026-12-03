@@ -1,0 +1,48 @@
+---
+title: The Metal backend
+description: How the engine picks the Metal 4 or the Metal 3 command path on Apple GPUs, and the environment switches that select, check and debug the Metal backend.
+---
+
+On macOS and iOS the engine renders through Metal. The Metal backend has two command paths. Both draw the same frame from the same render graph and the same shaders.
+
+- **Metal 4** records into Metal 4 command buffers. It orders work with explicit barriers and fences, and it keeps every GPU allocation in one residency set.
+- **Metal 3** records into Metal 3 command buffers. Metal tracks the hazards between encoders.
+
+## Which path runs
+
+The device selects Metal 4 when all of these are true:
+
+- The operating system has the Metal 4 command queue API.
+- The GPU supports the Metal 4 family and tier 2 argument buffers.
+- `GE_METAL_DISABLE_METAL4` and `GE_FORCE_COMPAT` are not set.
+
+In all other cases the device selects Metal 3. Older Macs and iOS devices use Metal 3.
+
+## Environment switches
+
+Set a switch in the environment before the Editor or the Player starts. A switch takes `1` for on and `0` for off.
+
+| Switch | Effect |
+|---|---|
+| `GE_GFX_API=metal` | Selects the Metal backend where more than one backend is built. |
+| `GE_METAL_DISABLE_METAL4=1` | Uses the Metal 3 path on a device that supports Metal 4. Use it to compare the two paths. |
+| `GE_FORCE_COMPAT=1` | Limits the device to the WebGPU-class capability subset on every backend. On Metal this subset binds resources one by one, which only the Metal 3 path records, so the switch also selects Metal 3. |
+| `GE_METAL_PRECISE_MATH=1` | Compiles shaders without fast math. Use it to find a precision problem. A shipped game uses fast math. |
+| `GE_METAL_GPU_CAPTURE=1` | Captures the 120th frame to `/tmp/ge_metal_frame.gputrace`. Also set `METAL_CAPTURE_ENABLED=1`, or the capture does not start. Open the file in Xcode. |
+| `GE_METAL_VALIDATE_BINDINGS=1` | Debug and DebugFast builds: logs each bound slot that differs from the layout the pipeline was translated against. |
+| `GE_METAL_FORCE_EDR=1` | Turns on extended dynamic range output on a display that reports no headroom. The HDR diagnostics show that the switch is active. |
+| `GE_METAL_FBO_ONLY=1` | Makes the drawable framebuffer-only, for fill-rate experiments. Screenshots and other drawable readbacks fail while it is set. |
+| `GE_METAL_RESIDENCY_SET=0` | Metal 3 path: declares resources on each encoder instead of in a residency set. The Metal 4 path always uses a residency set. |
+
+## Apple's validation
+
+Apple's validation layers work on both paths.
+
+| Variable | Effect |
+|---|---|
+| `MTL_DEBUG_LAYER=1` | Checks each Metal API call. Add `MTL_DEBUG_LAYER_ERROR_MODE=assert` to stop at the first error. |
+| `MTL_SHADER_VALIDATION=1` | Checks memory access in shaders. The engine then limits each indirect command buffer to 2040 commands, because larger buffers draw nothing under shader validation. |
+
+## Compare the two paths
+
+To find out whether a problem belongs to one path, run the same scene twice: once as it is, and once with `GE_METAL_DISABLE_METAL4=1`. A difference in the image or in the frame time between the two runs points to the command path, not to the scene or the shaders. For GPU captures and other tools, see [External GPU profilers](external-gpu-profilers.mdx).
