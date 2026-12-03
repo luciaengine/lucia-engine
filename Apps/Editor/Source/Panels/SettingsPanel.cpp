@@ -11473,6 +11473,47 @@ void SettingsPanel::CreateTagsSettingsContent()
         container->AddChild(std::move(desc));
     }
 
+    // Add tag row
+    {
+        auto row = std::make_unique<UIElement>();
+        row->AddClass("settings-row");
+        row->Style()
+            .Set(Style::Display, DisplayMode::Flex).Set(Style::FlexDir, FlexDirection::Row)
+            .Set(Style::AlignItems, AlignItems::Center).Set(Style::Gap, StyleLength::Px(8.0f));
+
+        auto newNameField = std::make_unique<TextField>();
+        newNameField->SetPlaceholder("New asset tag");
+        newNameField->AddClass("settings-row-field");
+        newNameField->AddClass("settings-tag-name-field");
+        TextField* newNamePtr = newNameField.get();
+        row->AddChild(std::move(newNameField));
+
+        auto addBtn = std::make_unique<Button>();
+        addBtn->SetText("Add");
+        addBtn->AddClass("small");
+        addBtn->AddClass("secondary");
+        addBtn->RegisterEventHandler(kEventButtonClick, [this, newNamePtr, hasProject](UIEvent&) {
+            if (!hasProject || !newNamePtr) return;
+            std::string name = newNamePtr->GetValue();
+            while (!name.empty() && (name.back() == ' ' || name.back() == '\t'))
+                name.pop_back();
+            for (size_t i = 0; i < name.size(); )
+                if (name[i] == ' ' || name[i] == '\t') name.erase(i, 1);
+                else ++i;
+            if (name.empty()) return;
+            newNamePtr->SetValue("");
+            std::string nameCopy = name;
+            this->PostAction([this, nameCopy]() {
+                std::vector<EditorTagDefinition> t = EditorTags::Load();
+                t.push_back(EditorTagDefinition{nameCopy, "#95a5a6"});
+                if (EditorTags::Save(t))
+                    ShowCategoryContent(SettingsCategory::Tags);
+            });
+        });
+        row->AddChild(std::move(addBtn));
+        container->AddChild(std::move(row));
+    }
+
     std::vector<EditorTagDefinition> tags = EditorTags::Load();
 
     for (size_t i = 0; i < tags.size(); ++i)
@@ -11648,47 +11689,6 @@ void SettingsPanel::CreateTagsSettingsContent()
         });
         row->AddChild(std::move(delBtn));
 
-        container->AddChild(std::move(row));
-    }
-
-    // Add tag row
-    {
-        auto row = std::make_unique<UIElement>();
-        row->AddClass("settings-row");
-        row->Style()
-            .Set(Style::Display, DisplayMode::Flex).Set(Style::FlexDir, FlexDirection::Row)
-            .Set(Style::AlignItems, AlignItems::Center).Set(Style::Gap, StyleLength::Px(8.0f)).Set(Style::MarginTop, StyleLength::Px(12.0f));
-
-        auto newNameField = std::make_unique<TextField>();
-        newNameField->SetValue("");
-        newNameField->AddClass("settings-row-field");
-        newNameField->AddClass("settings-tag-name-field");
-        TextField* newNamePtr = newNameField.get();
-        row->AddChild(std::move(newNameField));
-
-        auto addBtn = std::make_unique<Button>();
-        addBtn->SetText("Add");
-        addBtn->AddClass("small");
-        addBtn->AddClass("secondary");
-        addBtn->RegisterEventHandler(kEventButtonClick, [this, newNamePtr, hasProject](UIEvent&) {
-            if (!hasProject || !newNamePtr) return;
-            std::string name = newNamePtr->GetValue();
-            while (!name.empty() && (name.back() == ' ' || name.back() == '\t'))
-                name.pop_back();
-            for (size_t i = 0; i < name.size(); )
-                if (name[i] == ' ' || name[i] == '\t') name.erase(i, 1);
-                else ++i;
-            if (name.empty()) return;
-            newNamePtr->SetValue("");
-            std::string nameCopy = name;
-            this->PostAction([this, nameCopy]() {
-                std::vector<EditorTagDefinition> t = EditorTags::Load();
-                t.push_back(EditorTagDefinition{nameCopy, "#95a5a6"});
-                if (EditorTags::Save(t))
-                    ShowCategoryContent(SettingsCategory::Tags);
-            });
-        });
-        row->AddChild(std::move(addBtn));
         container->AddChild(std::move(row));
     }
 

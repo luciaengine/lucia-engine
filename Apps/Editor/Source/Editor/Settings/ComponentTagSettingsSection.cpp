@@ -35,10 +35,70 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
         for (const auto& [id, name] : GameplayTagMessages::ForWorld(*m_EditorContext->World).Registry().Names())
             componentTags.try_emplace(name);
 
-    container.AddChild(std::make_unique<EditorUI::CollapsibleInfoCard>(componentTags.empty()
-        ? "Add a gameplay tag to an entity in the Inspector to customize it here."
-        : "Choose a pill color or a texture icon for an entity tag. Its appearance is shared throughout this project."));
+    container.AddChild(std::make_unique<EditorUI::CollapsibleInfoCard>(
+        "Choose a pill color or a texture icon for an entity tag. Its appearance is shared throughout this project."));
     const auto project = EngineCore::GetInstance().GetWorkspaceRoot();
+
+    auto addRow = std::make_unique<UIElement>();
+    addRow->AddClass("settings-row");
+    auto newTag = std::make_unique<TextField>();
+    newTag->SetId("new-component-tag");
+    newTag->SetPlaceholder("New component tag");
+    newTag->AddClass("settings-row-field");
+    newTag->AddClass("settings-tag-name-field");
+    newTag->SetEnabled(!project.empty());
+    const auto field = MakeWeakRef(newTag.get());
+
+    auto refusal = std::make_unique<Label>();
+    refusal->AddClass("settings-row-refusal");
+    refusal->AddClass("hidden");
+    const auto feedback = MakeWeakRef(refusal.get());
+    newTag->SetOnValueChanging([feedback](const std::string&) {
+        if (auto* message = feedback.Get())
+            message->AddClass("hidden");
+    });
+
+    const auto add = [this, field, feedback, project] {
+        auto* input = field.Get();
+        if (!input || project.empty() || project != EngineCore::GetInstance().GetWorkspaceRoot())
+            return;
+        const auto name = TrimWhitespace(input->GetValue());
+        PostSafeAction([this, name, project, feedback] {
+            auto* message = feedback.Get();
+            if (!message || project != EngineCore::GetInstance().GetWorkspaceRoot())
+                return;
+            if (!Components::GameplayTags::IsValidName(name) || name.size() >= sizeof(Components::GameplayTags::Names))
+                message->SetText("Enter a valid dotted tag name.");
+            else
+            {
+                auto* world = m_EditorContext ? m_EditorContext->World : nullptr;
+                if (GameplayTagStyles::All().contains(name) ||
+                    (world && GameplayTagMessages::ForWorld(*world).Registry().Names().Find(HashStringId(name))))
+                    message->SetText("This component tag already exists.");
+                else if (GameplayTagStyles::Save(name, {.Color = {}, .Icon = {}, .IsDefined = true}))
+                {
+                    ShowCategoryContent(SettingsCategory::Tags);
+                    return;
+                }
+                else
+                    message->SetText("Could not save the component tag.");
+            }
+            message->RemoveClass("hidden");
+        });
+    };
+    newTag->SetOnEnter(add);
+    addRow->AddChild(std::move(newTag));
+    auto addButton = std::make_unique<Button>();
+    addButton->SetText("+ Add");
+    addButton->SetTooltip("Add component tag");
+    addButton->AddClass("small");
+    addButton->AddClass("secondary");
+    addButton->SetEnabled(!project.empty());
+    addButton->RegisterEventHandler(kEventButtonClick, [add](UIEvent&) { add(); });
+    addRow->AddChild(std::move(addButton));
+    container.AddChild(std::move(addRow));
+    container.AddChild(std::move(refusal));
+
     for (const auto& [name, appearance] : componentTags)
     {
         auto row = std::make_unique<UIElement>();
@@ -58,7 +118,7 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
                         ? std::string{} : std::string("Enter a valid dotted tag name.");
                 },
                 [this, name](const std::string& value) {
-                    PostSafeAction([this, name, value] { ConfirmComponentTagRename(name, value); });
+                    PostSafeAction([this, name, value] { ConfirmComponentTagNameEdit(name, value); });
                 });
         });
         auto nameColumn = std::make_unique<UIElement>();
@@ -131,14 +191,27 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
             reset->SetText("Reset");
             reset->AddClass("small");
             reset->SetTooltip("Restore the default color and icon for " + name);
-            reset->RegisterEventHandler(kEventButtonClick, [save](UIEvent&) { save({}); });
+            reset->RegisterEventHandler(kEventButtonClick, [save, defined = appearance.IsDefined](UIEvent&) {
+                save({.Color = {}, .Icon = {}, .IsDefined = defined});
+            });
             row->AddChild(std::move(reset));
         }
+        auto remove = std::make_unique<Button>();
+        remove->AddClass("small");
+        remove->AddClass("secondary");
+        remove->AddClass("icon-button");
+        remove->AddClass("trash-icon");
+        remove->SetTooltip("Delete component tag " + name);
+        remove->SetEnabled(!project.empty());
+        remove->RegisterEventHandler(kEventButtonClick, [this, name = name](UIEvent&) {
+            PostSafeAction([this, name] { ConfirmComponentTagNameEdit(name, {}); });
+        });
+        row->AddChild(std::move(remove));
         container.AddChild(std::move(row));
     }
 }
 
-void SettingsPanel::ConfirmComponentTagRename(std::string from, std::string to)
+void SettingsPanel::ConfirmComponentTagNameEdit(std::string from, std::string to)
 {
     auto* manager = GetOwnerManager();
     auto* root = manager ? manager->GetRootElement() : nullptr;
@@ -155,9 +228,11 @@ void SettingsPanel::ConfirmComponentTagRename(std::string from, std::string to)
         modal = child.get();
         root->AddChild(std::move(child));
     }
-    const auto showError = [modal](const std::string& error) {
+    const bool deleting = to.empty();
+    const std::string action = deleting ? "Delete" : "Rename";
+    const auto showError = [modal, action](const std::string& error) {
         modal->SetOnConfirm({});
-        modal->ShowNotice({"Could Not Rename Tag", error, {}, {}, "OK"});
+        modal->ShowNotice({"Could Not " + action + " Tag", error, {}, {}, "OK"});
     };
     const auto editing = [this] {
         return m_EditorContext && (!m_EditorContext->PlayMode ||
@@ -165,7 +240,7 @@ void SettingsPanel::ConfirmComponentTagRename(std::string from, std::string to)
     };
     if (!editing())
     {
-        showError("Stop Play Mode before renaming a project tag.");
+        showError("Stop Play Mode before editing a project tag name.");
         return;
     }
 
@@ -182,19 +257,21 @@ void SettingsPanel::ConfirmComponentTagRename(std::string from, std::string to)
     const auto handle = MakeWeakRef(this);
     const auto worldId = world->GetWorldId();
     const auto epoch = world->GetEntityHandleEpoch();
-    const auto message = "Rename " + from + " to " + to + " in this project?\n" +
+    const auto prompt = deleting ? "Delete " + from + " from this project?"
+                                 : "Rename " + from + " to " + to + " in this project?";
+    const auto message = prompt + "\n" +
         std::to_string(files.size()) + " saved scene or prefab files will change.";
-    modal->SetOnConfirm([handle, modal, project, assets, worldId, epoch, from = std::move(from),
+    modal->SetOnConfirm([handle, modal, project, assets, worldId, epoch, action, from = std::move(from),
                          to = std::move(to), files = std::move(files)] {
         if (!handle.Get())
             return;
-        handle.Get()->PostSafeAction([handle, modal, project, assets, worldId, epoch, from, to, planned = files] {
+        handle.Get()->PostSafeAction([handle, modal, project, assets, worldId, epoch, action, from, to, planned = files] {
             auto* panel = static_cast<SettingsPanel*>(handle.Get());
             if (!panel)
                 return;
-            const auto fail = [modal](const std::string& reason) {
+            const auto fail = [modal, action](const std::string& reason) {
                 modal->SetOnConfirm({});
-                modal->ShowNotice({"Could Not Rename Tag", reason, {}, {}, "OK"});
+                modal->ShowNotice({"Could Not " + action + " Tag", reason, {}, {}, "OK"});
             };
             auto* context = panel->m_EditorContext;
             auto* scene = ECS::World::FindLiveWorld(worldId);
@@ -202,21 +279,21 @@ void SettingsPanel::ConfirmComponentTagRename(std::string from, std::string to)
                 scene->GetEntityHandleEpoch() != epoch || !context || context->World != scene ||
                 (context->PlayMode && context->PlayMode->GetState() != Editor::PlayModeState::Edit))
             {
-                fail("The open project or scene changed. Start the rename again.");
+                fail("The open project or scene changed. Try the action again.");
                 return;
             }
 
             const FileSystem::ScopedFileLock renameLock(project / ".Editor" / "ComponentTagRename.lock",
                 FileSystem::ScopedFileLock::Mode::Exclusive, false);
             if (!renameLock.IsLocked())
-                return fail("Could not lock the project for renaming. " + renameLock.FailureReason());
+                return fail("Could not lock the project to update the tag. " + renameLock.FailureReason());
 
             std::string error;
             std::vector<Editor::ComponentTagFileEdit> files;
             if (!Editor::PlanComponentTagFileEdits(assets, from, to, files, error))
                 return fail(error);
             if (files != planned)
-                return fail("The affected files changed. Start the rename again to refresh the preview.");
+                return fail("The affected files changed. Try the action again to refresh the preview.");
 
             using Tags = Components::GameplayTags;
             std::vector<std::pair<ECS::EntityHandle, Tags>> changed;
@@ -227,7 +304,7 @@ void SettingsPanel::ConfirmComponentTagRename(std::string from, std::string to)
                 if (!before.Contains(from, true))
                     return;
                 Tags after = before;
-                if (Editor::RenameComponentTag(after, from, to))
+                if (Editor::EditComponentTagName(after, from, to))
                     changed.emplace_back(entity, after);
                 else
                     valid = false;
@@ -235,18 +312,19 @@ void SettingsPanel::ConfirmComponentTagRename(std::string from, std::string to)
             if (!valid)
                 return fail("The new name already exists in the open scene, or an entity cannot fit it.");
             if (files.empty() && changed.empty() && !GameplayTagStyles::All().contains(from))
-                return fail("This name is a tag namespace. Rename one of the assigned tags below it.");
+                return fail("This name is a tag namespace. Select one of the assigned tags below it.");
             if (!Editor::ApplyComponentTagFileEdits(files, false, error))
                 return fail(error);
-            if (!GameplayTagStyles::Rename(from, to))
+            if (!GameplayTagStyles::ChangeName(from, to))
             {
                 if (!Editor::ApplyComponentTagFileEdits(files, true, error))
                     return fail(error);
-                return fail("Could not move the tag appearance. Check whether the new name is already in Settings.");
+                return fail("Could not update the saved tag definition or appearance.");
             }
 
             auto& registry = GameplayTagMessages::ForWorld(*scene).Registry();
-            registry.Register(to);
+            if (!to.empty())
+                registry.Register(to);
             registry.ForgetRetiredName(from);
             for (const auto& [entity, tags] : changed)
                 scene->AddComponentImmediate(entity, tags);
@@ -256,6 +334,6 @@ void SettingsPanel::ConfirmComponentTagRename(std::string from, std::string to)
             panel->ShowCategoryContent(SettingsCategory::Tags);
         });
     });
-    modal->Show("Rename Component Tag", message, "Rename");
+    modal->Show(action + " Component Tag", message, action);
 }
 }

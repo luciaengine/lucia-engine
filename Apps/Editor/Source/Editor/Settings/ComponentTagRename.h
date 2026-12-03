@@ -18,8 +18,8 @@ struct ComponentTagFileEdit
     bool operator==(const ComponentTagFileEdit&) const = default;
 };
 
-/// Replaces an exact tag in place, preserving the order of the other tags.
-bool RenameComponentTag(Components::GameplayTags& tags, std::string_view from, std::string_view to);
+/// Replaces an exact tag in place, or removes it when the destination is empty.
+bool EditComponentTagName(Components::GameplayTags& tags, std::string_view from, std::string_view to);
 
 /// Plans edits to authored entity tags and prefab overrides under the project assets root.
 bool PlanComponentTagFileEdits(const std::filesystem::path& root, std::string_view from, std::string_view to,
