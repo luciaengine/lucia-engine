@@ -7,6 +7,7 @@
 #include "Engine/Rendering/CascadeCacheLogFormat.h"
 #include "Engine/Rendering/CascadeShadowCache.h"
 #include "Engine/Rendering/DepthDrawRecorder.h"
+#include "Engine/Rendering/RenderServices.h"
 
 #include <gtest/gtest.h>
 
@@ -680,10 +681,10 @@ CascadeRenderInputs FootprintInputs(float halfExtent = 10.0f)
 }
 
 uint64_t Track(CacheDriver& drv, CascadeRenderInputs& in, const ShadowCasterChangeSet& changes,
-                uint32_t slot = kSlot)
+                uint32_t slot = kSlot, uint64_t deformationVersion = 0)
 {
     const CascadeShadowCache::CasterEpochs epochs = drv.Cache.TrackCasterChanges(
-        kView, slot, in.WorldId, changes, in.LightVP, in.Resolution);
+        kView, slot, in.WorldId, {changes, deformationVersion}, in.LightVP, in.Resolution);
     in.CasterEpoch = epochs.Content;
     in.DeformationEpoch = epochs.Deformation;
     return in.CasterEpoch;
@@ -769,7 +770,7 @@ TEST(CascadeShadowAttribution, VertexDeformationAloneResolvesCasterDeformed)
     CacheDriver drv;
     auto in = FootprintInputs();
     SettleSpatialCache(drv, in);
-    EXPECT_EQ(Track(drv, in, {11, {}, kVertexDeformation}), 10u);
+    EXPECT_EQ(Track(drv, in, {10, {}, kUnbounded}, kSlot, 11), 10u);
     EXPECT_EQ(in.DeformationEpoch, 11u);
     EXPECT_EQ(drv.Frame(in).Cause, CascadeCacheDirtyCause::CasterDeformed);
     EXPECT_TRUE(drv.Frame(in).Skip) << "the render at the new deformation is current";
@@ -782,7 +783,7 @@ TEST(CascadeShadowAttribution, VertexDeformationNeverHidesACorrectnessCause)
         CacheDriver drv;
         auto in = FootprintInputs();
         SettleSpatialCache(drv, in);
-        EXPECT_EQ(Track(drv, in, {12, {}, kVertexDeformation}), 12u);
+        EXPECT_EQ(Track(drv, in, {12, {}, kBounded}, kSlot, 11), 12u);
         EXPECT_EQ(drv.Frame(in).Cause, CascadeCacheDirtyCause::CasterContentChanged);
     }
     {
@@ -790,10 +791,42 @@ TEST(CascadeShadowAttribution, VertexDeformationNeverHidesACorrectnessCause)
         CacheDriver drv;
         auto in = FootprintInputs();
         SettleSpatialCache(drv, in);
-        Track(drv, in, {11, {}, kVertexDeformation});
+        Track(drv, in, {10, {}, kUnbounded}, kSlot, 11);
         in.ShadowLODBias = 1.0f;
         EXPECT_EQ(drv.Frame(in).Cause, CascadeCacheDirtyCause::ConfigChanged);
     }
+}
+
+TEST(CascadeShadowAttribution, DeformationPreservesSameFrameSpatialBounds)
+{
+    GameEngine::Engine::Renderer::RenderServices services;
+    CacheDriver near, far;
+    auto nearIn = FootprintInputs(10.0f);
+    auto farIn = FootprintInputs(100.0f);
+    const auto world = nearIn.WorldId;
+    for (auto* initial : {&nearIn, &farIn})
+    {
+        CacheDriver& driver = initial == &nearIn ? near : far;
+        Track(driver, *initial, {});
+        driver.Frame(*initial);
+        driver.Frame(*initial);
+        ASSERT_TRUE(driver.Frame(*initial).Skip);
+    }
+
+    const std::array spheres{ShadowCasterChangeSphere{40.0f, 0.0f, 0.0f, 2.0f}};
+    services.NotifyShadowCasterContentChanged(world, spheres, kBounded);
+    services.NotifyShadowCasterContentChanged(world, {}, kVertexDeformation);
+    const auto latest = services.GetShadowCasterChanges(world);
+    EXPECT_EQ(latest.Version, 2u);
+    EXPECT_EQ(latest.Scope, kVertexDeformation);
+    EXPECT_TRUE(latest.Spheres.empty());
+
+    const auto changes = services.GetDirectionalShadowCasterChanges(world);
+    ASSERT_EQ(changes.Spatial.Spheres.size(), 1u);
+    EXPECT_EQ(Track(near, nearIn, changes.Spatial, kSlot, changes.DeformationVersion), 0u);
+    EXPECT_EQ(near.Frame(nearIn).Cause, CascadeCacheDirtyCause::CasterDeformed);
+    EXPECT_EQ(Track(far, farIn, changes.Spatial, kSlot, changes.DeformationVersion), 1u);
+    EXPECT_EQ(far.Frame(farIn).Cause, CascadeCacheDirtyCause::CasterContentChanged);
 }
 
 TEST(CascadeShadowAttribution, PlanningAndDeclarationCannotConsumeEachOthersChanges)

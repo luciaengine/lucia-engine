@@ -35,4 +35,11 @@ struct ShadowCasterChangeSet
     ShadowCasterChangeScope Scope = ShadowCasterChangeScope::Unbounded;
 };
 
+/// Directional cache inputs with independent clocks for spatial and deformation changes.
+struct DirectionalShadowCasterChanges
+{
+    ShadowCasterChangeSet Spatial;
+    uint64_t DeformationVersion = 0;
+};
+
 } // namespace GameEngine::Engine::Renderer

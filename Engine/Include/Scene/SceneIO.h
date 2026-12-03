@@ -378,6 +378,9 @@ struct SceneDocument
 std::unique_ptr<StagedSceneActivation> BeginStagedSceneReplacement(ECS::World& world,
                                                                   const SceneDocument& document);
 
+/// A replacement is still changing which incoming entities are visible in this world.
+bool IsStagedSceneReplacementInProgress(const ECS::World& world);
+
 // What ReadSceneDocument returns. A set error means the read failed, and the document holds no files.
 // It converts to true when no error is set.
 struct SceneReadResult
