@@ -970,7 +970,7 @@ TEST_F(MaterialPipelineCompilationTest, TheTangentNeedOfAGraphSurfaceComesFromTh
     doc.surfaceShader = "declared.glsl";
     const std::filesystem::path materialPath = project.Root / "graph.material";
     const std::filesystem::path surfacePath = std::filesystem::absolute(project.Root / "declared.glsl");
-    auto layoutFor = [&](const std::filesystem::path& material)
+    const auto layoutFor = [&doc, &surfacePath](const std::filesystem::path& material)
     {
         GameEngine::Rendering::ShaderVariantKey key{};
         key.vertexFlags = VertexAttributeFlags::StandardMesh;
