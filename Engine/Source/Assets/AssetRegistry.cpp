@@ -5838,13 +5838,8 @@ std::vector<DepEdge> AssetRegistry::RefreshDependencies(const GUID& assetGuid)
     // parsers individually adopt the format-aware path; until they do, the
     // syntactic fallback is what populates the dep graph.
     AssetMetadata md;
-    {
-        std::shared_lock<std::shared_mutex> readLock(m_RegistryMutex);
-        const AssetMetadata* found = FindAssetLocked(assetGuid);
-        if (!found)
-            return {};
-        md = *found;
-    }
+    if (!TryGetAssetMetadata(assetGuid, md))
+        return {};
 
     std::vector<DepEdge> parserEdges;
     const bool parserHandled = TryExtractParserDepEdges(m_ParserRegistry, assetGuid, md, parserEdges);
@@ -5910,7 +5905,7 @@ std::vector<DepEdge> AssetRegistry::RefreshDependencies(const GUID& assetGuid)
 
     {
         std::unique_lock<std::shared_mutex> writeLock(m_RegistryMutex);
-        if (AssetMetadata* target = FindAssetMutableLocked(assetGuid))
+        if (AssetMetadata* target = FindAssetMutableLocked(md.Guid))
         {
             target->Dependencies = info.Dependencies;
             target->DependencyPaths.clear();

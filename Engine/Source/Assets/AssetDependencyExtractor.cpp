@@ -6,8 +6,11 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 #include "Logger/Logger.h"
+#include "Rendering/ShaderGraph/SgGraphFileIO.h"
+#include "Rendering/ShaderGraph/SgTagParser.h"
 #include "Types/StringUtils.h"
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <regex>
@@ -137,6 +140,19 @@ AssetDependencyInfo AssetDependencyExtractor::ExtractDependencies(const AssetMet
 
         info.Dependencies = ExtractGUIDReferences(content);
         info.DependencyPaths = ExtractPathReferences(content);
+
+        if (metadata.Type == AssetType::Shader && ShaderGraph::IsShaderGraphSource(content))
+        {
+            const auto graph = ShaderGraph::ParseGraphDocumentFromTags(
+                ShaderGraph::ParseShaderGraphSource(content).TagBlock);
+            for (const auto& node : graph.Nodes)
+            {
+                const std::string path = ShaderGraph::ReferencedGraphAsset(node.TypeId).generic_string();
+                if (!path.empty() && std::find(info.DependencyPaths.begin(), info.DependencyPaths.end(), path)
+                        == info.DependencyPaths.end())
+                    info.DependencyPaths.push_back(path);
+            }
+        }
 
         if (metadata.Type == AssetType::Scene || metadata.Type == AssetType::Prefab ||
             EndsWithIgnoreCase(metadata.Path.string(), ".scene") ||
