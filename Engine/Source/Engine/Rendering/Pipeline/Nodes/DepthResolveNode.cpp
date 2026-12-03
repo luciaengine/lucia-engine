@@ -1,5 +1,6 @@
 #include "Engine/Rendering/Pipeline/Nodes/DepthResolveNode.h"
 
+#include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -11,6 +12,7 @@
 #include "Rendering/Materials/MaterialHelper.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
+#include <algorithm>
 #include <optional>
 
 #include <nlohmann/json.hpp>
@@ -99,6 +101,14 @@ void DepthResolveNode::DeclareForView(ViewDeclare& d)
         const auto prepass = d.ResolveTexture(Names::View::CameraPrepassDepth);
         if (!device || !device->GetCapabilities().supportsTemporalMeshlets ||
             !prepass.IsValid() || prepass.Id != d.ViewDepth.Id)
+            return;
+        const auto& meshes = d.Services.GetMeshGPURegistry();
+        const auto batches = d.Services.GetWorldDrawBuilder().GetBatchKeys(d.View.id);
+        if (std::ranges::none_of(batches, [&meshes](const WorldDrawBuilder::BatchKey& key)
+            {
+                const auto* entry = meshes.Find(key.mesh);
+                return entry && entry->HasMeshlets && key.material && key.material->GetAlphaMode() == MaterialAlphaMode::Opaque;
+            }))
             return;
     }
     if (m_OutputKey == Names::View::ForestOcclusionDepth)

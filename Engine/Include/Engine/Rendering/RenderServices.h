@@ -924,6 +924,7 @@ class RenderServices
         // chain never samples an uninitialized texture.
         bool ResolveFromPipeline = false;
         Rendering::RenderGraph::RGTexture MeshletHZB{};
+        bool HasMeshletOccluderDepth = false;
     };
     struct WorldPassRG
     {

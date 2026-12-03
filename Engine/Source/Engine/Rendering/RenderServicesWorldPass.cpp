@@ -2518,7 +2518,7 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
         !flipViewportY && !letterbox.active && GetGPUScene() && scope != WorldPassDrawScope::TransmissiveOnly &&
         sliceCascadeIndex == GPUDrawStreamBuilder::kCascadeIndexNone)
     {
-        if (!isRecover && !vfr.MeshletReplay)
+        if (!isRecover && targets.HasMeshletOccluderDepth && !vfr.MeshletReplay)
         {
             vfr.MeshletReplay = EnsureFeature<StaticMeshletHistory>().Begin(frame, viewId,
                 m_ViewRegistry.ResolveCameraData(viewId), viewportW, viewportH,
