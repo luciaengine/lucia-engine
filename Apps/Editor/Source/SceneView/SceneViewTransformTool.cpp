@@ -538,6 +538,38 @@ void TransformTranslateGizmo::SetPivot(const Vector3& position)
     m_Pivot = position;
 }
 
+float TransformTool::AxisHandleReach(float length, const Vector3& direction, const Vector3* cameraPosition) const
+{
+    if (m_Mode != TransformMode::Universal)
+        return length;
+
+    const Vector3 pivot = m_TranslateGizmo.GetPivot();
+    float radius = m_RotateGizmo.GetRadius();
+    if (m_ConstantScreenSize && cameraPosition)
+    {
+        const float distance = ComputeEffectiveGizmoDistance(this, pivot, *cameraPosition);
+        radius = std::max(0.2f, distance * kRotateScreenBase * m_RotateScale);
+    }
+    const float ring = radius * (m_RotateEnhanced ? kViewRingRadiusScale : 1.0f);
+    const float clearance = ring + length * 0.35f;
+    float reach = std::max(length * 1.3f, clearance);
+    if (cameraPosition && !HasOrthoHeight())
+    {
+        // Foreshortening pulls a tilted axis tip inside the ring on screen.
+        // Project onto the plane through the pivot, bounding the extension as
+        // the axis turns end-on (where no finite length separates the tip).
+        const Vector3 view = pivot - *cameraPosition;
+        const float distance = view.Length();
+        if (distance > 1e-4f)
+        {
+            const float cosine = Vector3::Dot(direction, view / distance);
+            const float sine = std::sqrt(std::max(0.0f, 1.0f - cosine * cosine));
+            reach = std::max(reach, clearance / std::max(0.40f, sine - clearance * cosine / distance));
+        }
+    }
+    return reach;
+}
+
 void TransformTranslateGizmo::SetAxisLength(float length)
 {
     if (length > 0.0f)
@@ -602,7 +634,7 @@ void TransformTranslateGizmo::Render(GizmoRenderContext& context)
     }
 
     const float shaftFraction = 0.75f;
-    const float shaftLength = axisLength * shaftFraction;
+    const float headLength = axisLength * (1.0f - shaftFraction);
     // Use appropriate thickness based on constant screen size mode
     const float translateThickness = m_Owner 
         ? (constantSize ? m_Owner->GetTranslateConstantThickness() : m_Owner->GetTranslateGizmoThickness()) 
@@ -698,8 +730,9 @@ void TransformTranslateGizmo::Render(GizmoRenderContext& context)
     for (std::uint32_t axis = 0; axis < axisCount; ++axis)
     {
         const Color& color = *axisColors[axis];
-        const Vector3 shaftEnd = origin + axisDirs[axis] * shaftLength;
-        const Vector3 tip = origin + axisDirs[axis] * axisLength;
+        const float reach = m_Owner ? m_Owner->AxisHandleReach(axisLength, axisDirs[axis], context.GetCameraWorldPosition()) : axisLength;
+        const Vector3 shaftEnd = origin + axisDirs[axis] * (reach - headLength);
+        const Vector3 tip = origin + axisDirs[axis] * reach;
 
         if (!lineOnlyMode)
         {
@@ -794,7 +827,9 @@ GizmoHitResult TransformTranslateGizmo::HitTest(const GizmoRay& ray)
         }
 
         // Restrict to the finite arrow length.
-        if (lineT < 0.0f || lineT > axisLength)
+        const float reach = m_Owner->AxisHandleReach(axisLength, axisDirs[axis], &ray.origin);
+        const float start = m_Owner->GetMode() == TransformMode::Universal ? reach - axisLength * 0.3f : 0.0f;
+        if (lineT < start || lineT > reach)
         {
             continue;
         }
@@ -1961,7 +1996,8 @@ void TransformScaleGizmo::SetHover(const GizmoHit& hit)
 }
 
 const WorldTransform* TransformScaleGizmo::ResolveHandles(float axisLength, Vector3& origin,
-                                                         GizmoAxisDirections& directions, Vector3& lengths) const
+                                                         GizmoAxisDirections& directions, Vector3& lengths,
+                                                         const Vector3* cameraPosition) const
 {
     origin = m_Pivot;
     lengths = Vector3(axisLength, axisLength, axisLength);
@@ -1972,8 +2008,11 @@ const WorldTransform* TransformScaleGizmo::ResolveHandles(float axisLength, Vect
     // Keep scale cubes opposite the translation arrows. Rendering, picking and
     // drag projection all use these directions, including on projector faces.
     const float sign = m_Owner->GetMode() == TransformMode::Universal ? -1.0f : 1.0f;
-    for (auto& direction : directions)
-        direction = direction * sign;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        directions[axis] = directions[axis] * sign;
+        lengths[axis] = m_Owner->AxisHandleReach(axisLength, directions[axis], cameraPosition);
+    }
     const auto target = m_Owner->GetTargetEntity();
     const auto& world = m_Owner->GetWorld();
     if (m_Owner->m_SelectedEntities.size() != 1 || !world.IsValid(target) ||
@@ -1992,6 +2031,8 @@ const WorldTransform* TransformScaleGizmo::ResolveHandles(float axisLength, Vect
         {
             directions[axis] = basis * (sign / extent);
             lengths[axis] = extent * 0.5f;
+            if (m_Owner->GetMode() == TransformMode::Universal)
+                lengths[axis] = std::max(lengths[axis], m_Owner->AxisHandleReach(axisLength, directions[axis], cameraPosition));
         }
     }
     return transform;
@@ -2197,7 +2238,7 @@ void TransformScaleGizmo::Render(GizmoRenderContext& context)
 
     Vector3 origin, lengths;
     GizmoAxisDirections axisDirs;
-    if (const auto* projector = ResolveHandles(axisLength, origin, axisDirs, lengths))
+    if (const auto* projector = ResolveHandles(axisLength, origin, axisDirs, lengths, context.GetCameraWorldPosition()))
     {
         GizmoDepthModeScope boxDepth(context, GizmoDepthMode::SceneDepth);
         const auto* decal = m_Owner->GetWorld().GetComponent<Components::DecalProjector>(m_Owner->GetTargetEntity());
@@ -2266,7 +2307,7 @@ GizmoHitResult TransformScaleGizmo::HitTest(const GizmoRay& ray)
 
     Vector3 origin, lengths;
     GizmoAxisDirections axisDirs;
-    const auto* projector = ResolveHandles(axisLength, origin, axisDirs, lengths);
+    const auto* projector = ResolveHandles(axisLength, origin, axisDirs, lengths, &ray.origin);
 
     bool hasHit = false;
     GizmoHit bestHit{};
@@ -2305,6 +2346,11 @@ GizmoHitResult TransformScaleGizmo::HitTest(const GizmoRay& ray)
 
         // Test the cube handle at the axis tip.
         testBox(axis, GizmoHitKind::Axis, endPt, handleSize * 0.5f);
+
+        // The rotation rings cross the shafts in Universal mode. The cubes
+        // own scaling there, leaving the rings available for rotation.
+        if (m_Owner->GetMode() == TransformMode::Universal)
+            continue;
 
         // Test the axis line segment (closest-point distance to ray).
         float rayT = 0.0f, lineT = 0.0f;

@@ -139,7 +139,7 @@ TEST_F(SceneViewTransformToolTests, UniversalModeSeparatesMoveRotateAndScaleTarg
     // A front view sees the positive X arrow, the Z rotation ring at 45
     // degrees, and the negative X scale cube as separate targets.
     const std::array<Vector3, 3> origins = {
-        Vector3{1.45f, 0, -10}, Vector3{0.707f, 0.707f, -10}, Vector3{-1.5f, 0, -10}};
+        Vector3{1.90f, 0, -10}, Vector3{0.707f, 0.707f, -10}, Vector3{-1.95f, 0, -10}};
     for (size_t target = 0; target < origins.size(); ++target)
     {
         GameEngine::Editor::SceneTools::GizmoRay ray{};
@@ -147,6 +147,16 @@ TEST_F(SceneViewTransformToolTests, UniversalModeSeparatesMoveRotateAndScaleTarg
         ray.direction = {0, 0, 1};
         for (size_t index = 0; index < gizmos.size(); ++index)
             EXPECT_EQ(gizmos[index]->HitTest(ray).hit, target == index) << target << ", " << index;
+    }
+    // A ring/shaft crossing on either side belongs to rotation.
+    for (float x : {-1.0f, 1.0f})
+    {
+        GameEngine::Editor::SceneTools::GizmoRay ray{};
+        ray.origin = {x, 0, -10};
+        ray.direction = {0, 0, 1};
+        EXPECT_FALSE(gizmos[0]->HitTest(ray).hit);
+        EXPECT_TRUE(gizmos[1]->HitTest(ray).hit);
+        EXPECT_FALSE(gizmos[2]->HitTest(ray).hit);
     }
 }
 
