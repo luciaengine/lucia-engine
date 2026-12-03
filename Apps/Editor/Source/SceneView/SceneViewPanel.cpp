@@ -113,11 +113,12 @@ namespace GameEngine
 namespace
 {
 // The built-in buttons' icons; the registered entries' icons join them in the reveal gate.
-constexpr std::array<std::string_view, 5> kSceneToolOverlayIconPaths = {
+constexpr std::array<std::string_view, 6> kSceneToolOverlayIconPaths = {
     "Icons/arrowmouse.svg",
     "Icons/GiszmoTranslate.svg",
     "Icons/GizmoRotate.svg",
     "Icons/Giszmo_scale.svg",
+    "Icons/universal-transform.svg",
     "Icons/Ruler.svg",
 };
 
@@ -294,10 +295,10 @@ bool SceneViewPanel::HandleSceneViewCommandShortcut(SceneViewController* control
     if (!controller)
         return false;
 
-    // T: toggle pick mode (exact entity vs model-instance root). Pick mode is
+    // Toggle pick mode (exact entity vs model-instance root). Pick mode is
     // a global scene-view setting, so it lives in the shared shortcut path and
     // works from perspective and quad viewports alike.
-    if (ev.Mods == 0 && ev.Key == Input::kKeyCode_T)
+    if (Editor::MatchesCatalogShortcut("Scene View", "Toggle Exact Pick Mode", ev.Key, ev.Mods))
     {
         auto& settings = Editor::SceneViewSettings::Get();
         settings.SetExactPickMode(!settings.GetExactPickMode());
@@ -1343,11 +1344,12 @@ bool SceneViewPanel::HandleTransformToolKey(SceneViewController& controller, con
         const char* Name;
         TransformMode Mode;
     };
-    static constexpr std::array<ToolKey, 4> kToolKeys = {{
+    static constexpr std::array<ToolKey, 5> kToolKeys = {{
         {"Select Mode", TransformMode::Select},
         {"Translate Mode", TransformMode::Translate},
         {"Rotate Mode", TransformMode::Rotate},
         {"Scale Mode", TransformMode::Scale},
+        {"Universal Mode", TransformMode::Universal},
     }};
     for (const ToolKey& toolKey : kToolKeys)
     {
@@ -1529,6 +1531,7 @@ void SceneViewPanel::WireToolOverlay()
         {"TranslateModeBtn", Mode::Translate, "Translate (W)"},
         {"RotateModeBtn",    Mode::Rotate,    "Rotate (E)"},
         {"ScaleModeBtn",     Mode::Scale,     "Scale (R)"},
+        {"UniversalModeBtn",     Mode::Universal,     "Universal Transform (T)"},
     };
 
     for (const auto& entry : kModeButtons)
@@ -1736,6 +1739,7 @@ void SceneViewPanel::WireToolOverlay()
         {"InlineTranslateBtn", Mode::Translate, "Translate (W)"},
         {"InlineRotateBtn",    Mode::Rotate,    "Rotate (E)"},
         {"InlineScaleBtn",     Mode::Scale,     "Scale (R)"},
+        {"InlineUniversalBtn",     Mode::Universal,     "Universal Transform (T)"},
     };
 
     for (const auto& entry : kInlineButtons)
@@ -1856,7 +1860,9 @@ void SceneViewPanel::ApplySceneToolIconBackgrounds()
         {"RotateModeBtn",     "Icons/GizmoRotate.svg"},
         {"InlineRotateBtn",   "Icons/GizmoRotate.svg"},
         {"ScaleModeBtn",      "Icons/Giszmo_scale.svg"},
+        {"UniversalModeBtn",      "Icons/universal-transform.svg"},
         {"InlineScaleBtn",    "Icons/Giszmo_scale.svg"},
+        {"InlineUniversalBtn",    "Icons/universal-transform.svg"},
         {"MeasureToolBtn",    "Icons/Ruler.svg"},
         {"InlineMeasureBtn",  "Icons/Ruler.svg"},
     };
@@ -2226,6 +2232,7 @@ void SceneViewPanel::UpdateToolOverlayModeButtons()
         {"TranslateModeBtn", Mode::Translate},
         {"RotateModeBtn",    Mode::Rotate},
         {"ScaleModeBtn",     Mode::Scale},
+        {"UniversalModeBtn",     Mode::Universal},
     };
 
     for (const auto& entry : kButtons)
@@ -2245,6 +2252,7 @@ void SceneViewPanel::UpdateToolOverlayModeButtons()
         {"InlineTranslateBtn", Mode::Translate},
         {"InlineRotateBtn",    Mode::Rotate},
         {"InlineScaleBtn",     Mode::Scale},
+        {"InlineUniversalBtn",     Mode::Universal},
     };
 
     for (const auto& entry : kInlineButtons)

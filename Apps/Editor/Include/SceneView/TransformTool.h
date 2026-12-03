@@ -50,7 +50,8 @@ enum class TransformMode : std::uint8_t
     Select = 0,
     Translate,
     Rotate,
-    Scale
+    Scale,
+    Universal
 };
 
 // Space used for transform axes (world-aligned vs local entity axes).

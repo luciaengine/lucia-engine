@@ -1969,6 +1969,11 @@ const WorldTransform* TransformScaleGizmo::ResolveHandles(float axisLength, Vect
     if (!m_Owner || m_Owner->HasExternalPointTarget())
         return nullptr;
     m_Owner->GetAxisDirections(directions);
+    // Keep scale cubes opposite the translation arrows. Rendering, picking and
+    // drag projection all use these directions, including on projector faces.
+    const float sign = m_Owner->GetMode() == TransformMode::Universal ? -1.0f : 1.0f;
+    for (auto& direction : directions)
+        direction = direction * sign;
     const auto target = m_Owner->GetTargetEntity();
     const auto& world = m_Owner->GetWorld();
     if (m_Owner->m_SelectedEntities.size() != 1 || !world.IsValid(target) ||
@@ -1985,7 +1990,7 @@ const WorldTransform* TransformScaleGizmo::ResolveHandles(float axisLength, Vect
         const float extent = basis.Length();
         if (extent > 0.0f)
         {
-            directions[axis] = basis / extent;
+            directions[axis] = basis * (sign / extent);
             lengths[axis] = extent * 0.5f;
         }
     }
@@ -2126,7 +2131,7 @@ void DrawDecalGuides(GizmoRenderContext& context, const WorldTransform& pose, co
 std::array<TransformTool::DecalGuideLabel, 3> TransformTool::GetDecalGuideLabels() const
 {
     std::array<DecalGuideLabel, 3> labels{};
-    if (!m_HasPivot || m_Mode != TransformMode::Scale || HasExternalPointTarget() ||
+    if (!m_HasPivot || (m_Mode != TransformMode::Scale && m_Mode != TransformMode::Universal) || HasExternalPointTarget() ||
         m_SelectedEntities.size() != 1 || !GetWorld().IsValid(m_TargetEntity))
         return labels;
     const auto* decal = GetWorld().GetComponent<Components::DecalProjector>(m_TargetEntity);
@@ -2899,6 +2904,11 @@ void TransformTool::GatherGizmos(GizmoCollector& collector)
 
     switch (m_Mode)
     {
+    case TransformMode::Universal:
+        collector.AddGizmo(&m_TranslateGizmo);
+        collector.AddGizmo(&m_RotateGizmo);
+        collector.AddGizmo(&m_ScaleGizmo);
+        break;
     case TransformMode::Translate:
         collector.AddGizmo(&m_TranslateGizmo);
         break;
