@@ -103,10 +103,18 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=LD_LIBRARY_PATH LD_TRACE_LOADED_OBJECTS=1
                             "${_relocated}/Player"
                     OUTPUT_VARIABLE _imports COMMAND_ERROR_IS_FATAL ANY)
-    string(FIND "${_imports}" "=> ${_relocated}/libavcodec.so" _local_codec)
-    if(_imports MATCHES "not found" OR _local_codec EQUAL -1)
+    if(_imports MATCHES "not found" OR NOT _imports MATCHES "libEngine[.]so =>")
         message(FATAL_ERROR "Relocated Player failed to resolve its packaged libraries:\n${_imports}")
     endif()
+    string(REPLACE "\n" ";" _import_lines "${_imports}")
+    foreach(_line IN LISTS _import_lines)
+        if(_line MATCHES "^[ \t]*([^ ]+) => (.+) [(]")
+            set(_packaged_import "${_relocated}/${CMAKE_MATCH_1}")
+            if(EXISTS "${_packaged_import}" AND NOT CMAKE_MATCH_2 STREQUAL _packaged_import)
+                message(FATAL_ERROR "Expected '${_packaged_import}' but the loader reported '${_line}'")
+            endif()
+        endif()
+    endforeach()
 
 endif()
 
