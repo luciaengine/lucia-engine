@@ -1,4 +1,4 @@
-// Directional coordinates measure metres. Spot and point coordinates cover [0, 1].
+// Directional coordinates measure meters. Spot and point coordinates cover [0, 1].
 vec3 EvaluateLightFunction(uint id, uint lightType, vec2 uv, vec3 localPosition, float seconds)
 {
     if (id == 1u)

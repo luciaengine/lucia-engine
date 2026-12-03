@@ -259,7 +259,7 @@ vec3 EvaluateLightFunction(uint id, uint lightType, vec2 uv, vec3 localPosition,
 
 | Light | Coordinates |
 | --- | --- |
-| Directional (0) | The UV components measure metres along the light's right and up axes on a plane through the world origin. Roll rotates the pattern. Use `fract` in the shader for repetition. |
+| Directional (0) | The UV components measure meters along the light's right and up axes on a plane through the world origin. Roll rotates the pattern. Use `fract` in the shader for repetition. |
 | Point (1) | Octahedral UV covers the entire light-local sphere. +Z maps to the center. For seamless procedural patterns, use the normalized light-local receiver position. |
 | Spot (2) | The cone axis maps to the center. Its outer radius maps to half a UV unit. The ordinary cone falloff still applies. |
 

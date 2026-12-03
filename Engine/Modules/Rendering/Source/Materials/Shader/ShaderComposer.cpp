@@ -1034,14 +1034,13 @@ ComposedShaderSource ShaderComposer::ComposeSources(const SourceInputs& source,
     const size_t marker = fsSrc.find(lightFunctionsMarker);
     if (marker != std::string::npos && !context.ProjectRoots.empty())
     {
-        constexpr std::string_view filename = "Shaders/LightFunctions.glsl";
         auto& cache = ShaderSourceCache::Get();
         const auto library = cache.Resolve({}, context.ProjectRoots,
-            ShaderSourceCache::MakeRootsSignature(context.ProjectRoots), std::string(filename));
+            ShaderSourceCache::MakeRootsSignature(context.ProjectRoots), kProjectLightFunctionsPath);
         if (library)
             fsSrc.replace(marker, lightFunctionsMarker.size(),
                 "#define GE_PROJECT_LIGHT_FUNCTIONS 1\n#include " +
-                MakeIncludeLiteral(library->Candidate, includeRoots, std::string(filename)));
+                MakeIncludeLiteral(library->Candidate, includeRoots, kProjectLightFunctionsPath));
     }
 
     constexpr std::string_view surfaceIncludeMarker = "#include GE_SURFACE_SHADER_PATH";

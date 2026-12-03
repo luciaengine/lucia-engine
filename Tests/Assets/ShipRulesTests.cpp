@@ -493,3 +493,15 @@ TEST_F(ShipRulesCollection, FolderRulesUnderAnotherRootThanTheRegistrysFailTheEx
                          PathToUtf8(m_AssetManager.GetRegistry().GetAssetRoot()) +
                          ", so no rule can apply. Open the project again and export again.");
 }
+
+TEST_F(ShipRulesCollection, ProjectLightFunctionsShipWithTheirShaderIncludes)
+{
+    WriteTextFile(m_ProjectAssets / "Shaders/LightFunctions.glsl", "#include \"Patterns/Bands.glsl\"\n");
+    WriteTextFile(m_ProjectAssets / "Shaders/Patterns/Bands.glsl", "float band() { return 1.0; }\n");
+    Mount();
+    std::set<std::string> shipped;
+    std::string error;
+    ASSERT_TRUE(Collect({"Scenes/Main.scene"}, shipped, error)) << error;
+    EXPECT_TRUE(shipped.contains("Assets/Shaders/LightFunctions.glsl"));
+    EXPECT_TRUE(shipped.contains("Assets/Shaders/Patterns/Bands.glsl"));
+}

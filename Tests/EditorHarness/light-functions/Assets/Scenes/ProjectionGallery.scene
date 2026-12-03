@@ -1,6 +1,8 @@
 [scene name="ProjectionGallery" version=1]
 [entity id="camera"]
 Camera.enabled = true
+Camera.exposureControl = 0
+Camera.exposure = 1
 Camera.fovY = 48
 Camera.nearZ = 0.1
 Camera.farZ = 80
