@@ -71,6 +71,7 @@ enum class ComponentPreset : uint8_t
     ParticleEmitter3D,
     ParticleCollisionEvents,
     PhysicsCharacterController,
+    WeatherManager,
 
     // Not a preset — bounds the command-id ordinal check (TryGetAddPreset).
     // Append new presets ABOVE this line.

@@ -354,6 +354,7 @@ constexpr EffectFieldIO kFastBlurIO[]{
 };
 
 constexpr EffectFieldIO kRainSettingsIO[]{
+    {.FieldName = "LensRainIntensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
     {.FieldName = "WaterDropSize", .HasClamp = true, .ClampMin = 0.25f, .ClampMax = 2.0f},
     {.FieldName = "FallingRainSizeOffset", .HasClamp = true, .ClampMin = -1.75f, .ClampMax = 1.75f},
     {.FieldName = "WaterRippleSpeed", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 4.0f},
@@ -361,6 +362,7 @@ constexpr EffectFieldIO kRainSettingsIO[]{
 
 constexpr EffectSettingsField kRainSettingsSettings[]{
     PP_BLEND_IN(RainSettingsActive, Rain),
+    PP_SETTING_IN("lensRainIntensity", LensRainIntensity, Rain),
     PP_SETTING_IN("waterDropSize", WaterDropSize, Rain),
     PP_SETTING_IN("fallingRainSizeOffset", FallingRainSizeOffset, Rain),
     PP_SETTING_IN("waterRippleSpeed", WaterRippleSpeed, Rain),
@@ -1592,6 +1594,7 @@ void RegisterBuiltInPostProcessEffectDescriptors()
             if (auto* rain = world.GetComponent<RainSettingsEffect>(entity); rain && rain->Enabled)
             {
                 out.Settings.RainSettingsActive = 1;
+                out.Settings.LensRainIntensity = std::clamp(rain->LensRainIntensity, 0.0f, 1.0f);
                 out.Settings.WaterDropSize = std::clamp(rain->WaterDropSize, 0.25f, 2.0f);
                 out.Settings.FallingRainSizeOffset = std::clamp(rain->FallingRainSizeOffset, -1.75f, 1.75f);
                 out.Settings.WaterRippleSpeed = std::clamp(rain->WaterRippleSpeed, 0.0f, 4.0f);

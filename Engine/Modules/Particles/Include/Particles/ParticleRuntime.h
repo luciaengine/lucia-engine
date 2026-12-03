@@ -105,6 +105,7 @@ struct ParticleSimulationInput
     /// Keep particles on the emitter's XY plane.
     bool Planar = false;
     bool Emitting = true;
+    float EmissionFraction = 1.0f;
     /// Seconds simulated before the effect is shown, spread over the first frames.
     double PrewarmSeconds = 0.0;
     const ParticleCollisionWorld* Collision = nullptr;
@@ -228,7 +229,7 @@ class ParticleRuntime
     void ProcessDeaths();
     void Compact();
     void Spawn(const ParticleSimulationInput& input, float dt);
-    uint32 EmissionCount(float dt);
+    uint32 EmissionCount(float dt, float fraction);
     void SpawnBatch(uint32 count, const ParticleSpawnRequest* request);
     void SnapshotBasis(ParticleBasis basis, std::span<const uint32> particles);
 

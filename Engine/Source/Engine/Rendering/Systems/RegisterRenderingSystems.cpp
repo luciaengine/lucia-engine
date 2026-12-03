@@ -1,5 +1,6 @@
 #include "ECSModules/Rendering/Systems/RegisterRenderingSystems.h"
 #include "ECS/SystemScheduling.h"
+#include "Engine/Weather/WeatherSystem.h"
 
 #include "ECSModules/Rendering/Systems/GamepadCameraControllerSystem.h"
 #include "ECSModules/Rendering/Systems/AnimationEventCollectorSystem.h"
@@ -192,7 +193,8 @@ void AddRenderingSystemsToSchedule(ECS::SystemScheduleBuilder& schedule, RenderS
 
     // The sky after the camera, and after the other writers of a light's intensity (value curves and
     // timeline tracks), so the intensity a sky curve writes into its sun light is the frame's last.
-    schedule.Add<SkyEnvironmentSystem>(kSkyEnv, SystemPhase::Camera, 1, {kCamera, kCurve, kTimelinePlayback},
+    schedule.Add<WeatherSystem>("Weather", SystemPhase::Camera, 0, {"DisabledInHierarchy", kTimelinePlayback});
+    schedule.Add<SkyEnvironmentSystem>(kSkyEnv, SystemPhase::Camera, 1, {kCamera, kCurve, kTimelinePlayback, "Weather"},
                                        renderServices);
     schedule.Add<ReflectionProbeSystem>(
         kReflectionProbe, SystemPhase::Camera, 3, {kCamera, kSkyEnv, OptionalDependency(kClusterPrepare)}, renderServices);

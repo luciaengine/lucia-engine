@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "entryPhase": 1,
+  "lifetime": 4,
+  "phases": [
+    {
+      "id": 1,
+      "label": "Snow",
+      "processors": [
+        {
+          "type": "emitRate",
+          "id": 2,
+          "label": "Precipitation",
+          "stage": "emission",
+          "parameters": {
+            "rate": {
+              "mode": "constant",
+              "value": 65
+            }
+          }
+        },
+        {
+          "type": "shape",
+          "id": 3,
+          "label": "Courtyard footprint",
+          "stage": "birth",
+          "parameters": {
+            "shape": "box",
+            "extents": [
+              6,
+              0.1,
+              5
+            ]
+          }
+        },
+        {
+          "type": "property",
+          "id": 4,
+          "label": "Fall velocity",
+          "stage": "birth",
+          "parameters": {
+            "target": "velocity",
+            "operation": "set",
+            "value": [
+              {
+                "mode": "range",
+                "minimum": -0.3,
+                "maximum": 0.3
+              },
+              {
+                "mode": "range",
+                "minimum": -1.87,
+                "maximum": -1.7
+              },
+              {
+                "mode": "range",
+                "minimum": -0.2,
+                "maximum": 0.2
+              }
+            ]
+          }
+        },
+        {
+          "type": "property",
+          "id": 5,
+          "label": "Diameter",
+          "stage": "birth",
+          "parameters": {
+            "target": "size",
+            "operation": "set",
+            "value": [
+              {
+                "mode": "range",
+                "minimum": 0.027,
+                "maximum": 0.045
+              }
+            ]
+          }
+        },
+        {
+          "type": "noise",
+          "id": 6,
+          "label": "Flake drift",
+          "stage": "update",
+          "parameters": {
+            "mode": "displacement",
+            "strength": {
+              "mode": "constant",
+              "value": 0.22
+            },
+            "wavelength": {
+              "mode": "constant",
+              "value": 1.7
+            },
+            "scroll": {
+              "mode": "constant",
+              "value": 0.35
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

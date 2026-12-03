@@ -974,6 +974,18 @@ TEST(ParticleRuntime, ACurrentBasisUpdateStartsFromTheInheritedValueAndCompounds
     EXPECT_FLOAT_EQ(runtime.Channels().Sizes()[0], 1.4f);
 }
 
+TEST(ParticleRuntime, EmissionFractionScalesBirthsAcrossTicks)
+{
+    auto document = EmptyStack(10.0f);
+    Append(document, Processor(ParticleEmitRateProcessor(), ParticleEmitRateParameters{.Rate = 60.0f}));
+    ParticleRuntime runtime;
+    runtime.Bind(Compile(document), 64);
+    auto input = Input();
+    input.EmissionFraction = 0.25f;
+    AdvanceFrames(runtime, input, 60);
+    EXPECT_EQ(runtime.Count(), 15u);
+}
+
 TEST(ParticleRuntime, SwitchedOffEmissionSpawnsNothingAndRestartsFromTheBeginning)
 {
     auto document = EmptyStack(10.0f);
