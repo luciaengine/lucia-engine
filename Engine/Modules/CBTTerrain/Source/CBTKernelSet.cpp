@@ -275,10 +275,18 @@ bool CBTKernelSet::Initialize(IDevice& device, const std::filesystem::path& shad
     m_Device = &device;
     const RenderingDeviceCapabilities& caps = device.GetCapabilities();
     const ShaderSourceKind source = device.PreferredShaderSource();
-    const bool perKernelPrograms = source == ShaderSourceKind::Wgsl;
+    const bool wgslPrograms = source == ShaderSourceKind::Wgsl;
+#if defined(__ANDROID__)
+    const bool legacyPrograms = source == ShaderSourceKind::SpirV &&
+                                caps.prefersPassScopedSubmissions && !caps.supportsShaderInt64 &&
+                                programFileOverride == nullptr;
+#else
+    const bool legacyPrograms = false;
+#endif
+    const bool perKernelPrograms = wgslPrograms || legacyPrograms;
     // The narrow arm is what a device without int64 can run; a test may also ask for it
     // by name on a device that has int64.
-    m_NarrowHeap = CBTDeviceRunsNarrowArm(perKernelPrograms, caps.supportsShaderInt64) ||
+    m_NarrowHeap = CBTDeviceRunsNarrowArm(wgslPrograms, caps.supportsShaderInt64) ||
                    (programFileOverride != nullptr &&
                     std::string_view(programFileOverride).find("heap32") != std::string_view::npos);
 
@@ -286,7 +294,7 @@ bool CBTKernelSet::Initialize(IDevice& device, const std::filesystem::path& shad
     // caps subdivision far below the wide arm's, and the terrain simply renders coarser. Say
     // which arm is running, why, and what it costs. The WGSL cook is narrow by construction
     // and stays quiet; every SPIR-V host on this arm gets the line.
-    if (m_NarrowHeap && !perKernelPrograms)
+    if (m_NarrowHeap && !wgslPrograms)
     {
         Logger::Log::Warning(
             "CBTKernelSet: running the narrow-heap (u32) CBT kernels — {}. Terrain subdivision "
@@ -308,7 +316,7 @@ bool CBTKernelSet::Initialize(IDevice& device, const std::filesystem::path& shad
             ++sharedStorageBuffers;
     const bool filterLayouts =
         caps.maxPerStageStorageBuffers != 0 && caps.maxPerStageStorageBuffers < sharedStorageBuffers;
-    if (filterLayouts && !perKernelPrograms)
+    if (filterLayouts && !wgslPrograms)
     {
         Logger::Log::Error("CBTKernelSet: the device binds {} storage buffers per stage but the "
                            "kernel family needs {}, and only per-kernel WGSL programs can be "
@@ -350,8 +358,10 @@ bool CBTKernelSet::Initialize(IDevice& device, const std::filesystem::path& shad
         ComputePipelineDesc cd{};
         if (perKernelPrograms)
         {
-            const std::filesystem::path programPath =
-                shaderDir / KernelProgramFileName(source, m_NarrowHeap, i);
+            const std::string fileName = legacyPrograms
+                ? "cbt_kernels_legacy_" + std::to_string(i) + ".comp.spv"
+                : KernelProgramFileName(source, m_NarrowHeap, i);
+            const std::filesystem::path programPath = shaderDir / fileName;
             std::vector<uint8_t> program = ReadFileBytes(programPath);
             if (program.empty())
             {

@@ -1397,7 +1397,12 @@ void Kernel_Classify()
     // split/merge decision below (the screen-space demand), so the ALL
     // stream and convergence are unchanged by culling.
     uint flags = CBT_FLAG_VISIBLE;
+    // The legacy Adreno program culls planar triangles when it builds the draw stream.
+#if defined(GE_CBT_LEGACY_VULKAN)
+    if (pc.classifyMode == CBT_CLASSIFY_SCREEN_SPACE && pc.domainMode != CBT_DOMAIN_PLANAR)
+#else
     if (pc.classifyMode == CBT_CLASSIFY_SCREEN_SPACE)
+#endif
     {
         CBTFrameParams fpv = CBT_Frame();
         // Frustum cull in the render-origin-relative frame (slice 1b): the rebased corners
@@ -2688,6 +2693,19 @@ void Kernel_ReduceSecondPass()
 // (3 indices/triangle), storing the slot at the returned index. HeapID 0 == free
 // slot, skipped (port-notes §2 K14 / §10 Q6). Emits the 5-word
 // VkDrawIndexedIndirectCommand indexCount field (plan §8 C3).
+#if defined(GE_CBT_LEGACY_VULKAN)
+uint CBT_LegacyClipOutcode(vec4 p)
+{
+    return (p.x < -p.w ? 1u : 0u) |
+           (p.x >  p.w ? 2u : 0u) |
+           (p.y < -p.w ? 4u : 0u) |
+           (p.y >  p.w ? 8u : 0u) |
+           (p.z < -p.w ? 16u : 0u) |
+           (p.z >  p.w ? 32u : 0u);
+}
+
+#endif
+
 void Kernel_BisectorIndexation()
 {
     uint slot = gl_GlobalInvocationID.x;
@@ -2701,7 +2719,26 @@ void Kernel_BisectorIndexation()
     if (sAll / 3u < CBT_POOL_SIZE)
         gIdxAll.IndicesAll[sAll / 3u] = slot;
 
-    if ((flags & CBT_FLAG_VISIBLE) != 0u)
+    bool visible = (flags & CBT_FLAG_VISIBLE) != 0u;
+#if defined(GE_CBT_LEGACY_VULKAN)
+    // Modified slots have no current vertices until VertexEval runs.
+    if ((flags & CBT_FLAG_MODIFIED) == 0u && pc.classifyMode == CBT_CLASSIFY_SCREEN_SPACE &&
+        pc.domainMode == CBT_DOMAIN_PLANAR)
+    {
+        CBTFrameParams frame = CBT_Frame();
+        CBTVertexData corners = gVertex.Vertex[slot];
+        vec3 origin = CBT_RenderOriginWorld(frame);
+        uint outside = CBT_LegacyClipOutcode(frame.viewProjRel * vec4(corners.corner0.xyz - origin, 1.0))
+                     & CBT_LegacyClipOutcode(frame.viewProjRel * vec4(corners.corner1.xyz - origin, 1.0))
+                     & CBT_LegacyClipOutcode(frame.viewProjRel * vec4(corners.corner2.xyz - origin, 1.0));
+        vec2 extent = gParams.Params[pc.frameIndex % CBT_FRAME_RING].surfaceExtent.xy;
+        vec2 nearest = min(vec2(corners.corner0.w, corners.meta.x),
+                           min(vec2(corners.corner1.w, corners.meta.y),
+                               vec2(corners.corner2.w, corners.meta.z)));
+        visible = outside == 0u && !any(greaterThan(nearest, extent));
+    }
+#endif
+    if (visible)
     {
         uint sVis = uint(atomicAdd(gDraw.IndirectDraw[CBT_DRAW_STREAM_VISIBLE * CBT_DRAW_STREAM_STRIDE + 0u], 3));
         if (sVis / 3u < CBT_POOL_SIZE)

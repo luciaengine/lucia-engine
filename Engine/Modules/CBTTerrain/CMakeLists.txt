@@ -101,7 +101,32 @@ if(GLSLC_EXECUTABLE)
         COMMENT "Compiling + validating CBT compute kernels (heap32 arm): cbt_kernels.comp"
         VERBATIM
     )
-    add_custom_target(CBTCompileShaders ALL DEPENDS ${CBT_KERNELS_SPV} ${CBT_KERNELS_HEAP32_SPV})
+    set(CBT_LEGACY_PROGRAMS)
+    if(ANDROID)
+        set(CBT_LEGACY_OUTPUT_DIR ${CBT_SHADER_OUTPUT_DIR}/CBTLegacy)
+        file(MAKE_DIRECTORY ${CBT_LEGACY_OUTPUT_DIR})
+        # The legacy Vulkan driver miscompiles the shared specialization path.
+        # Read the kernel IDs from the shader so adding a kernel also cooks it here.
+        file(STRINGS "${CBT_KERNELS_SRC}" CBT_KERNEL_DEFINES REGEX "^#define K_[A-Z_]+ [0-9]+u$")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CBT_KERNELS_SRC}")
+        foreach(KERNEL_DEFINE IN LISTS CBT_KERNEL_DEFINES)
+            string(REGEX REPLACE "^#define K_[A-Z_]+ ([0-9]+)u$" "\\1" KERNEL_ID "${KERNEL_DEFINE}")
+            set(KERNEL_SPV ${CBT_LEGACY_OUTPUT_DIR}/cbt_kernels_legacy_${KERNEL_ID}.comp.spv)
+            add_custom_command(
+                OUTPUT ${KERNEL_SPV}
+                DEPFILE ${KERNEL_SPV}.d
+                COMMAND ${GLSLC_EXECUTABLE} --target-env=vulkan1.1 --target-spv=spv1.3 -O
+                        -DGE_CBT_HEAP32 -DGE_CBT_LEGACY_VULKAN -DKERNEL=${KERNEL_ID}u
+                        -I ${CBT_SHADER_DIR} ${CBT_KERNELS_SRC} -o ${KERNEL_SPV}
+                        -MD -MF ${KERNEL_SPV}.d
+                DEPENDS ${CBT_KERNELS_SRC} ${_CBT_SHADER_TOOLS}
+                COMMENT "Compiling legacy Vulkan CBT kernel ${KERNEL_ID}"
+                VERBATIM
+            )
+            list(APPEND CBT_LEGACY_PROGRAMS ${KERNEL_SPV})
+        endforeach()
+    endif()
+    add_custom_target(CBTCompileShaders ALL DEPENDS ${CBT_KERNELS_SPV} ${CBT_KERNELS_HEAP32_SPV} ${CBT_LEGACY_PROGRAMS})
     add_dependencies(CBTTerrain CBTCompileShaders)
     # The CBT terrain declare tests stage these kernels next to their executable (Engine/CMakeLists.txt).
     if(TARGET RenderPipelineDeclareTests)
