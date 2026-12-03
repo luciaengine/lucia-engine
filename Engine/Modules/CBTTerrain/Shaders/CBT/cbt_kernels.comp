@@ -1397,12 +1397,8 @@ void Kernel_Classify()
     // split/merge decision below (the screen-space demand), so the ALL
     // stream and convergence are unchanged by culling.
     uint flags = CBT_FLAG_VISIBLE;
-    // The legacy Adreno program culls planar triangles when it builds the draw stream.
-#if defined(GE_CBT_LEGACY_VULKAN)
-    if (pc.classifyMode == CBT_CLASSIFY_SCREEN_SPACE && pc.domainMode != CBT_DOMAIN_PLANAR)
-#else
+#if !defined(GE_CBT_LEGACY_VULKAN)
     if (pc.classifyMode == CBT_CLASSIFY_SCREEN_SPACE)
-#endif
     {
         CBTFrameParams fpv = CBT_Frame();
         // Frustum cull in the render-origin-relative frame (slice 1b): the rebased corners
@@ -1473,6 +1469,7 @@ void Kernel_Classify()
             }
         }
     }
+#endif
     gBisector.Bisector[slot].flags = flags;
 
     // Corruption guard (see VertexEval): a live bisector below the root band would

@@ -407,6 +407,21 @@ bool CBTKernelSet::Initialize(IDevice& device, const std::filesystem::path& shad
 
         m_PipelineIds[i] = device.InternComputePipeline(cd);
         device.RequestComputePipeline(m_PipelineIds[i]);
+        if (legacyPrograms && i == static_cast<uint32_t>(CBTKernel::Classify))
+        {
+            const auto spherePath = shaderDir / "cbt_kernels_legacy_sphere_classify.comp.spv";
+            auto program = ReadFileBytes(spherePath);
+            if (program.empty())
+            {
+                Logger::Log::Error("CBTKernelSet: failed to load kernel program at {}", spherePath.string());
+                Shutdown();
+                return false;
+            }
+            cd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(program));
+            cd.DebugName = "CBT.ClassifySphere";
+            m_SphereClassifyId = device.InternComputePipeline(cd);
+            device.RequestComputePipeline(m_SphereClassifyId);
+        }
     }
 
     return Poll() != CBTKernelSetState::Failed;
@@ -433,10 +448,23 @@ CBTKernelSetState CBTKernelSet::Poll()
         }
         pending |= state == PipelineBuildState::Pending;
     }
+    if (m_SphereClassifyId.IsValid())
+    {
+        const PipelineBuildState state = m_Device->RequestComputePipeline(m_SphereClassifyId);
+        if (state == PipelineBuildState::Failed)
+        {
+            Logger::Log::Error("CBTKernelSet: failed to create the legacy spherical classifier");
+            Shutdown();
+            return CBTKernelSetState::Failed;
+        }
+        pending |= state == PipelineBuildState::Pending;
+    }
     if (pending)
         return CBTKernelSetState::Pending;
     for (uint32_t i = 0; i < kCBTKernelCount; ++i)
         m_Pipelines[i] = m_Device->TryGetWarmComputePipeline(m_PipelineIds[i]);
+    if (m_SphereClassifyId.IsValid())
+        m_SphereClassify = m_Device->TryGetWarmComputePipeline(m_SphereClassifyId);
     m_Ready = true;
     Logger::Log::Info("CBTKernelSet: created {} compute pipelines ({} heap{})", kCBTKernelCount,
                       m_NarrowHeap ? "narrow" : "wide", UsesPerKernelLayouts() ? ", per-kernel layouts" : "");
@@ -453,12 +481,16 @@ void CBTKernelSet::Shutdown()
     for (auto& p : m_Pipelines)
         p = {};
     m_PipelineIds = {};
+    m_SphereClassifyId = {};
+    m_SphereClassify = {};
     m_Ready = false;
     m_Device = nullptr;
 }
 
-PipelineHandle CBTKernelSet::GetPipeline(CBTKernel kernel) const
+PipelineHandle CBTKernelSet::GetPipeline(CBTKernel kernel, bool spherical) const
 {
+    if (spherical && kernel == CBTKernel::Classify && m_SphereClassifyId.IsValid())
+        return m_SphereClassify;
     const uint32_t idx = static_cast<uint32_t>(kernel);
     if (idx >= kCBTKernelCount)
         return {};

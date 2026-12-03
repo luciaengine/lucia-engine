@@ -339,7 +339,7 @@ void CBTInstance::DispatchIndirectKernel(CommandList& cl, CBTKernel kernel,
                                          const CBTPushConstants& pc, uint32_t dispatchSlot)
 {
     EnsureDispatchIndirect(cl);
-    PipelineHandle pipe = m_KernelSet->GetPipeline(kernel);
+    PipelineHandle pipe = m_KernelSet->GetPipeline(kernel, pc.DomainMode == kDomainSpherical);
     cl.SetPipeline(pipe);
     cl.BindDescriptorSet(0, m_Resources.GetDescriptorSet(static_cast<uint32_t>(kernel)), pipe);
     cl.SetPushConstants(pc);

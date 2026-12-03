@@ -125,6 +125,21 @@ if(GLSLC_EXECUTABLE)
             )
             list(APPEND CBT_LEGACY_PROGRAMS ${KERNEL_SPV})
         endforeach()
+        # Keep spherical frustum and horizon culling in Classify. The planar variant
+        # must omit the entire visibility block for the legacy driver.
+        set(CBT_SPHERE_CLASSIFY_SPV ${CBT_LEGACY_OUTPUT_DIR}/cbt_kernels_legacy_sphere_classify.comp.spv)
+        add_custom_command(
+            OUTPUT ${CBT_SPHERE_CLASSIFY_SPV}
+            DEPFILE ${CBT_SPHERE_CLASSIFY_SPV}.d
+            COMMAND ${GLSLC_EXECUTABLE} --target-env=vulkan1.1 --target-spv=spv1.3 -O
+                    -DGE_CBT_HEAP32 -DKERNEL=K_CLASSIFY
+                    -I ${CBT_SHADER_DIR} ${CBT_KERNELS_SRC} -o ${CBT_SPHERE_CLASSIFY_SPV}
+                    -MD -MF ${CBT_SPHERE_CLASSIFY_SPV}.d
+            DEPENDS ${CBT_KERNELS_SRC} ${_CBT_SHADER_TOOLS}
+            COMMENT "Compiling legacy Vulkan CBT spherical classifier"
+            VERBATIM
+        )
+        list(APPEND CBT_LEGACY_PROGRAMS ${CBT_SPHERE_CLASSIFY_SPV})
     endif()
     add_custom_target(CBTCompileShaders ALL DEPENDS ${CBT_KERNELS_SPV} ${CBT_KERNELS_HEAP32_SPV} ${CBT_LEGACY_PROGRAMS})
     add_dependencies(CBTTerrain CBTCompileShaders)
