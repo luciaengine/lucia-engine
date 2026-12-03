@@ -133,6 +133,8 @@ MarkerLines Scan(const std::vector<std::string>& lines, std::ostream& warnings)
         }
         if (comment.find(kTag) != std::string_view::npos)
             result.Tag.insert(lineNumber);
+        if (comment.find("@ge-managed-property") != std::string_view::npos)
+            result.ManagedProperty.insert(lineNumber);
         if (comment.find(kHidden) != std::string_view::npos)
             result.Hidden.insert(lineNumber);
 

@@ -234,6 +234,7 @@ ReflectedField ReadField(const fs::path& header, const std::vector<std::string>&
     result.Type = field.Type;
     result.ArrayExtent = field.ArrayExtent;
     result.Hidden = MarkerAttachment::FieldMarkerAttached(lines, field.DeclLine, field.EndLine, markers.Hidden);
+    result.ManagedProperty = MarkerAttachment::FieldMarkerAttached(lines, field.DeclLine, field.EndLine, markers.ManagedProperty);
     result.ReadOnly = MarkerAttachment::FieldMarkerAttached(lines, field.DeclLine, field.EndLine, markers.ReadOnly);
     result.Transient = MarkerAttachment::FieldMarkerAttached(lines, field.DeclLine, field.EndLine, markers.DoNotSerialize);
     result.Tooltip = NonBlank(MarkerAttachment::FieldValueMarkerAttached(lines, field.DeclLine, field.EndLine, markers.Tooltips));

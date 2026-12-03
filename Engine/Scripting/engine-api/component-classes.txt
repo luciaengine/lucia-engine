@@ -30,6 +30,7 @@ FilmSimulationEffect: game data, a full mirror
 ForestStand: game data, a full mirror
 GIEmitter: game data, a full mirror
 GameLogicGraphRef: game data, a full mirror
+GameplayTags: game data, a full mirror
 GeneratedEntity: engine-internal, no mirror (@ge-engine-internal)
 HLODProxy: engine-internal, no mirror (@ge-engine-internal)
 HLODVolume: game data, a full mirror

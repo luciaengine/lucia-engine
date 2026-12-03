@@ -123,6 +123,21 @@ TEST_F(BuildRenderPipelineCollection, TextureAnEditorMountPipelineReferencesByPa
     EXPECT_EQ(entry->outputPath.generic_string(), "Assets/Textures/Bloom/lensDirt1.png");
 }
 
+TEST_F(BuildRenderPipelineCollection, ProjectTerrainCaptureShipsWithThePipeline)
+{
+    const fs::path capture = "Materials/Ground.terraincapture";
+    WriteTextFile(m_ProjectAssets / capture, R"({"sizeMeters":128,"resolution":256,"placement":"camera"})");
+    WriteTextFile(m_ProjectAssets / kPipelinePath,
+                  R"({"passes":[{"type":"CBTRender","terrainCapture":"Materials/Ground.terraincapture"}]})");
+    Mount();
+    AssetCollector collector(m_AssetManager);
+    AssetManifest manifest;
+    ASSERT_TRUE(collector.CollectRenderPipeline(kPipelinePath, manifest));
+    const auto* entry = manifest.FindByGuid(GuidOf(m_ProjectAssets / capture));
+    ASSERT_NE(entry, nullptr);
+    EXPECT_EQ(entry->outputPath, fs::path("Assets") / capture);
+}
+
 TEST_F(BuildRenderPipelineCollection, ShippedForwardPlusLensDirtCollectsWithoutUnresolvedReferences)
 {
     // The shipped pipeline and its 3 MB lens dirt PNG: the texture is binary, so the

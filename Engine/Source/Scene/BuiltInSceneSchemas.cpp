@@ -1,3 +1,4 @@
+#include "../Gameplay/GameplayTagSchema.h"
 #include "Mathematics/Interpolation.h"
 #include "Scene/SceneSchemaRegistry.h"
 #include "Scene/SceneValue.h"
@@ -8659,6 +8660,7 @@ void RegisterBuiltInSceneSchemas()
     SceneSchemaRegistry::Register(std::make_unique<CameraSchema>());
     SceneSchemaRegistry::Register(std::make_unique<DisabledSchema>());
     SceneSchemaRegistry::Register(std::make_unique<NameSchema>());
+    SceneSchemaRegistry::Register(std::make_unique<GameplayTagSchema>());
     SceneSchemaRegistry::Register(std::make_unique<TransformSchema>());
     SceneSchemaRegistry::Register(std::make_unique<HierarchyOrderSchema>());
     SceneSchemaRegistry::Register(std::make_unique<MeshRendererSchema>());
