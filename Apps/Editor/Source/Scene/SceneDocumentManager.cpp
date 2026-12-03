@@ -22,6 +22,7 @@
 #include "Scene/SceneBackupRecovery.h"
 #include "Scene/SceneIO.h"
 #include "Scene/SceneEngineEmbedMaterializer.h"
+#include "SceneLoadTracker/SceneLoadTracker.h"
 #include "Terrain/Planet/PlanetHeightLayerSaver.h"
 #include "Terrain/TerrainMaterialLibraryMint.h"
 #include "Terrain/TerrainZonePayloadSaver.h"
@@ -39,6 +40,34 @@
 
 namespace GameEngine::Editor
 {
+namespace
+{
+constexpr std::size_t kStagedOpenThreshold = 16384;
+constexpr std::size_t kPlacementMaxOperations = 32768;
+constexpr std::size_t kPlacementOperationsPerEntity = 4;
+constexpr std::chrono::milliseconds kPlacementFrameBudget{4};
+}
+
+struct SceneDocumentManager::StagedOpen
+{
+    StagedOpen(AssetManager& assets, const std::filesystem::path& assetRoot)
+        : Resolver(assets, assetRoot, Scene::AssetManagerSceneResolver::UnknownFile::Register) {}
+
+    Scene::AssetManagerSceneResolver Resolver;
+    Scene::SceneDocument Document;
+    std::filesystem::path DocumentPath;
+    SceneLoadTracker::Category Category;
+    SceneLoadTracker::Gate Gate;
+    std::unique_ptr<Scene::StagedSceneActivation> Activation;
+    std::size_t Processed = 0;
+    std::size_t Total = 0;
+    std::chrono::steady_clock::time_point Start;
+    std::chrono::steady_clock::duration CpuTime{};
+    bool OpenAsDirty = false;
+};
+
+SceneDocumentManager::SceneDocumentManager() = default;
+
 SceneDocumentManager::~SceneDocumentManager()
 {
     Unsubscribe();
@@ -46,6 +75,8 @@ SceneDocumentManager::~SceneDocumentManager()
 
 void SceneDocumentManager::SetWorld(ECS::World* world)
 {
+    if (m_World != world)
+        CancelSceneBuild();
     m_World = world;
 }
 
@@ -351,9 +382,10 @@ bool SceneDocumentManager::OpenSceneFromFile(const std::filesystem::path& conten
     Scene::EnsureTerrainSceneSchemasRegistered();
     Scene::EnsureTerrainGrassSceneSchemasRegistered();
 
-    auto& am = EngineCore::GetInstance().GetAssetManager();
-    Scene::AssetManagerSceneResolver resolver(am, EngineCore::GetInstance().GetResolvedAssetRoot(),
-                                              Scene::AssetManagerSceneResolver::UnknownFile::Register);
+    auto& engine = EngineCore::GetInstance();
+    auto& am = engine.GetAssetManager();
+    auto open = std::make_unique<StagedOpen>(am, engine.GetResolvedAssetRoot());
+    auto& resolver = open->Resolver;
     const Scene::SceneReadOptions readOptions{.AssetResolver = &resolver,
                                               .AssetRootOverride = resolver.GetAssetRoot(),
                                               .ProjectRoot = EngineCore::GetInstance().GetWorkspaceRoot()};
@@ -362,8 +394,8 @@ bool SceneDocumentManager::OpenSceneFromFile(const std::filesystem::path& conten
     const auto tLoad0 = std::chrono::steady_clock::now();
     Editor::HangWatchdogPhase watchdogPhase("SceneLoad.ParseInstantiate");
     const Scene::SceneInstantiateOptions instantiateOptions{.ClearWorldFirst = true, .EmbedMaterializer = &embedMat};
-    const Scene::SceneReadResult read = preparation ? Scene::CompleteSceneDocumentRead(*preparation, readOptions)
-                                                    : Scene::ReadSceneDocument(contentPath, readOptions);
+    Scene::SceneReadResult read = preparation ? Scene::CompleteSceneDocumentRead(*preparation, readOptions)
+                                              : Scene::ReadSceneDocument(contentPath, readOptions);
     if (!read)
     {
         // The read checks every file before the world is touched, so the outgoing
@@ -372,9 +404,45 @@ bool SceneDocumentManager::OpenSceneFromFile(const std::filesystem::path& conten
         return false;
     }
 
-    // Everything scoped to the outgoing scene dies here, before InstantiateSceneDocument
-    // reaches World::Clear.
+    const auto flatCount = read.Document.FlatEntityCount();
+    if (flatCount && *flatCount > ECS::kEntityIndexMask + std::size_t{1})
+    {
+        RecordLoadFailure(documentPath, contentPath, {contentPath, 0, "The scene exceeds the world's entity capacity"});
+        return false;
+    }
+
     ReleaseSceneScopedState(rs);
+    if (flatCount && *flatCount >= kStagedOpenThreshold)
+    {
+        open->Activation = Scene::BeginStagedSceneReplacement(*m_World, read.Document);
+        if (!open->Activation)
+        {
+            RecordLoadFailure(documentPath, contentPath, Scene::GetLastSceneIOError());
+            return false;
+        }
+        open->Document = std::move(read.Document);
+        open->DocumentPath = documentPath;
+        open->OpenAsDirty = openAsDirty;
+        open->Total = *flatCount * kPlacementOperationsPerEntity;
+        open->Start = std::chrono::steady_clock::now();
+        open->Category = engine.GetSceneLoadTracker().RegisterCategory(
+            {.Id = "editor.scene-placement", .Label = "Building the scene", .Unit = SceneLoadTracker::CostUnit::Items});
+        open->Gate = open->Category.RegisterGate([session = open.get()] {
+            return SceneLoadTracker::GateReport{SceneLoadTracker::GateState::Waiting, "Placing scene entities",
+                                                session->Total - std::min(session->Processed, session->Total)};
+        });
+        m_LastLoadFailure.reset();
+        m_LastLoadDegraded.reset();
+        m_PartialLoadDocument.reset();
+        m_ScenePath.reset();
+        m_DisplaySceneName = documentPath.filename().string();
+        m_PendingHierarchyUiFromLoad.reset();
+        m_PendingEditorCameraFromLoad.reset();
+        m_StagedOpen = std::move(open);
+        MarkClean();
+        return true;
+    }
+
     Scene::SceneInstantiateResult instantiated = Scene::InstantiateSceneDocument(*m_World, read.Document, instantiateOptions);
     const double loadMs = std::chrono::duration<double, std::milli>(
                               std::chrono::steady_clock::now() - tLoad0)
@@ -402,16 +470,31 @@ bool SceneDocumentManager::OpenSceneFromFile(const std::filesystem::path& conten
         return false;
     }
 
+    Logger::Log::Info("SceneDocument: loaded file '{}' in {:.0f}ms main thread "
+                      "({}read {:.1f} / parse {:.1f} / validate {:.1f} / sources {:.1f} / clear {:.1f} / "
+                      "instantiate {:.1f} ms)",
+                      documentPath.string(), loadMs, preparation ? "worker " : "", read.Timings.ReadMs, read.Timings.ParseMs,
+                      read.Timings.ValidateMs, read.Timings.SourcesMs, instantiated.Timings.ClearMs,
+                      instantiated.Timings.InstantiateMs);
+    BeginSceneResolve(documentPath, read.Document, openAsDirty, std::move(instantiated.Degradation));
+    return true;
+}
+
+void SceneDocumentManager::BeginSceneResolve(const std::filesystem::path& documentPath,
+                                             const Scene::SceneDocument& document, bool openAsDirty,
+                                             Scene::SceneDegradation degradation)
+{
+    auto* rs = EngineCore::GetInstance().GetRenderServices();
     m_LastLoadFailure.reset();
     m_PartialLoadDocument.reset();
     m_ScenePath = documentPath;
     m_DisplaySceneName = documentPath.filename().string();
     // After the display name, which this may decorate.
-    RecordLoadDegradation(documentPath, std::move(instantiated.Degradation));
+    RecordLoadDegradation(documentPath, std::move(degradation));
     m_ZoneStagingLedger = {};
 
-    m_PendingHierarchyUiFromLoad = SceneHierarchyUiFromFile{read.Document.HierarchyUi};
-    m_PendingEditorCameraFromLoad = SceneEditorCameraFromFile{read.Document.EditorCamera};
+    m_PendingHierarchyUiFromLoad = SceneHierarchyUiFromFile{document.HierarchyUi};
+    m_PendingEditorCameraFromLoad = SceneEditorCameraFromFile{document.EditorCamera};
 
     // The scene FILE is loaded (all entities exist); the per-entity GPU mesh/
     // material resolve is the expensive part (~20s for a 21k-entity scene). Defer
@@ -431,28 +514,61 @@ bool SceneDocumentManager::OpenSceneFromFile(const std::filesystem::path& conten
         m_BuildPump.Begin(*m_World, *rs);
     }
 
-    Logger::Log::Info("SceneDocument: loaded file '{}' in {:.0f}ms main thread "
-                      "({}read {:.1f} / parse {:.1f} / validate {:.1f} / sources {:.1f} / clear {:.1f} / "
-                      "instantiate {:.1f} ms); resolving {} entities across frames",
-                      documentPath.string(), loadMs, preparation ? "worker " : "", read.Timings.ReadMs, read.Timings.ParseMs,
-                      read.Timings.ValidateMs, read.Timings.SourcesMs, instantiated.Timings.ClearMs,
-                      instantiated.Timings.InstantiateMs, m_BuildPump.TotalItems());
-
     // A scene with nothing to resolve (or a headless run with no renderer)
     // completes immediately — run the tail this frame instead of waiting a pump
     // tick, preserving the synchronous-open contract for those cases.
     if (!rs || m_BuildPump.IsComplete())
         FinishSceneBuild(rs);
+}
 
-    return true;
+void SceneDocumentManager::StepScenePlacement(std::chrono::microseconds budget)
+{
+    auto& open = *m_StagedOpen;
+    auto& activation = *open.Activation;
+    const auto start = std::chrono::steady_clock::now();
+    open.Processed += activation.Step(kPlacementMaxOperations, budget);
+    open.CpuTime += std::chrono::steady_clock::now() - start;
+    if (activation.Phase() == Scene::SceneActivationPhase::Ready)
+        activation.RequestPublish();
+    if (activation.Phase() == Scene::SceneActivationPhase::Failed)
+    {
+        auto failed = std::move(m_StagedOpen);
+        RecordLoadFailure(failed->DocumentPath, failed->Document.Path, activation.Error());
+    }
+    else if (activation.Phase() == Scene::SceneActivationPhase::Complete)
+    {
+        auto completed = std::move(m_StagedOpen);
+        m_World->ProcessCommands();
+        Logger::Log::Info("SceneDocument: placed '{}' across frames in {:.1f}s wall, {:.0f}ms main-thread CPU",
+                          completed->DocumentPath.string(),
+                          std::chrono::duration<double>(std::chrono::steady_clock::now() - completed->Start).count(),
+                          std::chrono::duration<double, std::milli>(completed->CpuTime).count());
+        BeginSceneResolve(completed->DocumentPath, completed->Document, completed->OpenAsDirty,
+                          activation.Degradation());
+
+        // The published scene no longer needs the parsed document or its placement table.
+        // Revoke the tracker registrations here while the session is still on the owner thread.
+        completed->Gate = {};
+        completed->Category = {};
+        EngineCore::GetInstance().GetJobSystem().Submit(
+            [retired = std::move(completed)]() mutable { retired.reset(); }, JobSystem::JobPriority::Background);
+    }
 }
 
 void SceneDocumentManager::PumpSceneBuild(std::chrono::milliseconds budget)
 {
-    if (!m_BuildActive)
+    if (!IsSceneBuildInProgress())
         return;
 
     auto* rs = EngineCore::GetInstance().GetRenderServices();
+    if (rs && rs->GetDevice() && rs->GetDevice()->GetDeviceHealth() != Rendering::DeviceHealth::Healthy)
+        return;
+    if (m_StagedOpen)
+    {
+        StepScenePlacement(std::min(budget, kPlacementFrameBudget));
+        return;
+    }
+
     if (!rs)
     {
         // Renderer vanished mid-build (device teardown): finish the bookkeeping
@@ -460,16 +576,6 @@ void SceneDocumentManager::PumpSceneBuild(std::chrono::milliseconds budget)
         FinishSceneBuild(nullptr);
         return;
     }
-
-    // The pump uploads GPU mesh/texture resources through persistently-mapped
-    // pools. An in-place device rebuild frees those pools (AwaitingReprovision)
-    // until the Q6 recovery re-provisions them, so stepping meanwhile is an
-    // upload-time use-after-free. Hold the build — don't step, don't finish —
-    // until the device is Healthy again; the render loop is suppressed while not
-    // Healthy too, so waiting costs no visible frames.
-    if (auto* device = rs->GetDevice();
-        device && device->GetDeviceHealth() != Rendering::DeviceHealth::Healthy)
-        return;
 
     const auto tStep = std::chrono::steady_clock::now();
     m_BuildPump.StepBudgeted(*m_World, *rs, budget);
@@ -482,24 +588,23 @@ void SceneDocumentManager::PumpSceneBuild(std::chrono::milliseconds budget)
 
 void SceneDocumentManager::DrainSceneBuild()
 {
+    if (!IsSceneBuildInProgress())
+        return;
+    auto* rs = EngineCore::GetInstance().GetRenderServices();
+    // The upload pools must exist before a scene build can run.
+    if (rs && rs->GetDevice() && rs->GetDevice()->GetDeviceHealth() != Rendering::DeviceHealth::Healthy)
+        return;
+
+    while (m_StagedOpen)
+        StepScenePlacement(kPlacementFrameBudget);
     if (!m_BuildActive)
         return;
 
-    auto* rs = EngineCore::GetInstance().GetRenderServices();
     if (!rs)
     {
         FinishSceneBuild(nullptr);
         return;
     }
-
-    // Same device-health gate as PumpSceneBuild: draining uploads through mapped
-    // pools, unsafe while AwaitingReprovision. If the device isn't Healthy we
-    // can't drain now — leave the build active; the caller proceeds against a
-    // still-partial world (rare device-lost-mid-load; the Q6 recovery re-resolves
-    // on the next Healthy tick).
-    if (auto* device = rs->GetDevice();
-        device && device->GetDeviceHealth() != Rendering::DeviceHealth::Healthy)
-        return;
 
     Editor::HangWatchdogPhase watchdogPhase("SceneBuild.DrainNow");
     const auto tDrain = std::chrono::steady_clock::now();
@@ -573,6 +678,7 @@ void SceneDocumentManager::CancelSceneBuild()
     // alias a freshly-seeded entity (an ABA the generational IsValid check cannot
     // catch). All swap sites (OpenSceneFromFile, LoadSceneAdditive, NewSceneUntitled)
     // call this first.
+    m_StagedOpen.reset();
     m_BuildPump.Reset();
     m_BuildActive = false;
     m_BuildDocumentPath.reset();
@@ -617,6 +723,12 @@ void SceneDocumentManager::ReleaseSceneScopedState(Engine::Renderer::RenderServi
 
 bool SceneDocumentManager::GetSceneBuildProgress(uint64_t& outProcessed, uint64_t& outTotal) const
 {
+    if (m_StagedOpen)
+    {
+        outProcessed = std::min(m_StagedOpen->Processed, m_StagedOpen->Total);
+        outTotal = m_StagedOpen->Total;
+        return true;
+    }
     if (!m_BuildActive)
         return false;
     outProcessed = static_cast<uint64_t>(m_BuildPump.ProcessedItems());
@@ -859,6 +971,8 @@ std::string SceneDocumentManager::DescribeSaveRefusal(const std::filesystem::pat
     // over the authored one — that write has no confirmed form.
     if (IsSaveBlockedByPlayMode())
         return kSaveBlockedDuringPlayMessage;
+    if (m_StagedOpen)
+        return "Wait for the scene to finish loading before saving.";
     if (WouldRefuseDegradedOverwrite(targetPath, policy))
         return DescribeDegradedRefusal(targetPath);
     return {};

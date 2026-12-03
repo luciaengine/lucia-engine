@@ -123,7 +123,7 @@ bool ShadowMapRenderFeature::SameFitInputs(const ViewCascadeFitInputs& a,
     if (!SameFloats(settingsA, settingsB, 4) || !SameFloats(configA, configB, 4))
         return false;
     if (!SameVector(a.LightDirection, b.LightDirection) ||
-        a.LightCascadeCount != b.LightCascadeCount || a.NumCascades != b.NumCascades ||
+        a.DistantClipmaps != b.DistantClipmaps || a.LightCascadeCount != b.LightCascadeCount || a.NumCascades != b.NumCascades ||
         a.Projection != b.Projection || a.Resolution != b.Resolution ||
         a.HasSceneBounds != b.HasSceneBounds || a.HasPackedForest != b.HasPackedForest)
         return false;
@@ -150,7 +150,8 @@ ShadowMapRenderFeature::ViewCascadeFitInputs ShadowMapRenderFeature::GatherFitIn
                           ? DirectionalShadowSettings{world.MaxShadowDistance, world.SplitLambda,
                                                       world.DepthBias, world.NormalBias}
                           : authored;
-    inputs.Settings.FitDistanceToScene = authored.FitDistanceToScene;
+    inputs.DistantClipmaps = world.HasOverride && world.Mode == Components::DirectionalShadowMode::DistantClipmaps;
+    inputs.Settings.FitDistanceToScene = authored.FitDistanceToScene && !inputs.DistantClipmaps;
     inputs.DistanceFadeFraction = world.DistanceFadeFraction;
     inputs.NumCascades = m_Config.NumCascades;
     inputs.Projection = m_Config.Projection;
@@ -260,7 +261,8 @@ const CascadeFrameData& ShadowMapRenderFeature::RefitView(RenderServices& rs, Re
         record.ForestReceiverRange = {};
     CascadeFrameData frame = ComputeCascades(
         camera, nearPlane, farPlane, inputs.LightDirection, depth,
-        viewId, inputs.HasSceneBounds ? &inputs.SceneBounds : nullptr, receivers);
+        viewId, inputs.HasSceneBounds ? &inputs.SceneBounds : nullptr, receivers,
+        inputs.DistantClipmaps ? inputs.LightCascadeCount : 0);
     frame.NumCascades = std::min(frame.NumCascades, inputs.LightCascadeCount);
     // Penumbra comes from the light's own angular size — the same light this
     // fit was built for, so the penumbra cannot disagree with the geometry it

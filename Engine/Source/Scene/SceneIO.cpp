@@ -3340,12 +3340,33 @@ std::optional<std::string> SerializePreparedScene(const PreparedScene& prepared)
     return out.str();
 }
 
+static bool IsFlatActivationDocument(const SceneDoc& document)
+{
+    return !document.isPrefab && document.prefabInstances.empty() && document.subscenes.empty() &&
+           document.embeds.empty();
+}
+
+std::optional<std::size_t> SceneDocument::FlatEntityCount() const
+{
+    if (!Files || !IsFlatActivationDocument(Files->Scene))
+        return std::nullopt;
+    return Files->Scene.entities.size();
+}
+
+namespace
+{
+struct StagedSceneReplacementInProgress
+{
+};
+}
+
 struct StagedSceneActivation::Impl
 {
     ECS::World& World;
     const uint64_t WorldId;
     const uint64_t ResetGeneration;
-    std::shared_ptr<const PreparedScene> Prepared;
+    std::shared_ptr<const SceneDoc> Document;
+    std::filesystem::path Source;
     SceneReadContext Context;
     Instantiated Entities;
     SceneDegradation Degradation;
@@ -3354,19 +3375,19 @@ struct StagedSceneActivation::Impl
     std::size_t Cursor = 0;
     bool InStep = false;
     bool Failed = false;
+    bool ReplacesWorld = false;
 
-    Impl(ECS::World& world, std::shared_ptr<const PreparedScene> prepared,
-         const SceneActivationOptions& options)
+    Impl(ECS::World& world, std::shared_ptr<const SceneDoc> document, std::filesystem::path source,
+         const SceneReadOptions& readOptions, bool replacesWorld)
         : World(world), WorldId(world.GetWorldId()),
-          ResetGeneration(world.GetLifecycleResetGeneration()), Prepared(std::move(prepared))
+          ResetGeneration(world.GetLifecycleResetGeneration()), Document(std::move(document)),
+          Source(std::move(source)), ReplacesWorld(replacesWorld)
     {
-        SceneLoadOptions loadOptions{};
-        loadOptions.Read.AssetResolver = options.assetResolver;
-        loadOptions.Read.AssetRootOverride = options.assetRootOverride;
-        Context = MakeDocumentLoadContext(world, Prepared->Source, Prepared->Document, loadOptions);
+        Context = MakeDocumentLoadContext(world, Source, *Document, SceneLoadOptions{readOptions});
         Context.EntityIdMap = &Entities.idToEntity;
-        Context.EntityIdPrefix = "import_" + std::to_string(++g_AdditiveImportCounter) + ".";
-        const auto count = Prepared->Document.entities.size();
+        if (!ReplacesWorld)
+            Context.EntityIdPrefix = "import_" + std::to_string(++g_AdditiveImportCounter) + ".";
+        const auto count = Document->entities.size();
         Entities.created.reserve(count);
         Entities.idToEntity.reserve(count);
         if (count == 0)
@@ -3378,15 +3399,22 @@ struct StagedSceneActivation::Impl
         if (World.GetWorldId() == WorldId &&
             World.GetLifecycleResetGeneration() == ResetGeneration)
             return true;
-        Error = {Prepared->Source, 0, "World reset invalidated staged scene activation", false};
+        Error = {Source, 0, "World reset invalidated staged scene activation", ReplacesWorld};
         Failed = true;
         Phase = SceneActivationPhase::Failed;
         return false; // Handles can alias a new scene after Clear; NEVER destroy them.
     }
 
+    void ReleaseReplacementMarker()
+    {
+        if (ReplacesWorld && World.GetLifecycleResetGeneration() == ResetGeneration &&
+            World.HasSingleton<StagedSceneReplacementInProgress>())
+            World.RemoveSingleton<StagedSceneReplacementInProgress>();
+    }
+
     void Fail(const char* message)
     {
-        Error = {Prepared->Source, 0, message, false};
+        Error = {Source, 0, message, ReplacesWorld};
         Failed = true;
         Phase = SceneActivationPhase::Cancelling;
         Cursor = Entities.created.size();
@@ -3396,7 +3424,7 @@ struct StagedSceneActivation::Impl
     {
         if (!CheckWorld())
             return false;
-        const auto& doc = Prepared->Document;
+        const auto& doc = *Document;
         if (Phase == SceneActivationPhase::Cancelling)
         {
             if (Cursor == 0)
@@ -3416,7 +3444,7 @@ struct StagedSceneActivation::Impl
             const auto handle = World.CreateEntity();
             if (!handle.IsValid())
             {
-                Fail("Failed to create staged entity");
+                Fail("The scene exceeds the world's entity capacity");
                 return false;
             }
             Entities.created.push_back(handle);
@@ -3443,8 +3471,11 @@ struct StagedSceneActivation::Impl
             // Construction visibility is independent of authored Disabled state.
             // Keep the barrier present throughout schema callbacks as well.
             const auto& entity = doc.entities[Cursor];
-            ApplyEntityComponents(World, Context, Prepared->Source, handle, entity,
-                                  Context.EntityIdPrefix + entity.id, {}, &Degradation);
+            const std::string fullId = Context.EntityIdPrefix + entity.id;
+            if (ReplacesWorld)
+                World.AddComponentImmediate(handle, MakeTag(fullId));
+            ApplyEntityComponents(World, Context, Source, handle, entity, fullId,
+                                  ReplacesWorld ? std::string_view(fullId) : std::string_view{}, &Degradation);
             if (!CheckWorld())
                 return false;
             if (!World.IsValid(handle) || !World.HasComponent<ECS::PendingActivation>(handle))
@@ -3500,6 +3531,7 @@ StagedSceneActivation::~StagedSceneActivation()
     RequestCancel();
     while (m_Impl->Phase == SceneActivationPhase::Cancelling)
         m_Impl->ProcessOne();
+    m_Impl->ReleaseReplacementMarker();
 }
 SceneActivationPhase StagedSceneActivation::Phase() const { return m_Impl->Phase; }
 std::span<const ECS::EntityHandle> StagedSceneActivation::CreatedEntities() const { return m_Impl->Entities.created; }
@@ -3524,6 +3556,9 @@ std::size_t StagedSceneActivation::Step(std::size_t maxOperations, std::chrono::
             break;
         ++processed;
     } while (processed < maxOperations && std::chrono::steady_clock::now() - start < budget);
+    if (m_Impl->Phase == SceneActivationPhase::Complete || m_Impl->Phase == SceneActivationPhase::Cancelled ||
+        m_Impl->Phase == SceneActivationPhase::Failed)
+        m_Impl->ReleaseReplacementMarker();
     return processed;
 }
 
@@ -3534,6 +3569,8 @@ bool StagedSceneActivation::RequestPublish()
     m_Impl->Cursor = 0;
     m_Impl->Phase = m_Impl->Entities.created.empty() ? SceneActivationPhase::Complete
                                                    : SceneActivationPhase::Publishing;
+    if (m_Impl->Phase == SceneActivationPhase::Complete)
+        m_Impl->ReleaseReplacementMarker();
     return true;
 }
 
@@ -3545,6 +3582,8 @@ void StagedSceneActivation::RequestCancel()
         return;
     m_Impl->Cursor = m_Impl->Entities.created.size();
     m_Impl->Phase = m_Impl->Cursor ? SceneActivationPhase::Cancelling : SceneActivationPhase::Cancelled;
+    if (m_Impl->Phase == SceneActivationPhase::Cancelled)
+        m_Impl->ReleaseReplacementMarker();
 }
 
 std::unique_ptr<StagedSceneActivation> BeginStagedSceneActivation(
@@ -3557,14 +3596,51 @@ std::unique_ptr<StagedSceneActivation> BeginStagedSceneActivation(
         return nullptr;
     }
     const auto& doc = prepared->Document;
-    if (doc.isPrefab || !doc.prefabInstances.empty() || !doc.subscenes.empty() || !doc.embeds.empty())
+    if (!IsFlatActivationDocument(doc))
     {
         SetError(prepared->Source, 0, "Staged activation requires a flat scene without prefab, subscene or embed work");
         return nullptr;
     }
+    constexpr std::size_t kMaxEntities = ECS::kEntityIndexMask + std::size_t{1};
+    if (doc.entities.size() > kMaxEntities - world.GetEntityCount())
+    {
+        SetError(prepared->Source, 0, "The scene exceeds the world's remaining entity capacity");
+        return nullptr;
+    }
     EnsureBuiltInSchemasRegistered();
+    const SceneReadOptions readOptions{.AssetResolver = options.assetResolver,
+                                       .AssetRootOverride = options.assetRootOverride};
     return std::unique_ptr<StagedSceneActivation>(new StagedSceneActivation(
-        std::make_unique<StagedSceneActivation::Impl>(world, std::move(prepared), options)));
+        std::make_unique<StagedSceneActivation::Impl>(world, std::shared_ptr<const SceneDoc>(prepared, &doc),
+                                                      prepared->Source, readOptions, false)));
+}
+
+std::unique_ptr<StagedSceneActivation> BeginStagedSceneReplacement(ECS::World& world, const SceneDocument& document)
+{
+    s_PreparedSceneError = {};
+    const auto count = document.FlatEntityCount();
+    if (!count || *count > ECS::kEntityIndexMask + std::size_t{1})
+    {
+        SetError(document.Path, 0, count ? "The scene exceeds the world's entity capacity"
+                                        : "Staged replacement requires a flat scene document");
+        return nullptr;
+    }
+
+    EnsureBuiltInSchemasRegistered();
+    const auto& doc = document.Files->Scene;
+    world.Clear();
+    if (doc.simulationTick)
+        world.GetSimulationClock().Restore(*doc.simulationTick);
+    auto activation = std::unique_ptr<StagedSceneActivation>(new StagedSceneActivation(
+        std::make_unique<StagedSceneActivation::Impl>(world, std::shared_ptr<const SceneDoc>(document.Files, &doc),
+                                                      document.Path, document.Files->ReadOptions, true)));
+    world.SetSingleton(StagedSceneReplacementInProgress{});
+    return activation;
+}
+
+bool IsStagedSceneReplacementInProgress(const ECS::World& world)
+{
+    return world.HasSingleton<StagedSceneReplacementInProgress>();
 }
 
 // The state of one ReadSceneDocument call while it reads the sources that the scene names.

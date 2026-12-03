@@ -27,6 +27,7 @@ void UpdateMirrorCaptureView(RenderServices& services, const ViewDesc& mainView,
             ViewPurpose::UtilityCapture, ViewParticipation::OnDemand);
         services.Views().SetViewActiveRenderPipeline(capture.View, false);
         services.Views().SetViewWorldPassFlipY(capture.View, true);
+        services.Views().PerView(capture.View).SchedulesOwnWorldBucketer = true;
     }
     services.Views().SetViewWorldId(capture.View, world);
     services.Views().SetViewRenderLayerMask(capture.View, layers);

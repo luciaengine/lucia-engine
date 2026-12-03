@@ -98,6 +98,9 @@ class MetalIndirectCountResources
     MTL::IndirectCommandBuffer* CreateCommandPage(uint32_t commandCapacity);
     MTL::Buffer* CreateUploadPage(size_t bytes);
 
+    // Publish new pages before a command buffer using them is submitted.
+    void CommitResidency();
+
   private:
     void MakeResident(const MTL::Allocation* allocation);
 
@@ -108,6 +111,7 @@ class MetalIndirectCountResources
     std::vector<MTL::CommandQueue*> m_Queues;                           // not owned
 
     std::mutex m_Mutex;
+    bool m_ResidencyDirty = false;
     std::vector<std::unique_ptr<MetalIndirectCommandArena>> m_Arenas;
     std::vector<MetalIndirectCommandArena*> m_FreeArenas;
 };

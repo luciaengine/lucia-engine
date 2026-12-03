@@ -2920,11 +2920,10 @@ bool DDGIProbeFeature::TickHardwareLane(Rendering::RenderGraph::RGFrame& frame, 
         }
         doTlasBuild = !m_TlasContentValid || refreshHash != m_BuiltInstanceHash || !skinned.Builds.empty();
 
-        if (doTlasBuild && refreshHash != m_BuiltInstanceHash)
+        // A moving caster can rebuild the trace scene every frame. Dump instances only on request.
+        static const bool traceInstances = Platform::EnvironmentSwitchEnabled("GE_DDGI_TRACE_INSTANCES", false);
+        if (traceInstances && doTlasBuild && refreshHash != m_BuiltInstanceHash)
         {
-            // What the trace actually sees, once per content change: a probe
-            // ray that leaks through a wall is far more often a wall that is
-            // not in this list than a weighting fault.
             Logger::Log::Info("DDGI: trace scene rebuilt with {} of {} instances", instanceCount,
                               instances.size());
             for (const Rendering::TlasInstanceData& d : instanceScratch)

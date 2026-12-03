@@ -43,8 +43,8 @@ bool PlayerBenchmark::Advance(ECS::World& world, Rendering::RenderGraph::RGFrame
 {
     if (m_Phase == Phase::Done)
         return true;
-    if (UsesTimingPath() && m_LastAdvance && !previousFrameSubmitted)
-        return FailRoute("the previous frame was not submitted", frame);
+    if (m_LastAdvance && !previousFrameSubmitted)
+        return FailRun("the previous frame was not submitted", frame);
 
     const auto now = std::chrono::steady_clock::now();
     const std::optional<double> frameMs =
@@ -57,12 +57,13 @@ bool PlayerBenchmark::Advance(ECS::World& world, Rendering::RenderGraph::RGFrame
         RecordTimingFrame(*frameMs, device);
     else if (m_Phase == Phase::Profiled && frame)
         RecordProfiledFrame(*frame);
-    ++m_PhaseFrames;
+    if (frameMs)
+        ++m_PhaseFrames;
 
     switch (m_Phase)
     {
         case Phase::Warmup:
-            if (m_PhaseFrames > m_Plan.WarmupFrames)
+            if (m_PhaseFrames >= m_Plan.WarmupFrames)
                 EnterPhase(Phase::Timing, frame);
             break;
         case Phase::Timing:
@@ -79,7 +80,7 @@ bool PlayerBenchmark::Advance(ECS::World& world, Rendering::RenderGraph::RGFrame
                 if (frame)
                     frame->SetProfilingEnabled(false);
                 if (++m_PoseIndex < m_Plan.Poses.size())
-                    EnterPhase(Phase::Warmup, frame);
+                    EnterPhase(m_Plan.WarmupFrames == 0 ? Phase::Timing : Phase::Warmup, frame);
                 else
                     EnterPhase(Phase::Done, frame);
             }
@@ -93,14 +94,14 @@ bool PlayerBenchmark::Advance(ECS::World& world, Rendering::RenderGraph::RGFrame
         WriteResult();
         return true;
     }
-    if (!ApplyPose(world) && UsesTimingPath())
-        return FailRoute("the scene needs an active root camera with a Transform", frame);
+    if (!ApplyPose(world))
+        return FailRun("the scene needs an active root camera with a Transform", frame);
     return false;
 }
 
-bool PlayerBenchmark::FailRoute(const char* reason, Rendering::RenderGraph::RGFrame* frame)
+bool PlayerBenchmark::FailRun(const char* reason, Rendering::RenderGraph::RGFrame* frame)
 {
-    Logger::Log::Error("PlayerBenchmark: timingPath stopped because {}.", reason);
+    Logger::Log::Error("PlayerBenchmark: stopped because {}.", reason);
     if (frame)
         frame->SetProfilingEnabled(false);
     EnterPhase(Phase::Done, frame);
@@ -126,12 +127,9 @@ bool PlayerBenchmark::ApplyPose(ECS::World& world) const
     const std::optional<Engine::Renderer::Camera> camera = Engine::Renderer::FindActiveCamera(world);
     if (!camera)
         return false;
-    if (!m_Plan.TimingPath.empty())
-    {
-        if (const auto* parent = world.GetComponent<Components::Parent>(camera->entity);
-            parent && parent->Entity.IsValid())
-            return false;
-    }
+    if (const auto* parent = world.GetComponent<Components::Parent>(camera->entity);
+        parent && parent->Entity.IsValid())
+        return false;
     auto* transform = world.GetComponentForWrite<Components::Transform>(camera->entity);
     if (!transform)
         return false;

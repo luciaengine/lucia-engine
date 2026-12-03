@@ -139,6 +139,7 @@ std::unique_ptr<Metal4Recording> Metal4CommandList::Detach()
     m_IndirectCount.FinishCommandBuffer(m_Recording->CompletionHandlers);
     if (m_UploadArena != nullptr)
     {
+        m_UploadPool->CommitResidency();
         // The pool outlives a device shutdown that races the recording's completion.
         std::shared_ptr<MetalIndirectCountResources> pool = m_UploadPool;
         MetalIndirectCommandArena* arena = m_UploadArena;

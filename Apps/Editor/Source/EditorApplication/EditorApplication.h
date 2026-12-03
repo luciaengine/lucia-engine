@@ -293,6 +293,11 @@ class EditorApplication : public Application
         PendingHdrOutputUpdate pendingHdrOutput{};
         std::chrono::steady_clock::time_point lastWindowMoveAt{};
         uint32_t skipRenderFramesAfterHdrSwitch = 0;
+        std::chrono::steady_clock::time_point nextSceneRefresh{};
+        std::chrono::steady_clock::time_point panelInputUntil{};
+        Mathematics::Vector2 lastPanelPointer{-1.0f, -1.0f};
+        Mathematics::Vector2 lastPanelScroll{};
+        bool allowSceneSnapshot = false;
         double backgroundUiUpdateAccumulator = 0.0;
         // This window's render-graph frame stream: its frame, upload ring and
         // pools. Pools are per-window because RGFrame::Execute ticks pool aging

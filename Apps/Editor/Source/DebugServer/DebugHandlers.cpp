@@ -203,6 +203,7 @@
 #include "UndoRedo/GenericEditUndo.h"
 #include "UndoRedo/Spline/SplineUndoHelpers.h"
 #include "UndoRedo/UndoRedoService.h"
+#include "Types/Base64.h"
 #include "Types/FlatMap.h"
 #include "Types/FormatNumber.h"
 #include "Types/PathUtils.h"
@@ -1146,31 +1147,6 @@ static std::vector<uint8_t> CropRGBA8(
     return out;
 }
 
-// Base64 encoder for binary data (used by take_screenshot to return pixel data).
-static std::string Base64Encode(const uint8_t* data, size_t length)
-{
-    static constexpr char kTable[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-    std::string result;
-    result.reserve(((length + 2) / 3) * 4);
-
-    for (size_t i = 0; i < length; i += 3)
-    {
-        uint32_t n = static_cast<uint32_t>(data[i]) << 16;
-        if (i + 1 < length)
-            n |= static_cast<uint32_t>(data[i + 1]) << 8;
-        if (i + 2 < length)
-            n |= static_cast<uint32_t>(data[i + 2]);
-
-        result.push_back(kTable[(n >> 18) & 0x3F]);
-        result.push_back(kTable[(n >> 12) & 0x3F]);
-        result.push_back((i + 1 < length) ? kTable[(n >> 6) & 0x3F] : '=');
-        result.push_back((i + 2 < length) ? kTable[n & 0x3F] : '=');
-    }
-    return result;
-}
-
 // ---------------------------------------------------------------------------
 // capture_resource support
 // ---------------------------------------------------------------------------
@@ -1915,6 +1891,7 @@ const char* RgAccessName(RG::RGAccess a)
     case RG::RGAccess::SampledCompute:  return "SampledCompute";
     case RG::RGAccess::SampledVertex:   return "SampledVertex";
     case RG::RGAccess::UniformRead:     return "Uniform";
+    case RG::RGAccess::MeshStorageRead: return "MeshStorageRead";
     case RG::RGAccess::StorageRead:     return "StorageRead";
     case RG::RGAccess::IndirectRead:    return "Indirect";
     case RG::RGAccess::IndexRead:       return "Index";

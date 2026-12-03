@@ -793,7 +793,11 @@ bool SceneViewController::UpdatePresentedSnapshotRG(Rendering::RenderGraph::RGFr
 {
     auto* device = m_RenderServices ? m_RenderServices->GetDevice() : nullptr;
     const std::string name = "Editor.SceneView.PresentationSnapshot." + std::to_string(m_ViewId);
-    return device && m_PresentationSnapshot.Update(frame, *device, source, sourceSpace, name.c_str());
+    if (!device || !m_PresentationSnapshot.Update(frame, *device, source, sourceSpace, name.c_str()))
+        return false;
+    m_PresentedWorld = GetWorld().GetWorldId();
+    m_PresentedGeneration = GetWorld().GetLifecycleResetGeneration();
+    return true;
 }
 
 void SceneViewController::SetFixedViewOrientation(FixedViewOrientation orientation)
@@ -3920,11 +3924,11 @@ void SceneViewController::SchedulePipelinePreWarm()
 
 bool SceneViewController::DeclareTargetsRG(Rendering::RenderGraph::RGFrame& frame, uint32_t width,
                                             uint32_t height, uint64_t windowId,
-                                            Engine::Renderer::Pipeline::ViewTargetsRG& outTargets)
+                                            Engine::Renderer::Pipeline::ViewTargetsRG& outTargets, bool allowSnapshot)
 {
     GE_CPU_PROFILE_SCOPE("SceneView.DeclareTargetsRG");
     outTargets = {};
-    m_WaitingForExtractionRG = false;
+    m_UsesPresentedSnapshot = false;
 
     Engine::Renderer::RenderServices* rs = m_RenderServices;
     if (!rs || !rs->GetDevice())
@@ -3961,6 +3965,16 @@ bool SceneViewController::DeclareTargetsRG(Rendering::RenderGraph::RGFrame& fram
         m_LastW = w;
         m_LastH = h;
         ApplyPixelPerfectIfActive();
+    }
+    if (allowSnapshot && !m_RequestPreview && !m_PreviewTargetsBound &&
+        m_PreviewPendingSerial <= m_PreviewLastSubmittedSerial &&
+        m_PresentedWorld == GetWorld().GetWorldId() && m_PresentedGeneration == GetWorld().GetLifecycleResetGeneration() &&
+        GetLastPresentedWidth() == w && GetLastPresentedHeight() == h &&
+        GetLastPresentedTexture(*rs->GetDevice()).IsValid() && rs->Views().IsViewExtractionCurrent(m_ViewId))
+    {
+        rs->Views().RequestViewFrame(m_ViewId);
+        m_UsesPresentedSnapshot = true;
+        return true;
     }
     SchedulePipelinePreWarm();
 
@@ -4228,7 +4242,7 @@ bool SceneViewController::DeclareTargetsRG(Rendering::RenderGraph::RGFrame& fram
         // A hidden Scene View can be activated after extraction has already
         // run. Preserve its last complete image until the request feeds the
         // next frame instead of replacing it with a sky-only render.
-        m_WaitingForExtractionRG = true;
+        m_UsesPresentedSnapshot = true;
         return true;
     }
 

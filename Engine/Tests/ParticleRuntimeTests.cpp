@@ -34,6 +34,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -545,9 +546,7 @@ TEST(ParticleRuntime, TheDefaultNoiseDiffersBetweenEmitterSeeds)
     EXPECT_GT(widest, 0.35f) << "eight seeds pushed their first particle within " << widest << " radians of each other";
 }
 
-// A scroll each particle picks for itself wraps the analytic field's clock in float, from a clock split once
-// per tick; one every particle shares is wrapped once per tick in double. The two agree across the
-// field's period boundaries: a range of one value moves a cloud exactly as the constant does.
+// Across field periods, a flat per-particle curve moves the cloud like a constant scroll speed.
 TEST(ParticleRuntime, APerParticleScrollWrapsTheFieldClockAsASharedOneDoes)
 {
     constexpr uint32 kCloud = 64;
@@ -567,7 +566,7 @@ TEST(ParticleRuntime, APerParticleScrollWrapsTheFieldClockAsASharedOneDoes)
     ParticleRuntime shared;
     shared.Bind(cloud(ParticleValue{kScroll}), kCloud);
     ParticleRuntime perParticle;
-    perParticle.Bind(cloud(ParticleValue{kScroll, kScroll}), kCloud);
+    perParticle.Bind(cloud(ParticleValue::MakeCurve({{0, kScroll}, {1, kScroll}})), kCloud);
     float widest = 0.0f;
     Vector3 start{};
     for (int tick = 0; tick < kTicks; ++tick)
@@ -2281,3 +2280,215 @@ TEST(ParticleChannelsDeathTest, ReadingAChannelNoProcessorDeclaredStopsAtTheRead
     ASSERT_DEATH(RunTheUndeclaredReader(), "read a channel no processor of its stack declared");
 }
 #endif
+
+TEST(ParticleRuntime, BatchedNormalizedRampsMatchAuthoredCurvesAtAndBeyondTheirKeys)
+{
+    const std::array<float, 5> inputs{-1.0f, 0.0f, 0.25f, 1.0f, 2.0f};
+    const std::array<uint32, 5> indices{0, 1, 2, 3, 4};
+    ParticleChannels channels;
+    channels.Configure(0, indices.size());
+    ParticleScratch scratch;
+    scratch.Configure(indices.size());
+    const ParticleEmitterFrame emitter{};
+    ParticleProcessorContext context{.Channels = channels, .Particles = indices, .Emitter = emitter, .Scratch = scratch};
+    const auto ramp = ParticleValue::MakeCurve({{0.0f, 1e10f}, {1.0f, 1.0f}});
+    const auto values = context.SampleValue(ramp, inputs, 1, 1);
+    for (size_t i = 0; i < inputs.size(); ++i)
+        EXPECT_EQ(values[i], EvaluateParticleValue(ramp, inputs[i], 0.0f));
+}
+
+TEST(ParticleInput, NormalizesAcrossTheFullFiniteRange)
+{
+    constexpr float kMax = std::numeric_limits<float>::max();
+    ParticleValueInput input;
+    input.Minimum = -kMax;
+    input.Maximum = kMax;
+    EXPECT_EQ(RemapParticleInput(input, 0), 0.5f);
+    EXPECT_EQ(RemapParticleInput(input, kMax), 1.0f);
+}
+
+TEST(ParticleInput, MirrorIsSymmetricNearZero)
+{
+    ParticleValueInput input;
+    input.Wrap = ParticleWrap::Mirror;
+    EXPECT_EQ(RemapParticleInput(input, -1e-8f), RemapParticleInput(input, 1e-8f));
+}
+
+TEST(ParticleInput, RepeatStaysBelowTheUpperEndpoint)
+{
+    ParticleValueInput input;
+    input.Wrap = ParticleWrap::Repeat;
+    EXPECT_EQ(RemapParticleInput(input, -1e-8f), std::nextafter(1.0f, 0.0f));
+}
+
+TEST(ParticleInput, BatchSamplesUseTheSameClampAndEmitterWrapAsScalarInputs)
+{
+    const std::array<uint32, 3> indices{2, 0, 1};
+    ParticleChannels channels;
+    channels.Configure(0, indices.size());
+    channels.Append(indices.size());
+    channels.Ages()[0] = -1.0f;
+    channels.Ages()[1] = 0.25f;
+    channels.Ages()[2] = 2.0f;
+    ParticleScratch scratch;
+    scratch.Configure(indices.size());
+    ParticleEmitterFrame emitter{};
+    emitter.Velocity = {3, 4, 0};
+    ParticleProcessorContext context{.Channels = channels, .Particles = indices, .Emitter = emitter, .Scratch = scratch};
+    ParticleValueInput input;
+    input.Driver = ParticleDriver::Age;
+    const auto ages = context.SampleInputs(input, true, 0);
+    for (size_t i = 0; i < indices.size(); ++i)
+        EXPECT_EQ(ages[i], RemapParticleInput(input, channels.Ages()[indices[i]]));
+    input.Driver = ParticleDriver::EmitterSpeed;
+    input.Maximum = 4;
+    input.Wrap = ParticleWrap::Repeat;
+    for (float value : context.SampleInputs(input, true, 0))
+        EXPECT_EQ(value, 0.25f);
+}
+
+TEST(ParticleInput, WrapsLargeDriversBeforeTheyLoseTheirFractionalCycle)
+{
+    ParticleValueInput input;
+    input.Minimum = 1;
+    input.Maximum = 4;
+    const float driver = std::ldexp(1.0f, 81);
+    input.Wrap = ParticleWrap::Repeat;
+    EXPECT_FLOAT_EQ(RemapParticleInput(input, driver), 1.0f / 3.0f);
+    input.Wrap = ParticleWrap::Mirror;
+    EXPECT_FLOAT_EQ(RemapParticleInput(input, driver), 1.0f / 3.0f);
+}
+
+TEST(ParticleRuntime, CollisionPlaneDirectionIsIndependentOfNormalMagnitude)
+{
+    auto document = EmptyStack(1.0f);
+    Append(document, Processor(ParticleEmitBurstProcessor(), ParticleEmitBurstParameters{.Count = 1}));
+    Append(document, Processor(ParticleCollisionProcessor(),
+                               ParticleCollisionParameters{.PlaneNormal = {0, 1e30f, 0}, .PlaneOffset = 2.0f}));
+    ParticleRuntime runtime;
+    runtime.Bind(Compile(document), 1);
+    AdvanceFrames(runtime, Input(), 3);
+    ASSERT_EQ(runtime.Count(), 1u);
+    EXPECT_GE(runtime.Channels().Positions()[0].y, 2.0f);
+}
+
+TEST(ParticleRuntime, BirthOffsetsRetainEmitterShearAtRestAndDuringMotion)
+{
+    auto document = EmptyStack(10.0f);
+    Append(document, Processor(ParticleEmitRateProcessor(), ParticleEmitRateParameters{.Rate = 60.0f}));
+    Append(document, Processor(ParticleShapeProcessor(),
+                               ParticleShapeParameters{.Radius = 0.0f, .Offset = {0, 1, 0}}));
+    ParticleRuntime runtime;
+    runtime.Bind(Compile(document), 16);
+    auto input = Input();
+    float transform[16] = {1, 0, 0, 0, 2, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    input.Transform = transform;
+    runtime.Advance(input, kFrame);
+    transform[4] = 4;
+    runtime.Advance(input, 2 * kFrame);
+    ASSERT_EQ(runtime.Count(), 3u);
+    EXPECT_FLOAT_EQ(runtime.Channels().Positions()[0].x, 2);
+    EXPECT_FLOAT_EQ(runtime.Channels().Positions()[1].x, 3);
+    EXPECT_FLOAT_EQ(runtime.Channels().Positions()[2].x, 4);
+}
+
+TEST(ParticleRuntime, ManualStepsMeasureEmitterVelocityForTheirOwnTick)
+{
+    auto document = EmptyStack(5.0f);
+    Append(document, Processor(ParticleEmitRateProcessor(), ParticleEmitRateParameters{.Rate = 60.0f}));
+    Append(document, Processor(ParticleVelocityConeProcessor(), ParticleVelocityConeParameters{
+        .Spread = 0, .Speed = 0, .InheritEmitterVelocity = 1}));
+    ParticleRuntime runtime;
+    runtime.Bind(Compile(document), 16);
+    auto input = Input();
+    float transform[16];
+    RotationAboutY(0, 0, transform);
+    input.Transform = transform;
+    runtime.Step(input);
+    transform[12] = 1;
+    runtime.Step(input);
+    runtime.Step(input);
+    ASSERT_EQ(runtime.Count(), 3u);
+    EXPECT_FLOAT_EQ(runtime.Channels().Velocities()[1].x, 60);
+    EXPECT_EQ(runtime.Channels().Velocities()[2].x, 0);
+    runtime.Advance(input, kFrame);
+    ASSERT_EQ(runtime.Count(), 4u);
+    EXPECT_EQ(runtime.Channels().Velocities()[3].x, 0);
+}
+
+TEST(ParticleRuntime, FastPerParticleNoiseScrollTracksTheEmitterClock)
+{
+    constexpr float kScroll = 1e12f;
+    const auto stack = [](ParticleValue scroll)
+    {
+        auto document = EmptyStack(10.0f);
+        Append(document, Processor(ParticleEmitBurstProcessor(), ParticleEmitBurstParameters{.Count = 1}));
+        ParticleNoiseParameters noise;
+        noise.Scroll = scroll;
+        Append(document, Processor(ParticleNoiseProcessor(), noise));
+        return Compile(document);
+    };
+    ParticleRuntime uniform;
+    ParticleRuntime individual;
+    uniform.Bind(stack(ParticleValue{kScroll}), 1);
+    individual.Bind(stack(ParticleValue::MakeCurve({{0, kScroll}, {1, kScroll}})), 1);
+    AdvanceFrames(uniform, Input(), 5);
+    AdvanceFrames(individual, Input(), 5);
+    ASSERT_EQ(uniform.Count(), 1u);
+    ASSERT_EQ(individual.Count(), 1u);
+    const auto expected = uniform.Channels().Velocities()[0];
+    EXPECT_GT(expected.Length(), 0.001f);
+    EXPECT_LT((individual.Channels().Velocities()[0] - expected).Length(), 1e-5f);
+}
+
+TEST(ParticleRuntime, SharedOctaveFrequenciesMatchPerParticleWavelengths)
+{
+    const auto velocity = [](ParticleNoiseAlgorithm algorithm, ParticleValue wavelength, uint32 octaves, float multiplier)
+    {
+        auto document = EmptyStack(10.0f);
+        Append(document, Processor(ParticleEmitBurstProcessor(), ParticleEmitBurstParameters{.Count = 1}));
+        Append(document, Processor(ParticleShapeProcessor(), ParticleShapeParameters{.Radius = 3.0f}));
+        ParticleNoiseParameters noise{.Algorithm = algorithm, .Octaves = octaves, .OctaveMultiplier = multiplier};
+        noise.Wavelength = wavelength;
+        Append(document, Processor(ParticleNoiseProcessor(), noise));
+        ParticleRuntime runtime;
+        runtime.Bind(Compile(document), 1);
+        AdvanceFrames(runtime, Input(), 5);
+        return runtime.Channels().Velocities()[0];
+    };
+    for (const auto algorithm : {ParticleNoiseAlgorithm::Analytic, ParticleNoiseAlgorithm::Gradient})
+    {
+        const auto shared = velocity(algorithm, ParticleValue{0.25f}, 4, 0.5f);
+        const auto individual = velocity(algorithm, ParticleValue::MakeCurve({{0, 0.25f}, {1, 0.25f}}), 4, 0.5f);
+        EXPECT_LT((shared - individual).Length(), 1e-5f);
+        const auto first = velocity(algorithm, ParticleValue{0.25f}, 1, 0.0f);
+        const auto zeroTail = velocity(algorithm, ParticleValue{0.25f}, 4, 0.0f);
+        EXPECT_EQ((first - zeroTail).Length(), 0.0f);
+    }
+}
+
+TEST(ParticleRuntime, EmitterDrivenSizeCurveUpdatesWhenTheEmitterStops)
+{
+    auto document = EmptyStack(5.0f);
+    Append(document, Processor(ParticleEmitBurstProcessor(), ParticleEmitBurstParameters{.Count = 4}));
+    ParticlePropertyParameters size{.Target = ParticleAttribute::Size, .Operation = ParticleOperation::Set};
+    size.Input.Driver = ParticleDriver::EmitterSpeed;
+    size.Input.Maximum = 120.0f;
+    size.Value[0] = ParticleValue::MakeCurve({{0, 1}, {0.5f, 4}, {1, 2}});
+    Append(document, Processor(ParticlePropertyProcessor(), size));
+    ParticleRuntime runtime;
+    runtime.Bind(Compile(document), 4);
+    auto input = Input();
+    float transform[16];
+    RotationAboutY(0, 0, transform);
+    input.Transform = transform;
+    runtime.Step(input);
+    transform[12] = 1;
+    runtime.Step(input);
+    ASSERT_EQ(runtime.Count(), 4u);
+    for (uint32 i = 0; i < runtime.Count(); ++i)
+        EXPECT_FLOAT_EQ(runtime.Channels().Sizes()[i], 4.0f);
+    runtime.Step(input);
+    for (uint32 i = 0; i < runtime.Count(); ++i)
+        EXPECT_FLOAT_EQ(runtime.Channels().Sizes()[i], 1.0f);
+}

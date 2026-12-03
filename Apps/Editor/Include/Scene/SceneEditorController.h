@@ -260,6 +260,13 @@ class SceneEditorController
         std::string PartialLoadOf; // file a previous failed open left partly loaded (SceneDocumentManager::
                                    // GetPartialLoadDocument); empty otherwise
     };
+    struct DeferredOpen
+    {
+        std::filesystem::path DocumentPath;
+        LoadFailureKind Kind;
+        OutgoingWorld Outgoing;
+    };
+    std::optional<DeferredOpen> m_DeferredOpen;
     OutgoingWorld CaptureOutgoingWorld() const;
     // Shows the last recorded load failure to the user: the loader's message,
     // the project-relative file:line, and what is in the world now. Called on

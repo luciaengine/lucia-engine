@@ -22,7 +22,7 @@ bool ReadFrameCount(const nlohmann::json& document, const char* key, uint32_t mi
     const auto it = document.find(key);
     if (it == document.end())
         return true;
-    if (!it->is_number_unsigned() || it->get<uint64_t>() < minimum ||
+    if (!it->is_number_integer() || it->get<uint64_t>() < minimum ||
         it->get<uint64_t>() > std::numeric_limits<uint32_t>::max())
     {
         error = std::string("'") + key + "' must be a whole frame count of at least " + std::to_string(minimum);
@@ -91,10 +91,11 @@ std::optional<PlayerBenchmarkPose> ParsePose(const nlohmann::json& pose, size_t 
 Mathematics::Quaternion PlayerBenchmarkPose::Rotation() const
 {
     // About +X a positive angle turns +Z toward -Y, so a pitch that looks up is a negative angle.
-    const Mathematics::Quaternion yaw =
-        Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3(0.0f, 1.0f, 0.0f), Mathematics::ToRadians(static_cast<float>(YawDeg)));
-    const Mathematics::Quaternion pitch = Mathematics::Quaternion::FromAxisAngle(
-        Mathematics::Vector3(1.0f, 0.0f, 0.0f), -Mathematics::ToRadians(static_cast<float>(PitchDeg)));
+    constexpr double kQuaternionPeriodDegrees = 720.0;
+    const auto yawAngle = Mathematics::ToRadians(static_cast<float>(std::remainder(YawDeg, kQuaternionPeriodDegrees)));
+    const auto pitchAngle = Mathematics::ToRadians(static_cast<float>(std::remainder(PitchDeg, kQuaternionPeriodDegrees)));
+    const auto yaw = Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3(0.0f, 1.0f, 0.0f), yawAngle);
+    const auto pitch = Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3(1.0f, 0.0f, 0.0f), -pitchAngle);
     return yaw * pitch;
 }
 

@@ -55,6 +55,7 @@ public:
 
     std::vector<ResponseCurve> Curves;
     std::vector<Consideration> Considerations;
+    /// Select considers the entries with representable option ids (0 through kNoOption - 1).
     std::vector<Option> Options;
     /// A challenger of the active option's rank must score above the active score plus this value.
     float32 CommitmentMargin = 0.0f;
@@ -75,8 +76,7 @@ private:
     // Score, or 0 while the option cools down for the row.
     float32 ReadyScore(uint16 option, std::span<const float32> columns, std::span<const Row> rows, uint32 row,
                        uint32 tick) const;
-    uint16 DrawNearBest(std::span<const float32> columns, std::span<const Row> rows, uint32 row, uint32 tick, uint8 rank,
-                        float32 bestScore, float32 draw) const;
+    uint16 DrawNearBest(std::span<const float32> scores, uint8 rank, float32 bestScore, float32 draw) const;
 };
 
 } // namespace GameEngine::AI

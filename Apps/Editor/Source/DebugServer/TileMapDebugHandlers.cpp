@@ -1,4 +1,5 @@
 #include "DebugServer/TileMapDebugHandlers.h"
+#include "Types/PathUtils.h"
 #include "DebugServer/TileMapRulesCommands.h"
 #include "DebugServer/TileMapCommandNumbers.h"
 
@@ -704,7 +705,7 @@ void RegisterTileMapDebugHandlers(EditorDebugServer& server, EditorApplication& 
         if (ctx.params.contains("overwrite") && !ctx.params["overwrite"].is_boolean())
             return Editor::RefuseRequest("overwrite must be a boolean");
         const bool overwrite = ctx.params.value("overwrite", false);
-        const std::filesystem::path sourcePath = std::filesystem::u8path(ctx.params["path"].get<std::string>());
+        const std::filesystem::path sourcePath = GameEngine::PathFromUtf8(ctx.params["path"].get<std::string>());
         if (!Editor::IsTileMapSourceFile(sourcePath))
             return Editor::RefuseRequest("path must name a .tmx or .ldtk file");
 

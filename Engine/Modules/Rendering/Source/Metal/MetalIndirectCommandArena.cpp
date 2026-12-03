@@ -3,6 +3,7 @@
 #include "MetalIndirectCount/MetalIndirectCountResources.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace GameEngine
 {
@@ -11,12 +12,8 @@ namespace Rendering
 
 namespace
 {
-// An indirect command costs about 700 bytes of private memory on Apple GPUs
-// (M4 Max: 692 bytes per DrawIndexed command), so a page is about 1.4 MB. The
-// capacity stays under 2046 commands: with GPU shader validation on
-// (MTL_SHADER_VALIDATION=1, macOS 26.5), an indirect command buffer of 2046
-// commands or more draws nothing.
-constexpr uint32_t kCommandPageCapacity = 2040;
+constexpr uint32_t kCommandRangeCapacity = 2040;
+constexpr uint32_t kLargeCommandPageCapacity = 8 * kCommandRangeCapacity;
 constexpr size_t kUploadPageBytes = 64 * 1024;
 constexpr size_t kUploadAlignment = 16;
 
@@ -27,7 +24,9 @@ size_t AlignUp(size_t value, size_t alignment)
 } // namespace
 
 MetalIndirectCommandArena::MetalIndirectCommandArena(MetalIndirectCountResources& resources)
-    : m_Resources(resources)
+    : m_Resources(resources),
+      // Shader validation on macOS 26.5 requires indirect buffers below 2046 commands.
+      m_LargePageCapacity(std::getenv("MTL_SHADER_VALIDATION") ? kCommandRangeCapacity : kLargeCommandPageCapacity)
 {
 }
 
@@ -48,22 +47,29 @@ MetalIndirectCommandArena::CommandRange MetalIndirectCommandArena::AllocateComma
     while (m_CurrentCommandPage < m_CommandPages.size())
     {
         CommandPage& page = m_CommandPages[m_CurrentCommandPage];
-        if (page.Used < kCommandPageCapacity)
+        if (page.Used < page.Capacity)
         {
             const uint32_t first = page.Used;
-            const uint32_t taken = std::min(count, kCommandPageCapacity - first);
+            const uint32_t taken = std::min({count, kCommandRangeCapacity, page.Capacity - first});
             page.Used += taken;
             return CommandRange{page.Buffer, first, taken};
         }
         ++m_CurrentCommandPage;
     }
-    MTL::IndirectCommandBuffer* buffer = m_Resources.CreateCommandPage(kCommandPageCapacity);
+    // A large page backs several independent translation dispatch ranges.
+    uint32_t capacity = count >= m_LargePageCapacity ? m_LargePageCapacity : kCommandRangeCapacity;
+    MTL::IndirectCommandBuffer* buffer = m_Resources.CreateCommandPage(capacity);
+    if (buffer == nullptr && capacity > kCommandRangeCapacity)
+    {
+        capacity = kCommandRangeCapacity;
+        buffer = m_Resources.CreateCommandPage(capacity);
+    }
     if (buffer == nullptr)
     {
         return CommandRange{};
     }
-    const uint32_t taken = std::min(count, kCommandPageCapacity);
-    m_CommandPages.push_back(CommandPage{buffer, taken});
+    const uint32_t taken = std::min(count, kCommandRangeCapacity);
+    m_CommandPages.push_back(CommandPage{buffer, capacity, taken});
     m_CurrentCommandPage = m_CommandPages.size() - 1;
     return CommandRange{buffer, 0, taken};
 }

@@ -1,21 +1,26 @@
 #include "AI/RecordStore.h"
 
+#include "Mathematics/Vector3F64.h"
+
 namespace GameEngine::AI
 {
 
 void RecordStore::Observe(const Sighting& sighting, uint32 tick)
 {
+    if (Capacity == 0)
+    {
+        TrimToCount(0, tick);
+        return;
+    }
     if (const uint32* existing = m_IndexBySubject.Find(sighting.Subject))
     {
         const uint32 firstSeen = m_FirstSeen[*existing];
         Write(*existing, sighting, tick);
         m_FirstSeen[*existing] = firstSeen;
+        TrimToCount(Capacity, tick);
         return;
     }
-    if (Capacity == 0)
-        return;
-    if (GetCount() >= Capacity)
-        Remove(OldestRecord());
+    TrimToCount(Capacity - 1, tick);
 
     const uint32 index = GetCount();
     AppendEmpty();
@@ -25,20 +30,30 @@ void RecordStore::Observe(const Sighting& sighting, uint32 tick)
 
 void RecordStore::ClearSeenArea(const Mathematics::Vector3& center, float32 radius, uint32 tick)
 {
-    if (!ClearOnSight)
+    if (!ClearOnSight || !(radius >= 0.0f))
         return;
-    const float32 radiusSquared = radius * radius;
+    const double radiusSquared = static_cast<double>(radius) * radius;
+    const Mathematics::Vector3F64 origin(center);
     for (uint32 index = GetCount(); index-- > 0;)
     {
-        if (m_LastSeen[index] < tick && (m_Positions[index] - center).LengthSquared() <= radiusSquared)
+        if (static_cast<int32>(tick - m_LastSeen[index]) > 0 &&
+            (Mathematics::Vector3F64(m_Positions[index]) - origin).LengthSquared() <= radiusSquared)
             Remove(index);
     }
 }
 
 void RecordStore::Restore(std::span<const Record> records)
 {
-    while (GetCount() > 0)
-        Remove(GetCount() - 1);
+    m_IndexBySubject.Clear();
+    m_Subjects.clear();
+    m_Owners.clear();
+    m_Kinds.clear();
+    m_Positions.clear();
+    m_Strengths.clear();
+    m_Values0.clear();
+    m_Values1.clear();
+    m_FirstSeen.clear();
+    m_LastSeen.clear();
     for (const Record& record : records)
     {
         if (m_IndexBySubject.Find(record.Last.Subject) != nullptr)
@@ -58,6 +73,7 @@ void RecordStore::Forget(uint32 tick)
         if (tick - m_LastSeen[index] > ForgetTicks)
             Remove(index);
     }
+    TrimToCount(Capacity, tick);
 }
 
 uint32 RecordStore::Find(uint32 subject) const
@@ -92,12 +108,25 @@ void RecordStore::AppendEmpty()
     m_LastSeen.push_back(0);
 }
 
-uint32 RecordStore::OldestRecord() const
+void RecordStore::TrimToCount(uint32 count, uint32 tick)
+{
+    if (GetCount() <= count)
+        return;
+    if (count == 0)
+    {
+        Restore({});
+        return;
+    }
+    while (GetCount() > count)
+        Remove(OldestRecord(tick));
+}
+
+uint32 RecordStore::OldestRecord(uint32 tick) const
 {
     uint32 oldest = 0;
     for (uint32 index = 1; index < GetCount(); ++index)
     {
-        const bool older = m_LastSeen[index] < m_LastSeen[oldest];
+        const bool older = (tick - m_LastSeen[index]) > (tick - m_LastSeen[oldest]);
         const bool tieLowerSubject = m_LastSeen[index] == m_LastSeen[oldest] && m_Subjects[index] < m_Subjects[oldest];
         if (older || tieLowerSubject)
             oldest = index;

@@ -9,6 +9,7 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
+#include "Editor/Hierarchy/HierarchyDataProvider.h"
 #include "Editor/Hierarchy/HierarchyReparentRules.h"
 #include "InspectorLayoutFixture.h"
 #include "Inspectors/GeneratedEntityNotice.h"
@@ -82,6 +83,32 @@ void Click(Button& button)
 }
 
 } // namespace
+
+TEST(GeneratedEntityGuard, HierarchyListsStagedEntitiesAfterPublication)
+{
+    World world;
+    const auto visible = world.CreateHandle(MakeName("Visible"));
+    const auto staged = world.CreateHandle(MakeName("Staged"), GameEngine::ECS::PendingActivation{});
+    const auto bare = world.CreateEntity();
+    GameEngine::Components::Parent parent{};
+    parent.Entity = staged;
+    world.AddComponentImmediate(visible, parent);
+    GameEngine::HierarchyDataProvider provider(&world);
+    provider.Rebuild();
+
+    const auto root = provider.GetRootId(0);
+    ASSERT_EQ(provider.GetChildCount(root), 2);
+    EXPECT_EQ(provider.GetChildId(root, 1), provider.Encode(bare));
+    EXPECT_STREQ(provider.GetLabel(provider.Encode(visible)), "Visible");
+    EXPECT_STREQ(provider.GetLabel(provider.Encode(staged)), "");
+
+    world.RemoveComponentImmediate<GameEngine::ECS::PendingActivation>(staged);
+    provider.Rebuild();
+    EXPECT_EQ(provider.GetChildCount(root), 2);
+    ASSERT_EQ(provider.GetChildCount(provider.Encode(staged)), 1);
+    EXPECT_EQ(provider.GetChildId(provider.Encode(staged), 0), provider.Encode(visible));
+    EXPECT_STREQ(provider.GetLabel(provider.Encode(staged)), "Staged");
+}
 
 // The drop rule that stops the blocker at its source. A generated entity is not
 // authorable content, and a child parented under one serializes a parent= naming

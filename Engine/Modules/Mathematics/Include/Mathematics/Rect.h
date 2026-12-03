@@ -30,7 +30,7 @@ struct Rect
     /// True when interiors intersect. Edges that only touch do not overlap.
     bool Overlaps(const Rect& other) const
     {
-        return X < other.Right() && Right() > other.X &&
+        return !IsEmpty() && !other.IsEmpty() && X < other.Right() && Right() > other.X &&
                Y < other.Bottom() && Bottom() > other.Y;
     }
 
@@ -40,6 +40,8 @@ struct Rect
     /// The area both rects cover. Empty (IsEmpty) when they do not overlap.
     Rect Intersection(const Rect& other) const
     {
+        if (IsEmpty() || other.IsEmpty())
+            return {};
         return FromEdges(std::max(X, other.X), std::max(Y, other.Y),
                          std::min(Right(), other.Right()), std::min(Bottom(), other.Bottom()));
     }

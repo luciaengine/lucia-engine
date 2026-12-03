@@ -306,6 +306,8 @@ struct SceneActivationOptions
     std::filesystem::path assetRootOverride;
 };
 
+struct SceneDocument;
+
 // Additive, owner-thread staging for prepared flat scene documents. Never clears
 // the existing world. Unsupported prefab/subscene/embed documents fail BEFORE
 // any mutation; there is no hidden synchronous fallback. Schema callbacks may
@@ -347,6 +349,7 @@ private:
     std::unique_ptr<Impl> m_Impl;
     friend std::unique_ptr<StagedSceneActivation> BeginStagedSceneActivation(
         ECS::World&, std::shared_ptr<const PreparedScene>, const SceneActivationOptions&);
+    friend std::unique_ptr<StagedSceneActivation> BeginStagedSceneReplacement(ECS::World&, const SceneDocument&);
 };
 
 std::unique_ptr<StagedSceneActivation> BeginStagedSceneActivation(
@@ -365,7 +368,18 @@ struct SceneDocument
     std::shared_ptr<const SceneDocumentFiles> Files; // null when the read failed
     std::optional<SceneHierarchyUi> HierarchyUi;     // the [hierarchy_ui] section, when the file has one
     std::optional<SceneEditorCamera> EditorCamera;   // the [editor_camera] section, when the file has one
+
+    /// Entity count for a flat document, or no count when source placement is required.
+    std::optional<std::size_t> FlatEntityCount() const;
 };
+
+/// Clear the world and start placing a flat document with its authored entity IDs.
+/// The document's asset resolver must outlive the session. A refused document leaves the world intact.
+std::unique_ptr<StagedSceneActivation> BeginStagedSceneReplacement(ECS::World& world,
+                                                                  const SceneDocument& document);
+
+/// A replacement is still changing which incoming entities are visible in this world.
+bool IsStagedSceneReplacementInProgress(const ECS::World& world);
 
 // What ReadSceneDocument returns. A set error means the read failed, and the document holds no files.
 // It converts to true when no error is set.

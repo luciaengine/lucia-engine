@@ -21,7 +21,7 @@ namespace Audio = GameEngine::Audio;
 std::optional<PlayerRunOptions> Parse(std::vector<const char*> args, const char* audioOutputEnvironment = nullptr)
 {
     args.insert(args.begin(), "Player.exe");
-    return ParsePlayerRunOptions(static_cast<int>(args.size()), args.data(), audioOutputEnvironment);
+    return ParsePlayerRunOptions(static_cast<int>(args.size()), args.data(), audioOutputEnvironment, std::filesystem::temp_directory_path());
 }
 
 Audio::AudioOutput OutputOf(std::vector<const char*> args, const char* audioOutputEnvironment)
@@ -65,11 +65,13 @@ TEST(PlayerRunOptions, AHeadlessStepThatIsNotAPositiveRateIsRefused)
 
 TEST(PlayerRunOptions, EveryFlagThatNeedsARenderDeviceIsRefusedUnderHeadless)
 {
-    for (const char* flag : {"--write-movie", "--screenshot", "--hdr", "--hdr-mode", "--hdr-bit-depth",
-                             "--hdr-swapchain-bit-depth", "--allow-hdr-toggle"})
+    for (auto args : {std::vector<const char*>{"--write-movie", "frame.mp4"}, {"--screenshot", "frame.png"},
+                      {"--hdr"}, {"--hdr-mode", "auto"}, {"--hdr-bit-depth", "10"},
+                      {"--hdr-swapchain-bit-depth", "10"}, {"--allow-hdr-toggle"}})
     {
-        EXPECT_FALSE(Parse({"--headless", flag})) << flag;
-        EXPECT_TRUE(Parse({flag})) << flag << " is accepted in a windowed run";
+        EXPECT_TRUE(Parse(args)) << args.front();
+        args.push_back("--headless");
+        EXPECT_FALSE(Parse(args)) << args.front();
     }
 }
 
@@ -94,8 +96,8 @@ TEST(PlayerRunOptions, ABenchmarkTakesItsPlanAndItsResultPath)
     const std::optional<PlayerRunOptions> options =
         Parse({"--benchmark", "plan.json", "--benchmark-output", "result.json"});
     ASSERT_TRUE(options);
-    EXPECT_EQ(options->BenchmarkPlanPath, "plan.json");
-    EXPECT_EQ(options->BenchmarkOutputPath, "result.json");
+    EXPECT_EQ(options->BenchmarkPlanPath, std::filesystem::temp_directory_path() / "plan.json");
+    EXPECT_EQ(options->BenchmarkOutputPath, std::filesystem::temp_directory_path() / "result.json");
     EXPECT_TRUE(Parse({})->BenchmarkPlanPath.empty());
 }
 
@@ -106,4 +108,52 @@ TEST(PlayerRunOptions, ABenchmarkWithoutBothPathsOrWithAnotherRunLengthIsRefused
     EXPECT_FALSE(Parse({"--benchmark", "--benchmark-output", "result.json"}));
     EXPECT_FALSE(Parse({"--headless", "--benchmark", "plan.json", "--benchmark-output", "result.json"}));
     EXPECT_FALSE(Parse({"--quit-after", "60", "--benchmark", "plan.json", "--benchmark-output", "result.json"}));
+}
+
+TEST(PlayerRunOptions, FrameCountMustFitUint64AndContainOnlyDigits)
+{
+    for (const char* invalid : {"18446744073709551616", " -1", "+1"})
+        EXPECT_FALSE(Parse({"--quit-after", invalid})) << invalid;
+    const auto maximum = Parse({"--quit-after", "18446744073709551615"});
+    ASSERT_TRUE(maximum);
+    EXPECT_EQ(maximum->QuitAfterFrames, UINT64_MAX);
+}
+
+TEST(PlayerRunOptions, FixedRateMustProduceAPositiveFiniteSimulationStep)
+{
+    for (const char* rate : {"NaN", "inf", "1e999", "1e-310", "1e300"})
+        EXPECT_FALSE(Parse({"--headless", "--fixed-fps", rate})) << rate;
+    const auto fractional = Parse({"--headless", "--fixed-fps", "59.94"});
+    ASSERT_TRUE(fractional);
+    EXPECT_DOUBLE_EQ(fractional->HeadlessFps, 59.94);
+}
+
+TEST(PlayerRunOptions, FileOptionsRequireAPathBeforeTheNextFlag)
+{
+    for (const char* flag : {"--config", "--asset-root", "--screenshot", "--write-movie"})
+    {
+        EXPECT_FALSE(Parse({flag})) << flag;
+        EXPECT_FALSE(Parse({flag, "--silent-audio"})) << flag;
+        EXPECT_FALSE(Parse({flag, ""})) << flag;
+    }
+}
+
+TEST(PlayerRunOptions, ScreenshotWarmupRequiresARepresentableWholeFrameCount)
+{
+    using GameEngine::PlayerScreenshotWarmupFrames;
+    EXPECT_EQ(PlayerScreenshotWarmupFrames("23"), 23u);
+    for (const char* invalid : {"0", "-1", "3oops", "4294967296"})
+        EXPECT_EQ(PlayerScreenshotWarmupFrames(invalid), PlayerScreenshotWarmupFrames(nullptr)) << invalid;
+}
+
+TEST(PlayerRunOptions, ResolvesCaptureAndProjectPathsFromTheLaunchDirectory)
+{
+    const auto options = Parse({"--config", "my.config", "--asset-root", "Assets", "--screenshot", "-frame.png",
+                                "--write-movie", "clip.mp4"});
+    ASSERT_TRUE(options);
+    const auto launch = std::filesystem::temp_directory_path();
+    EXPECT_EQ(options->ScreenshotPath, launch / "-frame.png");
+    EXPECT_EQ(options->MoviePath, launch / "clip.mp4");
+    EXPECT_EQ(options->ConfigPath, launch / "my.config");
+    EXPECT_EQ(options->AssetRoot, launch / "Assets");
 }

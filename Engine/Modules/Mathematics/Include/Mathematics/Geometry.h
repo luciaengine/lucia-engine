@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <vector>
@@ -47,6 +48,11 @@ struct AABB
 
 	void Expand(const Vector3& point)
 	{
+		if (IsEmpty())
+		{
+			min = max = point;
+			return;
+		}
 		min.x = std::min(min.x, point.x);
 		min.y = std::min(min.y, point.y);
 		min.z = std::min(min.z, point.z);
@@ -58,6 +64,13 @@ struct AABB
 	// Component-wise union; expanding by an Empty() box leaves this box unchanged.
 	void Expand(const AABB& other)
 	{
+		if (other.IsEmpty())
+			return;
+		if (IsEmpty())
+		{
+			*this = other;
+			return;
+		}
 		min.x = std::min(min.x, other.min.x);
 		min.y = std::min(min.y, other.min.y);
 		min.z = std::min(min.z, other.min.z);
@@ -100,12 +113,12 @@ struct AABB
 	// Full surface area, 2 * (xy + yz + zx). An inverted (empty) box has area 0.
 	float SurfaceArea() const
 	{
-		const float dx = max.x - min.x;
-		const float dy = max.y - min.y;
-		const float dz = max.z - min.z;
+		const double dx = static_cast<double>(max.x) - min.x;
+		const double dy = static_cast<double>(max.y) - min.y;
+		const double dz = static_cast<double>(max.z) - min.z;
 		if (dx < 0.0f || dy < 0.0f || dz < 0.0f)
 			return 0.0f;
-		return 2.0f * (dx * dy + dy * dz + dz * dx);
+		return static_cast<float>(2.0 * (dx * dy + dy * dz + dz * dx));
 	}
 };
 
@@ -123,7 +136,10 @@ struct BoundingBox
 
 	float Radius() const
 	{
-		return std::sqrt(RadiusSquared());
+		const double x = halfExtents.x;
+		const double y = halfExtents.y;
+		const double z = halfExtents.z;
+		return static_cast<float>(std::sqrt(x * x + y * y + z * z));
 	}
 
 	AABB ToAABB() const
@@ -133,7 +149,8 @@ struct BoundingBox
 
 	static BoundingBox FromMinMax(const Vector3& min, const Vector3& max)
 	{
-		return {(min + max) * 0.5f, (max - min) * 0.5f};
+		return {{std::midpoint(min.x, max.x), std::midpoint(min.y, max.y), std::midpoint(min.z, max.z)},
+		        {std::midpoint(max.x, -min.x), std::midpoint(max.y, -min.y), std::midpoint(max.z, -min.z)}};
 	}
 
 	// Compute a world-space AABB by transforming through a 4x4 column-major
@@ -233,11 +250,11 @@ inline bool IntersectRayAABB(const Ray3D& ray,
 	                         float& outTMin,
 	                         float& outTMax)
 {
-	const float kInfinity = std::numeric_limits<float>::infinity();
-	const float kEpsilon  = 1e-8f;
+	if (box.IsEmpty())
+		return false;
 
-	float tMin = 0.0f;
-	float tMax = kInfinity;
+	double tMin = 0.0;
+	double tMax = std::numeric_limits<double>::infinity();
 
 	for (int axis = 0; axis < 3; ++axis)
 	{
@@ -246,9 +263,9 @@ inline bool IntersectRayAABB(const Ray3D& ray,
 	    const float bmin   = box.min[axis];
 	    const float bmax   = box.max[axis];
 
-	    if (std::fabs(dir) < kEpsilon)
+	    if (dir == 0.0f)
 	    {
-	        // Ray is nearly parallel to this slab; reject if origin is outside.
+	        // A parallel ray stays on the same side of both faces.
 	        if (origin < bmin || origin > bmax)
 	        {
 	            return false;
@@ -256,9 +273,9 @@ inline bool IntersectRayAABB(const Ray3D& ray,
 	        continue;
 	    }
 
-	    const float invD = 1.0f / dir;
-	    float t0 = (bmin - origin) * invD;
-	    float t1 = (bmax - origin) * invD;
+	    const double inverseDirection = 1.0 / dir;
+	    double t0 = (static_cast<double>(bmin) - origin) * inverseDirection;
+	    double t1 = (static_cast<double>(bmax) - origin) * inverseDirection;
 	    if (t0 > t1)
 	    {
 	        std::swap(t0, t1);
@@ -272,10 +289,35 @@ inline bool IntersectRayAABB(const Ray3D& ray,
 	    }
 	}
 
-	outTMin = tMin;
-	outTMax = tMax;
+	outTMin = static_cast<float>(tMin);
+	outTMax = static_cast<float>(tMax);
 	return true;
 }
+
+namespace GeometryDetail
+{
+// Cross product of the two directed edges. Widen before subtracting their float coordinates.
+inline double EdgeCross(const Vector2& a, const Vector2& b, const Vector2& c, const Vector2& d)
+{
+    const double abX = static_cast<double>(b.x) - a.x;
+    const double abY = static_cast<double>(b.y) - a.y;
+    const double cdX = static_cast<double>(d.x) - c.x;
+    const double cdY = static_cast<double>(d.y) - c.y;
+    return abX * cdY - abY * cdX;
+}
+
+inline double SegmentParameter(const Vector2& a, const Vector2& b, const Vector2& point)
+{
+    const double dx = static_cast<double>(b.x) - a.x;
+    const double dy = static_cast<double>(b.y) - a.y;
+    const double lengthSquared = dx * dx + dy * dy;
+    if (lengthSquared == 0.0)
+        return 0.0;
+    const double px = static_cast<double>(point.x) - a.x;
+    const double py = static_cast<double>(point.y) - a.y;
+    return std::clamp((px * dx + py * dy) / lengthSquared, 0.0, 1.0);
+}
+} // namespace GeometryDetail
 
 // Even-odd point-in-polygon test in 2D. The polygon closes implicitly (the last
 // vertex connects back to the first); fewer than three vertices contain nothing.
@@ -292,11 +334,11 @@ inline bool PointInPolygon(const Vector2& point, std::span<const Vector2> polygo
 	{
 	    const Vector2& a = polygon[i];
 	    const Vector2& b = polygon[j];
-	    // Only an edge that straddles point.y reaches the division, so b.y != a.y there.
-	    if ((a.y > point.y) != (b.y > point.y) &&
-	        point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x)
+	    if ((a.y > point.y) != (b.y > point.y))
 	    {
-	        inside = !inside;
+	        const double side = GeometryDetail::EdgeCross(a, b, a, point);
+	        if (b.y > a.y ? side > 0.0 : side < 0.0)
+	            inside = !inside;
 	    }
 	}
 	return inside;
@@ -311,16 +353,10 @@ inline float PolygonDoubledSignedArea(std::span<const Vector2> polygon)
 	if (polygon.size() < 3)
 	    return 0.0f;
 	const Vector2 origin = polygon.front();
-	float sum = 0.0f;
+	double sum = 0.0;
 	for (std::size_t i = 2; i < polygon.size(); ++i)
-	{
-	    const float ax = polygon[i - 1].x - origin.x;
-	    const float ay = polygon[i - 1].y - origin.y;
-	    const float bx = polygon[i].x - origin.x;
-	    const float by = polygon[i].y - origin.y;
-	    sum += ax * by - bx * ay;
-	}
-	return sum;
+	    sum += GeometryDetail::EdgeCross(origin, polygon[i - 1], origin, polygon[i]);
+	return static_cast<float>(sum);
 }
 
 /// Blends two points linearly: `a + (b - a) * t`. `t` is not clamped: 0 gives `a`,
@@ -355,17 +391,25 @@ inline Vector3 ClosestPointOnSegment(const Vector3& point, const Vector3& a, con
 // The point of segment ab nearest to `point` on the plane; `a` when the segment has no length.
 inline Vector2 ClosestPointOnSegment(const Vector2& point, const Vector2& a, const Vector2& b)
 {
+	// Generated meshes share these projected vertices. Keep the float rounding of ordinary segments.
 	const Vector2 segment = b - a;
 	const float lengthSquared = Vector2::Dot(segment, segment);
-	if (lengthSquared <= 0.0f)
-	    return a;
-	return a + segment * std::clamp(Vector2::Dot(point - a, segment) / lengthSquared, 0.0f, 1.0f);
+	const float projection = Vector2::Dot(point - a, segment);
+	if (lengthSquared >= std::numeric_limits<float>::min() && std::isfinite(lengthSquared) && std::isfinite(projection))
+	    return a + segment * std::clamp(projection / lengthSquared, 0.0f, 1.0f);
+
+	const double t = GeometryDetail::SegmentParameter(a, b, point);
+	return {static_cast<float>(std::lerp(static_cast<double>(a.x), static_cast<double>(b.x), t)),
+	        static_cast<float>(std::lerp(static_cast<double>(a.y), static_cast<double>(b.y), t))};
 }
 
 // How far `point` is from segment ab on the plane.
 inline float DistanceToSegment(const Vector2& point, const Vector2& a, const Vector2& b)
 {
-	return (ClosestPointOnSegment(point, a, b) - point).Length();
+	const Vector2 closest = ClosestPointOnSegment(point, a, b);
+	const double dx = static_cast<double>(closest.x) - point.x;
+	const double dy = static_cast<double>(closest.y) - point.y;
+	return static_cast<float>(std::sqrt(dx * dx + dy * dy));
 }
 
 // The point of triangle abc nearest to `point` (on its face, an edge or a corner). A degenerate
@@ -424,48 +468,37 @@ inline Vector3 ClosestPointOnTriangle(const Vector3& point, const Vector3& a, co
 inline std::optional<Vector2> SegmentIntersectionFractions(const Vector2& a, const Vector2& b, const Vector2& c,
                                                            const Vector2& d)
 {
-	const Vector2 ab = b - a;
-	const Vector2 cd = d - c;
-	const Vector2 ac = c - a;
-	const float denominator = ab.x * cd.y - ab.y * cd.x;
-	if (denominator == 0.0f)
+	const double denominator = GeometryDetail::EdgeCross(a, b, c, d);
+	if (denominator == 0.0)
 	    return std::nullopt;
-	const float s = (ac.x * cd.y - ac.y * cd.x) / denominator;
-	const float t = (ac.x * ab.y - ac.y * ab.x) / denominator;
-	if (s < 0.0f || s > 1.0f || t < 0.0f || t > 1.0f)
+	const double s = GeometryDetail::EdgeCross(a, c, c, d) / denominator;
+	const double t = GeometryDetail::EdgeCross(a, c, a, b) / denominator;
+	if (!(s >= 0.0 && s <= 1.0 && t >= 0.0 && t <= 1.0))
 	    return std::nullopt;
-	return Vector2(s, t);
+	return Vector2(static_cast<float>(s), static_cast<float>(t));
 }
 
 // A point on the ground plane, seen from above (+Y up): (x, z).
 inline bool SegmentsIntersect(const Vector2& a, const Vector2& b, const Vector2& c, const Vector2& d)
 {
-	const auto cross = [](const Vector2& o, const Vector2& p, const Vector2& q) {
-	    return (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+	const auto disjoint = [](float p, float q, float r, float s) {
+	    return std::max(p, q) < std::min(r, s) || std::max(r, s) < std::min(p, q);
 	};
-	const auto within = [](const Vector2& p, const Vector2& q, const Vector2& r) {
-	    return std::min(p.x, q.x) <= r.x && r.x <= std::max(p.x, q.x) && std::min(p.y, q.y) <= r.y &&
-	           r.y <= std::max(p.y, q.y);
+	if (disjoint(a.x, b.x, c.x, d.x) || disjoint(a.y, b.y, c.y, d.y))
+	    return false;
+
+	const auto straddles = [](double x, double y) {
+	    return (x <= 0.0 && y >= 0.0) || (x >= 0.0 && y <= 0.0);
 	};
-	const float d1 = cross(c, d, a);
-	const float d2 = cross(c, d, b);
-	const float d3 = cross(a, b, c);
-	const float d4 = cross(a, b, d);
-	if (((d1 > 0.0f && d2 < 0.0f) || (d1 < 0.0f && d2 > 0.0f)) && ((d3 > 0.0f && d4 < 0.0f) || (d3 < 0.0f && d4 > 0.0f)))
-	    return true;
-	return (d1 == 0.0f && within(c, d, a)) || (d2 == 0.0f && within(c, d, b)) || (d3 == 0.0f && within(a, b, c)) ||
-	       (d4 == 0.0f && within(a, b, d));
+	return straddles(GeometryDetail::EdgeCross(a, b, a, c), GeometryDetail::EdgeCross(a, b, a, d)) &&
+	       straddles(GeometryDetail::EdgeCross(c, d, c, a), GeometryDetail::EdgeCross(c, d, c, b));
 }
 
 // Where on segment ab the point nearest `point` lies: 0 at a, 1 at b, clamped between; 0 for a
 // segment of zero length.
 inline float ClosestSegmentParameter(const Vector2& a, const Vector2& b, const Vector2& point)
 {
-	const Vector2 along(b.x - a.x, b.y - a.y);
-	const float lengthSquared = Vector2::Dot(along, along);
-	if (lengthSquared <= 0.0f)
-	    return 0.0f;
-	return std::clamp(Vector2::Dot(Vector2(point.x - a.x, point.y - a.y), along) / lengthSquared, 0.0f, 1.0f);
+	return static_cast<float>(GeometryDetail::SegmentParameter(a, b, point));
 }
 
 // The convex hull of `points` (Andrew's monotone chain), counter-clockwise with +y up, without
@@ -482,7 +515,7 @@ inline std::vector<Vector2> ConvexHull(std::span<const Vector2> points)
 	if (sorted.size() < 3)
 	    return sorted;
 	const auto turnsLeft = [](const Vector2& o, const Vector2& p, const Vector2& q) {
-	    return (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x) > 0.0f;
+	    return GeometryDetail::EdgeCross(o, p, o, q) > 0.0;
 	};
 	std::vector<Vector2> hull(2 * sorted.size());
 	std::size_t count = 0;

@@ -23,19 +23,32 @@ struct ParticleValueSamples
 
 // Samples `values` (at most four) over the batch. Scratch array 0 holds the inputs and array
 // 1 + n value n; random streams are 1 + n so the values of a processor pick independently.
-inline ParticleValueSamples SampleParticleValues(ParticleProcessorContext& context, const ParticleValueInput& input,
-                                                 std::span<const ParticleValue> values)
+template <typename Values>
+ParticleValueSamples SampleParticleValues(ParticleProcessorContext& context, const ParticleValueInput& input,
+                                                 const Values& values)
 {
     ParticleValueSamples samples;
+    const bool sharedDriver = input.Driver == ParticleDriver::EmitterSpeed;
     bool needsInput = false;
-    for (const auto& value : values)
-        needsInput |= value.UsesCurve();
-    const auto inputs = context.SampleInputs(input, needsInput, 0);
-    for (uint32 index = 0; index < values.size() && index < 4; ++index)
+    bool needsSharedInput = false;
+    for (const ParticleValue& value : values)
     {
-        const auto& value = values[index];
-        samples.IsUniform[index] = value.Mode == ParticleValueMode::Constant;
-        if (samples.IsUniform[index])
+        if (value.Mode == ParticleValueMode::Curve && sharedDriver)
+            needsSharedInput = true;
+        else
+            needsInput |= value.UsesCurve();
+    }
+    const auto inputs = context.SampleInputs(input, needsInput, 0);
+    const float sharedInput = needsSharedInput ? RemapParticleInput(input, context.Emitter.Velocity.Length()) : 0.0f;
+    for (uint32 index = 0; index < std::size(values) && index < 4; ++index)
+    {
+        const ParticleValue& value = values[index];
+        const bool sharedCurve = sharedDriver && value.Mode == ParticleValueMode::Curve;
+        samples.IsUniform[index] = sharedCurve || value.Mode == ParticleValueMode::Constant ||
+                                   (value.Mode == ParticleValueMode::Range && value.Minimum == value.Maximum);
+        if (sharedCurve)
+            samples.Uniform[index] = EvaluateParticleValue(value, sharedInput, 0.0f);
+        else if (samples.IsUniform[index])
             samples.Uniform[index] = value.Minimum;
         else
             samples.PerParticle[index] = context.SampleValue(value, inputs, 1 + index, 1 + index);

@@ -210,3 +210,69 @@ TEST(CurveEvaluation, LogarithmicKeepsAFlatKeyFlat)
         (2.0f * kStepHours);
     EXPECT_NEAR(slope, 0.0f, 0.05f);
 }
+
+TEST(CurveEvaluation, LinearReturnsTheAuthoredValueAtAnInteriorKey)
+{
+    const std::vector<Math::CurveKey> keys = {Key(0.0f, 1e10f), Key(0.5f, 1.0f), Key(1.0f, 2.0f)};
+    EXPECT_EQ(Linear(keys, 0.5f), 1.0f);
+}
+
+TEST(CurveEvaluation, CyclicSamplingRepeatsBothTheKeySegmentsAndTheClosingGap)
+{
+    const std::vector<Math::CurveKey> keys = {Key(6.0f, 10.0f), Key(12.0f, 90.0f), Key(18.0f, 30.0f)};
+    for (float hour : {0.0f, 6.0f, 9.0f, 12.0f, 18.0f, 21.0f})
+    {
+        const float linear = Math::EvaluateCurveKeysWrapped(keys.data(), 3, hour, 24.0f);
+        const float logarithmic = Logarithmic(keys, hour, 24.0f);
+        for (int cycle : {-3, -1, 1, 4})
+        {
+            const float repeated = hour + 24.0f * cycle;
+            EXPECT_EQ(Math::EvaluateCurveKeysWrapped(keys.data(), 3, repeated, 24.0f), linear);
+            EXPECT_EQ(Logarithmic(keys, repeated, 24.0f), logarithmic);
+        }
+    }
+}
+
+TEST(CurveEvaluation, CoincidentKeysKeepTheirOrderAndStepKeepsItsLeftValue)
+{
+    const std::vector<Math::CurveKey> keys = {Key(0.0f, 4.0f, Math::CurveInterp::Step),
+                                              Key(1.0f, 8.0f), Key(1.0f, 16.0f), Key(2.0f, 16.0f)};
+    EXPECT_EQ(Linear(keys, 1.0f), 4.0f);
+    EXPECT_EQ(Logarithmic(keys, 1.0f), 4.0f);
+    EXPECT_EQ(Linear(keys, 1.5f), 16.0f);
+    EXPECT_EQ(Logarithmic(keys, 1.5f), 16.0f);
+}
+
+TEST(CurveEvaluation, ShortSegmentsPreserveLinearLogarithmicAndStepInterpolation)
+{
+    constexpr float kWidth = 0x1p-22f;
+    std::vector<Math::CurveKey> keys{Key(0, 1), Key(kWidth, 9)};
+    EXPECT_FLOAT_EQ(Linear(keys, kWidth / 2), 5);
+    EXPECT_FLOAT_EQ(Logarithmic(keys, kWidth / 2), 3);
+    keys[0].Interp = Math::CurveInterp::Step;
+    EXPECT_EQ(Linear(keys, kWidth / 2), 1);
+}
+
+TEST(CurveEvaluation, AutoTangentsPreserveTheSlopeWhenKeyTimesAreRescaled)
+{
+    constexpr float kWidth = 0x1p-18f;
+    const std::vector<Math::CurveKey> keys{Key(0, 0, Math::CurveInterp::Smooth), Key(kWidth, 4)};
+    EXPECT_FLOAT_EQ(Linear(keys, kWidth / 4), 1);
+}
+
+TEST(CurveEvaluation, AShortClosingGapInterpolatesAcrossTheSeam)
+{
+    constexpr float kGap = 0x1p-22f;
+    const std::vector<Math::CurveKey> keys{Key(0, 1), Key(1 - kGap, 9)};
+    const float t = 1 - kGap / 2;
+    EXPECT_FLOAT_EQ(Math::EvaluateCurveKeysWrapped(keys.data(), 2, t, 1), 5);
+    EXPECT_FLOAT_EQ(Logarithmic(keys, t, 1), 3);
+}
+
+TEST(CurveEvaluation, FiniteTimesCanSpanMoreThanTheLargestFloat)
+{
+    constexpr float kMax = std::numeric_limits<float>::max();
+    const std::vector<Math::CurveKey> keys{Key(-kMax, 1), Key(kMax, 9)};
+    EXPECT_FLOAT_EQ(Linear(keys, 0), 5);
+    EXPECT_FLOAT_EQ(Logarithmic(keys, 0), 3);
+}

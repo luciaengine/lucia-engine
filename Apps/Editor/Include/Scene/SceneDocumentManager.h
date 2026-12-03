@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -64,7 +65,7 @@ struct SceneEditorCameraFromFile
 class SceneDocumentManager
 {
   public:
-    SceneDocumentManager() = default;
+    SceneDocumentManager();
     ~SceneDocumentManager();
 
     void SetWorld(ECS::World* world);
@@ -221,11 +222,8 @@ class SceneDocumentManager
     // Bake the active scene's eligible static geometry and reload its proxies.
     bool BakeHlod(std::string* outError);
 
-    // Drive the deferred scene-build resolve for one frame. A replace-open loads
-    // the scene file synchronously but defers the per-entity GPU mesh/material
-    // resolve to this budgeted pump so the editor keeps presenting frames while
-    // the scene materializes. No-op when no build is in progress. When the pump
-    // drains, runs the one-shot tail (HLOD reconcile, structure notify, MarkClean).
+    // Place staged scene entities or resolve their meshes and materials for one frame.
+    // Reconcile and mark the document clean when both phases complete.
     void PumpSceneBuild(std::chrono::milliseconds budget);
 
     // Resolve any in-flight scene build to completion right now (runs the tail).
@@ -235,16 +233,19 @@ class SceneDocumentManager
     // active, and (like the pump) a no-op while the device is not Healthy.
     void DrainSceneBuild();
 
-    // True while a deferred scene build is resolving (open began, pump not yet
-    // drained). Consumers gate interactions that a half-built world would break
-    // (play-mode enter, autosave, undoable edits).
-    bool IsSceneBuildInProgress() const { return m_BuildActive; }
+    // True while the incoming world is placing entities or resolving render assets.
+    bool IsSceneBuildInProgress() const { return m_StagedOpen || m_BuildActive; }
 
     // Progress for a scene-view load indicator. Returns false (leaving args
     // untouched) when no build is active.
     bool GetSceneBuildProgress(uint64_t& outProcessed, uint64_t& outTotal) const;
 
   private:
+    struct StagedOpen;
+    std::unique_ptr<StagedOpen> m_StagedOpen;
+    void StepScenePlacement(std::chrono::microseconds budget);
+    void BeginSceneResolve(const std::filesystem::path& documentPath, const Scene::SceneDocument& document,
+                           bool openAsDirty, Scene::SceneDegradation degradation);
     void Unsubscribe();
     void Subscribe();
 

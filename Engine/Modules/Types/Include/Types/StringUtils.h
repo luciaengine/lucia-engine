@@ -300,9 +300,31 @@ inline std::string ReplaceAll(std::string text, std::string_view from, std::stri
 {
     if (from.empty())
         return text;
-    for (std::size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size()))
-        text.replace(at, from.size(), to);
-    return text;
+    const std::size_t first = text.find(from);
+    if (first == std::string::npos)
+        return text;
+    std::size_t start = first + from.size();
+    std::size_t at = text.find(from, start);
+    if (at == std::string::npos)
+    {
+        text.replace(first, from.size(), to);
+        return text;
+    }
+
+    // Both views can refer to text. Read matches from the original until the result is complete.
+    std::string result;
+    result.reserve(text.size());
+    result.append(text, 0, first);
+    result.append(to);
+    do
+    {
+        result.append(text, start, at - start);
+        result.append(to);
+        start = at + from.size();
+        at = text.find(from, start);
+    } while (at != std::string::npos);
+    result.append(text, start);
+    return result;
 }
 
 inline std::size_t CountOccurrences(std::string_view haystack, std::string_view needle)

@@ -348,3 +348,128 @@ TEST(GeometryTests, ClosestSegmentParameterProjectsOntoTheSegmentAndClampsToItsE
     EXPECT_FLOAT_EQ(ClosestSegmentParameter({0.0f, 0.0f}, {4.0f, 0.0f}, {9.0f, -1.0f}), 1.0f);
     EXPECT_FLOAT_EQ(ClosestSegmentParameter({1.0f, 1.0f}, {1.0f, 1.0f}, {5.0f, 5.0f}), 0.0f);
 }
+
+TEST(GeometryTests, LargeTriangleContainsItsInteriorInEitherWinding)
+{
+    std::array<Vector2, 3> triangle{{{0, 0}, {1e30f, 1e30f}, {0, 1e30f}}};
+    for (int winding = 0; winding < 2; ++winding)
+    {
+        EXPECT_TRUE(PointInPolygon({2.5e29f, 5e29f}, triangle));
+        EXPECT_FALSE(PointInPolygon({7.5e29f, 5e29f}, triangle));
+        std::swap(triangle[0], triangle[2]);
+    }
+}
+
+TEST(GeometryTests, ThinTriangleKeepsItsSignedArea)
+{
+    const std::array<Vector2, 3> triangle{{{0, 0}, {8192, 8191}, {8193, 8192}}};
+    EXPECT_EQ(GameEngine::Mathematics::PolygonDoubledSignedArea(triangle), 1.0f);
+}
+
+TEST(GeometryTests, ConvexHullKeepsANoncollinearCorner)
+{
+    const std::array<Vector2, 3> triangle{{{0, 0}, {8192, 8191}, {8193, 8192}}};
+    EXPECT_EQ(GameEngine::Mathematics::ConvexHull(triangle).size(), 3u);
+}
+
+TEST(GeometryTests, NearbySegmentsOnTheSameSideDoNotTouch)
+{
+    EXPECT_FALSE(GameEngine::Mathematics::SegmentsIntersect({0, 0}, {8193, 8192}, {8192, 8191}, {8192, 8190}));
+}
+
+TEST(GeometryTests, CrossingLargeSegmentsReturnFiniteFractions)
+{
+    const auto hit = GameEngine::Mathematics::SegmentIntersectionFractions({0, 0}, {1e30f, 1e30f},
+                                                                            {0, 1e30f}, {1e30f, 0});
+    ASSERT_TRUE(hit.has_value());
+    EXPECT_EQ(hit->x, 0.5f);
+    EXPECT_EQ(hit->y, 0.5f);
+}
+
+TEST(GeometryTests, ProjectionWorksOnVeryShortAndVeryLongPlanarSegments)
+{
+    for (const float length : {1e-30f, 1e30f})
+    {
+        const Vector2 sample{length * 0.5f, 1.0f};
+        EXPECT_EQ(GameEngine::Mathematics::ClosestSegmentParameter({}, {length, 0}, sample), 0.5f);
+        EXPECT_EQ(GameEngine::Mathematics::ClosestPointOnSegment(sample, {}, {length, 0}).x, sample.x);
+    }
+}
+
+TEST(GeometryTests, DistanceToSegmentKeepsRepresentableLargeDistances)
+{
+    EXPECT_EQ(GameEngine::Mathematics::DistanceToSegment({0.5f, 1e30f}, {0, 0}, {1, 0}), 1e30f);
+}
+
+TEST(GeometryTests, SegmentBoundsKeepTouchingAndDegenerateCases)
+{
+    using GameEngine::Mathematics::SegmentsIntersect;
+    EXPECT_TRUE(SegmentsIntersect({0, 0}, {2, 0}, {2, 0}, {3, 0}));
+    EXPECT_TRUE(SegmentsIntersect({0, 0}, {2, 0}, {1, 0}, {3, 0}));
+    EXPECT_TRUE(SegmentsIntersect({1, 1}, {1, 1}, {0, 0}, {2, 2}));
+    EXPECT_FALSE(SegmentsIntersect({0, 1}, {0, 1}, {0, 0}, {2, 2}));
+    EXPECT_FALSE(SegmentsIntersect({0, 0}, {0, 0}, {1, 1}, {1, 1}));
+}
+
+TEST(GeometryTests, PartialInversionContributesNoPointsToUnion)
+{
+    const AABB inverted{{-100, 1, -100}, {100, -1, 100}};
+    const AABB unit{{0, 0, 0}, {1, 1, 1}};
+    auto merged = unit;
+    merged.Expand(inverted);
+    EXPECT_EQ(merged, unit);
+    merged = inverted;
+    merged.Expand(unit);
+    EXPECT_EQ(merged, unit);
+    merged = inverted;
+    merged.Expand(Vector3{2, 2, 2});
+    const AABB point{{2, 2, 2}, {2, 2, 2}};
+    EXPECT_EQ(merged, point);
+}
+
+TEST(GeometryTests, FullWidthLineHasZeroSurfaceArea)
+{
+    constexpr float kMax = std::numeric_limits<float>::max();
+    const AABB line{{-kMax, 0, 0}, {kMax, 0, 0}};
+    EXPECT_EQ(line.SurfaceArea(), 0.0f);
+}
+
+TEST(GeometryTests, ExtremeCornersProduceFiniteCenterAndHalfExtents)
+{
+    constexpr float kMax = std::numeric_limits<float>::max();
+    const auto box = GameEngine::Mathematics::BoundingBox::FromMinMax({kMax, -kMax, 0}, {kMax, kMax, 0});
+    EXPECT_EQ(box.center.x, kMax);
+    EXPECT_EQ(box.halfExtents.y, kMax);
+}
+
+TEST(GeometryTests, RadiusHandlesLargeAndSmallRepresentableLengths)
+{
+    GameEngine::Mathematics::BoundingBox box;
+    for (float extent : {1e30f, 1e-30f})
+    {
+        box.halfExtents = {extent, 0, 0};
+        EXPECT_EQ(box.Radius(), extent);
+    }
+}
+
+TEST(GeometryTests, RayMissesAnInvertedSlab)
+{
+    const AABB inverted{{-1, -1, 2}, {1, 1, 1}};
+    float entry = -1;
+    float exit = -1;
+    EXPECT_FALSE(IntersectRayAABB(RayAlongZ(0), inverted, entry, exit));
+    EXPECT_EQ(entry, -1);
+    EXPECT_EQ(exit, -1);
+}
+
+TEST(GeometryTests, ShallowRayCrossesADistantSlab)
+{
+    const AABB box{{1, -1, 0}, {2, 1, 3e9f}};
+    auto ray = RayAlongZ(0);
+    ray.direction.x = 1e-9f;
+    float entry = -1;
+    float exit = -1;
+    ASSERT_TRUE(IntersectRayAABB(ray, box, entry, exit));
+    EXPECT_FLOAT_EQ(entry, 1e9f);
+    EXPECT_FLOAT_EQ(exit, 2e9f);
+}

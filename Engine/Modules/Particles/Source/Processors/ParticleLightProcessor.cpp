@@ -4,6 +4,8 @@
 #include "Processors/ParticleValueSamples.h"
 
 #include <algorithm>
+#include <array>
+#include <functional>
 
 GE_REFLECT(GameEngine::Particles::ParticleLightParameters, Input, Intensity, Range);
 
@@ -31,7 +33,7 @@ constexpr ParticleParameterField kFields[] = {
 void Execute(ParticleProcessorContext& context)
 {
     const auto& parameters = context.Params<Parameters>();
-    const ParticleValue values[] = {parameters.Intensity, parameters.Range};
+    const std::array values{std::cref(parameters.Intensity), std::cref(parameters.Range)};
     const auto samples = SampleParticleValues(context, parameters.Input, values);
     auto intensities = context.Channels.Get<float>(ParticleChannel::LightIntensity);
     auto ranges = context.Channels.Get<float>(ParticleChannel::LightRange);

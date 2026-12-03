@@ -4,18 +4,16 @@
 
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <string>
 
 #include <nlohmann/json.hpp>
 
 namespace GameEngine {
+namespace Animation { struct Timeline; }
 
-// Composite multi-track timeline asset (.timeline JSON).
-// Stores the parsed JSON document; consumers (e.g. AnimationWindowPanel) own
-// the schema and convert to/from their own model types. Mirrors how
-// MaterialAsset stores a parsed MaterialDocument: parser creates the asset,
-// AssetManager calls Load(), Load() reads the file into m_Doc.
+// A composite timeline keeps its editable document and shares immutable tracks with runtime playback.
 class TimelineAsset : public Asset
 {
 public:
@@ -38,28 +36,42 @@ public:
 
     void Unload() override
     {
-        m_Doc = nlohmann::json{};
+        SetDocument({});
     }
 
     const nlohmann::json& GetDocument() const { return m_Doc; }
-    void SetDocument(nlohmann::json doc) { m_Doc = std::move(doc); }
+    void SetDocument(nlohmann::json doc)
+    {
+        std::lock_guard lock(m_PlaybackMutex);
+        m_Doc = std::move(doc);
+        m_Playback.reset();
+        m_PlaybackParsed = false;
+    }
+
+    /// The immutable runtime tracks for the current document. Existing readers may finish after a reload.
+    SharedPtr<const Animation::Timeline> GetPlaybackTimeline() const;
 
 private:
     bool ParseJson(const std::string& text)
     {
         try
         {
-            m_Doc = nlohmann::json::parse(text);
-            return m_Doc.is_object();
+            auto doc = nlohmann::json::parse(text);
+            const bool valid = doc.is_object();
+            SetDocument(std::move(doc));
+            return valid;
         }
         catch (const std::exception&)
         {
-            m_Doc = nlohmann::json{};
+            SetDocument({});
             return false;
         }
     }
 
     nlohmann::json m_Doc;
+    mutable std::mutex m_PlaybackMutex;
+    mutable SharedPtr<const Animation::Timeline> m_Playback;
+    mutable bool m_PlaybackParsed = false;
 };
 
 } // namespace GameEngine

@@ -150,13 +150,13 @@ class CascadeShadowCache
     // separation from BOTH the requested and retained light-space footprints
     // can exclude a caster: directional depth passes
     // clamp depth, so casters beyond the near/far planes still affect the map.
-    // A one-step VertexDeformation advance moves the deformation epoch instead.
+    // Time-driven shader deformation has its own epoch so it cannot hide a spatial edit.
     // Repeated calls for an epoch are idempotent (motion planning and
     // declaration both build keys). Unbounded changes, version gaps and world
     // switches refresh the content epoch. No borrowed change-set storage
     // is retained.
     CasterEpochs TrackCasterChanges(uint32_t viewId, uint32_t slot, uint64_t worldId,
-                                    const ShadowCasterChangeSet& changes, const float lightVP[16],
+                                    const DirectionalShadowCasterChanges& changes, const float lightVP[16],
                                     uint32_t resolution);
 
     struct Decision
@@ -243,7 +243,6 @@ class CascadeShadowCache
         uint64_t ObservedWorldId = 0;
         uint64_t ObservedCasterEpoch = 0;
         uint64_t RelevantCasterEpoch = 0;
-        uint64_t DeformationEpoch = 0;
         bool HasObservedCasters = false;
         CascadeRenderInputs Rendered{}; // inputs at last committed render
         bool HasRendered = false;

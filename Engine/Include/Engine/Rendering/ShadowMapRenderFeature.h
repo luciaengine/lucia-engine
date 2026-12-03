@@ -441,7 +441,8 @@ class ShadowMapRenderFeature : public IRenderFeature
                                      const SDSMBounds* sdsmBounds = nullptr,
                                      Rendering::ViewId viewId = 0,
                                      const SceneBoundsRel* sceneBounds = nullptr,
-                                     const ShadowReceiverMeasurement* receivers = nullptr);
+                                     const ShadowReceiverMeasurement* receivers = nullptr,
+                                     uint32_t distantClipmapLevels = 0);
 
     // View depth cascade 0's slice starts at, before its overlap: the nearest
     // receiver `receivers` measured, minus the motion of the `current` camera
@@ -1500,6 +1501,7 @@ class ShadowMapRenderFeature : public IRenderFeature
     {
         Rendering::CameraData Camera{};
         Mathematics::Vector3 LightDirection{};
+        bool DistantClipmaps = false;
         uint32_t LightCascadeCount = 0;
         float LightAngularDiameter = 0.0f;
         // The authored settings with the world's override applied.
@@ -1583,6 +1585,7 @@ class ShadowMapRenderFeature : public IRenderFeature
     struct FrozenCascadeFit
     {
         CascadeFit Fit;
+        float ClipmapHalfExtent = 0.0f;
         Mathematics::Vector3 LightDir;    // normalized, exact-compare
         Mathematics::Vector3 CameraPos;   // LOD drift reference
         Mathematics::Matrix4x4 CullCameraViewProj;
@@ -1621,6 +1624,7 @@ class ShadowMapRenderFeature : public IRenderFeature
     {
         Mathematics::AABB Box;
         Mathematics::AABB CasterBox;
+        float ClipmapHalfExtent = 0.0f;
         float SphereRadius = 0.0f;
         float SphereCenterXLS = 0.0f;
         float SphereCenterYLS = 0.0f;

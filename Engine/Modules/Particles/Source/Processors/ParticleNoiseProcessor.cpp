@@ -1,5 +1,6 @@
 #include "Particles/Processors/ParticleNoiseProcessor.h"
 
+#include "Mathematics/Transcendental.h"
 #include "Noise/Gradient/GradientCurl3D.h"
 #include "Processors/ParticleBuiltInProcessors.h"
 #include "Processors/ParticleProcessorOptions.h"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 
 GE_REFLECT(GameEngine::Particles::ParticleNoiseParameters, Mode, Algorithm, Octaves, OctaveMultiplier, OctaveScale,
            Axes, Rotation, SizeModulation, Input, Strength, Wavelength, Scroll);
@@ -70,14 +72,21 @@ constexpr ParticleParameterField kFields[] = {
 
 // Closed-form curl of A = (sin(y+t)cos(z-t), sin(z+t)cos(x-t), sin(x+t)cos(y-t)) at a point in field
 // units: spatially coherent and divergence-free.
-Vector3 AnalyticCurl(const Vector3& point, float time)
+Vector3 AnalyticCurl(const Vector3& point, const Math::SinAndCos& phase)
 {
-    const float x = point.x;
-    const float y = point.y;
-    const float z = point.z;
-    return {-std::sin(x + time) * std::sin(y - time) - std::cos(z + time) * std::cos(x - time),
-            -std::sin(y + time) * std::sin(z - time) - std::cos(x + time) * std::cos(y - time),
-            -std::sin(z + time) * std::sin(x - time) - std::cos(y + time) * std::cos(z - time)};
+    const Vector3 sine{std::sin(point.x), std::sin(point.y), std::sin(point.z)};
+    const Vector3 cosine{std::cos(point.x), std::cos(point.y), std::cos(point.z)};
+    const Vector3 sinCos = sine * phase.Cos;
+    const Vector3 cosSin = cosine * phase.Sin;
+    const Vector3 cosCos = cosine * phase.Cos;
+    const Vector3 sinSin = sine * phase.Sin;
+    const Vector3 sinPlus = sinCos + cosSin;
+    const Vector3 sinMinus = sinCos - cosSin;
+    const Vector3 cosPlus = cosCos - sinSin;
+    const Vector3 cosMinus = cosCos + sinSin;
+    return {-sinPlus.x * sinMinus.y - cosPlus.z * cosMinus.x,
+            -sinPlus.y * sinMinus.z - cosPlus.x * cosMinus.y,
+            -sinPlus.z * sinMinus.x - cosPlus.y * cosMinus.z};
 }
 
 // Where one emitter's processor samples the analytic field, in field units: a seeded offset within one
@@ -90,50 +99,21 @@ Vector3 AnalyticFieldOffset(uint32 seed, uint32 processorId)
 }
 
 // The field's time argument: the emitter's clock times the scroll speed. The analytic field is periodic
-// in time, so its argument is wrapped in double precision and stays exact however long the emitter runs.
-// Used once per tick for a scroll every particle shares.
+// in time, so reduce the phase before narrowing it to float.
 float FieldTime(bool gradient, double elapsed, float scroll)
 {
     const double time = elapsed * static_cast<double>(scroll);
     return static_cast<float>(gradient ? time : std::fmod(time, kAnalyticPeriod));
 }
 
-// The emitter's clock split once per tick into whole analytic periods and the remainder, so a particle
-// with a scroll of its own wraps its field time in float.
-struct FieldClock
-{
-    double Elapsed = 0.0;
-    float Periods = 0.0f;
-    float Remainder = 0.0f;
-};
-
-FieldClock SplitFieldClock(double elapsed)
-{
-    const double periods = std::floor(elapsed / kAnalyticPeriod);
-    return {elapsed, static_cast<float>(periods), static_cast<float>(elapsed - periods * kAnalyticPeriod)};
-}
-
-// FieldTime for one particle's scroll. (periods * P + remainder) * scroll equals
-// P * fract(periods * scroll) + remainder * scroll up to whole periods, which the analytic field does not
-// see. Periods stay exact in float for 2^24 of them (about three years of emitter time); the product
-// rounds by at most half a float step of periods * scroll, 0.0015 radians after a day at a scroll of 0.3.
-float ParticleFieldTime(bool gradient, const FieldClock& clock, float scroll)
-{
-    if (gradient)
-        return static_cast<float>(clock.Elapsed * static_cast<double>(scroll));
-    const float turns = clock.Periods * scroll;
-    return static_cast<float>(kAnalyticPeriod) * (turns - std::floor(turns)) + clock.Remainder * scroll;
-}
-
 // One octave of the field at a simulation-space position; both fields are sampled in field units, so
 // neither grows stronger as the wavelength shrinks.
-Vector3 SampleCurl(bool gradient, const Vector3& position, float time, float wavelength, uint32 seed,
-                   const Vector3& analyticOffset)
+Vector3 SampleCurl(bool gradient, const Vector3& position, float time, const Math::SinAndCos& phase, float frequency,
+                   uint32 seed, const Vector3& analyticOffset)
 {
-    const float frequency = 1.0f / std::max(std::fabs(wavelength), kMinimumWavelength);
     const Vector3 point = position * frequency;
     if (!gradient)
-        return AnalyticCurl(point + analyticOffset, time);
+        return AnalyticCurl(point + analyticOffset, phase);
     return Noise::GradientCurl3D(point + Vector3{time, time, time}, seed);
 }
 
@@ -153,15 +133,15 @@ ParticleChannelMask Channels(const void* parameters)
 void Execute(ParticleProcessorContext& context)
 {
     const auto& parameters = context.Params<Parameters>();
-    const ParticleValue values[] = {parameters.Strength, parameters.Wavelength, parameters.Scroll};
+    const std::array values{std::cref(parameters.Strength), std::cref(parameters.Wavelength), std::cref(parameters.Scroll)};
     const auto samples = SampleParticleValues(context, parameters.Input, values);
     auto positions = context.Channels.Positions();
     auto velocities = context.Channels.Velocities();
     const auto spawns = context.Channels.SpawnIndices();
     const bool gradient = parameters.Algorithm == ParticleNoiseAlgorithm::Gradient;
-    const uint32 octaves = std::clamp(parameters.Octaves, 1u, kMaximumOctaves);
+    const uint32 octaves = parameters.OctaveMultiplier == 0.0f ? 1u : std::clamp(parameters.Octaves, 1u, kMaximumOctaves);
     const uint32 fieldSeed = context.Emitter.Seed ^ context.ProcessorId;
-    const Vector3 analyticOffset = AnalyticFieldOffset(context.Emitter.Seed, context.ProcessorId);
+    const Vector3 analyticOffset = gradient ? Vector3{} : AnalyticFieldOffset(context.Emitter.Seed, context.ProcessorId);
     const bool displace = parameters.Mode == ParticleNoiseMode::Displacement;
     const bool modulateSize = parameters.SizeModulation != 0.0f;
     const bool rotate = parameters.Rotation != 0.0f;
@@ -172,25 +152,39 @@ void Execute(ParticleProcessorContext& context)
     // born at one point at different times are pushed different ways.
     const bool sharedScroll = samples.IsUniform[kScrollValue];
     const float sharedTime = sharedScroll ? FieldTime(gradient, context.Emitter.Elapsed, samples.Uniform[kScrollValue]) : 0.0f;
-    const FieldClock clock = sharedScroll ? FieldClock{} : SplitFieldClock(context.Emitter.Elapsed);
+    const auto sharedPhase = sharedScroll && !gradient ? Math::SinCos(sharedTime) : Math::SinAndCos{};
+    const bool sharedWavelength = samples.IsUniform[kWavelengthValue];
+    std::array<float, kMaximumOctaves> frequencies{};
+    if (sharedWavelength)
+    {
+        float wavelength = samples.Uniform[kWavelengthValue];
+        for (uint32 octave = 0; octave < octaves; ++octave)
+        {
+            frequencies[octave] = 1.0f / std::max(std::abs(wavelength), kMinimumWavelength);
+            wavelength /= parameters.OctaveScale;
+        }
+    }
     for (size_t k = 0; k < context.Particles.size(); ++k)
     {
         const uint32 i = context.Particles[k];
         const float strength = samples.Get(kStrengthValue, k);
-        const float wavelength = samples.Get(kWavelengthValue, k);
+
         Vector3 curl{};
         float weight = 1.0f;
         float total = 0.0f;
-        float octaveWavelength = wavelength;
-        const float time = sharedScroll ? sharedTime : ParticleFieldTime(gradient, clock, samples.Get(kScrollValue, k));
+        float octaveWavelength = sharedWavelength ? 0.0f : samples.Get(kWavelengthValue, k);
+        const float time = sharedScroll ? sharedTime : FieldTime(gradient, context.Emitter.Elapsed, samples.Get(kScrollValue, k));
+        const auto phase = sharedScroll || gradient ? sharedPhase : Math::SinCos(time);
         for (uint32 octave = 0; octave < octaves; ++octave)
         {
-            const Vector3 sample =
-                SampleCurl(gradient, positions[i], time, octaveWavelength, fieldSeed, analyticOffset);
+            const float frequency = sharedWavelength ? frequencies[octave]
+                                                     : 1.0f / std::max(std::abs(octaveWavelength), kMinimumWavelength);
+            const Vector3 sample = SampleCurl(gradient, positions[i], time, phase, frequency, fieldSeed, analyticOffset);
             curl = curl + sample * weight;
             total += weight;
             weight *= parameters.OctaveMultiplier;
-            octaveWavelength /= parameters.OctaveScale;
+            if (!sharedWavelength)
+                octaveWavelength /= parameters.OctaveScale;
         }
         const float amount = strength * context.DeltaTime / total;
         const Vector3 delta{curl.x * parameters.Axes.x * amount, curl.y * parameters.Axes.y * amount, curl.z * parameters.Axes.z * amount};
