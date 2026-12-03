@@ -1,6 +1,7 @@
 #include "Inspectors/DefaultComponentInspector.h"
 
 #include "Inspectors/InspectorColorSwatchRow.h"
+#include "Panels/ColorPicker.h"
 
 #include "InspectorRegistry.h"           // InspectorContext
 #include "EditorChangeNotifications.h"
@@ -326,7 +327,8 @@ void RecordToggleRefresh(RefreshPlan* plan, Toggle* toggle, std::size_t offset)
 {
     if (!plan || !toggle)
         return;
-    plan->push_back({[toggle, offset](const Snapshot& bytes, const std::string& focusId) {
+    plan->push_back({[toggleRef = UIElement::MakeWeakRef(toggle), offset](const Snapshot& bytes, const std::string& focusId) {
+        auto* toggle = toggleRef.Get();
         if (ShouldSkipFieldRefresh(toggle, focusId))
             return;
         std::uint8_t cur = 0;
@@ -340,7 +342,8 @@ void RecordFloatFieldRefresh(RefreshPlan* plan, FloatField* field, std::size_t o
 {
     if (!plan || !field)
         return;
-    plan->push_back({[field, offset](const Snapshot& bytes, const std::string& focusId) {
+    plan->push_back({[fieldRef = UIElement::MakeWeakRef(field), offset](const Snapshot& bytes, const std::string& focusId) {
+        auto* field = fieldRef.Get();
         if (ShouldSkipFieldRefresh(field, focusId))
             return;
         float cur = 0.0f;
@@ -356,8 +359,11 @@ void RecordSliderRefresh(RefreshPlan* plan, const InspectorDrag::SliderWithFloat
 {
     if (!plan || !row.Slider || !row.ValueField)
         return;
-    plan->push_back({[slider = row.Slider, field = row.ValueField, offset](const Snapshot& bytes,
+    plan->push_back({[sliderRef = UIElement::MakeWeakRef(row.Slider),
+                      fieldRef = UIElement::MakeWeakRef(row.ValueField), offset](const Snapshot& bytes,
                                                                            const std::string& focusId) {
+        auto* slider = sliderRef.Get();
+        auto* field = fieldRef.Get();
         if (ShouldSkipFieldRefresh(slider, focusId) || ShouldSkipFieldRefresh(field, focusId))
             return;
         float cur = 0.0f;
@@ -374,7 +380,8 @@ void RecordDoubleFieldRefresh(RefreshPlan* plan, FloatField* field, std::size_t 
 {
     if (!plan || !field)
         return;
-    plan->push_back({[field, offset](const Snapshot& bytes, const std::string& focusId) {
+    plan->push_back({[fieldRef = UIElement::MakeWeakRef(field), offset](const Snapshot& bytes, const std::string& focusId) {
+        auto* field = fieldRef.Get();
         if (ShouldSkipFieldRefresh(field, focusId))
             return;
         double cur = 0.0;
@@ -391,7 +398,8 @@ void RecordIntFieldRefresh(RefreshPlan* plan, IntField* field, const ECS::FieldI
 {
     if (!plan || !field)
         return;
-    plan->push_back({[field, fieldInfo, element](const Snapshot& bytes, const std::string& focusId) {
+    plan->push_back({[fieldRef = UIElement::MakeWeakRef(field), fieldInfo, element](const Snapshot& bytes, const std::string& focusId) {
+        auto* field = fieldRef.Get();
         if (ShouldSkipFieldRefresh(field, focusId))
             return;
         std::int64_t value = 0;
@@ -412,7 +420,8 @@ void RecordUIntTextFieldRefresh(RefreshPlan* plan, TextField* field, const ECS::
     // Cache the last raw value so an idle tick compares one uint64 instead of
     // formatting a string (TextField reformats past the base equality check).
     auto lastValue = std::make_shared<std::optional<std::uint64_t>>();
-    plan->push_back({[field, fieldInfo, element, lastValue](const Snapshot& bytes, const std::string& focusId) {
+    plan->push_back({[fieldRef = UIElement::MakeWeakRef(field), fieldInfo, element, lastValue](const Snapshot& bytes, const std::string& focusId) {
+        auto* field = fieldRef.Get();
         if (ShouldSkipFieldRefresh(field, focusId))
             return;
         std::int64_t stored = 0;
@@ -431,7 +440,8 @@ void RecordRenderLayerMaskFieldRefresh(RefreshPlan* plan, MaskField* field, std:
     if (!plan || !field)
         return;
     auto lastValue = std::make_shared<std::optional<Rendering::RenderLayerMask>>();
-    plan->push_back({[field, offset, lastValue](const Snapshot& bytes, const std::string& focusId) {
+    plan->push_back({[fieldRef = UIElement::MakeWeakRef(field), offset, lastValue](const Snapshot& bytes, const std::string& focusId) {
+        auto* field = fieldRef.Get();
         if (ShouldSkipFieldRefresh(field, focusId) || field->IsPopupOpen())
             return;
         Rendering::RenderLayerMask value;
@@ -448,7 +458,8 @@ void RecordStringFieldRefresh(RefreshPlan* plan, TextField* field, std::size_t o
 {
     if (!plan || !field)
         return;
-    plan->push_back({[field, offset, capacity](const Snapshot& bytes, const std::string& focusId) {
+    plan->push_back({[fieldRef = UIElement::MakeWeakRef(field), offset, capacity](const Snapshot& bytes, const std::string& focusId) {
+        auto* field = fieldRef.Get();
         if (ShouldSkipFieldRefresh(field, focusId))
             return;
         if (offset >= bytes.size())
@@ -668,14 +679,10 @@ void EmitFloatAxisRows(UIElement* parent, RefreshPlan* plan, const Snapshot& byt
     }
 }
 
-// Convert RGBA [0,1] floats to 0xAARRGGBB and back, for the Color swatch drawer.
-std::uint32_t ColorFloatsToArgb(const float* c)
+InspectorUI::ColorPickerState ReflectedColorPickerState(const std::array<float, 4>& c)
 {
-    auto q = [](float v) { return static_cast<std::uint8_t>(std::max(0.0f, std::min(1.0f, v)) * 255.0f + 0.5f); };
-    return (0xFFu << 24) | (static_cast<std::uint32_t>(q(c[0])) << 16)
-         | (static_cast<std::uint32_t>(q(c[1])) << 8) | static_cast<std::uint32_t>(q(c[2]));
+    return InspectorUI::HdrColorToPickerState({c[0], c[1], c[2], c[3]}, kColorPickerMaxIntensity);
 }
-
 
 // Emit a Color (RGBA float4 at baseOffset) as a swatch + RGB label. Clicking the
 // swatch opens the shared color picker; dragging previews live and Apply commits
@@ -698,7 +705,7 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
         .Set(Style::AlignItems, AlignItems::Center)
         .Set(Style::Gap, StyleLength::Px(6.0f));
 
-    const std::uint32_t argb = ColorFloatsToArgb(rgba.data());
+    const std::uint32_t argb = ReflectedColorPickerState(rgba).Argb;
     auto swatch = std::make_unique<UIElement>();
     UIElement* swatchRaw = swatch.get();
     InspectorUI::StyleColorSwatch(swatchRaw, argb);
@@ -722,12 +729,19 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
     // The picker's callbacks outlive an inspector rebuild: resolve the row through weak
     // refs instead of holding the freed widgets.
     auto clickHandler = [fec, baseOffset, openPicker, swatchRef = UIElement::MakeWeakRef(swatchRaw),
-                         rgbLabelRef = UIElement::MakeWeakRef(rgbLabelRaw), argb, rgba](UIEvent& ev) {
+                         rgbLabelRef = UIElement::MakeWeakRef(rgbLabelRaw)](UIEvent& ev) {
         if (ev.Button != 0)
             return;
         ev.Stop();
         if (!openPicker)
             return;
+        Snapshot current;
+        std::array<float, 4> rgba{};
+        if (!fec.World || !fec.World->CaptureComponentBytes(fec.Entity, fec.TypeId, current) ||
+            !ReadPod(current, baseOffset, rgba))
+            return;
+        const auto picker = ReflectedColorPickerState(rgba);
+        const auto argb = picker.Argb;
         ColorPickerCallbacks cbs;
         auto editState = std::make_shared<std::optional<Editor::UndoRedoService::InteractiveEdit>>();
         auto writeColor = [baseOffset](Snapshot& b, const std::array<float, 4>& nc) {
@@ -761,13 +775,8 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
             rgbLabel->SetText(b2);
         };
         auto argbToColor = [](std::uint32_t newArgb, float intensity) {
-            const float scale = std::max(1.0f, intensity);
-            std::array<float, 4> out{};
-            out[0] = (((newArgb >> 16) & 0xFF) / 255.0f) * scale;
-            out[1] = (((newArgb >> 8) & 0xFF) / 255.0f) * scale;
-            out[2] = ((newArgb & 0xFF) / 255.0f) * scale;
-            out[3] = ((newArgb >> 24) & 0xFF) / 255.0f;
-            return out;
+            const auto c = InspectorUI::PickerStateToHdrColor(newArgb, intensity, kColorPickerMaxIntensity);
+            return std::array<float, 4>{c.r, c.g, c.b, c.a};
         };
         cbs.onValueChanging = [fec, editState, applyLive, updateUi, argbToColor](std::uint32_t newArgb, float intensity) {
             const std::array<float, 4> nc = argbToColor(newArgb, intensity);
@@ -815,7 +824,7 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
             }
             updateUi(argb, rgba);
         };
-        openPicker(argb, 1.0f, std::move(cbs));
+        openPicker(argb, picker.Intensity, std::move(cbs));
     };
     swatchRaw->RegisterEventHandler(kEventMouseDown, clickHandler);
     rgbLabelRaw->RegisterEventHandler(kEventMouseDown, clickHandler);
@@ -825,23 +834,24 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
     // The cache compares the DISPLAYED form — the quantized 0xAARRGGBB swatch tint
     // plus the %.2f label string — not the raw floats, so a continuously-animated
     // HDR colour whose display is unchanged skips the StyleColorSwatch restyle
-    // (which marks the swatch dirty unconditionally). Known HDR divergence: the
-    // picker tints the swatch from raw ARGB while this recomputes a clamped tint
-    // from the intensity-scaled floats, so a >1.0 intensity colour can show a
-    // slightly different swatch here than in the open picker — cosmetic only, the
-    // committed bytes are identical.
+    // (which marks the swatch dirty unconditionally).
     if (plan)
     {
         auto lastShown = std::make_shared<std::optional<std::pair<std::uint32_t, std::string>>>();
-        plan->push_back({[swatchRaw, rgbLabelRaw, baseOffset, lastShown](const Snapshot& b,
+        plan->push_back({[swatchRawRef = UIElement::MakeWeakRef(swatchRaw),
+                          rgbLabelRawRef = UIElement::MakeWeakRef(rgbLabelRaw), baseOffset, lastShown](const Snapshot& b,
                                                                          const std::string&) {
+            auto* swatchRaw = swatchRawRef.Get();
+            auto* rgbLabelRaw = rgbLabelRawRef.Get();
+            if (!swatchRaw || !rgbLabelRaw)
+                return;
             std::array<float, 4> nc{0.0f, 0.0f, 0.0f, 1.0f};
             for (int i = 0; i < 4; ++i)
             {
                 if (!ReadPod(b, baseOffset + static_cast<std::size_t>(i) * sizeof(float), nc[i]))
                     return;
             }
-            const std::uint32_t argb = ColorFloatsToArgb(nc.data());
+            const std::uint32_t argb = ReflectedColorPickerState(nc).Argb;
             char buf[48];
             std::snprintf(buf, sizeof(buf), "(%.2f, %.2f, %.2f)", nc[0], nc[1], nc[2]);
             std::string label(buf);
@@ -922,7 +932,12 @@ void EmitQuatEulerRows(UIElement* parent, RefreshPlan* plan, const Snapshot& byt
         FloatField* fx = axisFields[0];
         FloatField* fy = axisFields[1];
         FloatField* fz = axisFields[2];
-        plan->push_back({[fx, fy, fz, baseOffset](const Snapshot& b, const std::string& focusId) {
+        plan->push_back({[fxRef = UIElement::MakeWeakRef(fx),
+                          fyRef = UIElement::MakeWeakRef(fy),
+                          fzRef = UIElement::MakeWeakRef(fz), baseOffset](const Snapshot& b, const std::string& focusId) {
+            auto* fx = fxRef.Get();
+            auto* fy = fyRef.Get();
+            auto* fz = fzRef.Get();
             if (ShouldSkipFieldRefresh(fx, focusId) || ShouldSkipFieldRefresh(fy, focusId) ||
                 ShouldSkipFieldRefresh(fz, focusId))
                 return;
@@ -1163,7 +1178,8 @@ bool EmitEnumDropdownRow(UIElement* parent, RefreshPlan* plan, const Snapshot& b
     if (plan && !mixed)
     {
         const std::span<const ECS::EnumNameValue> enumNames = field.EnumNames;  // view over constexpr data; outlives the inspector
-        plan->push_back({[dd, field, enumNames](const Snapshot& b, const std::string& focusId) {
+        plan->push_back({[ddRef = UIElement::MakeWeakRef(dd), field, enumNames](const Snapshot& b, const std::string& focusId) {
+            auto* dd = ddRef.Get();
             // Leave the widget alone while the user is interacting: focused/dragging
             // (ShouldSkipFieldRefresh) or with the popup open (IsMenuOpen) — the same
             // skip philosophy as a focused text field.
@@ -1258,7 +1274,8 @@ bool EmitUIntPresetDropdownRow(UIElement* parent, RefreshPlan* plan, const Snaps
         for (const UIntPreset& preset : presets)
             presetValues.push_back(preset.Value);
         const int presetOffset = matchedPreset ? 0 : 1;
-        plan->push_back({[dd, offset, presetValues, presetOffset](const Snapshot& b, const std::string& focusId) {
+        plan->push_back({[ddRef = UIElement::MakeWeakRef(dd), offset, presetValues, presetOffset](const Snapshot& b, const std::string& focusId) {
+            auto* dd = ddRef.Get();
             if (ShouldSkipFieldRefresh(dd, focusId) || dd->IsMenuOpen())
                 return;
             std::uint32_t cur = 0;
@@ -1355,7 +1372,8 @@ bool EmitFloatPresetDropdownRow(UIElement* parent, RefreshPlan* plan, const Snap
         for (const FloatPreset& preset : presets)
             presetValues.push_back(preset.Value);
         const int presetOffset = matchedPreset ? 0 : 1;
-        plan->push_back({[dd, offset, presetValues, presetOffset](const Snapshot& b, const std::string& focusId) {
+        plan->push_back({[ddRef = UIElement::MakeWeakRef(dd), offset, presetValues, presetOffset](const Snapshot& b, const std::string& focusId) {
+            auto* dd = ddRef.Get();
             if (ShouldSkipFieldRefresh(dd, focusId) || dd->IsMenuOpen())
                 return;
             float cur = 0.0f;
@@ -1957,9 +1975,9 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
     {
         ECS::World* const world = ctx.World;
         const ECS::EntityHandle entity = ctx.Entity;
-        UIElement* const focusRoot = parent;
+        const auto rootRef = UIElement::MakeWeakRef(parent);
         ctx.SimulationRefreshCallbacks->push_back(
-            [world, entity, typeId, focusRoot, plan = std::move(refreshPlan),
+            [world, entity, typeId, rootRef, plan = std::move(refreshPlan),
              lastSeenVersion = std::uint64_t{0}]() mutable {
                 if (!world || !entity.IsValid() || !world->IsValid(entity))
                     return;
@@ -1983,7 +2001,10 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
                 if (!world->CaptureComponentBytes(entity, typeId, bytes))
                     return;  // component removed since build; the signature poll rebuilds
 
-                UIManager* const ui = focusRoot ? focusRoot->GetOwnerManager() : nullptr;
+                auto* focusRoot = rootRef.Get();
+                if (!focusRoot)
+                    return;
+                UIManager* const ui = focusRoot->GetOwnerManager();
                 static const std::string kEmptyFocusId;
                 const std::string& focusId = ui ? ui->GetFocusedElementId() : kEmptyFocusId;
 

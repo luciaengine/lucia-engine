@@ -16,6 +16,7 @@
 #include "Editor/Settings/SceneViewSettings.h"
 #include "Editor/Settings/SplineEditorSettings.h"
 #include "Editor/Shortcuts/EditorShortcuts.h"
+#include "Components/Rendering/DecalProjector.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Spline/SplineComponent.h"
 #include "Components/Transform.h"
@@ -1959,6 +1960,186 @@ void TransformScaleGizmo::SetHover(const GizmoHit& hit)
     m_HoverHandle = hit.handleId;
 }
 
+const WorldTransform* TransformScaleGizmo::ResolveHandles(float axisLength, Vector3& origin,
+                                                         GizmoAxisDirections& directions, Vector3& lengths) const
+{
+    origin = m_Pivot;
+    lengths = Vector3(axisLength, axisLength, axisLength);
+    directions = kWorldAxisDirections;
+    if (!m_Owner || m_Owner->HasExternalPointTarget())
+        return nullptr;
+    m_Owner->GetAxisDirections(directions);
+    const auto target = m_Owner->GetTargetEntity();
+    const auto& world = m_Owner->GetWorld();
+    if (m_Owner->m_SelectedEntities.size() != 1 || !world.IsValid(target) ||
+        !world.HasComponent<Components::DecalProjector>(target))
+        return nullptr;
+    const auto* transform = world.GetComponent<WorldTransform>(target);
+    if (!transform)
+        return nullptr;
+
+    origin = transform->GetPosition() - Mathematics::WorldPosition{};
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const Vector3 basis(transform->Basis[axis]);
+        const float extent = basis.Length();
+        if (extent > 0.0f)
+        {
+            directions[axis] = basis / extent;
+            lengths[axis] = extent * 0.5f;
+        }
+    }
+    return transform;
+}
+
+namespace
+{
+enum DecalGuideId : uint32
+{
+    FeatherHandle = 4,
+    StartAngleHandle,
+    EndAngleHandle
+};
+
+struct DecalGuideHandle
+{
+    uint32 Id;
+    Vector3 Center;
+    Vector3 Anchor;
+    Vector3 Axis;
+    Vector3 Side;
+    float Range;
+    float Value;
+    Color Tint;
+
+    bool PointerValue(const GizmoRay& ray, float& value) const
+    {
+        float rayT = 0.0f;
+        Vector3 point;
+        if (Id == FeatherHandle)
+        {
+            float along = 0.0f;
+            if (!ProjectRayOntoLine(ray, Center, Axis, rayT, along, point) || rayT <= 0.0f)
+                return false;
+            value = along / Range;
+            return true;
+        }
+        if (!Mathematics::IntersectRayPlane(ray, Center, Vector3::Cross(Axis, Side), rayT, point) || rayT <= 0.0f)
+            return false;
+        const Vector3 delta = point - Center;
+        if (delta.LengthSquared() < 1e-10f)
+            return false;
+        value = Mathematics::ToDegrees(std::atan2(Vector3::Dot(delta, Side), Vector3::Dot(delta, Axis)));
+        return true;
+    }
+};
+
+// The same anchors drive rendering, picking and edits, including on a skewed parent transform.
+template<class Visit>
+void VisitDecalHandles(const WorldTransform& pose, const Vector3& origin, const Components::DecalProjector& decal,
+                       Visit visit)
+{
+    const Vector3 x(pose.Basis[0]), y(pose.Basis[1]), z(pose.Basis[2]);
+    const Vector3 top = origin + y * 0.5f;
+    const Vector3 inward = (x - z) * 0.5f;
+    const float span = inward.Length();
+    if (span > 1e-6f)
+    {
+        const float feather = std::clamp(decal.EdgeFeather, 0.0f, 1.0f);
+        // Keep the knob clear of the Y scale handle even when the inset shrinks to a point.
+        const Vector3 start = top - inward + z * 0.08f;
+        visit(DecalGuideHandle{FeatherHandle, start, start + inward * feather, inward / span, {}, span,
+                               feather, Color(0.9f, 0.95f, 1.0f, 1.0f)});
+    }
+    const Vector3 normal = Vector3::Cross(x, y);
+    const float radius = std::min(y.Length(), x.Length()) * 0.35f;
+    if (!decal.AngleFade || radius <= 1e-6f || normal.LengthSquared() < 1e-12f)
+        return;
+    const Vector3 axis = y / y.Length();
+    const Vector3 side = Vector3::Cross(axis, normal / normal.Length());
+    const float end = std::clamp(decal.EndAngle, 0.0f, 90.0f);
+    const auto angleHandle = [&](uint32 id, float degrees, const Vector3& direction, float length, Color color) {
+        const float angle = Mathematics::ToRadians(degrees);
+        const auto tip = top + (axis * std::cos(angle) + direction * std::sin(angle)) * length;
+        visit(DecalGuideHandle{id, top, tip, axis, direction, length, degrees, color});
+    };
+    angleHandle(StartAngleHandle, std::clamp(decal.StartAngle, 0.0f, end), side * -1.0f, radius * 0.72f,
+                Color(1.0f, 0.7f, 0.15f, 1.0f));
+    angleHandle(EndAngleHandle, end, side, radius, Color(1.0f, 0.34f, 0.65f, 1.0f));
+}
+
+void DrawDecalGuides(GizmoRenderContext& context, const WorldTransform& pose, const Vector3& origin,
+                    const Components::DecalProjector& decal)
+{
+    const auto model = pose.ToMatrix4x4(origin);
+    const Color cyan(0.2f, 0.85f, 1.0f, 0.9f);
+    const Color amber(1.0f, 0.7f, 0.15f, 0.9f);
+    const Color pink(1.0f, 0.34f, 0.65f, 0.9f);
+    context.DrawTransformedWireBox(Vector3(-0.5f, -0.5f, -0.5f), Vector3(0.5f, 0.5f, 0.5f),
+                                   model, cyan, 1.5f);
+
+    // Keep the UV guides on the upper face so the receiving surface cannot hide them.
+    const auto point = [&](float u, float v) { return model.TransformPoint({u - 0.5f, 0.5f, 0.5f - v}); };
+    const auto line = [&](float u0, float v0, float u1, float v1, const Color& color) {
+        context.DrawColoredLine(point(u0, v0), point(u1, v1), color, 1.5f);
+    };
+    Color ink = decal.Tint;
+    const float peak = std::max({1.0f, ink.r, ink.g, ink.b});
+    ink = Color(ink.r / peak, ink.g / peak, ink.b / peak, std::clamp(decal.Opacity * ink.a, 0.0f, 1.0f));
+    const float inset = std::clamp(decal.EdgeFeather, 0.0f, 1.0f) * 0.5f;
+    const float far = 1.0f - inset;
+    line(inset, inset, far, inset, ink);
+    line(far, inset, far, far, ink);
+    line(far, far, inset, far, ink);
+    line(inset, far, inset, inset, ink);
+
+    for (int axis = 0; axis < 2; ++axis)
+    {
+        const double tiles = decal.Tiling[axis];
+        const double shift = std::remainder(static_cast<double>(decal.Offset[axis]), 1.0);
+        // Keep extreme authored tiling from flooding the viewport with subpixel lines.
+        const double stride = std::max(1.0, std::ceil(std::abs(tiles) / 16.0));
+        const double low = std::min(shift, shift + tiles);
+        const double first = (std::floor(low / stride) + 1.0) * stride;
+        for (int i = 0; tiles != 0.0 && i < 16; ++i)
+        {
+            const float uv = static_cast<float>((first + i * stride - shift) / tiles);
+            if (!(uv > 0.0f && uv < 1.0f))
+                break;
+            if (axis == 0)
+                line(uv, 0, uv, 1, cyan);
+            else
+                line(0, uv, 1, uv, cyan);
+        }
+    }
+
+    if (decal.DrawDistance > 0.0f)
+    {
+        const float start = decal.DrawDistance * std::clamp(decal.DistanceFadeStart, 0.0f, 1.0f);
+        if (start > 0.0f && start < decal.DrawDistance)
+            context.DrawWireSphere(origin, start, amber);
+        context.DrawWireSphere(origin, decal.DrawDistance, pink);
+    }
+}
+}
+
+std::array<TransformTool::DecalGuideLabel, 3> TransformTool::GetDecalGuideLabels() const
+{
+    std::array<DecalGuideLabel, 3> labels{};
+    if (!m_HasPivot || m_Mode != TransformMode::Scale || HasExternalPointTarget() ||
+        m_SelectedEntities.size() != 1 || !GetWorld().IsValid(m_TargetEntity))
+        return labels;
+    const auto* decal = GetWorld().GetComponent<Components::DecalProjector>(m_TargetEntity);
+    const auto* pose = GetWorld().GetComponent<WorldTransform>(m_TargetEntity);
+    if (decal && pose)
+        VisitDecalHandles(*pose, pose->GetPosition() - Mathematics::WorldPosition{}, *decal,
+            [&](const DecalGuideHandle& guide) {
+                const float value = guide.Id == FeatherHandle ? guide.Value * 100.0f : guide.Value;
+                labels[guide.Id - FeatherHandle] = {guide.Anchor, static_cast<int>(std::round(value)), true};
+            });
+    return labels;
+}
+
 void TransformScaleGizmo::Render(GizmoRenderContext& context)
 {
     // Manipulation, not description — the axis boxes and the centre cube are
@@ -2009,12 +2190,29 @@ void TransformScaleGizmo::Render(GizmoRenderContext& context)
     const Color& centerColor = centerHighlighted ? kUniformScaleHandleHighlightColor
                                                  : kUniformScaleHandleColor;
 
-    const Vector3 origin = m_Pivot;
-
-    GizmoAxisDirections axisDirs = kWorldAxisDirections;
-    if (m_Owner)
+    Vector3 origin, lengths;
+    GizmoAxisDirections axisDirs;
+    if (const auto* projector = ResolveHandles(axisLength, origin, axisDirs, lengths))
     {
-        m_Owner->GetAxisDirections(axisDirs);
+        GizmoDepthModeScope boxDepth(context, GizmoDepthMode::SceneDepth);
+        const auto* decal = m_Owner->GetWorld().GetComponent<Components::DecalProjector>(m_Owner->GetTargetEntity());
+        DrawDecalGuides(context, *projector, origin, *decal);
+        GizmoDepthModeScope handles(context, GizmoDepthMode::Handle);
+        VisitDecalHandles(*projector, origin, *decal, [&](const DecalGuideHandle& guide) {
+            if (guide.Id == FeatherHandle)
+            {
+                const Vector3 corner = guide.Anchor - Vector3(projector->Basis[2]) * 0.08f;
+                context.DrawColoredLine(corner, guide.Anchor, guide.Tint, 1.5f);
+            }
+            else
+            {
+                context.DrawColoredLine(guide.Center, guide.Anchor, guide.Tint, 2.0f);
+                const Vector3 mirror = guide.Anchor - guide.Side * (2.0f * Vector3::Dot(guide.Anchor - guide.Center, guide.Side));
+                context.DrawColoredLine(guide.Center, mirror, guide.Tint, 1.0f);
+            }
+            const bool hot = (m_IsDragging ? m_ActiveHandle : m_HoverHandle) == guide.Id;
+            context.DrawSolidSphere(guide.Anchor, handleSize * 0.65f, hot ? kUniformScaleHandleHighlightColor : guide.Tint);
+        });
     }
 
     context.SetTriangleLayer(1);
@@ -2025,7 +2223,7 @@ void TransformScaleGizmo::Render(GizmoRenderContext& context)
     for (std::uint32_t axis = 0; axis < 3u; ++axis)
     {
         const Color& color = *axisColors[axis];
-        const Vector3 end = origin + axisDirs[axis] * axisLength;
+        const Vector3 end = origin + axisDirs[axis] * lengths[axis];
         context.DrawColoredLine(origin, end, color, axisLineWidth);
         context.DrawSolidOrientedBox(end, handleHalfExtents, axisDirs, color);
     }
@@ -2061,10 +2259,9 @@ GizmoHitResult TransformScaleGizmo::HitTest(const GizmoRay& ray)
     const float handleSize = axisLength * kScaleHandleSizeFraction;
     const float centerSize = axisLength * kScaleCenterHandleSizeFraction;
 
-    const Vector3 origin = m_Pivot;
-
-    GizmoAxisDirections axisDirs = kWorldAxisDirections;
-    m_Owner->GetAxisDirections(axisDirs);
+    Vector3 origin, lengths;
+    GizmoAxisDirections axisDirs;
+    const auto* projector = ResolveHandles(axisLength, origin, axisDirs, lengths);
 
     bool hasHit = false;
     GizmoHit bestHit{};
@@ -2099,7 +2296,7 @@ GizmoHitResult TransformScaleGizmo::HitTest(const GizmoRay& ray)
     // Axis line + end handle: 0=X, 1=Y, 2=Z.
     for (std::uint32_t axis = 0; axis < 3u; ++axis)
     {
-        const Vector3 endPt = origin + axisDirs[axis] * axisLength;
+        const Vector3 endPt = origin + axisDirs[axis] * lengths[axis];
 
         // Test the cube handle at the axis tip.
         testBox(axis, GizmoHitKind::Axis, endPt, handleSize * 0.5f);
@@ -2108,7 +2305,7 @@ GizmoHitResult TransformScaleGizmo::HitTest(const GizmoRay& ray)
         float rayT = 0.0f, lineT = 0.0f;
         Vector3 onAxis;
         if (ProjectRayOntoLine(ray, origin, axisDirs[axis], rayT, lineT, onAxis) &&
-            rayT > 0.0f && lineT > 0.0f && lineT < axisLength)
+            rayT > 0.0f && lineT > 0.0f && lineT < lengths[axis])
         {
             const float dist2 = (Mathematics::RayPointAt(ray, rayT) - onAxis).LengthSquared();
             if (dist2 <= axisPickRadius * axisPickRadius)
@@ -2152,6 +2349,26 @@ GizmoHitResult TransformScaleGizmo::HitTest(const GizmoRay& ray)
         }
     }
 
+    if (projector)
+    {
+        const auto* decal = m_Owner->GetWorld().GetComponent<Components::DecalProjector>(m_Owner->GetTargetEntity());
+        const float thickness = m_Owner->GetConstantScreenSize()
+            ? m_Owner->GetScaleConstantThickness()
+            : m_Owner->GetScaleGizmoThickness() * 0.7f + m_Owner->GetTranslateGizmoThickness() * 0.3f;
+        const float knobRadius = handleSize * (thickness / 1.5f) * 0.65f;
+        VisitDecalHandles(*projector, origin, *decal, [&](const DecalGuideHandle& guide) {
+            float distance = 0.0f;
+            if (Mathematics::IntersectRaySphere(ray, guide.Anchor, knobRadius, distance) &&
+                (!hasHit || distance < bestHit.distance))
+            {
+                hasHit = true;
+                bestHit.kind = GizmoHitKind::Custom;
+                bestHit.handleId = guide.Id;
+                bestHit.distance = distance;
+            }
+        });
+    }
+
     if (!hasHit)
     {
         return result;
@@ -2162,6 +2379,73 @@ GizmoHitResult TransformScaleGizmo::HitTest(const GizmoRay& ray)
     return result;
 }
 
+bool TransformScaleGizmo::HandleDecalGuide(const ScenePointerEvent& event, const GizmoHit& hit)
+{
+    const bool down = event.phase == PointerPhase::Down;
+    auto& world = m_Owner->GetWorld();
+    const auto entity = down ? m_Owner->GetTargetEntity() : m_GuideEntity;
+    if (!down && event.phase == PointerPhase::Up)
+    {
+        m_Owner->CommitTransformEdit();
+        m_IsDragging = false;
+        m_DragKind = GizmoHitKind::None;
+        m_ActiveHandle = 0;
+        m_GuideEntity = {};
+        return true;
+    }
+    if (!world.IsValid(entity) || entity != m_Owner->GetTargetEntity() || m_Owner->m_SelectedEntities.size() != 1)
+        return false;
+    const auto* pose = world.GetComponent<WorldTransform>(entity);
+    const auto* decal = world.GetComponent<Components::DecalProjector>(entity);
+    if (!pose || !decal)
+        return false;
+    bool handled = false;
+    VisitDecalHandles(*pose, pose->GetPosition() - Mathematics::WorldPosition{}, *decal, [&](const DecalGuideHandle& guide) {
+        if (guide.Id != (down ? hit.handleId : m_ActiveHandle))
+            return;
+        handled = true;
+        if (down)
+        {
+            m_IsDragging = true;
+            m_DragKind = GizmoHitKind::Custom;
+            m_ActiveHandle = guide.Id;
+            m_GuideEntity = entity;
+            m_GuideStartValue = guide.Value;
+            m_GuideScreenDrag = !guide.PointerValue(event.ray, m_GuidePointerStart);
+            m_StartViewY = static_cast<float>(event.viewY);
+            m_Owner->BeginTransformEdit(guide.Id == FeatherHandle ? "Decal Edge Feather" :
+                guide.Id == StartAngleHandle ? "Decal Start Angle" : "Decal End Angle",
+                ECS::GetComponentTypeId<Components::DecalProjector>());
+            return;
+        }
+        float delta;
+        if (m_GuideScreenDrag)
+            delta = (m_StartViewY - static_cast<float>(event.viewY)) * (guide.Id == FeatherHandle ? 0.005f : 0.5f);
+        else
+        {
+            float pointer;
+            if (!guide.PointerValue(event.ray, pointer))
+                return;
+            delta = pointer - m_GuidePointerStart;
+        }
+        const float value = m_GuideStartValue + delta;
+        const auto apply = [&] {
+            auto* edit = world.GetComponentForWrite<Components::DecalProjector>(entity);
+            if (guide.Id == FeatherHandle)
+                edit->EdgeFeather = std::clamp(value, 0.0f, 1.0f);
+            else if (guide.Id == StartAngleHandle)
+                edit->StartAngle = std::clamp(value, 0.0f, std::clamp(edit->EndAngle, 0.0f, 90.0f));
+            else
+                edit->EndAngle = std::clamp(value, std::clamp(edit->StartAngle, 0.0f, 90.0f), 90.0f);
+        };
+        if (m_Owner->m_ActiveEdit)
+            m_Owner->m_ActiveEdit.Preview(apply);
+        else
+            apply();
+    });
+    return handled;
+}
+
 bool TransformScaleGizmo::HandlePointerEvent(const ScenePointerEvent& event,
                                              const GizmoHit& hit)
 {
@@ -2169,6 +2453,11 @@ bool TransformScaleGizmo::HandlePointerEvent(const ScenePointerEvent& event,
     {
         return false;
     }
+
+    if (event.button == PointerButton::Left &&
+        ((event.phase == PointerPhase::Down && hit.kind == GizmoHitKind::Custom) ||
+         (m_IsDragging && m_DragKind == GizmoHitKind::Custom)))
+        return HandleDecalGuide(event, hit);
 
     if (!m_Owner->GetTargetEntity().IsValid())
     {
@@ -2200,11 +2489,9 @@ bool TransformScaleGizmo::HandlePointerEvent(const ScenePointerEvent& event,
         {
             // Axis scaling handle. Use the same axis directions as the gizmo
             // visuals so the drag direction matches the rendered scale handle.
-            // Respects World/Local toggle.
-            m_DragOrigin = m_Pivot;
-
-            GizmoAxisDirections axisDirs = kWorldAxisDirections;
-            m_Owner->GetAxisDirections(axisDirs);
+            GizmoAxisDirections axisDirs;
+            Vector3 lengths;
+            ResolveHandles(m_AxisLength, m_DragOrigin, axisDirs, lengths);
 
             // Ensure the drag axis is normalized for stable projection.
             m_DragAxis = axisDirs[handle];
@@ -2836,7 +3123,7 @@ bool TransformTool::RefreshPivotFromExternalPointTarget()
     return true;
 }
 
-void TransformTool::BeginTransformEdit(const char* name)
+void TransformTool::BeginTransformEdit(const char* name, ECS::ComponentTypeId typeId)
 {
     if (m_ActiveEdit || m_TransformDragActive)
     {
@@ -2881,9 +3168,6 @@ void TransformTool::BeginTransformEdit(const char* name)
 
     const char* labelCStr = (name && *name) ? name : "Transform Edit";
     std::string label(labelCStr);
-
-    const GameEngine::ECS::ComponentTypeId typeId =
-        GameEngine::ECS::GetComponentTypeId<GameEngine::Components::Transform>();
 
     // Capture a stable pointer to notifications (service lifetime should outlive commands).
     EditorChangeNotifications* notifications = m_ChangeNotifications;

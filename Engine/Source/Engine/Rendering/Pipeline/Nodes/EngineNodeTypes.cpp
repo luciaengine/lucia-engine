@@ -13,6 +13,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/HeightFogParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/HZBBuildNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/IBLGenNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/DecalProjectorNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/LensFlareRenderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/LightUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/OcclusionCullP2Node.h"
@@ -282,6 +283,8 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         []() -> std::unique_ptr<IRenderPipelineNode>
         { return std::make_unique<DDGINode>(); },
         /*perView*/ false);
+
+    (void)registry.Register("DecalProjector", [] { return std::make_unique<DecalProjectorNode>(); }, true);
 
     (void)registry.Register(
         "LensFlare",

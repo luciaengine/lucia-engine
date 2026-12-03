@@ -1,0 +1,22 @@
+---
+title: Decal projectors
+description: Project a color texture onto visible mesh and terrain surfaces.
+---
+
+Add **Decal Projector** to an entity and assign an RGBA texture. Move the entity so its center lies on the receiving surface. Local X and Z scale set the width and height in meters. Local Y scale sets the full projection depth. Rotate the entity to align its XZ plane with a wall or slope. Keep the depth short to avoid marking adjacent geometry inside the box.
+
+Select one projector and switch the Scene View to **Scale**. The cyan wireframe shows its projection volume. Drag the red or blue face handle to resize the footprint, or the green handle to change its depth. The center handle scales all three dimensions together. The upper face shows texture tile boundaries in cyan. Its tint-colored inset marks the region where feathering leaves the decal at its authored opacity. Drag the white round handle inward to soften the footprint, or outward to sharpen it. Enable **Angle Fade** to reveal two angle handles. Drag the amber endpoint to set **Start Angle** and the pink endpoint to set **End Angle**. Small labels beside the handles show the current feather percentage and angles in degrees. Each drag updates the decal live and can be undone in one step. When a draw distance is set, zoom out to see the distance fade start and cutoff as amber and pink wire spheres. Face drags keep the projector centered and follow its local axes as it rotates.
+
+The projector blends texture color over opaque scene color using the texture alpha and **Tint**. Leave **Texture** empty to project a solid tint. Raise **Sort Order** to draw one decal over another. The projector uses the visible scene depth, so meshes and terrain can share a continuous marking without colliders or receiver components.
+
+| Inspector control | Effect |
+| --- | --- |
+| Alpha Mask Only | Uses texture alpha for the shape and Tint for its color. Enable this to recolor a stamp freely, including a texture with colored artwork. |
+| Intensity | Scales brightness separately from color and opacity. Useful for keeping an unlit decal visible in a brightly exposed scene. |
+| Opacity | Fades the entire decal from invisible at 0 to full strength at 1. Multiplies texture and tint alpha. |
+| Tiling and Offset | Repeat the image across the footprint and shift it in texture units. A tiling of (2, 1) places two copies side by side. |
+| Edge Feather | Softens the footprint inward. At 0 the box has a hard edge. |
+| Draw Distance and Distance Fade Start | Set a cutoff in meters from the camera to the projector center. For example, 40 meters and 0.75 give full strength through 30 meters and fade to zero at 40. A draw distance of 0 is unlimited. |
+| Angle Fade, Start Angle and End Angle | Fade steep surfaces between two angles in degrees. A surface perpendicular to the projection axis is at 0°, and a surface parallel to it is at 90°. This works from either side. Equal angles give a hard cutoff. |
+
+The shipped Forward+ graph includes the pass. In a custom render graph, insert a node of type `DecalProjector` after the final opaque pass (including `ScatterB` when present) and before `SortedTransparent`. Transparent surfaces without depth writes cannot receive the projection.
