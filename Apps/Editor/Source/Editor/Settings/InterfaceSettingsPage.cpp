@@ -93,7 +93,7 @@ void RegisterInterfaceSettingsCategory()
 
     SettingsFieldDescriptor icons;
     icons.Label = "Icon Style";
-    icons.Tooltip = "Choose the current artwork or a colored version for context menu icons.";
+    icons.Tooltip = "Choose the current artwork or a colored version for context menu and Window menu icons.";
     icons.SearchKeywords = "context menu icons color colored appearance";
     icons.PrefKey = kIconStyleKey;
     SettingsFieldDescriptor::DropdownField styles;

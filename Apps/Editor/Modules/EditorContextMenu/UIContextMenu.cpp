@@ -354,23 +354,6 @@ StringId IconColorToken(std::string_view path)
     return kPalette[HashStringId(stem) % kPalette.size()];
 }
 
-uint32_t NativeIconTint(std::string_view iconPath)
-{
-    // Native menus receive their images before Show supplies the window.
-    // Every editor root loads the same interface theme.
-    const StringId token = IconColorToken(iconPath);
-    for (const auto& entry : s_WindowRegistry)
-    {
-        const UIElement* root = entry.second ? entry.second->GetRootElement() : nullptr;
-        if (root)
-        {
-            if (const auto color = root->GetResolvedStyle().GetCustomColor(token))
-                return *color;
-        }
-    }
-    return 0;
-}
-
 // The image an item's icon path names. `alias:path` (`editor:Icons/x.svg`,
 // `ai-assistant:Editor/Icons/x.svg`) names a mounted source; anything else is a
 // file loaded as given. A one-letter prefix is a Windows drive (`C:\...`), never
@@ -394,10 +377,30 @@ BackgroundImageSource IconImageSource(const std::string& iconPath)
 } // namespace
 
 
+uint32_t ResolveMenuIconTint(std::string_view iconPath)
+{
+    if (!GetColoredContextMenuIcons())
+        return 0;
+
+    // Native menus receive their images before Show supplies the window.
+    // Every editor root loads the same interface theme.
+    const StringId token = IconColorToken(iconPath);
+    for (const auto& entry : s_WindowRegistry)
+    {
+        const UIElement* root = entry.second ? entry.second->GetRootElement() : nullptr;
+        if (root)
+        {
+            if (const auto color = root->GetResolvedStyle().GetCustomColor(token))
+                return *color;
+        }
+    }
+    return 0;
+}
+
 std::unique_ptr<INativeContextMenu> CreateSelectedContextMenuBackend()
 {
     if (GetContextMenuBackend() == ContextMenuBackend::Native && NativeContextMenuAvailable())
-        return CreateNativeContextMenu(GetColoredContextMenuIcons() ? NativeIconTint : nullptr);
+        return CreateNativeContextMenu(GetColoredContextMenuIcons() ? ResolveMenuIconTint : nullptr);
     return std::make_unique<UIContextMenu>();
 }
 

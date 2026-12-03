@@ -90,7 +90,7 @@ class INativeToolbar
 
     // Optional: assign an image to an existing command item. Paths use the
     // same asset aliases as native context-menu icons (for example editor:Icons/foo.png).
-    virtual void SetItemIcon(uint32_t /*commandId*/, const std::string& /*imagePath*/) {}
+    virtual void SetItemIcon(uint32_t /*commandId*/, const std::string& /*imagePath*/, uint32_t /*tint*/ = 0) {}
 
     // Optional: update the title for an existing item identified by commandId.
     // Default implementation is a no-op so platforms that do not support

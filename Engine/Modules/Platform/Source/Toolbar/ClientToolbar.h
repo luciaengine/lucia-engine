@@ -23,7 +23,7 @@ class ClientToolbar final : public INativeToolbar
     uint32_t AddSubMenu(uint32_t parentMenuId, const std::string& title) override;
     void AddItem(uint32_t parentMenuId, const std::string& title, uint32_t commandId) override;
     void AddSeparator(uint32_t parentMenuId) override;
-    void SetItemIcon(uint32_t commandId, const std::string& imagePath) override;
+    void SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t tint = 0) override;
     void UpdateItemTitle(uint32_t commandId, const std::string& title) override;
     ToolbarPresentation GetPresentation() const override { return ToolbarPresentation::ClientMenuBar; }
     std::vector<ToolbarMenu> GetMenus() const override { return m_TopMenus; }
