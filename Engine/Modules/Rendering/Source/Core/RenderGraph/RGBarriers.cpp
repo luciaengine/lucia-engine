@@ -183,7 +183,7 @@ void RGGraph::GenerateBarriers(const uint8_t physicalOfLogical[kQueueCount])
             c.Stage |= info.Stage;
             c.Access |= info.Access;
             c.HasSampled |= (a.Access == RGAccess::Sampled || a.Access == RGAccess::SampledCompute ||
-                             a.Access == RGAccess::SampledVertex);
+                             a.Access == RGAccess::SampledVertex || a.Access == RGAccess::SampledMesh);
             // Layout bookkeeping is texture-only: buffers carry no layout,
             // and a mixed-kind buffer write (StorageWrite + CopyDst — the
             // fill-then-dispatch union) is a legal stage/access widening,

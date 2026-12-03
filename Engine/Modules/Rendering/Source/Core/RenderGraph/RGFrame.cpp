@@ -23,6 +23,7 @@ RGAccess MapRead(RGTextureRead a)
     {
         case RGTextureRead::Sampled: return RGAccess::Sampled;
         case RGTextureRead::SampledCompute: return RGAccess::SampledCompute;
+        case RGTextureRead::SampledMesh: return RGAccess::SampledMesh;
         case RGTextureRead::SampledVertex: return RGAccess::SampledVertex;
         case RGTextureRead::Storage: return RGAccess::StorageRead;
         case RGTextureRead::CopySrc: return RGAccess::CopySrc;
@@ -49,6 +50,7 @@ RGAccess MapWrite(RGTextureWrite a)
 }
 RGAccess MapWrite(RGBufferWrite a)
 {
+    if (a == RGBufferWrite::MeshStorage) return RGAccess::MeshStorageWrite;
     return a == RGBufferWrite::CopyDst ? RGAccess::CopyDst : RGAccess::StorageWrite;
 }
 

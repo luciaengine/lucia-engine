@@ -1041,7 +1041,7 @@ class GPUDrawStreamBuilder
     /// lets a suppression window close instead of re-arming itself.
     uint64_t GetScatterRecomputeCount() const;
 
-    static ResourceBarrier CreateStreamReadyBarrier();
+    static ResourceBarrier CreateStreamReadyBarrier(bool meshlets = false);
 
     // ── Idle recompute elision (frame-attribution lever #2) ──
     // The engine injects the frame's content epochs (scene content, GPUScene

@@ -35,13 +35,14 @@ void GPUDrawStreamBuilder::SetShaderLoader(ShaderLoaderFunc loader)
     s_ShaderLoader = loader;
 }
 
-ResourceBarrier GPUDrawStreamBuilder::CreateStreamReadyBarrier()
+ResourceBarrier GPUDrawStreamBuilder::CreateStreamReadyBarrier(bool meshlets)
 {
     return ResourceBarrier::CreateMemoryBarrier(
         static_cast<uint64_t>(PipelineStageMask::Transfer)
             | static_cast<uint64_t>(PipelineStageMask::ComputeShader),
         static_cast<uint64_t>(PipelineStageMask::DrawIndirect)
-            | static_cast<uint64_t>(PipelineStageMask::GraphicsVertex),
+            | static_cast<uint64_t>(PipelineStageMask::GraphicsVertex)
+            | (meshlets ? static_cast<uint64_t>(PipelineStageMask::GraphicsTask | PipelineStageMask::GraphicsMesh) : 0u),
         static_cast<uint64_t>(ResourceAccessMask::TransferWrite)
             | static_cast<uint64_t>(ResourceAccessMask::ShaderWrite),
         static_cast<uint64_t>(ResourceAccessMask::IndirectCommandRead)
@@ -1309,6 +1310,8 @@ bool GPUDrawStreamBuilder::EnsureArenaBuffers()
             records.usage = static_cast<uint32_t>(BufferUsage::Storage)
                           | static_cast<uint32_t>(BufferUsage::Indirect)
                           | static_cast<uint32_t>(BufferUsage::TransferDst);
+            if (m_Device->GetCapabilities().staticMeshletDrawLimit != 0)
+                records.usage |= static_cast<uint32_t>(BufferUsage::ShaderDeviceAddress);
             records.memoryUsage = BufferMemoryUsage::DeviceLocal;
             records.debugName   = "GPUDrawStream.SharedRecords";
             m_SharedRecords     = m_Device->CreateBuffer(records);
@@ -1344,6 +1347,8 @@ bool GPUDrawStreamBuilder::EnsureArenaBuffers()
                           | static_cast<uint32_t>(BufferUsage::Indirect)
                           | static_cast<uint32_t>(BufferUsage::TransferSrc)
                           | static_cast<uint32_t>(BufferUsage::TransferDst);
+            if (m_Device->GetCapabilities().staticMeshletDrawLimit != 0)
+                cursors.usage |= static_cast<uint32_t>(BufferUsage::ShaderDeviceAddress);
             cursors.memoryUsage = BufferMemoryUsage::DeviceLocal;
             cursors.debugName   = "GPUDrawStream.SharedCursors";
             m_SharedCursors     = m_Device->CreateBuffer(cursors);
@@ -1821,6 +1826,7 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
     bool OwnersBound = false;
     bool ClearRecordRange = false;
     bool Ready = false;
+    bool MeshletReads = false;
     std::vector<PreparedSlice> PreparedSlices;
 
     bool Prepare(RenderGraph::RGPrepareContext& context)
@@ -2463,7 +2469,7 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
         RecordInstanceCompaction(context);
         RecordCompact(context);
         CopyReadbacks(context);
-        context.Cmd->Barrier(CreateStreamReadyBarrier());
+        context.Cmd->Barrier(CreateStreamReadyBarrier(MeshletReads));
     }
 };
 
@@ -3366,6 +3372,7 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleUnifiedScatter(
     pass->Meshes = meshes;
     pass->ImpostorOwners = impostorOwners;
     pass->OwnersBound = impostorOwners.IsValid();
+    pass->MeshletReads = m_Device->GetCapabilities().staticMeshletDrawLimit != 0;
     pass->ClearRecordRange = !m_Device->GetCapabilities().supportsDrawIndirectCountNative;
     pass->PreparedSlices.resize(pass->Slices.size());
 

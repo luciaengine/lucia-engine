@@ -68,6 +68,11 @@
       "type": "DepthResolve"
     },
     {
+      "id": "MeshletOcclusionDepth",
+      "type": "DepthResolve",
+      "output": "View.MeshletOcclusionDepth"
+    },
+    {
       "enabled": true,
       "id": "AmbientOcclusion",
       "quality": "medium",
@@ -199,6 +204,11 @@
       "enabled": true,
       "id": "HZBBuild",
       "type": "HZBBuild"
+    },
+    {
+      "id": "MeshletOcclusionHZB",
+      "type": "HZBBuild",
+      "output": "View.MeshletOcclusionHZB"
     },
     {
       "enabled": true,

@@ -81,6 +81,7 @@ enum class RGTextureRead : uint8_t
 {
     Sampled,        // default (fragment-stage consumer on graphics passes)
     SampledCompute, // sampled by a compute dispatch recorded in a GRAPHICS pass
+    SampledMesh,
     SampledVertex,  // sampled from the vertex stage onward (vertex-displacement fields)
     Storage,
     CopySrc
@@ -103,7 +104,8 @@ enum class RGTextureWrite : uint8_t
 enum class RGBufferWrite : uint8_t
 {
     Storage, // default
-    CopyDst
+    CopyDst,
+    MeshStorage
 };
 
 // ── Attachment ops ──────────────────────────────────────────────────────────

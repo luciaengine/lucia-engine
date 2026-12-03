@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Assets/ClusterLOD/MeshClusterLODGenerator.h"
+#include "Assets/ClusterLOD/MeshletGeometry.h"
 #include "Mathematics/Vector3.h"
 
 #include <filesystem>
@@ -42,13 +43,16 @@ struct MeshClusterLODManifest
         uint32 Group = 0;
         uint32 Producer = kMeshClusterLODSourceGroup;
         uint32 IndexCount = 0;
+        // A resident unit indexes the coarse meshlets. A fine page starts at zero.
+        uint32 FirstMeshlet = 0;
+        uint32 MeshletCount = 0;
         // Mesh-local bounds of the unit's vertices.
         Mathematics::Vector3 MinBounds;
         Mathematics::Vector3 MaxBounds;
         // A resident unit is the range [FirstIndex, FirstIndex + IndexCount) of LOD0 of its coarse mesh.
         uint32 FirstIndex = 0;
         // A streamed unit is one page in the fine store: the meshopt-encoded vertex stream, then
-        // the meshopt-encoded index stream. Bytes and ContentHash cover both streams.
+        // the meshlet topology (a meshopt index stream in v4). Bytes and ContentHash cover both streams.
         uint64 Offset = 0;
         uint64 Bytes = 0;
         uint64 ContentHash = 0;
@@ -98,7 +102,7 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
 /// Validates one immutable page before publishing the complete mesh of a streamed unit.
 /// The output takes the placement and material of `coarse`, the unit's coarse mesh.
 bool DecodeMeshClusterLODFinePage(std::span<const uint8> bytes, const MeshClusterLODManifest::Unit& unit,
-                                 const Mesh& coarse, Mesh& output, String& error);
+                                 const Mesh& coarse, Mesh& output, String& error, bool retainMeshlets = true);
 
 /// A resident unit as a standalone mesh: its index range of `coarse`, compacted to the vertices
 /// it uses. Placement and material come from `coarse`.

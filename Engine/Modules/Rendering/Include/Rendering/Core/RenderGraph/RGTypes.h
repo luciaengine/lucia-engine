@@ -80,6 +80,7 @@ enum class RGAccess : uint8_t
                     // (stage-qualified: plain Sampled maps to the fragment stage there)
     SampledVertex,  // sampled from the vertex stage onward (vertex-displacement fields:
                     // ocean cascades). Scope covers vertex AND fragment consumers.
+    SampledMesh,
     UniformRead,
     StorageRead,
     MeshStorageRead, // storage buffer read by a graphics mesh shader
@@ -94,6 +95,7 @@ enum class RGAccess : uint8_t
     ColorAttachment,
     DepthWrite,
     StorageWrite,
+    MeshStorageWrite,
     CopyDst,
     AccelerationStructureBuild
 };
@@ -104,6 +106,7 @@ inline bool IsWrite(RGAccess a)
     {
         case RGAccess::ColorAttachment:
         case RGAccess::DepthWrite:
+        case RGAccess::MeshStorageWrite:
         case RGAccess::StorageWrite:
         case RGAccess::CopyDst:
         case RGAccess::AccelerationStructureBuild:
