@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <shared_mutex>
 #include <unordered_map>
 #include <vector>
@@ -393,7 +394,7 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
     }
 
     const auto buildBegin = countSets ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    auto handle = BuildSetInternal(setMeta, *plan, writes);
+    auto handle = GetCachedSet(setMeta, *plan, writes);
     if (countSets)
     {
         m_SetCounters.BuildNs.fetch_add(NanosecondsSince(buildBegin), std::memory_order_relaxed);
@@ -407,7 +408,7 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
 #endif
     AssertPerPassLockHeld();
     // A competing worker may already have published the same contents while
-    // the device allocated our transient descriptor outside the lock.
+    // the device looked up or built our set outside the lock.
     const auto* found = FindCachedSet(key, *plan, writes);
     if (!found)
         found = &m_PerPassCache.emplace(key, CachedSet{plan, writes, handle})->second;
@@ -564,17 +565,72 @@ MaterialBinder::Resolution MaterialBinder::ResolveBindings(
     return result;
 }
 
-DescriptorSetHandle MaterialBinder::BuildSetInternal(
-    const DescriptorSetMeta& setMeta, const DescriptorBindingPlan& plan, std::span<const ResolvedBinding> writes)
+namespace
+{
+// The layout of a material set; none for a layout with update-after-bind bindings, which the binder does not build.
+std::optional<::GameEngine::Rendering::DescriptorSetLayoutDesc> MaterialSetLayout(
+    const ::GameEngine::Rendering::DescriptorSetMeta& setMeta)
 {
     using namespace ::GameEngine::Rendering;
     auto layout = MaterialBuilder::BuildSetLayout(setMeta);
     if (std::any_of(layout.bindings.begin(), layout.bindings.end(), [](const DescriptorBinding& binding) {
             return (binding.flags & kDescriptorBindingUpdateAfterBind) != 0;
         }))
+        return std::nullopt;
+    return layout;
+}
+} // namespace
+
+DescriptorSetHandle MaterialBinder::GetCachedSet(
+    const DescriptorSetMeta& setMeta, const DescriptorBindingPlan& plan, std::span<const ResolvedBinding> writes)
+{
+    using namespace ::GameEngine::Rendering;
+    const auto layout = MaterialSetLayout(setMeta);
+    if (!layout)
+        return {};
+    // The writes BuildSetInternal makes, as plain values: a slot with no valid resource is not written, and a
+    // sampler-only slot binds its sampler at element 0.
+    thread_local std::vector<DescriptorWrite> deviceWrites;
+    deviceWrites.clear();
+    for (size_t bindingIndex = 0; bindingIndex < writes.size(); ++bindingIndex)
+    {
+        const auto& slot = plan.Slots[bindingIndex];
+        const auto& write = writes[bindingIndex];
+        if (!write.Buffer.IsValid() && !write.Texture.IsValid() && !write.Sampler.IsValid())
+            continue;
+        DescriptorWrite& out = deviceWrites.emplace_back();
+        out.Binding = slot.Binding;
+        out.Type = slot.Type;
+        if (write.Buffer.IsValid())
+        {
+            out.Buffer = write.Buffer;
+            out.Offset = write.Offset;
+            out.Range = write.Range;
+        }
+        else if (write.Texture.IsValid())
+        {
+            out.ArrayElement = write.ArrayIndex;
+            out.Texture = write.Texture;
+            out.Sampler = write.Sampler;
+        }
+        else
+        {
+            out.Type = DescriptorType::Sampler;
+            out.Sampler = write.Sampler;
+        }
+    }
+    return m_Device.GetOrCreateDescriptorSet(*layout, deviceWrites, "MaterialBinder.Set");
+}
+
+DescriptorSetHandle MaterialBinder::BuildSetInternal(
+    const DescriptorSetMeta& setMeta, const DescriptorBindingPlan& plan, std::span<const ResolvedBinding> writes)
+{
+    using namespace ::GameEngine::Rendering;
+    auto layout = MaterialSetLayout(setMeta);
+    if (!layout)
         return {};
     DescriptorSetDesc desc{};
-    desc.layout = std::move(layout);
+    desc.layout = std::move(*layout);
     desc.transient = true;
     desc.debugName = "MaterialBinder.Set";
     const auto handle = m_Device.CreateDescriptorSet(desc);
