@@ -93,6 +93,7 @@ void RegisterBuiltInInspectors()
     RegisterLightInspector();
     RegisterLensFlareSourceInspector();
     RegisterMeasureInspector();
+    RegisterGameplayTagInspector();
     RegisterSkyEnvironmentInspector();
     RegisterAmbientLightInspector();
     RegisterSkyboxInspector();

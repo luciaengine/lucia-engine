@@ -108,6 +108,7 @@ set(ENGINE_SOURCES
     Source/Components/Rendering/SkySunPath.cpp
     Source/Scene/SceneIO.cpp
     Source/Scene/AssetManagerSceneResolver.cpp
+    Source/Gameplay/GameplayTagMessages.cpp
     Source/Scene/PrefabLibrary.cpp
     Source/Scene/SceneRaycast.cpp
     Source/Scene/MeshBvhCache.cpp
@@ -1559,6 +1560,7 @@ set(_ge_script_abi_sources
       Source/Scripting/SpriteAnimationABI.cpp
       Source/Scripting/ModelABI.cpp
       Source/Scripting/ECSABI.cpp
+      Source/Scripting/GameplayTagABI.cpp
       Source/Scripting/GameUIABI.cpp
       Source/Scripting/UIElementABI.cpp
       Source/Scripting/UIElementValueABI.cpp
