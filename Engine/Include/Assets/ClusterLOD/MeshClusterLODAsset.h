@@ -102,7 +102,7 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
 /// Validates one immutable page before publishing the complete mesh of a streamed unit.
 /// The output takes the placement and material of `coarse`, the unit's coarse mesh.
 bool DecodeMeshClusterLODFinePage(std::span<const uint8> bytes, const MeshClusterLODManifest::Unit& unit,
-                                 const Mesh& coarse, Mesh& output, String& error);
+                                 const Mesh& coarse, Mesh& output, String& error, bool retainMeshlets = true);
 
 /// A resident unit as a standalone mesh: its index range of `coarse`, compacted to the vertices
 /// it uses. Placement and material come from `coarse`.

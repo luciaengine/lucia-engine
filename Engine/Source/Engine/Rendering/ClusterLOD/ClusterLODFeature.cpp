@@ -311,10 +311,9 @@ struct ClusterLODFeature::State
         ScopedAssetDecodeCancellation cancellation(cancel);
         auto mesh = std::make_unique<Mesh>();
         String error;
-        if (!DecodeMeshClusterLODFinePage(bytes, directory, descriptor, *mesh, error))
+        if (!DecodeMeshClusterLODFinePage(bytes, directory, descriptor, *mesh, error, /*retainMeshlets=*/false))
             return nullptr;
-        const uint64 elements = mesh->Vertices.size() * sizeof(Vertex) + mesh->Indices.size() * sizeof(uint32) +
-                                (mesh->Meshlets ? mesh->Meshlets->ElementBytes() : 0);
+        const uint64 elements = mesh->Vertices.size() * sizeof(Vertex) + mesh->Indices.size() * sizeof(uint32);
         accounting->ElementBytes.fetch_add(elements, std::memory_order_relaxed);
         std::shared_ptr<const Mesh> owned(mesh.release(), DecodedMeshDeleter{accounting, elements});
         std::lock_guard lock(read->Mutex);
@@ -494,15 +493,8 @@ struct ClusterLODFeature::State
             page.Failed = false;
         if (page.Pending || page.Decoded || page.Failed || PendingReads >= kMaximumPendingReads)
             return;
-        uint64 decodedBytes = static_cast<uint64>(page.Directory.VertexCount) * sizeof(Vertex) +
-                              static_cast<uint64>(page.Directory.IndexCount) * sizeof(uint32);
-        if (page.Directory.MeshletCount != 0)
-        {
-            // Reserve at most one remap per corner and one packed local triangle per face.
-            decodedBytes += static_cast<uint64>(page.Directory.IndexCount) * sizeof(uint32) +
-                            static_cast<uint64>(page.Directory.IndexCount / 3) * sizeof(uint32) +
-                            static_cast<uint64>(page.Directory.MeshletCount) * sizeof(MeshletGeometry::Range);
-        }
+        const uint64 decodedBytes = static_cast<uint64>(page.Directory.VertexCount) * sizeof(Vertex) +
+                                    static_cast<uint64>(page.Directory.IndexCount) * sizeof(uint32);
         if (decodedBytes > kMaximumPageWorkBytes / kPageWorkMultiplier)
         {
             page.Failed = true;

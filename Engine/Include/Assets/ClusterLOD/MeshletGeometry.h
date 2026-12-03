@@ -24,10 +24,6 @@ struct MeshletGeometry
     // The low three bytes index Vertices relative to the range's FirstVertex.
     Vector<uint32> Triangles;
 
-    uint64 ElementBytes() const
-    {
-        return Ranges.size() * sizeof(Range) + (Vertices.size() + Triangles.size()) * sizeof(uint32);
-    }
 };
 
 } // namespace GameEngine

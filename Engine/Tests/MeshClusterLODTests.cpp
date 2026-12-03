@@ -822,6 +822,10 @@ TEST_F(MeshClusterLODAssetTest, StoresEachFinePageLosslesslyInLessThanHalfItsRaw
         ASSERT_EQ(store.Read(bytes.data(), bytes.size()), static_cast<int64>(bytes.size()));
         Mesh fine;
         ASSERT_TRUE(DecodeMeshClusterLODFinePage(bytes, unit, model.GetMesh(0), fine, m_Error)) << m_Error;
+        Mesh indexedFine;
+        ASSERT_TRUE(DecodeMeshClusterLODFinePage(bytes, unit, model.GetMesh(0), indexedFine, m_Error, false)) << m_Error;
+        EXPECT_EQ(indexedFine.Meshlets, nullptr);
+        EXPECT_EQ(indexedFine.Indices, fine.Indices);
         ASSERT_EQ(fine.Vertices.size(), expected.Vertices.size());
         EXPECT_EQ(std::memcmp(fine.Vertices.data(), expected.Vertices.data(), fine.Vertices.size() * sizeof(Vertex)), 0);
         EXPECT_EQ(OrientedTriangles(fine), OrientedTriangles(expected));
