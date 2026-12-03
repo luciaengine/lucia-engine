@@ -1904,9 +1904,6 @@ if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
         Source/MediaWorkspaces/MediaWorkspacePanel.cpp
         Source/MediaWorkspaces/MediaWorkspacePlugin.cpp)
     set(_ge_workspace_modules Editroom Compositor)
-    if(APPLE)
-        list(APPEND _ge_workspace_modules RapidRAW)
-    endif()
     foreach(_ge_workspace IN LISTS _ge_workspace_modules)
         string(TOLOWER "${_ge_workspace}" _ge_workspace_package)
         ge_add_engine_package_module(GePkgModule_${_ge_workspace}Editor
@@ -2366,9 +2363,10 @@ if(APPLE AND NOT GE_MOBILE)
                 COMMENT "Removing disabled ${_ge_workspace} workspace host")
         endif()
     endforeach()
-endif()
-if(APPLE AND NOT GE_MOBILE)
-    include("${CMAKE_SOURCE_DIR}/Packages/rapidraw/Mac/StageRapidRaw.cmake")
+    add_custom_command(TARGET Editor POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "$<TARGET_FILE_DIR:Editor>/Packages/rapidraw"
+            "${CMAKE_BINARY_DIR}/PackagesPrebuilt/$<CONFIG>/rapidraw"
+        VERBATIM)
     if(BUILD_TESTING AND _ge_macos_media_workspaces)
         add_test(NAME EditorMacCreativeWorkspaceBundle
             COMMAND "${CMAKE_COMMAND}" "-DEDITOR_EXECUTABLE_DIR=$<TARGET_FILE_DIR:Editor>"

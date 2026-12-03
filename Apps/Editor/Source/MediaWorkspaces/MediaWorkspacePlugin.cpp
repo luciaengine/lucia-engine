@@ -107,12 +107,10 @@ IEditorPlugin& GetMediaWorkspaceEditorPlugin(MediaWorkspaceKind kind)
 {
     static MediaWorkspacePlugin editroom{"editroom", "Editroom"};
     static MediaWorkspacePlugin compositor{"compositor", "Compositor"};
-    static MediaWorkspacePlugin rapidRaw{"rapidraw", "RapidRAW"};
     switch (kind)
     {
     case MediaWorkspaceKind::Editroom: return editroom;
     case MediaWorkspaceKind::Compositor: return compositor;
-    case MediaWorkspaceKind::RapidRAW: return rapidRaw;
     }
     std::abort();
 }

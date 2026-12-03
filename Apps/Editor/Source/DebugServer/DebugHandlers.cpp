@@ -2759,9 +2759,6 @@ struct CreativeWorkspace
 constexpr CreativeWorkspace kCreativeWorkspaces[] = {
     {"editroom", "Editroom", "Editroom", "WorkspaceStatus"},
     {"compositor", "Compositor", "Compositor", "WorkspaceStatus"},
-#if defined(__APPLE__)
-    {"rapidraw", "RapidRAW", "RapidRAW", "WorkspaceStatus"},
-#endif
     {"lighttable", "LightTable", "LightTable", "WebErrorLabel"},
     {"openpencil", "OpenPencil", Editor::kOpenPencilPackageOptions.front().PanelId, "WebErrorLabel"},
 };
@@ -3553,8 +3550,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
             const auto document = request.find("documentId");
             if (operation == request.end() || !operation->is_string() || *operation == "inspect" || *operation == "poll")
                 return Editor::RefuseRequest("Provide a creative document edit operation.");
-            const bool opensRawPhoto = workspace->Id == "rapidraw" && *operation == "open_raw_photo";
-            if (*operation != "new_document" && !opensRawPhoto &&
+            if (*operation != "new_document" &&
                 (document == request.end() || !document->is_string() || document->get_ref<const std::string&>().empty()))
                 return Editor::RefuseRequest("Inspect the active document and provide its id for the edit.");
         }
