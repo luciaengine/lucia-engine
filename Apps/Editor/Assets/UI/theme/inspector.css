@@ -303,6 +303,23 @@
 	overflow: hidden;
 }
 
+.inspector-entity-tags-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 8px;
+	padding: 0 8px 0 48px;
+	min-width: 0;
+}
+
+.inspector-entity-tags-edit {
+	flex-grow: 1;
+	min-width: 0;
+	text-align: left;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 /* Entity icon before the name: same artwork as Hierarchy (see views.css comma selectors).
    All icons use a fixed 32×32 slot so inspector header rows never change height
    when switching between sprite-icon entities and model-thumbnail entities. */

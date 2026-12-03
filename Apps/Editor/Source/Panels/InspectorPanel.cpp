@@ -1,4 +1,5 @@
 #include "Panels/InspectorPanel.h"
+#include "Components/GameplayTags.h"
 
 #include "Inspectors/InspectorColorSwatchRow.h"
 #include "Inspectors/EntityHeader/InspectorEntityNameField.h"
@@ -2189,6 +2190,7 @@ void InspectorPanel::ClearContent()
     m_HeaderTitleField = nullptr;
     m_EntityNameHeader = nullptr;
     m_EntityNameField = nullptr;
+    m_EntityTagsButton = nullptr;
     m_EntityRefreshAfterTextEdit = false;
     m_SectionTypeIds.clear();
     m_SectionDragSource = nullptr;
@@ -3686,6 +3688,12 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
             {
                 if (!m_World || e.world != m_World)
                     return;
+                if (tracked == m_Entity && e.componentType == ECS::GetComponentTypeId<Components::GameplayTags>() &&
+                    (e.entity == m_Entity || std::ranges::find(m_Entities, e.entity) != m_Entities.end()))
+                {
+                    RefreshEntityTagsRow();
+                    return;
+                }
                 if (tracked != m_Entity || e.entity != m_Entity)
                     return;
                 if (e.kind == Editor::EditorChangeNotifications::ChangeKind::Preview)
@@ -3911,6 +3919,7 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
     if (UIElement* headerParent = m_TopRoot ? m_TopRoot : m_ContentRoot)
     {
         headerParent->AddChild(std::move(headerContainer));
+        MountEntityTagsRow(*headerParent);
         headerParent->AddChild(std::move(reasonLine));
     }
 

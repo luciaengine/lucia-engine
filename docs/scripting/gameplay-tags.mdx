@@ -3,7 +3,7 @@ title: Gameplay tags
 description: Author hierarchical tags on entities and prefabs, query their collections, and subscribe to gameplay messages in a world.
 ---
 
-Right-click an entity in the Hierarchy and choose **Manage Tags…**. You can also select several entities and right-click one of them to edit their tags together. Type `Damage.Fire` and choose **Create tag**. Search registered names and their ancestors to add existing tags. Choose a **Remove tag** result to remove an exact name. Undo and Redo apply to both actions. Right-click the Hierarchy and enable **Hierarchy Options → Show Tags** to display the assigned names beside each entity. Save the entity as a prefab to give its instances the same tags.
+Select an entity and click the **Tags** field beneath its name in the Inspector to edit its tags. You can also right-click the Tags row or a Hierarchy entity and choose **Manage Tags…**. You can also select several entities and right-click one of them to edit their tags together. Type `Damage.Fire` and choose **Create tag**. Search registered names and their ancestors to add existing tags. Choose a **Remove tag** result to remove an exact name. Undo and Redo apply to both actions. Right-click the Hierarchy and enable **Hierarchy Options → Show Tags** to display the assigned names beside each entity. Save the entity as a prefab to give its instances the same tags.
 
 Names are case-sensitive. Each dot separates two nonempty segments made of ASCII letters, digits, or underscores. The collection holds up to 255 bytes including the spaces between names. Each exact name occurs once. Scenes and prefabs store names. The loader registers their ancestors in the world. Exchange names or a negotiated dictionary when sending tags between processes.
 
