@@ -353,6 +353,7 @@ layout(push_constant) uniform PushConstants {
     uint  impostorCardMesh;
     float impostorEnterCoverage;
     float impostorExitCoverage;
+    float lodMinDistance;  // meters; LOD measures no instance nearer than this
 } pc;
 
 // The instance transform's largest axis scale: carries a radius in the mesh's local space to world.
@@ -444,6 +445,15 @@ uint ge_ScanLOD(uint meshIndex, uint lodCount, float coverage) {
     return lod;
 }
 
+// The distance that LOD, impostor and small-object coverage measure, in meters.
+// `center` is relative to the slice's origin sector. No instance measures nearer
+// than pc.lodMinDistance: a shadow cascade has no receiver nearer than that.
+float ge_LodDistance(vec3 center)
+{
+    vec3 camPos = vec3(pc.cameraPosX, pc.cameraPosY, pc.cameraPosZ);
+    return max(distance(camPos, center), max(pc.lodMinDistance, 1e-4));
+}
+
 // Screen-coverage LOD pick. Reads only the mesh fields it needs directly from
 // the buffer by meshIndex; lodCount is hoisted (read 3x). With a dwell band
 // active this is no longer a pure function of coverage — it also reads and
@@ -456,9 +466,7 @@ uint ge_SelectLOD(uint instanceIndex, uint meshIndex, vec3 center,
     if (pc.forceLod != 0xFFFFFFFFu) return min(pc.forceLod, lodCount - 1u);
     if (pc.projScaleY <= 0.0) return 0u;
 
-    vec3 camPos = vec3(pc.cameraPosX, pc.cameraPosY, pc.cameraPosZ);
-    float dist = max(distance(camPos, center), 1e-4);
-    float coverage = worldRadius * pc.projScaleY / dist;
+    float coverage = worldRadius * pc.projScaleY / ge_LodDistance(center);
     // Culling encloses every admitted level; selection retains LOD0's metric.
     coverage *= meshes[meshIndex].lodCoverageScale;
     coverage *= exp2(instLodBias + pc.lodBiasGlobal);
@@ -610,8 +618,7 @@ bool ge_ImpostorOwnerValid(uint owner, uint instanceIndex, uint impostorCard)
 // coverage.
 bool ge_SelectImpostor(uint instanceIndex, uint meshIndex, uint owner)
 {
-    vec3 camPos = vec3(pc.cameraPosX, pc.cameraPosY, pc.cameraPosZ);
-    float dist = max(distance(camPos, ge_InstanceCenterRelativeToOrigin(instanceIndex)), 1e-4);
+    float dist = ge_LodDistance(ge_InstanceCenterRelativeToOrigin(instanceIndex));
     // The card's own sphere, not the culling sphere: the switch keeps one atlas texel per pixel even
     // where the instance sphere is wider than the baked object (a box radius, a wind margin).
     float cardRadius = meshes[meshIndex].impostorRadius;
@@ -800,9 +807,8 @@ void main() {
     // claim below: a claimed slot is always written, so dropping an instance
     // any later would leave a stale record inside the drawn count.
     if (pc.smallCullCoverage > 0.0 && pc.projScaleY > 0.0) {
-        vec3 camPos = vec3(pc.cameraPosX, pc.cameraPosY, pc.cameraPosZ);
-        float dist = max(distance(camPos, ge_InstanceCenterRelativeToOrigin(instanceIndex)), 1e-4);
-        float coverage = instances[instanceIndex].boundingRadius * pc.projScaleY / dist;
+        float coverage = instances[instanceIndex].boundingRadius * pc.projScaleY
+                       / ge_LodDistance(ge_InstanceCenterRelativeToOrigin(instanceIndex));
         coverage *= exp2(instances[instanceIndex].lodBias + pc.lodBiasGlobal);
         if (coverage < pc.smallCullCoverage) {
             return;

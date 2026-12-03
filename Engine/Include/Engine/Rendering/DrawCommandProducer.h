@@ -134,8 +134,10 @@ struct DepthEmitCascade
     /// Orthographic, reverse-Z: depth grows toward the light.
     Mathematics::Matrix4x4 LightViewProjectionRel;
     /// The planes that the cascade's casters are culled to, relative to the same sector, normals
-    /// toward the inside. The near plane passes everything: a caster nearer the light clamps to
-    /// the near depth. The side planes hold the caster footprint.
+    /// toward the inside. No plane bounds the depth toward the light: a caster nearer the light
+    /// clamps to the near depth. When the light points away from the camera, the near slot
+    /// holds the far view-depth face of what the cascade's casters can shadow. The side planes
+    /// hold the caster footprint.
     std::array<Mathematics::Vector4, 6> CasterPlanes{};
     /// Half the side of the cascade, in meters.
     float OrthoHalfExtent = 0.0f;
