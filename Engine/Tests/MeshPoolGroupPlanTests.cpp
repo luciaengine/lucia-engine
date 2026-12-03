@@ -9,6 +9,7 @@
 #include "Engine/Rendering/MeshPoolGroupPlan.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Assets/ModelAsset.h"
+#include "Assets/ClusterLOD/MeshletGeometry.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/GPUDrawStreamBuilder.h"
@@ -336,6 +337,33 @@ TEST_F(MeshPoolGroupPlanTest, SameBucketAndPoolsShareOneGroup)
     EXPECT_EQ(plan.GroupOf(meshA), plan.GroupOf(meshB));
     EXPECT_NE(plan.GroupOf(meshA), MeshPoolGroupPlan::kAbsentGroup);
     EXPECT_EQ(plan.LiveGroupCount(), 1u);
+}
+
+class StaticMeshletPoolTest : public MeshPoolGroupPlanTest
+{
+    Tests::ScopedEnvVar m_EnableMeshlets{"GE_STATIC_MESHLETS", "1"};
+};
+
+TEST_F(StaticMeshletPoolTest, OnlyMatchingCookedTrianglesUseTheSeparateMeshletGroup)
+{
+    if (!m_Device->GetCapabilities().staticMeshletDrawLimit)
+        GTEST_SKIP() << "static Vulkan meshlets unavailable";
+    auto mesh = MakeTriangle(false, false);
+    const auto indexed = RegisterMesh(0, mesh);
+    auto geometry = std::make_shared<MeshletGeometry>();
+    geometry->Ranges.push_back({{-1, -1, 0}, 0, {1, 1, 0}, 0, 3, 1});
+    geometry->Vertices = {0, 1, 2};
+    geometry->Triangles = {0x020100u};
+    mesh.Meshlets = geometry;
+    const auto cooked = RegisterMesh(1, mesh);
+    std::swap(mesh.Indices[0], mesh.Indices[1]);
+    const auto changed = RegisterMesh(2, mesh);
+    MeshPoolGroupPlan plan;
+    plan.Refresh(m_Registry, MeshTableCount());
+    EXPECT_NE(plan.GroupOf(indexed), MeshPoolGroupPlan::kAbsentGroup);
+    EXPECT_NE(plan.GroupOf(cooked), MeshPoolGroupPlan::kAbsentGroup);
+    EXPECT_NE(plan.GroupOf(cooked), plan.GroupOf(indexed));
+    EXPECT_EQ(plan.GroupOf(changed), plan.GroupOf(indexed));
 }
 
 TEST_F(MeshPoolGroupPlanTest, PhysicalDomainsSplitPoolsAndGroupsWithoutChangingShaderFlags)

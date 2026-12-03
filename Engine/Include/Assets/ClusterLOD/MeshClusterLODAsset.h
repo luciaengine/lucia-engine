@@ -52,7 +52,7 @@ struct MeshClusterLODManifest
         // A resident unit is the range [FirstIndex, FirstIndex + IndexCount) of LOD0 of its coarse mesh.
         uint32 FirstIndex = 0;
         // A streamed unit is one page in the fine store: the meshopt-encoded vertex stream, then
-        // the meshopt-encoded index stream. Bytes and ContentHash cover both streams.
+        // the meshlet topology (a meshopt index stream in v4). Bytes and ContentHash cover both streams.
         uint64 Offset = 0;
         uint64 Bytes = 0;
         uint64 ContentHash = 0;

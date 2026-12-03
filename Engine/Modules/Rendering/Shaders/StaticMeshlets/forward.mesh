@@ -10,15 +10,15 @@ layout(set=0, binding=5) uniform CameraUBO
 layout(local_size_x=32) in;
 layout(triangles, max_vertices=64, max_primitives=124) out;
 out gl_MeshPerVertexEXT { invariant vec4 gl_Position; } gl_MeshVerticesEXT[];
-layout(location=0) out vec2 vUV0[];
-layout(location=1) out vec3 vNormalWS[];
-layout(location=2) out vec3 vPosWS[];
-layout(location=3) out vec4 vTangentWS[];
-layout(location=4) out vec4 vColor[];
+layout(location=0) centroid out vec2 vUV0[];
+layout(location=1) centroid out vec3 vNormalWS[];
+layout(location=2) centroid out vec3 vPosWS[];
+layout(location=3) centroid out vec4 vTangentWS[];
+layout(location=4) centroid out vec4 vColor[];
 layout(location=6) flat out uint vMaterialIndex[];
 layout(location=7) flat out vec4 vCustom0[];
 layout(location=14) flat out uint vInstanceFlags[];
-layout(location=15) out vec3 vPosRel[];
+layout(location=15) centroid out vec3 vPosRel[];
 
 void main()
 {

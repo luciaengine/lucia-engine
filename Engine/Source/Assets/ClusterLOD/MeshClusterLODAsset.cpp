@@ -1240,6 +1240,7 @@ bool DecodeMeshClusterLODFinePage(std::span<const uint8> bytes, const MeshCluste
     error.clear();
     if (!unit.IsStreamed() || unit.VertexCount == 0 || unit.VertexCount > kMaximumPageVertices ||
         unit.IndexCount == 0 || unit.IndexCount % 3 != 0 ||
+        static_cast<uint64>(unit.IndexCount) * sizeof(uint32) + static_cast<uint64>(unit.VertexCount) * sizeof(Vertex) > kMaximumFileBytes ||
         unit.MeshletCount > unit.IndexCount / 3 || bytes.size() > kMaximumFileBytes || bytes.size() != unit.Bytes ||
         unit.EncodedVertexBytes >= bytes.size() || Hashing::Fnv1a64(bytes.data(), bytes.size()) != unit.ContentHash)
     {

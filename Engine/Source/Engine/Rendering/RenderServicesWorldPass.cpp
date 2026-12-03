@@ -467,6 +467,10 @@ void PrepareStaticMeshlets(PreparedForwardDraw& prepared, const DrawCommand& com
     if (command.IndirectMaxDrawCount == 0 || command.IndirectMaxDrawCount > device.GetCapabilities().staticMeshletDrawLimit ||
         command.Bindings.PushConstants.size() != sizeof(ComposedPCInstanced) || material.GetAlphaMode() != MaterialAlphaMode::Opaque)
         return;
+    for (const auto& define : metadata.RequiredDefines)
+        if (define == "GE_MOTION_VECTORS" || define == "GE_SURFACE_INPUTS_AT_PIXEL_CENTER" ||
+            define == "GE_COMPAT_PROFILE" || define == "ALPHA_TEST")
+            return;
     const auto& spec = material.GetCompileSpec();
     if (!spec.vertexModifierPath.empty() || spec.customVertexShader || !spec.userKeywords.empty() ||
         (spec.surfaceShaderPath != "Surfaces/standard_pbr.glsl" && spec.surfaceShaderPath != "Surfaces/standard_pbr_extended.glsl"))
