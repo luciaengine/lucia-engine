@@ -2540,7 +2540,10 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
         else if (isRecover && vfr.MeshletReplay && targets.MeshletHZB.IsValid())
         {
             const auto& extent = frame.Graph().ResourceDesc(targets.MeshletHZB.Id);
-            if (extent.Width == viewportW && extent.Height == viewportH)
+            // A whole-number tile ratio preserves the viewport-to-depth texel mapping.
+            // Rounded edge tiles require the original viewport extent in the shader.
+            if (extent.Width && extent.Height && viewportW % extent.Width == 0 &&
+                viewportH % extent.Height == 0 && viewportW / extent.Width == viewportH / extent.Height)
             {
                 data->MeshletHistory = vfr.MeshletReplay;
                 data->MeshletRecover = true;

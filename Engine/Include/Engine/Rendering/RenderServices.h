@@ -855,7 +855,6 @@ class RenderServices
     // both (see GpuDrivenFrameRG order contract above). ──
     struct WorldPassTargetsRG
     {
-        Rendering::RenderGraph::RGTexture MeshletHZB{};
         Rendering::RenderGraph::RGTexture Color{};   // primary (MSAA or 1-sample)
         Rendering::RenderGraph::RGTexture Depth{};   // EFFECTIVE depth (caller applied any override)
         Rendering::RenderGraph::RGTexture Resolve{}; // effective resolve; invalid = none
@@ -924,6 +923,7 @@ class RenderServices
         // with MSAA off the pass renders STRAIGHT into Resolve so the post-FX
         // chain never samples an uninitialized texture.
         bool ResolveFromPipeline = false;
+        Rendering::RenderGraph::RGTexture MeshletHZB{};
     };
     struct WorldPassRG
     {

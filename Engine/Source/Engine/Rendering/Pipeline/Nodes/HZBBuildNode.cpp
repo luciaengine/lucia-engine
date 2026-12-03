@@ -139,6 +139,14 @@ bool HZBBuildNode::Initialize(std::string nodeId, std::string nodeJson, std::str
     {
         // Keep defaults on malformed config.
     }
+    if (m_OutputKey == Names::View::MeshletOcclusionHZB)
+    {
+        m_Nearest = false;
+        m_RequiresPhaseB = true;
+        m_InputKey = Names::View::MeshletOcclusionDepth;
+        m_PoolPrefix = "Pipeline.MeshletOcclusionHZB.View";
+        m_PassStem = "Meshlet.HZB";
+    }
     if (m_OutputKey == Names::View::ForestOcclusionHZB)
     {
         // The forest cull only admits the conservative prepass resolve.
@@ -181,7 +189,7 @@ void HZBBuildNode::DeclareForView(ViewDeclare& d)
     // the effective resolved depth value on the ViewDeclare when the key is
     // unpublished.
     RenderGraph::RGTexture depth = d.ResolveTexture(m_InputKey);
-    if (!depth.IsValid() && m_RequiresPhaseB)
+    if (!depth.IsValid() && m_RequiresPhaseB && m_OutputKey != Names::View::MeshletOcclusionHZB)
         depth = d.ViewDepthResolved;
     if (!depth.IsValid())
         return;
