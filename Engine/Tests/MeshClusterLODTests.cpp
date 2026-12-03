@@ -14,6 +14,7 @@
 #include "ClusterLODTestMesh.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Mathematics/Vector3.h"
+#include "MeshPicking/MeshBvh.h"
 #include "TestTempDir.h"
 #include "Types/Fnv1a.h"
 
@@ -721,6 +722,79 @@ TEST_F(MeshClusterLODAssetTest, EveryUniformLevelOfTheCookedModelEndsAtLodZero)
     EXPECT_TRUE(model.GetMesh(0).ExtraLODs.empty()) << "the far chain is generated at load, not cooked";
 }
 
+TEST_F(MeshClusterLODAssetTest, CookedMeshletsPartitionEveryResidentAndStreamedUnit)
+{
+    const auto path = m_Temporary.Path() / "meshlets.gecluster";
+    ASSERT_TRUE(Cook(path)) << m_Error;
+    ModelAsset model(GUID::Generate(), path);
+    ASSERT_TRUE(model.Load());
+    const auto manifest = model.GetClusterLODManifest();
+    ASSERT_NE(manifest, nullptr);
+    Vector<Mesh> geometry;
+    ASSERT_TRUE(LoadUnits(path, model, geometry, m_Error)) << m_Error;
+    const auto config = TestConfig();
+    bool resident = false;
+    bool streamed = false;
+    bool multiple = false;
+    for (size_t index = 0; index < manifest->Units.size(); ++index)
+    {
+        const auto& unit = manifest->Units[index];
+        const Mesh& mesh = geometry[index];
+        ASSERT_NE(mesh.Meshlets, nullptr);
+        ASSERT_GT(unit.MeshletCount, 0u);
+        ASSERT_EQ(mesh.Meshlets->Ranges.size(), unit.MeshletCount);
+        const MeshPicking::MeshView pickView{
+            reinterpret_cast<const Mathematics::Vector3*>(mesh.Vertices.front().Position),
+            sizeof(Vertex), static_cast<uint32>(mesh.Vertices.size()), mesh.Indices.data(),
+            static_cast<uint32>(mesh.Indices.size())};
+        const auto picking = MeshPicking::MeshBvh::Build(pickView);
+        size_t first = 0;
+        for (const auto& range : mesh.Meshlets->Ranges)
+        {
+            ASSERT_GT(range.TriangleCount, 0u);
+            ASSERT_LE(range.TriangleCount, config.MeshletTriangles);
+            ASSERT_LE(range.VertexCount, config.MeshletVertices);
+            const uint32 triangle = mesh.Meshlets->Triangles.at(range.FirstTriangle);
+            Mathematics::Vector3 center{};
+            for (uint32 corner = 0; corner < 3; ++corner)
+            {
+                const uint32 local = (triangle >> (8u * corner)) & 255u;
+                const auto& p = mesh.Vertices.at(mesh.Meshlets->Vertices.at(range.FirstVertex + local)).Position;
+                center = center + Mathematics::Vector3{p[0], p[1], p[2]} / 3.0f;
+            }
+            MeshPicking::PickHit hit{};
+            ASSERT_TRUE(picking.Raycast(center + Mathematics::Vector3{0, 10, 0}, {0, -1, 0}, hit));
+            EXPECT_EQ(hit.TriangleIndex, first / 3);
+            EXPECT_NEAR(hit.Distance, 10.0f, 0.0001f);
+            for (const uint32 packed : std::span(mesh.Meshlets->Triangles).subspan(range.FirstTriangle, range.TriangleCount))
+            {
+                for (uint32 corner = 0; corner < 3; ++corner)
+                {
+                    const uint32 local = (packed >> (8u * corner)) & 255u;
+                    ASSERT_LT(local, range.VertexCount);
+                    const uint32 vertex = mesh.Meshlets->Vertices.at(range.FirstVertex + local);
+                    ASSERT_LT(first, mesh.Indices.size());
+                    EXPECT_EQ(vertex, mesh.Indices[first++]);
+                    const auto& position = mesh.Vertices.at(vertex).Position;
+                    EXPECT_GE(position[0], range.MinBounds.x);
+                    EXPECT_LE(position[0], range.MaxBounds.x);
+                    EXPECT_GE(position[1], range.MinBounds.y);
+                    EXPECT_LE(position[1], range.MaxBounds.y);
+                    EXPECT_GE(position[2], range.MinBounds.z);
+                    EXPECT_LE(position[2], range.MaxBounds.z);
+                }
+            }
+        }
+        EXPECT_EQ(first, mesh.Indices.size());
+        resident |= !unit.IsStreamed();
+        streamed |= unit.IsStreamed();
+        multiple |= unit.MeshletCount > 1;
+    }
+    EXPECT_TRUE(resident);
+    EXPECT_TRUE(streamed);
+    EXPECT_TRUE(multiple);
+}
+
 TEST_F(MeshClusterLODAssetTest, StoresEachFinePageLosslesslyInLessThanHalfItsRawSize)
 {
     const auto path = m_Temporary.Path() / "generated.gecluster";
@@ -748,6 +822,10 @@ TEST_F(MeshClusterLODAssetTest, StoresEachFinePageLosslesslyInLessThanHalfItsRaw
         ASSERT_EQ(store.Read(bytes.data(), bytes.size()), static_cast<int64>(bytes.size()));
         Mesh fine;
         ASSERT_TRUE(DecodeMeshClusterLODFinePage(bytes, unit, model.GetMesh(0), fine, m_Error)) << m_Error;
+        Mesh indexedFine;
+        ASSERT_TRUE(DecodeMeshClusterLODFinePage(bytes, unit, model.GetMesh(0), indexedFine, m_Error, false)) << m_Error;
+        EXPECT_EQ(indexedFine.Meshlets, nullptr);
+        EXPECT_EQ(indexedFine.Indices, fine.Indices);
         ASSERT_EQ(fine.Vertices.size(), expected.Vertices.size());
         EXPECT_EQ(std::memcmp(fine.Vertices.data(), expected.Vertices.data(), fine.Vertices.size() * sizeof(Vertex)), 0);
         EXPECT_EQ(OrientedTriangles(fine), OrientedTriangles(expected));

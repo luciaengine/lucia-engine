@@ -162,6 +162,12 @@ inline RGAccessInfo MapAccess(RGAccess a, RGQueue queue)
             info = {RGStage::VertexShader | RGStage::ComputeShader | RGStage::FragmentShader,
                     RGAccessMask::ShaderRead, RGImageLayout::General, false};
             break;
+        case RGAccess::SampledMesh:
+            info = {RGStage::MeshShader, RGAccessMask::ShaderRead, RGImageLayout::ShaderReadOnly, false};
+            break;
+        case RGAccess::MeshStorageWrite:
+            info = {RGStage::MeshShader, RGAccessMask::ShaderRead | RGAccessMask::ShaderWrite, RGImageLayout::General, true};
+            break;
         case RGAccess::MeshStorageRead:
             info = {RGStage::MeshShader, RGAccessMask::ShaderRead, RGImageLayout::General, false};
             break;

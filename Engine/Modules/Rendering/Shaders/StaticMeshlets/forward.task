@@ -1,0 +1,23 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "geometry.glsl"
+layout(local_size_x=1) in;
+
+void main()
+{
+    uint record = gl_WorkGroupID.x;
+    uint meshlets = 0u;
+    uint instances = 0u;
+    if (record < Words(pc_inst.ge_countAddress).words[0])
+    {
+        Words records = Words(pc_inst.ge_recordAddress);
+        uint base = 5u * record;
+        uint end = records.words[base + 2u] + records.words[base];
+        draw.header = pc_inst.ge_index16 != 0u ? (end + 1u) / 2u : end;
+        draw.vertexOffset = records.words[base + 3u];
+        draw.firstInstance = records.words[base + 4u];
+        meshlets = Words(pc_inst.ge_indexAddress).words[draw.header];
+        instances = records.words[base + 1u];
+    }
+    EmitMeshTasksEXT(meshlets, instances, 1u);
+}

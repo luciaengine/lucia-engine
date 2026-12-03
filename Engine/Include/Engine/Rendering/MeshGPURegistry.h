@@ -151,6 +151,7 @@ struct MeshGPUBucket
 // mesh mirror for generated geometry that needs editor picking.
 struct MeshGPUEntry
 {
+    bool HasMeshlets = false;
     bool ForestSectorLocal = false; // The forest stand supplies a sector for each overview range.
 
     // Draw parameters (LOD0 — kept for non-LOD consumers).
@@ -856,7 +857,7 @@ class MeshGPURegistry
     // Private: a bucket carries pool BufferHandles, so exposing it would be a
     // second route to an entry's bytes that bypasses TryGetDrawableBindings.
     const MeshGPUBucket* GetBucket(MeshGPUBucketKey key,
-                                  MeshGPUStorageDomain domain = MeshGPUStorageDomain::Shared) const;
+                                  MeshGPUStorageDomain domain = MeshGPUStorageDomain::Shared, bool meshlets = false) const;
 
     // How the drawability tests came out, carrying the refusal reason the two
     // counters split on.
@@ -921,7 +922,7 @@ class MeshGPURegistry
     // Find or create the bucket for the given vertex-attribute key.
     // Bucket VB pools are created lazily on first use per stream (see
     // UploadMesh).
-    MeshGPUBucket& GetOrCreateBucket(MeshGPUBucketKey key, MeshGPUStorageDomain domain);
+    MeshGPUBucket& GetOrCreateBucket(MeshGPUBucketKey key, MeshGPUStorageDomain domain, bool meshlets);
 
     // Return all of an entry's bucket suballocations to the pools'
     // deferred-free queue, stamped to retire kMaxFramesInFlight after

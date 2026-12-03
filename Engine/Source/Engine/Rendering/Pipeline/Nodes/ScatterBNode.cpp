@@ -40,6 +40,7 @@ void ScatterBNode::DeclareForView(ViewDeclare& d)
     Engine::Renderer::RenderServices::WorldPassTargetsRG t{};
     t.Color = d.ViewColor;
     t.Depth = d.ViewDepth;
+    t.MeshletHZB = d.ResolveTexture(Names::View::MeshletOcclusionHZB);
     t.Resolve = d.ViewResolve;
     t.BloomSampleDelta = d.ViewBloomSampleDelta;
     t.DepthResolved = d.ViewDepthResolved;

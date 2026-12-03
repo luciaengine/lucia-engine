@@ -33,6 +33,8 @@ inline VkPipelineStageFlags TranslatePipelineStageMask(uint64_t maskValue, bool 
         flags |= (VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT);
     if (has(StageMask::GraphicsVertex))
         flags |= (VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT);
+    if (meshShaderEnabled && has(StageMask::GraphicsTask))
+        flags |= VK_PIPELINE_STAGE_TASK_SHADER_BIT_EXT;
     if (meshShaderEnabled && has(StageMask::GraphicsMesh))
         flags |= VK_PIPELINE_STAGE_MESH_SHADER_BIT_EXT;
     if (has(StageMask::GraphicsFragment))

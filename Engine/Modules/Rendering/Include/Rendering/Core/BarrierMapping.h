@@ -18,6 +18,7 @@ enum class PipelineStageMask : uint64_t {
     /// CPU access scope; wait for submission completion before mapped reads.
     Host              = 1ull << 7,
     GraphicsMesh      = 1ull << 8,
+    GraphicsTask      = 1ull << 9,
 };
 
 inline PipelineStageMask operator|(PipelineStageMask a, PipelineStageMask b) {

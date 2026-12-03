@@ -1,5 +1,6 @@
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/CommandList.h"
+#include "Rendering/Core/SpecializationConstants.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/PassPhase.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
@@ -22,15 +23,22 @@ using namespace GameEngine::Rendering;
 #if RENDERING_HAS_SHADERC
 namespace
 {
-void CheckMeshWorkgroupReadback(bool indirect)
+enum class MeshDraw { Direct, Indirect, Task };
+
+void CheckMeshWorkgroupReadback(MeshDraw draw)
 {
     const Tests::ScopedEnvVar headless("GE_HEADLESS_TEST", "1");
+    const Tests::ScopedEnvVar enableTask("GE_STATIC_MESHLETS", draw == MeshDraw::Task ? "1" : "0");
+    const bool indirect = draw == MeshDraw::Indirect;
     DeviceDesc deviceDesc{};
     deviceDesc.preferredAPI = GraphicsAPI::Vulkan;
     deviceDesc.enableDynamicRendering = true;
     auto device = DeviceFactory::CreateDevice(deviceDesc);
     if (!device || !device->Initialize(deviceDesc) || !device->GetCapabilities().supportsMeshShaders)
         GTEST_SKIP() << "Vulkan mesh shaders unavailable";
+
+    if (draw == MeshDraw::Task && !device->GetCapabilities().staticMeshletDrawLimit)
+        GTEST_SKIP() << "Vulkan task shader or the static meshlet device limits unavailable";
 
     constexpr char kMesh[] = R"(
 #version 460
@@ -50,7 +58,8 @@ void main()
     constexpr char kFragment[] = R"(
 #version 450
 layout(location = 0) out vec4 color;
-void main() { color = vec4(0.0, 1.0, 0.0, 1.0); }
+layout(constant_id = 0) const uint green = 1u;
+void main() { color = vec4(0.0, float(green), 0.0, 1.0); }
 )";
     constexpr uint32_t kExtent = 16;
     constexpr auto kFormat = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
@@ -58,6 +67,20 @@ void main() { color = vec4(0.0, 1.0, 0.0, 1.0); }
     pipelineDesc.type = PipelineType::Mesh;
     pipelineDesc.meshShader = Tests::CompileGlsl(kMesh, shaderc_mesh_shader, "one-workgroup.mesh");
     pipelineDesc.pixelShader = Tests::CompileGlsl(kFragment, shaderc_fragment_shader, "green.frag");
+    SpecializationConstants constants;
+    if (draw == MeshDraw::Task)
+    {
+        constexpr char kTask[] = R"(
+#version 460
+#extension GL_EXT_mesh_shader : require
+layout(local_size_x = 1) in;
+void main() { EmitMeshTasksEXT(2u, 1u, 1u); }
+)";
+        pipelineDesc.amplificationShader = Tests::CompileGlsl(kTask, shaderc_task_shader, "two-mesh-groups.task");
+        ASSERT_FALSE(pipelineDesc.amplificationShader.empty());
+        constants.AddConstant(0u, 0u, "green");
+        pipelineDesc.specializationConstants = &constants;
+    }
     ASSERT_FALSE(pipelineDesc.meshShader.empty());
     ASSERT_FALSE(pipelineDesc.pixelShader.empty());
     pipelineDesc.colorAttachmentFormats = {kFormat};
@@ -160,8 +183,8 @@ void main()
     const auto* first = row + (kExtent / 4) * 4;
     const auto* second = row + (3 * kExtent / 4) * 4;
     EXPECT_EQ(first[0], 0u);
-    EXPECT_EQ(first[1], 255u);
-    EXPECT_EQ(second[0], indirect ? 0u : 255u);
+    EXPECT_EQ(first[1], draw == MeshDraw::Task ? 0u : 255u);
+    EXPECT_EQ(second[0], draw == MeshDraw::Direct ? 255u : 0u);
     EXPECT_EQ(second[1], indirect ? 255u : 0u);
     EXPECT_EQ(pixels[0], 255u);
     EXPECT_EQ(pixels[1], 0u);
@@ -180,13 +203,18 @@ void main()
 
 TEST(DynamicRenderingPipelineFormats, OneVulkanMeshWorkgroupWritesTheTarget)
 {
-    CheckMeshWorkgroupReadback(false);
+    CheckMeshWorkgroupReadback(MeshDraw::Direct);
 }
 
 TEST(DynamicRenderingPipelineFormats, ComputeWritesTheVulkanMeshWorkgroupCount)
 {
-    CheckMeshWorkgroupReadback(true);
+    CheckMeshWorkgroupReadback(MeshDraw::Indirect);
 }
+TEST(DynamicRenderingPipelineFormats, TaskStageEmitsBothGroupsWithSpecializedFragment)
+{
+    CheckMeshWorkgroupReadback(MeshDraw::Task);
+}
+
 TEST(DynamicRenderingPipelineFormats, GraphMeshDepthReadsComputeOutput)
 {
     namespace RG = GameEngine::Rendering::RenderGraph;
