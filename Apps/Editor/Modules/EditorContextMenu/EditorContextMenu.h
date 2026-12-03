@@ -28,6 +28,8 @@ namespace Platform { class Window; }
             CreateClipSet,
             CreateSpriteFrames,
             CreateShaderGraph,
+            CreateMaterialFunction,
+            CreateParameterCollection,
             CreateSurfaceShader,
             CreateNavGrid,
             CreateGameSystem,

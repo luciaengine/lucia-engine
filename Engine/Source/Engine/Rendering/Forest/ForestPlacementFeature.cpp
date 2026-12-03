@@ -736,7 +736,7 @@ void ResolveSplatWind(RenderServices& services, ViewId viewId, uint64 worldId, c
                       const ForestImpostorCard& card, ForestSplatWindGpu& wind)
 {
     ForwardLightUBO light{};
-    services.PackViewWeather(viewId, worldId, light);
+    services.PackViewMaterialGlobals(viewId, worldId, light);
     std::copy_n(camera.renderOriginSector, wind.Sector.size(), wind.Sector.begin());
     wind.TimeSeconds = services.TemporalHistory().ResolveDeformationClock(Time::GetCumulativeSeconds()).TimeSeconds;
     wind.MaxDisplacement = std::max(kSplatMinimumSway, card.Sway.MaxDisplacement);

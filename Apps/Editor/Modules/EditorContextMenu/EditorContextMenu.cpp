@@ -49,6 +49,8 @@ constexpr uint32_t kCmdDirectoryRefresh = 0x3005;
 constexpr uint32_t kCmdDirectoryCreateScene = 0x300A;
 constexpr uint32_t kCmdDirectoryCreateCSharpScript = 0x300B;
 constexpr uint32_t kCmdDirectoryCreateMaterial = 0x300D;
+constexpr uint32_t kCmdDirectoryCreateParameterCollection = 0x3026;
+constexpr uint32_t kCmdDirectoryCreateMaterialFunction = 0x3025;
 constexpr uint32_t kCmdDirectoryCreateShaderGraph = 0x3023;
 constexpr uint32_t kCmdDirectoryCreateSurfaceShader = 0x300E;
 constexpr uint32_t kCmdDirectoryCreateNavGrid = 0x300F;
@@ -379,6 +381,14 @@ void EditorContextMenu::EnsureMenu()
                 {
                     m_OnDirectoryAction(path, DirectoryAction::CreateSpriteFrames);
                 }
+                break;
+            case kCmdDirectoryCreateParameterCollection:
+                if (m_OnDirectoryAction)
+                    m_OnDirectoryAction(path, DirectoryAction::CreateParameterCollection);
+                break;
+            case kCmdDirectoryCreateMaterialFunction:
+                if (m_OnDirectoryAction)
+                    m_OnDirectoryAction(path, DirectoryAction::CreateMaterialFunction);
                 break;
             case kCmdDirectoryCreateShaderGraph:
                 if (m_OnDirectoryAction)
@@ -955,6 +965,8 @@ void EditorContextMenu::ShowDirectoryMenu(const std::filesystem::path& directory
         .AddItem("Create/C++", 0, MenuItemFlag_None, -1090, EditorIcons::kScript)
         .AddItem("Create/---4", 0, MenuItemFlag_None, -1089)
         .AddItem("Create/Material", kCmdDirectoryCreateMaterial, MenuItemFlag_None, -1088, EditorIcons::kMaterial)
+        .AddItem("Create/Material Parameter Collection", kCmdDirectoryCreateParameterCollection, MenuItemFlag_None, -1087, EditorIcons::kNode)
+        .AddItem("Create/Material Function", kCmdDirectoryCreateMaterialFunction, MenuItemFlag_None, -1087, EditorIcons::kNode)
         .AddItem("Create/Shader Graph", kCmdDirectoryCreateShaderGraph, MenuItemFlag_None, -1087, EditorIcons::kNode)
         .AddItem("Create/Surface Shader", kCmdDirectoryCreateSurfaceShader, MenuItemFlag_None, -1086, EditorIcons::kScript)
         .AddItem("Create/---5", 0, MenuItemFlag_None, -1085)

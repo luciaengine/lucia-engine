@@ -108,6 +108,7 @@ protected:
     bool CaptureGraphSnapshot(std::vector<std::uint8_t>& out) const;
     void CommitLiveGraphMutation(const char* actionName, std::function<void()> mutate);
 
+    void RefreshGraphViewAfterModelChange();
     Graph::Model& RootModel() { return m_Model; }
     const Graph::Model& RootModel() const { return m_Model; }
     const EditorContext* Context() const { return m_Context; }
@@ -224,7 +225,6 @@ private:
     void CreateNewGraph(const std::filesystem::path& path);
     std::filesystem::path PromptSaveAsPath();
     void DiscardCurrentGraphChanges();
-    void RefreshGraphViewAfterModelChange();
     std::string SaveChangesPromptPrefix() const;
     void EnsureUnsavedChangesModal();
     void UpdateTitleLabel();
