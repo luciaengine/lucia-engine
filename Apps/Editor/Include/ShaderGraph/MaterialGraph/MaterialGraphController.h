@@ -87,6 +87,7 @@ class MaterialGraphController
     GraphCanvas::NodeFactoryFn MakeNodeFactory();
     void SyncToolbar(const ToolbarItems& items);
     void EnsureNodeTypesRegistered();
+    bool RefreshAssetDependencies();
     bool NodeParamsAffectVariables(const Graph::Node& node) const;
     bool BuildSampleGraph(Graph::Model& model);
     std::filesystem::path SampleGraphAssetPath(
@@ -153,6 +154,7 @@ class MaterialGraphController
         the values-only path instead. */
     std::uint64_t m_SurfaceDigest = 0;
     bool m_HasSurfaceDigest = false;
+    std::uint64_t m_AssetRevision = 0;
     bool m_PreviewEnabled = true;
     /** Off by default: the environment lighting washes a preview sphere out, and
         a plate is there to show what the material IS. The toolbar toggle turns it

@@ -1,4 +1,5 @@
 #include "Graph/MaterialGraphCompiler.h"
+#include "Rendering/ShaderGraph/SgParameterCollection.h"
 
 #include "AssetCore/SharedFileRead.h"
 #include "Graph/GraphGlslAuthoring.h"
@@ -13,17 +14,7 @@
 
 namespace GameEngine
 {
-namespace
-{
-
-const ShaderGraph::SgNodeLibraryIndex& BuildLibrary()
-{
-    return ShaderGraph::GetSharedNodeLibraryIndex();
-}
-
-} // namespace
-
-MaterialGraphCompileResult MaterialGraphCompiler::Compile(const Graph::Model& model)
+MaterialGraphCompileResult MaterialGraphCompiler::Compile(const Graph::Model& model, const std::filesystem::path& graphPath)
 {
     MaterialGraphCompileResult result;
     if (model.KindId != Graph::kKindIdMaterial)
@@ -33,8 +24,16 @@ MaterialGraphCompileResult MaterialGraphCompiler::Compile(const Graph::Model& mo
     }
 
     const auto doc = GraphModelToSgDocument(model);
-    const auto library = BuildLibrary();
-    const auto compiled = ShaderGraph::SgGraphCompiler::Compile(doc, library);
+    if (graphPath.stem().extension() == ".collection")
+    {
+        ShaderGraph::ReflectParameterCollection(doc, {}, graphPath, result.errors);
+        result.success = result.errors.empty();
+        return result;
+    }
+    const auto library = ShaderGraph::GetSharedNodeLibraryIndex(ShaderGraph::FindProjectNodesRoot(graphPath));
+    const auto compiled = graphPath.stem().extension() == ".function"
+        ? ShaderGraph::SgGraphCompiler::ValidateFunction({doc, graphPath}, *library)
+        : ShaderGraph::SgGraphCompiler::Compile(doc, *library);
     result.success = compiled.Success;
     result.glslSource = compiled.Body;
     result.errors = compiled.Errors;
@@ -76,7 +75,7 @@ MaterialGraphCompileResult MaterialGraphCompiler::CompileFromFile(const std::fil
             result.errors.push_back({"MaterialGraphCompiler: invalid graph JSON fence.", {}});
             return result;
         }
-        return Compile(model);
+        return Compile(model, graphPath);
     }
 
     Graph::Model model;
@@ -91,7 +90,7 @@ MaterialGraphCompileResult MaterialGraphCompiler::CompileFromFile(const std::fil
         result.errors.push_back({"MaterialGraphCompiler: invalid graph JSON.", {}});
         return result;
     }
-    return Compile(model);
+    return Compile(model, graphPath);
 }
 
 } // namespace GameEngine

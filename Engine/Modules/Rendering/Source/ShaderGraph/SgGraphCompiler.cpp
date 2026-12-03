@@ -1,6 +1,8 @@
 #include "Rendering/ShaderGraph/SgGraphCompiler.h"
 
 #include "Rendering/ShaderGraph/SgPseudoNodes.h"
+#include "Rendering/ShaderGraph/SgMaterialFunction.h"
+#include "Rendering/Materials/MaterialParameterCollection.h"
 
 #include <algorithm>
 #include <optional>
@@ -174,6 +176,9 @@ struct CompileContext
     std::unordered_set<std::string> visited;
     std::vector<std::string> variantDefines;
     bool wiringNormalTs = false;
+    const CompileContext* caller = nullptr;
+    std::string prefix;
+    std::unordered_set<std::string> tangentNormals;
 };
 
 /* The vertex stage reads attributes and UBOs; the interpolated surface inputs
@@ -248,6 +253,28 @@ std::string ResolveNodeOutput(CompileContext& ctx, const std::string& nodeId, co
 std::string ResolveSourceExpr(CompileContext& ctx, const SgGraphEdge& edge, const std::string& targetGlslType,
                               bool vertexStage)
 {
+    if (const auto* node = FindNode(ctx.doc, edge.SourceNodeId))
+    {
+        const auto* target = FindNode(ctx.doc, edge.TargetNodeId);
+        if (ctx.caller || ctx.library.Functions.contains(node->TypeId) || ctx.library.Collections.contains(node->TypeId) ||
+            (target && ctx.library.Functions.contains(target->TypeId)))
+        {
+            if (const auto* definition = FindDefinition(ctx.library, node->TypeId);
+                definition && definition->Overloads.size() == 1)
+            {
+                for (const auto& port : definition->Overloads.front().Outputs)
+                {
+                    if (port.Name == edge.SourcePortId &&
+                        !ArePortTypesCompatible(port.GraphType, GlslTypeToGraphType(targetGlslType)))
+                    {
+                        ctx.result.Errors.push_back({"Cannot connect " + port.GraphType + " to " +
+                            GlslTypeToGraphType(targetGlslType) + " at '" + edge.TargetPortId + "'.", edge.TargetNodeId});
+                        return ZeroExpressionForType(targetGlslType);
+                    }
+                }
+            }
+        }
+    }
     if (IsPropertyName(ctx.doc, edge.SourceNodeId))
         return "Mat." + edge.SourceNodeId;
     if (IsTextureName(ctx.doc, edge.SourceNodeId))
@@ -375,8 +402,11 @@ std::string GetInputForPort(CompileContext& ctx, const SgGraphNode& node, const 
     return ZeroExpressionForType(port.GlslType);
 }
 
-bool NormalInputUsesTangentSpace(const SgGraphDocument& doc, const SgGraphEdge& edge)
+bool NormalInputUsesTangentSpace(const CompileContext& ctx, const SgGraphEdge& edge)
 {
+    if (ctx.tangentNormals.contains(PortKey(edge.SourceNodeId, edge.SourcePortId)))
+        return true;
+    const auto& doc = ctx.doc;
     if (IsPropertyName(doc, edge.SourceNodeId) || IsTextureName(doc, edge.SourceNodeId))
         return true;
 
@@ -408,7 +438,7 @@ bool NormalInputUsesTangentSpace(const SgGraphDocument& doc, const SgGraphEdge& 
 void CompileTriplanarTextureNode(CompileContext& ctx, const SgGraphNode& node, bool vertexStage)
 {
     (void)vertexStage;
-    const std::string prefix = SanitizeTemp(node.Id);
+    const std::string prefix = ctx.prefix + SanitizeTemp(node.Id);
 
     SgPortMeta texPort;
     texPort.Name = "tex";
@@ -444,6 +474,79 @@ void CompileTriplanarTextureNode(CompileContext& ctx, const SgGraphNode& node, b
     ctx.portExprs[PortKey(node.Id, "color")] = "vec4(" + rgbVar + ", 1.0)";
 }
 
+void CompileFunctionCall(CompileContext& ctx, const SgGraphNode& call, const SgMaterialFunction& function,
+                         bool vertexStage)
+{
+    for (const CompileContext* parent = &ctx; parent; parent = parent->caller)
+    {
+        if (&parent->doc == &function.Graph)
+        {
+            ctx.result.Errors.push_back({"Recursive material function call to '" + call.TypeId + "'.", call.Id});
+            return;
+        }
+    }
+
+    auto& dependencies = ctx.result.AssetDependencies;
+    if (std::find(dependencies.begin(), dependencies.end(), function.Path) == dependencies.end())
+        dependencies.push_back(function.Path);
+
+    // Allocate a fresh namespace for every invocation, including nested calls.
+    CompileContext body{function.Graph, ctx.library, ctx.result, ctx.nodeBody, {}, {}, {}, false, &ctx,
+                        ctx.prefix + "_fn" + std::to_string(call.Id.size()) + SanitizeTemp(call.Id), {}};
+    std::unordered_set<std::string> names;
+    std::unordered_set<std::string> inputs;
+    bool hasOutput = false;
+    for (const auto& node : function.Graph.Nodes)
+    {
+        SgPortMeta port;
+        bool input;
+        if (!GetFunctionPort(node, port, input))
+            continue;
+        if (port.Name.empty() || !names.insert(port.Name).second)
+        {
+            ctx.result.Errors.push_back({"Material function '" + call.TypeId + "' needs unique pin names.", call.Id});
+            return;
+        }
+        hasOutput |= !input;
+        if (input)
+        {
+            inputs.insert(port.Name);
+            if (const auto* edge = FindEdgeTo(ctx.doc, call.Id, port.Name); edge && NormalInputUsesTangentSpace(ctx, *edge))
+                body.tangentNormals.insert(PortKey(node.Id, "value"));
+            body.portExprs[PortKey(node.Id, "value")] = GetInputForPort(ctx, call, port, vertexStage);
+        }
+    }
+    if (!hasOutput)
+        ctx.result.Errors.push_back({"Add an output to material function " + call.TypeId + ".", call.Id});
+    for (const auto& edge : ctx.doc.Edges)
+    {
+        if (edge.TargetNodeId != call.Id)
+            continue;
+        if (!inputs.contains(edge.TargetPortId))
+            ctx.result.Errors.push_back({"Unknown material function input '" + edge.TargetPortId + "'.", call.Id});
+    }
+    for (const auto& node : function.Graph.Nodes)
+    {
+        SgPortMeta port;
+        bool input;
+        if (!GetFunctionPort(node, port, input) || input)
+            continue;
+        const auto* edge = FindEdgeTo(function.Graph, node.Id, "value");
+        if (!edge)
+        {
+            ctx.result.Errors.push_back({"Connect the material function output '" + port.Name + "'.", call.Id});
+            continue;
+        }
+        const auto expression = ResolveSourceExpr(body, *edge, port.GlslType, vertexStage);
+        if (NormalInputUsesTangentSpace(body, *edge))
+            ctx.tangentNormals.insert(PortKey(call.Id, port.Name));
+        const auto resultName = body.prefix + "_return" + SanitizeTemp(node.Id);
+        *ctx.nodeBody += port.GlslType + " " + resultName + " = " + expression + ";\n";
+        ctx.portExprs[PortKey(call.Id, port.Name)] = resultName;
+    }
+    ctx.variantDefines.insert(ctx.variantDefines.end(), body.variantDefines.begin(), body.variantDefines.end());
+}
+
 void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vertexStage)
 {
     if (!ctx.visited.insert(node.Id).second)
@@ -452,8 +555,36 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
         return;
     }
 
+    if (auto collection = ctx.library.Collections.find(node.TypeId); collection != ctx.library.Collections.end())
+    {
+        const auto& asset = collection->second;
+        auto& dependencies = ctx.result.AssetDependencies;
+        if (std::find(dependencies.begin(), dependencies.end(), asset.Path) == dependencies.end())
+            dependencies.push_back(asset.Path);
+        ctx.result.Errors.insert(ctx.result.Errors.end(), asset.Errors.begin(), asset.Errors.end());
+        for (const auto& port : ctx.library.NodesByType.at(node.TypeId).Overloads.front().Outputs)
+        {
+            const bool vector = port.GlslType == "vec4";
+            const auto key = Rendering::MaterialCollectionParameterId(node.TypeId, port.Name, vector);
+            const auto low = static_cast<std::uint32_t>(key);
+            const auto high = static_cast<std::uint32_t>(key >> 32);
+            ctx.portExprs[PortKey(node.Id, port.Name)] = "GE_MaterialCollectionValue(uvec2(" +
+                std::to_string(low) + "u, " + std::to_string(high) + "u), " + port.DefaultExpression +
+                (vector ? ")" : ").x");
+        }
+        return;
+    }
+
+    if (auto function = ctx.library.Functions.find(node.TypeId); function != ctx.library.Functions.end())
+    {
+        CompileFunctionCall(ctx, node, function->second, vertexStage);
+        return;
+    }
+
     if (node.TypeId == "TriplanarTexture")
     {
+        if (const auto* helper = FindDefinition(ctx.library, node.TypeId); helper && !helper->SourceFile.empty())
+            ctx.result.Includes.push_back(helper->SourceFile);
         CompileTriplanarTextureNode(ctx, node, vertexStage);
         return;
     }
@@ -484,6 +615,10 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
         ctx.result.Errors.push_back({"ShaderGraph: unknown node type '" + node.TypeId + "'.", node.Id});
         return;
     }
+
+    if (!def->SourceFile.empty() && std::find(ctx.result.Includes.begin(), ctx.result.Includes.end(),
+                                             def->SourceFile) == ctx.result.Includes.end())
+        ctx.result.Includes.push_back(def->SourceFile);
 
     if (typeId == "EngineInput")
     {
@@ -543,7 +678,7 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
         return;
     }
 
-    const std::string prefix = SanitizeTemp(node.Id);
+    const std::string prefix = ctx.prefix + SanitizeTemp(node.Id);
     std::ostringstream decl;
 
     if (overload->Outputs.size() == 1 && overload->Outputs[0].Name == "result" &&
@@ -656,6 +791,20 @@ std::vector<std::string> TopoSort(const SgGraphDocument& doc, const std::unorder
 
 } // namespace
 
+SgCompileResult SgGraphCompiler::ValidateFunction(const SgMaterialFunction& function, const SgNodeLibraryIndex& library)
+{
+    SgCompileResult result;
+    SgGraphDocument parent;
+    std::string body;
+    CompileContext context{parent, library, result, &body, {}, {}, {}, false, nullptr, {}, {}};
+    SgGraphNode call;
+    call.TypeId = function.Path.stem().string();
+    call.Id = "preview";
+    CompileFunctionCall(context, call, function, false);
+    result.Success = result.Errors.empty();
+    return result;
+}
+
 SgCompileResult SgGraphCompiler::Compile(const SgGraphDocument& doc, const SgNodeLibraryIndex& library)
 {
     SgCompileResult result;
@@ -689,7 +838,7 @@ SgCompileResult SgGraphCompiler::Compile(const SgGraphDocument& doc, const SgNod
         CollectUpstream(doc, vertexSink->Id, vertexLive);
 
     std::string surfaceNodeBody;
-    CompileContext surfaceCtx{doc, library, result, &surfaceNodeBody, {}, {}, {}, false};
+    CompileContext surfaceCtx{doc, library, result, &surfaceNodeBody, {}, {}, {}, false, nullptr, {}, {}};
     const auto surfaceOrder = TopoSort(doc, surfaceLive);
     for (const auto& nodeId : surfaceOrder)
     {
@@ -709,7 +858,7 @@ SgCompileResult SgGraphCompiler::Compile(const SgGraphDocument& doc, const SgNod
             std::string expr = ResolveSourceExpr(surfaceCtx, *edge, glslType, false);
             if (std::string(port) == "Normal")
             {
-                if (NormalInputUsesTangentSpace(doc, *edge))
+                if (NormalInputUsesTangentSpace(surfaceCtx, *edge))
                 {
                     surfaceCtx.wiringNormalTs = true;
                     surfaceCtx.variantDefines.push_back("HAS_TANGENT");
@@ -740,7 +889,7 @@ SgCompileResult SgGraphCompiler::Compile(const SgGraphDocument& doc, const SgNod
     if (vertexSink)
     {
         std::string vertexNodeBody;
-        CompileContext vertexCtx{doc, library, result, &vertexNodeBody, {}, {}, {}, false};
+        CompileContext vertexCtx{doc, library, result, &vertexNodeBody, {}, {}, {}, false, nullptr, {}, {}};
         vertexCtx.visited.clear();
         const auto vertexOrder = TopoSort(doc, vertexLive);
         for (const auto& nodeId : vertexOrder)

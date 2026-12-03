@@ -1,5 +1,8 @@
 #include "Rendering/ShaderGraph/SgNodeReflector.h"
 
+#include "Rendering/ShaderGraph/SgMaterialFunction.h"
+#include "Rendering/ShaderGraph/SgParameterCollection.h"
+#include "Rendering/ShaderGraph/SgGraphFileIO.h"
 #include "Rendering/ShaderGraph/SgPseudoNodes.h"
 #include "Rendering/ShaderGraph/SgTagParser.h"
 
@@ -105,7 +108,20 @@ void GlobReflect(const std::filesystem::path& root, SgNodeLibraryIndex& index)
 
         if (!entry.is_regular_file(ec) || entry.path().extension() != ".glsl")
             continue;
-        ReflectHelperFile(entry.path(), index);
+        if (entry.path().stem().extension() == ".function")
+            ReflectMaterialFunction(entry.path(), root, index);
+        else if (entry.path().stem().extension() == ".collection")
+        {
+            auto relative = entry.path().lexically_relative(root);
+            relative.replace_extension().replace_extension();
+            const auto typeId = "Collection/" + relative.generic_string();
+            auto& collection = index.Collections[typeId];
+            collection.Path = entry.path();
+            auto def = ReflectParameterCollection(LoadGraphFile(entry.path()).Document, typeId, entry.path(), collection.Errors);
+            index.NodesByType.emplace(typeId, std::move(def));
+        }
+        else
+            ReflectHelperFile(entry.path(), index);
     }
 }
 
