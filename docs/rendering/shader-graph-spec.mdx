@@ -363,12 +363,23 @@ The compiler fills in a `SurfaceOutput` struct and returns it from `EvaluateSurf
 | Emissive | `emissive` | vec3 | (0,0,0) | color |
 | Opacity | `opacity` | float | 1 | range 0..1 |
 | AmbientOcclusion | `ao` | float | 1 | range 0..1 |
-| ClearCoat | `clearCoat` / `clearCoatRoughness` | float | 0 / 0 | — |
-| Subsurface | `subsurfaceColor` / `thickness` | vec3 / float | (0,0,0) / 0 | color / — |
-| Anisotropy | `anisotropy` | float | 0 | range -1..1 |
-| Sheen | `sheenColor` / `sheenRoughness` | vec3 / float | (0,0,0) / 0 | color / — |
 
-The Normal pin is special: it accepts a **tangent-space** normal in [-1, +1] (canonical normal-map convention). The compiler emits `normalize(sIn.TBN * n)` to convert it to world space, and auto-adds `HAS_TANGENT` to the variant key whenever the Normal pin is wired.
+**Make Surface** exposes the same fields as **Surface Output**. Connect its **Surface** output to **Blend Surfaces** to interpolate two materials by weight. **Height Layer Surfaces** takes a bottom surface, a top surface and coverage. Coverage of zero keeps the bottom material and coverage of one keeps the top. Connect a normalized height to increase coverage above height 0.5 and decrease it below 0.5. Contrast controls the strength of the height adjustment. Leaving height disconnected gives an ordinary coverage blend.
+
+Connect a layer to the **Surface** input of **Surface Output**. Individual fields on the output override that layer. For example, connect shared rain intensity to **Clear Coat** to wet both the rock and the moss. Open the project in `Examples/WetMossRock` for the authored mesh, graph and reference shader.
+
+| Lobe | Graph inputs |
+|---|---|
+| Diffuse and specular | Diffuse Roughness, Specular Weight, Specular Color, Specular IOR |
+| Clear coat | Clear Coat, Clear Coat Roughness, Clear Coat IOR, Coat Color, Coat Darkening, Coat Normal |
+| Fiber | Sheen Color, Sheen Roughness, Fuzz Color, Fuzz Roughness |
+| Anisotropy | Anisotropy, Anisotropy Rotation (radians) |
+| Subsurface | Subsurface Color, Thickness |
+| Transmission | Transmission Weight, Transmission Color, Transmission Refraction Strength, Transmission Blur, Refraction Distance, Attenuation Color, Attenuation Distance |
+| Diffuse transmission | Diffuse Transmission, Diffuse Transmission Albedo |
+| Thin film | Thin Film Weight, Thin Film Thickness (nanometers), Thin Film IOR |
+
+Connect a normal-map sample to **Decode Normal Map** and wire its result to **Normal** or **Coat Normal**. The graph compiler requests the mesh tangent frame for these connections and for anisotropy. A world-space normal from **Engine Input** feeds the lighting model directly. An unconnected base normal follows the mesh.
 
 ### 7.2 VertexOutput (vertex stage)
 

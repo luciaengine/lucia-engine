@@ -858,20 +858,27 @@ TEST_F(MaterialPipelineCompilationTest, TheTangentNeedOfAGraphSurfaceComesFromTh
     doc.surfaceShader = "declared.glsl";
     const std::filesystem::path materialPath = project.Root / "graph.material";
     const std::filesystem::path surfacePath = std::filesystem::absolute(project.Root / "declared.glsl");
-    EXPECT_EQ(InferVertexAttributeFlagsFromDocument(doc, materialPath, surfacePath),
+    auto layoutFor = [&](const std::filesystem::path& material)
+    {
+        GameEngine::Rendering::ShaderVariantKey key{};
+        key.vertexFlags = VertexAttributeFlags::StandardMesh;
+        ApplyShaderGraphVariantRequirements(key, doc, material, surfacePath);
+        return key.vertexFlags;
+    };
+    EXPECT_EQ(layoutFor(materialPath),
               VertexAttributeFlags::StandardMeshWithTangent);
 
     std::ofstream(project.Root / "declared.glsl", std::ios::binary | std::ios::trunc) << kPlainGraph;
-    EXPECT_EQ(InferVertexAttributeFlagsFromDocument(doc, materialPath, surfacePath),
+    EXPECT_EQ(layoutFor(materialPath),
               VertexAttributeFlags::StandardMeshWithTangent)
         << "the surface was read again although no edit was announced";
 
     project.WriteSurface(kPlainGraph);
-    EXPECT_EQ(InferVertexAttributeFlagsFromDocument(doc, materialPath, surfacePath), VertexAttributeFlags::StandardMesh)
+    EXPECT_EQ(layoutFor(materialPath), VertexAttributeFlags::StandardMesh)
         << "an announced edit kept the old tangent need";
 
     project.WriteSurface(kTangentGraph);
-    EXPECT_EQ(InferVertexAttributeFlagsFromDocument(doc, project.Root / "Other" / "graph.material", surfacePath),
+    EXPECT_EQ(layoutFor(project.Root / "Other" / "graph.material"),
               VertexAttributeFlags::StandardMesh)
         << "a surface found under another root counted as the material's own graph surface";
 }

@@ -1,0 +1,39 @@
+[scene name="Granite Outcrop" version=1]
+
+[entity id="camera"]
+Name.value = "Outcrop Camera"
+Camera.enabled = true
+Camera.fovY = 37
+Camera.nearZ = 0.05
+Camera.farZ = 80
+Transform.position = (0, 1.85, -4.7)
+Transform.rotation = (0.1172, 0, 0, 0.9931)
+
+[entity id="rock"]
+Name.value = "Moss-covered Granite Erratic"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0.17, 0, 0.9854)
+MeshRenderer.meshAsset = [path="Models/GraniteErratic.glb"]
+MeshRenderer.material = [path="Materials/WetMossRock.material"]
+MeshRenderer.enabled = true
+
+[entity id="sun"]
+Name.value = "Afternoon Sun"
+Light.type = 0
+Light.enabled = true
+Light.color = (1, 0.93, 0.82)
+Light.intensity = 5
+Light.castsShadows = true
+Transform.rotation = (0.42, -0.31, 0.16, 0.838)
+
+[entity id="sky"]
+Name.value = "Open Sky"
+SkyEnvironment.TimeOfDayHours = 15
+SkyEnvironment.AutoSunMoon = false
+
+[entity id="ground"]
+Name.value = "Ground"
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.enabled = true
+Transform.position = (0, -0.024, 0)
+Transform.scale = (18, 1, 18)

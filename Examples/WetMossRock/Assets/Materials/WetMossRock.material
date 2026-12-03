@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 3,
+  "materialName": "WetMossRock",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "surfaceShader": "WetMossRock.glsl",
+  "properties": {
+    "clearCoat": 1.0
+  },
+  "textures": {
+    "metallicRoughnessMap": "83e5b772-97f9-4511-8c0f-c701eae80531",
+    "normalMap": "d36a57bb-2aa7-4af0-b49f-a62adfd28d23"
+  }
+}

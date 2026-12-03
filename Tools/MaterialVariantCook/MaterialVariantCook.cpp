@@ -75,6 +75,7 @@
 #include "Engine/Rendering/MaterialPrewarmVariants.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialShaderPackageBuilder.h"
+#include "Engine/Rendering/ShaderGraphMaterial.h"
 #include "Particles/Rendering/ParticleMaterials.h"
 #include "Logger/Logger.h"
 #include "Rendering/Core/Device.h"
@@ -85,6 +86,7 @@
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
+#include "Rendering/Materials/Shader/ShaderComposer.h"
 #include "Rendering/Materials/Shader/ShaderProfileDefines.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
@@ -228,7 +230,8 @@ ShaderVariantKey PrewarmBaseKey(const CookTarget& target, const MaterialBuildCon
 {
     const MaterialDocument& document = target.Builder.GetDocument();
     ShaderVariantKey key = Engine::Renderer::DeriveBaseVariantKey(document);
-    key.vertexFlags = VertexAttributeFlags::StandardMesh;
+    Engine::Renderer::ApplyShaderGraphVariantRequirements(key, document, target.MaterialPath,
+        ShaderComposer::ResolveSurfaceShaderPath(document.surfaceShader, target.MaterialPath.parent_path(), context));
     ApplyVertexModifierKeyword(key, document.vertexModifier, target.MaterialPath.parent_path(), context);
     ApplySurfaceLightOcclusionKeyword(key, document.surfaceShader, target.MaterialPath.parent_path(), context);
     const auto heightMap = document.textures.find(kParallaxHeightMapSlot);
@@ -284,7 +287,10 @@ std::vector<VariantRequest> VariantsFor(const CookTarget& target, const Material
     const bool bindsHeightMap =
         target.Variants.empty() && heightMap != document.textures.end() && !heightMap->second.empty();
     GameEngine::Tools::MaterialCook::ExpandParallaxDepthVariants(rows, bindsHeightMap, web);
-    const MaterialKeyword materialKeywords = Engine::Renderer::DeriveBaseVariantKey(document).materialKeywords;
+    auto materialKey = Engine::Renderer::DeriveBaseVariantKey(document);
+    Engine::Renderer::ApplyShaderGraphVariantRequirements(materialKey, document, target.MaterialPath,
+        ShaderComposer::ResolveSurfaceShaderPath(document.surfaceShader, target.MaterialPath.parent_path(), context));
+    const MaterialKeyword materialKeywords = materialKey.materialKeywords;
     GameEngine::Tools::MaterialCook::ExpandSceneColorGrabVariants(
         rows, HasKeyword(materialKeywords, MaterialKeyword::Transmission));
     GameEngine::Tools::MaterialCook::AddMaterialKeywords(rows, materialKeywords);

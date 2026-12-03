@@ -25,7 +25,8 @@ bool IsGraphLivePreviewMaterialPath(const std::filesystem::path& materialAssetPa
 /** Vertex layout + shader defines for graph materials; preview always uses tangents. Only a graph
     surface beside the material counts: `resolvedSurfacePath` is where the shader-root chain found the
     surface, and the file is read from the shader source cache. */
-GameEngine::Rendering::VertexAttributeFlags InferVertexAttributeFlagsFromDocument(
+void ApplyShaderGraphVariantRequirements(
+    GameEngine::Rendering::ShaderVariantKey& key,
     const MaterialDocument& doc,
     const std::filesystem::path& materialAssetPath,
     const std::filesystem::path& resolvedSurfacePath);
