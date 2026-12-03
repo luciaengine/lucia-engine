@@ -48,11 +48,14 @@ namespace fs = std::filesystem;
 void CopyGraphSamples(const fs::path& project)
 {
     const fs::path source = GameEngine::TestPaths::StagedRoot() / "Assets/Materials/Graph";
-    ASSERT_TRUE(fs::is_regular_file(source / "GraphSamplePBR.material"));
-    ASSERT_TRUE(fs::is_regular_file(source / "PreviewSphereTest.material"));
     const fs::path graphs = project / "Assets/Materials/Graph";
     fs::create_directories(graphs);
-    fs::copy(source, graphs, fs::copy_options::recursive);
+    for (const char* file : {"GraphSamplePBR.material", "GraphSampleRed.glsl",
+                             "PreviewSphereTest.material", "PreviewSphereTest.glsl"})
+    {
+        ASSERT_TRUE(fs::is_regular_file(source / file)) << file;
+        fs::copy_file(source / file, graphs / file);
+    }
 }
 
 // The repository's script, as the web editor's cook uses: setup.py provisions naga
