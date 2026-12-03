@@ -22,8 +22,8 @@ the file has not changed since it was added in `88b38fa093`), copied verbatim.
 
 ## Fairness rules
 
-- Release config (`/O2`) for every TU including `flecs.c`; `/arch:AVX2` applied
-  uniformly to all lanes (it is the shipped baseline of the `ECS` module).
+- Build every adapter and `flecs.c` in Release. Record the compiler, target ISA
+  and link-time optimization settings for each host.
 - Single-threaded documented idiom per framework:
   - ours: `World::CreateHandle(comps...)`, `DestroyEntityImmediate`,
     `AddComponentImmediate`/`RemoveComponentImmediate`,
@@ -34,8 +34,7 @@ the file has not changed since it was added in `88b38fa093`), copied verbatim.
     (`query_builder<...>().cache_kind(QueryCacheAuto).build()`) `.each(...)`
   - gaia-ecs: `world.add()` + `world.add<T>(e, value)`, `world.del`,
     `world.query().all<...>().each(...)`
-- Query/view objects are constructed once per case, outside the timed region,
-  for all frameworks.
+- The mixed-frame case constructs all query and view objects before timing.
 - Identical component layouts everywhere: `Position{float,float}`,
   `Velocity{float,float}`, `DataComp{int32,float}`, `Health{int32}`,
   `Damage{int32}`.
@@ -45,7 +44,8 @@ the file has not changed since it was added in `88b38fa093`), copied verbatim.
 - Deterministic seed (`0x5EED`) for the shuffled random-access order.
 - Rows with framework `ours-extra` (Changed<> gated iteration, BatchEach,
   ParallelBatchEach, CreateBatchHandle) are differentiating features measured
-  for context — they are NOT part of the apples-to-apples comparison.
+  for context. The churn-only deferred and reserved rows have the same
+  observable frame state as the immediate path.
 
 Use `--churn-only D` for the mixed gameplay case. Each entity starts without
 Damage. Each frame toggles the next contiguous block of floor(N / D) entities,
