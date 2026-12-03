@@ -243,7 +243,7 @@ A surface shader is a lit shader graph written as text: `EvaluateSurface` is you
 
 ## Projected light functions
 
-Create `Shaders/LightFunctions.glsl` under the project's Assets folder. Define a function that returns the RGB multiplier for a direct light. The engine clamps each channel to the range from zero to one. In the Light inspector, set **Light Function** to the ID handled by your shader. Zero disables projection. Give unknown IDs a white return value.
+Create `Shaders/LightFunctions.glsl` under the project's Assets folder. Define a function that returns the RGB multiplier for a direct light. The engine clamps each channel to the range from zero to one. In the Light inspector, set **Light Function ID** to the ID handled by your shader. Zero disables projection. Give unknown IDs a white return value.
 
 ```glsl
 vec3 EvaluateLightFunction(uint id, uint lightType, vec2 uv, vec3 localPosition, float seconds)
