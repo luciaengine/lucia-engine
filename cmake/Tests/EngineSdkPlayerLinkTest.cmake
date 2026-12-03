@@ -15,7 +15,7 @@ if(NOT EXISTS "${SDK}/templates/Player/GeneratedCMakeLists.txt.in")
 endif()
 
 file(REMOVE_RECURSE "${WORK}")
-file(MAKE_DIRECTORY "${WORK}/src")
+file(MAKE_DIRECTORY "${WORK}")
 
 # On Linux the Player links against a copy of the SDK whose libEngine.so has no RUNPATH. A build tree's
 # or a package's RUNPATH would resolve libEngine.so's dependencies and hide a missing -rpath-link. Links
@@ -44,14 +44,14 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 set(_template_dir "${_sdk}/templates/Player")
-file(GLOB _template_sources "${_template_dir}/*.cpp" "${_template_dir}/*.h")
-file(COPY ${_template_sources} DESTINATION "${WORK}/src")
-
+file(STRINGS "${_template_dir}/DesktopSources.txt" _player_sources REGEX "^[^#].*[.]cpp$")
+set(GE_DISCOVERED_SOURCES "")
+foreach(_source IN LISTS _player_sources)
+    string(APPEND GE_DISCOVERED_SOURCES "    \"${_template_dir}/${_source}\"\n")
+endforeach()
 set(GE_GAME_NAME "SdkLinkProbe")
 set(GE_SDK_CMAKE_DIR "${_sdk}/cmake")
-file(GLOB _player_sources "${WORK}/src/*.cpp")
-list(JOIN _player_sources "\n    " GE_DISCOVERED_SOURCES)
-set(GE_USER_INCLUDE_DIRS "")
+set(GE_USER_INCLUDE_DIRS "\"${_template_dir}\"")
 set(GE_APP_ICON_SECTION "")
 configure_file("${_template_dir}/GeneratedCMakeLists.txt.in" "${WORK}/CMakeLists.txt" @ONLY)
 
