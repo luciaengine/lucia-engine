@@ -938,6 +938,10 @@ button.flare-element-header-menu,
 .inspector-section-icon.inspector-section-icon-sky {
 	background-image: url("editor:Icons/skyenvironment.svg");
 }
+.inspector-section-icon.inspector-section-icon-decal-projector {
+	background-image: url("editor:Icons/decal-projector.svg");
+}
+
 .inspector-section-icon.inspector-section-icon-reflection-probe {
 	background-image: url("editor:Icons/probe.svg");
 }
