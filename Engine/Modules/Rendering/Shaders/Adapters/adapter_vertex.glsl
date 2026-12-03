@@ -220,6 +220,12 @@ layout(location = 0, component = 2) GE_SURFACE_CENTROID out vec2 vMotionPrevClip
 layout(location = 2, component = 3) GE_SURFACE_CENTROID out float vMotionPrevClipZ;
 layout(location = 15, component = 3) GE_SURFACE_CENTROID out float vMotionPrevClipW;
 #endif
+#if defined(GE_MESH_FIELD_INPUTS) && !defined(HAS_VERTEX_OUTPUT_MODIFIER) && !defined(GE_USER_PARTICLE_BUFFER) && !defined(HAS_UV6) && !defined(HAS_UV7)
+#define GE_MESH_FIELD_VARYINGS
+layout(location = 12) GE_SURFACE_CENTROID out vec3 vMeshFieldPosition;
+layout(location = 13) GE_SURFACE_CENTROID out vec3 vMeshFieldNormal;
+#endif
+
 
 #ifdef GE_USER_PARTICLE_BUFFER
 flat layout(location = 8) out vec4 vParticleAnimation;
@@ -516,6 +522,14 @@ void ge_EmitPreviousDeformationEndpoint(vec3 prevSectorLocalWorldPos, ivec3 sect
 
 void main()
 {
+#ifdef GE_MESH_FIELD_VARYINGS
+    vMeshFieldPosition = aPosition;
+#ifdef HAS_NORMAL
+    vMeshFieldNormal = aNormal;
+#else
+    vMeshFieldNormal = vec3(0);
+#endif
+#endif
 #ifdef GE_PROCEDURAL_VERTEX_OUTPUT
     // Procedural output modifiers own their geometry and may use gl_InstanceIndex
     // for non-mesh data such as terrain patch indices.
