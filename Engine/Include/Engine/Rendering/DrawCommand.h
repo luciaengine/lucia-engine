@@ -118,6 +118,8 @@ struct DrawCommand
     ::GameEngine::Rendering::DrawProducerId Producer = ::GameEngine::Rendering::DrawProducerRegistry::kOther;
     // The producer supplies exactly IndirectMaxDrawCount records from byte zero, with no count buffer.
     bool FixedIndirectCount = false;
+    // The count buffer contains a constant IndirectMaxDrawCount at byte zero.
+    bool IndirectCountIsConstant = false;
     ::GameEngine::Rendering::BufferHandle IndirectCommandBuffer{};
     ::GameEngine::Rendering::BufferHandle IndirectCountBuffer{};
     uint32_t IndirectMaxDrawCount = 0;
@@ -136,6 +138,9 @@ struct DrawCommand
     {
         if (FixedIndirectCount)
             commands.DrawIndexedIndirect(IndirectCommandBuffer, IndirectMaxDrawCount, IndirectStride);
+        else if (IndirectCountIsConstant)
+            commands.DrawIndexedIndirectWithConstantCount(IndirectCommandBuffer, IndirectCountBuffer,
+                                                          IndirectMaxDrawCount, IndirectStride, IndirectCommandOffset);
         else
             commands.DrawIndexedIndirectCount(IndirectCommandBuffer, IndirectCountBuffer, IndirectMaxDrawCount,
                                               IndirectStride, IndirectCommandOffset, IndirectCountOffset);

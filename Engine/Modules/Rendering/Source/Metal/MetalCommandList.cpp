@@ -1009,6 +1009,24 @@ void MetalCommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCou
 
 void MetalCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride)
 {
+    RecordIndexedIndirect(commandBuffer, drawCount, stride, 0);
+}
+
+void MetalCommandList::DrawIndexedIndirectWithConstantCount(BufferHandle commandBuffer, BufferHandle countBuffer,
+                                                           uint32_t drawCount, uint32_t stride,
+                                                           size_t commandBufferOffset)
+{
+    if (m_Device.GetCapabilities().supportsDrawIndirectCountNative)
+    {
+        DrawIndexedIndirectCount(commandBuffer, countBuffer, drawCount, stride, commandBufferOffset);
+        return;
+    }
+    RecordIndexedIndirect(commandBuffer, drawCount, stride, commandBufferOffset);
+}
+
+void MetalCommandList::RecordIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride,
+                                             size_t commandBufferOffset)
+{
     if (m_RenderEncoder == nullptr)
     {
         return;
@@ -1025,7 +1043,7 @@ void MetalCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t 
     for (uint32_t i = 0; i < drawCount; ++i)
     {
         m_RenderEncoder->drawIndexedPrimitives(prim, m_IndexType, indexBuffer->buffer, 0, cmdBuf->buffer,
-                                               static_cast<NS::UInteger>(i) * stride);
+                                               commandBufferOffset + static_cast<size_t>(i) * stride);
     }
 }
 

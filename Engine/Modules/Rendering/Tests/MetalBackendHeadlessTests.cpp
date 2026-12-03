@@ -27,6 +27,7 @@
 #include "../Source/Metal/MetalCommandList.h"
 #include "../Source/Metal/MetalCompletedHandler.h"
 #include "../Source/Metal/MetalDevice.h"
+#include "../Source/Metal/MetalIndirectCount/MetalIndirectCountResources.h"
 #include "../Source/Metal/MetalShaderTranslator.h"
 #include "PushBlockMslLayout.h"
 #include "ScopedEnvVar.h"
@@ -85,6 +86,16 @@ struct MetalDeviceTestAccess
     static void FailSubmission(MetalDevice& device) { device.RecordSubmissionFailure(); }
 
     static bool UsesMetal4(IDevice& device) { return static_cast<MetalDevice&>(device).UsesMetal4(); }
+
+    static void DisableIndirectCount(MetalDevice& device)
+    {
+        if (device.m_IndirectCountResources)
+        {
+            device.m_IndirectCountResources->Shutdown();
+            device.m_IndirectCountResources.reset();
+        }
+        device.m_Capabilities.supportsDrawIndirectCountNative = false;
+    }
 
     static NS::SharedPtr<MTL::SharedEvent> GetSemaphore(MetalDevice& device, SemaphoreHandle handle)
     {
@@ -3594,6 +3605,57 @@ TEST(MetalCommandList, DrawIndexedIndirectCountDrawsEachRecordWithItsOwnArgument
     device->DestroyBuffer(countBuffer);
     device->DestroyBuffer(indexBuffer);
     device->DestroyBuffer(recordBuffer);
+    device->Shutdown();
+}
+
+TEST(MetalCommandList, ConstantIndirectCountDrawsTheOffsetRecordWithoutCountTranslation)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device || MetalDeviceTestAccess::UsesMetal4(*device))
+    {
+        GTEST_SKIP() << "Requires the Metal 3 command path (GE_METAL_DISABLE_METAL4=1)";
+    }
+    MetalDeviceTestAccess::DisableIndirectCount(static_cast<MetalDevice&>(*device));
+
+    constexpr uint32_t kExpectedCell = 4;
+    constexpr uint32_t kDrawCount = 1;
+    const DrawRecord records[] = {
+        {kQuadIndexCount, 1, 0, 0, 0},
+        {kQuadIndexCount, 1, 0, static_cast<int32_t>(kExpectedCell * kQuadVertexCount), 0},
+    };
+    const uint32_t indices[kQuadIndexCount] = {0, 1, 2, 1, 3, 2};
+    const auto indirectUsage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::Indirect);
+    const BufferHandle arguments = CreateBufferWithData(*device, indirectUsage, records, sizeof(records));
+    const BufferHandle count = CreateBufferWithData(*device, indirectUsage, &kDrawCount, sizeof(kDrawCount));
+    const BufferHandle indexBuffer = CreateBufferWithData(
+        *device, static_cast<uint32_t>(BufferUsage::Index), indices, sizeof(indices));
+    const PipelineHandle pipeline = CreateCellQuadPipeline(*device, TextureFormat::BGRA8_UNORM, /*additive=*/false);
+    const TextureHandle target = CreateCellTarget(*device, TextureFormat::BGRA8_UNORM);
+    const BufferHandle readback = CreateCellReadback(*device, 4);
+    ASSERT_TRUE(arguments.IsValid());
+    ASSERT_TRUE(count.IsValid());
+    ASSERT_TRUE(indexBuffer.IsValid());
+    ASSERT_TRUE(pipeline.IsValid());
+    ASSERT_TRUE(target.IsValid());
+    ASSERT_TRUE(readback.IsValid());
+
+    auto commands = device->CreateCommandList(IDevice::QueueType::Graphics);
+    commands->Begin();
+    BeginCellPass(*commands, target, pipeline, indexBuffer, IndexType::Uint32);
+    commands->DrawIndexedIndirectWithConstantCount(arguments, count, kDrawCount, sizeof(DrawRecord), sizeof(DrawRecord));
+    commands->EndRenderPass();
+    commands->Barrier(ResourceBarrier::CreateTextureBarrier(target, ResourceState::RenderTarget, ResourceState::CopySource));
+    commands->CopyTextureToBuffer(target, readback, kCellTargetDim, kCellTargetDim);
+    commands->End();
+    device->ExecuteCommandLists({commands.get()});
+    device->WaitForIdle();
+    EXPECT_EQ(ReadLitCells(*device, readback), (std::vector<uint32_t>{kExpectedCell}));
+
+    device->DestroyBuffer(readback);
+    device->DestroyTexture(target);
+    device->DestroyBuffer(count);
+    device->DestroyBuffer(indexBuffer);
+    device->DestroyBuffer(arguments);
     device->Shutdown();
 }
 
