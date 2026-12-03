@@ -903,14 +903,54 @@
     },
     {
       "enabled": true,
-      "id": "BloomDownQuarter",
+      "id": "BloomDownQuarterHorizontal",
       "inputs": {
         "uSrc": "BloomA"
+      },
+      "output": "BloomQuarterHorizontal",
+      "ppOverrides": true,
+      "pushConstants": {
+        "axis": 1.0
+      },
+      "samplers": {
+        "uSrc": "LinearClamp"
+      },
+      "shaderPkg": "Shaders/bloom_downsample.shaderpkg",
+      "skipWhen": {
+        "bloomHighlightsActive": 0.0
+      },
+      "type": "FullscreenShader"
+    },
+    {
+      "enabled": true,
+      "id": "BloomDownQuarter",
+      "inputs": {
+        "uSrc": "BloomQuarterHorizontal"
       },
       "output": "BloomQuarter",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 2.0
+      },
+      "samplers": {
+        "uSrc": "LinearClamp"
+      },
+      "shaderPkg": "Shaders/bloom_downsample.shaderpkg",
+      "skipWhen": {
+        "bloomHighlightsActive": 0.0
+      },
+      "type": "FullscreenShader"
+    },
+    {
+      "enabled": true,
+      "id": "BloomDownEighthHorizontal",
+      "inputs": {
+        "uSrc": "BloomQuarter"
+      },
+      "output": "BloomEighthHorizontal",
+      "ppOverrides": true,
+      "pushConstants": {
+        "axis": 1.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -925,12 +965,12 @@
       "enabled": true,
       "id": "BloomDownEighth",
       "inputs": {
-        "uSrc": "BloomQuarter"
+        "uSrc": "BloomEighthHorizontal"
       },
       "output": "BloomEighth",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 2.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -950,7 +990,7 @@
       "output": "BloomSixteenth",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 0.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -970,7 +1010,7 @@
       "output": "BloomThirtySecond",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 0.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -990,7 +1030,7 @@
       "output": "BloomSixtyFourth",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 0.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -1010,7 +1050,7 @@
       "output": "BloomOneTwentyEighth",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 0.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -1030,7 +1070,7 @@
       "output": "BloomTwoFiftySixth",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 0.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -1161,14 +1201,54 @@
     },
     {
       "enabled": true,
-      "id": "ScatteringDownQuarter",
+      "id": "ScatteringDownQuarterHorizontal",
       "inputs": {
         "uSrc": "ScatteringA"
+      },
+      "output": "ScatteringQuarterHorizontal",
+      "ppOverrides": true,
+      "pushConstants": {
+        "axis": 1.0
+      },
+      "samplers": {
+        "uSrc": "LinearClamp"
+      },
+      "shaderPkg": "Shaders/bloom_downsample.shaderpkg",
+      "skipWhen": {
+        "bloomScatteringActive": 0.0
+      },
+      "type": "FullscreenShader"
+    },
+    {
+      "enabled": true,
+      "id": "ScatteringDownQuarter",
+      "inputs": {
+        "uSrc": "ScatteringQuarterHorizontal"
       },
       "output": "ScatteringQuarter",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 2.0
+      },
+      "samplers": {
+        "uSrc": "LinearClamp"
+      },
+      "shaderPkg": "Shaders/bloom_downsample.shaderpkg",
+      "skipWhen": {
+        "bloomScatteringActive": 0.0
+      },
+      "type": "FullscreenShader"
+    },
+    {
+      "enabled": true,
+      "id": "ScatteringDownEighthHorizontal",
+      "inputs": {
+        "uSrc": "ScatteringQuarter"
+      },
+      "output": "ScatteringEighthHorizontal",
+      "ppOverrides": true,
+      "pushConstants": {
+        "axis": 1.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -1183,12 +1263,12 @@
       "enabled": true,
       "id": "ScatteringDownEighth",
       "inputs": {
-        "uSrc": "ScatteringQuarter"
+        "uSrc": "ScatteringEighthHorizontal"
       },
       "output": "ScatteringEighth",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 2.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -1208,7 +1288,7 @@
       "output": "ScatteringSixteenth",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 0.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -1228,7 +1308,7 @@
       "output": "ScatteringThirtySecond",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 0.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -1248,7 +1328,7 @@
       "output": "ScatteringSixtyFourth",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 0.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -1268,7 +1348,7 @@
       "output": "ScatteringOneTwentyEighth",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 0.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -1288,7 +1368,7 @@
       "output": "ScatteringTwoFiftySixth",
       "ppOverrides": true,
       "pushConstants": {
-        "reserved": 0.0
+        "axis": 0.0
       },
       "samplers": {
         "uSrc": "LinearClamp"
@@ -2248,6 +2328,27 @@
         "ShaderResource"
       ]
     },
+    "BloomQuarterHorizontal": {
+      "transient": true,
+      "preExposed": true,
+      "extent": {
+        "basis": "output",
+        "scale": [
+          0.25,
+          0.5
+        ]
+      },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
     "BloomQuarter": {
       "transient": true,
       "preExposed": true,
@@ -2255,6 +2356,27 @@
         "basis": "output",
         "scale": [
           0.25,
+          0.25
+        ]
+      },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
+    "BloomEighthHorizontal": {
+      "transient": true,
+      "preExposed": true,
+      "extent": {
+        "basis": "output",
+        "scale": [
+          0.125,
           0.25
         ]
       },
@@ -2905,12 +3027,52 @@
         "ShaderResource"
       ]
     },
+    "ScatteringQuarterHorizontal": {
+      "preExposed": true,
+      "extent": {
+        "basis": "output",
+        "scale": [
+          0.25,
+          0.5
+        ]
+      },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
     "ScatteringQuarter": {
       "preExposed": true,
       "extent": {
         "basis": "output",
         "scale": [
           0.25,
+          0.25
+        ]
+      },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
+    "ScatteringEighthHorizontal": {
+      "preExposed": true,
+      "extent": {
+        "basis": "output",
+        "scale": [
+          0.125,
           0.25
         ]
       },
