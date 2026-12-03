@@ -2,6 +2,7 @@
 // back-to-front by view depth. Only adjacent compatible meshes share a draw.
 
 #include "Engine/Rendering/RenderServices.h"
+#include "Core/CpuProfiler.h"
 
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/RenderOrigin.h"
@@ -47,6 +48,7 @@ inline void WriteIndirectCommand(uint32_t* dst, const SortedTransparentRecord& r
 
 void RenderServices::BuildSortedTransparentForView(Rendering::ViewId viewId)
 {
+    GE_CPU_PROFILE_SCOPE("World.Declare.SortedTransparent");
     const uint64_t frame = m_FrameOrchestrator.WorldFrameEpoch();
     SortedTransparentView& holder = m_SortedTransparentByView[viewId];
     if (holder.Frame == frame)

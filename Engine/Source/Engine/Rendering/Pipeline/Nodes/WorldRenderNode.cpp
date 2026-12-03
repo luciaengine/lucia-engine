@@ -1,4 +1,5 @@
 #include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
+#include "Core/CpuProfiler.h"
 
 #include "Engine/Rendering/DDGIProbeFeature.h"
 #include "Engine/Rendering/Pipeline/ForwardFogKeywords.h"
@@ -88,6 +89,7 @@ bool WorldRenderNode::Initialize(std::string nodeId, std::string nodeJson, std::
 
 void WorldRenderNode::DeclareForView(ViewDeclare& d)
 {
+    GE_CPU_PROFILE_SCOPE("World.Declare");
     d.Services.EmitFrameForwardCommandsForView(d.Frame, d.View.id, d.ResolveTexture(Names::View::ForestOcclusionHZB));
     if (!d.ViewColor.IsValid() && !d.ViewDepth.IsValid())
         return;

@@ -1,5 +1,6 @@
 #include "Engine/Rendering/MaterialBinder.h"
 
+#include "Core/CpuProfiler.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"
@@ -702,6 +703,7 @@ PreparedDrawBindings MaterialBinder::PrepareMaterialForDraw(
     const Rendering::ShaderMeta* servedMeta, const DrawBindings& draw, uint32_t pipelineSetCount,
     std::span<const Rendering::DescriptorSetLayoutId> pipelineSetLayouts)
 {
+    GE_CPU_PROFILE_SCOPE("MaterialBinder.PrepareMaterialForDraw");
     if (!pipeline.IsValid())
         return {};
     if (!m_CountSets.load(std::memory_order_relaxed))
