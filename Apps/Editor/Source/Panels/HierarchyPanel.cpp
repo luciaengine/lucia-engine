@@ -3600,7 +3600,7 @@ void HierarchyPanel::Update()
     m_RowActivity.Refresh(*m_World, *m_Tree, *m_Provider);
     if (m_RowEye && m_RowEye->ConsumeShownChange())
         ApplySceneViewEyeVisibility();
-    m_LayerControls.RefreshBoundTags(*m_World, *m_Tree);
+    m_LayerControls.RefreshBoundTags(*m_World, *m_Tree, GetLayoutWidth());
     if (m_LayerControls.NeedsRefresh(*m_World))
         RefreshLayerColumn();
 

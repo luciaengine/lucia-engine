@@ -141,9 +141,31 @@
 
 .hierarchy-gameplay-tags .gameplay-tag-pill {
 	color: var(--hierarchy_row_name_color, var(--ui_color_text_dim));
-	height: 14px;
+	height: 16px;
 	padding: 0 8px;
-	line-height: 14px;
+	line-height: 16px;
+}
+
+.hierarchy-gameplay-tags.compact {
+	flex-shrink: 0;
+}
+
+.hierarchy-gameplay-tags .hierarchy-tag-glyph {
+	flex-shrink: 0;
+	width: 20px;
+	min-width: 16px;
+	padding: 0;
+	background-image: url("editor:Icons/SettingsTags.svg");
+	background-size: 14px 14px;
+	background-repeat: no-repeat;
+	background-position: center;
+	background-image-tint: var(--ui_color_icon);
+}
+
+.hierarchy-gameplay-tags .hierarchy-tag-number {
+	width: auto;
+	padding: 0 4px 0 18px;
+	background-position: 2px 50%;
 }
 
 .tree-item:hover .gameplay-tag-pill {

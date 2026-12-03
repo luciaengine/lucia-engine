@@ -325,8 +325,12 @@
 	text-overflow: ellipsis;
 	padding: 1px 8px;
 	border-radius: 10px;
-	font-size: 12px;
+	font-size: 16px;
 	background-color: var(--ui_color_gameplay_tag_fill);
+}
+
+.gameplay-tag-picker .search-result-label {
+	font-size: 16px;
 }
 
 .inspector-entity-tag-action {
@@ -903,6 +907,10 @@ button.flare-element-header-menu,
 
 .inspector-section.disabled .inspector-section-icon {
 	opacity: 0.5;
+}
+
+.inspector-section-icon.inspector-section-icon-gameplay-tag {
+	background-image: url("editor:Icons/SettingsTags.svg");
 }
 
 .inspector-section-icon.inspector-section-icon-transform {
