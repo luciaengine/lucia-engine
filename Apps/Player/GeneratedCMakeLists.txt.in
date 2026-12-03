@@ -24,11 +24,17 @@ elseif(APPLE)
     )
 else()
     add_executable(Player ${PLAYER_SOURCES})
-    # The packaged game loads the engine libraries that the export stages beside the executable.
+    # DT_RPATH also finds indirect imports beside the Player when an SDK library has no RUNPATH.
+    target_link_options(Player PRIVATE "LINKER:--disable-new-dtags")
     set_target_properties(Player PROPERTIES
         BUILD_WITH_INSTALL_RPATH TRUE
         INSTALL_RPATH "$ORIGIN"
     )
+
+    install(TARGETS Player RUNTIME DESTINATION .)
+    configure_file("${_GE_SDK_DIR}/templates/Player/InstallLinuxPlayerRuntime.cmake.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/InstallLinuxPlayerRuntime.cmake" @ONLY)
+    install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallLinuxPlayerRuntime.cmake")
 endif()
 
 target_link_libraries(Player PRIVATE GameEngine::Engine)

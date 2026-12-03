@@ -15,7 +15,7 @@ if(NOT EXISTS "${SDK}/templates/Player/GeneratedCMakeLists.txt.in")
 endif()
 
 file(REMOVE_RECURSE "${WORK}")
-file(MAKE_DIRECTORY "${WORK}/src")
+file(MAKE_DIRECTORY "${WORK}")
 
 # On Linux the Player links against a copy of the SDK whose libEngine.so has no RUNPATH. A build tree's
 # or a package's RUNPATH would resolve libEngine.so's dependencies and hide a missing -rpath-link. Links
@@ -44,14 +44,14 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 set(_template_dir "${_sdk}/templates/Player")
-file(GLOB _template_sources "${_template_dir}/*.cpp" "${_template_dir}/*.h")
-file(COPY ${_template_sources} DESTINATION "${WORK}/src")
-
+file(STRINGS "${_template_dir}/DesktopSources.txt" _player_sources REGEX "^[^#].*[.]cpp$")
+set(GE_DISCOVERED_SOURCES "")
+foreach(_source IN LISTS _player_sources)
+    string(APPEND GE_DISCOVERED_SOURCES "    \"${_template_dir}/${_source}\"\n")
+endforeach()
 set(GE_GAME_NAME "SdkLinkProbe")
 set(GE_SDK_CMAKE_DIR "${_sdk}/cmake")
-file(GLOB _player_sources "${WORK}/src/*.cpp")
-list(JOIN _player_sources "\n    " GE_DISCOVERED_SOURCES)
-set(GE_USER_INCLUDE_DIRS "")
+set(GE_USER_INCLUDE_DIRS "\"${_template_dir}\"")
 set(GE_APP_ICON_SECTION "")
 configure_file("${_template_dir}/GeneratedCMakeLists.txt.in" "${WORK}/CMakeLists.txt" @ONLY)
 
@@ -59,7 +59,7 @@ configure_file("${_template_dir}/GeneratedCMakeLists.txt.in" "${WORK}/CMakeLists
 # libs of the matching CRT flavor.
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${WORK}" -B "${WORK}/build" -G "${GENERATOR}"
-            "-DGameEngine_DIR=${_sdk}/cmake" -DGAMEENGINE_BUILD_CONFIG=Release
+            "-DGameEngine_DIR=${_sdk}/cmake" -DGAMEENGINE_BUILD_CONFIG=Release -DCMAKE_BUILD_TYPE=Release
     RESULT_VARIABLE _configure_result
     OUTPUT_VARIABLE _configure_output
     ERROR_VARIABLE _configure_output)
@@ -80,10 +80,57 @@ endif()
 
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     file(READ_ELF "${WORK}/build/Player" RPATH _rpath RUNPATH _runpath)
-    if(NOT "${_rpath}${_runpath}" STREQUAL "\$ORIGIN")
+    if(NOT "${_rpath}" STREQUAL "\$ORIGIN" OR _runpath)
         message(FATAL_ERROR "EngineSdkPlayerLinkTest: the Player searches '${_rpath}${_runpath}' for its "
                             "libraries; a packaged game carries them beside the executable (\$ORIGIN)")
     endif()
+    set(_package "${WORK}/exported game")
+    execute_process(COMMAND "${CMAKE_COMMAND}" --install "${WORK}/build" --config Release --prefix "${_package}"
+                    COMMAND_ERROR_IS_FATAL ANY)
+    foreach(_runtime Player libEngine.so libGameEngine.Native.so)
+        if(NOT EXISTS "${_package}/${_runtime}")
+            message(FATAL_ERROR "Linux Player export is missing '${_runtime}'")
+        endif()
+    endforeach()
+    file(GLOB _host_runtime "${_package}/ld-linux*.so*" "${_package}/libc.so*")
+    if(_host_runtime)
+        message(FATAL_ERROR "Linux Player export includes host glibc: ${_host_runtime}")
+    endif()
+
+    file(READ "${WORK}/build/GameEngineLinkConfig.txt" _config)
+    file(GLOB _libraries "${_package}/*.so" "${_package}/*.so.*")
+    foreach(_library IN LISTS _libraries)
+        get_filename_component(_name "${_library}" NAME)
+        foreach(_source_dir IN ITEMS "${_sdk}/lib/${_config}" "${_editor_dir}")
+            if(EXISTS "${_source_dir}/${_name}")
+                file(SHA256 "${_source_dir}/${_name}" _expected)
+                file(SHA256 "${_library}" _actual)
+                if(NOT _actual STREQUAL _expected)
+                    message(FATAL_ERROR "Linux export staged a different '${_name}' than '${_source_dir}/${_name}'")
+                endif()
+                break()
+            endif()
+        endforeach()
+    endforeach()
+
+    set(_relocated "${WORK}/relocated game")
+    file(RENAME "${_package}" "${_relocated}")
+    file(REMOVE_RECURSE "${_sdk}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=LD_LIBRARY_PATH LD_TRACE_LOADED_OBJECTS=1
+                            "${_relocated}/Player"
+                    OUTPUT_VARIABLE _imports COMMAND_ERROR_IS_FATAL ANY)
+    if(_imports MATCHES "not found" OR NOT _imports MATCHES "libEngine[.]so =>")
+        message(FATAL_ERROR "Relocated Player failed to resolve its packaged libraries:\n${_imports}")
+    endif()
+    string(REPLACE "\n" ";" _import_lines "${_imports}")
+    foreach(_line IN LISTS _import_lines)
+        if(_line MATCHES "^[ \t]*([^ ]+) => (.+) [(]")
+            set(_packaged_import "${_relocated}/${CMAKE_MATCH_1}")
+            if(EXISTS "${_packaged_import}" AND NOT CMAKE_MATCH_2 STREQUAL _packaged_import)
+                message(FATAL_ERROR "Expected '${_packaged_import}' but the loader reported '${_line}'")
+            endif()
+        endif()
+    endforeach()
 endif()
 
 file(REMOVE_RECURSE "${WORK}")

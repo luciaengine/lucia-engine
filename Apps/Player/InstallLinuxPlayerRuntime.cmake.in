@@ -1,0 +1,27 @@
+# Trace the installed ELF with the selected SDK first. The native scripting shim is also loaded by name.
+set(_sdk_runtime [==[@_GE_LIB_DIR@]==])
+set(_editor_runtime [==[@_GE_SDK_DIR@/..]==])
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env "LD_LIBRARY_PATH=${_sdk_runtime}:${_editor_runtime}"
+                        LC_ALL=C LD_TRACE_LOADED_OBJECTS=1 LD_PRELOAD=libGameEngine.Native.so
+                        "${CMAKE_INSTALL_PREFIX}/Player"
+                RESULT_VARIABLE _result OUTPUT_VARIABLE _imports ERROR_VARIABLE _errors)
+if(NOT _result EQUAL 0 OR _errors OR _imports MATCHES "=> not found" OR NOT _imports MATCHES "libEngine[.]so =>")
+    message(FATAL_ERROR "Unable to resolve Linux Player libraries:\n${_imports}${_errors}")
+endif()
+
+string(REPLACE "\n" ";" _import_lines "${_imports}")
+foreach(_line IN LISTS _import_lines)
+    string(STRIP "${_line}" _line)
+    if(_line STREQUAL "" OR _line MATCHES "^(linux-(vdso|gate)|/.*/ld-linux)[^ ]* ([(]|=> )")
+        continue()
+    endif()
+    if(NOT _line MATCHES "^([^/]+) => (/.*) [(]0x[0-9a-fA-F]+[)]$")
+        message(FATAL_ERROR "Linux Player import has no relocatable library name: ${_line}")
+    endif()
+    set(_name "${CMAKE_MATCH_1}")
+    set(_source "${CMAKE_MATCH_2}")
+    # The target system supplies its loader and matching glibc libraries.
+    if(NOT _name MATCHES "^(ld-linux.*|lib(anl|c|dl|m|pthread|resolv|rt|util))[.]so([.]|$)")
+        file(INSTALL "${_source}" DESTINATION "${CMAKE_INSTALL_PREFIX}" FOLLOW_SYMLINK_CHAIN)
+    endif()
+endforeach()

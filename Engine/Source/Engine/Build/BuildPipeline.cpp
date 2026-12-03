@@ -48,6 +48,7 @@
 #include "Core/Application.h" // PathUtils
 #include "Core/Engine.h"
 #include "Logger/Logger.h"
+#include "Platform/Process.h"
 #include "AssetDatabase/AssetStore_TextJsonl.h"
 #include "AssetDatabase/AssetRecord.h"
 #include "AssetCore/PathNormalization.h"
@@ -1223,7 +1224,11 @@ bool BuildPipeline::CompilePlayer(const BuildSettings& s)
     // CMAKE_BUILD_TYPE; name the config this build will actually compile so the
     // SDK config matches lib/<config> instead of defaulting to lib/Debug.
     if (!s.buildConfiguration.empty())
+    {
         configureCmd += " -DGAMEENGINE_BUILD_CONFIG=" + s.buildConfiguration;
+        if (CurrentBuildHost() == BuildHost::Linux)
+            configureCmd += " -DCMAKE_BUILD_TYPE=" + s.buildConfiguration;
+    }
 
     // A record a previous configure left must not stand in for this one's.
     std::error_code removeEc;
@@ -2250,7 +2255,7 @@ bool BuildPipeline::CopyThirdPartyNotices(const fs::path& contentRoot, const Bui
 // CopyRuntimeDependencies
 // ---------------------------------------------------------------------------
 
-bool BuildPipeline::CopyRuntimeDependencies(const fs::path& stagingDir, const BuildSettings& s)
+bool BuildPipeline::CopyWindowsPlayerRuntime(const fs::path& stagingDir, const BuildSettings& s)
 {
     std::error_code ec;
 
@@ -2330,6 +2335,30 @@ bool BuildPipeline::CopyRuntimeDependencies(const fs::path& stagingDir, const Bu
                                    m_Progress.errors))
         return false;
 
+    return true;
+}
+
+bool BuildPipeline::CopyRuntimeDependencies(const fs::path& stagingDir, const BuildSettings& s)
+{
+    if (CurrentBuildHost() == BuildHost::Linux)
+    {
+        ProcessLaunch install;
+        install.Executable = FindCmakeExecutable();
+        install.Arguments = {"--install", (s.projectRoot / ".Build" / "Player" / "build").string(),
+                             "--config", s.buildConfiguration, "--prefix", stagingDir.string()};
+        const ShellProcessResult result = RunProcess(install);
+        if (result.cancelled)
+            return FailIfCancelled(), false;
+        if (result.exitCode != 0)
+        {
+            m_Progress.errors.push_back("Failed to install the Linux Player runtime: " + result.stderrTail);
+            return false;
+        }
+    }
+    else if (!CopyWindowsPlayerRuntime(stagingDir, s))
+        return false;
+
+    std::error_code ec;
     // NativeAOT scripts (produced by CompileScripts for every ship-optimized
     // config) are self-contained: no CoreCLR hosting, no managed assemblies.
     const bool aotBuild = fs::exists(stagingDir / kNativeAotScriptsLibraryName, ec);
@@ -2347,8 +2376,10 @@ bool BuildPipeline::CopyRuntimeDependencies(const fs::path& stagingDir, const Bu
         // next to the executable (PathResolver's contract), plus each assembly's sidecars.
         // Always the editor's own copies: nethost/hostfxr are Microsoft-built
         // (CRT-independent) and the assemblies are IL — no flavor to match.
-        if (!StageCuratedDependencySet({s.runtimeDepsPath}, stagingDir, ManagedHostingDependencySet(),
-                                       m_Progress.errors) ||
+        // Linux links nethost and discovers hostfxr in the installed .NET runtime.
+        if ((CurrentBuildHost() == BuildHost::Windows &&
+             !StageCuratedDependencySet({s.runtimeDepsPath}, stagingDir, ManagedHostingDependencySet(),
+                                        m_Progress.errors)) ||
             !StageManagedRuntimeAssemblies(ScriptingPaths::ResolveEngineManagedDirectoryFrom(s.runtimeDepsPath),
                                            stagingDir, m_Progress.errors))
             return false;
