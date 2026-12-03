@@ -344,6 +344,12 @@ void MetalDevice::Shutdown()
     m_GraphicsSubmitQueue.Stop();
     m_ComputeSubmitQueue.Stop();
     m_TransferSubmitQueue.Stop();
+    // WaitForIdle returned every frame permit, so the semaphore is at its starting value.
+    if (m_FrameSemaphore != nullptr)
+    {
+        dispatch_release(m_FrameSemaphore);
+        m_FrameSemaphore = nullptr;
+    }
 
     m_QueryPool.reset();
     if (m_Metal4 != nullptr && m_IndirectCountResources != nullptr)

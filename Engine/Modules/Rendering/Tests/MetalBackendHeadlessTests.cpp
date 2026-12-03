@@ -115,6 +115,14 @@ struct MetalDeviceTestAccess
     // The frames the GPU may still run when the next frame starts: the frame permits the device holds.
     static constexpr uint32_t FramesQueuedOnGpu() { return MetalDevice::kFramesQueuedOnGpu; }
 
+    // `freed` turns true when libdispatch frees the device's frame-pacing semaphore.
+    static void ObserveFrameSemaphoreRelease(MetalDevice& device, std::atomic<bool>* freed)
+    {
+        dispatch_set_context(device.m_FrameSemaphore, freed);
+        dispatch_set_finalizer_f(device.m_FrameSemaphore,
+                                 [](void* context) { static_cast<std::atomic<bool>*>(context)->store(true); });
+    }
+
     static uint32_t FramePermits(MetalDevice& device)
     {
         uint32_t count = 0;
@@ -1532,6 +1540,36 @@ TEST(MetalResources, RecordingLeavesNoAutoreleasedReferenceToTheQueue)
     device->DestroyBuffer(buffer);
     device->DestroyTexture(target);
     device->Shutdown();
+}
+
+// The last frame's permit can still be out when Shutdown starts. libdispatch aborts when it frees a
+// semaphore below its starting value, so Shutdown frees it only after every permit is back.
+TEST(MetalFrameSync, ShutdownFreesTheFramePacingSemaphore)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+    {
+        GTEST_SKIP() << "Metal backend unavailable";
+    }
+    auto& metal = static_cast<MetalDevice&>(*device);
+    std::atomic<bool> freed{false};
+    MetalDeviceTestAccess::ObserveFrameSemaphoreRelease(metal, &freed);
+    constexpr uint32_t kFrames = 3;
+    for (uint32_t frame = 0; frame < kFrames; ++frame)
+    {
+        ASSERT_TRUE(device->BeginFrame());
+        device->FinalizeFrame();
+    }
+
+    device->Shutdown();
+    // libdispatch can run a finalizer after the release returns.
+    constexpr auto kFinalizerTimeout = std::chrono::seconds(2);
+    const auto deadline = std::chrono::steady_clock::now() + kFinalizerTimeout;
+    while (!freed.load() && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_TRUE(freed.load()) << "Shutdown kept the frame-pacing semaphore";
 }
 
 TEST(MetalDeviceInitialization, ForwardShaderSpecializationRequiresOptIn)
