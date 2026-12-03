@@ -157,3 +157,8 @@ TEST(PlayerRunOptions, ResolvesCaptureAndProjectPathsFromTheLaunchDirectory)
     EXPECT_EQ(options->ConfigPath, launch / "my.config");
     EXPECT_EQ(options->AssetRoot, launch / "Assets");
 }
+
+TEST(PlayerRunOptions, BenchmarkOutputCannotOverwriteItsPlan)
+{
+    EXPECT_FALSE(Parse({"--benchmark", "tour.json", "--benchmark-output", "./tour.json"}));
+}
