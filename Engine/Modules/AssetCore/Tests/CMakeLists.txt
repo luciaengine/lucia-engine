@@ -1,5 +1,6 @@
 # AssetCore module tests: GUID::Derive golden/stability vectors and
-# GUID::Generate layout and concurrent uniqueness, GUID::ToString text forms.
+# GUID::Generate layout and concurrent uniqueness, GUID::ToString text forms;
+# the whole-file shared reads.
 
 find_package(GTest QUIET)
 if(NOT GTest_FOUND)
@@ -38,6 +39,26 @@ ge_stage_runtime_dependencies(GUIDTests)
 
 add_test(NAME GUIDTests COMMAND GUIDTests)
 set_tests_properties(GUIDTests PROPERTIES
+    TIMEOUT 30
+    LABELS "AssetCore;Unit"
+)
+
+add_executable(SharedFileReadTests
+    SharedFileReadTests.cpp
+)
+
+target_link_libraries(SharedFileReadTests
+    PRIVATE
+        AssetCore
+        GTest::gtest
+        GTest::gtest_main
+)
+
+ge_set_output_tests(SharedFileReadTests)
+ge_stage_runtime_dependencies(SharedFileReadTests)
+
+add_test(NAME SharedFileReadTests COMMAND SharedFileReadTests)
+set_tests_properties(SharedFileReadTests PROPERTIES
     TIMEOUT 30
     LABELS "AssetCore;Unit"
 )
