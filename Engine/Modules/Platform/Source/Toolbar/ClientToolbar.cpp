@@ -127,7 +127,7 @@ void ClientToolbar::AddSeparator(uint32_t parentMenuId)
     }
 }
 
-void ClientToolbar::SetItemIcon(uint32_t commandId, const std::string& imagePath)
+void ClientToolbar::SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t /*tint*/)
 {
     for (auto& menu : m_Menus)
         for (auto& entry : menu.Entries)

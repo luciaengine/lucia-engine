@@ -170,7 +170,7 @@ class Win32Toolbar : public INativeToolbar
     }
 
     // The popup reads the title and the icon when it opens.
-    void SetItemIcon(uint32_t commandId, const std::string& imagePath) override
+    void SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t /*tint*/) override
     {
         if (imagePath.empty())
             return;

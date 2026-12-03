@@ -177,6 +177,7 @@ void EditorToolbar::Uninstall()
     m_ShortcutBindingsSaved.Reset();
     m_Window = nullptr;
     m_RefreshPending = false;
+    m_NativeIconTint = 0;
     if (m_Toolbar)
     {
         m_Toolbar->Uninstall();
@@ -220,8 +221,13 @@ void EditorToolbar::Update(UIElement* root)
     // Consume both flags even when one already asks for the rebuild.
     const bool scriptDirty = Editor::ScriptMenuRegistry::Get().ConsumeToolbarDirty();
     const bool nativeDirty = Editor::EditorMenuRegistry::Get().ConsumeDirty();
-    if (m_RefreshPending || scriptDirty || nativeDirty)
+    const uint32_t nativeIconTint = m_Toolbar && m_Toolbar->GetPresentation() == ToolbarPresentation::NativeMenuBar
+        ? ResolveMenuIconTint(EditorIcons::kEye) : 0;
+    if (m_RefreshPending || scriptDirty || nativeDirty || nativeIconTint != m_NativeIconTint)
+    {
+        m_NativeIconTint = nativeIconTint;
         Refresh();
+    }
     if (!m_TitleBar.Get() && root)
         AttachToUI(root);
     if (auto* titleBar = m_TitleBar.Get())
@@ -270,7 +276,7 @@ void EditorToolbar::AddItem(uint32_t parentMenuId, const std::string& title, uin
 void EditorToolbar::SetItemIcon(uint32_t commandId, const std::string& imagePath)
 {
     if (m_Toolbar)
-        m_Toolbar->SetItemIcon(commandId, imagePath);
+        m_Toolbar->SetItemIcon(commandId, imagePath, ResolveMenuIconTint(imagePath));
 }
 
 void EditorToolbar::Build(EditorApplication* app)
@@ -320,6 +326,7 @@ uint32_t EditorToolbar::FillWindowMenu(uint32_t windowMenu)
 #if defined(__APPLE__)
     m_Toolbar->AddSeparator(windowMenu);
     AddItem(windowMenu, LuciaToolbarMenuTitle(m_LuciaToolbarVisible), kCmdWindowToggleLuciaToolbar);
+    SetItemIcon(kCmdWindowToggleLuciaToolbar, EditorIcons::kEye);
 #endif
     const uint32_t layoutMenu = AddSubMenu(windowMenu, "Layout");
     AddItem(layoutMenu, "Reset Layout", kCmdWindowLayoutReset);

@@ -15,6 +15,9 @@ namespace GameEngine
     class SearchFieldWithFilter;
     namespace Platform { class Window; }
 
+    /// Returns the active menu icon tint for the editor theme, or zero for Current.
+    uint32_t ResolveMenuIconTint(std::string_view iconPath);
+
     class UIContextMenu : public INativeContextMenu
     {
     public:

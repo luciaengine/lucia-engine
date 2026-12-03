@@ -28,7 +28,7 @@ public:
     void Show(Platform::Window* /*window*/, int /*x*/, int /*y*/) override {}
 };
 
-std::unique_ptr<INativeContextMenu> CreateNativeContextMenu() {
+std::unique_ptr<INativeContextMenu> CreateNativeContextMenu(MenuIconTintProvider) {
     return std::make_unique<NoopContextMenu>();
 }
 

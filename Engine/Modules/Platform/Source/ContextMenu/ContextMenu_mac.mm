@@ -9,6 +9,8 @@
 #include <GLFW/glfw3native.h>
 #import <Cocoa/Cocoa.h>
 
+#include "MenuIcon_mac.h"
+
 #include <algorithm>
 #include <atomic>
 #include <memory>
@@ -16,7 +18,67 @@
 #include <unordered_map>
 #include <vector>
 
-namespace GameEngine { class MacContextMenu; }
+namespace GameEngine { namespace Platform
+{
+namespace
+{
+static NSString* ResolveIconPath(const std::string& imagePath) {
+    if (imagePath.empty()) return nil;
+
+    std::string path = imagePath;
+    bool editorAlias = false;
+    constexpr const char* kEditorColon = "editor:";
+    constexpr const char* kEditorSlash = "@editor/";
+    if (path.rfind(kEditorColon, 0) == 0) {
+        path = path.substr(std::char_traits<char>::length(kEditorColon));
+        editorAlias = true;
+    } else if (path.rfind(kEditorSlash, 0) == 0) {
+        path = path.substr(std::char_traits<char>::length(kEditorSlash));
+        editorAlias = true;
+    }
+
+    NSString* nsPath = [NSString stringWithUTF8String:path.c_str()];
+    if (!nsPath) return nil;
+    if ([nsPath isAbsolutePath]) return [nsPath stringByStandardizingPath];
+
+    NSString* base = [[NSBundle mainBundle] resourcePath];
+    if (!base) base = [[NSBundle mainBundle] bundlePath];
+    if (!base) return nil;
+
+    if (editorAlias)
+        base = [base stringByAppendingPathComponent:@"Assets"];
+    return [[base stringByAppendingPathComponent:nsPath] stringByStandardizingPath];
+}
+} // namespace
+
+NSImage* CreateMenuIconImage(const std::string& imagePath, uint32_t tint) {
+    NSString* path = ResolveIconPath(imagePath);
+    if (!path) return nil;
+
+    NSImage* img = [[NSImage alloc] initWithContentsOfFile:path];
+    if (!img) return nil;
+
+    [img setSize:NSMakeSize(16.0, 16.0)];
+    if (tint != 0) {
+        const NSSize size = [img size];
+        NSImage* colored = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect rect) {
+            [[NSColor colorWithSRGBRed:((tint >> 16) & 255) / 255.0
+                                 green:((tint >> 8) & 255) / 255.0
+                                  blue:(tint & 255) / 255.0 alpha:1.0] setFill];
+            NSRectFill(rect);
+            [img drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationMultiply fraction:1.0];
+            [img drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationDestinationIn fraction:1.0];
+            return YES;
+        }];
+        [img release];
+        return [colored retain];
+    }
+    return img;
+}
+
+} // namespace Platform
+
+class MacContextMenu; }
 
 @interface GE_MacContextMenuTarget : NSObject <NSSearchFieldDelegate, NSMenuDelegate>
 @property(nonatomic, assign) GameEngine::MacContextMenu* menu;
@@ -35,7 +97,7 @@ void MacContextMenuNotifyClosed(MacContextMenu* menu);
 
 class MacContextMenu : public INativeContextMenu {
 public:
-    MacContextMenu() {
+    explicit MacContextMenu(MenuIconTintProvider tint) : m_IconTint(tint) {
         m_Menu = [[NSMenu alloc] initWithTitle:@"ContextMenu"];
         [m_Menu setDelegate:[GE_MacContextMenuTarget shared]];
     }
@@ -183,7 +245,7 @@ public:
 
     void SetItemIcon(uint32_t commandId, const std::string& imagePath) override {
         if (imagePath.empty()) return;
-        NSImage* img = CreateIconImage(imagePath);
+        NSImage* img = Platform::CreateMenuIconImage(imagePath, m_IconTint ? m_IconTint(imagePath) : 0);
         if (!img) return;
         auto it = m_CommandItems.find(commandId);
         if (it != m_CommandItems.end()) {
@@ -197,7 +259,7 @@ public:
         if (imagePath.empty()) return;
         auto it = m_SubMenuItems.find(submenuId);
         if (it == m_SubMenuItems.end()) return;
-        NSImage* img = CreateIconImage(imagePath);
+        NSImage* img = Platform::CreateMenuIconImage(imagePath, m_IconTint ? m_IconTint(imagePath) : 0);
         if (!img) return;
         [it->second setImage:img];
         [img release];
@@ -400,44 +462,6 @@ public:
         return img;
     }
 
-    static NSImage* CreateIconImage(const std::string& imagePath) {
-        NSString* path = ResolveIconPath(imagePath);
-        if (!path) return nil;
-
-        NSImage* img = [[NSImage alloc] initWithContentsOfFile:path];
-        if (!img) return nil;
-
-        [img setSize:NSMakeSize(16.0, 16.0)];
-        return img;
-    }
-
-    static NSString* ResolveIconPath(const std::string& imagePath) {
-        if (imagePath.empty()) return nil;
-
-        std::string path = imagePath;
-        bool editorAlias = false;
-        constexpr const char* kEditorColon = "editor:";
-        constexpr const char* kEditorSlash = "@editor/";
-        if (path.rfind(kEditorColon, 0) == 0) {
-            path = path.substr(std::char_traits<char>::length(kEditorColon));
-            editorAlias = true;
-        } else if (path.rfind(kEditorSlash, 0) == 0) {
-            path = path.substr(std::char_traits<char>::length(kEditorSlash));
-            editorAlias = true;
-        }
-
-        NSString* nsPath = [NSString stringWithUTF8String:path.c_str()];
-        if (!nsPath) return nil;
-        if ([nsPath isAbsolutePath]) return [nsPath stringByStandardizingPath];
-
-        NSString* base = [[NSBundle mainBundle] resourcePath];
-        if (!base) base = [[NSBundle mainBundle] bundlePath];
-        if (!base) return nil;
-
-        if (editorAlias)
-            base = [base stringByAppendingPathComponent:@"Assets"];
-        return [[base stringByAppendingPathComponent:nsPath] stringByStandardizingPath];
-    }
 
 private:
     NSMenu* GetMenuById(uint32_t id) const {
@@ -651,6 +675,7 @@ private:
         }
     }
 
+    MenuIconTintProvider m_IconTint;
     NSMenu* m_Menu = nil;
     std::unordered_map<uint32_t, NSMenu*> m_SubMenus;
     std::unordered_map<uint32_t, NSMenuItem*> m_SubMenuItems;
@@ -670,8 +695,8 @@ private:
     id m_KeyMonitor = nil;
 };
 
-std::unique_ptr<INativeContextMenu> CreateNativeContextMenu() {
-    return std::make_unique<MacContextMenu>();
+std::unique_ptr<INativeContextMenu> CreateNativeContextMenu(MenuIconTintProvider tint) {
+    return std::make_unique<MacContextMenu>(tint);
 }
 
 void MacContextMenuNotifyClosed(MacContextMenu* menu)

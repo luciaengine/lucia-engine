@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace GameEngine {
@@ -134,7 +135,8 @@ private:
     std::vector<ContextMenuItemDesc> m_Items;
 };
 
-// Factory: returns a platform-specific implementation (Win32, Cocoa, stub, ...)
-std::unique_ptr<INativeContextMenu> CreateNativeContextMenu();
+/// Supplies an opaque ARGB image multiplier. Zero preserves the original artwork.
+using MenuIconTintProvider = uint32_t (*)(std::string_view imagePath);
+std::unique_ptr<INativeContextMenu> CreateNativeContextMenu(MenuIconTintProvider tint = nullptr);
 
 } // namespace GameEngine

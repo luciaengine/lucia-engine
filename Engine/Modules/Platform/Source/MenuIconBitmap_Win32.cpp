@@ -171,7 +171,7 @@ int MenuIconPixelSize()
     return size > 0 ? size : 16;
 }
 
-HBITMAP CreateMenuIconBitmap(const std::string& imagePath, int width, int height)
+HBITMAP CreateMenuIconBitmap(const std::string& imagePath, int width, int height, uint32_t tint)
 {
     if (width <= 0 || height <= 0)
         return nullptr;
@@ -202,6 +202,16 @@ HBITMAP CreateMenuIconBitmap(const std::string& imagePath, int width, int height
     }
 
     ResampleToPremultipliedBgra(source, static_cast<uint8_t*>(bits), width, height);
+    if (tint != 0)
+    {
+        auto* pixel = static_cast<uint8_t*>(bits);
+        for (size_t i = 0; i < static_cast<size_t>(width) * height; ++i, pixel += 4)
+        {
+            pixel[0] = static_cast<uint8_t>(pixel[0] * (tint & 255) / 255);
+            pixel[1] = static_cast<uint8_t>(pixel[1] * ((tint >> 8) & 255) / 255);
+            pixel[2] = static_cast<uint8_t>(pixel[2] * ((tint >> 16) & 255) / 255);
+        }
+    }
     return bitmap;
 }
 

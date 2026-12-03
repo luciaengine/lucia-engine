@@ -29,6 +29,13 @@
   --ui_color_log_debug_edge: rgba(156, 220, 254, 0.7);
   /* Debug line text: --ui_color_text_dim with 30 % of --ui_color_log_debug. */
   --ui_color_log_debug_text: #ABBFC9;
+  --menu-icon-coral: #ff9186;
+  --menu-icon-green: #84d9a3;
+  --menu-icon-gold: #efc675;
+  --menu-icon-blue: #83bfff;
+  --menu-icon-violet: #c2a5f2;
+  --menu-icon-teal: #76d6d3;
+
   --ui_color_log_info: #d4d4d4;
   --ui_color_log_info_fill: rgba(212, 212, 212, 0.1);
   --ui_color_log_info_edge: rgba(245, 245, 245, 0.7);

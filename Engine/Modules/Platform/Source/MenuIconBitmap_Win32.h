@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <cstdint>
 #include <string>
 
 namespace GameEngine {
@@ -28,7 +29,7 @@ int MenuIconPixelSize();
  *         layer cannot resolve, or decodes to nothing. The caller owns the
  *         bitmap and must `DeleteObject` it — Windows never frees an hbmpItem.
  */
-HBITMAP CreateMenuIconBitmap(const std::string& imagePath, int width, int height);
+HBITMAP CreateMenuIconBitmap(const std::string& imagePath, int width, int height, uint32_t tint = 0);
 
 } // namespace Platform
 } // namespace GameEngine
