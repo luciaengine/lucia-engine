@@ -294,6 +294,19 @@ function(ge_stage_runtime_dependencies target_name)
     return()
   endif()
 
+  get_property(_dlss_runtime GLOBAL PROPERTY GE_DLSS_RUNTIME)
+  if(_dlss_runtime AND (target_name STREQUAL "Editor" OR target_name STREQUAL "Player"))
+    if(WIN32)
+      set(_dlss_filename nvngx_dlss.dll)
+    else()
+      set(_dlss_filename libnvidia-ngx-dlss.so)
+    endif()
+    add_custom_command(TARGET ${target_name} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dlss_runtime}" "$<TARGET_FILE_DIR:${target_name}>/${_dlss_filename}"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${GE_DLSS_SDK_ROOT}/LICENSE.txt"
+              "$<TARGET_FILE_DIR:${target_name}>/NVIDIA-DLSS-LICENSE.txt" VERBATIM)
+  endif()
+
   # All platforms use the same scan-based staging: `file(GET_RUNTIME_DEPENDENCIES)`
   # reads the binary's import table and locates each needed library in the search
   # dirs. This catches every transitive vcpkg DLL — including those of libraries

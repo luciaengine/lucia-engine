@@ -3024,6 +3024,7 @@ endif()
 
 			    add_executable(RenderPipelineDeclareTests
 			        Tests/RenderPipelineDeclareTests.cpp
+			        Tests/DeviceTemporalUpscaleTests.cpp
 			        Tests/StagingViewPoolTests.cpp
 			        # Which depth the auto-exposure meter reads, and the ocean step's post-ocean resolve.
 			        Tests/MeteringDepthDeclareTests.cpp

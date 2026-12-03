@@ -36,7 +36,7 @@ struct RestorePushConstants
 {
     Mathematics::Vector2 Extent;
     float ReferencePreExposure = 1.0f;
-    float Padding = 0.0f;
+    uint32_t SpatialFallback = 0;
 };
 static_assert(sizeof(RestorePushConstants) == 16, "must match temporal_upscale_restore.comp PC");
 
@@ -76,6 +76,8 @@ float ReadReferencePreExposure(ViewDeclare& d)
 
 DeviceTemporalUpscale::~DeviceTemporalUpscale()
 {
+    if (m_Device != nullptr && m_LinearSampler.IsValid())
+        m_Device->DestroySampler(m_LinearSampler);
     if (m_Device != nullptr && m_Sampler.IsValid())
         m_Device->DestroySampler(m_Sampler);
 }
@@ -99,7 +101,7 @@ void DeviceTemporalUpscale::Forget(uint32_t viewId)
 
 bool DeviceTemporalUpscale::EnsureLoaded(IDevice* device)
 {
-    if (m_PreparePipelineId.IsValid() && m_RestorePipelineId.IsValid())
+    if (m_PreparePipelineId.IsValid() && m_RestorePipelineId.IsValid() && m_Sampler.IsValid() && m_LinearSampler.IsValid())
         return true;
     std::string error;
     if (!m_PreparePipelineId.IsValid())
@@ -115,19 +117,27 @@ bool DeviceTemporalUpscale::EnsureLoaded(IDevice* device)
         m_Sampler = device->CreateSampler(SamplerDesc::PointClamp("TemporalUpscale.PointClamp"));
         m_Device = device;
     }
-    return m_PreparePipelineId.IsValid() && m_RestorePipelineId.IsValid() && m_Sampler.IsValid();
+    if (!m_LinearSampler.IsValid())
+        m_LinearSampler = device->CreateSampler(SamplerDesc::MaterialLinearClamp("TemporalUpscale.LinearClamp"));
+    return m_LinearSampler.IsValid() && m_PreparePipelineId.IsValid() && m_RestorePipelineId.IsValid() && m_Sampler.IsValid();
 }
 
-std::shared_ptr<ITemporalUpscaler> DeviceTemporalUpscale::AcquireUpscaler(IDevice& device, uint32_t viewId,
+std::shared_ptr<DeviceTemporalUpscale::ViewUpscaler> DeviceTemporalUpscale::AcquireUpscaler(IDevice& device, uint32_t viewId,
                                                                          const TemporalUpscalerDesc& desc,
                                                                          bool& outCreated)
 {
     outCreated = false;
-    if (const ViewUpscaler* existing = m_Upscalers.Find(viewId); existing != nullptr && existing->Desc == desc)
-        return existing->Upscaler;
+    if (const auto* existing = m_Upscalers.Find(viewId); existing != nullptr && (*existing)->Desc == desc)
+    {
+        if (!(*existing)->Failed)
+            return *existing;
+        m_RefusedDesc = desc;
+        m_HasRefusedDesc = true;
+        return nullptr;
+    }
     if (m_HasRefusedDesc && m_RefusedDesc == desc)
         return nullptr;
-    std::shared_ptr<ITemporalUpscaler> upscaler = device.CreateTemporalUpscaler(desc);
+    auto upscaler = device.CreateTemporalUpscaler(desc);
     if (!upscaler)
     {
         m_RefusedDesc = desc;
@@ -135,11 +145,12 @@ std::shared_ptr<ITemporalUpscaler> DeviceTemporalUpscale::AcquireUpscaler(IDevic
         m_Upscalers.Erase(viewId);
         return nullptr;
     }
-    ViewUpscaler& entry = m_Upscalers.GetOrInsert(viewId);
-    entry.Desc = desc;
-    entry.Upscaler = upscaler;
+    auto entry = std::make_shared<ViewUpscaler>();
+    entry->Desc = desc;
+    entry->Upscaler = std::move(upscaler);
+    m_Upscalers.GetOrInsert(viewId) = entry;
     outCreated = true;
-    return upscaler;
+    return entry;
 }
 
 bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
@@ -156,7 +167,7 @@ bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
     desc.OutputHeight = inputs.OutputHeight;
     desc.DepthFormat = static_cast<TextureFormat>(d.Frame.Graph().ResourceDesc(inputs.Depth.Id).Format);
     bool created = false;
-    const std::shared_ptr<ITemporalUpscaler> upscaler =
+    const auto upscaler =
         AcquireUpscaler(*device, static_cast<uint32_t>(d.View.id), desc, created);
     if (!upscaler)
         return false;
@@ -177,7 +188,8 @@ bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
     if (!color.IsValid() || !motion.IsValid() || !upscaled.IsValid() || !exposure.IsValid())
         return false;
 
-    if (!DeclarePrepare(d, inputs, {color, motion, exposure}, referencePreExposure))
+    auto* status = d.Frame.AllocatePassData<FrameStatus>();
+    if (!DeclarePrepare(d, inputs, {color, motion, exposure}, referencePreExposure, status))
         return false;
 
     TemporalUpscalerFrame frame{};
@@ -194,26 +206,33 @@ bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
             p.Read(motion, RenderGraph::RGTextureRead::Sampled);
             p.Read(exposure, RenderGraph::RGTextureRead::Sampled);
             p.Write(upscaled, RenderGraph::RGTextureWrite::Storage);
+            p.OnSubmitted([upscaler, status] { upscaler->HasSubmittedHistory = status->Encoded; });
         },
-        [upscaler, frame, color, depth, motion, exposure, upscaled](RenderGraph::RGContext& ctx)
+        [upscaler, status, frame, color, depth, motion, exposure, upscaled](RenderGraph::RGContext& ctx)
         {
-            if (ctx.Cmd == nullptr)
+            if (ctx.Cmd == nullptr || !status->Prepared || upscaler->Failed)
+            {
+                upscaler->Failed = true;
                 return;
+            }
             TemporalUpscalerFrame encoded = frame;
+            encoded.Reset |= !upscaler->HasSubmittedHistory;
+            upscaler->HasSubmittedHistory = false;
             encoded.Color = ctx.GetTexture(color);
             encoded.Depth = ctx.GetTexture(depth);
             encoded.Motion = ctx.GetTexture(motion);
             encoded.Exposure = ctx.GetTexture(exposure);
             encoded.Output = ctx.GetTexture(upscaled);
-            upscaler->Encode(*ctx.Cmd, encoded);
+            status->Encoded = upscaler->Upscaler->Encode(*ctx.Cmd, encoded);
+            upscaler->Failed = !status->Encoded;
         });
 
-    DeclareRestore(d, inputs, upscaled, referencePreExposure);
+    DeclareRestore(d, inputs, upscaled, referencePreExposure, status);
     return true;
 }
 
 bool DeviceTemporalUpscale::DeclarePrepare(ViewDeclare& d, const Inputs& inputs, const PreparedTextures& prepared,
-                                           float referencePreExposure)
+                                           float referencePreExposure, FrameStatus* status)
 {
     auto params = d.Frame.AllocUpload<PrepareParamsCPU>();
     if (!params.Valid())
@@ -244,7 +263,7 @@ bool DeviceTemporalUpscale::DeclarePrepare(ViewDeclare& d, const Inputs& inputs,
             p.Write(prepared.Motion, RenderGraph::RGTextureWrite::Storage);
             p.Write(prepared.Exposure, RenderGraph::RGTextureWrite::Storage);
         },
-        [this, passInputs, prepared, buffer = params.Buffer, offset = params.Offset](RenderGraph::RGContext& ctx)
+        [this, passInputs, prepared, status, buffer = params.Buffer, offset = params.Offset](RenderGraph::RGContext& ctx)
         {
             IDevice* device = ctx.GetDevice();
             if (device == nullptr || ctx.Cmd == nullptr || !m_PrepareMeta)
@@ -283,16 +302,18 @@ bool DeviceTemporalUpscale::DeclarePrepare(ViewDeclare& d, const Inputs& inputs,
             ctx.Cmd->SetPipeline(pipeline);
             ctx.Cmd->BindDescriptorSet(0, set, pipeline);
             ctx.Cmd->Dispatch(GroupCount(passInputs.RenderWidth), GroupCount(passInputs.RenderHeight), 1);
+            status->Prepared = true;
         });
     return true;
 }
 
 void DeviceTemporalUpscale::DeclareRestore(ViewDeclare& d, const Inputs& inputs, RenderGraph::RGTexture upscaled,
-                                           float referencePreExposure)
+                                           float referencePreExposure, FrameStatus* status)
 {
     RestorePushConstants constants{};
     constants.Extent = Mathematics::Vector2(static_cast<float>(inputs.OutputWidth), static_cast<float>(inputs.OutputHeight));
     constants.ReferencePreExposure = referencePreExposure;
+    const RenderGraph::RGTexture scene = inputs.Color;
     const RenderGraph::RGTexture output = inputs.Output;
     const PipelineBufferBindingRG exposure = inputs.Exposure;
     d.Frame.AddComputePass(
@@ -300,11 +321,12 @@ void DeviceTemporalUpscale::DeclareRestore(ViewDeclare& d, const Inputs& inputs,
         [&](RenderGraph::RGPassBuilder& p)
         {
             p.UsePipeline(m_RestorePipelineId);
+            p.Read(scene, RenderGraph::RGTextureRead::Sampled);
             p.Read(upscaled, RenderGraph::RGTextureRead::Sampled);
             p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             p.Write(output, RenderGraph::RGTextureWrite::Storage);
         },
-        [this, upscaled, output, exposure, constants](RenderGraph::RGContext& ctx)
+        [this, status, scene, upscaled, output, exposure, constants](RenderGraph::RGContext& ctx)
         {
             IDevice* device = ctx.GetDevice();
             if (device == nullptr || ctx.Cmd == nullptr || !m_RestoreMeta)
@@ -318,7 +340,7 @@ void DeviceTemporalUpscale::DeclareRestore(ViewDeclare& d, const Inputs& inputs,
                 return;
             device->UpdateStorageImageBinding(set, 0, ctx.GetTexture(output));
             NamedDescriptorWriter writer(device, set, *m_RestoreMeta, 0);
-            bool bound = writer.TryAddCombinedImageSampler("uUpscaled", ctx.GetTexture(upscaled), m_Sampler);
+            bool bound = writer.TryAddCombinedImageSampler("uUpscaled", ctx.GetTexture(status->Encoded ? upscaled : scene), m_LinearSampler);
             bound &= writer.TryAddStorageBuffer("uExposure", exposure.Buffer, exposure.Offset, exposure.Size);
             if (!bound)
             {
@@ -336,7 +358,9 @@ void DeviceTemporalUpscale::DeclareRestore(ViewDeclare& d, const Inputs& inputs,
                 return;
             ctx.Cmd->SetPipeline(pipeline);
             ctx.Cmd->BindDescriptorSet(0, set, pipeline);
-            ctx.Cmd->SetPushConstants(constants);
+            auto push = constants;
+            push.SpatialFallback = status->Encoded ? 0u : 1u;
+            ctx.Cmd->SetPushConstants(push);
             const uint32_t width = static_cast<uint32_t>(constants.Extent.x);
             const uint32_t height = static_cast<uint32_t>(constants.Extent.y);
             ctx.Cmd->Dispatch(GroupCount(width), GroupCount(height), 1);

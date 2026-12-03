@@ -94,6 +94,7 @@ struct SharedInstanceState
     /// core physical-device-query legality against this, not its own request.
     uint32_t InstanceApiVersion = 0;
     bool SwapchainColorSpaceExtEnabled = false;
+    bool DlssInstanceExtensions = false;
     bool GpuAvChained = false;
     bool GpuAvShaderInstrumentationRequested = false;
 };

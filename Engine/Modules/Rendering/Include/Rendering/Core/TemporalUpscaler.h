@@ -62,7 +62,7 @@ class ITemporalUpscaler
 
     /// Records the upscale of @p frame into @p cmd, in the order of the commands around it. The
     /// textures must have the usages the device requires for an upscaler (TextureUsage::RenderTarget
-    /// on the output). False, with nothing recorded, when the upscaler cannot run this frame.
+    /// on the output). Returns false if this frame's output is unavailable.
     virtual bool Encode(CommandList& cmd, const TemporalUpscalerFrame& frame) = 0;
 };
 
