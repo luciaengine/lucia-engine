@@ -1,5 +1,6 @@
 #include "Rendering/Core/Pipeline/PipelineCache.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 
@@ -127,9 +128,34 @@ GraphicsPipelineId PipelineCache::InternReadOnlyDepthEqualPipeline(GraphicsPipel
     return id;
 }
 
+uint64_t PipelineCache::ShaderDigest(const std::shared_ptr<const std::vector<uint8_t>>& blob)
+{
+    if (!blob)
+        return ShaderBlobDigest(blob);
+    {
+        std::scoped_lock lock(m_ShaderDigestMutex);
+        const auto it = m_ShaderDigests.find(blob.get());
+        // Owner-equivalent to a live blob means this is that blob.
+        if (it != m_ShaderDigests.end() && !it->second.Blob.owner_before(blob) &&
+            !blob.owner_before(it->second.Blob))
+            return it->second.Digest;
+    }
+    const uint64_t digest = ShaderBlobDigest(blob);
+    m_ShaderBytesHashed.fetch_add(blob->size(), std::memory_order_relaxed);
+    std::scoped_lock lock(m_ShaderDigestMutex);
+    m_ShaderDigests.insert_or_assign(blob.get(), ShaderDigestEntry{blob, digest});
+    if (m_ShaderDigests.size() >= m_ShaderDigestPruneAt)
+    {
+        std::erase_if(m_ShaderDigests, [](const auto& entry) { return entry.second.Blob.expired(); });
+        m_ShaderDigestPruneAt = std::max<size_t>(64, m_ShaderDigests.size() * 2);
+    }
+    return digest;
+}
+
 GraphicsPipelineId PipelineCache::InternGraphicsPipeline(GraphicsPipelineDesc desc)
 {
-    const uint64_t hash = desc.ContentHash();
+    const uint64_t hash = desc.ContentHash({ShaderDigest(desc.VertexShader), ShaderDigest(desc.PixelShader),
+                                            ShaderDigest(desc.MeshShader), ShaderDigest(desc.AmplificationShader)});
     std::scoped_lock lock(m_Mutex);
     return InternGraphicsPipeline_NoLock(std::move(desc), hash);
 }
@@ -662,6 +688,7 @@ PipelineCacheStats PipelineCache::GetStats() const
     s.Inserts = m_Inserts.load(std::memory_order_relaxed);
     s.Evictions = m_Evictions.load(std::memory_order_relaxed);
     s.Clears = m_Clears.load(std::memory_order_relaxed);
+    s.ShaderBytesHashed = m_ShaderBytesHashed.load(std::memory_order_relaxed);
 
     // Counts of LIVE entries (tombstoned == counted as removed).
     auto countLive = [](const auto& vec) -> uint32_t

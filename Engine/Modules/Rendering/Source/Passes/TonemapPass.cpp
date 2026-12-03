@@ -85,8 +85,8 @@ struct TonemapDeviceResources
 
 struct TonemapShaderBytes
 {
-	std::vector<uint8_t> vs;
-	std::vector<uint8_t> fs;
+	std::shared_ptr<const std::vector<uint8_t>> vs;
+	std::shared_ptr<const std::vector<uint8_t>> fs;
 	// Reflection meta from the shaderpkg — the single source of truth for the
 	// descriptor-set layout and push-constant block. Hand-mirroring the .frag
 	// interface here is the drift class that broke the thumbnail tonemap when
@@ -118,14 +118,14 @@ static TonemapShaderBytes& GetTonemapShaderBytes(const IDevice& device)
 			auto itVs = pkg.stageBytes.find("vs");
 			auto itFs = pkg.stageBytes.find("fs");
 			if (itVs != pkg.stageBytes.end())
-				s.vs = std::move(itVs->second);
+				s.vs = std::make_shared<const std::vector<uint8_t>>(std::move(itVs->second));
 			if (itFs != pkg.stageBytes.end())
-				s.fs = std::move(itFs->second);
+				s.fs = std::make_shared<const std::vector<uint8_t>>(std::move(itFs->second));
 			s.meta = std::move(pkg.meta);
 		}
 		// Latch only on success — a not-yet-ready loader environment retries
 		// instead of permanently disabling the pass; the warning fires once.
-		s.loaded = !s.vs.empty() && !s.fs.empty();
+		s.loaded = s.vs && !s.vs->empty() && s.fs && !s.fs->empty();
 		if (!s.loaded && !s.warned)
 		{
 			s.warned = true;
@@ -370,7 +370,7 @@ RenderGraph::RGPass AddTonemapPassRG(RenderGraph::RGFrame& frame, RenderGraph::R
 	if (!device || !source.IsValid() || !destination.IsValid() || source.Id == destination.Id)
 		return {};
 	const auto& shaders = GetTonemapShaderBytes(*device);
-	if (shaders.vs.empty() || shaders.fs.empty())
+	if (!shaders.vs || shaders.vs->empty() || !shaders.fs || shaders.fs->empty())
 		return {}; // loader retries next frame — never latch the failure
 
 	// Layout + push-constant block derived from the shaderpkg's reflection meta
@@ -378,8 +378,8 @@ RenderGraph::RGPass AddTonemapPassRG(RenderGraph::RGFrame& frame, RenderGraph::R
 	// per-frame cost is the variant-cache hit. Mirrors AddSRGBEncodePassRG.
 	GraphicsPipelineDesc pipelineDesc{};
 	pipelineDesc.Kind = GraphicsPipelineKind::VertexFragment;
-	pipelineDesc.VertexShader = std::make_shared<const std::vector<uint8_t>>(shaders.vs);
-	pipelineDesc.PixelShader = std::make_shared<const std::vector<uint8_t>>(shaders.fs);
+	pipelineDesc.VertexShader = shaders.vs;
+	pipelineDesc.PixelShader = shaders.fs;
 	pipelineDesc.Topology = PrimitiveTopology::TriangleList;
 	pipelineDesc.Rasterization.cullMode = CullModeFlagBits::None;
 	pipelineDesc.Rasterization.frontFace = FrontFace::CounterClockwise;

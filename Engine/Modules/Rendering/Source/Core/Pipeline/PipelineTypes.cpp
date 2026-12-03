@@ -229,15 +229,24 @@ uint64_t HashSpecializationConstants(uint64_t h, const std::optional<Specializat
 // GraphicsPipelineDesc::ContentHash
 // =====================================================================
 
+uint64_t ShaderBlobDigest(const std::shared_ptr<const std::vector<uint8_t>>& bytes) noexcept
+{
+    return HashShader(kHashSeed, bytes);
+}
+
 uint64_t GraphicsPipelineDesc::ContentHash() const noexcept
+{
+    return ContentHash({ShaderBlobDigest(VertexShader), ShaderBlobDigest(PixelShader),
+                        ShaderBlobDigest(MeshShader), ShaderBlobDigest(AmplificationShader)});
+}
+
+uint64_t GraphicsPipelineDesc::ContentHash(const std::array<uint64_t, 4>& shaderDigests) const noexcept
 {
     using Hashing::Fnv1a64Value;
     uint64_t h = kHashSeed;
     h = Fnv1a64Value(h, Kind);
-    h = HashShader(h, VertexShader);
-    h = HashShader(h, PixelShader);
-    h = HashShader(h, MeshShader);
-    h = HashShader(h, AmplificationShader);
+    for (const uint64_t digest : shaderDigests)
+        h = Fnv1a64Value(h, digest);
     h = HashDescriptorSetLayoutIds(h, DescriptorSetLayouts);
     h = HashRasterizationState(h, Rasterization);
     h = HashDepthStencilState(h, DepthStencil);
