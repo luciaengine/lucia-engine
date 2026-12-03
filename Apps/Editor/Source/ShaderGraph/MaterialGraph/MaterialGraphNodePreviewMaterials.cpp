@@ -31,7 +31,7 @@ MaterialDocument BuildNodePreviewDocument(const MaterialGraphPreviewModel& previ
     doc.surfaceGraphGuid.clear();
     if (!preview.Model.LightingModel.empty())
         doc.lightingModel = preview.Model.LightingModel;
-    ApplyMaterialGraphVariablesToPreviewDocument(preview.Model, doc);
+    ApplyMaterialGraphBindingsToPreviewDocument(preview.Model, doc);
     ApplyPreviewLaneValues(preview, doc);
     return doc;
 }
@@ -127,14 +127,14 @@ MaterialGraphNodePreviewMaterials::Sync(const EditorContext* ctx, const Graph::M
         wire.SourceNodeId = node.Id;
         wire.SourcePortId = firstOut->Id;
         wire.TargetNodeId = outputId;
-        wire.TargetPortId = "BaseColor";
+        wire.TargetPortId = firstOut->DataType == "surface" ? "Surface" : "BaseColor";
         variant.Links.push_back(std::move(wire));
 
         const std::filesystem::path glslPath = cacheDir / (kNodeSurfaceStem + node.Id + ".glsl");
         std::string source;
         std::vector<std::string> errors;
         const bool materialized = Engine::Renderer::MaterializeShaderGraphSurfaceFromModel(
-            variant, "Node Preview " + node.Id, glslPath, source, errors);
+            variant, "Node Preview " + node.Id, {}, source, errors);
         variant.Links.pop_back();
         if (!materialized)
             continue;

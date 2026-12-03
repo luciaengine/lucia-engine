@@ -1044,6 +1044,67 @@ TEST(ShaderGraphCompilerTests, QuotedValueIsOneSpanWhateverItContains)
     EXPECT_FALSE(FindTagAttribute(attrs, "=").has_value());
 }
 
+TEST(ShaderGraphCompilerTests, HeightLayerCarriesSurfaceFieldsAndRequestsLiveLobes)
+{
+    SgNodeLibraryIndex library;
+    RegisterPseudoNodes(library);
+    const auto doc = ParseGraphDocumentFromTags(R"(
+// @sg-node rock type=MakeSurface Anisotropy=0.4
+// @sg-node moss type=MakeSurface FuzzRoughness=0.8
+// @sg-node layer type=LayerSurfaces Coverage=0.6 Height=0.7
+// @sg-node out type=SurfaceOutput ClearCoat=0.9
+// @sg-edge rock.Surface -> layer.Bottom
+// @sg-edge moss.Surface -> layer.Top
+// @sg-edge layer.Surface -> out.Surface
+)");
+    const auto result = SgGraphCompiler::Compile(doc, library);
+    ASSERT_TRUE(result.Success);
+    for (const char* define : {"GE_ANISOTROPY_ENABLED", "HAS_TANGENT", "GE_FUZZ_ENABLED", "GE_CLEARCOAT_ENABLED"})
+        EXPECT_NE(std::find(result.VariantDefines.begin(), result.VariantDefines.end(), define),
+                  result.VariantDefines.end()) << define;
+    EXPECT_NE(result.Body.find("sIn.TBN[1]"), std::string::npos);
+    EXPECT_NE(result.Body.find("o.clearCoat = 0.9"), std::string::npos);
+    EXPECT_NE(result.Body.find("mix("), std::string::npos);
+}
+
+TEST(ShaderGraphCompilerTests, NumericInputsCannotSupplyWholeSurfaces)
+{
+    SgNodeLibraryIndex library;
+    RegisterPseudoNodes(library);
+    const auto doc = ParseGraphDocumentFromTags(R"(
+// @sg-node input type=EngineInput
+// @sg-node output type=SurfaceOutput
+// @sg-edge input.WorldNormal -> output.Surface
+)");
+    const auto result = SgGraphCompiler::Compile(doc, library);
+    ASSERT_FALSE(result.Success);
+    ASSERT_FALSE(result.Errors.empty());
+    EXPECT_EQ(result.Errors.front().NodeId, "output");
+    EXPECT_FALSE(ArePortTypesCompatible("float3", "surface"));
+    EXPECT_EQ(GraphTypeToGlslType("surface"), "SurfaceOutput");
+}
+
+TEST(ShaderGraphCompilerTests, UnusedSurfaceLobesStayOutOfBlendedMaterial)
+{
+    SgNodeLibraryIndex library;
+    RegisterPseudoNodes(library);
+    const auto doc = ParseGraphDocumentFromTags(R"(
+// @sg-node unused type=MakeSurface ThinFilmWeight=1.0
+// @sg-node stone type=MakeSurface Roughness=0.7
+// @sg-node moss type=MakeSurface Roughness=0.9
+// @sg-node blend type=BlendSurfaces Weight=0.25
+// @sg-node output type=SurfaceOutput
+// @sg-edge stone.Surface -> blend.A
+// @sg-edge moss.Surface -> blend.B
+// @sg-edge blend.Surface -> output.Surface
+)");
+    const auto result = SgGraphCompiler::Compile(doc, library);
+    ASSERT_TRUE(result.Success);
+    EXPECT_TRUE(result.VariantDefines.empty());
+    EXPECT_NE(result.Body.find("clamp(0.25, 0.0, 1.0)"), std::string::npos);
+    EXPECT_NE(result.Body.find("mix(_stone_surface.roughness, _moss_surface.roughness"), std::string::npos);
+}
+
 TEST(ShaderGraphCompilerTests, NestedMaterialFunctionsTrackFilesAndReloadTypedCalls)
 {
     using namespace GameEngine::TestUtils;

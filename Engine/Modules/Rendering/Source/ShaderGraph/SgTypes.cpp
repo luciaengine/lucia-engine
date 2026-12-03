@@ -16,6 +16,8 @@ bool IsVectorGraphType(std::string_view t)
 
 std::string GlslTypeToGraphType(std::string_view glslType)
 {
+    if (glslType == "SurfaceOutput")
+        return "surface";
     if (glslType == "float")
         return "float";
     if (glslType == "vec2")
@@ -39,6 +41,8 @@ std::string GlslTypeToGraphType(std::string_view glslType)
 
 std::string GraphTypeToGlslType(std::string_view graphType)
 {
+    if (graphType == "surface")
+        return "SurfaceOutput";
     if (graphType == "float")
         return "float";
     if (graphType == "float2")
