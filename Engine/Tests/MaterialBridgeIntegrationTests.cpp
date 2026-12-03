@@ -3593,6 +3593,43 @@ TEST_F(MaterialPipelineCompilationTest, SceneWarm_CompilesTheDrawsVariantAndRequ
         << "the warmed pipeline is not the one the pass draws with";
 }
 
+// A warm request asks for a variant before its first draw, so it is not a miss: it logs
+// [VariantRequest] at Debug. A draw request for a variant the cache does not hold logs [VariantMiss].
+TEST_F(MaterialPipelineCompilationTest, WarmRequestLogsNoVariantMiss)
+{
+    MaterialDocument doc{};
+    doc.materialName = "WarmRequestPBR";
+    doc.lightingModel = "StandardPBR";
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    Material* mat = m_rs->Materials().RegisterMaterialFromDocument(GUID::Generate(), doc);
+    ASSERT_NE(mat, nullptr);
+    ASSERT_TRUE(mat->GetGraphicsPipelineId().IsValid());
+
+    auto& variants = m_rs->Materials().Variants();
+    PipelineFormatKey fk{};
+    fk.ColorCount = 1;
+    fk.ColorFormats[0] = TextureFormat::R16G16B16A16_FLOAT;
+    fk.DepthFormat = TextureFormat::D32_FLOAT;
+    const VertexAttributeFlags vf = VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor;
+    const MaterialKeyword passKw = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::Shadows;
+
+    std::vector<std::string> lines;
+    {
+        TestLog::ScopedEngineLogCapture capture(&lines, Logger::LogLevel::Debug);
+        Logger::Log::Debug("variant request capture live");
+        variants.WarmColorVariant(*mat, vf, PrimitiveTopology::TriangleList, passKw, FrontFace::CounterClockwise, fk,
+                                  PipelineVariantCache::VariantRequest::Warm);
+        variants.WarmColorVariant(*mat, vf, PrimitiveTopology::TriangleList, passKw, FrontFace::Clockwise, fk);
+        Logger::Log::Flush();
+    }
+    ASSERT_EQ(TestLog::CountLinesContaining(lines, "variant request capture live"), 1u) << "capture not live";
+    EXPECT_EQ(variants.PendingVariantCompileCount(), 2u) << "both requests queue their compile";
+    EXPECT_EQ(TestLog::CountLinesContaining(lines, "[VariantRequest] warm material='WarmRequestPBR'"), 1u);
+    EXPECT_EQ(TestLog::CountLinesContaining(lines, "[VariantMiss]"), 1u) << "only the draw request is a miss";
+    EXPECT_NE(TestLog::FirstLineContaining(lines, "[VariantMiss]").find("winding=1"), std::string::npos)
+        << "the miss is the draw request's winding";
+}
+
 namespace
 {
 // Ticks `tracker`; true while its shader.variant row has a waiting gate.
