@@ -20,6 +20,9 @@ namespace Graph
 // authoring JSON fence, and the compiled EvaluateSurface body.
 std::string MakeShaderGraphTemplateSource(const std::string& stem);
 
+std::string MakeParameterCollectionTemplateSource(const std::string& stem);
+std::string MakeMaterialFunctionTemplateSource(const std::string& stem);
+
 // Companion material document referencing <stem>.glsl (material-dir-first
 // resolution). surfaceShaderGuid is left empty — the creating editor fills it
 // once the graph file is registered with the asset system.

@@ -1,0 +1,6 @@
+{"format": "assetdb", "version": 2}
+{"path": "Textures/WedgeField.ktx2", "guid": "72430d3b-c3d2-48c6-b9bb-155f12ded5cc", "type": "Texture"}
+{"path": "Scenes/WaxWedge.scene", "guid": "9cc9c51e-7540-5808-9f0d-8fc2dcb1e94a", "type": "Scene"}
+{"path": "Materials/Wax.material", "guid": "c3a89400-31d0-5352-9c91-9453116fccb4", "type": "Material"}
+{"path": "Materials/Wax.glsl", "guid": "766f7296-eca1-57a6-9f3f-04284f6093f7", "type": "Shader"}
+{"path": "Models/Wedge.gltf", "guid": "bce7fc18-041e-5177-82f1-223e3da16d1f", "type": "Model"}

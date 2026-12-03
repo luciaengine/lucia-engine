@@ -4531,6 +4531,22 @@ void AssetsBrowserController::HandleDirectoryAction(const std::filesystem::path&
     case EditorContextMenu::DirectoryAction::CreateSpriteFrames:
         CreateNewSpriteFramesInDirectory(directory);
         break;
+    case EditorContextMenu::DirectoryAction::CreateParameterCollection:
+    case EditorContextMenu::DirectoryAction::CreateMaterialFunction:
+    {
+        if (!m_Context)
+            break;
+        const bool function = action == EditorContextMenu::DirectoryAction::CreateMaterialFunction;
+        auto created = Editor::CreateAssetFile(directory, function ? "NewFunction" : "NewCollection",
+            function ? ".function.glsl" : ".collection.glsl",
+            function ? Graph::MakeMaterialFunctionTemplateSource : Graph::MakeParameterCollectionTemplateSource,
+            function ? "Create Material Function" : "Create Material Parameter Collection",
+            m_Context->UndoRedo, m_Context->Assets);
+        RevealCreatedAsset(created.path);
+        if (!created.path.empty() && m_OnOpenAsset)
+            m_OnOpenAsset(created.path);
+        break;
+    }
     case EditorContextMenu::DirectoryAction::CreateShaderGraph:
         CreateNewShaderGraphInDirectory(directory);
         break;

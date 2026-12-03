@@ -1034,6 +1034,7 @@ find_package(nlohmann_json CONFIG QUIET)
         # Materials
         target_sources(GameEngineRendering PRIVATE
             Source/Materials/LegacyMaterialLanes.cpp
+            Source/Materials/MaterialParameterCollection.cpp
             Source/Materials/MaterialDocument.cpp
             Source/Materials/MaterialBuilder.cpp
             Source/Materials/MaterialHelper.cpp
@@ -1062,6 +1063,8 @@ find_package(nlohmann_json CONFIG QUIET)
             Source/ShaderGraph/SgGlslSignatureReader.cpp
             Source/ShaderGraph/SgPseudoNodes.cpp
             Source/ShaderGraph/SgNodeReflector.cpp
+            Source/ShaderGraph/SgParameterCollection.cpp
+            Source/ShaderGraph/SgMaterialFunction.cpp
             Source/ShaderGraph/SgGraphCompiler.cpp
             Source/ShaderGraph/SgGraphFileIO.cpp
             Source/ShaderGraph/SgPropertyBinding.cpp
@@ -3970,6 +3973,9 @@ if(COMMAND ge_set_output_tests)
 	# staging shares one recipe per output directory, so it needs the layout above.
 	if(COMMAND ge_stage_shader_graph_nodes AND TARGET ShaderGraphCompilerTests)
 		ge_stage_shader_graph_nodes(ShaderGraphCompilerTests)
+        ge_stage_test_asset(ShaderGraphCompilerTests
+            "${CMAKE_SOURCE_DIR}/Tests/EditorHarness/mesh-field/Assets/Materials/Wax.glsl"
+            "Assets/Shaders/Graph/Examples/MeshField/Wax.glsl")
 	endif()
 endif()
 

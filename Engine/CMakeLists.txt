@@ -432,6 +432,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/MeshGPURegistry.cpp
 	Source/Engine/Rendering/MeshGPUResidency.cpp
 	Source/Engine/Rendering/MeshPoolGroupPlan.cpp
+	Source/Engine/Rendering/MaterialCollectionValues.cpp
 	Source/Engine/Rendering/Material.cpp
 	Source/Engine/Rendering/MaterialDeformationMargins.cpp
 	Source/Engine/Rendering/MaterialRegistry.cpp
@@ -1559,6 +1560,7 @@ set(_ge_script_abi_sources
       Source/Scripting/ScriptingABI.cpp
       Source/Scripting/TimelineABI.cpp
       Source/Scripting/AnimatorABI.cpp
+      Source/Scripting/MaterialParameterCollectionABI.cpp
       Source/Scripting/SpriteAnimationABI.cpp
       Source/Scripting/ModelABI.cpp
       Source/Scripting/ECSABI.cpp
@@ -2547,6 +2549,7 @@ endif()
                 Tests/ParticleNearFadeTests.cpp
                 Tests/SunDiscRadianceTests.cpp
                 Tests/MaterialNodeEdgeTests.cpp
+                Tests/MeshFieldSampleTests.cpp
                 Tests/SkyNightProbeTests.cpp
                 Tests/SunDiscSizeTests.cpp
                 Tests/StarModelTests.cpp

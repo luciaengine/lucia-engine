@@ -29,7 +29,8 @@ private:
 /** Shader-graph .glsl text for a material-kind model: `@sg-*` tags, the authoring
  *  JSON fence, and the compiled `EvaluateSurface` body. The body is empty when the
  *  model does not compile; the tags and fence still round-trip. */
-std::string SerializeMaterialGraphGlsl(const Graph::Model& model, const std::string& graphName);
+std::string SerializeMaterialGraphGlsl(const Graph::Model& model, const std::string& graphName,
+                                       const std::filesystem::path& path = {});
 
 /** Save graph model to a file path (JSON). Returns true on success. */
 bool SaveGraphToPath(const Graph::Model& model, const std::filesystem::path& path);

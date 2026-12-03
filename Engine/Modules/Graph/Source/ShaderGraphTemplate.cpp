@@ -40,6 +40,39 @@ std::string MakeShaderGraphTemplateSource(const std::string& stem)
     return SerializeMaterialGraphGlsl(MakeTemplateModel(), stem);
 }
 
+std::string MakeParameterCollectionTemplateSource(const std::string& stem)
+{
+    Model model;
+    model.KindId.assign(kKindIdMaterial);
+    Variable scalar;
+    scalar.Name = "Scalar";
+    model.Variables.push_back(std::move(scalar));
+    return SerializeMaterialGraphGlsl(model, stem);
+}
+
+std::string MakeMaterialFunctionTemplateSource(const std::string& stem)
+{
+    Model model;
+    model.KindId.assign(kKindIdMaterial);
+    auto& input = model.Nodes.emplace_back();
+    input.Id = "input";
+    input.TypeId = "FunctionInputFloat";
+    input.Parameters["name"] = "Input";
+    auto& output = model.Nodes.emplace_back();
+    output.Id = "output";
+    output.TypeId = "FunctionOutputFloat";
+    output.PositionX = 320.f;
+    output.Parameters["name"] = "Result";
+    Edge edge;
+    edge.Id = "link_0";
+    edge.SourceNodeId = "input";
+    edge.SourcePortId = "value";
+    edge.TargetNodeId = "output";
+    edge.TargetPortId = "value";
+    model.Links.push_back(std::move(edge));
+    return SerializeMaterialGraphGlsl(model, stem);
+}
+
 MaterialDocument MakeShaderGraphTemplateMaterial(const std::string& stem)
 {
     MaterialDocument doc = MaterialDocument::CreateDefaultPBR(stem);

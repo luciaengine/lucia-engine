@@ -214,6 +214,8 @@ bool MaterialPaletteHasReflectedShaderGraphCategories(
 
 void AttachKnownMaterialParameters(NodeTypeMeta& meta)
 {
+    if (meta.TypeId.starts_with("FunctionInput") || meta.TypeId.starts_with("FunctionOutput"))
+        meta.Parameters = {{"name", meta.TypeId.starts_with("FunctionInput") ? "Input" : "Output"}};
     if (!meta.Parameters.empty())
         return;
 
@@ -383,14 +385,15 @@ void GraphNodeRegistry::RegisterMaterialConstantsAndOrganization()
              {"Comment", "Comment", "Organization", {}});
 }
 
-void GraphNodeRegistry::RegisterMaterialTypesFromShaderGraph()
+void GraphNodeRegistry::RegisterMaterialTypesFromShaderGraph(const std::shared_ptr<const ShaderGraph::SgNodeLibraryIndex>& index)
 {
     using namespace ShaderGraph;
 
-    const std::filesystem::path projectNodesRoot;
-    const SgNodeLibraryIndex& index = GetSharedNodeLibraryIndex(projectNodesRoot);
+    auto& registered = m_ByKindId[std::string(Graph::kKindIdMaterial)];
+    std::erase_if(registered, [](const auto& entry) { return entry.first.starts_with("Function/") || entry.first.starts_with("Collection/"); });
+    m_MaterialLibrary = index;
 
-    for (const auto& entry : index.NodesByType)
+    for (const auto& entry : index->NodesByType)
     {
         const SgNodeDefinition& def = entry.second;
         if (def.Overloads.empty())
@@ -422,24 +425,25 @@ void GraphNodeRegistry::RegisterMaterialTypesFromShaderGraph()
 void GraphNodeRegistry::RegisterMaterialTypes()
 {
     RegisterMaterialConstantsAndOrganization();
-    RegisterMaterialTypesFromShaderGraph();
+    RegisterMaterialTypesFromShaderGraph(ShaderGraph::GetSharedNodeLibraryIndex());
     for (const NodeIconStemEntry& entry : kMaterialCategoryIconStems)
         RegisterCategoryIcon(Graph::kKindIdMaterial, entry.TypeId, entry.Stem);
 }
 
-void GraphNodeRegistry::EnsureMaterialShaderGraphTypesRegistered()
+void GraphNodeRegistry::EnsureMaterialShaderGraphTypesRegistered(const std::filesystem::path& graphPath)
 {
+    const auto index = ShaderGraph::GetSharedNodeLibraryIndex(ShaderGraph::FindProjectNodesRoot(graphPath));
     constexpr size_t kMinMaterialPaletteTypes = 50;
     const std::vector<std::string> categories = GetCategories(Graph::kKindIdMaterial);
     const size_t typeCount = GetAllTypes(Graph::kKindIdMaterial).size();
-    if (typeCount >= kMinMaterialPaletteTypes &&
+    if (m_MaterialLibrary.lock() == index && typeCount >= kMinMaterialPaletteTypes &&
         MaterialPaletteHasReflectedShaderGraphCategories(categories))
     {
         return;
     }
 
     using namespace ShaderGraph;
-    InvalidateSharedNodeLibraryIndex();
+
 
     const std::filesystem::path nodesRoot = GetEngineGraphNodesRoot();
     std::error_code ec;
@@ -461,7 +465,7 @@ void GraphNodeRegistry::EnsureMaterialShaderGraphTypesRegistered()
     }
 
     const size_t beforeCount = GetAllTypes(Graph::kKindIdMaterial).size();
-    RegisterMaterialTypesFromShaderGraph();
+    RegisterMaterialTypesFromShaderGraph(index);
     const size_t afterCount = GetAllTypes(Graph::kKindIdMaterial).size();
 
     if (afterCount < kMinMaterialPaletteTypes)
