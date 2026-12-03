@@ -184,6 +184,24 @@ commercial-release notification requirements and the third-party notices in the
 programming guide. [SDK license](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt)
 and [programming guide](https://github.com/NVIDIA/DLSS/blob/main/doc/DLSS_Programming_Guide_Release.pdf).
 
+### AMD FSR on native Linux
+
+On x86-64 Linux, Vulkan can use FSR 3.1.4 for AMD views with TAA and a render scale below 1.
+Build the [Linux Vulkan port of the FidelityFX SDK](https://github.com/ychwch/FidelityFX-SDK-Linux/tree/2c90b7f4b877b97e5779aa4d09d338c1e29cb75c)
+at the linked revision with the following commands in its checkout. The build needs Vulkan headers,
+the Vulkan loader, Python 3 and `glslangValidator`.
+
+```sh
+cmake -S sdk -B sdk/build_linux -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+  -DFFX_API_BACKEND=VK_X64 -DFFX_FSR3UPSCALER=ON -DFFX_AUTO_COMPILE_SHADERS=ON
+cmake --build sdk/build_linux
+```
+
+Set `-DGE_FSR_SDK_ROOT=/path/to/FidelityFX-SDK-Linux` when configuring Lucia. Player and Editor
+stage the Vulkan backend and license with the executable. The first successful dispatch logs the
+provider version and both resolutions. Set `GE_VK_DISABLE_FSR=1` to compare Lucia's temporal resolve
+at the same render scale.
+
 ## Pass types
 
 ### `WorldRender`

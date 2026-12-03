@@ -294,6 +294,13 @@ function(ge_stage_runtime_dependencies target_name)
     return()
   endif()
 
+  if(TARGET LuciaFsrBackend AND (target_name STREQUAL "Editor" OR target_name STREQUAL "Player"))
+    add_custom_command(TARGET ${target_name} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:LuciaFsrBackend>" "$<TARGET_FILE_DIR:${target_name}>"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${GE_FSR_SDK_ROOT}/sdk/LICENSE.txt"
+              "$<TARGET_FILE_DIR:${target_name}>/AMD-FidelityFX-LICENSE.txt" VERBATIM)
+  endif()
+
   get_property(_dlss_runtime GLOBAL PROPERTY GE_DLSS_RUNTIME)
   if(_dlss_runtime AND (target_name STREQUAL "Editor" OR target_name STREQUAL "Player"))
     if(WIN32)

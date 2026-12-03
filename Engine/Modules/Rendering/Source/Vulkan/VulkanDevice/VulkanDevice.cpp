@@ -8,6 +8,9 @@
 #ifdef GE_HAS_NGX
 #include "../DLSS/VulkanDlss.h"
 #endif
+#ifdef GE_HAS_FSR
+#include "../FSR/VulkanFsr.h"
+#endif
 #include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/TextureFormatSupportGate.h"
 #include "Rendering/Common/Utils.h"
@@ -2608,6 +2611,29 @@ bool VulkanDevice::CreateLogicalDevice()
     // Enable required Vulkan 1.2/1.3 features (guarded by support)
     VkPhysicalDeviceVulkan12Features enabled12{};
     enabled12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+#ifdef GE_HAS_FSR
+    m_FsrShadersEnabled = false;
+    if (ClassifyGpuVendor(m_DeviceProperties.vendorID) == GpuVendor::Amd &&
+        m_DeviceProperties.apiVersion >= VK_API_VERSION_1_2)
+    {
+        VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+        VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &subgroup};
+        vkGetPhysicalDeviceProperties2(m_PhysicalDevice, &properties);
+        // The SDK selects its SPIR-V permutations from physical device support.
+        // Match their capabilities on the logical device before exposing the provider.
+        constexpr auto required = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_QUAD_BIT;
+        m_FsrShadersEnabled = supportedFeatures.shaderStorageImageExtendedFormats &&
+            supportedFeatures.shaderStorageImageWriteWithoutFormat && supportedFeatures.shaderInt16 &&
+            supported12.shaderFloat16 && (subgroup.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
+            (subgroup.supportedOperations & required) == required;
+        if (m_FsrShadersEnabled)
+        {
+            deviceFeatures.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+            deviceFeatures.shaderInt16 = VK_TRUE;
+            enabled12.shaderFloat16 = VK_TRUE;
+        }
+    }
+#endif
     enabled12.timelineSemaphore = supported12.timelineSemaphore;
     m_TimelineSemaphoresEnabledAtInit = enabled12.timelineSemaphore == VK_TRUE;
     enabled12.hostQueryReset = supported12.hostQueryReset; // Promote hostQueryReset via v1.2 struct
@@ -3060,6 +3086,7 @@ bool VulkanDevice::CreateLogicalDevice()
     if (result != VK_SUCCESS)
     {
         m_DlssDeviceExtensions = false;
+        m_FsrShadersEnabled = false;
         meshShaderEnabled = false;
         Logger::Log::Error("Failed to create logical device: {} ({})", VkResultToString(result), (int)result);
         Logger::Log::Error("API version: {}.{}.{}",
@@ -5777,6 +5804,15 @@ QueueRetireTags VulkanDevice::NextSubmitTagsLocked() const
 
 std::unique_ptr<ITemporalUpscaler> VulkanDevice::CreateTemporalUpscaler(const TemporalUpscalerDesc& desc)
 {
+#ifdef GE_HAS_FSR
+    if (m_FsrShadersEnabled && HasGraphicsTimelineSemaphore() &&
+        !Platform::EnvironmentSwitchEnabled("GE_VK_DISABLE_FSR", false))
+    {
+        if (!m_Fsr)
+            m_Fsr = std::make_shared<VulkanFsr>(*this);
+        return m_Fsr->CreateView(desc);
+    }
+#endif
 #ifdef GE_HAS_NGX
     if (m_DlssDeviceExtensions && HasGraphicsTimelineSemaphore())
     {
@@ -8772,6 +8808,10 @@ bool VulkanDevice::BeginFrame()
 #ifdef GE_HAS_NGX
         if (m_Dlss)
             m_Dlss->Retire(progress);
+#endif
+#ifdef GE_HAS_FSR
+        if (m_Fsr)
+            m_Fsr->Retire(progress);
 #endif
 
         std::vector<TextureViewHandle> views;
@@ -15972,6 +16012,7 @@ void VulkanDevice::CleanupVulkan()
         }
 
         CloseSemaphoreLedgerForDeviceGeneration();
+        m_Fsr.reset();
         m_Dlss.reset();
         vkDestroyDevice(m_Device, nullptr);
         m_Device = VK_NULL_HANDLE;

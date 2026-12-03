@@ -1,0 +1,3 @@
+#version 450
+#define GE_WRITE_UPSCALER_DEPTH
+#include "Includes/temporal_upscale_prepare.glsl"

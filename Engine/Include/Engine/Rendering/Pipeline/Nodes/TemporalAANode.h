@@ -104,6 +104,7 @@ class TemporalAANode final : public IRenderPipelineNode
     std::string m_OutputKey = "HDRTemporalAA";
     std::string m_Id;
 
+    float m_FrameTimeMilliseconds = 0.0f;
     bool m_ShadersLoaded = false; // latches on SUCCESS; failed loads retry next frame
     bool m_WarnedUnresolvedInput = false;
     // Warn-once: a descriptor name that stops matching the shader reflection
