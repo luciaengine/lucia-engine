@@ -2346,6 +2346,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripLightAngularDiameter)
 
     Components::Light l{};
     l.Type = Components::LightType::Directional;
+    l.LightFunctionId = 531;
     l.ShadowAngularDiameter = 4.25f;
     w1.AddComponentImmediate(e, l);
 
@@ -2357,6 +2358,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripLightAngularDiameter)
     ASSERT_TRUE(e2.IsValid());
     auto* l2 = w2.GetComponent<Components::Light>(e2);
     ASSERT_NE(l2, nullptr);
+    EXPECT_EQ(l2->LightFunctionId, 531u);
     EXPECT_FLOAT_EQ(l2->ShadowAngularDiameter, 4.25f);
 }
 

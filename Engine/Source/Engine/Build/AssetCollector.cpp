@@ -11,6 +11,7 @@
 #include "Assets/Parsers/SceneAssetParser.h"
 #include "Assets/RuntimeHumanoidProfile.h"
 #include "Engine/GameUI/GameUIHost.h"
+#include "Rendering/Materials/MaterialShaderIncludeRoots.h"
 #include "UI/ControlAssetPaths.h"
 #include "Logger/Logger.h"
 #include "Types/PathUtils.h"
@@ -337,6 +338,21 @@ bool AssetCollector::CollectGameContent(const std::vector<std::string>& scenePat
             Logger::Log::Info("AssetCollector: Added {} asset files from the project directory",
                               outManifest.entries.size());
         }
+    }
+
+    // A project light library can also be selected by a script after the scene loads.
+    const fs::path lightFunctions = projectAssetRoot / Rendering::kProjectLightFunctionsPath;
+    std::error_code fileError;
+    if (fs::is_regular_file(lightFunctions, fileError))
+    {
+        const GUID guid = m_AssetManager.GetRegistry().GetAssetGUID(lightFunctions);
+        if (guid.IsNull() || IsNeverShipped(guid))
+        {
+            outError = "Cannot package the project light functions. Import " +
+                       PathToUtf8(lightFunctions) + " and allow it to ship.";
+            return false;
+        }
+        WalkDependencies(guid, outManifest, EdgeRefresh::EveryNode);
     }
 
     // Whichever way the content was collected, the pipeline game.config names ships

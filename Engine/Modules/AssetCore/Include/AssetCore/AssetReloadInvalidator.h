@@ -5,9 +5,7 @@
 // Wraps AddCallback / RemoveCallback so caches that need to evict their
 // per-asset state on hot-reload don't have to track callback handles
 // manually. Which dispatcher events fire the handler is selected by
-// EventSet; the handler is a single GUID since per-event distinction isn't
-// useful at the cache layer (eviction is idempotent and identical
-// regardless of which event triggered it).
+// EventSet. GUID-based handlers also receive each redirect source.
 //
 // AssetUnloaded coverage closes a leak class where unloading a model
 // (scene switch, asset eviction) would leave its GPU resources +
@@ -68,32 +66,32 @@ public:
                            AssetType type,
                            ReloadHandler onReload,
                            EventSet events = EventSet::DropEvents)
+        : AssetReloadInvalidator(dispatcher, type, events,
+              onReload ? AssetEventCallback([handler = std::move(onReload)](const AssetEvent& event)
+              {
+                  handler(event.AssetGuid);
+                  // The cache may have filed the asset under an older GUID that redirects to it.
+                  for (const GUID& source : event.RedirectSources)
+                      handler(source);
+              }) : AssetEventCallback{})
+    {
+    }
+
+    // File-backed caches need the path carried by the event on deletion, when
+    // the registry can no longer resolve the asset's GUID.
+    AssetReloadInvalidator(AssetEventDispatcher& dispatcher, AssetType type,
+                           EventSet events, AssetEventCallback onEvent)
         : m_Dispatcher(&dispatcher), m_Type(type)
     {
-        if (!onReload)
-            return;
-
-        // Capture the handler by value into the dispatcher callback. We
-        // intentionally filter by event type + asset type here so the
-        // handler only sees notifications for the asset type it cares about.
-        m_Handle = m_Dispatcher->AddCallback(
-            [type, events, handler = std::move(onReload)](const AssetEvent& event)
-            {
-                if (!Selects(events, event.EventType))
-                    return;
-                // TRACKED: bulk-destroy paths can dispatch AssetDestroyed with
-                // AssetType::Unknown (no metadata left to classify) — this
-                // type filter drops those, so such assets never invalidate.
-                if (event.Type != type)
-                    return;
-                handler(event.AssetGuid);
-                // A cache may have filed the asset under a GUID that redirects to it; the
-                // event names the asset by the GUID the redirect resolves to, so each source
-                // is invalidated as well. Eviction is idempotent, so a GUID the cache never
-                // held costs one failed lookup.
-                for (const GUID& source : event.RedirectSources)
-                    handler(source);
-            });
+        if (onEvent)
+        {
+            m_Handle = dispatcher.AddCallback(
+                [type, events, handler = std::move(onEvent)](const AssetEvent& event)
+                {
+                    if (event.Type == type && Selects(events, event.EventType))
+                        handler(event);
+                });
+        }
     }
 
     ~AssetReloadInvalidator()
