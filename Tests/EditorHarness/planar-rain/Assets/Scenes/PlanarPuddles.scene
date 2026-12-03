@@ -58,6 +58,7 @@ Transform.scale = (1, 1, 1)
 [entity id="sky"]
 HierarchyOrder.order = 10
 Name.value = "Overcast Sky"
+WeatherReceiver.Particles = Rain
 SkyEnvironment.TimeOfDayHours = 12
 SkyEnvironment.Latitude = 0
 SkyEnvironment.DayOfYear = 80
@@ -192,6 +193,7 @@ Transform.scale = (1, 1, 1)
 [entity id="post"]
 HierarchyOrder.order = 30
 Name.value = "Post Process"
+WeatherReceiver.Particles = Rain
 PostProcessVolume.weight = 1
 PostProcessVolume.priority = 0
 PostProcessVolume.volumeLayers = all
@@ -8322,7 +8324,11 @@ Transform.scale = (0.1, 1, 0.18)
 
 [entity id="rain_wind"]
 HierarchyOrder.order = 5390
-Name.value = "Rain Wind"
+Name.value = "Weather Manager"
+WeatherManager.Condition = Rain
+WeatherManager.TimeOfDayHours = 12
+WeatherManager.TransitionSeconds = 4
+WeatherReceiver.Particles = Rain
 Transform.position = (0, 2, 0)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (12, 8, 9)
@@ -8340,6 +8346,22 @@ WindVolume.turbulence = 0.35
 WindVolume.gustFrequency = 0.5
 WindVolume.gustScale = 70
 
+
+[entity id="weather_snow"]
+Name.value = "Snow"
+Transform.position = (0, 6, 0)
+ParticleEmitter3D.Stack = [path="Particles/Snow.particlestack"]
+ParticleEmitter3D.Emitting = false
+ParticleEmitter3D.Amount = 512
+WeatherReceiver.Particles = Snow
+
+[entity id="weather_hail"]
+Name.value = "Hail"
+Transform.position = (0, 6, 0)
+ParticleEmitter3D.Stack = [path="Particles/Hail.particlestack"]
+ParticleEmitter3D.Emitting = false
+ParticleEmitter3D.Amount = 512
+WeatherReceiver.Particles = Hail
 
 [hierarchy_ui]
 expanded = ""

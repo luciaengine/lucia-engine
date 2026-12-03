@@ -21,6 +21,10 @@ void RegisterRainSettingsEffectInspector()
         const auto e = ctx.Entity;
         auto* n = ctx.ChangeNotifications;
         auto* undo = ctx.Undo;
+        AddComponentFloatRowWithDrag<Rain>(ctx.Parent, "Lens Rain", rain->LensRainIntensity, w, e, n, undo,
+            "Change Lens Rain",
+            [](Rain& u, float v) { u.LensRainIntensity = std::clamp(v, 0.0f, 1.0f); },
+            0.0f, "Coverage of rain droplets on the camera lens.", {}, 0.0f, 1.0f);
         AddComponentFloatRowWithDrag<Rain>(ctx.Parent, "Water Drop Size", rain->WaterDropSize, w, e, n, undo,
             "Change Water Drop Size",
             [](Rain& u, float v) { u.WaterDropSize = std::clamp(v, 0.25f, 2.0f); },

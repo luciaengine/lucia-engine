@@ -224,6 +224,19 @@ TEST(ShaderGraphCompilerTests, ReflectsHelperFileCategoryOntoNodes)
     EXPECT_EQ(addIt->second.Category, "Math/Basic");
 }
 
+TEST(ShaderGraphCompilerTests, SceneWeatherExposesPrecipitationAndSurfaceWetnessToMaterials)
+{
+    const auto library = SgNodeReflector::BuildIndex(GetEngineGraphNodesRoot(), {});
+    const auto node = library.NodesByType.find("SceneWeather");
+    ASSERT_NE(node, library.NodesByType.end());
+    ASSERT_EQ(node->second.Overloads.size(), 1u);
+    const auto& outputs = node->second.Overloads.front().Outputs;
+    ASSERT_EQ(outputs.size(), 3u);
+    EXPECT_EQ(outputs[0].Name, "rain");
+    EXPECT_EQ(outputs[1].Name, "wetness");
+    EXPECT_EQ(outputs[2].Name, "snow");
+}
+
 TEST(ShaderGraphCompilerTests, ParsesNodePosWithCommaInsideValue)
 {
     const auto attrs =
