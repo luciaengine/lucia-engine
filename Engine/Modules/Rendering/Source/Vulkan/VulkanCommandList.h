@@ -58,6 +58,7 @@ namespace Rendering {
         void OnSubmitted(SemaphoreHandle timeline = {}, uint64_t timelineValue = 0);
 
         // Access the underlying VkCommandBuffer (for submit/tracking).
+        void InvalidateExternalComputeBindings();
         VkCommandBuffer GetVkCommandBuffer() const { return m_CommandBuffer; }
 
         // Per-thread pool ownership for thread-safe command buffer recycling.

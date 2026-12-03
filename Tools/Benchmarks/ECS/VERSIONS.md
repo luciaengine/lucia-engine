@@ -22,8 +22,8 @@ the file has not changed since it was added in `88b38fa093`), copied verbatim.
 
 ## Fairness rules
 
-- Release config (`/O2`) for every TU including `flecs.c`; `/arch:AVX2` applied
-  uniformly to all lanes (it is the shipped baseline of the `ECS` module).
+- Build every adapter and `flecs.c` in Release. Record the compiler, target ISA
+  and link-time optimization settings for each host.
 - Single-threaded documented idiom per framework:
   - ours: `World::CreateHandle(comps...)`, `DestroyEntityImmediate`,
     `AddComponentImmediate`/`RemoveComponentImmediate`,
@@ -34,8 +34,7 @@ the file has not changed since it was added in `88b38fa093`), copied verbatim.
     (`query_builder<...>().cache_kind(QueryCacheAuto).build()`) `.each(...)`
   - gaia-ecs: `world.add()` + `world.add<T>(e, value)`, `world.del`,
     `world.query().all<...>().each(...)`
-- Query/view objects are constructed once per case, outside the timed region,
-  for all frameworks.
+- The mixed-frame case constructs all query and view objects before timing.
 - Identical component layouts everywhere: `Position{float,float}`,
   `Velocity{float,float}`, `DataComp{int32,float}`, `Health{int32}`,
   `Damage{int32}`.
@@ -45,4 +44,30 @@ the file has not changed since it was added in `88b38fa093`), copied verbatim.
 - Deterministic seed (`0x5EED`) for the shuffled random-access order.
 - Rows with framework `ours-extra` (Changed<> gated iteration, BatchEach,
   ParallelBatchEach, CreateBatchHandle) are differentiating features measured
-  for context — they are NOT part of the apples-to-apples comparison.
+  for context. The churn-only deferred and reserved rows have the same
+  observable frame state as the immediate path.
+
+Use `--churn-only D` for the mixed gameplay case. Each entity starts without
+Damage. Each frame toggles the next contiguous block of floor(N / D) entities,
+then runs the health query. D = 0 leaves membership stable. The driver
+warms up for 32 frames, saves 128 individual frame times, and compares final
+health in creation order across the selected lanes. The reserved Lucia row
+preallocates both archetypes before warmup. The deferred row includes command
+recording and playback before the health query. EnTT is a separate sparse-set
+control. Its timings describe the vendored EnTT version.
+
+Configure with `-DGE_ECS_BENCH_WIDE_DATA=ON` to increase DataComp from
+8 to 128 bytes across every framework. The update still writes the same two
+fields. The result metadata records the actual size.
+
+## Pinned reference adapter
+
+The optional source in `reference/LuminaChurn.cpp` uses the native registry,
+component pools and views from Lumina commit
+`2492f0149b7b88d0a352a1acda0049c8e580dd18`. In a disposable checkout of
+that revision, use it as the MinimalHost entry point and place
+`src/BenchCommon.h` beside it. Build MinimalHost as a Shipping program with
+Tracy disabled. Its CSV columns are entity count, churn divisor, timed frame,
+final health checksum and elapsed milliseconds. Compare the 8-byte layout
+with the matching Release driver on the same host. The reference uses its
+own runtime initialization and allocator.

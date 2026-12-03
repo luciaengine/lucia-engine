@@ -166,6 +166,24 @@ with MSAA draws and resolves its multisampled color and depth at the internal ex
 pipeline needs a `DepthResolve` node and a `RenderScaleUpscale` node, and the view needs a
 single-sample resolve target.
 
+With TAA and render scale below 1, the temporal resolve uses the device upscaler when
+available. Metal 3 uses MetalFX on supported Macs. Desktop Vulkan builds can include
+NVIDIA DLSS Super Resolution by configuring CMake with
+`-DGE_DLSS_SDK_ROOT=/path/to/DLSS`. Use a complete SDK checkout with the release
+runtime for the target platform. Editor and Player stage that runtime and its license
+beside the executable. The development headers and static library are build-time dependencies.
+
+Vulkan selects DLSS on NVIDIA hardware when the driver supports the feature and the
+view's formats and render dimensions are supported. Other configurations use Lucia's
+temporal resolve. If encoding fails after the frame is declared, that frame displays
+a bilinear upscale of the current scene and subsequent frames use Lucia's resolve.
+Both paths run before UI composition.
+
+Before distributing a build with DLSS, review NVIDIA's distribution, attribution and
+commercial-release notification requirements and the third-party notices in the
+programming guide. [SDK license](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt)
+and [programming guide](https://github.com/NVIDIA/DLSS/blob/main/doc/DLSS_Programming_Guide_Release.pdf).
+
 ## Pass types
 
 ### `WorldRender`

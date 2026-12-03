@@ -204,6 +204,7 @@ struct VulkanDescriptorSet
     std::string debugName;
 };
 
+class VulkanDlss;
 class VulkanAccelerationStructures;
 class VulkanCommandList;
 
@@ -562,6 +563,7 @@ class VulkanDevice : public IDevice
     SubmittedBatchTokens ExecuteCommandListsTracked(const std::vector<CommandList*>& commandLists);
 
     // Synchronization
+    std::unique_ptr<ITemporalUpscaler> CreateTemporalUpscaler(const TemporalUpscalerDesc& desc) override;
     void WaitForIdle() override;
     uint64_t GetIdleDrainCount() const override { return m_IdleDrainCount; }
 
@@ -2529,6 +2531,9 @@ class VulkanDevice : public IDevice
 
     // Shutdown guard to avoid double-shutdown side effects in some drivers/tests.
     // Atomic: read by the concurrent Destroy* entry points.
+    std::shared_ptr<VulkanDlss> m_Dlss;
+    bool m_DlssInstanceExtensions = false;
+    bool m_DlssDeviceExtensions = false;
     std::atomic<bool> m_IsShutdown{false};
     // Q6 slice 2: true only while RebuildDevice tears down + rebuilds the
     // device-scoped objects. CleanupVulkan reads it to KEEP the shared VkInstance

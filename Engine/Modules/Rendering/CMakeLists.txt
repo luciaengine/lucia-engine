@@ -927,6 +927,7 @@ set(RENDERING_METAL_SOURCES
     Source/Metal/MetalQueryPool.cpp
     Source/Metal/MetalSubmitQueue.cpp
     Source/Metal/MetalAccelerationStructures.cpp
+    Source/Metal/MetalTemporalUpscaler.cpp
     Source/Metal/MetalIndirectCount/MetalIndirectCountResources.cpp
     Source/Metal/MetalIndirectCommandArena.cpp
     Source/Metal/MetalIndirectCount/MetalIndirectCountEncoder.cpp
@@ -1001,6 +1002,10 @@ endif()
 # Add platform-specific sources
 if(RENDERING_HAS_VULKAN)
     target_sources(GameEngineRendering PRIVATE ${RENDERING_VULKAN_SOURCES})
+    set(GE_DLSS_SDK_ROOT "" CACHE PATH "Optional NVIDIA DLSS SDK root for desktop Vulkan Super Resolution")
+    if(GE_DLSS_SDK_ROOT)
+        include(${CMAKE_CURRENT_SOURCE_DIR}/VulkanDlss.cmake)
+    endif()
     target_sources(GameEngineRendering PRIVATE Source/Vulkan/DescriptorSetAllocator.cpp)
     target_sources(GameEngineRendering PRIVATE Source/Vulkan/VulkanDescriptorBufferPool.cpp)
 
@@ -1031,6 +1036,7 @@ find_package(nlohmann_json CONFIG QUIET)
             Source/Materials/LegacyMaterialLanes.cpp
             Source/Materials/MaterialDocument.cpp
             Source/Materials/MaterialBuilder.cpp
+            Source/Materials/MaterialHelper.cpp
             Source/Materials/MaterialBuildContext.cpp
             Source/Materials/MaterialBuildService.cpp
             Source/Materials/MaterialKeywordDerivation.cpp
@@ -1257,6 +1263,8 @@ if(RENDERING_HAS_METAL)
         "-framework QuartzCore"
         "-framework Foundation"
         "-framework CoreGraphics"
+        # Weak: a device without MetalFX upscales with the engine's own temporal resolve.
+        "-weak_framework MetalFX"
         objc)
 
     # SPIRV-Cross MSL translation (used from Metal pipeline creation).
@@ -1689,6 +1697,8 @@ if (TARGET CompileShaders AND (TARGET ShaderReflect OR GE_SHADERREFLECT_EXECUTAB
     # depth reconstitution for overlay depth testing.
     _ge_add_shaderpkg_compute(taa_resolve taa_resolve.comp)
     _ge_add_shaderpkg_compute(taa_resolve_upscale taa_resolve_upscale.comp)
+    _ge_add_shaderpkg_compute(temporal_upscale_prepare temporal_upscale_prepare.comp)
+    _ge_add_shaderpkg_compute(temporal_upscale_restore temporal_upscale_restore.comp)
     _ge_add_shaderpkg_graphics(taa_motion_vectors taa_motion_vectors.vert taa_motion_vectors.frag)
     _ge_add_shaderpkg_compute(fxaa fxaa.comp)
     _ge_add_shaderpkg_compute(fxaa_quality fxaa_quality.comp)
@@ -3265,7 +3275,8 @@ if(RENDERING_BUILD_TESTS)
         add_executable(RenderingMetalBackendHeadlessTests Tests/MetalBackendHeadlessTests.cpp Tests/MetalHdrOutputTests.cpp
             Tests/MetalPresentModeLogFieldTests.cpp
             Tests/MetalShippedLibraryTests.cpp
-            Tests/MetalShippedPipelineTests.cpp)
+            Tests/MetalShippedPipelineTests.cpp
+            Tests/MetalTemporalUpscalerTests.cpp)
         target_link_libraries(RenderingMetalBackendHeadlessTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
         # The tests read backend state through MetalDevice.h, which includes metal-cpp.
         target_include_directories(RenderingMetalBackendHeadlessTests SYSTEM PRIVATE

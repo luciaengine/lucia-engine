@@ -4,6 +4,10 @@
  */
 
 #include "VulkanDevice.h"
+#include "Rendering/Core/TemporalUpscaler.h"
+#ifdef GE_HAS_NGX
+#include "../DLSS/VulkanDlss.h"
+#endif
 #include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/TextureFormatSupportGate.h"
 #include "Rendering/Common/Utils.h"
@@ -1884,6 +1888,7 @@ bool VulkanDevice::CreateInstance(const DeviceDesc& desc)
         // diagnostic as armed while nothing was validating.
         m_DebugLayerEnabled = shared->DebugLayerActive;
         m_DebugUtilsExtEnabled = shared->DebugUtilsExtEnabled;
+        m_DlssInstanceExtensions = shared->DlssInstanceExtensions;
         m_InstanceApiVersion = shared->InstanceApiVersion;
         m_SwapchainColorSpaceExtEnabled = shared->SwapchainColorSpaceExtEnabled;
         m_GpuAvChained = shared->GpuAvChained;
@@ -2206,6 +2211,9 @@ bool VulkanDevice::CreateInstance(const DeviceDesc& desc)
         }
     }
 
+#ifdef GE_HAS_NGX
+    m_DlssInstanceExtensions = VulkanDlss::AddRequiredExtensions(VK_NULL_HANDLE, VK_NULL_HANDLE, extensions);
+#endif
     createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     createInfo.ppEnabledExtensionNames = extensions.data();
 
@@ -2408,6 +2416,7 @@ bool VulkanDevice::CreateInstance(const DeviceDesc& desc)
     state.DebugUtilsExtEnabled = m_DebugUtilsExtEnabled;
     state.InstanceApiVersion = m_InstanceApiVersion;
     state.SwapchainColorSpaceExtEnabled = m_SwapchainColorSpaceExtEnabled;
+    state.DlssInstanceExtensions = m_DlssInstanceExtensions;
     state.GpuAvChained = m_GpuAvChained;
     state.GpuAvShaderInstrumentationRequested = m_GpuAvShaderInstrumentationRequested;
     SharedInstanceRegistry::Get().Publish(instanceKey, state);
@@ -3022,6 +3031,13 @@ bool VulkanDevice::CreateLogicalDevice()
     {
         deviceExtensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
     }
+#ifdef GE_HAS_NGX
+    m_DlssDeviceExtensions = VulkanDlss::EnableDeviceExtensions(ClassifyGpuVendor(m_DeviceProperties.vendorID),
+        m_DlssInstanceExtensions, [this, &deviceExtensions]
+        {
+            return VulkanDlss::AddRequiredExtensions(m_Instance, m_PhysicalDevice, deviceExtensions);
+        });
+#endif
     createInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
     createInfo.ppEnabledExtensionNames = deviceExtensions.data();
 
@@ -3048,6 +3064,7 @@ bool VulkanDevice::CreateLogicalDevice()
     m_FragmentPrimitiveIdEnabledAtInit = result == VK_SUCCESS && deviceFeatures.geometryShader == VK_TRUE;
     if (result != VK_SUCCESS)
     {
+        m_DlssDeviceExtensions = false;
         meshShaderEnabled = false;
         Logger::Log::Error("Failed to create logical device: {} ({})", VkResultToString(result), (int)result);
         Logger::Log::Error("API version: {}.{}.{}",
@@ -5829,6 +5846,21 @@ QueueRetireTags VulkanDevice::NextSubmitTagsLocked() const
     return {SubmitContextFor(QueueType::Graphics).LastSignalled() + 1,
             SubmitContextFor(QueueType::Compute).LastSignalled() + 1,
             SubmitContextFor(QueueType::Transfer).LastSignalled() + 1};
+}
+
+std::unique_ptr<ITemporalUpscaler> VulkanDevice::CreateTemporalUpscaler(const TemporalUpscalerDesc& desc)
+{
+#ifdef GE_HAS_NGX
+    if (m_DlssDeviceExtensions && HasGraphicsTimelineSemaphore())
+    {
+        if (!m_Dlss)
+            m_Dlss = std::make_shared<VulkanDlss>(*this);
+        return m_Dlss->CreateView(desc);
+    }
+#else
+    (void)desc;
+#endif
+    return nullptr;
 }
 
 void VulkanDevice::QueueDeferredBufferDestroy(BufferHandle handle)
@@ -8810,6 +8842,10 @@ bool VulkanDevice::BeginFrame()
     if (HasGraphicsTimelineSemaphore())
     {
         const QueueTimelineProgress progress = SampleQueueTimelines();
+#ifdef GE_HAS_NGX
+        if (m_Dlss)
+            m_Dlss->Retire(progress);
+#endif
 
         std::vector<TextureViewHandle> views;
         std::vector<TextureHandle> textures;
@@ -16009,6 +16045,7 @@ void VulkanDevice::CleanupVulkan()
         }
 
         CloseSemaphoreLedgerForDeviceGeneration();
+        m_Dlss.reset();
         vkDestroyDevice(m_Device, nullptr);
         m_Device = VK_NULL_HANDLE;
 

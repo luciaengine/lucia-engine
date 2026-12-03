@@ -2966,7 +2966,6 @@
    "Apps/Editor/Source/ColorPicker/ColorPickerWindow/ColorPickerWindow.cpp": 6,
    "Apps/Editor/Source/DayCycle/DayCycleProfile/DayCycleProfileInspector.cpp": 3,
    "Apps/Editor/Source/Docking/FloatingFrameHost.cpp": 1,
-   "Apps/Editor/Source/Editor/Hierarchy/HierarchyLayerControls.cpp": 2,
    "Apps/Editor/Source/Editor/Hierarchy/HierarchyRowEye.cpp": 1,
    "Apps/Editor/Source/Editor/Materials/ShaderCompileProgressOverlay.cpp": 1,
    "Apps/Editor/Source/Editor/Registries/StatusBarItemRegistry.cpp": 1,

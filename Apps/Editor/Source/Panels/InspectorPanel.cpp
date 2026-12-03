@@ -548,6 +548,7 @@ constexpr uint32_t kCmdInspectorRestoreLastSettings = 0x5243;
 constexpr uint32_t kCmdInspectorResetComponentValues = 0x5244;
 constexpr uint32_t kCmdInspectorRestoreSavedSettingsBase = 0x5260;
 constexpr uint32_t kCmdInspectorRestoreSavedSettingsMax = 16;
+constexpr uint32_t kCmdInspectorSectionAction = 0x5245;
 constexpr uint32_t kCmdInspectorOverrideMenuBase = 0x5280;
 constexpr uint32_t kCmdInspectorOverrideMenuMax = 16;
 // The override entries lead the component header menu, before Copy (-3), with a separator after them.
@@ -4185,7 +4186,7 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
 
         sectionRaw->SetInactive(!m_PresentedEntityActive);
 
-        sectionRaw->SetOnHeaderContextMenu([this, typeId, title](float x, float y)
+        sectionRaw->SetOnHeaderContextMenu([this, typeId, title, sectionRaw](float x, float y)
                                            {
                                                if (!m_Window)
                                                    return;
@@ -4207,6 +4208,12 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
                                                                                             if (!m_World || !m_Entity.IsValid() || !m_World->IsValid(m_Entity))
                                                                                                 return;
 
+                                                                                            if (cmd == kCmdInspectorSectionAction)
+                                                                                            {
+                                                                                                if (auto action = m_ContextSectionAction)
+                                                                                                    action();
+                                                                                                return;
+                                                                                            }
                                                                                             if (RunOverrideMenuCommand(cmd))
                                                                                                 return;
 
@@ -4616,6 +4623,9 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
                                                m_ContextMenu->Clear();
                                                ContextMenuBuilder builder;
                                                m_ContextSavedSettingsMenuIndices.clear();
+                                               m_ContextSectionAction = sectionRaw->GetMenuAction();
+                                               if (m_ContextSectionAction)
+                                                   builder.AddItem(sectionRaw->GetMenuActionLabel(), kCmdInspectorSectionAction, MenuItemFlag_None, 2);
                                                AddOverrideMenuEntries(builder, typeId);
 
                                                // Component settings snapshots + copy/paste (skip the pseudo material section, which isn't a real component).

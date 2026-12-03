@@ -226,7 +226,10 @@ void TemporalAANode::DeclareForView(ViewDeclare& d)
     // resolve (another AA mode, a letterbox, an input missing) advances that P without writing the
     // history, so the history state is dropped: the next resolve starts it from scratch.
     if (!DeclareResolve(d))
+    {
         m_ViewHistory.Erase(static_cast<uint32_t>(d.View.id));
+        m_DeviceUpscale.Forget(static_cast<uint32_t>(d.View.id));
+    }
 }
 
 bool TemporalAANode::DeclareResolve(ViewDeclare& d)
@@ -316,6 +319,10 @@ bool TemporalAANode::DeclareResolve(ViewDeclare& d)
     const bool prevCameraValid = state->PrevValid && state->PrevFrameStamp == vh.LastWrittenFrame;
     const uint32_t parity = static_cast<uint32_t>(vh.HistoryFrame & 1ull);
 
+    if (taau && DeclareDeviceUpscale(d, *state, input, w, h, outW, outH))
+        return true;
+    m_DeviceUpscale.Forget(static_cast<uint32_t>(d.View.id));
+
     // ── Resources ──────────────────────────────────────────────────────────
     const std::string base = "TAA.View" + std::to_string(static_cast<uint32_t>(d.View.id));
 
@@ -337,9 +344,10 @@ bool TemporalAANode::DeclareResolve(ViewDeclare& d)
     bool historyReadFresh = false;
     const RenderGraph::RGTexture historyRead =
         d.Frame.ImportPersistentTexture(readName.c_str(), historyDesc, &historyReadFresh);
+    // A frame the device upscaled wrote none of these textures.
     const bool historyValid =
         ComputeHistoryValid(prevWrittenFrame, frameIndex, prevOutWidth, prevOutHeight, outW, outH,
-                            prevCameraValid, historyReadFresh);
+                            prevCameraValid, historyReadFresh || vh.DeviceUpscaled);
     if (!historyWrite.IsValid() || !historyRead.IsValid())
         return false;
 
@@ -465,6 +473,7 @@ bool TemporalAANode::DeclareResolve(ViewDeclare& d)
     next.Content = content;
     next.RenderWidth = w;
     next.RenderHeight = h;
+    next.DeviceUpscaled = false;
     struct ResolveOutcome
     {
         bool Dispatched = false;
@@ -581,6 +590,79 @@ bool TemporalAANode::DeclareResolve(ViewDeclare& d)
         m_DepthUpsample.Declare(d.Frame, d.ViewDepth, d.ViewOutputDepth, outW, outH,
                                 d.PassName("TAAUDepthUpsample"));
     }
+    return true;
+}
+
+bool TemporalAANode::DeclareDeviceUpscale(ViewDeclare& d, const ViewRegistry::ViewAntiAliasing& state,
+                                          RenderGraph::RGTexture input, uint32_t renderWidth,
+                                          uint32_t renderHeight, uint32_t outWidth, uint32_t outHeight)
+{
+    const uint32_t viewId = static_cast<uint32_t>(d.View.id);
+    ViewHistory& vh = m_ViewHistory.GetOrInsert(viewId);
+    const uint64_t frameIndex = d.Frame.FrameIndex();
+    const bool prevCameraValid = state.PrevValid && state.PrevFrameStamp == vh.LastWrittenFrame;
+    // The upscaler's history counts only after a frame it upscaled.
+    const bool historyValid = ComputeHistoryValid(vh.LastWrittenFrame, frameIndex, vh.OutWidth, vh.OutHeight,
+                                                  outWidth, outHeight, prevCameraValid, !vh.DeviceUpscaled);
+
+    const std::string outputName = "TAA.View" + std::to_string(viewId) + ".Output";
+    TextureDesc outDesc{};
+    outDesc.width = outWidth;
+    outDesc.height = outHeight;
+    outDesc.mipLevels = 1;
+    outDesc.arrayLayers = 1;
+    outDesc.sampleCount = 1;
+    outDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    outDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
+    outDesc.persistent = true;
+    outDesc.debugName = "TAA.Output";
+    const RenderGraph::RGTexture outColor = d.Frame.ImportPersistentTexture(outputName.c_str(), outDesc);
+    const RenderGraph::RGTexture motion = m_MotionVectors.Declare(d);
+    const PipelineBufferBindingRG exposure = ResolveViewExposureHistory(d);
+    if (!outColor.IsValid() || !motion.IsValid() || !exposure.IsValid())
+        return false;
+
+    const auto* viewDesc = d.Services.Views().FindViewDesc(d.View.id);
+    const uint64_t worldId = viewDesc != nullptr ? viewDesc->worldId : 0u;
+    const bool hasMovers = ViewMotionVectors::ViewHasMovers(d.Services, d.View.id, worldId);
+    const ViewContentStamp content = ViewContentStamp::Capture(d.Services, worldId);
+
+    Pipeline::DeviceTemporalUpscale::Inputs inputs{};
+    inputs.Color = input;
+    inputs.Depth = d.ViewDepthResolved;
+    inputs.Motion = motion;
+    inputs.Output = outColor;
+    inputs.Exposure = exposure;
+    inputs.RenderWidth = renderWidth;
+    inputs.RenderHeight = renderHeight;
+    inputs.OutputWidth = outWidth;
+    inputs.OutputHeight = outHeight;
+    inputs.JitterX = state.JitterX;
+    inputs.JitterY = state.JitterY;
+    inputs.InvViewProj = GameEngine::Mathematics::Inverse(state.CurrCamera.viewProj);
+    inputs.PrevViewProj = state.PrevValid ? state.PrevCamera.viewProj : state.CurrCamera.viewProj;
+    inputs.HistoryValid = historyValid;
+    inputs.StationaryScene = historyValid && vh.RenderWidth == renderWidth && vh.RenderHeight == renderHeight &&
+        ViewContentStamp::ViewIsStill(vh.Content, content, state.PrevCamera, state.CurrCamera, hasMovers);
+    if (!m_DeviceUpscale.Declare(d, inputs))
+        return false;
+
+    d.MarkPreExposed(outColor);
+    d.PublishTexture(m_OutputKey, outColor);
+    // As the engine's TAAU resolve: later passes write the display-extent target, and the overlay
+    // passes depth-test against display-extent depth.
+    d.PublishTexture(Names::View::Resolve, d.ViewOutputColor);
+    m_DepthUpsample.Declare(d.Frame, d.ViewDepth, d.ViewOutputDepth, outWidth, outHeight,
+                            d.PassName("TAAUDepthUpsample"));
+
+    vh.HistoryFrame++;
+    vh.LastWrittenFrame = frameIndex;
+    vh.OutWidth = outWidth;
+    vh.OutHeight = outHeight;
+    vh.RenderWidth = renderWidth;
+    vh.RenderHeight = renderHeight;
+    vh.Content = content;
+    vh.DeviceUpscaled = true;
     return true;
 }
 

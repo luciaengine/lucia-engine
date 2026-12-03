@@ -5,6 +5,7 @@
 #include "BenchCommon.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bench {
@@ -67,14 +69,14 @@ std::string JsonEscape(const std::string& s)
     return out;
 }
 
-void WriteJson(const std::string& path, const std::vector<CaseResult>& results,
-               const std::vector<std::string>& frameworks, bool contaminated)
+bool WriteJson(const std::string& path, const std::vector<CaseResult>& results,
+               const std::vector<std::string>& frameworks, bool contaminated, const bench::BenchConfig& cfg)
 {
     std::ofstream f(path, std::ios::trunc);
     if (!f)
     {
         std::fprintf(stderr, "ERROR: cannot open %s for writing\n", path.c_str());
-        return;
+        return false;
     }
 
     char timeBuf[64] = {};
@@ -91,7 +93,10 @@ void WriteJson(const std::string& path, const std::vector<CaseResult>& results,
 
     f << "{\n  \"meta\": {\n";
     f << "    \"date\": \"" << timeBuf << "\",\n";
-    f << "    \"config\": \"Release (/O2, /arch:AVX2 for all frameworks)\",\n";
+    f << "    \"config\": \"" << GE_BENCH_CONFIG << "\",\n";
+    f << "    \"data_component_bytes\": " << sizeof(bench::DataComp) << ",\n";
+    f << "    \"churn_divisor\": " << cfg.ChurnDivisor << ",\n";
+    f << "    \"timed_frames\": " << cfg.IterateRuns << ",\n";
     f << "    \"cpu\": \"" << JsonEscape(cpu ? cpu : "unknown") << "\",\n";
     f << "    \"clock\": \"std::chrono::steady_clock\",\n";
     f << "    \"contaminated\": " << (contaminated ? "true" : "false") << ",\n";
@@ -102,7 +107,7 @@ void WriteJson(const std::string& path, const std::vector<CaseResult>& results,
         f << (i ? ", " : "") << '"' << frameworks[i] << '"';
     f << "],\n";
     f << "    \"methodology\": \"median of timed runs after warmups; structural cases 2 warmups + "
-         "5 runs, iteration cases 3 warmups + 9 runs; single-threaded documented idiom per "
+         "5 runs, iteration cases " << cfg.IterateWarmups << " warmups + " << cfg.IterateRuns << " runs; single-threaded documented idiom per "
          "framework; identical component layouts; rows with framework ours-extra are OUR "
          "differentiating features, not parity comparisons\"\n";
     f << "  },\n  \"results\": [\n";
@@ -115,12 +120,18 @@ void WriteJson(const std::string& path, const std::vector<CaseResult>& results,
         for (std::size_t s = 0; s < r.SamplesMs.size(); ++s)
             f << (s ? ", " : "") << r.SamplesMs[s];
         f << "]";
+        if (r.HealthChecksum)
+            f << ", \"health_checksum\": \"" << *r.HealthChecksum << "\"";
         if (!r.Note.empty())
             f << ", \"note\": \"" << JsonEscape(r.Note) << "\"";
         f << " }" << (i + 1 < results.size() ? "," : "") << "\n";
     }
     f << "  ]\n}\n";
+    f.close();
+    if (!f)
+        return false;
     std::printf("\nResults written to %s\n", path.c_str());
+    return true;
 }
 
 void PrintTables(const std::vector<CaseResult>& results, const std::vector<std::string>& frameworks,
@@ -215,6 +226,19 @@ int main(int argc, char** argv)
                 p = comma + 1;
             }
         }
+        else if (std::strcmp(argv[i], "--churn-only") == 0 && i + 1 < argc)
+        {
+            const std::string_view value = argv[++i];
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), cfg.ChurnDivisor);
+            if (error != std::errc{} || end != value.data() + value.size())
+            {
+                std::fprintf(stderr, "--churn-only takes a nonnegative integer divisor.\n");
+                return 1;
+            }
+            cfg.ChurnOnly = true;
+            cfg.IterateWarmups = 32;
+            cfg.IterateRuns = 128;
+        }
         else if (std::strcmp(argv[i], "--skip-gaia") == 0)
         {
             skipGaia = true;
@@ -227,7 +251,7 @@ int main(int argc, char** argv)
         {
             std::fprintf(stderr,
                          "Usage: %s [--json <path>] [--sizes n1,n2,...] [--skip-gaia] "
-                         "[--contaminated]\n",
+                         "[--contaminated] [--churn-only divisor]\n",
                          argv[0]);
             return 1;
         }
@@ -260,6 +284,17 @@ int main(int argc, char** argv)
     }
 
     PrintTables(all, frameworks, cfg.Sizes);
-    WriteJson(jsonPath, all, frameworks, contaminated);
-    return 0;
+    std::map<std::size_t, std::uint64_t> checksums;
+    for (const auto& result : all)
+    {
+        if (!result.HealthChecksum)
+            continue;
+        auto [entry, inserted] = checksums.emplace(result.N, *result.HealthChecksum);
+        if (!inserted && entry->second != *result.HealthChecksum)
+        {
+            std::fprintf(stderr, "Gameplay health differs for %s at %zu entities.\n", result.Framework.c_str(), result.N);
+            return 1;
+        }
+    }
+    return WriteJson(jsonPath, all, frameworks, contaminated, cfg) ? 0 : 1;
 }
