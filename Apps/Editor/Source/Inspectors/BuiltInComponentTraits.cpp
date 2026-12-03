@@ -4,6 +4,7 @@
 #include "Components/GameplayTags.h"
 #include "Components/Navigation/NavigationSource.h"
 #include "Components/Rendering/DDGIVolume.h"
+#include "Components/Rendering/DecalProjector.h"
 #include "Components/SpatialGridMover.h"
 #include "ECS/ECS.h"
 #include "Editor/Entities/EditorComponentTraits.h"
@@ -48,6 +49,13 @@ constexpr std::array kDataOnlyComponentTraits = {
     DataOnlyComponentTraits{
         .TypeId = ECS::GetComponentTypeId<Components::AnimatedSprite2D>(),
         .HierarchyRowClass = "hierarchy-entity-animated-sprite",
+    },
+    DataOnlyComponentTraits{
+        .TypeId = ECS::GetComponentTypeId<Components::DecalProjector>(),
+        .DisplayName = "Decal Projector",
+        .InspectorCategory = "Rendering",
+        .InspectorIconClass = "inspector-section-icon-decal-projector",
+        .HierarchyRowClass = "hierarchy-entity-decal-projector",
     },
     // Both classes resolve to the same icon in views.css, so the inspector section and the hierarchy row agree.
     DataOnlyComponentTraits{
