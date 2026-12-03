@@ -11492,7 +11492,8 @@ void SettingsPanel::CreateTagsSettingsContent()
         const uint32_t swatchArgb = TagHexToArgb(bgColor);
         InspectorUI::StyleColorSwatch(swatch.get(), swatchArgb);
 
-        swatch->RegisterEventHandler(kEventMouseDown, [this, tagIndex, hasProject](UIEvent& e) {
+        const auto chip = MakeWeakRef(swatch.get());
+        swatch->RegisterEventHandler(kEventMouseDown, [this, tagIndex, hasProject, chip, swatchArgb](UIEvent& e) {
             if (e.Button != 0 || !hasProject) return;
             std::vector<EditorTagDefinition> current = EditorTags::Load();
             if (tagIndex >= current.size()) return;
@@ -11513,7 +11514,8 @@ void SettingsPanel::CreateTagsSettingsContent()
                         }
                     });
                 },
-                []() {});
+                [chip, swatchArgb] { InspectorUI::StyleColorSwatch(chip.Get(), swatchArgb); },
+                [chip](uint32_t color) { InspectorUI::StyleColorSwatch(chip.Get(), color); });
             e.Stop();
         });
         row->AddChild(std::move(swatch));

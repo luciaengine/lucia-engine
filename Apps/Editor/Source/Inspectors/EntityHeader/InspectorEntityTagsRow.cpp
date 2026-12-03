@@ -100,9 +100,8 @@ void InspectorPanel::AddEntityTagLabel(const std::string& name)
     auto label = std::make_unique<Label>();
     label->AddClass("gameplay-tag-pill");
     label->AddClass("inspector-entity-tag-action");
-    const auto& styles = GameplayTagStyles::All();
-    if (auto it = styles.find(name); it != styles.end())
-        it->second.Apply(*label, false);
+    if (auto appearance = GameplayTagStyles::Find(name))
+        appearance->Apply(*label, false);
     if (!name.empty() && !label->HasClass("component-tag-with-icon"))
     {
         label->AddClass("component-tag-with-icon");

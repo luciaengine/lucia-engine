@@ -98,6 +98,16 @@ TEST_F(RenderSortingEditorTests, TagAppearancePersistsByProjectAndResetPreserves
     const auto& restored = GameplayTagStyles::All().at("Team.Blue");
     EXPECT_EQ(restored.Color, style.Color);
     EXPECT_EQ(restored.Icon, style.Icon);
+    const auto previewRevision = GameplayTagStyles::Revision();
+    GameplayTagStyles::PreviewColor("Team.Blue", 0xFF112233u);
+    EXPECT_GT(GameplayTagStyles::Revision(), previewRevision);
+    ASSERT_TRUE(GameplayTagStyles::Find("Team.Blue"));
+    EXPECT_EQ(GameplayTagStyles::Find("Team.Blue")->Color, 0xFF112233u);
+    EXPECT_EQ(GameplayTagStyles::Find("Team.Blue")->Icon, style.Icon);
+    EXPECT_EQ(GameplayTagStyles::All().at("Team.Blue").Color, style.Color);
+    GameplayTagStyles::PreviewColor("Team.Blue", std::nullopt);
+    EXPECT_EQ(GameplayTagStyles::Find("Team.Blue")->Color, style.Color);
+
     EXPECT_EQ(GameplayTagStyles::All().at("Unit.Scout").Color, 0xFFAABBCCu);
     EXPECT_FALSE(GameplayTagStyles::Save("invalid name", style));
     ASSERT_TRUE(GameplayTagStyles::Save("Team.Blue", {}));

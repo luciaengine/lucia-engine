@@ -16,6 +16,7 @@ constexpr std::string_view kSettingsPrefix = "componentTagAppearance.";
 std::filesystem::path loadedProject;
 std::map<std::string, GameplayTagAppearance> styles;
 uint64_t revision = 0;
+std::map<std::string, uint32_t> previewColors;
 
 void ReadStyles(const Editor::SettingsStore& store)
 {
@@ -42,6 +43,7 @@ const std::map<std::string, GameplayTagAppearance>& GameplayTagStyles::All()
     if (loadedProject != project)
     {
         loadedProject = project;
+        previewColors.clear();
         styles.clear();
         if (!project.empty())
         {
@@ -58,6 +60,36 @@ uint64_t GameplayTagStyles::Revision()
 {
     All();
     return revision;
+}
+
+std::optional<GameplayTagAppearance> GameplayTagStyles::Find(const std::string& name)
+{
+    const auto& saved = All();
+    auto style = saved.find(name);
+    if (auto preview = previewColors.find(name); preview != previewColors.end())
+    {
+        auto appearance = style == saved.end() ? GameplayTagAppearance{} : style->second;
+        appearance.Color = preview->second;
+        return appearance;
+    }
+    if (style != saved.end())
+        return style->second;
+    return std::nullopt;
+}
+
+void GameplayTagStyles::PreviewColor(const std::string& name, std::optional<uint32_t> color)
+{
+    All();
+    if (color)
+    {
+        auto [it, inserted] = previewColors.try_emplace(name, *color);
+        if (!inserted && it->second == *color)
+            return;
+        it->second = *color;
+        ++revision;
+    }
+    else if (previewColors.erase(name))
+        ++revision;
 }
 
 bool GameplayTagStyles::Save(const std::string& name, const GameplayTagAppearance& appearance)
