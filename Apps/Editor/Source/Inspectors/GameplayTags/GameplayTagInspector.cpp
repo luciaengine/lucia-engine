@@ -5,8 +5,7 @@
 #include "InspectorRegistry.h"
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
-#include "UI/ControlLayoutLoader.h"
-#include "UI/Controls/Button.h"
+#include "UI/InspectorSection.h"
 #include "UI/Controls/SearchDialog.h"
 #include "UI/UIManager.h"
 
@@ -54,7 +53,7 @@ class GameplayTagSearch final : public ISearchProvider
         std::ranges::sort(m_Names);
     }
 
-    std::string GetPlaceholderText() const override { return "Find or create a tag"; }
+    std::string GetPlaceholderText() const override { return "Find a tag to add or remove"; }
     void CancelSearch() override {}
 
     void BeginSearch(const std::string& query, ResultSink sink) override
@@ -62,11 +61,15 @@ class GameplayTagSearch final : public ISearchProvider
         std::vector<SearchResultItem> items;
         for (const auto& name : m_Names)
         {
-            if (name.find(query) != name.npos && CanAdd(m_Current, name))
-                items.push_back({HashStringId(name), name});
+            if (name.find(query) == name.npos)
+                continue;
+            if (CanAdd(m_Current, name))
+                items.push_back({HashStringId("+" + name), name, "Add tag"});
+            if (std::ranges::any_of(m_Current, [&](const GameplayTags& tags) { return tags.Contains(name, true); }))
+                items.push_back({HashStringId("-" + name), name, "Remove tag", {}, {}, true});
         }
         if (!std::ranges::binary_search(m_Names, query) && CanAdd(m_Current, query))
-            items.push_back({HashStringId(query), query, "Create tag"});
+            items.push_back({HashStringId("+" + query), query, "Create tag"});
         sink(std::move(items), true);
     }
 
@@ -76,7 +79,7 @@ class GameplayTagSearch final : public ISearchProvider
 };
 
 void OpenTagPicker(UIElement& source, ECS::World& world, const std::vector<ECS::EntityHandle>& entities,
-                   std::function<void(std::string)> choose)
+                   std::function<void(std::string, bool)> choose)
 {
     auto* manager = source.GetOwnerManager();
     auto* root = manager ? manager->GetRootElement() : nullptr;
@@ -90,10 +93,10 @@ void OpenTagPicker(UIElement& source, ECS::World& world, const std::vector<ECS::
     auto* picker = dialog.get();
     picker->SetProvider(provider.get());
     picker->SetOnResult([root, picker, provider, anchor = UIElement::MakeWeakRef(&source), choose](const SearchResultItem& item) {
-        root->PostSafeAction([root, picker, anchor, choose, name = item.Label] {
+        root->PostSafeAction([root, picker, anchor, choose, name = item.Label, remove = item.UserData.has_value()] {
             root->RemoveChild(picker);
             if (anchor.Get())
-                choose(name);
+                choose(name, remove);
         });
     });
     picker->SetOnCancel([root, picker] {
@@ -109,7 +112,7 @@ void OpenTagPicker(UIElement& source, ECS::World& world, const std::vector<ECS::
 void BuildTagInspector(const InspectorContext& ctx)
 {
     using namespace InspectorDrag;
-    if (!ctx.World || !ctx.Parent)
+    if (!ctx.World || !ctx.Parent || !ctx.Section)
         return;
     const auto* tags = ctx.World->GetComponent<GameplayTags>(ctx.Entity);
     if (!tags)
@@ -129,44 +132,42 @@ void BuildTagInspector(const InspectorContext& ctx)
         for (auto name : Split(FixedStringView(value.Names), ' '))
             if (std::ranges::find(names, name) == names.end())
                 names.emplace_back(name);
+    if (names.empty())
+        ctx.Section->EnsureHasPlaceholderIfEmpty("No tags");
     for (const auto& name : names)
     {
         auto* row = InspectorUI::AddRow(ctx.Parent);
         InspectorUI::AddLabel(row, name);
-        auto button = std::make_unique<Button>();
-        button->SetText("Remove");
-        button->SetTooltip("Remove " + name);
-        button->SetOnClick([name, remove, resolveWorld, refresh = ctx.RequestInspectorRefresh](UIEvent&) {
-            if (!resolveWorld())
-                return;
-            remove(name);
-            if (refresh)
-                refresh();
-        });
-        InspectorUI::AddFieldContainer(row)->AddChild(std::move(button));
     }
 
     auto add = MakeComponentInteractiveHandlers<GameplayTags, std::string>(
         ctx.World, ctx.Entity, ctx.ChangeNotifications, ctx.Undo, "Add Gameplay Tag",
         [](GameplayTags& value, const std::string& name) { value.TryAdd(name); }, extras, ctx.GetWorld).second;
-    auto choose = [add, resolveWorld, entities, refresh = ctx.RequestInspectorRefresh](std::string name) {
+    auto choose = [add, remove, resolveWorld, entities, refresh = ctx.RequestInspectorRefresh](std::string name, bool removing) {
         const auto* world = resolveWorld();
-        if (!world || !CanAdd(ReadSelection(*world, entities), name))
+        if (!world)
             return;
-        add(std::move(name));
+        const auto selection = ReadSelection(*world, entities);
+        if (removing)
+        {
+            if (!std::ranges::any_of(selection, [&](const GameplayTags& tags) { return tags.Contains(name, true); }))
+                return;
+            remove(name);
+        }
+        else
+        {
+            if (!CanAdd(selection, name))
+                return;
+            add(name);
+        }
         if (refresh)
             refresh();
     };
-    constexpr std::string_view kAddButtonId = "AddGameplayTag";
-    auto layout = Editor::ControlLayoutLoader::Load("UI/inspectors/GameplayTags/GameplayTags.uxml", {&kAddButtonId, 1});
-    auto* button = layout ? layout->FindById<Button>(HashStringId(kAddButtonId)).Get() : nullptr;
-    if (!button)
-        return;
-    button->SetOnClick([resolveWorld, entities, choose](UIEvent& event) {
-        if (auto* world = resolveWorld())
-            OpenTagPicker(*event.CurrentTarget, *world, entities, choose);
+    ctx.Section->SetMenuAction("Manage Tags…", [resolveWorld, entities, choose, anchor = UIElement::MakeWeakRef(ctx.Section)] {
+        auto* world = resolveWorld();
+        if (auto* section = anchor.Get(); world && section)
+            OpenTagPicker(*section, *world, entities, choose);
     });
-    ctx.Parent->AddChild(std::move(layout));
 }
 }
 

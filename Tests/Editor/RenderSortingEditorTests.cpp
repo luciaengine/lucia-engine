@@ -1,3 +1,5 @@
+#include "Components/GameplayTags.h"
+#include "UI/Controls/Label.h"
 #include <gtest/gtest.h>
 
 #include "Components/Rendering/MeshRenderer.h"
@@ -126,6 +128,33 @@ Picker* FindChildWithClass(UIElement& row, const char* className)
         if (child->HasClass(className))
             return dynamic_cast<Picker*>(child.get());
     return nullptr;
+}
+
+TEST_F(RenderSortingEditorTests, HierarchyTagsFollowTheDisplayToggleAndComponentEdits)
+{
+    const auto entity = Mesh();
+    World.AddComponentImmediate(entity, Components::GameplayTags{"Damage.Fire"});
+    UIElement row;
+    HierarchyLayerControls controls;
+    const auto bind = [&] {
+        controls.Present(World, entity, row, 350.0f, {}, &Undo, nullptr);
+        auto* label = FindChildWithClass<Label>(row, "hierarchy-gameplay-tags");
+        return label && row.HasClass("has-gameplay-tags") ? label->GetText() : std::string{};
+    };
+    EXPECT_EQ(bind(), "");
+    ASSERT_TRUE(controls.HandleCommand(HierarchyCommandIds::kCmdShowTags));
+    EXPECT_EQ(bind(), "Damage.Fire");
+    controls.NeedsRefresh(World);
+    EXPECT_FALSE(controls.NeedsRefresh(World));
+    World.AddComponentImmediate(entity, Components::GameplayTags{"State.Stunned Damage.Ice"});
+    EXPECT_TRUE(controls.NeedsRefresh(World));
+    EXPECT_EQ(bind(), "State.Stunned Damage.Ice");
+    World.RemoveComponentImmediate<Components::GameplayTags>(entity);
+    EXPECT_TRUE(controls.NeedsRefresh(World));
+    EXPECT_EQ(bind(), "");
+    ASSERT_TRUE(controls.HandleCommand(HierarchyCommandIds::kCmdShowTags));
+    World.AddComponentImmediate(entity, Components::GameplayTags{"Damage.Fire"});
+    EXPECT_EQ(bind(), "");
 }
 
 // The Hierarchy row's sorting layer picker: a pooled row picks for the entity it shows now, by

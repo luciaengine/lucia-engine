@@ -37,7 +37,7 @@ class HierarchyLayerControls
                  TargetsResolver targets, UndoRedoService* undo, EditorChangeNotifications* notifications);
     /// Hides the pickers of a pooled row that shows no entity.
     void Hide(UIElement& row);
-    /// Adds the Show Render Layer and Show Sorting Layer entries to the Hierarchy Options menu.
+    /// Adds the layer and tag visibility entries to the Hierarchy Options menu.
     void BuildMenu(ContextMenuBuilder& builder) const;
     /// True when `command` was one of the BuildMenu entries; the rows then need a rebind.
     bool HandleCommand(uint32_t command);
@@ -56,6 +56,9 @@ class HierarchyLayerControls
     uint64 m_SortingLayersRevision = 0;
     bool m_ShowRenderLayer = false;
     bool m_ShowSortingLayer = false;
+    bool m_ShowTags = false;
+    ECS::ChangeGate m_TagChanges;
+    std::size_t m_TagStructureVersion = 0;
 };
 
 } // namespace GameEngine::Editor

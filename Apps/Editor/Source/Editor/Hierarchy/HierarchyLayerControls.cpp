@@ -1,5 +1,6 @@
 #include "Editor/Hierarchy/HierarchyLayerControls.h"
 
+#include "Components/GameplayTags.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/RenderSorting.h"
 #include "ECS/ECSTemplates.h"
@@ -13,6 +14,7 @@
 #include "Rendering/RenderLayersScriptApi.h"
 #include "Rendering/Sorting/RenderSortingEditor.h"
 #include "UI/Controls/Dropdown.h"
+#include "UI/Controls/Label.h"
 #include "UI/EditorIcons.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/UIElement.h"
@@ -29,6 +31,7 @@ namespace GameEngine::Editor
 {
 namespace
 {
+constexpr const char* kTagClass = "hierarchy-gameplay-tags";
 constexpr const char* kRenderLayerClass = "hierarchy-render-layer-dropdown";
 constexpr const char* kSortingLayerClass = "hierarchy-sorting-layer-dropdown";
 // Below this panel width both pickers take their short form, so the name keeps usable room.
@@ -157,6 +160,28 @@ void SetClass(UIElement& element, const char* name, bool enabled)
         element.RemoveClass(name);
 }
 
+void PresentTags(UIElement& row, const Components::GameplayTags* tags)
+{
+    const auto names = tags ? FixedStringView(tags->Names) : std::string_view{};
+    auto* label = FindPicker<Label>(row, kTagClass);
+    if (!label && !names.empty())
+    {
+        auto child = std::make_unique<Label>();
+        child->AddClass(kTagClass);
+        label = child.get();
+        row.AddChild(std::move(child));
+    }
+    if (!label)
+        return;
+    if (label->GetText() != names)
+    {
+        label->SetText(std::string(names));
+        label->SetTooltip(std::string(names));
+    }
+    SetClass(row, "has-gameplay-tags", !names.empty());
+    UI::Layout::SetElementHidden(*label, names.empty());
+}
+
 template <typename Value>
 bool ParseValue(const std::string& text, Value& out)
 {
@@ -174,6 +199,8 @@ void HierarchyLayerControls::Present(ECS::World& world, ECS::EntityHandle entity
                                      float panelWidth, TargetsResolver targets, UndoRedoService* undo,
                                      EditorChangeNotifications* notifications)
 {
+    if (m_ShowTags || row.HasClass("has-gameplay-tags"))
+        PresentTags(row, m_ShowTags ? world.GetComponent<Components::GameplayTags>(entity) : nullptr);
     const auto* renderer = world.GetComponent<Components::MeshRenderer>(entity);
     const bool showRenderLayer = m_ShowRenderLayer && renderer;
     const bool showSortingLayer = m_ShowSortingLayer && SupportsRenderSorting(world, entity);
@@ -222,6 +249,8 @@ void HierarchyLayerControls::Present(ECS::World& world, ECS::EntityHandle entity
 
 void HierarchyLayerControls::Hide(UIElement& row)
 {
+    if (row.HasClass("has-gameplay-tags"))
+        PresentTags(row, nullptr);
     row.RemoveClass("has-render-layer");
     row.RemoveClass("has-sorting-layer");
     row.RemoveClass("render-layer-narrow");
@@ -234,6 +263,8 @@ void HierarchyLayerControls::BuildMenu(ContextMenuBuilder& builder) const
 {
     builder.AddItem("Hierarchy Options/Show Render Layer", HierarchyCommandIds::kCmdShowRenderLayer,
                     m_ShowRenderLayer ? MenuItemFlag_Checked : MenuItemFlag_None, 70, EditorIcons::kEye);
+    builder.AddItem("Hierarchy Options/Show Tags", HierarchyCommandIds::kCmdShowTags,
+                    m_ShowTags ? MenuItemFlag_Checked : MenuItemFlag_None, 72, EditorIcons::kEye);
     builder.AddItem("Hierarchy Options/Show Sorting Layer", HierarchyCommandIds::kCmdShowSortingLayer,
                     m_ShowSortingLayer ? MenuItemFlag_Checked : MenuItemFlag_None, 71, EditorIcons::kEye);
 }
@@ -242,6 +273,8 @@ bool HierarchyLayerControls::HandleCommand(uint32_t command)
 {
     if (command == HierarchyCommandIds::kCmdShowRenderLayer)
         m_ShowRenderLayer = !m_ShowRenderLayer;
+    else if (command == HierarchyCommandIds::kCmdShowTags)
+        m_ShowTags = !m_ShowTags;
     else if (command == HierarchyCommandIds::kCmdShowSortingLayer)
         m_ShowSortingLayer = !m_ShowSortingLayer;
     else
@@ -272,7 +305,21 @@ bool HierarchyLayerControls::NeedsRefresh(ECS::World& world)
     m_SortingChanges.LastRunVersion = entryVersion;
     const bool namesChanged = m_RefreshedNamesRevision != m_NamesRevision;
     m_RefreshedNamesRevision = m_NamesRevision;
-    return (changed && m_ShowSortingLayer) || (namesChanged && m_ShowRenderLayer);
+    bool tagsChanged = false;
+    if (m_ShowTags)
+    {
+        const auto structure = world.GetStructureVersionIgnoringEntityActivity();
+        tagsChanged = otherWorld || m_TagStructureVersion != structure;
+        if (!tagsChanged && entryVersion != m_TagChanges.LastRunVersion)
+        {
+            auto query = world.Query<ECS::Read<Components::GameplayTags>>();
+            query.IncludeDisabled().Changed<Components::GameplayTags>(m_TagChanges).BatchEach(
+                [&tagsChanged](const Components::GameplayTags*, std::size_t) { tagsChanged = true; });
+        }
+        m_TagStructureVersion = structure;
+        m_TagChanges.LastRunVersion = entryVersion;
+    }
+    return tagsChanged || (changed && m_ShowSortingLayer) || (namesChanged && m_ShowRenderLayer);
 }
 
 } // namespace GameEngine::Editor
