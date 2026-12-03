@@ -1,0 +1,22 @@
+---
+title: ECS projectile storage measurements
+description: Terrain FPS simulation measurements behind the decision to keep archetype storage.
+---
+
+# ECS projectile storage measurements
+
+Keep archetype storage for Terrain FPS projectiles. An experimental implementation placed the projectile lifetime in 64-slot pages and exposed it through the existing ECS queries. Adding or removing a component still moved the entity between archetypes. The integrated experiment gave no simulation tick speedup on the M1 Max.
+
+## Terrain FPS simulation
+
+On December 3, 2026, the Apple M1 Max ran ten pairs of fresh Release processes under an exclusive timing reservation. Each pair used the same executable and alternated which storage policy ran first. The driver verified the live projectile column on the first shot. Each process loaded the 29-entity Terrain FPS scene and ran the project's projectile launcher for 3,600 fixed 60 Hz ticks.
+
+| Simulation tick statistic | Archetypes | Paged projectile |
+| --- | ---: | ---: |
+| Median of process p50s | 21.188 µs | 21.396 µs |
+| Median of process p99s | 31.480 µs | 31.938 µs |
+| Range of process p99s | 31.333–42.958 µs | 31.875–32.625 µs |
+
+Paged storage had a higher p99 in eight of ten pairs. The median paired increase was 0.500 µs. Both policies fired 135 projectiles, peaked at 23 live projectiles and ended with zero projectiles and 18 physics bodies. Projectile lifetimes and all 48,600 sampled body positions produced identical checksums across the 20 processes.
+
+Timing included the launcher, deferred command playback, transform hierarchy, Jolt body initialization, physics stepping and transform writeback. It excluded setup, checksum collection, rendering, window input and first-person movement. The headless loader skipped 18 crate material references and two HUD references in both arms. These timings describe simulation work on this scene. They do not measure displayed frame rate.
