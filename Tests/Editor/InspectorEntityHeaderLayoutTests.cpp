@@ -4,6 +4,7 @@
 #include "UI/Controls/Label.h"
 #include "UI/Parsers/XMLParser.h"
 #include "UI/Registration/ElementRegistration.h"
+#include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
 
 #include <memory>
