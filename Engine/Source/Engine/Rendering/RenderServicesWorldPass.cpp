@@ -2518,7 +2518,11 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
         !flipViewportY && !letterbox.active && GetGPUScene() && scope != WorldPassDrawScope::TransmissiveOnly &&
         sliceCascadeIndex == GPUDrawStreamBuilder::kCascadeIndexNone)
     {
-        if (!isRecover && targets.HasMeshletOccluderDepth && !vfr.MeshletReplay)
+        if (!isRecover && !targets.HasMeshletOccluderDepth)
+        {
+            if (auto* history = GetFeature<StaticMeshletHistory>()) history->SkipView(viewId);
+        }
+        else if (!isRecover && !vfr.MeshletReplay)
         {
             vfr.MeshletReplay = EnsureFeature<StaticMeshletHistory>().Begin(frame, viewId,
                 m_ViewRegistry.ResolveCameraData(viewId), viewportW, viewportH,

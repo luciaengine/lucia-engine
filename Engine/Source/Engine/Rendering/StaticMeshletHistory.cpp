@@ -67,16 +67,34 @@ TemporalMeshletFrame* StaticMeshletHistory::Begin(RG::RGFrame& frame, ViewId vie
     if (++m_Epoch == 0)
         ++m_Epoch;
     state->CurrentEpoch = m_Epoch;
-    previous = {camera, frame.FrameIndex(), geometryRevision, releasedSlots, width, height, m_Epoch};
+    previous = {camera, frame.FrameIndex(), geometryRevision, releasedSlots, width, height, m_Epoch, previous.Counters};
     return state;
+}
+
+void StaticMeshletHistory::PublishCounters() const
+{
+    std::array<uint64_t, kCounters.size()> totals{};
+    for (const auto& entry : m_Views)
+        for (size_t counter = 0; counter < totals.size(); ++counter)
+            totals[counter] += entry.second.Counters[counter];
+    for (size_t counter = 0; counter < totals.size(); ++counter)
+        Debug::DebugMetrics::Get().PushSample(kCounters[counter], static_cast<float>(totals[counter]));
+}
+
+void StaticMeshletHistory::SkipView(ViewId view)
+{
+    if (m_Views.Erase(view))
+    {
+        m_Readback.DropPendings(view);
+        PublishCounters();
+    }
 }
 
 void StaticMeshletHistory::ReadStatistics(RG::RGFrame& frame, ViewId view, const TemporalMeshletFrame& state)
 {
-    std::array<uint32_t, kCounters.size()> counts{};
+    auto& counts = m_Views.GetOrInsert(view).Counters;
     if (m_Readback.ReadNewestInto(m_Device, view, counts.data(), sizeof(counts)))
-        for (size_t i = 0; i < counts.size(); ++i)
-            Debug::DebugMetrics::Get().PushSample(kCounters[i], static_cast<float>(counts[i]));
+        PublishCounters();
     const auto slot = m_Readback.BeginWrite(m_Device, frame, view);
     if (!slot.IsValid())
         return;
@@ -96,12 +114,13 @@ void StaticMeshletHistory::OnFrameStreamRetiredRG(RG::RGFrame& frame) { m_Readba
 void StaticMeshletHistory::OnViewReleased(ViewId view)
 {
     m_Readback.DestroyView(m_Device, view);
-    m_Views.Erase(view);
+    SkipView(view);
 }
 void StaticMeshletHistory::OnDeviceRebuilt(IDevice* device)
 {
     m_Readback.Destroy(device);
     m_Views.Clear();
+    PublishCounters();
     m_Device = device;
 }
 }
