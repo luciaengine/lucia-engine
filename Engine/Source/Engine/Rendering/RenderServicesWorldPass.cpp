@@ -269,6 +269,7 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
     const DrawCommand& command, uint32_t pipelineSetCount, RenderServices& services,
     const PassBindingContext& pass, Rendering::FrontFace winding, const RenderGraph::RGPrepareContext& context)
 {
+    GE_CPU_PROFILE_SCOPE("World.Prepare.ForwardDraw");
     const auto& meshRegistry = services.GetMeshGPURegistry();
     auto& variants = services.Materials().Variants();
     auto& binder = services.Materials().Binder();
@@ -281,6 +282,7 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
     Rendering::VertexAttributeFlags effectiveFlags = command.VertexFlags;
     if (command.Geometry.Mesh.IsValid())
     {
+        GE_CPU_PROFILE_SCOPE("World.Prepare.ForwardDraw.MeshBindings");
         meshEntry = meshRegistry.Find(command.Geometry.Mesh);
         if (!meshEntry || meshEntry->indexCount == 0)
             return std::nullopt;
@@ -298,6 +300,7 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
     const PipelineVariantCache::VariantServeUnit* served = nullptr;
     if (!pipeline.IsValid() && material)
     {
+        GE_CPU_PROFILE_SCOPE("World.Prepare.ForwardDraw.ColorVariant");
         const Rendering::MaterialKeyword contributorKeywords =
             ContributorColorKeywords(pass.PassKeywords, command.PassKeywords,
                                      meshEntry != nullptr);
@@ -1600,6 +1603,7 @@ class RenderServices::WorldPassPreparation
 
     bool Prepare()
     {
+        GE_CPU_PROFILE_SCOPE("World.Prepare");
         m_Data->Draws.clear();
         m_Data->PushConstants.clear();
         m_Data->IndexedReplayCandidates = 0;
@@ -2185,6 +2189,7 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
     const WorldPassTargetsRG& targets, MaterialKeyword passKeywords, WorldPassDrawScope scope,
     Rendering::GPUDrawStreamBuilder::SlicePhase phase, uint8_t sliceCascadeIndex)
 {
+    GE_CPU_PROFILE_SCOPE("World.Declare.Pass");
     if (!Spine().BindWorldGeometry(frame))
         return {};
 
