@@ -415,6 +415,60 @@ TEST(ShaderGraphCompilerTests, SampleTexture2DDefCarriesItsOwnOverloadsOnly)
     }
 }
 
+TEST(ShaderGraphCompilerTests, WaxWedgeKeepsMeshSpaceCoordinatesOnSaveAndReopen)
+{
+    const auto nodes = GetEngineGraphNodesRoot();
+    const auto graph = LoadGraphFile(nodes.parent_path() / "Examples" / "MeshField" / "Wax.glsl");
+    const auto library = SgNodeReflector::BuildIndex(nodes, {});
+    const auto compiled = SgGraphCompiler::Compile(graph.Document, library);
+    ASSERT_TRUE(compiled.Success) << (compiled.Errors.empty() ? "" : compiled.Errors.front().Message);
+    EXPECT_NE(compiled.Body.find("sIn.meshFieldPosition"), std::string::npos) << compiled.Body;
+    EXPECT_NE(compiled.Body.find("SG_MeshDistanceFieldThickness(metallicRoughnessMap"), std::string::npos);
+    EXPECT_NE(std::find(compiled.VariantDefines.begin(), compiled.VariantDefines.end(),
+                        "GE_MESH_FIELD_INPUTS"), compiled.VariantDefines.end());
+    const GameEngine::TestUtils::ScopedTempDir temp(GameEngine::TestUtils::MakeUniqueTempDirectory("wax-field"));
+    const auto saved = temp.Path() / "Wax.glsl";
+    ASSERT_TRUE(SaveCompiledGraphFile(saved, graph.Document, library));
+    const auto reopened = SgGraphCompiler::Compile(LoadGraphFile(saved).Document, library);
+    ASSERT_TRUE(reopened.Success);
+    EXPECT_EQ(reopened.Body, compiled.Body);
+}
+
+TEST(ShaderGraphCompilerTests, MeshFieldOutputsCompileAgainstTheStagedLibrary)
+{
+    const auto library = SgNodeReflector::BuildIndex(GetEngineGraphNodesRoot(), {});
+    struct Connection
+    {
+        const char* Node;
+        const char* Port;
+        const char* SurfacePort;
+    };
+    constexpr Connection connections[] = {
+        {"MeshDistanceField", "distanceValue", "Roughness"},
+        {"MeshDistanceField", "gradient", "Emissive"},
+        {"MeshDistanceField", "valid", "Opacity"},
+        {"MeshDistanceFieldOcclusion", "visibility", "AmbientOcclusion"},
+        {"MeshDistanceFieldThickness", "thickness", "Metallic"},
+    };
+    for (const Connection& connection : connections)
+    {
+        SCOPED_TRACE(connection.Port);
+        SgGraphDocument graph;
+        graph.Nodes.push_back({"query", connection.Node, 0.f, 0.f, {}});
+        graph.Nodes.push_back({"surface", "SurfaceOutput", 200.f, 0.f, {}});
+        graph.Edges.push_back({"query", connection.Port, "surface", connection.SurfacePort});
+        const auto result = SgGraphCompiler::Compile(graph, library);
+        ASSERT_TRUE(result.Success) << (result.Errors.empty() ? "" : result.Errors.front().Message);
+        if (std::string_view(connection.Port) == "visibility" || std::string_view(connection.Port) == "thickness")
+        {
+            EXPECT_NE(result.Body.find("sIn.meshFieldNormal"), std::string::npos);
+            EXPECT_NE(result.Body.find("sIn.meshFieldNormal, 0.25,"), std::string::npos) << result.Body;
+        }
+        EXPECT_NE(result.Body.find(std::string("SG_") + connection.Node + "(metallicRoughnessMap, vec3(-1.0), 1.0,"), std::string::npos)
+            << result.Body;
+    }
+}
+
 TEST(ShaderGraphCompilerTests, TerrainCaptureCompilesColorNormalAndCoverageFromWorldPosition)
 {
     SgGraphDocument doc;

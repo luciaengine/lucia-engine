@@ -132,6 +132,12 @@ layout(constant_id = 307) const uint GE_OWNER_MESH_ENCODING = 0u;
 // Equals vPosWS when the origin is inactive. Matches the vertex adapter's loc 15.
 layout(location = 15) GE_SURFACE_CENTROID in vec3 vPosRel;
 
+#if defined(GE_MESH_FIELD_INPUTS) && !defined(HAS_VERTEX_OUTPUT_MODIFIER) && !defined(GE_USER_PARTICLE_BUFFER) && !defined(HAS_UV6) && !defined(HAS_UV7)
+#define GE_MESH_FIELD_VARYINGS
+layout(location = 12) GE_SURFACE_CENTROID in vec3 vMeshFieldPosition;
+layout(location = 13) GE_SURFACE_CENTROID in vec3 vMeshFieldNormal;
+#endif
+
 #ifdef GE_USER_PARTICLE_BUFFER
 flat layout(location = 8) in vec4 vParticleAnimation;
 #if defined(GE_COMPAT_PROFILE)
@@ -142,6 +148,7 @@ flat layout(location = 11) in vec3 vParticleBasis2;
 #else
 flat layout(location = 9) in mat3 vParticleBasis;
 #endif
+
 flat layout(location = 12) in float vParticleColorScale;
 flat layout(location = 13) in float vParticleNearFade;
 #endif
@@ -801,6 +808,10 @@ void main()
 
     // Build SurfaceInput from varyings.
     SurfaceInput si = DefaultSurfaceInput();
+#ifdef GE_MESH_FIELD_VARYINGS
+    si.meshFieldPosition = vMeshFieldPosition;
+    si.meshFieldNormal = vMeshFieldNormal;
+#endif
 
 #if defined(HAS_UV0) || defined(HAS_VERTEX_OUTPUT_MODIFIER)
     si.uv0 = vUV0;
