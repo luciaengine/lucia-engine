@@ -1,4 +1,5 @@
 #include "AbiMainThread.h"
+#include "../Core/WorldResources.h"
 #include "Core/Engine.h"
 #include "ECS/Entity.h"
 #include "Gameplay/GameplayTagMessages.h"
@@ -62,7 +63,7 @@ extern "C" GE_API GE_Result GE_CDECL GE_GameplayTags_Publish(const char* name, u
     const ECS::EntityHandle entity = sender ? ECS::EntityHandle(sender) : ECS::EntityHandle{};
     if (!name || (sender && !world->IsValid(entity)))
         return GE_Result_InvalidArg;
-    return world->GetOrCreateResource<GameplayTagMessages>().Publish({name, length}, entity)
+    return GameplayTagMessages::ForWorld(*world).Publish({name, length}, entity)
         ? GE_Result_Ok : GE_Result_InvalidArg;
 }
 catch (...) { return GE_Result_Fail; }
@@ -76,9 +77,9 @@ extern "C" GE_API GE_Result GE_CDECL GE_GameplayTags_Subscribe(const char* name,
         return status;
     if (!name || !callback || !callback->Invoke || !callback->Ended || !callback->User)
         return GE_Result_InvalidArg;
-    auto& listeners = world->GetOrCreateResource<ManagedTagListeners>();
+    auto& listeners = ECS::WorldResources::GetOrCreate<ManagedTagListeners>(*world, [] { return std::make_shared<ManagedTagListeners>(); });
     const auto token = reinterpret_cast<uintptr_t>(callback->User);
-    auto& messages = world->GetOrCreateResource<GameplayTagMessages>();
+    auto& messages = GameplayTagMessages::ForWorld(*world);
     if (!messages.Registry().Register({name, length}) || ManagedTagListeners::Owners.Find(token))
         return GE_Result_InvalidArg;
     auto subscription = messages.Subscribe(

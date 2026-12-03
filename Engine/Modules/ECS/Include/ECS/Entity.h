@@ -29,6 +29,7 @@ namespace ECS {
 
 // Forward declarations
 class World;
+class WorldResources;
 class ArchetypeMatchCache;      // ECS/Archetype/ArchetypeMatchCache.h
 class ArchetypeMatchList;       // ECS/Archetype/ArchetypeMatchList.h
 class UnresolvedComponentStore; // ECS/UnresolvedComponentStore.h
@@ -442,6 +443,7 @@ private:
     // preserved for round-trip + re-apply (see GetUnresolvedComponents). unique_ptr keeps the
     // store definition out of this header.
     std::unique_ptr<UnresolvedComponentStore> m_UnresolvedComponents;
+    friend class WorldResources;
     std::unordered_map<std::type_index, std::shared_ptr<void>> m_Resources;
 
 public:
@@ -466,16 +468,6 @@ public:
     // editor re-applies them once the type registers. Lazily created; main-thread access only.
     UnresolvedComponentStore& GetUnresolvedComponents();
     const UnresolvedComponentStore* TryGetUnresolvedComponents() const { return m_UnresolvedComponents.get(); }
-
-    /// Main-thread runtime services owned by this world. Each type is constructed on first use.
-    template<typename T>
-    T& GetOrCreateResource()
-    {
-        auto& resource = m_Resources[typeid(T)];
-        if (!resource)
-            resource = std::make_shared<T>();
-        return *static_cast<T*>(resource.get());
-    }
 
     // Snapshot helpers
     //

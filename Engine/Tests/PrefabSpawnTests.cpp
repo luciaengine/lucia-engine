@@ -3,7 +3,7 @@
 
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
-#include "Components/GameplayTags.h"
+#include "Gameplay/GameplayTagMessages.h"
 #include "Components/Hierarchy.h"
 #include "Components/HierarchyQueries.h"
 #include "Components/Name.h"
@@ -138,6 +138,9 @@ TEST_F(PrefabSpawnTests, SavedGameplayTagsMatchAfterPlacementInAnotherWorld)
     ASSERT_TRUE(instance.IsValid());
     const auto* placed = destination.GetComponent<Components::GameplayTags>(instance);
     ASSERT_NE(placed, nullptr);
+    const auto& names = GameplayTagMessages::ForWorld(destination).Registry().Names();
+    EXPECT_NE(names.Find(HashStringId("Damage")), nullptr);
+    EXPECT_NE(names.Find(HashStringId("Damage.Fire")), nullptr);
     EXPECT_TRUE(placed->Contains("Damage.Fire", true));
     EXPECT_TRUE(placed->Contains("Damage"));
     EXPECT_FALSE(placed->Contains("Damage", true));

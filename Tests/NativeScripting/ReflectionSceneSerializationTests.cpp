@@ -169,7 +169,7 @@ TEST_F(ReflectionSceneSerializationTests, GameplayTagEditsAndWorldChannels)
     int hits = 0;
     {
         World world;
-        auto& messages = world.GetOrCreateResource<GameplayTagMessages>();
+        auto& messages = GameplayTagMessages::ForWorld(world);
         auto callback = [&](std::string_view tag, ECS::EntityHandle) {
             EXPECT_EQ(tag, "Damage.Fire");
             ++hits;
@@ -188,7 +188,7 @@ TEST_F(ReflectionSceneSerializationTests, GameplayTagEditsAndWorldChannels)
         EXPECT_TRUE(messages.Publish("Damage.Fire", {}));
         EXPECT_EQ(hits, 3);
         World other;
-        other.GetOrCreateResource<GameplayTagMessages>().Publish("Damage.Fire", {});
+        GameplayTagMessages::ForWorld(other).Publish("Damage.Fire", {});
         EXPECT_EQ(hits, 3);
     }
     EXPECT_TRUE(capturedByListener.expired());
@@ -199,13 +199,13 @@ TEST_F(ReflectionSceneSerializationTests, ClearingAWorldDuringTagDeliveryEndsIts
 {
     using namespace GameEngine;
     World world;
-    auto& messages = world.GetOrCreateResource<GameplayTagMessages>();
+    auto& messages = GameplayTagMessages::ForWorld(world);
     int calls = 0;
     auto clear = messages.Subscribe("Damage.Fire", true, [&](auto, auto) { world.Clear(); });
     auto parent = messages.Subscribe("Damage", false, [&](auto, auto) { ++calls; });
     EXPECT_TRUE(messages.Publish("Damage.Fire", {}));
     EXPECT_EQ(calls, 0);
-    world.GetOrCreateResource<GameplayTagMessages>().Publish("Damage.Fire", {});
+    GameplayTagMessages::ForWorld(world).Publish("Damage.Fire", {});
     EXPECT_EQ(calls, 0);
 }
 
@@ -227,7 +227,7 @@ TEST_F(ReflectionSceneSerializationTests, GameplayTagQueriesSurviveSceneRoundTri
     ASSERT_TRUE(GameEngine::Scene::ReadSceneInto(loaded, path));
     const auto handle = FindByName(loaded, "Tagged");
     ASSERT_TRUE(handle.IsValid());
-    const auto& names = loaded.GetOrCreateResource<GameEngine::GameplayTagMessages>().Registry().Names();
+    const auto& names = GameEngine::GameplayTagMessages::ForWorld(loaded).Registry().Names();
     EXPECT_NE(names.Find(GameEngine::HashStringId("Damage")), nullptr);
     const auto* tags = loaded.GetComponent<GameplayTags>(handle);
     ASSERT_NE(tags, nullptr);

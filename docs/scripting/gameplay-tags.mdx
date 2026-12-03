@@ -46,7 +46,7 @@ Publish and subscribe on the main thread. A publication calls exact listeners on
 ::::tab[C++]
 
 ```cpp title="Listen for damage in one world"
-auto& messages = world.GetOrCreateResource<GameEngine::GameplayTagMessages>();
+auto& messages = GameEngine::GameplayTagMessages::ForWorld(world);
 auto subscription = messages.Subscribe("Damage", false, OnDamage);
 messages.Publish("Damage.Fire", entity);
 subscription.Reset();

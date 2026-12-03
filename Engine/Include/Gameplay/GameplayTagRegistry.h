@@ -1,8 +1,11 @@
 #pragma once
 
 #include "Components/GameplayTags.h"
+#include "ECS/ChangeFilter.h"
 #include "Types/FlatMap.h"
 #include "Types/StringId.h"
+
+namespace GameEngine::ECS { class World; }
 
 namespace GameEngine
 {
@@ -10,6 +13,9 @@ namespace GameEngine
 class GameplayTagRegistry
 {
   public:
+    GameplayTagRegistry(const GameplayTagRegistry&) = delete;
+    GameplayTagRegistry& operator=(const GameplayTagRegistry&) = delete;
+
     /// Resolves a name and registers each complete prefix. Zero denotes an invalid name.
     StringId Register(std::string_view name)
     {
@@ -43,9 +49,13 @@ class GameplayTagRegistry
     }
 
     /// The registered names, including implicit ancestors.
-    const FlatMap<StringId, std::string>& Names() const { return m_Names; }
+    const FlatMap<StringId, std::string>& Names();
 
   private:
+    friend class GameplayTagMessages;
+    explicit GameplayTagRegistry(ECS::World& world) : m_World(world) {}
+    ECS::World& m_World;
+    ECS::ChangeGate m_Changed;
     FlatMap<StringId, std::string> m_Names;
 };
 }

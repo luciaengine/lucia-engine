@@ -108,6 +108,7 @@ set(ENGINE_SOURCES
     Source/Components/Rendering/SkySunPath.cpp
     Source/Scene/SceneIO.cpp
     Source/Scene/AssetManagerSceneResolver.cpp
+    Source/Gameplay/GameplayTagMessages.cpp
     Source/Scene/PrefabLibrary.cpp
     Source/Scene/SceneRaycast.cpp
     Source/Scene/MeshBvhCache.cpp

@@ -1,6 +1,6 @@
 #include "Inspectors/GameplayTags/GameplayTagInspector.h"
 
-#include "ECS/Query.h"
+#include "ECS/ECSTemplates.h"
 #include "Gameplay/GameplayTagMessages.h"
 #include "InspectorRegistry.h"
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
@@ -15,10 +15,38 @@ namespace
 {
 using Components::GameplayTags;
 
+std::vector<GameplayTags> ReadSelection(const ECS::World& world, const std::vector<ECS::EntityHandle>& entities)
+{
+    std::vector<GameplayTags> result;
+    result.reserve(entities.size());
+    for (auto entity : entities)
+    {
+        const auto* tags = world.GetComponent<GameplayTags>(entity);
+        if (!tags)
+            return {};
+        result.push_back(*tags);
+    }
+    return result;
+}
+
+bool CanAdd(const std::vector<GameplayTags>& selection, std::string_view name)
+{
+    bool changes = false;
+    for (auto tags : selection)
+    {
+        if (tags.Contains(name, true))
+            continue;
+        if (!tags.TryAdd(name))
+            return false;
+        changes = true;
+    }
+    return changes;
+}
+
 class GameplayTagSearch final : public ISearchProvider
 {
   public:
-    GameplayTagSearch(const GameplayTagRegistry& registry, GameplayTags current) : m_Current(current)
+    GameplayTagSearch(GameplayTagRegistry& registry, std::vector<GameplayTags> current) : m_Current(std::move(current))
     {
         for (const auto& [id, name] : registry.Names())
             m_Names.push_back(name);
@@ -33,35 +61,30 @@ class GameplayTagSearch final : public ISearchProvider
         std::vector<SearchResultItem> items;
         for (const auto& name : m_Names)
         {
-            GameplayTags updated = m_Current;
-            if (name.find(query) != name.npos && updated.TryAdd(name))
+            if (name.find(query) != name.npos && CanAdd(m_Current, name))
                 items.push_back({HashStringId(name), name});
         }
-        GameplayTags updated = m_Current;
-        if (!std::ranges::binary_search(m_Names, query) && updated.TryAdd(query))
+        if (!std::ranges::binary_search(m_Names, query) && CanAdd(m_Current, query))
             items.push_back({HashStringId(query), query, "Create tag"});
         sink(std::move(items), true);
     }
 
   private:
-    GameplayTags m_Current;
+    std::vector<GameplayTags> m_Current;
     std::vector<std::string> m_Names;
 };
 
-void OpenTagPicker(UIElement& source, ECS::World& world, ECS::EntityHandle entity,
+void OpenTagPicker(UIElement& source, ECS::World& world, const std::vector<ECS::EntityHandle>& entities,
                    std::function<void(std::string)> choose)
 {
     auto* manager = source.GetOwnerManager();
     auto* root = manager ? manager->GetRootElement() : nullptr;
-    const auto* tags = world.GetComponent<GameplayTags>(entity);
-    if (!root || !tags)
+    auto selection = ReadSelection(world, entities);
+    if (!root || selection.empty())
         return;
 
-    auto& registry = world.GetOrCreateResource<GameplayTagMessages>().Registry();
-    world.Query<ECS::Read<GameplayTags>>().Each([&registry](const GameplayTags& value) {
-        registry.RegisterCollection(value);
-    });
-    auto provider = std::make_shared<GameplayTagSearch>(registry, *tags);
+    auto& registry = GameplayTagMessages::ForWorld(world).Registry();
+    auto provider = std::make_shared<GameplayTagSearch>(registry, std::move(selection));
     auto dialog = std::make_unique<SearchDialog>();
     auto* picker = dialog.get();
     picker->SetProvider(provider.get());
@@ -94,12 +117,15 @@ void BuildTagInspector(const InspectorContext& ctx)
     auto remove = MakeComponentInteractiveHandlers<GameplayTags, std::string>(
         ctx.World, ctx.Entity, ctx.ChangeNotifications, ctx.Undo, "Remove Gameplay Tag",
         [](GameplayTags& value, const std::string& name) { value.Remove(name); }, extras, ctx.GetWorld).second;
-    auto names = FixedStringView(tags->Names);
-    while (!names.empty())
+    auto entities = extras;
+    entities.push_back(ctx.Entity);
+    std::vector<std::string> names;
+    for (const auto& value : ReadSelection(*ctx.World, entities))
+        for (auto name : Split(FixedStringView(value.Names), ' '))
+            if (std::ranges::find(names, name) == names.end())
+                names.emplace_back(name);
+    for (const auto& name : names)
     {
-        const auto end = names.find(' ');
-        const std::string name(names.substr(0, end));
-
         auto* row = InspectorUI::AddRow(ctx.Parent);
         InspectorUI::AddLabel(row, name);
         auto button = std::make_unique<Button>();
@@ -111,24 +137,25 @@ void BuildTagInspector(const InspectorContext& ctx)
                 refresh();
         });
         InspectorUI::AddFieldContainer(row)->AddChild(std::move(button));
-        if (end == names.npos)
-            break;
-        names.remove_prefix(end + 1);
     }
 
     auto add = MakeComponentInteractiveHandlers<GameplayTags, std::string>(
         ctx.World, ctx.Entity, ctx.ChangeNotifications, ctx.Undo, "Add Gameplay Tag",
         [](GameplayTags& value, const std::string& name) { value.TryAdd(name); }, extras, ctx.GetWorld).second;
-    auto choose = [add, refresh = ctx.RequestInspectorRefresh](std::string name) {
+    auto worldId = ctx.World->GetWorldId();
+    auto choose = [add, worldId, entities, refresh = ctx.RequestInspectorRefresh](std::string name) {
+        const auto* world = ECS::World::FindLiveWorld(worldId);
+        if (!world || !CanAdd(ReadSelection(*world, entities), name))
+            return;
         add(std::move(name));
         if (refresh)
             refresh();
     };
     auto button = std::make_unique<Button>();
     button->SetText("Add Tag");
-    button->SetOnClick([worldId = ctx.World->GetWorldId(), entity = ctx.Entity, choose](UIEvent& event) {
+    button->SetOnClick([worldId, entities, choose](UIEvent& event) {
         if (auto* world = ECS::World::FindLiveWorld(worldId))
-            OpenTagPicker(*event.CurrentTarget, *world, entity, choose);
+            OpenTagPicker(*event.CurrentTarget, *world, entities, choose);
     });
     ctx.Parent->AddChild(std::move(button));
 }

@@ -32,7 +32,7 @@ class GameplayTagSchema final : public ISceneComponentSchema
                 *error = "Use space-separated dotted tags with letters, digits or underscores, up to 255 bytes total.";
             return false;
         }
-        auto& registry = world.GetOrCreateResource<GameplayTagMessages>().Registry();
+        auto& registry = GameplayTagMessages::ForWorld(world).Registry();
         if (!registry.RegisterCollection(tags))
         {
             if (error)

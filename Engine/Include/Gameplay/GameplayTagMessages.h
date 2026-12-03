@@ -10,51 +10,23 @@ namespace GameEngine
 class GameplayTagMessages
 {
   public:
+    GameplayTagMessages(const GameplayTagMessages&) = delete;
+    GameplayTagMessages& operator=(const GameplayTagMessages&) = delete;
+
     using Channel = Event<std::string_view, ECS::EntityHandle>;
 
-    [[nodiscard]] EventSubscription Subscribe(std::string_view name, bool exact, Channel::Callback callback)
-    {
-        auto id = m_Registry.Register(name);
-        if (!id || !callback)
-            return {};
-        auto& channel = (exact ? m_Exact : m_Inclusive).GetOrInsert(id);
-        if (!channel)
-            channel = std::make_shared<Channel>();
-        std::weak_ptr<bool> lifetime = m_Lifetime;
-        return channel->Subscribe([lifetime, callback = std::move(callback)](std::string_view tag, ECS::EntityHandle sender) {
-            if (!lifetime.expired())
-                callback(tag, sender);
-        });
-    }
+    /// The main-thread channels owned by this world. Clear and destruction release their subscribers.
+    static GameplayTagMessages& ForWorld(ECS::World& world);
+
+    [[nodiscard]] EventSubscription Subscribe(std::string_view name, bool exact, Channel::Callback callback);
 
     /// Sends synchronously to the exact channel and each inclusive ancestor, deepest first.
-    bool Publish(std::string_view name, ECS::EntityHandle sender)
-    {
-        auto id = m_Registry.Register(name);
-        if (!id)
-            return false;
-        std::vector<std::shared_ptr<Channel>> channels;
-        if (auto* channel = m_Exact.Find(id))
-            channels.push_back(*channel);
-        auto prefix = name;
-        for (;;)
-        {
-            if (auto* channel = m_Inclusive.Find(HashStringId(prefix)))
-                channels.push_back(*channel);
-            const auto dot = prefix.rfind('.');
-            if (dot == prefix.npos)
-                break;
-            prefix = prefix.substr(0, dot);
-        }
-        const std::string published(name);
-        for (const auto& channel : channels)
-            channel->Invoke(published, sender);
-        return true;
-    }
+    bool Publish(std::string_view name, ECS::EntityHandle sender);
 
     GameplayTagRegistry& Registry() { return m_Registry; }
 
   private:
+    explicit GameplayTagMessages(ECS::World& world) : m_Registry(world) {}
     GameplayTagRegistry m_Registry;
     FlatMap<StringId, std::shared_ptr<Channel>> m_Exact;
     FlatMap<StringId, std::shared_ptr<Channel>> m_Inclusive;
