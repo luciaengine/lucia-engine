@@ -21,6 +21,7 @@
 #include "AssetCore/AssetEvents.h"
 #include "AssetCore/AssetTypes.h"
 #include "Assets/MaterialAsset.h"
+#include "Assets/AssetDependencyExtractor.h"
 #include "Assets/ModelAsset.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialDeformationClassify.h"
@@ -306,6 +307,46 @@ TEST_F(MaterialPipelineCompilationTest, ShaderGraphSurface_MaterializesUnderCach
 
     std::error_code ec;
     fs::remove_all(projectRoot, ec);
+}
+
+TEST(MaterialGraphIntegration, WetMossExampleCompilesBothStagesWithItsAuthoredLobes)
+{
+    const auto assets = TestPaths::ExecutableDirectory() / "WetMossRock" / "Assets";
+    const auto material = assets / "Materials" / "WetMossRock.material";
+    MaterialDocument doc{};
+    doc.surfaceShader = "WetMossRock.glsl";
+    doc.lightingModel = "StandardPBR";
+    AssetMetadata source{};
+    source.Path = material.parent_path() / doc.surfaceShader;
+    source.Type = AssetType::Shader;
+    const auto dependencies = AssetDependencyExtractor::ExtractDependencies(source);
+    for (const char* path : {"Functions/AlbedoRamp.function.glsl", "Collections/Weather.collection.glsl"})
+        EXPECT_NE(std::find(dependencies.DependencyPaths.begin(), dependencies.DependencyPaths.end(), path),
+                  dependencies.DependencyPaths.end()) << path;
+
+    MaterialBuildContext context{};
+    context.AdapterShaderDir = TestPaths::StagedRenderingShadersDir();
+    context.IncludeDirs = {context.AdapterShaderDir};
+    context.CacheRoot = TestUtils::MakeUniqueTempDirectory("ge_wet_moss");
+    context.AssetSourceRoots = {{"project", assets}};
+    context.ProjectRoots = {assets};
+    auto key = DeriveBaseVariantKey(doc);
+    ApplyShaderGraphVariantRequirements(key, doc, material, material.parent_path() / doc.surfaceShader);
+    EXPECT_EQ(key.vertexFlags, VertexAttributeFlags::StandardMeshWithTangent);
+    EXPECT_TRUE(HasKeyword(key.materialKeywords, MaterialKeyword::ClearCoat));
+    EXPECT_TRUE(HasKeyword(key.materialKeywords, MaterialKeyword::Fuzz));
+    EXPECT_FALSE(HasKeyword(key.materialKeywords, MaterialKeyword::Transmission));
+
+    std::vector<std::string> errors;
+    ASSERT_TRUE(PrepareMaterialDocumentForShaderPackage(doc, material, context, errors))
+        << ::testing::PrintToString(errors);
+    const auto built = BuildMaterialToShaderPackage(doc, material, "WetMossRock", context,
+        ShaderSourceKind::SpirV, key.materialKeywords | MaterialKeyword::Instanced, key.vertexFlags);
+    ASSERT_TRUE(built.success) << ::testing::PrintToString(built.errors);
+    ASSERT_TRUE(built.package);
+    EXPECT_FALSE(built.package->stageBytes.at("vs").empty());
+    EXPECT_FALSE(built.package->stageBytes.at("fs").empty());
+    std::filesystem::remove_all(context.CacheRoot);
 }
 
 // ---- Converted Unity shader graphs.

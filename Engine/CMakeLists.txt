@@ -2216,6 +2216,13 @@ endif()
                 ${CMAKE_SOURCE_DIR}/Tests # TestTempDir.h
                 ${CMAKE_SOURCE_DIR}/Packages/eztree/Native)
             ge_stage_shader_graph_nodes(EngineMaterialTests)
+            foreach(_surface_file Materials/WetMossRock.glsl Functions/AlbedoRamp.function.glsl
+                                  Collections/Weather.collection.glsl)
+                ge_stage_test_asset(EngineMaterialTests
+                    "${CMAKE_SOURCE_DIR}/Examples/WetMossRock/Assets/${_surface_file}"
+                    "WetMossRock/Assets/${_surface_file}")
+            endforeach()
+
 
             # Textures: the texture service and bindless indexing, alpha probes, the
             # import and package cooks, KTX2 loading, SVG rasterization, video textures.
