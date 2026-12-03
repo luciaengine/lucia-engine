@@ -14,7 +14,7 @@
 // draws only when this graph already recorded CBT.Update (bookmark preview);
 // thumbnails and other solo preview graphs stay skipped.
 
-#include "CBTTerrainECS/TerrainCapture.h"
+#include "CBTTerrainECS/Terrain/TerrainCapture.h"
 
 #include <string>
 

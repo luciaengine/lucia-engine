@@ -1,4 +1,4 @@
-#include "CBTTerrainECS/TerrainCapture.h"
+#include "CBTTerrainECS/Terrain/TerrainCapture.h"
 
 #include "AssetCore/SharedFileRead.h"
 #include "Assets/AssetManager.h"
@@ -21,6 +21,31 @@ namespace GameEngine::CBTTerrainECS
 using namespace Rendering;
 using namespace Engine::Renderer;
 namespace RG = Rendering::RenderGraph;
+
+namespace
+{
+CameraData BuildCaptureCamera(const CameraData& viewer, const TerrainECS::TerrainInstanceInfo& terrain,
+                              double x, double z, float half)
+{
+    const float top = terrain.WorldMaxY + 1.0f;
+    const Mathematics::WorldPosition captureEye{x, top, z};
+    // +X runs right. +Z runs up the image, toward its first row.
+    CameraData camera{};
+    const Mathematics::Vector3 captureCenter{static_cast<float>(x), 0.0f, static_cast<float>(z)};
+    camera.view = Mathematics::MakeLookAtLH({captureCenter.x, top, captureCenter.z},
+                                            {captureCenter.x, top - 1.0f, captureCenter.z}, {0, 0, 1});
+    camera.proj = Mathematics::MakeOrthographicLH_ZO_ReverseZ(-half, half, -half, half, 0.01f,
+                                                               std::max(2.0f, top - terrain.WorldMinY + 1.0f));
+    camera.viewProj = camera.proj * camera.view;
+    SetCameraEye(camera, captureEye);
+    // Terrain material UV phases belong to the drawing view’s sector.
+    const auto sector = CameraRenderOriginSector(viewer);
+    camera.viewProjRel = ComputeRebasedLightVP(camera.view, camera.proj, camera.viewProj, captureEye, sector);
+    camera.viewRel = ComputeRebasedLightVP(camera.view, Mathematics::Matrix4x4::Identity(), camera.view, captureEye, sector);
+    std::copy_n(viewer.renderOriginSector, 4, camera.renderOriginSector);
+    return camera;
+}
+} // namespace
 
 bool TerrainCapture::Initialize(const std::string& nodeJson, std::string* error)
 {
@@ -73,42 +98,20 @@ void TerrainCapture::Declare(Pipeline::ViewDeclare& d, CBTRenderFeature& feature
     auto* terrains = rs.GetFeature<TerrainECS::TerrainRenderFeature>();
     const auto terrain = terrains ? terrains->GetDrawnTerrain() : std::nullopt;
     DrawCommand command;
-    constexpr auto pass = MaterialKeyword::ImpostorBake;
-    if (!terrain || !feature.BuildDrawCommand(rs, d.View.id, pass, command))
+    constexpr auto kCapturePass = MaterialKeyword::ImpostorBake;
+    if (!terrain || !feature.BuildDrawCommand(rs, d.View.id, kCapturePass, command))
         return;
 
     const auto outputs = CBTTerrain::CBTUpdateNode::ImportOutputs(d.Frame, feature.GetInstance());
     if (!outputs.IndicesAll.IsValid() || !outputs.IndirectDraw.IsValid())
         return;
-    auto bindings = std::vector<DrawBindings::BufferEntry>(command.Bindings.Buffers.begin(), command.Bindings.Buffers.end());
-    for (auto& binding : bindings)
-        if (binding.Name == HashStringId("gIdxVis"))
-            binding.Buffer = feature.GetInstance().GetResources().GetBuffer(CBTTerrain::CBTBinding::IndicesAll);
-    command.Bindings.Buffers = bindings;
-    command.IndirectCommandOffset = CBTTerrain::kDrawStreamAllByteOffset;
-
     const auto viewer = rs.Views().ResolveCameraData(d.View.id);
     const auto eye = CameraEye(viewer);
     const double texel = static_cast<double>(m_Size) / m_Resolution;
     const double x = m_FollowCamera ? std::floor(eye.X / texel) * texel : m_Center.x;
     const double z = m_FollowCamera ? std::floor(eye.Z / texel) * texel : m_Center.y;
-    const float top = terrain->WorldMaxY + 1.0f;
     const float half = m_Size * 0.5f;
-    const Mathematics::WorldPosition captureEye{x, top, z};
-    // +X runs right. +Z runs up the image, toward its first row.
-    CameraData camera{};
-    const Mathematics::Vector3 captureCenter{static_cast<float>(x), 0.0f, static_cast<float>(z)};
-    camera.view = Mathematics::MakeLookAtLH({captureCenter.x, top, captureCenter.z},
-                                            {captureCenter.x, top - 1.0f, captureCenter.z}, {0, 0, 1});
-    camera.proj = Mathematics::MakeOrthographicLH_ZO_ReverseZ(-half, half, -half, half, 0.01f,
-                                                               std::max(2.0f, top - terrain->WorldMinY + 1.0f));
-    camera.viewProj = camera.proj * camera.view;
-    SetCameraEye(camera, captureEye);
-    // Terrain material UV phases belong to the drawing view’s sector.
     const auto sector = CameraRenderOriginSector(viewer);
-    camera.viewProjRel = ComputeRebasedLightVP(camera.view, camera.proj, camera.viewProj, captureEye, sector);
-    camera.viewRel = ComputeRebasedLightVP(camera.view, Mathematics::Matrix4x4::Identity(), camera.view, captureEye, sector);
-    std::copy_n(viewer.renderOriginSector, 4, camera.renderOriginSector);
 
     TextureDesc desc{};
     desc.width = desc.height = m_Resolution;
@@ -156,6 +159,13 @@ void TerrainCapture::Declare(Pipeline::ViewDeclare& d, CBTRenderFeature& feature
     auto& cached = m_Views.GetOrInsert(d.View.id);
     if (freshColor || freshNormal || !cached || !cached->Submitted || cached->Digest != digest)
     {
+        const CameraData camera = BuildCaptureCamera(viewer, *terrain, x, z, half);
+        auto bindings = std::vector<DrawBindings::BufferEntry>(command.Bindings.Buffers.begin(), command.Bindings.Buffers.end());
+        for (auto& binding : bindings)
+            if (binding.Name == HashStringId("gIdxVis"))
+                binding.Buffer = feature.GetInstance().GetResources().GetBuffer(CBTTerrain::CBTBinding::IndicesAll);
+        command.Bindings.Buffers = bindings;
+        command.IndirectCommandOffset = CBTTerrain::kDrawStreamAllByteOffset;
         cached = std::make_shared<CachedView>();
         cached->Digest = digest;
         // A replaced entry remains writable until the draw's submission callback finishes.
@@ -163,7 +173,7 @@ void TerrainCapture::Declare(Pipeline::ViewDeclare& d, CBTRenderFeature& feature
         RG::RGAttachmentOps clear;
         clear.Load = RG::RGLoadOp::Clear;
         d.Frame.AddPass(d.PassName("ClearCapture").c_str(), PassPhase::kEarlySetup,
-                        [&](RG::RGPassBuilder& p)
+                        [color, depth, clear](RG::RGPassBuilder& p)
                         {
                             p.AttachColor(0, color, clear);
                             p.AttachDepth(depth, clear, RG::RGDepthAccess::ReadWrite);
@@ -180,7 +190,7 @@ void TerrainCapture::Declare(Pipeline::ViewDeclare& d, CBTRenderFeature& feature
                 textures.push_back(d.Frame.ImportExternalTexture("Terrain.SurfacePageCache", plane, ResourceState::ShaderResource));
         if (feature.GetDrawPageCache().IsValid() && !rs.GetProfile().IsCompat())
             textures.push_back(d.Frame.ImportExternalTexture("CBT.HeightSource", feature.GetDrawPageCache(), ResourceState::ShaderResource));
-        rs.AddForwardCommandPassForView(d.Frame, d.View.id, targets, pass, std::span(&command, 1), textures,
+        rs.AddForwardCommandPassForView(d.Frame, d.View.id, targets, kCapturePass, std::span(&command, 1), textures,
                                         "Terrain.Capture", reads, RG::RGDepthAccess::ReadWrite, &cached->Submitted, &camera);
         d.Frame.MarkPersistentTextureInitialized(color);
         d.Frame.MarkPersistentTextureInitialized(normal);

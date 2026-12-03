@@ -12,7 +12,7 @@ add_library(CBTTerrainECS OBJECT
     Source/CBTRenderFeature.cpp
     Source/CBTTerrainMaterial.cpp
     Source/CBTRenderNode.cpp
-    Source/TerrainCapture.cpp
+    Source/Terrain/TerrainCapture.cpp
     Source/TerrainShadowBake.cpp
     Source/TerrainShadowFieldLit.cpp
     Source/CBTTreeSeed.cpp
