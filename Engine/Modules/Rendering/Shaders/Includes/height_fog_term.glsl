@@ -340,7 +340,7 @@ float GE_HeightFogSkyAmount(vec3 viewDirWS)
     float axisDot = dot(viewDirWS, axis);
     float s = max(0.0, axisDot + HeightFogParams.skyHorizonOffset);
     s = GE_HeightFogSaturate(GE_HeightFogUnlerp(HeightFogParams.skyFillStart, HeightFogParams.skyFillEnd, s));
-    s = smoothstep(1.0, 0.0, pow(s, max(HeightFogParams.skyPower, 0.001)));
+    s = 1.0 - smoothstep(0.0, 1.0, pow(s, max(HeightFogParams.skyPower, 0.001)));
     float bottom = pow(GE_HeightFogSaturate(-axisDot), max(HeightFogParams.skyPower, 0.001)) *
                    clamp(HeightFogParams.skyBottomStrength, 0.0, 1.0);
     s = max(s, bottom);
