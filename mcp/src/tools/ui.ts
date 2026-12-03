@@ -31,7 +31,7 @@ export const tools: ToolDef[] = [
     name: "list_creative_workspaces",
     category: "ui",
     description:
-      "Find Lucia's creative workspaces: Editroom for video editing, Compositor for images and textures, bundled OpenPencil for design, LightTable for photo catalogs, and RapidRAW for RAW photos on macOS. Returns each workspace's package-panel registration, current dock visibility, and any visible host status message. A registered panel may still be loading or missing its platform host.",
+      "Find Lucia's creative workspaces: Editroom for video editing, Compositor for images and textures, bundled OpenPencil for design, and LightTable for photo catalogs. Returns each workspace's package-panel registration, current dock visibility, and any visible host status message. A registered panel may still be loading or missing its platform host.",
     schema: {},
   }),
 
@@ -39,10 +39,10 @@ export const tools: ToolDef[] = [
     name: "open_creative_workspace",
     category: "ui",
     description:
-      "Show an enabled creative workspace in the current Lucia editor: Editroom, Compositor, the bundled offline OpenPencil, LightTable, or RapidRAW. Preserves its existing dock placement and document. When closed, opens it beside Scene View using the editor's normal docking rules. Use list_creative_workspaces to check the host's status after it opens.",
+      "Show an enabled creative workspace in the current Lucia editor: Editroom, Compositor, the bundled offline OpenPencil, or LightTable. Preserves its existing dock placement and document. When closed, opens it beside Scene View using the editor's normal docking rules. Use list_creative_workspaces to check the host's status after it opens.",
     schema: {
-      workspace: z.enum(["editroom", "compositor", "openpencil", "lighttable", "rapidraw"]).describe(
-        "Workspace id: editroom for video, compositor for images and textures, openpencil for design, lighttable for photo catalogs, rapidraw for RAW photos.",
+      workspace: z.enum(["editroom", "compositor", "openpencil", "lighttable"]).describe(
+        "Workspace id: editroom for video, compositor for images and textures, openpencil for design, and lighttable for photo catalogs.",
       ),
     },
   }),
@@ -51,9 +51,9 @@ export const tools: ToolDef[] = [
     name: "inspect_creative_document",
     category: "ui",
     description:
-      "Read the active Editroom timeline and media, Compositor layers, bundled OpenPencil page, LightTable catalog, or RapidRAW photo. For Editroom, Compositor, and OpenPencil, listTools lists the available document actions and tool returns the named action schema. Open a document to get the document id and item ids for edits.",
+      "Read the active Editroom timeline and media, Compositor layers, bundled OpenPencil page, or LightTable catalog. For Editroom, Compositor, and OpenPencil, listTools lists the available document actions and tool returns the named action schema. Open a document to get the document id and item ids for edits.",
     schema: {
-      workspace: z.enum(["editroom", "compositor", "openpencil", "lighttable", "rapidraw"]),
+      workspace: z.enum(["editroom", "compositor", "openpencil", "lighttable"]),
       offset: z.number().int().min(0).max(1_000_000).optional().describe("First item to return, default 0. Up to 100 items."),
       listTools: z.boolean().optional().describe("List the workspace document actions."),
       tool: z.string().min(1).max(96).optional().describe("Return the input schema for this document action."),
@@ -64,18 +64,15 @@ export const tools: ToolDef[] = [
     name: "edit_creative_document",
     category: "ui",
     description:
-      "Make one edit through the active workspace's own document and undo history. Inspect first to get the document id and item ids. Compositor or OpenPencil new_document creates a blank design and needs no documentId. For Compositor supply width and height. Editroom split_clip uses itemId (clip) and time (seconds); add_media uses itemId (media) and adds at the playhead. Compositor and OpenPencil rename_layer use itemId and name. Editroom, Compositor, and OpenPencil run_tool call a named native document action with its arguments. For the Pen, call create_vector with SVG path data, x, y and an optional stroke or fill. Inspect with listTools or tool to discover actions and their inputs. OpenPencil create_shape uses shape, x, y, width, height and optional name. LightTable rate_photo uses itemId and rating (0–5). RapidRAW open_raw_photo uses path relative to the project Assets folder and needs no documentId. Use set_raw_adjustment with adjustment and value, then save_raw_adjustments to write the sidecar. The workspace's normal save and autosave behavior applies. Use that workspace's Undo for an edit.",
+      "Make one edit through the active workspace's own document and undo history. Inspect first to get the document id and item ids. Compositor or OpenPencil new_document creates a blank design and needs no documentId. For Compositor supply width and height. Editroom split_clip uses itemId (clip) and time (seconds); add_media uses itemId (media) and adds at the playhead. Compositor and OpenPencil rename_layer use itemId and name. Editroom, Compositor, and OpenPencil run_tool call a named native document action with its arguments. For the Pen, call create_vector with SVG path data, x, y and an optional stroke or fill. Inspect with listTools or tool to discover actions and their inputs. OpenPencil create_shape uses shape, x, y, width, height and optional name. LightTable rate_photo uses itemId and rating (0–5). The workspace's normal save and autosave behavior applies. Use that workspace's Undo for an edit.",
     schema: {
-      workspace: z.enum(["editroom", "compositor", "openpencil", "lighttable", "rapidraw"]),
+      workspace: z.enum(["editroom", "compositor", "openpencil", "lighttable"]),
       documentId: z.string().min(1).max(200).optional(),
-      operation: z.enum(["new_document", "split_clip", "add_media", "rename_layer", "create_shape", "run_tool", "rate_photo", "open_raw_photo", "set_raw_adjustment", "save_raw_adjustments"]),
+      operation: z.enum(["new_document", "split_clip", "add_media", "rename_layer", "create_shape", "run_tool", "rate_photo"]),
       tool: z.string().min(1).max(96).optional().describe("The workspace document action name."),
       arguments: z.record(z.string(), z.unknown()).optional().describe("Arguments for the named action."),
       itemId: z.string().min(1).max(4096).optional(),
       rating: z.number().int().min(0).max(5).optional(),
-      path: z.string().min(1).max(4096).optional().describe("RAW photo path relative to project Assets."),
-      adjustment: z.enum(["exposure", "contrast", "highlights", "shadows", "whites", "blacks", "saturation"]).optional(),
-      value: z.number().finite().min(-100).max(100).optional().describe("Exposure accepts -5 to 5. Other RAW adjustments accept -100 to 100."),
       time: z.number().finite().nonnegative().optional(),
       name: z.string().trim().min(1).max(256).optional(),
       shape: z.enum(["rectangle", "ellipse"]).optional(),
