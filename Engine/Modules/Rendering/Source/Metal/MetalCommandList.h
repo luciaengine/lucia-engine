@@ -150,6 +150,8 @@ class MetalCommandList : public CommandList
     void CollectDescriptorResidents(const MetalDescriptorSet& descriptors,
                                     FastHashMap<MTL::Resource*, MTL::ResourceUsage>& cache);
     std::array<uint32_t, 31> m_DirectBufferSizes{};
+    // Vertex-stage sizes, indexed by the compact vertex buffer table that ComputeMetalDirectBindings assigns.
+    std::array<uint32_t, 31> m_DirectVertexBufferSizes{};
 
     // Claims start/end boundary samples for a new encoder. False when profiling is inactive or the
     // slice budget is exhausted (the encoder is then created without samples).
