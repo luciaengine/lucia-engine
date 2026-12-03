@@ -59,7 +59,7 @@ configure_file("${_template_dir}/GeneratedCMakeLists.txt.in" "${WORK}/CMakeLists
 # libs of the matching CRT flavor.
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${WORK}" -B "${WORK}/build" -G "${GENERATOR}"
-            "-DGameEngine_DIR=${_sdk}/cmake" -DGAMEENGINE_BUILD_CONFIG=Release
+            "-DGameEngine_DIR=${_sdk}/cmake" -DGAMEENGINE_BUILD_CONFIG=Release -DCMAKE_BUILD_TYPE=Release
     RESULT_VARIABLE _configure_result
     OUTPUT_VARIABLE _configure_output
     ERROR_VARIABLE _configure_output)
@@ -80,7 +80,7 @@ endif()
 
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     file(READ_ELF "${WORK}/build/Player" RPATH _rpath RUNPATH _runpath)
-    if(NOT "${_rpath}${_runpath}" STREQUAL "\$ORIGIN")
+    if(NOT "${_rpath}" STREQUAL "\$ORIGIN" OR _runpath)
         message(FATAL_ERROR "EngineSdkPlayerLinkTest: the Player searches '${_rpath}${_runpath}' for its "
                             "libraries; a packaged game carries them beside the executable (\$ORIGIN)")
     endif()
@@ -95,6 +95,17 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     file(GLOB _host_runtime "${_package}/ld-linux*.so*" "${_package}/libc.so*")
     if(_host_runtime)
         message(FATAL_ERROR "Linux Player export includes host glibc: ${_host_runtime}")
+    endif()
+
+    set(_relocated "${WORK}/relocated game")
+    file(RENAME "${_package}" "${_relocated}")
+    file(REMOVE_RECURSE "${_sdk}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=LD_LIBRARY_PATH LD_TRACE_LOADED_OBJECTS=1
+                            "${_relocated}/Player"
+                    OUTPUT_VARIABLE _imports COMMAND_ERROR_IS_FATAL ANY)
+    string(FIND "${_imports}" "=> ${_relocated}/libavcodec.so" _local_codec)
+    if(_imports MATCHES "not found" OR _local_codec EQUAL -1)
+        message(FATAL_ERROR "Relocated Player failed to resolve its packaged libraries:\n${_imports}")
     endif()
 
 endif()

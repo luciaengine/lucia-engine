@@ -1224,7 +1224,11 @@ bool BuildPipeline::CompilePlayer(const BuildSettings& s)
     // CMAKE_BUILD_TYPE; name the config this build will actually compile so the
     // SDK config matches lib/<config> instead of defaulting to lib/Debug.
     if (!s.buildConfiguration.empty())
+    {
         configureCmd += " -DGAMEENGINE_BUILD_CONFIG=" + s.buildConfiguration;
+        if (CurrentBuildHost() == BuildHost::Linux)
+            configureCmd += " -DCMAKE_BUILD_TYPE=" + s.buildConfiguration;
+    }
 
     // A record a previous configure left must not stand in for this one's.
     std::error_code removeEc;
