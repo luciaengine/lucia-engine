@@ -454,12 +454,17 @@ TEST(ShaderGraphCompilerTests, MeshFieldOutputsCompileAgainstTheStagedLibrary)
     {
         SCOPED_TRACE(connection.Port);
         SgGraphDocument graph;
-        graph.Nodes.push_back({"query", connection.Node, 0.f, 0.f, {{"field", "albedoMap"}}});
+        graph.Nodes.push_back({"query", connection.Node, 0.f, 0.f, {}});
         graph.Nodes.push_back({"surface", "SurfaceOutput", 200.f, 0.f, {}});
         graph.Edges.push_back({"query", connection.Port, "surface", connection.SurfacePort});
         const auto result = SgGraphCompiler::Compile(graph, library);
         ASSERT_TRUE(result.Success) << (result.Errors.empty() ? "" : result.Errors.front().Message);
-        EXPECT_NE(result.Body.find(std::string("SG_") + connection.Node + "(albedoMap,"), std::string::npos)
+        if (std::string_view(connection.Port) == "visibility" || std::string_view(connection.Port) == "thickness")
+        {
+            EXPECT_NE(result.Body.find("sIn.meshFieldNormal"), std::string::npos);
+            EXPECT_NE(result.Body.find("sIn.meshFieldNormal, 0.25,"), std::string::npos) << result.Body;
+        }
+        EXPECT_NE(result.Body.find(std::string("SG_") + connection.Node + "(metallicRoughnessMap, vec3(-1.0), 1.0,"), std::string::npos)
             << result.Body;
     }
 }

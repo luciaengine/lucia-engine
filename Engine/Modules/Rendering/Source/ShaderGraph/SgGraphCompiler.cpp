@@ -365,12 +365,26 @@ std::string GetInputForPort(CompileContext& ctx, const SgGraphNode& node, const 
 
     if (!vertexStage)
     {
-        if (node.TypeId == "MeshFieldCoordinates")
+        const bool fieldFrame = node.TypeId == "MeshFieldCoordinates";
+        const bool fieldQuery = node.TypeId == "MeshDistanceField" || node.TypeId == "MeshDistanceFieldOcclusion" ||
+                                node.TypeId == "MeshDistanceFieldThickness";
+        if (fieldFrame || fieldQuery)
         {
-            if (port.Name == "meshPosition")
-                return "sIn.meshFieldPosition";
-            if (port.Name == "meshNormal")
-                return "sIn.meshFieldNormal";
+            if (port.Name == "field")
+                return "metallicRoughnessMap";
+            if (port.Name == "extent")
+                return "1.0";
+            if (port.Name == "radius")
+                return "0.25";
+            if (port.Name == "coordinate")
+                return "vec3(-1.0)";
+            if (port.Name == "meshPosition" || port.Name == "meshNormal" || port.Name == "normal")
+            {
+                if (std::find(ctx.variantDefines.begin(), ctx.variantDefines.end(), "GE_MESH_FIELD_INPUTS") ==
+                    ctx.variantDefines.end())
+                    ctx.variantDefines.push_back("GE_MESH_FIELD_INPUTS");
+                return port.Name == "meshPosition" ? "sIn.meshFieldPosition" : "sIn.meshFieldNormal";
+            }
         }
         if (const std::string surfaceDefault = DefaultSurfacePortExpression(port); !surfaceDefault.empty())
             return surfaceDefault;
@@ -466,9 +480,6 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
     }
 
     const std::string typeId = ResolveNodeTypeAlias(node.TypeId);
-
-    if (typeId == "MeshFieldCoordinates")
-        ctx.variantDefines.push_back("GE_MESH_FIELD_INPUTS");
 
     if (typeId == "FloatParameter" || typeId == "Vec2Parameter" || typeId == "Vec3Parameter" ||
         typeId == "Vec4Parameter" || typeId == "ColorParameter")

@@ -18,7 +18,7 @@ bool GE_MeshFieldContains(vec3 p)
 // @sgnode MeshDistanceField
 // @display "Mesh Distance Field"
 // @param field "Mesh Field" hint=texture2d default=metallicRoughnessMap
-// @param coordinate "Field Coordinates"
+// @param coordinate "Field Coordinates" default=vec3(-1.0)
 // @param extent "Field Width (m)" default=1
 // @out distanceValue Distance
 // @out gradient Gradient
@@ -41,7 +41,7 @@ void SG_MeshDistanceField(GE_MaterialTexture field, vec3 coordinate, float exten
 // @sgnode MeshDistanceFieldOcclusion
 // @display "Mesh Distance Field Occlusion"
 // @param field "Mesh Field" hint=texture2d default=metallicRoughnessMap
-// @param coordinate "Field Coordinates"
+// @param coordinate "Field Coordinates" default=vec3(-1.0)
 // @param extent "Field Width (m)" default=1
 // @param normal "Field Normal" hint=normal
 // @param radius "Trace Distance (m)" default=0.25
@@ -64,7 +64,7 @@ void SG_MeshDistanceFieldOcclusion(GE_MaterialTexture field, vec3 coordinate, fl
 // @sgnode MeshDistanceFieldThickness
 // @display "Mesh Distance Field Thickness"
 // @param field "Mesh Field" hint=texture2d default=metallicRoughnessMap
-// @param coordinate "Field Coordinates"
+// @param coordinate "Field Coordinates" default=vec3(-1.0)
 // @param extent "Field Width (m)" default=1
 // @param normal "Field Normal" hint=normal
 // @param radius "Trace Distance (m)" default=0.25
