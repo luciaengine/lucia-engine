@@ -29,8 +29,7 @@ ContextMenuBackend DefaultContextMenuBackend();
 ContextMenuBackend GetContextMenuBackend();
 void SetContextMenuBackend(ContextMenuBackend backend);
 
-/// Bumped by SetContextMenuBackend when the backend changes; lets a menu
-/// detect that it was built with a stale backend.
+/// Changes when a cached menu needs a new backend or icon tint provider.
 unsigned GetContextMenuBackendGeneration();
 
 /// Whether a click on a selection row (a checkable choice in a group that
@@ -39,6 +38,10 @@ unsigned GetContextMenuBackendGeneration();
 /// close regardless. Settings > Interface owns the toggle; default on.
 bool GetContextMenuKeepOpenOnToggle();
 void SetContextMenuKeepOpenOnToggle(bool keepOpen);
+
+/// Use colored artwork for context menu icons. Current is the default.
+bool GetColoredContextMenuIcons();
+void SetColoredContextMenuIcons(bool colored);
 
 class INativeContextMenu;
 

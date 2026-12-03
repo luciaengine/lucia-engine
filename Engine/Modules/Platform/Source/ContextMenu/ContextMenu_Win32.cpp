@@ -36,7 +36,7 @@ static std::wstring ToWide(const std::string& text) {
 
 class Win32ContextMenu : public INativeContextMenu {
 public:
-    Win32ContextMenu() {
+    explicit Win32ContextMenu(MenuIconTintProvider tint) : m_IconTint(tint) {
         Platform::ApplySystemNativeAppTheme();
         m_Menu = CreatePopupMenu();
     }
@@ -68,7 +68,7 @@ public:
         HMENU sub = CreatePopupMenu();
         AppendMenuW(parent, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), ToWide(title).c_str());
         uint32_t id = m_NextSubMenuId++;
-        m_SubMenus[id] = sub;
+        m_SubMenus[id] = {sub, parent, static_cast<UINT>(GetMenuItemCount(parent) - 1)};
         return id;
     }
 
@@ -129,17 +129,23 @@ public:
     }
 
     void SetItemIcon(uint32_t commandId, const std::string& imagePath) override {
-        if (imagePath.empty()) return;
-        // Keyed on the URI, not the command: rows commonly share an image, and
-        // a menu is rebuilt from scratch on every open.
-        auto it = m_IconBitmaps.find(imagePath);
-        if (it == m_IconBitmaps.end()) {
-            const int size = Platform::MenuIconPixelSize();
-            it = m_IconBitmaps.emplace(imagePath,
-                                       Platform::CreateMenuIconBitmap(imagePath, size, size)).first;
+        if (HBITMAP icon = GetIconBitmap(imagePath))
+            SetMenuItemBitmapRecursive(m_Menu, commandId, icon);
+    }
+
+    void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath) override {
+        if (!m_IconTint)
+            return;
+        auto it = m_SubMenus.find(submenuId);
+        if (it == m_SubMenus.end())
+            return;
+        if (HBITMAP icon = GetIconBitmap(imagePath)) {
+            MENUITEMINFOW info{};
+            info.cbSize = sizeof(info);
+            info.fMask = MIIM_BITMAP;
+            info.hbmpItem = icon;
+            SetMenuItemInfoW(it->second.Parent, it->second.Position, TRUE, &info);
         }
-        if (!it->second) return;
-        SetMenuItemBitmapRecursive(m_Menu, commandId, it->second);
     }
 
     void Show(Platform::Window* window, int x, int y) override {
@@ -189,10 +195,23 @@ private:
         m_IconBitmaps.clear();
     }
 
+    HBITMAP GetIconBitmap(const std::string& imagePath) {
+        if (imagePath.empty()) return nullptr;
+        // Keyed on the URI, not the command: rows commonly share an image, and
+        // a menu is rebuilt from scratch on every open.
+        auto it = m_IconBitmaps.find(imagePath);
+        if (it == m_IconBitmaps.end()) {
+            const int size = Platform::MenuIconPixelSize();
+            const uint32_t tint = m_IconTint ? m_IconTint(imagePath) : 0;
+            it = m_IconBitmaps.emplace(imagePath, Platform::CreateMenuIconBitmap(imagePath, size, size, tint)).first;
+        }
+        return it->second;
+    }
+
     HMENU GetNativeMenu(uint32_t id) const {
         if (id == 0) return m_Menu;
         auto it = m_SubMenus.find(id);
-        return it == m_SubMenus.end() ? nullptr : it->second;
+        return it == m_SubMenus.end() ? nullptr : it->second.Handle;
     }
 
     static HBITMAP CreateColorDotBitmap(const std::string& hexColor) {
@@ -267,8 +286,14 @@ private:
         }
     }
 
+    MenuIconTintProvider m_IconTint;
     HMENU m_Menu = nullptr;
-    std::unordered_map<uint32_t, HMENU> m_SubMenus;
+    struct SubMenu {
+        HMENU Handle;
+        HMENU Parent;
+        UINT Position;
+    };
+    std::unordered_map<uint32_t, SubMenu> m_SubMenus;
     std::unordered_set<uint32_t> m_CommandIds;
     std::unordered_map<uint32_t, uint32_t> m_StaticFlags;
     std::unordered_map<uint32_t, HBITMAP> m_ItemBitmaps;
@@ -279,8 +304,8 @@ private:
     StateProviderCallback m_StateProvider;
 };
 
-std::unique_ptr<INativeContextMenu> CreateNativeContextMenu() {
-    return std::make_unique<Win32ContextMenu>();
+std::unique_ptr<INativeContextMenu> CreateNativeContextMenu(MenuIconTintProvider tint) {
+    return std::make_unique<Win32ContextMenu>(tint);
 }
 
 } // namespace GameEngine

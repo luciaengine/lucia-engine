@@ -11,6 +11,8 @@
 #include "Input/KeyCodes.h"
 #include "Logger/Logger.h"
 #include "Types/StringUtils.h"
+#include "Types/StringId.h"
+#include <array>
 #include <cstdlib>
 #include <cmath>
 #include <functional>
@@ -331,6 +333,44 @@ private:
     float m_LastAppliedY = std::numeric_limits<float>::infinity();
 };
 
+StringId IconColorToken(std::string_view path)
+{
+    constexpr auto kCoral = HashStringId("--menu-icon-coral");
+    constexpr auto kGreen = HashStringId("--menu-icon-green");
+    constexpr auto kGold = HashStringId("--menu-icon-gold");
+    constexpr auto kBlue = HashStringId("--menu-icon-blue");
+    constexpr std::array kPalette{kBlue, kGreen, kGold, HashStringId("--menu-icon-violet"),
+                                 HashStringId("--menu-icon-teal")};
+    const auto name = path.substr(path.find_last_of("/\\:") + 1);
+    const auto stem = name.substr(0, name.find_last_of('.'));
+    if (stem == "trash" || stem == "xclose")
+        return kCoral;
+    if (stem == "plus" || stem == "play")
+        return kGreen;
+    if (stem == "folder_open" || stem.starts_with("Folder@"))
+        return kGold;
+    if (stem == "copy" || stem == "paste")
+        return kBlue;
+    return kPalette[HashStringId(stem) % kPalette.size()];
+}
+
+uint32_t NativeIconTint(std::string_view iconPath)
+{
+    // Native menus receive their images before Show supplies the window.
+    // Every editor root loads the same interface theme.
+    const StringId token = IconColorToken(iconPath);
+    for (const auto& entry : s_WindowRegistry)
+    {
+        const UIElement* root = entry.second ? entry.second->GetRootElement() : nullptr;
+        if (root)
+        {
+            if (const auto color = root->GetResolvedStyle().GetCustomColor(token))
+                return *color;
+        }
+    }
+    return 0;
+}
+
 // The image an item's icon path names. `alias:path` (`editor:Icons/x.svg`,
 // `ai-assistant:Editor/Icons/x.svg`) names a mounted source; anything else is a
 // file loaded as given. A one-letter prefix is a Windows drive (`C:\...`), never
@@ -357,7 +397,7 @@ BackgroundImageSource IconImageSource(const std::string& iconPath)
 std::unique_ptr<INativeContextMenu> CreateSelectedContextMenuBackend()
 {
     if (GetContextMenuBackend() == ContextMenuBackend::Native && NativeContextMenuAvailable())
-        return CreateNativeContextMenu();
+        return CreateNativeContextMenu(GetColoredContextMenuIcons() ? NativeIconTint : nullptr);
     return std::make_unique<UIContextMenu>();
 }
 
@@ -1069,6 +1109,12 @@ UIContextMenu::UIContextMenu() = default;
         const std::string& iconPath = item.iconPath;
         if (!iconPath.empty())
         {
+            if (enabled && GetColoredContextMenuIcons())
+            {
+                const auto& theme = m_UIManager->GetRootElement()->GetResolvedStyle();
+                if (const auto tint = theme.GetCustomColor(IconColorToken(iconPath)))
+                    icon->Style().Set(Style::BackgroundTint, *tint);
+            }
             icon->Style()
                 .Set(Style::BackgroundImage, IconImageSource(iconPath))
                 .Set(Style::BackgroundRepeatProp, BackgroundRepeat::NoRepeat)

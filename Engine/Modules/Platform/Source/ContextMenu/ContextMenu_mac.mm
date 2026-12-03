@@ -35,7 +35,7 @@ void MacContextMenuNotifyClosed(MacContextMenu* menu);
 
 class MacContextMenu : public INativeContextMenu {
 public:
-    MacContextMenu() {
+    explicit MacContextMenu(MenuIconTintProvider tint) : m_IconTint(tint) {
         m_Menu = [[NSMenu alloc] initWithTitle:@"ContextMenu"];
         [m_Menu setDelegate:[GE_MacContextMenuTarget shared]];
     }
@@ -400,7 +400,7 @@ public:
         return img;
     }
 
-    static NSImage* CreateIconImage(const std::string& imagePath) {
+    NSImage* CreateIconImage(const std::string& imagePath) {
         NSString* path = ResolveIconPath(imagePath);
         if (!path) return nil;
 
@@ -408,6 +408,20 @@ public:
         if (!img) return nil;
 
         [img setSize:NSMakeSize(16.0, 16.0)];
+        if (const uint32_t tint = m_IconTint ? m_IconTint(imagePath) : 0) {
+            const NSSize size = [img size];
+            NSImage* colored = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect rect) {
+                [[NSColor colorWithSRGBRed:((tint >> 16) & 255) / 255.0
+                                     green:((tint >> 8) & 255) / 255.0
+                                      blue:(tint & 255) / 255.0 alpha:1.0] setFill];
+                NSRectFill(rect);
+                [img drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationMultiply fraction:1.0];
+                [img drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationDestinationIn fraction:1.0];
+                return YES;
+            }];
+            [img release];
+            return [colored retain];
+        }
         return img;
     }
 
@@ -651,6 +665,7 @@ private:
         }
     }
 
+    MenuIconTintProvider m_IconTint;
     NSMenu* m_Menu = nil;
     std::unordered_map<uint32_t, NSMenu*> m_SubMenus;
     std::unordered_map<uint32_t, NSMenuItem*> m_SubMenuItems;
@@ -670,8 +685,8 @@ private:
     id m_KeyMonitor = nil;
 };
 
-std::unique_ptr<INativeContextMenu> CreateNativeContextMenu() {
-    return std::make_unique<MacContextMenu>();
+std::unique_ptr<INativeContextMenu> CreateNativeContextMenu(MenuIconTintProvider tint) {
+    return std::make_unique<MacContextMenu>(tint);
 }
 
 void MacContextMenuNotifyClosed(MacContextMenu* menu)
