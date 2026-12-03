@@ -77,6 +77,13 @@ bool ValidateBenchmarkPaths(const PlayerRunOptions& options)
         Logger::Log::Error("Player: provide both --benchmark <plan> and --benchmark-output <result>");
         return false;
     }
+    std::error_code fileError;
+    if (std::filesystem::equivalent(options.BenchmarkPlanPath, options.BenchmarkOutputPath, fileError) ||
+        (fileError && options.BenchmarkPlanPath.lexically_normal() == options.BenchmarkOutputPath.lexically_normal()))
+    {
+        Logger::Log::Error("Player: --benchmark-output must name a different file from the benchmark plan");
+        return false;
+    }
     if (options.Headless)
     {
         Logger::Log::Error("Player: --benchmark measures rendered frames, so it cannot run with --headless. "
