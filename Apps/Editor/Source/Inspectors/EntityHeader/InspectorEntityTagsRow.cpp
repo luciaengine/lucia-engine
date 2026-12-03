@@ -21,21 +21,44 @@ void InspectorPanel::MountEntityTagsRow(UIElement& parent)
 
     m_EntityTagsButton = button;
     RefreshEntityTagsRow();
-    auto openPicker = [this, anchor = UIElement::MakeWeakRef(button)] {
-        auto* field = anchor.Get();
-        if (!field || !m_World || !m_World->IsValid(m_Entity))
-            return;
-        auto entities = m_Entities;
-        if (entities.empty())
-            entities.push_back(m_Entity);
-        Editor::OpenHierarchyTagPicker(*field, *m_World, std::move(entities), m_Undo, m_ChangeNotifications,
-            [panel = UIElement::MakeWeakRef(this)] {
-                auto* inspector = static_cast<InspectorPanel*>(panel.Get());
-                return inspector ? inspector->m_World : nullptr;
-            });
+    auto entities = m_Entities;
+    if (entities.empty())
+        entities.push_back(m_Entity);
+    auto resolve = [this, anchor = UIElement::MakeWeakRef(button), id = m_World->GetWorldId(),
+                    epoch = m_World->GetEntityHandleEpoch()]() -> ECS::World* {
+        auto* world = ECS::World::FindLiveWorld(id);
+        return anchor.Get() && world && m_World == world && world->GetEntityHandleEpoch() == epoch ? world : nullptr;
+    };
+    auto openPicker = [this, button, entities, resolve] {
+        if (auto* world = resolve())
+            Editor::OpenHierarchyTagPicker(*button, *world, entities, m_Undo, m_ChangeNotifications, resolve);
     };
     button->SetOnClick([openPicker](UIEvent&) { openPicker(); });
-    row->AddManipulator(ContextMenuManipulator::Create({{.Path = "Manage Tags…", .OnActivate = openPicker}}));
+    row->AddManipulator(ContextMenuManipulator::Create([this, entities, resolve, openPicker] {
+        std::vector<ContextMenuManipulator::Item> items;
+        auto* world = resolve();
+        if (!world)
+            return items;
+        items.push_back({.Path = "Manage Tags…", .OnActivate = openPicker});
+        std::vector<std::string> names;
+        for (auto entity : entities)
+        {
+            if (const auto* tags = world->GetComponent<Components::GameplayTags>(entity))
+                for (auto name : Split(FixedStringView(tags->Names), ' '))
+                    if (Components::GameplayTags::IsValidName(name))
+                        names.emplace_back(name);
+        }
+        std::ranges::sort(names);
+        names.erase(std::unique(names.begin(), names.end()), names.end());
+        for (const auto& name : names)
+        {
+            items.push_back({.Path = "Remove Tag/" + name, .OnActivate = [this, entities, resolve, name] {
+                if (auto* current = resolve())
+                    Editor::ApplyHierarchyTagEdit(*current, entities, m_Undo, m_ChangeNotifications, name, true);
+            }});
+        }
+        return items;
+    }));
     parent.AddChild(std::move(row));
 }
 
