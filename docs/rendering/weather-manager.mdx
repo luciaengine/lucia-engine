@@ -28,6 +28,8 @@ Apply **Puddle Ground** to a flat road and place a **Planar Reflection** at the 
 
 In a material graph, use **Scene Weather** to read Rain, Surface Wetness and Snow. For example, connect Surface Wetness to the blend between dry and wet roughness on a leaf material. Custom render pipelines can use the camera rain fullscreen shader and the volume-resolved lensRainIntensity input.
 
+The courtyard project in `Tests/EditorHarness/planar-rain` includes a connected sky, wind volume, puddle material, planar reflector, and separate Snow and Hail particle stacks. Open the PlanarPuddles scene and change Condition on the Weather Manager entity.
+
 ## Scripting
 
 A C# entity system can accept a writable WeatherManager component and call the following when gameplay requests a change.

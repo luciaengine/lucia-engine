@@ -251,7 +251,7 @@ TEST(PostProcessSettingsWrite, ReadableFieldNamesMatchGoldenSet)
     "atmosBodyFrequency", "atmosEdgeFrequency", "atmosEdgeBreakup", "atmosDriftAngle",
     "atmosDriftRate", "atmosSunFade", "atmosSkyBounce", "atmosRimBoost",
     "atmosOcclusion", "atmosHistoryWeight", "atmosPixelScale", "bloomIntensity",
-    "volumetricFogIntensity", "waterDropSize", "fallingRainSizeOffset", "waterRippleSpeed",
+    "volumetricFogIntensity", "waterDropSize", "fallingRainSizeOffset", "waterRippleSpeed", "lensRainIntensity",
 
     "depthPixelationAutoBandResolution", "depthPixelationAutoFarPixelSize", "depthPixelationBand10Divisor", "depthPixelationBand10Resolution",
     "depthPixelationBand3End", "depthPixelationBand4Divisor", "depthPixelationBand4End", "depthPixelationBand4Resolution",
@@ -336,7 +336,7 @@ TEST(PostProcessSettingsWrite, RegistryFieldsResolveDeclaredMembersByName)
     // (PP_CORE_SHARED_FIELDS in PostProcessSettings.cpp). The named
     // set is an on-disk/shader contract: it must not move without extending the
     // golden name list above.
-    EXPECT_EQ(namedCount, 238u + 40u + 3u); // shared + pixelation + rain
+    EXPECT_EQ(namedCount, 238u + 40u + 4u); // shared + pixelation + rain
     // Blend-only members (Phase 2): 2 bloom + 41 height fog + 62 volumetric fog
     // + 1 deband + 3 AO + 7 SSSR + 5 exposure adjustment + 35 volumetric clouds.
     EXPECT_EQ(blendOnlyCount, 156u + 1u); // shared + rain blend-only control
@@ -421,8 +421,8 @@ TEST(PostProcessSettingsWrite, RegistryBlendRulesMatchFieldKinds)
                 }
             }
         });
-    EXPECT_EQ(checked, 438u);
-    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 438u);
+    EXPECT_EQ(checked, 439u);
+    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 439u);
 }
 
 // The three-way grade runs in an ACEScct-shaped log space; the toe branch is
@@ -2154,7 +2154,7 @@ constexpr std::size_t kTailPad = sizeof(PostProcessSettings) -
 // The pads are pinned to literals: a derived pad would silently absorb a NEW
 // member appended after the anchor it is measured from.
 static_assert(kPadAfterAutoExposureActive == 3, "layout moved: re-derive the pad pins");
-static_assert(kPadBeforeBloomDirtGuid == 4, "layout moved: re-derive the pad pins");
+static_assert(kPadBeforeBloomDirtGuid == 0, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeLutGuid == 0, "layout moved: re-derive the pad pins");
 // The eight-byte alignment leaves four bytes after the final clamp weight.
 // Pin the padding so an unlisted field cannot hide in that space.
@@ -2204,7 +2204,7 @@ constexpr std::size_t kDepthPixelationFieldBytes =
     sizeof(PostProcessSettings::DepthPixelationFarResolution) +
     sizeof(PostProcessSettings::DepthPixelationSkyResolution) +
     sizeof(PostProcessSettings::DepthPixelationDebugRanges);
-constexpr std::size_t kRainFieldBytes = sizeof(int32) + 3 * sizeof(float32);
+constexpr std::size_t kRainFieldBytes = sizeof(int32) + 3 * sizeof(float32) + sizeof(PostProcessSettings::LensRainIntensity);
 constexpr std::size_t kCameraResolvedFieldBytes = sizeof(PostProcessSettings::ViewOutput) +
     sizeof(PostProcessSettings::AutoExposureCompensation) + sizeof(PostProcessSettings::DayCycleExposureEv);
 static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +

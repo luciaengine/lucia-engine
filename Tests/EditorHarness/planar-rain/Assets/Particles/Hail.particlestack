@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "entryPhase": 1,
+  "lifetime": 0.75,
+  "phases": [
+    {
+      "id": 1,
+      "label": "Hail",
+      "processors": [
+        {
+          "type": "emitRate",
+          "id": 2,
+          "label": "Precipitation",
+          "stage": "emission",
+          "parameters": {
+            "rate": {
+              "mode": "constant",
+              "value": 95
+            }
+          }
+        },
+        {
+          "type": "shape",
+          "id": 3,
+          "label": "Courtyard footprint",
+          "stage": "birth",
+          "parameters": {
+            "shape": "box",
+            "extents": [
+              6,
+              0.1,
+              5
+            ]
+          }
+        },
+        {
+          "type": "property",
+          "id": 4,
+          "label": "Fall velocity",
+          "stage": "birth",
+          "parameters": {
+            "target": "velocity",
+            "operation": "set",
+            "value": [
+              {
+                "mode": "range",
+                "minimum": -0.3,
+                "maximum": 0.3
+              },
+              {
+                "mode": "range",
+                "minimum": -9.9,
+                "maximum": -9
+              },
+              {
+                "mode": "range",
+                "minimum": -0.2,
+                "maximum": 0.2
+              }
+            ]
+          }
+        },
+        {
+          "type": "property",
+          "id": 5,
+          "label": "Diameter",
+          "stage": "birth",
+          "parameters": {
+            "target": "size",
+            "operation": "set",
+            "value": [
+              {
+                "mode": "range",
+                "minimum": 0.015,
+                "maximum": 0.025
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
