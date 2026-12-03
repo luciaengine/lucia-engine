@@ -3,6 +3,7 @@
 #include "Assets/AssetManager.h"
 #include "Assets/MaterialAsset.h"
 #include "Core/Engine.h"
+#include "UI/ControlLayoutLoader.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Inspectors/MaterialInspectorSections.h"
@@ -39,9 +40,19 @@ void AddMaterialInheritanceSection(UIElement* root, MaterialAsset& material, Und
         return;
     const auto& chain = material.GetParentChain();
     auto section = MakeMaterialSection("Material Inheritance", !chain.empty());
-    auto* content = section->GetContentContainer();
+    constexpr std::string_view kIds[] = {"CreateChildMaterial", "MaterialOverrideRows", "MaterialSwitchName", "AddMaterialSwitch"};
+    auto layout = ControlLayoutLoader::Load("UI/inspectors/MaterialInheritance/MaterialInheritance.uxml", kIds);
+    if (!layout)
+        return;
+    auto* create = layout->FindById<Button>(HashStringId(kIds[0])).Get();
+    auto* content = layout->FindById(HashStringId(kIds[1]));
+    auto* nameField = layout->FindById<TextField>(HashStringId(kIds[2])).Get();
+    auto* addSwitch = layout->FindById<Button>(HashStringId(kIds[3])).Get();
+    if (!create || !content || !nameField || !addSwitch)
+        return;
+    section->GetContentContainer()->AddChild(std::move(layout));
     root->AddChild(std::move(section));
-    AddButton(content, "Create Child Material", [path, undo, select] {
+    create->SetOnClick([path, undo, select](UIEvent&) {
         auto result = CreateAssetFile(path.parent_path(), PathToUtf8(path.stem()) + " Child", ".material",
             [path](const std::string& name) {
                 return nlohmann::json{{"schemaVersion", 3}, {"materialName", name},
@@ -133,9 +144,8 @@ void AddMaterialInheritanceSection(UIElement* root, MaterialAsset& material, Und
             [change, name](bool value) {
                 change([&](nlohmann::json& local) { local["staticSwitches"][name] = value; });
             });
-    auto* name = InspectorUI::AddTextRow(content, "Static Switch Name", "");
-    AddButton(content, "Add Static Switch", [change, content, name] {
-        const auto keyword = Rendering::SanitizeUserKeyword(name->GetValue());
+    addSwitch->SetOnClick([change, content, nameField](UIEvent&) {
+        const auto keyword = Rendering::SanitizeUserKeyword(nameField->GetValue());
         if (!keyword)
         {
             AddMaterialWarning(content, "Enter a shader keyword name.");
