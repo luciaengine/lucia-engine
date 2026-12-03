@@ -252,6 +252,14 @@ if(TARGET Editor)
             -P ${CMAKE_SOURCE_DIR}/cmake/Tests/EngineSdkDepfilesTest.cmake)
 endif()
 
+if(APPLE)
+  add_test(NAME StageMoltenVk.PreservesDriverManifest
+    COMMAND ${CMAKE_COMMAND}
+            -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/StageMoltenVkAppBundle.cmake
+            -DWORK=${CMAKE_BINARY_DIR}/Tests/StageMoltenVkScratch
+            -P ${CMAKE_SOURCE_DIR}/cmake/Tests/StageMoltenVkAppBundleTest.cmake)
+endif()
+
 # Shader staging must recover a failed copy or fail the build, for both formats.
 foreach(_ge_shader_extension IN ITEMS shaderpkg spv)
   add_test(NAME StageShaderPkgs.CopyFailures_${_ge_shader_extension}

@@ -171,10 +171,10 @@ Engine/Source/Scene/SceneIO.cpp:std_unordered_map:4                             
 Engine/Source/Scene/SceneIO.cpp:std_unordered_set:7                                          # keyed per entity of a whole scene (the excluded set, the created ids): a sorted insert is linear
 Engine/Source/Scripting/UIElementValueABI.cpp:float_ptr:1                                    # C ABI out-parameter: a scalar, the bar's max, as every GE_UIElement getter returns one
 Engine/Source/Gameplay/GameplayTagMessages.cpp:raw_new:1  # shared ownership begins inside the private constructor boundary of the world-owned service
-Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:add_child_calls:1  # transient picker mounted on the window root for the selected component menu
-Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:control_creations:1  # transient picker mounted on the window root for the selected component menu
-Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:files_assembling_ui:1  # transient picker mounted on the window root for the selected component menu
-Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:imperative_no_asset:1  # transient picker mounted on the window root for the selected component menu
+Apps/Editor/Source/Editor/Hierarchy/HierarchyGameplayTags.cpp:add_child_calls:1  # transient picker mounted on the window root for the selected entities
+Apps/Editor/Source/Editor/Hierarchy/HierarchyGameplayTags.cpp:control_creations:1  # transient picker mounted on the window root for the selected entities
+Apps/Editor/Source/Editor/Hierarchy/HierarchyGameplayTags.cpp:files_assembling_ui:1  # transient picker mounted on the window root for the selected entities
+Apps/Editor/Source/Editor/Hierarchy/HierarchyGameplayTags.cpp:imperative_no_asset:1  # transient picker mounted on the window root for the selected entities
 Apps/Editor/Source/Editor/Hierarchy/HierarchyLayerControls.cpp:add_child_calls:3  # pooled hierarchy rows create the two layer pickers and tag label when a bound entity needs them
 Apps/Editor/Source/Editor/Hierarchy/HierarchyLayerControls.cpp:control_creations:1  # pooled hierarchy rows create the two layer pickers and tag label when a bound entity needs them
 Apps/Editor/Source/Inspectors/MaterialInheritance/MaterialInheritanceInspector.cpp:files_assembling_ui:1    # the authored overrides determine the reset rows mounted in the shared inspector foldout
