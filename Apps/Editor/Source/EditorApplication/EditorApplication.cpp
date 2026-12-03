@@ -4109,7 +4109,7 @@ bool EditorApplication::Initialize()
                     }
                     // The "Import Unity Package" modal ships in the
                     // unity-import engine package: its module registers the
-                    // modal overlay + Tools-menu item, and the editor's
+                    // modal overlay and package file action, and the editor's
                     // overlay consumer (ConsumePackageOverlay) attaches it to
                     // this root when the package loads at project open.
         if (hierarchyPanel && m_SceneEditor)
@@ -7271,8 +7271,8 @@ bool EditorApplication::InvokeUiReplayCommand(std::uint32_t commandId, std::stri
         return false;
     }
 
-    // Native package menu items (EditorMenuRegistry, 0x6000-0x6FFF — e.g.
-    // Tools > Import Unity Package...): exposed here so UI-replay /
+    // Native package menu items (EditorMenuRegistry, 0x6000-0x6FFF)
+    // are exposed here so UI-replay /
     // execute_command can drive them by command id.
     if (Editor::EditorMenuRegistry::Get().TryInvoke(commandId))
         return true;

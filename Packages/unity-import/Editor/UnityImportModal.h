@@ -63,7 +63,7 @@ public:
     // modal keeps its "Open scene" buttons back until it returns.
     void SetOnAssetsChanged(std::function<void(const std::vector<std::filesystem::path>&)> cb) { m_OnAssetsChanged = std::move(cb); }
 
-    void Show();
+    void Show(const std::filesystem::path& package);
     void Hide();
 
 private:

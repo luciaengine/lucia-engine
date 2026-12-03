@@ -40,7 +40,7 @@ Welcome to the Game Engine documentation! This directory contains comprehensive 
 - **[Documentation hub (HTML)](index.html)** - Entry point for static docs and GitHub Pages
 - **[`CodingStyle.md`](../CodingStyle.md)** - Naming, headers, comments, C++20 idioms
 - **[Scripting](Scripting/README.md)** - C# scripting, the ABI, hot reload, the compile server
-- **[Unity Import](Assets/unity-import.html)** - Converting the scenes of a Unity package into engine scenes with Tools > Import Unity Package, and where the converter comes from
+- **[Unity Import](Assets/unity-import.html)** - Converting the scenes of a Unity package into engine scenes from the Assets panel, and where the converter comes from
 - **[Model Extras](Assets/model-extras.html)** - Reading the custom data a glTF file attaches to its scenes, nodes, meshes, materials and animations from a script
 - **[glTF Clip Schema](Animation/gltf-clip-schema.html)** - Declaring a clip's loop, speed, root motion bone, translation mode and events in a glTF animation's extras
 - **[Humanoid Retargeting](Animation/HumanoidRetargeting.html)** - Playing a clip authored on one humanoid skeleton on another: assets, import, auto-bootstrap, what runs each frame

@@ -413,7 +413,7 @@ TEST(EditorModuleBuildLoad, EztreeEditorModuleBuildsAndRegistersRealPlugin)
 // Engine + EditorSDK interfaces (the hosted-converter seam is an EditorSDK
 // export precisely so this build shape never touches the NETHOST-layout-
 // sensitive scripting headers), loads through the standard pipeline, and
-// registers its Tools-menu item and UI-root overlay. Headless: the overlay
+// registers its package file action and UI-root overlay. Headless: the overlay
 // factory builds the modal UI in code (no UIManager needed until first
 // show); the converter DLL itself is exercised by the live-editor leg.
 TEST(EditorModuleBuildLoad, UnityImportEditorModuleBuildsAndRegistersMenuAndOverlay)
@@ -434,16 +434,17 @@ TEST(EditorModuleBuildLoad, UnityImportEditorModuleBuildsAndRegistersMenuAndOver
     ASSERT_TRUE(manager.Initialize());
     RunAndExpectSuccess(manager, config);
 
-    // The Tools-menu item registered with a native-range command id.
-    const auto menuItems = ed::EditorMenuRegistry::Get().Snapshot();
-    const auto menuIt = std::find_if(menuItems.begin(), menuItems.end(),
-                                     [](const ed::EditorMenuItemSnapshot& i) {
-                                         return i.Path == "Tools/Import Unity Package...";
-                                     });
-    ASSERT_NE(menuIt, menuItems.end())
-        << "the package module must register its Tools-menu item";
-    EXPECT_GE(menuIt->CommandId, 0x6000u);
-    EXPECT_LE(menuIt->CommandId, 0x6FFFu);
+    auto& menus = ed::EditorMenuRegistry::Get();
+    const auto importItem = [](const auto& item) { return item.Path == "Import Unity Package..."; };
+    const auto fileItems = menus.AssetFileMenuSnapshot("Assets/Example.unitypackage");
+    const auto menuIt = std::find_if(fileItems.begin(), fileItems.end(), importItem);
+    ASSERT_NE(menuIt, fileItems.end());
+    EXPECT_TRUE(std::ranges::any_of(menus.AssetFileMenuSnapshot("Example.UNITYPACKAGE"), importItem));
+    EXPECT_FALSE(std::ranges::any_of(menus.AssetFileMenuSnapshot("Example.unitypackage.meta"), importItem));
+    EXPECT_FALSE(std::ranges::any_of(menus.DirectoryMenuSnapshot(), importItem));
+    EXPECT_FALSE(std::ranges::any_of(menus.Snapshot(), [](const auto& item) {
+        return item.Path == "Tools/Import Unity Package...";
+    }));
 
     // The modal overlay registered and its factory produces the element
     // headless (the editor's consumer attaches it to the UI root).
@@ -463,7 +464,8 @@ TEST(EditorModuleBuildLoad, UnityImportEditorModuleBuildsAndRegistersMenuAndOver
     // The factory-produced modal was destroyed above and the module must have
     // untracked it: dispatching the menu command now takes the loud no-modal
     // path (error log + return) instead of touching the dead element.
-    EXPECT_TRUE(ed::EditorMenuRegistry::Get().TryInvoke(menuIt->CommandId));
+    EXPECT_FALSE(menus.TryInvokeAssetFileItem(menuIt->CommandId, "Assets/Other.png"));
+    EXPECT_TRUE(menus.TryInvokeAssetFileItem(menuIt->CommandId, "Assets/Example.unitypackage"));
 
     manager.Shutdown();
 }
