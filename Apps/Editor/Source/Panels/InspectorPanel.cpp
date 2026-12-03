@@ -2180,6 +2180,8 @@ void InspectorPanel::ClearContent()
     };
     clearRoot(m_TopRoot);
     clearRoot(m_ContentRoot);
+    if (m_ContentRoot)
+        m_ContentRoot->RemoveClass("inspector-empty-entity-content");
     clearRoot(m_BottomRoot);
     m_EntityToggle = nullptr;
     m_EntityActivity.Bind(nullptr, nullptr, false);
@@ -3962,7 +3964,8 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
     if (componentIds.empty())
     {
         auto label = std::make_unique<Label>();
-        label->AddClass("inspector-text");
+        m_ContentRoot->AddClass("inspector-empty-entity-content");
+        label->AddClass("inspector-empty-components-message");
         label->SetText("(Entity has no components)");
         m_ContentRoot->AddChild(std::move(label));
         return;
@@ -5066,7 +5069,8 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
         m_SelectedComponentTypes.clear();
         m_ComponentSelectionAnchor = {};
         auto label = std::make_unique<Label>();
-        label->AddClass("inspector-text");
+        m_ContentRoot->AddClass("inspector-empty-entity-content");
+        label->AddClass("inspector-empty-components-message");
         label->SetText("(No visible components)");
         m_ContentRoot->AddChild(std::move(label));
     }

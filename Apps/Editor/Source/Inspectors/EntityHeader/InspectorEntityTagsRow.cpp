@@ -96,8 +96,8 @@ void InspectorPanel::AddEntityTagLabel(const std::string& name)
     label->AddClass("inspector-entity-tag-label");
     if (!name.empty())
         label->AddClass("inspector-entity-tag-pill");
-    label->SetText(name.empty() ? "Add tags…" : name);
-    label->SetTooltip(name.empty() ? "Manage tags" : name);
+    label->SetText(name.empty() ? "+ Tag" : name);
+    label->SetTooltip(name.empty() ? "Add a tag" : name);
     auto anchor = UIElement::MakeWeakRef(label.get());
     auto resolve = [this, anchor, id = m_World->GetWorldId(), epoch = m_World->GetEntityHandleEpoch()]() -> ECS::World* {
         auto* world = ECS::World::FindLiveWorld(id);

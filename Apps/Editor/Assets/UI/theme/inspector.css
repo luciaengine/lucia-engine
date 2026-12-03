@@ -1792,6 +1792,18 @@ button.flare-element-header-menu,
 	min-width: 0;
 }
 
+.inspector-empty-entity-content {
+	flex-grow: 1;
+}
+
+.inspector-empty-components-message {
+	align-self: center;
+	margin-top: auto;
+	margin-bottom: auto;
+	text-align: center;
+	color: var(--ui_color_text_soft);
+}
+
 /* A read-only value in a field column starts where the field inputs' text starts:
    their 12 px padding plus their 1 px border. */
 .inspector-field.inspector-field-readout > .inspector-text {
