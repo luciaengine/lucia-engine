@@ -348,7 +348,9 @@ layout(set = 0, binding = 6) uniform LightUBO {
     vec4 uSecondaryDirs[3];   // xyz=light->surface direction
     vec4 uSecondaryColors[3]; // rgb=color*intensity (premultiplied)
 #include "../Includes/weather_wind_fields.glsl"
+    uvec4 uCollectionEntries[256];
 } Light;
+#include "../Includes/material_collection.glsl"
 
 // GE_PROJECT_LIGHT_FUNCTIONS_INCLUDE
 #ifdef GE_PROJECT_LIGHT_FUNCTIONS

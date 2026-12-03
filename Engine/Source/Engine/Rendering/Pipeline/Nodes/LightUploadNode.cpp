@@ -179,7 +179,7 @@ void LightUploadNode::DeclareForView(ViewDeclare& d)
             ubo.uTimeParams[2] =
                 d.Services.TemporalHistory().ResolveDeformationClock(Time::GetCumulativeSeconds()).TimeSeconds;
             ubo.uTimeParams[3] = ubo.uTimeParams[1];
-            d.Services.PackViewWeather(d.View.id, worldId, ubo);
+            d.Services.PackViewMaterialGlobals(d.View.id, worldId, ubo);
             std::memcpy(forward.Ptr, &ubo, sizeof(ubo));
             d.PublishBuffer(m_ForwardBufferRef, {forward.Buffer, forward.Offset, sizeof(ubo), {}});
         }

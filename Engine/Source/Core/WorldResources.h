@@ -8,6 +8,13 @@ namespace GameEngine::ECS
 class WorldResources
 {
   public:
+    template<typename T>
+    static const T* Find(const World& world)
+    {
+        const auto it = world.m_Resources.find(typeid(T));
+        return it == world.m_Resources.end() ? nullptr : static_cast<const T*>(it->second.get());
+    }
+
     template<typename T, typename Factory>
     static T& GetOrCreate(World& world, Factory factory)
     {

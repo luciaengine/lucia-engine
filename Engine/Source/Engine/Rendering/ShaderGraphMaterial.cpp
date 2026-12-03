@@ -57,18 +57,6 @@ std::vector<float> ParseVec(const std::string& text)
     return values;
 }
 
-std::filesystem::path FindProjectNodesRoot(const std::filesystem::path& graphGlslPath)
-{
-    std::filesystem::path dir = graphGlslPath.parent_path();
-    for (int depth = 0; depth < 8 && !dir.empty(); ++depth)
-    {
-        if (dir.filename() == "Assets")
-            return dir;
-        dir = dir.parent_path();
-    }
-    return {};
-}
-
 void CollectNodeIncludeFiles(const ShaderGraph::SgGraphDocument& doc,
                              const ShaderGraph::SgNodeLibraryIndex& library,
                              std::vector<std::string>& outIncludes)
@@ -101,18 +89,19 @@ std::string IncludeLineForSourceFile(const std::string& sourceFile)
 
 std::string BuildMaterializedBody(const ShaderGraph::SgGraphDocument& doc,
                                   const ShaderGraph::SgNodeLibraryIndex& library,
-                                  const std::string& compiledBody,
+                                  const ShaderGraph::SgCompileResult& compiled,
                                   [[maybe_unused]] std::vector<std::string>& outErrors)
 {
-    std::vector<std::string> includes;
+    std::vector<std::string> includes = compiled.Includes;
     CollectNodeIncludeFiles(doc, library, includes);
+    includes.erase(std::unique(includes.begin(), includes.end()), includes.end());
 
     std::ostringstream body;
     for (const std::string& includePath : includes)
         body << IncludeLineForSourceFile(includePath);
     if (!includes.empty())
         body << '\n';
-    body << compiledBody;
+    body << compiled.Body;
     return body.str();
 }
 
@@ -141,9 +130,12 @@ bool MaterializeShaderGraphSurface(const ShaderGraph::SgGraphDocument& doc,
                                    const std::string& graphName,
                                    const ShaderGraph::SgNodeLibraryIndex& library,
                                    std::string& outSource,
-                                   std::vector<std::string>& outErrors)
+                                   std::vector<std::string>& outErrors,
+                                   std::vector<std::filesystem::path>* dependencies = nullptr)
 {
     const auto compiled = ShaderGraph::SgGraphCompiler::Compile(doc, library);
+    if (dependencies)
+        *dependencies = compiled.AssetDependencies;
     if (!compiled.Success)
     {
         outErrors.reserve(outErrors.size() + compiled.Errors.size());
@@ -183,7 +175,7 @@ bool MaterializeShaderGraphSurface(const ShaderGraph::SgGraphDocument& doc,
         property.IsPublic = false;
     }
 
-    const std::string body = BuildMaterializedBody(doc, library, compiled.Body, outErrors);
+    const std::string body = BuildMaterializedBody(doc, library, compiled, outErrors);
     outSource = ShaderGraph::SerializeGraphFileText(tagsDoc, body);
     return true;
 }
@@ -192,10 +184,11 @@ bool WriteMaterializedShaderGraphSurface(const ShaderGraph::SgGraphDocument& doc
                                          const std::string& graphName,
                                          const std::filesystem::path& outputGlslPath,
                                          const ShaderGraph::SgNodeLibraryIndex& library,
-                                         std::vector<std::string>& outErrors)
+                                         std::vector<std::string>& outErrors,
+                                         std::vector<std::filesystem::path>* dependencies)
 {
     std::string source;
-    if (!MaterializeShaderGraphSurface(doc, graphName, library, source, outErrors))
+    if (!MaterializeShaderGraphSurface(doc, graphName, library, source, outErrors, dependencies))
         return false;
 
     if (!ShaderGraph::WriteGraphFileTextIfChanged(outputGlslPath, source))
@@ -352,7 +345,8 @@ bool PrepareMaterialDocumentForShaderPackage(
     const std::filesystem::path& materialPath,
     ::GameEngine::Rendering::MaterialBuildContext& context,
     std::vector<std::string>& outErrors,
-    std::filesystem::path* outGraphSourcePath)
+    std::filesystem::path* outGraphSourcePath,
+    std::vector<std::filesystem::path>* dependencies)
 {
     outErrors.clear();
     if (outGraphSourcePath)
@@ -420,7 +414,16 @@ bool PrepareMaterialDocumentForShaderPackage(
         return false;
     }
 
-    if (!WriteMaterializedShaderGraphSurfaceFromFile(graphPath, materializedPath, outErrors))
+    std::filesystem::path graphRoot;
+    const auto identity = ::GameEngine::Rendering::MaterialSourceIdentity(graphPath, context);
+    if (!identity.empty())
+    {
+        const auto mount = std::find_if(context.AssetSourceRoots.begin(), context.AssetSourceRoots.end(),
+            [&](const auto& source) { return source.Alias == identity.begin()->string(); });
+        if (mount != context.AssetSourceRoots.end())
+            graphRoot = mount->Root;
+    }
+    if (!WriteMaterializedShaderGraphSurfaceFromFile(graphPath, materializedPath, outErrors, dependencies, graphRoot))
         return false;
 
     // The document identifies the physical file; composition spells its include
@@ -461,9 +464,9 @@ bool MaterializeShaderGraphSurfaceFromModel(const Graph::Model& model,
     outErrors.clear();
     outSource.clear();
     const auto doc = GraphModelToSgDocument(model, graphName);
-    const auto nodesRoot = FindProjectNodesRoot(outputGlslPath);
-    const auto& library = ShaderGraph::GetSharedNodeLibraryIndex(nodesRoot);
-    return MaterializeShaderGraphSurface(doc, graphName, library, outSource, outErrors);
+    const auto nodesRoot = ShaderGraph::FindProjectNodesRoot(outputGlslPath);
+    const auto library = ShaderGraph::GetSharedNodeLibraryIndex(nodesRoot);
+    return MaterializeShaderGraphSurface(doc, graphName, *library, outSource, outErrors);
 }
 
 bool WriteMaterializedShaderGraphSurfaceFromModel(const Graph::Model& model,
@@ -486,7 +489,9 @@ bool WriteMaterializedShaderGraphSurfaceFromModel(const Graph::Model& model,
 
 bool WriteMaterializedShaderGraphSurfaceFromFile(const std::filesystem::path& graphGlslPath,
                                                  const std::filesystem::path& outputGlslPath,
-                                                 std::vector<std::string>& outErrors)
+                                                 std::vector<std::string>& outErrors,
+                                                 std::vector<std::filesystem::path>* dependencies,
+                                                 const std::filesystem::path& assetRoot)
 {
     outErrors.clear();
     if (graphGlslPath.empty() || outputGlslPath.empty())
@@ -496,13 +501,13 @@ bool WriteMaterializedShaderGraphSurfaceFromFile(const std::filesystem::path& gr
     }
 
     const auto file = ShaderGraph::LoadGraphFile(graphGlslPath);
-    const auto nodesRoot = FindProjectNodesRoot(graphGlslPath);
-    const auto& library = ShaderGraph::GetSharedNodeLibraryIndex(nodesRoot);
+    const auto nodesRoot = assetRoot.empty() ? ShaderGraph::FindProjectNodesRoot(graphGlslPath) : assetRoot;
+    const auto library = ShaderGraph::GetSharedNodeLibraryIndex(nodesRoot);
     const std::string graphName = file.Document.GraphName.empty()
                                       ? graphGlslPath.stem().string()
                                       : file.Document.GraphName;
-    return WriteMaterializedShaderGraphSurface(file.Document, graphName, outputGlslPath, library,
-                                               outErrors);
+    return WriteMaterializedShaderGraphSurface(file.Document, graphName, outputGlslPath, *library,
+                                               outErrors, dependencies);
 }
 
 } // namespace GameEngine::Engine::Renderer

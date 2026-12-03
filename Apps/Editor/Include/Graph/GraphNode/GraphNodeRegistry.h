@@ -3,6 +3,8 @@
 #include "AssetCore/AssetTypes.h"
 #include "Graph/GraphModel.h"
 #include "Graph/NodeParamOption.h"
+#include <filesystem>
+#include <memory>
 #include <functional>
 #include <optional>
 #include <string>
@@ -11,6 +13,7 @@
 #include <vector>
 
 namespace GameEngine {
+namespace ShaderGraph { struct SgNodeLibraryIndex; }
 
 /**
  * Metadata for a single port template (used when creating a node from a type).
@@ -98,7 +101,7 @@ public:
                         float positionX, float positionY) const;
 
     /** Loads shader-graph node definitions into the material palette (retries if startup reflection failed). */
-    void EnsureMaterialShaderGraphTypesRegistered();
+    void EnsureMaterialShaderGraphTypesRegistered(const std::filesystem::path& graphPath = {});
 
     /** Decoration a kind applies to every type registered under it, before the
         type is stored — icon stems, known parameter defaults, editing ranges.
@@ -118,7 +121,8 @@ private:
     GraphNodeRegistry();
     void RegisterGameLogicTypes();
     void RegisterMaterialConstantsAndOrganization();
-    void RegisterMaterialTypesFromShaderGraph();
+    void RegisterMaterialTypesFromShaderGraph(const std::shared_ptr<const ShaderGraph::SgNodeLibraryIndex>& index);
+    std::weak_ptr<const ShaderGraph::SgNodeLibraryIndex> m_MaterialLibrary;
     void RegisterMaterialTypes();
     void RegisterAnimationTypes();
 

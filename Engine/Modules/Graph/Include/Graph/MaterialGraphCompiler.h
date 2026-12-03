@@ -26,7 +26,7 @@ struct MaterialGraphCompileResult
 class MaterialGraphCompiler
 {
   public:
-    static MaterialGraphCompileResult Compile(const Graph::Model& model);
+    static MaterialGraphCompileResult Compile(const Graph::Model& model, const std::filesystem::path& graphPath = {});
 
     static bool WriteCompiledSurfaceToFile(const std::string& glslSource,
                                            const std::filesystem::path& outputPath);

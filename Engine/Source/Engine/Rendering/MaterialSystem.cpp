@@ -4,6 +4,8 @@
 // injected m_FramePool, m_CullMode/m_FrontFace -> the RenderServices debug-
 // override edge) and the two-phase Initialize/Shutdown split. Layout constants
 // stay in RenderServicesDetail.h (§0a-A6), included below.
+#include "Rendering/ShaderGraph/SgGraphFileIO.h"
+
 #include "Engine/Rendering/MaterialSystem.h"
 
 #include "Core/CpuProfiler.h"
@@ -718,6 +720,8 @@ void MaterialSystem::DrainPendingShaderSourceEdits()
     {
         // An empty path is the Recompile button of a material that authors no
         // surface: it names the default surface that material composes with.
+        if (p.stem().extension() == ".function" || p.stem().extension() == ".collection")
+            ShaderGraph::InvalidateSharedNodeLibraryIndex();
         const std::filesystem::path named = p.empty() ? ResolveSurfacePath(MaterialDocument{}, {}) : p;
         std::string name = toLower(named.filename().string());
         if (!name.empty()

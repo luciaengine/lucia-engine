@@ -52,7 +52,9 @@ bool WriteMaterializedShaderGraphSurfaceFromModel(const GameEngine::Graph::Model
 
 bool WriteMaterializedShaderGraphSurfaceFromFile(const std::filesystem::path& graphGlslPath,
                                                  const std::filesystem::path& outputGlslPath,
-                                                 std::vector<std::string>& outErrors);
+                                                 std::vector<std::string>& outErrors,
+                                                 std::vector<std::filesystem::path>* dependencies = nullptr,
+                                                 const std::filesystem::path& assetRoot = {});
 
 /** Resolves @sg-graph references, materializes graph surfaces, and adds graph include dirs. */
 bool PrepareMaterialDocumentForShaderPackage(
@@ -60,6 +62,7 @@ bool PrepareMaterialDocumentForShaderPackage(
     const std::filesystem::path& materialPath,
     ::GameEngine::Rendering::MaterialBuildContext& context,
     std::vector<std::string>& outErrors,
-    std::filesystem::path* outGraphSourcePath = nullptr);
+    std::filesystem::path* outGraphSourcePath = nullptr,
+    std::vector<std::filesystem::path>* dependencies = nullptr);
 
 } // namespace GameEngine::Engine::Renderer

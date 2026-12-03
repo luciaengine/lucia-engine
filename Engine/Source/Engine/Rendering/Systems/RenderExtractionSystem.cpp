@@ -1,3 +1,4 @@
+#include "Engine/Rendering/MaterialCollectionValues.h"
 #include "ECSModules/Rendering/Systems/RenderExtractionSystem.h"
 #include "ECS/Components.h"
 #include "ECS/Entity.h"
@@ -2681,7 +2682,11 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
     lightsMs = elapsedMs(lightsStart, ExtractionClock::now());
 
     if (rs)
+    {
         rs->SetWorldWeatherWind(worldId, WindVolumeResolver::ExtractForGpu(world));
+        if (const auto* values = FindMaterialCollectionUniforms(world))
+            rs->SetWorldMaterialCollectionValues(worldId, *values);
+    }
     ExtractPostProcessVolumes(world, worldId, rs);
     for (const auto& hooks : Rendering::PostProcessEffectRegistry::AllViewPreparations())
         if (hooks.AfterWorldExtraction)
