@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Types/FlatMap.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -140,8 +142,8 @@ struct SgNodeLibraryIndex
 {
     std::unordered_map<std::string, SgNodeDefinition> NodesByType;
     std::vector<std::string> IncludePaths;
-    std::unordered_map<std::string, SgMaterialFunction> Functions;
-    std::unordered_map<std::string, SgCollectionAsset> Collections;
+    FlatMap<std::string, SgMaterialFunction> Functions;
+    FlatMap<std::string, SgCollectionAsset> Collections;
 };
 
 struct SgCompileResult

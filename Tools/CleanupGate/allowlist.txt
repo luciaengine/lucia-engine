@@ -135,6 +135,7 @@ Engine/Source/Engine/Rendering/Forest/ForestPlacementSession.cpp:create_buffer:2
 Engine/Source/Engine/Rendering/Forest/ForestPlacementSession.cpp:destroy_resource:1               # the forest session owns its placement, index and splat cell buffers across graph frames; resident pages outlive the graph's idle eviction
 Engine/Source/Engine/Rendering/Impostors/ImpostorBaker.cpp:create_texture:3                   # the atlas cache owns textures and source mip views across render graph frames
 Engine/Source/Engine/Rendering/Impostors/ImpostorBaker.cpp:destroy_resource:2                 # atlas eviction releases its source mip views and textures together
+Engine/Include/Engine/Rendering/MaterialCollectionValues.h:free_functions_beside_hub:1       # per-world gameplay writes and extraction are callable before a MaterialSystem exists
 Engine/Source/Engine/Rendering/MaterialSystemTesting.h:free_functions_beside_hub:1           # test seams of MaterialSystem; the game-facing MaterialSystem.h holds no test-only symbol
 Engine/Source/Engine/Rendering/Pipeline/Nodes/RenderScaleUpscaleNode.cpp:raw_array:1         # GPU upload struct: the shader's layout
 Engine/Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp:raw_array:1     # GPU upload struct: the shader's layout
@@ -169,7 +170,10 @@ Engine/Source/Scene/SceneDoc.h:string_key_unordered_set:1                       
 Engine/Source/Scene/SceneIO.cpp:std_unordered_map:4                                          # keyed per entity of a whole scene (the save context's tag map, the members by entity): a sorted insert is linear
 Engine/Source/Scene/SceneIO.cpp:std_unordered_set:7                                          # keyed per entity of a whole scene (the excluded set, the created ids): a sorted insert is linear
 Engine/Source/Scripting/UIElementValueABI.cpp:float_ptr:1                                    # C ABI out-parameter: a scalar, the bar's max, as every GE_UIElement getter returns one
-Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:add_child_calls:3  # tag rows depend on the selected entities, the picker mounts on the window root and the layout attaches below the rows
-Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:control_creations:2  # one Remove button per distinct selected tag and one transient search dialog for the current selection
-Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:files_assembling_ui:1  # runtime collection rows and a window-level picker surround the fixed Add Tag layout
 Engine/Source/Gameplay/GameplayTagMessages.cpp:raw_new:1  # shared ownership begins inside the private constructor boundary of the world-owned service
+Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:add_child_calls:1  # transient picker mounted on the window root for the selected component menu
+Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:control_creations:1  # transient picker mounted on the window root for the selected component menu
+Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:files_assembling_ui:1  # transient picker mounted on the window root for the selected component menu
+Apps/Editor/Source/Inspectors/GameplayTags/GameplayTagInspector.cpp:imperative_no_asset:1  # transient picker mounted on the window root for the selected component menu
+Apps/Editor/Source/Editor/Hierarchy/HierarchyLayerControls.cpp:add_child_calls:3  # pooled hierarchy rows create the two layer pickers and tag label when a bound entity needs them
+Apps/Editor/Source/Editor/Hierarchy/HierarchyLayerControls.cpp:control_creations:1  # pooled hierarchy rows create the two layer pickers and tag label when a bound entity needs them

@@ -38,12 +38,18 @@ std::filesystem::path ReferencedGraphAsset(std::string_view typeId)
 {
     std::string_view extension;
     if (typeId.starts_with("Function/"))
+    {
+        typeId.remove_prefix(std::string_view("Function/").size());
         extension = ".function.glsl";
+    }
     else if (typeId.starts_with("Collection/"))
+    {
+        typeId.remove_prefix(std::string_view("Collection/").size());
         extension = ".collection.glsl";
+    }
     else
         return {};
-    const std::filesystem::path name(typeId.substr(typeId.find('/') + 1));
+    const std::filesystem::path name(typeId);
     if (name.empty() || name.has_root_path() || name != name.lexically_normal() ||
         *name.begin() == "..")
         return {};

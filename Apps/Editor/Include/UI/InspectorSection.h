@@ -122,6 +122,15 @@ public:
     using CollapsedChangedHandler = std::function<void(InspectorSection&, bool /*collapsed*/)>;
     void SetOnCollapsedChanged(CollapsedChangedHandler cb) { m_OnCollapsedChanged = std::move(cb); }
 
+    /// Optional component-specific command in the standard header menu.
+    void SetMenuAction(std::string label, std::function<void()> action)
+    {
+        m_MenuActionLabel = std::move(label);
+        m_MenuAction = std::move(action);
+    }
+    const std::string& GetMenuActionLabel() const { return m_MenuActionLabel; }
+    const std::function<void()>& GetMenuAction() const { return m_MenuAction; }
+
     // Optional: right-click context menu on the header (component title row).
     // Coordinates are in UI-space (same as UIEvent.x/y).
     using HeaderContextMenuCallback = std::function<void(float /*x*/, float /*y*/)>;
@@ -180,6 +189,8 @@ private:
     bool m_Armed = false;
     bool m_OptionsArmed = false;
 
+    std::string m_MenuActionLabel;
+    std::function<void()> m_MenuAction;
     HeaderContextMenuCallback m_OnHeaderContextMenu;
     HeaderClickCallback m_OnHeaderClick;
     HeaderMouseDownCallback m_OnHeaderMouseDown;

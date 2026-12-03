@@ -115,7 +115,7 @@ void GlobReflect(const std::filesystem::path& root, SgNodeLibraryIndex& index)
             auto relative = entry.path().lexically_relative(root);
             relative.replace_extension().replace_extension();
             const auto typeId = "Collection/" + relative.generic_string();
-            auto& collection = index.Collections[typeId];
+            auto& collection = index.Collections.GetOrInsert(typeId);
             collection.Path = entry.path();
             auto def = ReflectParameterCollection(LoadGraphFile(entry.path()).Document, typeId, entry.path(), collection.Errors);
             index.NodesByType.emplace(typeId, std::move(def));

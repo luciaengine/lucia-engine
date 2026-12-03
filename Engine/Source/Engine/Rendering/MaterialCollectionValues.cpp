@@ -11,14 +11,14 @@ namespace GameEngine::Engine::Renderer
 namespace
 {
 bool SetValue(ECS::World& world, std::string_view collection, std::string_view parameter,
-              bool vector, const std::array<float, 4>& value)
+              bool vector, const Mathematics::Vector4& value)
 {
-    if (!std::all_of(value.begin(), value.end(), [](float v) { return std::isfinite(v); }))
+    if (!std::all_of(std::begin(value.v), std::end(value.v), [](float v) { return std::isfinite(v); }))
         return false;
     const auto typeId = "Collection/" + std::string(collection);
     const auto library = ShaderGraph::GetSharedNodeLibraryIndex(ShaderGraph::FindProjectNodesRoot({}));
-    const auto asset = library->Collections.find(typeId);
-    if (asset == library->Collections.end() || !asset->second.Errors.empty())
+    const auto* asset = library->Collections.Find(typeId);
+    if (!asset || !asset->Errors.empty())
         return false;
     const auto& ports = library->NodesByType.at(typeId).Overloads.front().Outputs;
     const auto found = std::find_if(ports.begin(), ports.end(), [&](const auto& port) {
@@ -40,7 +40,7 @@ bool SetMaterialCollectionScalar(ECS::World& world, std::string_view collection,
 bool SetMaterialCollectionVector(ECS::World& world, std::string_view collection, std::string_view parameter,
                                  const Mathematics::Vector4& value)
 {
-    return SetValue(world, collection, parameter, true, {value.x, value.y, value.z, value.w});
+    return SetValue(world, collection, parameter, true, value);
 }
 
 const Rendering::MaterialCollectionUniforms* FindMaterialCollectionUniforms(const ECS::World& world)

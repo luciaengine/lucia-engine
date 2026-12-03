@@ -587,6 +587,7 @@ private:
     // Maps dynamic context menu command offsets to saved setting slot indices.
     std::vector<size_t> m_ContextSavedSettingsMenuIndices;
     // The override entries of the open component header menu, by command offset.
+    std::function<void()> m_ContextSectionAction;
     std::vector<OverrideMenuEntry> m_ContextOverrideMenuEntries;
     bool m_ComponentSettingsLoaded = false;
     std::filesystem::path m_ComponentSettingsWorkspaceRoot;
