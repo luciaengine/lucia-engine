@@ -350,6 +350,8 @@ private:
 
     // Current context-menu target (captured at Show-time; used by the native menu command handler).
     ECS::EntityHandle m_ContextTargetEntity{};
+    uint64 m_ContextWorldId = 0;
+    uint64 m_ContextWorldEpoch = 0;
     std::vector<std::filesystem::path> m_ContextMenuRecentScenes;
 
     // The entities a command on the context target acts on: the whole selection when it holds the
