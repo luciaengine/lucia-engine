@@ -84,6 +84,8 @@ vec4 SG_SampleCubemap(samplerCube tex, vec3 direction)
 // @pure
 vec3 SG_TriplanarWeights(vec3 normalWS, float sharpness)
 {
+    if (sharpness == 0.0)
+        return vec3(1.0 / 3.0);
     vec3 n = pow(abs(normalWS), vec3(sharpness));
     return n / max(n.x + n.y + n.z, 1e-5);
 }

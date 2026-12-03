@@ -19,7 +19,7 @@ vec3 SG_VectorMultiply(vec3 a, vec3 b) { return a * b; }
 // @sgnode VectorDivide
 // @display "VectorDivide"
 // @pure
-vec3 SG_VectorDivide(vec3 a, vec3 b) { return a / max(b, vec3(0.0001)); }
+vec3 SG_VectorDivide(vec3 a, vec3 b) { return a / mix(b, vec3(0.0001), equal(b, vec3(0.0))); }
 
 // @sgnode VectorLerp
 // @display "VectorLerp"

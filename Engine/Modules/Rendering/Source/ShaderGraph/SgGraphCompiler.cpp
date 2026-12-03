@@ -333,6 +333,8 @@ std::optional<std::string> FindNodePortDefault(const SgGraphNode& node, const Sg
 
 std::string DefaultSurfacePortExpression(const SgPortMeta& port)
 {
+    if (port.GlslType == "float" && port.Name == "linearDepth")
+        return "sIn.linearDepth";
     if (port.GlslType == "vec3")
     {
         if (port.Name == "normal")
@@ -419,8 +421,8 @@ void CompileTriplanarTextureNode(CompileContext& ctx, const SgGraphNode& node, b
         port.Name = portName;
         port.GlslType = glslType;
         port.GraphType = GlslTypeToGraphType(glslType);
-        const std::string expr = GetInputForPort(ctx, node, port, false);
-        return expr == "0.0" ? fallback : expr;
+        port.DefaultExpression = fallback;
+        return GetInputForPort(ctx, node, port, false);
     };
 
     const std::string position = editorInput("position", "vec3", "sIn.positionWS");
