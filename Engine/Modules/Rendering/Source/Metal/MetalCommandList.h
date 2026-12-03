@@ -63,6 +63,10 @@ class MetalCommandList : public CommandList
     void DrawIndexedIndirectCount(BufferHandle commandBuffer, BufferHandle countBuffer, uint32_t maxDrawCount,
                                   uint32_t stride, size_t commandBufferOffset = 0, size_t countBufferOffset = 0) override;
 
+    void DrawIndexedIndirectWithConstantCount(BufferHandle commandBuffer, BufferHandle countBuffer,
+                                              uint32_t drawCount, uint32_t stride,
+                                              size_t commandBufferOffset) override;
+
     void Dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1) override;
     void DispatchIndirect(BufferHandle argsBuffer, size_t argsOffsetBytes = 0) override;
 
@@ -127,6 +131,8 @@ class MetalCommandList : public CommandList
     void SetVisibilityResultMode(uint32_t mode, uint64_t offsetBytes);
 
   private:
+    void RecordIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride,
+                               size_t commandBufferOffset);
     friend struct MetalCommandListTestAccess;
 
     // Reserved Metal buffer index for engine push constants. Matches the
