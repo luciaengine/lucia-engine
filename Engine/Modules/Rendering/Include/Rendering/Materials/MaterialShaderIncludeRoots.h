@@ -18,6 +18,8 @@ namespace GameEngine { namespace Rendering {
 
 struct MaterialBuildContext;
 
+inline constexpr char kProjectLightFunctionsPath[] = "Shaders/LightFunctions.glsl";
+
 // Roots in the order the includer probes them: extra IncludeDirs, then
 // ProjectRoots, PackageShaderDirs, the engine adapter tree, and finally
 // `shaderLocalDir`: ShaderComposer::ShaderLocalDirectory of the material, empty

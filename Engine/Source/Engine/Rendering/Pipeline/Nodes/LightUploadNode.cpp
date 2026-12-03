@@ -66,6 +66,7 @@ LightUploadNode::GPULightPacked LightUploadNode::PackLight(const ExtractedLight&
     p.fogOriginFade = Math::Clamp01(in.fogOriginFade);
     p.fogAnisotropy = std::clamp(in.fogAnisotropy, -0.95f, 0.95f);
     p.shadowSlot = shadowSlot;
+    p.lightFunctionId = static_cast<int32_t>(in.LightFunctionId);
     return p;
 }
 
