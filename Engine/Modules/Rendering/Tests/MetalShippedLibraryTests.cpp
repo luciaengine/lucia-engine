@@ -16,6 +16,7 @@
 #include "../Source/Metal/MetalDevice.h"
 #include "../Source/Metal/MetalShaderTranslator.h"
 #include "../Source/Metal/MetalShippedLibraries.h"
+#include "MetalShippedTestSupport.h"
 #include "TestGlslCompile.h"
 
 #include <mach/mach.h>
@@ -37,6 +38,9 @@ namespace
 {
 
 using Tests::CompileGlsl;
+using Tests::CompileWithToolchain;
+using Tests::CreateMetalDevice;
+using Tests::ScopedPrecompiledShaderFiles;
 
 constexpr const char* kKernel = R"(#version 450
 layout(local_size_x = 8, local_size_y = 1, local_size_z = 1) in;
@@ -47,18 +51,8 @@ void main() { values[gl_GlobalInvocationID.x] = kValue + 7u; }
 
 std::filesystem::path TestDirectory(const char* name)
 {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "ge_metal_shipped_libraries" / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
+    return Tests::MetalTestDirectory("ge_metal_shipped_libraries", name);
 }
-
-// Resets the files the device reads, so one test's archive or record never reaches another.
-struct ScopedPrecompiledShaderFiles
-{
-    explicit ScopedPrecompiledShaderFiles(PrecompiledShaderFiles files) { SetPrecompiledShaderFiles(std::move(files)); }
-    ~ScopedPrecompiledShaderFiles() { SetPrecompiledShaderFiles({}); }
-};
 
 struct Kernel
 {
@@ -83,20 +77,6 @@ SpecializationConstants ValueConstant(uint32_t value)
     SpecializationConstants constants;
     constants.AddConstant(0u, value, "kValue");
     return constants;
-}
-
-// Compiles one job with the Metal Toolchain and @p flags, as an export does. False when the toolchain is
-// not installed or the compile fails.
-bool CompileWithToolchain(const MetalLibraryCompileJob& job, std::span<const std::string> flags)
-{
-    std::string flagList;
-    for (const std::string& flag : flags)
-        flagList += flag + " ";
-    const std::filesystem::path air = std::filesystem::path(job.Library).replace_extension(".air");
-    const std::string command = "xcrun -sdk macosx metal -c " + flagList + "\"" + job.Source.string() + "\" -o \"" +
-                                air.string() + "\" 2>/dev/null && xcrun -sdk macosx metallib \"" + air.string() +
-                                "\" -o \"" + job.Library.string() + "\" 2>/dev/null";
-    return std::system(command.c_str()) == 0;
 }
 
 // The offline library for the kernel under @p value, built as the export builds it: the runtime
@@ -134,17 +114,6 @@ std::filesystem::path WriteArchive(const Kernel& kernel, uint32_t value, uint64_
     std::ofstream(archive, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
                                                    static_cast<std::streamsize>(bytes.size()));
     return archive;
-}
-
-std::unique_ptr<IDevice> CreateMetalDevice()
-{
-    DeviceDesc desc{};
-    desc.preferredAPI = GraphicsAPI::Metal;
-    desc.enableSwapchain = false;
-    auto device = DeviceFactory::CreateDevice(desc);
-    if (device && device->Initialize(desc) && device->GetAPI() == GraphicsAPI::Metal)
-        return device;
-    return nullptr;
 }
 
 PipelineHandle BuildKernel(IDevice& device, const Kernel& kernel, uint32_t value, const std::string& name)

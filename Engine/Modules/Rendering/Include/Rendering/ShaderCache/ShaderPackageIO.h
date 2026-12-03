@@ -91,6 +91,10 @@ struct PrecompiledShaderFiles
     std::filesystem::path MetalLibraries;
     /// The file a development run records its stage inputs to (ShaderStageRecord); empty for none.
     std::filesystem::path StageRecord;
+    /// The Metal pipeline archive an export ships (kMetalPipelineArchiveFileName); empty for none.
+    std::filesystem::path MetalPipelines;
+    /// The file a development run records its Metal pipelines to (MetalPipelineRecordFile); empty for none.
+    std::filesystem::path MetalPipelineRecord;
 };
 
 /// The host sets the files once it knows its content and workspace roots. A device reads them at

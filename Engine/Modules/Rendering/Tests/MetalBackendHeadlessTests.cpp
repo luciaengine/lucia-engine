@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 #include "Logger/Logger.h"
 
+#include "Rendering/Core/AccelerationStructure.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/QueryPool.h"
@@ -15,10 +16,12 @@
 
 #include "Mathematics/HalfFloat.h"
 #include "Mathematics/Vector2.h"
+#include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
 #include "Memory/AllocationCountScope.h"
 #include "Platform/Environment.h"
 
+#include "../Source/Metal/Metal4/Metal4CommandList.h"
 #include "../Source/Metal/MetalArgumentBufferLayout.h"
 #include "../Source/Metal/MetalCommandList.h"
 #include "../Source/Metal/MetalCompletedHandler.h"
@@ -55,10 +58,13 @@ struct MetalCommandListTestAccess
 {
     static BufferHandle GetRetainedVertexBuffer(const CommandList& list, uint32_t slot)
     {
-        const auto& buffers = static_cast<const MetalCommandList&>(list).m_VertexBuffers;
+        const auto* metal4 = dynamic_cast<const Metal4CommandList*>(&list);
+        const auto& buffers =
+            metal4 != nullptr ? metal4->m_VertexBuffers : static_cast<const MetalCommandList&>(list).m_VertexBuffers;
         return slot < buffers.size() ? buffers[slot] : BufferHandle{};
     }
 
+    // Metal 3 command path only.
     static MTL::CommandBuffer* GetBuffer(CommandList& list)
     {
         return static_cast<MetalCommandList&>(list).m_CommandBuffer;
@@ -76,6 +82,8 @@ struct MetalCommandListTestAccess
 struct MetalDeviceTestAccess
 {
     static void FailSubmission(MetalDevice& device) { device.RecordSubmissionFailure(); }
+
+    static bool UsesMetal4(IDevice& device) { return static_cast<MetalDevice&>(device).UsesMetal4(); }
 
     static NS::SharedPtr<MTL::SharedEvent> GetSemaphore(MetalDevice& device, SemaphoreHandle handle)
     {
@@ -868,6 +876,21 @@ TEST(MetalResources, FailedSubmissionInterruptsAnActiveTimelineWait)
     auto& metal = static_cast<MetalDevice&>(*device);
     const auto semaphore = device->CreateTimelineSemaphore(0);
     ASSERT_TRUE(semaphore.IsValid());
+    if (metal.UsesMetal4())
+    {
+        // The Metal 4 path has no native completion to inject from; a thread stands in for it.
+        std::thread injector([&metal] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            MetalDeviceTestAccess::FailSubmission(metal);
+        });
+        EXPECT_FALSE(device->WaitTimelineSemaphoreValue(semaphore, 1));
+        injector.join();
+        EXPECT_EQ(device->GetDeviceHealth(), DeviceHealth::Failed);
+        EXPECT_EQ(MetalDeviceTestAccess::GetSemaphore(metal, semaphore)->signaledValue(), 0u);
+        device->DestroySemaphore(semaphore);
+        device->Shutdown();
+        return;
+    }
     auto fault = NS::RetainPtr(metal.GetQueue(IDevice::QueueType::Transfer)->commandBuffer());
     ASSERT_NE(fault.get(), nullptr);
     // Inject a terminal fault from a native completion while the host waits.
@@ -911,10 +934,30 @@ TEST(MetalResources, FailedSubmissionCancelsDependentCopiesAndReturnsFramePermit
     ASSERT_TRUE(device->BeginFrame());
     auto commandList = device->CreateCommandList(IDevice::QueueType::Graphics);
     commandList->Begin();
-    auto deferredBuffer = NS::TransferPtr(MetalCommandListTestAccess::RetainBuffer(*commandList));
-    auto* encoder = MetalCommandListTestAccess::GetBuffer(*commandList)->blitCommandEncoder();
-    encoder->copyFromBuffer(source.get(), 0, destination.get(), 0, sizeof(uint32_t));
-    encoder->endEncoding();
+    NS::SharedPtr<MTL::CommandBuffer> deferredBuffer;
+    BufferHandle engineSource{};
+    BufferHandle engineDestination{};
+    if (metal.UsesMetal4())
+    {
+        BufferDesc bufferDesc{};
+        bufferDesc.size = sizeof(uint32_t);
+        bufferDesc.usage = static_cast<uint32_t>(BufferUsage::TransferSrc | BufferUsage::TransferDst);
+        engineSource = device->CreateBuffer(bufferDesc);
+        engineDestination = device->CreateBuffer(bufferDesc);
+        const uint32_t value = 42;
+        const uint32_t zero = 0;
+        device->UpdateBuffer(engineSource, 0, sizeof(value), &value);
+        device->UpdateBuffer(engineDestination, 0, sizeof(zero), &zero);
+        commandList->CopyBuffer(engineSource, engineDestination, sizeof(uint32_t));
+        destination = NS::RetainPtr(metal.GetMetalBuffer(engineDestination)->buffer);
+    }
+    else
+    {
+        deferredBuffer = NS::TransferPtr(MetalCommandListTestAccess::RetainBuffer(*commandList));
+        auto* encoder = MetalCommandListTestAccess::GetBuffer(*commandList)->blitCommandEncoder();
+        encoder->copyFromBuffer(source.get(), 0, destination.get(), 0, sizeof(uint32_t));
+        encoder->endEncoding();
+    }
     commandList->End();
     ASSERT_TRUE(device->QueueSubmit(IDevice::QueueType::Graphics, {commandList.get()},
                                    {{gateHandle, 1}}, {{resultHandle, 1}}));
@@ -936,6 +979,11 @@ TEST(MetalResources, FailedSubmissionCancelsDependentCopiesAndReturnsFramePermit
         gate->setSignaledValue(1);
     }
     commandList.reset();
+    if (engineSource.IsValid())
+    {
+        device->DestroyBuffer(engineSource);
+        device->DestroyBuffer(engineDestination);
+    }
     device->Shutdown();
     device.reset();
     // The native completion can run after the device has been destroyed.
@@ -965,6 +1013,12 @@ TEST(MetalResources, RenderGraphPublishesDeclaredWorkBeforeTheUnrelatedTail)
     if (!device)
     {
         GTEST_SKIP() << "Metal backend unavailable";
+    }
+
+    if (MetalDeviceTestAccess::UsesMetal4(*device))
+    {
+        GTEST_SKIP() << "Encodes a native event wait and reads MTLCommandBuffer status, which only the Metal 3 path "
+                        "has; the GE_METAL_DISABLE_METAL4=1 variant runs it";
     }
 
     namespace RG = RenderGraph;
@@ -1320,9 +1374,25 @@ TEST(MetalFrameSync, AFrameEndWaitsOnlyForTheFrameBeforeIt)
     // A command buffer that waits for the gate holds every later frame on the graphics queue.
     MTL::SharedEvent* gate = metal.GetMTLDevice()->newSharedEvent();
     ASSERT_NE(gate, nullptr);
-    MTL::CommandBuffer* held = metal.GetQueue(IDevice::QueueType::Graphics)->commandBuffer();
-    held->encodeWait(gate, 1);
-    held->commit();
+    const SemaphoreHandle heldGate = device->CreateTimelineSemaphore(0);
+    if (metal.UsesMetal4())
+    {
+        // The queue holds a submission that waits for the gate, and every later one behind it.
+        ASSERT_TRUE(heldGate.IsValid());
+        gate->release();
+        gate = MetalDeviceTestAccess::GetSemaphore(metal, heldGate).get();
+        gate->retain();
+        auto held = device->CreateCommandList(IDevice::QueueType::Graphics);
+        held->Begin();
+        held->End();
+        ASSERT_TRUE(device->QueueSubmit(IDevice::QueueType::Graphics, {held.get()}, {{heldGate, 1}}, {}));
+    }
+    else
+    {
+        MTL::CommandBuffer* held = metal.GetQueue(IDevice::QueueType::Graphics)->commandBuffer();
+        held->encodeWait(gate, 1);
+        held->commit();
+    }
     std::thread opener(
         [gate]
         {
@@ -1343,6 +1413,7 @@ TEST(MetalFrameSync, AFrameEndWaitsOnlyForTheFrameBeforeIt)
     EXPECT_LT(firstEndMs, holdMs / 2) << "the frame end waited for its own frame";
     EXPECT_GE(secondEndMs, holdMs / 2) << "the frame end did not wait for the frame before it";
     gate->release();
+    device->DestroySemaphore(heldGate);
     device->Shutdown();
 }
 
@@ -1380,7 +1451,9 @@ TEST(MetalFrameSync, ABufferDestroyedBetweenFramesStaysAliveUntilItsSlotIsRecycl
         ASSERT_TRUE(device->BeginFrame());
         device->FinalizeFrame();
     }
-    EXPECT_EQ(object->retainCount(), withDevice - 1) << "the device kept a buffer destroyed between frames";
+    // Only the test's reference remains: the Metal 4 residency set releases its own with the device's.
+    EXPECT_LT(object->retainCount(), withDevice) << "the device kept a buffer destroyed between frames";
+    EXPECT_EQ(object->retainCount(), 1u) << "the device kept a buffer destroyed between frames";
     object->release();
     device->Shutdown();
 }
@@ -1760,7 +1833,9 @@ void main()
         src.clearColorValue[0][3] = 1;
         cl->BeginRenderPass(src);
         cl->EndRenderPass();
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(texture, ResourceState::RenderTarget, ResourceState::CopySource));
         cl->CopyTexture(texture, copy);
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(copy, ResourceState::CopyDest, ResourceState::ShaderResource));
     }
     RenderPassDesc pass{};
     pass.colorTargets[0] = rt;
@@ -1789,6 +1864,7 @@ void main()
         cl->Draw(3);
     }
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(rt, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(rt, readback, kRtDim, kRtDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});
@@ -2119,6 +2195,7 @@ void main()
         cl->SetScissor(0, 0, kRtDim, kRtDim);
         cl->Draw(3);
         cl->EndRenderPass();
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(rt, ResourceState::RenderTarget, ResourceState::CopySource));
         cl->CopyTextureToBuffer(rt, readback, kRtDim, kRtDim);
         cl->End();
         device->ExecuteCommandLists({cl.get()});
@@ -2428,12 +2505,19 @@ void main()
                 // Seed the opposite grid size and placement before the compute pass.
                 const uint32_t initialPlacement = std::bit_cast<uint32_t>(empty ? 0.75f : 0.0f);
                 commandList->FillBuffer(arguments, kPlacementOffset, sizeof(float), initialPlacement);
+                commandList->Barrier(ResourceBarrier::CreateBufferBarrier(arguments, ResourceState::CopyDest,
+                                                                          ResourceState::UnorderedAccess));
                 const GridWriterConstants constants{gridAddress, empty ? 0u : 1u};
                 commandList->SetPipeline(gridWriter);
                 commandList->SetConstants(0, sizeof(constants), &constants);
                 commandList->Dispatch(1, 1, 1);
                 commandList->Barrier(ResourceBarrier::CreateBufferBarrier(
                     arguments, ResourceState::UnorderedAccess, ResourceState::IndirectArgs));
+            }
+            else
+            {
+                commandList->Barrier(
+                    ResourceBarrier::CreateBufferBarrier(arguments, ResourceState::CopyDest, ResourceState::IndirectArgs));
             }
         }
         RenderPassDesc pass{};
@@ -2462,6 +2546,7 @@ void main()
         else
             commandList->DrawMeshTasks(1);
         commandList->EndRenderPass();
+        commandList->Barrier(ResourceBarrier::CreateTextureBarrier(rt, ResourceState::RenderTarget, ResourceState::CopySource));
         commandList->CopyTextureToBuffer(rt, readback, kRtDim, kRtDim);
         commandList->End();
         device->ExecuteCommandLists({commandList.get()});
@@ -2599,6 +2684,7 @@ void main() { outColor = vec4(0.0, 1.0, 0.0, 1.0); }
     cl->SetScissor(0, 0, kRtDim, kRtDim);
     cl->Draw(3);
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(rt, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(rt, readback, kRtDim, kRtDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});
@@ -2691,6 +2777,7 @@ void main() { outColor = vec4(0.0, 1.0, 0.0, 1.0); }
     cl->SetScissor(0, 0, kRtDim, kRtDim);
     cl->Draw(3);
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(rt, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(rt, readback, kRtDim, kRtDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});
@@ -2797,6 +2884,7 @@ void main() { outColor = vec4(vertexColor, 0.0, 1.0); }
     commands->SetScissor(0, 0, kSide, kSide);
     commands->Draw(3);
     commands->EndRenderPass();
+    commands->Barrier(ResourceBarrier::CreateTextureBarrier(target, ResourceState::RenderTarget, ResourceState::CopySource));
     commands->CopyTextureToBuffer(target, readback, kSide, kSide);
     commands->End();
     device->ExecuteCommandLists({commands.get()});
@@ -2904,6 +2992,7 @@ void main() { outColor = vec4(0.0, 1.0, 0.0, 1.0); }
     cl->SetVertexBuffer(unreadBuffer, 7);
     cl->Draw(3);
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(rt, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(rt, readback, kRtDim, kRtDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});
@@ -3062,6 +3151,7 @@ void main() { outColor = vec4(0.0, 1.0, 0.0, 1.0); }
     cl->SetScissor(0, 0, kRtDim, kRtDim);
     cl->DrawIndexedIndirectCount(cmdBuffer, countBuffer, kMaxDraws, kStride);
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(rt, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(rt, readback, kRtDim, kRtDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});
@@ -3349,6 +3439,8 @@ void main() { uCounts.values[gl_LocalInvocationIndex] = kCounts[gl_LocalInvocati
     }
     for (uint32_t pass = 0; pass < kPassCount; ++pass)
     {
+        cl->Barrier(
+            ResourceBarrier::CreateTextureBarrier(targets[pass], ResourceState::RenderTarget, ResourceState::CopySource));
         cl->CopyTextureToBuffer(targets[pass], readbacks[pass], kCellTargetDim, kCellTargetDim);
     }
     cl->End();
@@ -3431,6 +3523,7 @@ TEST(MetalCommandList, DrawIndexedIndirectCountDrawsEachRecordWithItsOwnArgument
     cl->DrawIndexedIndirectCount(recordBuffer, countBuffer, kMaxDrawCount, kStride,
                                  kFirstRecordOffset + kMaxDrawCount * kStride, sizeof(uint32_t));
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(target, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(target, readback, kCellTargetDim, kCellTargetDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});
@@ -3547,6 +3640,8 @@ TEST(MetalCommandList, DrawIndexedIndirectCountDrawsEachCountedRecordOnceAcrossL
     }
     for (uint32_t pass = 0; pass < kPassCount; ++pass)
     {
+        cl->Barrier(
+            ResourceBarrier::CreateTextureBarrier(targets[pass], ResourceState::RenderTarget, ResourceState::CopySource));
         cl->CopyTextureToBuffer(targets[pass], readbacks[pass], kCellTargetDim, kCellTargetDim);
     }
     cl->End();
@@ -3670,10 +3765,15 @@ void main()
         constants.Count = dispatchIndex + 1 == kProducerDispatchCount ? kCount : staleCount;
         cl->SetConstants(0, sizeof(constants), &constants);
         cl->Dispatch(1, 1, 1);
+        // Each dispatch writes the count after the one before it.
+        cl->Barrier(
+            ResourceBarrier::CreateBufferBarrier(countBuffer, ResourceState::UnorderedAccess, ResourceState::UnorderedAccess));
     }
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(countBuffer, ResourceState::UnorderedAccess, ResourceState::IndirectArgs));
     BeginCellPass(*cl, target, pipeline, indexBuffer, IndexType::Uint16);
     cl->DrawIndexedIndirectCount(recordBuffer, countBuffer, kMaxDrawCount, sizeof(DrawRecord), 0, 0);
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(target, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(target, readback, kCellTargetDim, kCellTargetDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});
@@ -3768,6 +3868,9 @@ TEST(MetalCommandList, DrawIndexedIndirectCountReadsACountABlitRewroteBetweenPas
     {
         BeginCellPass(*cl, idleTarget, pipeline, indexBuffer, IndexType::Uint16);
         cl->EndRenderPass();
+        // The copy waits for the previous pass's counted draw to read the count.
+        cl->Barrier(ResourceBarrier::CreateBufferBarrier(countBuffer, ResourceState::IndirectArgs,
+                                                         ResourceState::CopyDest));
         switch (blit)
         {
         case 0:
@@ -3780,12 +3883,16 @@ TEST(MetalCommandList, DrawIndexedIndirectCountReadsACountABlitRewroteBetweenPas
             cl->CopyTextureToBuffer(texel, countBuffer, 1, 1);
             break;
         }
+        cl->Barrier(ResourceBarrier::CreateBufferBarrier(countBuffer, ResourceState::CopyDest,
+                                                         ResourceState::IndirectArgs));
         BeginCellPass(*cl, targets[blit], pipeline, indexBuffer, IndexType::Uint16);
         cl->DrawIndexedIndirectCount(recordBuffer, countBuffer, kMaxDrawCount, sizeof(DrawRecord), 0, 0);
         cl->EndRenderPass();
     }
     for (uint32_t blit = 0; blit < kBlitCount; ++blit)
     {
+        cl->Barrier(
+            ResourceBarrier::CreateTextureBarrier(targets[blit], ResourceState::RenderTarget, ResourceState::CopySource));
         cl->CopyTextureToBuffer(targets[blit], readbacks[blit], kCellTargetDim, kCellTargetDim);
     }
     cl->End();
@@ -3881,6 +3988,7 @@ void main() { uCounts.values[0] = 7u; }
     BeginCellPass(*cl, target, pipeline, indexBuffer, IndexType::Uint16);
     cl->DrawIndexedIndirectCount(recordBuffer, countBuffer, kMaxDrawCount, sizeof(DrawRecord), 0, 0);
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(target, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(target, readback, kCellTargetDim, kCellTargetDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});
@@ -3995,9 +4103,11 @@ void main()
     cl->BindDescriptorSet(0, set, writePipeline);
     cl->Draw(3, 1);
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(countBuffer, ResourceState::UnorderedAccess, ResourceState::IndirectArgs));
     BeginCellPass(*cl, target, pipeline, indexBuffer, IndexType::Uint16);
     cl->DrawIndexedIndirectCount(recordBuffer, countBuffer, kMaxDrawCount, sizeof(DrawRecord), 0, 0);
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(target, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(target, readback, kCellTargetDim, kCellTargetDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});
@@ -4479,6 +4589,11 @@ TEST(MetalDescriptorSets, BindingSetsOnANewComputeEncoderAllocatesNothingOnceWar
     {
         GTEST_SKIP() << "Metal backend unavailable";
     }
+    if (MetalDeviceTestAccess::UsesMetal4(*device))
+    {
+        GTEST_SKIP() << "Counts useResources declarations; the Metal 4 path declares none, because every allocation "
+                        "is in the device residency set. The GE_METAL_DISABLE_METAL4=1 variant runs it";
+    }
     const DescriptorSetLayoutDesc layout = MakeUniformStorageLayout();
     PipelineHandle pipeline = CreateUniformStoragePipeline(*device, layout);
     ASSERT_TRUE(pipeline.IsValid());
@@ -4683,6 +4798,11 @@ TEST(MetalDescriptorSets, EncoderDeclaresAResidentOnlyWhenItIsNewOrItsUsageGrows
     {
         GTEST_SKIP() << "Metal backend unavailable";
     }
+    if (MetalDeviceTestAccess::UsesMetal4(*device))
+    {
+        GTEST_SKIP() << "Counts useResources declarations; the Metal 4 path declares none, because every allocation "
+                        "is in the device residency set. The GE_METAL_DISABLE_METAL4=1 variant runs it";
+    }
     auto& metalDevice = static_cast<MetalDevice&>(*device);
     const DescriptorSetLayoutDesc layout = MakeUniformStorageLayout();
     PipelineHandle pipeline = CreateUniformStoragePipeline(*device, layout);
@@ -4853,6 +4973,7 @@ void main()
         cl->Draw(3);
     }
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(rt, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(rt, readback, kRtDim, kRtDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});
@@ -5114,8 +5235,12 @@ void main()
         cl->SetScissor(0, 0, kA2cDim, kA2cDim);
         cl->Draw(3);
         cl->EndRenderPass();
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(depth, ResourceState::DepthWrite, ResourceState::DepthRead));
         for (uint32_t k = 0; k < kA2cSamples; ++k)
         {
+            // Each probe pass clears and writes the colour target the previous one wrote.
+            cl->Barrier(ResourceBarrier::CreateTextureBarrier(probeColour, ResourceState::RenderTarget,
+                                                              ResourceState::RenderTarget));
             RenderPassDesc probePass{};
             probePass.colorTargets[0] = probeColour;
             probePass.resolveColorTargets[0] = resolves[k];
@@ -5134,6 +5259,7 @@ void main()
             cl->SetScissor(0, 0, kA2cDim, kA2cDim);
             cl->Draw(3);
             cl->EndRenderPass();
+            cl->Barrier(ResourceBarrier::CreateTextureBarrier(resolves[k], ResourceState::RenderTarget, ResourceState::CopySource));
             cl->CopyTextureToBuffer(resolves[k], readbacks[k], kA2cDim, kA2cDim);
         }
         cl->End();
@@ -6181,6 +6307,7 @@ void main() { outColor = vec4(0.0, 1.0, 0.0, 1.0); }
     cl->SetScissor(0, 0, kRtDim, kRtDim);
     cl->Draw(3);
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(rt, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(rt, readback, kRtDim, kRtDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});
@@ -6285,6 +6412,149 @@ TEST(MetalSpirvPipeline, MslPushStructIsTheBlockRoundedUpToItsLargestAlignment)
         function->release();
         library->release();
     }
+    device->Shutdown();
+}
+
+
+// The acceleration-structure backend builds a BLAS and a TLAS in one command list, and a ray query
+// in a later dispatch of the same list hits the triangle: the build barriers order the TLAS after
+// the BLAS and the dispatch after the TLAS, and every structure is resident.
+TEST(MetalAccelerationStructures, RayQueryHitsTheTriangleOfABlasBuiltInTheSameList)
+{
+    using GameEngine::Mathematics::Vector2;
+    using GameEngine::Mathematics::Vector3;
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+    {
+        GTEST_SKIP() << "Metal backend unavailable";
+    }
+    IAccelerationStructureBackend* backend = device->GetAccelerationStructureBackend();
+    if (backend == nullptr)
+    {
+        GTEST_SKIP() << "the device has no acceleration-structure support";
+    }
+
+    // A triangle in the plane z = 5 that covers the ray along +Z from the origin.
+    const std::array<Vector3, 3> vertices{Vector3{-1.0f, -1.0f, 5.0f}, Vector3{3.0f, -1.0f, 5.0f},
+                                          Vector3{-1.0f, 3.0f, 5.0f}};
+    const std::array<uint16_t, 3> indices{0, 1, 2};
+    const uint32_t buildInput = static_cast<uint32_t>(BufferUsage::AccelerationStructureBuildInput |
+                                                      BufferUsage::ShaderDeviceAddress | BufferUsage::Storage);
+    const BufferHandle vertexBuffer = CreateBufferWithData(*device, buildInput, vertices.data(), sizeof(vertices));
+    const BufferHandle indexBuffer = CreateBufferWithData(*device, buildInput, indices.data(), sizeof(indices));
+    ASSERT_TRUE(vertexBuffer.IsValid());
+    ASSERT_TRUE(indexBuffer.IsValid());
+
+    BlasTriangleGeometry geometry{};
+    geometry.VertexAddress = device->GetBufferDeviceAddress(vertexBuffer);
+    geometry.VertexStrideBytes = sizeof(Vector3);
+    geometry.MaxVertex = 2;
+    geometry.IndexAddress = device->GetBufferDeviceAddress(indexBuffer);
+    geometry.IndexCount = 3;
+    geometry.IndexKind = IndexType::Uint16;
+    const AccelerationStructureHandle blas = backend->CreateBlas(geometry);
+    ASSERT_TRUE(blas.IsValid());
+    ASSERT_TRUE(backend->ReserveBlasScratch(blas));
+    const TlasSlotHandle tlas = backend->AcquireTlasSlot("RayQueryTest");
+    ASSERT_TRUE(backend->PrepareTlas(tlas, 1));
+
+    constexpr uint32_t kCustomIndex = 7;
+    TlasInstanceData instance{};
+    instance.Transform[0] = instance.Transform[5] = instance.Transform[10] = 1.0f;
+    instance.CustomIndexAndMask = kCustomIndex | (0xFFu << 24);
+    instance.BlasAddress = backend->GetBlasDeviceAddress(blas);
+    BufferDesc instanceDesc{};
+    instanceDesc.size = sizeof(instance);
+    instanceDesc.usage = buildInput;
+    instanceDesc.memoryUsage = BufferMemoryUsage::Upload;
+    const BufferHandle instanceBuffer = device->CreateBuffer(instanceDesc);
+    ASSERT_TRUE(instanceBuffer.IsValid());
+    device->UpdateBuffer(instanceBuffer, 0, sizeof(instance), &instance);
+
+    // Invocation 0 casts along +Z and hits; invocation 1 casts along -Z and misses.
+    static const char* kComp = R"(
+#version 460
+#extension GL_EXT_ray_query : require
+layout(local_size_x = 2) in;
+layout(std430, set = 0, binding = 0) buffer Out { vec2 values[]; } uOut;
+layout(set = 0, binding = 1) uniform accelerationStructureEXT uTlas;
+void main()
+{
+    float direction = gl_LocalInvocationID.x == 0u ? 1.0 : -1.0;
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsOpaqueEXT, 0xFFu, vec3(0.0), 0.01, vec3(0.0, 0.0, direction), 100.0);
+    while (rayQueryProceedEXT(rq)) { }
+    bool hit = rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+    uOut.values[gl_LocalInvocationID.x] =
+        hit ? vec2(rayQueryGetIntersectionTEXT(rq, true), float(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true)))
+            : vec2(-1.0);
+}
+)";
+    const std::vector<uint8_t> spv = CompileGlsl(kComp, shaderc_compute_shader, "rayquery-hit.comp");
+    ASSERT_FALSE(spv.empty());
+    DescriptorSetLayoutDesc layout{};
+    DescriptorBinding output{};
+    output.binding = 0;
+    output.type = DescriptorType::StorageBuffer;
+    output.shaderStages = kShaderStageCompute;
+    layout.bindings.push_back(output);
+    DescriptorBinding structure{};
+    structure.binding = 1;
+    structure.type = DescriptorType::AccelerationStructure;
+    structure.shaderStages = kShaderStageCompute;
+    layout.bindings.push_back(structure);
+    PipelineDesc pipelineDesc{};
+    pipelineDesc.type = PipelineType::Compute;
+    pipelineDesc.computeShader = spv;
+    pipelineDesc.descriptorSetLayouts = {layout};
+    pipelineDesc.debugName = "RayQueryHit";
+    const PipelineHandle pipeline = device->CreatePipeline(pipelineDesc);
+    ASSERT_TRUE(pipeline.IsValid());
+
+    BufferDesc outputDesc{};
+    outputDesc.size = 2 * sizeof(Vector2);
+    outputDesc.usage = static_cast<uint32_t>(BufferUsage::Storage);
+    outputDesc.memoryUsage = BufferMemoryUsage::Readback;
+    const BufferHandle outputBuffer = device->CreateBuffer(outputDesc);
+    ASSERT_TRUE(outputBuffer.IsValid());
+    DescriptorSetDesc setDesc{};
+    setDesc.layout = layout;
+    const DescriptorSetHandle set = device->CreateDescriptorSet(setDesc);
+    ASSERT_TRUE(set.IsValid());
+    device->UpdateStorageBufferBinding(set, 0, outputBuffer, 0, outputDesc.size);
+
+    auto cl = device->CreateCommandList(IDevice::QueueType::Graphics);
+    cl->Begin();
+    backend->RecordPreBuildBarrier(*cl);
+    backend->RecordBlasBuild(*cl, blas, geometry);
+    backend->RecordTlasBuild(*cl, tlas, instanceBuffer, 0, 1);
+    // The set names the TLAS slot, which holds its structure once PrepareTlas ran.
+    DescriptorSetUpdate update{};
+    update.binding = 1;
+    update.type = DescriptorType::AccelerationStructure;
+    update.accelerationStructures = {tlas};
+    device->UpdateDescriptorSet(set, update);
+    cl->SetPipeline(pipeline);
+    cl->BindDescriptorSet(0, set, pipeline);
+    cl->Dispatch(1);
+    cl->End();
+    device->ExecuteCommandLists({cl.get()});
+    device->WaitForIdle();
+
+    const auto* values = static_cast<const Vector2*>(device->MapBuffer(outputBuffer));
+    ASSERT_NE(values, nullptr);
+    EXPECT_FLOAT_EQ(values[0].x, 5.0f) << "the ray along +Z must hit the triangle at z = 5";
+    EXPECT_FLOAT_EQ(values[0].y, static_cast<float>(kCustomIndex));
+    EXPECT_FLOAT_EQ(values[1].x, -1.0f) << "the ray along -Z must miss";
+
+    device->DestroyDescriptorSet(set);
+    device->DestroyPipeline(pipeline);
+    backend->ReleaseTlasSlot(tlas);
+    backend->DestroyBlas(blas);
+    device->DestroyBuffer(outputBuffer);
+    device->DestroyBuffer(instanceBuffer);
+    device->DestroyBuffer(indexBuffer);
+    device->DestroyBuffer(vertexBuffer);
     device->Shutdown();
 }
 

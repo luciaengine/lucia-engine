@@ -10,7 +10,7 @@
 #include "Rendering/Core/ReverseZ.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "Rendering/ShaderCache/ShaderStageRecord.h"
-#include "ShaderCache/ShaderStage/ShaderStageRecorder.h"
+#include "ShaderCache/RecordLineWriter.h"
 #if defined(RENDERING_HAS_VULKAN)
 #include "../Vulkan/VulkanDevice/VulkanDevice.h"
 #endif
@@ -283,7 +283,7 @@ std::unique_ptr<CommandList> IDevice::CreateSecondaryCommandList(QueueType /*que
         : m_PipelineCache(std::make_unique<PipelineCache>()),
           m_PipelineBuilds(std::make_shared<PipelineBuildTable>()),
           m_DescriptorSetCache(std::make_unique<DescriptorSetCache>()),
-          m_StageRecorder(std::make_unique<ShaderStageRecorder>())
+          m_StageRecorder(std::make_unique<RecordLineWriter>(&IsShaderStageRecordLine))
     {
     }
 
@@ -884,15 +884,15 @@ std::unique_ptr<CommandList> IDevice::CreateSecondaryCommandList(QueueType /*que
     namespace
     {
     // Records @p bytes when they are SPIR-V; a backend's own source (MSL text) has no record.
-    void RecordSpirvStage(ShaderStageRecorder& recorder, const std::filesystem::path& file,
+    void RecordSpirvStage(RecordLineWriter& recorder, const std::filesystem::path& file,
                           const std::shared_ptr<const std::vector<uint8_t>>& bytes, std::string_view stage,
                           std::span<const DescriptorSetLayoutDesc> layouts,
                           const std::optional<SpecializationConstants>& specialization)
     {
         if (!bytes || !IsSpirvModule(*bytes))
             return;
-        recorder.Record(file, MakeShaderStageRecord(*bytes, stage, layouts,
-                                                    specialization.has_value() ? &*specialization : nullptr));
+        recorder.Record(file, FormatShaderStageRecord(MakeShaderStageRecord(
+                                  *bytes, stage, layouts, specialization.has_value() ? &*specialization : nullptr)));
     }
     } // namespace
 

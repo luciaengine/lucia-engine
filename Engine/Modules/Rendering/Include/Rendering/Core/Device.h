@@ -34,7 +34,7 @@ class IQueryPool;
 class PipelineCache;
 class PipelineBuildTable;
 class DescriptorSetCache;
-class ShaderStageRecorder;
+class RecordLineWriter;
 enum class TextureFormat : uint32_t;
 // New pipeline desc types — defined in PipelineTypes.h. Forward-declared
 // here so IDevice can take them by const-ref without pulling in the
@@ -3228,7 +3228,7 @@ class IDevice
     mutable std::string m_LastGraphicsPipelineFailure;
     // The sets GetOrCreateDescriptorSet built, by content (Source/Core/DescriptorSetCache.h).
     std::unique_ptr<DescriptorSetCache> m_DescriptorSetCache;
-    std::unique_ptr<ShaderStageRecorder> m_StageRecorder;
+    std::unique_ptr<RecordLineWriter> m_StageRecorder;
 };
 
 /**

@@ -42,6 +42,8 @@ class MetalSwapchain
 
     // Presents the current drawable on `commandBuffer` and drops the reference.
     bool Present(MTL::CommandBuffer* commandBuffer);
+    // Metal 4: hands the current drawable (+1) to the caller, which presents it through the queue.
+    CA::MetalDrawable* TakeDrawableForPresent();
 
     static constexpr uint32_t kImageCount = 3;
 

@@ -34,6 +34,7 @@ class MetalTransientDescriptorArena
         size_t Offset = 0;
         uint8_t* Data = nullptr;  // CPU view of [Offset, Offset + bytes)
         uint64_t GpuAddress = 0;  // GPU address of Offset
+        bool NewPage = false;     // Buffer is a page that this allocation created
     };
 
     MetalTransientDescriptorArena() = default;

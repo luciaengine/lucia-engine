@@ -26,6 +26,7 @@
 #include "Engine/GameUI/UIScaleProjectSettings.h"
 #include "Rendering/ShaderCache/MetalLibraryArchive.h"
 #include "Rendering/ShaderCache/MetalLibraryBake.h"
+#include "Rendering/ShaderCache/MetalPipelineArchive.h"
 #include "Rendering/ShaderCache/ShaderStageRecord.h"
 #include "Assets/Packages/PackagesIndex.h"
 #include "Scripting/NativeAotScriptsLibrary.h"
@@ -2057,6 +2058,14 @@ std::string MetalCompileCommand(const fs::path& jobList, std::span<const std::st
            " sh -c 'xcrun -sdk macosx metal -c " + flagList + "\"$0\" -o \"$1.air\" && xcrun -sdk macosx metallib " +
            "\"$1.air\" -o \"$1\"' < " + ShellQuote(jobList) + " 2>&1";
 }
+
+std::string MetalToolCommand(std::span<const std::string> arguments)
+{
+    std::string command = "xcrun -sdk macosx";
+    for (const std::string& argument : arguments)
+        command += " " + ShellQuote(argument);
+    return command + " 2>&1";
+}
 } // namespace
 #endif
 
@@ -2121,11 +2130,50 @@ bool BuildPipeline::CompileMetalLibraries([[maybe_unused]] const fs::path& conte
                       "{:.1f} s",
                       bake.RecordedStages, bake.ResolvedStages, bake.CompiledStages, bake.Archive.size(),
                       std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    return BakeMetalPipelines(bundleCache, s, bake.Libraries);
 #endif
     return true;
 }
 
 #if defined(__APPLE__)
+bool BuildPipeline::BakeMetalPipelines(const fs::path& bundleCache, const BuildSettings& s,
+                                       std::span<const Rendering::MetalBakedLibrary> libraries)
+{
+    // The GPU code of the recorded pipelines, for every Apple GPU: a pipeline the archive holds does not
+    // compile when the game first draws with it.
+    const fs::path record = Rendering::MetalPipelineRecordFile(s.projectRoot);
+    if (libraries.empty() || !fs::is_regular_file(record))
+        return true;
+    const auto start = std::chrono::steady_clock::now();
+    bool cancelled = false;
+    const Rendering::MetalPipelineArchiveBake bake = Rendering::BakeMetalPipelineArchive(
+        record, libraries, s.projectRoot / ".Build" / "MetalPipelines",
+        [this, &cancelled](std::span<const std::string> arguments, std::string& output) {
+            const ShellProcessResult result = RunShellCommandImpl(MetalToolCommand(arguments), nullptr);
+            cancelled = cancelled || result.cancelled;
+            output = result.output;
+            return result.cancelled ? -1 : result.exitCode;
+        });
+    if (cancelled)
+        return FailIfCancelled(), false;
+    if (!bake.Error.empty())
+        m_Progress.warnings.push_back("Some Metal pipelines were not compiled offline; those compile at run time:\n" +
+                                      bake.Error);
+    if (!bake.Archive.empty())
+    {
+        std::ofstream out(bundleCache / Rendering::kMetalPipelineArchiveFileName, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bake.Archive.data()), static_cast<std::streamsize>(bake.Archive.size()));
+        if (!out)
+            m_Progress.warnings.push_back("Metal pipelines were compiled but could not be written to '" +
+                                          bundleCache.string() + "'");
+    }
+    Logger::Log::Info("Build: Metal pipelines: {} recorded, {} with compiled stages, {} GPU architectures, {} bytes, "
+                      "{:.1f} s",
+                      bake.RecordedPipelines, bake.ScriptedPipelines, bake.Architectures.size(), bake.Archive.size(),
+                      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    return true;
+}
+
 bool BuildPipeline::RunMetalCompileJobs(std::span<const Rendering::MetalLibraryCompileJob> jobs,
                                         std::span<const std::string> flags, const fs::path& jobList)
 {
