@@ -131,7 +131,9 @@ class FsrView final : public ITemporalUpscaler
         if (!context || !commands.GetVkCommandBuffer() || !(frame.CameraNearMeters > 0.0f) ||
             !(frame.CameraFarMeters > frame.CameraNearMeters) || !(frame.VerticalFovRadians > 0.0f) ||
             !frame.Color.IsValid() || !frame.Output.IsValid() || !frame.Motion.IsValid() ||
-            !frame.Depth.IsValid() || !frame.Exposure.IsValid())
+            !frame.Depth.IsValid() || !frame.Exposure.IsValid() ||
+            m_Device.GetVkImageFormat(frame.Depth) != VK_FORMAT_R32_SFLOAT ||
+            m_Device.GetTextureSampledInGeneralLayout(frame.Depth))
             return false;
         FfxFsr3UpscalerDispatchDescription dispatch{};
         dispatch.commandList = ffxGetCommandListVK(commands.GetVkCommandBuffer());
