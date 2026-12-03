@@ -900,6 +900,9 @@ set(RENDERING_METAL_SOURCES
     Source/Metal/MetalShaderTranslator.cpp
     Source/Metal/MetalShippedLibraries.cpp
     Source/Metal/MetalLibraryBake.cpp
+    Source/Metal/MetalPipelineArchiveBake.cpp
+    Source/Metal/MetalPipelineRecord.cpp
+    Source/Metal/MetalShippedPipelines.cpp
     Source/Metal/MetalQueryPool.cpp
     Source/Metal/MetalSubmitQueue.cpp
     Source/Metal/MetalAccelerationStructures.cpp
@@ -1044,7 +1047,7 @@ find_package(nlohmann_json CONFIG QUIET)
             Source/ShaderCache/ShaderProgramIndex.cpp
             Source/ShaderCache/MetalLibraryArchive.cpp
             Source/ShaderCache/ShaderStage/ShaderStageRecord.cpp
-            Source/ShaderCache/ShaderStage/ShaderStageRecorder.cpp
+            Source/ShaderCache/RecordLineWriter.cpp
         )
         target_include_directories(GameEngineRendering PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Include)
         target_link_libraries(GameEngineRendering PUBLIC nlohmann_json::nlohmann_json)
@@ -3233,7 +3236,8 @@ if(RENDERING_BUILD_TESTS)
 
         add_executable(RenderingMetalBackendHeadlessTests Tests/MetalBackendHeadlessTests.cpp Tests/MetalHdrOutputTests.cpp
             Tests/MetalPresentModeLogFieldTests.cpp
-            Tests/MetalShippedLibraryTests.cpp)
+            Tests/MetalShippedLibraryTests.cpp
+            Tests/MetalShippedPipelineTests.cpp)
         target_link_libraries(RenderingMetalBackendHeadlessTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
         # The tests read backend state through MetalDevice.h, which includes metal-cpp.
         target_include_directories(RenderingMetalBackendHeadlessTests SYSTEM PRIVATE

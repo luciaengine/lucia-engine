@@ -230,6 +230,7 @@ MetalLibraryBake BakeMetalLibraries(const std::filesystem::path& recordFile,
             continue;
         entries[i].Library = std::span(reinterpret_cast<const uint8_t*>(libraries[i].data()), libraries[i].size());
         compiled.push_back(entries[i]);
+        bake.Libraries.push_back({entries[i].Key, jobs[i].Library});
     }
     bake.CompiledStages = static_cast<uint32_t>(compiled.size());
     if (!compiled.empty())

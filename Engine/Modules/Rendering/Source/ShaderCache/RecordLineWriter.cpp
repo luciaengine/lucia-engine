@@ -1,6 +1,4 @@
-#include "ShaderStageRecorder.h"
-
-#include "Rendering/ShaderCache/ShaderStageRecord.h"
+#include "RecordLineWriter.h"
 
 #include "FileSystem/ScopedFileLock.h"
 #include "Types/StringUtils.h"
@@ -11,11 +9,10 @@
 namespace GameEngine::Rendering
 {
 
-void ShaderStageRecorder::Record(const std::filesystem::path& file, const ShaderStageRecord& record)
+void RecordLineWriter::Record(const std::filesystem::path& file, std::string line)
 {
     if (file.empty())
         return;
-    std::string line = FormatShaderStageRecord(record);
     std::lock_guard lock(m_Mutex);
     if (file != m_File)
     {
@@ -44,7 +41,7 @@ void ShaderStageRecorder::Record(const std::filesystem::path& file, const Shader
     m_ReadBytes = std::filesystem::file_size(m_File, ec);
 }
 
-void ShaderStageRecorder::ReadAppendedLinesLocked()
+void RecordLineWriter::ReadAppendedLinesLocked()
 {
     std::error_code ec;
     const std::uintmax_t size = std::filesystem::file_size(m_File, ec);
@@ -63,10 +60,9 @@ void ShaderStageRecorder::ReadAppendedLinesLocked()
     const std::size_t end = text.rfind('\n');
     if (end == std::string::npos)
         return;
-    ShaderStageRecord parsed;
     for (std::string_view line : Split(std::string_view(text).substr(0, end), '\n'))
     {
-        if (ParseShaderStageRecord(line, parsed))
+        if (m_IsRecord(line))
             m_Lines.Insert(std::string(line));
     }
     m_ReadBytes += end + 1;

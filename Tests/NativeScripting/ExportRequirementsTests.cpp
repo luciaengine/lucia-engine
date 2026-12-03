@@ -18,7 +18,8 @@ TEST(ExportRequirements, MetalToolchainIsInstalledOnlyWhenEachToolRuns)
         ran.push_back(command);
         return 0;
     }));
-    EXPECT_EQ(ran, (std::vector<std::string>{"xcrun -sdk macosx metal --version", "xcrun -sdk macosx metallib --version"}));
+    EXPECT_EQ(ran, (std::vector<std::string>{"xcrun -sdk macosx metal --version", "xcrun -sdk macosx metallib --version",
+                                             "xcrun -sdk macosx metal-tt -version"}));
     // Without the toolchain `xcrun` still finds stubs, so each tool must run.
     EXPECT_FALSE(IsExportRequirementInstalled(
         metal, [](const std::string& command) { return command.find("metallib") == std::string::npos ? 0 : 1; }));
@@ -28,7 +29,7 @@ TEST(ExportRequirements, MissingMetalToolchainNamesTheFallbackAndTheInstallComma
 {
     const std::string warning = DescribeMissingExportRequirement(MetalToolchainRequirement());
     EXPECT_NE(warning.find("'xcodebuild -downloadComponent MetalToolchain'"), std::string::npos) << warning;
-    EXPECT_NE(warning.find("compiles each shader stage when it first draws"), std::string::npos) << warning;
+    EXPECT_NE(warning.find("compiles each shader stage and pipeline when it first draws"), std::string::npos) << warning;
 }
 
 TEST(ExportRequirements, OnlyAMacListsTheMetalToolchainForAMacExport)

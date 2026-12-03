@@ -18,6 +18,7 @@ namespace GameEngine {
 
 namespace Rendering
 {
+struct MetalBakedLibrary;
 struct MetalLibraryCompileJob;
 }
 
@@ -258,6 +259,10 @@ private:
     // Runs the Metal compiler with @p flags for each job; false when the export was cancelled.
     bool RunMetalCompileJobs(std::span<const Rendering::MetalLibraryCompileJob> jobs, std::span<const std::string> flags,
                              const std::filesystem::path& jobList);
+    // Compiles the recorded pipelines of @p libraries for every Apple GPU into the archive in @p bundleCache;
+    // false when the export was cancelled.
+    bool BakeMetalPipelines(const std::filesystem::path& bundleCache, const BuildSettings& s,
+                            std::span<const Rendering::MetalBakedLibrary> libraries);
 #endif
     bool CopyThirdPartyNotices(const std::filesystem::path& contentRoot, const BuildSettings& s);
     bool CopyRuntimeDependencies(const std::filesystem::path& stagingDir, const BuildSettings& s);
