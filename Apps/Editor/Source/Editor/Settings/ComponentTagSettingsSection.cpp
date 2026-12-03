@@ -61,7 +61,10 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
                     PostSafeAction([this, name, value] { ConfirmComponentTagRename(name, value); });
                 });
         });
-        caption->AddClass("settings-row-label");
+        auto nameColumn = std::make_unique<UIElement>();
+        nameColumn->AddClass("settings-row-label");
+        nameColumn->AddClass("component-tag-name-column");
+        nameColumn->AddChild(std::move(caption));
 
         auto save = [this, name = name, project](GameplayTagAppearance value) {
             PostAction([this, name, project, value] {
@@ -104,7 +107,7 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
             });
         });
         row->AddChild(std::move(swatch));
-        row->AddChild(std::move(caption));
+        row->AddChild(std::move(nameColumn));
 
         auto icon = std::make_unique<AssetField>();
         icon->AddClass("settings-row-field");

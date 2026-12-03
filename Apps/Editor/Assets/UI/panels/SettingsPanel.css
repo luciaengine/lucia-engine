@@ -434,14 +434,14 @@ button.trash-icon,
 }
 
 .settings-row-label {
-    /* Same left/right split as the Inspector label column (37%). */
+    /* Same left/right split as the Inspector label column by default. */
     flex-grow: 0;
     flex-shrink: 0;
-    flex-basis: 37%;
-    width: 37%;
+    flex-basis: var(--settings-label-width, 37%);
+    width: var(--settings-label-width, 37%);
     min-width: 0;
     overflow: visible;
-    max-width: 37%;
+    max-width: var(--settings-label-width, 37%);
     margin: 0;
     padding: 4px 0;
     color: var(--ui_color_text_dim);
@@ -957,7 +957,7 @@ button.trash-icon,
    the label column reaches 225px; values receive all additional width. */
 .settings-content-pane-horizontal .settings-row > .settings-row-label,
 .settings-content-pane-horizontal .shortcut-row > .settings-row-label {
-    max-width: 225px;
+    max-width: var(--settings-label-wide-limit, 225px);
 }
 
 /* Target the TreeView root (direct child) only, NOT the inner `.tree-content.tree`
@@ -1270,9 +1270,17 @@ button.trash-icon,
 
 .component-tag-name {
     cursor: text;
+    padding: 4px 0;
+}
+
+.settings-row-label.component-tag-name-column {
+    --settings-label-width: 55%;
+    --settings-label-wide-limit: 55%;
+    padding: 0;
+    justify-content: center;
 }
 
 .component-tag-rename-field {
-    width: 37%;
-    flex-shrink: 0;
+    width: 100%;
+    flex-grow: 0;
 }
