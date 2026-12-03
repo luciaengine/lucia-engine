@@ -1,5 +1,6 @@
 #pragma once
 
+#include "UI/InlineRenameSession.h"
 #include "UI/Controls/DockPanel.h"
 #include "UI/Controls/TreeView.h"
 #include "UI/EditorSearchBars.h"
@@ -414,6 +415,8 @@ public:
 private:
     void CreateTagsSettingsContent();
     void AppendComponentTagSettings(UIElement& container);
+    void ConfirmComponentTagRename(std::string from, std::string to);
+    InlineRenameSession m_ComponentTagRename;
     void CreateScriptSettingsContent();
     void CreateShortcutsSettingsContent();
     void CreateGizmoSettingsContent();

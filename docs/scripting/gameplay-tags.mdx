@@ -9,6 +9,9 @@ Select an entity to see its tags beneath its name in the Inspector. Click a tag 
 
 Open **Settings → Project → Tags** to change how a tag appears. **Asset Tags** labels files in the Assets panel. **Component Tags** lists gameplay tags from the active world and tags with a saved appearance in the project. Click a color swatch to change the pill color, or choose a project texture in the icon field. The Inspector and Hierarchy use these settings wherever the tag appears. **Reset** restores the default appearance.
 
+Click a component tag name to rename it. Press Enter to preview changes to saved scenes and prefabs, then choose **Rename** to apply them. The current scene and the tag’s saved appearance follow the new name. The editor matches the exact tag name, so renaming `Team.Blue` keeps `Team.Blue.Leader` intact. Update any script strings that refer to the old name separately.
+
+
 
 Names are case-sensitive. Each dot separates two nonempty segments made of ASCII letters, digits, or underscores. The collection holds up to 255 bytes including the spaces between names. Each exact name occurs once. Scenes and prefabs store names. The loader registers their ancestors in the world. Exchange names or a negotiated dictionary when sending tags between processes.
 

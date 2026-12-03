@@ -87,6 +87,28 @@ bool GameplayTagStyles::Save(const std::string& name, const GameplayTagAppearanc
     return true;
 }
 
+bool GameplayTagStyles::Rename(const std::string& from, const std::string& to)
+{
+    All();
+    auto store = Editor::OpenProjectSettings(loadedProject);
+    if (loadedProject.empty() || !store.Load())
+        return false;
+    const auto oldKey = std::string(kSettingsPrefix) + from;
+    const auto newKey = std::string(kSettingsPrefix) + to;
+    if (store.Contains(newKey))
+        return false;
+    if (!store.Contains(oldKey))
+        return true;
+    const auto value = store.Json().at(oldKey);
+    store.SetJson(newKey, value);
+    store.Remove(oldKey);
+    if (!store.Save())
+        return false;
+    ReadStyles(store);
+    ++revision;
+    return true;
+}
+
 std::string GameplayTagAppearance::IconPath() const
 {
     if (Icon.IsNull())

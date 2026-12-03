@@ -291,6 +291,7 @@ set(EDITOR_SOURCES
 	Source/UI/EditorTags.cpp
 	Source/UI/GameplayTagAppearance.cpp
 	Source/Editor/Settings/ComponentTagSettingsSection.cpp
+	Source/Editor/Settings/ComponentTagRename.cpp
 	Source/UI/ToolbarDragDrop.cpp
 	Source/UI/UIAccentStyleHelper.cpp
 	Source/UI/UICursorHelper.cpp

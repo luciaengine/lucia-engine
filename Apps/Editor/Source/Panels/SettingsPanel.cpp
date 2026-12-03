@@ -1756,6 +1756,7 @@ void SettingsPanel::RebuildLayout(LayoutMode newMode)
         UnregisterSearchBar(m_SearchBar);
     
     // Clear all children safely
+    m_ComponentTagRename.Cancel();
     std::vector<UIElement*> childrenToRemove;
     for (const auto& child : GetChildren())
     {
@@ -3330,6 +3331,7 @@ SettingsCategory SettingsPanel::GetDefaultChild(SettingsCategory parent) const
 
 void SettingsPanel::ClearContentPane()
 {
+    m_ComponentTagRename.Cancel();
     if (!m_ContentBody)
         return;
 

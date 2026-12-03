@@ -48,6 +48,15 @@ class GameplayTagRegistry
         return true;
     }
 
+    /// Forgets a retired name unless it is still an ancestor of a registered tag.
+    void ForgetRetiredName(std::string_view name)
+    {
+        for (const auto& [id, registered] : m_Names)
+            if (registered.size() > name.size() && registered.starts_with(name) && registered[name.size()] == '.')
+                return;
+        m_Names.Erase(HashStringId(name));
+    }
+
     /// The registered names, including implicit ancestors.
     const FlatMap<StringId, std::string>& Names();
 

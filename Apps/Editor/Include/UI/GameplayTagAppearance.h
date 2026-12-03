@@ -25,6 +25,7 @@ namespace GameplayTagStyles
 {
 const std::map<std::string, GameplayTagAppearance>& All();
 uint64_t Revision();
+bool Rename(const std::string& from, const std::string& to);
 bool Save(const std::string& name, const GameplayTagAppearance& appearance);
 }
 }
