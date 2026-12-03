@@ -316,11 +316,16 @@ TEST_F(BuildRenderPipelineCollection, ExportWalkIncludesNestedMaterialFunctionAn
     WriteTextFile(rock, "// @sg-graph Rock\n// @sg-node weather type=Collection/Shared/Weather\n");
     WriteTextFile(weather, "// @sg-graph Weather\n// @sg-property Rain float default=0.25\n");
     WriteTextFile(m_ProjectAssets / kPipelinePath, kEmptyPipeline);
+    const GUID savedSurface("76118b79-149c-58a3-83d6-c3a2b223e85d");
+    WriteTextFile(m_ProjectAssets.parent_path() / "AssetDatabase.assetdb",
+                  "{\"format\":\"assetdb\",\"version\":2}\n"
+                  "{\"guid\":\"" + savedSurface.ToString() + "\",\"path\":\"Materials/RockSurface.glsl\",\"type\":\"Shader\"}\n");
     Mount();
-    WriteTextFile(m_ProjectAssets / kPipelinePath, std::string(R"({"graph":")") + GuidOf(surface).ToString() + "\"}");
+    WriteTextFile(m_ProjectAssets / kPipelinePath, std::string(R"({"graph":")") + savedSurface.ToString() + "\"}");
     AssetManifest manifest;
     AssetCollector collector(m_AssetManager);
     ASSERT_TRUE(collector.CollectRenderPipeline(kPipelinePath, manifest));
-    for (const auto& asset : {surface, rock, weather})
+    EXPECT_NE(manifest.FindByGuid(savedSurface), nullptr);
+    for (const auto& asset : {rock, weather})
         EXPECT_NE(manifest.FindByGuid(GuidOf(asset)), nullptr) << asset;
 }
