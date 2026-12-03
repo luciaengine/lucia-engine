@@ -8,6 +8,10 @@
   <ItemGroup>
     <ProjectReference Include="../../../Managed/SourceGenerators/EntitySystemGenerator/EntitySystemGenerator.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <Reference Include="GameEngine.Scripting.Runtime">
+      <HintPath>../../../Managed/Scripting.Runtime/bin/$(EngineConfiguration)/GameEngine.Scripting.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="GameEngine.Scripting.ABI">
       <HintPath>../../../Managed/Scripting.ABI/bin/$(EngineConfiguration)/GameEngine.Scripting.ABI.dll</HintPath>
       <Private>false</Private>

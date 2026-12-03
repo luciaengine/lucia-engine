@@ -11,13 +11,14 @@ using GameEngine.Scripting;
 using GameEngine.Scripting.Networking;
 
 /// <summary>A deterministic input route driven by the ordinary packaged game-system lifecycle.</summary>
-public sealed class NetworkRoute : GameSystem
+public sealed partial class NetworkRoute : GameSystem
 {
     private GameplayScene m_Scene = null!;
     private readonly RouteScore m_Score = new();
     private ReplicatedScript m_Calls = null!;
     private ReplicatedComponent<RouteStats> m_Fields = null!;
     private int m_AppliedScore;
+    private readonly List<uint> m_DirtyScores = new();
     private readonly Stopwatch m_Clock = Stopwatch.StartNew();
     private GameplayServer? m_Server;
     private GameplayClient? m_Client;
@@ -83,6 +84,15 @@ public sealed class NetworkRoute : GameSystem
         if (m_Server != null)
         {
             long start = Stopwatch.GetTimestamp();
+            foreach (uint id in m_DirtyScores)
+            {
+                if (m_Scene.TryGetRoot(id, out var root) && m_Server.Entities.ContainsKey(id))
+                {
+                    var stored = ComponentType<RouteStats>.Get(World, root.Id);
+                    m_Fields.Capture(m_Server, id, stored);
+                }
+            }
+            m_DirtyScores.Clear();
             m_Socket.Pump(m_Server.Receive);
             m_Server.Step();
             m_Scene.Synchronize(m_Server);
@@ -117,10 +127,14 @@ public sealed class NetworkRoute : GameSystem
             if (client.Entities.TryGetValue(client.Avatar, out var avatar) && avatar.GetProperty() != m_AppliedScore &&
                 m_Scene.TryGetRoot(avatar.Id, out var root))
             {
-                RouteStats stats = default;
-                m_Fields.Apply(avatar, ref stats);
-                ComponentType<RouteStats>.Set(World, root.Id, stats);
-                m_AppliedScore = ComponentType<RouteStats>.Get(World, root.Id).Points;
+                if (World.HasComponent(root.Id, ComponentType<RouteStats>.CachedId))
+                    m_AppliedScore = ComponentType<RouteStats>.Get(World, root.Id).Points;
+                if (m_AppliedScore != avatar.GetProperty())
+                {
+                    RouteStats stats = default;
+                    m_Fields.Apply(avatar, ref stats);
+                    Commands.SetComponent(root.Id, stats);
+                }
             }
             m_Trace.WriteLine(FormattableString.Invariant($"C {client.Tick} {client.Avatar} {client.Acknowledged} {m_Correction:F6} {m_Bytes} {State(client.Entities)} {outbound.Length} {m_Scene.Count} {m_AppliedScore}"));
         }
@@ -131,9 +145,8 @@ public sealed class NetworkRoute : GameSystem
         if (!m_Scene.TryGetRoot(entity.Id, out var root)) return;
         m_Score.Stats = new RouteStats { Points = entity.GetProperty() };
         if (!m_Calls.Invoke(method, value)) return;
-        ComponentType<RouteStats>.Set(World, root.Id, m_Score.Stats);
-        var stats = ComponentType<RouteStats>.Get(World, root.Id);
-        m_Fields.Capture(m_Server!, entity.Id, stats);
+        Commands.SetComponent(root.Id, m_Score.Stats);
+        m_DirtyScores.Add(entity.Id);
     }
 
     private static string State(IReadOnlyDictionary<uint, NetworkEntity> entities)

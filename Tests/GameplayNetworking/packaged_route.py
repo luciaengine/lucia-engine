@@ -126,12 +126,12 @@ def run(args):
         join("first", 194)
         wait("first", lambda row: int(row[3]) >= 15)
         join("late", 195)
-        previous = wait("late", lambda row: int(row[3]) == 62)
+        previous = wait("late", lambda row: int(row[3]) == 62 and int(row[9]) == 27)
         stop("late")
         # A dropped leave recovers through the server's connection timeout.
         wait("server", lambda row: all(e.split(",")[1] != previous[2] for e in row[6].split(";")))
         join("rejoined", 196)
-        rejoined = wait("rejoined", lambda row: int(row[3]) == 62)
+        rejoined = wait("rejoined", lambda row: int(row[3]) == 62 and int(row[9]) == 27)
         assert rejoined[2] != previous[2]
         first = wait("first", lambda row: int(row[3]) == 62 and position_error(row[6], rejoined[6]) < 0.01)
         server = wait("server", lambda row: position_error(row[6], first[6]) < 0.01)
