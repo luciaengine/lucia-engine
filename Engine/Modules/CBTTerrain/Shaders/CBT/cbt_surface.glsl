@@ -651,6 +651,28 @@ vec2 CBT_GrassRegionControls(TerrainParamsEntry tp, vec2 uv)
 #endif
 }
 
+// The mobile feature test can opt into this single-layer planar material to isolate
+// visibility and geometry from the full material on legacy Vulkan devices.
+#if defined(GE_CBT_PLANAR_TEST_SURFACE)
+SurfaceOutput EvaluateSurface(SurfaceInput sIn)
+{
+    SurfaceOutput o = DefaultSurfaceOutput();
+    TerrainParamsEntry params = terrains[0];
+    TerrainMaterialRecordData material = TerrainMaterials[params.LayerRole[0]];
+    vec3 normal = vec3(0.0, 1.0, 0.0);
+    uint normalmap = uint(sIn.custom0.w);
+    if (CBT_HAS_NORMALMAP(params, normalmap))
+    {
+        vec2 n = CBT_SAMPLE_NORMALMAP(normalmap, sIn.uv0).rg;
+        normal = normalize(vec3(n.x, sqrt(max(1.0 - dot(n, n), 0.0)), n.y));
+    }
+    o.normalWS = normal;
+    o.baseColor = vec3(material.AlbedoR, material.AlbedoG, material.AlbedoB);
+    o.roughness = material.Roughness;
+    o.ao = material.Ao;
+    return o;
+}
+#else
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
     SurfaceOutput o = DefaultSurfaceOutput();
@@ -1089,3 +1111,4 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     }
     return o;
 }
+#endif

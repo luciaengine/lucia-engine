@@ -119,7 +119,8 @@ class CBTKernelSet
     void Shutdown();
 
     bool IsReady() const { return m_Ready; }
-    Rendering::PipelineHandle GetPipeline(CBTKernel kernel) const;
+    /// Return the warmed pipeline for the kernel and terrain domain.
+    Rendering::PipelineHandle GetPipeline(CBTKernel kernel, bool spherical = false) const;
 
     // The descriptor-set layout every kernel binds at set 0 (14 storage buffers).
     // `narrowHeap` selects the collapsed texture ring that arm declares (CBTTextureRingFor).
@@ -137,6 +138,8 @@ class CBTKernelSet
     std::vector<Rendering::DescriptorSetLayoutDesc> m_KernelLayouts;
     std::array<Rendering::ComputePipelineId, kCBTKernelCount> m_PipelineIds{};
     std::array<Rendering::PipelineHandle, kCBTKernelCount> m_Pipelines{};
+    Rendering::ComputePipelineId m_SphereClassifyId{};
+    Rendering::PipelineHandle m_SphereClassify{};
     bool m_Ready = false;
     bool m_NarrowHeap = false;
 };

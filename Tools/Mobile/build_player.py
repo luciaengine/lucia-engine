@@ -210,9 +210,16 @@ def android_package(request, cache, installed, scratch, identifier, name):
         cpp = next((ndk / 'toolchains/llvm/prebuilt').glob('*/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so'))
         apk.write(cpp, 'lib/arm64-v8a/libc++_shared.so')
         content = Path(request['contentRoot'])
+        legacy_programs = sorted((cache / 'Shaders/CBTLegacy').glob('cbt_kernels_legacy_*.comp.spv'))
+        if not legacy_programs:
+            raise RuntimeError('Android Player build is missing the legacy Vulkan terrain shaders.')
+        packaged_legacy_paths = {f'Assets/Shaders/CBT/{program.name}' for program in legacy_programs}
         for source in sorted(content.rglob('*')):
-            if source.is_file():
-                apk.write(source, 'assets/game/' + source.relative_to(content).as_posix())
+            relative = source.relative_to(content).as_posix()
+            if source.is_file() and relative not in packaged_legacy_paths:
+                apk.write(source, 'assets/game/' + relative)
+        for program in legacy_programs:
+            apk.write(program, f'assets/game/Assets/Shaders/CBT/{program.name}')
         apk.write(scratch / 'SDL-LICENSE.txt', 'assets/game/ThirdParty/SDL-LICENSE.txt')
         for source in (Path(__file__).parent / 'Demo').iterdir():
             if source.is_file(): apk.write(source, 'assets/game/PlayerDemo/' + source.name)

@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 
 namespace GameEngine::Rendering
 {
@@ -372,7 +373,8 @@ bool RGReadbackTicket::TryGet(ViewReadbackResult& out)
     // information, can never resolve.
     if (!m_Stamped)
         return false;
-    if (m_Device->QueryGpuSyncToken(m_Token) != IDevice::GpuSyncStatus::Complete)
+    if (!m_CompletedWithoutToken &&
+        m_Device->QueryGpuSyncToken(m_Token) != IDevice::GpuSyncStatus::Complete)
         return false;
 
     void* mapped = m_Device->MapBuffer(m_Buffer);
@@ -415,7 +417,7 @@ bool RGReadbackTicket::WaitUntilReady(uint64_t timeoutNs)
         return false;
     if (!m_Stamped)
         return false;
-    return m_Device->WaitGpuSyncToken(m_Token, timeoutNs);
+    return m_CompletedWithoutToken || m_Device->WaitGpuSyncToken(m_Token, timeoutNs);
 }
 
 void RGReadbackTicket::Cancel()
@@ -600,6 +602,7 @@ std::shared_ptr<RGBufferReadbackTicket> RequestBufferReadbackRG(
 void OnFrameSubmittedReadbacksRG(RenderGraph::RGFrame& frame, const IDevice::GpuSyncToken& token)
 {
     const uint64_t frameIndex = frame.FrameIndex();
+    std::optional<bool> graphicsQueueComplete;
     for (auto it = s_PendingReadbackStamps.begin(); it != s_PendingReadbackStamps.end();)
     {
         auto ticket = it->Ticket.lock();
@@ -622,6 +625,20 @@ void OnFrameSubmittedReadbacksRG(RenderGraph::RGFrame& frame, const IDevice::Gpu
             ticket->Cancel();
             it = s_PendingReadbackStamps.erase(it);
             continue;
+        }
+        // A Vulkan device without timeline semaphores can still prove that
+        // the graphics queue finished these one-shot copies with a fence.
+        if (!token.IsValid() && ticket->m_Device->GetAPI() == GraphicsAPI::Vulkan)
+        {
+            if (!graphicsQueueComplete)
+                graphicsQueueComplete = ticket->m_Device->WaitForSubmittedQueueWork(IDevice::QueueType::Graphics);
+            if (!*graphicsQueueComplete)
+            {
+                ticket->Cancel();
+                it = s_PendingReadbackStamps.erase(it);
+                continue;
+            }
+            ticket->m_CompletedWithoutToken = true;
         }
         ticket->m_Token = token;
         ticket->m_Stamped = true;

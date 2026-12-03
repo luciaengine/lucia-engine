@@ -626,7 +626,7 @@ list(APPEND ENGINE_SOURCES Source/HotReloadNativeStubs.cpp)
 # One static binary on wasm: Emscripten dynamic linking (MAIN_MODULE/
 # SIDE_MODULE) is rejected for size/DCE cost, and a single static Engine copy
 # satisfies the single-shared-copy invariants by construction.
-if(GE_WASM)
+if(GE_WASM OR ANDROID)
     add_library(Engine STATIC ${ENGINE_SOURCES} ${ENGINE_HEADERS})
 else()
     add_library(Engine SHARED ${ENGINE_SOURCES} ${ENGINE_HEADERS})
@@ -687,6 +687,9 @@ endif()
 if(GE_COMPONENT_SCANNER_EXECUTABLE)
     set(_ge_component_scanner_command "${GE_COMPONENT_SCANNER_EXECUTABLE}")
     message(STATUS "Using host ComponentScanner for codegen: ${GE_COMPONENT_SCANNER_EXECUTABLE}")
+elseif(ANDROID)
+    include(${CMAKE_SOURCE_DIR}/cmake/HostComponentScanner.cmake)
+    ge_build_host_component_scanner(_ge_component_scanner_command)
 else()
     add_subdirectory("${CMAKE_SOURCE_DIR}/Tools/ComponentScanner" "${CMAKE_BINARY_DIR}/Tools/ComponentScanner")
     # The target name, not its file: a custom command runs a target through the
@@ -930,12 +933,17 @@ target_sources(Engine PRIVATE
     Source/Engine/Build/PackagedGameLayout.cpp
     Source/Engine/Build/PlayerSourcePreparation.cpp
     Source/Engine/Build/RuntimeDependencyStaging.cpp
-    Source/Engine/Build/CancellableShellProcess.cpp
     Source/Engine/Build/DirectoryCopy.cpp
     Source/Engine/Build/DotnetHost.cpp
     Source/Engine/Rendering/Camera.cpp
     Source/Engine/Rendering/CameraAspectRatio.cpp
 )
+
+if(ANDROID)
+    target_sources(Engine PRIVATE Source/Engine/Build/CancellableShellProcess_Mobile.cpp)
+else()
+    target_sources(Engine PRIVATE Source/Engine/Build/CancellableShellProcess.cpp)
+endif()
 
 # Video player + writer backends: AVFoundation on macOS, FFmpeg on Windows/Linux.
 if(APPLE)

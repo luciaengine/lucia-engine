@@ -44,6 +44,7 @@ RendererProfile RendererProfile::FromCapabilities(const RenderingDeviceCapabilit
     profile.UseInterpolationFunctions = caps.supportsShaderInterpolationFunctions;
     profile.UseClipDistance = caps.supportsShaderClipDistance;
     profile.UseFragmentDemote = caps.supportsFragmentDemote;
+    profile.OptimizeCompatibilityFragments = profile.IsCompat() && caps.prefersOptimizedCompatibilityFragments;
     return profile;
 }
 
