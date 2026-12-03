@@ -507,6 +507,14 @@ bool AssetIOService::ReadDecodeInputs(const ReadRequest& request, FunctionRef<As
         {
             if (ByteBuffer fileBytes; ReadAssetDecodeInputFromDisk(input, fileBytes))
                 file->second = std::move(fileBytes);
+            else if (std::error_code status; std::filesystem::is_regular_file(input.Path, status))
+            {
+                // An absent input is the decoder's to handle; a file that is there but cannot be
+                // read (no buffer for it, no permission) fails the request.
+                outError = "Cannot read " + input.Path.string() + ", a file the decode of " +
+                           request.ReadPath().string() + " reads";
+                return false;
+            }
         }
         catch (const std::exception& e)
         {

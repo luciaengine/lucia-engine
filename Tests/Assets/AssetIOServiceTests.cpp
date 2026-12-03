@@ -691,10 +691,10 @@ TEST_F(AssetIOServiceTest, CancelDuringTheLastInputReadWithdrawsTheDecode)
 #endif
 }
 
-// A decode input whose read throws fails its request once, with an error that names the file:
+// A decode input that exists but cannot be read fails its request once, with an error that names the file:
 // ProcessData never runs, the slot is given back, and the reader goes on to serve the next
 // request. The input is a sparse file of 1 PiB, more than the process's address space holds, so
-// reading it whole throws std::bad_alloc.
+// no buffer for it can be allocated and the read fails.
 TEST_F(AssetIOServiceTest, DecodeInputWhoseReadThrowsFailsTheRequestAndTheReaderGoesOn)
 {
 #if defined(_WIN32)
