@@ -2645,6 +2645,7 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                       // into the plain GPU color/intensity — the same resolve ocean/terrain use, so
                       // every light consumer agrees. The GPU path is unchanged.
                       GameEngine::Components::ResolveLightColorIntensity(light, out.color, out.intensity);
+                      out.LightFunctionId = light.LightFunctionId;
                       out.range = light.Range;
                       out.innerAngle = light.InnerAngle;
                       out.outerAngle = light.OuterAngle;

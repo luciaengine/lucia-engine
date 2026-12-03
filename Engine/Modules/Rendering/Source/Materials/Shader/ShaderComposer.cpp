@@ -1030,6 +1030,20 @@ ComposedShaderSource ShaderComposer::ComposeSources(const SourceInputs& source,
         return result;
     substituteDeclaredBlock(vsSrc, vsPath, false);
 
+    constexpr std::string_view lightFunctionsMarker = "// GE_PROJECT_LIGHT_FUNCTIONS_INCLUDE";
+    const size_t marker = fsSrc.find(lightFunctionsMarker);
+    if (marker != std::string::npos && !context.ProjectRoots.empty())
+    {
+        constexpr std::string_view filename = "Shaders/LightFunctions.glsl";
+        auto& cache = ShaderSourceCache::Get();
+        const auto library = cache.Resolve({}, context.ProjectRoots,
+            ShaderSourceCache::MakeRootsSignature(context.ProjectRoots), std::string(filename));
+        if (library)
+            fsSrc.replace(marker, lightFunctionsMarker.size(),
+                "#define GE_PROJECT_LIGHT_FUNCTIONS 1\n#include " +
+                MakeIncludeLiteral(library->Candidate, includeRoots, std::string(filename)));
+    }
+
     constexpr std::string_view surfaceIncludeMarker = "#include GE_SURFACE_SHADER_PATH";
     const auto stockMaskSurface = adapterShaderDir / "Surfaces/standard_pbr.glsl";
     const auto stockMaskSurfaceHash = HashShaderBytes(surfaceSource.data(), surfaceSource.size());

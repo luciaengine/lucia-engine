@@ -340,6 +340,17 @@ TEST(PackForwardLightDirectionals, PrimaryAndSecondariesPackStrongestFirst)
     EXPECT_FLOAT_EQ(ubo.uSecondaryColors[1][2], tint[2] * 500.0f);
 }
 
+TEST(PackForwardLightDirectionals, EachProjectedFunctionFollowsItsSortedLight)
+{
+    auto sun = MakeDirectional(4, 20.0f, 0);
+    auto fill = MakeDirectional(9, 10.0f, 0);
+    sun.LightFunctionId = 65535;
+    fill.LightFunctionId = 2;
+    const auto ubo = FinalizeAndPack({fill, sun});
+    EXPECT_FLOAT_EQ(ubo.uSecondaryCount[1], 65535.0f);
+    EXPECT_FLOAT_EQ(ubo.uSecondaryDirs[0][3], 2.0f);
+}
+
 // More directionals than the cap: exactly kMaxSecondaryDirectionals pack, the
 // strongest ones, in order; the overflow contributes nothing.
 TEST(PackForwardLightDirectionals, CapKeepsStrongestSecondaries)

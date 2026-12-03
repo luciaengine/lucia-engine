@@ -59,6 +59,8 @@ struct Light {
     float32 ShadowAngularDiameter {0.53f};
     // Photometric controls — resolved into Color/Intensity at extraction (zero GPU cost).
     bool UseColorTemperature {false};      // tint Color by ColorTemperature (Kelvin -> RGB)
+    /// Project light-function selector. Zero leaves the direct light unmodulated.
+    uint16 LightFunctionId {0};
     float32 ColorTemperature {6500.0f};    // Kelvin; 6500 = neutral D65
     LightUnit IntensityUnit {LightUnit::Unitless}; // how Intensity is interpreted
 };

@@ -220,8 +220,7 @@ struct ExtractedLight
     // contribution sort so equal-contribution lights keep a frame-stable order
     // independent of ECS iteration order.
     uint32 SortId{0};
-    // Fills the last 4 bytes of the 8-byte alignment, so the struct has no padding.
-    uint32 LayoutPad{0};
+    uint32 LightFunctionId{0};
 };
 
 // The engine shades up to kMaxDirectionalLights directionals per world, but

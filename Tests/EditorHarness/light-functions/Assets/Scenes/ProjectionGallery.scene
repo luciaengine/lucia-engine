@@ -1,0 +1,42 @@
+[scene name="ProjectionGallery" version=1]
+[entity id="camera"]
+Camera.enabled = true
+Camera.fovY = 48
+Camera.nearZ = 0.1
+Camera.farZ = 80
+Transform.position = (0, 2, -8)
+Transform.rotation = (0, 0, 0, 1)
+Name.value = "Projection Gallery"
+
+[entity id="screen"]
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/ProjectionScreen.material"]
+Transform.position = (0, 2, 2)
+Transform.scale = (12, 6, 0.2)
+Name.value = "Projection Screen"
+
+[entity id="sun"]
+Light.type = 0
+Light.intensity = 0.6
+Light.lightFunctionId = 1
+Transform.rotation = (0, 0, 0, 1)
+Name.value = "Moving Water"
+
+[entity id="spot"]
+Light.type = 2
+Light.range = 10
+Light.intensity = 45
+Light.innerAngle = 0.40
+Light.outerAngle = 0.55
+Light.lightFunctionId = 2
+Transform.position = (-2, 2, -2)
+Transform.rotation = (0, 0, 0, 1)
+Name.value = "Amber Slats"
+
+[entity id="point"]
+Light.type = 1
+Light.range = 4
+Light.intensity = 12
+Light.lightFunctionId = 3
+Transform.position = (2, 2, 0)
+Name.value = "Violet Bands"

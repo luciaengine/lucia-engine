@@ -319,6 +319,19 @@ uint32 SelectShadedDirectionals(std::span<const ExtractedLight> sortedLights,
     return count;
 }
 
+// Rotation about the forward axis, relative to the same basis as the projected shader.
+static float DirectionalProjectionRoll(const ExtractedLight& light)
+{
+    if (light.LightFunctionId == 0)
+        return 0.0f;
+    using Mathematics::Vector3;
+    const Vector3 forward(light.directionWS[0], light.directionWS[1], light.directionWS[2]);
+    const Vector3 reference = std::abs(forward.y) < 0.95f ? Vector3(0, 1, 0) : Vector3(0, 0, 1);
+    const Vector3 right = Vector3::Cross(reference, forward).NormalizeOrZero();
+    const Vector3 authored(light.rightWS[0], light.rightWS[1], light.rightWS[2]);
+    return std::atan2(Vector3::Dot(authored, Vector3::Cross(forward, right)), Vector3::Dot(authored, right));
+}
+
 void PackForwardLightDirectionals(std::span<const ExtractedLight> sortedLights, ForwardLightUBO& ubo)
 {
     // Primary: THE directional every shadow/fog/sky consumer agrees on — its
@@ -329,6 +342,8 @@ void PackForwardLightDirectionals(std::span<const ExtractedLight> sortedLights, 
     if (shadedCount == 0)
         return; // no directional: leave the zeroed lanes (count 0, dark sun)
     const ExtractedLight* sun = shaded[0];
+    ubo.uSecondaryCount[1] = static_cast<float>(sun->LightFunctionId);
+    ubo.uSecondaryCount[2] = DirectionalProjectionRoll(*sun);
     ubo.uLightDirWorld[0] = sun->directionWS[0];
     ubo.uLightDirWorld[1] = sun->directionWS[1];
     ubo.uLightDirWorld[2] = sun->directionWS[2];
@@ -349,11 +364,11 @@ void PackForwardLightDirectionals(std::span<const ExtractedLight> sortedLights, 
         ubo.uSecondaryDirs[packed][0] = l.directionWS[0];
         ubo.uSecondaryDirs[packed][1] = l.directionWS[1];
         ubo.uSecondaryDirs[packed][2] = l.directionWS[2];
-        ubo.uSecondaryDirs[packed][3] = 0.0f;
+        ubo.uSecondaryDirs[packed][3] = static_cast<float>(l.LightFunctionId);
         ubo.uSecondaryColors[packed][0] = l.color[0] * l.intensity;
         ubo.uSecondaryColors[packed][1] = l.color[1] * l.intensity;
         ubo.uSecondaryColors[packed][2] = l.color[2] * l.intensity;
-        ubo.uSecondaryColors[packed][3] = 0.0f;
+        ubo.uSecondaryColors[packed][3] = DirectionalProjectionRoll(l);
         ++packed;
     }
     ubo.uSecondaryCount[0] = static_cast<float>(packed);

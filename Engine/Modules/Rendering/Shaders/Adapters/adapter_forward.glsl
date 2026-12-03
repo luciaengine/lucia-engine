@@ -343,6 +343,11 @@ layout(set = 0, binding = 6) uniform LightUBO {
 #include "../Includes/weather_wind_fields.glsl"
 } Light;
 
+// GE_PROJECT_LIGHT_FUNCTIONS_INCLUDE
+#ifdef GE_PROJECT_LIGHT_FUNCTIONS
+#include "../Includes/light_function_projection.glsl"
+#endif
+
 #include "../Includes/view_params.glsl"
 #if !defined(FORWARD_PLUS) \
     || (!defined(LIGHTING_MODEL_STANDARD_PBR) && !defined(LIGHTING_MODEL_SHADOW_ONLY))
@@ -1110,7 +1115,13 @@ void main()
         max(dot(so.normalWS, V), 0.0), so.roughness);
     // A world with no directional light has a zero direction, and normalize(0) is not a number.
     // Shade the primary light only when it delivers light, as the Forward+ path does.
-    vec3 primaryLight = Light.uLightColorWorld.rgb * Light.uLightDirWorld.w;
+    vec3 primaryColor = Light.uLightColorWorld.rgb;
+#ifdef GE_PROJECT_LIGHT_FUNCTIONS
+    if (Light.uSecondaryCount.y != 0.0 && dot(Light.uLightDirWorld.xyz, Light.uLightDirWorld.xyz) > 0.0)
+        primaryColor *= GE_DirectionalFunction(Light.uSecondaryCount.y, Light.uSecondaryCount.z,
+                                               normalize(Light.uLightDirWorld.xyz), vPosWS);
+#endif
+    vec3 primaryLight = primaryColor * Light.uLightDirWorld.w;
     if (max(primaryLight.r, max(primaryLight.g, primaryLight.b)) > 0.0)
     {
         vec3 L = normalize(-Light.uLightDirWorld.xyz);
@@ -1129,16 +1140,16 @@ void main()
         shadowFactor = GE_SurfaceDirectionalVisibility(shadowFactor, (Cam.uVRel * vec4(vPosRel, 1.0)).z, L);
         // Subsurface transmission added outside shadowFactor/shadowTint so back-lit thin objects glow through.
         finalColor = GE_EvaluateDirectionalSurfaceLight(so, V, L)
-                     * Light.uLightColorWorld.rgb * Light.uLightDirWorld.w * shadowFactor * shadowTint
+                     * primaryColor * Light.uLightDirWorld.w * shadowFactor * shadowTint
                      + GE_SubsurfaceTransmission(so, V, L)
-                     * Light.uLightColorWorld.rgb * Light.uLightDirWorld.w;
+                     * primaryColor * Light.uLightDirWorld.w;
     #ifdef HAS_SHADOWS
         // Glass caustics: focused-light dapple (see GE_GlassCaustic) — gated by presence + NdotL,
         // tinted by the glass, x the shadow factor so there is no caustic in an opaque shadow, and
         // returned through the receiver's own diffuse albedo.
         finalColor += GE_GlassCaustic(vPosWS, so.normalWS, L, ge_lastGlassPresence,
                                       shadowTint, so.baseColor * (1.0 - so.metallic),
-                                      Light.uLightColorWorld.rgb, Light.uLightDirWorld.w, shadowFactor);
+                                      primaryColor, Light.uLightDirWorld.w, shadowFactor);
     #endif
     }
     // Secondary directionals: same BRDF, additive, UNSHADOWED (cascades belong to
@@ -1149,6 +1160,9 @@ void main()
         {
             vec3 secL = normalize(-Light.uSecondaryDirs[i].xyz);
             vec3 secCol = Light.uSecondaryColors[i].rgb;
+#ifdef GE_PROJECT_LIGHT_FUNCTIONS
+            secCol *= GE_DirectionalFunction(Light.uSecondaryDirs[i].w, Light.uSecondaryColors[i].w, -secL, vPosWS);
+#endif
             finalColor += GE_EvaluateDirectionalSurfaceLight(so, V, secL) * secCol
                         + GE_SubsurfaceTransmission(so, V, secL) * secCol;
         }

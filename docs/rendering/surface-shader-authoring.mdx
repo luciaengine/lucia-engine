@@ -239,3 +239,30 @@ The Material Graph panel (NodeGraphPanel in Material mode) builds surfaces visua
 :::note
 A surface shader is a lit shader graph written as text: `EvaluateSurface` is your graph, `SurfaceOutput` is the master stack, keywords are static feature branches, and the `@property` lines are the material's property block: a ranged float with a display name and a default is `// @property float foo "Foo" default=0.5 range=0,1`, read as `Props.foo`. Textures still come from `@texture` tags for now. The adapter (`adapter_forward.glsl`) is the lit pass library: lighting, shadows, instancing, and depth/shadow variants are inherited, never written.
 :::
+
+
+## Projected light functions
+
+Create `Shaders/LightFunctions.glsl` under the project's Assets folder. Define a function that returns the RGB multiplier for a direct light. The engine clamps each channel to the range from zero to one. In the Light inspector, set **Light Function** to the ID handled by your shader. Zero disables projection. Give unknown IDs a white return value.
+
+```glsl
+vec3 EvaluateLightFunction(uint id, uint lightType, vec2 uv, vec3 localPosition, float seconds)
+{
+    if (id == 1u)
+    {
+        float stripe = smoothstep(0.25, 0.5, abs(fract(uv.x * 4.0 - seconds) - 0.5));
+        return mix(vec3(0.2, 0.1, 0.05), vec3(1.0), stripe);
+    }
+    return vec3(1.0);
+}
+```
+
+| Light | Coordinates |
+| --- | --- |
+| Directional (0) | The UV components measure metres along the light's right and up axes on a plane through the world origin. Roll rotates the pattern. Use `fract` in the shader for repetition. |
+| Point (1) | Octahedral UV covers the entire light-local sphere. +Z maps to the center. For seamless procedural patterns, use the normalized light-local receiver position. |
+| Spot (2) | The cone axis maps to the center. Its outer radius maps to half a UV unit. The ordinary cone falloff still applies. |
+
+The shader runs per receiver for participating primary and secondary directional lights, and for in-range clustered point and spot lights. The nonclustered surface path supports directional lights. The same function drives the direct reflected and transmitted terms. Ambient lighting, baked indirect lighting, volumetric scattering and custom lighting models have their own lighting paths. Spot cones with half-angles of 90 degrees or more and the exact point-light center use the unmodulated light.
+
+A project without the shader library compiles the ordinary surface path. An authored library adds its shader instructions to the lit fragment variants. Keep patterns small when many projected lights overlap. The `Tests/EditorHarness/light-functions` project includes an animated water pattern, spot slats and point-light bands.
