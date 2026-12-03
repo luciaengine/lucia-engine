@@ -1,6 +1,7 @@
 #include "Inspectors/BuiltInInspectorRegistration.h"
 
 #include "Components/Animation/AnimatedSprite2D.h"
+#include "Components/GameplayTags.h"
 #include "Components/Navigation/NavigationSource.h"
 #include "Components/Rendering/DDGIVolume.h"
 #include "Components/SpatialGridMover.h"
@@ -61,6 +62,9 @@ constexpr std::array kDataOnlyComponentTraits = {
 
 void RegisterBuiltInComponentTraits()
 {
+    Editor::EditorComponentTraits tags;
+    tags.HideInInspector = true;
+    Editor::EditorComponentTraitsRegistry::Get().Register(ECS::GetComponentTypeId<Components::GameplayTags>(), std::move(tags));
     for (const DataOnlyComponentTraits& entry : kDataOnlyComponentTraits)
     {
         Editor::EditorComponentTraits traits;

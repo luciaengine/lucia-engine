@@ -225,20 +225,22 @@ bool IsGraphLivePreviewMaterialPath(const std::filesystem::path& materialAssetPa
     return stem.rfind("live_preview", 0) == 0;
 }
 
-GameEngine::Rendering::VertexAttributeFlags InferVertexAttributeFlagsFromDocument(
+void ApplyShaderGraphVariantRequirements(
+    GameEngine::Rendering::ShaderVariantKey& key,
     const MaterialDocument& doc,
     const std::filesystem::path& materialAssetPath,
     const std::filesystem::path& resolvedSurfacePath)
 {
     using GameEngine::Rendering::VertexAttributeFlags;
+    using GameEngine::Rendering::MaterialKeyword;
     if (materialAssetPath.empty())
-        return VertexAttributeFlags::StandardMesh;
+        return;
 
     if (IsGraphLivePreviewMaterialPath(materialAssetPath))
-        return VertexAttributeFlags::StandardMeshWithTangent;
+        key.vertexFlags = VertexAttributeFlags::StandardMeshWithTangent;
 
     if (doc.surfaceShader.empty())
-        return VertexAttributeFlags::StandardMesh;
+        return;
 
     // The chain searches the material's directory first, so a surface beside the material is the one it
     // resolved. A surface it found under another root is not a graph surface of this material.
@@ -246,23 +248,46 @@ GameEngine::Rendering::VertexAttributeFlags InferVertexAttributeFlagsFromDocumen
         (materialAssetPath.parent_path() / doc.surfaceShader).lexically_normal();
     std::error_code ec;
     if (std::filesystem::absolute(surfacePath, ec).lexically_normal() != resolvedSurfacePath.lexically_normal())
-        return VertexAttributeFlags::StandardMesh;
+        return;
 
     std::string content;
     if (!Rendering::ShaderComposer::ReadSourceFileText(surfacePath, content))
-        return VertexAttributeFlags::StandardMesh;
+        return;
 
     if (!ShaderGraph::IsShaderGraphSource(content))
-        return VertexAttributeFlags::StandardMesh;
+        return;
 
     const auto parsed = ShaderGraph::ParseShaderGraphSource(content);
     const auto graphDoc = ShaderGraph::ParseGraphDocumentFromTags(parsed.TagBlock);
-    for (const std::string& def : graphDoc.VariantDefines)
+    auto defines = graphDoc.VariantDefines;
+    if (!graphDoc.Nodes.empty())
     {
-        if (def == "HAS_TANGENT")
-            return VertexAttributeFlags::StandardMeshWithTangent;
+        const auto library = ShaderGraph::GetSharedNodeLibraryIndex(ShaderGraph::FindProjectNodesRoot(surfacePath));
+        defines = ShaderGraph::SgGraphCompiler::Compile(graphDoc, *library).VariantDefines;
     }
-    return VertexAttributeFlags::StandardMesh;
+    for (const std::string& define : defines)
+    {
+        if (define == "HAS_TANGENT")
+            key.vertexFlags = VertexAttributeFlags::StandardMeshWithTangent;
+        else if (define == "GE_CLEARCOAT_ENABLED")
+            key.materialKeywords |= MaterialKeyword::ClearCoat;
+        else if (define == "GE_COAT_NORMAL_ENABLED")
+            key.materialKeywords |= MaterialKeyword::CoatNormal;
+        else if (define == "GE_SHEEN_ENABLED")
+            key.materialKeywords |= MaterialKeyword::Sheen;
+        else if (define == "GE_FUZZ_ENABLED")
+            key.materialKeywords |= MaterialKeyword::Fuzz;
+        else if (define == "GE_SUBSURFACE_ENABLED")
+            key.materialKeywords |= MaterialKeyword::Subsurface;
+        else if (define == "GE_DIFFUSE_TRANSMISSION_ENABLED")
+            key.materialKeywords |= MaterialKeyword::DiffuseTransmission;
+        else if (define == "GE_IRIDESCENCE_ENABLED")
+            key.materialKeywords |= MaterialKeyword::Iridescence;
+        else if (define == "GE_TRANSMISSION_ENABLED")
+            key.materialKeywords |= MaterialKeyword::Transmission;
+        else if (define == "GE_ANISOTROPY_ENABLED")
+            key.materialKeywords |= MaterialKeyword::Anisotropy;
+    }
 }
 
 bool IsShaderGraphSurfacePath(const std::filesystem::path& surfaceShaderPath)
@@ -447,9 +472,9 @@ bool MergeShaderGraphTagsIntoDocument(const std::filesystem::path& graphGlslPath
 
     for (const auto& tex : graphDoc.Textures)
     {
-        if (doc.textures.count(tex.Name))
-            continue;
-        doc.textures[tex.Name] = tex.Guid;
+        std::string& binding = doc.textures[tex.Name];
+        if (binding.empty())
+            binding = tex.Guid;
     }
 
     return true;

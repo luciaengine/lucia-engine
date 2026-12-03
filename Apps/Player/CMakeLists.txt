@@ -500,16 +500,6 @@ if(APPLE)
         )
     endif()
 
-    # Ensure the MoltenVK ICD JSON is present in the bundle.
-    add_custom_command(TARGET Player POST_BUILD
-        COMMAND ${CMAKE_COMMAND}
-                -DOUTPUT="$<TARGET_FILE_DIR:Player>/../Resources/vulkan/icd.d/MoltenVK_icd.json"
-                -DINPUT=${GE_MOLTENVK_SOURCE_ICD}
-                -P "${CMAKE_SOURCE_DIR}/cmake/WriteMoltenVkIcdJson.cmake"
-        COMMENT "Ensuring MoltenVK_icd.json exists in Player.app bundle (macOS)"
-        VERBATIM
-    )
-
     # GLFW may dlopen libvulkan.1.dylib / libvulkan.dylib by name; ensure those
     # aliases exist in Contents/Frameworks.
     add_custom_command(TARGET Player POST_BUILD

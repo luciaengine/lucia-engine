@@ -28,3 +28,15 @@ vec3 SG_NormalBlend(vec3 a, vec3 b)
     vec3 blended = vec3(a.xy + b.xy, a.z * b.z);
     return dot(blended, blended) > 0.0 ? normalize(blended) : vec3(0.0, 0.0, 1.0);
 }
+
+#ifndef GE_STAGE_VERTEX
+// @sgnode NormalUnpack
+// @display "Decode Normal Map"
+// @param sampleValue "Normal Map Sample"
+// @out result "Tangent Normal"
+// @stage fragment
+vec3 SG_NormalUnpack(vec4 sampleValue)
+{
+    return GE_DecodeTangentNormal(sampleValue);
+}
+#endif

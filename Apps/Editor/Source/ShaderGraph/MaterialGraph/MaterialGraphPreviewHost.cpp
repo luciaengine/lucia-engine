@@ -57,7 +57,7 @@ MaterialDocument BuildPreviewMaterialDocument(const Editor::MaterialGraphPreview
     matDoc.surfaceShader = "live_preview_built.glsl";
     if (!model.LightingModel.empty())
         matDoc.lightingModel = model.LightingModel;
-    ApplyMaterialGraphVariablesToPreviewDocument(model, matDoc);
+    ApplyMaterialGraphBindingsToPreviewDocument(model, matDoc);
     Editor::ApplyPreviewLaneValues(preview, matDoc);
     if (!graphSourcePath.empty())
     {
@@ -567,7 +567,7 @@ bool MaterialGraphPreviewHost::WritePreviewAssets(const Graph::Model& model,
     std::string surfaceSource;
     std::vector<std::string> materializeErrors;
     if (!Engine::Renderer::MaterializeShaderGraphSurfaceFromModel(
-            preview.Model, "Graph Live Preview", builtGlslPath, surfaceSource, materializeErrors))
+            preview.Model, "Graph Live Preview", graphSourcePath, surfaceSource, materializeErrors))
     {
         if (!materializeErrors.empty())
             Logger::Log::Warning("GraphPreview: {}", materializeErrors.front());

@@ -278,8 +278,13 @@ void SyncMaterialParameterNodeSlots(Graph::Model& model)
     }
 }
 
-void ApplyMaterialGraphVariablesToPreviewDocument(const Graph::Model& model, MaterialDocument& doc)
+void ApplyMaterialGraphBindingsToPreviewDocument(const Graph::Model& model, MaterialDocument& doc)
 {
+    for (const Graph::Texture& texture : model.Textures)
+    {
+        if (!texture.Name.empty() && !texture.Guid.empty())
+            doc.textures[texture.Name] = texture.Guid;
+    }
     doc.shaderGraphPublicProperties.clear();
     std::unordered_set<std::string> appliedVariables;
 

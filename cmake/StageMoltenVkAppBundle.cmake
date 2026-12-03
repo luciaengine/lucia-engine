@@ -42,11 +42,6 @@ set(_icd_dir "${_contents_dir}/Resources/vulkan/icd.d")
 set(_dst_lib "${_icd_dir}/libMoltenVK.dylib")
 set(_dst_json "${_icd_dir}/MoltenVK_icd.json")
 
-# Note: We intentionally write the ICD json directly here (instead of spawning a
-# nested `cmake -P WriteMoltenVkIcdJson.cmake`). In some environments, the nested
-# script invocation can succeed (rc=0) but still fail to produce the output file.
-# Keeping this self-contained makes staging deterministic.
-
 function(_ge_exists_first _outVar)
   set(_found "")
   foreach(_p IN LISTS ARGN)
@@ -58,14 +53,10 @@ function(_ge_exists_first _outVar)
 endfunction()
 
 set(_lib_cands "")
-set(_icd_cands "")
 
 # Explicit override, useful for local MoltenVK PR builds.
 if(DEFINED GE_MOLTENVK_SOURCE_LIB AND NOT "${GE_MOLTENVK_SOURCE_LIB}" STREQUAL "")
   list(APPEND _lib_cands "${GE_MOLTENVK_SOURCE_LIB}")
-endif()
-if(DEFINED GE_MOLTENVK_SOURCE_ICD AND NOT "${GE_MOLTENVK_SOURCE_ICD}" STREQUAL "")
-  list(APPEND _icd_cands "${GE_MOLTENVK_SOURCE_ICD}")
 endif()
 
 # Common Homebrew/system locations.
@@ -73,21 +64,12 @@ list(APPEND _lib_cands
   "/opt/homebrew/lib/libMoltenVK.dylib"
   "/usr/local/lib/libMoltenVK.dylib"
 )
-list(APPEND _icd_cands
-  "/opt/homebrew/share/vulkan/icd.d/MoltenVK_icd.json"
-  "/usr/local/share/vulkan/icd.d/MoltenVK_icd.json"
-  "/etc/vulkan/icd.d/MoltenVK_icd.json"
-)
 
 # Vulkan SDK (if present in this build environment).
 if(DEFINED ENV{VULKAN_SDK} AND NOT "$ENV{VULKAN_SDK}" STREQUAL "")
   list(APPEND _lib_cands
     "$ENV{VULKAN_SDK}/lib/libMoltenVK.dylib"
     "$ENV{VULKAN_SDK}/MoltenVK/dylib/macOS/libMoltenVK.dylib"
-  )
-  list(APPEND _icd_cands
-    "$ENV{VULKAN_SDK}/share/vulkan/icd.d/MoltenVK_icd.json"
-    "$ENV{VULKAN_SDK}/MoltenVK/icd/MoltenVK_icd.json"
   )
 endif()
 
@@ -97,12 +79,7 @@ if(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
     "$ENV{HOME}/VulkanSDK/*/macOS/lib/libMoltenVK.dylib"
     "$ENV{HOME}/VulkanSDK/*/macOS/MoltenVK/dylib/macOS/libMoltenVK.dylib"
   )
-  file(GLOB _home_vk_icds
-    "$ENV{HOME}/VulkanSDK/*/macOS/share/vulkan/icd.d/MoltenVK_icd.json"
-    "$ENV{HOME}/VulkanSDK/*/macOS/MoltenVK/icd/MoltenVK_icd.json"
-  )
   list(APPEND _lib_cands ${_home_vk_libs})
-  list(APPEND _icd_cands ${_home_vk_icds})
 endif()
 
 # vcpkg-provided MoltenVK (when installed).
@@ -111,17 +88,11 @@ if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
     "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib/libMoltenVK.dylib"
     "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/lib/libMoltenVK.dylib"
   )
-  list(APPEND _icd_cands
-    "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/vulkan/icd.d/MoltenVK_icd.json"
-    "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/share/vulkan/icd.d/MoltenVK_icd.json"
-  )
 endif()
 
 list(REMOVE_DUPLICATES _lib_cands)
-list(REMOVE_DUPLICATES _icd_cands)
 
 _ge_exists_first(_src_lib ${_lib_cands})
-_ge_exists_first(_src_icd ${_icd_cands})
 
 if(_verbose)
   message(STATUS "StageMoltenVkAppBundle: app=${_app_dir}")
@@ -131,11 +102,6 @@ if(_verbose)
     message(STATUS "StageMoltenVkAppBundle: using libMoltenVK from: ${_src_lib}")
   else()
     message(STATUS "StageMoltenVkAppBundle: libMoltenVK not found in candidates")
-  endif()
-  if(_src_icd)
-    message(STATUS "StageMoltenVkAppBundle: using MoltenVK_icd.json from: ${_src_icd}")
-  else()
-    message(STATUS "StageMoltenVkAppBundle: MoltenVK_icd.json not found in candidates (will emit minimal)")
   endif()
 endif()
 
@@ -150,6 +116,43 @@ if(NOT _src_lib)
   endif()
 endif()
 
+# Resolve the manifest from the selected driver installation. Homebrew puts it
+# under etc; LunarG and vcpkg use share or the MoltenVK SDK's icd directory.
+if(GE_MOLTENVK_SOURCE_ICD)
+  set(_src_icd "${GE_MOLTENVK_SOURCE_ICD}")
+else()
+  file(REAL_PATH "${_src_lib}" _real_lib)
+  foreach(_library IN ITEMS "${_real_lib}" "${_src_lib}")
+    get_filename_component(_lib_dir "${_library}" DIRECTORY)
+    get_filename_component(_prefix "${_lib_dir}" DIRECTORY)
+    _ge_exists_first(_src_icd
+      "${_lib_dir}/MoltenVK_icd.json"
+      "${_prefix}/etc/vulkan/icd.d/MoltenVK_icd.json"
+      "${_prefix}/share/vulkan/icd.d/MoltenVK_icd.json"
+      "${_prefix}/MoltenVK/icd/MoltenVK_icd.json")
+    if(NOT _src_icd AND _prefix MATCHES "/MoltenVK/dylib$")
+      _ge_exists_first(_src_icd "${_prefix}/../icd/MoltenVK_icd.json")
+    elseif(NOT _src_icd AND _prefix MATCHES "/debug$")
+      _ge_exists_first(_src_icd "${_prefix}/../share/vulkan/icd.d/MoltenVK_icd.json")
+    endif()
+    if(_src_icd)
+      break()
+    endif()
+  endforeach()
+endif()
+if(NOT _src_icd OR NOT EXISTS "${_src_icd}")
+  if(NOT _require)
+    message(STATUS "StageMoltenVkAppBundle: skipping (no ICD manifest for '${_src_lib}')")
+    return()
+  endif()
+  message(FATAL_ERROR "No MoltenVK ICD manifest for '${_src_lib}'. Set GE_MOLTENVK_SOURCE_ICD to its manifest.")
+endif()
+if(_verbose)
+  message(STATUS "StageMoltenVkAppBundle: using manifest: ${_src_icd}")
+endif()
+file(READ "${_src_icd}" _source_manifest)
+string(JSON _manifest SET "${_source_manifest}" ICD library_path "\"./libMoltenVK.dylib\"")
+
 file(MAKE_DIRECTORY "${_icd_dir}")
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_src_lib}" "${_dst_lib}"
@@ -159,38 +162,5 @@ if(NOT _rc_copy EQUAL 0)
   message(FATAL_ERROR "StageMoltenVkAppBundle: failed copying '${_src_lib}' -> '${_dst_lib}' (rc=${_rc_copy})")
 endif()
 
-# Always write an app-bundle-friendly ICD JSON whenever we stage the dylib.
-# Use a path relative to the manifest's own dir ("./libMoltenVK.dylib") so the
-# bundle is relocatable — the Vulkan loader resolves a relative library_path
-# against the directory containing this json, which is exactly where we stage
-# the dylib. The engine points VK_DRIVER_FILES at THIS bundle's json
-# (VulkanDevice bootstrapMoltenVkIcd), so there is no ambiguity with other SDK
-# copies. An absolute build-machine path would break the instant the .app is
-# moved or copied to another Mac.
-set(_desired_library_path "./libMoltenVK.dylib")
-set(_content "")
-if(_src_icd AND EXISTS "${_src_icd}")
-  file(READ "${_src_icd}" _content)
-else()
-  set(_content [=[
-{
-    "file_format_version": "1.0.0",
-    "ICD": {
-        "library_path": "./libMoltenVK.dylib",
-        "api_version": "1.0.0",
-        "is_portability_driver": true
-    }
-}
-]=])
-endif()
-
-# Patch library_path to point at the dylib staged alongside this manifest.
-string(REGEX REPLACE "\"library_path\"[ \t]*:[ \t]*\"[^\"]*\"" "\"library_path\": \"${_desired_library_path}\"" _content "${_content}")
-
-file(WRITE "${_dst_json}" "${_content}\n")
-
-if(NOT EXISTS "${_dst_json}")
-  message(FATAL_ERROR "StageMoltenVkAppBundle: expected MoltenVK_icd.json to exist but it was not created: ${_dst_json}")
-endif()
-
+file(WRITE "${_dst_json}" "${_manifest}\n")
 message(STATUS "StageMoltenVkAppBundle: OK (${_app_dir})")
