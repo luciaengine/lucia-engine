@@ -186,6 +186,7 @@ void PresentTags(UIElement& row, const Components::GameplayTags* tags)
         auto pill = std::make_unique<Label>();
         pill->AddClass("gameplay-tag-pill");
         pill->SetText(std::string(name));
+        pill->SetTooltip(pill->GetText());
         group->AddChild(std::move(pill));
     }
     SetClass(row, "has-gameplay-tags", !names.empty());
