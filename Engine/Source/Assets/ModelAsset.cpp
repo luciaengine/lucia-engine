@@ -1,4 +1,5 @@
 #include "Assets/ModelAsset.h"
+#include "Assets/ClusterLOD/MeshletGeometry.h"
 
 #include "FoliageGeometry.h"
 
@@ -264,6 +265,12 @@ uint64 ComputeMeshContentHash(const Mesh& mesh)
     if (!mesh.ExtraLODSloppy.empty())
         h = Fnv1a64(mesh.ExtraLODSloppy.data(), mesh.ExtraLODSloppy.size() * sizeof(uint8), h);
     // AuthoredLODs selects the threshold table, so equal bytes with a different provenance do not match.
+    if (mesh.Meshlets)
+    {
+        h = Fnv1a64Values(h, mesh.Meshlets->Ranges);
+        h = Fnv1a64Values(h, mesh.Meshlets->Vertices);
+        h = Fnv1a64Values(h, mesh.Meshlets->Triangles);
+    }
     h = Fnv1a64Value(h, mesh.AuthoredLODs);
     h = Fnv1a64Value(h, mesh.ForestSectorLocal);
     h = Fnv1a64Value(h, static_cast<uint64>(mesh.ExtraLODVertices.size()));

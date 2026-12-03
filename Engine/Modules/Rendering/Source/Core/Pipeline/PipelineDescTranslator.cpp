@@ -43,6 +43,8 @@ GraphicsPipelineId InternGraphics(IDevice& device, const PipelineDesc& base)
         gd.MeshShader = std::make_shared<const std::vector<uint8_t>>(base.meshShader);
     if (!base.amplificationShader.empty())
         gd.AmplificationShader = std::make_shared<const std::vector<uint8_t>>(base.amplificationShader);
+    if (base.specializationConstants)
+        gd.Specialization = *base.specializationConstants;
     gd.Rasterization = base.rasterizationState;
     gd.DepthStencil  = base.depthStencilState;
     gd.ColorBlend    = base.colorBlendState;

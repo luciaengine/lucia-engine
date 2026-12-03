@@ -29,6 +29,7 @@ inline constexpr std::uint32_t kCmdCreateWindVolume = 0x4144;
 inline constexpr std::uint32_t kCmdCreateReflectionProbe = 0x4145;
 inline constexpr std::uint32_t kCmdCreateSkyEnvironment = 0x4146;
 inline constexpr std::uint32_t kCmdCreateDDGIVolume = 0x414A;
+inline constexpr std::uint32_t kCmdCreateDecalProjector = 0x414B;
 inline constexpr std::uint32_t kCmdNewScene = 0x4150;
 inline constexpr std::uint32_t kCmdDuplicate = 0x4160;
 inline constexpr std::uint32_t kCmdSortCustom = 0x4170;

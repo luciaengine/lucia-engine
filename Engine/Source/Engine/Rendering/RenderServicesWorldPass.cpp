@@ -7,6 +7,7 @@
 #include "DepthPrepassLineage.h"
 #include "Engine/Rendering/DepthDrawRecorder.h"
 #include "IndexedDepthDraw.h"
+#include "StaticMeshletHistory.h"
 #include "Engine/Rendering/IRenderFeature.h"
 
 #include "Core/DebugMetrics.h"
@@ -227,6 +228,24 @@ static_assert(sizeof(OrderedOwnerMeshPush) == 72);
 static_assert(offsetof(OrderedOwnerMeshPush, Index16) == 64);
 static_assert(offsetof(OrderedOwnerMeshPush, Padding) == 68);
 
+struct StaticMeshletPush
+{
+    ComposedPCInstanced Instances{};
+    uint64_t Core = 0, Tangent = 0, Color = 0, Index = 0, Records = 0, Count = 0;
+    uint32_t Index16 = 0;
+    uint32_t Padding = 0;
+};
+static_assert(sizeof(StaticMeshletPush) == 80);
+
+struct TemporalMeshletPush
+{
+    StaticMeshletPush Geometry;
+    uint64_t Previous = 0, Current = 0, Statistics = 0;
+    uint32_t PreviousEpoch = 0, CurrentEpoch = 0;
+    uint32_t RecoveryOnly = 0, Padding = 0;
+};
+static_assert(sizeof(TemporalMeshletPush) == 120);
+
 struct PreparedForwardDraw
 {
     const DrawCommand* Source = nullptr;
@@ -239,6 +258,10 @@ struct PreparedForwardDraw
     IndexedOwnerReplay OwnerReplay{};
     PreparedDrawBindings OwnerMeshBindings{};
     OrderedOwnerMeshPush OwnerMeshConstants{};
+    PreparedDrawBindings StaticMeshletBindings{};
+    StaticMeshletPush StaticMeshletConstants{};
+    PreparedDrawBindings LateMeshletBindings{};
+    TemporalMeshletPush TemporalConstants{};
 };
 
 // The command and its spans belong to the frame's declaration snapshot.
@@ -359,6 +382,51 @@ const IndexedOwnerMeshShader& GetIndexedOwnerMeshShader(bool color)
     return s_Plain;
 }
 
+PreparedDrawBindings PrepareForwardMeshBindings(const Material& material, const Rendering::ShaderMeta& sourceMeta,
+    Rendering::GraphicsPipelineDesc pipeline, const std::shared_ptr<const std::vector<uint8_t>>& meshShader,
+    const std::shared_ptr<const std::vector<uint8_t>>& taskShader, const DrawBindings& bindings,
+    Rendering::IDevice& device, MaterialBinder& binder, const PassBindingContext& inputs,
+    const RenderGraph::RGPrepareContext& context)
+{
+    for (auto& id : pipeline.DescriptorSetLayouts)
+    {
+        Rendering::DescriptorSetLayoutDesc layout;
+        if (!device.CopyDescriptorSetLayout(id, layout))
+            return {};
+        for (auto& binding : layout.bindings)
+            if (binding.shaderStages & kShaderStageVertex)
+                binding.shaderStages = (binding.shaderStages & ~kShaderStageVertex) | kShaderStageMesh;
+        id = device.InternDescriptorSetLayout(layout);
+    }
+    auto metadata = sourceMeta;
+    for (auto& set : metadata.Sets)
+    {
+        for (auto& binding : set.Bindings)
+            if (binding.StagesMask & ShaderMetaStage::kVertex)
+                binding.StagesMask = (binding.StagesMask & ~ShaderMetaStage::kVertex) | ShaderMetaStage::kMesh;
+        Rendering::FinalizeSetLayout(set);
+    }
+    pipeline.Kind = GraphicsPipelineKind::MeshFragment;
+    pipeline.MeshShader = meshShader;
+    pipeline.AmplificationShader = taskShader;
+    pipeline.VertexShader.reset();
+    pipeline.VertexBindings.clear();
+    pipeline.VertexAttributes.clear();
+    pipeline.PushConstants.Size = static_cast<uint32_t>(bindings.PushConstants.size());
+    pipeline.PushConstants.StageMask = kShaderStageMesh | (taskShader ? kShaderStageTask : 0u) |
+                                       (pipeline.PushConstants.StageMask & kShaderStageFragment);
+    pipeline.NamedPushConstantRanges.clear();
+    const auto pipelineId = device.InternGraphicsPipeline(pipeline);
+    if (!pipelineId.IsValid() || context.ResolveGraphicsPipelineId(pipelineId) != pipelineId)
+        return {};
+    const auto handle = context.PreparePipeline(pipelineId);
+    if (!handle.IsValid())
+        return {};
+
+    return binder.PrepareMaterialForDraw(inputs, material, handle, &metadata, bindings, 0,
+                                         pipeline.DescriptorSetLayouts);
+}
+
 void PrepareOrderedOwnerMesh(PreparedForwardDraw& prepared, const IndexedOwnerReplay& replay,
                              const DrawCommand& command, const Material& material,
                              const Rendering::ShaderMeta& sourceMeta, Rendering::GraphicsPipelineDesc pipeline,
@@ -381,41 +449,6 @@ void PrepareOrderedOwnerMesh(PreparedForwardDraw& prepared, const IndexedOwnerRe
         !MatchesIndexedOwnerMeshFragmentInputs(fragment->second, shader.Interface))
         return;
 
-    for (auto& id : pipeline.DescriptorSetLayouts)
-    {
-        Rendering::DescriptorSetLayoutDesc layout;
-        if (!device.CopyDescriptorSetLayout(id, layout))
-            return;
-        for (auto& binding : layout.bindings)
-            if (binding.shaderStages & kShaderStageVertex)
-                binding.shaderStages = (binding.shaderStages & ~kShaderStageVertex) | kShaderStageMesh;
-        id = device.InternDescriptorSetLayout(layout);
-    }
-    auto metadata = sourceMeta;
-    for (auto& set : metadata.Sets)
-    {
-        for (auto& binding : set.Bindings)
-            if (binding.StagesMask & ShaderMetaStage::kVertex)
-                binding.StagesMask = (binding.StagesMask & ~ShaderMetaStage::kVertex) | ShaderMetaStage::kMesh;
-        Rendering::FinalizeSetLayout(set);
-    }
-    pipeline.Kind = GraphicsPipelineKind::MeshFragment;
-    pipeline.MeshShader = shader.Bytes;
-    pipeline.VertexShader.reset();
-    pipeline.VertexBindings.clear();
-    pipeline.VertexAttributes.clear();
-    pipeline.PushConstants.Size = sizeof(OrderedOwnerMeshPush);
-    pipeline.PushConstants.StageMask = kShaderStageMesh |
-                                       (pipeline.PushConstants.StageMask & kShaderStageFragment);
-    pipeline.NamedPushConstantRanges.clear();
-    pipeline.DepthStencil.depthCompareOp = CompareOp::Equal;
-    const auto pipelineId = device.InternGraphicsPipeline(pipeline);
-    if (!pipelineId.IsValid() || context.ResolveGraphicsPipelineId(pipelineId) != pipelineId)
-        return;
-    const auto handle = context.PreparePipeline(pipelineId);
-    if (!handle.IsValid())
-        return;
-
     OrderedOwnerMeshPush mesh{};
     std::memcpy(&mesh.Instances, command.Bindings.PushConstants.data(), sizeof(mesh.Instances));
     mesh.Core = coreAddress;
@@ -426,14 +459,108 @@ void PrepareOrderedOwnerMesh(PreparedForwardDraw& prepared, const IndexedOwnerRe
     mesh.Index16 = prepared.Geometry.indexType == static_cast<uint32_t>(IndexType::Uint16) ? 1u : 0u;
     DrawBindings bindings = command.Bindings;
     bindings.PushConstants = std::as_bytes(std::span{&mesh, 1u});
-    const auto bound = binder.PrepareMaterialForDraw(inputs, material, handle, &metadata,
-        bindings, 0, pipeline.DescriptorSetLayouts);
+    pipeline.DepthStencil.depthCompareOp = CompareOp::Equal;
+    const auto bound = PrepareForwardMeshBindings(material, sourceMeta, std::move(pipeline), shader.Bytes, {},
+                                                  bindings, device, binder, inputs, context);
     if (bound.Pipeline.IsValid())
     {
         prepared.OwnerReplay = replay;
         prepared.OwnerMeshBindings = bound;
         prepared.OwnerMeshConstants = mesh;
     }
+}
+
+void PrepareStaticMeshlets(PreparedForwardDraw& prepared, const DrawCommand& command,
+                           const Material& material, const Rendering::ShaderMeta& metadata,
+                           Rendering::GraphicsPipelineId pipelineId, Rendering::VertexAttributeFlags flags,
+                           Rendering::IDevice& device, MaterialBinder& binder, const PassBindingContext& inputs,
+                           const RenderGraph::RGPrepareContext& context, const TemporalMeshletFrame* history,
+                           SamplerHandle pointSampler, bool recover)
+{
+    if (command.IndirectMaxDrawCount == 0 || command.IndirectMaxDrawCount > device.GetCapabilities().staticMeshletDrawLimit ||
+        command.Bindings.PushConstants.size() != sizeof(ComposedPCInstanced) || material.GetAlphaMode() != MaterialAlphaMode::Opaque)
+        return;
+    for (const auto& define : metadata.RequiredDefines)
+        if (define == "GE_MOTION_VECTORS" || define == "GE_SURFACE_INPUTS_AT_PIXEL_CENTER" ||
+            define == "GE_COMPAT_PROFILE" || define == "ALPHA_TEST")
+            return;
+    const auto& spec = material.GetCompileSpec();
+    if (!spec.vertexModifierPath.empty() || spec.customVertexShader || !spec.userKeywords.empty() ||
+        (spec.surfaceShaderPath != "Surfaces/standard_pbr.glsl" && spec.surfaceShaderPath != "Surfaces/standard_pbr_extended.glsl"))
+        return;
+    Rendering::GraphicsPipelineDesc pipeline;
+    if (!device.CopyGraphicsPipeline(pipelineId, pipeline) || !MatchesIndexedOwnerMeshVertexLayout(pipeline, flags) ||
+        pipeline.ColorBlend.alphaToCoverageEnable || pipeline.ColorBlend.logicOpEnable)
+        return;
+    static const auto mesh = LoadIndexedOwnerMeshShader("Shaders/static_meshlet_forward.shaderpkg");
+    static const auto task = std::make_shared<const std::vector<uint8_t>>(
+        Rendering::Utils::ReadFile(Rendering::Utils::ResolveShaderPath("Shaders/static_meshlet_forward.task.spv")));
+    const auto fragment = metadata.Stages.find("fs");
+    if (!mesh.Bytes || task->empty() || fragment == metadata.Stages.end() ||
+        !MatchesIndexedOwnerMeshFragmentInputs(fragment->second, mesh.Interface))
+        return;
+
+    StaticMeshletPush push{};
+    std::memcpy(&push.Instances, command.Bindings.PushConstants.data(), sizeof(push.Instances));
+    push.Core = device.GetBufferDeviceAddress(prepared.Geometry.coreVB);
+    push.Index = device.GetBufferDeviceAddress(prepared.Geometry.indexBuffer);
+    push.Records = device.GetBufferDeviceAddress(command.IndirectCommandBuffer);
+    push.Count = device.GetBufferDeviceAddress(command.IndirectCountBuffer);
+    if (!push.Core || !push.Index || !push.Records || !push.Count)
+        return;
+    if (prepared.Geometry.tangentVB.IsValid())
+        push.Tangent = device.GetBufferDeviceAddress(prepared.Geometry.tangentVB);
+    if (prepared.Geometry.colorVB.IsValid())
+        push.Color = device.GetBufferDeviceAddress(prepared.Geometry.colorVB);
+    push.Index16 = prepared.Geometry.indexType == static_cast<uint32_t>(IndexType::Uint16);
+    push.Records += command.IndirectCommandOffset;
+    push.Count += command.IndirectCountOffset;
+    DrawBindings bindings = command.Bindings;
+    bindings.PushConstants = std::as_bytes(std::span{&push, 1u});
+    if (history && history->Pyramid.IsValid() && pointSampler.IsValid() && pipeline.DescriptorSetLayouts.size() <= 2u)
+    {
+        static const auto early = LoadIndexedOwnerMeshShader("Shaders/static_meshlet_early.shaderpkg");
+        static const auto late = LoadIndexedOwnerMeshShader("Shaders/static_meshlet_late.shaderpkg");
+        TemporalMeshletPush temporal{push};
+        temporal.Previous = device.GetBufferDeviceAddress(context.GetBuffer(history->Previous));
+        temporal.Current = device.GetBufferDeviceAddress(context.GetBuffer(history->Current));
+        temporal.Statistics = device.GetBufferDeviceAddress(context.GetBuffer(history->Statistics));
+        temporal.PreviousEpoch = history->PreviousEpoch;
+        temporal.CurrentEpoch = history->CurrentEpoch;
+        temporal.RecoveryOnly = recover ? 0u : 1u;
+        DescriptorSetLayoutDesc depthLayout;
+        depthLayout.bindings.push_back({0, DescriptorType::CombinedImageSampler, 1, kShaderStageMesh});
+        const DescriptorWrite depth{.Binding = 0, .Type = DescriptorType::CombinedImageSampler,
+            .Texture = context.GetTexture(history->Pyramid), .Sampler = pointSampler};
+        if (early.Bytes && late.Bytes && temporal.Previous && temporal.Current && temporal.Statistics && depth.Texture.IsValid())
+        {
+            auto latePipeline = pipeline;
+            while (latePipeline.DescriptorSetLayouts.size() < 2)
+                latePipeline.DescriptorSetLayouts.push_back(device.InternDescriptorSetLayout({}));
+            latePipeline.DescriptorSetLayouts.push_back(device.InternDescriptorSetLayout(depthLayout));
+            auto extended = bindings;
+            extended.PushConstants = std::as_bytes(std::span{&temporal, 1u});
+            auto lateBindings = PrepareForwardMeshBindings(material, metadata, std::move(latePipeline),
+                late.Bytes, task, extended, device, binder, inputs, context);
+            if (lateBindings.Pipeline.IsValid())
+                lateBindings.Sets[2] = device.GetOrCreateDescriptorSet(depthLayout, std::span(&depth, 1u), "Meshlet.CurrentHZB");
+            if (lateBindings.Pipeline.IsValid() && lateBindings.Sets[2].IsValid())
+            {
+                auto selected = recover ? lateBindings : PrepareForwardMeshBindings(material, metadata, pipeline,
+                    early.Bytes, task, extended, device, binder, inputs, context);
+                if (selected.Pipeline.IsValid())
+                {
+                    prepared.StaticMeshletBindings = selected;
+                    if (!recover) prepared.LateMeshletBindings = lateBindings;
+                    prepared.TemporalConstants = temporal;
+                    return;
+                }
+            }
+        }
+    }
+    prepared.StaticMeshletBindings = PrepareForwardMeshBindings(
+        material, metadata, std::move(pipeline), mesh.Bytes, task, bindings, device, binder, inputs, context);
+    prepared.StaticMeshletConstants = push;
 }
 
 void RecordForwardDrawCommand(const PreparedForwardDraw& prepared, RenderServices& services,
@@ -453,6 +580,24 @@ void RecordForwardDrawCommand(const PreparedForwardDraw& prepared, RenderService
         geometryBindings.BindVertexBuffer(mesh.extraUvVB[streamIndex], 8u + streamIndex);
     geometryBindings.BindIndexBuffer(mesh.indexBuffer, static_cast<Rendering::IndexType>(mesh.indexType));
     auto& binder = services.Materials().Binder();
+    if (prepared.StaticMeshletBindings.Pipeline.IsValid())
+    {
+        const auto constants = prepared.TemporalConstants.CurrentEpoch
+            ? std::as_bytes(std::span<const TemporalMeshletPush>{&prepared.TemporalConstants, 1u})
+            : std::as_bytes(std::span<const StaticMeshletPush>{&prepared.StaticMeshletConstants, 1u});
+        binder.BindPreparedForDraw(pass, prepared.StaticMeshletBindings, constants);
+        pass.Cmd->DrawMeshTasks(command.IndirectMaxDrawCount);
+        static std::atomic_flag temporalRecorded = ATOMIC_FLAG_INIT;
+        if (prepared.TemporalConstants.CurrentEpoch && !temporalRecorded.test_and_set(std::memory_order_relaxed))
+            Logger::Log::Info("[StaticMeshlets] Recorded temporal meshlet dispatch");
+        static std::atomic_flag recorded = ATOMIC_FLAG_INIT;
+        if (!recorded.test_and_set(std::memory_order_relaxed))
+            Logger::Log::Info("[StaticMeshlets] Recorded opaque meshlet dispatch ({} task groups)", command.IndirectMaxDrawCount);
+        if (prepared.ServedVersion)
+            services.Materials().Variants().RecordServedGeneration(
+                prepared.MaterialIndex, ServedPassClass::Color, *prepared.ServedVersion);
+        return;
+    }
     const auto& replay = prepared.OwnerReplay;
     const bool meshReplay = prepared.OwnerMeshBindings.Pipeline.IsValid();
     if (meshReplay)
@@ -620,6 +765,9 @@ struct WorldPassData
     std::vector<PreparedWorldDraw> Draws;
     std::vector<std::byte> PushConstants;
     size_t BaseTextureCount = 0;
+    TemporalMeshletFrame* MeshletHistory = nullptr;
+    bool MeshletRecover = false;
+    SamplerHandle MeshletSampler{};
     RenderGraph::RGTexture VolumetricFog{};
     const PreparedDepthOnlyPass* IndexedReplayProducer = nullptr;
     RenderGraph::RGPass IndexedReplayWorld{};
@@ -1801,6 +1949,11 @@ class RenderServices::WorldPassPreparation
         if (variantEntry)
             prepared.ServedVersion = variantEntry->MaterialVersion;
         const auto* meta = variantEntry ? variantEntry->VariantMeta.get() : nullptr;
+        static const bool indexedMeshletControl = Platform::EnvironmentSwitchEnabled("GE_STATIC_MESHLET_INDEXED_CONTROL", false);
+        if (batch.Mesh->HasMeshlets && meta && !crossfading && !indexedMeshletControl)
+            PrepareStaticMeshlets(prepared, command, *batch.Material, *meta, concreteId, batch.VertexFlags,
+                                  *m_Services.m_Device, m_Services.Materials().Binder(), m_Data->Inputs, m_Context,
+                                  m_Data->MeshletHistory, m_Data->MeshletSampler, m_Data->MeshletRecover);
         if (m_Data->IndexedReplayProducer &&
             batch.Material->GetAlphaMode() == MaterialAlphaMode::Mask)
         {
@@ -2375,6 +2528,48 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
     }
 
     auto* data = frame.AllocatePassData<WorldPassData>();
+    if (m_Device && m_Device->GetCapabilities().supportsTemporalMeshlets && hasDepthPrepass &&
+        !flipViewportY && !letterbox.active && GetGPUScene() && scope != WorldPassDrawScope::TransmissiveOnly &&
+        sliceCascadeIndex == GPUDrawStreamBuilder::kCascadeIndexNone)
+    {
+        if (!isRecover && !targets.HasMeshletOccluderDepth)
+        {
+            if (auto* history = GetFeature<StaticMeshletHistory>()) history->SkipView(viewId);
+        }
+        else if (!isRecover && !vfr.MeshletReplay)
+        {
+            vfr.MeshletReplay = EnsureFeature<StaticMeshletHistory>().Begin(frame, viewId,
+                m_ViewRegistry.ResolveCameraData(viewId), viewportW, viewportH,
+                GetMeshGPURegistry().GetContentRevision(), GetGPUScene()->GetReleasedSlotCount());
+            data->MeshletHistory = vfr.MeshletReplay;
+            if (vfr.MeshletReplay)
+                vfr.MeshletReplay->RecoverEarlyDraws = [data, this](PassBindingContext& pass)
+                {
+                    for (const auto& draw : data->Draws)
+                    {
+                        const auto& prepared = draw.Prepared;
+                        if (!prepared.LateMeshletBindings.Pipeline.IsValid()) continue;
+                        Materials().Binder().BindPreparedForDraw(pass, prepared.LateMeshletBindings,
+                            std::as_bytes(std::span{&prepared.TemporalConstants, 1u}));
+                        pass.Cmd->DrawMeshTasks(draw.Command.IndirectMaxDrawCount);
+                    }
+                };
+        }
+        else if (isRecover && vfr.MeshletReplay && targets.MeshletHZB.IsValid())
+        {
+            const auto& extent = frame.Graph().ResourceDesc(targets.MeshletHZB.Id);
+            // A whole-number tile ratio preserves the viewport-to-depth texel mapping.
+            // Rounded edge tiles require the original viewport extent in the shader.
+            if (extent.Width && extent.Height && viewportW % extent.Width == 0 &&
+                viewportH % extent.Height == 0 && viewportW / extent.Width == viewportH / extent.Height)
+            {
+                data->MeshletHistory = vfr.MeshletReplay;
+                data->MeshletRecover = true;
+                vfr.MeshletReplay->Pyramid = targets.MeshletHZB;
+            }
+        }
+        data->MeshletSampler = prepassDepthSampler;
+    }
     data->Inputs.View = viewId;
     data->Inputs.PassKeywords = passKeywords;
     data->Inputs.PassInstanceIndex = WorldPassInstanceIndex(sliceCascadeIndex, phase);
@@ -2398,6 +2593,16 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
             // own viewport/scissor and binds per draw (CONC-F13), so its interior
             // may record into a worker secondary under GE_PARALLEL_RECORD.
             p.RecordInSecondary();
+            if (data->MeshletHistory)
+            {
+                p.Read(data->MeshletHistory->Previous, RenderGraph::RGBufferRead::MeshStorage);
+                if (data->MeshletRecover)
+                {
+                    p.Read(data->MeshletHistory->Pyramid, RenderGraph::RGTextureRead::SampledMesh);
+                    p.Write(data->MeshletHistory->Current, RenderGraph::RGBufferWrite::MeshStorage);
+                    p.Write(data->MeshletHistory->Statistics, RenderGraph::RGBufferWrite::MeshStorage);
+                }
+            }
             if (reuseIndexedDepth && depthReadOnly && vfr.IndexedReplayProducer)
                 ReadIndexedOwnerCompaction(p, *vfr.IndexedReplayProducer);
             // Slice-3 contract reads. SkinPaletteAtlas is the compute→VS
@@ -2716,11 +2921,17 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
                 }
             }
 
+            PassBindingContext pass{};
+            pass.Cmd = cl;
+            if (data->MeshletRecover)
+            {
+                ctx.SetProfilerScope("Meshlet.Late");
+                data->MeshletHistory->RecoverEarlyDraws(pass);
+                ctx.SetProfilerScope(nullptr);
+            }
             if (!data->HasAnyDraws)
                 return;
             auto& binder = Materials().Binder();
-            PassBindingContext pass{};
-            pass.Cmd = cl;
             uint32_t attribDrawsIssued = 0;
             DrawGeometryBindings geometryBindings(*cl);
 
@@ -2753,6 +2964,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
         Rendering::Passes::AddMsaaColorResolvePassRG(frame, targets.Color, targets.Resolve, targets.BloomSampleDelta,
                                                      resolveView, (passName + ".ColorResolve").c_str());
     }
+    if (data->MeshletRecover)
+        GetFeature<StaticMeshletHistory>()->ReadStatistics(frame, viewId, *data->MeshletHistory);
     return result;
 }
 

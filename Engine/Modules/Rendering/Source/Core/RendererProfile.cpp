@@ -82,6 +82,8 @@ bool ApplyForceCompatOverride(RenderingDeviceCapabilities& caps)
     caps.supportsShaderClipDistance = false;
     caps.supportsMeshShaders = false;
     caps.supportsIndexedDepthMeshReplay = false;
+    caps.staticMeshletDrawLimit = 0;
+    caps.supportsTemporalMeshlets = false;
     caps.supportsIndirectMeshTasks = false;
     caps.supportsRayTracing = false;
     caps.supportsRayQuery = false;

@@ -1,5 +1,6 @@
 #include "Engine/Rendering/Pipeline/Nodes/DepthResolveNode.h"
 
+#include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -11,6 +12,7 @@
 #include "Rendering/Materials/MaterialHelper.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
+#include <algorithm>
 #include <optional>
 
 #include <nlohmann/json.hpp>
@@ -23,7 +25,7 @@ using namespace ::GameEngine::Rendering;
 
 namespace
 {
-constexpr int32 kForestDepthTileSize = 4;
+constexpr int32 kOcclusionDepthTileSize = 4;
 }
 
 bool DepthResolveNode::Initialize(std::string nodeId, std::string nodeJson, std::string* /*outError*/)
@@ -52,6 +54,11 @@ bool DepthResolveNode::Initialize(std::string nodeId, std::string nodeJson, std:
     // Let custom outputs opt into ordinary frame-graph lifetime and culling.
     if (m_OutputKey == Names::View::DepthResolved || m_OutputKey == Names::View::ForestOcclusionDepth)
         m_TransientOutput = false;
+    if (m_OutputKey == Names::View::MeshletOcclusionDepth)
+    {
+        m_Farthest = true;
+        m_PoolPrefix = "Pipeline.MeshletOcclusionDepth.View";
+    }
     if (m_OutputKey == Names::View::ForestOcclusionDepth)
     {
         m_Farthest = true;
@@ -63,7 +70,8 @@ bool DepthResolveNode::Initialize(std::string nodeId, std::string nodeJson, std:
 void DepthResolveNode::Declare(RenderPipelineInstance& instance,
                                const PipelineDeclareContext& /*ctx*/)
 {
-    if (auto* dev = instance.GetRenderServices().GetDevice())
+    if (auto* dev = instance.GetRenderServices().GetDevice(); dev &&
+        (m_OutputKey != Names::View::MeshletOcclusionDepth || dev->GetCapabilities().supportsTemporalMeshlets))
         LoadShaders(dev);
 }
 
@@ -80,13 +88,29 @@ void DepthResolveNode::RequestPausedViewPipelines(const PausedViewPrewarm& prewa
     // The live declare copies the view depth when the view has one, as the world pass draws into it.
     IDevice* device = prewarm.Services.GetDevice();
     const std::optional<PipelineFormatKey> formats = prewarm.WorldColorTargetsKey();
-    if (!device || !formats || formats->DepthFormat == TextureFormat{})
+    if (!device || (m_OutputKey == Names::View::MeshletOcclusionDepth && !device->GetCapabilities().supportsTemporalMeshlets) || !formats || formats->DepthFormat == TextureFormat{})
         return;
     RequestPipeline(*device, formats->RasterizationSamples);
 }
 
 void DepthResolveNode::DeclareForView(ViewDeclare& d)
 {
+    if (m_OutputKey == Names::View::MeshletOcclusionDepth)
+    {
+        const auto* device = d.Frame.Device();
+        const auto prepass = d.ResolveTexture(Names::View::CameraPrepassDepth);
+        if (!device || !device->GetCapabilities().supportsTemporalMeshlets ||
+            !prepass.IsValid() || prepass.Id != d.ViewDepth.Id)
+            return;
+        const auto& meshes = d.Services.GetMeshGPURegistry();
+        const auto batches = d.Services.GetWorldDrawBuilder().GetBatchKeys(d.View.id);
+        if (std::ranges::none_of(batches, [&meshes](const WorldDrawBuilder::BatchKey& key)
+            {
+                const auto* entry = meshes.Find(key.mesh);
+                return entry && entry->HasMeshlets && key.material && key.material->GetAlphaMode() == MaterialAlphaMode::Opaque;
+            }))
+            return;
+    }
     if (m_OutputKey == Names::View::ForestOcclusionDepth)
     {
         const auto* forest = d.Services.GetFeature<ForestPlacementFeature>();
@@ -101,7 +125,7 @@ void DepthResolveNode::DeclareForView(ViewDeclare& d)
     if (!depth.IsValid())
         return;
     const auto& dd = d.Frame.Graph().ResourceDesc(depth.Id);
-    const uint32_t tileSize = m_Farthest ? kForestDepthTileSize : 1u;
+    const uint32_t tileSize = m_Farthest ? kOcclusionDepthTileSize : 1u;
     const uint32_t w = (dd.Width + tileSize - 1u) / tileSize;
     const uint32_t h = (dd.Height + tileSize - 1u) / tileSize;
     if (w == 0 || h == 0)
@@ -277,7 +301,7 @@ void DepthResolveNode::LoadShaders(IDevice* device)
         cd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(itCs->second));
         cd.DebugName = debugName;
         if (farthest)
-            cd.Specialization.emplace().AddConstant(0u, kForestDepthTileSize);
+            cd.Specialization.emplace().AddConstant(0u, kOcclusionDepthTileSize);
 
         outLayout = DescriptorSetLayoutDesc{};
         if (outMeta)

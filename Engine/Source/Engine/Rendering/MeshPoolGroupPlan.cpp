@@ -39,6 +39,7 @@ MeshPoolGroupPlan::PoolIdentity MeshPoolGroupPlan::MakeIdentity(const MeshGPUEnt
     size_t i = 0;
     id.Fields[i++] = static_cast<uint32_t>(entry.bucketKey);
     id.Fields[i++] = static_cast<uint32_t>(entry.StorageDomain);
+    id.Fields[i++] = entry.HasMeshlets;
     id.Fields[i++] = entry.corePoolIndex;
     id.Fields[i++] = entry.tangentPoolIndex;
     id.Fields[i++] = entry.colorPoolIndex;

@@ -332,6 +332,24 @@ layout(push_constant) uniform InstancedPC
     uint64_t ge_countsAddress;
     uint ge_index16;
     uint ge_meshPushPadding;
+#elif defined(GE_STATIC_MESHLET_FORWARD)
+    uint64_t ge_coreAddress;
+    uint64_t ge_tangentAddress;
+    uint64_t ge_colorAddress;
+    uint64_t ge_indexAddress;
+    uint64_t ge_recordAddress;
+    uint64_t ge_countAddress;
+    uint ge_index16;
+    uint ge_meshletPadding;
+#if defined(GE_MESHLET_EARLY) || defined(GE_MESHLET_LATE)
+    uint64_t ge_previousHistory;
+    uint64_t ge_currentHistory;
+    uint64_t ge_statistics;
+    uint ge_previousEpoch;
+    uint ge_currentEpoch;
+    uint ge_recoveryOnly;
+    uint ge_temporalPadding;
+#endif
 #endif
 } pc_inst;
 
@@ -404,7 +422,7 @@ InstanceData ge_FetchInstanceData(uint slot)
 #endif
 }
 
-#ifndef GE_INDEXED_DEPTH_OWNER_MESH_FORWARD
+#if !defined(GE_INDEXED_DEPTH_OWNER_MESH_FORWARD) && !defined(GE_STATIC_MESHLET_FORWARD)
 InstanceData ge_FetchInstanceData()
 {
     return ge_FetchInstanceData(uint(gl_InstanceIndex));

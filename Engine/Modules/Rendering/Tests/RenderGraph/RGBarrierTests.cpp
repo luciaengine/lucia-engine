@@ -173,6 +173,37 @@ TEST(RGBarrier, SampledVertexCoversVertexAndFragmentStages)
     EXPECT_TRUE((t->DstAccess & RGAccessMask::ShaderRead) != 0);
 }
 
+TEST(RGBarrier, MeshletRecoverySeesDepthAndPublishesCountersToReadback)
+{
+    RGGraph graph;
+    graph.BeginFrame();
+    const auto depth = Tex(graph, "CurrentDepth");
+    const auto counters = Buf(graph, "Counters");
+    const auto readback = Buf(graph, "Readback");
+    graph.MarkExternal(readback);
+    const auto reduce = graph.AddPass({"BuildDepth"});
+    graph.Write(reduce, depth, RGAccess::StorageWrite);
+    const auto recover = graph.AddPass({"Recover"});
+    graph.Read(recover, depth, RGAccess::SampledMesh);
+    graph.Write(recover, counters, RGAccess::MeshStorageWrite);
+    const auto copy = graph.AddPass({"CopyCounters"});
+    graph.Read(copy, counters, RGAccess::CopySrc);
+    graph.Write(copy, readback, RGAccess::CopyDst);
+    Bake(graph);
+
+    bool sampledDepth = false;
+    bool copiedCounters = false;
+    for (const RGBarrier& barrier : graph.Barriers())
+    {
+        if (barrier.Resource == depth && barrier.NewLayout == RGImageLayout::ShaderReadOnly)
+            sampledDepth = (barrier.DstStage & RGStage::MeshShader) && (barrier.DstAccess & RGAccessMask::ShaderRead);
+        if (barrier.Resource == counters && (barrier.SrcStage & RGStage::MeshShader))
+            copiedCounters = (barrier.SrcAccess & RGAccessMask::ShaderWrite) && (barrier.DstAccess & RGAccessMask::TransferRead);
+    }
+    EXPECT_TRUE(sampledDepth);
+    EXPECT_TRUE(copiedCounters);
+}
+
 TEST(RGBarrier, ReadAfterReadEmitsNoSecondBarrier)
 {
     RGGraph g;

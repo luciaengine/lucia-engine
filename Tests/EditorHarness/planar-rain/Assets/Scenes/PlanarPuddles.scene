@@ -8347,12 +8347,24 @@ WindVolume.gustFrequency = 0.5
 WindVolume.gustScale = 70
 
 
+[entity id="weather_rain"]
+Name.value = "Falling rain"
+Transform.position = (-0.5, 5.3, -1.5)
+ParticleEmitter3D.Stack = [path="Particles/Rain.particlestack"]
+ParticleEmitter3D.Emitting = false
+ParticleEmitter3D.Amount = 900
+ParticleRenderer.Billboard = FaceCameraYAlongVelocity
+ParticleRenderer.VelocityStretch = 0.024
+ParticleRenderer.EmissionIntensity = 1
+WeatherReceiver.Particles = Rain
+
 [entity id="weather_snow"]
 Name.value = "Snow"
-Transform.position = (0, 6, 0)
+Transform.position = (0, 5.3, -1.5)
 ParticleEmitter3D.Stack = [path="Particles/Snow.particlestack"]
 ParticleEmitter3D.Emitting = false
-ParticleEmitter3D.Amount = 512
+ParticleEmitter3D.Amount = 1600
+ParticleRenderer.EmissionIntensity = 2
 WeatherReceiver.Particles = Snow
 
 [entity id="weather_hail"]

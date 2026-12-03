@@ -114,6 +114,7 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
     t.Resolve = d.ViewResolve;
     t.BloomSampleDelta = d.ViewBloomSampleDelta;
     t.DepthResolved = d.ViewDepthResolved;
+    t.HasMeshletOccluderDepth = d.ResolveTexture(Names::View::MeshletOcclusionDepth).IsValid();
     // The contact shadows march the occluders' depth, which has no grass heads (DepthResolveNode).
     t.OccluderDepthResolved = d.ViewOccluderDepthResolved;
     // Screen-space GTAO, published by the AmbientOcclusion node earlier in the
