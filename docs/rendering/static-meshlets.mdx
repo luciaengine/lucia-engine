@@ -14,7 +14,7 @@ Set these environment variables before starting the Player or Editor. Both rende
 | `GE_TEMPORAL_MESHLETS` | With static meshlets enabled, uses visibility history on views with a conservative depth pyramid and a recovery pass. |
 | `GE_STATIC_MESHLET_INDEXED_CONTROL` | Keeps the meshlet storage layout and draws the same geometry with indexed indirect commands for comparison. |
 
-The mesh path applies to single-level, static, opaque draws with a compatible standard material. Depth prepasses, shadows, motion vectors, alpha-tested materials, vertex modifiers and skinned geometry retain their existing render paths. Metal uses indexed rendering. The additional topology uses GPU storage and can affect fine-page residency under a fixed memory budget.
+The mesh path applies to single-level, static, opaque draws with a compatible standard material. Depth prepasses, shadows, motion vectors, alpha-tested materials, vertex modifiers and skinned geometry retain their existing render paths. Metal uses indexed rendering. Resident cluster units can use mesh shading. Streamed fine pages draw indexed so their fixed GPU pool admits the same geometry in both modes.
 
 The Forward Plus graph uses the farthest depth across all covered and uncovered samples to build a reverse-Z pyramid. Meshlets visible in the previous view draw early. The recovery pass tests deferred meshlets against current depth, including when an occluder moves. A new view, a camera change, a gap in its frames, a changed geometry revision or a released instance slot invalidates the history.
 

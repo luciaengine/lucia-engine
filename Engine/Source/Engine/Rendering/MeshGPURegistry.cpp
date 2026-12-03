@@ -1924,8 +1924,10 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
         ibBytes = indices32.size_bytes();
     }
 
-    // A meshlet bucket contains only single-level indexed draws with a topology block after the indices.
-    const bool meshlets = m_Device->GetCapabilities().staticMeshletDrawLimit != 0 && lodCount == 1 && MeshletsMatchDraw(mesh);
+    // The fine-page pool has a hard capacity. Keep its indexed allocation identical
+    // across draw modes so optional topology cannot evict a selected LOD.
+    const bool meshlets = domain == MeshGPUStorageDomain::Shared && lodCount == 1 &&
+                          m_Device->GetCapabilities().staticMeshletDrawLimit != 0 && MeshletsMatchDraw(mesh);
     if (meshlets)
     {
         const auto& data = *mesh.Meshlets;

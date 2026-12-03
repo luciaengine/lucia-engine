@@ -350,12 +350,21 @@ TEST_F(StaticMeshletPoolTest, OnlyMatchingCookedTrianglesUseTheSeparateMeshletGr
         GTEST_SKIP() << "static Vulkan meshlets unavailable";
     auto mesh = MakeTriangle(false, false);
     const auto indexed = RegisterMesh(0, mesh);
+    const auto indexedFine = m_Registry.RegisterSubmesh({m_Guid, 4}, mesh, true, MeshGPUStorageDomain::ClusterFine);
     auto geometry = std::make_shared<MeshletGeometry>();
     geometry->Ranges.push_back({{-1, -1, 0}, 0, {1, 1, 0}, 0, 3, 1});
     geometry->Vertices = {0, 1, 2};
     geometry->Triangles = {0x020100u};
     mesh.Meshlets = geometry;
     const auto cooked = RegisterMesh(1, mesh);
+    if (indexedFine.IsValid())
+    {
+        const auto cookedFine = m_Registry.RegisterSubmesh({m_Guid, 5}, mesh, true, MeshGPUStorageDomain::ClusterFine);
+        const auto* fine = m_Registry.Find(cookedFine);
+        ASSERT_NE(fine, nullptr);
+        EXPECT_FALSE(fine->HasMeshlets);
+        EXPECT_EQ(fine->indexSubAlloc.Size, m_Registry.Find(indexedFine)->indexSubAlloc.Size);
+    }
     std::swap(mesh.Indices[0], mesh.Indices[1]);
     const auto changed = RegisterMesh(2, mesh);
     std::swap(mesh.Indices[0], mesh.Indices[1]);
