@@ -1,6 +1,7 @@
 #include "MetalDevice.h"
 
 #include "MetalAccelerationStructures.h"
+#include "MetalCommandEncoding.h"
 #include "MetalCommandList.h"
 #include "MetalCompletedHandler.h"
 #include "MetalHdrOutput.h"
@@ -1083,6 +1084,7 @@ IDevice::GpuSyncToken MetalDevice::SubmitTextureUploads(const TextureUploadReque
                 std::memcpy(dst + region.Offset + row * rows.RowBytes, source + row * req.RowPitchBytes, rows.RowBytes);
         }
     }
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     if (UsesMetal4())
         return SubmitStagedTextureUploadsMetal4(staging, requests, regions);
 

@@ -65,4 +65,12 @@ const char* FindIndirectCountDrawError(const MetalBuffer* records, const MetalBu
                                        const MetalBuffer* indices, uint32_t maxDrawCount, uint32_t stride,
                                        size_t recordsOffset, size_t countOffset);
 
+/// Metal returns command buffers, encoders, pass descriptors and strings autoreleased, and an
+/// encoder keeps its command buffer alive. A recording thread can have no pool that drains, so a
+/// call that receives such an object holds this pool for its scope.
+inline NS::SharedPtr<NS::AutoreleasePool> MakeCallAutoreleasePool()
+{
+    return NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+}
+
 } // namespace GameEngine::Rendering
