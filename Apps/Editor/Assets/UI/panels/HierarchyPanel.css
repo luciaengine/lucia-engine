@@ -140,6 +140,7 @@
 }
 
 .hierarchy-gameplay-tags .gameplay-tag-pill {
+	color: var(--hierarchy_row_name_color, var(--ui_color_text_dim));
 	height: 14px;
 	padding: 0 8px;
 	line-height: 14px;
