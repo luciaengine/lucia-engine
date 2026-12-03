@@ -575,6 +575,10 @@
 	background-image: url("editor:Icons/skyenvironment.svg");
 }
 
+.entity-icon.hierarchy-entity-decal-projector {
+	background-image: url("editor:Icons/decal-projector.svg");
+}
+
 /* Scene hierarchy: reflection probe */
 .entity-icon.hierarchy-entity-reflection-probe {
 	background-image: url("editor:Icons/probe.svg");

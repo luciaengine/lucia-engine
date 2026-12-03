@@ -45,6 +45,7 @@ namespace GameEngine::EditorIcons
     inline constexpr const char* kTerrain = "editor:Icons/terrain.svg";
     inline constexpr const char* kOcean = "editor:Icons/ocean.svg";
     inline constexpr const char* kWind = "editor:Icons/wind.svg";
+    inline constexpr const char* kDecalProjector = "editor:Icons/decal-projector.svg";
     inline constexpr const char* kProbe = "editor:Icons/probe.svg";
     inline constexpr const char* kDDGIVolume = "editor:Icons/ddgivolume.svg";
     inline constexpr const char* kTree = "editor:Icons/SettingsTrees.svg";

@@ -40,6 +40,7 @@
 #include "Components/Rendering/DDGIVolume.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Rendering/ReflectionProbe.h"
+#include "Components/Rendering/DecalProjector.h"
 #include "Components/Rendering/SkinnedMeshRenderer.h"
 #include "Components/Rendering/Skybox.h"
 #include "Components/Rendering/WindVolume.h"
@@ -524,10 +525,11 @@ class CreateParticleEmitterEntityCommand final : public Editor::IEditorCommand
     Components::HierarchyOrder m_HierarchyOrder{};
 };
 
-class CreateReflectionProbeEntityCommand final : public Editor::IEditorCommand
+template<class Component>
+class CreateComponentEntityCommand final : public Editor::IEditorCommand
 {
   public:
-    CreateReflectionProbeEntityCommand(std::string name,
+    CreateComponentEntityCommand(std::string name,
                                        ECS::World* world,
                                        Editor::EditorChangeNotifications* notifications,
                                        ECS::EntityHandle entity,
@@ -535,7 +537,7 @@ class CreateReflectionProbeEntityCommand final : public Editor::IEditorCommand
                                        Name entityName,
                                        bool hasParent,
                                        Parent parent,
-                                       Components::ReflectionProbe probe,
+                                       Component component,
                                        Components::HierarchyOrder hierarchyOrder)
         : m_Name(std::move(name)),
           m_World(world),
@@ -545,7 +547,7 @@ class CreateReflectionProbeEntityCommand final : public Editor::IEditorCommand
           m_EntityName(entityName),
           m_HasParent(hasParent),
           m_Parent(parent),
-          m_Probe(probe),
+          m_Component(component),
           m_HierarchyOrder(hierarchyOrder)
     {
     }
@@ -573,7 +575,7 @@ class CreateReflectionProbeEntityCommand final : public Editor::IEditorCommand
         m_World->AddComponentImmediate(m_Entity, m_EntityName);
         if (m_HasParent)
             m_World->AddComponentImmediate(m_Entity, m_Parent);
-        m_World->AddComponentImmediate(m_Entity, m_Probe);
+        m_World->AddComponentImmediate(m_Entity, m_Component);
         m_World->AddComponentImmediate(m_Entity, m_HierarchyOrder);
         NotifyWorldStructure(m_Notifications, m_World);
     }
@@ -587,7 +589,7 @@ class CreateReflectionProbeEntityCommand final : public Editor::IEditorCommand
     Name m_EntityName{};
     bool m_HasParent = false;
     Parent m_Parent{};
-    Components::ReflectionProbe m_Probe{};
+    Component m_Component{};
     Components::HierarchyOrder m_HierarchyOrder{};
 };
 
@@ -1362,6 +1364,7 @@ HierarchyPanel::HierarchyPanel()
         builder.AddItem("Create/Camera", kCmdCreateCamera, MenuItemFlag_None, -86, kIconCamera);
         builder.AddItem("Create/Ocean", kCmdCreateOcean, MenuItemFlag_None, -85, EditorIcons::kOcean);
         builder.AddItem("Create/Sky Environment", kCmdCreateSkyEnvironment, MenuItemFlag_None, -85, kIconSkyEnvironment);
+        builder.AddItem("Create/Decal Projector", HierarchyCommandIds::kCmdCreateDecalProjector, MenuItemFlag_None, -84, EditorIcons::kDecalProjector);
         builder.AddItem("Create/Reflection Probe", kCmdCreateReflectionProbe, MenuItemFlag_None, -84, EditorIcons::kProbe);
         builder.AddItem("Create/Post Process Volume", kCmdCreatePostProcessVolume, MenuItemFlag_None, -84, EditorIcons::kColorFilter);
         builder.AddItem("Create/DDGI Volume", kCmdCreateDDGIVolume, MenuItemFlag_None, -84, EditorIcons::kDDGIVolume);
@@ -2838,7 +2841,7 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
         scheduleSelectCreatedEntity(h);
     };
 
-    auto createReflectionProbe = [&]()
+    auto createComponentEntity = [&]<class Component>(const char* name, const char* undoName, const Transform& xf, const Component& component)
     {
         ECS::World* world = m_World;
         if (!world)
@@ -2853,25 +2856,20 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
         if (!h.IsValid())
             return;
 
-        Transform xf = Transform::FromTRS(
-            Mathematics::WorldPosition{},
-            Mathematics::Quaternion{},
-            Mathematics::Vector3{100.0f, 100.0f, 100.0f});
-        Name nm = MakeName("Reflection Probe");
-        Components::ReflectionProbe probe{};
+        Name nm = MakeName(name);
         const Components::HierarchyOrder hierarchyOrder = Editor::NextHierarchyOrderAtBottom(world);
 
         world->AddComponentImmediate(h, xf);
         world->AddComponentImmediate(h, nm);
         if (hasParent)
             world->AddComponentImmediate(h, parentComp);
-        world->AddComponentImmediate(h, probe);
+        world->AddComponentImmediate(h, component);
         world->AddComponentImmediate(h, hierarchyOrder);
 
         if (m_Undo)
         {
-            auto cmdObj = std::make_unique<CreateReflectionProbeEntityCommand>(
-                "Create Reflection Probe",
+            auto cmdObj = std::make_unique<CreateComponentEntityCommand<Component>>(
+                undoName,
                 world,
                 m_ChangeNotifications,
                 h,
@@ -2879,7 +2877,7 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
                 nm,
                 hasParent,
                 parentComp,
-                probe,
+                component,
                 hierarchyOrder);
             m_Undo->CommitAlreadyApplied(std::move(cmdObj));
         }
@@ -3075,7 +3073,12 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
         return true;
     }
     case kCmdCreateReflectionProbe:
-        createReflectionProbe();
+        createComponentEntity("Reflection Probe", "Create Reflection Probe",
+            Transform::FromTRS(Mathematics::WorldPosition{}, Mathematics::Quaternion{}, {100.0f, 100.0f, 100.0f}),
+            Components::ReflectionProbe{});
+        return true;
+    case HierarchyCommandIds::kCmdCreateDecalProjector:
+        createComponentEntity("Decal Projector", "Create Decal Projector", MakeIdentityTransform(), Components::DecalProjector{});
         return true;
     case kCmdCreateParticleEmitter:
         createParticleEmitter();
