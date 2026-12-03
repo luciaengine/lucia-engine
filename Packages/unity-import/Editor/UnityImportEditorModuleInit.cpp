@@ -1,5 +1,5 @@
 // Editor-module entry: registers the "Import Unity Package" modal as a UI
-// overlay and its Tools-menu item when the unity-import editor DLL loads
+// overlay and its Assets file-menu item when the unity-import editor DLL loads
 // (static init — the same single-TU pattern EZTreeEditorModuleInit uses).
 // The DLL links the EditorSDK import lib, so registrations land in the
 // HOST's editor registries; both replay for modules that load after editor
@@ -13,6 +13,7 @@
 #include "Editor/Registries/EditorSceneCommands.h"
 #include "Logger/Logger.h"
 #include "Platform/Shell.h"
+#include "Types/PathUtils.h"
 
 #include <filesystem>
 #include <memory>
@@ -53,7 +54,7 @@ std::filesystem::path StagedConverterDllPath()
            "unity-import" / "Tools" / "UnityConverter.dll";
 }
 
-void ShowImportModal()
+void ShowImportModal(const std::filesystem::path& package)
 {
     using namespace GameEngine;
     if (!g_Modal)
@@ -72,7 +73,7 @@ void ShowImportModal()
         assetsDir = pp.projectRoot / "Assets";
     g_Modal->SetProjectContext(assetsDir, pp.projectCacheRoot,
                                pp.projectRoot / "AssetDatabase.assetdb");
-    g_Modal->Show();
+    g_Modal->Show(package);
 }
 
 struct UnityImportEditorModuleRegistrar
@@ -108,11 +109,11 @@ struct UnityImportEditorModuleRegistrar
                  return modal;
              }});
 
-        m_ImportMenuItem = Editor::EditorMenuRegistry::Get().RegisterMenuItem(
-            {"Tools/Import Unity Package...", 0, [] { ShowImportModal(); }});
+        Editor::EditorMenuRegistry::Get().RegisterAssetFileMenuItem(
+            {"Import Unity Package...", 0, {},
+             [](const std::filesystem::path& file) { return LowerCaseExtension(file) == ".unitypackage"; },
+             ShowImportModal});
     }
-
-    GameEngine::ScopedSubscription m_ImportMenuItem;
 };
 
 UnityImportEditorModuleRegistrar s_Registrar;

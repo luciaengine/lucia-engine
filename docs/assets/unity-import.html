@@ -36,7 +36,7 @@
 <h1>Unity import</h1>
 <p class="lede">GUIDE · assets / editor · bringing scenes from a Unity package into a project</p>
 <p>
-  <strong>Tools &gt; Import Unity Package...</strong> converts the scenes of a Unity package into engine scenes in
+  <strong>Import Unity Package...</strong> converts the scenes of a Unity package into engine scenes in
   the open project: static mesh placements, materials, directional and point lights and the scene environment (fog, ambient light,
   skybox), with the models and textures they reference. It runs inside the editor, from the built-in
   <code>unity-import</code> package; nothing has to be installed.
@@ -44,8 +44,8 @@
 
 <h2>Importing a package</h2>
 <ol>
-  <li>Open the project the scenes should land in, then choose <strong>Tools &gt; Import Unity Package...</strong>.</li>
-  <li>Pick the source: a <code>.unitypackage</code> file with <strong>Browse...</strong>, or the path of an
+  <li>In the Assets panel, right-click the <code>.unitypackage</code> file and choose <strong>Import Unity Package...</strong>.</li>
+  <li>The selected package opens automatically. To change the source, choose a <code>.unitypackage</code> file with <strong>Browse...</strong>, or the path of an
       extracted package folder (the <code>&lt;guid&gt;/pathname</code> and <code>&lt;guid&gt;/asset</code> layout a
       <code>.unitypackage</code> unpacks to) typed into the field, followed by Enter.</li>
   <li>The dialog lists every scene in the package, all selected, and counts the shared models, textures and

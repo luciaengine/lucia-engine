@@ -423,12 +423,13 @@ void UnityImportModal::ShowSection(State state) {
     set(m_ErrorSection, state == State::Error);
 }
 
-void UnityImportModal::Show() {
+void UnityImportModal::Show(const std::filesystem::path& package) {
+    if (m_Busy.load()) return;
     m_Visible = true;
     Style().Set(Style::Display, DisplayMode::Block).Set(Style::PointerEvents, false);
 
-    m_BundlePath.clear();
-    if (m_BundleField) m_BundleField->SetValue("");
+    m_BundlePath = package;
+    if (m_BundleField) m_BundleField->SetValue(package.string());
     if (m_DestField) m_DestField->SetValue(m_DefaultDestination.string());
     if (m_SharedAssetsLabel) m_SharedAssetsLabel->SetText("");
     if (m_TexturesLabel) m_TexturesLabel->SetText("");
@@ -448,6 +449,7 @@ void UnityImportModal::Show() {
     }
 
     ShowSection(State::Config);
+    StartListScenes(package);
 }
 
 void UnityImportModal::Hide() {
