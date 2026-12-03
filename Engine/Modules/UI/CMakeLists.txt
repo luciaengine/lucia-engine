@@ -872,3 +872,7 @@ endif()
 
 # Localized controls are part of the engine UI contract.
 target_link_libraries(UI PUBLIC Localization)
+
+# Grapheme boundaries (TextSegmentation_Unicode.cpp) call ICU's break iterators.
+find_package(ICU REQUIRED COMPONENTS uc)
+target_link_libraries(UI PRIVATE ICU::uc)
