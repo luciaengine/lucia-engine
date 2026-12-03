@@ -161,7 +161,8 @@ bool HZBBuildNode::Initialize(std::string nodeId, std::string nodeJson, std::str
 
 void HZBBuildNode::Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& /*ctx*/)
 {
-    if (auto* dev = instance.GetRenderServices().GetDevice())
+    if (auto* dev = instance.GetRenderServices().GetDevice(); dev &&
+        (m_OutputKey != Names::View::MeshletOcclusionHZB || dev->GetCapabilities().supportsTemporalMeshlets))
         LoadShaders(dev);
 }
 
@@ -248,7 +249,7 @@ void HZBBuildNode::RequestPausedViewPipelines(const PausedViewPrewarm& prewarm)
     // The gates of DeclareForView, with the occlusion slice that the view reserves once unpaused. The
     // depth source has the view's render extent.
     IDevice* device = prewarm.Services.GetDevice();
-    if (!device)
+    if (!device || (m_OutputKey == Names::View::MeshletOcclusionHZB && !device->GetCapabilities().supportsTemporalMeshlets))
         return;
     LoadShaders(device);
     if (!m_PipelineId.IsValid() || prewarm.RenderWidth == 0u || prewarm.RenderHeight == 0u)

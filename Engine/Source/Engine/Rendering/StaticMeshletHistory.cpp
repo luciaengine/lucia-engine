@@ -75,9 +75,10 @@ void StaticMeshletHistory::ReadStatistics(RG::RGFrame& frame, ViewId view, const
     if (!slot.IsValid()) return;
     frame.AddPass("Meshlet.ReadCounters", PassPhase::kDefault,
         [&](RG::RGPassBuilder& pass) { pass.Read(state.Statistics, RG::RGBufferRead::CopySrc); pass.PreventCulling(); },
-        [slot, statistics = state.Statistics](RG::RGContext& ctx)
+        [this, view, slot, statistics = state.Statistics](RG::RGContext& ctx)
         {
             ctx.Cmd->CopyBuffer(ctx.GetBuffer(statistics), slot, kCounterBytes);
+            m_Readback.RecordResolve(view, ctx.Cmd, slot);
         });
 }
 void StaticMeshletHistory::OnFrameSubmittedRG(RG::RGFrame& frame,const IDevice::GpuSyncToken& token)

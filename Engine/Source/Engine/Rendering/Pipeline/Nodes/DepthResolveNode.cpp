@@ -68,7 +68,8 @@ bool DepthResolveNode::Initialize(std::string nodeId, std::string nodeJson, std:
 void DepthResolveNode::Declare(RenderPipelineInstance& instance,
                                const PipelineDeclareContext& /*ctx*/)
 {
-    if (auto* dev = instance.GetRenderServices().GetDevice())
+    if (auto* dev = instance.GetRenderServices().GetDevice(); dev &&
+        (m_OutputKey != Names::View::MeshletOcclusionDepth || dev->GetCapabilities().supportsTemporalMeshlets))
         LoadShaders(dev);
 }
 
@@ -85,7 +86,7 @@ void DepthResolveNode::RequestPausedViewPipelines(const PausedViewPrewarm& prewa
     // The live declare copies the view depth when the view has one, as the world pass draws into it.
     IDevice* device = prewarm.Services.GetDevice();
     const std::optional<PipelineFormatKey> formats = prewarm.WorldColorTargetsKey();
-    if (!device || !formats || formats->DepthFormat == TextureFormat{})
+    if (!device || (m_OutputKey == Names::View::MeshletOcclusionDepth && !device->GetCapabilities().supportsTemporalMeshlets) || !formats || formats->DepthFormat == TextureFormat{})
         return;
     RequestPipeline(*device, formats->RasterizationSamples);
 }

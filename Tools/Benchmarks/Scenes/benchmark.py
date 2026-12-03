@@ -304,8 +304,9 @@ def run_scene(name, settings, manifest, project, player, out_dir, timeout, check
         config["renderPipeline"] = f"RenderPipelines/Benchmark{name}.rendergraph"
     plan = {**manifest["run"], "poses": settings["poses"]}
     required_monitors = settings.get("requiredActiveMonitors", [])
-    if required_monitors:
-        plan["activeMonitors"] = required_monitors
+    monitors = list(dict.fromkeys(required_monitors + settings.get("monitors", [])))
+    if monitors:
+        plan["activeMonitors"] = monitors
     config_path, plan_path = out_dir / f"{name}.game.config", out_dir / f"{name}.plan.json"
     raw_path, log_path = out_dir / f"{name}.raw.json", out_dir / f"{name}.log"
     config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
