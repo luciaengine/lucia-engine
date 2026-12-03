@@ -7,6 +7,7 @@
 #include "Rendering/Materials/MaterialBuildService.h"
 #include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
+#include "Rendering/Materials/MaterialShaderIncludeRoots.h"
 #include "Rendering/Materials/Shader/ShaderComposer.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
@@ -322,10 +323,14 @@ ShaderFileDependents ShaderCompilationCache::InvalidateEntriesForShaderFile(
     // Rows, not dropped entries: an identity whose entries an earlier save of
     // this same file already dropped still depends on the file, and its
     // recompile may still be sitting in the caller's carried budget.
+    // Every forward adapter probes the optional project library. Its first
+    // creation affects receivers whose last build could not include it yet.
+    const bool projectLightLibrary = references(kProjectLightFunctionsPath);
     std::unordered_set<ShaderSourceKey> matched;
     for (const auto& [source, closure] : m_SurfaceClosures)
     {
-        if (closure.count(wanted) != 0 || references(source.SurfaceShaderPath)
+        if (closure.count(wanted) != 0 || (projectLightLibrary && closure.count("adapter_forward.glsl") != 0)
+            || references(source.SurfaceShaderPath)
             || references(source.VertexModifierPath))
             matched.insert(source);
     }

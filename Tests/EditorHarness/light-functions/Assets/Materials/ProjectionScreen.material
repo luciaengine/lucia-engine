@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Matte Projection Screen",
+  "lightingModel": "StandardPBR",
+  "surfaceShader": "Surfaces/standard_pbr.glsl",
+  "alphaMode": "Opaque",
+  "properties": {
+    "baseColor": [0.8, 0.8, 0.8, 1],
+    "metallic": 0.0,
+    "roughness": 0.95
+  }
+}
