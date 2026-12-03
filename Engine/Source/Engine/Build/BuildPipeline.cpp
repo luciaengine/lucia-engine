@@ -2376,8 +2376,10 @@ bool BuildPipeline::CopyRuntimeDependencies(const fs::path& stagingDir, const Bu
         // next to the executable (PathResolver's contract), plus each assembly's sidecars.
         // Always the editor's own copies: nethost/hostfxr are Microsoft-built
         // (CRT-independent) and the assemblies are IL — no flavor to match.
-        if (!StageCuratedDependencySet({s.runtimeDepsPath}, stagingDir, ManagedHostingDependencySet(),
-                                       m_Progress.errors) ||
+        // Linux links nethost and discovers hostfxr in the installed .NET runtime.
+        if ((CurrentBuildHost() == BuildHost::Windows &&
+             !StageCuratedDependencySet({s.runtimeDepsPath}, stagingDir, ManagedHostingDependencySet(),
+                                        m_Progress.errors)) ||
             !StageManagedRuntimeAssemblies(ScriptingPaths::ResolveEngineManagedDirectoryFrom(s.runtimeDepsPath),
                                            stagingDir, m_Progress.errors))
             return false;

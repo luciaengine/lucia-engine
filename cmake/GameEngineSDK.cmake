@@ -760,6 +760,18 @@ endforeach()
         VERBATIM
     )
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set_property(TARGET ${host_target} APPEND PROPERTY LINK_DEPENDS
+            "${CMAKE_SOURCE_DIR}/Apps/Player/GeneratedCMakeLists.txt.in"
+            "${CMAKE_SOURCE_DIR}/Apps/Player/InstallLinuxPlayerRuntime.cmake.in")
+        add_custom_command(TARGET ${host_target} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/Apps/Player/InstallLinuxPlayerRuntime.cmake.in"
+                "${sdk_output_dir}/templates/Player/InstallLinuxPlayerRuntime.cmake.in"
+            VERBATIM
+        )
+    endif()
+
     # Third-party notices used by the build pipeline when producing exported players.
     add_custom_command(TARGET ${host_target} POST_BUILD
         COMMAND "${CMAKE_COMMAND}"
