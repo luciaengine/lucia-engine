@@ -178,7 +178,8 @@ TEST(SceneViewportTests, TheSlotIdsArePresentAfterSetSlotAndUnchangedByASecondSe
 TEST(SceneViewportTests, EverySlotGivesEachChildItsSlotId)
 {
     constexpr std::string_view kBaseIds[] = {"SceneViewRulerOverlay", "SceneViewMeasureOverlay", "ViewportRotationGizmo",
-                                             "SceneViewHoverPill", "SceneViewHdrTestPatternOverlay"};
+                                             "SceneViewHoverPill", "SceneViewHdrTestPatternOverlay",
+                                             "DecalFeatherLabel", "DecalStartAngleLabel", "DecalEndAngleLabel"};
     for (std::size_t index = 0; index < std::size(kSlots); ++index)
     {
         SceneViewport pane;

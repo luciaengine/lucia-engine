@@ -34,6 +34,9 @@
 
 namespace GameEngine
 {
+std::array<Editor::SceneTools::TransformTool::DecalGuideLabel, 3>
+Editor::SceneTools::TransformTool::GetDecalGuideLabels() const { return {}; }
+
 void SceneViewController::ApplyPixelPerfectIfActive() {}
 void SceneViewController::CycleEntityUnderCursor(float, float, float, float, int) {}
 void SceneViewController::FrameAll() {}

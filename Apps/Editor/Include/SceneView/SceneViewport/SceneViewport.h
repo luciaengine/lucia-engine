@@ -8,6 +8,7 @@
 #include "Mathematics/Vector3.h"
 #include "UI/UIElement.h"
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -124,6 +125,8 @@ public:
     bool Tick(float deltaSeconds, Input::InputSystem* input, bool consumeInput);
 
 private:
+    void UpdateDecalGuideLabels();
+    std::array<Label*, 3> m_DecalGuideLabels{};
     void OnMouseDown(UIEvent& ev);
     void OnMouseUp(UIEvent& ev);
     void OnMouseCancel(UIEvent& ev);
