@@ -36,7 +36,9 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
             componentTags.try_emplace(name);
 
     container.AddChild(std::make_unique<EditorUI::CollapsibleInfoCard>(
-        "Choose a pill color or a texture icon for an entity tag. Its appearance is shared throughout this project."));
+        "Component tags are gameplay labels for entities, such as Team.Blue or State.Stunned. Assign them in "
+        "the Inspector. Scripts can check these labels to decide how an entity behaves. Set a color or icon "
+        "here to identify the tag throughout the project."));
     const auto project = EngineCore::GetInstance().GetWorkspaceRoot();
 
     auto addRow = std::make_unique<UIElement>();
