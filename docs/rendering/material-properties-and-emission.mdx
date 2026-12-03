@@ -106,3 +106,23 @@ A physical emitter in nits goes through the view's exposure like every other lig
 The weight changes how the surface itself looks, not the light it casts: global illumination (DDGI) sees the emission at its nits at every weight, so a weight-0 sign lights its surroundings as a real emitter of that brightness. Reflection probes store it the same way: a weight-0 emitter's reflections and bounce stay physical, so wherever screen-space reflection misses, its reflection on a glossy floor follows the exposure like a physical emitter's: in daylight it all but disappears while the sign holds, and at night it brightens with the exposure. The surface reads the view's exposure from the previous frame's metering, one frame behind the tone mapper, so during fast adaptation a weight-0 emitter can lag the exposure by a frame. On the first frame a view meters, no metered value exists yet: the surface divides by the view's static exposure while the tone mapper already applies the metered one, so a weight-0 emitter can dip or flash for that one frame.
 
 Auto exposure meters what is on screen, and the meter today sees the displayed value: an emitter with a weight below 1 enters the histogram at its exposure-divided brightness, so its contribution moves against the exposure instead of with it. A small sign does not matter, but one that fills much of the view pulls the exposure for everything else further than a physical emitter of the same displayed brightness would: in a measured scene, a weight-0 card filling half the view at noon drove the exposure to the camera's darkest limit (EV 18) where the same card at weight 1 brightened it by 2.2 stops, and one filling 85 % of the view at night ran the exposure from its brightest limit (**Auto Min EV**) to its darkest, leaving everything but the card black. The meter settles without oscillating, and it lets go: once the emitter stops filling the view the exposure returns to where it was. A close-up of a screen or a cockpit full of displays is that case. How the meter should treat them (leave them out, meter them at their physical value, or meter only the part the weight lets through) is planned for evaluation after the release. The weight is a material parameter, not a keyword, and compiles no extra shader variants. Every importer brings emission in at weight 1, `KHR_materials_emissive_strength` included: showing an emitter whatever the exposure is a choice made in the material.
+
+## Material inheritance
+
+Open a native material in the Inspector and choose **Material Inheritance → Create Child Material**. Assign the child to a mesh like any other material. Its shader, render settings, properties, and texture slots come from its parent. A child can also be the parent of another material.
+
+Edit a value or texture in the child to override it. To keep the current inherited value, select it in **Override**. Clearing an inherited texture explicitly leaves the slot empty. Choose **Inherit** beside the override to restore the parent value. Change **Parent** to reparent the child. The editor checks the chain before saving. Editing a parent updates loaded descendants and preserves their overrides.
+
+A child is a sparse `.material` document. The parent path is relative to the child's folder. A texture override replaces the entire slot, including its UV transform.
+
+```json title="Wet stone overriding its parent material"
+{
+  "schemaVersion": 3,
+  "parent": "Stone.material",
+  "properties": { "roughness": 0.18 },
+  "textures": { "normalMap": null },
+  "staticSwitches": { "WET": true }
+}
+```
+
+Add a **Static Switch** node to a material graph and give it a keyword name such as `WET`. Its **Value** output is a compile-time float, 1 when enabled and 0 when disabled. In the material Inspector, enter that name under **Static Switch Name** and choose **Add Static Switch**. The parent and its children can each set the switch. Handwritten surfaces can read the same selection with `#ifdef GE_USER_WET`. Export cooks the enabled keyword set for each material.

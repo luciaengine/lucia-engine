@@ -3,6 +3,9 @@
 #include "Assets/MaterialXImport.h"
 
 #include "AssetCore/DepEdge.h"
+#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/FileSystem.h"
+#include "Types/PathUtils.h"
 #include "AssetCore/GUID.h"
 #include "Logger/Logger.h"
 
@@ -10,6 +13,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <utility>
 
@@ -50,6 +54,37 @@ void EmitRefEdge(DepEdgeSink& sink,
 
 } // namespace
 
+bool MaterialAssetParser::CookForPackage(const AssetPackageCookContext& context, std::string& error) const
+{
+    if (LowerCaseExtension(context.SourceFile) != ".material")
+        return true;
+    std::string source;
+    if (!ReadFileTextShared(context.SourceFile, source))
+    {
+        error = "Could not read material source.";
+        return false;
+    }
+    const auto local = nlohmann::json::parse(source, nullptr, false);
+    if (!local.contains("parent"))
+        return true;
+    MaterialAsset material(GUID::Null(), context.SourceFile);
+    if (!material.LoadFromData({reinterpret_cast<const uint8*>(source.data()), source.size()}))
+    {
+        error = material.GetErrors().empty() ? "Could not resolve material." : material.GetErrors().front();
+        return false;
+    }
+    const auto temp = FileSystem::MakeTemporarySiblingPath(context.StagedFile);
+    std::ofstream out(temp, std::ios::binary);
+    out << SerializeMaterialDocument(material.GetDocument()).dump(2);
+    out.close();
+    if (out && FileSystem::PublishFile(temp, context.StagedFile))
+        return true;
+    std::error_code ec;
+    std::filesystem::remove(temp, ec);
+    error = "Could not write resolved material.";
+    return false;
+}
+
 bool MaterialAssetParser::ExtractDependencies(const GUID& referrer,
                                               const AssetMetadata& metadata,
                                               DepEdgeSink& sink) const
@@ -89,6 +124,18 @@ bool MaterialAssetParser::ExtractDependencies(const GUID& referrer,
     }
     if (!doc.is_object())
         return false;
+
+    if (auto parent = doc.find("parent"); parent != doc.end() && parent->is_string())
+    {
+        const auto path = (metadata.Path.parent_path() / PathFromUtf8(parent->get_ref<const std::string&>())).lexically_normal();
+        EmitRefEdge(sink, referrer, DepEdgeKind::Other, "parent", 0, PathToUtf8(path));
+    }
+    std::string graph = doc.value("surfaceGraphGuid", std::string{});
+    if (!graph.empty())
+        EmitRefEdge(sink, referrer, DepEdgeKind::MaterialShader, "surfaceGraphGuid", 2, graph);
+    else if (auto path = doc.find("surfaceGraph"); path != doc.end() && path->is_string() && !path->get_ref<const std::string&>().empty())
+        EmitRefEdge(sink, referrer, DepEdgeKind::MaterialShader, "surfaceGraph", 2,
+                    PathToUtf8((metadata.Path.parent_path() / PathFromUtf8(path->get_ref<const std::string&>())).lexically_normal()));
 
     // Surface shader: prefer GUID field (v3) over path field (v2/legacy).
     // Schema v3 still emits both for self-contained docs; the GUID is the

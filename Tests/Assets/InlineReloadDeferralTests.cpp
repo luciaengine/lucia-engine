@@ -9,6 +9,7 @@
 #include "AssetCore/AssetReloadInvalidator.h"
 #include "Assets/AssetManager.h"
 #include "Assets/FileWatchingService.h"
+#include "Assets/MaterialAsset.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "TestTempDir.h"
 
@@ -435,4 +436,30 @@ TEST(InlineReloadDeferral, APathSnapshotSurvivesRenamingTheResidentAsset)
     EXPECT_EQ(asset->GetPath().filename(), newPath.filename());
     EXPECT_EQ(asset->GetName(), "after");
     EXPECT_EQ(pathSnapshot, oldPath);
+}
+
+TEST(InlineReloadDeferral, ParentSaveUpdatesResidentGrandchildWithAnUnloadedParent)
+{
+    InlineReloadFixture fx("ge_material_parent_reload");
+    ASSERT_TRUE(fx.Initialized);
+    const auto assets = fx.Root / "Assets";
+    const auto base = assets / "Base.material";
+    const auto tip = assets / "Tip.material";
+    WriteTextFile(base, R"({"schemaVersion":3,"properties":{"roughness":0.5}})");
+    WriteTextFile(assets / "Middle.material", R"({"parent":"Base.material","properties":{"metallic":0.75}})");
+    WriteTextFile(tip, R"({"parent":"Middle.material"})");
+    const auto guid = fx.Manager->ResolveAssetGuid(tip);
+    ASSERT_FALSE(guid.IsNull());
+    auto material = std::make_shared<MaterialAsset>(guid, tip);
+    ASSERT_TRUE(material->Load());
+    fx.Manager->RegisterLoadedAsset(guid, material);
+    ASSERT_FALSE(fx.Manager->ResolveAssetGuid(base).IsNull());
+    auto write = fx.Manager->ExpectWrite(base);
+    WriteTextFile(base, R"({"schemaVersion":3,"properties":{"roughness":0.125}})");
+    write.Report(base);
+    fx.Manager->Update();
+    const auto& properties = material->GetDocument().properties;
+    ASSERT_TRUE(properties.contains("roughness"));
+    EXPECT_FLOAT_EQ(std::get<float>(properties.at("roughness")), 0.125f);
+    EXPECT_FLOAT_EQ(std::get<float>(properties.at("metallic")), 0.75f);
 }
