@@ -10,12 +10,44 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
+#include <mutex>
 
 namespace GameEngine::Rendering
 {
 static_assert(FFX_FSR3UPSCALER_VERSION_MAJOR == 3 && FFX_FSR3UPSCALER_VERSION_MINOR == 1 &&
               FFX_FSR3UPSCALER_VERSION_PATCH == 4);
+
+// The Linux SDK stores one Vulkan dispatch table and caches physical-device memory types
+// process-wide. Other logical devices use Lucia's resolve while this device owns the SDK.
+struct FsrDevice
+{
+    FfxDevice Handle;
+    size_t ScratchBytes;
+
+    static std::shared_ptr<FsrDevice> Acquire(VulkanDevice& device)
+    {
+        static std::mutex mutex;
+        static std::weak_ptr<FsrDevice> owner;
+        static std::optional<std::array<uint8_t, VK_UUID_SIZE>> cachedGpu;
+        std::lock_guard lock(mutex);
+        if (!owner.expired())
+            return nullptr;
+        VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+        VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
+        vkGetPhysicalDeviceProperties2(device.GetVkPhysicalDevice(), &properties);
+        const auto uuid = std::to_array(id.deviceUUID);
+        if (cachedGpu && *cachedGpu != uuid)
+            return nullptr;
+        cachedGpu = uuid;
+        VkDeviceContext vk{device.GetVkDevice(), device.GetVkPhysicalDevice(), vkGetDeviceProcAddr,
+                           vkGetInstanceProcAddr, device.GetVkInstance()};
+        auto backend = std::make_shared<FsrDevice>();
+        backend->Handle = ffxGetDeviceVK(&vk);
+        backend->ScratchBytes = ffxGetScratchMemorySizeVK(vk.vkPhysicalDevice, 1);
+        owner = backend;
+        return backend;
+    }
+};
 
 struct FsrContext
 {
@@ -36,13 +68,10 @@ struct FsrContext
             ffxFsr3UpscalerContextDestroy(&Context);
     }
 
-    bool Initialize(VulkanDevice& device, const TemporalUpscalerDesc& desc)
+    bool Initialize(const FsrDevice& device, const TemporalUpscalerDesc& desc)
     {
-        VkDeviceContext vk{device.GetVkDevice(), device.GetVkPhysicalDevice(), vkGetDeviceProcAddr,
-                           vkGetInstanceProcAddr, device.GetVkInstance()};
-        const auto ffxDevice = ffxGetDeviceVK(&vk);
-        Scratch.resize(ffxGetScratchMemorySizeVK(vk.vkPhysicalDevice, 1));
-        if (ffxGetInterfaceVK(&Backend, ffxDevice, Scratch.data(), Scratch.size(), 1) != FFX_OK)
+        Scratch.resize(device.ScratchBytes);
+        if (ffxGetInterfaceVK(&Backend, device.Handle, Scratch.data(), Scratch.size(), 1) != FFX_OK)
             return false;
         FfxFsr3UpscalerContextDescription create{};
         create.flags = FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE | FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED;
@@ -151,8 +180,14 @@ std::unique_ptr<ITemporalUpscaler> VulkanFsr::CreateView(const TemporalUpscalerD
         desc.OutputFormat != desc.ColorFormat || desc.MotionFormat != TextureFormat::R16G16_FLOAT ||
         (desc.DepthFormat != TextureFormat::D32_FLOAT && desc.DepthFormat != TextureFormat::R32_FLOAT))
         return nullptr;
+    if (m_Device.GetFramesInFlight() > FFX_MAX_QUEUED_FRAMES)
+        return nullptr;
+    if (!m_Backend)
+        m_Backend = FsrDevice::Acquire(m_Device);
+    if (!m_Backend)
+        return nullptr;
     auto context = std::make_shared<FsrContext>();
-    if (!context->Initialize(m_Device, desc))
+    if (!context->Initialize(*m_Backend, desc))
         return nullptr;
     m_Contexts.push_back(context);
     return std::make_unique<FsrView>(m_Device, desc, context);

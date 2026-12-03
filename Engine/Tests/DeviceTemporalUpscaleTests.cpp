@@ -98,7 +98,7 @@ TEST(DeviceTemporalUpscaleTests, VulkanSelectsAProviderForEligibleHardware)
     EXPECT_EQ(device->CreateTemporalUpscaler(desc), nullptr);
 }
 
-void CheckRenderedScene(VulkanDevice& device, bool expectTemporalHistory)
+void CheckRenderedScene(IDevice& device, bool expectTemporalHistory)
 {
     RenderServices services;
     ASSERT_TRUE(services.Initialize(&device));

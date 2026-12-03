@@ -10,6 +10,7 @@ namespace GameEngine::Rendering
 {
 class VulkanDevice;
 struct FsrContext;
+struct FsrDevice;
 
 class VulkanFsr
 {
@@ -20,6 +21,7 @@ class VulkanFsr
 
   private:
     VulkanDevice& m_Device;
+    std::shared_ptr<FsrDevice> m_Backend;
     std::vector<std::shared_ptr<FsrContext>> m_Contexts;
 };
 } // namespace GameEngine::Rendering
