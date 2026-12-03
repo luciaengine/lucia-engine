@@ -41,6 +41,10 @@ class DeviceTemporalUpscale
         // ViewRegistry::ViewAntiAliasing::JitterX/Y: texels of the internal extent.
         float JitterX = 0.0f;
         float JitterY = 0.0f;
+        float FrameTimeMilliseconds = 0.0f;
+        float CameraNearMeters = 0.0f;
+        float CameraFarMeters = 0.0f;
+        float VerticalFovRadians = 0.0f;
         // Unjittered.
         Mathematics::Matrix4x4 InvViewProj;
         Mathematics::Matrix4x4 PrevViewProj;
@@ -90,6 +94,7 @@ class DeviceTemporalUpscale
         Rendering::RenderGraph::RGTexture Color;
         Rendering::RenderGraph::RGTexture Motion;
         Rendering::RenderGraph::RGTexture Exposure; // 1x1
+        Rendering::RenderGraph::RGTexture Depth;
     };
 
     bool EnsureLoaded(Rendering::IDevice* device);
@@ -104,6 +109,9 @@ class DeviceTemporalUpscale
     Rendering::ComputePipelineId m_PreparePipelineId{};
     std::unique_ptr<Rendering::ShaderMeta> m_PrepareMeta;
     Rendering::DescriptorSetLayoutDesc m_PrepareSet0Layout{};
+    Rendering::ComputePipelineId m_PrepareDepthPipelineId{};
+    std::unique_ptr<Rendering::ShaderMeta> m_PrepareDepthMeta;
+    Rendering::DescriptorSetLayoutDesc m_PrepareDepthSet0Layout{};
     Rendering::ComputePipelineId m_RestorePipelineId{};
     std::unique_ptr<Rendering::ShaderMeta> m_RestoreMeta;
     Rendering::DescriptorSetLayoutDesc m_RestoreSet0Layout{};
