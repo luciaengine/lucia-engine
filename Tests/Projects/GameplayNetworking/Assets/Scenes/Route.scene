@@ -1,0 +1,28 @@
+[scene name="Multiplayer route" version=1]
+[resource id="marker" path="Prefabs/Marker.prefab" guid="779ec969-6a1e-4e16-bbbc-38800fd76b3b"]
+
+[entity id="camera"]
+Name.value = "Route camera"
+Camera.enabled = true
+Camera.perspective = true
+Camera.exposureControl = 1
+Camera.manualExposureEV = 6
+Camera.fovY = 55
+Camera.nearZ = 0.1
+Camera.farZ = 200
+Transform.position = (5, 0, -18)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[prefab id="origin" source="marker"]
+Transform.position = (0, -2, 0)
+
+[entity id="sky"]
+Name.value = "Route background"
+SkyEnvironment.Mode = 1
+SkyEnvironment.GradientSkyIntensity = 0.1
+SkyEnvironment.IblIntensity = 0
+SkyEnvironment.AutoSunMoon = false
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)

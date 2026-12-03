@@ -166,22 +166,25 @@ CaseResult ComplexSystemsUpdate(const BenchConfig& cfg, std::size_t n)
     CaseResult r{"entt", "ComplexSystemsUpdate", n};
     entt::registry reg;
     auto entities = CreateWorld(reg, n, true, true);
-    const std::size_t churn = n / kChurnDivisor;
+    auto move = reg.view<Position, const Velocity>();
+    auto data = reg.view<DataComp>();
+    auto health = reg.view<Health, const Damage>();
+    const std::size_t churn = cfg.ChurnDivisor == 0 ? 0 : n / cfg.ChurnDivisor;
     std::size_t frame = 0;
     for (int run = -cfg.IterateWarmups; run < cfg.IterateRuns; ++run)
     {
         const auto t0 = Clock::now();
         // MovementSystem
-        reg.view<Position, const Velocity>().each([](Position& p, const Velocity& v) {
+        move.each([](Position& p, const Velocity& v) {
             p.x += v.x * kDeltaTime;
             p.y += v.y * kDeltaTime;
         });
         // DataSystem
-        reg.view<DataComp>().each([](DataComp& d) {
+        data.each([](DataComp& d) {
             d.thingy++;
             d.dingy += 0.0001f;
         });
-        // Damage churn: rotating 1/16 window adds or removes Damage
+        // Toggle Damage in the next contiguous window.
         for (std::size_t k = 0; k < churn; ++k)
         {
             const auto e = entities[(frame * churn + k) % n];
@@ -191,7 +194,7 @@ CaseResult ComplexSystemsUpdate(const BenchConfig& cfg, std::size_t n)
                 reg.emplace<Damage>(e, 10);
         }
         // HealthSystem
-        reg.view<Health, const Damage>().each([](Health& h, const Damage& d) {
+        health.each([](Health& h, const Damage& d) {
             h.hp -= d.amount;
             if (h.hp <= 0)
                 h.hp = 100;
@@ -201,7 +204,10 @@ CaseResult ComplexSystemsUpdate(const BenchConfig& cfg, std::size_t n)
         if (run >= 0)
             r.SamplesMs.push_back(MsBetween(t0, t1));
     }
-    KeepAlive(static_cast<double>(reg.get<Health>(entities[0]).hp));
+    std::uint64_t checksum = 0;
+    for (const auto entity : entities)
+        checksum = checksum * 31 + static_cast<std::uint64_t>(reg.get<Health>(entity).hp);
+    r.HealthChecksum = checksum;
     r.Finalize();
     return r;
 }
@@ -213,6 +219,11 @@ std::vector<CaseResult> RunEnttBenches(const BenchConfig& cfg)
     std::vector<CaseResult> out;
     for (const std::size_t n : cfg.Sizes)
     {
+        if (cfg.ChurnOnly)
+        {
+            out.push_back(ComplexSystemsUpdate(cfg, n));
+            continue;
+        }
         out.push_back(CreateEntities(cfg, n));
         out.push_back(DestroyEntities(cfg, n));
         out.push_back(AddRemoveComponent(cfg, n));

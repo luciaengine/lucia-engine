@@ -1,0 +1,4 @@
+{"format": "assetdb", "version": 2}
+{"guid": "779ec969-6a1e-4e16-bbbc-38800fd76b3b", "path": "Prefabs/Marker.prefab", "type": "Prefab"}
+{"guid": "50b1aab8-1399-40c8-87ee-d76242e30443", "path": "Materials/RouteMarker.material", "type": "Material"}
+{"guid": "896f06fb-6922-48ec-b157-659214e333ed", "path": "Scenes/Route.scene", "type": "Scene"}
