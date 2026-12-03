@@ -3688,18 +3688,9 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
             {
                 if (!m_World || e.world != m_World)
                     return;
+                // The header reads the entire tag selection once on the throttled refresh.
                 if (e.componentType == ECS::GetComponentTypeId<Components::GameplayTags>())
-                {
-                    if (m_EntityTagsButton && !m_EntityTagsRefreshPending)
-                    {
-                        m_EntityTagsRefreshPending = true;
-                        PostSafeAction([this] {
-                            m_EntityTagsRefreshPending = false;
-                            RefreshEntityTagsRow();
-                        });
-                    }
                     return;
-                }
                 if (tracked != m_Entity || e.entity != m_Entity)
                     return;
                 if (e.kind == Editor::EditorChangeNotifications::ChangeKind::Preview)
@@ -6509,6 +6500,7 @@ void InspectorPanel::TickSimulationRefresh()
     if ((now - m_LastSimulationRefresh) < kSimRefreshInterval)
         return;
     m_LastSimulationRefresh = now;
+    RefreshEntityTagsRow();
 
     // Rebuild when a component is added/removed on the selected entity through a
     // path that did not fire a change notification (e.g. the debug/MCP

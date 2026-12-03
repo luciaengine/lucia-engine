@@ -11,8 +11,8 @@ namespace GameEngine
 {
 void InspectorPanel::MountEntityTagsRow(UIElement& parent)
 {
-    constexpr std::array<std::string_view, 1> ids{"inspector-entity-tags-edit"};
-    auto row = Editor::ControlLayoutLoader::Load("UI/inspectors/EntityHeader/EntityTagsRow.uxml", ids);
+    constexpr std::array<std::string_view, 1> kRequiredIds{"inspector-entity-tags-edit"};
+    auto row = Editor::ControlLayoutLoader::Load("UI/inspectors/EntityHeader/EntityTagsRow.uxml", kRequiredIds);
     if (!row)
         return;
     auto* button = dynamic_cast<Button*>(row->FindById("inspector-entity-tags-edit"_sid));
@@ -20,7 +20,7 @@ void InspectorPanel::MountEntityTagsRow(UIElement& parent)
         return;
 
     m_EntityTagsButton = button;
-    RefreshEntityTagsRow();
+    RefreshEntityTagsRow(true);
     auto entities = m_Entities;
     if (entities.empty())
         entities.push_back(m_Entity);
@@ -62,16 +62,32 @@ void InspectorPanel::MountEntityTagsRow(UIElement& parent)
     parent.AddChild(std::move(row));
 }
 
-void InspectorPanel::RefreshEntityTagsRow()
+void InspectorPanel::RefreshEntityTagsRow(bool force)
 {
     if (!m_EntityTagsButton || !m_World || !m_World->IsValid(m_Entity))
         return;
+    const auto entryVersion = m_World->GetGlobalSystemVersion();
+    const auto structure = m_World->GetStructureVersionIgnoringEntityActivity();
+    if (!force && structure == m_EntityTagsStructureVersion)
+    {
+        if (entryVersion == m_EntityTagsReadVersion)
+            return;
+        const auto previousVersion = m_EntityTagsReadVersion;
+        m_EntityTagsReadVersion = entryVersion;
+        auto changed = [this, previousVersion](ECS::EntityHandle entity) {
+            return m_World->GetEntityColumnVersion(entity, ECS::GetComponentTypeId<Components::GameplayTags>()) > previousVersion;
+        };
+        if (!changed(m_Entity) && std::ranges::none_of(m_Entities, changed))
+            return;
+    }
+    m_EntityTagsReadVersion = entryVersion;
+    m_EntityTagsStructureVersion = structure;
     auto namesFor = [this](ECS::EntityHandle entity) -> std::string_view {
         const auto* tags = m_World->GetComponent<Components::GameplayTags>(entity);
         return tags ? FixedStringView(tags->Names) : std::string_view{};
     };
     const auto names = namesFor(m_Entity);
-    const auto mixed = std::ranges::any_of(m_Entities, [&](auto entity) {
+    const auto mixed = std::ranges::any_of(m_Entities, [this, &namesFor, names](auto entity) {
         const auto other = namesFor(entity);
         if (other == names)
             return false;

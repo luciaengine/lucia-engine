@@ -366,7 +366,7 @@ private:
     // Appends the header row's end from its layout: the override badge, hidden, and the history arrows.
     // On the entity-name header it then sets the name's override mark, so the badge exists before any mark.
     void MountEntityTagsRow(UIElement& parent);
-    void RefreshEntityTagsRow();
+    void RefreshEntityTagsRow(bool force = false);
     void MountHeaderTrailingSlot(UIElement& headerContainer);
     /// Minimal top header (title + arrows) mounted on m_TopRoot for non-entity / empty states
     /// so the inspector header strip is always present.
@@ -499,7 +499,8 @@ private:
     UIElement* m_EntityNameHeader = nullptr;
     UIElement* m_EntityNameField = nullptr;
     Button* m_EntityTagsButton = nullptr;
-    bool m_EntityTagsRefreshPending = false;
+    uint64 m_EntityTagsReadVersion = 0;
+    std::size_t m_EntityTagsStructureVersion = 0;
     std::function<void(ECS::World*, ECS::EntityHandle)> m_OnHistoryEntityNavigate;
     std::function<void(ECS::World*, const std::vector<ECS::EntityHandle>&)> m_OnHistoryEntitiesNavigate;
     std::function<void(const std::vector<std::filesystem::path>&)> m_OnHistoryAssetNavigate;
