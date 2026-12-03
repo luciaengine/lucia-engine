@@ -1,5 +1,5 @@
 // CameraUBO std140 field list — the single GLSL source for the per-view camera
-// block bound at set 0, binding 5 (352 B). Included INSIDE the block body so
+// block bound at set 0, binding 5 (368 B). Included INSIDE the block body so
 // each consumer keeps its own instance name:
 //
 //     layout(set = 0, binding = 5) uniform CameraUBO {
@@ -21,3 +21,4 @@
     mat4 uVRel;
     mat4 uVPRel;
     ivec4 uRenderOriginSector; // xyz = render origin sector; w = sector size (meters)
+    vec4 uFoliageShadowViewer; // xyz viewer relative to render origin, w shadow sway cutoff in meters

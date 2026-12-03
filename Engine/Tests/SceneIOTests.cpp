@@ -3406,6 +3406,29 @@ TEST(SceneIO, ShadowDistanceFadeAuthoredRangeRoundTrips)
     }
 }
 
+TEST(SceneIO, FoliageShadowSwayDistanceRoundTrips)
+{
+    const auto source = MakeTempPath("shadow_sway_authored.scene");
+    const auto saved = MakeTempPath("shadow_sway_saved.scene");
+    struct Case { const char* Input; const char* Expected; };
+    const Case cases[] = {{"0", "0"}, {"80", "80"}, {"-0.5", "0"}, {"1400", "1400"}};
+    for (const Case& test : cases)
+    {
+        SCOPED_TRACE(test.Input);
+        ASSERT_TRUE(WriteFile(source,
+            std::string("[scene name=\"Shadow Fade\" version=1]\n\n[entity id=\"shadow\"]\n") +
+            "PostProcessVolume.isGlobal = true\nShadowSettingsEffect.enabled = true\n" +
+            "ShadowSettingsEffect.foliageShadowSwayDistance = " + test.Input + "\n"));
+        ECS::World world;
+        ASSERT_TRUE(Scene::ReadSceneInto(world, source, Scene::SceneReadOptions{}));
+        ASSERT_TRUE(Scene::WriteSceneFile(world, saved, Scene::SceneWriteOptions{}));
+        std::string text;
+        ASSERT_TRUE(ReadFile(saved, text));
+        EXPECT_NE(text.find(std::string("ShadowSettingsEffect.foliageShadowSwayDistance = ") + test.Expected + "\n"),
+                  std::string::npos) << text;
+    }
+}
+
 // ShadowSettingsEffect round-trips its authored fields (per-volume directional shadow override);
 // DistanceFadeFraction and its clamp are pinned by ShadowDistanceFadeAuthoredRangeRoundTrips.
 TEST(SceneIO, SaveThenLoad_RoundTripShadowSettingsEffect)

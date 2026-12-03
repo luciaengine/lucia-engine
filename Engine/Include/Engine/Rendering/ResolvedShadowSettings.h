@@ -28,6 +28,7 @@ struct ResolvedShadowSettings {
         Components::RayTracedShadowQuality::Performance;
     Components::DirectionalShadowFilter Filter = Components::DirectionalShadowFilter::PCSS;
     float32 MaxShadowDistance = 200.0f;
+    float32 FoliageShadowSwayDistance = 0.0f;
     float32 DistanceFadeFraction = Components::ShadowSettingsEffect{}.DistanceFadeFraction;
     float32 SplitLambda       = 0.75f;
     float32 DepthBias         = 0.0001f;

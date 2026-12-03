@@ -37,12 +37,14 @@ struct CameraData
     Mathematics::Matrix4x4 viewRel{glm::mat4(0.0f)};
     Mathematics::Matrix4x4 viewProjRel{glm::mat4(0.0f)};
     int32 renderOriginSector[4]{}; // xyz = render origin sector; w = sector size (meters), 0 until set
+    Mathematics::Vector4 foliageShadowViewer{}; // xyz viewer relative to render origin, w shadow sway cutoff in meters
 };
-static_assert(sizeof(CameraData) == 352,
-              "CameraData must be 352 bytes (5 mat4 + 1 vec4 + 1 ivec4) to match camera_ubo_fields.glsl");
+static_assert(sizeof(CameraData) == 368,
+              "CameraData must be 368 bytes (5 mat4 + 2 vec4 + 1 ivec4) to match camera_ubo_fields.glsl");
 static_assert(offsetof(CameraData, proj) == 64 && offsetof(CameraData, viewProj) == 128 &&
                   offsetof(CameraData, cameraPos) == 192 && offsetof(CameraData, viewRel) == 208 &&
-                  offsetof(CameraData, viewProjRel) == 272 && offsetof(CameraData, renderOriginSector) == 336,
+                  offsetof(CameraData, viewProjRel) == 272 && offsetof(CameraData, renderOriginSector) == 336 &&
+                  offsetof(CameraData, foliageShadowViewer) == 352,
               "CameraData member offsets must match camera_ubo_fields.glsl");
 
 /// A camera's near distance and culling range, in meters. The owner of the camera sets them;

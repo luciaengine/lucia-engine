@@ -13,6 +13,8 @@
 vec3 ModifyVertexFrame(vec3 position, InstanceData inst, out mat3 rotation)
 {
     rotation = mat3(1.0);
+    if (GE_FoliageShadowIsStill(inst))
+        return position;
     if (Props.foliageWindMotion.x <= 0.0 && Props.foliageWindMotion.y <= 0.0)
         return position;
 
@@ -59,6 +61,8 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     mat3 rotation;
     return ModifyVertexFrame(position, inst, rotation);
 #else
+    if (GE_FoliageShadowIsStill(inst))
+        return position;
     return GE_ApplyFoliageSway(position, inst, Props.foliageWindHeight, Props.foliageWindMotion.x);
 #endif
 }
