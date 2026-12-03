@@ -166,6 +166,10 @@ CascadeCacheDirtyCause CascadeShadowCache::ResolveCause(const SlotState& s,
         return CascadeCacheDirtyCause::PhysicalChanged;
     if (in.WorldId != s.Rendered.WorldId || in.CasterEpoch != s.Rendered.CasterEpoch)
         return CascadeCacheDirtyCause::CasterContentChanged;
+    if (in.FoliageShadowViewer.w != s.Rendered.FoliageShadowViewer.w)
+        return CascadeCacheDirtyCause::ConfigChanged;
+    if (std::memcmp(in.FoliageShadowViewer.v, s.Rendered.FoliageShadowViewer.v, 3 * sizeof(float)) != 0)
+        return CascadeCacheDirtyCause::CameraChanged;
     if (!MatEqual(in.CameraViewProj, s.Rendered.CameraViewProj))
         return CascadeCacheDirtyCause::CameraChanged;
     if (!FitEqual(in, s.Rendered))

@@ -291,6 +291,7 @@ layout(set = 0, binding = 6) uniform LightUBO {
 layout(set = 0, binding = 5) uniform CameraUBO {
 #include "../Includes/camera_ubo_fields.glsl"
 } Cam;
+#define GE_HAS_FOLIAGE_SHADOW_VIEWER
 
 // CUSTOM_VERTEX_SHADER supplies its own identity ge_FetchInstanceData (see
 // instance_io.glsl) and declares no push-constant block — fully-procedural

@@ -196,6 +196,12 @@ void RegisterShadowSettingsEffectInspector()
             "near shadows and a large GPU saving (tighter cascades).",
             {}, 0.01f);
 
+        AddComponentFloatRowWithDrag<Shadow>(ctx.Parent, "Foliage Shadow Sway Distance",
+            effect->FoliageShadowSwayDistance, w, e, n, undo, "Change Foliage Shadow Sway Distance",
+            [](Shadow& u, float v) { u.FoliageShadowSwayDistance = std::max(0.0f, v); },
+            0.0f, "Distance from the camera in meters beyond which foliage casts a still directional shadow. "
+            "Zero keeps shadow sway at every distance.", {}, 0.0f);
+
         AddComponentFloatRowWithDrag<Shadow>(ctx.Parent, "Distance Fade Fraction",
             std::clamp(effect->DistanceFadeFraction, 0.0f, Shadow::kDistanceFadeFractionMax), w, e, n,
             undo, "Change Shadow Distance Fade Fraction",

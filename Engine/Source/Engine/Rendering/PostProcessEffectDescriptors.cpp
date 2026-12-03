@@ -463,6 +463,7 @@ constexpr EffectFieldIO kShadowSettingsIO[]{
      .HasEnumFallback = true,
      .EnumFallbackValue = static_cast<std::int64_t>(Components::DirectionalShadowFilter::PCSS)},
     {.FieldName = "MaxShadowDistance", .HasClamp = true, .ClampMin = 0.01f, .ClampMax = kNoMax},
+    {.FieldName = "FoliageShadowSwayDistance", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = kNoMax},
     {.FieldName = "DistanceFadeFraction", .HasClamp = true, .ClampMin = 0.0f,
      .ClampMax = Components::ShadowSettingsEffect::kDistanceFadeFractionMax},
     {.FieldName = "SplitLambda", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
@@ -1969,6 +1970,7 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 // MaxShadowDistance must stay positive so the cascade fit's
                 // min(cameraFar, MaxShadowDistance) can't collapse the range.
                 out.ShadowSettings.MaxShadowDistance = std::max(shadow->MaxShadowDistance, 0.01f);
+                out.ShadowSettings.FoliageShadowSwayDistance = std::max(0.0f, shadow->FoliageShadowSwayDistance);
                 out.ShadowSettings.DistanceFadeFraction = std::clamp(shadow->DistanceFadeFraction, 0.0f,
                     Components::ShadowSettingsEffect::kDistanceFadeFractionMax);
                 out.ShadowSettings.SplitLambda = Math::Clamp01(shadow->SplitLambda);

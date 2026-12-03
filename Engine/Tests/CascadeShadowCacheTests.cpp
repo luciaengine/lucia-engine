@@ -103,6 +103,21 @@ TEST(CascadeShadowCache, FirstRenderThenSettleThenSkip)
     EXPECT_TRUE(d.Skip);
 }
 
+TEST(CascadeShadowCache, FoliageSwayRangeAndViewerInvalidateRetainedDepth)
+{
+    CacheDriver driver;
+    auto inputs = BaseInputs();
+    driver.Frame(inputs);
+    driver.Frame(inputs);
+    ASSERT_TRUE(driver.Frame(inputs).Skip);
+    inputs.FoliageShadowViewer.w = 80.0f;
+    EXPECT_EQ(driver.Frame(inputs).Cause, CascadeCacheDirtyCause::ConfigChanged);
+    inputs.FoliageShadowViewer.x = 2.0f;
+    EXPECT_EQ(driver.Frame(inputs).Cause, CascadeCacheDirtyCause::CameraChanged);
+    inputs.FoliageShadowViewer = {};
+    EXPECT_EQ(driver.Frame(inputs).Cause, CascadeCacheDirtyCause::ConfigChanged);
+}
+
 TEST(CascadeShadowCache, VerifiedCurrentCullSettlesWithoutAnExtraRaster)
 {
     CascadeShadowCache cache;

@@ -96,6 +96,19 @@ uint64_t CascadeCasterContentKey(uint64_t casterEpoch, uint64_t materialKey,
                                   geometryRevision);
 }
 
+Mathematics::Vector4 FoliageShadowViewer(RenderServices& rs, ViewId viewId)
+{
+    const auto* view = rs.Views().FindViewDesc(viewId);
+    if (!view)
+        return {};
+    const float cutoff = rs.GetWorldShadowSettings(view->worldId).FoliageShadowSwayDistance;
+    const auto* camera = rs.Views().FindCameraData(view->cameraId);
+    if (!(cutoff > 0.0f) || !camera || camera->renderOriginSector[3] == 0)
+        return {};
+    const auto eye = CameraEyeRelativeToOrigin(*camera);
+    return {eye.x, eye.y, eye.z, cutoff};
+}
+
 // Assemble the full content-input record for one cascade (or tint) slot. Every
 // field is something that changes the rasterized layer: the snapped fit, the
 // caster footprint the cull tightens to, the main camera (GPU LOD selection
@@ -142,6 +155,7 @@ CascadeRenderInputs BuildCascadeCacheInputs(RenderServices& rs, ViewId viewId,
                 std::memcpy(in.CameraViewProj, cam->viewProj.Data(), sizeof(in.CameraViewProj));
         }
     }
+    in.FoliageShadowViewer = FoliageShadowViewer(rs, viewId);
     in.PhysicalId = physicalId;
     in.Resolution = resolution;
     in.NumCascades = fd.NumCascades;
@@ -694,6 +708,7 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareCascadePass(
         CameraData shadowCam{};
         shadowCam.view = kIdentity4x4;
         shadowCam.proj = kIdentity4x4;
+        shadowCam.foliageShadowViewer = cacheIn.FoliageShadowViewer;
         shadowCam.viewProj = frameData->LightVP[cascadeIndex];
         shadowCam.viewProjRel = frameData->LightVPRel[cascadeIndex];
         shadowCam.renderOriginSector[0] = frameData->RenderOriginSector[0];
@@ -934,6 +949,7 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareTransmittancePass(
         CameraData shadowCam{};
         shadowCam.view = kIdentity4x4;
         shadowCam.proj = kIdentity4x4;
+        shadowCam.foliageShadowViewer = cacheIn.FoliageShadowViewer;
         shadowCam.viewProj = frameData->LightVP[cascadeIndex];
         shadowCam.viewProjRel = frameData->LightVPRel[cascadeIndex];
         shadowCam.renderOriginSector[0] = frameData->RenderOriginSector[0];
