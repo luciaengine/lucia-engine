@@ -494,11 +494,15 @@ struct ClusterLODFeature::State
             page.Failed = false;
         if (page.Pending || page.Decoded || page.Failed || PendingReads >= kMaximumPendingReads)
             return;
-        // Each corner can add one meshlet vertex reference. Each triangle has one packed local index triple.
-        const uint64 decodedBytes = static_cast<uint64>(page.Directory.VertexCount) * sizeof(Vertex) +
-                                    static_cast<uint64>(page.Directory.IndexCount) * 2 * sizeof(uint32) +
-                                    static_cast<uint64>(page.Directory.IndexCount / 3) * sizeof(uint32) +
-                                    static_cast<uint64>(page.Directory.MeshletCount) * sizeof(MeshletGeometry::Range);
+        uint64 decodedBytes = static_cast<uint64>(page.Directory.VertexCount) * sizeof(Vertex) +
+                              static_cast<uint64>(page.Directory.IndexCount) * sizeof(uint32);
+        if (page.Directory.MeshletCount != 0)
+        {
+            // Reserve at most one remap per corner and one packed local triangle per face.
+            decodedBytes += static_cast<uint64>(page.Directory.IndexCount) * sizeof(uint32) +
+                            static_cast<uint64>(page.Directory.IndexCount / 3) * sizeof(uint32) +
+                            static_cast<uint64>(page.Directory.MeshletCount) * sizeof(MeshletGeometry::Range);
+        }
         if (decodedBytes > kMaximumPageWorkBytes / kPageWorkMultiplier)
         {
             page.Failed = true;
