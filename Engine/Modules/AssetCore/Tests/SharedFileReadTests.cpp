@@ -1,5 +1,5 @@
-// Tests for ReadFileBytesShared: a whole-file read reports every failure as false and empty
-// output, including a buffer it cannot allocate for the file.
+// Tests for ReadFileBytesShared and ReadFileTextShared: a whole-file read reports every failure
+// as false and empty output, including a buffer it cannot allocate for the file.
 
 #include "AssetCore/SharedFileRead.h"
 #include "Memory/Testing/ScopedAllocationFault.h"
@@ -18,6 +18,7 @@ namespace {
 
 using GameEngine::ByteBuffer;
 using GameEngine::ReadFileBytesShared;
+using GameEngine::ReadFileTextShared;
 namespace Testing = GameEngine::Memory::Testing;
 
 // A size no path or stream buffer of the read allocates, so the fault matches only the file buffer.
@@ -72,6 +73,26 @@ TEST_F(SharedFileReadTests, ReturnsFalseWhenTheFileBufferCannotBeAllocated)
     // The failure leaves nothing behind: the next read of the same file succeeds.
     ASSERT_TRUE(ReadFileBytesShared(m_File, bytes));
     EXPECT_EQ(bytes.Size(), kFileBytes);
+}
+
+TEST_F(SharedFileReadTests, TextReadReturnsFalseWhenTheFileBufferCannotBeAllocated)
+{
+    std::string text = "stale";
+    bool read = true;
+    bool fired = false;
+    {
+        // The text buffer's size depends on the standard library, so deny the first allocation of
+        // any size: opening the file and taking its size allocate nothing before it.
+        Testing::ScopedAllocationFault fault{0, 1, Testing::FaultRepeat::Once};
+        read = ReadFileTextShared(m_File, text);
+        fired = fault.Fired();
+    }
+    EXPECT_TRUE(fired);
+    EXPECT_FALSE(read);
+    EXPECT_TRUE(text.empty());
+
+    ASSERT_TRUE(ReadFileTextShared(m_File, text));
+    EXPECT_EQ(text.size(), kFileBytes);
 }
 
 } // namespace
