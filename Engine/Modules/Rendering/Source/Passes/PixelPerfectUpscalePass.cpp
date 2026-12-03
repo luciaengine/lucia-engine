@@ -46,8 +46,8 @@ struct UpscaleDeviceResources
 
 struct UpscaleShaderBytes
 {
-    std::vector<uint8_t> vs;
-    std::vector<uint8_t> fs;
+    std::shared_ptr<const std::vector<uint8_t>> vs;
+    std::shared_ptr<const std::vector<uint8_t>> fs;
     // Reflection meta — the single source of truth for the descriptor-set
     // layout and push-constant block.
     ShaderMeta meta;
@@ -69,14 +69,14 @@ UpscaleShaderBytes& GetUpscaleShaderBytes(const IDevice& device)
             auto itVs = pkg.stageBytes.find("vs");
             auto itFs = pkg.stageBytes.find("fs");
             if (itVs != pkg.stageBytes.end())
-                s.vs = std::move(itVs->second);
+                s.vs = std::make_shared<const std::vector<uint8_t>>(std::move(itVs->second));
             if (itFs != pkg.stageBytes.end())
-                s.fs = std::move(itFs->second);
+                s.fs = std::make_shared<const std::vector<uint8_t>>(std::move(itFs->second));
             s.meta = std::move(pkg.meta);
         }
         // Latch only on success — a not-yet-ready loader environment retries
         // instead of permanently disabling the pass; the warning fires once.
-        s.loaded = !s.vs.empty() && !s.fs.empty();
+        s.loaded = s.vs && !s.vs->empty() && s.fs && !s.fs->empty();
         if (!s.loaded && !s.warned)
         {
             s.warned = true;
@@ -266,15 +266,15 @@ RenderGraph::RGPass AddPixelPerfectUpscalePassRG(RenderGraph::RGFrame& frame,
     // invariant is carved around. The transport that CAN break it is the terminal
     // encode, which samples linear, and it asserts the extent rule on itself.
     const auto& shaders = GetUpscaleShaderBytes(*device);
-    if (shaders.vs.empty() || shaders.fs.empty())
+    if (!shaders.vs || shaders.vs->empty() || !shaders.fs || shaders.fs->empty())
         return {};
 
     // Layout + push-constant block derived from the shaderpkg's reflection
     // meta. Interned per device; the per-frame cost is the variant-cache hit.
     GraphicsPipelineDesc pipelineDesc{};
     pipelineDesc.Kind = GraphicsPipelineKind::VertexFragment;
-    pipelineDesc.VertexShader = std::make_shared<const std::vector<uint8_t>>(shaders.vs);
-    pipelineDesc.PixelShader = std::make_shared<const std::vector<uint8_t>>(shaders.fs);
+    pipelineDesc.VertexShader = shaders.vs;
+    pipelineDesc.PixelShader = shaders.fs;
     pipelineDesc.Topology = PrimitiveTopology::TriangleList;
     pipelineDesc.Rasterization.cullMode = CullModeFlagBits::None;
     pipelineDesc.Rasterization.frontFace = FrontFace::CounterClockwise;

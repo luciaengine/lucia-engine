@@ -243,6 +243,13 @@ void MetalCommandList::EndActiveEncoders()
     }
     if (m_BlitEncoder != nullptr)
     {
+        // Residency-set path: Metal does not track device-address access, so a later encoder that
+        // reads or writes this blit's destination through an address orders after the fence.
+        if (m_Device.UsesResidencySet())
+        {
+            m_BlitEncoder->updateFence(m_Device.GpuDrivenFence());
+            m_GpuDrivenFenceSignaled = true;
+        }
         m_BlitEncoder->endEncoding();
         m_BlitEncoder->release();
         m_BlitEncoder = nullptr;
@@ -300,6 +307,11 @@ MTL::BlitCommandEncoder* MetalCommandList::EnsureBlitEncoder()
     if (m_BlitEncoder != nullptr)
     {
         m_BlitEncoder->retain();
+        // Residency-set path: order this blit after earlier device-address writers and readers.
+        if (m_Device.UsesResidencySet() && m_GpuDrivenFenceSignaled)
+        {
+            m_BlitEncoder->waitForFence(m_Device.GpuDrivenFence());
+        }
     }
     return m_BlitEncoder;
 }

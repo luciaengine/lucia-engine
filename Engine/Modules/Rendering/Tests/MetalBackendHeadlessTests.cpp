@@ -50,6 +50,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -4785,12 +4786,24 @@ class ComputeResidencyRecorder
 
 // The renderer binds the same persistent sets on a new encoder in every pass of every frame. Once one
 // encoder has used the command list's resident map, a bind on a later encoder must not allocate.
+// Metal wraps the device in its debug class exactly when MTL_DEBUG_LAYER is set before the device
+// is created.
+static bool MetalDebugLayerLoaded(IDevice& device)
+{
+    const char* deviceClass = object_getClassName(reinterpret_cast<id>(static_cast<MetalDevice&>(device).GetMTLDevice()));
+    return std::string_view(deviceClass).find("Debug") != std::string_view::npos;
+}
+
 TEST(MetalDescriptorSets, BindingSetsOnANewComputeEncoderAllocatesNothingOnceWarm)
 {
     auto device = CreateHeadlessMetalDevice();
     if (!device)
     {
         GTEST_SKIP() << "Metal backend unavailable";
+    }
+    if (MetalDebugLayerLoaded(*device))
+    {
+        GTEST_SKIP() << "the Metal debug layer allocates through the global operator new that the count hooks";
     }
     if (MetalDeviceTestAccess::UsesMetal4(*device))
     {
@@ -4866,6 +4879,10 @@ TEST(MetalDescriptorSets, BindingReadOnlyStorageAllocatesNothingOnceWarm)
     if (!device)
     {
         GTEST_SKIP() << "Metal backend unavailable";
+    }
+    if (MetalDebugLayerLoaded(*device))
+    {
+        GTEST_SKIP() << "the Metal debug layer allocates through the global operator new that the count hooks";
     }
     // The pipeline only opens the compute encoder. The binds pass no pipeline, so nothing checks the sets against it.
     PipelineHandle pipeline = CreateUniformStoragePipeline(*device, MakeUniformStorageLayout());
@@ -5635,6 +5652,10 @@ TEST(MetalDescriptorSets, TransientSetsFromOneLayoutAllocateNothingOnceWarm)
     {
         GTEST_SKIP() << "Metal backend unavailable";
     }
+    if (MetalDebugLayerLoaded(*device))
+    {
+        GTEST_SKIP() << "the Metal debug layer allocates through the global operator new that the count hooks";
+    }
     // More bindings than a layout keeps inline, and fewer slots than a set's residents keep inline.
     DescriptorSetDesc setDesc{};
     setDesc.transient = true;
@@ -5681,6 +5702,10 @@ TEST(MetalDescriptorSets, TransientSetsWithManySlotsAndALongNameAllocateNothingO
     if (!device)
     {
         GTEST_SKIP() << "Metal backend unavailable";
+    }
+    if (MetalDebugLayerLoaded(*device))
+    {
+        GTEST_SKIP() << "the Metal debug layer allocates through the global operator new that the count hooks";
     }
     // More slots than a set keeps its residents inline, and a name longer than a short string keeps inline.
     constexpr uint32_t kBindings = 12;
@@ -6421,8 +6446,8 @@ TEST(MetalDebugLayer, WrapsTheDeviceExactlyWhenRequested)
     }
     const char* requested = std::getenv("MTL_DEBUG_LAYER");
     const bool layerRequested = requested != nullptr && requested[0] != '0';
-    const std::string deviceClass = object_getClassName(reinterpret_cast<id>(static_cast<MetalDevice&>(*device).GetMTLDevice()));
-    EXPECT_EQ(deviceClass.find("Debug") != std::string::npos, layerRequested) << "device class " << deviceClass;
+    EXPECT_EQ(MetalDebugLayerLoaded(*device), layerRequested)
+        << "device class " << object_getClassName(reinterpret_cast<id>(static_cast<MetalDevice&>(*device).GetMTLDevice()));
     device->Shutdown();
 }
 

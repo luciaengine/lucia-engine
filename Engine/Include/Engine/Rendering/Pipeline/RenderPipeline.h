@@ -216,6 +216,14 @@ class RenderPipelineInstance
     // each entry in `targets` whose view has a nonzero pipeline mask. ──
     void Declare(Rendering::RenderGraph::RGFrame& frame, std::span<const ViewTargetsRG> targets,
                  std::span<const Rendering::ViewDesc> views, float deltaTimeSeconds = 0.0f);
+    // The CPU time of the last Declare, in milliseconds.
+    struct DeclareTimes
+    {
+        double SetupMs = 0.0;       // the work before the node loop
+        std::vector<double> NodeMs; // one entry for each blueprint node, by node index; zero for a skipped node
+        double LateMs = 0.0;        // the late declares after the node loop
+    };
+    const DeclareTimes& GetLastDeclareTimes() const { return m_LastDeclareTimes; }
     // Resolve a pipeline output (e.g. "FinalColor") against the CURRENT
     // frame's blackboard. Invalid when the producing node didn't declare.
     Rendering::RenderGraph::RGTexture GetOutputRG(Rendering::ViewId viewId,
@@ -359,6 +367,7 @@ class RenderPipelineInstance
     const RenderPipelineNodeRegistry& m_Registry;
 
     RenderPipelineBlueprint m_Blueprint{};
+    DeclareTimes m_LastDeclareTimes{};
     // Descriptions belong to this blueprint generation, keyed by its resource names.
     // SetBlueprint rebuilds them, including cached refusals of invalid descriptions.
     FastHashMap<std::string, std::unique_ptr<ResourceDescription>, StringHash, std::equal_to<>> m_ResourceDescriptions;

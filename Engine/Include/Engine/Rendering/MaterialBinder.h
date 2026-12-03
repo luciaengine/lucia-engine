@@ -124,6 +124,22 @@ class MaterialBinder
         PassBindingContext& pass,
         std::span<const ::GameEngine::Rendering::DescriptorSetLayoutId> pipelineSetLayouts);
 
+    // The number of descriptor set requests by outcome, and the time spent to build sets and to prepare draws.
+    // The values are sums from the first call. Counting is off until the first call turns it on.
+    struct SetCounters
+    {
+        uint64_t Requests = 0;       // calls to BuildSetForBindingFromMeta
+        uint64_t SharedSets = 0;     // the bindless set or the material texture set; no build
+        uint64_t L1Hits = 0;         // found in this thread's per-pass cache
+        uint64_t L2Hits = 0;         // found in the shared per-pass cache
+        uint64_t CachedBuilds = 0;   // per-pass cache misses, served by the device set cache
+        uint64_t UncachedBuilds = 0; // builds for one draw, or with a binding that has no provider
+        uint64_t BuildNs = 0;
+        uint64_t PrepareDrawCalls = 0; // calls to PrepareMaterialForDraw
+        uint64_t PrepareDrawNs = 0;
+    };
+    SetCounters GetSetCounters();
+
     // Frame-boundary cache invalidation. Wired into
     // RenderServices::BeginWorldDrawFrame so transient descriptor sets don't
     // outlive the per-frame DB pool reset.
@@ -149,6 +165,12 @@ class MaterialBinder
         bool* outUnresolvable = nullptr);
 
   private:
+    // The set walk of PrepareMaterialForDraw, for a valid pipeline.
+    PreparedDrawBindings PrepareMaterialSets(
+        const PassBindingContext& pass, const Material& material, Rendering::PipelineHandle pipeline,
+        const Rendering::ShaderMeta* servedMeta, const DrawBindings& draw, uint32_t pipelineSetCount,
+        std::span<const Rendering::DescriptorSetLayoutId> pipelineSetLayouts);
+
     // One entry per plan slot, in reflection order. Flat rows let a worker
     // resolve and compare a set without allocating per-binding write arrays.
     struct ResolvedBinding
@@ -173,9 +195,16 @@ class MaterialBinder
     Rendering::SamplerHandle ResolveMaterialSampler(const Material& material,
                                                     Rendering::SamplerHandle& cachedSampler);
     static bool ShouldWarnBinding(const Material& material, uint32_t setIndex, uint32_t binding);
+    // A transient set for per-draw or unresolvable content: built every call, released by the device's frame.
     Rendering::DescriptorSetHandle BuildSetInternal(const Rendering::DescriptorSetMeta& setMeta,
                                                     const Rendering::DescriptorBindingPlan& plan,
                                                     std::span<const ResolvedBinding> writes);
+    // A set for content that depends only on the material and the pass: the device's content-keyed set cache
+    // (IDevice::GetOrCreateDescriptorSet) returns the same set across frames while the layout and the writes
+    // stay the same.
+    Rendering::DescriptorSetHandle GetCachedSet(const Rendering::DescriptorSetMeta& setMeta,
+                                                const Rendering::DescriptorBindingPlan& plan,
+                                                std::span<const ResolvedBinding> writes);
 
     // Build a transient descriptor set for the materialless path. Resolves
     // bindings against DrawBindings and PassResources only — no material
@@ -263,6 +292,22 @@ class MaterialBinder
     // them), and drawn once at construction so no slot any earlier binder left
     // behind can validate against this one.
     std::atomic<uint64_t> m_PerPassEpoch;
+
+    // The record workers add to these counters at the same time, so each one is atomic.
+    struct AtomicSetCounters
+    {
+        std::atomic<uint64_t> Requests{0};
+        std::atomic<uint64_t> SharedSets{0};
+        std::atomic<uint64_t> L1Hits{0};
+        std::atomic<uint64_t> L2Hits{0};
+        std::atomic<uint64_t> CachedBuilds{0};
+        std::atomic<uint64_t> UncachedBuilds{0};
+        std::atomic<uint64_t> BuildNs{0};
+        std::atomic<uint64_t> PrepareDrawCalls{0};
+        std::atomic<uint64_t> PrepareDrawNs{0};
+    };
+    std::atomic<bool> m_CountSets{false};
+    AtomicSetCounters m_SetCounters;
 #if GE_DEBUG_INSTRUMENTATION
     bool m_PerPassInsertLockHeldDebug = false;
 #endif

@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -151,6 +152,11 @@ std::string PoolResourceName(const std::string& pipelineName, bool perView, Rend
         poolName.append("View").append(std::to_string(static_cast<uint32_t>(viewId))).append(".");
     poolName.append(name);
     return poolName;
+}
+
+double MillisecondsSince(std::chrono::steady_clock::time_point begin)
+{
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
 }
 
 } // namespace
@@ -2171,6 +2177,7 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
                                      std::span<const Rendering::ViewDesc> views,
                                      float deltaTimeSeconds)
 {
+    const auto declareBegin = std::chrono::steady_clock::now();
     m_DeclaredViews.assign(views.begin(), views.end());
     views = m_DeclaredViews;
 
@@ -2431,6 +2438,9 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
             break;
         }
 
+    m_LastDeclareTimes.SetupMs = MillisecondsSince(declareBegin);
+    m_LastDeclareTimes.NodeMs.assign(m_Blueprint.passes.size(), 0.0);
+
     // Node loop: blueprint array order IS the declaration order IS the
     // ordering (per-cell hazard tracking derives the edges; phase is only the
     // tiebreak a node forwards to AddPass). No tags, no RunAfterTag, no
@@ -2445,10 +2455,14 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
         if (it == m_Nodes.end() || !it->second)
             continue;
 
+        const auto nodeBegin = std::chrono::steady_clock::now();
         it->second->Declare(*this, ctx);
 
         if (!nb.perView)
+        {
+            m_LastDeclareTimes.NodeMs[nodeIdx] = MillisecondsSince(nodeBegin);
             continue;
+        }
         for (const auto& vt : targets)
         {
             const Rendering::ViewDesc* v = findView(vt.View);
@@ -2491,15 +2505,18 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
             }
             it->second->DeclareForView(d);
         }
+        m_LastDeclareTimes.NodeMs[nodeIdx] = MillisecondsSince(nodeBegin);
     }
 
     // Drain late declares (terminal overlays): every node has declared and
     // the blackboard holds the chain's final outputs; the spine's MarkOutput
     // runs after Declare returns. Index-based: a deferred fn may DeferDeclare
     // again (the vector can grow mid-drain; range-for would be UB).
+    const auto lateBegin = std::chrono::steady_clock::now();
     for (size_t i = 0; i < m_DeferredDeclares.size(); ++i)
         m_DeferredDeclares[i](frame, *this);
     m_DeferredDeclares.clear();
+    m_LastDeclareTimes.LateMs = MillisecondsSince(lateBegin);
 }
 
 const RenderPipelineInstance::ResourceDescription*

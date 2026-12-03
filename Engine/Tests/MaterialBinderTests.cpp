@@ -157,6 +157,70 @@ TEST(MaterialBinderTests, BuildSetForBinding_PerDrawScopeIsUncached)
 }
 
 // -- Test ---------------------------------------------------------------------
+// The set counters are off until the first read. After it, each request counts
+// once, under the outcome it had.
+
+TEST(MaterialBinderTests, SetCountersCountOnlyAfterTheFirstRead)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+
+    Material perDraw = Material::TestFactory::Create(GUID::Generate(), "Terrain", 16u);
+    Material::TestFactory::SetShaderMeta(perDraw, MakeTerrainStyleMeta());
+    auto patchBuf  = MakeTestBuffer(*device, 1024, BufferUsage::Storage);
+    auto paramsBuf = MakeTestBuffer(*device, 256,  BufferUsage::Storage);
+    DrawBindings::BufferEntry bufs[] = {
+        {HashStringId("PatchSSBO"),  patchBuf,  0, 1024},
+        {HashStringId("ParamsSSBO"), paramsBuf, 0, 256},
+    };
+    DrawBindings perDrawBindings{};
+    perDrawBindings.Buffers = bufs;
+
+    auto meta = std::make_shared<ShaderMeta>();
+    DescriptorSetMeta camSet{};
+    camSet.Set = 3;
+    DescriptorBindingMeta camBinding{};
+    camBinding.Binding    = 0;
+    camBinding.Name       = "Cam";
+    camBinding.Type       = ShaderMetaBindingType::kUniformBuffer;
+    camBinding.Count      = 1;
+    camBinding.StagesMask = (1u << 0);
+    camSet.Bindings.push_back(camBinding);
+    meta->Sets.push_back(camSet);
+    Material perPass = Material::TestFactory::Create(GUID::Generate(), "Cam", 16u);
+    Material::TestFactory::SetShaderMeta(perPass, meta);
+    auto camBuf = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
+    auto pass = MakeEmptyPassContext();
+    pass.PassResources.Buffers.push_back({HashStringId("Cam"), camBuf, 0, 0});
+
+    auto& binder = rs.Materials().Binder();
+    ASSERT_TRUE(binder.BuildSetForBinding(pass, perDraw, 2, perDrawBindings).IsValid());
+    const MaterialBinder::SetCounters first = binder.GetSetCounters();
+    EXPECT_EQ(first.Requests, 0u) << "a request before the first read must not count";
+
+    ASSERT_TRUE(binder.BuildSetForBinding(pass, perDraw, 2, perDrawBindings).IsValid());
+    ASSERT_TRUE(binder.BuildSetForBinding(pass, perPass, 3, DrawBindings{}).IsValid());
+    ASSERT_TRUE(binder.BuildSetForBinding(pass, perPass, 3, DrawBindings{}).IsValid());
+    const MaterialBinder::SetCounters second = binder.GetSetCounters();
+    EXPECT_EQ(second.Requests, 3u);
+    EXPECT_EQ(second.UncachedBuilds, 1u) << "the per-draw set";
+    EXPECT_EQ(second.CachedBuilds, 1u) << "the first per-pass request";
+    EXPECT_EQ(second.L1Hits, 1u) << "the second per-pass request on the same thread";
+    EXPECT_EQ(second.L2Hits, 0u);
+    EXPECT_EQ(second.SharedSets, 0u);
+
+    device->DestroyBuffer(patchBuf);
+    device->DestroyBuffer(paramsBuf);
+    device->DestroyBuffer(camBuf);
+    rs.Shutdown();
+    device->Shutdown();
+}
+
+// -- Test ---------------------------------------------------------------------
 // Bindless materials short-circuit: a shader declaring the engine's bindless
 // texture set shape (single CombinedImageSampler array named
 // ge_BindlessTextures) returns the global bindless descriptor set directly.
@@ -355,6 +419,64 @@ TEST(MaterialBinderTests, PerPassCache_DistinguishesByInstanceIndex)
 }
 
 // -- Test ---------------------------------------------------------------------
+// A per-pass set (content from the material and the pass only) comes from the
+// device's content-keyed set cache: after OnBeginFrame clears the binder's own
+// per-pass cache, the same content returns the same set instead of a new
+// transient one. Changed content still builds a different set.
+
+TEST(MaterialBinderTests, PerPassSet_IsReusedAcrossFramesFromTheDeviceSetCache)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+
+    auto meta = std::make_shared<ShaderMeta>();
+    DescriptorSetMeta s{};
+    s.Set = 3;
+    DescriptorBindingMeta b{};
+    b.Binding    = 0;
+    b.Name       = "Cam";
+    b.Type       = ShaderMetaBindingType::kUniformBuffer;
+    b.Count      = 1;
+    b.StagesMask = (1u << 0);
+    s.Bindings.push_back(b);
+    meta->Sets.push_back(s);
+
+    Material mat = Material::TestFactory::Create(GUID::Generate(), "DeviceCachedPassSet", 16u);
+    Material::TestFactory::SetShaderMeta(mat, meta);
+
+    auto camBuf = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
+    auto otherCamBuf = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
+    ASSERT_TRUE(camBuf.IsValid());
+    ASSERT_TRUE(otherCamBuf.IsValid());
+
+    auto& binder = rs.Materials().Binder();
+    DrawBindings draw{};
+    auto pass = MakeEmptyPassContext();
+    pass.PassResources.Buffers.push_back({HashStringId("Cam"), camBuf, 0, 0});
+
+    const auto first = binder.BuildSetForBinding(pass, mat, 3, draw);
+    ASSERT_TRUE(first.IsValid());
+    binder.OnBeginFrame();
+    EXPECT_EQ(binder.BuildSetForBinding(pass, mat, 3, draw), first)
+        << "unchanged per-pass content built a new set in the next frame";
+
+    auto otherPass = MakeEmptyPassContext();
+    otherPass.PassResources.Buffers.push_back({HashStringId("Cam"), otherCamBuf, 0, 0});
+    const auto other = binder.BuildSetForBinding(otherPass, mat, 3, draw);
+    ASSERT_TRUE(other.IsValid());
+    EXPECT_NE(other, first) << "a different buffer must not share the set";
+
+    device->DestroyBuffer(camBuf);
+    device->DestroyBuffer(otherCamBuf);
+    rs.Shutdown();
+    device->Shutdown();
+}
+
+// -- Test ---------------------------------------------------------------------
 // The per-pass L1 is thread_local, so its slots outlive every binder that fills
 // them. A slot is only safe to trust if what stamps it cannot recur once its
 // writer is gone — an address recurs as soon as the allocator hands it back, and
@@ -362,9 +484,9 @@ TEST(MaterialBinderTests, PerPassCache_DistinguishesByInstanceIndex)
 // neither identifies the writer on its own.
 //
 // Both binders are placement-constructed in one buffer to make that address
-// reuse exact instead of incidental, and share one device so that its
-// monotonically increasing descriptor-set ids make a real build impossible to
-// confuse with a handle served out of a slot the dead binder left behind.
+// reuse exact instead of incidental. The device's content-keyed set cache can
+// return the same set to both binders, so the handle does not tell a build from
+// a served slot; the second binder's set counters do.
 
 TEST(MaterialBinderTests, PerPassL1_DoesNotServeADeadBindersHandle)
 {
@@ -410,18 +532,18 @@ TEST(MaterialBinderTests, PerPassL1_DoesNotServeADeadBindersHandle)
     first->~MaterialBinder();
 
     auto* second = new (storage) MaterialBinder(rs, *device);
+    (void)second->GetSetCounters(); // counting starts at the first read
     auto passSecond = makePass();
-    const auto hSecond = second->BuildSetForBinding(passSecond, mat, 3, draw);
-    ASSERT_TRUE(hSecond.IsValid());
+    ASSERT_TRUE(second->BuildSetForBinding(passSecond, mat, 3, draw).IsValid());
+    const MaterialBinder::SetCounters counters = second->GetSetCounters();
     second->~MaterialBinder();
 
-    EXPECT_NE(hFirst, hSecond)
+    EXPECT_EQ(counters.L1Hits, 0u)
         << "A per-pass L1 slot filled by a destroyed binder was served to a new "
            "binder occupying its address. The new binder's own per-pass cache is "
-           "empty, so it never built this handle, and on a device whose "
-           "descriptor-set ids only increase a genuine build cannot return the "
-           "earlier one. Whatever validates an L1 slot must not be a value a "
-           "later binder can repeat.";
+           "empty, so its first request must miss. Whatever validates an L1 slot "
+           "must not be a value a later binder can repeat.";
+    EXPECT_EQ(counters.CachedBuilds, 1u);
 
     device->DestroyBuffer(camBuf);
     rs.Shutdown();
@@ -974,14 +1096,22 @@ TEST_F(MaterialBindingPlanTests, ServedSetUsesItsProviderAndExactBufferSlice)
     auto build = [&](const DescriptorSetMeta& set) {
         return binder.BuildSetForBindingFromMeta(pass, m_Material, set, {});
     };
+    // Identical physical writes share one device set, so a binder cache entry
+    // served for another plan shows in the per-pass misses, not in the handle.
+    (void)binder.GetSetCounters(); // counting starts at the first read
+    const auto misses = [&] { return binder.GetSetCounters().CachedBuilds; };
     const auto original = build(camera);
     ASSERT_TRUE(original.IsValid());
     EXPECT_NE(original, build(light));
     pass.PassResources.Buffers.back().Buffer = first;
-    EXPECT_NE(original, build(light)) << "two provider names with identical physical writes";
+    const uint64_t beforeSameWrites = misses();
+    EXPECT_TRUE(build(light).IsValid());
+    EXPECT_EQ(misses(), beforeSameWrites + 1) << "two provider names with identical physical writes";
     auto sameCamera = MakeSet("Camera", ShaderMetaBindingType::kUniformBuffer);
     EXPECT_EQ(original, build(sameCamera)) << "independently decoded equivalent plans can share";
-    EXPECT_NE(original, build(moved));
+    const uint64_t beforeMoved = misses();
+    EXPECT_TRUE(build(moved).IsValid());
+    EXPECT_EQ(misses(), beforeMoved + 1) << "the same provider at another set index";
     pass.PassResources.Buffers.front().Offset = 256;
     const auto offset = build(camera);
     EXPECT_NE(original, offset);

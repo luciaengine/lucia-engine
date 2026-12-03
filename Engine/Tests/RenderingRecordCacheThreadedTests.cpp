@@ -219,13 +219,15 @@ TEST(RenderingRecordCacheThreaded, PerPassDescriptorCacheConcurrentInsertsConver
     Material mat = Material::TestFactory::Create(GUID::Generate(), "CamOnly", 16u);
     Material::TestFactory::SetShaderMeta(mat, meta);
 
-    auto camBuf = MakeUniformBuffer(*device, 256);
+    const uint32_t kViews   = 16;
+    // Each view binds its own 256-byte slice: identical writes would share one
+    // device set and hide a merge of two views' entries.
+    auto camBuf = MakeUniformBuffer(*device, 256 * kViews);
     ASSERT_TRUE(camBuf.IsValid());
 
     auto& binder = rs.Materials().Binder();
     binder.OnBeginFrame(); // fresh frame => cold per-pass cache + fresh L1 epoch
 
-    const uint32_t kViews   = 16;
     const unsigned kWorkers = WorkerCount();
     const int      kRepeat  = 64;
     std::vector<std::vector<DescriptorSetHandle>> results(kWorkers);
@@ -242,7 +244,7 @@ TEST(RenderingRecordCacheThreaded, PerPassDescriptorCacheConcurrentInsertsConver
                 pass.View      = v;
                 pass.FrameSlot = 0;
                 pass.Samples   = 1;
-                pass.PassResources.Buffers.push_back({HashStringId("Cam"), camBuf, 0, 0});
+                pass.PassResources.Buffers.push_back({HashStringId("Cam"), camBuf, 256ull * v, 256});
                 results[t][v] = binder.BuildSetForBinding(pass, mat, 3, draw);
             }
     });
