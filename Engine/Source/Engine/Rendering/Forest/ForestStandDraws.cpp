@@ -131,7 +131,7 @@ bool WarmStandFadeVariant(const ForwardEmitContext& ctx, const DrawCommand& colo
            ctx.Services->Materials().Variants().WarmColorVariant(*color.Material, color.VertexFlags,
                Rendering::PrimitiveTopology::TriangleList,
                (*pass & ~Rendering::MaterialKeyword::Instanced) | Rendering::MaterialKeyword::LodCrossfade,
-               ctx.Services->GetFrontFace(), format);
+               ctx.Services->GetFrontFace(), format, PipelineVariantCache::VariantRequestKind::Draw);
 }
 
 // Split asset-relative ranges at sector boundaries. Each head retains the holes between visible runs.

@@ -130,7 +130,7 @@ bool SceneDrawWarm::WarmDraw(const NotedDraw& draw, RenderServices& renderServic
              EnumerateSceneColorDrawKeys(*material, bound, entry->lodCount, view.Keywords, view.Relief))
             variants.WarmColorVariant(*material, key.VertexFlags, entry->topology, key.PassKeywords,
                                       renderServices.GetFrontFace(), view.Formats,
-                                      PipelineVariantCache::VariantRequest::Warm);
+                                      PipelineVariantCache::VariantRequestKind::Warm);
     return true;
 }
 

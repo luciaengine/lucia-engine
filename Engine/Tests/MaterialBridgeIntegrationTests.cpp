@@ -3574,7 +3574,8 @@ TEST_F(MaterialPipelineCompilationTest, SceneWarm_CompilesTheDrawsVariantAndRequ
     const VertexAttributeFlags vf = VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor;
     const MaterialKeyword passKw = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::Shadows;
 
-    variants.WarmColorVariant(*mat, vf, PrimitiveTopology::TriangleList, passKw, FrontFace::CounterClockwise, fk);
+    variants.WarmColorVariant(*mat, vf, PrimitiveTopology::TriangleList, passKw, FrontFace::CounterClockwise, fk,
+                              PipelineVariantCache::VariantRequestKind::Draw);
     EXPECT_EQ(variants.PendingVariantCompileCount(), 1u) << "the warm queues the variant's compile";
     EXPECT_TRUE(held.Jobs.empty()) << "no pipeline can build before its variant has compiled";
     variants.SubmitPendingVariantCompiles();
@@ -3593,8 +3594,21 @@ TEST_F(MaterialPipelineCompilationTest, SceneWarm_CompilesTheDrawsVariantAndRequ
         << "the warmed pipeline is not the one the pass draws with";
 }
 
-// A warm request asks for a variant before its first draw, so it is not a miss: it logs
-// [VariantRequest] at Debug. A draw request for a variant the cache does not hold logs [VariantMiss].
+namespace
+{
+// The records whose message contains `text`.
+std::vector<Logger::LogMessage> RecordsContaining(const std::vector<Logger::LogMessage>& records, std::string_view text)
+{
+    std::vector<Logger::LogMessage> found;
+    for (const Logger::LogMessage& record : records)
+        if (record.Message.find(text) != std::string::npos)
+            found.push_back(record);
+    return found;
+}
+} // namespace
+
+// A warm request asks for a variant ahead of the draws, so it is not a miss: it logs [VariantRequest] at
+// Debug. A draw request for a variant that the cache does not hold logs [VariantMiss] at Info.
 TEST_F(MaterialPipelineCompilationTest, WarmRequestLogsNoVariantMiss)
 {
     MaterialDocument doc{};
@@ -3613,21 +3627,25 @@ TEST_F(MaterialPipelineCompilationTest, WarmRequestLogsNoVariantMiss)
     const VertexAttributeFlags vf = VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor;
     const MaterialKeyword passKw = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::Shadows;
 
-    std::vector<std::string> lines;
+    std::vector<Logger::LogMessage> records;
     {
-        TestLog::ScopedEngineLogCapture capture(&lines, Logger::LogLevel::Debug);
+        TestLog::ScopedEngineLogCapture capture(&records, Logger::LogLevel::Debug);
         Logger::Log::Debug("variant request capture live");
         variants.WarmColorVariant(*mat, vf, PrimitiveTopology::TriangleList, passKw, FrontFace::CounterClockwise, fk,
-                                  PipelineVariantCache::VariantRequest::Warm);
-        variants.WarmColorVariant(*mat, vf, PrimitiveTopology::TriangleList, passKw, FrontFace::Clockwise, fk);
+                                  PipelineVariantCache::VariantRequestKind::Warm);
+        variants.WarmColorVariant(*mat, vf, PrimitiveTopology::TriangleList, passKw, FrontFace::Clockwise, fk,
+                                  PipelineVariantCache::VariantRequestKind::Draw);
         Logger::Log::Flush();
     }
-    ASSERT_EQ(TestLog::CountLinesContaining(lines, "variant request capture live"), 1u) << "capture not live";
+    ASSERT_EQ(RecordsContaining(records, "variant request capture live").size(), 1u) << "capture not live";
     EXPECT_EQ(variants.PendingVariantCompileCount(), 2u) << "both requests queue their compile";
-    EXPECT_EQ(TestLog::CountLinesContaining(lines, "[VariantRequest] warm material='WarmRequestPBR'"), 1u);
-    EXPECT_EQ(TestLog::CountLinesContaining(lines, "[VariantMiss]"), 1u) << "only the draw request is a miss";
-    EXPECT_NE(TestLog::FirstLineContaining(lines, "[VariantMiss]").find("winding=1"), std::string::npos)
-        << "the miss is the draw request's winding";
+    const auto warm = RecordsContaining(records, "[VariantRequest] warm material='WarmRequestPBR'");
+    ASSERT_EQ(warm.size(), 1u);
+    EXPECT_EQ(warm[0].Level, Logger::LogLevel::Debug);
+    const auto misses = RecordsContaining(records, "[VariantMiss]");
+    ASSERT_EQ(misses.size(), 1u) << "only the draw request is a miss";
+    EXPECT_EQ(misses[0].Level, Logger::LogLevel::Info);
+    EXPECT_NE(misses[0].Message.find("winding=1"), std::string::npos) << "the miss is the draw request's winding";
 }
 
 namespace
@@ -3665,7 +3683,8 @@ TEST_F(MaterialPipelineCompilationTest, ADrawVariantHoldsTheShaderVariantGateUnt
     fk.DepthFormat = TextureFormat::D32_FLOAT;
     const VertexAttributeFlags vf = VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor;
     const MaterialKeyword passKw = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::Shadows;
-    variants.WarmColorVariant(*mat, vf, PrimitiveTopology::TriangleList, passKw, FrontFace::CounterClockwise, fk);
+    variants.WarmColorVariant(*mat, vf, PrimitiveTopology::TriangleList, passKw, FrontFace::CounterClockwise, fk,
+                              PipelineVariantCache::VariantRequestKind::Draw);
     ASSERT_EQ(variants.PendingVariantCompileCount(), 1u);
     EXPECT_TRUE(VariantGateWaits(tracker)) << "a request that is not submitted does not hold";
 
