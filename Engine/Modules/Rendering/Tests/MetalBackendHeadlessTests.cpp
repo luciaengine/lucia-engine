@@ -1471,6 +1471,69 @@ TEST(MetalFrameSync, ABufferDestroyedBetweenFramesStaysAliveUntilItsSlotIsRecycl
     device->Shutdown();
 }
 
+// Metal 3 returns command buffers and encoders autoreleased, and each keeps its queue alive. This
+// thread's outermost pool never drains, so a reference left in it keeps the queue for the process.
+TEST(MetalResources, RecordingLeavesNoAutoreleasedReferenceToTheQueue)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+    {
+        GTEST_SKIP() << "Metal backend unavailable";
+    }
+    auto& metal = static_cast<MetalDevice&>(*device);
+    if (metal.UsesMetal4())
+    {
+        GTEST_SKIP() << "Metal 4 creates its command buffers owned, not autoreleased";
+    }
+    MTL::CommandQueue* queue = metal.GetQueue(IDevice::QueueType::Graphics);
+    ASSERT_NE(queue, nullptr);
+    const NS::UInteger idleReferences = queue->retainCount();
+
+    TextureDesc targetDesc{};
+    targetDesc.width = 4;
+    targetDesc.height = 4;
+    targetDesc.format = static_cast<uint32_t>(TextureFormat::BGRA8_UNORM);
+    targetDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget);
+    const TextureHandle target = device->CreateTexture(targetDesc);
+    ASSERT_TRUE(target.IsValid());
+    BufferDesc bufferDesc{};
+    bufferDesc.size = 64;
+    bufferDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    const BufferHandle buffer = device->CreateBuffer(bufferDesc);
+    ASSERT_TRUE(buffer.IsValid());
+
+    auto commandList = device->CreateCommandList(IDevice::QueueType::Graphics);
+    commandList->Begin();
+    commandList->BeginEvent("Recording");
+    commandList->FillBuffer(buffer, 0, bufferDesc.size, 7u);
+    RenderPassDesc pass{};
+    pass.colorTargets[0] = target;
+    pass.colorTargetCount = 1;
+    pass.clearColor[0] = true;
+    pass.depthTarget = INVALID_TEXTURE_HANDLE;
+    commandList->BeginRenderPass(pass);
+    commandList->EndRenderPass();
+    commandList->SetMarker("Marker");
+    commandList->EndEvent();
+    commandList->End();
+    device->ExecuteCommandLists({commandList.get()});
+    device->WaitForIdle();
+    commandList.reset();
+
+    // The completed handler drops its command buffer on a Metal thread after the wait returns.
+    constexpr auto kHandlerRetireTimeout = std::chrono::seconds(2);
+    const auto deadline = std::chrono::steady_clock::now() + kHandlerRetireTimeout;
+    while (queue->retainCount() != idleReferences && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_EQ(queue->retainCount(), idleReferences)
+        << "an autoreleased command buffer or encoder still holds the queue";
+    device->DestroyBuffer(buffer);
+    device->DestroyTexture(target);
+    device->Shutdown();
+}
+
 TEST(MetalDeviceInitialization, ForwardShaderSpecializationRequiresOptIn)
 {
     for (const bool enabled : {false, true})

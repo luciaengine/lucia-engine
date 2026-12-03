@@ -6,6 +6,7 @@
 
 #include "../MetalArgumentBufferLayout.h"
 #include "../MetalClearTexel.h"
+#include "../MetalCommandEncoding.h"
 #include "../MetalDevice.h"
 #include "../MetalIndirectCommandArena.h"
 #include "../MetalIndirectCount/MetalIndirectCountResources.h"
@@ -30,6 +31,7 @@ constexpr MTL::RenderStages kTableRenderStages =
 MTL4::ArgumentTable* NewArgumentTable(MTL::Device* device, const char* label, uint32_t buffers, uint32_t textures,
                                       uint32_t samplers)
 {
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     MTL4::ArgumentTableDescriptor* descriptor = MTL4::ArgumentTableDescriptor::alloc()->init();
     descriptor->setMaxBufferBindCount(buffers);
     descriptor->setMaxTextureBindCount(textures);
@@ -132,6 +134,7 @@ std::unique_ptr<Metal4Recording> Metal4CommandList::Detach()
 {
     if (m_Recording == nullptr)
         return nullptr;
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     EndActiveEncoders();
     m_Timestamps.Flush();
     m_EncoderFences.EndList(m_CommandBuffer);
@@ -346,6 +349,7 @@ MTL4::ComputeCommandEncoder* Metal4CommandList::EnsureComputeEncoder()
     m_Timestamps.MarkWork();
     if (m_ComputeEncoder == nullptr)
     {
+        const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
         EndActiveEncoders();
         // Any compute or copy may write draw records or counts.
         m_IndirectCount.InvalidateTranslation();
@@ -417,6 +421,7 @@ void Metal4CommandList::BeginRenderPass(const RenderPassDesc& desc)
 {
     if (m_CommandBuffer == nullptr || !m_IsRecording)
         return;
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     EndActiveEncoders();
 
     MTL4::RenderPassDescriptor* rpd = MTL4::RenderPassDescriptor::alloc()->init();
@@ -905,6 +910,7 @@ void Metal4CommandList::ClearColorImageSubresource(TextureHandle texture, uint32
 {
     if (m_CommandBuffer == nullptr || !m_IsRecording)
         return;
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     const MetalTexture* metalTexture = m_Device.GetMetalTexture(texture);
     if (metalTexture == nullptr || metalTexture->texture == nullptr)
         return;
@@ -989,6 +995,7 @@ void Metal4CommandList::ClearColorImageSubresourceByCopy(const MetalTexture& met
 
 void Metal4CommandList::BlitImageMip(TextureHandle texture, uint32_t srcMip, uint32_t dstMip, uint32_t layer)
 {
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     const MetalTexture* metalTexture = m_Device.GetMetalTexture(texture);
     if (m_CommandBuffer == nullptr || !m_IsRecording || metalTexture == nullptr || metalTexture->texture == nullptr)
         return;
@@ -1137,6 +1144,7 @@ void Metal4CommandList::BeginEvent(const char* name)
 {
     if (m_CommandBuffer == nullptr || name == nullptr)
         return;
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     m_CurrentDebugEventName = name;
     NS::String* label = NS::String::string(name, NS::UTF8StringEncoding);
     if (m_RenderEncoder != nullptr)
@@ -1162,6 +1170,7 @@ void Metal4CommandList::SetMarker(const char* name)
 {
     if (name == nullptr)
         return;
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     NS::String* label = NS::String::string(name, NS::UTF8StringEncoding);
     if (m_RenderEncoder != nullptr)
         m_RenderEncoder->insertDebugSignpost(label);
