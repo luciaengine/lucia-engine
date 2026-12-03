@@ -120,9 +120,7 @@ bool Metal4EncoderFences::Order(const ResourceBarrier& barrier, MTL::Stages dest
     }
     m_ActiveUses.push_back(std::move(use));
 
-    const bool argumentConsumer = barrier.stateAfter == ResourceState::IndirectArgs ||
-                                  (barrier.dstStageMask & static_cast<uint64_t>(PipelineStageMask::DrawIndirect)) != 0;
-    return !argumentConsumer && !unrecordedWriter;
+    return !unrecordedWriter;
 }
 
 void Metal4EncoderFences::BeginEncoder()

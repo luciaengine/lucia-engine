@@ -23,5 +23,7 @@ MTL::Stages Metal4BarrierDestinationStages(const ResourceBarrier& barrier);
 /// An explicit engine access mask wins over the access that the resource state implies.
 bool Metal4BarrierSourceWrites(const ResourceBarrier& barrier);
 bool Metal4BarrierDestinationWrites(const ResourceBarrier& barrier);
+/// True when the work after the barrier reads the resource as draw or dispatch arguments.
+bool Metal4BarrierFeedsArguments(const ResourceBarrier& barrier);
 
 } // namespace GameEngine::Rendering

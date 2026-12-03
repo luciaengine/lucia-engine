@@ -23,10 +23,9 @@ struct ResourceBarrier;
 /// The users of a resource are the encoders of the pass after a barrier that run a stage of the
 /// barrier's destination; a pass ends at the first barrier after a command. Copies, fills, clears and
 /// attachments record their writes. Work of earlier lists is ordered by the barrier that ends every
-/// list (EndList). Queue barriers remain for two cases: a write with no recorded writer after this
-/// list ran commands (a shader wrote without a barrier into a write state), and an indirect-argument
-/// consumer, because the indirect-count translation reads arguments in encoders that this class does
-/// not track.
+/// list (EndList). The indirect-count translation encoder takes part like any other encoder. A queue
+/// barrier is used in one case only: a write with no recorded writer once the list has run commands (a
+/// shader wrote without a barrier into a write state).
 class Metal4EncoderFences
 {
   public:

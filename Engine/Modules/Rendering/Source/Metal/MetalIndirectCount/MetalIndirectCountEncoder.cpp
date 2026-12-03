@@ -3,6 +3,7 @@
 #include "../MetalCommandEncoding.h"
 #include "../MetalCompletedHandler.h"
 #include "../MetalDevice.h"
+#include "../Metal4/Metal4EncoderFences.h"
 
 #include "Logger/Logger.h"
 
@@ -169,7 +170,8 @@ void MetalIndirectCountEncoder::EncodeTranslation(MTL::CommandBuffer* commandBuf
     m_State = TranslationState::Open;
 }
 
-void MetalIndirectCountEncoder::EncodeTranslation(MTL4::CommandBuffer* commandBuffer, MTL::Stages producerStages)
+void MetalIndirectCountEncoder::EncodeTranslation(MTL4::CommandBuffer* commandBuffer, Metal4EncoderFences& fences,
+                                                  MTL::Stages queueStages)
 {
     MTL::ComputePipelineState* pipeline = m_TranslateTable != nullptr ? BeginTranslation() : nullptr;
     if (pipeline == nullptr)
@@ -185,10 +187,11 @@ void MetalIndirectCountEncoder::EncodeTranslation(MTL4::CommandBuffer* commandBu
     static NS::String* const kLabel =
         NS::String::string("GE Indirect Count Translate", NS::UTF8StringEncoding)->retain();
     encoder->setLabel(kLabel);
-    // Draw records and counts come from earlier dispatches, copies or fills on this queue, or from
-    // the stages that the pass's barriers name.
-    encoder->barrierAfterQueueStages(producerStages | MTL::StageDispatch | MTL::StageBlit, MTL::StageDispatch,
-                                     MTL4::VisibilityOptionNone);
+    fences.BeginEncoder();
+    // The pass's barriers name the draw records and counts: the fences wait for their writers.
+    fences.Flush(encoder, MTL::StageDispatch);
+    if (queueStages != 0)
+        encoder->barrierAfterQueueStages(queueStages, MTL::StageDispatch, MTL4::VisibilityOptionNone);
     if (m_CommandsAwaitConsumption)
     {
         encoder->waitForFence(m_ConsumedFence, MTL::StageDispatch);
@@ -200,18 +203,20 @@ void MetalIndirectCountEncoder::EncodeTranslation(MTL4::CommandBuffer* commandBu
     encoder->dispatchThreadgroups(m_Translation.GpuAddress,
                                   MTL::Size(MetalIndirectCountResources::kTranslateThreads, 1, 1));
     encoder->updateFence(m_TranslatedFence, MTL::StageDispatch);
+    fences.EndEncoder(encoder, MTL::StageDispatch);
     encoder->endEncoding();
     m_State = TranslationState::Open;
 }
 
-void MetalIndirectCountEncoder::PrepareRenderPass(MTL4::CommandBuffer* commandBuffer, MTL::Stages producerStages)
+void MetalIndirectCountEncoder::PrepareRenderPass(MTL4::CommandBuffer* commandBuffer, Metal4EncoderFences& fences,
+                                                  MTL::Stages queueStages)
 {
     if (m_State == TranslationState::Open)
     {
         return;
     }
     CloseTranslation();
-    EncodeTranslation(commandBuffer, producerStages);
+    EncodeTranslation(commandBuffer, fences, queueStages);
 }
 
 bool MetalIndirectCountEncoder::BeginDraw()
