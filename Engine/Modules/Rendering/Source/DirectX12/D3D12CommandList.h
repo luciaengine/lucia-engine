@@ -49,8 +49,7 @@ namespace Rendering {
 
         // Indirect drawing (GPU-driven rendering)
         void DrawIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride) override;
-        void DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride,
-                                 size_t commandBufferOffset = 0) override;
+        void DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride) override;
         void DrawIndexedIndirectCount(BufferHandle commandBuffer,
                                       BufferHandle countBuffer,
                                       uint32_t     maxDrawCount,

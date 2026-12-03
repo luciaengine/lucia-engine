@@ -390,8 +390,7 @@ class CommandList
 
     // Indirect drawing commands (GPU-driven rendering)
     virtual void DrawIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride) = 0;
-    virtual void DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride,
-                                 size_t commandBufferOffset = 0) = 0;
+    virtual void DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride) = 0;
 
     // Indirect-count variant. `countBuffer` stores a single uint32 at
     // `countBufferOffset` -- the actual draw count, capped at `maxDrawCount`.

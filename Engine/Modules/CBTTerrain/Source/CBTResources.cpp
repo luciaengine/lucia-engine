@@ -105,12 +105,15 @@ bool CBTResources::Initialize(IDevice& device, const CBTKernelSet& kernelSet, ui
     }
 
     // C3 draw resources. Identity index buffer (index[i] = i, 3*P u32 = 12 MiB at the
-    // 1M pool — it scales with the pool, not with the live set). TransferSrc
-    // lets the tests check the generated indices.
+    // 1M pool — it scales with the pool, not with the live set) and the one-element
+    // draw-count buffer (holds 1). TransferSrc keeps them readback-testable;
+    // Index/Indirect are the graphics consumption usages.
     m_IdentityIndexBuffer = CreateStorageBuffer(
         static_cast<uint64_t>(IdentityIndexCount(poolSize)) * sizeof(uint32_t),
         static_cast<uint32_t>(BufferUsage::Index), "CBT.IdentityIndex");
-    if (!m_IdentityIndexBuffer.IsValid())
+    m_DrawCountBuffer = CreateStorageBuffer(
+        sizeof(uint32_t), static_cast<uint32_t>(BufferUsage::Indirect), "CBT.DrawCount");
+    if (!m_IdentityIndexBuffer.IsValid() || !m_DrawCountBuffer.IsValid())
     {
         Logger::Log::Error("CBTResources: failed to create draw resources");
         Shutdown();
@@ -915,6 +918,9 @@ void CBTResources::Shutdown()
         if (m_IdentityIndexBuffer.IsValid())
             m_Device->DestroyBuffer(m_IdentityIndexBuffer);
         m_IdentityIndexBuffer = {};
+        if (m_DrawCountBuffer.IsValid())
+            m_Device->DestroyBuffer(m_DrawCountBuffer);
+        m_DrawCountBuffer = {};
         if (m_FrameParams.IsValid())
             m_Device->DestroyBuffer(m_FrameParams);
         m_FrameParams = {};
@@ -981,6 +987,7 @@ void CBTResources::ReprovisionAfterDeviceRebuild()
     for (auto& b : m_Buffers)
         b = {};
     m_IdentityIndexBuffer = {};
+    m_DrawCountBuffer = {};
     m_FrameParams = {};
     m_SurfaceParams = {};
     m_DefaultHeight = {};

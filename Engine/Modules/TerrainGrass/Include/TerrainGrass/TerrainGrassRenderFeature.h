@@ -87,6 +87,7 @@ public:
     const BladeLodMesh& GetBladeLod(uint32 lod) const { return m_BladeLods[lod % kGrassLodCount]; }
     Rendering::BufferHandle GetInstanceBuffer(Rendering::ViewId viewId, uint32 frameIndex) const;
     Rendering::BufferHandle GetIndirectArgsBuffer(Rendering::ViewId viewId, uint32 frameIndex) const;
+    Rendering::BufferHandle GetIndirectCountBuffer(Rendering::ViewId viewId, uint32 frameIndex) const;
     uint32 GetInstanceCapacity(Rendering::ViewId viewId, uint32 frameIndex) const;
     // The draw-side twin of the placement dispatch's fit scale. The vertex stage derives the far
     // LOD band from it, so the band ends where the field ends rather than where it was authored.
@@ -304,6 +305,7 @@ private:
     {
         Rendering::BufferHandle Instances;
         Rendering::BufferHandle IndirectArgs;
+        Rendering::BufferHandle IndirectCount;
         // Host-written only while the render node declares or executes, behind
         // IDevice::BeginFrame, so a ring of the device's pacing suffices; FrameSlotted.
         Rendering::BufferHandle PlaceParamsUBO;

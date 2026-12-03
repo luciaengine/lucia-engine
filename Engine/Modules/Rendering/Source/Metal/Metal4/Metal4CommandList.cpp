@@ -691,8 +691,7 @@ void Metal4CommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCo
         m_RenderEncoder->drawPrimitives(prim, base + static_cast<uint64_t>(i) * stride);
 }
 
-void Metal4CommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride,
-                                           size_t commandBufferOffset)
+void Metal4CommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride)
 {
     const MetalBuffer* cmdBuf = m_Device.GetMetalBuffer(commandBuffer);
     const MetalBuffer* indexBuffer = m_Device.GetMetalBuffer(m_IndexBuffer);
@@ -700,7 +699,7 @@ void Metal4CommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t
         !PrepareDraw())
         return;
     const MTL::PrimitiveType prim = PrimitiveTypeOf(m_Device.GetMetalPipeline(m_CurrentPipelineHandle));
-    const MTL::GPUAddress base = cmdBuf->buffer->gpuAddress() + commandBufferOffset;
+    const MTL::GPUAddress base = cmdBuf->buffer->gpuAddress();
     for (uint32_t i = 0; i < drawCount; ++i)
     {
         m_RenderEncoder->drawIndexedPrimitives(prim, m_IndexType, indexBuffer->buffer->gpuAddress(),

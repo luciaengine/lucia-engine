@@ -135,8 +135,7 @@ struct DrawCommand
     void RecordIndirect(::GameEngine::Rendering::CommandList& commands) const
     {
         if (FixedIndirectCount)
-            commands.DrawIndexedIndirect(IndirectCommandBuffer, IndirectMaxDrawCount, IndirectStride,
-                                         IndirectCommandOffset);
+            commands.DrawIndexedIndirect(IndirectCommandBuffer, IndirectMaxDrawCount, IndirectStride);
         else
             commands.DrawIndexedIndirectCount(IndirectCommandBuffer, IndirectCountBuffer, IndirectMaxDrawCount,
                                               IndirectStride, IndirectCommandOffset, IndirectCountOffset);

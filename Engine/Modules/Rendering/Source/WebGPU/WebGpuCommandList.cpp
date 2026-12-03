@@ -592,8 +592,7 @@ void WebGpuCommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCo
     }
 }
 
-void WebGpuCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride,
-                                          size_t commandBufferOffset)
+void WebGpuCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride)
 {
     if (m_RenderPass == nullptr)
     {
@@ -610,8 +609,7 @@ void WebGpuCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t
     }
     for (uint32_t i = 0; i < drawCount; ++i)
     {
-        wgpuRenderPassEncoderDrawIndexedIndirect(m_RenderPass, buffer->buffer,
-                                                 commandBufferOffset + static_cast<uint64_t>(i) * stride);
+        wgpuRenderPassEncoderDrawIndexedIndirect(m_RenderPass, buffer->buffer, static_cast<uint64_t>(i) * stride);
     }
 }
 

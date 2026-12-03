@@ -1007,8 +1007,7 @@ void MetalCommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCou
     }
 }
 
-void MetalCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride,
-                                          size_t commandBufferOffset)
+void MetalCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride)
 {
     if (m_RenderEncoder == nullptr)
     {
@@ -1026,7 +1025,7 @@ void MetalCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t 
     for (uint32_t i = 0; i < drawCount; ++i)
     {
         m_RenderEncoder->drawIndexedPrimitives(prim, m_IndexType, indexBuffer->buffer, 0, cmdBuf->buffer,
-                                               commandBufferOffset + static_cast<NS::UInteger>(i) * stride);
+                                               static_cast<NS::UInteger>(i) * stride);
     }
 }
 

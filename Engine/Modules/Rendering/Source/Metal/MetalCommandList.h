@@ -59,8 +59,7 @@ class MetalCommandList : public CommandList
     void DrawMeshTasks(uint32_t taskCount) override;
     void DrawMeshTasksIndirect(BufferHandle argsBuffer, size_t argsOffsetBytes) override;
     void DrawIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride) override;
-    void DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride,
-                                 size_t commandBufferOffset = 0) override;
+    void DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride) override;
     void DrawIndexedIndirectCount(BufferHandle commandBuffer, BufferHandle countBuffer, uint32_t maxDrawCount,
                                   uint32_t stride, size_t commandBufferOffset = 0, size_t countBufferOffset = 0) override;
 
@@ -151,7 +150,6 @@ class MetalCommandList : public CommandList
     void CollectDescriptorResidents(const MetalDescriptorSet& descriptors,
                                     FastHashMap<MTL::Resource*, MTL::ResourceUsage>& cache);
     std::array<uint32_t, 31> m_DirectBufferSizes{};
-    std::array<uint32_t, 31> m_DirectVertexBufferSizes{};
 
     // Claims start/end boundary samples for a new encoder. False when profiling is inactive or the
     // slice budget is exhausted (the encoder is then created without samples).

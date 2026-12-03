@@ -72,8 +72,7 @@ class Metal4CommandList : public CommandList
     void DrawMeshTasks(uint32_t taskCount) override;
     void DrawMeshTasksIndirect(BufferHandle argsBuffer, size_t argsOffsetBytes) override;
     void DrawIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride) override;
-    void DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride,
-                             size_t commandBufferOffset = 0) override;
+    void DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride) override;
     void DrawIndexedIndirectCount(BufferHandle commandBuffer, BufferHandle countBuffer, uint32_t maxDrawCount,
                                   uint32_t stride, size_t commandBufferOffset = 0,
                                   size_t countBufferOffset = 0) override;

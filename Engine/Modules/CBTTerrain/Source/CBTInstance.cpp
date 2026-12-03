@@ -200,6 +200,9 @@ bool CBTInstance::InitializeRoots(uint32_t domainMode)
         copies.push_back({m_Resources.GetIdentityIndexBuffer(), firstWord * sizeof(uint32_t),
                           static_cast<size_t>(identityCount) * sizeof(uint32_t),
                           ResourceState::IndexBuffer});
+        const uint32_t drawCount = kDrawCountValue;
+        append(m_Resources.GetDrawCountBuffer(), &drawCount, sizeof(drawCount),
+               ResourceState::IndirectArgs);
     }
 
     const size_t uploadBytes = uploadWords.size() * sizeof(uint32_t);
