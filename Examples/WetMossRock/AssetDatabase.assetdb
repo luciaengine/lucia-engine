@@ -1,0 +1,11 @@
+{"format":"assetdb","version":2}
+{"guid":"83e5b772-97f9-4511-8c0f-c701eae80531","path":"Textures/WeatheredGranite.png","type":"Texture"}
+{"guid":"d36a57bb-2aa7-4af0-b49f-a62adfd28d23","path":"Textures/GraniteNormal.png","type":"Texture"}
+{"guid":"2094cb81-59b4-5577-a77e-b9fe2ebe13d0","path":"Collections/Weather.collection.glsl","type":"Shader"}
+{"guid":"d2807514-f935-5ca2-9201-8a40a26a5098","path":"Functions/AlbedoRamp.function.glsl","type":"Shader"}
+{"guid":"022f0a7f-f9d9-57e0-be62-a6a03fc967f8","path":"Materials/WetMossReference.glsl","type":"Shader"}
+{"guid":"5965fd92-bde8-5dd9-8ba1-1b4a65953b6b","path":"Materials/WetMossReference.material","type":"Material"}
+{"guid":"76118b79-149c-58a3-83d6-c3a2b223e85d","path":"Materials/WetMossRock.glsl","type":"Shader"}
+{"guid":"a819ebfe-d919-5843-84e8-0d3f8182288b","path":"Materials/WetMossRock.material","type":"Material"}
+{"guid":"27d894c1-c39b-5a13-8ffe-e81495b2d602","path":"Models/GraniteErratic.glb","type":"Model"}
+{"guid":"0ab770c9-47c9-57e8-88b6-be0a29839362","path":"Scenes/GraniteOutcrop.scene","type":"Scene"}

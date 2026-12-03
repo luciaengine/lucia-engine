@@ -18,7 +18,7 @@ void SyncMaterialParameterNodeSlots(Graph::Model& model);
 
 bool IsMaterialParameterNodeType(const std::string& typeId);
 const Graph::Variable* FindGraphVariableByName(const Graph::Model& model, const std::string& name);
-void ApplyMaterialGraphVariablesToPreviewDocument(const Graph::Model& model, MaterialDocument& doc);
+void ApplyMaterialGraphBindingsToPreviewDocument(const Graph::Model& model, MaterialDocument& doc);
 
 /** Digest of everything in `model` that can change the GLSL its surface
     materializes to: node identity, resolved types and pin defaults, wiring,
