@@ -4,9 +4,10 @@
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/RenderGraph/PerViewReadbackRings.h"
 
+#include "Types/FlatMap.h"
+
 #include <array>
 #include <functional>
-#include <unordered_map>
 
 namespace GameEngine::Engine::Renderer
 {
@@ -44,7 +45,7 @@ class StaticMeshletHistory final : public IRenderFeature
     };
     Rendering::IDevice* m_Device = nullptr;
     uint32_t m_Epoch = 0;
-    std::unordered_map<Rendering::ViewId, PreviousView> m_Views;
+    FlatMap<Rendering::ViewId, PreviousView> m_Views;
     Rendering::RenderGraph::PerViewReadbackRings<uint32_t> m_Readback;
 };
 }
