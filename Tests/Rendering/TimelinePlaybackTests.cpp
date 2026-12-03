@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "Animation/AnimationTimeline.h"
+#include "Assets/TimelineAsset.h"
 #include "ECS/World.h"
 #include "Engine/Rendering/TimelinePlayback.h"
 
@@ -28,4 +29,24 @@ TEST(TimelinePlaybackTests, DispatchesRegisteredMethodCallbacks)
     EXPECT_TRUE(invoked);
 
     ClearTimelineMethodCallbacks();
+}
+
+TEST(TimelinePlaybackTests, ReusesTracksUntilTheTimelineDocumentChanges)
+{
+    TimelineAsset asset({}, {});
+    asset.SetDocument({{"schemaVersion", 1}});
+    const auto first = asset.GetPlaybackTimeline();
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first, asset.GetPlaybackTimeline());
+    asset.SetDocument({{"schemaVersion", 2}});
+    const auto next = asset.GetPlaybackTimeline();
+    ASSERT_TRUE(next);
+    EXPECT_NE(first, next);
+    EXPECT_EQ(first->SchemaVersion, 1);
+    EXPECT_EQ(next->SchemaVersion, 2);
+    asset.SetDocument(nlohmann::json::parse(R"({"tracks":[{"type":15}]})"));
+    EXPECT_FALSE(asset.GetPlaybackTimeline());
+    EXPECT_TRUE(asset.GetDocument().is_object());
+    asset.Unload();
+    EXPECT_FALSE(asset.GetPlaybackTimeline());
 }

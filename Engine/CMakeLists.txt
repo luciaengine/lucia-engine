@@ -23,6 +23,7 @@ set(ENGINE_SOURCES
     Source/Assets/NavSurfaceAsset.cpp
     Source/Assets/DayCycleProfile.cpp
     Source/Assets/DayCycleTracks.cpp
+    Source/Assets/TimelineAsset.cpp
     Source/Assets/SceneAsset.cpp
     Source/Assets/CubeLutAsset.cpp
     Source/Assets/CubeLutColorSettings.cpp

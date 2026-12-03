@@ -113,6 +113,8 @@
 #include "Platform/Capabilities.h"
 #include "Platform/Clipboard.h"
 #include "SceneView/SceneViewNoticeOverlay.h"
+#include "SceneView/SceneViewport/SceneViewport.h"
+#include "UI/Controls/ScrollView.h"
 #include "Platform/Shell.h"
 
 // Rendering & windowing
@@ -1074,6 +1076,36 @@ static void BindGameViewRG(EditorApplication::EditorWindowContext* ctx,
     if (bindViewportBackground && viewport)
         UI::Layout::BindViewportTexture(*viewport, "game_main");
     gvPanel->SetNoCameraOverlayVisible(!ctx->gameView->HadCameraThisFrame());
+}
+
+// A panel in active use can present over the previous scene image. Resume normal
+// viewport animation when input settles, when a control captures the pointer,
+// or as soon as the pointer returns to a live viewport.
+static bool PanelInputActive(EditorApplication::EditorWindowContext& ctx)
+{
+    auto& ui = *ctx.ui;
+    const auto pointer = ui.GetMousePosition();
+    Mathematics::Vector2 scroll{};
+    for (auto* element = ui.GetHoveredElement(); element; element = element->GetParent())
+    {
+        if (dynamic_cast<SceneViewport*>(element) || dynamic_cast<GameViewPanel*>(element) ||
+            dynamic_cast<SceneViewPanel*>(element))
+            break;
+        if (auto* view = dynamic_cast<ScrollView*>(element))
+            scroll = scroll + Mathematics::Vector2{view->GetScrollX(), view->GetScrollY()};
+        if (dynamic_cast<DockPanel*>(element))
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (pointer != ctx.lastPanelPointer || scroll != ctx.lastPanelScroll)
+                ctx.panelInputUntil = now + std::chrono::milliseconds(180);
+            ctx.lastPanelPointer = pointer;
+            ctx.lastPanelScroll = scroll;
+            return now < ctx.panelInputUntil && ui.GetCaptureId().empty();
+        }
+    }
+    ctx.panelInputUntil = {};
+    ctx.lastPanelPointer = {-1.0f, -1.0f};
+    return false;
 }
 
 // Frame routing, computed ONCE per window frame in RenderWindowFrame: which
@@ -7851,6 +7883,18 @@ void EditorApplication::Render()
 
         auto frameResult = RenderWindowFrame(ctx, dev, /*passiveUi=*/false);
 
+        // Include swapchain acquisition and presentation: both can hold up the next UI update.
+        if (frameResult.sceneViewportReady && ctx->scene && !ctx->scene->UsesPresentedSnapshot())
+        {
+            constexpr double kSlowSceneFrameMs = 20.0;
+            constexpr double kPanelRefreshMs = 450.0;
+            const double cost = MsBetween(tBeginFrame0, std::chrono::high_resolution_clock::now());
+            const auto interval = std::chrono::duration<double, std::milli>(
+                cost > kSlowSceneFrameMs ? kPanelRefreshMs : 0.0);
+            ctx->nextSceneRefresh = std::chrono::steady_clock::now() +
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(interval);
+        }
+
         // The hidden main window shows after the first present whose Scene View shows an
         // image, so the user never sees the empty placeholder viewport.
         if (m_PendingWindowShow && ctx == m_Windows[0].get())
@@ -8513,6 +8557,12 @@ EditorApplication::RenderWindowFrameResult EditorApplication::RenderWindowFrame(
     // World delta for the scene/culling record; the game UI's animation clock is now
     // sourced from Time::GetDeltaTime() inside GameUIHost (clamp + replay live there).
     const float worldDelta = static_cast<float>(std::max(0.0, GetDeltaTime()));
+    static const bool prioritizePanels = Platform::EnvironmentSwitchEnabled("GE_EDITOR_PANEL_FRAME_PRIORITY", true);
+    const bool panelActive = prioritizePanels && ctx->ui && PanelInputActive(*ctx);
+    ctx->allowSceneSnapshot = panelActive && !passiveUi && !routing.rg2Game && !IsPlayModeBlockingSceneWrites() &&
+        std::chrono::steady_clock::now() < ctx->nextSceneRefresh &&
+        !(thumbnailCapture && thumbnailCapture->WantsCapture()) &&
+        !(m_DebugServer && m_DebugServer->HasPendingRenderCallbacks(ctx->windowId));
     result.sceneViewportReady = RecordWindowWorldViews(
         ctx, /*bindViewportBackground=*/true, routing, worldDelta, thumbnailCapture,
         useRGFrame ? ctx->RenderGraphStream.Frame.get() : nullptr);

@@ -115,12 +115,11 @@ void TimelinePlaybackSystem::Update(ECS::World& world, float32 deltaTime)
         if (!timelineAsset)
             return;
 
-        Animation::Timeline timeline;
-        std::string loadError;
-        if (!LoadTimelineFromAsset(*timelineAsset, timeline, &loadError))
+        const auto timeline = timelineAsset->GetPlaybackTimeline();
+        if (!timeline)
             return;
 
-        const float32 duration = Animation::GetTimelineDuration(timeline);
+        const float32 duration = Animation::GetTimelineDuration(*timeline);
         const float32 dt = std::max(0.0f, deltaTime) * std::max(0.0f, animator.speedScale);
         const float32 previousTime = state->timeSeconds;
         float32 currentTime = previousTime + dt;
@@ -131,7 +130,7 @@ void TimelinePlaybackSystem::Update(ECS::World& world, float32 deltaTime)
         Animation::TimelineEvaluateOptions options;
         options.Loop = animator.loop;
         const Animation::TimelineEvaluationResult evaluation =
-            Animation::EvaluateTimeline(timeline, previousTime, currentTime, options);
+            Animation::EvaluateTimeline(*timeline, previousTime, currentTime, options);
 
         std::vector<ECS::EntityHandle> subtree;
         CollectEntitiesInSubtree(world, rootEntity, subtree);

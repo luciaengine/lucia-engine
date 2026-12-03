@@ -701,7 +701,8 @@ uint32_t RenderServices::ScheduleWorldBucketerCommon()
         // A view with no active layer (asleep, or on no layer) gets no slice: the
         // culling loop skips it too, and its pipeline declares only its clear and
         // sky. A cull-less slice would still scatter every instance of its world.
-        if (view.ActiveRenderLayerMask() == Rendering::RenderLayerMask::None())
+        if (!m_ViewRegistry.FindCameraData(view.cameraId) ||
+            view.ActiveRenderLayerMask() == Rendering::RenderLayerMask::None())
             continue;
 
         // A mirror shares culling with the main views. Its own world pass schedules the color
