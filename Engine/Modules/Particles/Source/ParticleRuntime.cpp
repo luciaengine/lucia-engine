@@ -835,7 +835,7 @@ void ParticleRuntime::Compact()
     std::fill_n(m_Flags.begin(), previousCount, uint8{0});
 }
 
-uint32 ParticleRuntime::EmissionCount(float dt)
+uint32 ParticleRuntime::EmissionCount(float dt, float fraction)
 {
     const double begin = m_EmissionAge;
     const double end = m_EmissionAge + dt;
@@ -859,7 +859,7 @@ uint32 ParticleRuntime::EmissionCount(float dt)
         context.Seed = m_Seed;
         context.ProcessorId = processor.Id;
         context.EmitterSpeed = m_Frame.Velocity.Length();
-        m_SpawnAccumulator += processor.Descriptor->Emit(context);
+        m_SpawnAccumulator += processor.Descriptor->Emit(context) * fraction;
     }
     const auto count = static_cast<uint32>(
         std::min(static_cast<double>(kMaxParticlesPerEmitter), std::floor(m_SpawnAccumulator + 1e-6)));
@@ -886,7 +886,7 @@ void ParticleRuntime::Spawn(const ParticleSimulationInput& input, float dt)
         std::fill(m_EmissionState.begin(), m_EmissionState.end(), 0.0);
         return;
     }
-    const uint32 wanted = EmissionCount(dt);
+    const uint32 wanted = EmissionCount(dt, std::clamp(input.EmissionFraction, 0.0f, 1.0f));
     m_EmissionAge += dt;
     const uint32 room = limit - std::min(limit, m_Channels.Count());
     const uint32 count = std::min(wanted, room);

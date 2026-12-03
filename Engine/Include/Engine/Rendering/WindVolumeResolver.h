@@ -41,10 +41,11 @@ struct alignas(16) WeatherWindGPU
 {
     // x=volume count, y=water drop size, z=ripple speed, w=reserved.
     float32 Count[4]{0.0f, 1.0f, 1.0f, 0.0f};
+    Mathematics::Vector4 Climate{}; // rain, surface wetness, snow, manager present
     WeatherWindVolumeGPU Volumes[kMaxWeatherWindVolumes]{};
 };
 static_assert(sizeof(WeatherWindVolumeGPU) == 112);
-static_assert(sizeof(WeatherWindGPU) == 3600);
+static_assert(sizeof(WeatherWindGPU) == 3616);
 
 class WindVolumeResolver
 {

@@ -6,4 +6,6 @@ The pipeline uses the current ForwardPlus graph, a planar capture/composite afte
 
 The camera uses fixed exposure 0.002 for the scene's physical lighting. Camera lens rain stays off. The ground material controls the puddle mask and ripple normals; PlanarReflection controls capture resolution and roughness acceptance.
 
+Select **Weather Manager** and change **Condition** to try the weather transitions. Rain feeds the courtyard streaks and puddles. Snow and hail drive separate particle stacks over the courtyard. Switch to Clear to stop precipitation and watch the ground dry.
+
 To check directional shadows on Metal 4, open a copy of the courtyard fixture in an isolated SDR editor with the Scene view active. Set `GE_EDITOR_DEBUG_PORT` to its port and run `node Tests/EditorHarness/planar-rain/check-shadow-rotation.mjs <editor-pid>`. The check rotates the camera, tests the sunlit brick in every presented frame, and restores the camera pose. It prints the raw capture directory for inspection.
