@@ -14,6 +14,7 @@
 #include "AssetCore/PathNormalization.h"
 #include "Core/CpuProfiler.h"
 #include "Logger/Logger.h"
+#include "Types/FlatSet.h"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -2300,7 +2301,7 @@ void AssetManager::CheckForReloads()
 
     // A parent can be unloaded. Match changed paths against the chains of resident children
     // on the main thread, before the normal reload and notification path.
-    std::unordered_set<std::filesystem::path> changedMaterials;
+    FlatSet<std::string> changedMaterials;
     for (const GUID& guid : toReload)
     {
         AssetMetadata meta;
@@ -2309,10 +2310,10 @@ void AssetManager::CheckForReloads()
             std::error_code ec;
             const auto path = std::filesystem::weakly_canonical(meta.Path, ec);
             if (!ec)
-                changedMaterials.insert(path);
+                changedMaterials.Insert(AssetPaths::NormalizeForRegistryKey(path));
         }
     }
-    if (!changedMaterials.empty())
+    if (!changedMaterials.Empty())
     {
         std::shared_lock lock(m_LoadedAssetsMutex);
         for (const auto& [guid, entry] : m_LoadedAssets)
@@ -2321,7 +2322,7 @@ void AssetManager::CheckForReloads()
             if (!material)
                 continue;
             const auto& chain = material->GetParentChain();
-            if (std::ranges::any_of(chain, [&](const auto& parent) { return changedMaterials.contains(parent); }))
+            if (std::ranges::any_of(chain, [&](const auto& parent) { return changedMaterials.Contains(AssetPaths::NormalizeForRegistryKey(parent)); }))
                 toReload.push_back(guid);
         }
     }
