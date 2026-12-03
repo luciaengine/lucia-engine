@@ -3531,3 +3531,7 @@ button.inspector-button.inspector-new-material-button,
 	background-image-tint: #FFFFFF;
 	background-image-saturation: 1;
 }
+
+.inspector-tag-default-icon {
+	background-image: url("editor:Icons/SettingsTags.svg");
+}

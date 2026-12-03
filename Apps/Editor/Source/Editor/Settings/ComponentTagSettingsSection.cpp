@@ -70,6 +70,7 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
 
         auto icon = std::make_unique<AssetField>();
         icon->AddClass("settings-row-field");
+        icon->AddClass("component-tag-icon-field");
         icon->SetEmptyText("Choose icon…");
         if (m_EditorContext)
             icon->SetThumbnailProvider(m_EditorContext->Thumbnails);
