@@ -365,6 +365,13 @@ std::string GetInputForPort(CompileContext& ctx, const SgGraphNode& node, const 
 
     if (!vertexStage)
     {
+        if (node.TypeId == "MeshFieldCoordinates")
+        {
+            if (port.Name == "meshPosition")
+                return "sIn.meshFieldPosition";
+            if (port.Name == "meshNormal")
+                return "sIn.meshFieldNormal";
+        }
         if (const std::string surfaceDefault = DefaultSurfacePortExpression(port); !surfaceDefault.empty())
             return surfaceDefault;
     }

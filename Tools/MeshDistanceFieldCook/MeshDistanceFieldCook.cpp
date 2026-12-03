@@ -2,8 +2,9 @@
 #include "Assets/ModelAsset.h"
 #include "SceneBvh/ThreadedBvhBuilder.h"
 
+#include "Types/ParseNumber.h"
+
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -195,11 +196,10 @@ void CookField(const Mesh& mesh, uint32 resolution, const std::filesystem::path&
 
 uint32 ReadNumber(std::string_view text)
 {
-    uint32 value = 0;
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (result.ec != std::errc{} || result.ptr != text.data() + text.size())
+    const auto value = ParseUnsigned(text);
+    if (!value || *value > std::numeric_limits<uint32>::max())
         throw std::runtime_error("Mesh index and resolution must be unsigned integers.");
-    return value;
+    return static_cast<uint32>(*value);
 }
 }
 

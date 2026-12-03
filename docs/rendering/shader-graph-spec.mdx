@@ -682,7 +682,7 @@ A mesh field stores the signed distance to one closed triangle mesh. Distances a
 
 Build the `MeshDistanceFieldCook` target with `BUILD_TOOLS=ON`. Give the cooker a model, a zero-based submesh index, a resolution from 8 to 64 and a new KTX2 path. For example, `MeshDistanceFieldCook Wedge.gltf 0 32 WedgeField.ktx2` builds a 32 × 32 × 32 field. The cooker prints the local origin, width and sample spacing. Choose a spacing smaller than the thinnest feature you want to measure.
 
-Bind the texture to a material slot with linear filtering. Add **Mesh Field Coordinates**, enter the printed origin and width, and connect **Coordinates** to the sampling nodes. Use the same width on each node. Connect **Normal** to the occlusion and thickness nodes. These positions and normals come from the source mesh before deformation. Measurements are in mesh-local metres. Nonuniform instance scaling changes the rendered world thickness.
+Bind the texture to a material slot with linear filtering. Add **Mesh Field Coordinates**, enter the printed origin and width, and connect **Coordinates** to the sampling nodes. Use the same width on each node. Connect **Normal** to the occlusion and thickness nodes. These positions and normals come from the source mesh before deformation. Measurements are in mesh-local meters. Nonuniform instance scaling changes the rendered world thickness.
 
 | Node | Output |
 | --- | --- |
