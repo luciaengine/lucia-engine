@@ -223,12 +223,9 @@ class MetalCommandList : public CommandList
     std::vector<MTL::Resource*> m_ScratchReadResidents;
     std::vector<MTL::Resource*> m_ScratchWriteResidents;
 
-    // Residency-set path (MetalDevice::UsesResidencySet): the BDA compute->draw
-    // hazard is ordered with the device fence instead of useResources tracking.
-    // A compute encoder signals the fence at end; the next render/compute
-    // encoder waits before reading. True once a compute has signalled in the
-    // current command buffer (the fence orders within a CB only); reset in
-    // Begin() so a fresh CB does not wait on a stale signal.
+    // Residency-set path: Metal does not track device-address access, so compute and blit encoders
+    // signal the device fence at end and later encoders wait on it. True once an encoder signalled
+    // in this command buffer, because the fence orders work within one command buffer only.
     bool m_GpuDrivenFenceSignaled = false;
 
     MetalIndirectCountEncoder m_IndirectCount;
