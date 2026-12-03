@@ -259,8 +259,21 @@ void SettingsPanel::ConfirmComponentTagNameEdit(std::string from, std::string to
     const auto epoch = world->GetEntityHandleEpoch();
     const auto prompt = deleting ? "Delete " + from + " from this project?"
                                  : "Rename " + from + " to " + to + " in this project?";
-    const auto message = prompt + "\n" +
-        std::to_string(files.size()) + " saved scene or prefab files will change.";
+    auto message = prompt + "\n" + std::to_string(files.size()) + " saved scene or prefab files will change.";
+    if (deleting)
+    {
+        constexpr size_t previewLimit = 4;
+        for (const auto& file : std::span(files).first(std::min(files.size(), previewLimit)))
+        {
+            auto name = file.Path.filename().string();
+            constexpr size_t maxNameLength = 100;
+            if (name.size() > maxNameLength)
+                name = name.substr(0, maxNameLength) + "...";
+            message += "\n" + name;
+        }
+        if (files.size() > previewLimit)
+            message += "\n" + std::to_string(files.size() - previewLimit) + " more files";
+    }
     modal->SetOnConfirm([handle, modal, project, assets, worldId, epoch, action, from = std::move(from),
                          to = std::move(to), files = std::move(files)] {
         if (!handle.Get())
