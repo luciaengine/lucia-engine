@@ -5,3 +5,5 @@ Open this project in the editor, open `Assets/Scenes/PlanarPuddles.scene`, and c
 The pipeline uses the current ForwardPlus graph, a planar capture/composite after opaque rendering, and procedural rain after temporal AA. RainBackground copies the scene into the rain target every frame before additive rain draws; loading an uninitialized or previous-frame target accumulates invalid streaks and loses the scene.
 
 The camera uses fixed exposure 0.002 for the scene's physical lighting. Camera lens rain stays off. The ground material controls the puddle mask and ripple normals; PlanarReflection controls capture resolution and roughness acceptance.
+
+To check directional shadows on Metal 4, open a copy of the courtyard fixture in an isolated SDR editor with the Scene view active. Set `GE_EDITOR_DEBUG_PORT` to its port and run `node Tests/EditorHarness/planar-rain/check-shadow-rotation.mjs <editor-pid>`. The check rotates the camera, tests the sunlit brick in every presented frame, and restores the camera pose. It prints the raw capture directory for inspection.
