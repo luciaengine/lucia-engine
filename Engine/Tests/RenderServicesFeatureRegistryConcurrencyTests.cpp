@@ -48,9 +48,8 @@ struct CountedFeature final : IRenderFeature
         // exactly one feature construction — a constructor that returns
         // immediately makes the window too narrow to sample reliably. Real
         // feature constructors do more work than this spin.
-        for (volatile int i = 0; i < 2000; ++i)
-        {
-        }
+        for (int i = 0; i < 2000; ++i)
+            std::atomic_signal_fence(std::memory_order_seq_cst);
     }
 
     ~CountedFeature() override { Destroyed().fetch_add(1, std::memory_order_relaxed); }
