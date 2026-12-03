@@ -210,6 +210,7 @@ void OpenHierarchyTagPicker(UIElement& source, ECS::World& world, std::vector<EC
     };
     auto dialog = std::make_unique<SearchDialog>();
     auto* picker = dialog.get();
+    picker->AddClass("gameplay-tag-picker");
     picker->SetProvider(provider.get());
     picker->SetOnResult([root, picker, provider, anchor = UIElement::MakeWeakRef(&source), choose](const SearchResultItem& item) {
         root->PostSafeAction([root, picker, anchor, choose, name = item.Label, remove = item.UserData.has_value()] {

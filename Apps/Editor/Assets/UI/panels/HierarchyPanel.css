@@ -141,9 +141,9 @@
 
 .hierarchy-gameplay-tags .gameplay-tag-pill {
 	color: var(--hierarchy_row_name_color, var(--ui_color_text_dim));
-	height: 14px;
+	height: 16px;
 	padding: 0 8px;
-	line-height: 14px;
+	line-height: 16px;
 }
 
 .tree-item:hover .gameplay-tag-pill {
