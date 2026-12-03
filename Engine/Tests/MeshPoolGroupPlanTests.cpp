@@ -358,12 +358,16 @@ TEST_F(StaticMeshletPoolTest, OnlyMatchingCookedTrianglesUseTheSeparateMeshletGr
     const auto cooked = RegisterMesh(1, mesh);
     std::swap(mesh.Indices[0], mesh.Indices[1]);
     const auto changed = RegisterMesh(2, mesh);
+    std::swap(mesh.Indices[0], mesh.Indices[1]);
+    mesh.Vertices[0].Position[0] = 2.0f;
+    const auto moved = RegisterMesh(3, mesh);
     MeshPoolGroupPlan plan;
     plan.Refresh(m_Registry, MeshTableCount());
     EXPECT_NE(plan.GroupOf(indexed), MeshPoolGroupPlan::kAbsentGroup);
     EXPECT_NE(plan.GroupOf(cooked), MeshPoolGroupPlan::kAbsentGroup);
     EXPECT_NE(plan.GroupOf(cooked), plan.GroupOf(indexed));
     EXPECT_EQ(plan.GroupOf(changed), plan.GroupOf(indexed));
+    EXPECT_EQ(plan.GroupOf(moved), plan.GroupOf(indexed));
 }
 
 TEST_F(MeshPoolGroupPlanTest, PhysicalDomainsSplitPoolsAndGroupsWithoutChangingShaderFlags)

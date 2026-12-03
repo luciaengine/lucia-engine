@@ -147,8 +147,20 @@ bool MeshletsMatchDraw(const GameEngine::Mesh& mesh)
             range.FirstVertex > data.Vertices.size() || range.VertexCount > data.Vertices.size() - range.FirstVertex ||
             range.FirstTriangle > data.Triangles.size() || range.TriangleCount > data.Triangles.size() - range.FirstTriangle)
             return false;
+        for (const auto vertex : std::span(data.Vertices).subspan(range.FirstVertex, range.VertexCount))
+        {
+            if (vertex >= mesh.Vertices.size())
+                return false;
+            const auto& position = mesh.Vertices[vertex].Position;
+            if (!(position[0] >= range.MinBounds.x && position[0] <= range.MaxBounds.x &&
+                  position[1] >= range.MinBounds.y && position[1] <= range.MaxBounds.y &&
+                  position[2] >= range.MinBounds.z && position[2] <= range.MaxBounds.z))
+                return false;
+        }
         for (auto packed : std::span(data.Triangles).subspan(range.FirstTriangle, range.TriangleCount))
         {
+            if (packed > 0x00ffffffu)
+                return false;
             for (unsigned int component = 0; component < 3; ++component, packed >>= 8)
             {
                 const auto local = packed & 255u;

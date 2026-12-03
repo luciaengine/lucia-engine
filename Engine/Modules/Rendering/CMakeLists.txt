@@ -3446,7 +3446,8 @@ if(GTest_FOUND)
         FOLDER "Rendering/Tests")
     add_test(NAME DirectTextureViewSamplingTests COMMAND $<TARGET_FILE:DirectTextureViewSamplingTests>)
 
-    add_executable(DynamicRenderingPipelineFormatsTests Tests/DynamicRenderingPipelineFormatsTests.cpp)
+    add_executable(DynamicRenderingPipelineFormatsTests Tests/DynamicRenderingPipelineFormatsTests.cpp
+        Tests/StaticMeshletForwardTests.cpp)
     target_link_libraries(DynamicRenderingPipelineFormatsTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
     rendering_test_shader_paths(DynamicRenderingPipelineFormatsTests)
     set_target_properties(DynamicRenderingPipelineFormatsTests PROPERTIES
