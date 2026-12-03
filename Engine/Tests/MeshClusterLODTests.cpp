@@ -14,6 +14,7 @@
 #include "ClusterLODTestMesh.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Mathematics/Vector3.h"
+#include "MeshPicking/MeshBvh.h"
 #include "TestTempDir.h"
 #include "Types/Fnv1a.h"
 
@@ -742,12 +743,29 @@ TEST_F(MeshClusterLODAssetTest, CookedMeshletsPartitionEveryResidentAndStreamedU
         ASSERT_NE(mesh.Meshlets, nullptr);
         ASSERT_GT(unit.MeshletCount, 0u);
         ASSERT_EQ(mesh.Meshlets->Ranges.size(), unit.MeshletCount);
+        const MeshPicking::MeshView pickView{
+            reinterpret_cast<const Mathematics::Vector3*>(mesh.Vertices.front().Position),
+            sizeof(Vertex), static_cast<uint32>(mesh.Vertices.size()), mesh.Indices.data(),
+            static_cast<uint32>(mesh.Indices.size())};
+        const auto picking = MeshPicking::MeshBvh::Build(pickView);
         size_t first = 0;
         for (const auto& range : mesh.Meshlets->Ranges)
         {
             ASSERT_GT(range.TriangleCount, 0u);
             ASSERT_LE(range.TriangleCount, config.MeshletTriangles);
             ASSERT_LE(range.VertexCount, config.MeshletVertices);
+            const uint32 triangle = mesh.Meshlets->Triangles.at(range.FirstTriangle);
+            Mathematics::Vector3 center{};
+            for (uint32 corner = 0; corner < 3; ++corner)
+            {
+                const uint32 local = (triangle >> (8u * corner)) & 255u;
+                const auto& p = mesh.Vertices.at(mesh.Meshlets->Vertices.at(range.FirstVertex + local)).Position;
+                center = center + Mathematics::Vector3{p[0], p[1], p[2]} / 3.0f;
+            }
+            MeshPicking::PickHit hit{};
+            ASSERT_TRUE(picking.Raycast(center + Mathematics::Vector3{0, 10, 0}, {0, -1, 0}, hit));
+            EXPECT_EQ(hit.TriangleIndex, first / 3);
+            EXPECT_NEAR(hit.Distance, 10.0f, 0.0001f);
             for (const uint32 packed : std::span(mesh.Meshlets->Triangles).subspan(range.FirstTriangle, range.TriangleCount))
             {
                 for (uint32 corner = 0; corner < 3; ++corner)
