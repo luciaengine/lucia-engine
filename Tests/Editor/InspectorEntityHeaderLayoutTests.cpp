@@ -56,29 +56,35 @@ TEST(InspectorEntityHeaderLayout, HistoryButtonsShareOneRowAndKeepTheHeaderCompa
     EXPECT_LE(headerView->GetLayoutHeight(), kMaximumHeaderHeight);
 }
 
-TEST(InspectorEntityHeaderLayout, TagsFieldStaysClickableInANarrowInspector)
+TEST(InspectorEntityHeaderLayout, TagLabelsShareTheEntityNameInsetInANarrowInspector)
 {
     GameEngine::UIRegistration::RegisterBuiltInControls();
+    auto root = std::make_unique<GameEngine::UIElement>();
+    auto header = std::make_unique<GameEngine::UIElement>();
+    header->AddClass("inspector-header-container");
+    auto icon = std::make_unique<GameEngine::UIElement>();
+    icon->Style().Set(GameEngine::Style::Width, GameEngine::StyleLength::Px(32));
+    header->AddChild(std::move(icon));
+    auto name = std::make_unique<GameEngine::Label>();
+    name->AddClass("inspector-header");
+    auto* nameView = name.get();
+    header->AddChild(std::move(name));
+    root->AddChild(std::move(header));
     const auto layout = InspectorLayoutTesting::ReadEditorFile("Assets/UI/inspectors/EntityHeader/EntityTagsRow.uxml");
-    ASSERT_FALSE(layout.empty());
     std::unique_ptr<GameEngine::UIElement> row;
     ASSERT_TRUE(GameEngine::UIParsing::XMLParser::ParseLayoutFromString(layout, row, "EntityTagsRow.uxml"));
     ASSERT_NE(row, nullptr);
-    auto* button = dynamic_cast<GameEngine::Button*>(row->FindById(GameEngine::HashStringId("inspector-entity-tags-edit")));
-    ASSERT_NE(button, nullptr);
-    auto* label = dynamic_cast<GameEngine::Label*>(row->GetChildren().front().get());
-    ASSERT_NE(label, nullptr);
-    EXPECT_EQ(label->GetText(), "Tags");
-    button->SetText("Damage.Fire State.Stunned Environment.Outdoor");
-
-    auto root = std::make_unique<GameEngine::UIElement>();
+    auto tag = std::make_unique<GameEngine::Label>();
+    tag->AddClass("inspector-entity-tag-label");
+    tag->SetText("Environment.Outdoor");
+    auto* tagView = tag.get();
+    row->AddChild(std::move(tag));
     root->AddChild(std::move(row));
     InspectorLayoutTesting::InspectorLayoutFixture fixture;
     fixture.ViewportW = 260;
-    fixture.ExtraSheets.push_back(GE_UI_MODULE_SOURCE_DIR "/Assets/UI/controls/Button.css");
     if (!fixture.Build(std::move(root)))
         GTEST_SKIP() << fixture.Diagnostic;
-    EXPECT_GT(button->GetLayoutWidth(), 0.0f);
-    EXPECT_GE(button->GetLayoutX(), label->GetLayoutX() + label->GetLayoutWidth());
-    EXPECT_LE(button->GetLayoutX() + button->GetLayoutWidth(), fixture.ViewportW);
+    EXPECT_FLOAT_EQ(nameView->GetLayoutX(), tagView->GetLayoutX());
+    EXPECT_GT(tagView->GetLayoutWidth(), 0.0f);
+    EXPECT_LE(tagView->GetLayoutX() + tagView->GetLayoutWidth(), fixture.ViewportW);
 }
