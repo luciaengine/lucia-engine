@@ -8082,7 +8082,7 @@ void SettingsPanel::CreateCameraSettingsContent()
     // Scene View pick mode: exact entity under the cursor vs model-instance root.
     {
         SettingsToggleConfig config;
-        config.labelText = "Exact Pick Mode (T)";
+        config.labelText = "Exact Pick Mode (Shift+T)";
         config.defaultValue = settings.GetExactPickMode();
 
         config.prefKey.clear();

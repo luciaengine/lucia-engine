@@ -352,6 +352,7 @@ button.scene-tool-btn,
 .translate-tool-icon { background-image: url("editor:Icons/GiszmoTranslate.svg"); background-size: 16px 16px; background-repeat: no-repeat; background-position: center; }
 .rotate-tool-icon    { background-image: url("editor:Icons/GizmoRotate.svg"); background-size: 16px 16px; background-repeat: no-repeat; background-position: center; }
 .scale-tool-icon     { background-image: url("editor:Icons/Giszmo_scale.svg"); background-size: 16px 16px; background-repeat: no-repeat; background-position: center; }
+.universal-tool-icon     { background-image: url("editor:Icons/universal-transform.svg"); background-size: 16px 16px; background-repeat: no-repeat; background-position: center; }
 .ruler-tool-icon     { background-image: url("editor:Icons/Ruler.svg"); background-size: 16px 16px; background-repeat: no-repeat; background-position: center; }
 /* The spline tool's registered button (SceneView/SplineTool/SplineToolStripEntry.cpp) keeps its own
    active color. It outranks the shared active rule `.scene-tool-btn.icon-active` (0,2,0)

@@ -262,6 +262,8 @@ const std::vector<ShortcutCatalogEntry>& GetShortcutCatalog()
         {"Transform Tool", "Translate Mode",     0, 0, kKeyCode_W, 0, false},
         {"Transform Tool", "Rotate Mode",        0, 0, kKeyCode_E, 0, false},
         {"Transform Tool", "Scale Mode",         0, 0, kKeyCode_R, 0, false},
+        {"Transform Tool", "Universal Mode",         0, 0, kKeyCode_T, 0, false},
+        {"Scene View", "Toggle Exact Pick Mode", 0, 0, kKeyCode_T, kModShift, false},
         {"Transform Tool", "Toggle World/Local", 0, 0, kKeyCode_X, 0, false},
 
         // --- Hierarchy Panel (hardcoded) ----------------------------------

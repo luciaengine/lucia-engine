@@ -642,7 +642,7 @@ void SceneViewToolbar::WireControls()
     // cursor), inactive = root pick (select the model-instance root).
     if (auto* btn = AcquireUnwiredButton("PickModeToggle"))
     {
-        btn->SetTooltip("Pick Mode (T) — active: select exact entity; inactive: select model root");
+        btn->SetTooltip("Pick Mode (Shift+T) — active: select exact entity; inactive: select model root");
         UpdatePickModeButtonState();
         btn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
             auto& settings = Editor::SceneViewSettings::Get();

@@ -50,7 +50,8 @@ enum class TransformMode : std::uint8_t
     Select = 0,
     Translate,
     Rotate,
-    Scale
+    Scale,
+    Universal
 };
 
 // Space used for transform axes (world-aligned vs local entity axes).
@@ -128,6 +129,7 @@ class TransformRotateGizmo : public IGizmo
 
     void SetPivot(const Mathematics::Vector3& position);
     void SetRadius(float radius);
+    float GetRadius() const { return m_Radius; }
     void SetOwner(TransformTool* owner) { m_Owner = owner; }
 
     void Render(GizmoRenderContext& context) override;
@@ -195,7 +197,8 @@ class TransformScaleGizmo : public IGizmo
   private:
     const Components::WorldTransform* ResolveHandles(float axisLength, Mathematics::Vector3& origin,
                                                      GizmoAxisDirections& directions,
-                                                     Mathematics::Vector3& lengths) const;
+                                                     Mathematics::Vector3& lengths,
+                                                     const Mathematics::Vector3* cameraPosition = nullptr) const;
 
     bool HandleDecalGuide(const ScenePointerEvent& event, const GizmoHit& hit);
     ECS::EntityHandle m_GuideEntity{};
@@ -426,6 +429,8 @@ class TransformTool : public ISceneTool
     friend class TransformTranslateGizmo;
     friend class TransformRotateGizmo;
     friend class TransformScaleGizmo;
+    float AxisHandleReach(float length, const Mathematics::Vector3& direction,
+                          const Mathematics::Vector3* cameraPosition) const;
 
     // Compute world-space directions for the transform axes X/Y/Z based on the
     // current axis space and target entity, one per axis in outAxisDirs. When no
