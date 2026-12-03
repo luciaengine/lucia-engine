@@ -527,6 +527,9 @@ void RenderServices::CreateFallbackBuffers()
                          sizeof(lightBuffer), "RenderServices.Fallback.LightBuffer", lightBuffer.data());
         registerFallback("ClusterParams", Rendering::BufferUsage::Uniform,
                          sizeof(clusterParams), "RenderServices.Fallback.ClusterParams", clusterParams.data());
+        const Mathematics::Vector4 emptyCapture{};
+        registerFallback("ge_terrainCaptureBounds", Rendering::BufferUsage::Uniform, sizeof(emptyCapture),
+                         "TerrainCapture.EmptyBounds", &emptyCapture);
         registerFallback("ViewParams", Rendering::BufferUsage::Uniform,
                          sizeof(Rendering::ViewParamsUBO), "RenderServices.Fallback.ViewParams", &vp);
         registerFallback("LightUBO", Rendering::BufferUsage::Uniform,

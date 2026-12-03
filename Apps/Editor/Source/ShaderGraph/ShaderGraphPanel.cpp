@@ -1,3 +1,4 @@
+#include "Graph/GraphNode/GraphNodeRegistry.h"
 #include "ShaderGraph/ShaderGraphPanel.h"
 
 #include "Editor/Settings/SettingsStore.h"
@@ -347,8 +348,17 @@ void ShaderGraphPanel::OnModelShown()
 
 void ShaderGraphPanel::OnUpdate(float dt)
 {
-    if (m_Shader && m_Shader->RefreshAssetDependencies())
-        OnModelChanged();
+    if (m_Shader && !NodeDragInProgress() && m_Shader->RefreshAssetDependencies())
+    {
+        auto& model = RootModel();
+        for (auto& node : model.Nodes)
+        {
+            if (node.TypeId.starts_with("Function/") || node.TypeId.starts_with("Collection/"))
+                node.Ports.clear();
+        }
+        GraphNodeRegistry::Get().HydrateGraphModelPorts(model);
+        RefreshGraphViewAfterModelChange();
+    }
     if (m_PreviewHost)
         m_PreviewHost->Update(dt);
     if (m_Shader)

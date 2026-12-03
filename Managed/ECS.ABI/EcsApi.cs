@@ -218,6 +218,25 @@ namespace GameEngine.ECS
             return name.Replace('+', '.');
         }
 
+        /// <summary>Finds a game component field in the same generated layout used by the inspector and scene serializer.</summary>
+        public static bool TryGetField(string name, out ComponentFieldDesc field)
+        {
+            if (ComponentSchemaCatalog.TryGet(RegistrationName(), out var schema) && schema.SizeBytes == Unsafe.SizeOf<T>())
+            {
+                foreach (var candidate in schema.Fields)
+                {
+                    if (candidate.Name == name && candidate.Offset <= schema.SizeBytes &&
+                        candidate.Size <= schema.SizeBytes - candidate.Offset)
+                    {
+                        field = candidate;
+                        return true;
+                    }
+                }
+            }
+            field = default;
+            return false;
+        }
+
         /// <summary>
         /// Sets component value on the entity (adds the component if missing). For an engine component, the
         /// engine keeps its own bytes of every field the mirror does not let a script write (hidden, read-only

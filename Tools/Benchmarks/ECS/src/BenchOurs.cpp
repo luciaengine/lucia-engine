@@ -215,16 +215,31 @@ CaseResult IterateThreeComponents(const BenchConfig& cfg, std::size_t n)
     return r;
 }
 
-CaseResult ComplexSystemsUpdate(const BenchConfig& cfg, std::size_t n)
+enum class MutationMode { Immediate, Reserved, Deferred };
+
+CaseResult ComplexSystemsUpdate(const BenchConfig& cfg, std::size_t n, MutationMode mode = MutationMode::Immediate)
 {
     CaseResult r{"ours", "ComplexSystemsUpdate", n};
     GE::World world(nullptr);
     RegisterAll(world);
+    if (mode == MutationMode::Reserved)
+    {
+        r.Framework = "ours-extra";
+        r.Case = "ComplexSystemsUpdate_Reserved";
+        world.ReserveEntities(n);
+        world.ReserveArchetypeCapacity<Position, Velocity, DataComp, Health>(n);
+        world.ReserveArchetypeCapacity<Position, Velocity, DataComp, Health, Damage>(n);
+    }
+    else if (mode == MutationMode::Deferred)
+    {
+        r.Framework = "ours-extra";
+        r.Case = "ComplexSystemsUpdate_Deferred";
+    }
     auto handles = CreateWorld(world, n, true, true);
     auto qMove = world.Query<GE::Write<Position>, GE::Read<Velocity>>();
     auto qData = world.Query<GE::Write<DataComp>>();
     auto qHealth = world.Query<GE::Write<Health>, GE::Read<Damage>>();
-    const std::size_t churn = n / kChurnDivisor;
+    const std::size_t churn = cfg.ChurnDivisor == 0 ? 0 : n / cfg.ChurnDivisor;
     std::size_t frame = 0;
     for (int run = -cfg.IterateWarmups; run < cfg.IterateRuns; ++run)
     {
@@ -241,15 +256,24 @@ CaseResult ComplexSystemsUpdate(const BenchConfig& cfg, std::size_t n)
             d.thingy++;
             d.dingy += 0.0001f;
         });
-        // Damage churn: rotating 1/16 window adds or removes Damage
+        // Toggle Damage in the next contiguous window.
         for (std::size_t k = 0; k < churn; ++k)
         {
             const auto h = handles[(frame * churn + k) % n];
-            if (world.HasComponent<Damage>(h))
+            if (mode == MutationMode::Deferred)
+            {
+                if (world.HasComponent<Damage>(h))
+                    world.RemoveComponent<Damage>(h);
+                else
+                    world.AddComponent(h, Damage{10});
+            }
+            else if (world.HasComponent<Damage>(h))
                 world.RemoveComponentImmediate<Damage>(h);
             else
                 world.AddComponentImmediate(h, Damage{10});
         }
+        if (mode == MutationMode::Deferred)
+            world.ProcessCommands();
         // HealthSystem
         qHealth.Each([](Health& row, const Damage& d) {
             Health& h = row;
@@ -262,7 +286,10 @@ CaseResult ComplexSystemsUpdate(const BenchConfig& cfg, std::size_t n)
         if (run >= 0)
             r.SamplesMs.push_back(MsBetween(t0, t1));
     }
-    KeepAlive(static_cast<double>(world.GetComponent<Health>(handles[0])->hp));
+    std::uint64_t checksum = 0;
+    for (const auto entity : handles)
+        checksum = checksum * 31 + static_cast<std::uint64_t>(world.GetComponent<Health>(entity)->hp);
+    r.HealthChecksum = checksum;
     r.Finalize();
     return r;
 }
@@ -378,6 +405,13 @@ std::vector<CaseResult> RunOursBenches(const BenchConfig& cfg)
     std::vector<CaseResult> out;
     for (const std::size_t n : cfg.Sizes)
     {
+        if (cfg.ChurnOnly)
+        {
+            out.push_back(ComplexSystemsUpdate(cfg, n));
+            out.push_back(ComplexSystemsUpdate(cfg, n, MutationMode::Reserved));
+            out.push_back(ComplexSystemsUpdate(cfg, n, MutationMode::Deferred));
+            continue;
+        }
         out.push_back(CreateEntities(cfg, n));
         out.push_back(DestroyEntities(cfg, n));
         out.push_back(AddRemoveComponent(cfg, n));

@@ -676,7 +676,7 @@ void MaterialGraphController::SyncPublicVariablesToMaterials(const Graph::Model&
                                                              const std::filesystem::path& path,
                                                              bool syncDisk)
 {
-    if (path.empty())
+    if (path.empty() || path.stem().extension() == ".collection" || path.stem().extension() == ".function")
         return;
     auto* rs = EngineCore::GetInstance().GetRenderServices();
     if (!rs)
