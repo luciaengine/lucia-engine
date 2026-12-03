@@ -314,20 +314,11 @@
 	min-width: 0;
 }
 
-.inspector-entity-tag-pill {
-	max-width: 100%;
-	min-width: 0;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+.inspector-entity-tag-action {
 	cursor: pointer;
-	padding: 1px 8px;
-	border-radius: 10px;
-	font-size: 12px;
-	background-color: var(--ui_color_caption_hover);
 }
 
-.inspector-entity-tag-pill:focus {
+.inspector-entity-tag-action:focus {
 	color: var(--ui_color_accent);
 }
 

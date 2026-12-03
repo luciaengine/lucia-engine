@@ -166,25 +166,29 @@ TEST_F(RenderSortingEditorTests, HierarchyTagsFollowTheDisplayToggleAndComponent
     HierarchyLayerControls controls;
     const auto bind = [&] {
         controls.Present(World, entity, row, 350.0f, {}, &Undo, nullptr);
-        auto* label = FindChildWithClass<Label>(row, "hierarchy-gameplay-tags");
-        return label && row.HasClass("has-gameplay-tags") ? label->GetText() : std::string{};
+        std::vector<std::string> names;
+        if (auto* group = FindChildWithClass<UIElement>(row, "hierarchy-gameplay-tags"))
+            for (const auto& child : group->GetChildren())
+                if (auto* pill = dynamic_cast<Label*>(child.get()); pill && pill->HasClass("gameplay-tag-pill"))
+                    names.push_back(pill->GetText());
+        return names;
     };
-    EXPECT_EQ(bind(), "");
+    EXPECT_TRUE(bind().empty());
     ASSERT_TRUE(controls.HandleCommand(HierarchyCommandIds::kCmdShowTags));
-    EXPECT_EQ(bind(), "Damage.Fire");
+    EXPECT_EQ(bind(), (std::vector<std::string>{"Damage.Fire"}));
     controls.NeedsRefresh(World);
     const auto unrelated = Mesh();
     World.AddComponentImmediate(unrelated, Components::SkinnedMeshRenderer{});
     EXPECT_FALSE(controls.NeedsRefresh(World));
     World.AddComponentImmediate(entity, Components::GameplayTags{"State.Stunned Damage.Ice"});
     EXPECT_FALSE(controls.NeedsRefresh(World));
-    EXPECT_EQ(bind(), "State.Stunned Damage.Ice");
+    EXPECT_EQ(bind(), (std::vector<std::string>{"State.Stunned", "Damage.Ice"}));
     World.RemoveComponentImmediate<Components::GameplayTags>(entity);
     EXPECT_FALSE(controls.NeedsRefresh(World));
-    EXPECT_EQ(bind(), "");
+    EXPECT_TRUE(bind().empty());
     ASSERT_TRUE(controls.HandleCommand(HierarchyCommandIds::kCmdShowTags));
     World.AddComponentImmediate(entity, Components::GameplayTags{"Damage.Fire"});
-    EXPECT_EQ(bind(), "");
+    EXPECT_TRUE(bind().empty());
 }
 
 // The Hierarchy row's sorting layer picker: a pooled row picks for the entity it shows now, by

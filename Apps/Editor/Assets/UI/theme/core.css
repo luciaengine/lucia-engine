@@ -2098,3 +2098,15 @@ button.icon-button:focus-visible,
 .button.icon-button:focus-visible {
 	opacity: 1.0;
 }
+
+.gameplay-tag-pill {
+	max-width: 100%;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	padding: 1px 8px;
+	border-radius: 10px;
+	font-size: 12px;
+	background-color: var(--ui_color_caption_hover);
+}
