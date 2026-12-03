@@ -40,6 +40,8 @@ vec3 SG_TransformNormal(vec3 normal) { return normalize(normal); }
 // @pure
 vec3 SG_RotateByAxis(vec3 vector, vec3 axis, float angle)
 {
+    if (dot(axis, axis) == 0.0)
+        return vector;
     vec3 a = normalize(axis);
     float c = cos(angle);
     float s = sin(angle);

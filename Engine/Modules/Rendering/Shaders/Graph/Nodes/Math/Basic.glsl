@@ -19,7 +19,7 @@ float SG_Multiply(float a, float b) { return a * b; }
 // @sgnode Divide
 // @display "Divide"
 // @pure
-float SG_Divide(float a, float b) { return a / max(b, 0.0001); }
+float SG_Divide(float a, float b) { return a / (b == 0.0 ? 0.0001 : b); }
 
 // @sgnode OneMinus
 // @display "OneMinus"

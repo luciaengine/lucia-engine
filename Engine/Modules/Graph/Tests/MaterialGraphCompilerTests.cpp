@@ -597,6 +597,34 @@ TEST(MaterialGraphCompilerTest, RGB2HSVEmitsHelperFunction)
     EXPECT_NE(result.glslSource.find("SG_RGB2HSV"), std::string::npos);
 }
 
+TEST(MaterialGraphCompilerTest, FadeNodesReadFragmentDepthUntilOverridden)
+{
+    for (const std::string type : {"DistanceFade", "ProximityFade"})
+    {
+        Graph::Model model{};
+        model.KindId.assign(Graph::kKindIdMaterial);
+        Graph::Node fade{};
+        fade.Id = "fade";
+        fade.TypeId = type;
+        fade.Ports = {{"linearDepth", Graph::PortDirection::In, "float", "Depth"},
+                      {"out", Graph::PortDirection::Out, "float", "Out"}};
+        Graph::Node output{};
+        output.Id = "output";
+        output.TypeId = "SurfaceOutput";
+        output.Ports = {{"Metallic", Graph::PortDirection::In, "float", "Metallic"}};
+        model.Nodes = {fade, output};
+        model.Links.push_back({"link", "fade", "out", "output", "Metallic"});
+
+        auto compiled = MaterialGraphCompiler::Compile(model);
+        ASSERT_TRUE(compiled.success) << type;
+        EXPECT_NE(compiled.glslSource.find(", sIn.linearDepth)"), std::string::npos) << type;
+        model.Nodes.front().Parameters["linearDepth"] = "23.5";
+        compiled = MaterialGraphCompiler::Compile(model);
+        ASSERT_TRUE(compiled.success) << type;
+        EXPECT_NE(compiled.glslSource.find(", 23.5)"), std::string::npos) << type;
+    }
+}
+
 TEST(MaterialGraphCompilerTest, TriplanarTextureEmitsHelperFunction)
 {
     Graph::Model model{};
@@ -620,12 +648,16 @@ TEST(MaterialGraphCompilerTest, TriplanarTextureEmitsHelperFunction)
                    {"Emissive", Graph::PortDirection::In, "float3", "Emissive"},
                    {"Normal", Graph::PortDirection::In, "float3", "Normal (TS)"}};
 
+    triplanar.Parameters["scale"] = "0.0";
+    triplanar.Parameters["sharpness"] = "0.0";
     model.Nodes = {triplanar, output};
     model.Links.push_back({"link_0", "node_triplanar", "color", "node_output", "BaseColor"});
 
     const auto result = MaterialGraphCompiler::Compile(model);
     ASSERT_TRUE(result.success);
     EXPECT_NE(result.glslSource.find("SG_TriplanarSample"), std::string::npos);
+    EXPECT_NE(result.glslSource.find("SG_TriplanarWeights(normalize(sIn.normalWS), 0.0)"), std::string::npos);
+    EXPECT_NE(result.glslSource.find("_weights, 0.0,"), std::string::npos);
 }
 
 TEST(MaterialGraphCompilerTest, RotateByAxisEmitsHelperFunction)
