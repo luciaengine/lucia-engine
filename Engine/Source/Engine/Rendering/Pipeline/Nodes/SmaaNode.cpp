@@ -26,34 +26,12 @@ ComputePipelineId LoadComputePkg(IDevice& device, const char* pkgPath, const cha
                                  std::unique_ptr<ShaderMeta>& outMeta,
                                  DescriptorSetLayoutDesc& outSet0)
 {
-    ShaderPackage pkg{};
-    std::string loadErr;
-    if (!LoadShaderPkg(pkgPath, device.PreferredShaderSource(), pkg, &loadErr))
-    {
-        LOG_WARNING("SmaaNode: failed to load {}: {}", pkgPath, loadErr);
-        return {};
-    }
-    auto itCs = pkg.stageBytes.find("cs");
-    if (itCs == pkg.stageBytes.end() || itCs->second.empty())
-    {
-        LOG_WARNING("SmaaNode: {} missing cs stage", pkgPath);
-        return {};
-    }
-    outMeta = std::make_unique<ShaderMeta>(std::move(pkg.meta));
-    ComputePipelineDesc cd{};
-    cd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(itCs->second));
-    cd.DebugName = debugName;
-    outSet0 = DescriptorSetLayoutDesc{};
-    auto patchLayout = [&outSet0](uint32_t setIndex, DescriptorSetLayoutDesc& dsl)
-    {
-        if (setIndex == 0)
-            outSet0 = dsl;
-    };
-    std::string err;
-    MaterialHelper::ApplyShaderMetaToComputeDesc(device, *outMeta, cd,
-                                                 MaterialBuilder::MergeMode::Auto, {true, 128},
-                                                 patchLayout, &err);
-    return device.InternComputePipeline(std::move(cd));
+    std::string error;
+    const ComputePipelineId id =
+        MaterialHelper::InternComputePackage(device, pkgPath, debugName, outMeta, outSet0, &error);
+    if (!id.IsValid())
+        LOG_WARNING("SmaaNode: {}", error);
+    return id;
 }
 } // namespace
 

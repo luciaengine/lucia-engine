@@ -74,6 +74,11 @@ class ExposureReadbackFeature : public IRenderFeature
     bool TryResolveAdaptedExposure(Rendering::ViewId viewId, float& outLinearScale,
                                    uint64_t* outFrameIndex = nullptr);
 
+    // Newest pre-exposure P the view's scene colour was stored at (ResolvePreExposure). False until
+    // the first copy lands; latches the last value between arrivals. Like the adapted scale, it is
+    // some frames older than the frame the caller declares.
+    bool TryResolvePreExposure(Rendering::ViewId viewId, float& outPreExposure);
+
   private:
     struct SlotTag
     {
@@ -87,8 +92,13 @@ class ExposureReadbackFeature : public IRenderFeature
         float LastScale = 0.0f;
         uint64_t LastFrameIndex = 0;
         bool HasScale = false;
+        float LastPreExposure = 1.0f;
+        bool HasPreExposure = false;
         bool Enabled = false;
     };
+
+    // Latches the newest copy of the view's ring into @p view.
+    void Poll(Rendering::ViewId viewId, ViewState& view);
 
     Rendering::IDevice* m_Device = nullptr;
     Rendering::RenderGraph::PerViewReadbackRings<SlotTag> m_Rings;

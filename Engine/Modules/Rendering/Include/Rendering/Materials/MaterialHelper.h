@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include <string>
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
@@ -60,6 +61,14 @@ public:
                 device, meta, inOutDesc, mergeMode, policy, patchLayout, outError);
         }
 
+        // Interns the compute pipeline of the staged shader package @p pkgPath ("cs" stage) and
+        // returns its reflection and set-0 layout. An invalid id, with @p outError set, when the
+        // package is not staged yet or has no compute stage: the caller retries on a later frame.
+        static ComputePipelineId InternComputePackage(IDevice& device, const char* pkgPath,
+                                                      const char* debugName,
+                                                      std::unique_ptr<ShaderMeta>& outMeta,
+                                                      DescriptorSetLayoutDesc& outSet0,
+                                                      std::string* outError = nullptr);
 };
 
 }} // namespace

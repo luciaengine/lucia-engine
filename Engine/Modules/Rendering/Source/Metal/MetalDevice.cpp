@@ -9,6 +9,7 @@
 #include "MetalLayerBridge.h"
 #include "MetalQueryPool.h"
 #include "MetalSwapchain.h"
+#include "MetalTemporalUpscaler.h"
 #include "Metal4/Metal4CommandList.h"
 #include "Metal4/Metal4Context.h"
 #include "Metal4/Metal4Support.h"
@@ -1344,6 +1345,16 @@ void MetalDevice::DeclareIndirectArgumentReads(MTL::ComputeCommandEncoder* encod
     }
     encoder->useResources(reinterpret_cast<const MTL::Resource* const*>(m_IndirectArgumentBuffers.data()),
                           m_IndirectArgumentBuffers.size(), MTL::ResourceUsageRead);
+}
+
+std::unique_ptr<ITemporalUpscaler> MetalDevice::CreateTemporalUpscaler(const TemporalUpscalerDesc& desc)
+{
+    // MetalFX orders its encoders by Metal's hazard tracking, which only the Metal 3 path uses.
+    if (UsesMetal4() || Platform::EnvironmentSwitchEnabled("GE_METAL_DISABLE_METALFX", false))
+    {
+        return nullptr;
+    }
+    return MetalTemporalUpscaler::Create(*this, desc);
 }
 
 IAccelerationStructureBackend* MetalDevice::GetAccelerationStructureBackend()

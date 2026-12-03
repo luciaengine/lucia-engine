@@ -1,0 +1,9 @@
+[prefab name="Network marker" version=1]
+[entity id="root"]
+Name.value = "Network marker"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [guid="50b1aab8-1399-40c8-87ee-d76242e30443" path="Materials/RouteMarker.material"]
+MeshRenderer.renderLayers = [0]
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)

@@ -927,6 +927,20 @@ ResolvedPassResources RenderServices::BuildPassResourcesRG(
                    m_Textures->GetSampler(Rendering::SamplerPreset::LinearClamp));
     }
 
+    const auto* pipeline = m_FrameOrchestrator.PipelineInstanceForFrame(frame);
+    const auto* publications = pipeline ? pipeline->FrameResourcesFor(&frame) : nullptr;
+    for (const char* name : {"ge_terrainCaptureColor", "ge_terrainCaptureNormal"})
+    {
+        TextureHandle texture = m_Textures->GetDefaultBlackTexture();
+        if (publications)
+        {
+            const auto found = publications->Textures.find({viewId, name});
+            if (found != publications->Textures.end() && found->second.IsValid())
+                texture = frame.PhysicalTexture(found->second);
+        }
+        addTexture(HashStringId(name), texture, m_Textures->GetSampler(Rendering::SamplerPreset::LinearClamp));
+    }
+
     // ge_gtao: the screen-space GTAO result (rgb world bent normal, a visibility). Bound
     // only on GTAO-keyword passes (set when an AO volume is active for the view), so
     // non-AO variants never declare or expect binding 27. The fallback is the (0,0,0,1)
@@ -2749,7 +2763,7 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
     std::span<const Rendering::RenderGraph::RGTexture> sampledTextures,
     const char* passName,
     std::span<const ForwardBufferReadRG> sampledBuffers,
-    Rendering::RenderGraph::RGDepthAccess depthAccess, bool* allCommandsSubmitted)
+    Rendering::RenderGraph::RGDepthAccess depthAccess, bool* allCommandsSubmitted, const CameraData* captureCamera)
 {
     if (allCommandsSubmitted)
         *allCommandsSubmitted = false;
@@ -2808,14 +2822,14 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
             viewportH = d.Height;
         }
     }
-    const ViewLetterbox letterbox = m_ViewRegistry.GetViewLetterbox(viewId);
-    const bool flipViewportY = m_ViewRegistry.GetViewWorldPassFlipY(viewId);
+    const ViewLetterbox letterbox = captureCamera ? ViewLetterbox{} : m_ViewRegistry.GetViewLetterbox(viewId);
+    const bool flipViewportY = !captureCamera && m_ViewRegistry.GetViewWorldPassFlipY(viewId);
 
     // Raster domain: contributor draws land in the same jittered raster as the
     // world pass (no-op when TAA is off).
     auto cam = frame.AllocUpload<CameraData>();
     if (cam.Valid())
-        *cam.Ptr = m_ViewRegistry.ResolveJitteredCameraData(viewId, frame.FrameIndex(),
+        *cam.Ptr = captureCamera ? *captureCamera : m_ViewRegistry.ResolveJitteredCameraData(viewId, frame.FrameIndex(),
                                                             viewportW, viewportH);
 
     ResolvedPassResources resources =

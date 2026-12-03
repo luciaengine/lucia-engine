@@ -20,6 +20,11 @@ add_executable(ECSBenchCompare EXCLUDE_FROM_ALL
 set_target_properties(ECSBenchCompare PROPERTIES UNITY_BUILD OFF)
 
 target_compile_features(ECSBenchCompare PUBLIC cxx_std_20)
+option(GE_ECS_BENCH_WIDE_DATA "Use a 128-byte data component in ECSBenchCompare" OFF)
+target_compile_definitions(ECSBenchCompare PRIVATE
+    GE_BENCH_CONFIG="$<CONFIG>"
+    GE_ECS_BENCH_WIDE_DATA=$<BOOL:${GE_ECS_BENCH_WIDE_DATA}>
+)
 
 target_include_directories(ECSBenchCompare PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src

@@ -494,6 +494,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/DeformationMotionViewClassifier.cpp
 	Source/Engine/Rendering/Pipeline/RenderPipeline.cpp
 	Source/Engine/Rendering/Pipeline/DepthUpsamplePass.cpp
+	Source/Engine/Rendering/Pipeline/DeviceTemporalUpscale.cpp
 	Source/Engine/Rendering/Pipeline/PipelineEnumTables.cpp
 	Source/Engine/Rendering/Pipeline/ExpressionEvaluator.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/WorldRenderNode.cpp
@@ -3027,6 +3028,7 @@ endif()
 
 			    add_executable(RenderPipelineDeclareTests
 			        Tests/RenderPipelineDeclareTests.cpp
+			        Tests/DeviceTemporalUpscaleTests.cpp
 			        Tests/StagingViewPoolTests.cpp
 			        # Which depth the auto-exposure meter reads, and the ocean step's post-ocean resolve.
 			        Tests/MeteringDepthDeclareTests.cpp
