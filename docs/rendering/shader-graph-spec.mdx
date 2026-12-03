@@ -366,7 +366,7 @@ The compiler fills in a `SurfaceOutput` struct and returns it from `EvaluateSurf
 
 **Make Surface** exposes the same fields as **Surface Output**. Connect its **Surface** output to **Blend Surfaces** to interpolate two materials by weight. **Height Layer Surfaces** takes a bottom surface, a top surface and coverage. Coverage of zero keeps the bottom material and coverage of one keeps the top. Connect a normalized height to increase coverage above height 0.5 and decrease it below 0.5. Contrast controls the strength of the height adjustment. Leaving height disconnected gives an ordinary coverage blend.
 
-Connect a layer to the **Surface** input of **Surface Output**. Individual fields on the output override that layer. For example, connect shared rain intensity to **Clear Coat** to wet both the rock and the moss. Open the project in `Examples/WetMossRock` for the authored mesh, graph and reference shader.
+Connect a layer to the **Surface** input of **Surface Output**. Individual fields on the output override that layer. For example, connect shared rain intensity to **Clear Coat** to wet both the rock and the moss. Open the project in `Examples/WetMossRock` and load `Scenes/GraniteOutcrop.scene`. In `Collections/Weather.collection.glsl`, set the default for `RainIntensity` to 0 for dry granite or 1 for a wet coat. To export the example, add the scene to **Settings → Build → Global scenes**.
 
 | Lobe | Graph inputs |
 |---|---|
@@ -686,6 +686,24 @@ The variant key gets `HAS_TANGENT` set because the surface stack reads `WorldNor
 
 :::
 
+## Mesh distance fields
+
+A mesh field stores the signed distance to one closed triangle mesh. Distances are negative inside the mesh and positive outside. The field follows the mesh in its authored local coordinates. Other instances and nearby geometry do not contribute to the samples.
+
+Build the `MeshDistanceFieldCook` target with `BUILD_TOOLS=ON`. Give the cooker a model, a zero-based submesh index, a resolution from 8 to 64 and a new KTX2 path. For example, `MeshDistanceFieldCook Wedge.gltf 0 32 WedgeField.ktx2` builds a 32 × 32 × 32 field. The cooker prints the local origin, width and sample spacing. Choose a spacing smaller than the thinnest feature you want to measure.
+
+Bind the texture to a material slot with linear filtering. Add **Mesh Field Coordinates**, enter the printed origin and width, and connect **Coordinates** to the sampling nodes. Use the same width on each node. Connect **Normal** to the occlusion and thickness nodes. These positions and normals come from the source mesh before deformation. Measurements are in mesh-local meters. Nonuniform instance scaling changes the rendered world thickness.
+
+| Node | Output |
+| --- | --- |
+| Mesh Distance Field | Signed distance, outward unit gradient and validity. A flat gradient uses local +Z. |
+| Mesh Distance Field Occlusion | Visibility along the local outward normal. One is unoccluded. |
+| Mesh Distance Field Thickness | Distance along the inward normal to the first exit, capped by the trace distance. A failed exit search returns zero. |
+
+Outside the cube, a missing field slot, or a mesh layout that uses the coordinate interpolators for particles or UV6/UV7, produces invalid coordinates or an invalid field. The neutral results are distance 1,000,000, gradient +Z, validity zero, visibility one and thickness zero. An explicitly connected position can sample any point in the cube.
+
+The linear texture stores XY slices side by side. A 32-sample field uses 128 KiB for the base level. A distance lookup reads two slices. Its gradient takes up to six additional distance lookups, and either trace takes up to 32 distance lookups. The example in `Tests/EditorHarness/mesh-field` uses thickness to shade a wax wedge.
+
 ## Material functions
 
 Choose **Create → Material Function** in the Assets browser. In the graph, give each Function Input and Function Output a unique name and choose its scalar or vector width. Connect the nodes that compute each output and save. Other graphs list the asset in **Material Functions**, with a pin for each named input and output. Functions can call other functions. A recursive call produces a compiler diagnostic.
@@ -718,21 +736,3 @@ bool updated = weather.SetScalar("Rain", 0.8f);
 
 ::::
 :::::
-
-## Mesh distance fields
-
-A mesh field stores the signed distance to one closed triangle mesh. Distances are negative inside the mesh and positive outside. The field follows the mesh in its authored local coordinates. Other instances and nearby geometry do not contribute to the samples.
-
-Build the `MeshDistanceFieldCook` target with `BUILD_TOOLS=ON`. Give the cooker a model, a zero-based submesh index, a resolution from 8 to 64 and a new KTX2 path. For example, `MeshDistanceFieldCook Wedge.gltf 0 32 WedgeField.ktx2` builds a 32 × 32 × 32 field. The cooker prints the local origin, width and sample spacing. Choose a spacing smaller than the thinnest feature you want to measure.
-
-Bind the texture to a material slot with linear filtering. Add **Mesh Field Coordinates**, enter the printed origin and width, and connect **Coordinates** to the sampling nodes. Use the same width on each node. Connect **Normal** to the occlusion and thickness nodes. These positions and normals come from the source mesh before deformation. Measurements are in mesh-local meters. Nonuniform instance scaling changes the rendered world thickness.
-
-| Node | Output |
-| --- | --- |
-| Mesh Distance Field | Signed distance, outward unit gradient and validity. A flat gradient uses local +Z. |
-| Mesh Distance Field Occlusion | Visibility along the local outward normal. One is unoccluded. |
-| Mesh Distance Field Thickness | Distance along the inward normal to the first exit, capped by the trace distance. A failed exit search returns zero. |
-
-Outside the cube, a missing field slot, or a mesh layout that uses the coordinate interpolators for particles or UV6/UV7, produces invalid coordinates or an invalid field. The neutral results are distance 1,000,000, gradient +Z, validity zero, visibility one and thickness zero. An explicitly connected position can sample any point in the cube.
-
-The linear texture stores XY slices side by side. A 32-sample field uses 128 KiB for the base level. A distance lookup reads two slices. Its gradient takes up to six additional distance lookups, and either trace takes up to 32 distance lookups. The example in `Tests/EditorHarness/mesh-field` uses thickness to shade a wax wedge.
