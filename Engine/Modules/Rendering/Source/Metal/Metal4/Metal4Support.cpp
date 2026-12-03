@@ -53,6 +53,30 @@ MTL::Stages StagesForState(ResourceState state)
     }
 }
 
+bool StateWrites(ResourceState state)
+{
+    switch (state)
+    {
+    case ResourceState::Common:
+    case ResourceState::UnorderedAccess:
+    case ResourceState::RenderTarget:
+    case ResourceState::DepthWrite:
+    case ResourceState::CopyDest:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool AccessWrites(uint64_t accessMask, ResourceState state)
+{
+    constexpr uint64_t kWriteAccess = static_cast<uint64_t>(ResourceAccessMask::ColorAttachmentWrite) |
+                                      static_cast<uint64_t>(ResourceAccessMask::DepthStencilWrite) |
+                                      static_cast<uint64_t>(ResourceAccessMask::ShaderWrite) |
+                                      static_cast<uint64_t>(ResourceAccessMask::TransferWrite);
+    return accessMask != 0 ? (accessMask & kWriteAccess) != 0 : StateWrites(state);
+}
+
 bool HasStage(uint64_t mask, PipelineStageMask stage)
 {
     return (mask & static_cast<uint64_t>(stage)) != 0;
@@ -104,6 +128,16 @@ MTL::Stages Metal4BarrierDestinationStages(const ResourceBarrier& barrier)
 {
     return barrier.dstStageMask != 0 ? StagesForEngineMask(barrier.dstStageMask)
                                      : StagesForState(barrier.stateAfter);
+}
+
+bool Metal4BarrierSourceWrites(const ResourceBarrier& barrier)
+{
+    return AccessWrites(barrier.srcAccessMask, barrier.stateBefore);
+}
+
+bool Metal4BarrierDestinationWrites(const ResourceBarrier& barrier)
+{
+    return AccessWrites(barrier.dstAccessMask, barrier.stateAfter);
 }
 
 } // namespace GameEngine::Rendering

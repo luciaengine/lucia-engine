@@ -27,11 +27,13 @@ struct Metal4Recording
 
     MTL4::CommandAllocator* Allocator = nullptr; // pool-owned
     std::vector<Segment> Segments;
+    /// One fence per encoder, in encoder order. Pool-owned.
+    std::vector<MTL::Fence*> EncoderFences;
     /// Run once the GPU has completed every segment, or when the recording is dropped uncommitted.
     std::vector<std::function<void()>> CompletionHandlers;
 
-    /// Runs the completion handlers, releases the events and returns the allocator and the command
-    /// buffers to `context`. Call once, after the GPU has completed the segments or when they were
+    /// Runs the completion handlers, releases the events and returns the allocator, the command
+    /// buffers and the fences to `context`. Call once, after the GPU has completed the segments or when they were
     /// never committed.
     void Recycle(Metal4Context& context);
 };

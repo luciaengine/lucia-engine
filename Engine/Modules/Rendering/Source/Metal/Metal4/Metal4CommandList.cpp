@@ -60,7 +60,7 @@ MTL::Size MeshThreadsPerThreadgroup(const MetalPipeline& pipeline)
 
 Metal4CommandList::Metal4CommandList(MetalDevice& device, IDevice::QueueType queue)
     : m_Device(device), m_Context(*device.GetMetal4Context()), m_Queue(queue),
-      m_UploadPool(device.GetIndirectCountResources()), m_IndirectCount(device)
+      m_UploadPool(device.GetIndirectCountResources()), m_IndirectCount(device), m_EncoderFences(m_Context)
 {
     MTL::Device* mtlDevice = device.GetMTLDevice();
     m_RenderTable = NewArgumentTable(mtlDevice, "GE Render Bindings", kMaxBufferBindings, 0, 0);
@@ -108,6 +108,7 @@ void Metal4CommandList::Begin()
         return;
     }
     m_Recording = std::move(recording);
+    m_EncoderFences.Begin(*m_Recording);
     StartSegment();
     m_IsRecording = true;
     m_CurrentPipelineHandle = PipelineHandle{};
@@ -133,6 +134,7 @@ std::unique_ptr<Metal4Recording> Metal4CommandList::Detach()
         return nullptr;
     EndActiveEncoders();
     m_Timestamps.Flush();
+    m_EncoderFences.EndList(m_CommandBuffer);
     EndSegment();
     m_IndirectCount.FinishCommandBuffer(m_Recording->CompletionHandlers);
     if (m_UploadArena != nullptr)
@@ -315,6 +317,7 @@ void Metal4CommandList::EndRenderEncoder()
 {
     EndEncoderTimestamps();
     m_IndirectCount.EndRenderEncoder(m_RenderEncoder);
+    m_EncoderFences.EndEncoder(m_RenderEncoder, kRenderEncoderStages);
     m_RenderEncoder->endEncoding();
     m_RenderEncoder->release();
     m_RenderEncoder = nullptr;
@@ -325,6 +328,7 @@ void Metal4CommandList::EndComputeEncoder()
 {
     if (m_ComputeEncoder == nullptr)
         return;
+    m_EncoderFences.EndEncoder(m_ComputeEncoder, kComputeEncoderStages);
     m_ComputeEncoder->endEncoding();
     EndEncoderTimestamps();
     m_ComputeEncoder->release();
@@ -349,6 +353,7 @@ MTL4::ComputeCommandEncoder* Metal4CommandList::EnsureComputeEncoder()
             return nullptr;
         }
         m_ComputeEncoder->retain();
+        m_EncoderFences.BeginEncoder();
         LabelEncoder(m_ComputeEncoder);
         BeginEncoderTimestamps(m_ComputeEncoder);
         m_ComputeEncoder->setArgumentTable(m_ComputeTable);
@@ -359,6 +364,7 @@ MTL4::ComputeCommandEncoder* Metal4CommandList::EnsureComputeEncoder()
 
 void Metal4CommandList::FlushBarriers(MTL4::CommandEncoder* encoder, MTL::Stages encoderStages)
 {
+    m_EncoderFences.Flush(encoder, encoderStages);
     const MTL::Stages before = m_PendingBarrierBefore & encoderStages;
     if (m_PendingBarrierAfter == 0 || before == 0)
         return;
@@ -422,6 +428,11 @@ void Metal4CommandList::BeginRenderPass(const RenderPassDesc& desc)
         return;
     }
     m_RenderEncoder->retain();
+    m_EncoderFences.BeginEncoder();
+    for (uint32_t i = 0; i < desc.colorTargetCount; ++i)
+        m_EncoderFences.RecordWrite(desc.colorTargets[i]);
+    if (desc.depthTarget.IsValid())
+        m_EncoderFences.RecordWrite(desc.depthTarget);
     LabelEncoder(m_RenderEncoder);
     m_InRenderPass = true;
     m_AppliedRenderPipeline = {};
@@ -772,6 +783,7 @@ void Metal4CommandList::CopyBuffer(BufferHandle src, BufferHandle dst, size_t si
                                    size_t dstOffset)
 {
     MTL4::ComputeCommandEncoder* encoder = EnsureComputeEncoder();
+    m_EncoderFences.RecordWrite(dst);
     const MetalBuffer* srcBuf = m_Device.GetMetalBuffer(src);
     const MetalBuffer* dstBuf = m_Device.GetMetalBuffer(dst);
     if (encoder == nullptr || srcBuf == nullptr || dstBuf == nullptr)
@@ -782,6 +794,7 @@ void Metal4CommandList::CopyBuffer(BufferHandle src, BufferHandle dst, size_t si
 void Metal4CommandList::CopyTexture(TextureHandle src, TextureHandle dst)
 {
     MTL4::ComputeCommandEncoder* encoder = EnsureComputeEncoder();
+    m_EncoderFences.RecordWrite(dst);
     const MetalTexture* srcTex = m_Device.GetMetalTexture(src);
     const MetalTexture* dstTex = m_Device.GetMetalTexture(dst);
     if (encoder == nullptr || srcTex == nullptr || dstTex == nullptr || srcTex->texture == nullptr ||
@@ -796,6 +809,7 @@ void Metal4CommandList::FillBuffer(BufferHandle dst, size_t offset, size_t size,
     if (dstBuf == nullptr || dstBuf->buffer == nullptr || size == 0)
         return;
     MTL4::ComputeCommandEncoder* encoder = EnsureComputeEncoder();
+    m_EncoderFences.RecordWrite(dst);
     if (encoder == nullptr)
         return;
     // The engine fills 32-bit words, the encoder fills bytes: a word that repeats one byte uses the
@@ -843,6 +857,7 @@ void Metal4CommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
                                                        size_t dstSlicePitchBytes)
 {
     MTL4::ComputeCommandEncoder* encoder = EnsureComputeEncoder();
+    m_EncoderFences.RecordWrite(dstBuffer);
     const MetalTexture* metalTexture = m_Device.GetMetalTexture(srcTexture);
     const MetalBuffer* metalBuffer = m_Device.GetMetalBuffer(dstBuffer);
     if (encoder == nullptr || metalTexture == nullptr || metalTexture->texture == nullptr || metalBuffer == nullptr || metalBuffer->buffer == nullptr)
@@ -861,6 +876,7 @@ void Metal4CommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, T
                                                        ResourceState /*currentState*/)
 {
     MTL4::ComputeCommandEncoder* encoder = EnsureComputeEncoder();
+    m_EncoderFences.RecordWrite(dstTexture);
     const MetalBuffer* metalBuffer = m_Device.GetMetalBuffer(srcBuffer);
     const MetalTexture* metalTexture = m_Device.GetMetalTexture(dstTexture);
     if (encoder == nullptr || metalBuffer == nullptr || metalBuffer->buffer == nullptr || metalTexture == nullptr || metalTexture->texture == nullptr)
@@ -884,6 +900,7 @@ void Metal4CommandList::ClearColorImageSubresource(TextureHandle texture, uint32
     if ((metalTexture->texture->usage() & MTL::TextureUsageRenderTarget) == 0)
     {
         ClearColorImageSubresourceByCopy(*metalTexture, mip, layer, rgba);
+        m_EncoderFences.RecordWrite(texture);
         return;
     }
     EndActiveEncoders();
@@ -899,7 +916,10 @@ void Metal4CommandList::ClearColorImageSubresource(TextureHandle texture, uint32
     rpd->release();
     if (encoder == nullptr)
         return;
+    m_EncoderFences.BeginEncoder();
+    m_EncoderFences.RecordWrite(texture);
     FlushBarriers(encoder, kRenderEncoderStages);
+    m_EncoderFences.EndEncoder(encoder, kRenderEncoderStages);
     encoder->endEncoding();
 }
 
@@ -970,6 +990,7 @@ void Metal4CommandList::BlitImageMip(TextureHandle texture, uint32_t srcMip, uin
         {
             encoder->copyFromTexture(metalTexture->texture, layer, srcMip, MTL::Origin(0, 0, 0), MTL::Size(srcW, srcH, 1),
                                      metalTexture->texture, layer, dstMip, MTL::Origin(0, 0, 0));
+            m_EncoderFences.RecordWrite(texture);
         }
         return;
     }
@@ -1008,12 +1029,15 @@ void Metal4CommandList::BlitImageMip(TextureHandle texture, uint32_t srcMip, uin
         return;
     static NS::String* const kMipBlitLabel = NS::String::string("GE MipBlit", NS::UTF8StringEncoding)->retain();
     encoder->setLabel(kMipBlitLabel);
+    m_EncoderFences.BeginEncoder();
+    m_EncoderFences.RecordWrite(texture);
     FlushBarriers(encoder, kRenderEncoderStages);
     m_UtilityTable->setTexture(srcView->gpuResourceID(), 0);
     m_UtilityTable->setSamplerState(sampler->gpuResourceID(), 0);
     encoder->setArgumentTable(m_UtilityTable, MTL::RenderStageFragment);
     encoder->setRenderPipelineState(pipeline);
     encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
+    m_EncoderFences.EndEncoder(encoder, kRenderEncoderStages);
     encoder->endEncoding();
 }
 
@@ -1061,7 +1085,10 @@ void Metal4CommandList::SetDepthBounds(float /*minDepth*/, float /*maxDepth*/)
 
 void Metal4CommandList::Barrier(const ResourceBarrier& barrier)
 {
-    StageBarrier(Metal4BarrierSourceStages(barrier), Metal4BarrierDestinationStages(barrier));
+    const MTL::Stages destination = Metal4BarrierDestinationStages(barrier);
+    if (m_EncoderFences.Order(barrier, destination))
+        return;
+    StageBarrier(Metal4BarrierSourceStages(barrier), destination);
 }
 
 void Metal4CommandList::StageBarrier(MTL::Stages after, MTL::Stages before)

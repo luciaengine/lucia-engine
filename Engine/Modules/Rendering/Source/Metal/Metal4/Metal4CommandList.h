@@ -9,6 +9,7 @@
 #include "../MetalIndirectCount/MetalIndirectCountEncoder.h"
 #include "../MetalQueryPool.h"
 #include "../MetalEncoderTimestamps.h"
+#include "Metal4EncoderFences.h"
 
 #include <Metal/Metal.hpp>
 
@@ -38,9 +39,10 @@ struct MetalTexture;
 /// of this recording. The encoder copies the table at each draw and dispatch, so a table changes
 /// between commands without a new encoder.
 ///
-/// Metal 4 tracks no hazards. Barrier() collects the stages of the render graph's transitions, and
-/// the next command waits for them with a consumer queue barrier: the earlier work of the queue
-/// finishes those stages before the later stages start.
+/// Metal 4 tracks no hazards. Barrier() orders a read of what an encoder of this list wrote by a
+/// fence wait on that encoder (Metal4EncoderFences). Other transitions collect their stages, and the
+/// next command waits for them with a consumer queue barrier: the earlier work of the queue finishes
+/// those stages before the later stages start.
 class Metal4CommandList : public CommandList
 {
   public:
@@ -205,6 +207,7 @@ class Metal4CommandList : public CommandList
     bool m_OpenEncoderIsRender = false;
 
     MetalIndirectCountEncoder m_IndirectCount;
+    Metal4EncoderFences m_EncoderFences;
 };
 
 } // namespace GameEngine::Rendering

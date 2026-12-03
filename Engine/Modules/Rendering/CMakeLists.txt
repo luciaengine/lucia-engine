@@ -908,6 +908,7 @@ set(RENDERING_METAL_SOURCES
     Source/Metal/MetalIndirectCount/MetalIndirectCountEncoder.cpp
     Source/Metal/Metal4/Metal4CommandList.cpp
     Source/Metal/Metal4/Metal4Context.cpp
+    Source/Metal/Metal4/Metal4EncoderFences.cpp
     Source/Metal/Metal4/Metal4Recording.cpp
     Source/Metal/Metal4/Metal4Support.cpp
     Source/Metal/Metal4/MetalDeviceMetal4.cpp

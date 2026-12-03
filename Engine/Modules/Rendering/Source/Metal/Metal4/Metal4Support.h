@@ -19,4 +19,9 @@ bool IsMetal4Available(MTL::Device* device);
 MTL::Stages Metal4BarrierSourceStages(const ResourceBarrier& barrier);
 MTL::Stages Metal4BarrierDestinationStages(const ResourceBarrier& barrier);
 
+/// True when the work before the barrier (`Source`) or after it (`Destination`) writes the resource.
+/// An explicit engine access mask wins over the access that the resource state implies.
+bool Metal4BarrierSourceWrites(const ResourceBarrier& barrier);
+bool Metal4BarrierDestinationWrites(const ResourceBarrier& barrier);
+
 } // namespace GameEngine::Rendering

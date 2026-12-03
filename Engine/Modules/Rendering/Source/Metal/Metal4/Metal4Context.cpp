@@ -55,6 +55,10 @@ Metal4Context::~Metal4Context()
     {
         commandBuffer->release();
     }
+    for (MTL::Fence* fence : m_FreeFences)
+    {
+        fence->release();
+    }
 }
 
 bool Metal4Context::Initialize()
@@ -217,6 +221,30 @@ void Metal4Context::ReleaseCommandBuffer(MTL4::CommandBuffer* commandBuffer)
     }
     std::lock_guard lock(m_PoolMutex);
     m_FreeCommandBuffers.push_back(commandBuffer);
+}
+
+MTL::Fence* Metal4Context::AcquireFence()
+{
+    {
+        std::lock_guard lock(m_PoolMutex);
+        if (!m_FreeFences.empty())
+        {
+            MTL::Fence* fence = m_FreeFences.back();
+            m_FreeFences.pop_back();
+            return fence;
+        }
+    }
+    return m_Device->newFence();
+}
+
+void Metal4Context::ReleaseFence(MTL::Fence* fence)
+{
+    if (fence == nullptr)
+    {
+        return;
+    }
+    std::lock_guard lock(m_PoolMutex);
+    m_FreeFences.push_back(fence);
 }
 
 } // namespace GameEngine::Rendering

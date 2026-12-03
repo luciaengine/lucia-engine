@@ -25,6 +25,11 @@ void Metal4Recording::Recycle(Metal4Context& context)
         context.ReleaseCommandBuffer(segment.CommandBuffer);
     }
     Segments.clear();
+    for (MTL::Fence* fence : EncoderFences)
+    {
+        context.ReleaseFence(fence);
+    }
+    EncoderFences.clear();
     context.ReleaseAllocator(Allocator);
     Allocator = nullptr;
 }

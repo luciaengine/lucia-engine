@@ -52,6 +52,9 @@ class Metal4Context
     /// A command buffer object that no recording uses. Thread-safe.
     MTL4::CommandBuffer* AcquireCommandBuffer();
     void ReleaseCommandBuffer(MTL4::CommandBuffer* commandBuffer);
+    /// A fence that no recording in flight uses. Thread-safe.
+    MTL::Fence* AcquireFence();
+    void ReleaseFence(MTL::Fence* fence);
 
   private:
     MTL::Device* m_Device = nullptr;                          // not owned
@@ -65,6 +68,7 @@ class Metal4Context
     std::mutex m_PoolMutex;
     std::vector<MTL4::CommandAllocator*> m_FreeAllocators;     // owned (+1)
     std::vector<MTL4::CommandBuffer*> m_FreeCommandBuffers;    // owned (+1)
+    std::vector<MTL::Fence*> m_FreeFences;                     // owned (+1)
 };
 
 } // namespace GameEngine::Rendering
