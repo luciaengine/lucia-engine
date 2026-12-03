@@ -56,18 +56,19 @@ class GameplayTagSearch final : public ISearchProvider
 
     void BeginSearch(const std::string& query, ResultSink sink) override
     {
+        const auto icon = SearchIcon::FromClass("inspector-section-icon-gameplay-tag");
         std::vector<SearchResultItem> items;
         for (const auto& name : m_Names)
         {
             if (name.find(query) == name.npos)
                 continue;
             if (CanAdd(m_Current, name))
-                items.push_back({HashStringId("+" + name), name, "Add tag"});
+                items.push_back({HashStringId("+" + name), name, "Add tag", {}, icon});
             if (std::ranges::any_of(m_Current, [&](const GameplayTags& tags) { return tags.Contains(name, true); }))
-                items.push_back({HashStringId("-" + name), name, "Remove tag", {}, {}, true});
+                items.push_back({HashStringId("-" + name), name, "Remove tag", {}, icon, true});
         }
         if (!std::ranges::binary_search(m_Names, query) && CanAdd(m_Current, query))
-            items.push_back({HashStringId("+" + query), query, "Create tag"});
+            items.push_back({HashStringId("+" + query), query, "Create tag", {}, icon});
         sink(std::move(items), true);
     }
 
