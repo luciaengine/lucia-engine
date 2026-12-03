@@ -626,7 +626,7 @@ list(APPEND ENGINE_SOURCES Source/HotReloadNativeStubs.cpp)
 # One static binary on wasm: Emscripten dynamic linking (MAIN_MODULE/
 # SIDE_MODULE) is rejected for size/DCE cost, and a single static Engine copy
 # satisfies the single-shared-copy invariants by construction.
-if(GE_WASM)
+if(GE_WASM OR GE_MOBILE)
     add_library(Engine STATIC ${ENGINE_SOURCES} ${ENGINE_HEADERS})
 else()
     add_library(Engine SHARED ${ENGINE_SOURCES} ${ENGINE_HEADERS})
@@ -687,6 +687,9 @@ endif()
 if(GE_COMPONENT_SCANNER_EXECUTABLE)
     set(_ge_component_scanner_command "${GE_COMPONENT_SCANNER_EXECUTABLE}")
     message(STATUS "Using host ComponentScanner for codegen: ${GE_COMPONENT_SCANNER_EXECUTABLE}")
+elseif(GE_MOBILE)
+    include(${CMAKE_SOURCE_DIR}/cmake/HostComponentScanner.cmake)
+    ge_build_host_component_scanner(_ge_component_scanner_command)
 else()
     add_subdirectory("${CMAKE_SOURCE_DIR}/Tools/ComponentScanner" "${CMAKE_BINARY_DIR}/Tools/ComponentScanner")
     # The target name, not its file: a custom command runs a target through the
@@ -930,19 +933,26 @@ target_sources(Engine PRIVATE
     Source/Engine/Build/PackagedGameLayout.cpp
     Source/Engine/Build/PlayerSourcePreparation.cpp
     Source/Engine/Build/RuntimeDependencyStaging.cpp
-    Source/Engine/Build/CancellableShellProcess.cpp
     Source/Engine/Build/DirectoryCopy.cpp
     Source/Engine/Build/DotnetHost.cpp
     Source/Engine/Rendering/Camera.cpp
     Source/Engine/Rendering/CameraAspectRatio.cpp
 )
 
+if(GE_MOBILE)
+    target_sources(Engine PRIVATE Source/Engine/Build/CancellableShellProcess_Mobile.cpp)
+else()
+    target_sources(Engine PRIVATE Source/Engine/Build/CancellableShellProcess.cpp)
+endif()
+
 # Video player + writer backends: AVFoundation on macOS, FFmpeg on Windows/Linux.
 if(APPLE)
-    target_sources(Engine PRIVATE
-        Source/Engine/Video/VideoPlayer.mm
-        Source/Engine/Video/VideoWriter.mm
-    )
+    target_sources(Engine PRIVATE Source/Engine/Video/VideoPlayer.mm)
+    if(GE_MOBILE)
+        target_sources(Engine PRIVATE Source/Engine/Video/VideoWriterNull.cpp)
+    else()
+        target_sources(Engine PRIVATE Source/Engine/Video/VideoWriter.mm)
+    endif()
     # ObjC++ cannot share a C++-only precompiled header or be concatenated into
     # a generated C++ unity translation unit.
     set_source_files_properties(
@@ -1541,10 +1551,8 @@ if(WIN32 AND MSVC)
 endif()
 
 
-# Native ABI DLL: GameEngine.Native
-# Only build the native scripting shim when scripting support is enabled.
-if(ENABLE_SCRIPTING)
-  add_library(GameEngine.Native SHARED
+# The desktop shim and the statically linked mobile Player share the same ABI.
+set(_ge_script_abi_sources
       Source/Scripting/ScriptingABI.cpp
       Source/Scripting/TimelineABI.cpp
       Source/Scripting/AnimatorABI.cpp
@@ -1556,7 +1564,16 @@ if(ENABLE_SCRIPTING)
       Source/Scripting/UIElementValueABI.cpp
       Source/Scripting/UIElementTypeABI.cpp
       Source/Scripting/PlatformServicesABI.cpp
-  )
+)
+if(GE_MOBILE AND GE_MOBILE_MANAGED_LINK_INPUTS)
+    target_sources(Engine PRIVATE ${_ge_script_abi_sources})
+    set_source_files_properties(Source/Scripting/ManagedSystemBridge.cpp PROPERTIES
+        COMPILE_DEFINITIONS GE_MOBILE_MANAGED_GAME=1)
+endif()
+
+# Native ABI DLL: GameEngine.Native
+if(ENABLE_SCRIPTING)
+  add_library(GameEngine.Native SHARED ${_ge_script_abi_sources})
 
   # Export symbols from this target
   target_compile_definitions(GameEngine.Native PRIVATE GE_SCRIPTING_BUILD)

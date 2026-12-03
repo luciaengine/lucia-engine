@@ -251,7 +251,8 @@ TEST_F(CompileLoadReportTest, ADrawVariantCompileCountsOnceInShaderVariantUnderI
     WorkerHold hold;
     ASSERT_TRUE(hold.AllHeld());
     variants.WarmColorVariant(*material, VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor,
-                              PrimitiveTopology::TriangleList, passKeywords, FrontFace::CounterClockwise, formats);
+                              PrimitiveTopology::TriangleList, passKeywords, FrontFace::CounterClockwise, formats,
+                              PipelineVariantCache::VariantRequestKind::Draw);
     variants.SubmitPendingVariantCompiles();
 
     const SceneLoadTracker::CategoryStatus& variant = Row("shader.variant");
@@ -288,7 +289,7 @@ TEST_F(CompileLoadReportTest, ADrawVariantCompileQueuesOnTheNormalLane)
     variants.WarmColorVariant(*material, VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor,
                               PrimitiveTopology::TriangleList,
                               MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::Shadows,
-                              FrontFace::CounterClockwise, formats);
+                              FrontFace::CounterClockwise, formats, PipelineVariantCache::VariantRequestKind::Draw);
     variants.SubmitPendingVariantCompiles();
 
     ASSERT_EQ(Row("shader.variant").Queued, 1u);
@@ -502,7 +503,7 @@ TEST_F(CompileLoadReportTest, AQuitCancelsTheQueuedCompilesWithoutFailingThem)
     materials.Variants().WarmColorVariant(
         *material, VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor, PrimitiveTopology::TriangleList,
         MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::Shadows,
-        FrontFace::CounterClockwise, formats);
+        FrontFace::CounterClockwise, formats, PipelineVariantCache::VariantRequestKind::Draw);
     materials.Variants().SubmitPendingVariantCompiles();
     EXPECT_EQ(Row("shader.base-compile").Queued, compiles);
     EXPECT_EQ(Row("shader.variant").Queued, 1u);

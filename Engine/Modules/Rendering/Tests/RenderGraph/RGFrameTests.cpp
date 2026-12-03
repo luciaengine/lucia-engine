@@ -8,6 +8,7 @@
 #include "Tests/RenderGraph/RGTestDevice.h"
 #include "TestTempDir.h"
 
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -1465,6 +1466,50 @@ TEST(RGFrame, PreparationFinishesForEveryLivePassBeforeRecording)
                                                "record source", "record consumer"}));
     EXPECT_EQ(frame.Stats().PreparedPasses, 2u);
     EXPECT_EQ(frame.Stats().PreparationFailures, 0u);
+    ASSERT_EQ(frame.Stats().PreparedPassTimeCount, 2u);
+    EXPECT_STREQ(frame.Stats().PreparedPassTimes[0].Name, "Source");
+    EXPECT_STREQ(frame.Stats().PreparedPassTimes[1].Name, "Consumer");
+    EXPECT_GE(frame.Stats().PreparedPassTimes[0].Ms, 0.0);
+    EXPECT_EQ(frame.Stats().UnlistedPrepareMs, 0.0);
+}
+
+TEST(RGFrame, PreparedPassTimesPastTheTableCapGoIntoOneSum)
+{
+    GameEngine::TestUtils::ScopedTempDir pipelineCache(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("prepared-frame"));
+    auto device = MakeHeadlessDevice(pipelineCache.Path().string());
+    if (!device)
+        GTEST_SKIP() << "no headless device available";
+    FramePools pools(device.get());
+    RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+    frame.BeginFrame(0);
+    constexpr uint32_t kPassCount = RGFrame::FrameStats::kMaxPreparedPassTimes + 2;
+    std::vector<std::string> names;
+    for (uint32_t index = 0; index < kPassCount; ++index)
+        names.push_back("Prepared" + std::to_string(index));
+    for (uint32_t index = 0; index < kPassCount; ++index)
+    {
+        const RGTexture target = frame.CreateTexture(names[index].c_str(), ColorDesc());
+        frame.AddPass(names[index].c_str(), 0,
+                      [target](RGPassBuilder& pass)
+                      {
+                          pass.AttachColor(0, target, {.Load = RGLoadOp::Clear});
+                          pass.Prepare([](RGPrepareContext&)
+                                       {
+                                           const auto begin = std::chrono::steady_clock::now();
+                                           while (std::chrono::steady_clock::now() == begin) {}
+                                           return true;
+                                       });
+                      },
+                      [](RGContext&) {});
+        frame.MarkOutput(target);
+    }
+    frame.Execute();
+    const RGFrame::FrameStats& stats = frame.Stats();
+    EXPECT_EQ(stats.PreparedPasses, kPassCount);
+    ASSERT_EQ(stats.PreparedPassTimeCount, RGFrame::FrameStats::kMaxPreparedPassTimes);
+    EXPECT_STREQ(stats.PreparedPassTimes[0].Name, "Prepared0");
+    EXPECT_GT(stats.UnlistedPrepareMs, 0.0) << "the two passes past the cap must add to the sum";
 }
 
 TEST(RGFrame, PreparationFailureSubmitsNothingAndDoesNotAdvanceTheFrame)

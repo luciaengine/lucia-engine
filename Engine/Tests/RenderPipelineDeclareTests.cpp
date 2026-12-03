@@ -924,6 +924,70 @@ TEST(RenderPipelineDeclareTests, AWarmFrameFindsAndPublishesNamesWithoutAllocati
     }
 }
 
+namespace
+{
+// Waits until the steady clock moves, so that each timed part of a Declare takes a measurable time.
+void WaitForTheClockToMove()
+{
+    const auto begin = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() == begin) {}
+}
+
+struct SlowDeclareNode final : IRenderPipelineNode
+{
+    const char* GetTypeName() const override { return "SlowDeclare"; }
+    bool Initialize(std::string, std::string, std::string*) override { return true; }
+    void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext&) override
+    {
+        WaitForTheClockToMove();
+        instance.DeferDeclare([](RenderGraph::RGFrame&, RenderPipelineInstance&) { WaitForTheClockToMove(); });
+    }
+    void DeclareForView(ViewDeclare&) override { WaitForTheClockToMove(); }
+};
+} // namespace
+
+// The last Declare keeps one time for each blueprint node, by node index, for the frame-wide nodes and the
+// per-view nodes. A disabled node keeps zero. The late declares have their own time.
+TEST(RenderPipelineDeclareTests, TheLastDeclareKeepsATimeForEachBlueprintNode)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        RenderPipelineNodeRegistry registry;
+        ASSERT_TRUE(registry.Register("SlowDeclare", [] { return std::make_unique<SlowDeclareNode>(); }, true));
+
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "DeclareTimeTest";
+        bp.passes.push_back(MakePass("frameWide", /*enabled=*/true, /*perView=*/false));
+        bp.passes.push_back(MakePass("disabled", /*enabled=*/false));
+        bp.passes.push_back(MakePass("perView"));
+        for (RenderPipelineBlueprint::Pass& pass : bp.passes)
+            pass.type = "SlowDeclare";
+
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        FramePools pools(device);
+        RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0);
+        RenderGraph::RGTexture color = frame.ImportPersistentTexture("DTT.Color", ColorTargetDesc());
+        RenderGraph::RGTexture depth = frame.ImportPersistentTexture("DTT.Depth", DepthTargetDesc());
+        const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{7u, color, depth, {}}};
+        const std::vector<Rendering::ViewDesc> views = {MakeViewDesc(7u, 1u)};
+
+        instance.Declare(frame, targets, views);
+
+        const RenderPipelineInstance::DeclareTimes& times = instance.GetLastDeclareTimes();
+        ASSERT_EQ(times.NodeMs.size(), 3u);
+        EXPECT_GT(times.NodeMs[0], 0.0) << "a frame-wide node";
+        EXPECT_EQ(times.NodeMs[1], 0.0) << "a disabled node";
+        EXPECT_GT(times.NodeMs[2], 0.0) << "a per-view node";
+        EXPECT_GT(times.LateMs, 0.0) << "the late declares";
+    }
+}
+
 TEST(RenderPipelineDeclareTests, BlueprintOrderMaskGateAndBlackboardThreading)
 {
     auto* device = SharedHeadlessDevice();
@@ -23803,6 +23867,8 @@ TEST(RenderPipelineDeclareTests, SceneWarmLogsOnlyAnEpisodeThatWaited)
         while (frameIndex < kMaxWarmFrames && CountSceneWarmLines(log) == 0)
             RecordWorldFrame(*device, rs, frame, viewId, frameIndex++, nullptr);
         ASSERT_EQ(CountSceneWarmLines(log), 1u) << "an episode that waited did not log its line";
+        EXPECT_EQ(GameEngine::TestLog::CountLinesContaining(log, "[VariantMiss]"), 0u)
+            << "the scene warm's request logged a miss";
 
         warm.Note(mesh, guid);
         RecordWorldFrame(*device, rs, frame, viewId, frameIndex++, nullptr);

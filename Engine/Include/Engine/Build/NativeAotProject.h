@@ -17,6 +17,7 @@ struct NativeAotProjectDesc
     std::vector<PackageCodeModule> PackageModules;     ///< only runtime C# modules are compiled in
     std::vector<std::string> PackageDefines;           ///< union of enabled-package defines
     std::vector<std::filesystem::path> ReferenceDlls;  ///< staged SDK assemblies, referenced by HintPath
+    bool Mobile = false;                              ///< ahead-of-time mobile export
     std::filesystem::path GeneratorDll;                ///< source generator; empty when not staged
 };
 

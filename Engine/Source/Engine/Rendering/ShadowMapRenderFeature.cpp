@@ -314,6 +314,24 @@ ShadowMapRenderFeature::~ShadowMapRenderFeature()
     }
 }
 
+namespace
+{
+uint32_t ResolveCascadeMapResolution(const Rendering::IDevice* device, uint32_t resolution)
+{
+#if defined(GE_PLATFORM_MOBILE) && defined(__APPLE__)
+    constexpr uint64_t kConstrainedWorkingSetBytes = 2ull * 1024 * 1024 * 1024;
+    constexpr uint32_t kConstrainedCascadeResolution = 2048;
+    const auto workingSet = device ? device->GetCapabilities().dedicatedVideoMemory : 0;
+    // Leave room for full-resolution color and terrain on devices with small GPU working sets.
+    if (workingSet > 0 && workingSet <= kConstrainedWorkingSetBytes)
+        return std::min(resolution, kConstrainedCascadeResolution);
+#else
+    (void)device;
+#endif
+    return resolution;
+}
+} // namespace
+
 bool ShadowMapRenderFeature::Initialize(Rendering::IDevice* device, const CascadedShadowConfig& config)
 {
     if (m_Initialized)
@@ -321,6 +339,7 @@ bool ShadowMapRenderFeature::Initialize(Rendering::IDevice* device, const Cascad
 
     m_Device = device;
     m_Config = config;
+    m_Config.Resolution = ResolveCascadeMapResolution(device, config.Resolution);
     m_Config.NumCascades = std::min(config.NumCascades, kMaxShadowCascades);
 
     // Create depth comparison sampler for hardware PCF (shared across views).
@@ -333,7 +352,7 @@ bool ShadowMapRenderFeature::Initialize(Rendering::IDevice* device, const Cascad
 void ShadowMapRenderFeature::SetCascadeMaps(uint32_t numCascades, uint32_t resolution)
 {
     numCascades = std::clamp(numCascades, 1u, kMaxShadowCascades);
-    resolution = std::max(1u, resolution);
+    resolution = ResolveCascadeMapResolution(m_Device, std::max(1u, resolution));
     if (m_Config.NumCascades == numCascades && m_Config.Resolution == resolution)
         return;
 

@@ -157,6 +157,70 @@ TEST(MaterialBinderTests, BuildSetForBinding_PerDrawScopeIsUncached)
 }
 
 // -- Test ---------------------------------------------------------------------
+// The set counters are off until the first read. After it, each request counts
+// once, under the outcome it had.
+
+TEST(MaterialBinderTests, SetCountersCountOnlyAfterTheFirstRead)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+
+    Material perDraw = Material::TestFactory::Create(GUID::Generate(), "Terrain", 16u);
+    Material::TestFactory::SetShaderMeta(perDraw, MakeTerrainStyleMeta());
+    auto patchBuf  = MakeTestBuffer(*device, 1024, BufferUsage::Storage);
+    auto paramsBuf = MakeTestBuffer(*device, 256,  BufferUsage::Storage);
+    DrawBindings::BufferEntry bufs[] = {
+        {HashStringId("PatchSSBO"),  patchBuf,  0, 1024},
+        {HashStringId("ParamsSSBO"), paramsBuf, 0, 256},
+    };
+    DrawBindings perDrawBindings{};
+    perDrawBindings.Buffers = bufs;
+
+    auto meta = std::make_shared<ShaderMeta>();
+    DescriptorSetMeta camSet{};
+    camSet.Set = 3;
+    DescriptorBindingMeta camBinding{};
+    camBinding.Binding    = 0;
+    camBinding.Name       = "Cam";
+    camBinding.Type       = ShaderMetaBindingType::kUniformBuffer;
+    camBinding.Count      = 1;
+    camBinding.StagesMask = (1u << 0);
+    camSet.Bindings.push_back(camBinding);
+    meta->Sets.push_back(camSet);
+    Material perPass = Material::TestFactory::Create(GUID::Generate(), "Cam", 16u);
+    Material::TestFactory::SetShaderMeta(perPass, meta);
+    auto camBuf = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
+    auto pass = MakeEmptyPassContext();
+    pass.PassResources.Buffers.push_back({HashStringId("Cam"), camBuf, 0, 0});
+
+    auto& binder = rs.Materials().Binder();
+    ASSERT_TRUE(binder.BuildSetForBinding(pass, perDraw, 2, perDrawBindings).IsValid());
+    const MaterialBinder::SetCounters first = binder.GetSetCounters();
+    EXPECT_EQ(first.Requests, 0u) << "a request before the first read must not count";
+
+    ASSERT_TRUE(binder.BuildSetForBinding(pass, perDraw, 2, perDrawBindings).IsValid());
+    ASSERT_TRUE(binder.BuildSetForBinding(pass, perPass, 3, DrawBindings{}).IsValid());
+    ASSERT_TRUE(binder.BuildSetForBinding(pass, perPass, 3, DrawBindings{}).IsValid());
+    const MaterialBinder::SetCounters second = binder.GetSetCounters();
+    EXPECT_EQ(second.Requests, 3u);
+    EXPECT_EQ(second.UncachedBuilds, 1u) << "the per-draw set";
+    EXPECT_EQ(second.CachedBuilds, 1u) << "the first per-pass request";
+    EXPECT_EQ(second.L1Hits, 1u) << "the second per-pass request on the same thread";
+    EXPECT_EQ(second.L2Hits, 0u);
+    EXPECT_EQ(second.SharedSets, 0u);
+
+    device->DestroyBuffer(patchBuf);
+    device->DestroyBuffer(paramsBuf);
+    device->DestroyBuffer(camBuf);
+    rs.Shutdown();
+    device->Shutdown();
+}
+
+// -- Test ---------------------------------------------------------------------
 // Bindless materials short-circuit: a shader declaring the engine's bindless
 // texture set shape (single CombinedImageSampler array named
 // ge_BindlessTextures) returns the global bindless descriptor set directly.

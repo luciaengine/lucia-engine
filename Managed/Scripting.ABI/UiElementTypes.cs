@@ -208,6 +208,16 @@ namespace GameEngine.Scripting
             }
         }
 
+        // A NativeAOT Player roots the project and prebuilt package assemblies.
+        // Discover their types before the startup scene opens its UI documents.
+        internal static void RegisterNativeAotTypes()
+        {
+            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+                StageTypesFrom(assembly, AssemblyLoadContext.Default);
+
+            RequestRegistrationWindow();
+        }
+
         /// <summary>
         /// Discover <paramref name="assembly"/>'s element types and queue them for registration.
         /// Reflection only — see <see cref="StageFromActiveAssemblies"/> on why that matters.

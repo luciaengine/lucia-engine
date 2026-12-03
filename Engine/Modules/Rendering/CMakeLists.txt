@@ -1428,6 +1428,13 @@ if (TARGET CompileShaders AND (TARGET ShaderReflect OR GE_SHADERREFLECT_EXECUTAB
     _ge_add_shaderpkg_compute(sky_transmittance_lut sky_transmittance_lut.comp)
     _ge_add_shaderpkg_compute(sky_multiscatter_lut sky_multiscatter_lut.comp)
     _ge_add_shaderpkg_compute(sky_view_lut sky_view_lut.comp)
+    ge_compile_shader(
+        OUTPUT ${SHADER_OUTPUT_DIR}/sky_view_lut_half.comp.spv
+        SOURCE ${SHADER_SOURCE_DIR}/sky_view_lut.comp
+        DEFINES -DGE_SKY_VIEW_LUT_HALF
+        DEPENDS ${GE_SHADER_COMMON_INCLUDES}
+        COMMENT "Compiling half-float sky-view LUT")
+    _ge_add_shaderpkg_compute(sky_view_lut_half sky_view_lut_half.comp)
     _ge_add_shaderpkg_graphics(sky_stars_billboard sky_stars_billboard.vert sky_stars_billboard.frag)
     _ge_add_shaderpkg_graphics(sky_stars_billboard_fog sky_stars_billboard_fog.vert sky_stars_billboard.frag)
     _ge_add_shaderpkg_compute(volumetric_fog_cull volumetric_fog_cull.comp)

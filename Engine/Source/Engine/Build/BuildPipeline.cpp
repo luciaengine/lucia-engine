@@ -1489,27 +1489,21 @@ bool BuildPipeline::BuildManagedScripts(const BuildSettings& s, const fs::path& 
     return true;
 }
 
-bool BuildPipeline::CompileScriptsNativeAOT(const BuildSettings& s,
-                                             const fs::path& stagingDir,
-                                             const fs::path& scriptsProj,
-                                             const fs::path& dotnetExe)
+bool BuildPipeline::WriteNativeAotProject(const BuildSettings& s, const fs::path& scriptsProj,
+                                          const fs::path& aotCsproj, bool mobile)
 {
-    // The managed side of an AOT publish is always -c Release: the player
-    // configuration selects the artifact SHAPE (AOT vs loose assemblies), and
-    // every shape that ships wants the optimized managed input.
-    Logger::Log::Info("Build: NativeAOT compile for user scripts (player config '{}')",
-                      s.buildConfiguration);
-
     std::error_code ec;
-
+    const auto aotDir = aotCsproj.parent_path();
+    fs::create_directories(aotDir, ec);
     // Resolve the AOT .csproj references against the STAGED SDK (ship-safety C4):
     // a relocated or shipped editor has no engine source tree, so the generated
     // project references the SDK's staged assemblies, never repo .csproj files.
-    const fs::path scriptSources = scriptsProj.parent_path();
+    const fs::path scriptSources = mobile ? s.projectRoot / "Assets" : scriptsProj.parent_path();
     const fs::path sdkManagedDir = s.editorSDKPath / "managed";
-    const std::array<fs::path, 3> referenceDlls{
+    const std::array<fs::path, 4> referenceDlls{
         sdkManagedDir / "GameEngine.Scripting.Runtime.dll",
         sdkManagedDir / "GameEngine.Scripting.ABI.dll",
+        sdkManagedDir / "GameEngine.Scripting.Bindings.dll",
         sdkManagedDir / "GameEngine.ECS.ABI.dll",
     };
     const fs::path generatorDll = sdkManagedDir / "analyzers" / "EntitySystemGenerator.dll";
@@ -1525,43 +1519,73 @@ bool BuildPipeline::CompileScriptsNativeAOT(const BuildSettings& s,
         }
     }
 
-    // Generate the AOT .csproj.
-    const fs::path aotDir = stagingDir / "NativeAOT";
-    fs::create_directories(aotDir, ec);
-    const fs::path aotCsproj = aotDir / (std::string(kNativeAotProjectName) + ".csproj");
-
+    if (mobile && !fs::is_regular_file(generatorDll, ec))
     {
-        std::ofstream f(aotCsproj);
-        if (!f.is_open())
-        {
-            m_Progress.errors.push_back("Failed to create AOT .csproj at " + aotCsproj.string());
-            return false;
-        }
-
-        // Editor-kind modules were excluded when the runtime module set was collected.
-        NativeAotProjectDesc project;
-        project.ScriptSources = scriptSources;
-        project.PackageModules = m_PackageRuntimeModules;
-        project.PackageDefines = CollectAllPackageDefines(m_PackageResolution);
-        std::string engineBinDir = ScriptingPaths::ResolveEngineManagedDirectory().generic_string();
-        if (!engineBinDir.empty() && engineBinDir.back() != '/')
-            engineBinDir += '/';
-        const fs::path dependencies = aotDir / ScriptingPaths::kScriptDependenciesFolderName;
-        const ScriptPackageRestoreResult restored =
-            RestoreScriptPackages(scriptsProj, dependencies, engineBinDir, nullptr);
-        m_Progress.warnings.insert(m_Progress.warnings.end(), restored.Warnings.begin(), restored.Warnings.end());
-        if (!restored.Success)
-        {
-            m_Progress.errors.push_back(restored.Error);
-            return false;
-        }
-        project.ReferenceDlls.assign(referenceDlls.begin(), referenceDlls.end());
-        project.ReferenceDlls.insert(project.ReferenceDlls.end(), restored.StagedAssemblies.begin(),
-                                     restored.StagedAssemblies.end());
-        if (fs::exists(generatorDll, ec))
-            project.GeneratorDll = generatorDll;
-        f << GenerateNativeAotCsprojXml(project);
+        m_Progress.errors.push_back("SDK C# system generator not staged: " + generatorDll.string() +
+                                    " (rebuild the Editor with scripting enabled)");
+        return false;
     }
+
+    std::ofstream f(aotCsproj);
+    if (!f.is_open())
+    {
+        m_Progress.errors.push_back("Failed to create AOT .csproj at " + aotCsproj.string());
+        return false;
+    }
+
+    // Editor-kind modules were excluded when the runtime module set was collected.
+    NativeAotProjectDesc project;
+    project.ScriptSources = scriptSources;
+    project.Mobile = mobile;
+    project.PackageModules = m_PackageRuntimeModules;
+    project.PackageDefines = CollectAllPackageDefines(m_PackageResolution);
+    std::string engineBinDir = ScriptingPaths::ResolveEngineManagedDirectory().generic_string();
+    if (!engineBinDir.empty() && engineBinDir.back() != '/')
+        engineBinDir += '/';
+    const fs::path dependencies = aotDir / ScriptingPaths::kScriptDependenciesFolderName;
+    ScriptPackageRestoreResult restored;
+    if (mobile && scriptsProj.empty())
+        restored.Success = true; // Package-only C# export without a project script csproj.
+    else
+        restored = RestoreScriptPackages(scriptsProj, dependencies, engineBinDir, mobile ? &m_CancelRequested : nullptr);
+    m_Progress.warnings.insert(m_Progress.warnings.end(), restored.Warnings.begin(), restored.Warnings.end());
+    if (!restored.Success)
+    {
+        m_Progress.errors.push_back(restored.Error);
+        return false;
+    }
+    project.ReferenceDlls.assign(referenceDlls.begin(), referenceDlls.end());
+    project.ReferenceDlls.insert(project.ReferenceDlls.end(), restored.StagedAssemblies.begin(),
+                                 restored.StagedAssemblies.end());
+    if (fs::exists(generatorDll, ec))
+        project.GeneratorDll = generatorDll;
+    f << GenerateNativeAotCsprojXml(project);
+    f.close();
+    if (!f)
+    {
+        m_Progress.errors.push_back("Failed to write AOT .csproj at " + aotCsproj.string());
+        return false;
+    }
+    return true;
+}
+
+bool BuildPipeline::CompileScriptsNativeAOT(const BuildSettings& s,
+                                             const fs::path& stagingDir,
+                                             const fs::path& scriptsProj,
+                                             const fs::path& dotnetExe)
+{
+    // The managed side of an AOT publish is always -c Release: the player
+    // configuration selects the artifact SHAPE (AOT vs loose assemblies), and
+    // every shape that ships wants the optimized managed input.
+    Logger::Log::Info("Build: NativeAOT compile for user scripts (player config '{}')",
+                      s.buildConfiguration);
+
+    std::error_code ec;
+
+    const fs::path aotDir = stagingDir / "NativeAOT";
+    const fs::path aotCsproj = aotDir / (std::string(kNativeAotProjectName) + ".csproj");
+    if (!WriteNativeAotProject(s, scriptsProj, aotCsproj, false))
+        return false;
 
     Logger::Log::Info("Build: Generated AOT .csproj at '{}'", aotCsproj.string());
 

@@ -35,6 +35,7 @@
 #include "Rendering/Core/RenderGraph/RGUploadRing.h"
 #include "Rendering/Core/ReverseZ.h"
 
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -679,6 +680,18 @@ class RGFrame
         uint32_t PreparationFailures = 0;
         double QueueSubmitMs = 0.0;        // Σ IDevice::QueueSubmit across submissions
         double BarrierEmitMs = 0.0;        // Σ vkCmd*Barrier recording (hoist + per-pass + export)
+
+        // The prepare time of one prepared pass. The name is a copy, because graph names reset every frame.
+        struct PreparedPassTime
+        {
+            char Name[64] = {};
+            double Ms = 0.0;
+        };
+        static constexpr uint32_t kMaxPreparedPassTimes = 16;
+        // The first kMaxPreparedPassTimes prepared passes, in scheduled order.
+        std::array<PreparedPassTime, kMaxPreparedPassTimes> PreparedPassTimes{};
+        uint32_t PreparedPassTimeCount = 0;
+        double UnlistedPrepareMs = 0.0; // the sum for the prepared passes past kMaxPreparedPassTimes
     };
     const FrameStats& Stats() const { return m_Stats; }
 

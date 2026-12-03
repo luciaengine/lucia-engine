@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <new>
 
 namespace GameEngine
 {
@@ -276,7 +277,15 @@ bool ReadFileBytesShared(const std::filesystem::path& path, ByteBuffer& outBytes
         return false;
     }
 
-    ByteBuffer bytes(static_cast<size_t>(size));
+    ByteBuffer bytes;
+    try
+    {
+        bytes = ByteBuffer(static_cast<size_t>(size));
+    }
+    catch (const std::bad_alloc&)
+    {
+        return false;
+    }
     const int64 got = reader.Read(bytes.Data(), static_cast<uint64>(size));
     if (got < 0)
     {

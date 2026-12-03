@@ -179,7 +179,7 @@ PipelineVariantCache::InstancedVariantKey PipelineVariantCache::MakeColorVariant
 bool PipelineVariantCache::WarmColorVariant(const Material& material, Rendering::VertexAttributeFlags vertexFlags,
                                             Rendering::PrimitiveTopology topology,
                                             Rendering::MaterialKeyword passKeywords, Rendering::FrontFace frontFace,
-                                            const Rendering::PipelineFormatKey& fk)
+                                            const Rendering::PipelineFormatKey& fk, VariantRequestKind request)
 {
     const InstancedVariantKey key =
         MakeColorVariantKey(material, vertexFlags, fk.RasterizationSamples, passKeywords, topology, frontFace);
@@ -208,7 +208,7 @@ bool PipelineVariantCache::WarmColorVariant(const Material& material, Rendering:
         if (std::find(formats.begin(), formats.end(), fk) == formats.end())
             formats.push_back(fk);
     }
-    EnqueueVariantCompile(key, /*isDepth=*/false);
+    EnqueueVariantCompile(key, /*isDepth=*/false, request);
     return false;
 }
 
@@ -731,7 +731,7 @@ void PipelineVariantCache::DrainPendingEvictions()
     }
 }
 
-void PipelineVariantCache::EnqueueVariantCompile(const InstancedVariantKey& key, bool isDepth)
+void PipelineVariantCache::EnqueueVariantCompile(const InstancedVariantKey& key, bool isDepth, VariantRequestKind request)
 {
     // Record-worker cold-miss handoff. Dedupe against the in-flight set: a key
     // stays in its set from here until its compile completes, so a variant that is
@@ -740,8 +740,14 @@ void PipelineVariantCache::EnqueueVariantCompile(const InstancedVariantKey& key,
     auto& inFlight = isDepth ? m_DepthCompilesInFlight : m_ColorCompilesInFlight;
     if (!inFlight.insert(key).second)
         return;
-    Logger::Log::Info("[VariantMiss] material='{}' depth={} winding={} samples={}",
-                      key.material->GetName(), isDepth, static_cast<int>(key.Winding), key.SampleCount);
+    // Only a draw that goes without its variant is a miss. The cache is keyed on the material object,
+    // so a warm request is the expected first request of each variant in a run.
+    if (request == VariantRequestKind::Draw)
+        Logger::Log::Info("[VariantMiss] material='{}' depth={} winding={} samples={}",
+                          key.material->GetName(), isDepth, static_cast<int>(key.Winding), key.SampleCount);
+    else
+        Logger::Log::Debug("[VariantRequest] warm material='{}' depth={} winding={} samples={}",
+                           key.material->GetName(), isDepth, static_cast<int>(key.Winding), key.SampleCount);
     m_PendingVariantCompiles.push_back({key, isDepth});
 }
 

@@ -127,6 +127,7 @@
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/IEnvironmentSource.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
+#include "Engine/Rendering/MaterialBinder.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/AntiAliasing.h"
 #include "Engine/Rendering/GPUAnimationDataStore.h"
@@ -6036,7 +6037,44 @@ void RegisterDebugHandlers(EditorDebugServer& server,
                         {"queueSubmitMs", fs.QueueSubmitMs},
                         {"barrierEmitMs", fs.BarrierEmitMs},
                         {"submissionsMade", fs.SubmissionsMade},
-                        {"renderPassesBegun", fs.RenderPassesBegun}
+                        {"renderPassesBegun", fs.RenderPassesBegun},
+                        {"prepareMs", fs.PrepareMs},
+                        {"preparedPasses", fs.PreparedPasses},
+                        {"unlistedPrepareMs", fs.UnlistedPrepareMs}
+                    };
+                    json preparedPassTimes = json::array();
+                    for (uint32_t index = 0; index < fs.PreparedPassTimeCount; ++index)
+                        preparedPassTimes.push_back(
+                            {{"name", fs.PreparedPassTimes[index].Name}, {"ms", fs.PreparedPassTimes[index].Ms}});
+                    timeline["renderGraph"]["preparedPassTimes"] = std::move(preparedPassTimes);
+
+                    // The CPU time of the main window pipeline's last Declare, for each blueprint node.
+                    if (const auto* pipeline = rs->Spine().PipelineInstanceForFrame(*frame))
+                    {
+                        const auto& declareTimes = pipeline->GetLastDeclareTimes();
+                        const auto& nodes = pipeline->GetBlueprint().passes;
+                        json nodeTimes = json::array();
+                        for (size_t index = 0; index < std::min(nodes.size(), declareTimes.NodeMs.size()); ++index)
+                            nodeTimes.push_back({{"id", nodes[index].id}, {"ms", declareTimes.NodeMs[index]}});
+                        timeline["pipelineDeclare"] = {{"setupMs", declareTimes.SetupMs},
+                                                       {"lateMs", declareTimes.LateMs},
+                                                       {"nodes", std::move(nodeTimes)}};
+                    }
+                }
+                // Descriptor set requests by outcome. The values are sums from the first read, which turns
+                // counting on.
+                {
+                    const auto counters = rs->Materials().Binder().GetSetCounters();
+                    timeline["materialBinder"] = {
+                        {"requests", counters.Requests},
+                        {"sharedSets", counters.SharedSets},
+                        {"l1Hits", counters.L1Hits},
+                        {"l2Hits", counters.L2Hits},
+                        {"cachedBuilds", counters.CachedBuilds},
+                        {"uncachedBuilds", counters.UncachedBuilds},
+                        {"buildNs", counters.BuildNs},
+                        {"prepareDrawCalls", counters.PrepareDrawCalls},
+                        {"prepareDrawNs", counters.PrepareDrawNs}
                     };
                 }
                 // Per-ECS-system wave timings (SystemManager performance data;

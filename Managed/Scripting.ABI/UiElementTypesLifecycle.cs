@@ -91,6 +91,9 @@ namespace GameEngine.Scripting
         /// </summary>
         private static void EnsureReloadCompletionBound()
         {
+            if (!RuntimeFeature.IsDynamicCodeSupported)
+                return;
+
             lock (s_Lock)
             {
                 Assembly[] assemblies;

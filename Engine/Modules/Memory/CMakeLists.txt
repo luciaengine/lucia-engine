@@ -4,6 +4,7 @@ project(Memory VERSION 1.0.0 LANGUAGES CXX)
 
 set(MEMORY_SOURCES
     Source/Arena.cpp
+    Source/BlockReuseResource.cpp
     Source/FrameJoinedScope.cpp
     Source/FrameMemory.cpp
     Source/ScratchScope.cpp

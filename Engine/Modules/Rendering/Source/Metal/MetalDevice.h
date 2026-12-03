@@ -445,9 +445,8 @@ class MetalDevice : public IDevice
     void DeclareDeviceAddressResidency(MTL::ComputeCommandEncoder* encoder,
                                        FastHashMap<MTL::Resource*, MTL::ResourceUsage>& residentCache);
 
-    // Residency-set / fence path (GE_METAL_RESIDENCY_SET). When enabled, command
-    // lists drive the compute->draw hazard through this fence instead of the
-    // blanket useResources tracking. Returns nullptr when the path is off.
+    // Residency-set path (GE_METAL_RESIDENCY_SET). Command lists order device-address access
+    // between compute, blit and render encoders through this fence. Returns nullptr when the path is off.
     bool UsesResidencySet() const { return m_UseResidencySet; }
     MTL::Fence* GpuDrivenFence() const { return m_GpuDrivenFence; }
 

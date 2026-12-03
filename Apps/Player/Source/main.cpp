@@ -425,11 +425,14 @@ static int PlayerMainImpl(int argc, char** argv)
     }
 #endif
 
-    // Detect NativeAOT scripts library next to the executable. When present,
-    // CoreCLR initialization is skipped entirely and ManagedSystemBridge loads
-    // the AOT library via LoadLibrary/dlopen instead.
-    auto exeDir = GameEngine::ApplicationPaths::GetExecutableDirectory();
-    bool useNativeAOT = std::filesystem::exists(exeDir / GameEngine::kNativeAotScriptsLibraryName);
+    // Mobile links the NativeAOT scripts when exporting the Player. Desktop
+    // looks for the NativeAOT library beside the executable at startup.
+#if defined(GE_MOBILE_MANAGED_GAME)
+    const bool useNativeAOT = true;
+#else
+    const auto exeDir = GameEngine::ApplicationPaths::GetExecutableDirectory();
+    const bool useNativeAOT = std::filesystem::exists(exeDir / GameEngine::kNativeAotScriptsLibraryName);
+#endif
 
     // Packaged-game detection is a POSITIVE signal from the shipped layout:
     // game.config plus the staged asset-identity manifest (Assets/.assetmanifest),

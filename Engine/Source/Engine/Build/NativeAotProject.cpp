@@ -64,6 +64,14 @@ std::string GenerateNativeAotCsprojXml(const NativeAotProjectDesc& desc)
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>)";
+    if (desc.Mobile)
+    {
+        f << R"xml(
+    <PublishAotUsingRuntimePack>true</PublishAotUsingRuntimePack>
+    <NativeLib Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">Static</NativeLib>
+    <NativeLib Condition="'$(RuntimeIdentifier)' == 'android-arm64'">Shared</NativeLib>
+    <StripSymbols>false</StripSymbols>)xml";
+    }
     if (!packageDefines.empty())
     {
         f << R"(
@@ -144,8 +152,25 @@ std::string GenerateNativeAotCsprojXml(const NativeAotProjectDesc& desc)
     <Analyzer Include=")" << XmlEscape(desc.GeneratorDll.generic_string()) << R"(" />)";
     }
 
+    if (desc.Mobile)
+        f << R"xml(
+    <DirectPInvoke Include="GameEngine.Native" />
+    <ExtraLinkerArg Condition="'$(RuntimeIdentifier)' == 'android-arm64'" Include="-soname,libGameEngine.Scripts.AOT.so" />)xml";
+
     f << R"(
-  </ItemGroup>
+  </ItemGroup>)";
+    if (desc.Mobile)
+    {
+        // A static publish emits the managed object archive. Record the runtime
+        // inputs selected by this SDK so the Player can finish the native link.
+        f << R"xml(
+  <Target Name="WriteMobileLinkInputs" AfterTargets="LinkNative" Condition="'$(NativeLib)' == 'Static'">
+    <WriteLinesToFile File="$(PublishDir)/archives.txt" Lines="@(NativeLibrary)" Overwrite="true" />
+    <WriteLinesToFile File="$(PublishDir)/system.txt" Lines="@(NativeSystemLibrary)" Overwrite="true" />
+    <WriteLinesToFile File="$(PublishDir)/frameworks.txt" Lines="@(NativeFramework)" Overwrite="true" />
+  </Target>)xml";
+    }
+    f << R"(
 </Project>
 )";
     return f.str();

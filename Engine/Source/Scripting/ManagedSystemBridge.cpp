@@ -18,6 +18,12 @@
 #  include <dlfcn.h>
 #endif
 
+#if defined(GE_MOBILE_MANAGED_GAME)
+extern "C" int ge_scripts_initialize(uint64_t worldHandle);
+extern "C" int ge_scripts_tick(float deltaTime);
+extern "C" int ge_scripts_shutdown();
+#endif
+
 namespace GameEngine
 {
 
@@ -30,6 +36,11 @@ static const char* kExportsTypeName =
 
 bool ManagedSystemBridge::TryLoadNativeAOT()
 {
+#if defined(GE_MOBILE_MANAGED_GAME)
+    auto* initFn = ge_scripts_initialize;
+    auto* tickFn = ge_scripts_tick;
+    auto* shutdownFn = ge_scripts_shutdown;
+#else
     auto exeDir = ApplicationPaths::GetExecutableDirectory();
     auto nativeLibPath = exeDir / kNativeAotScriptsLibraryName;
 
@@ -82,6 +93,8 @@ bool ManagedSystemBridge::TryLoadNativeAOT()
         m_NativeAOTHandle = nullptr;
         return false;
     }
+
+#endif
 
     m_Initialize = initFn;
     m_Tick = tickFn;

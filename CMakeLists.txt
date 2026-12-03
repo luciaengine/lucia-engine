@@ -359,7 +359,8 @@ endif()
 # executable. A std:: instantiation from a prebuilt static library (GoogleTest from vcpkg: no
 # sanitizer, no hardening) then replaces the copy in Engine and breaks its AddressSanitizer
 # container annotations. An executable keeps its std:: instantiations private.
-if(APPLE)
+# The managed iOS Player uses an explicit ABI export list, which also keeps these private.
+if(APPLE AND NOT (GE_MOBILE AND GE_MOBILE_MANAGED_LINK_INPUTS))
     add_link_options("$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:LINKER:-unexported_symbols_list,${CMAKE_SOURCE_DIR}/cmake/MacExecutableUnexportedSymbols.txt>")
 endif()
 
