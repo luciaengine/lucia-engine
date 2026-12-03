@@ -1,16 +1,18 @@
 #include "Rendering/ShaderGraph/SgPseudoNodes.h"
 
+#include "SgSurfaceFields.h"
+
 namespace GameEngine::ShaderGraph
 {
 namespace
 {
 
-SgPortMeta MakePort(const char* name, const char* glsl, const char* graph, const char* display = nullptr)
+SgPortMeta MakePort(const char* name, const char* glsl, std::string graph, const char* display = nullptr)
 {
     SgPortMeta port;
     port.Name = name;
     port.GlslType = glsl;
-    port.GraphType = graph;
+    port.GraphType = std::move(graph);
     port.DisplayName = display ? display : name;
     return port;
 }
@@ -60,7 +62,8 @@ bool IsPseudoNodeType(const std::string& typeId)
 {
     const std::string t = ResolveNodeTypeAlias(typeId);
     return t == "EngineInput" || t == "SurfaceOutput" || t == "VertexOutput" || t == "PropertyRef" ||
-           t == "TextureRef" || t == "Group" || t == "Comment";
+           t == "TextureRef" || t == "Group" || t == "Comment" || t == "MakeSurface" ||
+           t == "BlendSurfaces" || t == "LayerSurfaces";
 }
 
 void RegisterPseudoNodes(SgNodeLibraryIndex& index)
@@ -97,16 +100,34 @@ void RegisterPseudoNodes(SgNodeLibraryIndex& index)
     }
     {
         std::vector<SgPortMeta> ins;
-        ins.push_back(MakePort("BaseColor", "vec3", "float3", "Base Color"));
-        ins.push_back(MakePort("Metallic", "float", "float", "Metallic"));
-        ins.push_back(MakePort("Roughness", "float", "float", "Roughness"));
-        ins.push_back(MakePort("Normal", "vec3", "float3", "Normal (TS)"));
-        ins.push_back(MakePort("Emissive", "vec3", "float3", "Emissive"));
-        ins.push_back(MakePort("Opacity", "float", "float", "Opacity"));
-        ins.push_back(MakePort("AmbientOcclusion", "float", "float", "AO"));
-        auto def = MakeSinkNode("SurfaceOutput", "Surface Output", "Output", std::move(ins),
-                                SgShaderStage::Fragment);
+        for (const auto& field : kSurfaceFields)
+            ins.push_back(MakePort(field.Port, field.GlslType, GlslTypeToGraphType(field.GlslType), field.Label));
+        auto make = MakeSinkNode("MakeSurface", "Make Surface", "Surface", ins, SgShaderStage::Fragment);
+        const auto surface = MakePort("Surface", "SurfaceOutput", "surface");
+        make.Overloads.front().Outputs.push_back(surface);
+        index.NodesByType.emplace(make.TypeId, std::move(make));
+        ins.insert(ins.begin(), surface);
+        auto def = MakeSinkNode("SurfaceOutput", "Surface Output", "Output", std::move(ins), SgShaderStage::Fragment);
         index.NodesByType.emplace(def.TypeId, std::move(def));
+        for (bool layer : {false, true})
+        {
+            auto blend = MakeSinkNode(layer ? "LayerSurfaces" : "BlendSurfaces",
+                                      layer ? "Height Layer Surfaces" : "Blend Surfaces", "Surface",
+                                      {MakePort(layer ? "Bottom" : "A", "SurfaceOutput", "surface"),
+                                       MakePort(layer ? "Top" : "B", "SurfaceOutput", "surface"),
+                                       MakePort(layer ? "Coverage" : "Weight", "float", "float")}, SgShaderStage::Fragment);
+            auto& op = blend.Overloads.front();
+            op.Inputs.back().DefaultExpression = "0.5";
+            if (layer)
+            {
+                op.Inputs.push_back(MakePort("Height", "float", "float"));
+                op.Inputs.back().DefaultExpression = "0.5";
+                op.Inputs.push_back(MakePort("Contrast", "float", "float"));
+                op.Inputs.back().DefaultExpression = "8.0";
+            }
+            op.Outputs.push_back(surface);
+            index.NodesByType.emplace(blend.TypeId, std::move(blend));
+        }
     }
     {
         std::vector<SgPortMeta> ins;

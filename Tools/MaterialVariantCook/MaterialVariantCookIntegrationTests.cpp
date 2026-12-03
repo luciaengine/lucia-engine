@@ -294,8 +294,8 @@ std::vector<GameEngine::Rendering::ShaderVariantKey> RuntimePrewarmKeys(const Ga
 {
     using GameEngine::Rendering::MaterialKeyword;
     GameEngine::Rendering::ShaderVariantKey base = GameEngine::Engine::Renderer::DeriveBaseVariantKey(document);
-    base.vertexFlags = GameEngine::Engine::Renderer::InferVertexAttributeFlagsFromDocument(
-        document, materialPath,
+    GameEngine::Engine::Renderer::ApplyShaderGraphVariantRequirements(
+        base, document, materialPath,
         GameEngine::Rendering::ShaderComposer::ResolveSurfaceShaderPath(document.surfaceShader, materialPath.parent_path(), context));
     std::vector<GameEngine::Rendering::ShaderVariantKey> keys;
     for (const MaterialKeyword worldPass : ColourWorldPasses())

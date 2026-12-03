@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 3,
+  "materialName": "WetMossReference",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "surfaceShader": "WetMossReference.glsl",
+  "properties": {
+    "clearCoat": 1.0,
+    "enableClearCoat": true,
+    "enableFuzz": true
+  },
+  "textures": {
+    "metallicRoughnessMap": "83e5b772-97f9-4511-8c0f-c701eae80531",
+    "normalMap": "d36a57bb-2aa7-4af0-b49f-a62adfd28d23"
+  },
+  "surfaceShaderGuid": "022f0a7f-f9d9-57e0-be62-a6a03fc967f8"
+}

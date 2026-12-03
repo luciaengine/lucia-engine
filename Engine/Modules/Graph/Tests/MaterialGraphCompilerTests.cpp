@@ -392,7 +392,7 @@ TEST(MaterialGraphCompilerTest, PreviewDocumentUsesParameterNodeSlotForGenericVa
     model.Nodes.push_back(tintParam);
 
     MaterialDocument doc = MaterialDocument::CreateDefaultPBR("Preview");
-    ApplyMaterialGraphVariablesToPreviewDocument(model, doc);
+    ApplyMaterialGraphBindingsToPreviewDocument(model, doc);
 
     const auto* baseColor = std::get_if<std::vector<float>>(&doc.properties["baseColor"]);
     ASSERT_NE(baseColor, nullptr);
@@ -422,7 +422,7 @@ TEST(MaterialGraphCompilerTest, PreviewDocumentMapsRimColorVariableToParams2With
     model.Nodes.push_back(rimParam);
 
     MaterialDocument doc = MaterialDocument::CreateDefaultPBR("Preview");
-    ApplyMaterialGraphVariablesToPreviewDocument(model, doc);
+    ApplyMaterialGraphBindingsToPreviewDocument(model, doc);
 
     EXPECT_FLOAT_EQ(std::get<float>(doc.properties["flipbookColumns"]), 0.0f);
     EXPECT_FLOAT_EQ(std::get<float>(doc.properties["flipbookRows"]), 1.0f);
@@ -1253,4 +1253,13 @@ TEST(MaterialGraphCompilerTest, StaticSwitchSelectsTheUserKeywordAtCompileTime)
     EXPECT_NE(result.glslSource.find("o.roughness = "), std::string::npos);
     model.Nodes.front().Parameters["keyword"] = "bad name";
     EXPECT_FALSE(MaterialGraphCompiler::Compile(model).success);
+}
+
+TEST(MaterialGraphCompilerTest, PreviewBindsAuthoredTexturesOverTheStockEmptySlots)
+{
+    Graph::Model model;
+    model.Textures.push_back({"normalMap", "d36a57bb-2aa7-4af0-b49f-a62adfd28d23", "normal"});
+    auto material = MaterialDocument::CreateDefaultPBR("Preview");
+    ApplyMaterialGraphBindingsToPreviewDocument(model, material);
+    EXPECT_EQ(material.textures.at("normalMap"), model.Textures.front().Guid);
 }

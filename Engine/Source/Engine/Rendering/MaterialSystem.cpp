@@ -2922,8 +2922,8 @@ Rendering::ShaderVariantKey MaterialSystem::DeriveRegistrationVariantKey(
     // path and the shader-root chain. With no asset path the flags stay at the
     // registry's StandardMesh.
     if (!materialAssetPath.empty())
-        key.vertexFlags = InferVertexAttributeFlagsFromDocument(resolvedDoc, materialAssetPath,
-                                                                ResolveSurfacePath(resolvedDoc, materialAssetPath));
+        ApplyShaderGraphVariantRequirements(key, resolvedDoc, materialAssetPath,
+                                            ResolveSurfacePath(resolvedDoc, materialAssetPath));
     // The modifier form runs on the empty-path case too — engine-authored
     // materials (grass, ocean, CBT) have no .material asset and reference their
     // modifier from a shader root, which ResolveShaderReference still finds.

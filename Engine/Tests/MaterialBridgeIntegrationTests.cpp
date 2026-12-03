@@ -21,6 +21,7 @@
 #include "AssetCore/AssetEvents.h"
 #include "AssetCore/AssetTypes.h"
 #include "Assets/MaterialAsset.h"
+#include "Assets/AssetDependencyExtractor.h"
 #include "Assets/ModelAsset.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialCollectionValues.h"
@@ -43,6 +44,7 @@
 #include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Geometry/VertexAttributeFlags.h"
+#include "Rendering/Geometry/VertexLayoutBuilder.h"
 #include "Logger/CallbackSink.h"
 #include "Logger/Logger.h"
 #include "Engine/Rendering/ShaderCompilationCache.h"
@@ -310,6 +312,55 @@ TEST_F(MaterialPipelineCompilationTest, ShaderGraphSurface_MaterializesUnderCach
 
     std::error_code ec;
     fs::remove_all(projectRoot, ec);
+}
+
+TEST(MaterialGraphIntegration, WetMossExampleCompilesBothStagesWithItsAuthoredLobes)
+{
+    const auto assets = TestPaths::ExecutableDirectory() / "WetMossRock" / "Assets";
+    const auto material = assets / "Materials" / "WetMossRock.material";
+    MaterialDocument doc = MaterialDocument::CreateDefaultPBR("WetMossRock");
+    doc.surfaceShader = "WetMossRock.glsl";
+    doc.textures["normalMap"] = "local-normal-override";
+    AssetMetadata source{};
+    source.Path = material.parent_path() / doc.surfaceShader;
+    source.Type = AssetType::Shader;
+    const auto dependencies = AssetDependencyExtractor::ExtractDependencies(source);
+    for (const char* path : {"Functions/AlbedoRamp.function.glsl", "Collections/Weather.collection.glsl"})
+        EXPECT_NE(std::find(dependencies.DependencyPaths.begin(), dependencies.DependencyPaths.end(), path),
+                  dependencies.DependencyPaths.end()) << path;
+
+    MaterialBuildContext context{};
+    context.AdapterShaderDir = TestPaths::StagedRenderingShadersDir();
+    context.IncludeDirs = {context.AdapterShaderDir};
+    context.CacheRoot = TestUtils::MakeUniqueTempDirectory("ge_wet_moss");
+    context.AssetSourceRoots = {{"project", assets}};
+    context.ProjectRoots = {assets};
+    auto key = DeriveBaseVariantKey(doc);
+    ApplyShaderGraphVariantRequirements(key, doc, material, material.parent_path() / doc.surfaceShader);
+    EXPECT_EQ(key.vertexFlags, VertexAttributeFlags::StandardMeshWithTangent);
+    EXPECT_TRUE(HasKeyword(key.materialKeywords, MaterialKeyword::ClearCoat));
+    EXPECT_TRUE(HasKeyword(key.materialKeywords, MaterialKeyword::Fuzz));
+    EXPECT_FALSE(HasKeyword(key.materialKeywords, MaterialKeyword::Transmission));
+
+    std::vector<std::string> errors;
+    ASSERT_TRUE(PrepareMaterialDocumentForShaderPackage(doc, material, context, errors))
+        << ::testing::PrintToString(errors);
+    EXPECT_EQ(doc.textures.at("metallicRoughnessMap"), "83e5b772-97f9-4511-8c0f-c701eae80531");
+    EXPECT_EQ(doc.textures.at("normalMap"), "local-normal-override");
+    const auto built = BuildMaterialToShaderPackage(doc, material, "WetMossRock", context,
+        ShaderSourceKind::SpirV, key.materialKeywords | MaterialKeyword::Instanced, key.vertexFlags);
+    ASSERT_TRUE(built.success) << ::testing::PrintToString(built.errors);
+    ASSERT_TRUE(built.package);
+    EXPECT_FALSE(built.package->stageBytes.at("vs").empty());
+    EXPECT_FALSE(built.package->stageBytes.at("fs").empty());
+    const auto depth = BuildMaterialToShaderPackage(doc, material, "WetMossRock", context,
+        ShaderSourceKind::SpirV, key.materialKeywords | MaterialKeyword::Instanced | MaterialKeyword::DepthOnlyFragment,
+        VertexAttributeFlags::StandardMesh);
+    ASSERT_TRUE(depth.success) << ::testing::PrintToString(depth.errors);
+    ASSERT_TRUE(depth.package);
+    for (const auto& input : depth.package->meta.Stages.at("vs").Inputs)
+        EXPECT_NE(input.Location, VertexLocation::Tangent);
+    std::filesystem::remove_all(context.CacheRoot);
 }
 
 TEST_F(MaterialPipelineCompilationTest, CollectionThroughMaterialFunctionBuildsBothStagesAndTracksBothAssets)
@@ -919,20 +970,27 @@ TEST_F(MaterialPipelineCompilationTest, TheTangentNeedOfAGraphSurfaceComesFromTh
     doc.surfaceShader = "declared.glsl";
     const std::filesystem::path materialPath = project.Root / "graph.material";
     const std::filesystem::path surfacePath = std::filesystem::absolute(project.Root / "declared.glsl");
-    EXPECT_EQ(InferVertexAttributeFlagsFromDocument(doc, materialPath, surfacePath),
+    const auto layoutFor = [&doc, &surfacePath](const std::filesystem::path& material)
+    {
+        GameEngine::Rendering::ShaderVariantKey key{};
+        key.vertexFlags = VertexAttributeFlags::StandardMesh;
+        ApplyShaderGraphVariantRequirements(key, doc, material, surfacePath);
+        return key.vertexFlags;
+    };
+    EXPECT_EQ(layoutFor(materialPath),
               VertexAttributeFlags::StandardMeshWithTangent);
 
     std::ofstream(project.Root / "declared.glsl", std::ios::binary | std::ios::trunc) << kPlainGraph;
-    EXPECT_EQ(InferVertexAttributeFlagsFromDocument(doc, materialPath, surfacePath),
+    EXPECT_EQ(layoutFor(materialPath),
               VertexAttributeFlags::StandardMeshWithTangent)
         << "the surface was read again although no edit was announced";
 
     project.WriteSurface(kPlainGraph);
-    EXPECT_EQ(InferVertexAttributeFlagsFromDocument(doc, materialPath, surfacePath), VertexAttributeFlags::StandardMesh)
+    EXPECT_EQ(layoutFor(materialPath), VertexAttributeFlags::StandardMesh)
         << "an announced edit kept the old tangent need";
 
     project.WriteSurface(kTangentGraph);
-    EXPECT_EQ(InferVertexAttributeFlagsFromDocument(doc, project.Root / "Other" / "graph.material", surfacePath),
+    EXPECT_EQ(layoutFor(project.Root / "Other" / "graph.material"),
               VertexAttributeFlags::StandardMesh)
         << "a surface found under another root counted as the material's own graph surface";
 }
