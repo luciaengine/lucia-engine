@@ -358,6 +358,12 @@ void RemoveGraphPropertyFromMaterialDocument(const SgGraphProperty& prop,
 void ApplyShaderGraphPropertiesToMaterialDocument(const std::vector<SgGraphProperty>& properties,
                                                   MaterialDocument& doc)
 {
+    decltype(doc.properties) overrides;
+    for (const std::string& key : doc.graphPropertyOverrides)
+    {
+        if (auto value = doc.properties.find(key); value != doc.properties.end())
+            overrides.emplace(*value);
+    }
     doc.shaderGraphPublicProperties.clear();
 
     for (const SgGraphProperty& prop : properties)
@@ -387,6 +393,8 @@ void ApplyShaderGraphPropertiesToMaterialDocument(const std::vector<SgGraphPrope
             doc.shaderGraphPublicProperties.push_back(std::move(entry));
         }
     }
+    for (auto& [key, value] : overrides)
+        doc.properties.insert_or_assign(key, std::move(value));
 }
 
 } // namespace GameEngine::ShaderGraph

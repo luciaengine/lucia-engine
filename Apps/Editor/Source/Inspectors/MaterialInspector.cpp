@@ -283,6 +283,7 @@ static void SaveDocToDisk(MaterialAsset* asset, const MaterialDocument& doc)
     try
     {
         const std::filesystem::path path = asset->GetPath();
+        auto write = EngineCore::GetInstance().GetAssetManager().ExpectWrite(path);
         // Imported (MaterialX) materials round-trip their supported properties back into the .mtlx
         // in its own format — never overwrite a .mtlx source with engine JSON.
         if (doc.shaderLocked && LowerCaseExtension(path) == ".mtlx")
@@ -298,9 +299,12 @@ static void SaveDocToDisk(MaterialAsset* asset, const MaterialDocument& doc)
             {
                 return;
             }
-            out << GameEngine::Editor::SerializeMaterialDocumentForSave(doc);
-            wrote = true;
+            out << GameEngine::Editor::SerializeMaterialDocumentForSave(doc, asset);
+            out.close();
+            wrote = static_cast<bool>(out);
         }
+        if (wrote)
+            write.Report(path);
     }
     catch (...)
     {
@@ -520,12 +524,18 @@ static Editor::UndoRedoService::SnapshotTarget MakeMaterialSnapshotTarget(Materi
             return false;
         try
         {
-            std::ofstream out(mat->GetPath(), std::ios::binary);
+            const auto path = mat->GetPath();
+            auto write = EngineCore::GetInstance().GetAssetManager().ExpectWrite(path);
+            std::ofstream out(path, std::ios::binary);
             if (!out.is_open())
                 return false;
             if (!snapshot.empty())
                 out.write(reinterpret_cast<const char*>(snapshot.data()),
                           static_cast<std::streamsize>(snapshot.size()));
+            out.close();
+            if (!out)
+                return false;
+            write.Report(path);
         }
         catch (...)
         {
@@ -1287,6 +1297,19 @@ void BuildMaterialInspectorUI(UIElement* root, MaterialAsset* mat, OpenColorPick
             oss << " - " << e << "\n";
         Editor::AddMaterialLine(root, oss.str());
     }
+
+    Editor::AddMaterialInheritanceSection(root, *mat, undo, pingAsset,
+        [root, mat, openPicker, pingAsset, undo, inlineEmbed, openAsset](const std::string& text) {
+            auto target = MakeMaterialSnapshotTarget(mat, "Material inheritance");
+            auto edit = undo ? undo->BeginInteractiveEdit("Material inheritance", target)
+                             : Editor::UndoRedoService::InteractiveEdit{};
+            if (!target.Apply({text.begin(), text.end()}))
+                return false;
+            if (edit)
+                edit.Commit();
+            RequestRebuild(root, mat, openPicker, pingAsset, undo, inlineEmbed, openAsset);
+            return true;
+        });
 
     // ========================================================================
     // [v] Shader section

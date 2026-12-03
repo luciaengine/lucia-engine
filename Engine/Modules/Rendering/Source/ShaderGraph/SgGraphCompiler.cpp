@@ -2,6 +2,8 @@
 #include "Rendering/ShaderGraph/SgGraphFileIO.h"
 
 #include "Rendering/ShaderGraph/SgPseudoNodes.h"
+#include "Rendering/Materials/UserKeyword.h"
+#include "SgSurfaceFields.h"
 #include "Rendering/ShaderGraph/SgMaterialFunction.h"
 #include "Rendering/Materials/MaterialParameterCollection.h"
 
@@ -178,7 +180,6 @@ struct CompileContext
     std::unordered_map<std::string, std::string> portExprs;
     std::unordered_set<std::string> visited;
     std::vector<std::string> variantDefines;
-    bool wiringNormalTs = false;
     const CompileContext* caller = nullptr;
     std::string prefix;
     FlatSet<std::string> tangentNormals;
@@ -257,6 +258,14 @@ std::string ResolveNodeOutput(CompileContext& ctx, const std::string& nodeId, co
 std::string ResolveSourceExpr(CompileContext& ctx, const SgGraphEdge& edge, const std::string& targetGlslType,
                               bool vertexStage)
 {
+    const auto* source = FindNode(ctx.doc, edge.SourceNodeId);
+    const bool surface = source && edge.SourcePortId == "Surface" &&
+        (source->TypeId == "MakeSurface" || source->TypeId == "BlendSurfaces" || source->TypeId == "LayerSurfaces");
+    if (surface != (targetGlslType == "SurfaceOutput"))
+    {
+        ctx.result.Errors.push_back({"A surface port requires a whole surface.", edge.TargetNodeId});
+        return "0.0";
+    }
     if (const auto* node = FindNode(ctx.doc, edge.SourceNodeId))
     {
         const auto* target = FindNode(ctx.doc, edge.TargetNodeId);
@@ -460,6 +469,112 @@ bool NormalInputUsesTangentSpace(const CompileContext& ctx, const SgGraphEdge& e
     return false;
 }
 
+void RequireVariant(CompileContext& ctx, const char* define)
+{
+    if (*define && std::find(ctx.variantDefines.begin(), ctx.variantDefines.end(), define) == ctx.variantDefines.end())
+        ctx.variantDefines.emplace_back(define);
+}
+
+std::string SurfaceInputExpression(CompileContext& ctx, const SgGraphNode& node, const char* port)
+{
+    const auto* edge = FindEdgeTo(ctx.doc, node.Id, port);
+    if (!edge)
+        return {};
+    return ResolveSourceExpr(ctx, *edge, "SurfaceOutput", false);
+}
+
+void EmitSurfaceFields(CompileContext& ctx, const SgGraphNode& node, const std::string& target)
+{
+    auto& body = *ctx.nodeBody;
+    const auto input = SurfaceInputExpression(ctx, node, "Surface");
+    body += "    SurfaceOutput " + target + " = " + (input.empty() ? "DefaultSurfaceOutput()" : input) + ";\n";
+    if (input.empty())
+        body += "    " + target + ".normalWS = normalize(sIn.normalWS);\n";
+    for (const auto& field : kSurfaceFields)
+    {
+        const auto* edge = FindEdgeTo(ctx.doc, node.Id, field.Port);
+        const auto literal = node.PortDefaults.find(field.Port);
+        if (!edge && literal == node.PortDefaults.end())
+            continue;
+        std::string expr = edge ? ResolveSourceExpr(ctx, *edge, field.GlslType, false) : literal->second;
+        RequireVariant(ctx, field.Variant);
+        const std::string_view member(field.Member);
+        if (member == "normalWS" || member == "coatNormalWS")
+        {
+            if (!edge || NormalInputUsesTangentSpace(ctx, *edge))
+            {
+                RequireVariant(ctx, "HAS_TANGENT");
+                body += "#ifdef HAS_TANGENT\n";
+                body += "    " + target + "." + field.Member + " = normalize(sIn.TBN * " + expr + ");\n";
+                body += "#else\n    " + target + "." + field.Member + " = normalize(sIn.normalWS);\n#endif\n";
+                if (member == "coatNormalWS")
+                    RequireVariant(ctx, "GE_CLEARCOAT_ENABLED");
+                continue;
+            }
+            expr = "normalize(" + expr + ")";
+            if (member == "coatNormalWS")
+                RequireVariant(ctx, "GE_CLEARCOAT_ENABLED");
+        }
+        if (member == "anisotropy" || member == "anisotropyRotation")
+        {
+            RequireVariant(ctx, "HAS_TANGENT");
+            body += "    " + target + ".tangentWS = sIn.TBN[0];\n";
+            body += "    " + target + ".bitangentWS = sIn.TBN[1];\n";
+        }
+        body += "    " + target + "." + field.Member + " = " + expr + ";\n";
+    }
+    if (input.empty() && !FindEdgeTo(ctx.doc, node.Id, "CoatNormal") && !node.PortDefaults.count("CoatNormal"))
+        body += "    " + target + ".coatNormalWS = " + target + ".normalWS;\n";
+}
+
+void CompileSurfaceOperation(CompileContext& ctx, const SgGraphNode& node, const SgNodeOverload& operation)
+{
+    const std::string target = ctx.prefix + SanitizeTemp(node.Id) + "_surface";
+    auto& body = *ctx.nodeBody;
+    if (node.TypeId == "MakeSurface")
+        EmitSurfaceFields(ctx, node, target);
+    else
+    {
+        const auto& ports = operation.Inputs;
+        std::string a = SurfaceInputExpression(ctx, node, ports[0].Name.c_str());
+        std::string b = SurfaceInputExpression(ctx, node, ports[1].Name.c_str());
+        if (a.empty() || b.empty())
+        {
+            ctx.result.Errors.push_back({"Connect both surface inputs to " + node.TypeId + ".", node.Id});
+            return;
+        }
+        std::string weight = GetInputForPort(ctx, node, ports[2], false);
+        if (node.TypeId == "LayerSurfaces" &&
+            (FindEdgeTo(ctx.doc, node.Id, "Height") || node.PortDefaults.count("Height")))
+        {
+            const auto height = GetInputForPort(ctx, node, ports[3], false);
+            const auto contrast = GetInputForPort(ctx, node, ports[4], false);
+            // Preserve full coverage at either endpoint, for every height.
+            weight = "(" + weight + ") + (" + height + " - 0.5) * " + contrast +
+                     " * (" + weight + ") * (1.0 - (" + weight + "))";
+        }
+        const auto factor = target + "_weight";
+        body += "    float " + factor + " = clamp(" + weight + ", 0.0, 1.0);\n";
+        body += "    SurfaceOutput " + target + " = " + a + ";\n";
+        for (const auto& field : kSurfaceFields)
+        {
+            const std::string member = field.Member;
+            const bool diffuseTransmission = std::string_view(field.Variant) == "GE_DIFFUSE_TRANSMISSION_ENABLED";
+            if (diffuseTransmission)
+                body += "#ifdef GE_DIFFUSE_TRANSMISSION_ENABLED\n";
+            body += "    " + target + "." + member + " = mix(" + a + "." + member + ", " + b + "." +
+                    member + ", " + factor + ");\n";
+            if (diffuseTransmission)
+                body += "#endif\n";
+        }
+        body += "    " + target + ".normalWS = normalize(" + target + ".normalWS);\n";
+        body += "    " + target + ".coatNormalWS = normalize(" + target + ".coatNormalWS);\n";
+        body += "#ifdef GE_ANISOTROPY_ENABLED\n    " + target + ".tangentWS = sIn.TBN[0];\n    " +
+                target + ".bitangentWS = sIn.TBN[1];\n#endif\n";
+    }
+    ctx.portExprs[PortKey(node.Id, "Surface")] = target;
+}
+
 void CompileTriplanarTextureNode(CompileContext& ctx, const SgGraphNode& node, bool vertexStage)
 {
     (void)vertexStage;
@@ -516,7 +631,7 @@ void CompileFunctionCall(CompileContext& ctx, const SgGraphNode& call, const SgM
         dependencies.push_back(function.Path);
 
     // Allocate a fresh namespace for every invocation, including nested calls.
-    CompileContext body{function.Graph, ctx.library, ctx.result, ctx.nodeBody, {}, {}, {}, false, &ctx,
+    CompileContext body{function.Graph, ctx.library, ctx.result, ctx.nodeBody, {}, {}, {}, &ctx,
                         ctx.prefix + "_fn" + std::to_string(ctx.nextFunctionCall++), {}};
     FlatSet<std::string> names;
     FlatSet<std::string> inputs;
@@ -616,6 +731,23 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
 
     const std::string typeId = ResolveNodeTypeAlias(node.TypeId);
 
+    if (typeId == "StaticSwitch")
+    {
+        const auto name = node.PortDefaults.find("keyword");
+        const auto keyword = name == node.PortDefaults.end() ? std::nullopt
+                                                            : Rendering::SanitizeUserKeyword(name->second);
+        if (!keyword)
+        {
+            ctx.result.Errors.push_back({"A static switch needs a valid keyword name.", node.Id});
+            return;
+        }
+        const auto value = SanitizeTemp(node.Id) + "_switch";
+        *ctx.nodeBody += "#ifdef GE_USER_" + *keyword + "\nconst float " + value +
+                         " = 1.0;\n#else\nconst float " + value + " = 0.0;\n#endif\n";
+        ctx.portExprs[PortKey(node.Id, "value")] = value;
+        return;
+    }
+
     if (typeId == "FloatParameter" || typeId == "Vec2Parameter" || typeId == "Vec3Parameter" ||
         typeId == "Vec4Parameter" || typeId == "ColorParameter")
     {
@@ -643,6 +775,14 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
         return;
     }
 
+    if (typeId == "MakeSurface" || typeId == "BlendSurfaces" || typeId == "LayerSurfaces")
+    {
+        if (vertexStage)
+            ctx.result.Errors.push_back({"Surface nodes require the fragment stage.", node.Id});
+        else
+            CompileSurfaceOperation(ctx, node, def->Overloads.front());
+        return;
+    }
     if (!def->SourceFile.empty() && std::find(ctx.result.Includes.begin(), ctx.result.Includes.end(),
                                              def->SourceFile) == ctx.result.Includes.end())
         ctx.result.Includes.push_back(def->SourceFile);
@@ -823,7 +963,7 @@ SgCompileResult SgGraphCompiler::ValidateFunction(const SgMaterialFunction& func
     SgCompileResult result;
     SgGraphDocument parent;
     std::string body;
-    CompileContext context{parent, library, result, &body, {}, {}, {}, false, nullptr, {}, {}};
+    CompileContext context{parent, library, result, &body, {}, {}, {}, nullptr, {}, {}};
     SgGraphNode call;
     call.TypeId = function.Path.stem().string();
     call.Id = "preview";
@@ -865,7 +1005,7 @@ SgCompileResult SgGraphCompiler::Compile(const SgGraphDocument& doc, const SgNod
         CollectUpstream(doc, vertexSink->Id, vertexLive);
 
     std::string surfaceNodeBody;
-    CompileContext surfaceCtx{doc, library, result, &surfaceNodeBody, {}, {}, {}, false, nullptr, {}, {}};
+    CompileContext surfaceCtx{doc, library, result, &surfaceNodeBody, {}, {}, {}, nullptr, {}, {}};
     const auto surfaceOrder = TopoSort(doc, surfaceLive);
     for (const auto& nodeId : surfaceOrder)
     {
@@ -875,48 +1015,15 @@ SgCompileResult SgGraphCompiler::Compile(const SgGraphDocument& doc, const SgNod
 
     std::ostringstream surfaceFn;
     surfaceFn << "#ifndef GE_STAGE_VERTEX\nSurfaceOutput EvaluateSurface(SurfaceInput sIn)\n{\n";
-    surfaceFn << "    SurfaceOutput o = DefaultSurfaceOutput();\n";
+    EmitSurfaceFields(surfaceCtx, *surfaceSink, "o");
     surfaceFn << surfaceNodeBody;
-
-    auto emitSinkInput = [&](const char* port, const char* field, const char* glslType, const char* defExpr)
-    {
-        if (const SgGraphEdge* edge = FindEdgeTo(doc, surfaceSink->Id, port))
-        {
-            std::string expr = ResolveSourceExpr(surfaceCtx, *edge, glslType, false);
-            if (std::string(port) == "Normal")
-            {
-                if (NormalInputUsesTangentSpace(surfaceCtx, *edge))
-                {
-                    surfaceCtx.wiringNormalTs = true;
-                    surfaceCtx.variantDefines.push_back("HAS_TANGENT");
-                    expr = "normalize(sIn.TBN * " + expr + ")";
-                }
-                else
-                {
-                    expr = "normalize(" + expr + ")";
-                }
-            }
-            surfaceFn << "    o." << field << " = " << expr << ";\n";
-        }
-        else
-            (void)defExpr;
-    };
-
-    emitSinkInput("BaseColor", "baseColor", "vec3", "vec3(1.0)");
-    emitSinkInput("Metallic", "metallic", "float", "0.0");
-    emitSinkInput("Roughness", "roughness", "float", "0.5");
-    emitSinkInput("Normal", "normalWS", "vec3", "sIn.normalWS");
-    emitSinkInput("Emissive", "emissive", "vec3", "vec3(0.0)");
-    emitSinkInput("Opacity", "opacity", "float", "1.0");
-    emitSinkInput("AmbientOcclusion", "ao", "float", "1.0");
-
     surfaceFn << "    return o;\n}\n#endif // !GE_STAGE_VERTEX\n";
     result.Body = surfaceFn.str();
 
     if (vertexSink)
     {
         std::string vertexNodeBody;
-        CompileContext vertexCtx{doc, library, result, &vertexNodeBody, {}, {}, {}, false, nullptr, {}, {}};
+        CompileContext vertexCtx{doc, library, result, &vertexNodeBody, {}, {}, {}, nullptr, {}, {}};
         vertexCtx.visited.clear();
         const auto vertexOrder = TopoSort(doc, vertexLive);
         for (const auto& nodeId : vertexOrder)

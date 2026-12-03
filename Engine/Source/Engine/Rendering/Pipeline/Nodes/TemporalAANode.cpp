@@ -24,6 +24,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -195,8 +196,9 @@ bool TemporalAANode::Initialize(std::string nodeId, std::string nodeJson, std::s
     return true;
 }
 
-void TemporalAANode::Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& /*ctx*/)
+void TemporalAANode::Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx)
 {
+    m_FrameTimeMilliseconds = ctx.DeltaTimeSeconds * 1000.0f;
     if (auto* dev = instance.GetRenderServices().GetDevice())
         LoadShaders(dev);
 }
@@ -637,6 +639,11 @@ bool TemporalAANode::DeclareDeviceUpscale(ViewDeclare& d, const ViewRegistry::Vi
     inputs.RenderHeight = renderHeight;
     inputs.OutputWidth = outWidth;
     inputs.OutputHeight = outHeight;
+    const auto ranges = d.Services.Views().ResolveCameraRanges(d.View.id);
+    inputs.FrameTimeMilliseconds = m_FrameTimeMilliseconds;
+    inputs.CameraNearMeters = ranges.Near;
+    inputs.CameraFarMeters = ranges.CullingRange;
+    inputs.VerticalFovRadians = 2.0f * std::atan2(1.0f, std::abs(state.CurrCamera.proj[1][1]));
     inputs.JitterX = state.JitterX;
     inputs.JitterY = state.JitterY;
     inputs.InvViewProj = GameEngine::Mathematics::Inverse(state.CurrCamera.viewProj);

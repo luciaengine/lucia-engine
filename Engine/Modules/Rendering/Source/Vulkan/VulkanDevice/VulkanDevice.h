@@ -205,6 +205,7 @@ struct VulkanDescriptorSet
 };
 
 class VulkanDlss;
+class VulkanFsr;
 class VulkanAccelerationStructures;
 class VulkanCommandList;
 
@@ -2530,6 +2531,8 @@ class VulkanDevice : public IDevice
     // Shutdown guard to avoid double-shutdown side effects in some drivers/tests.
     // Atomic: read by the concurrent Destroy* entry points.
     std::shared_ptr<VulkanDlss> m_Dlss;
+    std::shared_ptr<VulkanFsr> m_Fsr;
+    bool m_FsrShadersEnabled = false;
     bool m_DlssInstanceExtensions = false;
     bool m_DlssDeviceExtensions = false;
     std::atomic<bool> m_IsShutdown{false};

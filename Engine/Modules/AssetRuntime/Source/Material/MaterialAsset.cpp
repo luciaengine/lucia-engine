@@ -303,15 +303,8 @@ static std::string CanonicalLightingModel(const std::string& authored)
 
 // A .material's JSON. A file that is not JSON, or a field of a type it cannot hold, is refused
 // with the reason in `outErrors`; the parse never throws (the web build has no exception catching).
-static bool ParseJsonMaterial(std::string_view text, MaterialDocument& outDoc, std::vector<std::string>& outErrors)
+static bool ParseJsonMaterial(const nlohmann::json& j, MaterialDocument& outDoc, std::vector<std::string>& outErrors)
 {
-    nlohmann::json j;
-    std::string parseError;
-    if (!Serialization::ParseJson(text, j, parseError))
-    {
-        outErrors.push_back("MaterialAsset: the file is not JSON (" + parseError + "); fix the text at that place.");
-        return false;
-    }
     if (!j.is_object())
     {
         outErrors.push_back("MaterialAsset: the file's JSON is not an object; a material is a JSON object.");
@@ -400,6 +393,23 @@ static bool ParseJsonMaterial(std::string_view text, MaterialDocument& outDoc, s
     ParseBindings(j, outDoc);
     ParseShaderGraphPublicProperties(j, outDoc, reader);
     ParseKeywords(j, outDoc, outErrors);
+    if (auto keys = j.find("graphPropertyOverrides"); keys != j.end())
+    {
+        if (!keys->is_array())
+        {
+            outErrors.push_back("MaterialAsset: graphPropertyOverrides must be an array.");
+            return false;
+        }
+        for (const auto& key : *keys)
+        {
+            if (!key.is_string())
+            {
+                outErrors.push_back("MaterialAsset: graph property override keys must be strings.");
+                return false;
+            }
+            outDoc.graphPropertyOverrides.push_back(key.get<std::string>());
+        }
+    }
 
     if (reader.Refused())
     {
@@ -590,6 +600,9 @@ bool MaterialAsset::LoadFromData(std::span<const uint8> data)
     {
         const std::string_view text(reinterpret_cast<const char*>(data.data()), data.size());
 
+        m_StaticSwitchNames.clear();
+        m_ParentChain.clear();
+        m_AuthoredOverrides.reset();
         m_Doc = MaterialDocument{};
         m_Errors.clear();
 
@@ -634,8 +647,28 @@ bool MaterialAsset::LoadFromData(std::span<const uint8> data)
     }
 }
 
+bool MaterialAsset::ReloadFromData(std::span<const uint8> data)
+{
+    MaterialAsset next(GetGUID(), GetPath());
+    if (!next.LoadFromData(data))
+    {
+        m_Errors = std::move(next.m_Errors);
+        return false;
+    }
+    m_Doc = std::move(next.m_Doc);
+    m_ParentChain = std::move(next.m_ParentChain);
+    m_AuthoredOverrides = std::move(next.m_AuthoredOverrides);
+    m_StaticSwitchNames = std::move(next.m_StaticSwitchNames);
+    m_Errors = std::move(next.m_Errors);
+    SetState(AssetState::Loaded);
+    return true;
+}
+
 void MaterialAsset::Unload()
 {
+    m_StaticSwitchNames.clear();
+    m_ParentChain.clear();
+    m_AuthoredOverrides.reset();
     m_Doc = MaterialDocument{};
     m_Errors.clear();
     SetState(AssetState::Unloaded);
@@ -661,7 +694,10 @@ bool MaterialAsset::ParseFromText(std::string_view text, const std::filesystem::
     }
     if (trimmed.front() != '{')
         return ParseUnityMaterial(std::string(text), sourcePathForRelativeErrors, m_Doc, m_Errors);
-    return ParseJsonMaterial(text, m_Doc, m_Errors);
+    nlohmann::json resolved;
+    return ResolveJson(text, sourcePathForRelativeErrors, resolved)
+        && ParseJsonMaterial(resolved, m_Doc, m_Errors)
+        && ApplyStaticSwitches(resolved);
 }
 
 nlohmann::json SerializeMaterialDocument(const MaterialDocument& doc)
@@ -725,6 +761,8 @@ nlohmann::json SerializeMaterialDocument(const MaterialDocument& doc)
         j["patternSymmetry"] = MaterialPatternSymmetryToString(doc.patternSymmetry);
 
     // Omitted when empty so existing (keyword-free) materials stay byte-identical.
+    if (!doc.graphPropertyOverrides.empty())
+        j["graphPropertyOverrides"] = doc.graphPropertyOverrides;
     if (!doc.keywords.empty())
         j["keywords"] = doc.keywords;
 

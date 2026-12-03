@@ -9,7 +9,7 @@
 #include <string_view>
 
 namespace GameEngine::ECS { class World; }
-namespace GameEngine { struct MaterialDocument; }
+namespace GameEngine { struct MaterialDocument; class MaterialAsset; }
 
 namespace GameEngine::Editor
 {
@@ -27,7 +27,7 @@ void BackfillMaterialTexturePaths(MaterialDocument& doc);
 // text (dumped, 2-space indent). Every editor save path should go through this
 // rather than calling SerializeMaterialDocument directly, so none can forget the
 // back-fill.
-std::string SerializeMaterialDocumentForSave(const MaterialDocument& doc);
+std::string SerializeMaterialDocumentForSave(const MaterialDocument& doc, const MaterialAsset* source = nullptr);
 
 // Captured state for a single texture-slot assignment so the action can be
 // undone/redone from outside the function. Filled in by

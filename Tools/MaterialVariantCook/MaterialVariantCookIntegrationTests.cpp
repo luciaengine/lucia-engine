@@ -48,11 +48,14 @@ namespace fs = std::filesystem;
 void CopyGraphSamples(const fs::path& project)
 {
     const fs::path source = GameEngine::TestPaths::StagedRoot() / "Assets/Materials/Graph";
-    ASSERT_TRUE(fs::is_regular_file(source / "GraphSamplePBR.material"));
-    ASSERT_TRUE(fs::is_regular_file(source / "PreviewSphereTest.material"));
     const fs::path graphs = project / "Assets/Materials/Graph";
     fs::create_directories(graphs);
-    fs::copy(source, graphs, fs::copy_options::recursive);
+    for (const char* file : {"GraphSamplePBR.material", "GraphSampleRed.glsl",
+                             "PreviewSphereTest.material", "PreviewSphereTest.glsl"})
+    {
+        ASSERT_TRUE(fs::is_regular_file(source / file)) << file;
+        fs::copy_file(source / file, graphs / file);
+    }
 }
 
 // The repository's script, as the web editor's cook uses: setup.py provisions naga
@@ -291,8 +294,8 @@ std::vector<GameEngine::Rendering::ShaderVariantKey> RuntimePrewarmKeys(const Ga
 {
     using GameEngine::Rendering::MaterialKeyword;
     GameEngine::Rendering::ShaderVariantKey base = GameEngine::Engine::Renderer::DeriveBaseVariantKey(document);
-    base.vertexFlags = GameEngine::Engine::Renderer::InferVertexAttributeFlagsFromDocument(
-        document, materialPath,
+    GameEngine::Engine::Renderer::ApplyShaderGraphVariantRequirements(
+        base, document, materialPath,
         GameEngine::Rendering::ShaderComposer::ResolveSurfaceShaderPath(document.surfaceShader, materialPath.parent_path(), context));
     std::vector<GameEngine::Rendering::ShaderVariantKey> keys;
     for (const MaterialKeyword worldPass : ColourWorldPasses())
@@ -834,6 +837,8 @@ TEST(MaterialVariantCookIntegration, TheProgramIndexServesACookedMaterialUnderTh
     const fs::path fixtures = TestPaths::StagedRoot();
     const fs::path stagedAssets = project.Path() / "Game.app/Contents/Resources/Assets";
     ASSERT_NO_FATAL_FAILURE(WriteProjectSurfaceMaterial(stagedAssets, "Shipped"));
+    const fs::path instancePath = stagedAssets / "Materials/ShippedChild.material";
+    std::ofstream(instancePath) << R"({"parent":"Shipped.material","staticSwitches":{"DETAIL":true}})";
     fs::copy(fixtures / "Engine/Modules/Rendering/Shaders", stagedAssets / "Shaders", fs::copy_options::recursive);
     DesktopMaterialCookInputs inputs = ExportMaterialCookInputs(stagedAssets.parent_path(), project.Path(), {});
     inputs.PackageShaderDirs.push_back(fixtures / "Engine/Modules/GPUFogParticles/Shaders");
@@ -878,6 +883,18 @@ TEST(MaterialVariantCookIntegration, TheProgramIndexServesACookedMaterialUnderTh
         ExpectServedFromBundle(asset.GetDocument(), registryPath, "Shipped", keys, context, bundle);
     }
     EXPECT_EQ(index->GetCounts().Hits, keys.size());
+    EXPECT_EQ(index->GetCounts().Misses, 0u);
+
+    MaterialAsset child(GUID::Generate(), instancePath);
+    ASSERT_TRUE(child.Load());
+    EXPECT_EQ(child.GetDocument().surfaceShader, asset.GetDocument().surfaceShader);
+    ASSERT_EQ(child.GetDocument().keywords, std::vector<std::string>{"DETAIL"});
+    const auto childKeys = RuntimePrewarmKeys(child.GetDocument(), instancePath, context);
+    ASSERT_FALSE(childKeys.empty());
+    {
+        ScopedCookOnlyRuntime cookOnly;
+        ExpectServedFromBundle(child.GetDocument(), instancePath, "ShippedChild", childKeys, context, bundle);
+    }
     EXPECT_EQ(index->GetCounts().Misses, 0u);
 
     // The cook gives a project material no vertex-colour layout, so this key is not in the index.

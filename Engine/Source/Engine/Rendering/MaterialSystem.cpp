@@ -1876,7 +1876,8 @@ void MaterialSystem::RecompileMaterialPipeline(const GUID& guid, const MaterialD
 
     ShaderCacheKey cacheKey{};
     cacheKey.VariantKey = mat->GetVariantKey();
-    cacheKey.Source = MakeShaderSourceKey(resolved.surfaceShader, resolved.vertexModifier, mat->GetMaterialAssetPath());
+    const auto spec = DeriveCompileSpec(resolved);
+    cacheKey.Source = MakeShaderSourceKey(spec.surfaceShaderPath, spec.vertexModifierPath, mat->GetMaterialAssetPath());
 
     // The in-memory cache is keyed by paths, not bytes: a content edit behind an
     // unchanged path must invalidate here or the worker would re-serve the old
@@ -2283,15 +2284,9 @@ void MaterialSystem::CompileMaterialPipeline(Material& mat, const MaterialDocume
 
     ShaderCacheKey cacheKey{};
     cacheKey.VariantKey = mergedKey;
-    cacheKey.Source = MakeShaderSourceKey(doc.surfaceShader, doc.vertexModifier, mat.GetMaterialAssetPath());
+    MaterialCompileSpec spec = DeriveCompileSpec(doc);
+    cacheKey.Source = MakeShaderSourceKey(spec.surfaceShaderPath, spec.vertexModifierPath, mat.GetMaterialAssetPath());
 
-    MaterialCompileSpec spec{};
-    spec.surfaceShaderPath = doc.surfaceShader;
-    spec.vertexModifierPath = doc.vertexModifier;
-    spec.lightingModel = doc.lightingModel;
-    spec.customVertexShader = doc.customVertexShader;
-    spec.userKeywords = doc.keywords;
-    spec.alphaTest = GetEffectiveMaterialAlphaMode(doc) == MaterialAlphaMode::Mask;
     spec.parallax = HasKeyword(mergedKey.materialKeywords, MaterialKeyword::Parallax);
 
     using Clock = std::chrono::high_resolution_clock;
@@ -2401,7 +2396,8 @@ void MaterialSystem::SubmitAsyncBaseCompile(const GUID& guid, Material& mat,
     const Rendering::ShaderVariantKey variantKey = mat.GetVariantKey();
     ShaderCacheKey cacheKey{};
     cacheKey.VariantKey = variantKey;
-    cacheKey.Source = MakeShaderSourceKey(doc.surfaceShader, doc.vertexModifier, mat.GetMaterialAssetPath());
+    MaterialCompileSpec spec = DeriveCompileSpec(doc);
+    cacheKey.Source = MakeShaderSourceKey(spec.surfaceShaderPath, spec.vertexModifierPath, mat.GetMaterialAssetPath());
 
     // Coalesce duplicate submits: one base compile per GUID at a time. A re-
     // registration before the first publish still sees an invalid pipeline id and
@@ -2411,13 +2407,6 @@ void MaterialSystem::SubmitAsyncBaseCompile(const GUID& guid, Material& mat,
     if (!m_BaseCompileInFlight.try_emplace(guid, BaseCompileState{cacheKey}).second)
         return;
 
-    MaterialCompileSpec spec{};
-    spec.surfaceShaderPath = doc.surfaceShader;
-    spec.vertexModifierPath = doc.vertexModifier;
-    spec.lightingModel = doc.lightingModel;
-    spec.customVertexShader = doc.customVertexShader;
-    spec.userKeywords = doc.keywords;
-    spec.alphaTest = GetEffectiveMaterialAlphaMode(doc) == MaterialAlphaMode::Mask;
     spec.parallax = HasKeyword(variantKey.materialKeywords, MaterialKeyword::Parallax);
 
     const Rendering::DerivedBlendState derivedBlend = Rendering::DeriveMaterialBlendState(
@@ -2933,8 +2922,8 @@ Rendering::ShaderVariantKey MaterialSystem::DeriveRegistrationVariantKey(
     // path and the shader-root chain. With no asset path the flags stay at the
     // registry's StandardMesh.
     if (!materialAssetPath.empty())
-        key.vertexFlags = InferVertexAttributeFlagsFromDocument(resolvedDoc, materialAssetPath,
-                                                                ResolveSurfacePath(resolvedDoc, materialAssetPath));
+        ApplyShaderGraphVariantRequirements(key, resolvedDoc, materialAssetPath,
+                                            ResolveSurfacePath(resolvedDoc, materialAssetPath));
     // The modifier form runs on the empty-path case too — engine-authored
     // materials (grass, ocean, CBT) have no .material asset and reference their
     // modifier from a shader root, which ResolveShaderReference still finds.

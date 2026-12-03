@@ -2,8 +2,10 @@
 
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/ScrollView.h"
 #include "UI/Parsers/XMLParser.h"
 #include "UI/Registration/ElementRegistration.h"
+#include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
 
 #include <memory>
@@ -54,4 +56,66 @@ TEST(InspectorEntityHeaderLayout, HistoryButtonsShareOneRowAndKeepTheHeaderCompa
     EXPECT_NEAR(back->GetLayoutY(), forward->GetLayoutY(), kLayoutTolerance);
     EXPECT_GE(forward->GetLayoutX(), back->GetLayoutX() + back->GetLayoutWidth() - kLayoutTolerance);
     EXPECT_LE(headerView->GetLayoutHeight(), kMaximumHeaderHeight);
+}
+
+TEST(InspectorEntityHeaderLayout, TagLabelsShareTheEntityNameInsetInANarrowInspector)
+{
+    GameEngine::UIRegistration::RegisterBuiltInControls();
+    auto root = std::make_unique<GameEngine::UIElement>();
+    auto header = std::make_unique<GameEngine::UIElement>();
+    header->AddClass("inspector-header-container");
+    auto icon = std::make_unique<GameEngine::UIElement>();
+    icon->Style().Set(GameEngine::Style::Width, GameEngine::StyleLength::Px(32));
+    header->AddChild(std::move(icon));
+    auto name = std::make_unique<GameEngine::Label>();
+    name->AddClass("inspector-header");
+    auto* nameView = name.get();
+    header->AddChild(std::move(name));
+    root->AddChild(std::move(header));
+    const auto layout = InspectorLayoutTesting::ReadEditorFile("Assets/UI/inspectors/EntityHeader/EntityTagsRow.uxml");
+    std::unique_ptr<GameEngine::UIElement> row;
+    ASSERT_TRUE(GameEngine::UIParsing::XMLParser::ParseLayoutFromString(layout, row, "EntityTagsRow.uxml"));
+    ASSERT_NE(row, nullptr);
+    auto tag = std::make_unique<GameEngine::Label>();
+    tag->AddClass("inspector-entity-tag-label");
+    tag->AddClass("inspector-entity-tag-pill");
+    tag->SetText("Environment.Outdoor");
+    auto* tagView = tag.get();
+    row->AddChild(std::move(tag));
+    root->AddChild(std::move(row));
+    InspectorLayoutTesting::InspectorLayoutFixture fixture;
+    fixture.ViewportW = 260;
+    if (!fixture.Build(std::move(root)))
+        GTEST_SKIP() << fixture.Diagnostic;
+    EXPECT_FLOAT_EQ(nameView->GetLayoutX(), tagView->GetLayoutX());
+    EXPECT_GT(tagView->GetLayoutWidth(), 0.0f);
+    EXPECT_LE(tagView->GetLayoutX() + tagView->GetLayoutWidth(), fixture.ViewportW);
+}
+
+TEST(InspectorEntityHeaderLayout, EmptyMessageCentersInTheRemainingSpaceBelowTags)
+{
+    auto scroll = std::make_unique<GameEngine::ScrollView>();
+    scroll->AddClass("inspector-scrollview");
+    scroll->Style().Set(GameEngine::Style::Height, GameEngine::StyleLength::Px(260));
+    auto* viewport = scroll->GetClipViewport();
+    auto* content = scroll->GetViewport();
+    content->Style().Set(GameEngine::Style::FlexGrow, 1.0f);
+    auto tags = std::make_unique<GameEngine::Label>();
+    tags->SetText("+ Tag");
+    auto* tagView = tags.get();
+    content->AddChild(std::move(tags));
+    auto hint = std::make_unique<GameEngine::Label>();
+    hint->AddClass("inspector-empty-components-message");
+    hint->SetText("(No visible components)");
+    auto* message = hint.get();
+    content->AddChild(std::move(hint));
+    InspectorLayoutTesting::InspectorLayoutFixture fixture;
+    if (!fixture.Build(std::move(scroll)))
+        GTEST_SKIP() << fixture.Diagnostic;
+    const float top = tagView->GetLayoutY() + tagView->GetLayoutHeight();
+    const float bottom = viewport->GetLayoutY() + viewport->GetLayoutHeight() - 8.0f;
+    ASSERT_GT(bottom - top, message->GetLayoutHeight());
+    EXPECT_NEAR(message->GetLayoutY() + message->GetLayoutHeight() / 2, (top + bottom) / 2, 1.0f);
+    EXPECT_NEAR(message->GetLayoutX() + message->GetLayoutWidth() / 2,
+                viewport->GetLayoutX() + viewport->GetLayoutWidth() / 2, 1.0f);
 }

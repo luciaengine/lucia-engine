@@ -2220,6 +2220,13 @@ endif()
                 ${CMAKE_SOURCE_DIR}/Tests # TestTempDir.h
                 ${CMAKE_SOURCE_DIR}/Packages/eztree/Native)
             ge_stage_shader_graph_nodes(EngineMaterialTests)
+            foreach(_surface_file Materials/WetMossRock.glsl Functions/AlbedoRamp.function.glsl
+                                  Collections/Weather.collection.glsl)
+                ge_stage_test_asset(EngineMaterialTests
+                    "${CMAKE_SOURCE_DIR}/Examples/WetMossRock/Assets/${_surface_file}"
+                    "WetMossRock/Assets/${_surface_file}")
+            endforeach()
+
 
             # Textures: the texture service and bindless indexing, alpha probes, the
             # import and package cooks, KTX2 loading, SVG rasterization, video textures.
@@ -3074,6 +3081,9 @@ endif()
 			        Tests/EngineTestShaderSetup.cpp
 			        ${CMAKE_SOURCE_DIR}/Tests/EngineShutdownTestEnvironment.cpp
 			        )
+                if(GE_FSR_SDK_ROOT AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                    target_compile_definitions(RenderPipelineDeclareTests PRIVATE GE_TEST_NATIVE_FSR=1)
+                endif()
 			    target_link_libraries(RenderPipelineDeclareTests PRIVATE Engine RenderGraphTestSupport SharedHeadlessDeviceTestSupport
 			        GTest::gtest GTest::gtest_main)
 			    target_include_directories(RenderPipelineDeclareTests PRIVATE

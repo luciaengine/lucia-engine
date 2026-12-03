@@ -1,0 +1,132 @@
+#include "Panels/InspectorPanel.h"
+
+#include "Components/GameplayTags.h"
+#include "ECS/ECSTemplates.h"
+#include "Editor/Hierarchy/HierarchyGameplayTags.h"
+#include "Input/KeyCodes.h"
+#include "UI/ControlLayoutLoader.h"
+#include "UI/Controls/Label.h"
+#include "UI/Interaction/ContextMenuManipulator.h"
+
+namespace GameEngine
+{
+namespace
+{
+class TagPickerActivation final : public PointerManipulator
+{
+public:
+    explicit TagPickerActivation(std::function<void()> open) : m_Open(std::move(open))
+    {
+        AddActivationFilter({0, 0});
+    }
+
+private:
+    UIElement::EventHandlerToken SubscribeStamped(UIElement& target, EventId id, UIElement::EventHandler handler) override
+    {
+        return Subscribe(target, id, std::move(handler), m_Open);
+    }
+
+    void OnActivated(UIElement&, float, float) override { m_Open(); }
+    std::function<void()> m_Open;
+};
+}
+
+void InspectorPanel::MountEntityTagsRow(UIElement& parent)
+{
+    constexpr std::array<std::string_view, 1> kRequiredIds{"inspector-entity-tag-list"};
+    auto row = Editor::ControlLayoutLoader::Load("UI/inspectors/EntityHeader/EntityTagsRow.uxml", kRequiredIds);
+    if (!row)
+        return;
+    m_EntityTagList = row->FindById("inspector-entity-tag-list"_sid);
+    RefreshEntityTagsRow(true);
+    parent.AddChild(std::move(row));
+}
+
+void InspectorPanel::RefreshEntityTagsRow(bool force)
+{
+    if (!m_EntityTagList || !m_World || !m_World->IsValid(m_Entity))
+        return;
+    const auto entryVersion = m_World->GetGlobalSystemVersion();
+    const auto structure = m_World->GetStructureVersionIgnoringEntityActivity();
+    if (!force && structure == m_EntityTagsStructureVersion)
+    {
+        if (entryVersion == m_EntityTagsReadVersion)
+            return;
+        const auto previousVersion = m_EntityTagsReadVersion;
+        m_EntityTagsReadVersion = entryVersion;
+        auto changed = [this, previousVersion](ECS::EntityHandle entity) {
+            return m_World->GetEntityColumnVersion(entity, ECS::GetComponentTypeId<Components::GameplayTags>()) > previousVersion;
+        };
+        if (!changed(m_Entity) && std::ranges::none_of(m_Entities, changed))
+            return;
+    }
+    m_EntityTagsReadVersion = entryVersion;
+    m_EntityTagsStructureVersion = structure;
+    std::vector<std::string> names;
+    auto collect = [this, &names](ECS::EntityHandle entity) {
+        if (const auto* tags = m_World->GetComponent<Components::GameplayTags>(entity))
+            for (auto name : Split(FixedStringView(tags->Names), ' '))
+                if (Components::GameplayTags::IsValidName(name))
+                    names.emplace_back(name);
+    };
+    if (m_Entities.empty())
+        collect(m_Entity);
+    else
+        for (auto entity : m_Entities)
+            collect(entity);
+    if (m_Entities.size() > 1)
+    {
+        std::ranges::sort(names);
+        names.erase(std::unique(names.begin(), names.end()), names.end());
+    }
+    if (!force && names == m_PresentedTagNames)
+        return;
+    m_PresentedTagNames = std::move(names);
+    m_EntityTagList->RemoveAllChildren();
+    if (m_PresentedTagNames.empty())
+        AddEntityTagLabel({});
+    else
+        for (const auto& name : m_PresentedTagNames)
+            AddEntityTagLabel(name);
+}
+
+void InspectorPanel::AddEntityTagLabel(const std::string& name)
+{
+    auto label = std::make_unique<Label>();
+    label->AddClass("inspector-entity-tag-label");
+    if (!name.empty())
+        label->AddClass("inspector-entity-tag-pill");
+    label->SetText(name.empty() ? "+ Tag" : name);
+    label->SetTooltip(name.empty() ? "Add a tag" : name);
+    auto anchor = UIElement::MakeWeakRef(label.get());
+    auto resolve = [this, anchor, id = m_World->GetWorldId(), epoch = m_World->GetEntityHandleEpoch()]() -> ECS::World* {
+        auto* world = ECS::World::FindLiveWorld(id);
+        return anchor.Get() && world && m_World == world && world->GetEntityHandleEpoch() == epoch ? world : nullptr;
+    };
+    auto selection = [this] {
+        return m_Entities.empty() ? std::vector<ECS::EntityHandle>{m_Entity} : m_Entities;
+    };
+    auto openPicker = [this, anchor, resolve, selection] {
+        if (auto* world = resolve())
+            Editor::OpenHierarchyTagPicker(*anchor.Get(), *world, selection(), m_Undo, m_ChangeNotifications, resolve);
+    };
+    label->SetFocusable(true);
+    label->AddManipulator(std::make_shared<TagPickerActivation>(openPicker));
+    label->RegisterEventHandler(kEventKeyDown, [openPicker](UIEvent& event) {
+        if (event.Key == Input::kKeyCode_Enter || event.Key == Input::kKeyCode_Space)
+        {
+            event.Stop();
+            openPicker();
+        }
+    });
+    std::vector<ContextMenuManipulator::Item> items;
+    if (!name.empty())
+        items.push_back({.Path = "Remove Tag", .OnActivate = [this, resolve, selection, name] {
+            if (auto* world = resolve())
+                Editor::ApplyHierarchyTagEdit(*world, selection(), m_Undo, m_ChangeNotifications, name, true);
+        }});
+    items.push_back({.Path = "Manage Tags…", .OnActivate = openPicker});
+    label->AddManipulator(ContextMenuManipulator::Create(std::move(items)));
+    m_EntityTagList->AddChild(std::move(label));
+}
+} // namespace GameEngine

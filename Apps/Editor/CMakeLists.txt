@@ -157,6 +157,7 @@ set(EDITOR_SOURCES
     Source/Editor/Hierarchy/HierarchyEntity/HierarchyEntityRename.cpp
     Source/Editor/Hierarchy/HierarchyReparent.cpp
     Source/Panels/InspectorPanel.cpp
+    Source/Inspectors/EntityHeader/InspectorEntityTagsRow.cpp
     Source/UI/PostedRefresh.cpp
     Source/Panels/AssetViewPanel.cpp
     Source/Panels/LogPanel/LogChannelPopover.cpp
@@ -360,6 +361,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/Physics/PhysicsBodyInspector.cpp
 	Source/Inspectors/CharacterControllerInspector.cpp
 	Source/Inspectors/Physics/PhysicsColliderInspector.cpp
+	Source/Inspectors/MaterialInheritance/MaterialInheritanceInspector.cpp
 	Source/Inspectors/MaterialInspector.cpp
 	Source/Inspectors/MaterialInspectorSections.cpp
 	Source/Inspectors/DeclaredPropertyRowModel.cpp

@@ -1,4 +1,5 @@
 #include "VulkanDlss.h"
+#include "../VulkanQueue/TemporalFeatureLifetime.h"
 
 #include "../VulkanCommandList.h"
 #include "../VulkanDevice/VulkanDevice.h"
@@ -43,7 +44,7 @@ struct DlssFeature
 {
     NVSDK_NGX_Parameter* Parameters = nullptr;
     NVSDK_NGX_Handle* Handle = nullptr;
-    DlssFeatureLifetime Lifetime;
+    TemporalFeatureLifetime Lifetime;
 
     ~DlssFeature()
     {
