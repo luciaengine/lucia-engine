@@ -281,6 +281,14 @@
     max-width: 200px;
 }
 
+.settings-tag-name-field .field-placeholder {
+    font-style: normal;
+}
+
+.asset-field.component-tag-icon-field .asset-field-name {
+    font-style: normal;
+}
+
 /* Same opacity and hover as other toolbar icon buttons (save-icon, box-icon, etc.) */
 .trash-icon,
 button.trash-icon,
