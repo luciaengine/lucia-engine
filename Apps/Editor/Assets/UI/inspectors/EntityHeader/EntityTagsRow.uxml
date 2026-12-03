@@ -1,4 +1,1 @@
-<UIElement class="inspector-entity-tags-row">
-  <Label text="Tags" />
-  <Button id="inspector-entity-tags-edit" class="inspector-entity-tags-edit" />
-</UIElement>
+<UIElement id="inspector-entity-tag-list" class="inspector-entity-tags-row" />

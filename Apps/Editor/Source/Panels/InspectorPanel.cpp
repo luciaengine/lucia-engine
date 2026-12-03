@@ -2190,7 +2190,8 @@ void InspectorPanel::ClearContent()
     m_HeaderTitleField = nullptr;
     m_EntityNameHeader = nullptr;
     m_EntityNameField = nullptr;
-    m_EntityTagsButton = nullptr;
+    m_EntityTagList = nullptr;
+    m_PresentedTagNames.clear();
     m_EntityRefreshAfterTextEdit = false;
     m_SectionTypeIds.clear();
     m_SectionDragSource = nullptr;
@@ -3916,9 +3917,11 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
     if (UIElement* headerParent = m_TopRoot ? m_TopRoot : m_ContentRoot)
     {
         headerParent->AddChild(std::move(headerContainer));
-        MountEntityTagsRow(*headerParent);
         headerParent->AddChild(std::move(reasonLine));
     }
+
+    if (m_ContentRoot)
+        MountEntityTagsRow(*m_ContentRoot);
 
     // Generator output says so before its fields are read. It goes in the
     // scrolling content rather than the pinned strip: the notice wraps, and a
