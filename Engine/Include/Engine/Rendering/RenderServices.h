@@ -999,7 +999,8 @@ class RenderServices
         std::span<const ForwardBufferReadRG> sampledBuffers = {},
         Rendering::RenderGraph::RGDepthAccess depthAccess =
             Rendering::RenderGraph::RGDepthAccess::ReadWrite,
-        bool* allCommandsSubmitted = nullptr);
+        bool* allCommandsSubmitted = nullptr,
+        const Rendering::CameraData* captureCamera = nullptr);
 
     // True when any of the view's entity batches uses a Transmission-keyword material.
     // Drives whether the scene-colour grab + the dedicated transmissive pass declare.
