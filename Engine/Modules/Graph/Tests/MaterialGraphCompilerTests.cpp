@@ -1232,3 +1232,25 @@ TEST(MaterialGraphSurfaceDigestTest, WiringAndNodeParametersMoveTheDigest)
     retypedNode.Nodes[0].TypeId = "FloatConstant";
     EXPECT_NE(MaterialGraphSurfaceDigest(retypedNode), digest);
 }
+
+TEST(MaterialGraphCompilerTest, StaticSwitchSelectsTheUserKeywordAtCompileTime)
+{
+    Graph::Model model{};
+    model.KindId.assign(Graph::kKindIdMaterial);
+    Graph::Node feature{};
+    feature.Id = "wet";
+    feature.TypeId = "StaticSwitch";
+    feature.Parameters["keyword"] = "WET";
+    Graph::Node surface{};
+    surface.Id = "surface";
+    surface.TypeId = "SurfaceOutput";
+    model.Nodes = {feature, surface};
+    model.Links.push_back({"link", "wet", "value", "surface", "Roughness"});
+
+    const auto result = MaterialGraphCompiler::Compile(model);
+    ASSERT_TRUE(result.success);
+    EXPECT_NE(result.glslSource.find("#ifdef GE_USER_WET"), std::string::npos);
+    EXPECT_NE(result.glslSource.find("o.roughness = "), std::string::npos);
+    model.Nodes.front().Parameters["keyword"] = "bad name";
+    EXPECT_FALSE(MaterialGraphCompiler::Compile(model).success);
+}

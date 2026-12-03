@@ -61,13 +61,22 @@ void BackfillMaterialTexturePaths(MaterialDocument& doc)
     }
 }
 
-std::string SerializeMaterialDocumentForSave(const MaterialDocument& doc)
+std::string SerializeMaterialDocumentForSave(const MaterialDocument& doc, const MaterialAsset* source)
 {
     // Upgrade guid-only texture slots to self-healing [path,guid] before writing,
     // so a plain save makes the material survive the asset-identity flip.
     MaterialDocument enriched = doc;
     BackfillMaterialTexturePaths(enriched);
-    return SerializeMaterialDocument(enriched).dump(2);
+    if (!source || !source->GetAuthoredOverrides())
+        return SerializeMaterialDocument(enriched).dump(2);
+    // Filling the path of an untouched inherited slot must not turn it into a local override.
+    const auto& original = source->GetDocument();
+    for (const auto& [slot, guid] : original.textures)
+    {
+        if (doc.textures.contains(slot) && doc.textures.at(slot) == guid && !doc.texturePaths.contains(slot))
+            enriched.texturePaths.erase(slot);
+    }
+    return source->SerializeForSave(enriched).dump(2);
 }
 
 namespace
@@ -118,13 +127,15 @@ GUID CreateAndAssignFreshMaterial(ECS::World& world, ECS::EntityHandle entity,
 // Writes doc to disk at the given material asset path (matches
 // MaterialInspector::SaveDocToDisk). Returns true on success. When outJson is
 // non-null, also fills it with the serialized JSON written to disk.
-bool WriteDocToDisk(const std::filesystem::path& path,
+bool WriteDocToDisk(const MaterialAsset& asset,
                     const MaterialDocument& doc,
                     std::string* outJson = nullptr)
 {
     try
     {
-        std::string text = SerializeMaterialDocumentForSave(doc);
+        std::string text = SerializeMaterialDocumentForSave(doc, &asset);
+        const auto path = asset.GetPath();
+        auto write = EngineCore::GetInstance().GetAssetManager().ExpectWrite(path);
         std::ofstream out(path, std::ios::binary);
         if (!out.is_open())
         {
@@ -132,6 +143,10 @@ bool WriteDocToDisk(const std::filesystem::path& path,
             return false;
         }
         out << text;
+        out.close();
+        if (!out)
+            return false;
+        write.Report(path);
         if (outJson)
             *outJson = std::move(text);
     }
@@ -252,7 +267,7 @@ bool RewriteMaterialTextureSlot(const GUID& matGuid,
     doc.textures[std::string(slotKey)] = std::string(slotValue);
     doc.texturePaths.erase(std::string(slotKey)); // drop stale companion; back-fill re-derives
 
-    if (!WriteDocToDisk(matAsset->GetPath(), doc))
+    if (!WriteDocToDisk(*matAsset, doc))
         return false;
 
     (void)matAsset->Reload();
@@ -352,7 +367,7 @@ bool AssignTextureToEntityMaterialSlot(ECS::World& world,
     doc.texturePaths.erase(slot);
 
     std::string serializedJson;
-    if (!WriteDocToDisk(matAsset->GetPath(), doc,
+    if (!WriteDocToDisk(*matAsset, doc,
                         createdNewMaterial ? &serializedJson : nullptr))
         return false;
 

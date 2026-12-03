@@ -251,6 +251,8 @@ void AttachKnownMaterialParameters(NodeTypeMeta& meta)
                              {"SG_COMPARE_NOT_EQUAL", "Not Equal"},
                              {"SG_COMPARE_GREATER_EQUAL", "Greater or Equal"},
                              {"SG_COMPARE_LESS_EQUAL", "Less or Equal"}}}};
+    else if (meta.TypeId == "StaticSwitch")
+        meta.Parameters = {{"keyword", "FEATURE"}};
     else if (meta.TypeId == "FloatParameter")
         meta.Parameters = {{"slot", 0},
                            {"component", "x", {{"x", "X"}, {"y", "Y"}, {"z", "Z"}, {"w", "W"}}},
@@ -319,6 +321,10 @@ void GraphNodeRegistry::RegisterMaterialConstantsAndOrganization()
     Register(Graph::kKindIdMaterial,
              {"Vec4Constant", "Vector4", "Input",
               {{"value", Graph::PortDirection::Out, "float4", "Value"}}});
+
+    Register(Graph::kKindIdMaterial,
+             {"StaticSwitch", "Static Switch", "Parameters",
+              {{"value", Graph::PortDirection::Out, "float", "Value"}}});
 
     Register(Graph::kKindIdMaterial,
              {"FloatParameter", "Float Parameter", "Parameters",

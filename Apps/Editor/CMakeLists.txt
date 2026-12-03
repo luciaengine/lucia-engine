@@ -360,6 +360,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/Physics/PhysicsBodyInspector.cpp
 	Source/Inspectors/CharacterControllerInspector.cpp
 	Source/Inspectors/Physics/PhysicsColliderInspector.cpp
+	Source/Inspectors/MaterialInheritanceInspector.cpp
 	Source/Inspectors/MaterialInspector.cpp
 	Source/Inspectors/MaterialInspectorSections.cpp
 	Source/Inspectors/DeclaredPropertyRowModel.cpp

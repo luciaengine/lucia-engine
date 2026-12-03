@@ -834,6 +834,8 @@ TEST(MaterialVariantCookIntegration, TheProgramIndexServesACookedMaterialUnderTh
     const fs::path fixtures = TestPaths::StagedRoot();
     const fs::path stagedAssets = project.Path() / "Game.app/Contents/Resources/Assets";
     ASSERT_NO_FATAL_FAILURE(WriteProjectSurfaceMaterial(stagedAssets, "Shipped"));
+    const fs::path instancePath = stagedAssets / "Materials/ShippedChild.material";
+    std::ofstream(instancePath) << R"({"parent":"Shipped.material","staticSwitches":{"DETAIL":true}})";
     fs::copy(fixtures / "Engine/Modules/Rendering/Shaders", stagedAssets / "Shaders", fs::copy_options::recursive);
     DesktopMaterialCookInputs inputs = ExportMaterialCookInputs(stagedAssets.parent_path(), project.Path(), {});
     inputs.PackageShaderDirs.push_back(fixtures / "Engine/Modules/GPUFogParticles/Shaders");
@@ -878,6 +880,18 @@ TEST(MaterialVariantCookIntegration, TheProgramIndexServesACookedMaterialUnderTh
         ExpectServedFromBundle(asset.GetDocument(), registryPath, "Shipped", keys, context, bundle);
     }
     EXPECT_EQ(index->GetCounts().Hits, keys.size());
+    EXPECT_EQ(index->GetCounts().Misses, 0u);
+
+    MaterialAsset child(GUID::Generate(), instancePath);
+    ASSERT_TRUE(child.Load());
+    EXPECT_EQ(child.GetDocument().surfaceShader, asset.GetDocument().surfaceShader);
+    ASSERT_EQ(child.GetDocument().keywords, std::vector<std::string>{"DETAIL"});
+    const auto childKeys = RuntimePrewarmKeys(child.GetDocument(), instancePath, context);
+    ASSERT_FALSE(childKeys.empty());
+    {
+        ScopedCookOnlyRuntime cookOnly;
+        ExpectServedFromBundle(child.GetDocument(), instancePath, "ShippedChild", childKeys, context, bundle);
+    }
     EXPECT_EQ(index->GetCounts().Misses, 0u);
 
     // The cook gives a project material no vertex-colour layout, so this key is not in the index.

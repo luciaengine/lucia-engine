@@ -1,6 +1,7 @@
 #include "Rendering/ShaderGraph/SgGraphCompiler.h"
 
 #include "Rendering/ShaderGraph/SgPseudoNodes.h"
+#include "Rendering/Materials/UserKeyword.h"
 
 #include <algorithm>
 #include <optional>
@@ -459,6 +460,23 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
     }
 
     const std::string typeId = ResolveNodeTypeAlias(node.TypeId);
+
+    if (typeId == "StaticSwitch")
+    {
+        const auto name = node.PortDefaults.find("keyword");
+        const auto keyword = name == node.PortDefaults.end() ? std::nullopt
+                                                            : Rendering::SanitizeUserKeyword(name->second);
+        if (!keyword)
+        {
+            ctx.result.Errors.push_back({"A static switch needs a valid keyword name.", node.Id});
+            return;
+        }
+        const auto value = SanitizeTemp(node.Id) + "_switch";
+        *ctx.nodeBody += "#ifdef GE_USER_" + *keyword + "\nconst float " + value +
+                         " = 1.0;\n#else\nconst float " + value + " = 0.0;\n#endif\n";
+        ctx.portExprs[PortKey(node.Id, "value")] = value;
+        return;
+    }
 
     if (typeId == "FloatParameter" || typeId == "Vec2Parameter" || typeId == "Vec3Parameter" ||
         typeId == "Vec4Parameter" || typeId == "ColorParameter")
