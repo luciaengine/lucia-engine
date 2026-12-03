@@ -686,3 +686,36 @@ The variant key gets `HAS_TANGENT` set because the surface stack reads `WorldNor
 - Raw-shader mode and the extended vertex modifier are explicit future-products, not v1 features.
 
 :::
+
+## Material functions
+
+Choose **Create → Material Function** in the Assets browser. In the graph, give each Function Input and Function Output a unique name and choose its scalar or vector width. Connect the nodes that compute each output and save. Other graphs list the asset in **Material Functions**, with a pin for each named input and output. Functions can call other functions. A recursive call produces a compiler diagnostic.
+
+For example, the graph at `Materials/Rock.function.glsl` under the project asset root has the node type `Function/Materials/Rock`. An output node of type `FunctionOutputVec3` with `name=Albedo` exposes the pin `Albedo`. A material can call both rock and moss functions and wire their outputs into a blend. Saving a function invalidates the materials compiled from it, including calls through another function.
+
+## Material parameter collections
+
+Choose **Create → Material Parameter Collection**, open the asset, and use the graph variables to name its float and float4 parameters and set their defaults. The **Parameter Collections** palette lists a node for the collection. Each output reads the named parameter's current value in the render world.
+
+For `Materials/Weather.collection.glsl`, the graph node type is `Collection/Materials/Weather`. Wire its `Rain` output to any number of materials. A gameplay write updates the shared value at the next render extraction. Each world supports 64 simultaneously overridden parameters. Authored defaults apply until gameplay supplies a value, and clearing the world restores the defaults.
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Update rain in the current world"
+#include "Engine/Rendering/MaterialCollectionValues.h"
+
+bool updated = GameEngine::Engine::Renderer::SetMaterialCollectionScalar(
+    world, "Materials/Weather", "Rain", 0.8f);
+```
+
+::::
+::::tab[C#]
+
+```csharp title="Update rain from a main-thread gameplay callback"
+var weather = new GameEngine.Scripting.MaterialParameterCollection("Materials/Weather");
+bool updated = weather.SetScalar("Rain", 0.8f);
+```
+
+::::
+:::::

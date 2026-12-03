@@ -57,12 +57,6 @@ struct SgNodeDefinition
     std::vector<SgNodeOverload> Overloads;
 };
 
-struct SgNodeLibraryIndex
-{
-    std::unordered_map<std::string, SgNodeDefinition> NodesByType;
-    std::vector<std::string> IncludePaths;
-};
-
 struct SgGraphProperty
 {
     std::string Name;
@@ -130,6 +124,26 @@ struct SgDiagnostic
     std::string NodeId;
 };
 
+struct SgMaterialFunction
+{
+    SgGraphDocument Graph;
+    std::filesystem::path Path;
+};
+
+struct SgCollectionAsset
+{
+    std::filesystem::path Path;
+    std::vector<SgDiagnostic> Errors;
+};
+
+struct SgNodeLibraryIndex
+{
+    std::unordered_map<std::string, SgNodeDefinition> NodesByType;
+    std::vector<std::string> IncludePaths;
+    std::unordered_map<std::string, SgMaterialFunction> Functions;
+    std::unordered_map<std::string, SgCollectionAsset> Collections;
+};
+
 struct SgCompileResult
 {
     bool Success = false;
@@ -140,6 +154,7 @@ struct SgCompileResult
     std::vector<SgGraphTexture> Textures;
     std::vector<SgDiagnostic> Errors;
     std::vector<std::string> Warnings;
+    std::vector<std::filesystem::path> AssetDependencies;
 };
 
 std::string GlslTypeToGraphType(std::string_view glslType);

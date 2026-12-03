@@ -347,6 +347,8 @@ void ShaderGraphPanel::OnModelShown()
 
 void ShaderGraphPanel::OnUpdate(float dt)
 {
+    if (m_Shader && m_Shader->RefreshAssetDependencies())
+        OnModelChanged();
     if (m_PreviewHost)
         m_PreviewHost->Update(dt);
     if (m_Shader)

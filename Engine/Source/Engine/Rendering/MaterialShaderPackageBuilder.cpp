@@ -13,7 +13,7 @@ MaterialShaderPackageBuilder::MaterialShaderPackageBuilder(
       m_DebugName(std::move(debugName)), m_Context(context)
 {
     m_Prepared = PrepareMaterialDocumentForShaderPackage(
-        m_Document, m_MaterialPath, context, m_Errors, &m_GraphSourcePath);
+        m_Document, m_MaterialPath, context, m_Errors, &m_GraphSourcePath, &m_GraphDependencies);
 }
 
 Rendering::MaterialBuildResult MaterialShaderPackageBuilder::Build(
@@ -21,14 +21,15 @@ Rendering::MaterialBuildResult MaterialShaderPackageBuilder::Build(
     Rendering::VertexAttributeFlags meshVertexFlags,
     const Rendering::ShaderCompileTarget& target) const
 {
+    Rendering::MaterialBuildResult result;
     if (!m_Prepared)
-    {
-        Rendering::MaterialBuildResult result;
         result.errors = m_Errors;
-        return result;
-    }
-    return Rendering::BuildMaterialToShaderPackage(
-        m_Document, m_MaterialPath, m_DebugName, m_Context, kind,
-        pipelineKeywords, meshVertexFlags, target);
+    else
+        result = Rendering::BuildMaterialToShaderPackage(
+            m_Document, m_MaterialPath, m_DebugName, m_Context, kind,
+            pipelineKeywords, meshVertexFlags, target);
+    for (const auto& path : m_GraphDependencies)
+        result.includeClosurePaths.push_back(path.generic_string());
+    return result;
 }
 } // namespace GameEngine::Engine::Renderer

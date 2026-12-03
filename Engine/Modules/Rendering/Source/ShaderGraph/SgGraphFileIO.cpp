@@ -6,6 +6,7 @@
 #include "Rendering/ShaderGraph/SgPseudoNodes.h"
 #include "Rendering/ShaderGraph/SgTagParser.h"
 
+#include <atomic>
 #include <fstream>
 #include <mutex>
 
@@ -25,31 +26,66 @@ namespace
 {
 
 std::mutex g_SharedLibraryMutex;
-SgNodeLibraryIndex g_SharedLibrary;
+std::shared_ptr<const SgNodeLibraryIndex> g_SharedLibrary;
 std::filesystem::path g_SharedLibraryProjectRoot;
-bool g_SharedLibraryValid = false;
+std::atomic<std::uint64_t> g_AssetRevision{0};
 std::filesystem::path g_RegisteredEngineGraphNodesRoot;
+std::filesystem::path g_ProjectGraphAssetsRoot;
 
 } // namespace
 
-const SgNodeLibraryIndex& GetSharedNodeLibraryIndex(const std::filesystem::path& projectNodesRoot)
+void SetProjectGraphAssetsRoot(std::filesystem::path root)
+{
+    std::lock_guard lock(g_SharedLibraryMutex);
+    if (g_ProjectGraphAssetsRoot != root)
+    {
+        g_ProjectGraphAssetsRoot = std::move(root);
+        ++g_AssetRevision;
+        g_SharedLibrary.reset();
+    }
+}
+
+std::filesystem::path FindProjectNodesRoot(const std::filesystem::path& graphPath)
+{
+    std::lock_guard lock(g_SharedLibraryMutex);
+    if (!g_ProjectGraphAssetsRoot.empty())
+    {
+        const auto relative = graphPath.lexically_relative(g_ProjectGraphAssetsRoot);
+        if (graphPath.empty() || (!relative.empty() && *relative.begin() != ".."))
+            return g_ProjectGraphAssetsRoot;
+    }
+    auto dir = graphPath.parent_path();
+    while (!dir.empty() && dir != dir.root_path())
+    {
+        if (dir.filename() == "Assets")
+            return dir;
+        dir = dir.parent_path();
+    }
+    return {};
+}
+
+std::shared_ptr<const SgNodeLibraryIndex> GetSharedNodeLibraryIndex(const std::filesystem::path& projectNodesRoot)
 {
     std::lock_guard<std::mutex> lock(g_SharedLibraryMutex);
-    if (g_SharedLibraryValid && g_SharedLibraryProjectRoot == projectNodesRoot)
+    if (g_SharedLibrary && g_SharedLibraryProjectRoot == projectNodesRoot)
         return g_SharedLibrary;
 
-    g_SharedLibrary = SgNodeReflector::BuildIndex(GetEngineGraphNodesRoot(), projectNodesRoot);
+    g_SharedLibrary = std::make_shared<SgNodeLibraryIndex>(
+        SgNodeReflector::BuildIndex(GetEngineGraphNodesRoot(), projectNodesRoot));
     g_SharedLibraryProjectRoot = projectNodesRoot;
-    g_SharedLibraryValid = true;
     return g_SharedLibrary;
+}
+
+std::uint64_t GetShaderGraphAssetRevision()
+{
+    return g_AssetRevision.load(std::memory_order_relaxed);
 }
 
 void InvalidateSharedNodeLibraryIndex()
 {
     std::lock_guard<std::mutex> lock(g_SharedLibraryMutex);
-    g_SharedLibraryValid = false;
-    g_SharedLibrary.NodesByType.clear();
-    g_SharedLibrary.IncludePaths.clear();
+    ++g_AssetRevision;
+    g_SharedLibrary.reset();
     g_SharedLibraryProjectRoot.clear();
 }
 
@@ -89,10 +125,13 @@ bool WriteGraphFileTextIfChanged(const std::filesystem::path& path, const std::s
 
         {
             std::ofstream out(path);
-            out << text;
+            if (!(out << text) || !out.flush())
+                return false;
         }
         // Generated surfaces live under the shader cache root, which no file watcher
         // reports, so the writer announces its own edit to the compile path's source cache.
+        if (path.stem().extension() == ".function" || path.stem().extension() == ".collection")
+            InvalidateSharedNodeLibraryIndex();
         Rendering::NotifyShaderSourcesChanged();
         return true;
     }
@@ -168,9 +207,8 @@ void SetEngineGraphNodesRoot(std::filesystem::path root)
         return;
     g_RegisteredEngineGraphNodesRoot = std::move(root);
     // A library indexed before the root was known is empty; rebuild on next use.
-    g_SharedLibraryValid = false;
-    g_SharedLibrary.NodesByType.clear();
-    g_SharedLibrary.IncludePaths.clear();
+    ++g_AssetRevision;
+    g_SharedLibrary.reset();
     g_SharedLibraryProjectRoot.clear();
 }
 

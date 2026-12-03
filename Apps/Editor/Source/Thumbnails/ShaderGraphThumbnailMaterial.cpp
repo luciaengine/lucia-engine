@@ -112,7 +112,8 @@ bool IsDerivedThumbnailAssetPath(const std::filesystem::path& assetPath)
 
 std::filesystem::path EnsureMaterial(AssetManager& assets, const std::filesystem::path& graphGlslPath)
 {
-    if (graphGlslPath.empty())
+    if (graphGlslPath.empty() || graphGlslPath.stem().extension() == ".function" ||
+        graphGlslPath.stem().extension() == ".collection")
         return {};
 
     std::filesystem::path resolvedGraph = graphGlslPath;

@@ -1008,6 +1008,7 @@ find_package(nlohmann_json CONFIG QUIET)
         # Materials
         target_sources(GameEngineRendering PRIVATE
             Source/Materials/LegacyMaterialLanes.cpp
+            Source/Materials/MaterialParameterCollection.cpp
             Source/Materials/MaterialDocument.cpp
             Source/Materials/MaterialBuilder.cpp
             Source/Materials/MaterialBuildContext.cpp
@@ -1035,6 +1036,8 @@ find_package(nlohmann_json CONFIG QUIET)
             Source/ShaderGraph/SgGlslSignatureReader.cpp
             Source/ShaderGraph/SgPseudoNodes.cpp
             Source/ShaderGraph/SgNodeReflector.cpp
+            Source/ShaderGraph/SgParameterCollection.cpp
+            Source/ShaderGraph/SgMaterialFunction.cpp
             Source/ShaderGraph/SgGraphCompiler.cpp
             Source/ShaderGraph/SgGraphFileIO.cpp
             Source/ShaderGraph/SgPropertyBinding.cpp

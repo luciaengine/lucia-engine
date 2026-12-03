@@ -1,3 +1,4 @@
+#include "Rendering/ShaderGraph/SgGraphFileIO.h"
 #include "ShaderGraph/MaterialGraph/MaterialGraphController.h"
 
 #include "Graph/GraphCanvas.h"
@@ -77,7 +78,18 @@ void MaterialGraphController::EnsureNodeTypesRegistered()
 {
     // The shader graph catalogue is built from the shared node library, which
     // is loaded on demand rather than at startup.
-    GraphNodeRegistry::Get().EnsureMaterialShaderGraphTypesRegistered();
+    GraphNodeRegistry::Get().EnsureMaterialShaderGraphTypesRegistered(m_Host.CurrentPath ? m_Host.CurrentPath() : std::filesystem::path{});
+}
+
+bool MaterialGraphController::RefreshAssetDependencies()
+{
+    const auto revision = ShaderGraph::GetShaderGraphAssetRevision();
+    if (m_AssetRevision == revision)
+        return false;
+    m_AssetRevision = revision;
+    m_HasSurfaceDigest = false;
+    EnsureNodeTypesRegistered();
+    return true;
 }
 
 bool MaterialGraphController::NodeParamsAffectVariables(const Graph::Node& node) const
@@ -362,7 +374,7 @@ MaterialGraphController::CompileOutcome MaterialGraphController::Compile(const C
        failing once per keystroke. SyncToolbar carries the reason. */
     if (!Rendering::ShaderCompileService::IsCompilerAvailable())
         return outcome;
-    if (ctx.Model->Nodes.empty())
+    if (ctx.Model->Nodes.empty() && ctx.Path.stem().extension() != ".collection")
     {
         ClearForEmptyModel(ctx.Path);
         return outcome;
@@ -377,7 +389,8 @@ MaterialGraphController::CompileOutcome MaterialGraphController::Compile(const C
        whole precondition. Do NOT add m_CompileUpToDate: OnModelChanged clears it
        before scheduling this, so it is false on arrival every time and gating on
        it made this path unreachable. */
-    if (m_HasSurfaceDigest && digest == m_SurfaceDigest)
+    if (m_HasSurfaceDigest && digest == m_SurfaceDigest &&
+        ctx.Path.stem().extension() != ".collection" && ctx.Path.stem().extension() != ".function")
     {
         outcome.Success = true;
         // The compiled surface still stands — OnModelChanged cleared this on the
@@ -395,14 +408,14 @@ MaterialGraphController::CompileOutcome MaterialGraphController::Compile(const C
         return outcome;
     }
 
-    const auto result = MaterialGraphCompiler::Compile(*ctx.Model);
+    const auto result = MaterialGraphCompiler::Compile(*ctx.Model, ctx.Path);
     m_CompileUpToDate = result.success;
     outcome.Success = result.success;
 
     ReportCompileResult(result.errors, ctx.Path);
 
     MaterialGraphPreviewHost* previewHost = m_Host.PreviewHost ? m_Host.PreviewHost() : nullptr;
-    const bool showPreview = result.success && m_PreviewEnabled && previewHost;
+    const bool showPreview = result.success && !result.glslSource.empty() && m_PreviewEnabled && previewHost;
     if (showPreview)
     {
         previewHost->SetVisibleForMaterialGraph(true);
@@ -563,7 +576,7 @@ void MaterialGraphController::OnModelShown(const Graph::Model& model)
 {
     const std::filesystem::path path =
         m_Host.CurrentPath ? m_Host.CurrentPath() : std::filesystem::path{};
-    if (model.Nodes.empty())
+    if (model.Nodes.empty() && path.stem().extension() != ".collection")
     {
         ClearForEmptyModel(path);
         return;

@@ -77,12 +77,15 @@ void GraphAsset::Unload()
     SetState(AssetState::Unloaded);
 }
 
-std::string SerializeMaterialGraphGlsl(const Graph::Model& model, const std::string& graphName)
+std::string SerializeMaterialGraphGlsl(const Graph::Model& model, const std::string& graphName,
+                                       const std::filesystem::path& path)
 {
     const auto doc = GraphModelToSgDocument(model, graphName);
-    const std::filesystem::path projectNodesRoot;
+    if (path.stem().extension() == ".function" || path.stem().extension() == ".collection")
+        return Graph::AppendAuthoringJsonFence(ShaderGraph::SerializeGraphDocumentTags(doc), Graph::ToJson(model));
+    const auto projectNodesRoot = ShaderGraph::FindProjectNodesRoot(path);
     const auto& library = ShaderGraph::GetSharedNodeLibraryIndex(projectNodesRoot);
-    const ShaderGraph::SgCompileResult compiled = ShaderGraph::SgGraphCompiler::Compile(doc, library);
+    const ShaderGraph::SgCompileResult compiled = ShaderGraph::SgGraphCompiler::Compile(doc, *library);
 
     std::string serialized = Graph::AppendAuthoringJsonFence(
         ShaderGraph::SerializeGraphDocumentTags(doc), Graph::ToJson(model));
@@ -105,30 +108,16 @@ bool SaveGraphToPath(const Graph::Model& model, const std::filesystem::path& pat
         if (graphName.ends_with("_built"))
         {
             const auto doc = GraphModelToSgDocument(model, graphName);
-            const std::filesystem::path projectNodesRoot;
+            const auto projectNodesRoot = ShaderGraph::FindProjectNodesRoot(path);
             const auto& library = ShaderGraph::GetSharedNodeLibraryIndex(projectNodesRoot);
             const ShaderGraph::SgCompileResult compiled =
-                ShaderGraph::SgGraphCompiler::Compile(doc, library);
+                ShaderGraph::SgGraphCompiler::Compile(doc, *library);
             return ShaderGraph::SaveGraphFile(path, doc,
                                               compiled.Success ? compiled.Body : std::string{});
         }
 
-        const std::string serialized = SerializeMaterialGraphGlsl(model, graphName);
-        {
-            std::ifstream in(path);
-            if (in)
-            {
-                const std::string existing((std::istreambuf_iterator<char>(in)),
-                                           std::istreambuf_iterator<char>());
-                if (existing == serialized)
-                    return true;
-            }
-        }
-        std::ofstream out(path);
-        if (!out.is_open())
-            return false;
-        out << serialized;
-        return true;
+        const std::string serialized = SerializeMaterialGraphGlsl(model, graphName, path);
+        return ShaderGraph::WriteGraphFileTextIfChanged(path, serialized);
     }
 
     std::string json = Graph::ToJson(model);

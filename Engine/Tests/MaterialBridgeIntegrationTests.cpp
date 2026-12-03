@@ -24,6 +24,10 @@
 #include "Assets/AssetDependencyExtractor.h"
 #include "Assets/ModelAsset.h"
 #include "Engine/Rendering/Material.h"
+#include "Engine/Rendering/MaterialCollectionValues.h"
+#include "Engine/Rendering/MaterialShaderPackageBuilder.h"
+#include "Rendering/ShaderGraph/SgGraphFileIO.h"
+#include "ECS/World.h"
 #include "Engine/Rendering/MaterialDeformationClassify.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialSystem.h"
@@ -347,6 +351,63 @@ TEST(MaterialGraphIntegration, WetMossExampleCompilesBothStagesWithItsAuthoredLo
     EXPECT_FALSE(built.package->stageBytes.at("vs").empty());
     EXPECT_FALSE(built.package->stageBytes.at("fs").empty());
     std::filesystem::remove_all(context.CacheRoot);
+}
+
+TEST_F(MaterialPipelineCompilationTest, CollectionThroughMaterialFunctionBuildsBothStagesAndTracksBothAssets)
+{
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("shared_material_assets"));
+    const auto weather = root.Path() / "Weather.collection.glsl";
+    const auto rock = root.Path() / "Rock.function.glsl";
+    std::ofstream(weather) << "// @sg-graph Weather\n// @sg-property Rain float default=0.25\n";
+    std::ofstream(rock) << "// @sg-graph Rock\n"
+                          "// @sg-node weather type=Collection/Weather\n"
+                          "// @sg-node result type=FunctionOutputFloat name=Wetness\n"
+                          "// @sg-edge weather.Rain -> result.value\n";
+    std::ofstream(root.Path() / "RockSurface.glsl") << "// @sg-graph RockSurface\n"
+        "// @sg-node rock type=Function/Rock\n// @sg-node surface type=SurfaceOutput\n"
+        "// @sg-edge rock.Wetness -> surface.Roughness\n";
+    MaterialBuildContext context;
+    context.AdapterShaderDir = m_shaderDir;
+    context.CacheRoot = root.Path() / ".Cache" / "Shaders";
+    context.IncludeDirs = {m_shaderDir};
+    context.AssetSourceRoots = {{"project", root.Path()}};
+    auto document = MaterialDocument::CreateDefaultPBR("Rock");
+    document.surfaceShader = "RockSurface.glsl";
+    MaterialShaderPackageBuilder builder(document, root.Path() / "Rock.material", "Rock", context);
+    ASSERT_TRUE(builder.IsPrepared()) << builder.GetErrors().front();
+    const auto compiled = builder.Build(ShaderSourceKind::SpirV, MaterialKeyword::Instanced);
+    ASSERT_TRUE(compiled.success) << compiled.errors.front();
+    EXPECT_TRUE(compiled.package->meta.Stages.contains("fs"));
+    EXPECT_TRUE(compiled.package->meta.Stages.contains("vs"));
+    for (const auto& dependency : {rock, weather})
+        EXPECT_NE(std::find(compiled.includeClosurePaths.begin(), compiled.includeClosurePaths.end(),
+                            dependency.generic_string()), compiled.includeClosurePaths.end());
+}
+
+TEST(MaterialCollectionWorldTest, WritesUseAssetTypesAndClearWithTheWorld)
+{
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("world_material_params"));
+    std::ofstream(root.Path() / "Weather.collection.glsl") << "// @sg-graph Weather\n"
+        "// @sg-property Rain float default=0.25\n// @sg-property Color vec4 default=1,1,1,1\n";
+    struct RestoreRoot
+    {
+        std::filesystem::path Previous = ShaderGraph::FindProjectNodesRoot({});
+        ~RestoreRoot() { ShaderGraph::SetProjectGraphAssetsRoot(Previous); }
+    } restore;
+    ShaderGraph::SetProjectGraphAssetsRoot(root.Path());
+    ECS::World world;
+    ECS::World other;
+    ASSERT_TRUE(SetMaterialCollectionScalar(world, "Weather", "Rain", 0.875f));
+    EXPECT_FALSE(SetMaterialCollectionScalar(world, "Weather", "Color", 0.5f));
+    EXPECT_FALSE(SetMaterialCollectionScalar(world, "Weather", "Unknown", 0.5f));
+    ASSERT_TRUE(SetMaterialCollectionVector(world, "Weather", "Color", {1, 0, 0, 1}));
+    const auto* values = FindMaterialCollectionUniforms(world);
+    ASSERT_NE(values, nullptr);
+    const auto rain = MaterialCollectionParameterId("Collection/Weather", "Rain", false);
+    EXPECT_FLOAT_EQ((*values)[rain % values->size()].Value[0], 0.875f);
+    EXPECT_EQ(FindMaterialCollectionUniforms(other), nullptr);
+    world.Clear();
+    EXPECT_EQ(FindMaterialCollectionUniforms(world), nullptr);
 }
 
 // ---- Converted Unity shader graphs.

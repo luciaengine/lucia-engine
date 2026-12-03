@@ -3,6 +3,7 @@
 #include "Rendering/ShaderGraph/SgTypes.h"
 
 #include <filesystem>
+#include <memory>
 #include <string>
 
 namespace GameEngine::ShaderGraph
@@ -39,8 +40,11 @@ std::filesystem::path GetEngineGraphNodesRoot();
 std::filesystem::path GetDefaultNodeLibraryCachePath(const std::filesystem::path& projectRoot);
 
 /** Cached reflector index (engine + optional project helper roots). */
-const SgNodeLibraryIndex& GetSharedNodeLibraryIndex(
+void SetProjectGraphAssetsRoot(std::filesystem::path root);
+std::filesystem::path FindProjectNodesRoot(const std::filesystem::path& graphPath);
+std::shared_ptr<const SgNodeLibraryIndex> GetSharedNodeLibraryIndex(
     const std::filesystem::path& projectNodesRoot = std::filesystem::path{});
+std::uint64_t GetShaderGraphAssetRevision();
 void InvalidateSharedNodeLibraryIndex();
 
 } // namespace GameEngine::ShaderGraph
