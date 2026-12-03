@@ -97,12 +97,16 @@
 	background-image: url("editor:Icons/PrefabAsset.svg");
 }
 
-/* ---- Model preview (inspector; same engine texture / path as asset search thumbs) ---- */
+.component-tag-icon-field {
+	--asset-field-preview-size: 16px;
+}
+
+/* ---- Selected asset preview ---- */
 .asset-field-preview {
-	width: 40px;
-	height: 40px;
-	min-width: 40px;
-	min-height: 40px;
+	width: var(--asset-field-preview-size, 40px);
+	height: var(--asset-field-preview-size, 40px);
+	min-width: var(--asset-field-preview-size, 40px);
+	min-height: var(--asset-field-preview-size, 40px);
 	border-radius: 4px;
 	flex-shrink: 0;
 	background-color: rgba(0, 0, 0, 0.16);
