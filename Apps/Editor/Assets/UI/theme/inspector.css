@@ -3532,9 +3532,6 @@ button.inspector-button.inspector-new-material-button,
 	background-repeat: no-repeat;
 	background-position: 4px 50%;
 	background-size: 13px 13px;
-	background-image-tint: white;
-}
-
-.gameplay-tag-pill.component-tag-custom-glyph {
-	background-image-tint: white;
+	background-image-tint: #FFFFFF;
+	background-image-saturation: 1;
 }
