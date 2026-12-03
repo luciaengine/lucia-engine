@@ -140,4 +140,10 @@ bool Metal4BarrierDestinationWrites(const ResourceBarrier& barrier)
     return AccessWrites(barrier.dstAccessMask, barrier.stateAfter);
 }
 
+bool Metal4BarrierFeedsArguments(const ResourceBarrier& barrier)
+{
+    return barrier.stateAfter == ResourceState::IndirectArgs ||
+           HasStage(barrier.dstStageMask, PipelineStageMask::DrawIndirect);
+}
+
 } // namespace GameEngine::Rendering

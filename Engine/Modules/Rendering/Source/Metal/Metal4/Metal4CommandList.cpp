@@ -430,7 +430,7 @@ void Metal4CommandList::BeginRenderPass(const RenderPassDesc& desc)
     }
 
     // Encoded ahead of the render encoder: the pass's counted draws execute what it encodes.
-    m_IndirectCount.PrepareRenderPass(m_CommandBuffer, m_PendingBarrierAfter);
+    m_IndirectCount.PrepareRenderPass(m_CommandBuffer, m_EncoderFences, m_PendingBarrierAfter);
     m_Timestamps.MarkWork();
     m_RenderEncoder = m_CommandBuffer->renderCommandEncoder(rpd); // autoreleased
     rpd->release();
@@ -1098,6 +1098,9 @@ void Metal4CommandList::SetDepthBounds(float /*minDepth*/, float /*maxDepth*/)
 void Metal4CommandList::Barrier(const ResourceBarrier& barrier)
 {
     const MTL::Stages destination = Metal4BarrierDestinationStages(barrier);
+    // An open translation waited only for the writers known when it was encoded.
+    if (Metal4BarrierFeedsArguments(barrier))
+        m_IndirectCount.InvalidateTranslation();
     if (m_EncoderFences.Order(barrier, destination))
     {
         // A barrier orders all earlier work in its source stages, not only the named resource. In
