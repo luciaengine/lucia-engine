@@ -57,6 +57,10 @@ const float GE_EMISSION_PAPERWHITE_NITS = 203.0;
 
 struct SurfaceInput
 {
+#ifdef GE_MESH_FIELD_INPUTS
+    vec3 meshFieldPosition;
+    vec3 meshFieldNormal;
+#endif
     vec2 uv0;           // primary UV
     vec3 normalWS;      // world-space normal (from vertex or normal map)
     vec3 positionWS;    // world-space position
@@ -349,6 +353,10 @@ vec3 GE_SurfaceDiffuseIrradiance(vec3 environment, vec3 ambientFloor)
 SurfaceInput DefaultSurfaceInput()
 {
     SurfaceInput si;
+#ifdef GE_MESH_FIELD_INPUTS
+    si.meshFieldPosition = vec3(1e30);
+    si.meshFieldNormal = vec3(0);
+#endif
     si.uv0 = vec2(0.0);
     si.normalWS = vec3(0.0, 1.0, 0.0);
     si.positionWS = vec3(0.0);

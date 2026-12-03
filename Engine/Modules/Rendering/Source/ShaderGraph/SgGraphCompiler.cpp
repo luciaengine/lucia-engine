@@ -396,6 +396,27 @@ std::string GetInputForPort(CompileContext& ctx, const SgGraphNode& node, const 
 
     if (!vertexStage)
     {
+        const bool fieldFrame = node.TypeId == "MeshFieldCoordinates";
+        const bool fieldQuery = node.TypeId == "MeshDistanceField" || node.TypeId == "MeshDistanceFieldOcclusion" ||
+                                node.TypeId == "MeshDistanceFieldThickness";
+        if (fieldFrame || fieldQuery)
+        {
+            if (port.Name == "field")
+                return "metallicRoughnessMap";
+            if (port.Name == "extent")
+                return "1.0";
+            if (port.Name == "radius")
+                return "0.25";
+            if (port.Name == "coordinate")
+                return "vec3(-1.0)";
+            if (port.Name == "meshPosition" || port.Name == "meshNormal" || port.Name == "normal")
+            {
+                if (std::find(ctx.variantDefines.begin(), ctx.variantDefines.end(), "GE_MESH_FIELD_INPUTS") ==
+                    ctx.variantDefines.end())
+                    ctx.variantDefines.push_back("GE_MESH_FIELD_INPUTS");
+                return port.Name == "meshPosition" ? "sIn.meshFieldPosition" : "sIn.meshFieldNormal";
+            }
+        }
         if (const std::string surfaceDefault = DefaultSurfacePortExpression(port); !surfaceDefault.empty())
             return surfaceDefault;
     }
