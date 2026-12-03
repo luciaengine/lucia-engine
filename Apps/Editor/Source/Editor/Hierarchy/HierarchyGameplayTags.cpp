@@ -19,9 +19,9 @@ std::vector<GameplayTags> ReadSelection(const ECS::World& world, const std::vect
     result.reserve(entities.size());
     for (auto entity : entities)
     {
-        const auto* tags = world.GetComponent<GameplayTags>(entity);
         if (!world.IsValid(entity))
             return {};
+        const auto* tags = world.GetComponent<GameplayTags>(entity);
         result.push_back(tags ? *tags : GameplayTags{});
     }
     return result;
@@ -76,71 +76,122 @@ class GameplayTagSearch final : public ISearchProvider
     std::vector<std::string> m_Names;
 };
 
-void ApplyTagEdit(ECS::World& world, const std::vector<ECS::EntityHandle>& entities,
-                  UndoRedoService* undo, EditorChangeNotifications* notifications,
-                  const std::string& name, bool removing)
+bool StorageRequired(ECS::World& world, ECS::EntityHandle entity)
 {
-    auto values = ReadSelection(world, entities);
-    if (values.empty() || (!removing && !CanAdd(values, name)))
-        return;
-    const auto resolveWorld = [id = world.GetWorldId(), epoch = world.GetEntityHandleEpoch()] {
-        auto* current = ECS::World::FindLiveWorld(id);
-        return current && current->GetEntityHandleEpoch() == epoch ? current : nullptr;
-    };
-    const char* label = removing ? "Remove Tag" : "Add Tag";
-    if (undo)
-        undo->BeginCompound(label);
-    for (size_t index = 0; index < entities.size(); ++index)
+    const auto type = ECS::GetComponentTypeId<GameplayTags>();
+    const auto* archetype = world.GetEntityArchetype(entity);
+    if (!archetype)
+        return false;
+    for (auto held : archetype->GetSignature().GetComponents())
     {
-        auto& value = values[index];
-        if (!(removing ? value.Remove(name) : value.TryAdd(name)))
-            continue;
-        const auto entity = entities[index];
-        UndoRedoService::InteractiveEdit edit;
-        if (undo)
-        {
-            UndoRedoService::SnapshotTarget target;
-            target.Capture = [resolveWorld, entity](auto& bytes) {
-                auto* current = resolveWorld();
-                if (!current || !current->IsValid(entity))
-                    return false;
-                bytes.clear();
-                return !current->HasComponent<GameplayTags>(entity) ||
-                       current->CaptureComponentBytes(entity, ECS::GetComponentTypeId<GameplayTags>(), bytes);
-            };
-            target.Apply = [resolveWorld, entity](const auto& bytes) {
-                auto* current = resolveWorld();
-                if (!current || !current->IsValid(entity))
-                    return false;
-                if (!bytes.empty())
-                    return current->ApplyComponentBytesImmediate(entity, ECS::GetComponentTypeId<GameplayTags>(), bytes);
-                current->RemoveComponentImmediate<GameplayTags>(entity);
-                return true;
-            };
-            target.Notify = [resolveWorld, entity, notifications](EditChangeKind kind) {
-                if (auto* current = resolveWorld(); current && notifications)
-                    notifications->NotifyComponentChange<GameplayTags>(current, entity, kind);
-            };
-            edit = undo->BeginInteractiveEdit(label, std::move(target));
-            if (!edit)
-                break;
-        }
-        if (value.Names[0])
-            world.AddComponentImmediate(entity, value);
-        else
-            world.RemoveComponentImmediate<GameplayTags>(entity);
-        if (edit)
-            edit.Commit();
-        else if (notifications)
-            notifications->NotifyComponentCommit<GameplayTags>(&world, entity);
+        const auto* info = ECS::ComponentRegistry::GetComponentInfo(held);
+        if (info && std::ranges::find(info->Required, type) != info->Required.end())
+            return true;
     }
-    if (undo)
-        undo->EndCompound();
+    return false;
 }
+
+class TagEdit final : public IEditorCommand
+{
+  public:
+    struct Change
+    {
+        ECS::EntityHandle Entity;
+        std::optional<GameplayTags> Before;
+        std::optional<GameplayTags> After;
+    };
+
+    TagEdit(ECS::World& world, std::vector<Change> changes, bool removing, EditorChangeNotifications* notifications)
+        : m_WorldId(world.GetWorldId()), m_Epoch(world.GetEntityHandleEpoch()), m_Changes(std::move(changes)),
+          m_Removing(removing), m_Notifications(notifications) {}
+
+    const char* GetName() const override { return m_Removing ? "Remove Tag" : "Add Tag"; }
+    void Do() override
+    {
+        m_Applied = Apply(true);
+        if (m_Applied)
+            Notify(EditChangeKind::Commit);
+    }
+    bool IsNoOp() const override { return !m_Applied; }
+    bool TryUndo() override { return Apply(false); }
+    bool TryRedo() override { return Apply(true); }
+    void Undo() override { if (TryUndo()) NotifyReplay(); }
+    void Redo() override { if (TryRedo()) NotifyReplay(); }
+    void NotifyReplay() override { Notify(EditChangeKind::UndoRedo); }
+
+  private:
+    ECS::World* Resolve() const
+    {
+        auto* world = ECS::World::FindLiveWorld(m_WorldId);
+        return world && world->GetEntityHandleEpoch() == m_Epoch ? world : nullptr;
+    }
+    bool Apply(bool after)
+    {
+        auto* world = Resolve();
+        if (!world)
+            return false;
+        for (const auto& change : m_Changes)
+        {
+            const auto& value = after ? change.After : change.Before;
+            if (!world->IsValid(change.Entity) || (!value && StorageRequired(*world, change.Entity)))
+                return false;
+        }
+        for (const auto& change : m_Changes)
+        {
+            const auto& value = after ? change.After : change.Before;
+            if (value)
+                world->AddComponentImmediate(change.Entity, *value);
+            else
+                world->RemoveComponentImmediate<GameplayTags>(change.Entity);
+        }
+        return true;
+    }
+    void Notify(EditChangeKind kind)
+    {
+        if (auto* world = Resolve(); world && m_Notifications)
+            for (const auto& change : m_Changes)
+                m_Notifications->NotifyComponentChange<GameplayTags>(world, change.Entity, kind);
+    }
+
+    uint64 m_WorldId;
+    uint64 m_Epoch;
+    std::vector<Change> m_Changes;
+    bool m_Removing;
+    bool m_Applied = false;
+    EditorChangeNotifications* m_Notifications;
+};
 } // namespace
 
+void ApplyHierarchyTagEdit(ECS::World& world, const std::vector<ECS::EntityHandle>& entities,
+                           UndoRedoService* undo, EditorChangeNotifications* notifications,
+                           std::string_view name, bool removing)
+{
+    std::vector<TagEdit::Change> changes;
+    for (auto entity : entities)
+    {
+        if (!world.IsValid(entity))
+            return;
+        const auto* before = world.GetComponent<GameplayTags>(entity);
+        GameplayTags after = before ? *before : GameplayTags{};
+        if (removing ? !after.Contains(name, true) : after.Contains(name, true))
+            continue;
+        if (!(removing ? after.Remove(name) : after.TryAdd(name)))
+            return;
+        changes.push_back({entity, before ? std::optional(*before) : std::nullopt,
+                           after.Names[0] || StorageRequired(world, entity) ? std::optional(after) : std::nullopt});
+    }
+    if (changes.empty())
+        return;
+    auto command = std::make_unique<TagEdit>(world, std::move(changes), removing, notifications);
+    if (undo)
+        undo->Execute(std::move(command));
+    else
+        command->Do();
+}
+
 void OpenHierarchyTagPicker(UIElement& source, ECS::World& world, std::vector<ECS::EntityHandle> entities,
-                            UndoRedoService* undo, EditorChangeNotifications* notifications)
+                            UndoRedoService* undo, EditorChangeNotifications* notifications,
+                            std::function<ECS::World*()> panelWorld)
 {
     auto* manager = source.GetOwnerManager();
     auto* root = manager ? manager->GetRootElement() : nullptr;
@@ -151,10 +202,10 @@ void OpenHierarchyTagPicker(UIElement& source, ECS::World& world, std::vector<EC
     auto& registry = GameplayTagMessages::ForWorld(world).Registry();
     auto provider = std::make_shared<GameplayTagSearch>(registry, std::move(selection));
     auto choose = [worldId = world.GetWorldId(), epoch = world.GetEntityHandleEpoch(),
-                   entities = std::move(entities), undo, notifications](const std::string& name, bool remove) {
+                   entities = std::move(entities), undo, notifications, panelWorld = std::move(panelWorld)](const std::string& name, bool remove) {
         auto* current = ECS::World::FindLiveWorld(worldId);
-        if (current && current->GetEntityHandleEpoch() == epoch)
-            ApplyTagEdit(*current, entities, undo, notifications, name, remove);
+        if (current && current == panelWorld() && current->GetEntityHandleEpoch() == epoch)
+            ApplyHierarchyTagEdit(*current, entities, undo, notifications, name, remove);
     };
     auto dialog = std::make_unique<SearchDialog>();
     auto* picker = dialog.get();
