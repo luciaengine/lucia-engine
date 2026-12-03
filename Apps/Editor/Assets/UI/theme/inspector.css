@@ -315,6 +315,7 @@
 }
 
 .gameplay-tag-pill {
+	flex-shrink: 1;
 	max-width: 100%;
 	min-width: 0;
 	white-space: nowrap;
