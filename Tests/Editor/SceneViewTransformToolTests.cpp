@@ -120,6 +120,46 @@ class SceneViewTransformToolTests : public ::testing::Test
     static constexpr float kRotEpsilon = 1.0e-4f;
 };
 
+TEST_F(SceneViewTransformToolTests, UniversalModeSeparatesMoveRotateAndScaleTargets)
+{
+    auto& world = *GetWorld();
+    Entity entity = world.Create();
+    entity.Set(Transform::FromTRS(WorldPosition{}, Quaternion(1, 0, 0, 0), Vector3(1, 1, 1)));
+    world.ProcessCommands();
+
+    TransformTool tool(world);
+    tool.SetTargetEntity(entity.GetHandle());
+    tool.SetPivot(Vector3{});
+    tool.SetConstantScreenSize(false);
+    tool.SetMode(TransformMode::Universal);
+    GizmoCollector collector;
+    tool.GatherGizmos(collector);
+    const auto& gizmos = collector.GetGizmos();
+    ASSERT_EQ(gizmos.size(), 3u);
+    // A front view sees the positive X arrow, the Z rotation ring at 45
+    // degrees, and the negative X scale cube as separate targets.
+    const std::array<Vector3, 3> origins = {
+        Vector3{1.90f, 0, -10}, Vector3{0.707f, 0.707f, -10}, Vector3{-1.95f, 0, -10}};
+    for (size_t target = 0; target < origins.size(); ++target)
+    {
+        GameEngine::Editor::SceneTools::GizmoRay ray{};
+        ray.origin = origins[target];
+        ray.direction = {0, 0, 1};
+        for (size_t index = 0; index < gizmos.size(); ++index)
+            EXPECT_EQ(gizmos[index]->HitTest(ray).hit, target == index) << target << ", " << index;
+    }
+    // A ring/shaft crossing on either side belongs to rotation.
+    for (float x : {-1.0f, 1.0f})
+    {
+        GameEngine::Editor::SceneTools::GizmoRay ray{};
+        ray.origin = {x, 0, -10};
+        ray.direction = {0, 0, 1};
+        EXPECT_FALSE(gizmos[0]->HitTest(ray).hit);
+        EXPECT_TRUE(gizmos[1]->HitTest(ray).hit);
+        EXPECT_FALSE(gizmos[2]->HitTest(ray).hit);
+    }
+}
+
 TEST_F(SceneViewTransformToolTests, DraggingDecalFaceResizesTheFootprintAroundItsCenter)
 {
     auto& world = *GetWorld();

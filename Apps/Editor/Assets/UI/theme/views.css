@@ -453,38 +453,6 @@
 	margin-right: 163px;
 }
 
-/* Tag text follows the entity name. Leave the trailing controls their normal strip. */
-.hierarchy-panel .tree.tree-row-lock-enabled .tree-item.has-gameplay-tags .tree-title {
-    flex-grow: 0;
-    margin-right: 6px;
-}
-
-.hierarchy-gameplay-tags {
-    order: 4;
-    align-self: center;
-    max-width: 48%;
-    min-width: 0;
-    flex-shrink: 1;
-    margin-right: 48px;
-    font-size: 12px;
-    color: var(--ui_color_text_dim);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.tree-item.has-render-layer .hierarchy-gameplay-tags {
-    margin-right: 163px;
-}
-
-.tree-item.has-sorting-layer .hierarchy-gameplay-tags {
-    margin-right: 163px;
-}
-
-.tree-item.has-render-layer.has-sorting-layer .hierarchy-gameplay-tags {
-    margin-right: 275px;
-}
-
 /* Both columns: the sorting layer dropdown sits left of the render layer one,
    8 px apart, and the title reserves both strips. 157 + 104 width + 14 clear. */
 .tree .tree-item.has-render-layer .hierarchy-sorting-layer-dropdown {

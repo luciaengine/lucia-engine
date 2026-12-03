@@ -8,6 +8,7 @@
       <Button id="InlineTranslateBtn" class="scene-tool-btn translate-tool-icon icon-active" />
       <Button id="InlineRotateBtn" class="scene-tool-btn rotate-tool-icon" />
       <Button id="InlineScaleBtn" class="scene-tool-btn scale-tool-icon" />
+      <Button id="InlineUniversalBtn" class="scene-tool-btn universal-tool-icon" />
       <Button id="InlineMeasureBtn" class="scene-tool-btn ruler-tool-icon" />
     </UIElement>
     <UIElement class="sceneview-toolbar-buttons sceneview-toolbar-right">
@@ -38,6 +39,7 @@
         <Button id="TranslateModeBtn" class="scene-tool-btn translate-tool-icon icon-active" />
         <Button id="RotateModeBtn" class="scene-tool-btn rotate-tool-icon" />
         <Button id="ScaleModeBtn" class="scene-tool-btn scale-tool-icon" />
+        <Button id="UniversalModeBtn" class="scene-tool-btn universal-tool-icon" />
         <Button id="MeasureToolBtn" class="scene-tool-btn ruler-tool-icon" />
       </SceneViewToolOverlay>
     </SceneViewport>

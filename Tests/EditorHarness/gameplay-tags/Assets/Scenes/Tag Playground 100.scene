@@ -1,0 +1,605 @@
+[scene name="Tag Playground 100" version=1]
+
+[entity id="object-001"]
+Name.value = "Scout 001"
+HierarchyOrder.order = 0
+GameplayTags.Names = "Unit.Scout State.Alert Team.Blue"
+Transform.position = (0, 0, 0)
+
+[entity id="object-002"]
+Name.value = "Crate 002"
+HierarchyOrder.order = 1
+GameplayTags.Names = "Prop.Crate"
+Transform.position = (2, 0, 0)
+
+[entity id="object-003"]
+Name.value = "Lever 003"
+HierarchyOrder.order = 2
+GameplayTags.Names = "Prop.Switch State.Ready"
+Transform.position = (4, 0, 0)
+
+[entity id="object-004"]
+Name.value = "Beacon 004"
+HierarchyOrder.order = 3
+GameplayTags.Names = "Signal.Beacon"
+Transform.position = (6, 0, 0)
+
+[entity id="object-005"]
+Name.value = "Bridge 005"
+HierarchyOrder.order = 4
+GameplayTags.Names = "World.Bridge"
+Transform.position = (8, 0, 0)
+
+[entity id="object-006"]
+Name.value = "Guard 006"
+HierarchyOrder.order = 5
+GameplayTags.Names = "Unit.Guard"
+Transform.position = (10, 0, 0)
+
+[entity id="object-007"]
+Name.value = "Chest 007"
+HierarchyOrder.order = 6
+GameplayTags.Names = "Loot.Chest State.Locked"
+Transform.position = (12, 0, 0)
+
+[entity id="object-008"]
+Name.value = "Torch 008"
+HierarchyOrder.order = 7
+GameplayTags.Names = "Light.Torch"
+Transform.position = (14, 0, 0)
+
+[entity id="object-009"]
+Name.value = "Medic 009"
+HierarchyOrder.order = 8
+GameplayTags.Names = "Unit.Medic Team.Blue State.Ready Role.Support"
+Transform.position = (16, 0, 0)
+
+[entity id="object-010"]
+Name.value = "Key 010"
+HierarchyOrder.order = 9
+GameplayTags.Names = "Item.Key"
+Transform.position = (18, 0, 0)
+
+[entity id="object-011"]
+Name.value = "Scout 011"
+HierarchyOrder.order = 10
+GameplayTags.Names = "Unit.Scout State.Alert Team.Blue"
+Transform.position = (0, 0, 2)
+
+[entity id="object-012"]
+Name.value = "Crate 012"
+HierarchyOrder.order = 11
+GameplayTags.Names = "Prop.Crate"
+Transform.position = (2, 0, 2)
+
+[entity id="object-013"]
+Name.value = "Lever 013"
+HierarchyOrder.order = 12
+GameplayTags.Names = "Prop.Switch State.Ready"
+Transform.position = (4, 0, 2)
+
+[entity id="object-014"]
+Name.value = "Beacon 014"
+HierarchyOrder.order = 13
+GameplayTags.Names = "Signal.Beacon"
+Transform.position = (6, 0, 2)
+
+[entity id="object-015"]
+Name.value = "Bridge 015"
+HierarchyOrder.order = 14
+GameplayTags.Names = "World.Bridge"
+Transform.position = (8, 0, 2)
+
+[entity id="object-016"]
+Name.value = "Guard 016"
+HierarchyOrder.order = 15
+GameplayTags.Names = "Unit.Guard"
+Transform.position = (10, 0, 2)
+
+[entity id="object-017"]
+Name.value = "Chest 017"
+HierarchyOrder.order = 16
+GameplayTags.Names = "Loot.Chest State.Locked"
+Transform.position = (12, 0, 2)
+
+[entity id="object-018"]
+Name.value = "Torch 018"
+HierarchyOrder.order = 17
+GameplayTags.Names = "Light.Torch"
+Transform.position = (14, 0, 2)
+
+[entity id="object-019"]
+Name.value = "Medic 019"
+HierarchyOrder.order = 18
+GameplayTags.Names = "Unit.Medic Team.Blue State.Ready Role.Support"
+Transform.position = (16, 0, 2)
+
+[entity id="object-020"]
+Name.value = "Key 020"
+HierarchyOrder.order = 19
+GameplayTags.Names = "Item.Key"
+Transform.position = (18, 0, 2)
+
+[entity id="object-021"]
+Name.value = "Scout 021"
+HierarchyOrder.order = 20
+GameplayTags.Names = "Unit.Scout State.Alert Team.Blue"
+Transform.position = (0, 0, 4)
+
+[entity id="object-022"]
+Name.value = "Crate 022"
+HierarchyOrder.order = 21
+GameplayTags.Names = "Prop.Crate"
+Transform.position = (2, 0, 4)
+
+[entity id="object-023"]
+Name.value = "Lever 023"
+HierarchyOrder.order = 22
+GameplayTags.Names = "Prop.Switch State.Ready"
+Transform.position = (4, 0, 4)
+
+[entity id="object-024"]
+Name.value = "Beacon 024"
+HierarchyOrder.order = 23
+GameplayTags.Names = "Signal.Beacon"
+Transform.position = (6, 0, 4)
+
+[entity id="object-025"]
+Name.value = "Bridge 025"
+HierarchyOrder.order = 24
+GameplayTags.Names = "World.Bridge"
+Transform.position = (8, 0, 4)
+
+[entity id="object-026"]
+Name.value = "Guard 026"
+HierarchyOrder.order = 25
+GameplayTags.Names = "Unit.Guard"
+Transform.position = (10, 0, 4)
+
+[entity id="object-027"]
+Name.value = "Chest 027"
+HierarchyOrder.order = 26
+GameplayTags.Names = "Loot.Chest State.Locked"
+Transform.position = (12, 0, 4)
+
+[entity id="object-028"]
+Name.value = "Torch 028"
+HierarchyOrder.order = 27
+GameplayTags.Names = "Light.Torch"
+Transform.position = (14, 0, 4)
+
+[entity id="object-029"]
+Name.value = "Medic 029"
+HierarchyOrder.order = 28
+GameplayTags.Names = "Unit.Medic Team.Blue State.Ready Role.Support"
+Transform.position = (16, 0, 4)
+
+[entity id="object-030"]
+Name.value = "Key 030"
+HierarchyOrder.order = 29
+GameplayTags.Names = "Item.Key"
+Transform.position = (18, 0, 4)
+
+[entity id="object-031"]
+Name.value = "Scout 031"
+HierarchyOrder.order = 30
+GameplayTags.Names = "Unit.Scout State.Alert Team.Blue"
+Transform.position = (0, 0, 6)
+
+[entity id="object-032"]
+Name.value = "Crate 032"
+HierarchyOrder.order = 31
+GameplayTags.Names = "Prop.Crate"
+Transform.position = (2, 0, 6)
+
+[entity id="object-033"]
+Name.value = "Lever 033"
+HierarchyOrder.order = 32
+GameplayTags.Names = "Prop.Switch State.Ready"
+Transform.position = (4, 0, 6)
+
+[entity id="object-034"]
+Name.value = "Beacon 034"
+HierarchyOrder.order = 33
+GameplayTags.Names = "Signal.Beacon"
+Transform.position = (6, 0, 6)
+
+[entity id="object-035"]
+Name.value = "Bridge 035"
+HierarchyOrder.order = 34
+GameplayTags.Names = "World.Bridge"
+Transform.position = (8, 0, 6)
+
+[entity id="object-036"]
+Name.value = "Guard 036"
+HierarchyOrder.order = 35
+GameplayTags.Names = "Unit.Guard"
+Transform.position = (10, 0, 6)
+
+[entity id="object-037"]
+Name.value = "Chest 037"
+HierarchyOrder.order = 36
+GameplayTags.Names = "Loot.Chest State.Locked"
+Transform.position = (12, 0, 6)
+
+[entity id="object-038"]
+Name.value = "Torch 038"
+HierarchyOrder.order = 37
+GameplayTags.Names = "Light.Torch"
+Transform.position = (14, 0, 6)
+
+[entity id="object-039"]
+Name.value = "Medic 039"
+HierarchyOrder.order = 38
+GameplayTags.Names = "Unit.Medic Team.Blue State.Ready Role.Support"
+Transform.position = (16, 0, 6)
+
+[entity id="object-040"]
+Name.value = "Key 040"
+HierarchyOrder.order = 39
+GameplayTags.Names = "Item.Key"
+Transform.position = (18, 0, 6)
+
+[entity id="object-041"]
+Name.value = "Scout 041"
+HierarchyOrder.order = 40
+GameplayTags.Names = "Unit.Scout State.Alert Team.Blue"
+Transform.position = (0, 0, 8)
+
+[entity id="object-042"]
+Name.value = "Crate 042"
+HierarchyOrder.order = 41
+GameplayTags.Names = "Prop.Crate"
+Transform.position = (2, 0, 8)
+
+[entity id="object-043"]
+Name.value = "Lever 043"
+HierarchyOrder.order = 42
+GameplayTags.Names = "Prop.Switch State.Ready"
+Transform.position = (4, 0, 8)
+
+[entity id="object-044"]
+Name.value = "Beacon 044"
+HierarchyOrder.order = 43
+GameplayTags.Names = "Signal.Beacon"
+Transform.position = (6, 0, 8)
+
+[entity id="object-045"]
+Name.value = "Bridge 045"
+HierarchyOrder.order = 44
+GameplayTags.Names = "World.Bridge"
+Transform.position = (8, 0, 8)
+
+[entity id="object-046"]
+Name.value = "Guard 046"
+HierarchyOrder.order = 45
+GameplayTags.Names = "Unit.Guard"
+Transform.position = (10, 0, 8)
+
+[entity id="object-047"]
+Name.value = "Chest 047"
+HierarchyOrder.order = 46
+GameplayTags.Names = "Loot.Chest State.Locked"
+Transform.position = (12, 0, 8)
+
+[entity id="object-048"]
+Name.value = "Torch 048"
+HierarchyOrder.order = 47
+GameplayTags.Names = "Light.Torch"
+Transform.position = (14, 0, 8)
+
+[entity id="object-049"]
+Name.value = "Medic 049"
+HierarchyOrder.order = 48
+GameplayTags.Names = "Unit.Medic Team.Blue State.Ready Role.Support"
+Transform.position = (16, 0, 8)
+
+[entity id="object-050"]
+Name.value = "Key 050"
+HierarchyOrder.order = 49
+GameplayTags.Names = "Item.Key"
+Transform.position = (18, 0, 8)
+
+[entity id="object-051"]
+Name.value = "Scout 051"
+HierarchyOrder.order = 50
+GameplayTags.Names = "Unit.Scout State.Alert Team.Blue"
+Transform.position = (0, 0, 10)
+
+[entity id="object-052"]
+Name.value = "Crate 052"
+HierarchyOrder.order = 51
+GameplayTags.Names = "Prop.Crate"
+Transform.position = (2, 0, 10)
+
+[entity id="object-053"]
+Name.value = "Lever 053"
+HierarchyOrder.order = 52
+GameplayTags.Names = "Prop.Switch State.Ready"
+Transform.position = (4, 0, 10)
+
+[entity id="object-054"]
+Name.value = "Beacon 054"
+HierarchyOrder.order = 53
+GameplayTags.Names = "Signal.Beacon"
+Transform.position = (6, 0, 10)
+
+[entity id="object-055"]
+Name.value = "Bridge 055"
+HierarchyOrder.order = 54
+GameplayTags.Names = "World.Bridge"
+Transform.position = (8, 0, 10)
+
+[entity id="object-056"]
+Name.value = "Guard 056"
+HierarchyOrder.order = 55
+GameplayTags.Names = "Unit.Guard"
+Transform.position = (10, 0, 10)
+
+[entity id="object-057"]
+Name.value = "Chest 057"
+HierarchyOrder.order = 56
+GameplayTags.Names = "Loot.Chest State.Locked"
+Transform.position = (12, 0, 10)
+
+[entity id="object-058"]
+Name.value = "Torch 058"
+HierarchyOrder.order = 57
+GameplayTags.Names = "Light.Torch"
+Transform.position = (14, 0, 10)
+
+[entity id="object-059"]
+Name.value = "Medic 059"
+HierarchyOrder.order = 58
+GameplayTags.Names = "Unit.Medic Team.Blue State.Ready Role.Support"
+Transform.position = (16, 0, 10)
+
+[entity id="object-060"]
+Name.value = "Key 060"
+HierarchyOrder.order = 59
+GameplayTags.Names = "Item.Key"
+Transform.position = (18, 0, 10)
+
+[entity id="object-061"]
+Name.value = "Scout 061"
+HierarchyOrder.order = 60
+GameplayTags.Names = "Unit.Scout State.Alert Team.Blue"
+Transform.position = (0, 0, 12)
+
+[entity id="object-062"]
+Name.value = "Crate 062"
+HierarchyOrder.order = 61
+GameplayTags.Names = "Prop.Crate"
+Transform.position = (2, 0, 12)
+
+[entity id="object-063"]
+Name.value = "Lever 063"
+HierarchyOrder.order = 62
+GameplayTags.Names = "Prop.Switch State.Ready"
+Transform.position = (4, 0, 12)
+
+[entity id="object-064"]
+Name.value = "Beacon 064"
+HierarchyOrder.order = 63
+GameplayTags.Names = "Signal.Beacon"
+Transform.position = (6, 0, 12)
+
+[entity id="object-065"]
+Name.value = "Bridge 065"
+HierarchyOrder.order = 64
+GameplayTags.Names = "World.Bridge"
+Transform.position = (8, 0, 12)
+
+[entity id="object-066"]
+Name.value = "Guard 066"
+HierarchyOrder.order = 65
+GameplayTags.Names = "Unit.Guard"
+Transform.position = (10, 0, 12)
+
+[entity id="object-067"]
+Name.value = "Chest 067"
+HierarchyOrder.order = 66
+GameplayTags.Names = "Loot.Chest State.Locked"
+Transform.position = (12, 0, 12)
+
+[entity id="object-068"]
+Name.value = "Torch 068"
+HierarchyOrder.order = 67
+GameplayTags.Names = "Light.Torch"
+Transform.position = (14, 0, 12)
+
+[entity id="object-069"]
+Name.value = "Medic 069"
+HierarchyOrder.order = 68
+GameplayTags.Names = "Unit.Medic Team.Blue State.Ready Role.Support"
+Transform.position = (16, 0, 12)
+
+[entity id="object-070"]
+Name.value = "Key 070"
+HierarchyOrder.order = 69
+GameplayTags.Names = "Item.Key"
+Transform.position = (18, 0, 12)
+
+[entity id="object-071"]
+Name.value = "Scout 071"
+HierarchyOrder.order = 70
+GameplayTags.Names = "Unit.Scout State.Alert Team.Blue"
+Transform.position = (0, 0, 14)
+
+[entity id="object-072"]
+Name.value = "Crate 072"
+HierarchyOrder.order = 71
+GameplayTags.Names = "Prop.Crate"
+Transform.position = (2, 0, 14)
+
+[entity id="object-073"]
+Name.value = "Lever 073"
+HierarchyOrder.order = 72
+GameplayTags.Names = "Prop.Switch State.Ready"
+Transform.position = (4, 0, 14)
+
+[entity id="object-074"]
+Name.value = "Beacon 074"
+HierarchyOrder.order = 73
+GameplayTags.Names = "Signal.Beacon"
+Transform.position = (6, 0, 14)
+
+[entity id="object-075"]
+Name.value = "Bridge 075"
+HierarchyOrder.order = 74
+GameplayTags.Names = "World.Bridge"
+Transform.position = (8, 0, 14)
+
+[entity id="object-076"]
+Name.value = "Guard 076"
+HierarchyOrder.order = 75
+GameplayTags.Names = "Unit.Guard"
+Transform.position = (10, 0, 14)
+
+[entity id="object-077"]
+Name.value = "Chest 077"
+HierarchyOrder.order = 76
+GameplayTags.Names = "Loot.Chest State.Locked"
+Transform.position = (12, 0, 14)
+
+[entity id="object-078"]
+Name.value = "Torch 078"
+HierarchyOrder.order = 77
+GameplayTags.Names = "Light.Torch"
+Transform.position = (14, 0, 14)
+
+[entity id="object-079"]
+Name.value = "Medic 079"
+HierarchyOrder.order = 78
+GameplayTags.Names = "Unit.Medic Team.Blue State.Ready Role.Support"
+Transform.position = (16, 0, 14)
+
+[entity id="object-080"]
+Name.value = "Key 080"
+HierarchyOrder.order = 79
+GameplayTags.Names = "Item.Key"
+Transform.position = (18, 0, 14)
+
+[entity id="object-081"]
+Name.value = "Scout 081"
+HierarchyOrder.order = 80
+GameplayTags.Names = "Unit.Scout State.Alert Team.Blue"
+Transform.position = (0, 0, 16)
+
+[entity id="object-082"]
+Name.value = "Crate 082"
+HierarchyOrder.order = 81
+GameplayTags.Names = "Prop.Crate"
+Transform.position = (2, 0, 16)
+
+[entity id="object-083"]
+Name.value = "Lever 083"
+HierarchyOrder.order = 82
+GameplayTags.Names = "Prop.Switch State.Ready"
+Transform.position = (4, 0, 16)
+
+[entity id="object-084"]
+Name.value = "Beacon 084"
+HierarchyOrder.order = 83
+GameplayTags.Names = "Signal.Beacon"
+Transform.position = (6, 0, 16)
+
+[entity id="object-085"]
+Name.value = "Bridge 085"
+HierarchyOrder.order = 84
+GameplayTags.Names = "World.Bridge"
+Transform.position = (8, 0, 16)
+
+[entity id="object-086"]
+Name.value = "Guard 086"
+HierarchyOrder.order = 85
+GameplayTags.Names = "Unit.Guard"
+Transform.position = (10, 0, 16)
+
+[entity id="object-087"]
+Name.value = "Chest 087"
+HierarchyOrder.order = 86
+GameplayTags.Names = "Loot.Chest State.Locked"
+Transform.position = (12, 0, 16)
+
+[entity id="object-088"]
+Name.value = "Torch 088"
+HierarchyOrder.order = 87
+GameplayTags.Names = "Light.Torch"
+Transform.position = (14, 0, 16)
+
+[entity id="object-089"]
+Name.value = "Medic 089"
+HierarchyOrder.order = 88
+GameplayTags.Names = "Unit.Medic Team.Blue State.Ready Role.Support"
+Transform.position = (16, 0, 16)
+
+[entity id="object-090"]
+Name.value = "Key 090"
+HierarchyOrder.order = 89
+GameplayTags.Names = "Item.Key"
+Transform.position = (18, 0, 16)
+
+[entity id="object-091"]
+Name.value = "Scout 091"
+HierarchyOrder.order = 90
+GameplayTags.Names = "Unit.Scout State.Alert Team.Blue"
+Transform.position = (0, 0, 18)
+
+[entity id="object-092"]
+Name.value = "Crate 092"
+HierarchyOrder.order = 91
+GameplayTags.Names = "Prop.Crate"
+Transform.position = (2, 0, 18)
+
+[entity id="object-093"]
+Name.value = "Lever 093"
+HierarchyOrder.order = 92
+GameplayTags.Names = "Prop.Switch State.Ready"
+Transform.position = (4, 0, 18)
+
+[entity id="object-094"]
+Name.value = "Beacon 094"
+HierarchyOrder.order = 93
+GameplayTags.Names = "Signal.Beacon"
+Transform.position = (6, 0, 18)
+
+[entity id="object-095"]
+Name.value = "Bridge 095"
+HierarchyOrder.order = 94
+GameplayTags.Names = "World.Bridge"
+Transform.position = (8, 0, 18)
+
+[entity id="object-096"]
+Name.value = "Guard 096"
+HierarchyOrder.order = 95
+GameplayTags.Names = "Unit.Guard"
+Transform.position = (10, 0, 18)
+
+[entity id="object-097"]
+Name.value = "Chest 097"
+HierarchyOrder.order = 96
+GameplayTags.Names = "Loot.Chest State.Locked"
+Transform.position = (12, 0, 18)
+
+[entity id="object-098"]
+Name.value = "Torch 098"
+HierarchyOrder.order = 97
+GameplayTags.Names = "Light.Torch"
+Transform.position = (14, 0, 18)
+
+[entity id="object-099"]
+Name.value = "Medic 099"
+HierarchyOrder.order = 98
+GameplayTags.Names = "Unit.Medic Team.Blue State.Ready Role.Support"
+Transform.position = (16, 0, 18)
+
+[entity id="object-100"]
+Name.value = "Key 100"
+HierarchyOrder.order = 99
+GameplayTags.Names = "Item.Key"
+Transform.position = (18, 0, 18)
+
+[hierarchy_ui]
+expanded = ""
+selection = "object-001"
