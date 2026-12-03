@@ -11482,15 +11482,17 @@ void SettingsPanel::CreateTagsSettingsContent()
             .Set(Style::AlignItems, AlignItems::Center).Set(Style::Gap, StyleLength::Px(8.0f));
 
         auto newNameField = std::make_unique<TextField>();
+        newNameField->SetId("new-asset-tag");
         newNameField->SetPlaceholder("New asset tag");
         newNameField->AddClass("settings-row-field");
         newNameField->AddClass("settings-tag-name-field");
         TextField* newNamePtr = newNameField.get();
-        row->AddChild(std::move(newNameField));
 
         auto addBtn = std::make_unique<Button>();
-        addBtn->SetText("Add");
-        addBtn->AddClass("small");
+        addBtn->SetId("add-asset-tag");
+        addBtn->SetTooltip("Add asset tag");
+        addBtn->AddClass("icon-button");
+        addBtn->AddClass("settings-tag-add-button");
         addBtn->AddClass("secondary");
         addBtn->RegisterEventHandler(kEventButtonClick, [this, newNamePtr, hasProject](UIEvent&) {
             if (!hasProject || !newNamePtr) return;
@@ -11511,6 +11513,7 @@ void SettingsPanel::CreateTagsSettingsContent()
             });
         });
         row->AddChild(std::move(addBtn));
+        row->AddChild(std::move(newNameField));
         container->AddChild(std::move(row));
     }
 

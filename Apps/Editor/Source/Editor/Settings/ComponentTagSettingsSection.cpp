@@ -87,15 +87,16 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
         });
     };
     newTag->SetOnEnter(add);
-    addRow->AddChild(std::move(newTag));
     auto addButton = std::make_unique<Button>();
-    addButton->SetText("+ Add");
+    addButton->SetId("add-component-tag");
     addButton->SetTooltip("Add component tag");
-    addButton->AddClass("small");
+    addButton->AddClass("icon-button");
+    addButton->AddClass("settings-tag-add-button");
     addButton->AddClass("secondary");
     addButton->SetEnabled(!project.empty());
     addButton->RegisterEventHandler(kEventButtonClick, [add](UIEvent&) { add(); });
     addRow->AddChild(std::move(addButton));
+    addRow->AddChild(std::move(newTag));
     container.AddChild(std::move(addRow));
     container.AddChild(std::move(refusal));
 

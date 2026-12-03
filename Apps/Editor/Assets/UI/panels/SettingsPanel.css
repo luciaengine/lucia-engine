@@ -229,6 +229,20 @@
     background-image: url("editor:Icons/TilePalette.svg");
 }
 
+.button.settings-tag-add-button {
+    flex-shrink: 0;
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    background-image: url("editor:Icons/plus.svg");
+    background-size: 22px 22px;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-image-tint: var(--ui_icon_tint_default);
+}
+
 /* Tags settings: fixed-size name field and icon-only delete button (toolbar style) */
 .settings-tag-row {
     min-height: 32px;
