@@ -16,7 +16,7 @@
 // Lucia owns presentation and exposes only super resolution through this provider.
 extern "C" FfxErrorCode ffxSetFrameGenerationConfigToSwapchainVK(const FfxFrameGenerationConfig*)
 {
-    return FFX_ERROR_INCOMPLETE_INTERFACE;
+    return static_cast<FfxErrorCode>(FFX_ERROR_INCOMPLETE_INTERFACE);
 }
 
 namespace GameEngine::Rendering
