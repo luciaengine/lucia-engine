@@ -894,6 +894,7 @@ struct RenderingDeviceCapabilities
     bool supportsIndexedDepthOwnerReplay = false;
     bool supportsIndexedDepthMeshReplay = false;
     // Maximum draw records in one static meshlet task dispatch. Zero selects indexed drawing.
+    bool supportsTemporalMeshlets = false;
     uint32_t staticMeshletDrawLimit = 0;
     bool supportsIndirectMeshTasks = false;
     bool supportsRayTracing = false;

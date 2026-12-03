@@ -20,16 +20,30 @@ layout(location=7) flat out vec4 vCustom0[];
 layout(location=14) flat out uint vInstanceFlags[];
 layout(location=15) centroid out vec3 vPosRel[];
 
+#if defined(GE_MESHLET_EARLY) || defined(GE_MESHLET_LATE)
+#include "visibility.glsl"
+#endif
+
 void main()
 {
     Words topology = Words(pc_inst.ge_indexAddress);
     uint range = draw.header + 3u + gl_WorkGroupID.x * 10u;
     uint vertices = topology.words[range + 8u];
     uint triangles = topology.words[range + 9u];
-    SetMeshOutputsEXT(vertices, triangles);
+    InstanceData instance = ge_FetchInstanceData(draw.firstInstance + gl_WorkGroupID.y);
+#if defined(GE_MESHLET_EARLY) || defined(GE_MESHLET_LATE)
+    if (gl_LocalInvocationIndex == 0u)
+        emitLeaf = ShouldDrawLeaf(instance, topology, range, triangles) ? 1u : 0u;
+    barrier();
+    bool emitGeometry = emitLeaf != 0u;
+#else
+    bool emitGeometry = true;
+#endif
+    SetMeshOutputsEXT(emitGeometry ? vertices : 0u, emitGeometry ? triangles : 0u);
+    if (!emitGeometry)
+        return;
     uint firstVertex = draw.header + topology.words[draw.header + 1u] + topology.words[range + 3u];
     uint firstTriangle = draw.header + topology.words[draw.header + 2u] + topology.words[range + 7u];
-    InstanceData instance = ge_FetchInstanceData(draw.firstInstance + gl_WorkGroupID.y);
     for (uint slot = gl_LocalInvocationIndex; slot < vertices; slot += gl_WorkGroupSize.x)
     {
         uint vertex = draw.vertexOffset + topology.words[firstVertex + slot];

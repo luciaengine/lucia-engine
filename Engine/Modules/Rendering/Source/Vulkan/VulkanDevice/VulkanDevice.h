@@ -2117,6 +2117,7 @@ class VulkanDevice : public IDevice
     PFN_vkCmdDrawMeshTasksEXT m_FpCmdDrawMeshTasksEXT = nullptr;
     PFN_vkCmdDrawMeshTasksIndirectEXT m_FpCmdDrawMeshTasksIndirectEXT = nullptr;
     bool m_SupportsMeshShaderEXT = false;
+    bool m_MeshWritesEnabled = false;
     bool m_TaskShaderEnabled = false;
     bool m_FragmentPrimitiveIdEnabledAtInit = false;
 

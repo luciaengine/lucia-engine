@@ -355,6 +355,7 @@ struct alignas(16) PointShadowSlotGPU
 };
 static_assert(sizeof(PointShadowSlotGPU) == 416, "PointShadowSlotGPU must be 416 bytes");
 
+struct TemporalMeshletFrame;
 class RenderServices;
 class MaterialBinder;
 
@@ -854,6 +855,7 @@ class RenderServices
     // both (see GpuDrivenFrameRG order contract above). ──
     struct WorldPassTargetsRG
     {
+        Rendering::RenderGraph::RGTexture MeshletHZB{};
         Rendering::RenderGraph::RGTexture Color{};   // primary (MSAA or 1-sample)
         Rendering::RenderGraph::RGTexture Depth{};   // EFFECTIVE depth (caller applied any override)
         Rendering::RenderGraph::RGTexture Resolve{}; // effective resolve; invalid = none
@@ -2328,6 +2330,7 @@ class RenderServices
         // incarnation of this one, is stale and must be treated as empty. The
         // pointer alone is never enough (RGFrames are re-begun across frames).
         Rendering::RenderGraph::RGFrameStamp For;
+        TemporalMeshletFrame* MeshletReplay = nullptr;
         Rendering::RenderGraph::RGFrame::TypedUpload<ShadowDataGPU> DirectionalShadowData;
         Rendering::RenderGraph::RGTexture ShadowMapArray{}; // pool import, ONCE per (view, frame)
         Rendering::RenderGraph::RGTexture TransmittanceShadowArray{}; // pool import: per-cascade glass tint (translucent shadows), parallel to ShadowMapArray; only when the view has transmissive casters

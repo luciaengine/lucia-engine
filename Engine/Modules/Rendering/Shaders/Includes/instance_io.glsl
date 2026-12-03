@@ -341,6 +341,15 @@ layout(push_constant) uniform InstancedPC
     uint64_t ge_countAddress;
     uint ge_index16;
     uint ge_meshletPadding;
+#if defined(GE_MESHLET_EARLY) || defined(GE_MESHLET_LATE)
+    uint64_t ge_previousHistory;
+    uint64_t ge_currentHistory;
+    uint64_t ge_statistics;
+    uint ge_previousEpoch;
+    uint ge_currentEpoch;
+    uint ge_recoveryOnly;
+    uint ge_temporalPadding;
+#endif
 #endif
 } pc_inst;
 

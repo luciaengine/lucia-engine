@@ -441,6 +441,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/ViewFinalize.cpp
 	Source/Engine/Rendering/ViewReadbackUtils.cpp
 	Source/Engine/Rendering/ExposureReadbackFeature.cpp
+	Source/Engine/Rendering/StaticMeshletHistory.cpp
 	Source/Engine/Rendering/IncidentLightMeter.cpp
 	Source/Engine/Rendering/IrradianceReadbackFeature.cpp
 	Source/Engine/Rendering/SkyRenderFeature.cpp

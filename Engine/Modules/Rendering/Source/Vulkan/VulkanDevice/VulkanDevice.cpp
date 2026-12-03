@@ -2660,6 +2660,8 @@ bool VulkanDevice::CreateLogicalDevice()
     bool meshShaderEnabled = meshFeatures.meshShader == VK_TRUE;
     const bool taskShaderEnabled = meshFeatures.taskShader == VK_TRUE &&
         GameEngine::Platform::EnvironmentSwitchEnabled("GE_STATIC_MESHLETS", false);
+    deviceFeatures.vertexPipelineStoresAndAtomics = taskShaderEnabled && supportedFeatures.vertexPipelineStoresAndAtomics &&
+        GameEngine::Platform::EnvironmentSwitchEnabled("GE_TEMPORAL_MESHLETS", false);
     if (meshShaderEnabled)
     {
         meshFeatures = {};
@@ -3263,6 +3265,7 @@ bool VulkanDevice::CreateLogicalDevice()
         : nullptr;
     m_SupportsMeshShaderEXT = (m_FpCmdDrawMeshTasksEXT != nullptr);
     m_TaskShaderEnabled = m_SupportsMeshShaderEXT && taskShaderEnabled;
+    m_MeshWritesEnabled = m_TaskShaderEnabled && deviceFeatures.vertexPipelineStoresAndAtomics;
     m_FpCmdDrawMeshTasksIndirectEXT = m_SupportsMeshShaderEXT
         ? reinterpret_cast<PFN_vkCmdDrawMeshTasksIndirectEXT>(vkGetDeviceProcAddr(m_Device, "vkCmdDrawMeshTasksIndirectEXT"))
         : nullptr;
@@ -4000,6 +4003,8 @@ void VulkanDevice::QueryDeviceCapabilities()
             m_Capabilities.staticMeshletDrawLimit = std::min(limits.maxTaskWorkGroupCount[0],
                                                               limits.maxTaskWorkGroupTotalCount);
     }
+
+    m_Capabilities.supportsTemporalMeshlets = m_Capabilities.staticMeshletDrawLimit && m_MeshWritesEnabled;
 
     if (m_Capabilities.supportsIndexedDepthOwnerReplay && m_Capabilities.supportsMeshShaders &&
         m_Capabilities.supportsIndirectMeshTasks && m_Capabilities.supportsBufferDeviceAddress)
