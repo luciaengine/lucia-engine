@@ -1270,9 +1270,15 @@ button.trash-icon,
 
 .component-tag-name {
     cursor: text;
+    padding: 4px 0;
+}
+
+.settings-row-label.component-tag-name-column {
+    padding: 0;
+    justify-content: center;
 }
 
 .component-tag-rename-field {
-    width: 37%;
-    flex-shrink: 0;
+    width: 100%;
+    flex-grow: 0;
 }
