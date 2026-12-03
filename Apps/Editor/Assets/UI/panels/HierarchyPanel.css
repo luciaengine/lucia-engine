@@ -146,6 +146,18 @@
 	line-height: 14px;
 }
 
+.tree-item:hover .gameplay-tag-pill {
+	color: var(--ui_color_text_bright);
+}
+
+.tree-item.selected .gameplay-tag-pill {
+	color: var(--ui_color_text_bright);
+}
+
+.tree-item.hierarchy-prefab-member.selected .gameplay-tag-pill {
+	color: var(--ui_color_prefab);
+}
+
 .hierarchy-eye-off .hierarchy-gameplay-tags {
 	margin-right: 21px;
 }

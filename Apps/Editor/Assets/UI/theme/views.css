@@ -752,8 +752,8 @@
 }
 
 /* A selected member keeps the teal, so the selection does not hide that it is in an instance. */
-.hierarchy-panel .tree .tree-item.hierarchy-prefab-member.selected {
-	--hierarchy_row_name_color: var(--ui_color_prefab);
+.hierarchy-panel .tree .tree-item.hierarchy-prefab-member.selected .tree-title {
+	color: var(--ui_color_prefab);
 }
 
 /* A missing prefab file shows a question mark in place of the cube, so the state does not rest on
@@ -780,12 +780,12 @@
 	background-image-tint: var(--ui_color_accent_green);
 }
 
-.hierarchy-panel .tree .tree-item:hover {
-	--hierarchy_row_name_color: var(--ui_color_text_bright);
+.hierarchy-panel .tree .tree-item:hover .tree-title {
+	color: var(--ui_color_text_bright);
 }
 
-.hierarchy-panel .tree .tree-item.selected {
-	--hierarchy_row_name_color: var(--ui_color_text_bright);
+.hierarchy-panel .tree .tree-item.selected .tree-title {
+	color: var(--ui_color_text_bright);
 }
 
 /* Row lock is absolutely positioned after `.tree-title` in DOM order, so hit-testing prefers
