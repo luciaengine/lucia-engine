@@ -21,6 +21,7 @@
 #include <shared_mutex>
 #include <span>
 #include <tuple>
+#include <typeindex>
 #include <vector>
 
 namespace GameEngine {
@@ -28,6 +29,7 @@ namespace ECS {
 
 // Forward declarations
 class World;
+class WorldResources;
 class ArchetypeMatchCache;      // ECS/Archetype/ArchetypeMatchCache.h
 class ArchetypeMatchList;       // ECS/Archetype/ArchetypeMatchList.h
 class UnresolvedComponentStore; // ECS/UnresolvedComponentStore.h
@@ -441,6 +443,8 @@ private:
     // preserved for round-trip + re-apply (see GetUnresolvedComponents). unique_ptr keeps the
     // store definition out of this header.
     std::unique_ptr<UnresolvedComponentStore> m_UnresolvedComponents;
+    friend class WorldResources;
+    std::unordered_map<std::type_index, std::shared_ptr<void>> m_Resources;
 
 public:
     explicit World(JobSystem::WorkStealingThreadPool* js = nullptr);

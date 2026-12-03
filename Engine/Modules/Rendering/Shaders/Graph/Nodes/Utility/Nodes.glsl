@@ -88,6 +88,10 @@ float SG_If(float condition, float trueVal, float falseVal)
 // @stage fragment
 float SG_DistanceFade(float start, float end, float linearDepth)
 {
+    if (start == end)
+        return step(start, linearDepth);
+    if (start > end)
+        return 1.0 - smoothstep(end, start, linearDepth);
     return smoothstep(start, end, linearDepth);
 }
 

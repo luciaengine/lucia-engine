@@ -22,14 +22,20 @@ vec3 SG_TransformPosition(vec3 position) { return position; }
 // @param direction "Direction" hint=normal
 // @out out Out
 // @pure
-vec3 SG_TransformDirection(vec3 direction) { return normalize(direction); }
+vec3 SG_TransformDirection(vec3 direction)
+{
+    return dot(direction, direction) > 0.0 ? normalize(direction) : direction;
+}
 
 // @sgnode TransformNormal
 // @display "Transform Normal"
 // @param normal "Normal" hint=normal
 // @out out Out
 // @pure
-vec3 SG_TransformNormal(vec3 normal) { return normalize(normal); }
+vec3 SG_TransformNormal(vec3 normal)
+{
+    return dot(normal, normal) > 0.0 ? normalize(normal) : normal;
+}
 
 // @sgnode RotateByAxis
 // @display "Rotate By Axis"

@@ -49,6 +49,8 @@ struct MarkerLines
     // struct, "// @ge-readonly" makes the component engine-owned: its C# mirror is read-only.
     std::set<int> ReadOnly;
     std::set<int> Hidden;
+    // The managed partial type owns the property over the generated backing field.
+    std::set<int> ManagedProperty;
 
     // Field-level: "// @ge-tooltip Text" or "// @ge-tooltip \"Text\"" -> FieldInfo::Tooltip.
     std::map<int, std::string> Tooltips;

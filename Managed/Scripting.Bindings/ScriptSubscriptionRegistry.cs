@@ -39,7 +39,7 @@ namespace GameEngine.Scripting
             public uint Scope { get; }
             // Null once the owner's context unloads: the listener waits for the engine to end it, and is not called.
             public Delegate? Handler { get; set; }
-            public AssemblyLoadContext? Owner { get; }
+            public AssemblyLoadContext? Owner { get; set; }
             public ulong Subscription { get; set; }
             public delegate* unmanaged[Cdecl]<ulong, int> Unsubscribe { get; set; }
         }
@@ -163,6 +163,7 @@ namespace GameEngine.Scripting
                     if (!ReferenceEquals(listener.Owner, owner) || listener.Handler == null)
                         continue;
                     listener.Handler = null;
+                    listener.Owner = null;
                     if (listener.Subscription != 0)
                         (revoked ??= new List<(ulong, nint)>()).Add((listener.Subscription, (nint)listener.Unsubscribe));
                 }

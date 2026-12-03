@@ -108,6 +108,7 @@ struct MirrorField
     bool Hidden = false;
     bool ReadOnly = false;
     int Line = 0;
+    bool ManagedProperty = false;
 };
 
 struct MirrorStruct
