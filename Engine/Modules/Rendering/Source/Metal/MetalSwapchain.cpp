@@ -1,5 +1,6 @@
 #include "MetalSwapchain.h"
 
+#include "Metal4/Metal4Context.h"
 #include "MetalDevice.h"
 #include "MetalLayerBridge.h"
 #include "MetalMappings.h"
@@ -37,6 +38,11 @@ bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t 
     m_Layer->setDrawableSize(CGSize{static_cast<double>(width), static_cast<double>(height)});
     MetalLayerBridge::SetLayerDisplaySyncEnabled(m_Layer, vsync);
     MetalLayerBridge::SetLayerMaximumDrawableCount(m_Layer, kImageCount);
+    // Metal 4 command buffers do not make drawables resident; the layer's set holds them.
+    if (Metal4Context* metal4 = device.GetMetal4Context())
+    {
+        metal4->AttachResidencySet(m_Layer->residencySet());
+    }
 
     // No frames are in flight during initialization, so no drain is needed.
     SyncDrawableSizeToLayerBounds(nullptr);
@@ -78,6 +84,10 @@ void MetalSwapchain::Shutdown(MetalDevice& device)
     }
     if (m_Layer != nullptr)
     {
+        if (Metal4Context* metal4 = device.GetMetal4Context())
+        {
+            metal4->DetachResidencySet(m_Layer->residencySet());
+        }
         m_Layer->release();
         m_Layer = nullptr;
     }
@@ -193,6 +203,10 @@ bool MetalSwapchain::Acquire(MetalDevice& device, uint32_t& outImageIndex)
     }
     drawable->retain();
     m_CurrentDrawable = drawable;
+    if (device.UsesMetal4())
+    {
+        device.EnqueueDrawableWait(drawable);
+    }
 
     m_CurrentSlot = (m_CurrentSlot + 1) % kImageCount;
 
@@ -221,6 +235,13 @@ bool MetalSwapchain::Present(MTL::CommandBuffer* commandBuffer)
     m_CurrentDrawable->release();
     m_CurrentDrawable = nullptr;
     return true;
+}
+
+CA::MetalDrawable* MetalSwapchain::TakeDrawableForPresent()
+{
+    CA::MetalDrawable* drawable = m_CurrentDrawable;
+    m_CurrentDrawable = nullptr;
+    return drawable;
 }
 
 } // namespace Rendering

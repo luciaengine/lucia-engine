@@ -7,7 +7,9 @@
 #include "Types/Types.h"
 
 #include "MetalIndirectCount/MetalIndirectCountEncoder.h"
+#include "MetalCommandEncoding.h"
 #include "MetalQueryPool.h"
+#include "MetalEncoderTimestamps.h"
 
 #include <Metal/Metal.hpp>
 
@@ -134,7 +136,6 @@ class MetalCommandList : public CommandList
 
     void EndActiveEncoders();
     void EndRenderEncoder();
-    void MarkEncoderWork() { ++m_EncoderWorkMark; }
     // A blit that writes `destination` may rewrite draw records or counts.
     void InvalidateIndirectCountTranslationIfWritten(const MetalBuffer* destination);
     MTL::BlitCommandEncoder* EnsureBlitEncoder();
@@ -150,13 +151,10 @@ class MetalCommandList : public CommandList
                                     FastHashMap<MTL::Resource*, MTL::ResourceUsage>& cache);
     std::array<uint32_t, 31> m_DirectBufferSizes{};
 
-    // Claims start/end boundary samples for a new encoder and binds pending
-    // span-begin queries to the start. False when profiling is inactive or the
-    // slice budget is exhausted (encoder is then created without samples).
+    // Claims start/end boundary samples for a new encoder. False when profiling is inactive or the
+    // slice budget is exhausted (the encoder is then created without samples).
     bool TryBeginEncoderSamples(bool splitStages, MTL::CounterSampleBuffer*& outBuffer,
                                 MetalQueryPool::EncoderSampleSlots& outSlots);
-    void LatchEncoderEndSample();
-    void FlushPendingTimestampQueries();
 
     MetalDevice& m_Device;
     IDevice::QueueType m_Queue;
@@ -190,35 +188,15 @@ class MetalCommandList : public CommandList
     std::array<uint8_t, kMaxPushConstantBytes> m_PushConstantData{};
     uint32_t m_PushConstantDirtyBytes = 0;
 
-    uint32_t m_RenderTargetWidth = 0;
-    uint32_t m_RenderTargetHeight = 0;
-    bool m_PassHasDepth = false;
-    bool m_PassDepthReadOnly = false;
-    // Attachment formats of the open pass — gates sticky pipeline reapply
+    // Size, depth and attachment formats of the open pass. The formats gate sticky pipeline reapply
     // (Metal validates formats at bind time, Vulkan only at draw time).
-    PipelineFormatKey m_PassFormatKey{};
+    MetalPassTargets m_PassTargets;
 
     // Active BeginEvent name — applied as the label of encoders opened inside
     // the event so GPU fault attribution names the render-graph pass.
     std::string m_CurrentDebugEventName;
 
-    // GPU timestamp state (stage-boundary counter sampling).
-    MetalQueryPool* m_TimestampPool = nullptr;
-    // Span-begin queries waiting for the encoder that will carry their work,
-    // with the work mark they were opened at (see m_EncoderWorkMark).
-    struct PendingSpanBegin
-    {
-        uint32_t Query = UINT32_MAX;
-        uint32_t WorkMark = 0;
-    };
-    std::vector<PendingSpanBegin> m_PendingTimestampQueries;
-    // Counts commands that needed a GPU encoder. A span whose mark is unchanged
-    // at its end recorded no GPU work, which is what separates "shared the
-    // encoder that was already open" from "has nothing to measure".
-    uint32_t m_EncoderWorkMark = 0;
-    uint32_t m_OpenEncoderStartSample = UINT32_MAX; // start sample of the open encoder
-    uint32_t m_OpenEncoderEndSample = UINT32_MAX;   // end sample of the open encoder
-    uint32_t m_LastEndSample = UINT32_MAX;          // end sample of the last closed encoder
+    MetalEncoderTimestamps m_Timestamps;
 
     // Per-encoder binding dedup. Residency declarations and argument-buffer
     // binds persist for the encoder's lifetime, so repeating them per draw is

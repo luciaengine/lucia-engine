@@ -889,6 +889,8 @@ set(RENDERING_METAL_SOURCES
     Source/Metal/MetalDevice.cpp
     Source/Metal/MetalHdrOutput.cpp
     Source/Metal/MetalCommandList.cpp
+    Source/Metal/MetalCommandEncoding.cpp
+    Source/Metal/MetalEncoderTimestamps.cpp
     Source/Metal/MetalCompletedHandler.cpp
     Source/Metal/MetalDirectDescriptorBinding.cpp
     Source/Metal/MetalResources.cpp
@@ -898,12 +900,21 @@ set(RENDERING_METAL_SOURCES
     Source/Metal/MetalShaderTranslator.cpp
     Source/Metal/MetalShippedLibraries.cpp
     Source/Metal/MetalLibraryBake.cpp
+    Source/Metal/MetalPipelineArchiveBake.cpp
+    Source/Metal/MetalPipelineRecord.cpp
+    Source/Metal/MetalShippedPipelines.cpp
     Source/Metal/MetalQueryPool.cpp
     Source/Metal/MetalSubmitQueue.cpp
     Source/Metal/MetalAccelerationStructures.cpp
     Source/Metal/MetalIndirectCount/MetalIndirectCountResources.cpp
     Source/Metal/MetalIndirectCommandArena.cpp
     Source/Metal/MetalIndirectCount/MetalIndirectCountEncoder.cpp
+    Source/Metal/Metal4/Metal4CommandList.cpp
+    Source/Metal/Metal4/Metal4Context.cpp
+    Source/Metal/Metal4/Metal4EncoderFences.cpp
+    Source/Metal/Metal4/Metal4Recording.cpp
+    Source/Metal/Metal4/Metal4Support.cpp
+    Source/Metal/Metal4/MetalDeviceMetal4.cpp
 )
 
 # Create main library
@@ -1036,7 +1047,7 @@ find_package(nlohmann_json CONFIG QUIET)
             Source/ShaderCache/ShaderProgramIndex.cpp
             Source/ShaderCache/MetalLibraryArchive.cpp
             Source/ShaderCache/ShaderStage/ShaderStageRecord.cpp
-            Source/ShaderCache/ShaderStage/ShaderStageRecorder.cpp
+            Source/ShaderCache/RecordLineWriter.cpp
         )
         target_include_directories(GameEngineRendering PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Include)
         target_link_libraries(GameEngineRendering PUBLIC nlohmann_json::nlohmann_json)
@@ -3225,7 +3236,8 @@ if(RENDERING_BUILD_TESTS)
 
         add_executable(RenderingMetalBackendHeadlessTests Tests/MetalBackendHeadlessTests.cpp Tests/MetalHdrOutputTests.cpp
             Tests/MetalPresentModeLogFieldTests.cpp
-            Tests/MetalShippedLibraryTests.cpp)
+            Tests/MetalShippedLibraryTests.cpp
+            Tests/MetalShippedPipelineTests.cpp)
         target_link_libraries(RenderingMetalBackendHeadlessTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
         # The tests read backend state through MetalDevice.h, which includes metal-cpp.
         target_include_directories(RenderingMetalBackendHeadlessTests SYSTEM PRIVATE
@@ -3241,6 +3253,16 @@ if(RENDERING_BUILD_TESTS)
         set_tests_properties(RenderingMetalBackendHeadlessTests.MetalDebugLayer PROPERTIES
             TIMEOUT 60 LABELS "Headless;Metal"
             ENVIRONMENT "MTL_DEBUG_LAYER=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+        # A Metal 4 device runs the two tests above on the Metal 4 command path; these run the
+        # Metal 3 path, which older Macs and iOS use.
+        add_test(NAME RenderingMetalBackendHeadlessTests.Metal3 COMMAND $<TARGET_FILE:RenderingMetalBackendHeadlessTests>)
+        set_tests_properties(RenderingMetalBackendHeadlessTests.Metal3 PROPERTIES
+            TIMEOUT 60 LABELS "Headless;Metal" ENVIRONMENT "GE_METAL_DISABLE_METAL4=1")
+        add_test(NAME RenderingMetalBackendHeadlessTests.Metal3.MetalDebugLayer
+                 COMMAND $<TARGET_FILE:RenderingMetalBackendHeadlessTests> --gtest_filter=MetalClear.*:MetalDebugLayer.*)
+        set_tests_properties(RenderingMetalBackendHeadlessTests.Metal3.MetalDebugLayer PROPERTIES
+            TIMEOUT 60 LABELS "Headless;Metal"
+            ENVIRONMENT "GE_METAL_DISABLE_METAL4=1;MTL_DEBUG_LAYER=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
     endif()
 
     # Ensure tests have a main if gtest_main wasn't linked for some reason

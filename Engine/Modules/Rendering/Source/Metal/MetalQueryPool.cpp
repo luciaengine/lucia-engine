@@ -1,5 +1,7 @@
 #include "MetalQueryPool.h"
 
+#include "Metal4/Metal4CommandList.h"
+#include "Metal4/Metal4Context.h"
 #include "MetalCommandList.h"
 
 #include "Logger/Logger.h"
@@ -15,6 +17,14 @@ namespace Rendering
 namespace
 {
 constexpr uint32_t kInvalidIndex = UINT32_MAX;
+
+// Converts a counter-heap tick to nanoseconds without overflow: ticks exceed 2^64 / 1e9 after
+// about nine days of uptime at 24 MHz.
+uint64_t CounterHeapTickToNs(uint64_t tick, uint64_t frequency)
+{
+    constexpr uint64_t kNsPerSecond = 1'000'000'000;
+    return tick / frequency * kNsPerSecond + tick % frequency * kNsPerSecond / frequency;
+}
 
 // A slot the GPU wrote this cycle carries a tick past the slice's reopen. A slot it never wrote
 // reads 0 or CounterErrorValue; an older cycle's leftover reads below the open tick.
@@ -62,8 +72,8 @@ MTL::CounterSet* FindTimestampCounterSet(MTL::Device* device)
 }
 } // namespace
 
-MetalQueryPool::MetalQueryPool(MTL::Device* device, const Config& config)
-    : m_Device(device), m_Config(config)
+MetalQueryPool::MetalQueryPool(MTL::Device* device, const Config& config, Metal4Context* metal4)
+    : m_Device(device), m_Config(config), m_Metal4(metal4)
 {
 }
 
@@ -79,51 +89,43 @@ bool MetalQueryPool::Initialize()
     {
         return false;
     }
-    // Which sampling points the device offers decides how finely a pass can be
-    // timed: only atDraw/atDispatch/atBlit would allow a timestamp INSIDE an
-    // encoder, and Apple GPUs offer none of them. Logged so the granularity
-    // behind EncoderSpan semantics is visible per device, not assumed.
-    const bool stageBoundary = m_Device->supportsCounterSampling(MTL::CounterSamplingPointAtStageBoundary);
-    Logger::Log::Info("MetalQueryPool: counter sampling points — atStageBoundary={} atDrawBoundary={} "
-                      "atDispatchBoundary={} atTileDispatchBoundary={} atBlitBoundary={}",
-                      stageBoundary,
-                      m_Device->supportsCounterSampling(MTL::CounterSamplingPointAtDrawBoundary),
-                      m_Device->supportsCounterSampling(MTL::CounterSamplingPointAtDispatchBoundary),
-                      m_Device->supportsCounterSampling(MTL::CounterSamplingPointAtTileDispatchBoundary),
-                      m_Device->supportsCounterSampling(MTL::CounterSamplingPointAtBlitBoundary));
-    if (!stageBoundary)
+    MTL::CounterSet* timestampSet = nullptr;
+    if (m_Metal4 == nullptr)
     {
-        Logger::Log::Warning("MetalQueryPool: stage-boundary counter sampling unsupported; GPU timestamps disabled");
-        return false;
-    }
-    MTL::CounterSet* timestampSet = FindTimestampCounterSet(m_Device);
-    if (timestampSet == nullptr)
-    {
-        Logger::Log::Warning("MetalQueryPool: no timestamp counter set; GPU timestamps disabled");
-        return false;
+        // Which sampling points the device offers decides how finely a pass can be
+        // timed: only atDraw/atDispatch/atBlit would allow a timestamp INSIDE an
+        // encoder, and Apple GPUs offer none of them. Logged so the granularity
+        // behind EncoderSpan semantics is visible per device, not assumed.
+        const bool stageBoundary = m_Device->supportsCounterSampling(MTL::CounterSamplingPointAtStageBoundary);
+        Logger::Log::Info("MetalQueryPool: counter sampling points — atStageBoundary={} atDrawBoundary={} "
+                          "atDispatchBoundary={} atTileDispatchBoundary={} atBlitBoundary={}",
+                          stageBoundary,
+                          m_Device->supportsCounterSampling(MTL::CounterSamplingPointAtDrawBoundary),
+                          m_Device->supportsCounterSampling(MTL::CounterSamplingPointAtDispatchBoundary),
+                          m_Device->supportsCounterSampling(MTL::CounterSamplingPointAtTileDispatchBoundary),
+                          m_Device->supportsCounterSampling(MTL::CounterSamplingPointAtBlitBoundary));
+        if (!stageBoundary)
+        {
+            Logger::Log::Warning("MetalQueryPool: stage-boundary counter sampling unsupported; GPU timestamps disabled");
+            return false;
+        }
+        timestampSet = FindTimestampCounterSet(m_Device);
+        if (timestampSet == nullptr)
+        {
+            Logger::Log::Warning("MetalQueryPool: no timestamp counter set; GPU timestamps disabled");
+            return false;
+        }
     }
 
     m_Frames.resize(m_Config.FramesInFlight);
     for (uint32_t i = 0; i < m_Config.FramesInFlight; ++i)
     {
-        MTL::CounterSampleBufferDescriptor* desc = MTL::CounterSampleBufferDescriptor::alloc()->init();
-        desc->setCounterSet(timestampSet);
-        desc->setStorageMode(MTL::StorageModeShared);
-        desc->setSampleCount(m_Config.MaxTimestampQueries);
-        const std::string label = "GE.TimestampSamples." + std::to_string(i);
-        desc->setLabel(NS::String::string(label.c_str(), NS::UTF8StringEncoding));
-        NS::Error* error = nullptr;
-        MTL::CounterSampleBuffer* buffer = m_Device->newCounterSampleBuffer(desc, &error);
-        desc->release();
-        if (buffer == nullptr)
+        FrameSlice& slice = m_Frames[i];
+        if (!CreateTimestampStorage(slice, i, timestampSet))
         {
-            Logger::Log::Warning("MetalQueryPool: counter sample buffer creation failed: {}",
-                                 error != nullptr ? error->localizedDescription()->utf8String() : "unknown");
             Shutdown();
             return false;
         }
-        FrameSlice& slice = m_Frames[i];
-        slice.sampleBuffer = buffer;
         slice.querySample.assign(m_Config.MaxTimestampQueries, kInvalidIndex);
         slice.sampleUnit.assign(m_Config.MaxTimestampQueries, kInvalidIndex);
         slice.queryNames.resize(m_Config.MaxTimestampQueries);
@@ -137,6 +139,8 @@ bool MetalQueryPool::Initialize()
             const std::string visLabel = "GE.VisibilityResults." + std::to_string(i);
             slice.visibilityBuffer->setLabel(NS::String::string(visLabel.c_str(), NS::UTF8StringEncoding));
             std::memset(slice.visibilityBuffer->contents(), 0, visBytes);
+            if (m_Metal4 != nullptr)
+                m_Metal4->AddResident(slice.visibilityBuffer);
         }
         slice.occlusionValues.assign(m_Config.MaxOcclusionQueries, 0);
     }
@@ -147,6 +151,9 @@ bool MetalQueryPool::Initialize()
     m_BaseCpuTicks = cpu;
     m_BaseGpuTicks = gpu;
     m_LastSampledGpuTick = gpu;
+    // Apple GPUs sample GPU time in nanoseconds; the counter heap counts the same clock at its own
+    // frequency (24 MHz), so its ticks are converted before they meet the open tick.
+    m_CounterHeapFrequency = m_Metal4 != nullptr ? m_Device->queryTimestampFrequency() : 0;
 
     m_Valid = true;
     return true;
@@ -162,8 +169,16 @@ void MetalQueryPool::Shutdown()
             slice.sampleBuffer->release();
             slice.sampleBuffer = nullptr;
         }
+        if (slice.counterHeap != nullptr)
+        {
+            slice.counterHeap->release();
+            slice.counterHeap = nullptr;
+        }
         if (slice.visibilityBuffer != nullptr)
         {
+            // The device is idle at shutdown, so the buffer leaves the residency set at once.
+            if (m_Metal4 != nullptr)
+                m_Metal4->RemoveResident(slice.visibilityBuffer);
             slice.visibilityBuffer->release();
             slice.visibilityBuffer = nullptr;
         }
@@ -209,16 +224,31 @@ void MetalQueryPool::ResolveSlice(uint32_t frameIndex)
     slice.cachedSlots.clear();
     slice.cachedUnitTicks.clear();
     slice.cacheValid = false;
-    if (slice.queryCount == 0 || slice.sampleCount == 0 || slice.sampleBuffer == nullptr)
+    if (slice.queryCount == 0 || slice.sampleCount == 0 ||
+        (slice.sampleBuffer == nullptr && slice.counterHeap == nullptr))
     {
         return;
     }
-    NS::Data* data = slice.sampleBuffer->resolveCounterRange(NS::Range::Make(0, slice.sampleCount));
+    static_assert(sizeof(MTL4::TimestampHeapEntry) == sizeof(MTL::CounterResultTimestamp),
+                  "both timestamp layouts are one 64-bit GPU tick");
+    const NS::Range range = NS::Range::Make(0, slice.sampleCount);
+    NS::Data* data = slice.counterHeap != nullptr ? slice.counterHeap->resolveCounterRange(range)
+                                                  : slice.sampleBuffer->resolveCounterRange(range);
     if (data == nullptr || data->length() < slice.sampleCount * sizeof(MTL::CounterResultTimestamp))
     {
         return;
     }
-    const auto* samples = static_cast<const MTL::CounterResultTimestamp*>(data->mutableBytes());
+    const auto* samples = static_cast<const MTL::CounterResultTimestamp*>(data->bytes());
+    if (slice.counterHeap != nullptr && m_CounterHeapFrequency != 0)
+    {
+        m_ConvertedHeapSamples.assign(samples, samples + slice.sampleCount);
+        for (MTL::CounterResultTimestamp& sample : m_ConvertedHeapSamples)
+        {
+            if (sample.timestamp != 0 && sample.timestamp != MTL::CounterErrorValue)
+                sample.timestamp = CounterHeapTickToNs(sample.timestamp, m_CounterHeapFrequency);
+        }
+        samples = m_ConvertedHeapSamples.data();
+    }
     slice.cachedValues.assign(slice.queryCount, 0);
     slice.cachedUnits.assign(slice.queryCount, kInvalidIndex);
     slice.cachedSlots.assign(slice.queryCount, kInvalidIndex);
@@ -333,8 +363,9 @@ uint32_t MetalQueryPool::WriteTimestamp(CommandList* commandList, TimestampPoint
     {
         return kInvalidIndex;
     }
-    auto* metalList = static_cast<MetalCommandList*>(commandList);
-    if (!metalList->IsRecording())
+    const bool recording = m_Metal4 != nullptr ? static_cast<Metal4CommandList*>(commandList)->IsRecording()
+                                               : static_cast<MetalCommandList*>(commandList)->IsRecording();
+    if (!recording)
     {
         return kInvalidIndex;
     }
@@ -351,7 +382,10 @@ uint32_t MetalQueryPool::WriteTimestamp(CommandList* commandList, TimestampPoint
     slice.querySample[idx] = kInvalidIndex;
     slice.queryNames[idx] = name;
     const uint32_t queryIndex = m_CurrentFrame * m_Config.MaxTimestampQueries + idx;
-    metalList->RecordTimestampQuery(*this, queryIndex, point);
+    if (m_Metal4 != nullptr)
+        static_cast<Metal4CommandList*>(commandList)->RecordTimestampQuery(*this, queryIndex, point);
+    else
+        static_cast<MetalCommandList*>(commandList)->RecordTimestampQuery(*this, queryIndex, point);
     return queryIndex;
 }
 
@@ -369,8 +403,9 @@ uint32_t MetalQueryPool::BeginOcclusionQuery(CommandList* commandList, const std
     {
         return kInvalidIndex;
     }
-    auto* metalList = static_cast<MetalCommandList*>(commandList);
-    if (!metalList->IsRecording())
+    const bool recording = m_Metal4 != nullptr ? static_cast<Metal4CommandList*>(commandList)->IsRecording()
+                                               : static_cast<MetalCommandList*>(commandList)->IsRecording();
+    if (!recording)
     {
         return kInvalidIndex;
     }
@@ -381,8 +416,7 @@ uint32_t MetalQueryPool::BeginOcclusionQuery(CommandList* commandList, const std
     }
     const uint32_t slot = slice.occlusionCount++;
     // Counting mode writes the number of fragments that passed the depth test.
-    metalList->SetVisibilityResultMode(static_cast<uint32_t>(MTL::VisibilityResultModeCounting),
-                                       static_cast<uint64_t>(slot) * sizeof(uint64_t));
+    SetVisibilityResultMode(commandList, MTL::VisibilityResultModeCounting, static_cast<uint64_t>(slot) * sizeof(uint64_t));
     return m_CurrentFrame * m_Config.MaxOcclusionQueries + slot;
 }
 
@@ -393,8 +427,16 @@ void MetalQueryPool::EndOcclusionQuery(CommandList* commandList, uint32_t queryI
     {
         return;
     }
-    auto* metalList = static_cast<MetalCommandList*>(commandList);
-    metalList->SetVisibilityResultMode(static_cast<uint32_t>(MTL::VisibilityResultModeDisabled), 0);
+    SetVisibilityResultMode(commandList, MTL::VisibilityResultModeDisabled, 0);
+}
+
+void MetalQueryPool::SetVisibilityResultMode(CommandList* commandList, MTL::VisibilityResultMode mode,
+                                             uint64_t offsetBytes)
+{
+    if (m_Metal4 != nullptr)
+        static_cast<Metal4CommandList*>(commandList)->SetVisibilityResultMode(static_cast<uint32_t>(mode), offsetBytes);
+    else
+        static_cast<MetalCommandList*>(commandList)->SetVisibilityResultMode(static_cast<uint32_t>(mode), offsetBytes);
 }
 
 uint32_t MetalQueryPool::BeginPipelineStats(CommandList*, const std::string&)
@@ -549,6 +591,45 @@ MTL::CounterSampleBuffer* MetalQueryPool::GetCurrentSampleBuffer() const
 {
     std::lock_guard<std::recursive_mutex> lock(m_Mutex);
     return m_Valid ? m_Frames[m_CurrentFrame].sampleBuffer : nullptr;
+}
+
+MTL4::CounterHeap* MetalQueryPool::GetCurrentCounterHeap() const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_Mutex);
+    return m_Valid ? m_Frames[m_CurrentFrame].counterHeap : nullptr;
+}
+
+bool MetalQueryPool::CreateTimestampStorage(FrameSlice& slice, uint32_t frameIndex, MTL::CounterSet* timestampSet)
+{
+    const std::string label = "GE.TimestampSamples." + std::to_string(frameIndex);
+    NS::Error* error = nullptr;
+    if (m_Metal4 != nullptr)
+    {
+        MTL4::CounterHeapDescriptor* desc = MTL4::CounterHeapDescriptor::alloc()->init();
+        desc->setType(MTL4::CounterHeapTypeTimestamp);
+        desc->setCount(m_Config.MaxTimestampQueries);
+        slice.counterHeap = m_Device->newCounterHeap(desc, &error);
+        desc->release();
+        if (slice.counterHeap != nullptr)
+            slice.counterHeap->setLabel(NS::String::string(label.c_str(), NS::UTF8StringEncoding));
+    }
+    else
+    {
+        MTL::CounterSampleBufferDescriptor* desc = MTL::CounterSampleBufferDescriptor::alloc()->init();
+        desc->setCounterSet(timestampSet);
+        desc->setStorageMode(MTL::StorageModeShared);
+        desc->setSampleCount(m_Config.MaxTimestampQueries);
+        desc->setLabel(NS::String::string(label.c_str(), NS::UTF8StringEncoding));
+        slice.sampleBuffer = m_Device->newCounterSampleBuffer(desc, &error);
+        desc->release();
+    }
+    if (slice.sampleBuffer == nullptr && slice.counterHeap == nullptr)
+    {
+        Logger::Log::Warning("MetalQueryPool: timestamp storage creation failed: {}",
+                             error != nullptr ? error->localizedDescription()->utf8String() : "unknown");
+        return false;
+    }
+    return true;
 }
 
 bool MetalQueryPool::AllocateEncoderSampleSlots(bool splitStages, EncoderSampleSlots& outSlots)

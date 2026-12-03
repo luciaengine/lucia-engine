@@ -10,15 +10,16 @@ namespace GameEngine
 namespace
 {
 // `xcrun -f metal` finds a stub when the Metal Toolchain is not installed; running the tools tells.
-constexpr std::array<std::string_view, 2> kMetalToolchainChecks{"xcrun -sdk macosx metal --version",
-                                                                "xcrun -sdk macosx metallib --version"};
+constexpr std::array<std::string_view, 3> kMetalToolchainChecks{"xcrun -sdk macosx metal --version",
+                                                                "xcrun -sdk macosx metallib --version",
+                                                                "xcrun -sdk macosx metal-tt -version"};
 
 constexpr ExportRequirement kMetalToolchain{
     .Name = "Metal Toolchain",
     .Platform = "Mac",
     .CheckCommands = kMetalToolchainChecks,
     .InstallCommand = "xcodebuild -downloadComponent MetalToolchain",
-    .Fallback = "Without it, a Mac game compiles each shader stage when it first draws with it.",
+    .Fallback = "Without it, a Mac game compiles each shader stage and pipeline when it first draws with it.",
 };
 } // namespace
 

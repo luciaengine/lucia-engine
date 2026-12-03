@@ -22,7 +22,8 @@ MetalTransientDescriptorArena::Allocation MetalTransientDescriptorArena::Allocat
     {
         ++m_CurrentPage;
     }
-    if (m_CurrentPage == m_Pages.size())
+    const bool newPage = m_CurrentPage == m_Pages.size();
+    if (newPage)
     {
         const size_t capacity = std::max(kPageBytes, size);
         MTL::Buffer* buffer =
@@ -38,7 +39,7 @@ MetalTransientDescriptorArena::Allocation MetalTransientDescriptorArena::Allocat
     }
 
     Page& page = m_Pages[m_CurrentPage];
-    Allocation allocation{page.Buffer, page.Used, page.Data + page.Used, page.GpuAddress + page.Used};
+    Allocation allocation{page.Buffer, page.Used, page.Data + page.Used, page.GpuAddress + page.Used, newPage};
     page.Used += size;
     std::memset(allocation.Data, 0, bytes);
     return allocation;

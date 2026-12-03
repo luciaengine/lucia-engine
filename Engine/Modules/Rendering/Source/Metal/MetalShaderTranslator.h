@@ -3,6 +3,7 @@
 #include "Rendering/Core/Device.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,8 @@ struct MetalShaderTranslation
     uint32_t LocalSizeX = 0;
     uint32_t LocalSizeY = 0;
     uint32_t LocalSizeZ = 0;
+    // The translation key (ComputeTranslationHash) of a SPIR-V stage, when the device needed it.
+    std::optional<uint64_t> Key;
 };
 
 enum class MetalShaderStage

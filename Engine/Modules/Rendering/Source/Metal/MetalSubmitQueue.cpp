@@ -27,6 +27,14 @@ void MetalSubmitQueue::Start(MTL::CommandQueue* queue, MetalDevice& device)
     m_Thread = std::thread([this]() { Run(); });
 }
 
+void MetalSubmitQueue::Start(MTL4::CommandQueue* queue, MetalDevice& device)
+{
+    m_Metal4Queue = queue;
+    m_Device = &device;
+    m_ShutdownRequested = false;
+    m_Thread = std::thread([this]() { Run(); });
+}
+
 void MetalSubmitQueue::Stop()
 {
     {
@@ -88,9 +96,8 @@ void MetalSubmitQueue::Run()
     }
 }
 
-void MetalSubmitQueue::Execute(Submit& submit)
+bool MetalSubmitQueue::WaitForEvents(Submit& submit)
 {
-    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
     for (auto& [event, value] : submit.Waits)
     {
         int slices = 0;
@@ -98,8 +105,7 @@ void MetalSubmitQueue::Execute(Submit& submit)
         {
             if (m_ShutdownRequested || m_Device->GetDeviceHealth() != DeviceHealth::Healthy)
             {
-                Cancel(submit);
-                return;
+                return false;
             }
             if (event->waitUntilSignaledValue(value, kWaitSliceMs))
                 break;
@@ -110,9 +116,20 @@ void MetalSubmitQueue::Execute(Submit& submit)
             }
         }
     }
-    if (m_ShutdownRequested || m_Device->GetDeviceHealth() != DeviceHealth::Healthy)
+    return !m_ShutdownRequested && m_Device->GetDeviceHealth() == DeviceHealth::Healthy;
+}
+
+void MetalSubmitQueue::Execute(Submit& submit)
+{
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+    if (!WaitForEvents(submit))
     {
         Cancel(submit);
+        return;
+    }
+    if (m_Metal4Queue != nullptr)
+    {
+        ExecuteMetal4(submit);
         return;
     }
     for (auto& tracked : submit.Buffers)
@@ -150,6 +167,37 @@ void MetalSubmitQueue::Execute(Submit& submit)
     submit.Signals.clear();
 }
 
+void MetalSubmitQueue::ExecuteMetal4(Submit& submit)
+{
+    if (submit.DrawableWait != nullptr)
+    {
+        m_Metal4Queue->wait(submit.DrawableWait);
+        submit.DrawableWait->release();
+        submit.DrawableWait = nullptr;
+    }
+    for (auto& tracked : submit.Buffers)
+    {
+        m_Device->CommitTrackedRecording(m_Metal4Queue, tracked);
+    }
+    for (auto& [event, value] : submit.Signals)
+    {
+        m_Metal4Queue->signalEvent(event, value);
+        event->release();
+    }
+    if (submit.DrawablePresent != nullptr)
+    {
+        m_Metal4Queue->signalDrawable(submit.DrawablePresent);
+        submit.DrawablePresent->present();
+        submit.DrawablePresent->release();
+        submit.DrawablePresent = nullptr;
+    }
+    for (auto& [event, value] : submit.Waits)
+        event->release();
+    submit.Waits.clear();
+    submit.Buffers.clear();
+    submit.Signals.clear();
+}
+
 void MetalSubmitQueue::Cancel(Submit& submit)
 {
     for (auto& tracked : submit.Buffers)
@@ -158,8 +206,18 @@ void MetalSubmitQueue::Cancel(Submit& submit)
         {
             m_Device->RetireTrackedCommandBuffer(*tracked, nullptr);
         }
-        tracked->Buffer->release();
+        if (tracked->Buffer != nullptr)
+            tracked->Buffer->release();
+        if (tracked->Recording != nullptr)
+            m_Device->RecycleRecording(*tracked->Recording);
     }
+    for (CA::MetalDrawable* drawable : {submit.DrawableWait, submit.DrawablePresent})
+    {
+        if (drawable != nullptr)
+            drawable->release();
+    }
+    submit.DrawableWait = nullptr;
+    submit.DrawablePresent = nullptr;
     for (auto& [event, value] : submit.Waits)
         event->release();
     for (auto& [event, value] : submit.Signals)

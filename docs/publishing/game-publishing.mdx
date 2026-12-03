@@ -61,15 +61,15 @@ A web export puts `THIRD_PARTY_NOTICES.md` in the exported folder, beside `WebPl
 
 ## Export requirements
 
-Some exports need a tool on the build machine. A Mac export needs the Metal Toolchain. With it, the export compiles the shader stages that the game used in the editor into Metal libraries, and the game loads them instead of compiling those stages while it runs. Install the toolchain once:
+Some exports need a tool on the build machine. A Mac export needs the Metal Toolchain. With it, the export compiles the shader stages that the game used in the editor into Metal libraries. It also compiles the pipelines that the game used into GPU code for every Apple GPU in a Mac, from the M1 on. The game loads the stages and the pipelines instead of compiling them while it runs. Install the toolchain once:
 
 ```sh title="Install the Metal Toolchain"
 xcodebuild -downloadComponent MetalToolchain
 ```
 
-Without the toolchain, the export still succeeds. It shows a warning that names the install command, and the game compiles each shader stage when it first draws with it.
+Without the toolchain, the export still succeeds. It shows a warning that names the install command, and the game compiles each shader stage and pipeline when it first draws with it.
 
-The editor records the shader stages that the open project uses in `.Cache/Pipelines/ShaderStages.txt` under the project folder, and the export reads that file. Play the scenes of the game in the editor before an export, so that the record holds their stages. A Player records in its user data folder, which the export does not read.
+The editor records the shader stages that the open project uses in `.Cache/Pipelines/ShaderStages.txt` under the project folder. On a Mac, it also records the Metal pipelines in `.Cache/Pipelines/MetalPipelines.txt`. The export reads both files. The pipeline archive holds GPU code for each macOS version from the game's minimum version up, so a GPU that a newer macOS added gets code for that version. A Mac with an Intel or AMD GPU compiles its pipelines while the game runs. Play the scenes of the game in the editor before an export, so that the record holds their stages. A Player records in its user data folder, which the export does not read.
 
 ## Build, prepare, verify
 

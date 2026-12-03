@@ -14,7 +14,7 @@ namespace GameEngine
 namespace Rendering
 {
 
-class MetalCommandList;
+class Metal4Context;
 
 // Timestamp-only IQueryPool backed by MTLCounterSampleBuffer stage-boundary
 // sampling. Apple GPUs support atStageBoundary ONLY — atDraw/atDispatch/
@@ -51,7 +51,9 @@ class MetalCommandList;
 class MetalQueryPool : public IQueryPool
 {
   public:
-    MetalQueryPool(MTL::Device* device, const Config& config = {});
+    /// `metal4` is the Metal 4 context, or null on the Metal 3 command path. Under Metal 4 the pool
+    /// samples into counter heaps and keeps its visibility buffers resident in the context.
+    MetalQueryPool(MTL::Device* device, const Config& config, Metal4Context* metal4);
     ~MetalQueryPool() override;
 
     bool Initialize() override;
@@ -95,6 +97,8 @@ class MetalQueryPool : public IQueryPool
     // attach boundary samples only while profiling is actually running.
     bool ShouldAttachSamples() const;
     MTL::CounterSampleBuffer* GetCurrentSampleBuffer() const;
+    // Metal 4 only: the counter heap that encoders write their boundary timestamps into.
+    MTL4::CounterHeap* GetCurrentCounterHeap() const;
     // Boundary sample slots of one encoder. Start/End are its outer boundaries
     // (what a span's two ends bind to). A render encoder additionally splits
     // vertex from fragment, because on a TBDR GPU those two stages are
@@ -126,7 +130,8 @@ class MetalQueryPool : public IQueryPool
   private:
     struct FrameSlice
     {
-        MTL::CounterSampleBuffer* sampleBuffer = nullptr;
+        MTL::CounterSampleBuffer* sampleBuffer = nullptr; // Metal 3
+        MTL4::CounterHeap* counterHeap = nullptr;          // Metal 4
         std::vector<uint32_t> querySample; // query idx -> physical sample slot
         // Sample slot -> id of the encoder whose boundary it samples. Two
         // queries on slots of the same encoder are one measurement.
@@ -164,10 +169,14 @@ class MetalQueryPool : public IQueryPool
     };
 
     void ResolveSlice(uint32_t frameIndex);
+    // Creates the timestamp storage of one frame slice. False when it cannot be created.
+    bool CreateTimestampStorage(FrameSlice& slice, uint32_t frameIndex, MTL::CounterSet* timestampSet);
+    void SetVisibilityResultMode(CommandList* commandList, MTL::VisibilityResultMode mode, uint64_t offsetBytes);
     void UpdateTimestampCorrelation();
 
     MTL::Device* m_Device = nullptr;
     Config m_Config;
+    Metal4Context* m_Metal4 = nullptr; // not owned
     std::vector<FrameSlice> m_Frames;
     uint32_t m_CurrentFrame = 0;
 
@@ -176,6 +185,10 @@ class MetalQueryPool : public IQueryPool
     uint64_t m_BaseGpuTicks = 0;
     uint64_t m_LastSampledGpuTick = 0;
     double m_GpuPeriodNs = 1.0;
+    // Ticks per second of the Metal 4 counter heaps; 0 on the Metal 3 path.
+    uint64_t m_CounterHeapFrequency = 0;
+    // Counter-heap samples converted to the sampleTimestamps GPU domain, reused per resolve.
+    std::vector<MTL::CounterResultTimestamp> m_ConvertedHeapSamples;
 
     ProfilingStats m_Stats{};
     mutable std::recursive_mutex m_Mutex;

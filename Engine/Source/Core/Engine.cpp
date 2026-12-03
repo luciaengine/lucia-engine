@@ -49,6 +49,7 @@
 #include "Rendering/Common/Utils.h"
 #include "Rendering/ShaderCache/MetalLibraryArchive.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "Rendering/ShaderCache/MetalPipelineArchive.h"
 #include "Rendering/ShaderCache/ShaderStageRecord.h"
 #include "Rendering/ShaderGraph/SgGraphFileIO.h"
 
@@ -254,18 +255,25 @@ static std::string ShaderPackageRebuildAction(const std::string& packageName)
     return Detail::ShaderPackageRebuildAction(packageName, ApplicationPaths::GetExecutableDirectory());
 }
 
-// An export reads the stages it compiled offline from its bundled cache. A development run on a Mac records
-// the stage inputs it uses in its project, where the next export of that project reads them. Only a Mac
+// An export reads the stages and pipelines it compiled offline from its bundled cache. A development run on a
+// Mac records the stage inputs and pipelines it uses in its project, where the next export of that project
+// reads them. Only a Mac
 // exports to Mac. A staging workspace or the executable's folder (a test's) is not a project.
 static void ApplyPrecompiledShaderFiles([[maybe_unused]] const std::filesystem::path& workspaceRoot,
                                         [[maybe_unused]] bool workspaceIsFallback)
 {
     Rendering::PrecompiledShaderFiles files;
     if (const std::filesystem::path bundleCache = ApplicationPaths::GetBundledShaderCacheRoot(); !bundleCache.empty())
+    {
         files.MetalLibraries = bundleCache / Rendering::kMetalLibraryArchiveFileName;
+        files.MetalPipelines = bundleCache / Rendering::kMetalPipelineArchiveFileName;
+    }
 #if defined(__APPLE__)
     else if (!workspaceIsFallback && workspaceRoot != ResolveWorkspaceRoot({}))
+    {
         files.StageRecord = Rendering::ShaderStageRecordFile(workspaceRoot);
+        files.MetalPipelineRecord = Rendering::MetalPipelineRecordFile(workspaceRoot);
+    }
 #endif
     Rendering::SetPrecompiledShaderFiles(std::move(files));
 }
