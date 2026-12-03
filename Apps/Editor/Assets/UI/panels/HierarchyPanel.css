@@ -135,16 +135,16 @@
 	max-width: 48%;
 	min-width: 0;
 	flex-shrink: 1;
-	margin-right: 48px;
+	margin-right: 42px;
 	overflow: hidden;
 }
 
 .hierarchy-eye-off .hierarchy-gameplay-tags {
-	margin-right: 27px;
+	margin-right: 21px;
 }
 
 .hierarchy-eye-off .has-vcs-diff .hierarchy-gameplay-tags {
-	margin-right: 48px;
+	margin-right: 42px;
 }
 
 .hierarchy-panel .tree .tree-item.has-gameplay-tags .hierarchy-render-layer-dropdown {
