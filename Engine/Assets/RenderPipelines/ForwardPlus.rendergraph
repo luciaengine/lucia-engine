@@ -2140,11 +2140,24 @@
       "type": "Smaa"
     },
     {
+      "enabled": true,
+      "id": "CameraRain",
+      "inputs": { "uSceneColor": "LDRSmaa" },
+      "output": "LDRAfterCameraRain",
+      "passthroughInput": "uSceneColor",
+      "ppOverrides": true,
+      "pushConstants": { "lensRainIntensity": 0.0, "lensRefraction": 2.0 },
+      "samplers": { "uSceneColor": "LinearClamp" },
+      "shaderPkg": "Shaders/camera_rain.shaderpkg",
+      "skipWhen": { "lensRainIntensity": 0.0 },
+      "type": "FullscreenShader"
+    },
+    {
       "elideWhenIdentity": true,
       "enabled": true,
       "id": "FinalCopy",
       "inputs": {
-        "uTex": "LDRSmaa"
+        "uTex": "LDRAfterCameraRain"
       },
       "output": "View.Resolve",
       "samplers": {
@@ -2839,6 +2852,19 @@
       ]
     },
     "LDRBeforeFilmArtifacts": {
+      "extent": { "basis": "output" },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
+    "LDRAfterCameraRain": {
       "extent": { "basis": "output" },
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",

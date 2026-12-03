@@ -350,6 +350,7 @@ layout(set = 0, binding = 6) uniform LightUBO {
 #include "../Includes/weather_wind_fields.glsl"
     uvec4 uCollectionEntries[256];
 } Light;
+#define GE_SCENE_WEATHER
 #include "../Includes/material_collection.glsl"
 
 // GE_PROJECT_LIGHT_FUNCTIONS_INCLUDE

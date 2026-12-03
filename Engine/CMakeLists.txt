@@ -182,6 +182,7 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/ProjectMaterialPrewarmService.cpp
 
 	Source/Engine/Rendering/Systems/RegisterRenderingSystems.cpp
+    Source/Engine/Weather/WeatherSystem.cpp
     Source/Engine/Rendering/Systems/SkyEnvironmentSystem.cpp
     Source/Engine/Rendering/Systems/AmbientLightSystem.cpp
     Source/Engine/Rendering/Systems/DDGIVolumeSystem.cpp
@@ -3903,6 +3904,7 @@ endif()
 	if(GTest_FOUND OR TARGET GTest::gtest)
 	    add_executable(EngineSceneIOTests
 	        Tests/WeatherWindTests.cpp
+            Tests/WeatherManagerTests.cpp
 	        Tests/SceneIOTests.cpp
 	        Tests/EmbeddedAnimationPersistenceTests.cpp
 	        Tests/PrefabLibraryTests.cpp

@@ -39,7 +39,7 @@ namespace GameEngine.Scripting
     /// <summary>
     /// A particle emitter: when and how fast its simulation runs. What the particles do is the processor stack asset it references; how they draw is the entity's ParticleRenderer.
     /// </summary>
-    [StructLayout(LayoutKind.Explicit, Size = 68)]
+    [StructLayout(LayoutKind.Explicit, Size = 72)]
     [BuiltInComponent("GameEngine::Components::ParticleEmitter3D")]
     public partial struct ParticleEmitter3D : IComponent
     {
@@ -58,15 +58,18 @@ namespace GameEngine.Scripting
         public bool Emitting;
 
         [FieldOffset(20)]
-        public uint Amount;
+        public float EmissionFraction;
 
         [FieldOffset(24)]
-        public float PrewarmSeconds;
+        public uint Amount;
 
         [FieldOffset(28)]
-        public float SimulationSpeed;
+        public float PrewarmSeconds;
 
         [FieldOffset(32)]
+        public float SimulationSpeed;
+
+        [FieldOffset(36)]
         private ParticleEmitterDimension m_Dimension;
         public ParticleEmitterDimension Dimension
         {
@@ -76,16 +79,16 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "ParticleEmitter3D.Dimension is World2D or World3D.");
         }
 
-        [FieldOffset(36)]
+        [FieldOffset(40)]
         public bool LocalSpace;
 
-        [FieldOffset(40)]
+        [FieldOffset(44)]
         public uint TicksPerSecond;
 
-        [FieldOffset(44)]
+        [FieldOffset(48)]
         public bool Interpolate;
 
-        [FieldOffset(48)]
+        [FieldOffset(52)]
         public uint Seed;
 
         [InlineArray(4)]
@@ -94,7 +97,7 @@ namespace GameEngine.Scripting
             private ParticleSubEmitter m_Element;
         }
 
-        [FieldOffset(52)]
+        [FieldOffset(56)]
         public SubEmittersArray SubEmitters;
     }
 

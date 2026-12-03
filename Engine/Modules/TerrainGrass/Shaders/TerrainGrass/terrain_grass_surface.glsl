@@ -843,7 +843,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // blade and its ground are shaded alike and the base stays the ground's colour. A blade-side
     // shade alone dims the base while nothing dims the ground beside it, which lands as a step at the
     // contact line rather than as shadow.
-    o.baseColor = col;
+    o.baseColor = col * mix(1.0, 0.79, Light.uClimate.y);
+    o.roughness *= mix(1.0, 0.65, Light.uClimate.y);
     o.lightVisibility = canopyOcclusion;
 #if defined(GE_DIFFUSE_TRANSMISSION_ENABLED)
     GrassLeafLight leaf = GrassBladeLeafLight(o.baseColor, backlightColor, tp.GrassTranslucency, t);

@@ -1,0 +1,41 @@
+---
+title: Weather manager
+description: Drive the sky clock, seasonal gameplay, precipitation, volumes and wet materials from one scene component.
+---
+
+Select your sky entity and choose **Add Component → Rendering → Weather Manager**. The preset adds global wind and post-process volumes, height fog, an atmospheric cloud layer, and Rain & Water. It preserves components already on the entity. Choose **Rain** or **Storm** and run the scene. The stock ForwardPlus pipeline shows camera droplets as the rain builds.
+
+## Time, seasons and transitions
+
+Set **Time Of Day Hours** in local solar hours and **Day Of Year** from 1 to 365. **Day Length Seconds** controls how many real seconds a complete day takes. Zero holds the clock. The year repeats after December 31. Northern spring begins March 1, summer June 1, autumn September 1 and winter December 1. **Southern Hemisphere** shifts those seasons by six months. Seasons are available to gameplay independently of the weather preset.
+
+Choose Clear, Cloudy, Mist, Rain, Storm, Snow or Hail. **Transition Seconds** blends cloud cover, fog, wind speed and precipitation from their current levels. Changing the destination mid-transition continues from the current mix. **Surface** can follow precipitation automatically or target wet or dry independently. **Drying Seconds** controls the time for fully saturated surfaces to dry.
+
+## Connect a scene
+
+Add **Weather Receiver** to each additional entity that should follow the manager. One enabled manager drives the world. If several are enabled, the manager with the lowest entity ID takes precedence.
+
+| On the receiver entity | Weather controls |
+| --- | --- |
+| Sky Environment | Local solar hour and day of year, with automatic sun and moon placement |
+| Post Process Volume with Height Fog or Volumetric Fog | Fog intensity, blended using the volume's shape, priority and weight |
+| Post Process Volume with Atmospheric Cloud Layer or Volumetric Clouds | Layer opacity or volumetric density |
+| Post Process Volume with Rain & Water | Lens droplet coverage. A higher-priority indoor volume with Lens Rain at zero can shelter the camera |
+| Wind Volume | Wind speed. The volume retains its direction, gusts, boundaries and rain-density multiplier |
+| Particle Emitter 3D | Select rain, snow or hail on the receiver. Precipitation scales the authored spawn rate and starts emission above the threshold. Existing particles finish their lifetimes |
+
+Apply **Puddle Ground** to a flat road and place a **Planar Reflection** at the road surface. Puddle Coverage sets the maximum wet area. The weather's surface wetness scales that area and its reflection mask. Stock terrain grass responds to wetness through color and roughness. Falling rain, window beads and runoff combine the manager's rain level with local wind volumes.
+
+In a material graph, use **Scene Weather** to read Rain, Surface Wetness and Snow. For example, connect Surface Wetness to the blend between dry and wet roughness on a leaf material. Custom render pipelines can use the camera rain fullscreen shader and the volume-resolved lensRainIntensity input.
+
+## Scripting
+
+A C# entity system can accept a writable WeatherManager component and call the following when gameplay requests a change.
+
+```csharp title="Start a storm at sunset"
+weather.DayOfYear = 260;
+weather.TimeOfDayHours = 18.5;
+weather.TransitionTo(WeatherCondition.Storm, 12f);
+```
+
+Read Season, Rain, Snow, Hail, Wetness and WindSpeed from the component to drive gameplay. A native system can read the same fields on Components::WeatherManager and set Condition and TransitionSeconds to request a transition.

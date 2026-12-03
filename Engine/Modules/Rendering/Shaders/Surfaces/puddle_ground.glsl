@@ -109,12 +109,13 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         vec2 maskUv = vec2(dot(sIn.textureST[slot].xyz, uv), dot(sIn.textureST2[slot].xyz, uv));
         field = texture(GE_USER_TEXTURE(puddleMask), maskUv).r;
     }
-    float threshold = 1.0 - clamp(Props.puddleCoverage, 0.0, 1.0);
+    float coverage = clamp(Props.puddleCoverage, 0.0, 1.0) * mix(1.0, Light.uClimate.y, Light.uClimate.w);
+    float threshold = 1.0 - coverage;
     float width = max(Props.edgeSoftness, 0.01);
     float puddle = smoothstep(threshold - width, threshold + width, field);
     float damp = smoothstep(threshold - width * 3.0, threshold + width, field);
-    if (Props.puddleCoverage <= 0.0) { puddle = 0.0; damp = 0.0; }
-    if (Props.puddleCoverage >= 1.0) { puddle = 1.0; damp = 1.0; }
+    if (coverage <= 0.0) { puddle = 0.0; damp = 0.0; }
+    if (coverage >= 1.0) { puddle = 1.0; damp = 1.0; }
 
     // Fine aggregate stays in the ground's albedo. Water levels the normal and
     // roughness; it is a dielectric (IOR 1.333), not a metallic mirror.

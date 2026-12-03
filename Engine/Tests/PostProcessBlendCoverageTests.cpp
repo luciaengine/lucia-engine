@@ -3111,6 +3111,7 @@ PostProcessSettings BlendReference(
     // Rain settings only contribute when the incoming volume authors the rain group.
     const float rainWeight = bContributesRain ? w : 0.0f;
     out.RainSettingsActive = bContributesRain && w >= 0.5f ? b.RainSettingsActive : a.RainSettingsActive;
+    out.LensRainIntensity = lerp(a.LensRainIntensity, b.LensRainIntensity, rainWeight);
     out.WaterDropSize = lerp(a.WaterDropSize, b.WaterDropSize, rainWeight);
     out.FallingRainSizeOffset = lerp(a.FallingRainSizeOffset, b.FallingRainSizeOffset, rainWeight);
     out.WaterRippleSpeed = lerp(a.WaterRippleSpeed, b.WaterRippleSpeed, rainWeight);
