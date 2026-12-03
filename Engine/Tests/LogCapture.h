@@ -119,4 +119,19 @@ inline std::string FirstLineContaining(const std::vector<std::string>& lines, st
     return {};
 }
 
+// The first captured record whose message contains `needle`; null when none does.
+inline const Logger::LogMessage* FirstRecordContaining(const std::vector<Logger::LogMessage>& records,
+                                                       std::string_view needle)
+{
+    const auto found = std::find_if(records.begin(), records.end(), [needle](const Logger::LogMessage& record)
+                                    { return record.Message.find(needle) != std::string::npos; });
+    return found == records.end() ? nullptr : &*found;
+}
+
+inline size_t CountRecordsContaining(const std::vector<Logger::LogMessage>& records, std::string_view needle)
+{
+    return static_cast<size_t>(std::count_if(records.begin(), records.end(), [needle](const Logger::LogMessage& record)
+                                             { return record.Message.find(needle) != std::string::npos; }));
+}
+
 } // namespace GameEngine::TestLog

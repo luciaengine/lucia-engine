@@ -3575,7 +3575,7 @@ TEST_F(MaterialPipelineCompilationTest, SceneWarm_CompilesTheDrawsVariantAndRequ
     const MaterialKeyword passKw = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::Shadows;
 
     variants.WarmColorVariant(*mat, vf, PrimitiveTopology::TriangleList, passKw, FrontFace::CounterClockwise, fk,
-                              PipelineVariantCache::VariantRequestKind::Draw);
+                              PipelineVariantCache::VariantRequestKind::Warm);
     EXPECT_EQ(variants.PendingVariantCompileCount(), 1u) << "the warm queues the variant's compile";
     EXPECT_TRUE(held.Jobs.empty()) << "no pipeline can build before its variant has compiled";
     variants.SubmitPendingVariantCompiles();
@@ -3593,19 +3593,6 @@ TEST_F(MaterialPipelineCompilationTest, SceneWarm_CompilesTheDrawsVariantAndRequ
     EXPECT_TRUE(m_device->TryGetWarmGraphicsPipeline(id, fk).IsValid())
         << "the warmed pipeline is not the one the pass draws with";
 }
-
-namespace
-{
-// The records whose message contains `text`.
-std::vector<Logger::LogMessage> RecordsContaining(const std::vector<Logger::LogMessage>& records, std::string_view text)
-{
-    std::vector<Logger::LogMessage> found;
-    for (const Logger::LogMessage& record : records)
-        if (record.Message.find(text) != std::string::npos)
-            found.push_back(record);
-    return found;
-}
-} // namespace
 
 // A warm request asks for a variant ahead of the draws, so it is not a miss: it logs [VariantRequest] at
 // Debug. A draw request for a variant that the cache does not hold logs [VariantMiss] at Info.
@@ -3637,15 +3624,16 @@ TEST_F(MaterialPipelineCompilationTest, WarmRequestLogsNoVariantMiss)
                                   PipelineVariantCache::VariantRequestKind::Draw);
         Logger::Log::Flush();
     }
-    ASSERT_EQ(RecordsContaining(records, "variant request capture live").size(), 1u) << "capture not live";
+    ASSERT_EQ(TestLog::CountRecordsContaining(records, "variant request capture live"), 1u) << "capture not live";
     EXPECT_EQ(variants.PendingVariantCompileCount(), 2u) << "both requests queue their compile";
-    const auto warm = RecordsContaining(records, "[VariantRequest] warm material='WarmRequestPBR'");
-    ASSERT_EQ(warm.size(), 1u);
-    EXPECT_EQ(warm[0].Level, Logger::LogLevel::Debug);
-    const auto misses = RecordsContaining(records, "[VariantMiss]");
-    ASSERT_EQ(misses.size(), 1u) << "only the draw request is a miss";
-    EXPECT_EQ(misses[0].Level, Logger::LogLevel::Info);
-    EXPECT_NE(misses[0].Message.find("winding=1"), std::string::npos) << "the miss is the draw request's winding";
+    const Logger::LogMessage* warm = TestLog::FirstRecordContaining(records, "[VariantRequest] warm material='WarmRequestPBR'");
+    ASSERT_NE(warm, nullptr);
+    EXPECT_EQ(warm->Level, Logger::LogLevel::Debug);
+    EXPECT_EQ(TestLog::CountRecordsContaining(records, "[VariantMiss]"), 1u) << "only the draw request is a miss";
+    const Logger::LogMessage* miss = TestLog::FirstRecordContaining(records, "[VariantMiss]");
+    ASSERT_NE(miss, nullptr);
+    EXPECT_EQ(miss->Level, Logger::LogLevel::Info);
+    EXPECT_NE(miss->Message.find("winding=1"), std::string::npos) << "the miss is the draw request's winding";
 }
 
 namespace
