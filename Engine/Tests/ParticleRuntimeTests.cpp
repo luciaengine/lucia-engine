@@ -1001,6 +1001,19 @@ TEST(ParticleRuntime, ViewDepthDoesNotConfuseSidewaysDistanceWithDepth)
     EXPECT_GT(ViewDepth(turned, nearSideways), ViewDepth(turned, farCentered));
 }
 
+TEST(ParticleRuntime, LoopingFlipbookStaysInsideLargeSheetWhenPlayingBackwards)
+{
+    Components::ParticleRenderer renderer;
+    renderer.Columns = 256;
+    renderer.Rows = 256;
+    renderer.FrameCount = 65536;
+    renderer.FrameRate = 1;
+    renderer.StartFrame = 0;
+    renderer.Loop = true;
+    const float frame = FlipbookFrame(renderer, 0.0001f, 1, -1.0f);
+    EXPECT_EQ(static_cast<int>(std::floor(frame)), 65535);
+}
+
 TEST(ParticleRuntime, FlipbookSpeedLoopStartAndLifetimePlayback)
 {
     Components::ParticleRenderer renderer;

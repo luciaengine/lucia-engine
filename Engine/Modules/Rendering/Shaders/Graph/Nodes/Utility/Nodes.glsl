@@ -10,7 +10,7 @@
 // @stage fragment
 float SG_Fresnel(vec3 normal, vec3 view, float power)
 {
-    return pow(1.0 - max(dot(normalize(normal), normalize(view)), 0.0), power);
+    return pow(1.0 - clamp(dot(normalize(normal), normalize(view)), 0.0, 1.0), power);
 }
 
 // @sgnode Remap
@@ -24,7 +24,7 @@ float SG_Fresnel(vec3 normal, vec3 view, float power)
 // @pure
 float SG_Remap(float value, float inMin, float inMax, float outMin, float outMax)
 {
-    return outMin + (value - inMin) / max(inMax - inMin, 0.0001) * (outMax - outMin);
+    return inMin == inMax ? outMin : mix(outMin, outMax, (value - inMin) / (inMax - inMin));
 }
 
 // Selector codes for SG_Compare's function argument. The editor's Function enum
@@ -88,6 +88,10 @@ float SG_If(float condition, float trueVal, float falseVal)
 // @stage fragment
 float SG_DistanceFade(float start, float end, float linearDepth)
 {
+    if (start == end)
+        return step(start, linearDepth);
+    if (start > end)
+        return 1.0 - smoothstep(end, start, linearDepth);
     return smoothstep(start, end, linearDepth);
 }
 

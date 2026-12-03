@@ -2543,6 +2543,7 @@ endif()
                 Tests/ParticleCoverageTests.cpp
                 Tests/ParticleNearFadeTests.cpp
                 Tests/SunDiscRadianceTests.cpp
+                Tests/MaterialNodeEdgeTests.cpp
                 Tests/SkyNightProbeTests.cpp
                 Tests/SunDiscSizeTests.cpp
                 Tests/StarModelTests.cpp

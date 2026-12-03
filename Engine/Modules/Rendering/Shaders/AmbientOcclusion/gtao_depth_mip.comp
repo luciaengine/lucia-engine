@@ -17,11 +17,13 @@ void main()
     ivec2 begin = pix * srcSize / size;
     ivec2 end = (pix + 1) * srcSize / size;
     // Beyond any linear view depth and within f32 range (WGSL rejects FLT_MAX spelled out).
+    vec3 rows[3];
     float nearest = 1e30;
     for (int y = begin.y; y < end.y; ++y)
     for (int x = begin.x; x < end.x; ++x)
     {
         float z = imageLoad(uDepthIn, ivec2(x, y)).r;
+        rows[y - begin.y][x - begin.x] = z;
         if (z > 0.0) nearest = min(nearest, z);
     }
     float sum = 0.0;
@@ -29,7 +31,7 @@ void main()
     for (int y = begin.y; y < end.y; ++y)
     for (int x = begin.x; x < end.x; ++x)
     {
-        float z = imageLoad(uDepthIn, ivec2(x, y)).r;
+        float z = rows[y - begin.y][x - begin.x];
         if (z <= 0.0) continue;
         float w = 1.0 - smoothstep(0.0, max(0.05 * nearest, 1e-3), abs(z - nearest));
         sum += z * w;

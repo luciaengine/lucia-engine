@@ -25,5 +25,6 @@ vec3 SG_NormalStrength(vec3 value, float strength)
 // @pure
 vec3 SG_NormalBlend(vec3 a, vec3 b)
 {
-    return normalize(vec3(a.xy + b.xy, a.z * b.z));
+    vec3 blended = vec3(a.xy + b.xy, a.z * b.z);
+    return dot(blended, blended) > 0.0 ? normalize(blended) : vec3(0.0, 0.0, 1.0);
 }

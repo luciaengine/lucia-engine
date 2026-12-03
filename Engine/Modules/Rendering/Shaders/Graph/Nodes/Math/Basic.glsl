@@ -19,7 +19,7 @@ float SG_Multiply(float a, float b) { return a * b; }
 // @sgnode Divide
 // @display "Divide"
 // @pure
-float SG_Divide(float a, float b) { return a / max(b, 0.0001); }
+float SG_Divide(float a, float b) { return a / (b == 0.0 ? 0.0001 : b); }
 
 // @sgnode OneMinus
 // @display "OneMinus"
@@ -34,7 +34,15 @@ float SG_Lerp(float a, float b, float weight) { return mix(a, b, weight); }
 // @sgnode Power
 // @display "Power"
 // @pure
-float SG_Power(float base, float exp) { return pow(base, exp); }
+float SG_Power(float base, float exp)
+{
+    if (base < 0.0 && exp == trunc(exp))
+    {
+        float magnitude = pow(-base, exp);
+        return mod(exp, 2.0) == 0.0 ? magnitude : -magnitude;
+    }
+    return pow(base, exp);
+}
 
 // @sgnode Abs
 // @display "Abs"
@@ -124,7 +132,14 @@ float SG_Step(float edge, float value) { return step(edge, value); }
 // @sgnode SmoothStep
 // @display "SmoothStep"
 // @pure
-float SG_SmoothStep(float edge0, float edge1, float value) { return smoothstep(edge0, edge1, value); }
+float SG_SmoothStep(float edge0, float edge1, float value)
+{
+    if (edge0 == edge1)
+        return step(edge0, value);
+    if (edge0 > edge1)
+        return 1.0 - smoothstep(edge1, edge0, value);
+    return smoothstep(edge0, edge1, value);
+}
 
 // @sgnode MultiplyAdd
 // @display "MultiplyAdd"

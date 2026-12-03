@@ -345,6 +345,23 @@ TEST_F(SkyNightProbeTest, TheDiscHasTheRealMoonsSurfaceBrightnessAtAnyDrawnSize)
     }
 }
 
+TEST_F(SkyNightProbeTest, MoonTextureFrameStaysContinuousNearTheZenith)
+{
+    ProbePC pc{};
+    pc.modeCountRadiusIlluminance[1] = 1.0f;
+    pc.modeCountRadiusIlluminance[2] = kDefaultMoonRadius;
+    pc.sunDir[2] = 1.0f;
+    auto discRight = [&](float elevationY) {
+        pc.moonDir[1] = elevationY;
+        pc.moonDir[2] = std::sqrt(1.0f - elevationY * elevationY);
+        const auto rotation = Run(pc, 3u)[1];
+        return Vec3{rotation[0], rotation[1], rotation[2]};
+    };
+    const Vec3 below = discRight(0.9899f);
+    const Vec3 above = discRight(0.9901f);
+    EXPECT_GT(Dot(below, above), 0.9999);
+}
+
 // A quarter moon is lit on the side that faces the sun, wherever the sun is around it: the lit
 // texels' centroid points, on the sky, at the sun's direction from the moon.
 TEST_F(SkyNightProbeTest, TheSunLightsTheSideOfTheMoonThatFacesIt)
@@ -422,7 +439,8 @@ TEST_F(SkyNightProbeTest, TheNightSideShowsEarthshineFromTheEarthsPhase)
         {
             const Rgb litTexel = {lit.Texels[i][0], lit.Texels[i][1], lit.Texels[i][2]};
             const Rgb darkTexel = {dark.Texels[i][0], dark.Texels[i][1], dark.Texels[i][2]};
-            if (lit.Texels[i][3] < 0.99 || dark.Texels[i][3] > 1e-6 || Luminance(litTexel) <= 0.0)
+            // Compare fully lit and fully dark samples. A partial sun contribution can exceed earthshine.
+            if (lit.Texels[i][3] != 1.0f || dark.Texels[i][3] != 0.0f || Luminance(litTexel) <= 0.0)
                 continue;
             EXPECT_NEAR(Luminance(darkTexel) / Luminance(litTexel), expected, 1e-3 * expected)
                 << "elongation " << elongationDegrees << " degrees, texel " << i;

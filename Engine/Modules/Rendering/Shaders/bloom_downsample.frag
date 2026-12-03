@@ -2,7 +2,7 @@
 layout(location=0) in vec2 vUV;
 layout(location=0) out vec4 oColor;
 layout(set=0,binding=0) uniform sampler2D uSrc;
-layout(push_constant) uniform PC { float reserved; } pc;
+layout(push_constant) uniform PC { float axis; } pc;
 
 // Normalized Gaussian, paired bilinear taps. The identical linear filter is
 // used for highlight and threshold-free scattering pyramids.
@@ -14,6 +14,15 @@ void main()
                                      0.41292185, 0.08380325, 0.00327490);
     vec2 texel = 1.0 / vec2(textureSize(uSrc, 0));
     vec4 sum = vec4(0.0);
+    // A zero axis keeps the single-pass filter for small levels and existing graphs.
+    if (pc.axis != 0.0)
+    {
+        vec2 stepUV = pc.axis == 1.0 ? vec2(texel.x, 0.0) : vec2(0.0, texel.y);
+        for (int i = 0; i < 6; ++i)
+            sum += texture(uSrc, vUV + offsets[i] * stepUV) * weights[i];
+        oColor = sum;
+        return;
+    }
     for (int y = 0; y < 6; ++y)
         for (int x = 0; x < 6; ++x)
             sum += texture(uSrc, vUV + vec2(offsets[x], offsets[y]) * texel)

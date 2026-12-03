@@ -84,8 +84,12 @@ vec4 SG_SampleCubemap(samplerCube tex, vec3 direction)
 // @pure
 vec3 SG_TriplanarWeights(vec3 normalWS, float sharpness)
 {
-    vec3 n = pow(abs(normalWS), vec3(sharpness));
-    return n / max(n.x + n.y + n.z, 1e-5);
+    vec3 axes = abs(normalWS);
+    float largest = max(axes.x, max(axes.y, axes.z));
+    if (sharpness == 0.0 || largest == 0.0)
+        return vec3(1.0 / 3.0);
+    vec3 weights = pow(axes / largest, vec3(sharpness));
+    return weights / (weights.x + weights.y + weights.z);
 }
 
 // @sgnode TriplanarSample

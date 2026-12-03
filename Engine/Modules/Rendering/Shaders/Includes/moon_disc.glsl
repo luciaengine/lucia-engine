@@ -48,15 +48,18 @@ const vec3 GE_MOON_EARTHSHINE_TINT = vec3(0.937, 1.008, 1.109);
 // The disc's edge profile at `t`, the distance from the disc's centre over its drawn radius.
 float GE_MoonDiscProfile(float t)
 {
-    return smoothstep(1.0, 0.92, t);
+    return 1.0 - smoothstep(0.92, 1.0, t);
 }
 
-// The disc's right and up axes on the sky for the moon at `moonDir` (world space, unit): right is
-// horizontal, up completes the frame toward the zenith.
+// Transport the zenith's +X tangent to the moon by the shortest rotation. Its only singularity
+// is at the nadir, below the visible sky.
 void GE_MoonDiscFrame(vec3 moonDir, out vec3 discRight, out vec3 discUp)
 {
-    vec3 upFallback = abs(moonDir.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-    discRight = normalize(cross(upFallback, moonDir));
+    if (moonDir.y < -0.9999)
+        discRight = normalize(cross(vec3(0.0, 0.0, -1.0), moonDir));
+    else
+        discRight = normalize(vec3(1.0, 0.0, 0.0) - moonDir.x / (1.0 + moonDir.y) *
+                              (moonDir + vec3(0.0, 1.0, 0.0)));
     discUp = cross(moonDir, discRight);
 }
 
