@@ -6,6 +6,7 @@
 #include "Panels/HierarchyPanel.h"
 #include "EditorApplication/EditorApplication.h"
 #include "EditorContext.h"
+#include "Inspectors/InspectorColorSwatchRow.h"
 #include "Editor/Assets/AssetRelativePath.h"
 #include "Editor/Settings/BuildFolderDefaults.h"
 #include "Editor/Shortcuts/EditorShortcuts.h"
@@ -11380,7 +11381,7 @@ void SettingsPanel::CreateTagsSettingsContent()
     // Section header with right-click context menu (Reset to defaults)
     {
         auto sectionHeader = std::make_unique<Label>();
-        sectionHeader->SetText("Project Tags");
+        sectionHeader->SetText("Asset Tags");
         sectionHeader->AddClass("settings-section-header");
         sectionHeader->SetFocusable(true);
         constexpr uint32_t kCmdResetTagsToDefaults = 1;
@@ -11487,10 +11488,7 @@ void SettingsPanel::CreateTagsSettingsContent()
         auto swatch = std::make_unique<UIElement>();
         std::string bgColor = tags[tagIndex].Color.empty() ? "#444" : tags[tagIndex].Color;
         const uint32_t swatchArgb = TagHexToArgb(bgColor);
-        swatch->Style()
-            .Set(Style::Width, StyleLength::Px(20.0f)).Set(Style::Height, StyleLength::Px(20.0f)).Set(Style::MinWidth, StyleLength::Px(20.0f)).Set(Style::MinHeight, StyleLength::Px(20.0f))
-            .Set(Style::BorderRadius, CornerRadiiTLTRBRBL{4.0f, 4.0f, 4.0f, 4.0f}).Set(Style::BorderWidth, Box4{1.0f, 1.0f, 1.0f, 1.0f}).Set(Style::BorderColor, BorderColorsTRBL{0xFF555555u, 0xFF555555u, 0xFF555555u, 0xFF555555u})
-            .Set(Style::BackgroundColor, (uint32_t)swatchArgb).Set(Style::FlexShrink, 0.0f).Set(Style::Cursor, CursorStyle::Pointer);
+        InspectorUI::StyleColorSwatch(swatch.get(), swatchArgb);
 
         swatch->RegisterEventHandler(kEventMouseDown, [this, tagIndex, hasProject](UIEvent& e) {
             if (e.Button != 0 || !hasProject) return;
@@ -11697,6 +11695,7 @@ void SettingsPanel::CreateTagsSettingsContent()
         container->AddChild(std::move(noProject));
     }
 
+    AppendComponentTagSettings(*container);
     m_ContentBody->AddContent(std::move(container));
 }
 

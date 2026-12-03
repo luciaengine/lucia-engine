@@ -21,6 +21,8 @@
 #include "Rendering/Sorting/SortingLayerSettings.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "TestTempDir.h"
+#include "Core/Engine.h"
+#include "UI/GameplayTagAppearance.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/CollapsibleInfoCard.h"
 #include "UI/Controls/Label.h"
@@ -66,6 +68,42 @@ protected:
         return entity;
     }
 };
+
+TEST_F(RenderSortingEditorTests, TagAppearancePersistsByProjectAndResetPreservesAssetTags)
+{
+    auto& engine = EngineCore::GetInstance();
+    const auto first = ProjectRoot / "first";
+    const auto second = ProjectRoot / "second";
+    std::filesystem::create_directories(first / "Assets");
+    std::filesystem::create_directories(second / "Assets");
+    engine.SetWorkspaceRoot(first);
+    auto settings = OpenProjectSettings(first);
+    settings.SetString("unrelated", "keep");
+    settings.SetJson("tags", nlohmann::json::array({{{"name", "Team.Blue"}, {"color", "#0000FF"}}}));
+    ASSERT_TRUE(settings.Save());
+
+    const GameplayTagAppearance style{0xFF4688BBu, GUID::Generate()};
+    const auto revision = GameplayTagStyles::Revision();
+    auto otherEditor = OpenProjectSettings(first);
+    ASSERT_TRUE(otherEditor.Load());
+    otherEditor.SetJson("componentTagAppearance.Unit.Scout", {{"color", 0xFFAABBCCu}});
+    ASSERT_TRUE(GameplayTagStyles::Save("Team.Blue", style));
+    EXPECT_GT(GameplayTagStyles::Revision(), revision);
+    ASSERT_TRUE(otherEditor.Save());
+    engine.SetWorkspaceRoot(second);
+    EXPECT_FALSE(GameplayTagStyles::All().contains("Team.Blue"));
+    engine.SetWorkspaceRoot(first);
+    const auto& restored = GameplayTagStyles::All().at("Team.Blue");
+    EXPECT_EQ(restored.Color, style.Color);
+    EXPECT_EQ(restored.Icon, style.Icon);
+    EXPECT_EQ(GameplayTagStyles::All().at("Unit.Scout").Color, 0xFFAABBCCu);
+    EXPECT_FALSE(GameplayTagStyles::Save("invalid name", style));
+    ASSERT_TRUE(GameplayTagStyles::Save("Team.Blue", {}));
+    EXPECT_FALSE(GameplayTagStyles::All().contains("Team.Blue"));
+    ASSERT_TRUE(settings.Load());
+    EXPECT_EQ(settings.Json()["tags"][0]["color"], "#0000FF");
+    EXPECT_EQ(settings.Json()["unrelated"], "keep");
+}
 
 TEST_F(RenderSortingEditorTests, MultiSelectionUndoRestoresMissingComponentAndExistingOrder)
 {

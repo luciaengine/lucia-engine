@@ -141,9 +141,10 @@
 
 .hierarchy-gameplay-tags .gameplay-tag-pill {
 	color: var(--hierarchy_row_name_color, var(--ui_color_text_dim));
-	height: 16px;
-	padding: 0 8px;
-	line-height: 16px;
+	height: 14px;
+	padding-top: 0;
+	padding-bottom: 0;
+	line-height: 14px;
 }
 
 .hierarchy-gameplay-tags.compact {
@@ -160,6 +161,11 @@
 	background-repeat: no-repeat;
 	background-position: center;
 	background-image-tint: var(--ui_color_icon);
+}
+
+.hierarchy-gameplay-tags .component-tag-custom-glyph {
+	background-image-tint: #FFFFFF;
+	background-image-saturation: 1;
 }
 
 .hierarchy-gameplay-tags .hierarchy-tag-number {

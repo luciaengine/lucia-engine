@@ -413,6 +413,7 @@ public:
     static void NotifyActivePipelineChanged(const std::string& assetRelativePath);
 private:
     void CreateTagsSettingsContent();
+    void AppendComponentTagSettings(UIElement& container);
     void CreateScriptSettingsContent();
     void CreateShortcutsSettingsContent();
     void CreateGizmoSettingsContent();

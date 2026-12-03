@@ -19,6 +19,7 @@
 #include "UI/Controls/TreeView.h"
 #include "VersionControl/Ui/HierarchyVcsController.h"
 #include "UI/EditorIcons.h"
+#include "UI/GameplayTagAppearance.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/UIElement.h"
 
@@ -163,7 +164,7 @@ void SetClass(UIElement& element, const char* name, bool enabled)
         element.RemoveClass(name);
 }
 
-void PresentTags(UIElement& row, const Components::GameplayTags* tags, float panelWidth)
+void PresentTags(UIElement& row, const Components::GameplayTags* tags, float panelWidth, bool refreshStyle = false)
 {
     const auto names = tags ? FixedStringView(tags->Names) : std::string_view{};
     auto* group = FindPicker<UIElement>(row, kTagClass);
@@ -182,7 +183,7 @@ void PresentTags(UIElement& row, const Components::GameplayTags* tags, float pan
     const auto tagCount = names.empty() ? 0 : 1 + std::count(names.begin(), names.end(), ' ');
     const float tagSpace = std::min(panelWidth * 0.48f, panelWidth - 128.0f);
     const bool numbered = compact && tagSpace >= tagCount * 38.0f;
-    if (group->GetTooltip() == names && group->HasClass("compact") == compact &&
+    if (!refreshStyle && group->GetTooltip() == names && group->HasClass("compact") == compact &&
         group->HasClass("numbered") == numbered)
         return;
 
@@ -209,6 +210,9 @@ void PresentTags(UIElement& row, const Components::GameplayTags* tags, float pan
         }
         else
             pill->SetText(std::string(name));
+        const auto& styles = GameplayTagStyles::All();
+        if (auto it = styles.find(std::string(name)); it != styles.end())
+            it->second.Apply(*pill, compact);
         pill->SetTooltip(std::string(name));
         group->AddChild(std::move(pill));
     }
@@ -348,7 +352,10 @@ void HierarchyLayerControls::RefreshBoundTags(ECS::World& world, const TreeView&
         return;
     const auto structure = world.GetStructureVersionIgnoringEntityActivity();
     const auto version = world.GetGlobalSystemVersion();
-    bool changed = m_TagPanelWidth != panelWidth || m_TagStructureVersion != structure || m_World != &world ||
+    const auto revision = GameplayTagStyles::Revision();
+    const bool refreshStyle = revision != m_TagStyleRevision;
+    m_TagStyleRevision = revision;
+    bool changed = refreshStyle || m_TagPanelWidth != panelWidth || m_TagStructureVersion != structure || m_World != &world ||
                    m_ResetGeneration != world.GetLifecycleResetGeneration();
     if (!changed && version != m_TagChanges.LastRunVersion)
     {
@@ -369,7 +376,7 @@ void HierarchyLayerControls::RefreshBoundTags(ECS::World& world, const TreeView&
         // An entity row ID is its packed ECS handle.
         const ECS::EntityHandle entity(static_cast<uint32>(id));
         if (auto* row = tree.FindBoundRow(id); row && world.IsValid(entity))
-            PresentTags(*row, world.GetComponent<Components::GameplayTags>(entity), panelWidth);
+            PresentTags(*row, world.GetComponent<Components::GameplayTags>(entity), panelWidth, refreshStyle);
     }
 }
 

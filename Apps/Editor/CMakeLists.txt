@@ -289,6 +289,8 @@ set(EDITOR_SOURCES
 	Source/Docking/FloatingFrameHost.cpp
 	Source/Docking/WindowDockingController.cpp
 	Source/UI/EditorTags.cpp
+	Source/UI/GameplayTagAppearance.cpp
+	Source/Editor/Settings/ComponentTagSettingsSection.cpp
 	Source/UI/ToolbarDragDrop.cpp
 	Source/UI/UIAccentStyleHelper.cpp
 	Source/UI/UICursorHelper.cpp

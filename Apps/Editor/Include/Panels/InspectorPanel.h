@@ -501,6 +501,7 @@ private:
     UIElement* m_EntityNameField = nullptr;
     UIElement* m_EntityTagList = nullptr;
     std::vector<std::string> m_PresentedTagNames;
+    uint64 m_TagStyleRevision = 0;
     uint64 m_EntityTagsReadVersion = 0;
     std::size_t m_EntityTagsStructureVersion = 0;
     std::function<void(ECS::World*, ECS::EntityHandle)> m_OnHistoryEntityNavigate;
