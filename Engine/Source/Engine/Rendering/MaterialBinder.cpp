@@ -13,8 +13,10 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <shared_mutex>
 #include <unordered_map>
 #include <vector>
@@ -156,6 +158,19 @@ void WarnUnresolvedPipelineBinding(const DescriptorSetMeta& set, const Descripto
                          set.Set, binding.Binding, binding.Name, kind);
 }
 
+// The time from begin to now, in nanoseconds.
+uint64_t NanosecondsSince(std::chrono::steady_clock::time_point begin)
+{
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count());
+}
+
+// Add one to a set counter. The relaxed order is sufficient, because no other data depends on the counters.
+void CountOne(std::atomic<uint64_t>& counter)
+{
+    counter.fetch_add(1, std::memory_order_relaxed);
+}
+
 } // namespace
 
 uint64_t MaterialBinder::NextPerPassEpoch() noexcept
@@ -280,6 +295,22 @@ DescriptorSetHandle MaterialBinder::BuildSetForBinding(
     return BuildSetForBindingFromMeta(pass, material, *setMeta, draw);
 }
 
+MaterialBinder::SetCounters MaterialBinder::GetSetCounters()
+{
+    m_CountSets.store(true, std::memory_order_relaxed);
+    SetCounters counters;
+    counters.Requests = m_SetCounters.Requests.load(std::memory_order_relaxed);
+    counters.SharedSets = m_SetCounters.SharedSets.load(std::memory_order_relaxed);
+    counters.L1Hits = m_SetCounters.L1Hits.load(std::memory_order_relaxed);
+    counters.L2Hits = m_SetCounters.L2Hits.load(std::memory_order_relaxed);
+    counters.CachedBuilds = m_SetCounters.CachedBuilds.load(std::memory_order_relaxed);
+    counters.UncachedBuilds = m_SetCounters.UncachedBuilds.load(std::memory_order_relaxed);
+    counters.BuildNs = m_SetCounters.BuildNs.load(std::memory_order_relaxed);
+    counters.PrepareDrawCalls = m_SetCounters.PrepareDrawCalls.load(std::memory_order_relaxed);
+    counters.PrepareDrawNs = m_SetCounters.PrepareDrawNs.load(std::memory_order_relaxed);
+    return counters;
+}
+
 DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
     const PassBindingContext& pass,
     const Material& material,
@@ -290,14 +321,25 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
     if (setMeta.Bindings.empty())
         return {};
 
+    const bool countSets = m_CountSets.load(std::memory_order_relaxed);
+    if (countSets)
+        CountOne(m_SetCounters.Requests);
     std::shared_ptr<const DescriptorBindingPlan> scratchPlan;
     const auto& plan = PlanFor(setMeta, scratchPlan);
     if (plan->SetSource == DescriptorBindingPlan::Source::BindlessTextures && m_Services.Textures().IsBindlessEnabled())
+    {
+        if (countSets)
+            CountOne(m_SetCounters.SharedSets);
         return m_Services.Textures().BindlessTextureSet();
+    }
     if (plan->SetSource == DescriptorBindingPlan::Source::MaterialTextures)
     {
         if (auto set = m_Services.Textures().MaterialTextureSet(material); set.IsValid())
+        {
+            if (countSets)
+                CountOne(m_SetCounters.SharedSets);
             return set;
+        }
     }
 
     thread_local std::vector<ResolvedBinding> writes;
@@ -305,7 +347,15 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
     if (outUnresolvable && resolution.Unresolvable)
         *outUnresolvable = true;
     if (resolution.PerDraw || resolution.Unresolvable)
-        return BuildSetInternal(setMeta, *plan, writes);
+    {
+        if (!countSets)
+            return BuildSetInternal(setMeta, *plan, writes);
+        const auto buildBegin = std::chrono::steady_clock::now();
+        const DescriptorSetHandle handle = BuildSetInternal(setMeta, *plan, writes);
+        m_SetCounters.BuildNs.fetch_add(NanosecondsSince(buildBegin), std::memory_order_relaxed);
+        CountOne(m_SetCounters.UncachedBuilds);
+        return handle;
+    }
 
     using Rendering::HashUtils::HashCombine;
     uint64_t digest = setMeta.BuiltLayoutHash ? setMeta.BuiltLayoutHash : ComputeDescriptorSetLayoutHash(setMeta);
@@ -324,7 +374,11 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
     thread_local std::array<PerPassL1Slot, kPerPassL1Slots> l1{};
     auto& slot = l1[PerPassL1Index(PerPassCacheKeyHash{}(key))];
     if (slot.Epoch == epoch && slot.Value && slot.Key == key && slot.Value->Matches(*plan, writes))
+    {
+        if (countSets)
+            CountOne(m_SetCounters.L1Hits);
         return slot.Value->Handle;
+    }
 
     // unordered_multimap keeps node addresses stable across insertion and
     // rehash. OnBeginFrame retires all nodes serially, before workers run.
@@ -333,11 +387,19 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
         if (const auto* found = FindCachedSet(key, *plan, writes))
         {
             slot = {key, found, epoch};
+            if (countSets)
+                CountOne(m_SetCounters.L2Hits);
             return found->Handle;
         }
     }
 
-    auto handle = BuildSetInternal(setMeta, *plan, writes);
+    const auto buildBegin = countSets ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    auto handle = GetCachedSet(setMeta, *plan, writes);
+    if (countSets)
+    {
+        m_SetCounters.BuildNs.fetch_add(NanosecondsSince(buildBegin), std::memory_order_relaxed);
+        CountOne(m_SetCounters.CachedBuilds);
+    }
     if (!handle.IsValid())
         return {};
     std::unique_lock lock(m_PerPassCacheMutex);
@@ -346,7 +408,7 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
 #endif
     AssertPerPassLockHeld();
     // A competing worker may already have published the same contents while
-    // the device allocated our transient descriptor outside the lock.
+    // the device looked up or built our set outside the lock.
     const auto* found = FindCachedSet(key, *plan, writes);
     if (!found)
         found = &m_PerPassCache.emplace(key, CachedSet{plan, writes, handle})->second;
@@ -503,17 +565,72 @@ MaterialBinder::Resolution MaterialBinder::ResolveBindings(
     return result;
 }
 
-DescriptorSetHandle MaterialBinder::BuildSetInternal(
-    const DescriptorSetMeta& setMeta, const DescriptorBindingPlan& plan, std::span<const ResolvedBinding> writes)
+namespace
+{
+// The layout of a material set; none for a layout with update-after-bind bindings, which the binder does not build.
+std::optional<::GameEngine::Rendering::DescriptorSetLayoutDesc> MaterialSetLayout(
+    const ::GameEngine::Rendering::DescriptorSetMeta& setMeta)
 {
     using namespace ::GameEngine::Rendering;
     auto layout = MaterialBuilder::BuildSetLayout(setMeta);
     if (std::any_of(layout.bindings.begin(), layout.bindings.end(), [](const DescriptorBinding& binding) {
             return (binding.flags & kDescriptorBindingUpdateAfterBind) != 0;
         }))
+        return std::nullopt;
+    return layout;
+}
+} // namespace
+
+DescriptorSetHandle MaterialBinder::GetCachedSet(
+    const DescriptorSetMeta& setMeta, const DescriptorBindingPlan& plan, std::span<const ResolvedBinding> writes)
+{
+    using namespace ::GameEngine::Rendering;
+    const auto layout = MaterialSetLayout(setMeta);
+    if (!layout)
+        return {};
+    // The writes BuildSetInternal makes, as plain values: a slot with no valid resource is not written, and a
+    // sampler-only slot binds its sampler at element 0.
+    thread_local std::vector<DescriptorWrite> deviceWrites;
+    deviceWrites.clear();
+    for (size_t bindingIndex = 0; bindingIndex < writes.size(); ++bindingIndex)
+    {
+        const auto& slot = plan.Slots[bindingIndex];
+        const auto& write = writes[bindingIndex];
+        if (!write.Buffer.IsValid() && !write.Texture.IsValid() && !write.Sampler.IsValid())
+            continue;
+        DescriptorWrite& out = deviceWrites.emplace_back();
+        out.Binding = slot.Binding;
+        out.Type = slot.Type;
+        if (write.Buffer.IsValid())
+        {
+            out.Buffer = write.Buffer;
+            out.Offset = write.Offset;
+            out.Range = write.Range;
+        }
+        else if (write.Texture.IsValid())
+        {
+            out.ArrayElement = write.ArrayIndex;
+            out.Texture = write.Texture;
+            out.Sampler = write.Sampler;
+        }
+        else
+        {
+            out.Type = DescriptorType::Sampler;
+            out.Sampler = write.Sampler;
+        }
+    }
+    return m_Device.GetOrCreateDescriptorSet(*layout, deviceWrites, "MaterialBinder.Set");
+}
+
+DescriptorSetHandle MaterialBinder::BuildSetInternal(
+    const DescriptorSetMeta& setMeta, const DescriptorBindingPlan& plan, std::span<const ResolvedBinding> writes)
+{
+    using namespace ::GameEngine::Rendering;
+    auto layout = MaterialSetLayout(setMeta);
+    if (!layout)
         return {};
     DescriptorSetDesc desc{};
-    desc.layout = std::move(layout);
+    desc.layout = std::move(*layout);
     desc.transient = true;
     desc.debugName = "MaterialBinder.Set";
     const auto handle = m_Device.CreateDescriptorSet(desc);
@@ -587,6 +704,21 @@ PreparedDrawBindings MaterialBinder::PrepareMaterialForDraw(
 {
     if (!pipeline.IsValid())
         return {};
+    if (!m_CountSets.load(std::memory_order_relaxed))
+        return PrepareMaterialSets(pass, material, pipeline, servedMeta, draw, pipelineSetCount, pipelineSetLayouts);
+    const auto prepareBegin = std::chrono::steady_clock::now();
+    PreparedDrawBindings prepared =
+        PrepareMaterialSets(pass, material, pipeline, servedMeta, draw, pipelineSetCount, pipelineSetLayouts);
+    m_SetCounters.PrepareDrawNs.fetch_add(NanosecondsSince(prepareBegin), std::memory_order_relaxed);
+    CountOne(m_SetCounters.PrepareDrawCalls);
+    return prepared;
+}
+
+PreparedDrawBindings MaterialBinder::PrepareMaterialSets(
+    const PassBindingContext& pass, const Material& material, Rendering::PipelineHandle pipeline,
+    const Rendering::ShaderMeta* servedMeta, const DrawBindings& draw, uint32_t pipelineSetCount,
+    std::span<const Rendering::DescriptorSetLayoutId> pipelineSetLayouts)
+{
     auto prepared = MakePreparedDraw(pipeline, pipelineSetLayouts);
     const auto* meta = servedMeta ? servedMeta : material.GetShaderMeta().get();
     if (meta)
