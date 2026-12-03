@@ -415,7 +415,7 @@ public:
 private:
     void CreateTagsSettingsContent();
     void AppendComponentTagSettings(UIElement& container);
-    void ConfirmComponentTagRename(std::string from, std::string to);
+    void ConfirmComponentTagNameEdit(std::string from, std::string to);
     InlineRenameSession m_ComponentTagRename;
     void CreateScriptSettingsContent();
     void CreateShortcutsSettingsContent();

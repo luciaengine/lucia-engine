@@ -115,6 +115,15 @@ TEST_F(RenderSortingEditorTests, TagAppearancePersistsByProjectAndResetPreserves
     ASSERT_TRUE(settings.Load());
     EXPECT_EQ(settings.Json()["tags"][0]["color"], "#0000FF");
     EXPECT_EQ(settings.Json()["unrelated"], "keep");
+    ASSERT_TRUE(GameplayTagStyles::Save("Test.New", {.Color = {}, .Icon = {}, .IsDefined = true}));
+    engine.SetWorkspaceRoot(second);
+    EXPECT_FALSE(GameplayTagStyles::All().contains("Test.New"));
+    engine.SetWorkspaceRoot(first);
+    ASSERT_TRUE(GameplayTagStyles::All().contains("Test.New"));
+    EXPECT_TRUE(GameplayTagStyles::All().at("Test.New").IsDefined);
+    ASSERT_TRUE(GameplayTagStyles::ChangeName("Test.New", {}));
+    EXPECT_FALSE(GameplayTagStyles::All().contains("Test.New"));
+
 }
 
 TEST_F(RenderSortingEditorTests, ProjectTagRenameUpdatesExactTagsAndPrefabOverrides)
@@ -138,6 +147,14 @@ TEST_F(RenderSortingEditorTests, ProjectTagRenameUpdatesExactTagsAndPrefabOverri
     EXPECT_FALSE(ApplyComponentTagFileEdits(edits, false, error));
     ASSERT_TRUE(ApplyComponentTagFileEdits(edits, true, error)) << error;
     ASSERT_TRUE(ApplyComponentTagFileEdits(edits, false, error)) << error;
+
+    edits.clear();
+    ASSERT_TRUE(PlanComponentTagFileEdits(ProjectRoot, "State.Ready", {}, edits, error)) << error;
+    ASSERT_EQ(edits.size(), 2u);
+    EXPECT_NE(edits[0].After.find("Team.Blue State.Idle.Child"), std::string::npos);
+    EXPECT_NE(edits[1].After.find("child/GameplayTags.Names = \"\""), std::string::npos);
+    ASSERT_TRUE(ApplyComponentTagFileEdits(edits, false, error)) << error;
+
 }
 
 TEST_F(RenderSortingEditorTests, MultiSelectionUndoRestoresMissingComponentAndExistingOrder)

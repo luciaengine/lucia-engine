@@ -29,6 +29,7 @@ void ReadStyles(const Editor::SettingsStore& store)
         if (!Components::GameplayTags::IsValidName(name) || !data.is_object())
             continue;
         auto& style = styles[name];
+        style.IsDefined = data.contains("defined") && data["defined"] == true;
         if (auto color = data.find("color"); color != data.end() && color->is_number_unsigned())
             style.Color = color->get<uint32_t>();
         if (auto icon = data.find("icon"); icon != data.end() && icon->is_string())
@@ -101,9 +102,11 @@ bool GameplayTagStyles::Save(const std::string& name, const GameplayTagAppearanc
     if (!store.Load())
         return false;
     const std::string key = std::string(kSettingsPrefix) + name;
-    if (appearance.Color || !appearance.Icon.IsNull())
+    if (appearance.IsDefined || appearance.Color || !appearance.Icon.IsNull())
     {
         auto data = nlohmann::json::object();
+        if (appearance.IsDefined)
+            data["defined"] = true;
         if (appearance.Color)
             data["color"] = *appearance.Color;
         if (!appearance.Icon.IsNull())
@@ -119,7 +122,7 @@ bool GameplayTagStyles::Save(const std::string& name, const GameplayTagAppearanc
     return true;
 }
 
-bool GameplayTagStyles::Rename(const std::string& from, const std::string& to)
+bool GameplayTagStyles::ChangeName(const std::string& from, const std::string& to)
 {
     All();
     auto store = Editor::OpenProjectSettings(loadedProject);
@@ -127,12 +130,15 @@ bool GameplayTagStyles::Rename(const std::string& from, const std::string& to)
         return false;
     const auto oldKey = std::string(kSettingsPrefix) + from;
     const auto newKey = std::string(kSettingsPrefix) + to;
-    if (store.Contains(newKey))
+    if (!to.empty() && store.Contains(newKey))
         return false;
     if (!store.Contains(oldKey))
         return true;
-    const auto value = store.Json().at(oldKey);
-    store.SetJson(newKey, value);
+    if (!to.empty())
+    {
+        const auto value = store.Json().at(oldKey);
+        store.SetJson(newKey, value);
+    }
     store.Remove(oldKey);
     if (!store.Save())
         return false;

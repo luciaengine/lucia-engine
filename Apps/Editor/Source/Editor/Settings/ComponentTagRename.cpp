@@ -79,7 +79,7 @@ bool Rewrite(std::string_view input, std::string_view from, std::string_view to,
                     return false;
                 if (tags.Contains(from, true))
                 {
-                    if (!RenameComponentTag(tags, from, to))
+                    if (!EditComponentTagName(tags, from, to))
                         return false;
                     const auto offset = static_cast<size_t>(value.data() - line.data());
                     output.append(line.substr(0, offset));
@@ -100,8 +100,11 @@ bool Rewrite(std::string_view input, std::string_view from, std::string_view to,
 }
 }
 
-bool RenameComponentTag(Components::GameplayTags& tags, std::string_view from, std::string_view to)
+bool EditComponentTagName(Components::GameplayTags& tags, std::string_view from, std::string_view to)
 {
+    if (to.empty())
+        return tags.Remove(from);
+
     Components::GameplayTags result{};
     for (auto name : Split(FixedStringView(tags.Names), ' '))
         if (!result.TryAdd(name == from ? to : name))
@@ -124,8 +127,9 @@ bool PlanComponentTagFileEdits(const std::filesystem::path& root, std::string_vi
         ComponentTagFileEdit edit{.Path = it->path(), .Before = {}, .After = {}};
         if (!Read(edit.Path, edit.Before) || !Rewrite(edit.Before, from, to, edit.After))
         {
-            error = "Cannot rename the tag in " + edit.Path.filename().string() +
-                    ". Check whether the new name is taken or the saved tags are invalid or too long.";
+            error = "Could not update tags in " + edit.Path.filename().string() + ".";
+            if (!to.empty())
+                error += " Check whether the new name is taken or the saved tags are invalid or too long.";
             return false;
         }
         if (edit.Before != edit.After)
@@ -144,7 +148,7 @@ bool ApplyComponentTagFileEdits(const std::vector<ComponentTagFileEdit>& edits, 
         std::string current;
         if (!Read(edit.Path, current) || current != (reverse ? edit.After : edit.Before))
         {
-            error = edit.Path.filename().string() + " changed. Start the rename again to refresh the preview.";
+            error = edit.Path.filename().string() + " changed. Try the action again to refresh the preview.";
             return false;
         }
     }
