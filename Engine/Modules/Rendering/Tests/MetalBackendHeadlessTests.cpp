@@ -4162,6 +4162,134 @@ TEST(MetalSpirvPipeline, ComputeWritesStorageBuffer)
     ExpectComputeWritesStorageBuffer();
 }
 
+// A barrier orders all earlier work in its source stages, as a Vulkan pipeline barrier does, not
+// only the resource it names: the second dispatch overwrites a buffer that the first dispatch reads
+// late, and the only barrier between them names a buffer that only the second dispatch uses.
+TEST(MetalSpirvPipeline, BarrierOrdersEarlierDispatchesOfUnnamedResources)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+    {
+        GTEST_SKIP() << "Metal backend unavailable";
+    }
+
+    static const char* kReadLate = R"(
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) buffer Source { uint values[]; } uSource;
+layout(set = 0, binding = 1, std430) buffer Out { uint values[]; } uOut;
+void main()
+{
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= uOut.values.length())
+        return;
+    uint spin = index;
+    for (uint step = 0u; step < 4096u; ++step)
+        spin = spin * 1664525u + 1013904223u;
+    uOut.values[index] = uSource.values[index] + (spin == 0xFFFFFFFFu ? 1u : 0u);
+}
+)";
+    static const char* kOverwrite = R"(
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) buffer Source { uint values[]; } uSource;
+layout(set = 0, binding = 1, std430) buffer Marker { uint values[]; } uMarker;
+void main()
+{
+    if (gl_GlobalInvocationID.x < uSource.values.length())
+    {
+        uSource.values[gl_GlobalInvocationID.x] = 999u;
+        uMarker.values[gl_GlobalInvocationID.x] = 1u;
+    }
+}
+)";
+    const std::vector<uint8_t> readLateSpv = CompileGlsl(kReadLate, shaderc_compute_shader, "read_late.comp");
+    const std::vector<uint8_t> overwriteSpv = CompileGlsl(kOverwrite, shaderc_compute_shader, "overwrite.comp");
+    ASSERT_FALSE(readLateSpv.empty());
+    ASSERT_FALSE(overwriteSpv.empty());
+
+    constexpr uint32_t kCount = 1u << 16;
+    constexpr uint32_t kGroupSize = 64;
+    constexpr uint32_t kSourceValue = 7;
+    BufferDesc bufferDesc{};
+    bufferDesc.size = kCount * sizeof(uint32_t);
+    bufferDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+    const BufferHandle source = device->CreateBuffer(bufferDesc);
+    const BufferHandle out = device->CreateBuffer(bufferDesc);
+    const BufferHandle marker = device->CreateBuffer(bufferDesc);
+    ASSERT_TRUE(source.IsValid() && out.IsValid() && marker.IsValid());
+
+    DescriptorSetLayoutDesc readLayout{};
+    DescriptorSetLayoutDesc overwriteLayout{};
+    for (uint32_t binding = 0; binding < 2; ++binding)
+    {
+        DescriptorBinding storage{};
+        storage.binding = binding;
+        storage.type = DescriptorType::StorageBuffer;
+        storage.shaderStages = kShaderStageCompute;
+        readLayout.bindings.push_back(storage);
+        overwriteLayout.bindings.push_back(storage);
+    }
+    PipelineDesc readDesc{};
+    readDesc.type = PipelineType::Compute;
+    readDesc.computeShader = readLateSpv;
+    readDesc.descriptorSetLayouts = {readLayout};
+    readDesc.debugName = "MetalBarrierReadLate";
+    PipelineDesc overwriteDesc{};
+    overwriteDesc.type = PipelineType::Compute;
+    overwriteDesc.computeShader = overwriteSpv;
+    overwriteDesc.descriptorSetLayouts = {overwriteLayout};
+    overwriteDesc.debugName = "MetalBarrierOverwrite";
+    const PipelineHandle readPipeline = device->CreatePipeline(readDesc);
+    const PipelineHandle overwritePipeline = device->CreatePipeline(overwriteDesc);
+    ASSERT_TRUE(readPipeline.IsValid() && overwritePipeline.IsValid());
+
+    DescriptorSetDesc readSetDesc{};
+    readSetDesc.layout = readLayout;
+    const DescriptorSetHandle readSet = device->CreateDescriptorSet(readSetDesc);
+    DescriptorSetDesc overwriteSetDesc{};
+    overwriteSetDesc.layout = overwriteLayout;
+    const DescriptorSetHandle overwriteSet = device->CreateDescriptorSet(overwriteSetDesc);
+    ASSERT_TRUE(readSet.IsValid() && overwriteSet.IsValid());
+    device->UpdateStorageBufferBinding(readSet, 0, source, 0, bufferDesc.size);
+    device->UpdateStorageBufferBinding(readSet, 1, out, 0, bufferDesc.size);
+    device->UpdateStorageBufferBinding(overwriteSet, 0, source, 0, bufferDesc.size);
+    device->UpdateStorageBufferBinding(overwriteSet, 1, marker, 0, bufferDesc.size);
+
+    auto cl = device->CreateCommandList(IDevice::QueueType::Graphics);
+    cl->Begin();
+    cl->FillBuffer(source, 0, bufferDesc.size, kSourceValue);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(source, ResourceState::CopyDest, ResourceState::UnorderedAccess));
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(out, ResourceState::Undefined, ResourceState::UnorderedAccess));
+    cl->SetPipeline(readPipeline);
+    cl->BindDescriptorSet(0, readSet, readPipeline);
+    cl->Dispatch(kCount / kGroupSize, 1, 1);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(marker, ResourceState::ShaderResource, ResourceState::UnorderedAccess));
+    cl->SetPipeline(overwritePipeline);
+    cl->BindDescriptorSet(0, overwriteSet, overwritePipeline);
+    cl->Dispatch(kCount / kGroupSize, 1, 1);
+    cl->End();
+    device->ExecuteCommandLists({cl.get()});
+    device->WaitForIdle();
+
+    const uint32_t* mapped = static_cast<const uint32_t*>(device->MapBuffer(out));
+    ASSERT_NE(mapped, nullptr);
+    uint32_t overwrittenFirst = 0;
+    for (uint32_t i = 0; i < kCount; ++i)
+    {
+        if (mapped[i] != kSourceValue)
+            ++overwrittenFirst;
+    }
+    EXPECT_EQ(overwrittenFirst, 0u) << "the overwrite ran before the earlier dispatch read the buffer";
+
+    device->DestroyDescriptorSet(readSet);
+    device->DestroyDescriptorSet(overwriteSet);
+    device->DestroyBuffer(source);
+    device->DestroyBuffer(out);
+    device->DestroyBuffer(marker);
+    device->Shutdown();
+}
+
 TEST(MetalSpirvPipeline, CompatibilityDirectBindingsWriteStorageBufferAndReadItsLength)
 {
     ScopedMetalCompatibility compatibility;

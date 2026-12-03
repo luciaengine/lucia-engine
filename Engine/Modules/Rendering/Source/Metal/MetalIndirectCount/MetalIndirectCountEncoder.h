@@ -17,6 +17,7 @@ namespace Rendering
 {
 
 class MetalDevice;
+class Metal4EncoderFences;
 struct MetalBuffer;
 
 // DrawIndexedIndirectCount for one Metal command list. Metal has no draw with
@@ -96,12 +97,13 @@ class MetalIndirectCountEncoder
     // hands the arena to the command buffer's completion.
     void FinishCommandBuffer(MTL::CommandBuffer* commandBuffer);
 
-    // The Metal 4 command path. A Metal 4 encoder tracks no hazards, so the
-    // translation waits for all earlier dispatch and blit work on the queue,
-    // and for `producerStages`: the stages of the barriers that the render pass
-    // waits for. The completion handler that returns the arena goes to
-    // `completionHandlers`, which run once the recording completes.
-    void PrepareRenderPass(MTL4::CommandBuffer* commandBuffer, MTL::Stages producerStages);
+    // The Metal 4 command path. A Metal 4 encoder tracks no hazards: `fences`
+    // orders the translation after the encoders that wrote the pass's draw
+    // records and counts, and the translation also waits for `queueStages`, the
+    // stages of the queue barriers that the render pass waits for. The
+    // completion handler that returns the arena goes to `completionHandlers`,
+    // which run once the recording completes.
+    void PrepareRenderPass(MTL4::CommandBuffer* commandBuffer, Metal4EncoderFences& fences, MTL::Stages queueStages);
     bool EncodeDraw(MTL4::RenderCommandEncoder* encoder, const Draw& draw);
     void EndRenderEncoder(MTL4::RenderCommandEncoder* encoder);
     void FinishCommandBuffer(std::vector<std::function<void()>>& completionHandlers);
@@ -115,7 +117,7 @@ class MetalIndirectCountEncoder
     };
 
     void EncodeTranslation(MTL::CommandBuffer* commandBuffer, MTL::Fence* producerFence);
-    void EncodeTranslation(MTL4::CommandBuffer* commandBuffer, MTL::Stages producerStages);
+    void EncodeTranslation(MTL4::CommandBuffer* commandBuffer, Metal4EncoderFences& fences, MTL::Stages queueStages);
     // Takes the arena and writes an empty translation. Returns the translate
     // pipeline, or null when no translation can be encoded.
     MTL::ComputePipelineState* BeginTranslation();

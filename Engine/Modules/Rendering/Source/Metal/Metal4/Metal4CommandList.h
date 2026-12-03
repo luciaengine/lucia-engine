@@ -198,6 +198,9 @@ class Metal4CommandList : public CommandList
     // Stages of earlier work that the next command waits for, and the stages it holds back.
     MTL::Stages m_PendingBarrierAfter = 0;
     MTL::Stages m_PendingBarrierBefore = 0;
+    // Stages of the fenced barriers since the last command of the open compute encoder.
+    MTL::Stages m_PendingEncoderBarrierAfter = 0;
+    MTL::Stages m_PendingEncoderBarrierBefore = 0;
 
     MetalPassTargets m_PassTargets;
     std::string m_CurrentDebugEventName;
