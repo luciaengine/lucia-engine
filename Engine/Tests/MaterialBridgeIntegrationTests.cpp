@@ -1296,6 +1296,41 @@ TEST_F(MaterialPipelineCompilationTest, AnUnregisteredDocumentShowsItsRefusal)
     EXPECT_TRUE(CompilesParallax(*marching));
 }
 
+TEST_F(MaterialPipelineCompilationTest, CreatingAndRemovingProjectLightFunctionsUpdatesRegisteredMaterial)
+{
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("ge_project_light_edit"));
+    const auto library = root.Path() / "Shaders" / "LightFunctions.glsl";
+    std::filesystem::create_directories(library.parent_path());
+    MaterialBuildContext context{};
+    context.AdapterShaderDir = m_shaderDir;
+    context.IncludeDirs = {m_shaderDir};
+    context.CacheRoot = root.Path() / "Cache";
+    context.ProjectRoots = {root.Path()};
+    m_rs->Materials().SetMaterialBuildContext(context);
+    Material* material = RegisterOn("ProjectLightReceiver", "");
+    ASSERT_NE(material, nullptr);
+    const auto ordinary = material->GetGraphicsPipelineId();
+    ASSERT_TRUE(ordinary.IsValid());
+
+    AssetEventDispatcher dispatcher;
+    m_rs->Materials().InstallReloadInvalidator(dispatcher);
+    const GUID guid = GUID::Generate();
+    std::ofstream(library) << "vec3 EvaluateLightFunction(uint id, uint type, vec2 uv, vec3 p, float t)"
+                              "{ return vec3(0.5); }\n";
+    dispatcher.DispatchEvent(AssetEvents::AssetCreated(guid, AssetType::Shader, library.string()));
+    m_rs->Materials().DrainPendingShaderSourceEdits();
+    const auto projected = material->GetGraphicsPipelineId();
+    EXPECT_TRUE(projected.IsValid());
+    EXPECT_NE(projected.Value, ordinary.Value);
+
+    std::filesystem::remove(library);
+    dispatcher.DispatchEvent(AssetEvents::AssetDestroyed(guid, AssetType::Shader, library.string()));
+    m_rs->Materials().DrainPendingShaderSourceEdits();
+    EXPECT_EQ(material->GetGraphicsPipelineId().Value, ordinary.Value);
+    m_rs->Shutdown();
+    m_rs.reset();
+}
+
 // A surface .glsl edit must reach the registered materials that use it:
 // NotifyShaderSourceEdited + the BeginFrame drain invalidate the in-memory
 // shader cache entries for that file and recompile the referencing pipelines.

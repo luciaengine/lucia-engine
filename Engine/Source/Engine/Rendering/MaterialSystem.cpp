@@ -627,8 +627,8 @@ void MaterialSystem::InstallReloadInvalidator(AssetEventDispatcher& dispatcher)
     // descs, and the in-memory ShaderCompilationCache kept serving the old
     // SPIR-V (the walk evidence behind the 2026-07-25 authoring-loop fix).
     m_ShaderSourceInvalidator = AssetReloadInvalidator(
-        dispatcher, AssetType::Shader,
-        [this](const GUID& guid)
+        dispatcher, AssetType::Shader, AssetReloadInvalidator::EventSet::ContentEvents,
+        [this](const AssetEvent& event)
         {
             // Here on the watcher thread, before the frame's drain: a prewarm job
             // or a shader-program reload that runs in between must already read the
@@ -637,9 +637,13 @@ void MaterialSystem::InstallReloadInvalidator(AssetEventDispatcher& dispatcher)
             // deleted file's GUID no longer names a path.
             Rendering::NotifyShaderSourcesChanged();
             std::lock_guard<std::mutex> lk(m_PendingShaderEditsMutex);
-            m_PendingShaderEditGuids.push_back(guid);
-        },
-        AssetReloadInvalidator::EventSet::ContentEvents);
+            if (!event.AssetPath.empty())
+                m_PendingShaderEditPaths.emplace_back(event.AssetPath);
+            else
+                m_PendingShaderEditGuids.push_back(event.AssetGuid);
+            m_PendingShaderEditGuids.insert(m_PendingShaderEditGuids.end(),
+                event.RedirectSources.begin(), event.RedirectSources.end());
+        });
 }
 
 void MaterialSystem::NotifyShaderSourceEdited(const std::filesystem::path& sourcePath)
