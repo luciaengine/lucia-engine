@@ -122,6 +122,8 @@ class FsrView final : public ITemporalUpscaler
     }
     const TemporalUpscalerDesc& GetDesc() const override { return m_Desc; }
 
+    bool RequiresPreparedDepth() const override { return true; }
+
     bool Encode(CommandList& cmd, const TemporalUpscalerFrame& frame) override
     {
         auto context = m_Context.lock();

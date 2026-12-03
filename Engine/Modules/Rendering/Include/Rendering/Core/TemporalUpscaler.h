@@ -64,6 +64,9 @@ class ITemporalUpscaler
 
     virtual const TemporalUpscalerDesc& GetDesc() const = 0;
 
+    /// Requires depth in an ordinary sampled R32_FLOAT texture, independent of the scene depth layout.
+    virtual bool RequiresPreparedDepth() const { return false; }
+
     /// Records the upscale of @p frame into @p cmd, in the order of the commands around it. The
     /// textures must have the usages the device requires for an upscaler (TextureUsage::RenderTarget
     /// on the output). Returns false if this frame's output is unavailable.

@@ -94,6 +94,7 @@ class DeviceTemporalUpscale
         Rendering::RenderGraph::RGTexture Color;
         Rendering::RenderGraph::RGTexture Motion;
         Rendering::RenderGraph::RGTexture Exposure; // 1x1
+        Rendering::RenderGraph::RGTexture Depth;
     };
 
     bool EnsureLoaded(Rendering::IDevice* device);
@@ -108,6 +109,9 @@ class DeviceTemporalUpscale
     Rendering::ComputePipelineId m_PreparePipelineId{};
     std::unique_ptr<Rendering::ShaderMeta> m_PrepareMeta;
     Rendering::DescriptorSetLayoutDesc m_PrepareSet0Layout{};
+    Rendering::ComputePipelineId m_PrepareDepthPipelineId{};
+    std::unique_ptr<Rendering::ShaderMeta> m_PrepareDepthMeta;
+    Rendering::DescriptorSetLayoutDesc m_PrepareDepthSet0Layout{};
     Rendering::ComputePipelineId m_RestorePipelineId{};
     std::unique_ptr<Rendering::ShaderMeta> m_RestoreMeta;
     Rendering::DescriptorSetLayoutDesc m_RestoreSet0Layout{};
