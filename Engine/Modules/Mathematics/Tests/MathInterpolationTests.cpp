@@ -313,3 +313,14 @@ TEST(MathInterpolation, SubdivisionWithNoSegmentsLeavesTheDestinationIntact)
     EXPECT_NO_THROW(SubdivideCubicBezier({}, {}, {}, {}, points, -10));
     EXPECT_EQ(points.size(), 1u);
 }
+
+TEST(MathInterpolation, RemappingPreservesSmallValuesAcrossWideInputRanges)
+{
+    constexpr float kMax = std::numeric_limits<float>::max();
+    constexpr float kIdentity = Remap(kMax, 0, kMax, 0, 1);
+    EXPECT_EQ(kIdentity, 1);
+    EXPECT_EQ(Remap(kMax, 0, kMax, 0, -1), -1);
+    EXPECT_EQ(Remap(0, kMax, 0, kMax, 1), 1);
+    EXPECT_EQ(Remap(-kMax, kMax, kMax, -kMax, 1), -1);
+    EXPECT_EQ(Remap(kMax, 1, kMax, 0, 2), 1);
+}

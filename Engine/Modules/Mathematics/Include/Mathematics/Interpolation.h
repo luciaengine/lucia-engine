@@ -73,8 +73,29 @@ inline float Wrap(float value, float period)
 
 constexpr float Remap(float inMin, float inMax, float outMin, float outMax, float v)
 {
-    const double t = inMin != inMax ? InterpolationDetail::Fraction(inMin, inMax, v) : 0.0;
-    return InterpolationDetail::Blend(outMin, outMax, t);
+    if (inMin == inMax || v == inMin)
+        return outMin;
+    if (v == inMax)
+        return outMax;
+
+    const double inputSpan = static_cast<double>(inMax) - inMin;
+    const double outputSpan = static_cast<double>(outMax) - outMin;
+    const double fromStart = static_cast<double>(v) - inMin;
+    const double fromEnd = static_cast<double>(v) - inMax;
+
+    // Use the nearest of the two endpoints and zero as the affine origin.
+    // Subtracting a distant origin can erase the entire input before scaling.
+    // std::abs(double) becomes constexpr in C++23.
+    const auto magnitude = [](double x) { return x < 0.0 ? -x : x; };
+    if (magnitude(v) < std::min(magnitude(fromStart), magnitude(fromEnd)))
+    {
+        // Products of two float endpoints are exact in double.
+        const double interceptNumerator = static_cast<double>(inMax) * outMin - static_cast<double>(inMin) * outMax;
+        return static_cast<float>((interceptNumerator + v * outputSpan) / inputSpan);
+    }
+    if (magnitude(fromEnd) < magnitude(fromStart))
+        return static_cast<float>(outMax + fromEnd * outputSpan / inputSpan);
+    return static_cast<float>(outMin + fromStart * outputSpan / inputSpan);
 }
 
 // Interpolates two 0xAARRGGBB colours in PREMULTIPLIED alpha, as css-color-4
