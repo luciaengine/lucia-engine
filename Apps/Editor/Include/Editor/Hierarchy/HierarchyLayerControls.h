@@ -46,7 +46,7 @@ class HierarchyLayerControls
     /// layers, a RenderSorting edit, another world or a world reset; for the render layer picker a layer rename.
     bool NeedsRefresh(ECS::World& world);
     /// Updates changed tag labels on currently bound rows of the virtualized tree.
-    void RefreshBoundTags(ECS::World& world, const TreeView& tree);
+    void RefreshBoundTags(ECS::World& world, const TreeView& tree, float panelWidth);
 
   private:
     ECS::ChangeGate m_SortingChanges;
@@ -60,6 +60,7 @@ class HierarchyLayerControls
     bool m_ShowRenderLayer = false;
     bool m_ShowSortingLayer = false;
     bool m_ShowTags = false;
+    float m_TagPanelWidth = 0.0f;
     ECS::ChangeGate m_TagChanges;
     std::size_t m_TagStructureVersion = 0;
     std::vector<std::uint64_t> m_BoundIds;

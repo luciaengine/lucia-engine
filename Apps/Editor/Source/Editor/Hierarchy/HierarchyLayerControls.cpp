@@ -163,7 +163,7 @@ void SetClass(UIElement& element, const char* name, bool enabled)
         element.RemoveClass(name);
 }
 
-void PresentTags(UIElement& row, const Components::GameplayTags* tags)
+void PresentTags(UIElement& row, const Components::GameplayTags* tags, float panelWidth)
 {
     const auto names = tags ? FixedStringView(tags->Names) : std::string_view{};
     auto* group = FindPicker<UIElement>(row, kTagClass);
@@ -174,19 +174,42 @@ void PresentTags(UIElement& row, const Components::GameplayTags* tags)
         group = child.get();
         row.AddChild(std::move(child));
     }
-    if (!group || group->GetTooltip() == names)
+    if (!group)
         return;
 
+    const bool compact = panelWidth < kNarrowPanelPx;
+    // Leave room for indentation, the entity name, the eye and the lock.
+    const auto tagCount = names.empty() ? 0 : 1 + std::count(names.begin(), names.end(), ' ');
+    const float tagSpace = std::min(panelWidth * 0.48f, panelWidth - 128.0f);
+    const bool numbered = compact && tagSpace >= tagCount * 38.0f;
+    if (group->GetTooltip() == names && group->HasClass("compact") == compact &&
+        group->HasClass("numbered") == numbered)
+        return;
+
+    SetClass(*group, "compact", compact);
+    SetClass(*group, "numbered", numbered);
     group->SetTooltip(std::string(names));
     group->RemoveAllChildren();
+    int ordinal = 0;
     for (auto name : Split(names, ' '))
     {
         if (name.empty())
             continue;
         auto pill = std::make_unique<Label>();
         pill->AddClass("gameplay-tag-pill");
-        pill->SetText(std::string(name));
-        pill->SetTooltip(pill->GetText());
+        ++ordinal;
+        if (compact)
+        {
+            pill->AddClass("hierarchy-tag-glyph");
+            if (numbered)
+            {
+                pill->AddClass("hierarchy-tag-number");
+                pill->SetText(std::to_string(ordinal));
+            }
+        }
+        else
+            pill->SetText(std::string(name));
+        pill->SetTooltip(std::string(name));
         group->AddChild(std::move(pill));
     }
     SetClass(row, "has-gameplay-tags", !names.empty());
@@ -211,7 +234,7 @@ void HierarchyLayerControls::Present(ECS::World& world, ECS::EntityHandle entity
                                      EditorChangeNotifications* notifications)
 {
     if (m_ShowTags || row.HasClass("has-gameplay-tags"))
-        PresentTags(row, m_ShowTags ? world.GetComponent<Components::GameplayTags>(entity) : nullptr);
+        PresentTags(row, m_ShowTags ? world.GetComponent<Components::GameplayTags>(entity) : nullptr, panelWidth);
     const auto* renderer = world.GetComponent<Components::MeshRenderer>(entity);
     const bool showRenderLayer = m_ShowRenderLayer && renderer;
     const bool showSortingLayer = m_ShowSortingLayer && SupportsRenderSorting(world, entity);
@@ -261,7 +284,7 @@ void HierarchyLayerControls::Present(ECS::World& world, ECS::EntityHandle entity
 void HierarchyLayerControls::Hide(UIElement& row)
 {
     if (row.HasClass("has-gameplay-tags"))
-        PresentTags(row, nullptr);
+        PresentTags(row, nullptr, 0.0f);
     row.RemoveClass("has-render-layer");
     row.RemoveClass("has-sorting-layer");
     row.RemoveClass("render-layer-narrow");
@@ -319,13 +342,13 @@ bool HierarchyLayerControls::NeedsRefresh(ECS::World& world)
     return (changed && m_ShowSortingLayer) || (namesChanged && m_ShowRenderLayer);
 }
 
-void HierarchyLayerControls::RefreshBoundTags(ECS::World& world, const TreeView& tree)
+void HierarchyLayerControls::RefreshBoundTags(ECS::World& world, const TreeView& tree, float panelWidth)
 {
     if (!m_ShowTags)
         return;
     const auto structure = world.GetStructureVersionIgnoringEntityActivity();
     const auto version = world.GetGlobalSystemVersion();
-    bool changed = m_TagStructureVersion != structure || m_World != &world ||
+    bool changed = m_TagPanelWidth != panelWidth || m_TagStructureVersion != structure || m_World != &world ||
                    m_ResetGeneration != world.GetLifecycleResetGeneration();
     if (!changed && version != m_TagChanges.LastRunVersion)
     {
@@ -333,6 +356,7 @@ void HierarchyLayerControls::RefreshBoundTags(ECS::World& world, const TreeView&
         query.IncludeDisabled().Changed<Components::GameplayTags>(m_TagChanges).BatchEach(
             [&changed](const Components::GameplayTags*, std::size_t) { changed = true; });
     }
+    m_TagPanelWidth = panelWidth;
     m_TagStructureVersion = structure;
     m_TagChanges.LastRunVersion = version;
     if (!changed)
@@ -345,7 +369,7 @@ void HierarchyLayerControls::RefreshBoundTags(ECS::World& world, const TreeView&
         // An entity row ID is its packed ECS handle.
         const ECS::EntityHandle entity(static_cast<uint32>(id));
         if (auto* row = tree.FindBoundRow(id); row && world.IsValid(entity))
-            PresentTags(*row, world.GetComponent<Components::GameplayTags>(entity));
+            PresentTags(*row, world.GetComponent<Components::GameplayTags>(entity), panelWidth);
     }
 }
 

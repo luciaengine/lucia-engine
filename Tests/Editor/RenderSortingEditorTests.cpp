@@ -165,7 +165,7 @@ TEST_F(RenderSortingEditorTests, HierarchyTagsFollowTheDisplayToggleAndComponent
     UIElement row;
     HierarchyLayerControls controls;
     const auto bind = [&] {
-        controls.Present(World, entity, row, 350.0f, {}, &Undo, nullptr);
+        controls.Present(World, entity, row, 500.0f, {}, &Undo, nullptr);
         std::vector<std::string> names;
         if (auto* group = FindChildWithClass<UIElement>(row, "hierarchy-gameplay-tags"))
             for (const auto& child : group->GetChildren())
@@ -185,6 +185,22 @@ TEST_F(RenderSortingEditorTests, HierarchyTagsFollowTheDisplayToggleAndComponent
     EXPECT_FALSE(controls.NeedsRefresh(World));
     World.AddComponentImmediate(entity, Components::GameplayTags{"State.Stunned Damage.Ice"});
     EXPECT_FALSE(controls.NeedsRefresh(World));
+    EXPECT_EQ(bind(), (std::vector<std::string>{"State.Stunned", "Damage.Ice"}));
+    for (const float width : {300.0f, 160.0f})
+    {
+        controls.Present(World, entity, row, width, {}, &Undo, nullptr);
+        auto* group = FindChildWithClass<UIElement>(row, "hierarchy-gameplay-tags");
+        ASSERT_NE(group, nullptr);
+        ASSERT_EQ(group->GetChildren().size(), 2u);
+        for (size_t i = 0; i < 2; ++i)
+        {
+            auto* pill = dynamic_cast<Label*>(group->GetChildren()[i].get());
+            ASSERT_NE(pill, nullptr);
+            EXPECT_TRUE(pill->HasClass("hierarchy-tag-glyph"));
+            EXPECT_EQ(pill->GetText(), width == 300.0f ? std::to_string(i + 1) : "");
+            EXPECT_EQ(pill->GetTooltip(), i == 0 ? "State.Stunned" : "Damage.Ice");
+        }
+    }
     EXPECT_EQ(bind(), (std::vector<std::string>{"State.Stunned", "Damage.Ice"}));
     World.RemoveComponentImmediate<Components::GameplayTags>(entity);
     EXPECT_FALSE(controls.NeedsRefresh(World));
