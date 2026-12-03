@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "Rendering/Materials/MaterialParameterCollection.h"
 #include "AssetCore/Asset.h"          // SharedPtr<Asset> in PendingGpuUpload
 #include "AssetCore/AssetRegistry.h" // AssetReference
 #include "Types/FlatMap.h"
@@ -289,8 +290,9 @@ struct alignas(16) ForwardLightUBO
     float uSecondaryDirs[kMaxSecondaryDirectionals][4];   // xyz=light->surface direction
     float uSecondaryColors[kMaxSecondaryDirectionals][4]; // rgb=color*intensity (premultiplied)
     WeatherWindGPU WeatherWind{};
+    Rendering::MaterialCollectionUniforms CollectionOverrides{};
 };
-static_assert(sizeof(ForwardLightUBO) == 3840, "LightUBO layout drifted from the GLSL block");
+static_assert(sizeof(ForwardLightUBO) == 3840 + sizeof(Rendering::MaterialCollectionUniforms), "LightUBO layout drifted from the GLSL block");
 static_assert(offsetof(ForwardLightUBO, uLightDirWorld) == 64);
 static_assert(offsetof(ForwardLightUBO, uLightColorWorld) == 80);
 static_assert(offsetof(ForwardLightUBO, uAmbient) == 96);
@@ -1665,8 +1667,12 @@ class RenderServices
     // start of each frame by BeginWorldDrawFrame(). Called by RenderExtractionSystem
     // for ECS worlds and directly by isolated renderers (e.g. thumbnails).
     void SubmitLight(uint64 worldId, const ExtractedLight& light);
+    void SetWorldMaterialCollectionValues(uint64 worldId, const Rendering::MaterialCollectionUniforms& values)
+    {
+        m_WorldMaterialCollectionValues.InsertOrAssign(worldId, values);
+    }
     void SetWorldWeatherWind(uint64 worldId, const WeatherWindGPU& wind) { m_WorldWeatherWind.InsertOrAssign(worldId, wind); }
-    void PackViewWeather(Rendering::ViewId viewId, uint64 worldId, ForwardLightUBO& ubo) const;
+    void PackViewMaterialGlobals(Rendering::ViewId viewId, uint64 worldId, ForwardLightUBO& ubo) const;
 
     // Sort a world's submitted lights strongest-first (view-independent
     // contribution), deterministic tie-break by SortId. Single source of truth:
@@ -2279,6 +2285,7 @@ class RenderServices
     bool m_WarnedDrsIneffective = false;
 
     // Per-world extracted light lists (cleared at start of each frame).
+    FlatMap<uint64, Rendering::MaterialCollectionUniforms> m_WorldMaterialCollectionValues;
     FlatMap<uint64, WeatherWindGPU> m_WorldWeatherWind;
     std::unordered_map<uint64, std::vector<ExtractedLight>> m_WorldLights;
     // Worlds that already warned about carrying more directional lights than
