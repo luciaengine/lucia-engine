@@ -222,7 +222,8 @@ namespace
 MaterialCompileSpec BuildCompileSpec(const MaterialDocument& doc, MaterialAlphaMode renderedAlphaMode)
 {
     MaterialCompileSpec spec;
-    spec.surfaceShaderPath = doc.surfaceShader;
+    // The graph supplies the surface for runtime variants, including those compiled from the cached spec.
+    spec.surfaceShaderPath = doc.surfaceGraph.empty() ? doc.surfaceShader : doc.surfaceGraph;
     spec.vertexModifierPath = doc.vertexModifier;
     spec.lightingModel = doc.lightingModel;
     spec.customVertexShader = doc.customVertexShader;

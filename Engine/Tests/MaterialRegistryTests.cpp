@@ -1739,6 +1739,17 @@ TEST_F(MaterialShaderIdentityTest, DemotableMaskMatchesRegistration)
     rs.Shutdown();
 }
 
+TEST(MaterialVariantKeyDerivation, RuntimeVariantsUseTheInheritedGraphAndStaticKeywords)
+{
+    MaterialDocument doc{};
+    doc.surfaceGraph = "../Surface.glsl";
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    doc.keywords = {"WET"};
+    const auto spec = DeriveCompileSpec(doc);
+    EXPECT_EQ(spec.surfaceShaderPath, doc.surfaceGraph);
+    EXPECT_EQ(spec.userKeywords, doc.keywords);
+}
+
 TEST(MaterialVariantKeyDerivation, MaskedTransmissionKeepsItsSilhouetteCompileFlag)
 {
     MaterialDocument doc{};
