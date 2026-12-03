@@ -4,7 +4,11 @@
 #include <cassert>
 #include <cstring>
 
+#include <Metal/MTL4AccelerationStructure.hpp>
+
 #include "Logger/Logger.h"
+#include "Metal4/Metal4CommandList.h"
+#include "Metal4/Metal4Context.h"
 #include "MetalCommandList.h"
 #include "MetalDevice.h"
 
@@ -34,6 +38,16 @@ constexpr uint64_t kMinScratchBytes = 1ull << 20;
 // writes that layout on every backend, so Metal decodes it here.
 constexpr uint32_t kInstanceIndexMask = 0x00FFFFFFu;
 constexpr uint32_t kInstanceFlagShift = 24u;
+
+// Every programmable stage: the stages a ray query can run in.
+constexpr MTL::Stages kShaderStages = MTL::StageVertex | MTL::StageFragment | MTL::StageTile | MTL::StageObject |
+                                      MTL::StageMesh | MTL::StageDispatch;
+
+// Metal 4 build descriptors reference memory by GPU address range: from `offset` to the end of `buffer`.
+MTL4::BufferRange RangeOf(const MTL::Buffer* buffer, uint64_t offset)
+{
+    return MTL4::BufferRange::Make(buffer->gpuAddress() + offset, buffer->length() - offset);
+}
 
 MTL::Buffer* ResolveBuffer(MetalDevice& device, BufferHandle handle)
 {
@@ -78,6 +92,19 @@ void WriteTransposedTransform(const float (&rowMajor3x4)[12], MTL::PackedFloat4x
     }
 }
 
+// The fields that the instance layouts of both command paths share.
+template <typename Instance>
+void WriteInstanceFields(const TlasInstanceData& in, Instance& out)
+{
+    WriteTransposedTransform(in.Transform, out.transformationMatrix);
+    out.mask = in.CustomIndexAndMask >> kInstanceFlagShift;
+    // rayQueryGetIntersectionInstanceCustomIndexEXT maps to MSL's
+    // get_committed_user_instance_id(), which reads userID.
+    out.userID = in.CustomIndexAndMask & kInstanceIndexMask;
+    out.intersectionFunctionTableOffset = in.SbtOffsetAndFlags & kInstanceIndexMask;
+    out.options = ToMtlInstanceOptions(in.SbtOffsetAndFlags >> kInstanceFlagShift);
+}
+
 }  // namespace
 
 MetalAccelerationStructures::MetalAccelerationStructures(MetalDevice& device)
@@ -91,10 +118,7 @@ MetalAccelerationStructures::~MetalAccelerationStructures()
     // release is safe here (mirrors other device-owned Metal objects).
     for (PendingDestroy& pending : m_PendingDestroy)
     {
-        if (pending.As != nullptr)
-        {
-            pending.As->release();
-        }
+        ReleaseStructure(pending.As);
         if (pending.Storage.IsValid())
         {
             m_Device.DestroyBuffer(pending.Storage);
@@ -102,9 +126,9 @@ MetalAccelerationStructures::~MetalAccelerationStructures()
     }
     for (BlasSlot& slot : m_Blas)
     {
-        if (slot.Live && slot.As != nullptr)
+        if (slot.Live)
         {
-            slot.As->release();
+            ReleaseStructure(slot.As);
         }
     }
     for (TlasSlot& slot : m_TlasSlots)
@@ -113,10 +137,7 @@ MetalAccelerationStructures::~MetalAccelerationStructures()
         {
             continue;
         }
-        if (slot.As != nullptr)
-        {
-            slot.As->release();
-        }
+        ReleaseStructure(slot.As);
         if (slot.InstanceStaging.IsValid())
         {
             m_Device.DestroyBuffer(slot.InstanceStaging);
@@ -128,8 +149,8 @@ MetalAccelerationStructures::~MetalAccelerationStructures()
     }
 }
 
-MTL::PrimitiveAccelerationStructureDescriptor*
-MetalAccelerationStructures::MakeBlasDescriptor(const BlasTriangleGeometry& geometry) const
+MTL::AccelerationStructureDescriptor* MetalAccelerationStructures::MakeBlasDescriptor(
+    const BlasTriangleGeometry& geometry) const
 {
     // Metal's geometry descriptor binds MTLBuffer objects, not device
     // addresses. The engine hands out pool addresses, so resolve them back to
@@ -145,39 +166,145 @@ MetalAccelerationStructures::MakeBlasDescriptor(const BlasTriangleGeometry& geom
                            geometry.VertexAddress, geometry.IndexAddress);
         return nullptr;
     }
+    // Metal has no per-build "value added to every fetched index" (Vulkan's
+    // firstVertex / vkCmdDrawIndexed vertexOffset). Folding it into the vertex
+    // base is exactly equivalent: the fetch is base + index * stride either way.
+    const uint64_t vertexStart =
+        vertexOffset + static_cast<uint64_t>(geometry.FirstVertex) * geometry.VertexStrideBytes;
+    const uint64_t indexStart =
+        indexOffset + static_cast<uint64_t>(geometry.FirstIndex) * IndexSizeBytes(geometry.IndexKind);
+    // Position leads every interleaved core vertex (VertexAttributeFlags
+    // binding-0 contract), so the pool is read in place at full stride.
+    // Opaque-only, matching the Vulkan lane: today's casters are vertex-only
+    // with no alpha test, so no intersection function is needed.
+    // Metal's default build already prefers fast intersection; PreferFastBuild
+    // would be the opposite trade, so no usage flags is the fast-trace choice.
+    if (m_Device.UsesMetal4())
+    {
+        MTL4::AccelerationStructureTriangleGeometryDescriptor* tris =
+            MTL4::AccelerationStructureTriangleGeometryDescriptor::alloc()->init()->autorelease();
+        tris->setVertexBuffer(RangeOf(vertexBuffer, vertexStart));
+        tris->setVertexFormat(MTL::AttributeFormatFloat3);
+        tris->setVertexStride(geometry.VertexStrideBytes);
+        tris->setIndexBuffer(RangeOf(indexBuffer, indexStart));
+        tris->setIndexType(ToMtlIndexType(geometry.IndexKind));
+        tris->setTriangleCount(geometry.IndexCount / 3u);
+        tris->setOpaque(true);
+        const NS::Object* geometries[] = {tris};
+        MTL4::PrimitiveAccelerationStructureDescriptor* descriptor =
+            MTL4::PrimitiveAccelerationStructureDescriptor::alloc()->init()->autorelease();
+        descriptor->setGeometryDescriptors(NS::Array::array(geometries, 1));
+        descriptor->setUsage(MTL::AccelerationStructureUsageNone);
+        return descriptor;
+    }
 
     MTL::AccelerationStructureTriangleGeometryDescriptor* tris =
         MTL::AccelerationStructureTriangleGeometryDescriptor::descriptor();
     tris->setVertexBuffer(vertexBuffer);
-    // Metal has no per-build "value added to every fetched index" (Vulkan's
-    // firstVertex / vkCmdDrawIndexed vertexOffset). Folding it into the vertex
-    // base is exactly equivalent: the fetch is base + index * stride either way.
-    tris->setVertexBufferOffset(vertexOffset
-                                + static_cast<uint64_t>(geometry.FirstVertex) * geometry.VertexStrideBytes);
-    // Position leads every interleaved core vertex (VertexAttributeFlags
-    // binding-0 contract), so the pool is read in place at full stride.
+    tris->setVertexBufferOffset(vertexStart);
     tris->setVertexFormat(MTL::AttributeFormatFloat3);
     tris->setVertexStride(geometry.VertexStrideBytes);
     tris->setIndexBuffer(indexBuffer);
-    tris->setIndexBufferOffset(indexOffset
-                               + static_cast<uint64_t>(geometry.FirstIndex)
-                                     * IndexSizeBytes(geometry.IndexKind));
+    tris->setIndexBufferOffset(indexStart);
     tris->setIndexType(ToMtlIndexType(geometry.IndexKind));
     tris->setTriangleCount(geometry.IndexCount / 3u);
-    // Opaque-only, matching the Vulkan lane: today's casters are vertex-only
-    // with no alpha test, so no intersection function is needed.
     tris->setOpaque(true);
-
-    const MTL::AccelerationStructureGeometryDescriptor* geometries[] = {tris};
-    NS::Array* geometryArray = NS::Array::array(reinterpret_cast<const NS::Object* const*>(geometries), 1);
-
+    const NS::Object* geometries[] = {tris};
     MTL::PrimitiveAccelerationStructureDescriptor* descriptor =
         MTL::PrimitiveAccelerationStructureDescriptor::descriptor();
-    descriptor->setGeometryDescriptors(geometryArray);
-    // Metal's default build already prefers fast intersection; PreferFastBuild
-    // would be the opposite trade, so no usage flags is the fast-trace choice.
+    descriptor->setGeometryDescriptors(NS::Array::array(geometries, 1));
     descriptor->setUsage(MTL::AccelerationStructureUsageNone);
     return descriptor;
+}
+
+MTL::AccelerationStructureDescriptor* MetalAccelerationStructures::MakeTlasDescriptor(uint32_t instanceCount,
+                                                                                      MTL::Buffer* instances) const
+{
+    if (m_Device.UsesMetal4())
+    {
+        MTL4::InstanceAccelerationStructureDescriptor* descriptor =
+            MTL4::InstanceAccelerationStructureDescriptor::alloc()->init()->autorelease();
+        descriptor->setInstanceCount(instanceCount);
+        descriptor->setInstanceDescriptorType(MTL::AccelerationStructureInstanceDescriptorTypeIndirect);
+        descriptor->setInstanceDescriptorStride(InstanceRecordBytes());
+        if (instances != nullptr)
+        {
+            descriptor->setInstanceDescriptorBuffer(RangeOf(instances, 0));
+        }
+        descriptor->setUsage(MTL::AccelerationStructureUsageNone);
+        return descriptor;
+    }
+    // UserID records: shaders read the instance custom index from userID.
+    MTL::InstanceAccelerationStructureDescriptor* descriptor =
+        MTL::InstanceAccelerationStructureDescriptor::descriptor();
+    descriptor->setInstanceCount(instanceCount);
+    descriptor->setInstanceDescriptorType(MTL::AccelerationStructureInstanceDescriptorTypeUserID);
+    descriptor->setInstanceDescriptorStride(InstanceRecordBytes());
+    if (instances != nullptr)
+    {
+        descriptor->setInstanceDescriptorBuffer(instances);
+        descriptor->setInstanceDescriptorBufferOffset(0);
+    }
+    descriptor->setUsage(MTL::AccelerationStructureUsageNone);
+    return descriptor;
+}
+
+uint64_t MetalAccelerationStructures::InstanceRecordBytes() const
+{
+    return m_Device.UsesMetal4() ? sizeof(MTL::IndirectAccelerationStructureInstanceDescriptor)
+                                 : sizeof(MTL::AccelerationStructureUserIDInstanceDescriptor);
+}
+
+MTL::AccelerationStructure* MetalAccelerationStructures::NewStructure(uint64_t bytes, const char* label) const
+{
+    MTL::AccelerationStructure* as = m_Device.GetMTLDevice()->newAccelerationStructure(bytes);
+    if (as == nullptr)
+    {
+        Logger::Log::Error("MetalAccelerationStructures: {} alloc failed ({} bytes)", label, bytes);
+        return nullptr;
+    }
+    as->setLabel(NS::String::string(label, NS::UTF8StringEncoding));
+    if (Metal4Context* metal4 = m_Device.GetMetal4Context())
+    {
+        metal4->AddResident(as);
+    }
+    return as;
+}
+
+void MetalAccelerationStructures::ReleaseStructure(MTL::AccelerationStructure* as) const
+{
+    if (as == nullptr)
+    {
+        return;
+    }
+    if (Metal4Context* metal4 = m_Device.GetMetal4Context())
+    {
+        metal4->RemoveResident(as);
+    }
+    as->release();
+}
+
+void MetalAccelerationStructures::RecordBuild(CommandList& cmd, MTL::AccelerationStructure* as,
+                                              MTL::AccelerationStructureDescriptor* descriptor, MTL::Buffer* scratch,
+                                              uint64_t scratchOffset, uint64_t scratchBytes) const
+{
+    if (m_Device.UsesMetal4())
+    {
+        MTL4::ComputeCommandEncoder* encoder = static_cast<Metal4CommandList&>(cmd).EnsureComputeEncoder();
+        if (encoder != nullptr)
+        {
+            encoder->buildAccelerationStructure(as, static_cast<MTL4::AccelerationStructureDescriptor*>(descriptor),
+                                                MTL4::BufferRange::Make(scratch->gpuAddress() + scratchOffset,
+                                                                        scratchBytes));
+        }
+        return;
+    }
+    MTL::AccelerationStructureCommandEncoder* encoder =
+        static_cast<MetalCommandList&>(cmd).EnsureAccelerationStructureEncoder();
+    if (encoder != nullptr)
+    {
+        encoder->buildAccelerationStructure(as, descriptor, scratch, scratchOffset);
+    }
 }
 
 bool MetalAccelerationStructures::EnsureScratchCapacity(uint64_t bytes)
@@ -220,21 +347,18 @@ AccelerationStructureHandle MetalAccelerationStructures::CreateBlas(const BlasTr
         return {};
     }
 
-    MTL::PrimitiveAccelerationStructureDescriptor* descriptor = MakeBlasDescriptor(geometry);
+    MTL::AccelerationStructureDescriptor* descriptor = MakeBlasDescriptor(geometry);
     if (descriptor == nullptr)
     {
         return {};
     }
 
     const MTL::AccelerationStructureSizes sizes = m_Device.GetMTLDevice()->accelerationStructureSizes(descriptor);
-    MTL::AccelerationStructure* as = m_Device.GetMTLDevice()->newAccelerationStructure(sizes.accelerationStructureSize);
+    MTL::AccelerationStructure* as = NewStructure(sizes.accelerationStructureSize, "SceneAS.BLAS");
     if (as == nullptr)
     {
-        Logger::Log::Error("MetalAccelerationStructures: BLAS alloc failed ({} bytes)",
-                           static_cast<uint64_t>(sizes.accelerationStructureSize));
         return {};
     }
-    as->setLabel(NS::String::string("SceneAS.BLAS", NS::UTF8StringEncoding));
 
     BlasSlot slot{};
     slot.As           = as;
@@ -269,16 +393,19 @@ bool MetalAccelerationStructures::ReserveBlasScratch(AccelerationStructureHandle
     return true;
 }
 
-void MetalAccelerationStructures::RecordPreBuildBarrier(CommandList& /*cmd*/)
+void MetalAccelerationStructures::RecordPreBuildBarrier(CommandList& cmd)
 {
-    // Metal has no equivalent command. The hazards this call exists to close on
-    // Vulkan — build-after-build on the same structures, and scratch reuse at
-    // recurring offsets — are covered by Metal's automatic hazard tracking:
-    // every AS, and the scratch buffer, is a tracked resource, and all AS work
-    // is recorded into one command buffer on one queue. Opening the
-    // acceleration-structure encoder ends whatever encoder preceded it, which
-    // is the ordering point. MetalCommandList::Barrier takes the same position
-    // for the engine's general barriers.
+    // The Metal 3 path needs no command: every structure and the scratch buffer
+    // is a tracked resource on one queue, and opening the acceleration-structure
+    // encoder ends the encoder before it.
+    if (!m_Device.UsesMetal4())
+    {
+        return;
+    }
+    // Builds read vertices that shaders wrote, and reuse scratch and structures
+    // that earlier builds and ray queries used.
+    static_cast<Metal4CommandList&>(cmd).StageBarrier(
+        kShaderStages | MTL::StageBlit | MTL::StageAccelerationStructure, MTL::StageAccelerationStructure);
 }
 
 void MetalAccelerationStructures::RecordBlasBuild(CommandList& cmd,
@@ -299,19 +426,12 @@ void MetalAccelerationStructures::RecordBlasBuild(CommandList& cmd,
     {
         return;
     }
-    MTL::PrimitiveAccelerationStructureDescriptor* descriptor = MakeBlasDescriptor(geometry);
+    MTL::AccelerationStructureDescriptor* descriptor = MakeBlasDescriptor(geometry);
     if (descriptor == nullptr)
     {
         return;
     }
-
-    MTL::AccelerationStructureCommandEncoder* encoder =
-        static_cast<MetalCommandList&>(cmd).EnsureAccelerationStructureEncoder();
-    if (encoder == nullptr)
-    {
-        return;
-    }
-    encoder->buildAccelerationStructure(slot.As, descriptor, scratch, slot.ScratchOffset);
+    RecordBuild(cmd, slot.As, descriptor, scratch, slot.ScratchOffset, slot.BuildSize);
 }
 
 uint64_t MetalAccelerationStructures::GetBlasDeviceAddress(AccelerationStructureHandle blas) const
@@ -454,15 +574,9 @@ bool MetalAccelerationStructures::PrepareTlas(TlasSlotHandle slotHandle, uint32_
     }
 
     // Metal sizes an instance TLAS from a descriptor carrying the instance
-    // count; the instanced-structure array is only needed at build time.
-    MTL::InstanceAccelerationStructureDescriptor* descriptor =
-        MTL::InstanceAccelerationStructureDescriptor::descriptor();
-    descriptor->setInstanceCount(sizedCount);
-    descriptor->setInstanceDescriptorType(MTL::AccelerationStructureInstanceDescriptorTypeUserID);
-    descriptor->setInstanceDescriptorStride(sizeof(MTL::AccelerationStructureUserIDInstanceDescriptor));
-    descriptor->setUsage(MTL::AccelerationStructureUsageNone);
-
-    const MTL::AccelerationStructureSizes sizes = m_Device.GetMTLDevice()->accelerationStructureSizes(descriptor);
+    // count; the instance records are only needed at build time.
+    const MTL::AccelerationStructureSizes sizes =
+        m_Device.GetMTLDevice()->accelerationStructureSizes(MakeTlasDescriptor(sizedCount, nullptr));
 
     if (slot->As != nullptr)
     {
@@ -473,15 +587,11 @@ bool MetalAccelerationStructures::PrepareTlas(TlasSlotHandle slotHandle, uint32_
         slot->BuiltOnce = false;
     }
 
-    MTL::AccelerationStructure* as =
-        m_Device.GetMTLDevice()->newAccelerationStructure(sizes.accelerationStructureSize);
+    MTL::AccelerationStructure* as = NewStructure(sizes.accelerationStructureSize, "SceneAS.TLAS");
     if (as == nullptr)
     {
-        Logger::Log::Error("MetalAccelerationStructures: TLAS alloc failed ({} bytes)",
-                           static_cast<uint64_t>(sizes.accelerationStructureSize));
         return false;
     }
-    as->setLabel(NS::String::string("SceneAS.TLAS", NS::UTF8StringEncoding));
     slot->As           = as;
     slot->ResourceId   = as->gpuResourceID()._impl;
     slot->StorageBytes = sizes.accelerationStructureSize;
@@ -489,8 +599,7 @@ bool MetalAccelerationStructures::PrepareTlas(TlasSlotHandle slotHandle, uint32_
     slot->Capacity     = sizedCount;
 
     // Grow this slot's translated-instance staging alongside its capacity.
-    const uint64_t stagingBytes =
-        static_cast<uint64_t>(sizedCount) * sizeof(MTL::AccelerationStructureUserIDInstanceDescriptor);
+    const uint64_t stagingBytes = static_cast<uint64_t>(sizedCount) * InstanceRecordBytes();
     if (stagingBytes > slot->InstanceStagingBytes)
     {
         if (slot->InstanceStaging.IsValid())
@@ -538,40 +647,86 @@ void MetalAccelerationStructures::RecordTlasBuild(CommandList& cmd,
     // frame, so parallel pass recording across slots stays safe — but unlike
     // the Vulkan backend this call is not purely command recording.
     const auto* source = static_cast<const TlasInstanceData*>(m_Device.MapBuffer(instanceBuffer));
-    auto* destination =
-        static_cast<MTL::AccelerationStructureUserIDInstanceDescriptor*>(m_Device.MapBuffer(slot->InstanceStaging));
-    if (source == nullptr || destination == nullptr)
+    void* destination = m_Device.MapBuffer(slot->InstanceStaging);
+    MTL::Buffer* staging = ResolveBuffer(m_Device, slot->InstanceStaging);
+    if (source == nullptr || destination == nullptr || staging == nullptr)
     {
         return;
     }
     source = reinterpret_cast<const TlasInstanceData*>(reinterpret_cast<const uint8_t*>(source)
                                                       + instanceBufferOffset);
+    const uint32_t count = std::min(instanceCount, slot->Capacity);
 
-    const uint32_t writtenCount = std::min(instanceCount, slot->Capacity);
+    if (m_Device.UsesMetal4())
+    {
+        auto& list = static_cast<Metal4CommandList&>(cmd);
+        const uint32_t written = WriteIndirectInstances(
+            source, count, static_cast<MTL::IndirectAccelerationStructureInstanceDescriptor*>(destination), *slot);
+        // The TLAS reads the BLASes that this frame's builds wrote.
+        list.StageBarrier(MTL::StageAccelerationStructure, MTL::StageAccelerationStructure);
+        RecordBuild(cmd, slot->As, MakeTlasDescriptor(written, staging), scratch, slot->ScratchOffset,
+                    slot->ScratchBytes);
+        // Ray queries of later passes read the TLAS.
+        list.StageBarrier(MTL::StageAccelerationStructure, kShaderStages);
+        slot->BuiltOnce = true;
+        return;
+    }
 
+    const std::vector<const NS::Object*> referenced = WriteIndexedInstances(
+        source, count, static_cast<MTL::AccelerationStructureUserIDInstanceDescriptor*>(destination), *slot);
+    auto* descriptor = static_cast<MTL::InstanceAccelerationStructureDescriptor*>(MakeTlasDescriptor(count, staging));
+    if (!referenced.empty())
+    {
+        descriptor->setInstancedAccelerationStructures(NS::Array::array(referenced.data(), referenced.size()));
+    }
+    RecordBuild(cmd, slot->As, descriptor, scratch, slot->ScratchOffset, slot->ScratchBytes);
+    slot->BuiltOnce = true;
+}
+
+uint32_t MetalAccelerationStructures::WriteIndirectInstances(
+    const TlasInstanceData* source, uint32_t count, MTL::IndirectAccelerationStructureInstanceDescriptor* destination,
+    TlasSlot& slot) const
+{
+    // An instance references its BLAS by resource ID. An instance whose BLAS is
+    // unavailable is left out: there is no null structure to point it at.
+    slot.ReferencedBlas.clear();
+    uint32_t written = 0;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const TlasInstanceData& in = source[i];
+        // GetBlasDeviceAddress returned poolIndex + 1; 0 marks an unavailable BLAS.
+        const uint64_t poolIndex = in.BlasAddress - 1;
+        if (in.BlasAddress == 0 || poolIndex >= m_Blas.size() || !m_Blas[poolIndex].Live ||
+            m_Blas[poolIndex].As == nullptr)
+        {
+            continue;
+        }
+        MTL::IndirectAccelerationStructureInstanceDescriptor& out = destination[written++];
+        WriteInstanceFields(in, out);
+        out.accelerationStructureID = m_Blas[poolIndex].As->gpuResourceID();
+    }
+    return written;
+}
+
+std::vector<const NS::Object*> MetalAccelerationStructures::WriteIndexedInstances(
+    const TlasInstanceData* source, uint32_t count, MTL::AccelerationStructureUserIDInstanceDescriptor* destination,
+    TlasSlot& slot) const
+{
     // Metal references a BLAS by position in the descriptor's structure array,
     // so collect exactly the BLASes this build touches and remap as we go. A
     // pool-index-parallel array would need a placeholder object for every
     // destroyed slot; compacting avoids that and keeps the array minimal.
     std::vector<const NS::Object*> referenced;
     std::unordered_map<uint64_t, uint32_t> poolIndexToArrayIndex;
-    referenced.reserve(writtenCount);
-    slot->ReferencedBlas.clear();
-    slot->ReferencedBlas.reserve(writtenCount);
+    referenced.reserve(count);
+    slot.ReferencedBlas.clear();
+    slot.ReferencedBlas.reserve(count);
 
-    for (uint32_t i = 0; i < writtenCount; ++i)
+    for (uint32_t i = 0; i < count; ++i)
     {
         const TlasInstanceData& in = source[i];
         MTL::AccelerationStructureUserIDInstanceDescriptor& out = destination[i];
-
-        WriteTransposedTransform(in.Transform, out.transformationMatrix);
-        out.mask   = in.CustomIndexAndMask >> kInstanceFlagShift;
-        // rayQueryGetIntersectionInstanceCustomIndexEXT maps to MSL's
-        // get_committed_user_instance_id(), which reads userID — hence the
-        // UserID descriptor type rather than the default one.
-        out.userID = in.CustomIndexAndMask & kInstanceIndexMask;
-        out.intersectionFunctionTableOffset = in.SbtOffsetAndFlags & kInstanceIndexMask;
-        out.options = ToMtlInstanceOptions(in.SbtOffsetAndFlags >> kInstanceFlagShift);
+        WriteInstanceFields(in, out);
 
         out.accelerationStructureIndex = 0;
         if (in.BlasAddress == 0)
@@ -592,33 +747,11 @@ void MetalAccelerationStructures::RecordTlasBuild(CommandList& cmd,
         }
         const auto arrayIndex = static_cast<uint32_t>(referenced.size());
         referenced.push_back(m_Blas[poolIndex].As);
-        slot->ReferencedBlas.push_back(static_cast<uint32_t>(poolIndex));
+        slot.ReferencedBlas.push_back(static_cast<uint32_t>(poolIndex));
         poolIndexToArrayIndex.emplace(in.BlasAddress, arrayIndex);
         out.accelerationStructureIndex = arrayIndex;
     }
-
-    MTL::InstanceAccelerationStructureDescriptor* descriptor =
-        MTL::InstanceAccelerationStructureDescriptor::descriptor();
-    descriptor->setInstanceCount(writtenCount);
-    descriptor->setInstanceDescriptorType(MTL::AccelerationStructureInstanceDescriptorTypeUserID);
-    descriptor->setInstanceDescriptorStride(sizeof(MTL::AccelerationStructureUserIDInstanceDescriptor));
-    descriptor->setInstanceDescriptorBuffer(ResolveBuffer(m_Device, slot->InstanceStaging));
-    descriptor->setInstanceDescriptorBufferOffset(0);
-    descriptor->setUsage(MTL::AccelerationStructureUsageNone);
-    if (!referenced.empty())
-    {
-        descriptor->setInstancedAccelerationStructures(
-            NS::Array::array(referenced.data(), referenced.size()));
-    }
-
-    MTL::AccelerationStructureCommandEncoder* encoder =
-        static_cast<MetalCommandList&>(cmd).EnsureAccelerationStructureEncoder();
-    if (encoder == nullptr)
-    {
-        return;
-    }
-    encoder->buildAccelerationStructure(slot->As, descriptor, scratch, slot->ScratchOffset);
-    slot->BuiltOnce = true;
+    return referenced;
 }
 
 bool MetalAccelerationStructures::IsTlasBuilt(TlasSlotHandle slotHandle) const
@@ -664,10 +797,7 @@ void MetalAccelerationStructures::CollectGarbage()
                       {
                           return false;
                       }
-                      if (pending.As != nullptr)
-                      {
-                          pending.As->release();
-                      }
+                      ReleaseStructure(pending.As);
                       if (pending.Storage.IsValid())
                       {
                           m_Device.DestroyBuffer(pending.Storage);

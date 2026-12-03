@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -95,6 +96,16 @@ class MetalIndirectCountEncoder
     // hands the arena to the command buffer's completion.
     void FinishCommandBuffer(MTL::CommandBuffer* commandBuffer);
 
+    // The Metal 4 command path. A Metal 4 encoder tracks no hazards, so the
+    // translation waits for all earlier dispatch and blit work on the queue,
+    // and for `producerStages`: the stages of the barriers that the render pass
+    // waits for. The completion handler that returns the arena goes to
+    // `completionHandlers`, which run once the recording completes.
+    void PrepareRenderPass(MTL4::CommandBuffer* commandBuffer, MTL::Stages producerStages);
+    bool EncodeDraw(MTL4::RenderCommandEncoder* encoder, const Draw& draw);
+    void EndRenderEncoder(MTL4::RenderCommandEncoder* encoder);
+    void FinishCommandBuffer(std::vector<std::function<void()>>& completionHandlers);
+
   private:
     enum class TranslationState : uint8_t
     {
@@ -104,6 +115,21 @@ class MetalIndirectCountEncoder
     };
 
     void EncodeTranslation(MTL::CommandBuffer* commandBuffer, MTL::Fence* producerFence);
+    void EncodeTranslation(MTL4::CommandBuffer* commandBuffer, MTL::Stages producerStages);
+    // Takes the arena and writes an empty translation. Returns the translate
+    // pipeline, or null when no translation can be encoded.
+    MTL::ComputePipelineState* BeginTranslation();
+    // Appends the segments of `draw` to the translation. Returns false when
+    // the arena is out of memory. `encodeExecute` receives each command run.
+    bool AppendCommandSegments(const Draw& draw,
+                               const std::function<void(const MetalIndirectCommandArena::CommandRange&,
+                                                        const MetalIndirectCommandArena::UploadRange&)>& encodeExecute);
+    // Appends the padded-records segment of `draw`. The returned range is
+    // null when the arena is out of memory.
+    MetalIndirectCommandArena::UploadRange AppendDirectSegment(const Draw& draw);
+    // A draw that executes translated commands first waits for the
+    // translation. False when no translation was prepared.
+    bool BeginDraw();
     // Writes the translation's draw list into the arena and its count into
     // the dispatch arguments.
     void CloseTranslation();
@@ -113,6 +139,7 @@ class MetalIndirectCountEncoder
     std::shared_ptr<MetalIndirectCountResources> m_Resources;
     MTL::Fence* m_TranslatedFence = nullptr;            // owned (+1)
     MTL::Fence* m_ConsumedFence = nullptr;              // owned (+1)
+    MTL4::ArgumentTable* m_TranslateTable = nullptr;    // owned (+1), Metal 4 only
     MetalIndirectCommandArena* m_Arena = nullptr;       // pool-owned, held for one command buffer
 
     TranslationState m_State = TranslationState::None;

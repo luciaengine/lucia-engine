@@ -41,6 +41,9 @@ class MetalCommandList;
 class MetalQueryPool;
 class MetalAccelerationStructures;
 class MetalIndirectCountResources;
+class Metal4Context;
+class Metal4CommandList;
+struct Metal4Recording;
 
 struct MetalBuffer
 {
@@ -246,6 +249,7 @@ class MetalDevice : public IDevice
 {
     friend class MetalSwapchain;
     friend class MetalCommandList;
+    friend class Metal4CommandList;
     friend class MetalSubmitQueue;
     friend struct MetalDeviceTestAccess;
 
@@ -461,6 +465,18 @@ class MetalDevice : public IDevice
     // GPU work has provably completed (kFramesInFlight frames later).
     void DeferRelease(NS::Object* object, bool isTextureView = false);
 
+    // The Metal 4 command path (Metal4Support.h, IsMetal4Available). Null on the Metal 3 path.
+    Metal4Context* GetMetal4Context() const { return m_Metal4.get(); }
+    bool UsesMetal4() const { return m_Metal4 != nullptr; }
+    // Metal 4 only: `allocation` joins the device residency set. No-op on the Metal 3 path, which
+    // declares residency per encoder.
+    void AddAllocationResidency(const MTL::Allocation* allocation);
+    // Metal 4 only: `allocation` leaves the device residency set once the current frame slot's GPU
+    // work completes. Call it where the allocation's release is deferred.
+    void RetireAllocationResidency(const MTL::Allocation* allocation);
+    // Metal 4 only: the graphics queue waits for `drawable` before the work submitted after this call.
+    void EnqueueDrawableWait(CA::MetalDrawable* drawable);
+
   private:
     static constexpr uint32_t kFramesInFlight = 3;
     // Frames the GPU may still run when the main thread starts the next frame. One keeps a
@@ -500,17 +516,51 @@ class MetalDevice : public IDevice
     // also counted in m_GraphicsCbsInFlight.
     std::shared_ptr<MetalSubmitQueue::Submit::TrackedBuffer> TrackFrameCommandBuffer(
         MTL::CommandBuffer* buffer, dispatch_semaphore_t frameSemaphore = nullptr);
+    // TrackFrameCommandBuffer for a Metal 4 recording. Its completion is registered at commit.
+    std::shared_ptr<MetalSubmitQueue::Submit::TrackedBuffer> TrackFrameRecording(
+        std::unique_ptr<Metal4Recording> recording, QueueType queue, dispatch_semaphore_t frameSemaphore = nullptr);
+    // Commits every segment of a tracked recording with its queue waits and signals, and retires
+    // it when the GPU completes the last one. Called by the submit worker.
+    void CommitTrackedRecording(MTL4::CommandQueue* queue,
+                                const std::shared_ptr<MetalSubmitQueue::Submit::TrackedBuffer>& tracked);
+    void RecycleRecording(Metal4Recording& recording);
+    // A recording of one empty command buffer: the completion that frame pacing waits on.
+    std::unique_ptr<Metal4Recording> CreateEmptyRecording(NS::String* label);
+    // EncodeGraphicsTimelineSignal for the Metal 4 path: the queue signals after the recording.
+    void SignalGraphicsTimeline(MTL4::CommandQueue* queue);
+    // The Metal 3 command queues, their submit workers and the BDA residency set.
+    bool InitializeMetal3Queues();
+    bool InitializeMetal4();
+    void PresentMetal4(MetalSwapchain& swapchain);
+    void FinalizeFrameMetal4();
+    // One request's region of an upload staging buffer.
+    struct StagedTextureUpload
+    {
+        NS::SharedPtr<MTL::Texture> Destination;
+        TightCopyRows Rows;
+        size_t Offset = 0;
+    };
+    // Encodes the copies of filled `staging` (+1, taken) on the transfer queue and returns the
+    // upload timeline token.
+    GpuSyncToken SubmitStagedTextureUploadsMetal4(MTL::Buffer* staging, const TextureUploadRequest* requests,
+                                                  const std::vector<StagedTextureUpload>& regions);
     void RecordSubmissionFailure();
     // Encode the next graphics timeline value into `buffer`. The submit queue calls it for each
     // graphics command buffer just before commit, so the values grow in GPU submission order.
     void EncodeGraphicsTimelineSignal(MTL::CommandBuffer* buffer);
-    // Retires a claimed completion or cancellation.
+    // What the GPU reported for a completed command buffer or recording.
+    struct GpuCompletion
+    {
+        bool Failed = false;
+        double GpuEndTime = 0.0; // seconds, host clock
+    };
+    // Retires a claimed completion, or a cancellation when `completion` is null.
     void RetireTrackedCommandBuffer(const MetalSubmitQueue::Submit::TrackedBuffer& tracked,
-                                   MTL::CommandBuffer* completed);
+                                   const GpuCompletion* completion);
     void WaitForSlotCommandBuffers(uint32_t slot);
     // Capture the frame-terminal command buffer's GPU end time (called from its
     // completion handler on a background queue) to derive frameGpuPeriodMs.
-    void RecordFrameGpuTiming(MTL::CommandBuffer* buffer);
+    void RecordFrameGpuTiming(double gpuEndTime);
     // Commits the BDA residency set when its membership changed since the last
     // commit, so newly-created device-address buffers are resident before the
     // next command buffer executes. No-op unless the residency-set path is on.
@@ -587,6 +637,8 @@ class MetalDevice : public IDevice
     NS::AutoreleasePool* m_FramePool = nullptr;
 
     std::array<std::vector<NS::Object*>, kFramesInFlight> m_DeferredReleases;
+    // Metal 4: allocations that leave the device residency set when their slot drains.
+    std::array<std::vector<const MTL::Allocation*>, kFramesInFlight> m_DeferredResidencyRemovals;
     std::array<size_t, kFramesInFlight> m_DeferredTextureViewCounts{};
     std::atomic<uint64_t> m_IdleDrainCount{0};
 
@@ -651,6 +703,9 @@ class MetalDevice : public IDevice
     // Created on first request when supportsRayQuery holds; destroyed in
     // Shutdown ahead of the resource pools it allocates scratch from.
     std::unique_ptr<MetalAccelerationStructures> m_AccelerationStructures;
+
+    // Shared with the completion of every recording in flight.
+    std::shared_ptr<Metal4Context> m_Metal4;
 
     bool m_GpuCaptureActive = false;
     int m_GpuCaptureFramesLeft = 0;

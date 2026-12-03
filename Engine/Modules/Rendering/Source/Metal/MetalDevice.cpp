@@ -8,6 +8,9 @@
 #include "MetalLayerBridge.h"
 #include "MetalQueryPool.h"
 #include "MetalSwapchain.h"
+#include "Metal4/Metal4CommandList.h"
+#include "Metal4/Metal4Context.h"
+#include "Metal4/Metal4Support.h"
 
 #include <chrono>
 
@@ -87,75 +90,34 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
         return false;
     }
 
-    m_GraphicsQueue = m_Device->newCommandQueue();
-    m_ComputeQueue = m_Device->newCommandQueue();
-    m_TransferQueue = m_Device->newCommandQueue();
-    if (m_GraphicsQueue == nullptr || m_ComputeQueue == nullptr || m_TransferQueue == nullptr)
-    {
-        Logger::Log::Error("MetalDevice: failed to create command queues");
-        Shutdown();
-        return false;
-    }
     // Created before any submit, so the commit thread and the token readers never race on it.
     m_GraphicsTimeline = CreateTimelineSemaphore(0);
-    m_GraphicsQueue->setLabel(NS::String::string("GE Graphics Queue", NS::UTF8StringEncoding));
-    m_ComputeQueue->setLabel(NS::String::string("GE Compute Queue", NS::UTF8StringEncoding));
-    m_TransferQueue->setLabel(NS::String::string("GE Transfer Queue", NS::UTF8StringEncoding));
-
-    m_GraphicsSubmitQueue.Start(m_GraphicsQueue, *this);
-    m_ComputeSubmitQueue.Start(m_ComputeQueue, *this);
-    m_TransferSubmitQueue.Start(m_TransferQueue, *this);
-
-    // Residency-set + fence path for the BDA registry (macOS 15+): declare the
-    // device-address buffers resident once on the queues instead of a blanket
-    // useResources on every render/compute encoder, and order compute->draw
-    // with an explicit fence (residency sets don't carry hazard tracking).
-    // newResidencySet returns null on older OSes, so a successful set is the
-    // capability gate; on failure we keep the proven per-encoder useResources
-    // path. Enabled by default where supported; GE_METAL_RESIDENCY_SET=0 forces
-    // the legacy useResources path.
-    if (Platform::EnvironmentSwitchEnabled("GE_METAL_RESIDENCY_SET", true) &&
-        class_respondsToSelector(object_getClass(reinterpret_cast<id>(m_Device)),
-                                 sel_registerName("newResidencySetWithDescriptor:error:")))
+    if (IsMetal4Available(m_Device) && !InitializeMetal4())
     {
-        MTL::ResidencySetDescriptor* rsDesc = MTL::ResidencySetDescriptor::alloc()->init();
-        NS::Error* rsError = nullptr;
-        MTL::ResidencySet* set = m_Device->newResidencySet(rsDesc, &rsError);
-        rsDesc->release();
-        MTL::Fence* fence = m_Device->newFence();
-        if (set != nullptr && fence != nullptr)
-        {
-            m_BdaResidencySet = set;
-            m_GpuDrivenFence = fence;
-            m_GpuDrivenFence->setLabel(NS::String::string("GE BDA Compute->Draw Fence", NS::UTF8StringEncoding));
-            m_GraphicsQueue->addResidencySet(m_BdaResidencySet);
-            m_ComputeQueue->addResidencySet(m_BdaResidencySet);
-            m_TransferQueue->addResidencySet(m_BdaResidencySet);
-            m_UseResidencySet = true;
-            Logger::Log::Info("MetalDevice: residency-set + fence path enabled (GE_METAL_RESIDENCY_SET)");
-        }
-        else
-        {
-            if (set != nullptr) set->release();
-            if (fence != nullptr) fence->release();
-            Logger::Log::Warning("MetalDevice: GE_METAL_RESIDENCY_SET requested but residency sets are unavailable; using useResources path");
-        }
+        Logger::Log::Warning("MetalDevice: Metal 4 command path unavailable; using the Metal 3 path");
+    }
+    if (!UsesMetal4() && !InitializeMetal3Queues())
+    {
+        Shutdown();
+        return false;
     }
 
     const bool tier2ArgumentBuffers = m_Device->argumentBuffersSupport() >= MTL::ArgumentBuffersTier2;
     if (tier2ArgumentBuffers)
     {
-    m_IndirectCountResources = std::make_shared<MetalIndirectCountResources>(m_Device);
-    if (!m_IndirectCountResources->Initialize({m_GraphicsQueue, m_ComputeQueue, m_TransferQueue}))
-    {
-        m_IndirectCountResources.reset();
-    }
-
+        m_IndirectCountResources = std::make_shared<MetalIndirectCountResources>(m_Device);
+        std::vector<MTL::CommandQueue*> legacyQueues;
+        if (!UsesMetal4())
+            legacyQueues = {m_GraphicsQueue, m_ComputeQueue, m_TransferQueue};
+        if (!m_IndirectCountResources->Initialize(legacyQueues))
+            m_IndirectCountResources.reset();
+        else if (UsesMetal4())
+            m_Metal4->AttachResidencySet(m_IndirectCountResources->GetResidencySet());
     }
 
     m_FrameSemaphore = dispatch_semaphore_create(kFramesQueuedOnGpu);
 
-    m_QueryPool = std::make_unique<MetalQueryPool>(m_Device);
+    m_QueryPool = std::make_unique<MetalQueryPool>(m_Device, IQueryPool::Config{}, m_Metal4.get());
     if (!m_QueryPool->Initialize())
     {
         m_QueryPool.reset();
@@ -305,6 +267,61 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
     return true;
 }
 
+bool MetalDevice::InitializeMetal3Queues()
+{
+    m_GraphicsQueue = m_Device->newCommandQueue();
+    m_ComputeQueue = m_Device->newCommandQueue();
+    m_TransferQueue = m_Device->newCommandQueue();
+    if (m_GraphicsQueue == nullptr || m_ComputeQueue == nullptr || m_TransferQueue == nullptr)
+    {
+        Logger::Log::Error("MetalDevice: failed to create command queues");
+        return false;
+    }
+    m_GraphicsQueue->setLabel(NS::String::string("GE Graphics Queue", NS::UTF8StringEncoding));
+    m_ComputeQueue->setLabel(NS::String::string("GE Compute Queue", NS::UTF8StringEncoding));
+    m_TransferQueue->setLabel(NS::String::string("GE Transfer Queue", NS::UTF8StringEncoding));
+
+    m_GraphicsSubmitQueue.Start(m_GraphicsQueue, *this);
+    m_ComputeSubmitQueue.Start(m_ComputeQueue, *this);
+    m_TransferSubmitQueue.Start(m_TransferQueue, *this);
+
+    // Residency-set + fence path for the BDA registry (macOS 15+): declare the
+    // device-address buffers resident once on the queues instead of a blanket
+    // useResources on every render/compute encoder, and order compute->draw
+    // with an explicit fence (residency sets don't carry hazard tracking).
+    // newResidencySet returns null on older OSes, so a successful set is the
+    // capability gate; without it, encoders declare residents with useResources.
+    // GE_METAL_RESIDENCY_SET=0 selects useResources where sets are supported.
+    if (Platform::EnvironmentSwitchEnabled("GE_METAL_RESIDENCY_SET", true) &&
+        class_respondsToSelector(object_getClass(reinterpret_cast<id>(m_Device)),
+                                 sel_registerName("newResidencySetWithDescriptor:error:")))
+    {
+        MTL::ResidencySetDescriptor* rsDesc = MTL::ResidencySetDescriptor::alloc()->init();
+        NS::Error* rsError = nullptr;
+        MTL::ResidencySet* set = m_Device->newResidencySet(rsDesc, &rsError);
+        rsDesc->release();
+        MTL::Fence* fence = m_Device->newFence();
+        if (set != nullptr && fence != nullptr)
+        {
+            m_BdaResidencySet = set;
+            m_GpuDrivenFence = fence;
+            m_GpuDrivenFence->setLabel(NS::String::string("GE BDA Compute->Draw Fence", NS::UTF8StringEncoding));
+            m_GraphicsQueue->addResidencySet(m_BdaResidencySet);
+            m_ComputeQueue->addResidencySet(m_BdaResidencySet);
+            m_TransferQueue->addResidencySet(m_BdaResidencySet);
+            m_UseResidencySet = true;
+            Logger::Log::Info("MetalDevice: residency-set + fence path enabled (GE_METAL_RESIDENCY_SET)");
+        }
+        else
+        {
+            if (set != nullptr) set->release();
+            if (fence != nullptr) fence->release();
+            Logger::Log::Warning("MetalDevice: GE_METAL_RESIDENCY_SET requested but residency sets are unavailable; using useResources path");
+        }
+    }
+    return true;
+}
+
 void MetalDevice::Shutdown()
 {
     if (m_Device == nullptr)
@@ -328,6 +345,10 @@ void MetalDevice::Shutdown()
     m_TransferSubmitQueue.Stop();
 
     m_QueryPool.reset();
+    if (m_Metal4 != nullptr && m_IndirectCountResources != nullptr)
+    {
+        m_Metal4->DetachResidencySet(m_IndirectCountResources->GetResidencySet());
+    }
     // Command lists and completion handlers may still hold the indirect-count
     // pool; detach its residency set from the queues while they exist.
     if (m_IndirectCountResources != nullptr)
@@ -509,6 +530,11 @@ void MetalDevice::Shutdown()
         m_GpuDrivenFence = nullptr;
     }
 
+    if (m_Metal4 != nullptr)
+    {
+        m_Metal4->Shutdown();
+        m_Metal4.reset();
+    }
     if (m_GraphicsQueue != nullptr)
     {
         m_GraphicsQueue->release();
@@ -644,7 +670,9 @@ std::shared_ptr<MetalSubmitQueue::Submit::TrackedBuffer> MetalDevice::TrackFrame
         // Cancellation can retire it before the handler runs or the device is destroyed.
         if (tracked->RetirementClaimed.exchange(true, std::memory_order_acq_rel))
             return;
-        RetireTrackedCommandBuffer(*tracked, completed);
+        const GpuCompletion completion{completed->status() == MTL::CommandBufferStatusError,
+                                       completed->GPUEndTime()};
+        RetireTrackedCommandBuffer(*tracked, &completion);
     });
     return tracked;
 }
@@ -656,14 +684,14 @@ void MetalDevice::RecordSubmissionFailure()
 }
 
 void MetalDevice::RetireTrackedCommandBuffer(const MetalSubmitQueue::Submit::TrackedBuffer& tracked,
-                                           MTL::CommandBuffer* completed)
+                                           const GpuCompletion* completion)
 {
-    if (completed != nullptr && completed->status() == MTL::CommandBufferStatusError)
+    if (completion != nullptr && completion->Failed)
         RecordSubmissionFailure();
     if (tracked.FrameSemaphore != nullptr)
     {
-        if (completed != nullptr)
-            RecordFrameGpuTiming(completed);
+        if (completion != nullptr)
+            RecordFrameGpuTiming(completion->GpuEndTime);
         dispatch_semaphore_signal(tracked.FrameSemaphore);
     }
     std::lock_guard<std::mutex> lock(m_SlotCbMutex);
@@ -828,6 +856,13 @@ void MetalDevice::DrainDeferredReleases(uint32_t slot)
         std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
         pending.swap(m_DeferredReleases[slot]);
         m_DeferredTextureViewCounts[slot] = 0;
+        // Ahead of the releases: a residency set must not hold a freed allocation.
+        if (m_Metal4 != nullptr)
+        {
+            for (const MTL::Allocation* allocation : m_DeferredResidencyRemovals[slot])
+                m_Metal4->RemoveResident(allocation);
+        }
+        m_DeferredResidencyRemovals[slot].clear();
     }
     for (NS::Object* object : pending)
     {
@@ -974,6 +1009,12 @@ bool MetalDevice::QueueSubmit(QueueType queue,
         {
             continue;
         }
+        if (UsesMetal4())
+        {
+            if (std::unique_ptr<Metal4Recording> recording = static_cast<Metal4CommandList*>(list)->Detach())
+                submit.Buffers.push_back(TrackFrameRecording(std::move(recording), queue));
+            continue;
+        }
         MTL::CommandBuffer* cb = static_cast<MetalCommandList*>(list)->Detach();
         if (cb != nullptr)
         {
@@ -989,17 +1030,12 @@ IDevice::GpuSyncToken MetalDevice::SubmitTextureUploads(const TextureUploadReque
 {
     if (GetDeviceHealth() != DeviceHealth::Healthy)
         return {};
-    if (m_Device == nullptr || requests == nullptr || count == 0 || m_TransferQueue == nullptr)
+    if (m_Device == nullptr || requests == nullptr || count == 0 ||
+        (m_TransferQueue == nullptr && !UsesMetal4()))
     {
         return {};
     }
-    struct UploadRegion
-    {
-        NS::SharedPtr<MTL::Texture> Destination;
-        TightCopyRows Rows;
-        size_t Offset;
-    };
-    std::vector<UploadRegion> regions;
+    std::vector<StagedTextureUpload> regions;
     regions.reserve(count);
     size_t totalBytes = 0;
     {
@@ -1033,6 +1069,23 @@ IDevice::GpuSyncToken MetalDevice::SubmitTextureUploads(const TextureUploadReque
     }
 
     uint8_t* dst = static_cast<uint8_t*>(staging->contents());
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const TextureUploadRequest& req = requests[i];
+        const StagedTextureUpload& region = regions[i];
+        const TightCopyRows& rows = region.Rows;
+        if (!req.RowPitchBytes || req.RowPitchBytes == rows.RowBytes)
+            std::memcpy(dst + region.Offset, req.Pixels, rows.ByteCount());
+        else
+        {
+            const auto* source = static_cast<const uint8_t*>(req.Pixels);
+            for (size_t row = 0; row < rows.RowCount; ++row)
+                std::memcpy(dst + region.Offset + row * rows.RowBytes, source + row * req.RowPitchBytes, rows.RowBytes);
+        }
+    }
+    if (UsesMetal4())
+        return SubmitStagedTextureUploadsMetal4(staging, requests, regions);
+
     MTL::CommandBuffer* cb = m_TransferQueue->commandBuffer();
     MTL::BlitCommandEncoder* blit = cb != nullptr ? cb->blitCommandEncoder() : nullptr;
     if (blit == nullptr)
@@ -1043,17 +1096,8 @@ IDevice::GpuSyncToken MetalDevice::SubmitTextureUploads(const TextureUploadReque
     for (uint32_t i = 0; i < count; ++i)
     {
         const TextureUploadRequest& req = requests[i];
-        const UploadRegion& region = regions[i];
-        const TightCopyRows& rows = region.Rows;
-        if (!req.RowPitchBytes || req.RowPitchBytes == rows.RowBytes)
-            std::memcpy(dst + region.Offset, req.Pixels, rows.ByteCount());
-        else
-        {
-            const auto* source = static_cast<const uint8_t*>(req.Pixels);
-            for (size_t row = 0; row < rows.RowCount; ++row)
-                std::memcpy(dst + region.Offset + row * rows.RowBytes, source + row * req.RowPitchBytes, rows.RowBytes);
-        }
-        blit->copyFromBuffer(staging, region.Offset, rows.RowBytes, 0,
+        const StagedTextureUpload& region = regions[i];
+        blit->copyFromBuffer(staging, region.Offset, region.Rows.RowBytes, 0,
                              MTL::Size(req.Width, req.Height, 1), region.Destination.get(), req.ArrayLayer,
                              req.MipLevel, MTL::Origin(0, 0, 0));
     }
@@ -1229,6 +1273,8 @@ MTL::SamplerState* MetalDevice::GetMipBlitSampler()
     desc->setSAddressMode(MTL::SamplerAddressModeClampToEdge);
     desc->setTAddressMode(MTL::SamplerAddressModeClampToEdge);
     desc->setLabel(NS::String::string("GE MipBlit Sampler", NS::UTF8StringEncoding));
+    // A Metal 4 argument table binds a sampler through its resource ID.
+    desc->setSupportArgumentBuffers(true);
     m_MipBlitSampler = m_Device->newSamplerState(desc);
     desc->release();
     return m_MipBlitSampler;
@@ -1466,6 +1512,8 @@ bool MetalDevice::GetPipelinePushConstantInfo(PipelineHandle pipeline, PipelineP
 
 std::unique_ptr<CommandList> MetalDevice::CreateCommandList(QueueType queue)
 {
+    if (UsesMetal4())
+        return std::make_unique<Metal4CommandList>(*this, queue);
     return std::make_unique<MetalCommandList>(*this, queue);
 }
 
@@ -1477,6 +1525,17 @@ void MetalDevice::ExecuteCommandLists(const std::vector<CommandList*>& commandLi
     {
         if (list == nullptr)
         {
+            continue;
+        }
+        if (UsesMetal4())
+        {
+            auto* metal4List = static_cast<Metal4CommandList*>(list);
+            std::unique_ptr<Metal4Recording> recording = metal4List->Detach();
+            if (recording == nullptr)
+                continue;
+            MetalSubmitQueue::Submit submit;
+            submit.Buffers.push_back(TrackFrameRecording(std::move(recording), metal4List->GetQueueType()));
+            GetSubmitQueue(metal4List->GetQueueType())->Enqueue(std::move(submit));
             continue;
         }
         auto* metalList = static_cast<MetalCommandList*>(list);
@@ -1619,14 +1678,12 @@ void MetalDevice::RecycleFrameSlot(uint32_t slot)
     AgeCachedDescriptorSets();
 }
 
-void MetalDevice::RecordFrameGpuTiming(MTL::CommandBuffer* buffer)
+void MetalDevice::RecordFrameGpuTiming(double gpuEndTime)
 {
-    if (buffer == nullptr)
-        return;
     // GPUEndTime is the host-clock time (seconds) the GPU finished this buffer.
     // The delta between consecutive frame-terminal buffers is the GPU frame
     // period — analogous to the Vulkan backend's per-frame end-timestamp delta.
-    const double endTime = buffer->GPUEndTime();
+    const double endTime = gpuEndTime;
     if (endTime <= 0.0)
         return;
     std::lock_guard<std::mutex> lock(m_FrameTimingMutex);
@@ -1654,6 +1711,11 @@ void MetalDevice::Present()
     if (swapchain == nullptr || !swapchain->HasCurrentDrawable())
     {
         FinalizeFrame();
+        return;
+    }
+    if (UsesMetal4())
+    {
+        PresentMetal4(*swapchain);
         return;
     }
 
@@ -1690,6 +1752,11 @@ void MetalDevice::FinalizeFrame()
 {
     if (!m_Initialized || m_FrameSyncIssued)
     {
+        return;
+    }
+    if (UsesMetal4())
+    {
+        FinalizeFrameMetal4();
         return;
     }
     MTL::CommandBuffer* cb = m_GraphicsQueue != nullptr ? m_GraphicsQueue->commandBuffer() : nullptr;
