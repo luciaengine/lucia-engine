@@ -157,6 +157,21 @@ void CopyRowName(char (&destination)[N], std::string_view first, std::string_vie
     destination[used] = '\0';
 }
 
+// Add the prepare time of one pass to the frame stats. The passes past the table cap go into one sum.
+void RecordPreparedPassTime(RGFrame::FrameStats& stats, const char* name,
+                            std::chrono::steady_clock::time_point begin)
+{
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+    if (stats.PreparedPassTimeCount == RGFrame::FrameStats::kMaxPreparedPassTimes)
+    {
+        stats.UnlistedPrepareMs += ms;
+        return;
+    }
+    RGFrame::FrameStats::PreparedPassTime& row = stats.PreparedPassTimes[stats.PreparedPassTimeCount++];
+    CopyRowName(row.Name, name ? name : "RGPass", {});
+    row.Ms = ms;
+}
+
 } // namespace
 
 void CrossQueueConsumerSrcScope(RGQueue consumerQueue, uint64_t& outStageMask,
@@ -460,6 +475,7 @@ bool RGFrame::PreparePasses()
         resources.m_AttFirst = m_ScratchAttRange[pass].first;
         resources.m_AttCount = m_ScratchAttRange[pass].second;
         RGPrepareContext context(resources);
+        const auto passBegin = std::chrono::steady_clock::now();
         bool ready = true;
         for (uint32_t index = 0; index < prepare.RequiredCount; ++index)
         {
@@ -474,6 +490,7 @@ bool RGFrame::PreparePasses()
         }
         if (ready && prepare.Fn != nullptr)
             ready = prepare.Invoke(prepare.Fn, context);
+        RecordPreparedPassTime(m_Stats, m_Graph.PassName(pass), passBegin);
         ++m_Stats.PreparedPasses;
         if (!ready)
         {
