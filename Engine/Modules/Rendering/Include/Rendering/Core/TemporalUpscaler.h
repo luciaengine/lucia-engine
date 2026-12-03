@@ -47,6 +47,10 @@ struct TemporalUpscalerFrame
     /// The scale the color was multiplied by. The upscaler divides by it before it blends history,
     /// and its output is at the same scale.
     float PreExposure = 1.0f;
+    float FrameTimeMilliseconds = 0.0f;
+    float CameraNearMeters = 0.0f;
+    float CameraFarMeters = 0.0f;
+    float VerticalFovRadians = 0.0f;
     /// Discards the history: a camera cut, or the first frame.
     bool Reset = false;
 };
@@ -59,6 +63,9 @@ class ITemporalUpscaler
     virtual ~ITemporalUpscaler() = default;
 
     virtual const TemporalUpscalerDesc& GetDesc() const = 0;
+
+    /// Requires depth in an ordinary sampled R32_FLOAT texture, independent of the scene depth layout.
+    virtual bool RequiresPreparedDepth() const { return false; }
 
     /// Records the upscale of @p frame into @p cmd, in the order of the commands around it. The
     /// textures must have the usages the device requires for an upscaler (TextureUsage::RenderTarget

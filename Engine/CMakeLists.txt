@@ -3081,6 +3081,9 @@ endif()
 			        Tests/EngineTestShaderSetup.cpp
 			        ${CMAKE_SOURCE_DIR}/Tests/EngineShutdownTestEnvironment.cpp
 			        )
+                if(GE_FSR_SDK_ROOT AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                    target_compile_definitions(RenderPipelineDeclareTests PRIVATE GE_TEST_NATIVE_FSR=1)
+                endif()
 			    target_link_libraries(RenderPipelineDeclareTests PRIVATE Engine RenderGraphTestSupport SharedHeadlessDeviceTestSupport
 			        GTest::gtest GTest::gtest_main)
 			    target_include_directories(RenderPipelineDeclareTests PRIVATE

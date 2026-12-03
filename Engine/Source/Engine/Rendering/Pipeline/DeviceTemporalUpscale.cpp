@@ -172,6 +172,21 @@ bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
     if (!upscaler)
         return false;
 
+    RenderGraph::RGTexture preparedDepth{};
+    if (upscaler->Upscaler->RequiresPreparedDepth())
+    {
+        if (!m_PrepareDepthPipelineId.IsValid())
+            m_PrepareDepthPipelineId = MaterialHelper::InternComputePackage(*device,
+                "Shaders/temporal_upscale_prepare_depth.shaderpkg", "TemporalUpscalePrepareDepth",
+                m_PrepareDepthMeta, m_PrepareDepthSet0Layout);
+        if (!m_PrepareDepthPipelineId.IsValid())
+            return false;
+        preparedDepth = d.Frame.CreateTexture("TemporalUpscale.Depth", StorageTextureDesc(
+            inputs.RenderWidth, inputs.RenderHeight, TextureFormat::R32_FLOAT, "TemporalUpscale.Depth"));
+        if (!preparedDepth.IsValid())
+            return false;
+    }
+
     const float referencePreExposure = ReadReferencePreExposure(d);
     const RenderGraph::RGTexture color = d.Frame.CreateTexture(
         "TemporalUpscale.Color",
@@ -189,14 +204,18 @@ bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
         return false;
 
     auto* status = d.Frame.AllocatePassData<FrameStatus>();
-    if (!DeclarePrepare(d, inputs, {color, motion, exposure}, referencePreExposure, status))
+    if (!DeclarePrepare(d, inputs, {color, motion, exposure, preparedDepth}, referencePreExposure, status))
         return false;
 
     TemporalUpscalerFrame frame{};
     SetEngineConventions(frame, inputs.JitterX, inputs.JitterY, inputs.RenderWidth, inputs.RenderHeight);
+    frame.FrameTimeMilliseconds = inputs.FrameTimeMilliseconds;
+    frame.CameraNearMeters = inputs.CameraNearMeters;
+    frame.CameraFarMeters = inputs.CameraFarMeters;
+    frame.VerticalFovRadians = inputs.VerticalFovRadians;
     frame.PreExposure = referencePreExposure;
     frame.Reset = created || !inputs.HistoryValid;
-    const RenderGraph::RGTexture depth = inputs.Depth;
+    const RenderGraph::RGTexture depth = preparedDepth.IsValid() ? preparedDepth : inputs.Depth;
     d.Frame.AddComputePass(
         d.PassName("TemporalUpscale").c_str(), Rendering::PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& p)
@@ -249,27 +268,31 @@ bool DeviceTemporalUpscale::DeclarePrepare(ViewDeclare& d, const Inputs& inputs,
                                          post.IsAutoExposureActive() ? 1.0f : 0.0f);
     *params.Ptr = values;
 
+    const auto pipelineId = prepared.Depth.IsValid() ? m_PrepareDepthPipelineId : m_PreparePipelineId;
+    const auto* meta = prepared.Depth.IsValid() ? m_PrepareDepthMeta.get() : m_PrepareMeta.get();
     const Inputs passInputs = inputs;
     d.Frame.AddComputePass(
         d.PassName("TemporalUpscalePrepare").c_str(), Rendering::PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& p)
         {
-            p.UsePipeline(m_PreparePipelineId);
+            p.UsePipeline(pipelineId);
             p.Read(passInputs.Color, RenderGraph::RGTextureRead::Sampled);
             p.Read(passInputs.Depth, RenderGraph::RGTextureRead::Sampled);
             p.Read(passInputs.Motion, RenderGraph::RGTextureRead::Sampled);
             p.Read(passInputs.Exposure.Graph, RenderGraph::RGBufferRead::Storage);
+            if (prepared.Depth.IsValid())
+                p.Write(prepared.Depth, RenderGraph::RGTextureWrite::Storage);
             p.Write(prepared.Color, RenderGraph::RGTextureWrite::Storage);
             p.Write(prepared.Motion, RenderGraph::RGTextureWrite::Storage);
             p.Write(prepared.Exposure, RenderGraph::RGTextureWrite::Storage);
         },
-        [this, passInputs, prepared, status, buffer = params.Buffer, offset = params.Offset](RenderGraph::RGContext& ctx)
+        [this, pipelineId, meta, passInputs, prepared, status, buffer = params.Buffer, offset = params.Offset](RenderGraph::RGContext& ctx)
         {
             IDevice* device = ctx.GetDevice();
-            if (device == nullptr || ctx.Cmd == nullptr || !m_PrepareMeta)
+            if (device == nullptr || ctx.Cmd == nullptr || !meta)
                 return;
             DescriptorSetDesc setDesc{};
-            setDesc.layout = m_PrepareSet0Layout;
+            setDesc.layout = prepared.Depth.IsValid() ? m_PrepareDepthSet0Layout : m_PrepareSet0Layout;
             setDesc.transient = true;
             setDesc.debugName = "TemporalUpscalePrepare.Set0";
             const DescriptorSetHandle set = device->CreateDescriptorSet(setDesc);
@@ -278,7 +301,9 @@ bool DeviceTemporalUpscale::DeclarePrepare(ViewDeclare& d, const Inputs& inputs,
             device->UpdateStorageImageBinding(set, 0, ctx.GetTexture(prepared.Color));
             device->UpdateStorageImageBinding(set, 1, ctx.GetTexture(prepared.Motion));
             device->UpdateStorageImageBinding(set, 7, ctx.GetTexture(prepared.Exposure));
-            NamedDescriptorWriter writer(device, set, *m_PrepareMeta, 0);
+            if (prepared.Depth.IsValid())
+                device->UpdateStorageImageBinding(set, 8, ctx.GetTexture(prepared.Depth));
+            NamedDescriptorWriter writer(device, set, *meta, 0);
             bool bound = writer.TryAddCombinedImageSampler("uSceneColor", ctx.GetTexture(passInputs.Color), m_Sampler);
             bound &= writer.TryAddCombinedImageSampler("uDepth", ctx.GetTexture(passInputs.Depth), m_Sampler);
             bound &= writer.TryAddCombinedImageSampler("uMV", ctx.GetTexture(passInputs.Motion), m_Sampler);
@@ -296,7 +321,7 @@ bool DeviceTemporalUpscale::DeclarePrepare(ViewDeclare& d, const Inputs& inputs,
                 return;
             }
             writer.Flush();
-            const PipelineHandle pipeline = ctx.GetOrCreatePipelineVariant(m_PreparePipelineId);
+            const PipelineHandle pipeline = ctx.GetOrCreatePipelineVariant(pipelineId);
             if (!pipeline.IsValid())
                 return;
             ctx.Cmd->SetPipeline(pipeline);
