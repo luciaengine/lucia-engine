@@ -2563,6 +2563,7 @@ endif()
                 Tests/ExposureCompensationUndoTests.cpp
                 Tests/IblEnvDataRingTests.cpp
                 Tests/IrradianceReadbackTests.cpp
+                Tests/LightFunctionProjectionTests.cpp
                 Tests/LightContributionSortTests.cpp
                 Tests/AnimationClockPersistenceTests.cpp
                 Tests/ReadbackSourceSpaceTests.cpp

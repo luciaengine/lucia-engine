@@ -1023,6 +1023,18 @@ void RegisterLightInspector()
                 cascadeField->SetRange(kCascadeMin, kCascadeMax);
         }
 
+        if (type == LightType::Directional || type == LightType::Spot || type == LightType::Point)
+        {
+            constexpr int kMaxFunction = std::numeric_limits<uint16_t>::max();
+            IntField* function = AddComponentIntRowWithDrag<Components::Light>(
+                ctx.Parent, "Light Function ID", light->LightFunctionId, w, e, n, undo, "Change Light Function",
+                [](Components::Light& u, int value) {
+                    u.LightFunctionId = static_cast<uint16_t>(std::clamp(value, 0, int(UINT16_MAX)));
+                }, 0, "Enter an ID defined in Shaders/LightFunctions.glsl. Zero disables projection.", extras);
+            if (function)
+                function->SetRange(0, kMaxFunction);
+        }
+
         // Shadow softness slider (Directional + castsShadows only)
         if (type == LightType::Directional && light->CastsShadows)
         {

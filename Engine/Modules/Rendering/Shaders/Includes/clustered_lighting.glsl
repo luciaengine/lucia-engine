@@ -529,6 +529,9 @@ vec3 GE_AccumulateClusteredLighting(
         vec3 dirL = normalize(-Light.uLightDirWorld.xyz);
         float dirI = Light.uLightDirWorld.w;
         vec3 dirCol = Light.uLightColorWorld.rgb;
+#ifdef GE_PROJECT_LIGHT_FUNCTIONS
+        dirCol *= GE_DirectionalFunction(Light.uSecondaryCount.y, Light.uSecondaryCount.z, -dirL, posWS);
+#endif
         float dirAtten = 1.0;
         vec3 dirTint = vec3(1.0); // glass transmittance between the light and this surface
 #if defined(GE_FORWARD_EARLY_ALPHA_TEST) && !defined(GE_DIFFUSE_TRANSMISSION_ENABLED) \
@@ -595,6 +598,9 @@ vec3 GE_AccumulateClusteredLighting(
         {
             vec3 secL = normalize(-Light.uSecondaryDirs[i].xyz);
             vec3 secCol = Light.uSecondaryColors[i].rgb;
+#ifdef GE_PROJECT_LIGHT_FUNCTIONS
+            secCol *= GE_DirectionalFunction(Light.uSecondaryDirs[i].w, Light.uSecondaryColors[i].w, -secL, posWS);
+#endif
             totalLight += GE_EvaluateDirectionalSurfaceLight(so, V, secL) * secCol
                         + GE_SubsurfaceTransmission(so, V, secL) * secCol;
         }
@@ -680,6 +686,19 @@ vec3 GE_AccumulateClusteredLighting(
             attenuation *= clamp((cosAngle - cosOuter) / max(cosInner - cosOuter, 1e-4), 0.0, 1.0);
         }
 
+#ifdef GE_PROJECT_LIGHT_FUNCTIONS
+        if (lp.shadowSlots.z > 0 && attenuation > 0.0 && (lightType == 1u || lightType == 2u))
+        {
+            vec3 local = vec3(dot(lightToFrag, lp.areaRight.xyz), dot(lightToFrag, lp.areaUp.xyz),
+                              dot(lightToFrag, lp.dirIntensity.xyz));
+            vec2 uv;
+            bool valid = lightType == 1u ? GE_PointLightFunctionUV(local, uv) :
+                                          GE_SpotLightFunctionUV(local, lp.spotParams.x, uv);
+            if (valid)
+                lightColor *= clamp(EvaluateLightFunction(uint(lp.shadowSlots.z), lightType, uv, local,
+                                                          Light.uTimeParams.x), 0.0, 1.0);
+        }
+#endif
         float localShadow = 1.0;
 #ifdef HAS_SHADOWS
         bool virtualResolved = false;

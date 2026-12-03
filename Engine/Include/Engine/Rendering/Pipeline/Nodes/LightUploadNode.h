@@ -67,7 +67,9 @@ class LightUploadNode final : public IRenderPipelineNode
         // Point-shadow atlas slot (-1 = unshadowed) the receiver indexes into ge_pointShadowSlots.
         // The three reserved ints keep the std430 stride 16-aligned.
         int32_t shadowSlot = -1;
-        int32_t shadowSlotReserved[3] = {-1, -1, -1};
+        int32_t emitterInstance = -1;
+        int32_t lightFunctionId = 0;
+        int32_t reserved = -1;
     };
     // The LightBuffer header ahead of the first record: a uvec4 whose x is the light count.
     static constexpr size_t kLightBufferHeaderBytes = sizeof(uint32_t) * 4;
