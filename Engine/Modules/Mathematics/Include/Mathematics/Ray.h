@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Mathematics/Types.h"
+#include "Mathematics/Vector3F64.h"
 
 namespace GameEngine {
 namespace Mathematics {
@@ -41,20 +42,14 @@ inline bool IntersectRayPlane(const Ray3D& ray,
 	                          float& outT,
 	                          Vector3& outPoint)
 {
-	// Dot(planeNormal, ray.direction)
-	const float denom = Vector3::Dot(planeNormal, ray.direction);
-	if (denom > -1.0e-4f && denom < 1.0e-4f)
-	{
-		return false; // Ray nearly parallel to plane.
-	}
-
-	// Signed distance from ray origin to plane along plane normal.
-	Vector3 w0(
-		ray.origin.x - planePoint.x,
-		ray.origin.y - planePoint.y,
-		ray.origin.z - planePoint.z);
-	const float num = -Vector3::Dot(planeNormal, w0);
-	const float t   = num / denom;
+    const Vector3F64 normal(planeNormal);
+    const Vector3F64 direction(ray.direction);
+    const double denominator = Vector3F64::Dot(normal, direction);
+    constexpr double kParallelCosineSquared = 1e-8;
+    if (denominator * denominator <= kParallelCosineSquared * normal.LengthSquared() * direction.LengthSquared())
+        return false;
+    const Vector3F64 offset = Vector3F64(planePoint) - Vector3F64(ray.origin);
+    const float t = static_cast<float>(Vector3F64::Dot(normal, offset) / denominator);
 
 	outT     = t;
 	outPoint = RayPointAt(ray, t);

@@ -473,3 +473,44 @@ TEST(GeometryTests, ShallowRayCrossesADistantSlab)
     EXPECT_FLOAT_EQ(entry, 1e9f);
     EXPECT_FLOAT_EQ(exit, 2e9f);
 }
+
+TEST(GeometryTests, DistantSphereDoesNotGrowToCoverAnOffsetRay)
+{
+    float distance = 0;
+    EXPECT_FALSE(IntersectRaySphere(RayAlongZ(-100000), {2, 0, 0}, 1, distance));
+}
+
+TEST(GeometryTests, VectorInterpolationKeepsFiniteMidpoints)
+{
+    constexpr float kMax = std::numeric_limits<float>::max();
+    EXPECT_EQ(Lerp(Vector2{-kMax, 0}, Vector2{kMax, 0}, 0.5f).x, 0);
+    EXPECT_EQ(Lerp(Vector3{-kMax, 0, 0}, Vector3{kMax, 0, 0}, 0.5f).x, 0);
+    EXPECT_EQ(Lerp(Vector4{-kMax, 0, 0, 0}, Vector4{kMax, 0, 0, 0}, 0.5f).x, 0);
+}
+
+TEST(GeometryTests, ShortSpatialSegmentKeepsItsInteriorProjection)
+{
+    EXPECT_FLOAT_EQ(ClosestPointOnSegment(Vector3{1e-25f, 1, 0}, {}, {2e-25f, 0, 0}).x, 1e-25f);
+}
+
+TEST(GeometryTests, PlanarSegmentReturnsItsAuthoredEndWhenClamped)
+{
+    EXPECT_EQ(ClosestPointOnSegment(Vector2{0, 0}, {1e9f, 0}, {1, 0}).x, 1);
+}
+
+TEST(GeometryTests, GroundDistanceKeepsRepresentableLargeAndSmallDistances)
+{
+    EXPECT_FLOAT_EQ(GroundDistance(Vector3{}, {1e20f, 8, 0}), 1e20f);
+    EXPECT_FLOAT_EQ(GroundDistance(Vector3{}, {1e-25f, 8, 0}), 1e-25f);
+}
+
+TEST(GeometryTests, ScalingThePlaneEquationPreservesRayHits)
+{
+    using namespace GameEngine::Mathematics;
+    float distance = 0;
+    Vector3 point;
+    ASSERT_TRUE(IntersectRayPlane(RayAlongZ(-2), Plane{{0, 0, 1e-8f}, 0}, distance, point));
+    EXPECT_EQ(distance, 2);
+    ASSERT_TRUE(IntersectRayPlane(RayAlongZ(-2), {}, {0, 0, 1e-8f}, distance, point));
+    EXPECT_EQ(distance, 2);
+}
