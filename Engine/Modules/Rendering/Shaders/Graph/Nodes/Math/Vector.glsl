@@ -39,7 +39,10 @@ float SG_Length(vec3 value) { return length(value); }
 // @sgnode Normalize
 // @display "Normalize"
 // @pure
-vec3 SG_Normalize(vec3 value) { return normalize(value); }
+vec3 SG_Normalize(vec3 value)
+{
+    return dot(value, value) > 0.0 ? normalize(value) : value;
+}
 
 // @sgnode Cross
 // @display "Cross"
@@ -59,12 +62,18 @@ float SG_VectorDistance(vec3 a, vec3 b) { return distance(a, b); }
 // @sgnode Reflect
 // @display "Reflect"
 // @pure
-vec3 SG_Reflect(vec3 vector, vec3 normal) { return reflect(vector, normalize(normal)); }
+vec3 SG_Reflect(vec3 vector, vec3 normal)
+{
+    return dot(normal, normal) > 0.0 ? reflect(vector, normalize(normal)) : vector;
+}
 
 // @sgnode Refract
 // @display "Refract"
 // @pure
-vec3 SG_Refract(vec3 vector, vec3 normal, float eta) { return refract(vector, normalize(normal), eta); }
+vec3 SG_Refract(vec3 vector, vec3 normal, float eta)
+{
+    return dot(normal, normal) > 0.0 ? refract(vector, normalize(normal), eta) : vector;
+}
 
 // @sgnode ColorMix
 // @display "ColorMix"
