@@ -1044,6 +1044,22 @@ TEST(ShaderGraphCompilerTests, QuotedValueIsOneSpanWhateverItContains)
     EXPECT_FALSE(FindTagAttribute(attrs, "=").has_value());
 }
 
+TEST(ShaderGraphCompilerTests, GraphDefaultsPreserveOnlyTheChannelsOverriddenByAnInstance)
+{
+    GameEngine::MaterialDocument material;
+    material.graphPropertyOverrides = {"flipbookRows"};
+    material.properties["flipbookRows"] = 0.75f;
+    SgGraphProperty color{};
+    color.Name = "uRimColor";
+    color.Type = "vec3";
+    color.DefaultValue = "0.1, 0.2, 0.3";
+    color.IsPublic = true;
+    ApplyShaderGraphPropertiesToMaterialDocument({color}, material);
+    EXPECT_FLOAT_EQ(std::get<float>(material.properties.at("flipbookColumns")), 0.1f);
+    EXPECT_FLOAT_EQ(std::get<float>(material.properties.at("flipbookRows")), 0.75f);
+    EXPECT_FLOAT_EQ(std::get<float>(material.properties.at("flipbookFps")), 0.3f);
+}
+
 TEST(ShaderGraphCompilerTests, HeightLayerCarriesSurfaceFieldsAndRequestsLiveLobes)
 {
     SgNodeLibraryIndex library;

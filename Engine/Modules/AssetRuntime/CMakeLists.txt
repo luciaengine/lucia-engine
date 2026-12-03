@@ -7,6 +7,7 @@ set(ASSETRUNTIME_SOURCES
     Source/AssetRegistry.cpp
     Source/AssetDependencyExtractor.cpp
     Source/ParserRegistry.cpp
+    Source/Material/MaterialInheritance.cpp
     Source/Material/MaterialAsset.cpp
     Source/Material/MaterialXImport.cpp
     Source/TextureAlphaProbe.cpp

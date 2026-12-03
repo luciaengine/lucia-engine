@@ -550,7 +550,7 @@ std::vector<GUID> MaterialCompiler::SyncMaterialDocumentsFromShaderGraph(
                                   [&](const GUID& materialGuid)
                                   {
                                       MaterialAsset* matAsset = TryLoadMaterialAsset(materialGuid);
-                                      if (!matAsset)
+                                      if (!matAsset || !matAsset->GetParentChain().empty())
                                           return;
 
                                       MaterialDocument doc = matAsset->GetDocument();
@@ -562,11 +562,16 @@ std::vector<GUID> MaterialCompiler::SyncMaterialDocumentsFromShaderGraph(
 
                                       try
                                       {
-                                          nlohmann::json j = SerializeMaterialDocument(doc);
+                                          nlohmann::json j = matAsset->SerializeForSave(doc);
+                                          auto write = m_Assets.ExpectWrite(matAsset->GetPath());
                                           std::ofstream out(matAsset->GetPath());
                                           if (!out.is_open())
                                               return;
                                           out << j.dump(2);
+                                          out.close();
+                                          if (!out)
+                                              return;
+                                          write.Report(matAsset->GetPath());
                                       }
                                       catch (...)
                                       {
@@ -609,6 +614,8 @@ void MaterialCompiler::PushPublicShaderGraphPropertiesToRuntime(
                                       if (!rtMat)
                                           return;
 
+                                      const auto asset = m_Assets.GetAsset(materialGuid);
+                                      const auto* material = dynamic_cast<const MaterialAsset*>(asset.get());
                                       for (const ShaderGraph::SgGraphProperty& prop : properties)
                                       {
                                           if (!prop.IsPublic)
@@ -620,6 +627,12 @@ void MaterialCompiler::PushPublicShaderGraphPropertiesToRuntime(
 
                                           for (const std::string& key : binding->MaterialPropertyKeys)
                                           {
+                                              if (material)
+                                              {
+                                                  const auto& overrides = material->GetDocument().graphPropertyOverrides;
+                                                  if (std::find(overrides.begin(), overrides.end(), key) != overrides.end())
+                                                      continue;
+                                              }
                                               auto it = scratch.properties.find(key);
                                               if (it == scratch.properties.end())
                                                   continue;

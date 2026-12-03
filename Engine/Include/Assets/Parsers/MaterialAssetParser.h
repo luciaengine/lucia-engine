@@ -35,6 +35,8 @@ class MaterialAssetParser final : public AssetParser
 
     int GetPriority() const override { return 110; } // Prefer over generic binary fallback
 
+    bool CookForPackage(const AssetPackageCookContext& context, std::string& error) const override;
+
     // Walk the material JSON and emit DepEdges for shader + texture references.
     // Surface/vertex shader edges use DepEdgeKind::MaterialShader; textures use
     // DepEdgeKind::MaterialTexture. References authored as GUIDs become
