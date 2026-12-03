@@ -356,6 +356,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/LightInspector.cpp
 	Source/Inspectors/LensFlareSourceInspector.cpp
 	Source/Inspectors/MeasureInspector.cpp
+	Source/Inspectors/GameplayTags/GameplayTagInspector.cpp
 	Source/Inspectors/Physics/PhysicsBodyInspector.cpp
 	Source/Inspectors/CharacterControllerInspector.cpp
 	Source/Inspectors/Physics/PhysicsColliderInspector.cpp

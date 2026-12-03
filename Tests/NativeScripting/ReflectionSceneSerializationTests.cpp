@@ -15,6 +15,8 @@
 #include "AssetCore/GUID.h"
 #include "Components/AssetRef.h"
 #include "Components/ComponentRegistration.h"
+#include "Components/GameplayTags.h"
+#include "Gameplay/GameplayTagMessages.h"
 #include "Components/Name.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
@@ -147,6 +149,94 @@ std::string ReadFile(const std::filesystem::path& p)
     std::ostringstream ss;
     ss << in.rdbuf();
     return ss.str();
+}
+
+TEST_F(ReflectionSceneSerializationTests, GameplayTagEditsAndWorldChannels)
+{
+    using namespace GameEngine;
+    Components::GameplayTags tags{};
+    ASSERT_TRUE(tags.TryAssign("Damage.Firearm State.Stunned Damage.Firearm"));
+    EXPECT_FALSE(tags.Contains("Damage.Fire"));
+    EXPECT_FALSE(tags.TryAdd("Damage.Firearm"));
+    EXPECT_FALSE(tags.TryAssign("Damage.Fire Bad..Segment"));
+    EXPECT_FALSE(tags.TryAdd(std::string(256, 'A')));
+    EXPECT_EQ(FixedStringView(tags.Names), "Damage.Firearm State.Stunned");
+    EXPECT_TRUE(tags.Remove("Damage.Firearm"));
+    EXPECT_EQ(FixedStringView(tags.Names), "State.Stunned");
+
+    std::weak_ptr<int> capturedByListener;
+    EventSubscription survivor;
+    int hits = 0;
+    {
+        World world;
+        auto& messages = world.GetOrCreateResource<GameplayTagMessages>();
+        auto callback = [&](std::string_view tag, ECS::EntityHandle) {
+            EXPECT_EQ(tag, "Damage.Fire");
+            ++hits;
+        };
+        auto sentinel = std::make_shared<int>(0);
+        capturedByListener = sentinel;
+        survivor = messages.Subscribe("Damage", false, [sentinel = std::move(sentinel), callback](auto tag, auto sender) {
+            ++*sentinel;
+            callback(tag, sender);
+        });
+        auto exact = messages.Subscribe("Damage", true, callback);
+        auto leaf = messages.Subscribe("Damage.Fire", true, callback);
+        EXPECT_TRUE(messages.Publish("Damage.Fire", {}));
+        EXPECT_EQ(hits, 2);
+        leaf.Reset();
+        EXPECT_TRUE(messages.Publish("Damage.Fire", {}));
+        EXPECT_EQ(hits, 3);
+        World other;
+        other.GetOrCreateResource<GameplayTagMessages>().Publish("Damage.Fire", {});
+        EXPECT_EQ(hits, 3);
+    }
+    EXPECT_TRUE(capturedByListener.expired());
+    survivor.Reset();
+}
+
+TEST_F(ReflectionSceneSerializationTests, ClearingAWorldDuringTagDeliveryEndsItsChannels)
+{
+    using namespace GameEngine;
+    World world;
+    auto& messages = world.GetOrCreateResource<GameplayTagMessages>();
+    int calls = 0;
+    auto clear = messages.Subscribe("Damage.Fire", true, [&](auto, auto) { world.Clear(); });
+    auto parent = messages.Subscribe("Damage", false, [&](auto, auto) { ++calls; });
+    EXPECT_TRUE(messages.Publish("Damage.Fire", {}));
+    EXPECT_EQ(calls, 0);
+    world.GetOrCreateResource<GameplayTagMessages>().Publish("Damage.Fire", {});
+    EXPECT_EQ(calls, 0);
+}
+
+TEST_F(ReflectionSceneSerializationTests, GameplayTagQueriesSurviveSceneRoundTrip)
+{
+    using GameEngine::Components::GameplayTags;
+    const auto path = TempScene("tags.scene");
+    {
+        World world;
+        Entity entity = world.Create();
+        entity.Set(GameEngine::Components::MakeName("Tagged"));
+        entity.Set(Transform{});
+        entity.Set(GameplayTags{"Damage.Fire State.Stunned"});
+        world.ProcessCommands();
+        ASSERT_TRUE(GameEngine::Scene::WriteSceneFile(world, path));
+    }
+
+    World loaded;
+    ASSERT_TRUE(GameEngine::Scene::ReadSceneInto(loaded, path));
+    const auto handle = FindByName(loaded, "Tagged");
+    ASSERT_TRUE(handle.IsValid());
+    const auto& names = loaded.GetOrCreateResource<GameEngine::GameplayTagMessages>().Registry().Names();
+    EXPECT_NE(names.Find(GameEngine::HashStringId("Damage")), nullptr);
+    const auto* tags = loaded.GetComponent<GameplayTags>(handle);
+    ASSERT_NE(tags, nullptr);
+    EXPECT_TRUE(tags->Contains("Damage"));
+    EXPECT_FALSE(tags->Contains("Damage", true));
+    EXPECT_TRUE(tags->Contains("State.Stunned", true));
+    EXPECT_FALSE(tags->Contains("Damage.Fir"));
+    EXPECT_FALSE(tags->Contains("damage"));
+    EXPECT_FALSE(tags->Contains(""));
 }
 
 TEST_F(ReflectionSceneSerializationTests, UserComponentRoundTripsViaReflection)

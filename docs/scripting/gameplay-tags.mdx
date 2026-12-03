@@ -1,0 +1,67 @@
+---
+title: Gameplay tags
+description: Author hierarchical tags on entities and prefabs, query their collections, and subscribe to gameplay messages in a world.
+---
+
+Add **Gameplay Tags** to an entity in the Inspector. Choose **Add Tag**, type `Damage.Fire`, and select **Create tag**. The picker also searches registered names and their ancestors. **Remove** removes one exact name. Undo and Redo apply to both actions. Save the entity as a prefab to give its instances the same tags.
+
+Names are case-sensitive. Each dot separates two nonempty segments made of ASCII letters, digits, or underscores. The collection holds up to 255 bytes including the spaces between names. Each exact name occurs once. Scenes and prefabs store names. The loader registers their ancestors in the world. Exchange names or a negotiated dictionary when sending tags between processes.
+
+## Query and edit a collection
+
+A component holding `Damage.Fire` matches `Damage.Fire` and `Damage`. An exact query for `Damage` fails unless that name was also added. A component holding only `Damage.Firearm` does not match `Damage.Fire`.
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Build and query a collection"
+Components::GameplayTags tags{};
+tags.TryAdd("Damage.Fire");
+bool damaged = tags.Contains("Damage");
+bool exact = tags.Contains("Damage", true);
+world.AddComponentImmediate(entity, tags);
+```
+
+::::
+::::tab[C#]
+
+```csharp title="Read and update the tags on an entity"
+GameplayTags tags = GameEngine.ECS.ComponentType<GameplayTags>.Get(World, entityId);
+bool damaged = tags.Contains("Damage");
+bool exact = tags.Contains("Damage", exact: true);
+if (tags.TryAdd("State.Stunned"))
+    GameEngine.ECS.ComponentType<GameplayTags>.Set(World, entityId, tags);
+```
+
+::::
+:::::
+
+`TryAdd` returns false for a duplicate, an invalid name, or a full collection. `Remove` takes an exact name. Use `ContainsAny` or `ContainsAll` with several queries. An empty set matches only `ContainsAll`.
+
+## Send gameplay messages
+
+Publish and subscribe on the main thread. A publication calls exact listeners on the named channel, then inclusive listeners on that channel and each ancestor, deepest first. The callback receives the published name and sender. The sender is optional. Clearing or destroying the world ends its subscriptions.
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Listen for damage in one world"
+auto& messages = world.GetOrCreateResource<GameEngine::GameplayTagMessages>();
+auto subscription = messages.Subscribe("Damage", false, OnDamage);
+messages.Publish("Damage.Fire", entity);
+subscription.Reset();
+```
+
+::::
+::::tab[C#]
+
+```csharp title="Listen for damage in the active world"
+using var subscription = GameplayMessages.Subscribe("Damage", (name, sender) =>
+    Console.WriteLine($"{name} from {sender}"));
+GameplayMessages.Publish("Damage.Fire", entityId);
+```
+
+::::
+:::::
+
+Pass `exact: true` in C# to receive only that channel. Keep the subscription for as long as the listener should run. Dispose it in the system's `OnDestroy` when subscribing in `OnCreate`. Managed handlers owned by a reloading script assembly are revoked when its load context unloads.

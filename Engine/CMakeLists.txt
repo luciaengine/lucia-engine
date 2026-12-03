@@ -1559,6 +1559,7 @@ set(_ge_script_abi_sources
       Source/Scripting/SpriteAnimationABI.cpp
       Source/Scripting/ModelABI.cpp
       Source/Scripting/ECSABI.cpp
+      Source/Scripting/GameplayTagABI.cpp
       Source/Scripting/GameUIABI.cpp
       Source/Scripting/UIElementABI.cpp
       Source/Scripting/UIElementValueABI.cpp
