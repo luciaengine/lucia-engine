@@ -88,8 +88,12 @@ void AutoExposureNode::DeclareForView(ViewDeclare& d)
             "needs {} — declared size is too small; adaptation state will be truncated",
             m_Id, kExposurePublishName, resolved.Size, kExposureStateBytes);
     }
-    const RenderGraph::RGBuffer exposure = resolved.Graph;
+    DeclareMetering(d, resolved.Graph);
+    DeclareReadbackCopy(d, resolved.Graph);
+}
 
+void AutoExposureNode::DeclareMetering(ViewDeclare& d, RenderGraph::RGBuffer exposure)
+{
     // The metering passes only run when auto-exposure is the active mode (and the shaders loaded).
     // When off, the published buffer is simply not updated and the tonemap ignores it
     // (useAutoExposure == 0).
@@ -206,11 +210,14 @@ void AutoExposureNode::DeclareForView(ViewDeclare& d)
             cl->BindDescriptorSet(0, ds, pipe);
             cl->Dispatch(1, 1, 1);
         });
+}
 
-    // Opted-in views only (the editor Scene View's Fixed-EV handoff): copy the
-    // adaptation state into the feature's readback ring so the CPU can observe
-    // the metered exposure. Declared after the resolve so the copy reads THIS
-    // frame's adapted value; the ring slot is host-visible and resolves on the
+void AutoExposureNode::DeclareReadbackCopy(ViewDeclare& d, RenderGraph::RGBuffer exposure)
+{
+    // Opted-in views only (the editor Scene View's Fixed-EV handoff, a device temporal upscaler's
+    // pre-exposure): copy the exposure state into the feature's readback ring so the CPU can observe
+    // it. Declared after the resolve so the copy reads THIS frame's adapted value; under manual
+    // exposure it carries the pre-exposure alone. The ring slot is host-visible and resolves on the
     // submission token (RGReadbackRing contract).
     if (auto* readback = d.Services.GetFeature<ExposureReadbackFeature>();
         readback && readback->IsReadbackEnabled(d.View.id))

@@ -1275,6 +1275,16 @@ void VulkanCommandList::GetTextureSize(TextureHandle texture, uint32_t& outWidth
     outHeight = extent.height;
 }
 
+void VulkanCommandList::InvalidateExternalComputeBindings()
+{
+    m_CurrentPipelineLayout = VK_NULL_HANDLE;
+    m_CurrentPipelineHandle = INVALID_HANDLE;
+    m_LastComputeLayout = VK_NULL_HANDLE;
+    m_BoundDescriptorBuffers.clear();
+    m_BoundDescriptorSets.fill(VK_NULL_HANDLE);
+    m_BoundDescriptorSetCount = 0;
+}
+
 void VulkanCommandList::BindDescriptorBuffers(const DescriptorBufferBinding* bindings, uint32_t count)
 {
     if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording)
