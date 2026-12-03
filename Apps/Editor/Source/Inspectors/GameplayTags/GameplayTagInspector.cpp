@@ -113,6 +113,10 @@ void BuildTagInspector(const InspectorContext& ctx)
     const auto* tags = ctx.World->GetComponent<GameplayTags>(ctx.Entity);
     if (!tags)
         return;
+    const auto resolveWorld = [id = ctx.World->GetWorldId(), epoch = ctx.World->GetEntityHandleEpoch()]() -> ECS::World* {
+        auto* world = ECS::World::FindLiveWorld(id);
+        return world && world->GetEntityHandleEpoch() == epoch ? world : nullptr;
+    };
     const auto extras = GetAdditionalEntities(ctx);
     auto remove = MakeComponentInteractiveHandlers<GameplayTags, std::string>(
         ctx.World, ctx.Entity, ctx.ChangeNotifications, ctx.Undo, "Remove Gameplay Tag",
@@ -131,7 +135,9 @@ void BuildTagInspector(const InspectorContext& ctx)
         auto button = std::make_unique<Button>();
         button->SetText("Remove");
         button->SetTooltip("Remove " + name);
-        button->SetOnClick([name, remove, refresh = ctx.RequestInspectorRefresh](UIEvent&) {
+        button->SetOnClick([name, remove, resolveWorld, refresh = ctx.RequestInspectorRefresh](UIEvent&) {
+            if (!resolveWorld())
+                return;
             remove(name);
             if (refresh)
                 refresh();
@@ -142,9 +148,8 @@ void BuildTagInspector(const InspectorContext& ctx)
     auto add = MakeComponentInteractiveHandlers<GameplayTags, std::string>(
         ctx.World, ctx.Entity, ctx.ChangeNotifications, ctx.Undo, "Add Gameplay Tag",
         [](GameplayTags& value, const std::string& name) { value.TryAdd(name); }, extras, ctx.GetWorld).second;
-    auto worldId = ctx.World->GetWorldId();
-    auto choose = [add, worldId, entities, refresh = ctx.RequestInspectorRefresh](std::string name) {
-        const auto* world = ECS::World::FindLiveWorld(worldId);
+    auto choose = [add, resolveWorld, entities, refresh = ctx.RequestInspectorRefresh](std::string name) {
+        const auto* world = resolveWorld();
         if (!world || !CanAdd(ReadSelection(*world, entities), name))
             return;
         add(std::move(name));
@@ -153,8 +158,8 @@ void BuildTagInspector(const InspectorContext& ctx)
     };
     auto button = std::make_unique<Button>();
     button->SetText("Add Tag");
-    button->SetOnClick([worldId, entities, choose](UIEvent& event) {
-        if (auto* world = ECS::World::FindLiveWorld(worldId))
+    button->SetOnClick([resolveWorld, entities, choose](UIEvent& event) {
+        if (auto* world = resolveWorld())
             OpenTagPicker(*event.CurrentTarget, *world, entities, choose);
     });
     ctx.Parent->AddChild(std::move(button));
