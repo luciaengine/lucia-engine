@@ -17,10 +17,12 @@ enum class CountWindow : std::uint8_t
 
 /// Counts global `operator new` calls (every form) from construction until `Count()`.
 ///
-/// Only images built with Memory/AllocationHook.inl report allocations. The system-allocator
-/// test build instruments Engine in Debug/DebugFast and the allocation-counter and world-draw
-/// test executables. Other images and direct malloc/aligned_alloc calls are not counted.
-/// Release Engine builds and mimalloc builds do not carry this hook.
+/// Images built with Memory/AllocationHook.inl report allocations. The system-allocator test
+/// build instruments Engine in Debug/DebugFast and the allocation-counter and world-draw test
+/// executables. On Windows other images are not counted. On macOS the loader binds every image's
+/// `operator new` to the hook, so system libraries that allocate through it are counted, for
+/// example the Metal debug layer. Direct malloc/aligned_alloc calls are not counted. Release Engine
+/// builds and mimalloc builds do not carry this hook.
 ///
 /// Counts are a measurement for tests and labs, never timing. Overlapping scopes each
 /// read their own delta.
