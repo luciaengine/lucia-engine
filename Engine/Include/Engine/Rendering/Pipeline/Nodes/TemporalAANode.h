@@ -1,9 +1,11 @@
 #pragma once
 
 #include "Engine/Rendering/Pipeline/DepthUpsamplePass.h"
+#include "Engine/Rendering/Pipeline/DeviceTemporalUpscale.h"
 #include "Engine/Rendering/Pipeline/ViewContentStamp.h"
 #include "Engine/Rendering/Pipeline/ViewMotionVectors.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Engine/Rendering/ViewRegistry.h"
 
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Device.h"
@@ -90,6 +92,11 @@ class TemporalAANode final : public IRenderPipelineNode
   private:
     // Declares the resolve for the view; false when the view renders without it this frame.
     bool DeclareResolve(ViewDeclare& d);
+    // The temporal upscale through the device's upscaler (MetalFX); false when the device has none
+    // for this view, and the engine's TAAU resolve runs instead.
+    bool DeclareDeviceUpscale(ViewDeclare& d, const ViewRegistry::ViewAntiAliasing& state,
+                              Rendering::RenderGraph::RGTexture input, uint32_t renderWidth,
+                              uint32_t renderHeight, uint32_t outWidth, uint32_t outHeight);
     void LoadShaders(IDevice* device);
     void LoadTaauShaders(IDevice* device); // lazy, first TAAU frame
 
@@ -125,6 +132,7 @@ class TemporalAANode final : public IRenderPipelineNode
     bool m_WarnedTaauUnstaged = false;
 
     ViewMotionVectors m_MotionVectors;
+    DeviceTemporalUpscale m_DeviceUpscale;
 
     SamplerHandle m_LinearClampSampler{};
     // The device the sampler above was created on, so the destructor can
@@ -144,6 +152,8 @@ class TemporalAANode final : public IRenderPipelineNode
         uint32_t RenderWidth = 0;
         uint32_t RenderHeight = 0;
         ViewContentStamp Content{};
+        // The device upscaler wrote the last frame: the resolve's history textures hold nothing.
+        bool DeviceUpscaled = false;
     };
     FlatMap<uint32_t, ViewHistory> m_ViewHistory;
 

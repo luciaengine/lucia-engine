@@ -59,6 +59,9 @@ class AutoExposureNode final : public IRenderPipelineNode
     // The picture meter's histogram pass over the configured input and the view depth; `exposure` is
     // the view's ExposureHistory, whose pre-exposure the input is stored at. False (and a warn-once)
     // when the input or the depth does not resolve, in which case the resolve must not run.
+    // The histogram and resolve passes of a view whose auto exposure is active.
+    void DeclareMetering(ViewDeclare& d, RenderGraph::RGBuffer exposure);
+    void DeclareReadbackCopy(ViewDeclare& d, RenderGraph::RGBuffer exposure);
     bool DeclareHistogramPass(ViewDeclare& d, RenderGraph::RGBuffer histogram, RenderGraph::RGBuffer exposure);
 
     // Metering source, overridden via the node's "input". The default stays

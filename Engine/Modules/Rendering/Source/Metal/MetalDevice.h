@@ -399,6 +399,7 @@ class MetalDevice : public IDevice
     void GetTextureSize(TextureHandle texture, uint32_t& outWidth, uint32_t& outHeight) const override;
 
     IAccelerationStructureBackend* GetAccelerationStructureBackend() override;
+    std::unique_ptr<ITemporalUpscaler> CreateTemporalUpscaler(const TemporalUpscalerDesc& desc) override;
 
     // Internal accessors for the command list / swapchain
     MTL::Device* GetMTLDevice() const { return m_Device; }
