@@ -1,0 +1,33 @@
+---
+title: Sample terrain in a material graph
+description: Blend a material into the color and world normal of the planar terrain beneath it.
+---
+
+Use **Sample Terrain Capture** in a surface material to blend a mesh into the ground. The **World Position** input defaults to the shaded point on the mesh. The node projects that point onto the world XZ plane, so points directly above each other read the same ground.
+
+## Set up the capture
+
+Add a `terrainCapture` path to the `CBTRender` pass in your project's render pipeline. For example, copy `Engine/Assets/Materials/Graph/Terrain/Ground.terraincapture` to `Materials/Ground.terraincapture` under your project asset root and set the pass's `terrainCapture` field to that path.
+
+```json title="Capture a fixed 128-meter square centered on a tree"
+{
+  "placement": "fixed",
+  "centerXZ": [24, -16],
+  "sizeMeters": 128,
+  "resolution": 256
+}
+```
+
+With `"placement": "camera"`, each view centers its square on its camera, snapping to whole texels. Omit `centerXZ` in this mode. Resolution is the number of texels along each side, from 2 through 2048. A 128-meter square at resolution 256 samples every half meter.
+
+## Blend the ground into a mesh
+
+**Ground Color** returns the evaluated terrain base color in linear RGB, before lighting. **World Normal** returns a unit direction in world space with the terrain material's normal detail. **Valid** is 1 where the selected planar terrain drew into the capture. The node uses point sampling. The minimum X and Z edges belong to the capture and the maximum edges are outside it.
+
+Multiply **Valid** by a contact mask, such as vertex red painted at the base of a rock or along a tree root. Use the result as the weight for both a color mix and a world-normal blend. Outside coverage the node returns black, world up, and zero validity, so a zero blend weight keeps the mesh's authored surface. The Rock and TreeRoot examples are in `Engine/Assets/Materials/Graph/Terrain/`.
+
+## Coverage and updates
+
+Each view captures the planar terrain selected by its CBT draw. Overlapping terrain follows the renderer's selection. Terrain surface pages, including their resident fallback, supply the same material inputs used to draw the ground. The capture stores linear color and coverage in RGBA16F and the encoded world normal in RGB of RGBA8. An orthographic D32 depth attachment selects the visible ground. These three textures require 16 bytes per texel before allocation alignment, or 1 MiB per view at resolution 256.
+
+A change to the covered page revisions, terrain material inputs, render-origin sector or snapped camera window invalidates the cached square. A refresh redraws the whole square.
