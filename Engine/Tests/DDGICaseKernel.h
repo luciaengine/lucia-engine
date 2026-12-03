@@ -24,7 +24,8 @@ class DDGICaseKernel
     using Result = std::array<float, 4>;
 
     // Loads the staged Shaders/<name>.comp.spv.
-    bool Load(GameEngine::Rendering::IDevice& device, const std::string& name, std::string& error)
+    bool Load(GameEngine::Rendering::IDevice& device, const std::string& name, std::string& error,
+              GameEngine::Rendering::TextureHandle texture = {}, GameEngine::Rendering::SamplerHandle sampler = {})
     {
         using namespace GameEngine::Rendering;
         m_Device = &device;
@@ -45,6 +46,22 @@ class DDGICaseKernel
             b.count = 1;
             b.shaderStages = kShaderStageCompute;
             m_Layout.bindings.push_back(b);
+        }
+        if (texture.IsValid() != sampler.IsValid())
+        {
+            error = "A sampled case texture requires a sampler.";
+            return false;
+        }
+        m_Texture = texture;
+        m_Sampler = sampler;
+        if (texture.IsValid())
+        {
+            DescriptorBinding binding{};
+            binding.binding = 2;
+            binding.type = DescriptorType::CombinedImageSampler;
+            binding.count = 1;
+            binding.shaderStages = kShaderStageCompute;
+            m_Layout.bindings.push_back(binding);
         }
         ComputePipelineDesc desc{};
         desc.ComputeShader = bytes;
@@ -75,6 +92,8 @@ class DDGICaseKernel
             const auto set = m_Device->CreateDescriptorSet(setDesc);
             m_Device->UpdateStorageBufferBinding(set, 0, input, 0, cases.size() * sizeof(Case));
             m_Device->UpdateStorageBufferBinding(set, 1, output, 0, results.size() * sizeof(Result));
+            if (m_Texture.IsValid())
+                m_Device->UpdateCombinedImageSamplerBinding(set, 2, m_Texture, m_Sampler);
             auto commands = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
             commands->Begin();
             commands->SetPipeline(m_Pipeline);
@@ -119,6 +138,8 @@ class DDGICaseKernel
         return {};
     }
 
+    GameEngine::Rendering::TextureHandle m_Texture{};
+    GameEngine::Rendering::SamplerHandle m_Sampler{};
     GameEngine::Rendering::IDevice* m_Device = nullptr;
     GameEngine::Rendering::DescriptorSetLayoutDesc m_Layout{};
     GameEngine::Rendering::PipelineHandle m_Pipeline{};

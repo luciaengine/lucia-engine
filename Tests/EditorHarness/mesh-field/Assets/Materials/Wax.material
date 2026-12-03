@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Wax Thickness",
+  "lightingModel": "StandardPBR",
+  "surfaceShader": "Wax.glsl",
+  "alphaMode": "Opaque",
+  "textures": {
+    "metallicRoughnessMap": {
+      "guid": "72430d3b-c3d2-48c6-b9bb-155f12ded5cc",
+      "path": "Textures/WedgeField.ktx2"
+    }
+  }
+}
