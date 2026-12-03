@@ -320,6 +320,10 @@
 	cursor: pointer;
 }
 
+.inspector-entity-tag-label:focus {
+	color: var(--ui_color_accent);
+}
+
 /* Entity icon before the name: same artwork as Hierarchy (see views.css comma selectors).
    All icons use a fixed 32×32 slot so inspector header rows never change height
    when switching between sprite-icon entities and model-thumbnail entities. */

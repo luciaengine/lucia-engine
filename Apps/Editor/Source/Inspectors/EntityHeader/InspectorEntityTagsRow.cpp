@@ -3,12 +3,29 @@
 #include "Components/GameplayTags.h"
 #include "ECS/ECSTemplates.h"
 #include "Editor/Hierarchy/HierarchyGameplayTags.h"
+#include "Input/KeyCodes.h"
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Label.h"
 #include "UI/Interaction/ContextMenuManipulator.h"
 
 namespace GameEngine
 {
+namespace
+{
+class TagPickerActivation final : public PointerManipulator
+{
+public:
+    explicit TagPickerActivation(std::function<void()> open) : m_Open(std::move(open))
+    {
+        AddActivationFilter({0, 0});
+    }
+
+private:
+    void OnActivated(UIElement&, float, float) override { m_Open(); }
+    std::function<void()> m_Open;
+};
+}
+
 void InspectorPanel::MountEntityTagsRow(UIElement& parent)
 {
     constexpr std::array<std::string_view, 1> kRequiredIds{"inspector-entity-tag-list"};
@@ -86,9 +103,14 @@ void InspectorPanel::AddEntityTagLabel(const std::string& name)
         if (auto* world = resolve())
             Editor::OpenHierarchyTagPicker(*anchor.Get(), *world, selection(), m_Undo, m_ChangeNotifications, resolve);
     };
-    label->RegisterEventHandler(kEventMouseUp, [openPicker](UIEvent& event) {
-        if (event.Button == 0)
+    label->SetFocusable(true);
+    label->AddManipulator(std::make_shared<TagPickerActivation>(openPicker));
+    label->RegisterEventHandler(kEventKeyDown, [openPicker](UIEvent& event) {
+        if (event.Key == Input::kKeyCode_Enter || event.Key == Input::kKeyCode_Space)
+        {
+            event.Stop();
             openPicker();
+        }
     });
     std::vector<ContextMenuManipulator::Item> items;
     if (!name.empty())
