@@ -1,0 +1,38 @@
+---
+title: Gameplay networking
+description: Host and join a server-authoritative game from a C# game system.
+---
+
+A desktop game can host a session or join it from a C# `GameSystem` in the Editor and packaged Player. The API lives in `GameEngine.Scripting.Networking`. Package the same game assembly on the server and clients. Launch the server Player with `--headless`.
+
+## Host a world
+
+Create a `GameplayServer` and a `GameplaySocket` bound to the server's UDP endpoint. Connect `server.Send` to `socket.Send`. On the game thread, pump incoming messages with `socket.Pump(server.Receive)` and call `server.Step()` at 30 ticks per second. Advance a fixed-step accumulator from the game's elapsed time. Dispose the socket in `OnDestroy`.
+
+The server allocates an avatar after an endpoint answers its connection challenge. Use `Spawn`, `Teleport` and `Despawn` for authoritative changes. `Spawn` returns zero when the 1,023 entity slots are occupied or an owner has reached its 24-entity limit. Create a `GameplayScene` with the game system’s `Commands` and a function that selects a loaded prefab for each network entity. Call `Synchronize(server)` after a fixed step or `Synchronize(client, elapsedSeconds)` each client frame. The scene spawns and despawns local roots, applies the authoritative or predicted owner transform, and interpolates observer transforms. `TryGetRoot` resolves a network ID to its local ECS entity. Call `Clear` before reusing the scene on reconnect.
+
+## Join and predict movement
+
+Bind a client socket to port zero and create a `GameplayClient`. Once per simulation tick, send `client.Outgoing()` to the server. Pass packets from the configured server endpoint to `client.Receive`. Once `Avatar` is nonzero, call `Move` with a direction of length at most one. Both session constructors accept the same deterministic one-tick movement function. The default runs at nine meters per second. A full input queue returns false. Use `PredictedPosition` to display the local avatar. Use `TryObserverPose` with a delayed fractional server tick to interpolate another entity. The server's `TryRewind` samples the last 32 recorded poses of a live entity. Both queries respect teleport boundaries.
+
+Each snapshot covers up to 24 relevant entities in a 1,200-byte datagram. Owned entities take priority, followed by the nearest observers. Set position, rotation, and scale with `SetTransform`. Nearby transforms use floating-point coordinates every tick. Observers beyond 24 meters receive centimeter precision every fourth tick within a 128-meter radius. Owned entities remain relevant at full precision. The `Tiered` switch enables a comparison against uniform updates inside the same relevance radius.
+
+Use `RequestSpawn` to start one predicted spawn. Display it at `PredictedSpawn` until `SpawnResolved` supplies an authoritative ID or zero for rejection. The server decides through `AllowPredictedSpawn`. Send `Outgoing(disconnect: true)` when leaving and create a fresh client for the next connection. The server also expires silent peers after five seconds.
+
+## Replicate script state
+
+Bind an instance with `ReplicatedScript.Bind(instance)`. Mark integer properties with `[Replicated(slot)]` using distinct slots 0 through 3. Capture the server instance before stepping and apply its replica after receiving a snapshot. For a method accepting one integer and returning void, use `[OwnerCall(id)]`. Send `client.Call(entityId, argument, method: id)`. Dispatch the server's `RemoteCall` through the target entity's binding with `Invoke(method, argument)`. The server validates connection ownership before dispatch. The game validates the meaning of each argument.
+
+Open the route scene in `Tests/Projects/GameplayNetworking` to inspect its camera. Its game system reads the role, endpoint, and trace destination supplied by `Tests/GameplayNetworking/packaged_route.py`. That runner starts the packaged server and two client processes, reconnects the late joiner, and checks their end states.
+
+## Run the packaged route on macOS
+
+Build the Release Player with scripting enabled. For a movie of the observer, configure the Player with `-DPLAYER_MOVIE_RECORDER=ON` before building. Run the following from the repository root, supplying your Release app path and fresh output directories.
+
+```bash title="Stage and exercise the multiplayer fixture"
+dotnet build Tests/Projects/GameplayNetworking/Route.csproj -c Release -p:EngineConfiguration=Release
+python3 Tests/GameplayNetworking/stage_macos.py "$PLAYER_APP" Tests/Projects/GameplayNetworking "$PACKAGE" Release
+python3 Tests/GameplayNetworking/packaged_route.py "$PACKAGE/Player.app/Contents/MacOS/Player" "$RESULTS" --impaired
+```
+
+The runner writes each process’s tick log, raw UDP packet traces, and a summary of endpoint divergence, correction distance, payload rates, tick p99, and relevance counts. Use `--uniform` for uniform updates, omit `--impaired` for the clean link, or pass `--movie` for a windowed capture. The impairment profile uses seeded 10% packet loss and delay distributed uniformly from 15 to 75 milliseconds per direction.
