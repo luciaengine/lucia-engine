@@ -512,7 +512,21 @@ class RenderServices
         const ShadowCasterChanges* changes = m_ShadowCasterChanges.Find(worldId);
         if (!changes)
             return {};
-        return {changes->Version, changes->Spheres, changes->Scope};
+        return {changes->Version,
+                changes->Scope == ShadowCasterChangeScope::Bounded
+                    ? std::span<const ShadowCasterChangeSphere>(changes->SpatialSpheres)
+                    : std::span<const ShadowCasterChangeSphere>{},
+                changes->Scope};
+    }
+
+    /// Directions can defer vertex deformation while still applying spatial edits immediately.
+    DirectionalShadowCasterChanges GetDirectionalShadowCasterChanges(uint64 worldId) const
+    {
+        const auto* changes = m_ShadowCasterChanges.Find(worldId);
+        if (!changes)
+            return {};
+        return {{changes->SpatialVersion, changes->SpatialSpheres, changes->SpatialScope},
+                changes->DeformationVersion};
     }
 
     // Idle-recompute-elision content signal (lever #2): the ANY-renderable
@@ -2518,8 +2532,11 @@ class RenderServices
     {
         uint64_t Version = 0;
         uint64_t RigidVersion = 0;
+        uint64_t SpatialVersion = 0;
+        uint64_t DeformationVersion = 0;
         ShadowCasterChangeScope Scope = ShadowCasterChangeScope::Unbounded;
-        std::vector<ShadowCasterChangeSphere> Spheres;
+        ShadowCasterChangeScope SpatialScope = ShadowCasterChangeScope::Unbounded;
+        std::vector<ShadowCasterChangeSphere> SpatialSpheres;
     };
     FlatMap<uint64, ShadowCasterChanges> m_ShadowCasterChanges;
 
