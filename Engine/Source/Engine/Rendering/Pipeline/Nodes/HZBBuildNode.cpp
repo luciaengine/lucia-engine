@@ -200,7 +200,7 @@ void HZBBuildNode::DeclareForView(ViewDeclare& d)
     if (w == 0u || h == 0u)
         return;
     const bool useSpd = BuildsWithSpd(w, h);
-    if (!m_RequiresPhaseB)
+    if (!m_RequiresPhaseB || m_OutputKey == Names::View::MeshletOcclusionHZB)
     {
         auto* device = d.Frame.Device();
         if (!device)
