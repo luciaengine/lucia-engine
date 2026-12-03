@@ -84,14 +84,19 @@ TEST_F(RenderSortingEditorTests, TagAppearancePersistsByProjectAndResetPreserves
 
     const GameplayTagAppearance style{0xFF4688BBu, GUID::Generate()};
     const auto revision = GameplayTagStyles::Revision();
+    auto otherEditor = OpenProjectSettings(first);
+    ASSERT_TRUE(otherEditor.Load());
+    otherEditor.SetJson("componentTagAppearance.Unit.Scout", {{"color", 0xFFAABBCCu}});
     ASSERT_TRUE(GameplayTagStyles::Save("Team.Blue", style));
     EXPECT_GT(GameplayTagStyles::Revision(), revision);
+    ASSERT_TRUE(otherEditor.Save());
     engine.SetWorkspaceRoot(second);
     EXPECT_FALSE(GameplayTagStyles::All().contains("Team.Blue"));
     engine.SetWorkspaceRoot(first);
     const auto& restored = GameplayTagStyles::All().at("Team.Blue");
     EXPECT_EQ(restored.Color, style.Color);
     EXPECT_EQ(restored.Icon, style.Icon);
+    EXPECT_EQ(GameplayTagStyles::All().at("Unit.Scout").Color, 0xFFAABBCCu);
     EXPECT_FALSE(GameplayTagStyles::Save("invalid name", style));
     ASSERT_TRUE(GameplayTagStyles::Save("Team.Blue", {}));
     EXPECT_FALSE(GameplayTagStyles::All().contains("Team.Blue"));

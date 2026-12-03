@@ -11,7 +11,8 @@ namespace GameEngine
 {
 namespace
 {
-constexpr auto kSettingsKey = "componentTagAppearance";
+// SettingsStore merges top-level keys, so simultaneous edits to different tags need separate keys.
+constexpr std::string_view kSettingsPrefix = "componentTagAppearance.";
 std::filesystem::path loadedProject;
 std::map<std::string, GameplayTagAppearance> styles;
 uint64_t revision = 0;
@@ -19,11 +20,11 @@ uint64_t revision = 0;
 void ReadStyles(const Editor::SettingsStore& store)
 {
     styles.clear();
-    auto entries = store.Json().find(kSettingsKey);
-    if (entries == store.Json().end() || !entries->is_object())
-        return;
-    for (const auto& [name, data] : entries->items())
+    for (const auto& [key, data] : store.Json().items())
     {
+        if (!key.starts_with(kSettingsPrefix))
+            continue;
+        const auto name = key.substr(kSettingsPrefix.size());
         if (!Components::GameplayTags::IsValidName(name) || !data.is_object())
             continue;
         auto& style = styles[name];
@@ -67,11 +68,7 @@ bool GameplayTagStyles::Save(const std::string& name, const GameplayTagAppearanc
     auto store = Editor::OpenProjectSettings(loadedProject);
     if (!store.Load())
         return false;
-    auto& entries = store.Json()[kSettingsKey];
-    if (entries.is_null())
-        entries = nlohmann::json::object();
-    if (!entries.is_object())
-        return false;
+    const std::string key = std::string(kSettingsPrefix) + name;
     if (appearance.Color || !appearance.Icon.IsNull())
     {
         auto data = nlohmann::json::object();
@@ -79,10 +76,10 @@ bool GameplayTagStyles::Save(const std::string& name, const GameplayTagAppearanc
             data["color"] = *appearance.Color;
         if (!appearance.Icon.IsNull())
             data["icon"] = appearance.Icon.ToString();
-        entries[name] = std::move(data);
+        store.SetJson(key, data);
     }
     else
-        entries.erase(name);
+        store.Remove(key);
     if (!store.Save())
         return false;
     ReadStyles(store);
