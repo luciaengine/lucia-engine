@@ -10,6 +10,7 @@
 // @deformationEnvelope 1.21 scaledBy=windStrength
 
 #include "Includes/weather_wind_resolve.glsl"
+#include "Includes/foliage_shadow_sway.glsl"
 
 float EZTreeWindHash(vec3 p)
 {
@@ -18,6 +19,8 @@ float EZTreeWindHash(vec3 p)
 
 vec3 ModifyVertex(vec3 position, InstanceData inst)
 {
+    if (GE_FoliageShadowIsStill(inst))
+        return position;
     // Mat.uParams1: xyz = authored wind in tree space times the part's strength scale,
     // w = that strength scale, 0 when the tree has no wind.
     // Mat.uParams2: x = authored gust frequency, y = authored spatial scale,

@@ -77,7 +77,8 @@ void ModifyVertex(inout VertexOutput outputVertex, inout InstanceData instance)
     instance.modelMatrix = mat4(vec4(rotation[0] * scale, 0), vec4(rotation[1] * scale, 0),
                                 vec4(rotation[2] * scale, 0), vec4(root, 1));
     GE_SetImpostorDepthFrame(mat3(instance.modelMatrix), bounds.w);
-    localVertex = GE_ApplyFoliageSway(localVertex, instance, forestCard.wind.xy, forestCard.wind.z);
+    if (!GE_FoliageShadowIsStill(instance))
+        localVertex = GE_ApplyFoliageSway(localVertex, instance, forestCard.wind.xy, forestCard.wind.z);
     outputVertex.position = root + rotation * localVertex * scale;
     outputVertex.sector = instance.sector;
     outputVertex.useSector = true;

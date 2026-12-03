@@ -5177,12 +5177,15 @@ TEST(RenderPipelineDeclareTests, ShadowVolumeFiltersRestoreBaseAndFollowViewWorl
         Components::ShadowSettingsEffect lowerEffect{};
         lowerEffect.Filter = F::Grid5x5;
         lowerEffect.DistanceFadeFraction = -0.5f;
+        lowerEffect.FoliageShadowSwayDistance = -5.0f;
         Components::ShadowSettingsEffect upperEffect{};
         upperEffect.Filter = F::MSM4;
         upperEffect.DistanceFadeFraction = 1.5f;
+        upperEffect.FoliageShadowSwayDistance = 80.0f;
         Components::ShadowSettingsEffect otherEffect{};
         otherEffect.Filter = F::PoissonPCF;
         otherEffect.DistanceFadeFraction = 0.25f;
+        otherEffect.FoliageShadowSwayDistance = 25.0f;
         const auto makeVolume = [](ECS::World& world,
                                    const Components::PostProcessVolume& volume,
                                    const Components::ShadowSettingsEffect& effect)
@@ -5265,11 +5268,14 @@ TEST(RenderPipelineDeclareTests, ShadowVolumeFiltersRestoreBaseAndFollowViewWorl
             const std::array<float, 3> expectedFade{
                 expectedA ? (*expectedA == Q::Grid5x5 ? 0.0f : 0.5f) : 0.1f,
                 expectedB ? 0.25f : 0.1f, 0.1f};
+            const std::array<float, 3> expectedSway{
+                expectedA && *expectedA != Q::Grid5x5 ? 80.0f : 0.0f, expectedB ? 25.0f : 0.0f, 0.0f};
             for (uint32_t i = 0; i < worldIds.size(); ++i)
             {
                 const auto& settings = rs.GetWorldShadowSettings(worldIds[i]);
                 ASSERT_EQ(settings.HasOverride, overrides[i].has_value()) << "world " << i;
                 EXPECT_FLOAT_EQ(settings.DistanceFadeFraction, expectedFade[i]) << "world " << i;
+                EXPECT_FLOAT_EQ(settings.FoliageShadowSwayDistance, expectedSway[i]) << "world " << i;
                 if (overrides[i])
                 {
                     ASSERT_EQ(static_cast<Q>(settings.Filter), *overrides[i]) << "world " << i;

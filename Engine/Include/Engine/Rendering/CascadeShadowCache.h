@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mathematics/Vector4.h"
+
 // CascadeShadowCache — per-(view, slot) skip/re-render decisions for the
 // directional cascade shadow depth passes and their glass-tint twins
 // (static-scene shadow caching, the directional analogue of the point-shadow
@@ -109,6 +111,7 @@ struct CascadeRenderInputs
     uint64_t PhysicalId = 0; // raw pooled texture handle bits (depth array, or tint array for tint slots)
     uint32_t Resolution = 0;
     uint32_t NumCascades = 0;
+    Mathematics::Vector4 FoliageShadowViewer{};
     float ShadowLODBias = 0.0f;
     uint32_t LODForceLevel = 0;
     // Per-view SSE coverage scales the bucketer's shadow slices select LODs

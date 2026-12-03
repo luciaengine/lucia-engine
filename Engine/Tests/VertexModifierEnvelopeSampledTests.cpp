@@ -377,9 +377,14 @@ SampledBound SampleEzTreeWind(const std::string& modifierText)
 
 // leafPivots compiles the UV6 and UV7 path (sway, or authored pivots with flutter);
 // without it the modifier compiles the sway-only path.
-SampledBound SampleFoliageWind(const std::string& modifierText, bool leafPivots)
+SampledBound SampleFoliageWind(const std::string& modifierText, bool leafPivots, float cutoff = 0.0f)
 {
-    const std::string defines = leafPivots ? kFoliageLeafPivotDefines : "";
+    std::string defines = leafPivots ? kFoliageLeafPivotDefines : "";
+    defines += R"(
+#define GE_HAS_FOLIAGE_SHADOW_VIEWER
+struct TestCamera { vec4 uFoliageShadowViewer; ivec4 uRenderOriginSector; };
+const TestCamera Cam = TestCamera(vec4(12.0, 0.0, 0.0, )" + std::to_string(cutoff) + R"(), ivec4(0));
+)";
     return RunSampler({leafPivots ? "foliage_wind_pivots_sampled_bound" : "foliage_wind_sway_sampled_bound",
                        kRepoRoot / "Engine" / "Modules" / "Rendering" / "Shaders",
                        std::string(kFoliageWindPrologue) + defines + "#line 1\n" + modifierText + kFoliageWindSampler,
@@ -466,4 +471,21 @@ TEST(VertexModifierEnvelopeSampled, FoliageWindSwayStaysInsideItsDeclaredEnvelop
 TEST(VertexModifierEnvelopeSampled, FoliageWindLeafFlutterStaysInsideItsDeclaredEnvelope)
 {
     ExpectFoliageWindInsideItsDeclaredEnvelope(true);
+}
+
+TEST(VertexModifierEnvelopeSampled, DistantFoliageShadowUsesRestPoseAcrossWindAndLeafPhases)
+{
+    const std::string modifierText = ReadText(kRepoRoot / kFoliageWind);
+    ASSERT_FALSE(modifierText.empty());
+    for (bool pivots : {false, true})
+    {
+        const auto sampled = SampleFoliageWind(modifierText, pivots, 10.0f);
+        if (!sampled.SkipReason.empty())
+            GTEST_SKIP() << sampled.SkipReason;
+        ASSERT_EQ(sampled.Samples, kFoliageTimeSamples * kFoliageWindSamples * kFoliageShapeSamples);
+        EXPECT_FLOAT_EQ(sampled.MaxRatio, 0.0f);
+        const auto boundary = SampleFoliageWind(modifierText, pivots, 12.0f);
+        ASSERT_EQ(boundary.Samples, sampled.Samples);
+        EXPECT_GT(boundary.MaxRatio, 0.0f);
+    }
 }
