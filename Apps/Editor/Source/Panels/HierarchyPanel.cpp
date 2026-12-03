@@ -1,4 +1,5 @@
 #include "Panels/HierarchyPanel.h"
+#include "Panels/HierarchyCommandIds.h"
 #include "Prefabs/PrefabService.h"
 #include "SceneView/SceneViewDropPlacement.h"
 #include "SceneView/SceneViewNoticeOverlay.h"
@@ -18,6 +19,7 @@
 #include "EditorContextMenu/UIContextMenu.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
 #include "Editor/Hierarchy/HierarchyDataProvider.h"
+#include "Editor/Hierarchy/HierarchyGameplayTags.h"
 #include "Editor/Hierarchy/HierarchyEmptyParent.h"
 #include "Editor/Hierarchy/HierarchyEntity/HierarchyEntityCommands.h"
 #include "Editor/Hierarchy/HierarchyEntity/HierarchyEntityDelete.h"
@@ -1294,6 +1296,8 @@ HierarchyPanel::HierarchyPanel()
 
         // Capture context target for command handler.
         m_ContextTargetEntity = {};
+        m_ContextWorldId = m_World ? m_World->GetWorldId() : 0;
+        m_ContextWorldEpoch = m_World ? m_World->GetEntityHandleEpoch() : 0;
         if (id != 0 && id != kRootId)
         {
             ECS::EntityHandle e = HierarchyDataProvider::Decode(id);
@@ -1317,6 +1321,8 @@ HierarchyPanel::HierarchyPanel()
         {
             builder.AddItem("Create/As Empty Parent", kCmdCreateAsEmptyParent, MenuItemFlag_None, -99, kIconEmptyEntity);
             Editor::AddHierarchyEntityEditItems(builder);
+            if (m_ContextTargetEntity.IsValid())
+                builder.AddItem("Manage Tags…", HierarchyCommandIds::kCmdManageTags, MenuItemFlag_None, -49, EditorIcons::kTag);
 
             if (m_OnAddEntitiesToBookmarks)
                 builder.AddItem("Add to Bookmarks", kCmdAddToBookmarks, MenuItemFlag_None, -48, EditorIcons::kBookmark);
@@ -2402,6 +2408,18 @@ void HierarchyPanel::DuplicateSelectedEntities()
 
 bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
 {
+    if (cmd == HierarchyCommandIds::kCmdManageTags)
+    {
+        if (m_World && m_Tree && m_World->GetWorldId() == m_ContextWorldId &&
+            m_World->GetEntityHandleEpoch() == m_ContextWorldEpoch && m_World->IsValid(m_ContextTargetEntity))
+            if (auto* row = m_Tree->FindBoundRow(HierarchyDataProvider::Encode(m_ContextTargetEntity)))
+                Editor::OpenHierarchyTagPicker(*row, *m_World, ResolveRowActionTargets(m_ContextTargetEntity),
+                                               m_Undo, m_ChangeNotifications, [panel = UIElement::MakeWeakRef(this)] {
+                                                   auto* hierarchy = static_cast<HierarchyPanel*>(panel.Get());
+                                                   return hierarchy ? hierarchy->m_World : nullptr;
+                                               });
+        return true;
+    }
     if (m_LayerControls.HandleCommand(cmd))
     {
         RefreshLayerColumn();
