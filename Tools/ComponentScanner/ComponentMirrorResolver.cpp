@@ -514,6 +514,7 @@ class Resolver
     {
         out.Name = field.Name;
         out.Hidden = field.Hidden;
+        out.ManagedProperty = field.ManagedProperty;
         out.ReadOnly = field.ReadOnly;
         out.Line = field.Line;
         std::uint32_t extent = 0;

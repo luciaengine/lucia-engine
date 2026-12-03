@@ -97,23 +97,24 @@ void EmitField(std::string& out, const MirrorStruct& owner, const MirrorField& f
     const std::string getterReadonly = readonlyStruct ? "" : "readonly ";
     const std::string label = owner.Name + "." + member;
     const std::string offset = "        [FieldOffset(" + std::to_string(field.Offset) + ")]\n";
+    const bool privateStorage = field.Hidden || field.ManagedProperty;
     const bool wrapped = field.Kind == MirrorKind::Text || (field.Kind == MirrorKind::Enum && field.Extent == 0);
 
     std::string type = ElementType(field, names);
     if (field.Extent != 0)
     {
         const std::string nested = MirrorArrayType(field.Name);
-        const bool publicArray = !field.Hidden && field.Kind != MirrorKind::Text;
+        const bool publicArray = !privateStorage && field.Kind != MirrorKind::Text;
         out += "        [InlineArray(" + std::to_string(field.Extent) + ")]\n        " + (publicArray ? "public" : "private") +
                " struct " + nested + "\n        {\n            private " + type + " m_Element;\n        }\n\n";
         type = nested;
     }
 
-    if (field.Hidden || wrapped)
+    if (privateStorage || wrapped)
         out += offset + "        " + privateField + type + " " + privateName + ";\n";
     else
         out += offset + "        public " + (getOnly ? "readonly " : "") + type + " " + member + ";\n";
-    if (field.Hidden || !wrapped)
+    if (privateStorage || !wrapped)
         return;
 
     if (field.Kind == MirrorKind::Text)
