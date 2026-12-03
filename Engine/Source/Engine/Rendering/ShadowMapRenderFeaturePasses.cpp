@@ -140,6 +140,7 @@ CascadeRenderInputs BuildCascadeCacheInputs(RenderServices& rs, ViewId viewId,
                     sizeof(in.CasterFootprint));
     if (fd.CasterDepthPlaneApplies[cascadeIndex])
         in.CasterDepthPlane = fd.CasterDepthPlane[cascadeIndex];
+    in.LodMinDistance = fd.LodMinDistance[cascadeIndex];
     in.RenderOriginSector[0] = fd.RenderOriginSector[0];
     in.RenderOriginSector[1] = fd.RenderOriginSector[1];
     in.RenderOriginSector[2] = fd.RenderOriginSector[2];

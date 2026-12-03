@@ -962,6 +962,7 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
                 frozen->CullCameraViewProj = camera.viewProj;
                 frozen->LodCameraPos = camera.cameraPos;
                 frozen->LodProjScaleY = std::abs(camera.proj.Data()[5]);
+                frozen->LodMinDistance = receiverNearDepth;
                 frozen->SliceFarDist = sliceFarDist;
                 frozen->Sector[0] = result.RenderOriginSector[0];
                 frozen->Sector[1] = result.RenderOriginSector[1];
@@ -993,6 +994,7 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
             result.CasterDepthPlane[c] = frozen->DepthPlane;
             result.LodCameraPos[c] = frozen->LodCameraPos;
             result.LodProjScaleY[c] = frozen->LodProjScaleY;
+            result.LodMinDistance[c] = frozen->LodMinDistance;
         }
         else
         {
@@ -1003,6 +1005,7 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
             result.CasterDepthPlane[c] = depthPlane;
             result.LodCameraPos[c] = camera.cameraPos;
             result.LodProjScaleY[c] = std::abs(camera.proj.Data()[5]);
+            result.LodMinDistance[c] = receiverNearDepth;
         }
         result.CasterFootprintApplies[c] = footprintApplies;
     }

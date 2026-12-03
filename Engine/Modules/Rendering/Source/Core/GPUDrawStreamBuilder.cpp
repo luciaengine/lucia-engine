@@ -1017,7 +1017,7 @@ ComputePipelineId GPUDrawStreamBuilder::InternScatterPipelineFromBytes(std::vect
     cd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(shaderBytes));
     cd.DescriptorSetLayouts.push_back(
         m_Device->InternDescriptorSetLayout(MakeScatterDescriptorSetLayout()));
-    static_assert(sizeof(ScatterPushConstants) == 124,
+    static_assert(sizeof(ScatterPushConstants) == 128,
                   "ScatterPushConstants must match draw_command_scatter.comp's block");
     static_assert(offsetof(ScatterPushConstants, originSectorX) == 100,
                   "ScatterPushConstants.originSectorX must match the originSectorX offset of the shader's block");
@@ -2008,6 +2008,7 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
             historyBound
                 ? slice.lod.impostorSwitchCoverage * (1.0f + std::max(slice.lod.impostorSwitchHysteresis, 0.0f))
                 : slice.lod.impostorSwitchCoverage;
+        pushConstants.lodMinDistance = slice.lod.lodMinDistance;
         return pushConstants;
     }
 
@@ -2849,6 +2850,7 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleUnifiedScatter(
             b.Append(s.lod.impostorCardMesh);
             b.Append(s.lod.impostorSwitchCoverage);
             b.Append(s.lod.impostorSwitchHysteresis);
+            b.Append(s.lod.lodMinDistance);
         }
         // Both batch tables + the run maps + the routing maps — the exact
         // bytes the dispatches would consume (BatchTableEntry is 4×uint32,

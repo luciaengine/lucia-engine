@@ -670,18 +670,21 @@ uint32_t RenderServices::ScheduleWorldBucketerCommon()
             s.lod.renderedLevelHistoryRequested = true;
         if (const auto* impostors = GetFeature<ImpostorStage>())
             impostors->ApplyToSlice(s.lod, *this, viewId);
-        // Fit-freeze lane: a directional cascade slice selects LODs with the
-        // FROZEN camera captured at that cascade's last refit (the value the
-        // static-cache key holds via CullCameraViewProj), so a retained layer
-        // and a hypothetical re-render pick identical LODs and the cache's
-        // skip contract stays exact under camera motion.
+        // A directional cascade slice selects LODs no finer than at its
+        // receivers' nearest distance (CascadeFrameData::LodMinDistance).
+        // Fit-freeze lane: it selects them with the FROZEN camera captured at
+        // that cascade's last refit (the value the static-cache key holds via
+        // CullCameraViewProj), so a retained layer and a hypothetical re-render
+        // pick identical LODs and the cache's skip contract stays exact under
+        // camera motion.
         if (isShadowBucket && cascadeIdx < kMaxShadowCascades)
         {
-            if (const auto* feature = GetFeature<ShadowMapRenderFeature>();
-                feature && feature->IsFitFreezeEnabled())
+            const auto* feature = GetFeature<ShadowMapRenderFeature>();
+            const CascadeFrameData* fd = feature ? feature->GetCachedFrameData(viewId) : nullptr;
+            if (fd && cascadeIdx < fd->NumCascades)
             {
-                if (const CascadeFrameData* fd = feature->GetCachedFrameData(viewId);
-                    fd && cascadeIdx < fd->NumCascades)
+                s.lod.lodMinDistance = fd->LodMinDistance[cascadeIdx];
+                if (feature->IsFitFreezeEnabled())
                 {
                     s.lod.cameraPos.x = fd->LodCameraPos[cascadeIdx].x;
                     s.lod.cameraPos.y = fd->LodCameraPos[cascadeIdx].y;

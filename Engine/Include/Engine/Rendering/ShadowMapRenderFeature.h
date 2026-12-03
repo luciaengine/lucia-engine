@@ -232,6 +232,10 @@ struct CascadeFrameData
     // 2D-ortho flag in w), plus |proj[1][1]| — MakeViewLODParams' inputs.
     Mathematics::Vector4 LodCameraPos[kMaxShadowCascades]{};
     float LodProjScaleY[kMaxShadowCascades]{};
+    // The nearest view depth of the receivers this cascade serves, in meters
+    // (ViewLODParams::lodMinDistance): its casters select LODs no finer than
+    // at that distance from LodCameraPos. 0 for cascade 0.
+    float LodMinDistance[kMaxShadowCascades]{};
 };
 
 // Shadow debug modes matching ge_shadowDebug.x in shadow_sampling.glsl.
@@ -1607,6 +1611,7 @@ class ShadowMapRenderFeature : public IRenderFeature
         Mathematics::Matrix4x4 CullCameraViewProj;
         Mathematics::Vector4 LodCameraPos;
         float LodProjScaleY = 0.0f;
+        float LodMinDistance = 0.0f;
         // View depth of the capture-time slice's far end (the LOD drift bound
         // scales with it).
         float SliceFarDist = 0.0f;

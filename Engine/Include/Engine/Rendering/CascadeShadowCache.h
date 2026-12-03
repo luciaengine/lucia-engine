@@ -104,6 +104,9 @@ struct CascadeRenderInputs
     // The caster depth plane the cull adds (CascadeFrameData::CasterDepthPlane),
     // all zero when it does not apply. Frozen with the fit under the freeze.
     Mathematics::Vector4 CasterDepthPlane{};
+    // The nearest distance the cascade's casters select LODs at
+    // (CascadeFrameData::LodMinDistance). Frozen with the fit under the freeze.
+    float LodMinDistance = 0.0f;
     // Render-origin sector the fit was rebased against (Earth-scale lane).
     // LightVPRel covers it numerically; kept explicit so a sector step can
     // never alias through a coincidental matrix match.

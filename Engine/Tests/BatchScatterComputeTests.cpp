@@ -134,6 +134,8 @@ struct LodDispatchParams
     uint32_t impostorCardMesh = 0xFFFFFFFFu;
     float impostorEnterCoverage = 0.0f;
     float impostorExitCoverage = 0.0f;
+    // LOD measures no instance nearer than this, in meters. 0 keeps the true distance.
+    float lodMinDistance = 0.0f;
     // Per-instance visibility for this dispatch, one word per instance. Empty
     // (the default) keeps the pass-through the rest of this file relies on;
     // non-empty models a real culling GENERATION — the world scatter's phase A
@@ -556,6 +558,7 @@ class BatchScatterComputeTest : public ::testing::TestWithParam<ScatterVariant>
         pc.impostorCardMesh = lod.impostorCardMesh;
         pc.impostorEnterCoverage = lod.impostorEnterCoverage;
         pc.impostorExitCoverage = lod.impostorExitCoverage;
+        pc.lodMinDistance = lod.lodMinDistance;
 
         auto cl = m_Device->CreateCommandList(IDevice::QueueType::Compute);
         cl->Begin();
@@ -1887,6 +1890,45 @@ TEST_P(BatchScatterComputeTest, LodAutoSelectMatchesTheCpuRuleAcrossSpaces)
             << " (coverage " << coverage << ", expected LOD" << expectedLod << ")";
     }
     EXPECT_TRUE(sawLod1) << "the swept range must cross LOD1, or this proves nothing";
+}
+
+// A shadow cascade serves no receiver nearer than its near split, so its casters
+// select LOD as if they were at least that far. A near instance then takes the
+// level it would take at the minimum distance; a far instance keeps its own.
+TEST_P(BatchScatterComputeTest, LodMinDistanceSelectsTheLevelOfTheMinimumDistance)
+{
+    GPUMesh m{};
+    m.indexCount     = 30u;
+    m.indexOffset    = 0u;
+    m.lodCount       = 3u;
+    m.boundingRadius = 1.0f;
+    m.lodIndexCount[0] = 30u; m.lodIndexOffset[0] = 0u;
+    m.lodIndexCount[1] = 12u; m.lodIndexOffset[1] = 30u;
+    m.lodIndexCount[2] = 3u;  m.lodIndexOffset[2] = 42u;
+    m.lodThreshold[0] = 0.5f;
+    m.lodThreshold[1] = 0.05f;
+    m.lodThreshold[2] = 0.0f;
+    m.lodFlags = 0u;
+
+    const uint32_t meshIdx = m_Scene->AddMesh(m);
+    m_Scene->AddInstance(MakeInstance(1u, meshIdx));
+    uint32_t total = 0u;
+    const auto table = BatchTableTesting::Build(m_Scene->GetBatchRegistry(), {}, &total);
+    ASSERT_EQ(total, 1u);
+
+    // coverage = 1 / distance: LOD0 below 2 m, LOD1 below 20 m, LOD2 beyond.
+    const auto drawnIndexCount = [this, &table, total](float distance, float minDistance) {
+        LodDispatchParams lod{};
+        lod.projScaleY = 1.0f;
+        lod.cameraPos[2] = distance;
+        lod.lodMinDistance = minDistance;
+        const auto r = Dispatch(table, total, 0u, 0u, 1u, 1u, 0u, {}, 0xFFFFFFFFu, {}, 0u, lod);
+        return r.records[0];
+    };
+    EXPECT_EQ(drawnIndexCount(1.0f, 0.0f), 30u);
+    EXPECT_EQ(drawnIndexCount(1.0f, 10.0f), 12u);
+    EXPECT_EQ(drawnIndexCount(1.0f, 50.0f), 3u);
+    EXPECT_EQ(drawnIndexCount(50.0f, 10.0f), 3u);
 }
 
 // LodSelectionMode::Off, end to end on the GPU: the all-zero threshold table

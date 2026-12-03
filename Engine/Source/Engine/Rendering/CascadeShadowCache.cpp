@@ -23,6 +23,7 @@ bool FitEqual(const CascadeRenderInputs& a, const CascadeRenderInputs& b)
     return MatEqual(a.LightVP, b.LightVP) && MatEqual(a.LightVPRel, b.LightVPRel) &&
            std::memcmp(a.CasterFootprint, b.CasterFootprint, sizeof(a.CasterFootprint)) == 0 &&
            std::memcmp(&a.CasterDepthPlane, &b.CasterDepthPlane, sizeof(a.CasterDepthPlane)) == 0 &&
+           a.LodMinDistance == b.LodMinDistance &&
            std::memcmp(a.RenderOriginSector, b.RenderOriginSector,
                        sizeof(a.RenderOriginSector)) == 0;
 }

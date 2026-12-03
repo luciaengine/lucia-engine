@@ -1115,6 +1115,31 @@ TEST(CascadeReceiverFit, AFrozenFitTakesTheDepthFaceOnceTheCameraTurnsAwayFromTh
     }
 }
 
+TEST(CascadeReceiverFit, CascadeCastersSelectLodNoFinerThanAtTheNearestReceiverTheCascadeServes)
+{
+    // The shader selects cascade c for no receiver nearer than the start of the
+    // blend band before it, so its casters take LOD as if at least that far.
+    ShadowMapRenderFeature feature;
+    Configure(feature);
+    const Vector3 light = Vector3{1.0f, -0.6f, 0.3f}.Normalize();
+    ShadowMapRenderFeature::SDSMBounds sdsm{};
+    sdsm.nearDepth = kNear;
+    sdsm.farDepth = kMaxShadowDistance;
+    sdsm.valid = true;
+    const CascadeFrameData fd = FitLevelCameraAtYaw(feature, light, sdsm, 30.0f);
+    ASSERT_GT(fd.NumCascades, 1u);
+    EXPECT_EQ(fd.LodMinDistance[0], 0.0f);
+    for (uint32_t c = 1; c < fd.NumCascades; ++c)
+    {
+        SCOPED_TRACE(::testing::Message() << "cascade " << c);
+        float lo = 0.0f;
+        float hi = 0.0f;
+        CascadeDepthWindow(fd, c, lo, hi);
+        EXPECT_GT(lo, 0.0f);
+        EXPECT_NEAR(fd.LodMinDistance[c], lo, 1e-3f);
+    }
+}
+
 TEST(CascadeReceiverFit, Cascade0KeepsItsSliceFromTheNearestMeasuredReceiver)
 {
     // Cascade 0 starts at the nearest measured surface but keeps the box of

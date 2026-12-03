@@ -218,6 +218,11 @@ class GPUDrawStreamBuilder
         uint32_t impostorCardMesh = 0xFFFFFFFFu;
         float    impostorSwitchCoverage = 0.0f;
         float    impostorSwitchHysteresis = 0.0f;
+        // The nearest eye distance LOD selection measures, in meters. A shadow
+        // cascade has no receiver nearer than CascadeFrameData::LodMinDistance,
+        // so its casters' shadow error shows no larger than at that distance.
+        // 0 measures every instance at its own distance.
+        float    lodMinDistance = 0.0f;
     };
 
     /// A crossfading slice splits its records into two regions with independent
@@ -546,6 +551,8 @@ class GPUDrawStreamBuilder
         uint32_t impostorCardMesh;
         float    impostorEnterCoverage;
         float    impostorExitCoverage;
+        // ViewLODParams::lodMinDistance.
+        float    lodMinDistance;
     };
 
     /// Descriptor set layout for the scatter pipeline (15 storage buffers:
