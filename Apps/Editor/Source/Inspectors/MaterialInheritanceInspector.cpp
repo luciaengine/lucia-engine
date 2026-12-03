@@ -10,6 +10,7 @@
 #include "Types/PathUtils.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Foldout.h"
+#include "UI/Controls/Dropdown.h"
 #include "UI/Controls/TextField.h"
 
 #include <algorithm>
@@ -83,6 +84,34 @@ void AddMaterialInheritanceSection(UIElement* root, MaterialAsset& material, Und
                 });
             });
         const auto& local = *material.GetAuthoredOverrides();
+        const auto effective = SerializeMaterialDocument(material.GetDocument());
+        std::vector<Dropdown::Option> choices{{"", "Choose a value or texture"}};
+        for (const char* group : {"properties", "textures"})
+        {
+            if (!effective.contains(group))
+                continue;
+            for (const auto& entry : effective.at(group).items())
+            {
+                if (local.contains(group) && local.at(group).contains(entry.key()))
+                    continue;
+                choices.push_back({std::string(group) + "/" + entry.key(), entry.key()});
+            }
+        }
+        if (choices.size() > 1)
+        {
+            auto* picker = InspectorUI::AddDropdownRow(content, "Override", choices, 0,
+                "Keep this value when the parent material changes.");
+            picker->SetOnValueChanged([&material, change](const std::string& value) {
+                const auto separator = value.find('/');
+                if (separator == std::string::npos)
+                    return;
+                const auto group = value.substr(0, separator);
+                const auto name = value.substr(separator + 1);
+                const auto current = SerializeMaterialDocument(material.GetDocument());
+                if (current.contains(group) && current.at(group).contains(name))
+                    change([&](nlohmann::json& source) { source[group][name] = current.at(group).at(name); });
+            });
+        }
         for (const char* group : {"properties", "textures", "staticSwitches"})
         {
             auto overrides = local.find(group);

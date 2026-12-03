@@ -111,7 +111,7 @@ Auto exposure meters what is on screen, and the meter today sees the displayed v
 
 Open a native material in the Inspector and choose **Material Inheritance → Create Child Material**. Assign the child to a mesh like any other material. Its shader, render settings, properties, and texture slots come from its parent. A child can also be the parent of another material.
 
-Edit a value or texture in the child to override it. Clearing an inherited texture explicitly leaves the slot empty. Choose **Inherit** beside the override to restore the parent value. Change **Parent** to reparent the child. The editor checks the chain before saving. Editing a parent updates loaded descendants and preserves their overrides.
+Edit a value or texture in the child to override it. To keep the current inherited value, select it in **Override**. Clearing an inherited texture explicitly leaves the slot empty. Choose **Inherit** beside the override to restore the parent value. Change **Parent** to reparent the child. The editor checks the chain before saving. Editing a parent updates loaded descendants and preserves their overrides.
 
 A child is a sparse `.material` document. The parent path is relative to the child's folder. A texture override replaces the entire slot, including its UV transform.
 
