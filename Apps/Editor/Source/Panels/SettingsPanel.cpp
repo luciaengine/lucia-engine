@@ -6,6 +6,7 @@
 #include "Panels/HierarchyPanel.h"
 #include "EditorApplication/EditorApplication.h"
 #include "EditorContext.h"
+#include "Panels/ConfirmActionModal.h"
 #include "Inspectors/InspectorColorSwatchRow.h"
 #include "Editor/Assets/AssetRelativePath.h"
 #include "Editor/Settings/BuildFolderDefaults.h"
@@ -11588,13 +11589,14 @@ void SettingsPanel::CreateTagsSettingsContent()
         delBtn->AddClass("icon-button");
         delBtn->AddClass("trash-icon");
         delBtn->Style().Set(Style::FlexShrink, 0.0f);
-        delBtn->RegisterEventHandler(kEventButtonClick, [this, tagIndex, hasProject](UIEvent&) {
-            if (!hasProject) return;
-            this->PostAction([this, tagIndex]() {
+        const auto deleteTag = [this, tagIndex](const std::string& expectedName) {
                 std::vector<EditorTagDefinition> t = EditorTags::Load();
-                if (tagIndex >= t.size()) return;
+                if (tagIndex >= t.size() || t[tagIndex].Name != expectedName) return;
                 EditorTagDefinition removedTag = t[tagIndex];
-                auto refreshTags = [this]() { ShowCategoryContent(SettingsCategory::Tags); };
+                auto refreshTags = [panel = MakeWeakRef(this)] {
+                    if (auto* settings = panel.Get())
+                        settings->ShowCategoryContent(SettingsCategory::Tags);
+                };
                 auto getPathsWithTag = [](const std::string& tagName) -> std::vector<std::filesystem::path> {
                     std::vector<std::filesystem::path> out;
                     if (tagName.empty()) return out;
@@ -11688,6 +11690,39 @@ void SettingsPanel::CreateTagsSettingsContent()
                     stripTagFromAllAssets(removedTag.Name);
                     refreshTags();
                 }
+        };
+        delBtn->SetTooltip("Delete asset tag");
+        delBtn->RegisterEventHandler(kEventButtonClick, [this, tagIndex, hasProject, deleteTag](UIEvent&) {
+            if (!hasProject)
+                return;
+            PostSafeAction([this, tagIndex, deleteTag] {
+                auto* manager = GetOwnerManager();
+                auto* root = manager ? manager->GetRootElement() : nullptr;
+                const auto tags = EditorTags::Load();
+                if (!root || tagIndex >= tags.size())
+                    return;
+
+                constexpr auto modalId = "asset-tag-delete-confirm"_sid;
+                auto* modal = dynamic_cast<ConfirmActionModal*>(root->FindById(modalId));
+                if (!modal)
+                {
+                    auto child = std::make_unique<ConfirmActionModal>();
+                    child->SetId("asset-tag-delete-confirm");
+                    modal = child.get();
+                    root->AddChild(std::move(child));
+                }
+                const auto name = tags[tagIndex].Name;
+                const auto project = EngineCore::GetInstance().GetWorkspaceRoot();
+                const auto panel = MakeWeakRef(this);
+                modal->SetOnConfirm([panel, project, name, deleteTag] {
+                    if (auto* settings = panel.Get())
+                        settings->PostSafeAction([panel, project, name, deleteTag] {
+                            if (panel.Get() && project == EngineCore::GetInstance().GetWorkspaceRoot())
+                                deleteTag(name);
+                        });
+                });
+                modal->Show("Delete Asset Tag", "Delete " + name + " from this project?\n"
+                    "This removes the tag from every asset that uses it.", "Delete");
             });
         });
         row->AddChild(std::move(delBtn));
