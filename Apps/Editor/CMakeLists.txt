@@ -2936,16 +2936,6 @@ if(APPLE)
 		)
 	endif()
 
-	# Ensure MoltenVK ICD JSON is present even if only the dylib was staged by older build logic.
-	add_custom_command(TARGET Editor POST_BUILD
-		COMMAND ${CMAKE_COMMAND}
-				-DOUTPUT="$<TARGET_FILE_DIR:Editor>/../Resources/vulkan/icd.d/MoltenVK_icd.json"
-				-DINPUT=${GE_MOLTENVK_SOURCE_ICD}
-				-P "${CMAKE_SOURCE_DIR}/cmake/WriteMoltenVkIcdJson.cmake"
-		COMMENT "Ensuring MoltenVK_icd.json exists in Editor.app bundle (macOS)"
-		VERBATIM
-	)
-
 	# GLFW (especially < 3.4) may dlopen libvulkan.1.dylib / libvulkan.dylib by name.
 	# Ensure these aliases exist inside Contents/Frameworks when vcpkg staged only a fully-versioned dylib.
 	add_custom_command(TARGET Editor POST_BUILD
