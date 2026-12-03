@@ -668,6 +668,7 @@ public:
             cmd.VertexOffset = lodMesh.VertexOffset;
             cmd.UseIndirect = true;
             cmd.IndirectCommandBuffer = argsBuffer;
+            cmd.IndirectCountIsConstant = true;
             cmd.IndirectCountBuffer = countBuffer;
             cmd.IndirectMaxDrawCount = 1;
             cmd.IndirectStride = sizeof(GrassIndirectDrawGPU);

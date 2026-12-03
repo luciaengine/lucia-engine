@@ -140,6 +140,9 @@ struct PipelineCacheStats
     // L1 telemetry (populated when TLS L1 is enabled)
     uint64_t L1Hits = 0;
     uint64_t L1Misses = 0;
+
+    // Shader bytes read to digest blobs the cache had not seen before.
+    uint64_t ShaderBytesHashed = 0;
 };
 
 // What IDevice::Request{Graphics,Compute}Pipeline reports for one pipeline.

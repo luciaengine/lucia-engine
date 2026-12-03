@@ -132,7 +132,7 @@ class MaterialBinder
         uint64_t SharedSets = 0;     // the bindless set or the material texture set; no build
         uint64_t L1Hits = 0;         // found in this thread's per-pass cache
         uint64_t L2Hits = 0;         // found in the shared per-pass cache
-        uint64_t CachedBuilds = 0;   // builds for the per-pass cache
+        uint64_t CachedBuilds = 0;   // per-pass cache misses, served by the device set cache
         uint64_t UncachedBuilds = 0; // builds for one draw, or with a binding that has no provider
         uint64_t BuildNs = 0;
         uint64_t PrepareDrawCalls = 0; // calls to PrepareMaterialForDraw
@@ -195,9 +195,16 @@ class MaterialBinder
     Rendering::SamplerHandle ResolveMaterialSampler(const Material& material,
                                                     Rendering::SamplerHandle& cachedSampler);
     static bool ShouldWarnBinding(const Material& material, uint32_t setIndex, uint32_t binding);
+    // A transient set for per-draw or unresolvable content: built every call, released by the device's frame.
     Rendering::DescriptorSetHandle BuildSetInternal(const Rendering::DescriptorSetMeta& setMeta,
                                                     const Rendering::DescriptorBindingPlan& plan,
                                                     std::span<const ResolvedBinding> writes);
+    // A set for content that depends only on the material and the pass: the device's content-keyed set cache
+    // (IDevice::GetOrCreateDescriptorSet) returns the same set across frames while the layout and the writes
+    // stay the same.
+    Rendering::DescriptorSetHandle GetCachedSet(const Rendering::DescriptorSetMeta& setMeta,
+                                                const Rendering::DescriptorBindingPlan& plan,
+                                                std::span<const ResolvedBinding> writes);
 
     // Build a transient descriptor set for the materialless path. Resolves
     // bindings against DrawBindings and PassResources only — no material

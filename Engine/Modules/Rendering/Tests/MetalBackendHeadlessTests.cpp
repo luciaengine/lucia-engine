@@ -27,6 +27,7 @@
 #include "../Source/Metal/MetalCommandList.h"
 #include "../Source/Metal/MetalCompletedHandler.h"
 #include "../Source/Metal/MetalDevice.h"
+#include "../Source/Metal/MetalIndirectCount/MetalIndirectCountResources.h"
 #include "../Source/Metal/MetalShaderTranslator.h"
 #include "PushBlockMslLayout.h"
 #include "ScopedEnvVar.h"
@@ -87,6 +88,16 @@ struct MetalDeviceTestAccess
 
     static bool UsesMetal4(IDevice& device) { return static_cast<MetalDevice&>(device).UsesMetal4(); }
 
+    static void DisableIndirectCount(MetalDevice& device)
+    {
+        if (device.m_IndirectCountResources)
+        {
+            device.m_IndirectCountResources->Shutdown();
+            device.m_IndirectCountResources.reset();
+        }
+        device.m_Capabilities.supportsDrawIndirectCountNative = false;
+    }
+
     static NS::SharedPtr<MTL::SharedEvent> GetSemaphore(MetalDevice& device, SemaphoreHandle handle)
     {
         std::lock_guard lock(device.m_ResourceMutex);
@@ -103,6 +114,14 @@ struct MetalDeviceTestAccess
 
     // The frames the GPU may still run when the next frame starts: the frame permits the device holds.
     static constexpr uint32_t FramesQueuedOnGpu() { return MetalDevice::kFramesQueuedOnGpu; }
+
+    // `freed` turns true when libdispatch frees the device's frame-pacing semaphore.
+    static void ObserveFrameSemaphoreRelease(MetalDevice& device, std::atomic<bool>* freed)
+    {
+        dispatch_set_context(device.m_FrameSemaphore, freed);
+        dispatch_set_finalizer_f(device.m_FrameSemaphore,
+                                 [](void* context) { static_cast<std::atomic<bool>*>(context)->store(true); });
+    }
 
     static uint32_t FramePermits(MetalDevice& device)
     {
@@ -1458,6 +1477,99 @@ TEST(MetalFrameSync, ABufferDestroyedBetweenFramesStaysAliveUntilItsSlotIsRecycl
     EXPECT_EQ(object->retainCount(), 1u) << "the device kept a buffer destroyed between frames";
     object->release();
     device->Shutdown();
+}
+
+// Metal 3 returns command buffers and encoders autoreleased, and each keeps its queue alive. This
+// thread's outermost pool never drains, so a reference left in it keeps the queue for the process.
+TEST(MetalResources, RecordingLeavesNoAutoreleasedReferenceToTheQueue)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+    {
+        GTEST_SKIP() << "Metal backend unavailable";
+    }
+    auto& metal = static_cast<MetalDevice&>(*device);
+    if (metal.UsesMetal4())
+    {
+        GTEST_SKIP() << "Metal 4 creates its command buffers owned, not autoreleased";
+    }
+    MTL::CommandQueue* queue = metal.GetQueue(IDevice::QueueType::Graphics);
+    ASSERT_NE(queue, nullptr);
+    const NS::UInteger idleReferences = queue->retainCount();
+
+    TextureDesc targetDesc{};
+    targetDesc.width = 4;
+    targetDesc.height = 4;
+    targetDesc.format = static_cast<uint32_t>(TextureFormat::BGRA8_UNORM);
+    targetDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget);
+    const TextureHandle target = device->CreateTexture(targetDesc);
+    ASSERT_TRUE(target.IsValid());
+    BufferDesc bufferDesc{};
+    bufferDesc.size = 64;
+    bufferDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    const BufferHandle buffer = device->CreateBuffer(bufferDesc);
+    ASSERT_TRUE(buffer.IsValid());
+
+    auto commandList = device->CreateCommandList(IDevice::QueueType::Graphics);
+    commandList->Begin();
+    commandList->BeginEvent("Recording");
+    commandList->FillBuffer(buffer, 0, bufferDesc.size, 7u);
+    RenderPassDesc pass{};
+    pass.colorTargets[0] = target;
+    pass.colorTargetCount = 1;
+    pass.clearColor[0] = true;
+    pass.depthTarget = INVALID_TEXTURE_HANDLE;
+    commandList->BeginRenderPass(pass);
+    commandList->EndRenderPass();
+    commandList->SetMarker("Marker");
+    commandList->EndEvent();
+    commandList->End();
+    device->ExecuteCommandLists({commandList.get()});
+    device->WaitForIdle();
+    commandList.reset();
+
+    // The completed handler drops its command buffer on a Metal thread after the wait returns.
+    constexpr auto kHandlerRetireTimeout = std::chrono::seconds(2);
+    const auto deadline = std::chrono::steady_clock::now() + kHandlerRetireTimeout;
+    while (queue->retainCount() != idleReferences && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_EQ(queue->retainCount(), idleReferences)
+        << "an autoreleased command buffer or encoder still holds the queue";
+    device->DestroyBuffer(buffer);
+    device->DestroyTexture(target);
+    device->Shutdown();
+}
+
+// The last frame's permit can still be out when Shutdown starts. libdispatch aborts when it frees a
+// semaphore below its starting value, so Shutdown frees it only after every permit is back.
+TEST(MetalFrameSync, ShutdownFreesTheFramePacingSemaphore)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+    {
+        GTEST_SKIP() << "Metal backend unavailable";
+    }
+    auto& metal = static_cast<MetalDevice&>(*device);
+    std::atomic<bool> freed{false};
+    MetalDeviceTestAccess::ObserveFrameSemaphoreRelease(metal, &freed);
+    constexpr uint32_t kFrames = 3;
+    for (uint32_t frame = 0; frame < kFrames; ++frame)
+    {
+        ASSERT_TRUE(device->BeginFrame());
+        device->FinalizeFrame();
+    }
+
+    device->Shutdown();
+    // libdispatch can run a finalizer after the release returns.
+    constexpr auto kFinalizerTimeout = std::chrono::seconds(2);
+    const auto deadline = std::chrono::steady_clock::now() + kFinalizerTimeout;
+    while (!freed.load() && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_TRUE(freed.load()) << "Shutdown kept the frame-pacing semaphore";
 }
 
 TEST(MetalDeviceInitialization, ForwardShaderSpecializationRequiresOptIn)
@@ -3595,6 +3707,57 @@ TEST(MetalCommandList, DrawIndexedIndirectCountDrawsEachRecordWithItsOwnArgument
     device->DestroyBuffer(countBuffer);
     device->DestroyBuffer(indexBuffer);
     device->DestroyBuffer(recordBuffer);
+    device->Shutdown();
+}
+
+TEST(MetalCommandList, ConstantIndirectCountDrawsTheOffsetRecordWithoutCountTranslation)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device || MetalDeviceTestAccess::UsesMetal4(*device))
+    {
+        GTEST_SKIP() << "Requires the Metal 3 command path (GE_METAL_DISABLE_METAL4=1)";
+    }
+    MetalDeviceTestAccess::DisableIndirectCount(static_cast<MetalDevice&>(*device));
+
+    constexpr uint32_t kExpectedCell = 4;
+    constexpr uint32_t kDrawCount = 1;
+    const DrawRecord records[] = {
+        {kQuadIndexCount, 1, 0, 0, 0},
+        {kQuadIndexCount, 1, 0, static_cast<int32_t>(kExpectedCell * kQuadVertexCount), 0},
+    };
+    const uint32_t indices[kQuadIndexCount] = {0, 1, 2, 1, 3, 2};
+    const auto indirectUsage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::Indirect);
+    const BufferHandle arguments = CreateBufferWithData(*device, indirectUsage, records, sizeof(records));
+    const BufferHandle count = CreateBufferWithData(*device, indirectUsage, &kDrawCount, sizeof(kDrawCount));
+    const BufferHandle indexBuffer = CreateBufferWithData(
+        *device, static_cast<uint32_t>(BufferUsage::Index), indices, sizeof(indices));
+    const PipelineHandle pipeline = CreateCellQuadPipeline(*device, TextureFormat::BGRA8_UNORM, /*additive=*/false);
+    const TextureHandle target = CreateCellTarget(*device, TextureFormat::BGRA8_UNORM);
+    const BufferHandle readback = CreateCellReadback(*device, 4);
+    ASSERT_TRUE(arguments.IsValid());
+    ASSERT_TRUE(count.IsValid());
+    ASSERT_TRUE(indexBuffer.IsValid());
+    ASSERT_TRUE(pipeline.IsValid());
+    ASSERT_TRUE(target.IsValid());
+    ASSERT_TRUE(readback.IsValid());
+
+    auto commands = device->CreateCommandList(IDevice::QueueType::Graphics);
+    commands->Begin();
+    BeginCellPass(*commands, target, pipeline, indexBuffer, IndexType::Uint32);
+    commands->DrawIndexedIndirectWithConstantCount(arguments, count, kDrawCount, sizeof(DrawRecord), sizeof(DrawRecord));
+    commands->EndRenderPass();
+    commands->Barrier(ResourceBarrier::CreateTextureBarrier(target, ResourceState::RenderTarget, ResourceState::CopySource));
+    commands->CopyTextureToBuffer(target, readback, kCellTargetDim, kCellTargetDim);
+    commands->End();
+    device->ExecuteCommandLists({commands.get()});
+    device->WaitForIdle();
+    EXPECT_EQ(ReadLitCells(*device, readback), (std::vector<uint32_t>{kExpectedCell}));
+
+    device->DestroyBuffer(readback);
+    device->DestroyTexture(target);
+    device->DestroyBuffer(count);
+    device->DestroyBuffer(indexBuffer);
+    device->DestroyBuffer(arguments);
     device->Shutdown();
 }
 

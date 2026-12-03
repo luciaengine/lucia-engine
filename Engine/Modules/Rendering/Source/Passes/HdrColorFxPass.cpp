@@ -35,8 +35,8 @@ constexpr uint32_t kExposureStateBytes = 16u;
 
 struct HdrColorFxShader
 {
-	std::vector<uint8_t> vs;
-	std::vector<uint8_t> fs;
+	std::shared_ptr<const std::vector<uint8_t>> vs;
+	std::shared_ptr<const std::vector<uint8_t>> fs;
 	ShaderMeta meta;
 	uint32_t gradeParamsBytes = 0; // the reflected ColorGradeParams block
 	bool loaded = false;
@@ -73,14 +73,14 @@ HdrColorFxShader& GetShader(const IDevice& device)
 		if (LoadShaderPkg("Shaders/hdr_color_fx.shaderpkg", device.PreferredShaderSource(), pkg, &err))
 		{
 			if (auto it = pkg.stageBytes.find("vs"); it != pkg.stageBytes.end())
-				s.vs = std::move(it->second);
+				s.vs = std::make_shared<const std::vector<uint8_t>>(std::move(it->second));
 			if (auto it = pkg.stageBytes.find("fs"); it != pkg.stageBytes.end())
-				s.fs = std::move(it->second);
+				s.fs = std::make_shared<const std::vector<uint8_t>>(std::move(it->second));
 			s.meta = std::move(pkg.meta);
 			s.gradeParamsBytes = ReflectedBlockBytes(s.meta, "ColorGradeParams");
 		}
 		// Latch only on success: a loader that is not ready yet retries; the warning fires once.
-		s.loaded = !s.vs.empty() && !s.fs.empty() && s.gradeParamsBytes > 0;
+		s.loaded = s.vs && !s.vs->empty() && s.fs && !s.fs->empty() && s.gradeParamsBytes > 0;
 		if (!s.loaded && !s.warned)
 		{
 			s.warned = true;
@@ -186,8 +186,8 @@ RenderGraph::RGPass AddHdrColorFxPassRG(RenderGraph::RGFrame& frame, RenderGraph
 	// Layout and push block from the package's reflection, never hand-mirrored.
 	GraphicsPipelineDesc gd{};
 	gd.Kind = GraphicsPipelineKind::VertexFragment;
-	gd.VertexShader = std::make_shared<const std::vector<uint8_t>>(shader.vs);
-	gd.PixelShader = std::make_shared<const std::vector<uint8_t>>(shader.fs);
+	gd.VertexShader = shader.vs;
+	gd.PixelShader = shader.fs;
 	gd.Topology = PrimitiveTopology::TriangleList;
 	gd.Rasterization.cullMode = CullModeFlagBits::None;
 	gd.Rasterization.frontFace = FrontFace::CounterClockwise;

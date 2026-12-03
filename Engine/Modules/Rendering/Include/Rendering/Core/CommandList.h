@@ -404,6 +404,15 @@ class CommandList
                                           size_t       commandBufferOffset = 0,
                                           size_t       countBufferOffset   = 0) = 0;
 
+    /// Draw a known number of GPU-written records at a byte offset. Backends
+    /// using counted draws read the same constant count from countBuffer.
+    virtual void DrawIndexedIndirectWithConstantCount(BufferHandle commandBuffer, BufferHandle countBuffer,
+                                                      uint32_t drawCount, uint32_t stride,
+                                                      size_t commandBufferOffset)
+    {
+        DrawIndexedIndirectCount(commandBuffer, countBuffer, drawCount, stride, commandBufferOffset);
+    }
+
     // Compute commands
     virtual void Dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1) = 0;
 

@@ -41,6 +41,7 @@ void MetalCommandList::Begin()
     {
         return;
     }
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     MTL::CommandQueue* queue = m_Device.GetQueue(m_Queue);
     if (queue == nullptr)
     {
@@ -288,6 +289,7 @@ MTL::BlitCommandEncoder* MetalCommandList::EnsureBlitEncoder()
     {
         return m_BlitEncoder;
     }
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     EndActiveEncoders();
     MTL::CounterSampleBuffer* sampleBuffer = nullptr;
     MetalQueryPool::EncoderSampleSlots slots;
@@ -327,6 +329,7 @@ MTL::ComputeCommandEncoder* MetalCommandList::EnsureComputeEncoder()
     {
         return m_ComputeEncoder;
     }
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     EndActiveEncoders();
     // Any compute work may write draw records or counts.
     m_IndirectCount.InvalidateTranslation();
@@ -376,6 +379,7 @@ MTL::AccelerationStructureCommandEncoder* MetalCommandList::EnsureAccelerationSt
     {
         return m_AccelerationStructureEncoder;
     }
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     EndActiveEncoders();
     m_AccelerationStructureEncoder = m_CommandBuffer->accelerationStructureCommandEncoder(); // autoreleased
     if (m_AccelerationStructureEncoder != nullptr)
@@ -400,6 +404,7 @@ void MetalCommandList::BeginRenderPass(const RenderPassDesc& desc)
     {
         return;
     }
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     EndActiveEncoders();
 
     MTL::RenderPassDescriptor* rpd = MTL::RenderPassDescriptor::alloc()->init();
@@ -1021,6 +1026,24 @@ void MetalCommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCou
 
 void MetalCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride)
 {
+    RecordIndexedIndirect(commandBuffer, drawCount, stride, 0);
+}
+
+void MetalCommandList::DrawIndexedIndirectWithConstantCount(BufferHandle commandBuffer, BufferHandle countBuffer,
+                                                           uint32_t drawCount, uint32_t stride,
+                                                           size_t commandBufferOffset)
+{
+    if (m_Device.GetCapabilities().supportsDrawIndirectCountNative)
+    {
+        DrawIndexedIndirectCount(commandBuffer, countBuffer, drawCount, stride, commandBufferOffset);
+        return;
+    }
+    RecordIndexedIndirect(commandBuffer, drawCount, stride, commandBufferOffset);
+}
+
+void MetalCommandList::RecordIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride,
+                                             size_t commandBufferOffset)
+{
     if (m_RenderEncoder == nullptr)
     {
         return;
@@ -1037,7 +1060,7 @@ void MetalCommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t 
     for (uint32_t i = 0; i < drawCount; ++i)
     {
         m_RenderEncoder->drawIndexedPrimitives(prim, m_IndexType, indexBuffer->buffer, 0, cmdBuf->buffer,
-                                               static_cast<NS::UInteger>(i) * stride);
+                                               commandBufferOffset + static_cast<size_t>(i) * stride);
     }
 }
 
@@ -1279,6 +1302,7 @@ void MetalCommandList::ClearColorImageSubresource(TextureHandle texture, uint32_
     {
         return;
     }
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     MetalTexture* tex = m_Device.GetMetalTexture(texture);
     if (tex == nullptr || tex->texture == nullptr)
     {
@@ -1399,6 +1423,7 @@ void MetalCommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, Te
 
 void MetalCommandList::BlitImageMip(TextureHandle texture, uint32_t srcMip, uint32_t dstMip, uint32_t layer)
 {
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     MetalTexture* tex = m_Device.GetMetalTexture(texture);
     if (m_CommandBuffer == nullptr || !m_IsRecording || tex == nullptr || tex->texture == nullptr)
     {
@@ -1542,6 +1567,7 @@ void MetalCommandList::BeginEvent(const char* name)
     {
         return;
     }
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     m_CurrentDebugEventName = name;
     NS::String* label = NS::String::string(name, NS::UTF8StringEncoding);
     if (m_RenderEncoder != nullptr)
@@ -1589,6 +1615,7 @@ void MetalCommandList::SetMarker(const char* name)
     {
         return;
     }
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     NS::String* label = NS::String::string(name, NS::UTF8StringEncoding);
     if (m_RenderEncoder != nullptr)
     {

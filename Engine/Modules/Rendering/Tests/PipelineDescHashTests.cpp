@@ -247,6 +247,67 @@ TEST(PipelineCache_Intern, GraphicsIdempotent)
     EXPECT_TRUE(idA.IsValid());
 }
 
+// Interning reads each shader blob's bytes once. A desc that reuses a blob
+// the cache has seen is keyed from the stored digest; a desc with a fresh
+// copy of the same bytes, or with other bytes, is hashed and keyed by content.
+TEST(PipelineCache_Intern, ReusedShaderBlobsAreNotHashedAgain)
+{
+    PipelineCache cache;
+    const auto desc = MakeMinimalGraphicsDesc();
+    const uint64_t blobBytes = desc.VertexShader->size() + desc.PixelShader->size();
+
+    const auto first = cache.InternGraphicsPipeline(desc);
+    ASSERT_TRUE(first.IsValid());
+    EXPECT_EQ(cache.GetStats().ShaderBytesHashed, blobBytes);
+
+    EXPECT_EQ(cache.InternGraphicsPipeline(desc), first);
+    EXPECT_EQ(cache.GetStats().ShaderBytesHashed, blobBytes) << "the reused blobs were hashed again";
+
+    EXPECT_EQ(cache.InternGraphicsPipeline(MakeMinimalGraphicsDesc()), first) << "a copy of the bytes is the same content";
+    EXPECT_EQ(cache.GetStats().ShaderBytesHashed, 2 * blobBytes);
+
+    auto other = desc;
+    other.PixelShader = std::make_shared<const std::vector<uint8_t>>(std::vector<uint8_t>{0xa, 0xc});
+    EXPECT_NE(cache.InternGraphicsPipeline(other), first);
+}
+
+// A freed blob's address can be reissued to a blob with other bytes. The
+// digest stored for the freed blob must not key the new one. The blobs are
+// allocated apart from their control blocks: a make_shared blob shares its
+// block with the weak reference the cache keeps, so its address stays taken.
+TEST(PipelineCache_Intern, ReissuedBlobAddressIsHashedFromItsOwnBytes)
+{
+    PipelineCache cache;
+    const auto base = MakeMinimalGraphicsDesc();
+    const auto first = cache.InternGraphicsPipeline(base);
+
+    bool reissued = false;
+    for (int attempt = 0; attempt < 64 && !reissued; ++attempt)
+    {
+        const void* freedAddress = nullptr;
+        {
+            auto copy = base;
+            copy.PixelShader = std::shared_ptr<const std::vector<uint8_t>>(new std::vector<uint8_t>(*base.PixelShader));
+            freedAddress = copy.PixelShader.get();
+            ASSERT_EQ(cache.InternGraphicsPipeline(std::move(copy)), first);
+        }
+        auto other = base;
+        other.PixelShader = std::shared_ptr<const std::vector<uint8_t>>(new std::vector<uint8_t>{0xa, 0xc});
+        reissued = other.PixelShader.get() == freedAddress;
+        EXPECT_NE(cache.InternGraphicsPipeline(std::move(other)), first);
+    }
+    if (!reissued)
+        GTEST_SKIP() << "the allocator did not reissue a freed blob address";
+}
+
+TEST(GraphicsPipelineDescHash, SuppliedShaderDigestsMatchTheBlobs)
+{
+    const auto desc = MakeMinimalGraphicsDesc();
+    EXPECT_EQ(desc.ContentHash({ShaderBlobDigest(desc.VertexShader), ShaderBlobDigest(desc.PixelShader),
+                                ShaderBlobDigest(nullptr), ShaderBlobDigest(nullptr)}),
+              desc.ContentHash());
+}
+
 TEST(PipelineCache_Intern, ComputeIdempotent)
 {
     PipelineCache cache;
