@@ -319,7 +319,9 @@ TEST_F(BuildRenderPipelineCollection, ExportWalkIncludesNestedMaterialFunctionAn
     const GUID savedSurface("76118b79-149c-58a3-83d6-c3a2b223e85d");
     Mount();
     auto& registry = m_AssetManager.GetRegistry();
-    ASSERT_TRUE(registry.AddRedirect(savedSurface, GuidOf(surface)));
+    AssetMetadata resident;
+    ASSERT_TRUE(registry.TryGetAssetMetadata(surface, resident));
+    ASSERT_TRUE(registry.AddRedirect(savedSurface, resident.Guid));
     ASSERT_FALSE(registry.RefreshDependencies(savedSurface).empty());
     WriteTextFile(m_ProjectAssets / kPipelinePath, std::string(R"({"graph":")") + savedSurface.ToString() + "\"}");
     AssetManifest manifest;
