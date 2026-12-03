@@ -31,9 +31,8 @@ namespace
 {
 
 constexpr uint64 kMagic = 0x315453554c434547ull;
-constexpr uint32 kVersion = 4;
-// The newest meshopt vertex codec version and its default compression level. The index codec
-// uses the library default, version 1, the newest.
+constexpr uint32 kVersion = 5;
+// Fine pages encode their vertices with meshoptimizer and their topology as meshlets.
 constexpr int kPageVertexVersion = 1;
 constexpr int kPageVertexLevel = 2;
 constexpr uint64 kMaximumFileBytes = MeshClusterLODManifest::kMaximumFileBytes;
@@ -287,25 +286,68 @@ bool ReadVertices(Reader& reader, uint32 vertices, Mesh& mesh)
     return ValidGeometry(mesh);
 }
 
+// A leaf stores its bounds, a vertex remap, and three local bytes per triangle.
+constexpr size_t kMeshletHeaderBytes = 2 * sizeof(uint16) + 2 * sizeof(Mathematics::Vector3);
+constexpr uint32 kMaximumMeshletVertices = 256;
+constexpr uint32 kMaximumMeshletTriangles = 512;
+
 uint64 EncodedPageBound(uint32 vertices, uint32 indices)
 {
-    return meshopt_encodeVertexBufferBound(vertices, sizeof(Vertex)) + meshopt_encodeIndexBufferBound(indices, vertices);
+    return meshopt_encodeVertexBufferBound(vertices, sizeof(Vertex)) +
+        static_cast<uint64>(indices) * (sizeof(uint32) + sizeof(uint8)) +
+        static_cast<uint64>(indices / 3) * kMeshletHeaderBytes;
 }
 
-// Appends the encoded fine page and sets its Bytes and EncodedVertexBytes.
-bool WriteEncodedPage(Writer& writer, const Mesh& mesh, MeshClusterLODManifest::Unit& unit)
+bool WriteMeshlets(Writer& writer, std::span<const uint16> triangleCounts, std::span<const uint32> indices,
+                   std::span<const Vertex> vertices, std::span<uint32> local, uint64& geometryBytes)
 {
-    Vector<uint8> encoded(EncodedPageBound(unit.VertexCount, unit.IndexCount));
+    std::array<uint32, kMaximumMeshletVertices> remap;
+    std::array<uint8, kMaximumMeshletTriangles * 3> corners;
+    for (const uint16 count : triangleCounts)
+    {
+        const size_t size = 3u * count;
+        if (count == 0 || count > kMaximumMeshletTriangles || size > indices.size())
+            return false;
+        uint16 used = 0;
+        Mathematics::AABB bounds = Mathematics::AABB::Empty();
+        for (size_t corner = 0; corner < size; ++corner)
+        {
+            const uint32 vertex = indices[corner];
+            if (local[vertex] == kMeshClusterLODUnusedVertex)
+            {
+                if (used == kMaximumMeshletVertices)
+                    return false;
+                remap[used] = vertex;
+                local[vertex] = used++;
+                const auto& position = vertices[vertex].Position;
+                bounds.Expand({position[0], position[1], position[2]});
+            }
+            corners[corner] = static_cast<uint8>(local[vertex]);
+        }
+        if (!writer.Value(used) || !writer.Value(count) || !writer.Value(bounds.min) || !writer.Value(bounds.max) ||
+            !writer.Bytes(remap.data(), used * sizeof(uint32)) || !writer.Bytes(corners.data(), size))
+            return false;
+        geometryBytes += (static_cast<uint64>(used) + count) * sizeof(uint32);
+        for (uint32 index = 0; index < used; ++index)
+            local[remap[index]] = kMeshClusterLODUnusedVertex;
+        indices = indices.subspan(size);
+    }
+    return indices.empty();
+}
+
+bool WriteEncodedPage(Writer& writer, const Mesh& mesh, std::span<const uint16> triangleCounts,
+                      MeshClusterLODManifest::Unit& unit, std::span<uint32> local, uint64& geometryBytes)
+{
+    Vector<uint8> encoded(meshopt_encodeVertexBufferBound(mesh.Vertices.size(), sizeof(Vertex)));
     const size_t vertexBytes = meshopt_encodeVertexBufferLevel(encoded.data(), encoded.size(), mesh.Vertices.data(),
                                                                mesh.Vertices.size(), sizeof(Vertex), kPageVertexLevel,
                                                                kPageVertexVersion);
-    const size_t indexBytes = vertexBytes == 0 ? 0 : meshopt_encodeIndexBuffer(
-        encoded.data() + vertexBytes, encoded.size() - vertexBytes, mesh.Indices.data(), mesh.Indices.size());
-    if (indexBytes == 0)
+    if (vertexBytes == 0 || !writer.Bytes(encoded.data(), vertexBytes) ||
+        !WriteMeshlets(writer, triangleCounts, mesh.Indices, mesh.Vertices, local, geometryBytes))
         return false;
     unit.EncodedVertexBytes = static_cast<uint32>(vertexBytes);
-    unit.Bytes = vertexBytes + indexBytes;
-    return writer.Bytes(encoded.data(), static_cast<size_t>(unit.Bytes));
+    unit.Bytes = writer.Data().size() - unit.Offset;
+    return true;
 }
 
 bool ValidBounds(const Mathematics::Vector3& low, const Mathematics::Vector3& high)
@@ -347,8 +389,7 @@ bool ReadGroup(Reader& reader, MeshClusterLODManifest::Group& group)
     return ValidFloats(values) && group.Radius >= 0.0f && group.Error >= 0.0f && group.Depth < kMaximumDepth;
 }
 
-// The unit record: group, producer (mesh-local), bounds, index count and kind, then the page
-// record of a streamed unit or the coarse indices of a resident unit.
+// A unit header precedes its meshlet count and either a fine page record or resident meshlets.
 bool WriteUnitHeader(Writer& writer, uint32 group, uint32 producer, const MeshClusterLODManifest::Unit& unit, bool streamed)
 {
     return writer.Value(group) && writer.Value(producer) && writer.Value(unit.MinBounds) && writer.Value(unit.MaxBounds) &&
@@ -376,30 +417,61 @@ bool ReadPage(Reader& reader, uint64 storeBytes, uint64 expectedOffset, MeshClus
         unit.Bytes <= EncodedPageBound(unit.VertexCount, unit.IndexCount);
 }
 
-// Coarse indices of a resident unit: in range, positive area and inside the unit bounds.
-bool ReadResidentIndices(Reader& reader, const Mesh& coarse, const MeshClusterLODManifest::Unit& unit,
-                         Vector<uint32>& indices)
+bool ReadMeshlets(Reader& reader, const MeshClusterLODManifest::Unit& unit, std::span<const Vertex> vertices,
+                  MeshletGeometry& geometry, Vector<uint32>& indices)
 {
-    if (static_cast<uint64>(unit.IndexCount) * sizeof(uint32) > reader.Remaining())
-        return false;
-    indices.resize(unit.IndexCount);
-    if (!reader.Bytes(indices.data(), indices.size() * sizeof(uint32)))
-        return false;
-    for (size_t offset = 0; offset < indices.size(); offset += 3)
+    uint32 remaining = unit.IndexCount / 3;
+    std::array<uint8, kMaximumMeshletTriangles * 3> corners;
+    for (uint32 leaf = 0; leaf < unit.MeshletCount; ++leaf)
     {
-        for (size_t corner = 0; corner < 3; ++corner)
-            if (indices[offset + corner] >= coarse.Vertices.size() ||
-                !Contains(unit, coarse.Vertices[indices[offset + corner]].Position))
-                return false;
-        const auto& first = coarse.Vertices[indices[offset]].Position;
-        const auto& second = coarse.Vertices[indices[offset + 1]].Position;
-        const auto& third = coarse.Vertices[indices[offset + 2]].Position;
-        const Mathematics::Vector3 edgeA{second[0] - first[0], second[1] - first[1], second[2] - first[2]};
-        const Mathematics::Vector3 edgeB{third[0] - first[0], third[1] - first[1], third[2] - first[2]};
-        if (Mathematics::Vector3::Cross(edgeA, edgeB).LengthSquared() <= 0.0f)
+        uint16 vertexCount = 0;
+        uint16 triangleCount = 0;
+        MeshletGeometry::Range range;
+        if (!reader.Value(vertexCount) || !reader.Value(triangleCount) ||
+            vertexCount < 3 || vertexCount > kMaximumMeshletVertices || triangleCount == 0 ||
+            triangleCount > kMaximumMeshletTriangles || triangleCount > remaining || vertexCount > 3u * triangleCount ||
+            !reader.Value(range.MinBounds) || !reader.Value(range.MaxBounds) ||
+            !ValidBounds(range.MinBounds, range.MaxBounds))
             return false;
+        range.FirstVertex = static_cast<uint32>(geometry.Vertices.size());
+        range.FirstTriangle = static_cast<uint32>(geometry.Triangles.size());
+        range.VertexCount = vertexCount;
+        range.TriangleCount = triangleCount;
+        for (uint32 index = 0; index < vertexCount; ++index)
+        {
+            uint32 vertex = 0;
+            if (!reader.Value(vertex) || vertex >= vertices.size())
+                return false;
+            const auto& pos = vertices[vertex].Position;
+            if (!Contains(unit, pos) || pos[0] < range.MinBounds.x || pos[0] > range.MaxBounds.x ||
+                pos[1] < range.MinBounds.y || pos[1] > range.MaxBounds.y ||
+                pos[2] < range.MinBounds.z || pos[2] > range.MaxBounds.z)
+                return false;
+            geometry.Vertices.push_back(vertex);
+        }
+        if (!reader.Bytes(corners.data(), 3u * triangleCount))
+            return false;
+        std::array<bool, kMaximumMeshletVertices> referenced{};
+        for (size_t offset = 0; offset < 3u * triangleCount; offset += 3)
+        {
+            uint32 triangle = 0;
+            for (size_t corner = 0; corner < 3; ++corner)
+            {
+                const uint32 local = corners[offset + corner];
+                if (local >= vertexCount)
+                    return false;
+                referenced[local] = true;
+                indices.push_back(geometry.Vertices[range.FirstVertex + local]);
+                triangle |= local << (8u * corner);
+            }
+            geometry.Triangles.push_back(triangle);
+        }
+        if (!std::all_of(referenced.begin(), referenced.begin() + vertexCount, [](bool used) { return used; }))
+            return false;
+        geometry.Ranges.push_back(range);
+        remaining -= triangleCount;
     }
-    return true;
+    return remaining == 0;
 }
 
 // A unit is resident when a uniform cut at or over the resident depth draws it.
@@ -713,6 +785,7 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
     for (uint32 meshIndex = 0; meshIndex < meshes; ++meshIndex)
     {
         Mesh& mesh = decoded.CoarseMeshes[meshIndex];
+        auto meshlets = std::make_shared<MeshletGeometry>();
         auto& range = manifest.Meshes[meshIndex];
         uint32 vertices = 0;
         if (!ReadPlacement(reader, mesh, placements) || !names.Insert(mesh.Name) ||
@@ -761,7 +834,7 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
                 reader.Value(unit.MaxBounds) && reader.Value(unit.IndexCount) && reader.Value(streamed) &&
                 group < groups && (producer == kMeshClusterLODSourceGroup || producer < groups) && streamed <= 1 &&
                 unit.IndexCount != 0 && unit.IndexCount % 3 == 0 && ValidBounds(unit.MinBounds, unit.MaxBounds);
-            if (!header)
+            if (!header || !reader.Value(unit.MeshletCount) || unit.MeshletCount == 0 || unit.MeshletCount > unit.IndexCount / 3)
             {
                 error = std::format("Cluster mesh {} unit {} has an invalid record", meshIndex, local);
                 return false;
@@ -769,9 +842,10 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
             unit.Group = range.FirstGroup + group;
             unit.Producer = producer == kMeshClusterLODSourceGroup ? producer : range.FirstGroup + producer;
             const auto& owner = manifest.Groups[unit.Group];
+            unit.FirstMeshlet = streamed ? 0u : static_cast<uint32>(meshlets->Ranges.size());
             const bool payload = streamed != 0
                 ? ReadPage(reader, manifest.StoreBytes, offset, unit)
-                : ReadResidentIndices(reader, mesh, unit, residentIndices[local]);
+                : ReadMeshlets(reader, unit, mesh.Vertices, *meshlets, residentIndices[local]);
             if (!payload || (streamed != 0) == IsResident(owner.Depth, owner.Terminal, range.ResidentDepth))
             {
                 error = std::format("Cluster mesh {} unit {} has an invalid page or resident range", meshIndex, local);
@@ -780,7 +854,8 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
             offset += unit.Bytes;
             manifest.Units.push_back(unit);
         }
-        if (!LinkGroups(manifest, range) || !BuildResidentCut(manifest, range, residentIndices, mesh))
+        mesh.Meshlets = std::move(meshlets);
+        if (!LinkGroups(manifest, range) || !BuildResidentCut(manifest, range, residentIndices, mesh) || !ValidGeometry(mesh))
         {
             error = std::format("Cluster mesh {} has an invalid DAG or LOD chain", meshIndex);
             return false;
@@ -1012,25 +1087,47 @@ bool CookMeshClusterLODAsset(const ModelAsset& source, const std::filesystem::pa
                 return false;
             }
             geometryBytes += bytes;
-            if (!WriteUnitHeader(meshes, dagUnit.Group, dagUnit.Producer, unit, streamed))
+            const auto& counts = dagUnit.MeshletTriangleCounts;
+            const size_t meshletBytes = counts.size() * sizeof(MeshletGeometry::Range);
+            if (meshletBytes > config.MaximumMetadataBytes - metadataBytes)
+            {
+                error = "Cluster meshlet ranges exceed the metadata limit";
+                return false;
+            }
+            metadataBytes += meshletBytes;
+            if (!WriteUnitHeader(meshes, dagUnit.Group, dagUnit.Producer, unit, streamed) ||
+                !meshes.Value(static_cast<uint32>(counts.size())))
             {
                 error = "Cluster units exceed their serialized file limit";
                 return false;
             }
             if (!streamed)
             {
+                Vector<uint32> indices;
+                indices.reserve(dagUnit.Indices.size());
                 for (const uint32 index : dagUnit.Indices)
-                    if (!meshes.Value(remap[index]))
-                    {
-                        error = "Cluster units exceed their serialized file limit";
-                        return false;
-                    }
+                    indices.push_back(remap[index]);
+                if (!WriteMeshlets(meshes, counts, indices, coarse.Vertices, pageRemap, geometryBytes))
+                {
+                    error = "Cluster resident meshlets exceed their serialized file limit";
+                    return false;
+                }
+                if (geometryBytes > config.MaximumGeometryBytes)
+                {
+                    error = "Cluster meshlet payload exceeds the geometry limit";
+                    return false;
+                }
                 continue;
             }
             unit.Offset = fine.Data().size();
-            if (!WriteEncodedPage(fine, page, unit))
+            if (!WriteEncodedPage(fine, page, counts, unit, pageRemap, geometryBytes))
             {
                 error = "Cluster fine store exceeds its serialized file limit";
+                return false;
+            }
+            if (geometryBytes > config.MaximumGeometryBytes)
+            {
+                error = "Cluster meshlet payload exceeds the geometry limit";
                 return false;
             }
             const auto payload = fine.Data().subspan(static_cast<size_t>(unit.Offset), static_cast<size_t>(unit.Bytes));
@@ -1112,7 +1209,9 @@ bool DecodeMeshClusterLODFinePage(std::span<const uint8> bytes, const MeshCluste
                                  const Mesh& coarse, Mesh& output, String& error)
 {
     error.clear();
-    if (!unit.IsStreamed() || bytes.size() > kMaximumFileBytes || bytes.size() != unit.Bytes ||
+    if (!unit.IsStreamed() || unit.VertexCount == 0 || unit.VertexCount > kMaximumPageVertices ||
+        unit.IndexCount == 0 || unit.IndexCount % 3 != 0 || unit.MeshletCount == 0 ||
+        unit.MeshletCount > unit.IndexCount / 3 || bytes.size() > kMaximumFileBytes || bytes.size() != unit.Bytes ||
         unit.EncodedVertexBytes >= bytes.size() || Hashing::Fnv1a64(bytes.data(), bytes.size()) != unit.ContentHash)
     {
         error = "Cluster fine page is truncated or has the wrong checksum";
@@ -1124,17 +1223,18 @@ bool DecodeMeshClusterLODFinePage(std::span<const uint8> bytes, const MeshCluste
     CopyMeshClusterLODPlacement(coarse, decoded);
     SetUnitBounds(unit, decoded);
     decoded.Vertices.resize(unit.VertexCount);
-    decoded.Indices.resize(unit.IndexCount);
-    // The decoders accept untrusted input; ValidGeometry refuses garbage output.
+    auto meshlets = std::make_shared<MeshletGeometry>();
+    Reader topology(indexStream);
+    // Validate the decoded vertices and triangles before the caller can see the page.
     if (meshopt_decodeVertexBuffer(decoded.Vertices.data(), unit.VertexCount, sizeof(Vertex), vertexStream.data(),
                                    vertexStream.size()) != 0 ||
-        meshopt_decodeIndexBuffer(decoded.Indices.data(), unit.IndexCount, sizeof(uint32), indexStream.data(),
-                                  indexStream.size()) != 0 ||
+        !ReadMeshlets(topology, unit, decoded.Vertices, *meshlets, decoded.Indices) || topology.Remaining() != 0 ||
         !ValidGeometry(decoded) || IsAssetDecodeCancelled())
     {
         error = "Cluster fine page has invalid geometry or was cancelled";
         return false;
     }
+    decoded.Meshlets = std::move(meshlets);
     output = std::move(decoded);
     return true;
 }
@@ -1146,6 +1246,25 @@ Mesh ExtractMeshClusterLODResidentUnit(const Mesh& coarse, const MeshClusterLODM
     Mesh result = CompactMeshClusterLODTriangles(
         coarse, std::span<const uint32>(coarse.Indices.data() + unit.FirstIndex, unit.IndexCount), remap,
         sourceVertices);
+    if (coarse.Meshlets && unit.MeshletCount != 0)
+    {
+        for (size_t local = 0; local < sourceVertices.size(); ++local)
+            remap[sourceVertices[local]] = static_cast<uint32>(local);
+        auto geometry = std::make_shared<MeshletGeometry>();
+        const MeshletGeometry& source = *coarse.Meshlets;
+        for (const auto& range : std::span(source.Ranges).subspan(unit.FirstMeshlet, unit.MeshletCount))
+        {
+            auto compact = range;
+            compact.FirstVertex = static_cast<uint32>(geometry->Vertices.size());
+            compact.FirstTriangle = static_cast<uint32>(geometry->Triangles.size());
+            for (uint32 vertex : std::span(source.Vertices).subspan(range.FirstVertex, range.VertexCount))
+                geometry->Vertices.push_back(remap[vertex]);
+            const auto triangles = std::span(source.Triangles).subspan(range.FirstTriangle, range.TriangleCount);
+            geometry->Triangles.insert(geometry->Triangles.end(), triangles.begin(), triangles.end());
+            geometry->Ranges.push_back(compact);
+        }
+        result.Meshlets = std::move(geometry);
+    }
     SetUnitBounds(unit, result);
     return result;
 }

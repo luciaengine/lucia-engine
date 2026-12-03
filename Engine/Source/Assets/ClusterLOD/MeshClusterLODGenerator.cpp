@@ -399,6 +399,7 @@ class DagBuilder
     Vector<uint32> m_ClusterIndices;
     MeshClusterLODDag m_Dag;
     uint64 m_UnitIndices = 0;
+    uint64 m_MeshletCount = 0;
 };
 
 bool DagBuilder::AdmitScratch(String& error) const
@@ -632,15 +633,18 @@ bool DagBuilder::EmitGroup(std::span<const Cluster> clusters, std::span<const ui
     for (const Cluster* cluster : ordered)
     {
         if (m_Dag.Units.empty() || m_Dag.Units.back().Group != group || m_Dag.Units.back().Producer != cluster->Producer)
-            m_Dag.Units.push_back({group, cluster->Producer, {}});
-        auto& indices = m_Dag.Units.back().Indices;
+            m_Dag.Units.push_back({group, cluster->Producer, {}, {}});
+        auto& unit = m_Dag.Units.back();
+        unit.MeshletTriangleCounts.push_back(static_cast<uint16>(cluster->IndexCount / 3));
+        ++m_MeshletCount;
+        auto& indices = unit.Indices;
         indices.insert(indices.end(), clusterIndices.begin() + cluster->IndexOffset,
                        clusterIndices.begin() + cluster->IndexOffset + cluster->IndexCount);
         m_UnitIndices += cluster->IndexCount;
     }
     const uint64 bytes = m_Mesh.Vertices.size() * sizeof(Vertex) + m_UnitIndices * sizeof(uint32);
     const uint64 metadata = m_Dag.Groups.size() * sizeof(MeshClusterLODDagGroup) +
-        m_Dag.Units.size() * sizeof(MeshClusterLODDagUnit);
+        m_Dag.Units.size() * sizeof(MeshClusterLODDagUnit) + m_MeshletCount * sizeof(uint16);
     if (bytes > m_Config.MaximumGeometryBytes || metadata > m_Config.MaximumMetadataBytes)
     {
         error = "Cluster DAG exceeds the geometry or metadata limit";

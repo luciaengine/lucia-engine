@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Assets/ClusterLOD/MeshClusterLODGenerator.h"
+#include "Assets/ClusterLOD/MeshletGeometry.h"
 #include "Mathematics/Vector3.h"
 
 #include <filesystem>
@@ -42,6 +43,9 @@ struct MeshClusterLODManifest
         uint32 Group = 0;
         uint32 Producer = kMeshClusterLODSourceGroup;
         uint32 IndexCount = 0;
+        // A resident unit indexes the coarse meshlets. A fine page starts at zero.
+        uint32 FirstMeshlet = 0;
+        uint32 MeshletCount = 0;
         // Mesh-local bounds of the unit's vertices.
         Mathematics::Vector3 MinBounds;
         Mathematics::Vector3 MaxBounds;

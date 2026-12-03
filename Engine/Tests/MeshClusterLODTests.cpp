@@ -721,6 +721,62 @@ TEST_F(MeshClusterLODAssetTest, EveryUniformLevelOfTheCookedModelEndsAtLodZero)
     EXPECT_TRUE(model.GetMesh(0).ExtraLODs.empty()) << "the far chain is generated at load, not cooked";
 }
 
+TEST_F(MeshClusterLODAssetTest, CookedMeshletsPartitionEveryResidentAndStreamedUnit)
+{
+    const auto path = m_Temporary.Path() / "meshlets.gecluster";
+    ASSERT_TRUE(Cook(path)) << m_Error;
+    ModelAsset model(GUID::Generate(), path);
+    ASSERT_TRUE(model.Load());
+    const auto manifest = model.GetClusterLODManifest();
+    ASSERT_NE(manifest, nullptr);
+    Vector<Mesh> geometry;
+    ASSERT_TRUE(LoadUnits(path, model, geometry, m_Error)) << m_Error;
+    const auto config = TestConfig();
+    bool resident = false;
+    bool streamed = false;
+    bool multiple = false;
+    for (size_t index = 0; index < manifest->Units.size(); ++index)
+    {
+        const auto& unit = manifest->Units[index];
+        const Mesh& mesh = geometry[index];
+        ASSERT_NE(mesh.Meshlets, nullptr);
+        ASSERT_GT(unit.MeshletCount, 0u);
+        ASSERT_EQ(mesh.Meshlets->Ranges.size(), unit.MeshletCount);
+        size_t first = 0;
+        for (const auto& range : mesh.Meshlets->Ranges)
+        {
+            ASSERT_GT(range.TriangleCount, 0u);
+            ASSERT_LE(range.TriangleCount, config.MeshletTriangles);
+            ASSERT_LE(range.VertexCount, config.MeshletVertices);
+            for (const uint32 packed : std::span(mesh.Meshlets->Triangles).subspan(range.FirstTriangle, range.TriangleCount))
+            {
+                for (uint32 corner = 0; corner < 3; ++corner)
+                {
+                    const uint32 local = (packed >> (8u * corner)) & 255u;
+                    ASSERT_LT(local, range.VertexCount);
+                    const uint32 vertex = mesh.Meshlets->Vertices.at(range.FirstVertex + local);
+                    ASSERT_LT(first, mesh.Indices.size());
+                    EXPECT_EQ(vertex, mesh.Indices[first++]);
+                    const auto& position = mesh.Vertices.at(vertex).Position;
+                    EXPECT_GE(position[0], range.MinBounds.x);
+                    EXPECT_LE(position[0], range.MaxBounds.x);
+                    EXPECT_GE(position[1], range.MinBounds.y);
+                    EXPECT_LE(position[1], range.MaxBounds.y);
+                    EXPECT_GE(position[2], range.MinBounds.z);
+                    EXPECT_LE(position[2], range.MaxBounds.z);
+                }
+            }
+        }
+        EXPECT_EQ(first, mesh.Indices.size());
+        resident |= !unit.IsStreamed();
+        streamed |= unit.IsStreamed();
+        multiple |= unit.MeshletCount > 1;
+    }
+    EXPECT_TRUE(resident);
+    EXPECT_TRUE(streamed);
+    EXPECT_TRUE(multiple);
+}
+
 TEST_F(MeshClusterLODAssetTest, StoresEachFinePageLosslesslyInLessThanHalfItsRawSize)
 {
     const auto path = m_Temporary.Path() / "generated.gecluster";

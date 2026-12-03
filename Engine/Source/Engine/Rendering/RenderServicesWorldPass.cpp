@@ -227,6 +227,15 @@ static_assert(sizeof(OrderedOwnerMeshPush) == 72);
 static_assert(offsetof(OrderedOwnerMeshPush, Index16) == 64);
 static_assert(offsetof(OrderedOwnerMeshPush, Padding) == 68);
 
+struct StaticMeshletPush
+{
+    ComposedPCInstanced Instances{};
+    uint64_t Core = 0, Tangent = 0, Color = 0, Index = 0, Records = 0, Count = 0;
+    uint32_t Index16 = 0;
+    uint32_t Padding = 0;
+};
+static_assert(sizeof(StaticMeshletPush) == 80);
+
 struct PreparedForwardDraw
 {
     const DrawCommand* Source = nullptr;
@@ -239,6 +248,8 @@ struct PreparedForwardDraw
     IndexedOwnerReplay OwnerReplay{};
     PreparedDrawBindings OwnerMeshBindings{};
     OrderedOwnerMeshPush OwnerMeshConstants{};
+    PreparedDrawBindings StaticMeshletBindings{};
+    StaticMeshletPush StaticMeshletConstants{};
 };
 
 // The command and its spans belong to the frame's declaration snapshot.
@@ -359,6 +370,51 @@ const IndexedOwnerMeshShader& GetIndexedOwnerMeshShader(bool color)
     return s_Plain;
 }
 
+PreparedDrawBindings PrepareForwardMeshBindings(const Material& material, const Rendering::ShaderMeta& sourceMeta,
+    Rendering::GraphicsPipelineDesc pipeline, const std::shared_ptr<const std::vector<uint8_t>>& meshShader,
+    const std::shared_ptr<const std::vector<uint8_t>>& taskShader, const DrawBindings& bindings,
+    Rendering::IDevice& device, MaterialBinder& binder, const PassBindingContext& inputs,
+    const RenderGraph::RGPrepareContext& context)
+{
+    for (auto& id : pipeline.DescriptorSetLayouts)
+    {
+        Rendering::DescriptorSetLayoutDesc layout;
+        if (!device.CopyDescriptorSetLayout(id, layout))
+            return {};
+        for (auto& binding : layout.bindings)
+            if (binding.shaderStages & kShaderStageVertex)
+                binding.shaderStages = (binding.shaderStages & ~kShaderStageVertex) | kShaderStageMesh;
+        id = device.InternDescriptorSetLayout(layout);
+    }
+    auto metadata = sourceMeta;
+    for (auto& set : metadata.Sets)
+    {
+        for (auto& binding : set.Bindings)
+            if (binding.StagesMask & ShaderMetaStage::kVertex)
+                binding.StagesMask = (binding.StagesMask & ~ShaderMetaStage::kVertex) | ShaderMetaStage::kMesh;
+        Rendering::FinalizeSetLayout(set);
+    }
+    pipeline.Kind = GraphicsPipelineKind::MeshFragment;
+    pipeline.MeshShader = meshShader;
+    pipeline.AmplificationShader = taskShader;
+    pipeline.VertexShader.reset();
+    pipeline.VertexBindings.clear();
+    pipeline.VertexAttributes.clear();
+    pipeline.PushConstants.Size = static_cast<uint32_t>(bindings.PushConstants.size());
+    pipeline.PushConstants.StageMask = kShaderStageMesh | (taskShader ? kShaderStageTask : 0u) |
+                                       (pipeline.PushConstants.StageMask & kShaderStageFragment);
+    pipeline.NamedPushConstantRanges.clear();
+    const auto pipelineId = device.InternGraphicsPipeline(pipeline);
+    if (!pipelineId.IsValid() || context.ResolveGraphicsPipelineId(pipelineId) != pipelineId)
+        return {};
+    const auto handle = context.PreparePipeline(pipelineId);
+    if (!handle.IsValid())
+        return {};
+
+    return binder.PrepareMaterialForDraw(inputs, material, handle, &metadata, bindings, 0,
+                                         pipeline.DescriptorSetLayouts);
+}
+
 void PrepareOrderedOwnerMesh(PreparedForwardDraw& prepared, const IndexedOwnerReplay& replay,
                              const DrawCommand& command, const Material& material,
                              const Rendering::ShaderMeta& sourceMeta, Rendering::GraphicsPipelineDesc pipeline,
@@ -381,41 +437,6 @@ void PrepareOrderedOwnerMesh(PreparedForwardDraw& prepared, const IndexedOwnerRe
         !MatchesIndexedOwnerMeshFragmentInputs(fragment->second, shader.Interface))
         return;
 
-    for (auto& id : pipeline.DescriptorSetLayouts)
-    {
-        Rendering::DescriptorSetLayoutDesc layout;
-        if (!device.CopyDescriptorSetLayout(id, layout))
-            return;
-        for (auto& binding : layout.bindings)
-            if (binding.shaderStages & kShaderStageVertex)
-                binding.shaderStages = (binding.shaderStages & ~kShaderStageVertex) | kShaderStageMesh;
-        id = device.InternDescriptorSetLayout(layout);
-    }
-    auto metadata = sourceMeta;
-    for (auto& set : metadata.Sets)
-    {
-        for (auto& binding : set.Bindings)
-            if (binding.StagesMask & ShaderMetaStage::kVertex)
-                binding.StagesMask = (binding.StagesMask & ~ShaderMetaStage::kVertex) | ShaderMetaStage::kMesh;
-        Rendering::FinalizeSetLayout(set);
-    }
-    pipeline.Kind = GraphicsPipelineKind::MeshFragment;
-    pipeline.MeshShader = shader.Bytes;
-    pipeline.VertexShader.reset();
-    pipeline.VertexBindings.clear();
-    pipeline.VertexAttributes.clear();
-    pipeline.PushConstants.Size = sizeof(OrderedOwnerMeshPush);
-    pipeline.PushConstants.StageMask = kShaderStageMesh |
-                                       (pipeline.PushConstants.StageMask & kShaderStageFragment);
-    pipeline.NamedPushConstantRanges.clear();
-    pipeline.DepthStencil.depthCompareOp = CompareOp::Equal;
-    const auto pipelineId = device.InternGraphicsPipeline(pipeline);
-    if (!pipelineId.IsValid() || context.ResolveGraphicsPipelineId(pipelineId) != pipelineId)
-        return;
-    const auto handle = context.PreparePipeline(pipelineId);
-    if (!handle.IsValid())
-        return;
-
     OrderedOwnerMeshPush mesh{};
     std::memcpy(&mesh.Instances, command.Bindings.PushConstants.data(), sizeof(mesh.Instances));
     mesh.Core = coreAddress;
@@ -426,14 +447,62 @@ void PrepareOrderedOwnerMesh(PreparedForwardDraw& prepared, const IndexedOwnerRe
     mesh.Index16 = prepared.Geometry.indexType == static_cast<uint32_t>(IndexType::Uint16) ? 1u : 0u;
     DrawBindings bindings = command.Bindings;
     bindings.PushConstants = std::as_bytes(std::span{&mesh, 1u});
-    const auto bound = binder.PrepareMaterialForDraw(inputs, material, handle, &metadata,
-        bindings, 0, pipeline.DescriptorSetLayouts);
+    pipeline.DepthStencil.depthCompareOp = CompareOp::Equal;
+    const auto bound = PrepareForwardMeshBindings(material, sourceMeta, std::move(pipeline), shader.Bytes, {},
+                                                  bindings, device, binder, inputs, context);
     if (bound.Pipeline.IsValid())
     {
         prepared.OwnerReplay = replay;
         prepared.OwnerMeshBindings = bound;
         prepared.OwnerMeshConstants = mesh;
     }
+}
+
+void PrepareStaticMeshlets(PreparedForwardDraw& prepared, const DrawCommand& command,
+                           const Material& material, const Rendering::ShaderMeta& metadata,
+                           Rendering::GraphicsPipelineId pipelineId, Rendering::VertexAttributeFlags flags,
+                           Rendering::IDevice& device, MaterialBinder& binder, const PassBindingContext& inputs,
+                           const RenderGraph::RGPrepareContext& context)
+{
+    if (command.IndirectMaxDrawCount == 0 || command.IndirectMaxDrawCount > device.GetCapabilities().staticMeshletDrawLimit ||
+        command.Bindings.PushConstants.size() != sizeof(ComposedPCInstanced) || material.GetAlphaMode() != MaterialAlphaMode::Opaque)
+        return;
+    const auto& spec = material.GetCompileSpec();
+    if (!spec.vertexModifierPath.empty() || spec.customVertexShader || !spec.userKeywords.empty() ||
+        (spec.surfaceShaderPath != "Surfaces/standard_pbr.glsl" && spec.surfaceShaderPath != "Surfaces/standard_pbr_extended.glsl"))
+        return;
+    Rendering::GraphicsPipelineDesc pipeline;
+    if (!device.CopyGraphicsPipeline(pipelineId, pipeline) || !MatchesIndexedOwnerMeshVertexLayout(pipeline, flags) ||
+        pipeline.ColorBlend.alphaToCoverageEnable || pipeline.ColorBlend.logicOpEnable)
+        return;
+    static const auto mesh = LoadIndexedOwnerMeshShader("Shaders/static_meshlet_forward.shaderpkg");
+    static const auto task = std::make_shared<const std::vector<uint8_t>>(
+        Rendering::Utils::ReadFile(Rendering::Utils::ResolveShaderPath("Shaders/static_meshlet_forward.task.spv")));
+    const auto fragment = metadata.Stages.find("fs");
+    if (!mesh.Bytes || task->empty() || fragment == metadata.Stages.end() ||
+        !MatchesIndexedOwnerMeshFragmentInputs(fragment->second, mesh.Interface))
+        return;
+
+    StaticMeshletPush push{};
+    std::memcpy(&push.Instances, command.Bindings.PushConstants.data(), sizeof(push.Instances));
+    push.Core = device.GetBufferDeviceAddress(prepared.Geometry.coreVB);
+    push.Index = device.GetBufferDeviceAddress(prepared.Geometry.indexBuffer);
+    push.Records = device.GetBufferDeviceAddress(command.IndirectCommandBuffer);
+    push.Count = device.GetBufferDeviceAddress(command.IndirectCountBuffer);
+    if (!push.Core || !push.Index || !push.Records || !push.Count)
+        return;
+    if (prepared.Geometry.tangentVB.IsValid())
+        push.Tangent = device.GetBufferDeviceAddress(prepared.Geometry.tangentVB);
+    if (prepared.Geometry.colorVB.IsValid())
+        push.Color = device.GetBufferDeviceAddress(prepared.Geometry.colorVB);
+    push.Index16 = prepared.Geometry.indexType == static_cast<uint32_t>(IndexType::Uint16);
+    push.Records += command.IndirectCommandOffset;
+    push.Count += command.IndirectCountOffset;
+    DrawBindings bindings = command.Bindings;
+    bindings.PushConstants = std::as_bytes(std::span{&push, 1u});
+    prepared.StaticMeshletBindings = PrepareForwardMeshBindings(
+        material, metadata, std::move(pipeline), mesh.Bytes, task, bindings, device, binder, inputs, context);
+    prepared.StaticMeshletConstants = push;
 }
 
 void RecordForwardDrawCommand(const PreparedForwardDraw& prepared, RenderServices& services,
@@ -453,6 +522,19 @@ void RecordForwardDrawCommand(const PreparedForwardDraw& prepared, RenderService
         geometryBindings.BindVertexBuffer(mesh.extraUvVB[streamIndex], 8u + streamIndex);
     geometryBindings.BindIndexBuffer(mesh.indexBuffer, static_cast<Rendering::IndexType>(mesh.indexType));
     auto& binder = services.Materials().Binder();
+    if (prepared.StaticMeshletBindings.Pipeline.IsValid())
+    {
+        binder.BindPreparedForDraw(pass, prepared.StaticMeshletBindings,
+                                   std::as_bytes(std::span{&prepared.StaticMeshletConstants, 1u}));
+        pass.Cmd->DrawMeshTasks(command.IndirectMaxDrawCount);
+        static std::atomic_flag recorded = ATOMIC_FLAG_INIT;
+        if (!recorded.test_and_set(std::memory_order_relaxed))
+            Logger::Log::Info("[StaticMeshlets] Recorded opaque meshlet dispatch ({} task groups)", command.IndirectMaxDrawCount);
+        if (prepared.ServedVersion)
+            services.Materials().Variants().RecordServedGeneration(
+                prepared.MaterialIndex, ServedPassClass::Color, *prepared.ServedVersion);
+        return;
+    }
     const auto& replay = prepared.OwnerReplay;
     const bool meshReplay = prepared.OwnerMeshBindings.Pipeline.IsValid();
     if (meshReplay)
@@ -1787,6 +1869,10 @@ class RenderServices::WorldPassPreparation
         if (variantEntry)
             prepared.ServedVersion = variantEntry->MaterialVersion;
         const auto* meta = variantEntry ? variantEntry->VariantMeta.get() : nullptr;
+        static const bool indexedMeshletControl = Platform::EnvironmentSwitchEnabled("GE_STATIC_MESHLET_INDEXED_CONTROL", false);
+        if (batch.Mesh->HasMeshlets && meta && !crossfading && !indexedMeshletControl)
+            PrepareStaticMeshlets(prepared, command, *batch.Material, *meta, concreteId, batch.VertexFlags,
+                                  *m_Services.m_Device, m_Services.Materials().Binder(), m_Data->Inputs, m_Context);
         if (m_Data->IndexedReplayProducer &&
             batch.Material->GetAlphaMode() == MaterialAlphaMode::Mask)
         {

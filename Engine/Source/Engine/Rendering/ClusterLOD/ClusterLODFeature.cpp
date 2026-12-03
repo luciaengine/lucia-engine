@@ -313,7 +313,8 @@ struct ClusterLODFeature::State
         String error;
         if (!DecodeMeshClusterLODFinePage(bytes, directory, descriptor, *mesh, error))
             return nullptr;
-        const uint64 elements = mesh->Vertices.size() * sizeof(Vertex) + mesh->Indices.size() * sizeof(uint32);
+        const uint64 elements = mesh->Vertices.size() * sizeof(Vertex) + mesh->Indices.size() * sizeof(uint32) +
+                                mesh->Meshlets->ElementBytes();
         accounting->ElementBytes.fetch_add(elements, std::memory_order_relaxed);
         std::shared_ptr<const Mesh> owned(mesh.release(), DecodedMeshDeleter{accounting, elements});
         std::lock_guard lock(read->Mutex);
@@ -493,9 +494,11 @@ struct ClusterLODFeature::State
             page.Failed = false;
         if (page.Pending || page.Decoded || page.Failed || PendingReads >= kMaximumPendingReads)
             return;
-        // The charge scales the decoded page size. The encoded page in the store is smaller.
+        // Each corner can add one meshlet vertex reference. Each triangle has one packed local index triple.
         const uint64 decodedBytes = static_cast<uint64>(page.Directory.VertexCount) * sizeof(Vertex) +
-                                    static_cast<uint64>(page.Directory.IndexCount) * sizeof(uint32);
+                                    static_cast<uint64>(page.Directory.IndexCount) * 2 * sizeof(uint32) +
+                                    static_cast<uint64>(page.Directory.IndexCount / 3) * sizeof(uint32) +
+                                    static_cast<uint64>(page.Directory.MeshletCount) * sizeof(MeshletGeometry::Range);
         if (decodedBytes > kMaximumPageWorkBytes / kPageWorkMultiplier)
         {
             page.Failed = true;

@@ -2658,11 +2658,14 @@ bool VulkanDevice::CreateLogicalDevice()
         vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &meshQuery);
     }
     bool meshShaderEnabled = meshFeatures.meshShader == VK_TRUE;
+    const bool taskShaderEnabled = meshFeatures.taskShader == VK_TRUE &&
+        GameEngine::Platform::EnvironmentSwitchEnabled("GE_STATIC_MESHLETS", false);
     if (meshShaderEnabled)
     {
         meshFeatures = {};
         meshFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT;
         meshFeatures.meshShader = VK_TRUE;
+        meshFeatures.taskShader = taskShaderEnabled;
         enabled13.pNext = &meshFeatures;
     }
 
@@ -3259,6 +3262,7 @@ bool VulkanDevice::CreateLogicalDevice()
         ? reinterpret_cast<PFN_vkCmdDrawMeshTasksEXT>(vkGetDeviceProcAddr(m_Device, "vkCmdDrawMeshTasksEXT"))
         : nullptr;
     m_SupportsMeshShaderEXT = (m_FpCmdDrawMeshTasksEXT != nullptr);
+    m_TaskShaderEnabled = m_SupportsMeshShaderEXT && taskShaderEnabled;
     m_FpCmdDrawMeshTasksIndirectEXT = m_SupportsMeshShaderEXT
         ? reinterpret_cast<PFN_vkCmdDrawMeshTasksIndirectEXT>(vkGetDeviceProcAddr(m_Device, "vkCmdDrawMeshTasksIndirectEXT"))
         : nullptr;
@@ -3975,6 +3979,26 @@ void VulkanDevice::QueryDeviceCapabilities()
         {
             m_Capabilities.preferredDepthAndStencilFormat = chosen;
         }
+    }
+
+    if (m_TaskShaderEnabled && m_Capabilities.supportsBufferDeviceAddress && m_Capabilities.supportsShaderInt64)
+    {
+        VkPhysicalDeviceMeshShaderPropertiesEXT limits{};
+        limits.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT;
+        VkPhysicalDeviceProperties2 properties{};
+        properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        properties.pNext = &limits;
+        vkGetPhysicalDeviceProperties2(m_PhysicalDevice, &properties);
+        // One task emits up to 65535 leaves of one geometry and 64 instances of a compacted record.
+        if (limits.maxTaskPayloadSize >= 16u && limits.maxTaskPayloadAndSharedMemorySize >= 16u &&
+            limits.maxMeshWorkGroupSize[0] >= 32u && limits.maxMeshWorkGroupInvocations >= 32u &&
+            limits.maxMeshOutputVertices >= 64u && limits.maxMeshOutputPrimitives >= 124u &&
+            limits.maxMeshOutputComponents >= 32u && limits.maxMeshOutputMemorySize >= 16384u &&
+            limits.maxMeshPayloadAndOutputMemorySize >= 16400u &&
+            limits.maxMeshWorkGroupCount[0] >= 65535u && limits.maxMeshWorkGroupCount[1] >= 64u &&
+            limits.maxMeshWorkGroupTotalCount >= 65535u * 64u)
+            m_Capabilities.staticMeshletDrawLimit = std::min(limits.maxTaskWorkGroupCount[0],
+                                                              limits.maxTaskWorkGroupTotalCount);
     }
 
     if (m_Capabilities.supportsIndexedDepthOwnerReplay && m_Capabilities.supportsMeshShaders &&
@@ -5114,7 +5138,8 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
     // Mesh pipeline creation (VK_EXT_mesh_shader)
     if (desc.type == PipelineType::Mesh)
     {
-        if (!m_Capabilities.supportsMeshShaders || !m_SupportsMeshShaderEXT || desc.meshShader.empty())
+        if (!m_Capabilities.supportsMeshShaders || !m_SupportsMeshShaderEXT || desc.meshShader.empty() ||
+            (!desc.amplificationShader.empty() && !m_TaskShaderEnabled))
         {
             return INVALID_PIPELINE_HANDLE;
         }
@@ -5176,6 +5201,47 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
 
         // Stages
         std::vector<VkPipelineShaderStageCreateInfo> stages;
+        VkShaderModule taskModule = VK_NULL_HANDLE;
+        if (!reflected.amplificationShader.empty())
+        {
+            taskModule = CreateShaderModuleFromBytes(reflected.amplificationShader);
+            if (taskModule == VK_NULL_HANDLE)
+            {
+                vkDestroyShaderModule(m_Device, meshModule, nullptr);
+                vkDestroyShaderModule(m_Device, fragModule, nullptr);
+                ReleasePipelineLayoutCached(pipelineLayout);
+                for (auto layout : vkLayouts) ReleaseDescriptorSetLayoutCached(layout);
+                return INVALID_PIPELINE_HANDLE;
+            }
+            VkPipelineShaderStageCreateInfo task{};
+            task.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            task.stage = VK_SHADER_STAGE_TASK_BIT_EXT;
+            task.module = taskModule;
+            task.pName = "main";
+            stages.push_back(task);
+        }
+        const VkSpecializationInfo* specializationInfo = nullptr;
+        std::vector<VkSpecializationMapEntry> specializationEntries;
+        VkSpecializationInfo specializationInfoStorage{};
+        if (desc.specializationConstants && !desc.specializationConstants->IsEmpty())
+        {
+            const auto& entries = desc.specializationConstants->GetEntries();
+            specializationEntries.reserve(entries.size());
+            for (const auto& kv : entries)
+            {
+                const auto& entry = kv.second;
+                VkSpecializationMapEntry vkEntry{};
+                vkEntry.constantID = entry.ConstantId;
+                vkEntry.offset = entry.Offset;
+                vkEntry.size = entry.Size;
+                specializationEntries.push_back(vkEntry);
+            }
+            specializationInfoStorage.mapEntryCount = static_cast<uint32_t>(specializationEntries.size());
+            specializationInfoStorage.pMapEntries = specializationEntries.data();
+            specializationInfoStorage.dataSize = desc.specializationConstants->GetDataSize();
+            specializationInfoStorage.pData = desc.specializationConstants->GetDataPtr();
+            specializationInfo = &specializationInfoStorage;
+        }
         VkPipelineShaderStageCreateInfo ms{};
         ms.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         ms.stage = VK_SHADER_STAGE_MESH_BIT_EXT;
@@ -5188,6 +5254,7 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
             fs.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
             fs.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
             fs.module = fragModule;
+            fs.pSpecializationInfo = specializationInfo;
             fs.pName = "main";
             stages.push_back(fs);
         }
@@ -5330,7 +5397,7 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
         VkPipeline readOnlyDepthPipeline{};
         VkResult res;
         {
-            const std::span<const uint8_t> stageCode[] = {reflected.meshShader, reflected.pixelShader};
+            const std::span<const uint8_t> stageCode[] = {reflected.amplificationShader, reflected.meshShader, reflected.pixelShader};
             const VulkanPipelineCompileGate::Hold compileTurn =
                 m_PipelineCompileGate.Enter(VulkanPipelineCompileGate::StageKey(stageCode, nullptr));
             PIPELINE_CREATION_TIMER(m_VkDiskPipelineCache.get(), false);
@@ -5344,6 +5411,7 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
             }
         }
         // Cleanup shader modules
+        vkDestroyShaderModule(m_Device, taskModule, nullptr);
         vkDestroyShaderModule(m_Device, meshModule, nullptr);
         if (fragModule)
             vkDestroyShaderModule(m_Device, fragModule, nullptr);

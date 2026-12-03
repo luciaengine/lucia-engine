@@ -2,6 +2,7 @@
 // for GPU-resident mesh buffers keyed by (asset GUID, submesh index).
 
 #include "Engine/Rendering/MeshGPURegistry.h"
+#include "Assets/ClusterLOD/MeshletGeometry.h"
 #include "Assets/AssetDbProfiler.h"
 #include "Assets/ModelAsset.h"
 #include "Assets/MeshLODGeometry.h"
@@ -37,9 +38,10 @@ constexpr uint64_t kBucketOtherInitialBytes = 8ull  << 20; // 8 MB
 constexpr uint64_t kBucketIndexInitialBytes = 4ull  << 20; // 4 MB
 
 uint64_t BucketStorageKey(GameEngine::Rendering::MeshGPUBucketKey flags,
-                          GameEngine::Rendering::MeshGPUStorageDomain domain)
+                          GameEngine::Rendering::MeshGPUStorageDomain domain, bool meshlets)
 {
-    return static_cast<uint32_t>(flags) | (static_cast<uint64_t>(domain) << 32);
+    return static_cast<uint32_t>(flags) | (static_cast<uint64_t>(domain) << 32) |
+           (static_cast<uint64_t>(meshlets) << 40);
 }
 
 // Per-stream alignment MUST equal that stream's stride. The draw call
@@ -882,7 +884,7 @@ bool MeshGPURegistry::RewriteSubmeshVertices(MeshGPUHandle handle,
     if (!m_Device || !entry || entry->StorageDomain != MeshGPUStorageDomain::Shared || entry->cpuMesh ||
         !m_Residency.IsResident(entry->uploadSeq))
         return false;
-    const auto bucketIt = m_Buckets.find(BucketStorageKey(entry->bucketKey, entry->StorageDomain));
+    const auto bucketIt = m_Buckets.find(BucketStorageKey(entry->bucketKey, entry->StorageDomain, entry->HasMeshlets));
     if (bucketIt == m_Buckets.end())
         return false;
     MeshGPUBucket& bucket = bucketIt->second;
@@ -1044,18 +1046,18 @@ size_t MeshGPURegistry::SetLodSelectionMode(LodSelectionMode mode)
     return rewritten;
 }
 
-const MeshGPUBucket* MeshGPURegistry::GetBucket(MeshGPUBucketKey key, MeshGPUStorageDomain domain) const
+const MeshGPUBucket* MeshGPURegistry::GetBucket(MeshGPUBucketKey key, MeshGPUStorageDomain domain, bool meshlets) const
 {
 #if GE_DEBUG_INSTRUMENTATION
     AssertNotRacingMutation();
 #endif
-    auto it = m_Buckets.find(BucketStorageKey(key, domain));
+    auto it = m_Buckets.find(BucketStorageKey(key, domain, meshlets));
     return (it == m_Buckets.end()) ? nullptr : &it->second;
 }
 
 uint32_t MeshGPURegistry::GetEntryCoreStrideBytes(const MeshGPUEntry& entry) const
 {
-    const MeshGPUBucket* bucket = GetBucket(entry.bucketKey, entry.StorageDomain);
+    const MeshGPUBucket* bucket = GetBucket(entry.bucketKey, entry.StorageDomain, entry.HasMeshlets);
     return bucket ? bucket->coreStrideBytes : 0u;
 }
 
@@ -1206,7 +1208,7 @@ MeshGPURegistry::Drawability MeshGPURegistry::ClassifyDrawability(const MeshGPUE
     // every time it behaved correctly.
     if (entry.bucketKey == VertexAttributeFlags::None)
         return Drawability::BucketMissing;
-    const MeshGPUBucket* bucket = GetBucket(entry.bucketKey, entry.StorageDomain);
+    const MeshGPUBucket* bucket = GetBucket(entry.bucketKey, entry.StorageDomain, entry.HasMeshlets);
     if (!bucket)
         return Drawability::BucketMissing;
     // An entry that HAS storage but whose bytes are not readable yet is the
@@ -1881,6 +1883,34 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
         ibBytes = indices32.size_bytes();
     }
 
+    // A meshlet bucket contains only single-level indexed draws with a topology block after the indices.
+    const bool meshlets = m_Device->GetCapabilities().staticMeshletDrawLimit != 0 && lodCount == 1 &&
+        mesh.Meshlets && !mesh.Meshlets->Ranges.empty() && mesh.Meshlets->Ranges.size() <= 65535 &&
+        std::ranges::all_of(mesh.Meshlets->Ranges, [](const MeshletGeometry::Range& range)
+            { return range.VertexCount <= 64 && range.TriangleCount <= 124; });
+    if (meshlets)
+    {
+        const auto& data = *mesh.Meshlets;
+        static_assert(sizeof(MeshletGeometry::Range) == 10 * sizeof(uint32_t));
+        const auto rangeBytes = std::as_bytes(std::span(data.Ranges));
+        const auto vertexBytes = std::as_bytes(std::span(data.Vertices));
+        const auto triangleBytes = std::as_bytes(std::span(data.Triangles));
+        const uint32_t firstVertexWord = 3u + static_cast<uint32_t>(rangeBytes.size() / sizeof(uint32_t));
+        const uint32_t header[] = {static_cast<uint32_t>(data.Ranges.size()), firstVertexWord,
+                                   firstVertexWord + static_cast<uint32_t>(data.Vertices.size())};
+        const size_t total = ibBytes + sizeof(header) + rangeBytes.size() + vertexBytes.size() + triangleBytes.size();
+        auto packed = scratch.AllocateArrayForOverwrite<std::byte>(total);
+        std::memcpy(packed.data(), ibSrc, ibBytes);
+        auto tail = packed.subspan(ibBytes);
+        for (auto bytes : {std::as_bytes(std::span<const uint32_t>(header)), rangeBytes, vertexBytes, triangleBytes})
+        {
+            std::memcpy(tail.data(), bytes.data(), bytes.size());
+            tail = tail.subspan(bytes.size());
+        }
+        ibSrc = packed.data();
+        ibBytes = packed.size();
+    }
+
     // --- Optional streams the upload copies from the mesh as they are ---
     const size_t cBytes = HasFlag(flags, VertexAttributeFlags::HasColor)
                               ? static_cast<size_t>(vertCount) * 4u * sizeof(float) : 0;
@@ -1902,7 +1932,7 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
     }
 
     // --- Allocate bucket ranges (append sibling pools on overflow) ---
-    MeshGPUBucket& bucket = GetOrCreateBucket(flags, domain);
+    MeshGPUBucket& bucket = GetOrCreateBucket(flags, domain, meshlets);
     // The pool counts before this upload. A failed fine upload destroys the pools that it added.
     const std::array<std::vector<MeshGPUStreamPool>*, kMeshGPUVertexStreamCount> vertexPools{
         &bucket.corePools, &bucket.tangentPools, &bucket.colorPools, &bucket.uv1Pools,
@@ -2078,6 +2108,7 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
     entry.uploadSeq = uploadSeq;
 
     // --- Commit ---
+    entry.HasMeshlets = meshlets;
     entry.bucketKey = flags;
     entry.corePoolIndex = corePoolIndex;
     entry.indexPoolIndex = indexPoolIndex;
@@ -2310,9 +2341,9 @@ bool MeshGPURegistry::AllocateVertexGroup(std::span<VertexStreamRequest> streams
     return TryAllocateVertexGroupAt(streams, newGroupIndex);
 }
 
-MeshGPUBucket& MeshGPURegistry::GetOrCreateBucket(MeshGPUBucketKey key, MeshGPUStorageDomain domain)
+MeshGPUBucket& MeshGPURegistry::GetOrCreateBucket(MeshGPUBucketKey key, MeshGPUStorageDomain domain, bool meshlets)
 {
-    const uint64_t kkey = BucketStorageKey(key, domain);
+    const uint64_t kkey = BucketStorageKey(key, domain, meshlets);
     auto [it, inserted] = m_Buckets.try_emplace(kkey);
     if (inserted)
     {
@@ -2350,6 +2381,8 @@ bool MeshGPURegistry::CreateBucketStreamPool(std::vector<MeshGPUStreamPool>& poo
                                                      : BufferUsage::Vertex);
     // Shared streams give mesh replay and ray query the original geometry addresses.
     const auto& capabilities = m_Device->GetCapabilities();
+    if (capabilities.staticMeshletDrawLimit != 0)
+        desc.usage |= static_cast<uint32_t>(BufferUsage::ShaderDeviceAddress);
     if (domain == MeshGPUStorageDomain::Shared)
     {
         if (capabilities.supportsIndexedDepthMeshReplay || capabilities.supportsRayQuery)
@@ -2445,7 +2478,7 @@ void MeshGPURegistry::ReleaseEntryToBucket(MeshGPUHandle handle, MeshGPUEntry& e
     m_Residency.CancelRecordsFor(entry.uploadSeq);
     entry.uploadSeq = 0u;
 
-    auto it = m_Buckets.find(BucketStorageKey(entry.bucketKey, entry.StorageDomain));
+    auto it = m_Buckets.find(BucketStorageKey(entry.bucketKey, entry.StorageDomain, entry.HasMeshlets));
     if (it == m_Buckets.end())
     {
         m_SpareVertexGroups.Erase(handle);

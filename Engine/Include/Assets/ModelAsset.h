@@ -20,6 +20,7 @@ namespace GameEngine {
 
 class AssetManager;
 struct MeshClusterLODManifest;
+struct MeshletGeometry;
 class ModelBoneLOD;
 struct ModelAssetFbxTestAccess;
 namespace Animation { struct SkeletonData; class AnimationClip; }
@@ -102,6 +103,7 @@ struct Mesh {
     bool ForestSectorLocal = false; // Overview page vertices use the archive page sector.
     Vector<Vertex> Vertices;
     Vector<uint32> Indices;
+    std::shared_ptr<const MeshletGeometry> Meshlets;
     // Optional simplified LOD index buffers over THIS mesh's vertex buffer.
     // Indices is LOD0; ExtraLODs[k] is LOD(k+1). meshopt_simplify reuses
     // existing vertex indices, so every LOD shares Vertices with no attribute

@@ -58,6 +58,8 @@ struct MeshClusterLODDagUnit
     uint32 Producer = kMeshClusterLODSourceGroup;
     // Triangles over the source mesh vertices.
     Vector<uint32> Indices;
+    // Consecutive meshlet ranges in Indices, in triangles.
+    Vector<uint16> MeshletTriangleCounts;
 };
 
 struct MeshClusterLODDag

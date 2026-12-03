@@ -719,6 +719,16 @@ if(GLSLC_EXECUTABLE)
                 DEPENDS "${SHADER_SOURCE_DIR}/IndexedDepthReplay/Mesh/state.glsl"
                 COMMENT "Compiling indexed mesh replay compute shader: ${pass}")
         endforeach()
+        foreach(stage mesh task)
+            ge_compile_shader(VULKAN13
+                OUTPUT "${SHADER_OUTPUT_DIR}/static_meshlet_forward.${stage}.spv"
+                SOURCE "${SHADER_SOURCE_DIR}/StaticMeshlets/forward.${stage}"
+                DEPENDS "${SHADER_SOURCE_DIR}/StaticMeshlets/geometry.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/instance_io.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/camera_relative.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/camera_ubo_fields.glsl"
+                COMMENT "Compiling static meshlet ${stage} shader")
+        endforeach()
         foreach(stem indexed_depth_replay_mesh_forward indexed_depth_replay_mesh_forward_color)
             set(defines "")
             if(stem STREQUAL "indexed_depth_replay_mesh_forward_color")
@@ -1618,7 +1628,7 @@ if (TARGET CompileShaders AND (TARGET ShaderReflect OR GE_SHADERREFLECT_EXECUTAB
             _ge_add_shaderpkg_compute(indexed_depth_replay_${pass} indexed_depth_replay_${pass}.comp)
             _ge_add_shaderpkg_compute(indexed_depth_replay_mesh_${pass} indexed_depth_replay_mesh_${pass}.comp)
         endforeach()
-        foreach(stem indexed_depth_replay_mesh_forward indexed_depth_replay_mesh_forward_color)
+        foreach(stem indexed_depth_replay_mesh_forward indexed_depth_replay_mesh_forward_color static_meshlet_forward)
             set(stage "${CMAKE_BINARY_DIR}/Shaders/${stem}.mesh.spv")
             set(package "${CMAKE_BINARY_DIR}/Shaders/${stem}.shaderpkg")
             add_custom_command(
