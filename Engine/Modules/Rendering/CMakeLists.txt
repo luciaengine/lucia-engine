@@ -1010,6 +1010,7 @@ find_package(nlohmann_json CONFIG QUIET)
             Source/Materials/LegacyMaterialLanes.cpp
             Source/Materials/MaterialDocument.cpp
             Source/Materials/MaterialBuilder.cpp
+            Source/Materials/MaterialHelper.cpp
             Source/Materials/MaterialBuildContext.cpp
             Source/Materials/MaterialBuildService.cpp
             Source/Materials/MaterialKeywordDerivation.cpp
