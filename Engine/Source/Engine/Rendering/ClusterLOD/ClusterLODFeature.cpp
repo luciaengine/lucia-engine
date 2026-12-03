@@ -311,7 +311,7 @@ struct ClusterLODFeature::State
         ScopedAssetDecodeCancellation cancellation(cancel);
         auto mesh = std::make_unique<Mesh>();
         String error;
-        if (!DecodeMeshClusterLODFinePage(bytes, directory, descriptor, *mesh, error))
+        if (!DecodeMeshClusterLODFinePage(bytes, directory, descriptor, *mesh, error, /*retainMeshlets=*/false))
             return nullptr;
         const uint64 elements = mesh->Vertices.size() * sizeof(Vertex) + mesh->Indices.size() * sizeof(uint32);
         accounting->ElementBytes.fetch_add(elements, std::memory_order_relaxed);
@@ -493,7 +493,6 @@ struct ClusterLODFeature::State
             page.Failed = false;
         if (page.Pending || page.Decoded || page.Failed || PendingReads >= kMaximumPendingReads)
             return;
-        // The charge scales the decoded page size. The encoded page in the store is smaller.
         const uint64 decodedBytes = static_cast<uint64>(page.Directory.VertexCount) * sizeof(Vertex) +
                                     static_cast<uint64>(page.Directory.IndexCount) * sizeof(uint32);
         if (decodedBytes > kMaximumPageWorkBytes / kPageWorkMultiplier)

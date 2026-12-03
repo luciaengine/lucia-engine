@@ -126,11 +126,11 @@ class MeshPoolGroupPlan
   private:
     // Exact geometry-bind identity (no lossy hashing — a collision would merge
     // draws with different bound buffers). Field order mirrors the bind sites:
-    // bucket flags, core + optional stream pools, extra UVs, index pool, index
+    // bucket flags, domain, meshlet storage, core + optional stream pools, extra UVs, index pool, index
     // type, topology.
     struct PoolIdentity
     {
-        std::array<uint32_t, 19> Fields{};
+        std::array<uint32_t, 20> Fields{};
         bool operator==(const PoolIdentity&) const = default;
     };
     struct PoolIdentityHash

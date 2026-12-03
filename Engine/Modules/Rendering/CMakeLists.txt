@@ -720,6 +720,27 @@ if(GLSLC_EXECUTABLE)
                 DEPENDS "${SHADER_SOURCE_DIR}/IndexedDepthReplay/Mesh/state.glsl"
                 COMMENT "Compiling indexed mesh replay compute shader: ${pass}")
         endforeach()
+        foreach(phase early late)
+            string(TOUPPER "${phase}" upper)
+            ge_compile_shader(VULKAN13
+                OUTPUT "${SHADER_OUTPUT_DIR}/static_meshlet_${phase}.mesh.spv"
+                SOURCE "${SHADER_SOURCE_DIR}/StaticMeshlets/forward.mesh"
+                DEFINES -DGE_MESHLET_${upper}
+                DEPENDS "${SHADER_SOURCE_DIR}/StaticMeshlets/visibility.glsl"
+                        "${SHADER_SOURCE_DIR}/StaticMeshlets/geometry.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/instance_io.glsl"
+                COMMENT "Compiling temporal meshlet ${phase} shader")
+        endforeach()
+        foreach(stage mesh task)
+            ge_compile_shader(VULKAN13
+                OUTPUT "${SHADER_OUTPUT_DIR}/static_meshlet_forward.${stage}.spv"
+                SOURCE "${SHADER_SOURCE_DIR}/StaticMeshlets/forward.${stage}"
+                DEPENDS "${SHADER_SOURCE_DIR}/StaticMeshlets/geometry.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/instance_io.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/camera_relative.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/camera_ubo_fields.glsl"
+                COMMENT "Compiling static meshlet ${stage} shader")
+        endforeach()
         foreach(stem indexed_depth_replay_mesh_forward indexed_depth_replay_mesh_forward_color)
             set(defines "")
             if(stem STREQUAL "indexed_depth_replay_mesh_forward_color")
@@ -1636,7 +1657,7 @@ if (TARGET CompileShaders AND (TARGET ShaderReflect OR GE_SHADERREFLECT_EXECUTAB
             _ge_add_shaderpkg_compute(indexed_depth_replay_${pass} indexed_depth_replay_${pass}.comp)
             _ge_add_shaderpkg_compute(indexed_depth_replay_mesh_${pass} indexed_depth_replay_mesh_${pass}.comp)
         endforeach()
-        foreach(stem indexed_depth_replay_mesh_forward indexed_depth_replay_mesh_forward_color)
+        foreach(stem indexed_depth_replay_mesh_forward indexed_depth_replay_mesh_forward_color static_meshlet_forward static_meshlet_early static_meshlet_late)
             set(stage "${CMAKE_BINARY_DIR}/Shaders/${stem}.mesh.spv")
             set(package "${CMAKE_BINARY_DIR}/Shaders/${stem}.shaderpkg")
             add_custom_command(
@@ -3458,9 +3479,13 @@ if(GTest_FOUND)
         FOLDER "Rendering/Tests")
     add_test(NAME DirectTextureViewSamplingTests COMMAND $<TARGET_FILE:DirectTextureViewSamplingTests>)
 
-    add_executable(DynamicRenderingPipelineFormatsTests Tests/DynamicRenderingPipelineFormatsTests.cpp)
+    add_executable(DynamicRenderingPipelineFormatsTests Tests/DynamicRenderingPipelineFormatsTests.cpp
+        Tests/StaticMeshletForwardTests.cpp)
     target_link_libraries(DynamicRenderingPipelineFormatsTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
     rendering_test_shader_paths(DynamicRenderingPipelineFormatsTests)
+    if(TARGET CompileShaderPkgs)
+        add_dependencies(DynamicRenderingPipelineFormatsTests CompileShaderPkgs)
+    endif()
     set_target_properties(DynamicRenderingPipelineFormatsTests PROPERTIES
         FOLDER "Rendering/Tests")
     add_test(NAME DynamicRenderingPipelineFormatsTests COMMAND $<TARGET_FILE:DynamicRenderingPipelineFormatsTests>)
