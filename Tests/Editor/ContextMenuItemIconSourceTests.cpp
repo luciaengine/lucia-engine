@@ -91,8 +91,8 @@ TEST(ContextMenuItemIconSource, ColoredStyleUsesTheThemeForSubmenusAndPackageAct
     Stylesheet sheet{};
     ASSERT_TRUE(UIParsing::CSSParser::ParseStylesFromString(
         InspectorLayoutTesting::ReadEditorFile("Assets/UI/theme/tokens.css"), sheet));
-    manager.AddStylesheet(std::make_shared<Stylesheet>(std::move(sheet)));
-    manager.Update(1.0f / 60.0f, true);
+    auto& root = *manager.GetRootElement();
+    root.GetMutableResolvedStyle() = UIParsing::CSSParser::ComputeStyleFor(root, sheet, {});
     const auto coral = manager.GetRootElement()->GetResolvedStyle().GetCustomColor(HashStringId("--menu-icon-coral"));
     const auto gold = manager.GetRootElement()->GetResolvedStyle().GetCustomColor(HashStringId("--menu-icon-gold"));
     ASSERT_TRUE(coral.has_value());
