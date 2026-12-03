@@ -85,8 +85,8 @@ std::vector<uint8_t> ReadbackToRgba8Srgb(const ViewReadbackResult& result,
 // readback buffer is created at declaration sized from the frame's resource
 // desc, and completion is DETERMINISTIC — the ticket resolves only once its
 // frame's submission token is stamped (post-Execute, via
-// OnFrameSubmittedReadbacksRG) AND signaled. No frame-count fallback: an
-// unstamped ticket (frame abandoned before Execute, or re-begun before the
+// OnFrameSubmittedReadbacksRG) AND signaled. Vulkan devices without a timeline
+// wait for the graphics queue fence at that same post-submit hook. An unstamped ticket (frame abandoned before Execute, or re-begun before the
 // stamp) never resolves and frees its buffer on destruction (device buffer
 // destroys are timeline-deferred). Episodic by design — one dedicated buffer
 // per request; every-frame readbacks belong on a FiF+1 ring, not here.
@@ -148,6 +148,7 @@ class RGReadbackTicket
     // handles without Destroy).
     uint64_t m_DeviceRebuildGen = 0;
     bool m_Stamped = false;
+    bool m_CompletedWithoutToken = false;
     bool m_Consumed = false;
 };
 

@@ -994,6 +994,7 @@ bool CBTRenderFeature::BuildDrawCommand(RenderServices& rs, ViewId /*viewId*/,
     outCmd.Geometry.AltGeom = {BufferHandle{}, res.GetIdentityIndexBuffer(), IndexType::Uint32};
     outCmd.UseIndirect = true;
     outCmd.IndirectCommandBuffer = res.GetBuffer(CBTBinding::IndirectDraw);
+    outCmd.IndirectCountIsConstant = true;
     outCmd.IndirectCountBuffer = res.GetDrawCountBuffer();
     outCmd.IndirectMaxDrawCount = kDrawCountValue; // 1
     outCmd.IndirectStride = kIndirectDrawStrideBytes; // 20 = VkDrawIndexedIndirectCommand

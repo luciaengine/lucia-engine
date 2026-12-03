@@ -67,6 +67,10 @@
 #include <span>
 #include <utility>
 
+#if defined(GE_MOBILE_MANAGED_GAME)
+extern "C" int ge_scripts_register_ui();
+#endif
+
 namespace GameEngine {
 
 namespace
@@ -420,6 +424,14 @@ bool PlayerApplication::Initialize()
 
     if (!m_Host->InitRendering())
         return false;
+
+#if defined(GE_MOBILE_MANAGED_GAME)
+    if (ge_scripts_register_ui() != 0)
+    {
+        Logger::Log::Error("Player: C# UI registration failed before loading the startup scene");
+        return false;
+    }
+#endif
 
     // ManagedSystemBridge is the Player's only caller of GameSystemRunner.Initialize/Tick. It needs
     // InitRendering (the RenderingLoop owns the SystemManager) and joins a trailing wave of the frozen

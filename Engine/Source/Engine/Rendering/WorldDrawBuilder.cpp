@@ -36,6 +36,9 @@ constexpr uint32_t kPipelineValid = 1u << 0;
 constexpr uint32_t kTransmission = 1u << 1;
 constexpr uint32_t kDeformsVertices = 1u << 2;
 constexpr uint32_t kSupportsDeformationMotion = 1u << 3;
+// MaterialAnimatesVertices reads the deformation envelope. An envelope edit moves only the content
+// revision, and a kept build does not derive again for a content revision.
+constexpr uint32_t kAnimatesVertices = 1u << 4;
 
 uint32_t MaterialKeyPredicates(const Material& material)
 {
@@ -48,7 +51,27 @@ uint32_t MaterialKeyPredicates(const Material& material)
         predicates |= kDeformsVertices;
     if (SupportsDeformationMotion(material))
         predicates |= kSupportsDeformationMotion;
+    if (MaterialAnimatesVertices(material))
+        predicates |= kAnimatesVertices;
     return predicates;
+}
+
+// The shadow material content keys of one view, hashed in the order of `kinds`.
+void HashShadowMaterialContentKeys(std::span<const std::pair<const Material*, bool>> kinds,
+                                   WorldDrawBuilder::ShadowSubmissionStates& states)
+{
+    states.All.MaterialContentKey = 0;
+    states.Rigid.MaterialContentKey = 0;
+    for (const auto& [material, rigid] : kinds)
+    {
+        const auto& identity = material->GetGuid().GetData();
+        uint64_t stamp = HashUtils::Fnv1a64(identity.data(), identity.size());
+        stamp = HashUtils::HashValue(stamp, material->GetContentRevision());
+        stamp = HashUtils::HashValue(stamp, material->GetVersion());
+        states.All.MaterialContentKey = HashUtils::HashCombine(states.All.MaterialContentKey, stamp);
+        if (rigid)
+            states.Rigid.MaterialContentKey = HashUtils::HashCombine(states.Rigid.MaterialContentKey, stamp);
+    }
 }
 
 // colorClassId == materialIndex when the merge is off (empty map) or the
@@ -64,6 +87,7 @@ void WorldDrawBuilder::ViewBatchState::Reset()
     Submissions.clear();
     Keys.clear();
     DeformingKeys.clear();
+    ShadowMaterialKinds.clear();
     ShadowSubmissions = {};
     ShadowCaster = false;
     TransmissiveCaster = false;
@@ -184,10 +208,12 @@ void WorldDrawBuilder::CaptureInputs(const Rendering::MeshGPURegistry& meshRegis
     inputs.MaterialIndexGeneration = materialIndexGeneration;
 }
 
-bool WorldDrawBuilder::MaterialsGiveSameKeyInputs(std::span<const uint32_t> materialColorClass) const
+WorldDrawBuilder::MaterialKeyComparison WorldDrawBuilder::CompareMaterialKeyInputs(
+    std::span<const uint32_t> materialColorClass) const
 {
     // Called only after the material index generation compared equal, so every
     // pointer here still names a live material.
+    MaterialKeyComparison result = MaterialKeyComparison::Same;
     for (const MaterialKeyState& state : m_LastBuildMaterials)
     {
         const Material& material = *state.Source;
@@ -195,11 +221,22 @@ bool WorldDrawBuilder::MaterialsGiveSameKeyInputs(std::span<const uint32_t> mate
         if (materialIndex != state.MaterialIndex ||
             ColorClassOf(materialIndex, materialColorClass) != state.ColorClassId ||
             MaterialKeyPredicates(material) != state.Predicates ||
-            material.GetContentRevision() != state.ContentRevision ||
             material.GetVersion() != state.ProgramVersion)
-            return false;
+            return MaterialKeyComparison::Different;
+        // A property, texture or envelope edit moves the content revision. Of the material
+        // facts the derivation reads, only the shadow material content keys read the revision.
+        if (material.GetContentRevision() != state.ContentRevision)
+            result = MaterialKeyComparison::ContentRevisionOnly;
     }
-    return true;
+    return result;
+}
+
+void WorldDrawBuilder::RefreshShadowMaterialContentKeys()
+{
+    for (auto& [viewId, view] : m_Views)
+        HashShadowMaterialContentKeys(view.ShadowMaterialKinds, view.ShadowSubmissions);
+    for (MaterialKeyState& state : m_LastBuildMaterials)
+        state.ContentRevision = state.Source->GetContentRevision();
 }
 
 void WorldDrawBuilder::CaptureMaterialKeyStates(std::span<const uint32_t> materialColorClass)
@@ -223,14 +260,25 @@ uint32_t WorldDrawBuilder::BuildBatchKeys(const Rendering::MeshGPURegistry& mesh
                                           uint64_t materialIndexGeneration)
 {
     CaptureInputs(meshRegistry, materialIndexGeneration);
-    if (m_FrameInputs.SameInputs(m_LastBuildInputs) && MaterialsGiveSameKeyInputs(materialColorClass))
+    MaterialKeyComparison materials = MaterialKeyComparison::Different;
+    if (m_FrameInputs.SameInputs(m_LastBuildInputs))
+        materials = CompareMaterialKeyInputs(materialColorClass);
+    if (materials != MaterialKeyComparison::Different)
     {
         // A repeat build in the same frame already holds the views of this frame.
         if (m_BuiltThisFrame)
+        {
+            if (materials == MaterialKeyComparison::ContentRevisionOnly)
+                RefreshShadowMaterialContentKeys();
             return 0;
+        }
         GE_CPU_PROFILE_SCOPE("WorldDrawBuilder.KeepLastBuild");
         std::swap(m_Views, m_PreviousViews);
         DropUnmergedSubmissions();
+        // The same submissions and key inputs give the same keys, flags and membership keys.
+        // Only the shadow material content keys read the content revisions.
+        if (materials == MaterialKeyComparison::ContentRevisionOnly)
+            RefreshShadowMaterialContentKeys();
         m_BuiltThisFrame = true;
         return 0;
     }
@@ -420,18 +468,10 @@ void WorldDrawBuilder::DeriveBatchKeysForView(ViewBatchState& view,
             ColorClassOf(materialIndex, materialColorClass)});
     }
 
+    view.ShadowMaterialKinds.clear();
     for (const auto& [material, rigid] : shadowMaterialKinds)
-    {
-        const auto& identity = material->GetGuid().GetData();
-        uint64_t stamp = HashUtils::Fnv1a64(identity.data(), identity.size());
-        stamp = HashUtils::HashValue(stamp, material->GetContentRevision());
-        stamp = HashUtils::HashValue(stamp, material->GetVersion());
-        shadowSubmissions.All.MaterialContentKey =
-            HashUtils::HashCombine(shadowSubmissions.All.MaterialContentKey, stamp);
-        if (rigid)
-            shadowSubmissions.Rigid.MaterialContentKey =
-                HashUtils::HashCombine(shadowSubmissions.Rigid.MaterialContentKey, stamp);
-    }
+        view.ShadowMaterialKinds.emplace_back(material, rigid);
+    HashShadowMaterialContentKeys(view.ShadowMaterialKinds, shadowSubmissions);
     view.ShadowSubmissions = shadowSubmissions;
 
     // Sort by (colorClassId, meshIndex, materialIndex): grouping by

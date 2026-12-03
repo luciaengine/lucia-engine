@@ -1454,6 +1454,104 @@ TEST(RenderServicesWorldDrawBuilderTests, ClearViewEndsTheKeptBuild)
     device->Shutdown();
 }
 
+namespace
+{
+// The shadow submission states that a new builder derives for `records` in one frame.
+WorldDrawBuilder::ShadowSubmissionStates DerivedShadowStates(const Rendering::MeshGPURegistry& meshRegistry,
+                                                             std::span<const WorldSubmissionRecord> records)
+{
+    WorldDrawBuilder builder(nullptr);
+    BuildFrame(builder, meshRegistry, records, 7u);
+    return builder.GetShadowSubmissionStates(kKeptBuildViewId);
+}
+} // namespace
+
+// A material edit that moves only its content revision keeps the build: the keys stay, and the
+// shadow material content keys are the ones a full derivation gives. A repeat build in the same
+// frame sees an edit made after the first build of the frame.
+TEST(RenderServicesWorldDrawBuilderTests, KeptBuildFollowsAMaterialContentEdit)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+
+    Material matA = Material::TestFactory::Create(GUID::Generate(), "KeptA", 32u);
+    Material::TestFactory::SetGraphicsPipelineId(matA, Rendering::GraphicsPipelineId{1u});
+    Material::TestFactory::SetGpuSceneMaterialIndex(matA, 1u);
+    Material matB = Material::TestFactory::Create(GUID::Generate(), "KeptB", 32u);
+    Material::TestFactory::SetGraphicsPipelineId(matB, Rendering::GraphicsPipelineId{1u});
+    Material::TestFactory::SetGpuSceneMaterialIndex(matB, 2u);
+    const Rendering::MeshGPUHandle mesh = RegisterTestMesh(rs);
+    WorldSubmissionRecord casters[] = {KeptBuildRecord(matA, mesh, 0u), KeptBuildRecord(matB, mesh, 1u)};
+    for (WorldSubmissionRecord& record : casters)
+        record.flags = kSubmissionFlagCastShadows;
+
+    WorldDrawBuilder wdb(nullptr);
+    const auto& meshes = rs.GetMeshGPURegistry();
+    ASSERT_EQ(BuildFrame(wdb, meshes, casters, 7u), 1u);
+    const auto before = wdb.GetShadowSubmissionStates(kKeptBuildViewId);
+
+    matB.SetBindlessTextureIndex(TextureSlot::kAlbedo, 7u);
+    EXPECT_EQ(BuildFrame(wdb, meshes, casters, 7u), 0u) << "a content edit keeps the build";
+    EXPECT_EQ(wdb.GetBatchKeys(kKeptBuildViewId).size(), 2u);
+    const auto edited = wdb.GetShadowSubmissionStates(kKeptBuildViewId);
+    const auto derived = DerivedShadowStates(meshes, casters);
+    EXPECT_NE(edited.All.MaterialContentKey, before.All.MaterialContentKey);
+    EXPECT_EQ(edited.All.MaterialContentKey, derived.All.MaterialContentKey);
+    EXPECT_EQ(edited.Rigid.MaterialContentKey, derived.Rigid.MaterialContentKey);
+    EXPECT_EQ(edited.All.MembershipKey, derived.All.MembershipKey);
+
+    matA.SetBindlessTextureIndex(TextureSlot::kAlbedo, 9u);
+    EXPECT_EQ(wdb.BuildBatchKeys(meshes, /*materialColorClass=*/{}, kTestMaterialGeneration), 0u);
+    EXPECT_EQ(wdb.GetShadowSubmissionStates(kKeptBuildViewId).All.MaterialContentKey,
+              DerivedShadowStates(meshes, casters).All.MaterialContentKey)
+        << "a repeat build in the frame refreshes the content keys";
+    EXPECT_EQ(BuildFrame(wdb, meshes, casters, 7u), 0u);
+
+    rs.Shutdown();
+    device->Shutdown();
+}
+
+// A deformation envelope edit moves only the content revision, but it can change whether the
+// material animates its vertices. The build then derives again, and the flags follow the edit.
+TEST(RenderServicesWorldDrawBuilderTests, KeptBuildDerivesWhenAnEnvelopeEditStopsTheVertexAnimation)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+
+    // An output modifier is not in the deforming-motion lane, so only the vertex animation fact sees the edit.
+    Material wind = Material::TestFactory::Create(GUID::Generate(), "KeptWind", 32u);
+    Material::TestFactory::SetGraphicsPipelineId(wind, Rendering::GraphicsPipelineId{1u});
+    Material::TestFactory::SetGpuSceneMaterialIndex(wind, 1u);
+    Rendering::ShaderVariantKey key{};
+    key.materialKeywords = Rendering::MaterialKeyword::HasVertexOutputMod;
+    Material::TestFactory::SetVariantKey(wind, key);
+    const Rendering::MeshGPUHandle mesh = RegisterTestMesh(rs);
+    WorldSubmissionRecord caster = KeptBuildRecord(wind, mesh, 0u);
+    caster.flags = kSubmissionFlagCastShadows;
+    const std::span<const WorldSubmissionRecord> records(&caster, 1u);
+
+    WorldDrawBuilder wdb(nullptr);
+    const auto& meshes = rs.GetMeshGPURegistry();
+    ASSERT_EQ(BuildFrame(wdb, meshes, records, 7u), 1u);
+    ASSERT_TRUE(wdb.HasAnimatedVertexModifierCasterSubmissions(kKeptBuildViewId));
+
+    Rendering::DeformationEnvelopeDeclaration clockFree{};
+    clockFree.ClockFree = true;
+    wind.SetDeformationEnvelope(clockFree);
+    EXPECT_EQ(BuildFrame(wdb, meshes, records, 7u), 1u) << "an envelope edit that stops the clock derives";
+    EXPECT_FALSE(wdb.HasAnimatedVertexModifierSubmissions(kKeptBuildViewId));
+    EXPECT_FALSE(wdb.HasAnimatedVertexModifierCasterSubmissions(kKeptBuildViewId));
+
+    rs.Shutdown();
+    device->Shutdown();
+}
+
 // An empty color-class map is the merge-OFF signal: colorClassId == materialIndex,
 // so every distinct material keeps its own key exactly as before P2.
 TEST(RenderServicesWorldDrawBuilderTests, ColorClassMerge_EmptyMapKeepsPerMaterialKeys)

@@ -1,6 +1,7 @@
 #include "PlayerHdrOptions.h"
 
 #include "Logger/Logger.h"
+#include "Types/StringUtils.h"
 
 #include <algorithm>
 #include <cctype>
@@ -23,6 +24,9 @@ constexpr const char* kRecognizedBooleans = "0/1, false/true, no/yes, off/on";
 // be the reason an operator's explicit request is refused.
 std::string Normalize(std::string_view value)
 {
+    value = TrimWhitespaceView(value);
+    if (value.empty() || value.front() == '-')
+        return {};
     std::string normalized(value);
     std::transform(normalized.begin(), normalized.end(), normalized.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });

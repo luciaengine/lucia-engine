@@ -13,7 +13,8 @@ std::string GetPipelineCacheStatsString(IDevice& device) {
     oss << "  inserts:     " << stats.Inserts << "\n";
     oss << "  evictions:   " << stats.Evictions << "\n";
     oss << "  clears:      " << stats.Clears << "\n";
-    oss << "  pinned:      " << stats.PinnedCount;
+    oss << "  pinned:      " << stats.PinnedCount << "\n";
+    oss << "  shader bytes hashed: " << stats.ShaderBytesHashed;
     return oss.str();
 }
 

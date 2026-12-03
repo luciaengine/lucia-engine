@@ -207,6 +207,10 @@ cmake --build --preset player-steamdeck -j 8
 
 From a Mac, `./Tools/Scripts/build-steamdeck-docker.sh` produces the same build through Docker (`--unity` for a faster cold build) and packages a tarball to copy onto the Deck. To build with scripting on the Deck, add `-DENABLE_SCRIPTING=ON` with the .NET 10 SDK installed.
 
+## C# gameplay on mobile
+
+Open **Build** in the macOS Editor and select **Android** or **iOS**. Install the .NET 10 SDK for projects with C# gameplay. The first export needs NuGet access to restore the ARM64 NativeAOT runtime. The export can include C++ and C# in the same game. Packaged scripts run as native code, with hot reload available during development in the Editor.
+
 ## Build configurations
 
 - **Debug**: `/Od /Zi /MDd /RTC1`, iterator debugging, every libc++ hardening check (debug mode; a failed check is logged before the abort), static analysis as warnings, Vulkan validation layers on. The slowest (10 to 30 fps in the editor is expected); use it when you want every check firing.

@@ -65,8 +65,9 @@ private:
 };
 
 /// Whole-file wrappers over SharedFileReader. A failed open or read returns false and empty
-/// output. Otherwise they return true and the bytes the read got: none for an empty file, and
-/// fewer for a file that shrinks during the read.
+/// output; so does a buffer that cannot be allocated for the file. Otherwise they return
+/// true and the bytes the read got: none for an empty file, and fewer for a file that shrinks
+/// during the read.
 /// A file larger than `maximumBytes` fails before the buffer is allocated.
 bool ReadFileBytesShared(const std::filesystem::path& path, ByteBuffer& outBytes,
                          uint64 maximumBytes = std::numeric_limits<uint64>::max());

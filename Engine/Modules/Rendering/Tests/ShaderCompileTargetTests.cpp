@@ -13,7 +13,9 @@ TEST(ShaderCompileTarget, PublishedTupleIsCapturedAsOneValue)
 {
     GameEngine::TestSupport::ScopedShaderCompileTarget restore{CurrentShaderCompileTarget()};
     constexpr ShaderCompileTarget kFirst{SpirvTarget::Spirv_1_3, false, true, true};
-    constexpr ShaderCompileTarget kSecond{SpirvTarget::Spirv_1_6, true, false, false};
+    constexpr ShaderCompileTarget kSecond{.Spirv = SpirvTarget::Spirv_1_6,
+                                          .Compatibility = true,
+                                          .OptimizeCompatibilityFragments = true};
     constexpr int kIterations = 100000;
     ApplyShaderCompileProfile(kFirst);
     std::atomic<bool> start{false};

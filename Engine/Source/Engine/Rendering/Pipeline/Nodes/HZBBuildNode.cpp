@@ -638,7 +638,13 @@ void HZBBuildNode::LoadSpdShader(IDevice* device)
     // Device gate: the finalize shader's static LDS exceeds Vulkan's
     // guaranteed minimum — verify the reported limit up front so pipeline
     // creation can't fail per-frame (see kSpdFinalizeSharedMemoryBytes).
-    const uint32_t sharedLimit = device->GetCapabilities().maxComputeSharedMemorySize;
+    const auto& capabilities = device->GetCapabilities();
+    // Metal's direct bindings expose up to eight read-write textures per function.
+    // The finalize shader's twelve mip views need argument buffers.
+    if (device->GetAPI() == GraphicsAPI::Metal && !capabilities.supportsBindlessResources)
+        return;
+
+    const uint32_t sharedLimit = capabilities.maxComputeSharedMemorySize;
     if (sharedLimit < kSpdFinalizeSharedMemoryBytes)
     {
         LOG_WARNING("HZBBuildNode: device maxComputeSharedMemorySize {} B < {} B required by "

@@ -6,6 +6,9 @@
 #include "Rendering/Core/RenderGraph/RGTransientPool.h"
 #include "Tests/RenderGraph/RGTestDevice.h"
 #include "Tests/ScopedEnvVar.h"
+#if defined(RENDERING_HAS_VULKAN)
+#include "Source/Vulkan/VulkanDevice/VulkanDevice.h"
+#endif
 
 #include <gtest/gtest.h>
 
@@ -66,6 +69,41 @@ TEST(RGTransientPool, ReusesFreeEntryOfMatchingDescAcrossFrames)
     EXPECT_EQ(pool.TexturePoolSize(), 1u);
     EXPECT_EQ(pool.BufferPoolSize(), 1u);
 }
+
+#if defined(RENDERING_HAS_VULKAN)
+TEST(RGTransientPool, RetriesFailedResourceAllocationsOnTheNextFrame)
+{
+    class AllocationFailingDevice final : public VulkanDevice
+    {
+    public:
+        TextureHandle CreateTexture(const TextureDesc&) override
+        {
+            return FailAllocations ? TextureHandle{} : TextureHandle{0, 1};
+        }
+
+        BufferHandle CreateBuffer(const BufferDesc&) override
+        {
+            return FailAllocations ? BufferHandle{} : BufferHandle{0, 1};
+        }
+
+        void DestroyTexture(TextureHandle) override {}
+        void DestroyBuffer(BufferHandle) override {}
+
+        bool FailAllocations = false;
+    };
+
+    AllocationFailingDevice device;
+    RGTransientPool pool(&device);
+    device.FailAllocations = true;
+    EXPECT_FALSE(pool.AcquireTexture(Tex(64, 64), 0).IsValid());
+    EXPECT_FALSE(pool.AcquireBuffer(Buf(256), 0).IsValid());
+    pool.ReleaseFrame(0);
+    device.FailAllocations = false;
+
+    EXPECT_TRUE(pool.AcquireTexture(Tex(64, 64), 1).IsValid());
+    EXPECT_TRUE(pool.AcquireBuffer(Buf(256), 1).IsValid());
+}
+#endif
 
 // NaN fill requires a fresh physical resource each frame, so a read before
 // the first write sees the fill instead of the previous frame's contents.

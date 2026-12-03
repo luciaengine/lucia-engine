@@ -63,6 +63,10 @@ class MetalCommandList : public CommandList
     void DrawIndexedIndirectCount(BufferHandle commandBuffer, BufferHandle countBuffer, uint32_t maxDrawCount,
                                   uint32_t stride, size_t commandBufferOffset = 0, size_t countBufferOffset = 0) override;
 
+    void DrawIndexedIndirectWithConstantCount(BufferHandle commandBuffer, BufferHandle countBuffer,
+                                              uint32_t drawCount, uint32_t stride,
+                                              size_t commandBufferOffset) override;
+
     void Dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1) override;
     void DispatchIndirect(BufferHandle argsBuffer, size_t argsOffsetBytes = 0) override;
 
@@ -132,6 +136,8 @@ class MetalCommandList : public CommandList
     void SetVisibilityResultMode(uint32_t mode, uint64_t offsetBytes);
 
   private:
+    void RecordIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride,
+                               size_t commandBufferOffset);
     friend struct MetalCommandListTestAccess;
 
     // Reserved Metal buffer index for engine push constants. Matches the
@@ -155,6 +161,8 @@ class MetalCommandList : public CommandList
     void CollectDescriptorResidents(const MetalDescriptorSet& descriptors,
                                     FastHashMap<MTL::Resource*, MTL::ResourceUsage>& cache);
     std::array<uint32_t, 31> m_DirectBufferSizes{};
+    // Vertex-stage sizes, indexed by the compact vertex buffer table that ComputeMetalDirectBindings assigns.
+    std::array<uint32_t, 31> m_DirectVertexBufferSizes{};
 
     // Claims start/end boundary samples for a new encoder. False when profiling is inactive or the
     // slice budget is exhausted (the encoder is then created without samples).
@@ -226,12 +234,9 @@ class MetalCommandList : public CommandList
     std::vector<MTL::Resource*> m_ScratchReadResidents;
     std::vector<MTL::Resource*> m_ScratchWriteResidents;
 
-    // Residency-set path (MetalDevice::UsesResidencySet): the BDA compute->draw
-    // hazard is ordered with the device fence instead of useResources tracking.
-    // A compute encoder signals the fence at end; the next render/compute
-    // encoder waits before reading. True once a compute has signalled in the
-    // current command buffer (the fence orders within a CB only); reset in
-    // Begin() so a fresh CB does not wait on a stale signal.
+    // Residency-set path: Metal does not track device-address access, so compute and blit encoders
+    // signal the device fence at end and later encoders wait on it. True once an encoder signalled
+    // in this command buffer, because the fence orders work within one command buffer only.
     bool m_GpuDrivenFenceSignaled = false;
 
     MetalIndirectCountEncoder m_IndirectCount;

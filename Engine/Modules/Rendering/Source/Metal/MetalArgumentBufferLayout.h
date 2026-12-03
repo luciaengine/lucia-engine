@@ -38,6 +38,8 @@ struct MetalArgumentSlot
     uint32_t Count = 1;
     static constexpr uint32_t kUnused = ~0u;
     uint32_t BufferId = kUnused;  // first slot id for buffer entries
+    uint32_t DirectVertexBufferId = kUnused;
+    uint32_t ShaderStages = 0;
     uint32_t TextureId = kUnused; // first slot id for texture entries
     uint32_t SamplerId = kUnused; // first slot id for sampler entries
     // First slot id for acceleration-structure entries. Kept apart from
@@ -105,6 +107,7 @@ inline MetalArgumentBufferLayout ComputeMetalArgumentBufferLayout(const Descript
         slot.Binding = binding.binding;
         slot.Type = binding.type;
         slot.Count = std::max(1u, binding.count);
+        slot.ShaderStages = binding.shaderStages;
         slot.Writable = (binding.type == DescriptorType::StorageBuffer &&
                          (binding.flags & kDescriptorBindingReadOnlyStorage) == 0) ||
                         (binding.type == DescriptorType::StorageImage && !binding.storageReadOnly);

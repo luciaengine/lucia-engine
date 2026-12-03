@@ -23,9 +23,11 @@
 
 #include "../Source/Metal/Metal4/Metal4CommandList.h"
 #include "../Source/Metal/MetalArgumentBufferLayout.h"
+#include "../Source/Metal/MetalDirectBindings.h"
 #include "../Source/Metal/MetalCommandList.h"
 #include "../Source/Metal/MetalCompletedHandler.h"
 #include "../Source/Metal/MetalDevice.h"
+#include "../Source/Metal/MetalIndirectCount/MetalIndirectCountResources.h"
 #include "../Source/Metal/MetalShaderTranslator.h"
 #include "PushBlockMslLayout.h"
 #include "ScopedEnvVar.h"
@@ -48,6 +50,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -85,6 +88,16 @@ struct MetalDeviceTestAccess
 
     static bool UsesMetal4(IDevice& device) { return static_cast<MetalDevice&>(device).UsesMetal4(); }
 
+    static void DisableIndirectCount(MetalDevice& device)
+    {
+        if (device.m_IndirectCountResources)
+        {
+            device.m_IndirectCountResources->Shutdown();
+            device.m_IndirectCountResources.reset();
+        }
+        device.m_Capabilities.supportsDrawIndirectCountNative = false;
+    }
+
     static NS::SharedPtr<MTL::SharedEvent> GetSemaphore(MetalDevice& device, SemaphoreHandle handle)
     {
         std::lock_guard lock(device.m_ResourceMutex);
@@ -101,6 +114,14 @@ struct MetalDeviceTestAccess
 
     // The frames the GPU may still run when the next frame starts: the frame permits the device holds.
     static constexpr uint32_t FramesQueuedOnGpu() { return MetalDevice::kFramesQueuedOnGpu; }
+
+    // `freed` turns true when libdispatch frees the device's frame-pacing semaphore.
+    static void ObserveFrameSemaphoreRelease(MetalDevice& device, std::atomic<bool>* freed)
+    {
+        dispatch_set_context(device.m_FrameSemaphore, freed);
+        dispatch_set_finalizer_f(device.m_FrameSemaphore,
+                                 [](void* context) { static_cast<std::atomic<bool>*>(context)->store(true); });
+    }
 
     static uint32_t FramePermits(MetalDevice& device)
     {
@@ -1458,6 +1479,99 @@ TEST(MetalFrameSync, ABufferDestroyedBetweenFramesStaysAliveUntilItsSlotIsRecycl
     device->Shutdown();
 }
 
+// Metal 3 returns command buffers and encoders autoreleased, and each keeps its queue alive. This
+// thread's outermost pool never drains, so a reference left in it keeps the queue for the process.
+TEST(MetalResources, RecordingLeavesNoAutoreleasedReferenceToTheQueue)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+    {
+        GTEST_SKIP() << "Metal backend unavailable";
+    }
+    auto& metal = static_cast<MetalDevice&>(*device);
+    if (metal.UsesMetal4())
+    {
+        GTEST_SKIP() << "Metal 4 creates its command buffers owned, not autoreleased";
+    }
+    MTL::CommandQueue* queue = metal.GetQueue(IDevice::QueueType::Graphics);
+    ASSERT_NE(queue, nullptr);
+    const NS::UInteger idleReferences = queue->retainCount();
+
+    TextureDesc targetDesc{};
+    targetDesc.width = 4;
+    targetDesc.height = 4;
+    targetDesc.format = static_cast<uint32_t>(TextureFormat::BGRA8_UNORM);
+    targetDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget);
+    const TextureHandle target = device->CreateTexture(targetDesc);
+    ASSERT_TRUE(target.IsValid());
+    BufferDesc bufferDesc{};
+    bufferDesc.size = 64;
+    bufferDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    const BufferHandle buffer = device->CreateBuffer(bufferDesc);
+    ASSERT_TRUE(buffer.IsValid());
+
+    auto commandList = device->CreateCommandList(IDevice::QueueType::Graphics);
+    commandList->Begin();
+    commandList->BeginEvent("Recording");
+    commandList->FillBuffer(buffer, 0, bufferDesc.size, 7u);
+    RenderPassDesc pass{};
+    pass.colorTargets[0] = target;
+    pass.colorTargetCount = 1;
+    pass.clearColor[0] = true;
+    pass.depthTarget = INVALID_TEXTURE_HANDLE;
+    commandList->BeginRenderPass(pass);
+    commandList->EndRenderPass();
+    commandList->SetMarker("Marker");
+    commandList->EndEvent();
+    commandList->End();
+    device->ExecuteCommandLists({commandList.get()});
+    device->WaitForIdle();
+    commandList.reset();
+
+    // The completed handler drops its command buffer on a Metal thread after the wait returns.
+    constexpr auto kHandlerRetireTimeout = std::chrono::seconds(2);
+    const auto deadline = std::chrono::steady_clock::now() + kHandlerRetireTimeout;
+    while (queue->retainCount() != idleReferences && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_EQ(queue->retainCount(), idleReferences)
+        << "an autoreleased command buffer or encoder still holds the queue";
+    device->DestroyBuffer(buffer);
+    device->DestroyTexture(target);
+    device->Shutdown();
+}
+
+// The last frame's permit can still be out when Shutdown starts. libdispatch aborts when it frees a
+// semaphore below its starting value, so Shutdown frees it only after every permit is back.
+TEST(MetalFrameSync, ShutdownFreesTheFramePacingSemaphore)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+    {
+        GTEST_SKIP() << "Metal backend unavailable";
+    }
+    auto& metal = static_cast<MetalDevice&>(*device);
+    std::atomic<bool> freed{false};
+    MetalDeviceTestAccess::ObserveFrameSemaphoreRelease(metal, &freed);
+    constexpr uint32_t kFrames = 3;
+    for (uint32_t frame = 0; frame < kFrames; ++frame)
+    {
+        ASSERT_TRUE(device->BeginFrame());
+        device->FinalizeFrame();
+    }
+
+    device->Shutdown();
+    // libdispatch can run a finalizer after the release returns.
+    constexpr auto kFinalizerTimeout = std::chrono::seconds(2);
+    const auto deadline = std::chrono::steady_clock::now() + kFinalizerTimeout;
+    while (!freed.load() && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_TRUE(freed.load()) << "Shutdown kept the frame-pacing semaphore";
+}
+
 TEST(MetalDeviceInitialization, ForwardShaderSpecializationRequiresOptIn)
 {
     for (const bool enabled : {false, true})
@@ -1635,8 +1749,33 @@ void main()
     EXPECT_NE(translation.Msl.find("uTlas [[id(3)]]"), std::string::npos) << translation.Msl;
 }
 
+TEST(MetalDirectBindings, ReservesTheVertexSizeTableBelowEveryMeshStream)
+{
+    for (uint32_t slot = 0; slot < VertexBinding::Count; ++slot)
+    {
+        EXPECT_LT(kMetalDirectVertexBufferSizesIndex, MetalVertexBufferIndex(slot))
+            << VertexBindingName(slot);
+    }
+
+    DescriptorSetLayoutDesc layout{};
+    layout.bindings = {{0, DescriptorType::StorageBuffer, 17, kShaderStageFragment},
+                       {50, DescriptorType::StorageBuffer, 2, kShaderStageVertex}};
+    const auto direct = ComputeMetalDirectBindings({ComputeMetalArgumentBufferLayout(layout)});
+    const auto* fragment = direct.front().FindBinding(0);
+    const auto* vertex = direct.front().FindBinding(50);
+    ASSERT_NE(fragment, nullptr);
+    ASSERT_NE(vertex, nullptr);
+    EXPECT_EQ(fragment->DirectVertexBufferId, MetalArgumentSlot::kUnused);
+    EXPECT_EQ(vertex->BufferId, 17u);
+    EXPECT_EQ(vertex->DirectVertexBufferId, 0u);
+    EXPECT_TRUE(MetalDirectVertexBufferFits(*vertex));
+    MetalArgumentSlot oversized = *vertex;
+    oversized.Count = kMetalDirectVertexBufferSizesIndex + 1;
+    EXPECT_FALSE(MetalDirectVertexBufferFits(oversized));
+}
+
 static void ExpectTexturedQuadWithDescriptorSet(bool indirect = false, uint32_t indirectCount = 1,
-                                               bool sampleTexture = true)
+                                               bool sampleTexture = true, bool useJointStream = false)
 {
     auto device = CreateHeadlessMetalDevice();
     if (!device)
@@ -1654,6 +1793,16 @@ void main()
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }
 )";
+    static const char* kVertexFromJointSlot = R"(
+#version 450
+layout(location = 0) in vec2 aPosition;
+layout(location = 0) out vec2 vUV;
+void main()
+{
+    vUV = aPosition;
+    gl_Position = vec4(aPosition * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
     static const char* kFrag = R"(
 #version 450
 layout(location = 0) in vec2 vUV;
@@ -1665,7 +1814,8 @@ void main()
     outColor = texture(uTex, vUV) * uTint.tint;
 }
 )";
-    std::vector<uint8_t> vertSpv = CompileGlsl(kVert, shaderc_vertex_shader, "quad.vert");
+    const auto vertSpv = CompileGlsl(useJointStream ? kVertexFromJointSlot : kVert,
+                                       shaderc_vertex_shader, "quad.vert");
     static constexpr char kFragWithoutTextureRead[] = R"(
 #version 450
 layout(location = 0) out vec4 outColor;
@@ -1766,6 +1916,19 @@ void main()
         const auto fragment = TranslateSpirvToMsl(fragSpv, MetalShaderStage::Fragment, {&layout}, nullptr, false);
         ASSERT_TRUE(fragment.Success) << fragment.Error;
     }
+    BufferHandle vertexBuffer{};
+    if (useJointStream)
+    {
+        const float positions[] = {0.0f, 0.0f, 2.0f, 0.0f, 0.0f, 2.0f};
+        BufferDesc desc{};
+        desc.size = sizeof(positions);
+        desc.usage = static_cast<uint32_t>(BufferUsage::Vertex);
+        vertexBuffer = device->CreateBuffer(desc);
+        ASSERT_TRUE(vertexBuffer.IsValid());
+        device->UpdateBuffer(vertexBuffer, 0, sizeof(positions), positions);
+        pipelineDesc.vertexBindings = {{VertexBinding::Joints, 2 * sizeof(float), 0}};
+        pipelineDesc.vertexAttributes = {{0, VertexBinding::Joints, Format::R32G32_FLOAT, 0}};
+    }
     if (indirect)
     {
         ColorBlendAttachmentState blend{};
@@ -1849,6 +2012,10 @@ void main()
     pass.clearDepth = false;
     cl->BeginRenderPass(pass);
     cl->SetPipeline(pipeline);
+    if (useJointStream)
+    {
+        cl->SetVertexBuffer(vertexBuffer, VertexBinding::Joints);
+    }
     cl->BindDescriptorSet(0, set, pipeline);
     cl->SetViewport(0.0f, 0.0f, static_cast<float>(kRtDim), static_cast<float>(kRtDim));
     cl->SetScissor(0, 0, kRtDim, kRtDim);
@@ -1885,6 +2052,10 @@ void main()
         device->DestroyBuffer(indices);
         device->DestroyBuffer(records);
         device->DestroyBuffer(count);
+    }
+    if (vertexBuffer.IsValid())
+    {
+        device->DestroyBuffer(vertexBuffer);
     }
     device->DestroyBuffer(readback);
     device->DestroyBuffer(ubo);
@@ -2041,11 +2212,11 @@ TEST(MetalSpirvPipeline, EachFailedVariantOfAPipelineDumpsItsOwnMsl)
     device->Shutdown();
 }
 
-TEST(MetalSpirvPipeline, CompatibilityDirectBindingsSampleTextureAndUniformBuffer)
+TEST(MetalSpirvPipeline, CompatibilityDirectBindingsPreserveTheJointStream)
 {
     ScopedMetalCompatibility compatibility;
     Logger::Log::Initialize({});
-    ExpectTexturedQuadWithDescriptorSet();
+    ExpectTexturedQuadWithDescriptorSet(false, 1, /*sampleTexture=*/true, /*useJointStream=*/true);
     Logger::Log::Shutdown();
 }
 
@@ -3539,6 +3710,57 @@ TEST(MetalCommandList, DrawIndexedIndirectCountDrawsEachRecordWithItsOwnArgument
     device->Shutdown();
 }
 
+TEST(MetalCommandList, ConstantIndirectCountDrawsTheOffsetRecordWithoutCountTranslation)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device || MetalDeviceTestAccess::UsesMetal4(*device))
+    {
+        GTEST_SKIP() << "Requires the Metal 3 command path (GE_METAL_DISABLE_METAL4=1)";
+    }
+    MetalDeviceTestAccess::DisableIndirectCount(static_cast<MetalDevice&>(*device));
+
+    constexpr uint32_t kExpectedCell = 4;
+    constexpr uint32_t kDrawCount = 1;
+    const DrawRecord records[] = {
+        {kQuadIndexCount, 1, 0, 0, 0},
+        {kQuadIndexCount, 1, 0, static_cast<int32_t>(kExpectedCell * kQuadVertexCount), 0},
+    };
+    const uint32_t indices[kQuadIndexCount] = {0, 1, 2, 1, 3, 2};
+    const auto indirectUsage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::Indirect);
+    const BufferHandle arguments = CreateBufferWithData(*device, indirectUsage, records, sizeof(records));
+    const BufferHandle count = CreateBufferWithData(*device, indirectUsage, &kDrawCount, sizeof(kDrawCount));
+    const BufferHandle indexBuffer = CreateBufferWithData(
+        *device, static_cast<uint32_t>(BufferUsage::Index), indices, sizeof(indices));
+    const PipelineHandle pipeline = CreateCellQuadPipeline(*device, TextureFormat::BGRA8_UNORM, /*additive=*/false);
+    const TextureHandle target = CreateCellTarget(*device, TextureFormat::BGRA8_UNORM);
+    const BufferHandle readback = CreateCellReadback(*device, 4);
+    ASSERT_TRUE(arguments.IsValid());
+    ASSERT_TRUE(count.IsValid());
+    ASSERT_TRUE(indexBuffer.IsValid());
+    ASSERT_TRUE(pipeline.IsValid());
+    ASSERT_TRUE(target.IsValid());
+    ASSERT_TRUE(readback.IsValid());
+
+    auto commands = device->CreateCommandList(IDevice::QueueType::Graphics);
+    commands->Begin();
+    BeginCellPass(*commands, target, pipeline, indexBuffer, IndexType::Uint32);
+    commands->DrawIndexedIndirectWithConstantCount(arguments, count, kDrawCount, sizeof(DrawRecord), sizeof(DrawRecord));
+    commands->EndRenderPass();
+    commands->Barrier(ResourceBarrier::CreateTextureBarrier(target, ResourceState::RenderTarget, ResourceState::CopySource));
+    commands->CopyTextureToBuffer(target, readback, kCellTargetDim, kCellTargetDim);
+    commands->End();
+    device->ExecuteCommandLists({commands.get()});
+    device->WaitForIdle();
+    EXPECT_EQ(ReadLitCells(*device, readback), (std::vector<uint32_t>{kExpectedCell}));
+
+    device->DestroyBuffer(readback);
+    device->DestroyTexture(target);
+    device->DestroyBuffer(count);
+    device->DestroyBuffer(indexBuffer);
+    device->DestroyBuffer(arguments);
+    device->Shutdown();
+}
+
 // A call whose maxDrawCount spans several indirect command pages still draws
 // exactly min(count, maxDrawCount) records, each once: record i adds 1.0 to
 // cell i % 16, so every cell must hold exactly its share of the count.
@@ -4665,12 +4887,24 @@ class ComputeResidencyRecorder
 
 // The renderer binds the same persistent sets on a new encoder in every pass of every frame. Once one
 // encoder has used the command list's resident map, a bind on a later encoder must not allocate.
+// Metal wraps the device in its debug class exactly when MTL_DEBUG_LAYER is set before the device
+// is created.
+static bool MetalDebugLayerLoaded(IDevice& device)
+{
+    const char* deviceClass = object_getClassName(reinterpret_cast<id>(static_cast<MetalDevice&>(device).GetMTLDevice()));
+    return std::string_view(deviceClass).find("Debug") != std::string_view::npos;
+}
+
 TEST(MetalDescriptorSets, BindingSetsOnANewComputeEncoderAllocatesNothingOnceWarm)
 {
     auto device = CreateHeadlessMetalDevice();
     if (!device)
     {
         GTEST_SKIP() << "Metal backend unavailable";
+    }
+    if (MetalDebugLayerLoaded(*device))
+    {
+        GTEST_SKIP() << "the Metal debug layer allocates through the global operator new that the count hooks";
     }
     if (MetalDeviceTestAccess::UsesMetal4(*device))
     {
@@ -4746,6 +4980,10 @@ TEST(MetalDescriptorSets, BindingReadOnlyStorageAllocatesNothingOnceWarm)
     if (!device)
     {
         GTEST_SKIP() << "Metal backend unavailable";
+    }
+    if (MetalDebugLayerLoaded(*device))
+    {
+        GTEST_SKIP() << "the Metal debug layer allocates through the global operator new that the count hooks";
     }
     // The pipeline only opens the compute encoder. The binds pass no pipeline, so nothing checks the sets against it.
     PipelineHandle pipeline = CreateUniformStoragePipeline(*device, MakeUniformStorageLayout());
@@ -5515,6 +5753,10 @@ TEST(MetalDescriptorSets, TransientSetsFromOneLayoutAllocateNothingOnceWarm)
     {
         GTEST_SKIP() << "Metal backend unavailable";
     }
+    if (MetalDebugLayerLoaded(*device))
+    {
+        GTEST_SKIP() << "the Metal debug layer allocates through the global operator new that the count hooks";
+    }
     // More bindings than a layout keeps inline, and fewer slots than a set's residents keep inline.
     DescriptorSetDesc setDesc{};
     setDesc.transient = true;
@@ -5561,6 +5803,10 @@ TEST(MetalDescriptorSets, TransientSetsWithManySlotsAndALongNameAllocateNothingO
     if (!device)
     {
         GTEST_SKIP() << "Metal backend unavailable";
+    }
+    if (MetalDebugLayerLoaded(*device))
+    {
+        GTEST_SKIP() << "the Metal debug layer allocates through the global operator new that the count hooks";
     }
     // More slots than a set keeps its residents inline, and a name longer than a short string keeps inline.
     constexpr uint32_t kBindings = 12;
@@ -6301,8 +6547,8 @@ TEST(MetalDebugLayer, WrapsTheDeviceExactlyWhenRequested)
     }
     const char* requested = std::getenv("MTL_DEBUG_LAYER");
     const bool layerRequested = requested != nullptr && requested[0] != '0';
-    const std::string deviceClass = object_getClassName(reinterpret_cast<id>(static_cast<MetalDevice&>(*device).GetMTLDevice()));
-    EXPECT_EQ(deviceClass.find("Debug") != std::string::npos, layerRequested) << "device class " << deviceClass;
+    EXPECT_EQ(MetalDebugLayerLoaded(*device), layerRequested)
+        << "device class " << object_getClassName(reinterpret_cast<id>(static_cast<MetalDevice&>(*device).GetMTLDevice()));
     device->Shutdown();
 }
 

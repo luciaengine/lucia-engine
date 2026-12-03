@@ -195,6 +195,11 @@ class PipelineVariantCache
     // camera's own read-only depth.
     enum class DepthFragmentMode : uint8_t { None, CoverageDiscard, GlassTintColor, MotionColor };
 
+    /// Why a caller asks for a variant that the cache does not hold. Draw: a draw that cannot record until the
+    /// variant publishes; its first request logs [VariantMiss] at Info. Warm: a request ahead of the draws; its
+    /// first request logs [VariantRequest] at Debug. A later request for a key in flight logs nothing.
+    enum class VariantRequestKind : uint8_t { Draw, Warm };
+
     /// Select a warm unit during graph preparation; cold builds are queued for frame begin.
     /// The returned unit is borrowed until the next serial material-frame begin.
     /// Copy its generation into the draw packet and stamp it only after recording that draw.
@@ -259,7 +264,8 @@ class PipelineVariantCache
     /// Requests a draw's color variant and pass formats; true once that pipeline can draw.
     bool WarmColorVariant(const Material& material, VertexAttributeFlags vertexFlags,
                           PrimitiveTopology topology, MaterialKeyword passKeywords,
-                          FrontFace frontFace, const Rendering::PipelineFormatKey& format);
+                          FrontFace frontFace, const Rendering::PipelineFormatKey& format,
+                          VariantRequestKind request);
 
     /// Requests a source-mesh caster's cascade pipeline. While cold, keep drawing its card.
     bool WarmCascadeVariant(const Material& material, VertexAttributeFlags vertexFlags,
@@ -542,7 +548,8 @@ class PipelineVariantCache
         bool IsDepth = false;
     };
     // Record-worker miss handoff: dedupe against the in-flight set and append.
-    void EnqueueVariantCompile(const InstancedVariantKey& key, bool isDepth);
+    void EnqueueVariantCompile(const InstancedVariantKey& key, bool isDepth,
+                               VariantRequestKind request = VariantRequestKind::Draw);
     // Prewarm-worker (or inline) bodies: compile the SPIR-V, intern the pipeline,
     // queue the compiled unit as a pending publish. Workers never write live
     // cache nodes — the serial ApplyPendingVariantPublishes does. On the success

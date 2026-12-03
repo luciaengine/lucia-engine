@@ -1019,6 +1019,9 @@ struct RenderingDeviceCapabilities
     bool prefersStableShadowFiltering = false;
     // Prefer pipeline constants for absent forward features on AMD and legacy Adreno.
     bool prefersForwardShaderSpecialization = false;
+    bool prefersOptimizedCompatibilityFragments = false;
+    // Bound the command buffers submitted to drivers with a short GPU watchdog.
+    bool prefersPassScopedSubmissions = false;
     // Whether one buffer may be both a shader storage target and CPU-mappable.
     // Vulkan and Metal allow it (a storage buffer in host-visible memory);
     // WebGPU forbids it outright — MapRead composes with CopyDst and nothing
@@ -2231,6 +2234,13 @@ class IDevice
     {
         (void)queue;
         return {};
+    }
+
+    /// Wait for work already submitted to this queue. Backends without observable
+    /// queue completion must return false. This does not drain other queues.
+    virtual bool WaitForSubmittedQueueWork(QueueType queue)
+    {
+        return WaitGpuSyncToken(LastSubmissionToken(queue));
     }
 
     // True when the most recently submitted graphics work has completed on the

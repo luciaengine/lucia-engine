@@ -58,6 +58,21 @@ TEST(CBTResources, AllocatesAllBuffersAndWritesDescriptorSet)
     device->Shutdown();
 }
 
+TEST(CBTResources, NarrowKernelsDoNotAllocateANormalChain)
+{
+    auto device = MakeHeadlessDevice();
+    ASSERT_TRUE(device);
+    if (!device->GetCapabilities().supportsRG16FloatStorage)
+        GTEST_SKIP() << "normal-chain format unavailable on this adapter";
+
+    CBTKernelSet kernels;
+    ASSERT_TRUE(kernels.Initialize(*device, ShaderOutputDir(), "cbt_kernels_heap32.comp.spv"));
+    ASSERT_TRUE(kernels.IsNarrowHeap());
+    CBTResources resources;
+    ASSERT_TRUE(resources.Initialize(*device, kernels));
+    EXPECT_FALSE(resources.GetNormalChainTexture().IsValid());
+}
+
 TEST(CBTResources, RejectsNonDefaultPoolInC1)
 {
     auto device = MakeHeadlessDevice();

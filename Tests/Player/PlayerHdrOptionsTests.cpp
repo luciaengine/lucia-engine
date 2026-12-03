@@ -243,3 +243,13 @@ TEST(PlayerHdrOptions, DeletedEnvironmentVariableReadsAsUnset)
 #endif
     EXPECT_FALSE(GameEngine::ReadPlayerHdrEnvironment().Mode.has_value());
 }
+
+TEST(PlayerHdrOptions, NegativeEnvironmentValuesDoNotEnableHdrOrSelectFloat16)
+{
+    PlayerHdrEnvironment environment;
+    environment.Enabled = "-1";
+    environment.BitDepth = "-16";
+    const auto options = Resolve({}, environment);
+    EXPECT_FALSE(options.Enabled);
+    EXPECT_EQ(options.BitDepth, HdrSwapchainBitDepth::Bit10);
+}

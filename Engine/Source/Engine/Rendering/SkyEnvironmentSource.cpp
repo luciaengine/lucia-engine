@@ -619,7 +619,7 @@ bool SkyEnvironmentSource::ScheduleCaptureFacesOnly(const EnvironmentBakeContext
         ImageBasedLightingFeature::kNumCaptureFaces);
     const RenderGraph::RGTexture skyView = frame.ImportExternalTexture(
         "Sky_View_LUT", GetSky()->GetRenderer().GetSkyViewLutTexture(), ResourceState::ShaderResource,
-        Rendering::SkyRenderer::SkyViewLutFormat(GetSky()->GetRenderer().GetDevice()->PreferredShaderSource()));
+        GetSky()->GetRenderer().SkyViewLutFormat());
     // The capture's ground bounce samples the transmittance LUT. Dedup-by-handle lands
     // this on SkyRenderNode's id, so RG orders the captures after the transmittance
     // compute and inserts the StorageWrite->SampledRead barrier when it is recomputed.
@@ -735,7 +735,7 @@ void SkyEnvironmentSource::ScheduleBake(const EnvironmentBakeContext& ctx)
     // ShaderResource is the LUT's resting state (the convolves/world pass leave it sampled).
     const RenderGraph::RGTexture skyView = frame.ImportExternalTexture(
         "Sky_View_LUT", GetSky()->GetRenderer().GetSkyViewLutTexture(), ResourceState::ShaderResource,
-        Rendering::SkyRenderer::SkyViewLutFormat(GetSky()->GetRenderer().GetDevice()->PreferredShaderSource()));
+        GetSky()->GetRenderer().SkyViewLutFormat());
     // Same dedup-by-handle reasoning as the sky-view LUT above: the capture's ground
     // bounce samples the transmittance LUT, so declaring the read orders these passes
     // after the transmittance compute and inserts its barrier.

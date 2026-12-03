@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Mathematics/Types.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Ray.h"
 
 namespace GameEngine {
@@ -191,22 +192,14 @@ inline bool IntersectRayPlane(const Ray3D& ray,
 		                      float& outT,
 		                      Vector3& outPoint)
 {
-	const float denom =
-	    plane.normal.x * ray.direction.x +
-	    plane.normal.y * ray.direction.y +
-	    plane.normal.z * ray.direction.z;
-	const float kEpsilon = 1e-5f;
-	if (std::fabs(denom) < kEpsilon)
-	{
-	    return false; // Parallel or nearly parallel
-	}
+    const Vector3F64 normal(plane.normal);
+    const Vector3F64 direction(ray.direction);
+    const double denominator = Vector3F64::Dot(normal, direction);
+    constexpr double kParallelCosineSquared = 1e-10;
+    if (denominator * denominator <= kParallelCosineSquared * normal.LengthSquared() * direction.LengthSquared())
+        return false;
+    const float t = static_cast<float>(-(Vector3F64::Dot(normal, Vector3F64(ray.origin)) + plane.d) / denominator);
 
-	const float num = -(
-	    plane.normal.x * ray.origin.x +
-	    plane.normal.y * ray.origin.y +
-	    plane.normal.z * ray.origin.z +
-	    plane.d);
-	const float t = num / denom;
 	if (t < 0.0f)
 	{
 	    return false; // Intersection behind origin
@@ -226,15 +219,21 @@ inline bool IntersectRaySphere(const Ray3D& ray,
                                float radius,
                                float& outT)
 {
-	const Vector3 toCenter = center - ray.origin;
-	const float projection = Vector3::Dot(toCenter, ray.direction);
-	const float discriminant = projection * projection - (toCenter.LengthSquared() - radius * radius);
-	if (discriminant < 0.0f)
-	    return false;
+    const Vector3F64 offset = Vector3F64(center) - Vector3F64(ray.origin);
+    const Vector3F64 direction(ray.direction);
+    const double lengthSquared = direction.LengthSquared();
+    if (lengthSquared == 0.0)
+        return false;
+    // The cross product measures perpendicular separation without subtracting two long distances.
+    const double discriminant = static_cast<double>(radius) * radius * lengthSquared -
+                                Vector3F64::Cross(offset, direction).LengthSquared();
+    if (discriminant < 0.0)
+        return false;
+    const double projection = Vector3F64::Dot(offset, direction);
+    const double root = std::sqrt(discriminant);
+    const double nearNumerator = projection - root;
+    const float t = static_cast<float>((nearNumerator >= 0.0 ? nearNumerator : projection + root) / lengthSquared);
 
-	const float root = std::sqrt(discriminant);
-	const float nearT = projection - root;
-	const float t = nearT >= 0.0f ? nearT : projection + root;
 	if (!(t >= 0.0f))
 	    return false; // Behind the origin, or NaN input.
 
@@ -363,29 +362,33 @@ inline float PolygonDoubledSignedArea(std::span<const Vector2> polygon)
 /// 1 gives `b`, and values outside [0, 1] continue along the line through `a` and `b`.
 inline Vector3 Lerp(const Vector3& a, const Vector3& b, float t)
 {
-	return a + (b - a) * t;
+	return {Math::Lerp(a.x, b.x, t), Math::Lerp(a.y, b.y, t), Math::Lerp(a.z, b.z, t)};
 }
 
 /// Blends two points on the plane linearly: `a + (b - a) * t`, with `t` not clamped.
 inline Vector2 Lerp(const Vector2& a, const Vector2& b, float t)
 {
-	return a + (b - a) * t;
+	return {Math::Lerp(a.x, b.x, t), Math::Lerp(a.y, b.y, t)};
 }
 
 /// Blends two four-component vectors linearly: `a + (b - a) * t`, with `t` not clamped.
 inline Vector4 Lerp(const Vector4& a, const Vector4& b, float t)
 {
-	return a + (b - a) * t;
+	return {Math::Lerp(a.x, b.x, t), Math::Lerp(a.y, b.y, t), Math::Lerp(a.z, b.z, t), Math::Lerp(a.w, b.w, t)};
 }
 
 // The point of segment ab nearest to `point`; `a` when the segment has no length.
 inline Vector3 ClosestPointOnSegment(const Vector3& point, const Vector3& a, const Vector3& b)
 {
-	const Vector3 segment = b - a;
-	const float lengthSquared = segment.LengthSquared();
-	if (lengthSquared <= 0.0f)
-	    return a;
-	return a + segment * std::clamp(Vector3::Dot(point - a, segment) / lengthSquared, 0.0f, 1.0f);
+    const Vector3F64 segment = Vector3F64(b) - Vector3F64(a);
+    const double lengthSquared = segment.LengthSquared();
+    if (lengthSquared == 0.0)
+        return a;
+    const double projection = Vector3F64::Dot(Vector3F64(point) - Vector3F64(a), segment);
+    const double t = std::clamp(projection / lengthSquared, 0.0, 1.0);
+    return {static_cast<float>(std::lerp(static_cast<double>(a.x), static_cast<double>(b.x), t)),
+            static_cast<float>(std::lerp(static_cast<double>(a.y), static_cast<double>(b.y), t)),
+            static_cast<float>(std::lerp(static_cast<double>(a.z), static_cast<double>(b.z), t))};
 }
 
 // The point of segment ab nearest to `point` on the plane; `a` when the segment has no length.
@@ -396,7 +399,11 @@ inline Vector2 ClosestPointOnSegment(const Vector2& point, const Vector2& a, con
 	const float lengthSquared = Vector2::Dot(segment, segment);
 	const float projection = Vector2::Dot(point - a, segment);
 	if (lengthSquared >= std::numeric_limits<float>::min() && std::isfinite(lengthSquared) && std::isfinite(projection))
-	    return a + segment * std::clamp(projection / lengthSquared, 0.0f, 1.0f);
+	{
+        if (projection >= lengthSquared)
+            return b;
+        return a + segment * std::max(projection / lengthSquared, 0.0f);
+    }
 
 	const double t = GeometryDetail::SegmentParameter(a, b, point);
 	return {static_cast<float>(std::lerp(static_cast<double>(a.x), static_cast<double>(b.x), t)),
@@ -544,7 +551,9 @@ inline Vector2 GroundPoint(const Vector3& point)
 // The distance between two points measured on the ground plane, ignoring their heights.
 inline float GroundDistance(const Vector3& a, const Vector3& b)
 {
-	return (GroundPoint(a) - GroundPoint(b)).Length();
+	const double dx = static_cast<double>(a.x) - b.x;
+    const double dz = static_cast<double>(a.z) - b.z;
+    return static_cast<float>(std::sqrt(dx * dx + dz * dz));
 }
 
 } // namespace Mathematics

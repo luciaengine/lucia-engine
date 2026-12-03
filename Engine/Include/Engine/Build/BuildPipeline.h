@@ -243,6 +243,8 @@ private:
     // The Debug package's managed build of `scriptsProj` into <staging>/Managed.
     bool BuildManagedScripts(const BuildSettings& s, const std::filesystem::path& stagingDir,
                              const std::filesystem::path& scriptsProj, const std::filesystem::path& dotnetExe);
+    bool WriteNativeAotProject(const BuildSettings& settings, const std::filesystem::path& scriptsProject,
+                               const std::filesystem::path& aotProject, bool mobile);
     bool CompileScriptsNativeAOT(const BuildSettings& s,
                                   const std::filesystem::path& stagingDir,
                                   const std::filesystem::path& scriptsProj,

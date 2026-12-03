@@ -45,6 +45,75 @@ def android_sdk(chain):
     return Path.home() / 'Android/Sdk'
 
 
+def cmake_quote(value):
+    text = str(value).replace('\\', '/')
+    delimiter = '='
+    while ']' + delimiter + ']' in text:
+        delimiter += '='
+    return '[' + delimiter + '[' + text + ']' + delimiter + ']'
+
+
+def write_if_changed(path, text):
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
+
+
+def publish_managed(managed, platform, cache, ndk):
+    project = Path(managed['project'])
+    runtime = 'android-arm64' if platform == 'Android' else 'ios-arm64'
+    output = cache / 'managed-publish'
+    output.mkdir(exist_ok=True)
+    link_inputs = cache / 'managed-link.cmake'
+    shared_library = None
+    libraries = []
+    framework_names = []
+    archive_manifest = output / 'archives.txt'
+    system_manifest = output / 'system.txt'
+    framework_manifest = output / 'frameworks.txt'
+    manifests = (archive_manifest, system_manifest, framework_manifest)
+    # Link only inputs from a successful publish for this request.
+    for manifest in manifests:
+        manifest.unlink(missing_ok=True)
+    args = [managed['dotnet'], 'publish', project, '-c', 'Release', '-r', runtime, '-o', output]
+    if platform == 'Android':
+        sysroot = next((ndk / 'toolchains/llvm/prebuilt').glob('*/sysroot'), None)
+        if sysroot is None:
+            raise RuntimeError(f'The Android NDK at {ndk} has no LLVM sysroot.')
+        llvm = sysroot.parent
+        bin_dir = llvm / 'bin'
+        compiler = bin_dir / ('aarch64-linux-android28-clang.cmd' if os.name == 'nt' else 'aarch64-linux-android28-clang')
+        archiver = bin_dir / ('llvm-ar.exe' if os.name == 'nt' else 'llvm-ar')
+        args.extend([f'-p:SysRoot={llvm / "sysroot"}',
+                     f'-p:CppCompilerAndLinker={compiler}', f'-p:CppLibCreator={archiver}'])
+    else:
+        args.append('-p:AppleMinOSVersion=16.3')
+    run(*args, cwd=project.parent)
+    if platform == 'Android':
+        # Keep .NET's unwinder inside the managed library. The Player uses
+        # the NDK C++ unwinder and resolves the managed exports at link time.
+        published = output / (project.stem + '.so')
+        if not published.is_file():
+            raise RuntimeError('.NET did not publish the Android ARM64 NativeAOT library.')
+        shared_library = output / f'lib{project.stem}.so'
+        shutil.copyfile(published, shared_library)
+        libraries.append(shared_library)
+    else:
+        archive = output / (project.stem + '.a')
+        if any(not artifact.is_file() for artifact in (archive, *manifests)):
+            raise RuntimeError('.NET did not publish the iOS ARM64 NativeAOT library and link manifest.')
+        runtime_files = archive_manifest.read_text().splitlines()
+        if not runtime_files or any(not Path(path).is_file() for path in runtime_files):
+            raise RuntimeError('.NET did not supply the iOS ARM64 NativeAOT runtime inputs.')
+        # CMake's C++ linker already selects the platform C++ runtime.
+        system_libraries = [name for name in system_manifest.read_text().splitlines() if name != 'stdc++']
+        libraries = [archive, *runtime_files, *system_libraries]
+        framework_names = framework_manifest.read_text().splitlines()
+    text = 'set(GE_MOBILE_MANAGED_LIBRARIES\n' + '\n'.join(cmake_quote(path) for path in libraries) + '\n)\n'
+    text += 'set(GE_MOBILE_MANAGED_FRAMEWORKS\n' + '\n'.join(cmake_quote(name) for name in framework_names) + '\n)\n'
+    write_if_changed(link_inputs, text)
+    return link_inputs, shared_library
+
+
 def configure(request, cache):
     chain = request['toolchain']
     engine = Path(chain['engineRoot']).resolve()
@@ -63,21 +132,16 @@ def configure(request, cache):
     if not (vcpkg / 'scripts/buildsystems/vcpkg.cmake').is_file():
         raise RuntimeError('Initialize the engine vcpkg checkout, or set VCPKG_ROOT to the installed toolchain.')
     native_input = Path(request.get('nativeSourcesPath', ''))
-    modules = json.loads(native_input.read_text()).get('modules', []) if native_input.is_file() else []
+    native_inputs = json.loads(native_input.read_text()) if native_input.is_file() else {}
     native_cmake = cache / 'game-sources.cmake'
-    def quote(value):
-        text = str(value).replace('\\', '/')
-        delimiter = '='
-        while ']' + delimiter + ']' in text: delimiter += '='
-        return '[' + delimiter + '[' + text + ']' + delimiter + ']'
     lines = []
-    for module in modules:
-        for source in module['sources']: lines.append('target_sources(Player PRIVATE ' + quote(source) + ')')
-        lines.append('target_include_directories(Player PRIVATE ' + quote(module['includeRoot']) + ')')
-        for define in module.get('defines', []): lines.append('target_compile_definitions(Player PRIVATE ' + quote(define) + ')')
-    native_text = '\n'.join(lines) + '\n'
-    if not native_cmake.exists() or native_cmake.read_text() != native_text:
-        native_cmake.write_text(native_text)
+    for module in native_inputs.get('modules', []):
+        for source in module['sources']:
+            lines.append('target_sources(Player PRIVATE ' + cmake_quote(source) + ')')
+        lines.append('target_include_directories(Player PRIVATE ' + cmake_quote(module['includeRoot']) + ')')
+        for define in module.get('defines', []):
+            lines.append('target_compile_definitions(Player PRIVATE ' + cmake_quote(define) + ')')
+    write_if_changed(native_cmake, '\n'.join(lines) + '\n')
     args = ['cmake', '-S', engine, '-B', cache, f'-DGE_MOBILE_GAME_SOURCES={native_cmake}',
             f'-DCMAKE_TOOLCHAIN_FILE={vcpkg}/scripts/buildsystems/vcpkg.cmake',
             '-DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON', '-DVCPKG_MANIFEST_FEATURES=physics;nav;ui-extras',
@@ -87,6 +151,7 @@ def configure(request, cache):
     glslc = request.get('hostGlslc')
     if glslc and Path(glslc).is_file():
         args += [f'-DGLSLC_EXECUTABLE={glslc}']
+    ndk = None
     if request['platform'] == 'Android':
         sdk = android_sdk(chain)
         ndk = Path(chain['androidNDK']) if chain.get('androidNDK') else latest_directory(sdk / 'ndk')
@@ -113,13 +178,17 @@ def configure(request, cache):
         if chain.get('signingTeam'):
             args += [f'-DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM={chain["signingTeam"]}',
                      '-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_STYLE=Automatic']
-    run(*args)
+    managed = native_inputs.get('managed')
+    link_inputs, managed_library = publish_managed(managed, request['platform'], cache, ndk) if managed else ('', None)
+    args.append(f'-DGE_MOBILE_MANAGED_LINK_INPUTS={link_inputs}')
+    run(*args, cwd=engine)
     build = ['cmake', '--build', cache, '--config', request['configuration'], '--target', 'Player', '-j', '12']
     if request['platform'] == 'iOS' and chain.get('signingTeam'):
         build += ['--', '-allowProvisioningUpdates', '-allowProvisioningDeviceRegistration']
         if chain.get('deviceUDID'): build += ['-destination', f'id={chain["deviceUDID"]}']
     run(*build)
-    return cache / 'vcpkg_installed' / ('arm64-android' if request['platform'] == 'Android' else 'arm64-ios')
+    installed = cache / 'vcpkg_installed' / ('arm64-android' if request['platform'] == 'Android' else 'arm64-ios')
+    return installed, managed_library
 
 
 def sdl_java(installed, scratch):
@@ -159,7 +228,7 @@ def require_android_player_configuration(native, llvm, expected):
                            f'Rebuild the native Player in {expected} before packaging.')
 
 
-def android_package(request, cache, installed, scratch, identifier, name):
+def android_package(request, cache, installed, scratch, identifier, name, managed_library):
     chain = request['toolchain']
     sdk = android_sdk(chain)
     ndk = Path(chain['androidNDK']) if chain.get('androidNDK') else latest_directory(sdk / 'ndk')
@@ -207,12 +276,21 @@ def android_package(request, cache, installed, scratch, identifier, name):
     with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED) as apk:
         apk.write(dex / 'classes.dex', 'classes.dex')
         apk.write(native, 'lib/arm64-v8a/libmain.so')
+        if managed_library is not None:
+            apk.write(managed_library, f'lib/arm64-v8a/{managed_library.name}')
         cpp = next((ndk / 'toolchains/llvm/prebuilt').glob('*/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so'))
         apk.write(cpp, 'lib/arm64-v8a/libc++_shared.so')
         content = Path(request['contentRoot'])
+        legacy_programs = sorted((cache / 'Shaders/CBTLegacy').glob('cbt_kernels_legacy_*.comp.spv'))
+        if not legacy_programs:
+            raise RuntimeError('Android Player build is missing the legacy Vulkan terrain shaders.')
+        packaged_legacy_paths = {f'Assets/Shaders/CBT/{program.name}' for program in legacy_programs}
         for source in sorted(content.rglob('*')):
-            if source.is_file():
-                apk.write(source, 'assets/game/' + source.relative_to(content).as_posix())
+            relative = source.relative_to(content).as_posix()
+            if source.is_file() and relative not in packaged_legacy_paths:
+                apk.write(source, 'assets/game/' + relative)
+        for program in legacy_programs:
+            apk.write(program, f'assets/game/Assets/Shaders/CBT/{program.name}')
         apk.write(scratch / 'SDL-LICENSE.txt', 'assets/game/ThirdParty/SDL-LICENSE.txt')
         for source in (Path(__file__).parent / 'Demo').iterdir():
             if source.is_file(): apk.write(source, 'assets/game/PlayerDemo/' + source.name)
@@ -296,11 +374,11 @@ def main():
     engine_key = hashlib.sha256(json.dumps(cache_inputs, sort_keys=True).encode()).hexdigest()[:12]
     cache = Path(request['buildCache']) / engine_key / request['platform'] / request['configuration']
     cache.mkdir(parents=True, exist_ok=True)
-    installed = configure(request, cache)
+    installed, managed_library = configure(request, cache)
     with tempfile.TemporaryDirectory(prefix='.mobile-package-', dir=output) as temporary:
         scratch = Path(temporary)
         if request['platform'] == 'Android':
-            artifact = android_package(request, cache, installed, scratch, identifier, name)
+            artifact = android_package(request, cache, installed, scratch, identifier, name, managed_library)
         else:
             artifact = ios_package(request, cache, scratch, identifier, name)
     result = {key: request[key] for key in ('requestId', 'platform', 'configuration')}

@@ -31,7 +31,12 @@ void MetalCommandList::BindDirectDescriptorSet(uint32_t setIndex, MetalDescripto
                 m_DirectBufferSizes[index] = descriptors.directBufferSizes[slot];
                 if (m_RenderEncoder != nullptr)
                 {
-                    m_RenderEncoder->setVertexBuffer(buffer, offset, index);
+                    if (binding.DirectVertexBufferId != MetalArgumentSlot::kUnused)
+                    {
+                        const auto vertexIndex = binding.DirectVertexBufferId + element;
+                        m_DirectVertexBufferSizes[vertexIndex] = descriptors.directBufferSizes[slot];
+                        m_RenderEncoder->setVertexBuffer(buffer, offset, vertexIndex);
+                    }
                     m_RenderEncoder->setFragmentBuffer(buffer, offset, index);
                 }
                 if (m_ComputeEncoder != nullptr) m_ComputeEncoder->setBuffer(buffer, offset, index);
@@ -62,7 +67,8 @@ void MetalCommandList::BindDirectDescriptorSet(uint32_t setIndex, MetalDescripto
     }
     if (m_RenderEncoder != nullptr)
     {
-        m_RenderEncoder->setVertexBytes(m_DirectBufferSizes.data(), sizeof(m_DirectBufferSizes), kMetalDirectBufferSizesIndex);
+        m_RenderEncoder->setVertexBytes(m_DirectVertexBufferSizes.data(), sizeof(m_DirectVertexBufferSizes),
+                                       kMetalDirectVertexBufferSizesIndex);
         m_RenderEncoder->setFragmentBytes(m_DirectBufferSizes.data(), sizeof(m_DirectBufferSizes), kMetalDirectBufferSizesIndex);
     }
     if (m_ComputeEncoder != nullptr)

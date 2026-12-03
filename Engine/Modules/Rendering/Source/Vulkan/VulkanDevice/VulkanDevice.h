@@ -372,6 +372,7 @@ class VulkanDevice : public IDevice
     bool GetTimelineSemaphoreValue(SemaphoreHandle sem, uint64_t& outValue) const override;
     bool WaitTimelineSemaphoreValue(SemaphoreHandle sem, uint64_t value, uint64_t timeoutNs = ~0ull) override;
     GpuSyncToken LastSubmissionToken(QueueType queue) const override;
+    bool WaitForSubmittedQueueWork(QueueType queue) override;
     bool IsPreviousFrameGraphicsComplete() const override;
 
     // Dynamic rendering support

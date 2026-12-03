@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <span>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace JobSystem
@@ -76,8 +77,10 @@ class WorldDrawBuilder
     // A2 STEP-0 sort-bracket view count.
     //
     // Keeps the last build and returns 0 while the named sets, the mesh content revision, the generation
-    // (it guards the material pointers) and the key inputs of each material read stay the same. Call order
-    // in a frame: BeginFrame, the submits, one BuildBatchKeys; a repeat with no new submit keeps the views.
+    // (it guards the material pointers) and the key inputs of each material read stay the same. A material
+    // content revision is not a key input: a kept build hashes the shadow material content keys again when
+    // one moves. Call order in a frame: BeginFrame, the submits, one BuildBatchKeys; a repeat with no new
+    // submit keeps the views.
     uint32_t BuildBatchKeys(const Rendering::MeshGPURegistry& meshRegistry,
                             std::span<const uint32_t> materialColorClass,
                             uint64_t materialIndexGeneration); // MaterialSystem::MaterialSSBOGeneration
@@ -187,9 +190,20 @@ class WorldDrawBuilder
         bool TransmissiveCaster = false;
         bool AnimatedVertexModifier = false;
         bool AnimatedVertexModifierCaster = false;
+        // Each shadow-casting material of the view and whether a rigid caster uses it, in the order
+        // that the derivation hashes them into ShadowSubmissions.*.MaterialContentKey.
+        std::vector<std::pair<const Material*, bool>> ShadowMaterialKinds;
 
         // Empties the state and keeps the vector capacity.
         void Reset();
+    };
+
+    // The result of a compare of the last build's materials with their current state.
+    enum class MaterialKeyComparison : uint8_t
+    {
+        Same,
+        ContentRevisionOnly, // every key input is the same; a content revision moved
+        Different
     };
 
     // The inputs of the last full BuildBatchKeys. The build is kept while they compare equal.
@@ -226,7 +240,10 @@ class WorldDrawBuilder
 
     // Fills m_FrameInputs, reusing its capacity.
     void CaptureInputs(const Rendering::MeshGPURegistry& meshRegistry, uint64_t materialIndexGeneration);
-    bool MaterialsGiveSameKeyInputs(std::span<const uint32_t> materialColorClass) const;
+    MaterialKeyComparison CompareMaterialKeyInputs(std::span<const uint32_t> materialColorClass) const;
+    // Hashes the shadow material content keys of each view again from the current content revisions,
+    // and records those revisions as the last build's.
+    void RefreshShadowMaterialContentKeys();
     void CaptureMaterialKeyStates(std::span<const uint32_t> materialColorClass);
     // Marks every submitted record as merged without merging it.
     void DropUnmergedSubmissions();

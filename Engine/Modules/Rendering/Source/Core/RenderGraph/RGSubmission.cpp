@@ -50,7 +50,7 @@ uint32_t RGGraph::WaitedSubmission(const RGSemaphoreWait& wait) const
     return kInvalidId;
 }
 
-void RGGraph::BuildSubmissionPlan(const uint8_t physicalQueueOfLogical[3])
+void RGGraph::BuildSubmissionPlan(const uint8_t physicalQueueOfLogical[3], bool submitPassesIndividually)
 {
     m_Submissions.clear();
     // Frame-local by construction: rebuilt from the graph every frame, so no
@@ -84,8 +84,8 @@ void RGGraph::BuildSubmissionPlan(const uint8_t physicalQueueOfLogical[3])
             subOfSched[i] = subIdx;
             m_Passes[m_ScheduledOrder[i]].Submission = subIdx;
             ++i;
-            if (m_Passes[m_ScheduledOrder[i - 1]].EndsSubmission)
-                break; // PlaceQueues ends the submission here, beside a kept compute run
+            if (submitPassesIndividually || m_Passes[m_ScheduledOrder[i - 1]].EndsSubmission)
+                break;
         }
         RGSubmission s;
         s.Queue = m_Passes[m_ScheduledOrder[first]].ExecutionQueue;
