@@ -7,9 +7,12 @@
 #include "MetalArgumentBufferLayout.h"
 #include "MetalHdrOutput.h"
 #include "MetalShaderTranslator.h"
+#include "MetalPipelineRecord.h"
 #include "MetalShippedLibraries.h"
+#include "MetalShippedPipelines.h"
 #include "MetalSubmitQueue.h"
 #include "MetalTransientDescriptorArena.h"
+#include "../ShaderCache/RecordLineWriter.h"
 #include "Types/FlatMap.h"
 #include "Types/InlineVector.h"
 
@@ -264,6 +267,8 @@ class MetalDevice : public IDevice
         uint32_t Compiled = 0;
     };
     StageLibraryCounts GetStageLibraryCounts() const;
+    // Pipelines loaded from the shipped pipeline archive, and pipelines compiled here, since start.
+    MetalShippedPipelines::Counts GetPipelineArchiveCounts() const { return m_ShippedPipelines.GetCounts(); }
 
     // Push constant introspection
     uint32_t GetPipelinePushConstantRangeCount(PipelineHandle pipeline) const override;
@@ -526,6 +531,8 @@ class MetalDevice : public IDevice
                                     StageBuildTiming& timing, MetalShaderTranslation& outTranslation);
 
     MetalShippedLibraries m_ShippedLibraries;
+    MetalShippedPipelines m_ShippedPipelines;
+    RecordLineWriter m_PipelineRecorder{&IsMetalPipelineRecordLine};
     std::atomic<uint32_t> m_ShippedStageCount{0};
     std::atomic<uint32_t> m_CompiledStageCount{0};
 

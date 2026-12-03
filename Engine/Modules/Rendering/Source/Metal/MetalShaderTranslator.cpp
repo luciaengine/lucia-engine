@@ -31,7 +31,7 @@ namespace
 // editor); macOS's automatic shader cache only covers the Metal compiler
 // stages after it. Keyed by a content hash of every translation input.
 // GE_METAL_NO_MSL_CACHE=1 disables it when bisecting translator changes.
-constexpr uint32_t kMslCacheVersion = 4;
+constexpr uint32_t kMslCacheVersion = 5;
 
 // Seed of the MSL cache key. It is not the FNV-1a offset basis (one digit
 // short), but the key names cache files on disk: changing it orphans every
@@ -407,37 +407,27 @@ void ForceInvariantPosition(spirv_cross::CompilerMSL& compiler)
     }
 }
 
-// Bake engine specialization-constant values into the module so the MSL
-// function constants default to the requested values. Each unique value set
-// produces distinct MSL, which the pipeline cache already keys by content.
+// Bakes the engine's specialization-constant values into the module and emits every
+// specialization constant as a plain MSL constant, not a function constant. The offline
+// pipeline compiler (metal-tt) refuses a function constant without a value. Each value
+// set gives distinct MSL, which the translation key already includes.
 void ApplySpecializationConstants(spirv_cross::CompilerMSL& compiler, const SpecializationConstants* specialization)
 {
-    if (specialization == nullptr || specialization->IsEmpty())
+    for (const spirv_cross::SpecializationConstant& sc : compiler.get_specialization_constants())
     {
-        return;
-    }
-    const uint8_t* data = specialization->GetDataPtr();
-    auto spirvConstants = compiler.get_specialization_constants();
-    for (const spirv_cross::SpecializationConstant& sc : spirvConstants)
-    {
-        for (const auto& [id, entry] : specialization->GetEntries())
-        {
-            if (id != sc.constant_id || entry.Size > 8)
-            {
-                continue;
-            }
-            auto& constant = compiler.get_constant(sc.id);
-            uint64_t raw = 0;
-            std::memcpy(&raw, data + entry.Offset, entry.Size);
-            if (entry.Size == 8)
-            {
-                constant.m.c[0].r[0].u64 = raw;
-            }
-            else
-            {
-                constant.m.c[0].r[0].u32 = static_cast<uint32_t>(raw);
-            }
-        }
+        compiler.unset_decoration(sc.id, spv::DecorationSpecId);
+        if (specialization == nullptr)
+            continue;
+        const auto entry = specialization->GetEntries().find(sc.constant_id);
+        if (entry == specialization->GetEntries().end() || entry->second.Size > 8)
+            continue;
+        uint64_t raw = 0;
+        std::memcpy(&raw, specialization->GetDataPtr() + entry->second.Offset, entry->second.Size);
+        auto& constant = compiler.get_constant(sc.id);
+        if (entry->second.Size == 8)
+            constant.m.c[0].r[0].u64 = raw;
+        else
+            constant.m.c[0].r[0].u32 = static_cast<uint32_t>(raw);
     }
 }
 

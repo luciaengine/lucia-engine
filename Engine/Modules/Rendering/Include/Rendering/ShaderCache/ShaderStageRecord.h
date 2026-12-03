@@ -69,4 +69,7 @@ std::string FormatShaderStageRecord(const ShaderStageRecord& record);
 /// The record of a line that FormatShaderStageRecord wrote. False for any other text.
 bool ParseShaderStageRecord(std::string_view line, ShaderStageRecord& out);
 
+/// True for a line that FormatShaderStageRecord wrote.
+bool IsShaderStageRecordLine(std::string_view line);
+
 } // namespace GameEngine::Rendering

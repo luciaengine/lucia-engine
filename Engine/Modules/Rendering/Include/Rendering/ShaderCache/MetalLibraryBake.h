@@ -22,14 +22,22 @@ struct MetalLibraryCompileJob
 using MetalLibraryCompiler =
     std::function<void(std::span<const MetalLibraryCompileJob> jobs, std::span<const std::string> flags)>;
 
+/// A stage library that a bake compiled: its translation key and its .metallib file.
+struct MetalBakedLibrary
+{
+    uint64_t Key = 0;
+    std::filesystem::path Library;
+};
+
 /// What a bake did: the stages the record lists, the stages whose SPIR-V the bake found, and the
-/// stages the archive holds.
+/// stages the archive holds, with their library files.
 struct MetalLibraryBake
 {
     uint32_t RecordedStages = 0;
     uint32_t ResolvedStages = 0;
     uint32_t CompiledStages = 0;
     std::vector<uint8_t> Archive;
+    std::vector<MetalBakedLibrary> Libraries;
 };
 
 /// Compiles offline each stage of @p recordFile whose SPIR-V is in a package or .spv file under @p shaderRoots:
