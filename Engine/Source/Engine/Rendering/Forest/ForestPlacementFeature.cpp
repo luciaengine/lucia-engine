@@ -387,7 +387,8 @@ bool WarmNearParts(RenderServices& services, std::span<const ForestSourcePart> p
     bool warm = true;
     for (const auto& part : parts)
         warm = services.Materials().Variants().WarmColorVariant(*part.Surface, part.Attributes,
-            part.Mesh->topology, pass | meshKeywords, services.GetFrontFace(), format) && warm;
+            part.Mesh->topology, pass | meshKeywords, services.GetFrontFace(), format,
+            PipelineVariantCache::VariantRequestKind::Draw) && warm;
     return warm;
 }
 
@@ -967,7 +968,7 @@ bool ForestPlacementFeature::EmitDetails(ForestPlacementSession& session, const 
     constexpr auto fadeKeyword = MaterialKeyword::LodCrossfade;
     if (!services.Materials().Variants().WarmColorVariant(*material, VertexAttributeFlags::None,
             PrimitiveTopology::TriangleList, (*pass & ~MaterialKeyword::Instanced) | fadeKeyword,
-            services.GetFrontFace(), format))
+            services.GetFrontFace(), format, PipelineVariantCache::VariantRequestKind::Draw))
         return false;
 
     const ForestNearDraw* near = PrepareNearDraw(session, context, camera, view, *pass, format, controls);

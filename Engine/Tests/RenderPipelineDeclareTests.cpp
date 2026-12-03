@@ -23800,6 +23800,8 @@ TEST(RenderPipelineDeclareTests, SceneWarmLogsOnlyAnEpisodeThatWaited)
         while (frameIndex < kMaxWarmFrames && CountSceneWarmLines(log) == 0)
             RecordWorldFrame(*device, rs, frame, viewId, frameIndex++, nullptr);
         ASSERT_EQ(CountSceneWarmLines(log), 1u) << "an episode that waited did not log its line";
+        EXPECT_EQ(GameEngine::TestLog::CountLinesContaining(log, "[VariantMiss]"), 0u)
+            << "the scene warm's request logged a miss";
 
         warm.Note(mesh, guid);
         RecordWorldFrame(*device, rs, frame, viewId, frameIndex++, nullptr);

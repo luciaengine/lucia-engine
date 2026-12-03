@@ -39,13 +39,6 @@ constexpr GraphicsAPI kBackendNotInThisBuild =
 #else
     GraphicsAPI::Metal;
 #endif
-
-const Logger::LogMessage* FindRecord(const std::vector<Logger::LogMessage>& records, std::string_view text)
-{
-    const auto found = std::find_if(records.begin(), records.end(), [text](const Logger::LogMessage& record)
-                                    { return record.Message.find(text) != std::string::npos; });
-    return found == records.end() ? nullptr : &*found;
-}
 } // namespace
 
 TEST(RenderDeviceContextCreation, TheThreadThatInitializesOwnsADeviceCreatedOnAJob)
@@ -79,9 +72,9 @@ TEST(RenderDeviceContextCreation, TheThreadThatInitializesOwnsADeviceCreatedOnAJ
         Logger::Log::Flush();
     }
 
-    const Logger::LogMessage* marker = FindRecord(records, kCallingThreadMarker);
+    const Logger::LogMessage* marker = GameEngine::TestLog::FirstRecordContaining(records, kCallingThreadMarker);
     ASSERT_NE(marker, nullptr) << "The capture saw no line of the calling thread";
-    const Logger::LogMessage* created = FindRecord(records, "[Startup]   Device create+init");
+    const Logger::LogMessage* created = GameEngine::TestLog::FirstRecordContaining(records, "[Startup]   Device create+init");
     ASSERT_NE(created, nullptr) << "The device creation logged no timing line";
     EXPECT_NE(std::string(created->ThreadId), std::string(marker->ThreadId))
         << "The device was created on the thread that called Initialize, not on the job";
@@ -106,14 +99,14 @@ TEST(RenderDeviceContextCreation, AFailedCreationOnAJobReportsTheFixWhereInitial
         Logger::Log::Flush();
     }
 
-    const Logger::LogMessage* marker = FindRecord(records, kCallingThreadMarker);
+    const Logger::LogMessage* marker = GameEngine::TestLog::FirstRecordContaining(records, kCallingThreadMarker);
     ASSERT_NE(marker, nullptr) << "The capture saw no line of the joining thread";
-    const Logger::LogMessage* fix = FindRecord(records, "Request a graphics API that this build includes");
+    const Logger::LogMessage* fix = GameEngine::TestLog::FirstRecordContaining(records, "Request a graphics API that this build includes");
     ASSERT_NE(fix, nullptr) << "Initialize returned false without the fix";
     EXPECT_EQ(fix->Level, Logger::LogLevel::Error);
     EXPECT_EQ(std::string(fix->ThreadId), std::string(marker->ThreadId))
         << "The fix was not reported on the thread that joined the creation";
-    EXPECT_EQ(FindRecord(records, "Install or update the GPU driver"), nullptr)
+    EXPECT_EQ(GameEngine::TestLog::FirstRecordContaining(records, "Install or update the GPU driver"), nullptr)
         << "A backend that is not in the build was reported as a driver problem";
 }
 
@@ -139,7 +132,7 @@ TEST(RenderDeviceContextCreation, InitializeAfterAFailedCreationUsesItsOwnDevice
         initialized = context.Initialize(params);
         Logger::Log::Flush();
     }
-    EXPECT_EQ(FindRecord(records, "Request a graphics API that this build includes"), nullptr)
+    EXPECT_EQ(GameEngine::TestLog::FirstRecordContaining(records, "Request a graphics API that this build includes"), nullptr)
         << "Initialize created the device from the failed creation's description";
     if (!initialized)
         GTEST_SKIP() << "No Vulkan device available";
