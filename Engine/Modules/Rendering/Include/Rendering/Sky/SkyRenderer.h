@@ -267,6 +267,7 @@ class SkyRenderer
     /// kernel keeps RGBA16F: WebGPU filters 32-bit floats only behind an optional feature. The
     /// kernel's storage qualifier (sky_view_lut.comp) and this format change together.
     static TextureFormat SkyViewLutFormat(ShaderSourceKind kernels);
+    TextureFormat SkyViewLutFormat() const;
 
     IDevice* GetDevice() const { return m_Device; }
     const Config& GetConfig() const { return m_Config; }

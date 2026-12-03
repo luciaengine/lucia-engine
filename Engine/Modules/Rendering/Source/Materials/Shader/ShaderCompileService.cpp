@@ -539,7 +539,25 @@ static bool CompileOneStage(const ShaderStageCompileSpec& spec,
         options.SetTargetEnvironment(shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2);
         options.SetTargetSpirv(shaderc_spirv_version_1_5);
     }
-    options.SetOptimizationLevel(shaderc_optimization_level_zero);
+    // Older Adreno drivers spend far more time shading unoptimized fragments. The
+    // SPIR-V optimization recipe removes names unless debug information is requested.
+    // Material descriptors use those names to resolve buffers and textures.
+    const bool usesVertexModifier =
+        std::ranges::find(spec.defines, "HAS_VERTEX_OUTPUT_MODIFIER") != spec.defines.end();
+    const bool usesParticleBuffer =
+        std::ranges::find(spec.defines, "GE_USER_PARTICLE_BUFFER") != spec.defines.end();
+    // The legacy driver rejects optimized terrain, grass, and ocean programs. The
+    // particle fragment is the tested exception to the vertex-modifier exclusion.
+    if (req.Target.OptimizeCompatibilityFragments && stageKind == ShaderStageKind::Fragment &&
+        (!usesVertexModifier || usesParticleBuffer))
+    {
+        options.SetGenerateDebugInfo();
+        options.SetOptimizationLevel(shaderc_optimization_level_performance);
+    }
+    else
+    {
+        options.SetOptimizationLevel(shaderc_optimization_level_zero);
+    }
 
     if (isHlsl)
     {

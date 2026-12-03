@@ -20,6 +20,7 @@ struct ShaderCompileTarget
     bool InterpolationFunctions = false;
     bool ClipDistances = false;
     bool FragmentDemote = false;
+    bool OptimizeCompatibilityFragments = false;
 
     bool operator==(const ShaderCompileTarget&) const = default;
 
@@ -29,7 +30,8 @@ struct ShaderCompileTarget
                (static_cast<uint32_t>(Compatibility) << 2u) |
                (static_cast<uint32_t>(InterpolationFunctions) << 3u) |
                (static_cast<uint32_t>(ClipDistances) << 4u) |
-               (static_cast<uint32_t>(FragmentDemote) << 5u);
+               (static_cast<uint32_t>(FragmentDemote) << 5u) |
+               (static_cast<uint32_t>(OptimizeCompatibilityFragments) << 6u);
     }
 };
 

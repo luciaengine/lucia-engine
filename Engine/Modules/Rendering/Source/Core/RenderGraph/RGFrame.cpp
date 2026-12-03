@@ -1035,7 +1035,8 @@ void RGFrame::Execute()
         uint64_t completedValues[kQueueCount];
         ReadCompletedTimelineValues(completedValues);
         m_Graph.SetCompletedTimelineValues(completedValues);
-        m_Graph.BuildSubmissionPlan(m_PhysicalQueueOf);
+        m_Graph.BuildSubmissionPlan(m_PhysicalQueueOf,
+                                    m_Device->GetCapabilities().prefersPassScopedSubmissions);
         m_Stats.BuildSubmissionPlanMs = elapsedMs(planBegin);
 
         // Record real command buffers per submission (barriers → render passes →
@@ -1101,6 +1102,16 @@ void RGFrame::Execute()
 
 void RGFrame::MaintainPools(std::span<const IDevice::GpuSyncToken> submissions)
 {
+    // A legacy Vulkan graph has no timeline proof that its frame resources can be reused.
+    // On the single-queue path one graphics fence covers the recorded work, including
+    // earlier uploads and other accesses to resources carried between frames.
+    if (m_Device->GetAPI() == GraphicsAPI::Vulkan &&
+        std::ranges::any_of(submissions, [](const auto& token) { return !token.IsValid(); }) &&
+        std::ranges::equal(m_PhysicalQueueOf, kSingleQueueMap) &&
+        m_Device->WaitForSubmittedQueueWork(IDevice::QueueType::Graphics))
+    {
+        submissions = {};
+    }
     m_TransientPool->ReleaseFrame(m_FrameIndex, submissions);
     m_TransientPool->EvictIdle(m_FrameIndex, kTransientMaxIdleFrames);
     // The frame that retires a physical can still read it, and that frame is complete only after the

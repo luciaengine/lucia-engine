@@ -245,25 +245,19 @@ TextureFormat SkyRenderer::SkyViewLutFormat(ShaderSourceKind kernels)
                                              : TextureFormat::R32G32B32A32_FLOAT;
 }
 
+TextureFormat SkyRenderer::SkyViewLutFormat() const
+{
+    if (!m_Device->GetCapabilities().supportsFilterableFloat32)
+        return TextureFormat::R16G16B16A16_FLOAT;
+    return SkyViewLutFormat(m_Device->PreferredShaderSource());
+}
+
 bool SkyRenderer::Initialize(IDevice* device, const Config& config)
 {
     m_Device = device;
     m_Config = config;
     m_TransmittanceComputed = false;
-
-    // Every reader filters the sky-view LUT linearly, so an RGBA32F LUT needs a device that filters
-    // 32-bit floats. Vulkan and Metal always report that they do (the capability defaults to true);
-    // only WebGPU reports the optional float32-filterable feature, and a WebGPU device that loads
-    // SPIR-V kernels without it would sample the LUT as black. Refuse that device here, by name.
-    const TextureFormat skyViewFormat = SkyViewLutFormat(m_Device->PreferredShaderSource());
-    if (skyViewFormat == TextureFormat::R32G32B32A32_FLOAT && !m_Device->GetCapabilities().supportsFilterableFloat32)
-    {
-        Logger::Log::Error("SkyRenderer: this device loads SPIR-V kernels but cannot filter 32-bit float textures "
-                           "(WebGPU feature 'float32-filterable' is missing), and the sky-view LUT is RGBA32F. The "
-                           "physical sky is not supported on this device: use an adapter that offers "
-                           "float32-filterable, or a backend that loads WGSL kernels.");
-        return false;
-    }
+    const TextureFormat skyViewFormat = SkyViewLutFormat();
 
     {
         TextureDesc d{};
@@ -435,7 +429,12 @@ bool SkyRenderer::CreatePipelines()
     {
         ShaderPackage pkg{};
         std::string err;
-        if (!LoadShaderPkg("Shaders/sky_view_lut.shaderpkg", sourceKind, pkg, &err))
+        const TextureFormat skyViewFormat = SkyViewLutFormat();
+        const bool useHalfSpirv = sourceKind == ShaderSourceKind::SpirV &&
+                                  skyViewFormat == TextureFormat::R16G16B16A16_FLOAT;
+        const char* package = useHalfSpirv ? "Shaders/sky_view_lut_half.shaderpkg"
+                                          : "Shaders/sky_view_lut.shaderpkg";
+        if (!LoadShaderPkg(package, sourceKind, pkg, &err))
             return false;
         auto itCs = pkg.stageBytes.find("cs");
         if (itCs == pkg.stageBytes.end() || itCs->second.empty())
@@ -453,12 +452,12 @@ bool SkyRenderer::CreatePipelines()
         // The kernel's storage qualifier and the LUT's texture format change together: a kernel that
         // writes rgba16f into an RGBA32F image (or the reverse) is refused here, before any frame.
         const TextureFormat declared = DeclaredStorageFormat(pkg.meta, "oSkyViewLUT");
-        if (declared != SkyViewLutFormat(sourceKind))
+        if (declared != skyViewFormat)
         {
             Logger::Log::Error("SkyRenderer: sky_view_lut declares its storage image as format {}, but "
                                "SkyRenderer::SkyViewLutFormat creates the LUT as {}. Change the kernel's layout "
                                "qualifier and the accessor together.",
-                               ToString(declared), ToString(SkyViewLutFormat(sourceKind)));
+                               ToString(declared), ToString(skyViewFormat));
             return false;
         }
 
@@ -473,7 +472,7 @@ bool SkyRenderer::CreatePipelines()
         for (auto& b : sl.bindings)
         {
             if (b.type == DescriptorType::StorageImage)
-                b.storageTexelFormat = static_cast<uint32_t>(SkyViewLutFormat(sourceKind));
+                b.storageTexelFormat = static_cast<uint32_t>(skyViewFormat);
             if (b.type == DescriptorType::CombinedImageSampler)
                 b.imageFilterableFloat = true;
         }

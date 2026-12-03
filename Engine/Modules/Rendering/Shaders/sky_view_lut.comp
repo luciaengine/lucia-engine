@@ -5,10 +5,9 @@
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-// Absolute radiance from a noon sky down to a moonless night (8e-7): binary32, as
-// SkyRenderer::SkyViewLutFormat creates it. The compat (WebGPU) kernel keeps binary16, whose
-// 32-bit float filtering is an optional feature there.
-#if defined(GE_COMPAT_PROFILE)
+// Native devices with linear RGBA32F filtering use binary32 for night-sky precision.
+// Other devices use the matching RGBA16F storage and sampling path.
+#if defined(GE_COMPAT_PROFILE) || defined(GE_SKY_VIEW_LUT_HALF)
 layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D oSkyViewLUT;
 #else
 layout(set = 0, binding = 0, rgba32f) uniform writeonly image2D oSkyViewLUT;
