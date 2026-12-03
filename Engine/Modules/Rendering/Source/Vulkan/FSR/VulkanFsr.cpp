@@ -12,6 +12,13 @@
 #include <array>
 #include <mutex>
 
+// The pinned Linux backend imports this callback but omits its Win32 swapchain implementation.
+// Lucia owns presentation and exposes only super resolution through this provider.
+extern "C" FfxErrorCode ffxSetFrameGenerationConfigToSwapchainVK(const FfxFrameGenerationConfig*)
+{
+    return FFX_ERROR_INCOMPLETE_INTERFACE;
+}
+
 namespace GameEngine::Rendering
 {
 static_assert(FFX_FSR3UPSCALER_VERSION_MAJOR == 3 && FFX_FSR3UPSCALER_VERSION_MINOR == 1 &&
