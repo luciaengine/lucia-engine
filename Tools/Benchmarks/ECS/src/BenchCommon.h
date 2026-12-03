@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,9 @@ struct Velocity {
 struct DataComp {
     int32_t thingy = 0;
     float dingy = 0.0f;
+#if GE_ECS_BENCH_WIDE_DATA
+    std::uint8_t payload[120]{};
+#endif
 };
 
 struct Health {
@@ -47,7 +51,7 @@ inline constexpr float kDeltaTime = 1.0f / 60.0f;
 inline constexpr uint32_t kShuffleSeed = 0x5EEDu;
 // ComplexSystemsUpdate: fraction of entities whose Damage component is
 // added/removed each frame (1/16, rotating window — deterministic).
-inline constexpr std::size_t kChurnDivisor = 16;
+inline constexpr std::size_t kDefaultChurnDivisor = 16;
 // Ours-extra Changed<> case: fraction of entities dirtied per frame (1%).
 inline constexpr std::size_t kDirtyDivisor = 100;
 
@@ -86,6 +90,8 @@ struct CaseResult {
     std::vector<double> SamplesMs;
     std::string Note;        // methodology footnote for this row, if any
 
+    std::optional<std::uint64_t> HealthChecksum;
+
     void Finalize()
     {
         TotalMsMedian = MedianOf(SamplesMs);
@@ -95,6 +101,8 @@ struct CaseResult {
 
 struct BenchConfig {
     std::vector<std::size_t> Sizes = {1'000, 16'384, 65'536, 262'144, 1'048'576};
+    bool ChurnOnly = false;
+    std::size_t ChurnDivisor = kDefaultChurnDivisor; // zero keeps the component set stable
     int StructuralWarmups = 2;  // create/destroy/add-remove/random-get
     int StructuralRuns = 5;
     int IterateWarmups = 3;     // per-frame iteration cases

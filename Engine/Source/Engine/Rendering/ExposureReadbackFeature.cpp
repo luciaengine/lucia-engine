@@ -83,6 +83,29 @@ void ExposureReadbackFeature::OnFrameStreamRetiredRG(Rendering::RenderGraph::RGF
     m_Rings.OnFrameStreamRetired(frame);
 }
 
+void ExposureReadbackFeature::Poll(Rendering::ViewId viewId, ViewState& view)
+{
+    State state{};
+    SlotTag tag{};
+    if (!m_Rings.ReadNewestInto(m_Device, viewId, &state, sizeof(state), &tag))
+        return;
+    // The resolve shader stamps valid=1 on its first write; a
+    // zero-initialized slot (view metered for less than a ring
+    // revolution) must not read as "scale 0".
+    if (state.Valid != 0u && std::isfinite(state.Scale) && state.Scale > 0.0f)
+    {
+        view.LastScale = state.Scale;
+        view.LastFrameIndex = tag.FrameIndex;
+        view.HasScale = true;
+    }
+    // The snapshot writes P every frame, under manual exposure too.
+    if (std::isfinite(state.PreExposure) && state.PreExposure > 0.0f)
+    {
+        view.LastPreExposure = state.PreExposure;
+        view.HasPreExposure = true;
+    }
+}
+
 bool ExposureReadbackFeature::TryResolveAdaptedExposure(Rendering::ViewId viewId,
                                                         float& outLinearScale, uint64_t* outFrameIndex)
 {
@@ -90,25 +113,25 @@ bool ExposureReadbackFeature::TryResolveAdaptedExposure(Rendering::ViewId viewId
     if (it == m_Views.end())
         return false;
     ViewState& view = it->second;
-    State state{};
-    SlotTag tag{};
-    if (m_Rings.ReadNewestInto(m_Device, viewId, &state, sizeof(state), &tag))
-    {
-        // The resolve shader stamps valid=1 on its first write; a
-        // zero-initialized slot (view metered for less than a ring
-        // revolution) must not read as "scale 0".
-        if (state.Valid != 0u && std::isfinite(state.Scale) && state.Scale > 0.0f)
-        {
-            view.LastScale = state.Scale;
-            view.LastFrameIndex = tag.FrameIndex;
-            view.HasScale = true;
-        }
-    }
+    Poll(viewId, view);
     if (!view.HasScale)
         return false;
     outLinearScale = view.LastScale;
     if (outFrameIndex)
         *outFrameIndex = view.LastFrameIndex;
+    return true;
+}
+
+bool ExposureReadbackFeature::TryResolvePreExposure(Rendering::ViewId viewId, float& outPreExposure)
+{
+    const auto it = m_Views.find(viewId);
+    if (it == m_Views.end())
+        return false;
+    ViewState& view = it->second;
+    Poll(viewId, view);
+    if (!view.HasPreExposure)
+        return false;
+    outPreExposure = view.LastPreExposure;
     return true;
 }
 

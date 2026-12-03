@@ -256,7 +256,7 @@ std::vector<std::string> AssetDependencyExtractor::ExtractPathReferences(const s
 
     static const std::vector<std::regex> pathPatterns = {
         std::regex(R"(["']([^"']*\.(png|jpg|jpeg|bmp|tga|dds|hdr))["'])", std::regex_constants::icase),
-        std::regex(R"(["']([^"']*\.(mat|material))["'])", std::regex_constants::icase),
+        std::regex(R"(["']([^"']*\.(mat|material|terraincapture))["'])", std::regex_constants::icase),
         std::regex(R"(["']([^"']*\.(fbx|obj|dae|gltf|glb))["'])", std::regex_constants::icase),
         std::regex(R"(["']([^"']*\.(wav|mp3|ogg|flac))["'])", std::regex_constants::icase),
         std::regex(R"(["']([^"']*\.(xml|uxml|css|uss))["'])", std::regex_constants::icase),

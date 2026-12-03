@@ -14,6 +14,8 @@
 // draws only when this graph already recorded CBT.Update (bookmark preview);
 // thumbnails and other solo preview graphs stay skipped.
 
+#include "CBTTerrainECS/Terrain/TerrainCapture.h"
+
 #include <string>
 
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
@@ -30,6 +32,7 @@ class CBTRenderNode final : public Engine::Renderer::Pipeline::IRenderPipelineNo
     void DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d) override;
 
   private:
+    TerrainCapture m_Capture;
     Rendering::DrawProducerId m_DrawProducer = Rendering::DrawProducerRegistry::kOther; // "Terrain"
 };
 

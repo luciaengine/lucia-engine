@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 3,
+  "materialName": "TreeRoot",
+  "surfaceShader": "TreeRoot.glsl",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "properties": {
+    "roughness": 0.94,
+    "metallic": 0
+  }
+}

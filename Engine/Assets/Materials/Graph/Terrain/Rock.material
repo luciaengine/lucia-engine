@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Rock",
+  "surfaceShader": "Rock.glsl",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "properties": {
+    "roughness": 0.83,
+    "metallic": 0
+  }
+}
