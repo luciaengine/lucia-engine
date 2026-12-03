@@ -26,7 +26,7 @@
 #include "Engine/Rendering/MaterialCollectionValues.h"
 #include "Engine/Rendering/MaterialShaderPackageBuilder.h"
 #include "Rendering/ShaderGraph/SgGraphFileIO.h"
-#include "ECS/World.h"
+#include "ECS/Entity.h"
 #include "Engine/Rendering/MaterialDeformationClassify.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialSystem.h"

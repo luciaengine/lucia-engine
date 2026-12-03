@@ -7,6 +7,9 @@
 #include "Assets/ShaderSourceAsset.h"
 #include "Engine/Rendering/PackageShaderDirs.h"
 #include "Rendering/Materials/MaterialBuildContext.h"
+#include "Rendering/ShaderGraph/SgGraphFileIO.h"
+#include "Rendering/ShaderGraph/SgTagParser.h"
+#include "AssetCore/SharedFileRead.h"
 #include "Rendering/Materials/MaterialShaderIncludeRoots.h"
 #include "Types/PathUtils.h"
 
@@ -81,14 +84,16 @@ bool ShaderSourceAssetParser::ExtractDependencies(const GUID& referrer,
 {
     uint32_t ordinal = 0;
     // A shader graph source names its textures in its comment block.
-    const AssetDependencyInfo textReferences = AssetDependencyExtractor::ExtractDependencies(metadata);
-    for (const GUID& target : textReferences.Dependencies)
+    String source;
+    if (!ReadFileTextShared(metadata.Path, source))
+        return false;
+    for (const GUID& target : AssetDependencyExtractor::ExtractGUIDReferences(source))
     {
         DepEdge edge;
         edge.Target = target;
         EmitEdge(sink, referrer, DepEdgeKind::Other, "reference", ordinal, std::move(edge));
     }
-    for (const std::string& path : textReferences.DependencyPaths)
+    for (const std::string& path : AssetDependencyExtractor::ExtractPathReferences(source))
     {
         DepEdge edge;
         edge.TargetPath = path;
@@ -100,6 +105,24 @@ bool ShaderSourceAssetParser::ExtractDependencies(const GUID& referrer,
     const ShaderIncludeRoots none;
     const AssetManager* assets = AssetManager::GetThreadCurrent();
     const ShaderIncludeRoots& roots = assets ? IncludeRootsOf(*assets) : none;
+    if (metadata.Path.extension() == ".glsl" &&
+        (source.find("Function/") != String::npos || source.find("Collection/") != String::npos) &&
+        ShaderGraph::IsShaderGraphSource(source))
+    {
+        const auto graph = ShaderGraph::ParseGraphDocumentFromTags(ShaderGraph::ParseShaderGraphSource(source).TagBlock);
+        const auto root = assets ? assets->GetSourceRoot(assets->GetSourceAliasForPath(metadata.Path))
+                                 : ShaderGraph::FindProjectNodesRoot(metadata.Path);
+        for (const auto& node : graph.Nodes)
+        {
+            const auto relative = ShaderGraph::ReferencedGraphAsset(node.TypeId);
+            if (relative.empty())
+                continue;
+            DepEdge edge;
+            edge.TargetPath = (root / relative).generic_string();
+            EmitEdge(sink, referrer, DepEdgeKind::ShaderInclude, "graphAsset", ordinal, std::move(edge));
+        }
+    }
+
     for (const std::filesystem::path& include : Rendering::ResolveShaderIncludes(metadata.Path, roots.Roots))
     {
         if (!RelativePathUnderRoot(include, roots.AdapterShaderDir).empty())

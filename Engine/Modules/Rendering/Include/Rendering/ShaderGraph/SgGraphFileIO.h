@@ -40,6 +40,8 @@ std::filesystem::path GetEngineGraphNodesRoot();
 std::filesystem::path GetDefaultNodeLibraryCachePath(const std::filesystem::path& projectRoot);
 
 /** Cached reflector index (engine + optional project helper roots). */
+// The project-relative asset named by a reflected call or collection node.
+std::filesystem::path ReferencedGraphAsset(std::string_view typeId);
 void SetProjectGraphAssetsRoot(std::filesystem::path root);
 std::filesystem::path FindProjectNodesRoot(const std::filesystem::path& graphPath);
 std::shared_ptr<const SgNodeLibraryIndex> GetSharedNodeLibraryIndex(

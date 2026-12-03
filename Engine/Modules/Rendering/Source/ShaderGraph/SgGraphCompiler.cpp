@@ -1,4 +1,5 @@
 #include "Rendering/ShaderGraph/SgGraphCompiler.h"
+#include "Rendering/ShaderGraph/SgGraphFileIO.h"
 
 #include "Rendering/ShaderGraph/SgPseudoNodes.h"
 #include "Rendering/ShaderGraph/SgMaterialFunction.h"
@@ -612,6 +613,8 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
     const SgNodeDefinition* def = FindDefinition(ctx.library, typeId);
     if (!def)
     {
+        if (auto missing = ReferencedGraphAsset(node.TypeId); !missing.empty())
+            ctx.result.AssetDependencies.push_back(std::move(missing));
         ctx.result.Errors.push_back({"ShaderGraph: unknown node type '" + node.TypeId + "'.", node.Id});
         return;
     }

@@ -34,6 +34,22 @@ std::filesystem::path g_ProjectGraphAssetsRoot;
 
 } // namespace
 
+std::filesystem::path ReferencedGraphAsset(std::string_view typeId)
+{
+    std::string_view extension;
+    if (typeId.starts_with("Function/"))
+        extension = ".function.glsl";
+    else if (typeId.starts_with("Collection/"))
+        extension = ".collection.glsl";
+    else
+        return {};
+    const std::filesystem::path name(typeId.substr(typeId.find('/') + 1));
+    if (name.empty() || name.has_root_path() || name != name.lexically_normal() ||
+        *name.begin() == "..")
+        return {};
+    return name.generic_string() + std::string(extension);
+}
+
 void SetProjectGraphAssetsRoot(std::filesystem::path root)
 {
     std::lock_guard lock(g_SharedLibraryMutex);
@@ -61,7 +77,8 @@ std::filesystem::path FindProjectNodesRoot(const std::filesystem::path& graphPat
             return dir;
         dir = dir.parent_path();
     }
-    return {};
+    // Preview materializations live under the workspace cache, outside the asset mount.
+    return g_ProjectGraphAssetsRoot;
 }
 
 std::shared_ptr<const SgNodeLibraryIndex> GetSharedNodeLibraryIndex(const std::filesystem::path& projectNodesRoot)
