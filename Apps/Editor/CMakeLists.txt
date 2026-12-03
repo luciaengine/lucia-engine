@@ -157,6 +157,7 @@ set(EDITOR_SOURCES
     Source/Editor/Hierarchy/HierarchyEntity/HierarchyEntityRename.cpp
     Source/Editor/Hierarchy/HierarchyReparent.cpp
     Source/Panels/InspectorPanel.cpp
+    Source/Inspectors/EntityHeader/InspectorEntityTagsRow.cpp
     Source/UI/PostedRefresh.cpp
     Source/Panels/AssetViewPanel.cpp
     Source/Panels/LogPanel/LogChannelPopover.cpp
