@@ -4470,6 +4470,8 @@ class LightSchema final : public ISceneComponentSchema
                            FormatFloat(c->ShadowAngularDiameter));
         // Photometric authoring (resolved on the CPU at extraction). Serialized so the inspector's
         // unit dropdown + colour-temperature persist; defaults keep pre-physical-units scenes inert.
+        if (c->LightFunctionId != 0)
+            outLines.push_back("Light.lightFunctionId = " + std::to_string(c->LightFunctionId));
         outLines.push_back(std::string("Light.intensityUnit = ") + LightUnitToName(c->IntensityUnit));
         outLines.push_back(std::string("Light.useColorTemperature = ") + (c->UseColorTemperature ? "true" : "false"));
         outLines.push_back(std::string("Light.colorTemperature = ") + FormatFloat(c->ColorTemperature));
@@ -4569,6 +4571,19 @@ class LightSchema final : public ISceneComponentSchema
         {
             if (!ParseF32(value, c.AreaRadius, outError))
                 return false;
+        }
+        else if (property == "lightfunctionid")
+        {
+            uint32_t id = 0;
+            if (!ParseU32(value, id, outError))
+                return false;
+            if (id > std::numeric_limits<uint16_t>::max())
+            {
+                if (outError)
+                    *outError = "Light.lightFunctionId must be between 0 and 65535.";
+                return false;
+            }
+            c.LightFunctionId = static_cast<uint16_t>(id);
         }
         else if (property == "shadowangulardiameter")
         {

@@ -165,6 +165,9 @@ namespace GameEngine.Scripting
         [FieldOffset(88)]
         public bool UseColorTemperature;
 
+        [FieldOffset(90)]
+        public ushort LightFunctionId;
+
         [FieldOffset(92)]
         public float ColorTemperature;
 
