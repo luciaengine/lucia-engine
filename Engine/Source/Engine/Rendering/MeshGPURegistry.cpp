@@ -132,6 +132,35 @@ struct UploadVertexBlock
     std::span<const float> Colours;
 };
 
+// A mutable Mesh can retain old cooked leaves after editing indices or changing the cut.
+bool MeshletsMatchDraw(const GameEngine::Mesh& mesh)
+{
+    if (!mesh.Meshlets || mesh.Skinned || mesh.PrimitiveTopology != GameEngine::MeshPrimitiveTopology::Triangles)
+        return false;
+    const auto& data = *mesh.Meshlets;
+    if (data.Ranges.empty() || data.Ranges.size() > 65535 || data.Triangles.size() != mesh.Indices.size() / 3)
+        return false;
+    size_t corner = 0;
+    for (const auto& range : data.Ranges)
+    {
+        if (range.VertexCount == 0 || range.VertexCount > 64 || range.TriangleCount == 0 || range.TriangleCount > 124 ||
+            range.FirstVertex > data.Vertices.size() || range.VertexCount > data.Vertices.size() - range.FirstVertex ||
+            range.FirstTriangle > data.Triangles.size() || range.TriangleCount > data.Triangles.size() - range.FirstTriangle)
+            return false;
+        for (auto packed : std::span(data.Triangles).subspan(range.FirstTriangle, range.TriangleCount))
+        {
+            for (unsigned int component = 0; component < 3; ++component, packed >>= 8)
+            {
+                const auto local = packed & 255u;
+                if (local >= range.VertexCount || corner >= mesh.Indices.size() ||
+                    mesh.Indices[corner++] != data.Vertices[range.FirstVertex + local])
+                    return false;
+            }
+        }
+    }
+    return corner == mesh.Indices.size();
+}
+
 GameEngine::Rendering::PrimitiveTopology ToRenderingTopology(GameEngine::MeshPrimitiveTopology topology)
 {
     using GameEngine::MeshPrimitiveTopology;
@@ -1884,10 +1913,7 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
     }
 
     // A meshlet bucket contains only single-level indexed draws with a topology block after the indices.
-    const bool meshlets = m_Device->GetCapabilities().staticMeshletDrawLimit != 0 && lodCount == 1 &&
-        mesh.Meshlets && !mesh.Meshlets->Ranges.empty() && mesh.Meshlets->Ranges.size() <= 65535 &&
-        std::ranges::all_of(mesh.Meshlets->Ranges, [](const MeshletGeometry::Range& range)
-            { return range.VertexCount <= 64 && range.TriangleCount <= 124; });
+    const bool meshlets = m_Device->GetCapabilities().staticMeshletDrawLimit != 0 && lodCount == 1 && MeshletsMatchDraw(mesh);
     if (meshlets)
     {
         const auto& data = *mesh.Meshlets;

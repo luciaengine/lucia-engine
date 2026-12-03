@@ -314,7 +314,7 @@ struct ClusterLODFeature::State
         if (!DecodeMeshClusterLODFinePage(bytes, directory, descriptor, *mesh, error))
             return nullptr;
         const uint64 elements = mesh->Vertices.size() * sizeof(Vertex) + mesh->Indices.size() * sizeof(uint32) +
-                                mesh->Meshlets->ElementBytes();
+                                (mesh->Meshlets ? mesh->Meshlets->ElementBytes() : 0);
         accounting->ElementBytes.fetch_add(elements, std::memory_order_relaxed);
         std::shared_ptr<const Mesh> owned(mesh.release(), DecodedMeshDeleter{accounting, elements});
         std::lock_guard lock(read->Mutex);

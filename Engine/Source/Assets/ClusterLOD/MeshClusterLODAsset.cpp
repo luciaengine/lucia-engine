@@ -417,6 +417,32 @@ bool ReadPage(Reader& reader, uint64 storeBytes, uint64 expectedOffset, MeshClus
         unit.Bytes <= EncodedPageBound(unit.VertexCount, unit.IndexCount);
 }
 
+// Coarse indices of a resident unit: in range, positive area and inside the unit bounds.
+bool ReadResidentIndices(Reader& reader, const Mesh& coarse, const MeshClusterLODManifest::Unit& unit,
+                         Vector<uint32>& indices)
+{
+    if (static_cast<uint64>(unit.IndexCount) * sizeof(uint32) > reader.Remaining())
+        return false;
+    indices.resize(unit.IndexCount);
+    if (!reader.Bytes(indices.data(), indices.size() * sizeof(uint32)))
+        return false;
+    for (size_t offset = 0; offset < indices.size(); offset += 3)
+    {
+        for (size_t corner = 0; corner < 3; ++corner)
+            if (indices[offset + corner] >= coarse.Vertices.size() ||
+                !Contains(unit, coarse.Vertices[indices[offset + corner]].Position))
+                return false;
+        const auto& first = coarse.Vertices[indices[offset]].Position;
+        const auto& second = coarse.Vertices[indices[offset + 1]].Position;
+        const auto& third = coarse.Vertices[indices[offset + 2]].Position;
+        const Mathematics::Vector3 edgeA{second[0] - first[0], second[1] - first[1], second[2] - first[2]};
+        const Mathematics::Vector3 edgeB{third[0] - first[0], third[1] - first[1], third[2] - first[2]};
+        if (Mathematics::Vector3::Cross(edgeA, edgeB).LengthSquared() <= 0.0f)
+            return false;
+    }
+    return true;
+}
+
 bool ReadMeshlets(Reader& reader, const MeshClusterLODManifest::Unit& unit, std::span<const Vertex> vertices,
                   MeshletGeometry& geometry, Vector<uint32>& indices)
 {
@@ -756,7 +782,7 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
     uint32 version = 0;
     MeshClusterLODAssetData decoded;
     auto& manifest = decoded.Manifest;
-    if (!reader.Value(magic) || magic != kMagic || !reader.Value(version) || version != kVersion ||
+    if (!reader.Value(magic) || magic != kMagic || !reader.Value(version) || (version != 4 && version != kVersion) ||
         !reader.Value(manifest.Incarnation) ||
         Hashing::Fnv1a64(bytes.data() + bytes.size() - reader.Remaining(), reader.Remaining()) != manifest.Incarnation)
         return false;
@@ -834,7 +860,8 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
                 reader.Value(unit.MaxBounds) && reader.Value(unit.IndexCount) && reader.Value(streamed) &&
                 group < groups && (producer == kMeshClusterLODSourceGroup || producer < groups) && streamed <= 1 &&
                 unit.IndexCount != 0 && unit.IndexCount % 3 == 0 && ValidBounds(unit.MinBounds, unit.MaxBounds);
-            if (!header || !reader.Value(unit.MeshletCount) || unit.MeshletCount == 0 || unit.MeshletCount > unit.IndexCount / 3)
+            if (!header || (version >= 5 && (!reader.Value(unit.MeshletCount) || unit.MeshletCount == 0 ||
+                                            unit.MeshletCount > unit.IndexCount / 3)))
             {
                 error = std::format("Cluster mesh {} unit {} has an invalid record", meshIndex, local);
                 return false;
@@ -845,7 +872,8 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
             unit.FirstMeshlet = streamed ? 0u : static_cast<uint32>(meshlets->Ranges.size());
             const bool payload = streamed != 0
                 ? ReadPage(reader, manifest.StoreBytes, offset, unit)
-                : ReadMeshlets(reader, unit, mesh.Vertices, *meshlets, residentIndices[local]);
+                : version == 4 ? ReadResidentIndices(reader, mesh, unit, residentIndices[local])
+                               : ReadMeshlets(reader, unit, mesh.Vertices, *meshlets, residentIndices[local]);
             if (!payload || (streamed != 0) == IsResident(owner.Depth, owner.Terminal, range.ResidentDepth))
             {
                 error = std::format("Cluster mesh {} unit {} has an invalid page or resident range", meshIndex, local);
@@ -854,7 +882,8 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
             offset += unit.Bytes;
             manifest.Units.push_back(unit);
         }
-        mesh.Meshlets = std::move(meshlets);
+        if (version >= 5)
+            mesh.Meshlets = std::move(meshlets);
         if (!LinkGroups(manifest, range) || !BuildResidentCut(manifest, range, residentIndices, mesh) || !ValidGeometry(mesh))
         {
             error = std::format("Cluster mesh {} has an invalid DAG or LOD chain", meshIndex);
@@ -1210,7 +1239,7 @@ bool DecodeMeshClusterLODFinePage(std::span<const uint8> bytes, const MeshCluste
 {
     error.clear();
     if (!unit.IsStreamed() || unit.VertexCount == 0 || unit.VertexCount > kMaximumPageVertices ||
-        unit.IndexCount == 0 || unit.IndexCount % 3 != 0 || unit.MeshletCount == 0 ||
+        unit.IndexCount == 0 || unit.IndexCount % 3 != 0 ||
         unit.MeshletCount > unit.IndexCount / 3 || bytes.size() > kMaximumFileBytes || bytes.size() != unit.Bytes ||
         unit.EncodedVertexBytes >= bytes.size() || Hashing::Fnv1a64(bytes.data(), bytes.size()) != unit.ContentHash)
     {
@@ -1223,18 +1252,32 @@ bool DecodeMeshClusterLODFinePage(std::span<const uint8> bytes, const MeshCluste
     CopyMeshClusterLODPlacement(coarse, decoded);
     SetUnitBounds(unit, decoded);
     decoded.Vertices.resize(unit.VertexCount);
-    auto meshlets = std::make_shared<MeshletGeometry>();
-    Reader topology(indexStream);
-    // Validate the decoded vertices and triangles before the caller can see the page.
     if (meshopt_decodeVertexBuffer(decoded.Vertices.data(), unit.VertexCount, sizeof(Vertex), vertexStream.data(),
-                                   vertexStream.size()) != 0 ||
-        !ReadMeshlets(topology, unit, decoded.Vertices, *meshlets, decoded.Indices) || topology.Remaining() != 0 ||
-        !ValidGeometry(decoded) || IsAssetDecodeCancelled())
+                                   vertexStream.size()) != 0)
+    {
+        error = "Cluster fine page has invalid vertex data";
+        return false;
+    }
+    bool valid = false;
+    if (unit.MeshletCount == 0)
+    {
+        // Version 4 pages carry a meshoptimizer index stream and use indexed draws.
+        decoded.Indices.resize(unit.IndexCount);
+        valid = meshopt_decodeIndexBuffer(decoded.Indices.data(), unit.IndexCount, sizeof(uint32),
+                                          indexStream.data(), indexStream.size()) == 0;
+    }
+    else
+    {
+        auto meshlets = std::make_shared<MeshletGeometry>();
+        Reader topology(indexStream);
+        valid = ReadMeshlets(topology, unit, decoded.Vertices, *meshlets, decoded.Indices) && topology.Remaining() == 0;
+        decoded.Meshlets = std::move(meshlets);
+    }
+    if (!valid || !ValidGeometry(decoded) || IsAssetDecodeCancelled())
     {
         error = "Cluster fine page has invalid geometry or was cancelled";
         return false;
     }
-    decoded.Meshlets = std::move(meshlets);
     output = std::move(decoded);
     return true;
 }
