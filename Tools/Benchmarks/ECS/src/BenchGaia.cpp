@@ -178,7 +178,7 @@ CaseResult ComplexSystemsUpdate(const BenchConfig& cfg, std::size_t n)
     auto qData = world.query().all<DataComp&>();
     auto qHealth = world.query();
     qHealth.all<Health&>().all<Damage>();
-    const std::size_t churn = n / kChurnDivisor;
+    const std::size_t churn = cfg.ChurnDivisor == 0 ? 0 : n / cfg.ChurnDivisor;
     std::size_t frame = 0;
     for (int run = -cfg.IterateWarmups; run < cfg.IterateRuns; ++run)
     {
@@ -193,7 +193,7 @@ CaseResult ComplexSystemsUpdate(const BenchConfig& cfg, std::size_t n)
             d.thingy++;
             d.dingy += 0.0001f;
         });
-        // Damage churn: rotating 1/16 window adds or removes Damage
+        // Toggle Damage in the next contiguous window.
         for (std::size_t k = 0; k < churn; ++k)
         {
             const auto e = entities[(frame * churn + k) % n];
@@ -213,7 +213,10 @@ CaseResult ComplexSystemsUpdate(const BenchConfig& cfg, std::size_t n)
         if (run >= 0)
             r.SamplesMs.push_back(MsBetween(t0, t1));
     }
-    KeepAlive(static_cast<double>(world.get<Health>(entities[0]).hp));
+    std::uint64_t checksum = 0;
+    for (const auto entity : entities)
+        checksum = checksum * 31 + static_cast<std::uint64_t>(world.get<Health>(entity).hp);
+    r.HealthChecksum = checksum;
     r.Finalize();
     return r;
 }
@@ -225,6 +228,11 @@ std::vector<CaseResult> RunGaiaBenches(const BenchConfig& cfg)
     std::vector<CaseResult> out;
     for (const std::size_t n : cfg.Sizes)
     {
+        if (cfg.ChurnOnly)
+        {
+            out.push_back(ComplexSystemsUpdate(cfg, n));
+            continue;
+        }
         out.push_back(CreateEntities(cfg, n));
         out.push_back(DestroyEntities(cfg, n));
         out.push_back(AddRemoveComponent(cfg, n));

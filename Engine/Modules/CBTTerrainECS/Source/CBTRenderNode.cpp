@@ -32,7 +32,7 @@ namespace RG = ::GameEngine::Rendering::RenderGraph;
 
 namespace
 {
-void EmitCbtForwardDraw(Pipeline::ViewDeclare& d, CBTRenderFeature& feature, DrawProducerId producer)
+void EmitCbtForwardDraw(Pipeline::ViewDeclare& d, CBTRenderFeature& feature, DrawProducerId producer, TerrainCapture& capture)
 {
     auto& rs = d.Services;
     const void* graph = &d.Frame;
@@ -55,6 +55,7 @@ void EmitCbtForwardDraw(Pipeline::ViewDeclare& d, CBTRenderFeature& feature, Dra
     static const bool kCbtNoDraw = std::getenv("GE_CBT_NO_DRAW") != nullptr;
     if (kCbtNoDraw)
         return;
+    capture.Declare(d, feature);
     // The terrain draws into this view, so an update that is not at rest can change the view's depth.
     if (feature.WritesDynamicDepth())
         rs.NotifyUnversionedMotion(d.View.id);
@@ -166,11 +167,11 @@ void DeclareTerrainShadow(Pipeline::ViewDeclare& d, CBTRenderFeature& feature,
 }
 } // namespace
 
-bool CBTRenderNode::Initialize(std::string /*nodeId*/, std::string /*nodeJson*/,
-                               std::string* /*outError*/)
+bool CBTRenderNode::Initialize(std::string /*nodeId*/, std::string nodeJson,
+                               std::string* outError)
 {
     m_DrawProducer = DrawProducerRegistry::Register("Terrain");
-    return true;
+    return m_Capture.Initialize(nodeJson, outError);
 }
 
 void CBTRenderNode::DeclareForView(Pipeline::ViewDeclare& d)
@@ -214,7 +215,7 @@ void CBTRenderNode::DeclareForView(Pipeline::ViewDeclare& d)
     {
         if (!feature.UpdateDeclaredInGraph(&d.Frame, d.Frame.FrameIndex()))
             return;
-        EmitCbtForwardDraw(d, feature, m_DrawProducer);
+        EmitCbtForwardDraw(d, feature, m_DrawProducer, m_Capture);
         return;
     }
 
@@ -322,7 +323,7 @@ void CBTRenderNode::DeclareForView(Pipeline::ViewDeclare& d)
         DeclareTerrainShadow(d, feature, params);
         if (feature.IsUpdateAtRest(params))
         {
-            EmitCbtForwardDraw(d, feature, m_DrawProducer);
+            EmitCbtForwardDraw(d, feature, m_DrawProducer, m_Capture);
             return;
         }
 
@@ -386,7 +387,7 @@ void CBTRenderNode::DeclareForView(Pipeline::ViewDeclare& d)
         return; // the update ran in a DIFFERENT graph this frame — no producer here.
     }
 
-    EmitCbtForwardDraw(d, feature, m_DrawProducer);
+    EmitCbtForwardDraw(d, feature, m_DrawProducer, m_Capture);
 }
 
 } // namespace GameEngine::CBTTerrainECS

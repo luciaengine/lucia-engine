@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Route marker",
+  "lightingModel": "Unlit",
+  "alphaMode": "Opaque",
+  "doubleSided": false,
+  "surfaceShader": "Surfaces/unlit_solid.glsl",
+  "properties": {
+    "baseColor": [
+      0.02,
+      0.65,
+      0.12,
+      1.0
+    ],
+    "opacity": 1.0
+  },
+  "textures": {}
+}

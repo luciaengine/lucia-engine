@@ -1721,6 +1721,7 @@ if(ENABLE_SCRIPTING)
   set(GE_MANAGED_TEST_CFG "$<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:DebugFast>>,Debug,Release>")
   add_subdirectory(NativeShim)
   add_subdirectory(ManagedInterop)
+  add_subdirectory(GameplayNetworking)
 endif()
 
 # Add async hot-reload job system tests

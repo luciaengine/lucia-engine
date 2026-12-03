@@ -13,6 +13,7 @@ namespace GameEngine
 {
 class ContextMenuBuilder;
 class UIElement;
+class TreeView;
 namespace ECS { class World; }
 } // namespace GameEngine
 
@@ -37,13 +38,15 @@ class HierarchyLayerControls
                  TargetsResolver targets, UndoRedoService* undo, EditorChangeNotifications* notifications);
     /// Hides the pickers of a pooled row that shows no entity.
     void Hide(UIElement& row);
-    /// Adds the Show Render Layer and Show Sorting Layer entries to the Hierarchy Options menu.
+    /// Adds the layer and tag visibility entries to the Hierarchy Options menu.
     void BuildMenu(ContextMenuBuilder& builder) const;
     /// True when `command` was one of the BuildMenu entries; the rows then need a rebind.
     bool HandleCommand(uint32_t command);
     /// True once per change that the shown pickers must follow: for the sorting picker the project's sorting
     /// layers, a RenderSorting edit, another world or a world reset; for the render layer picker a layer rename.
     bool NeedsRefresh(ECS::World& world);
+    /// Updates changed tag labels on currently bound rows of the virtualized tree.
+    void RefreshBoundTags(ECS::World& world, const TreeView& tree);
 
   private:
     ECS::ChangeGate m_SortingChanges;
@@ -56,6 +59,10 @@ class HierarchyLayerControls
     uint64 m_SortingLayersRevision = 0;
     bool m_ShowRenderLayer = false;
     bool m_ShowSortingLayer = false;
+    bool m_ShowTags = false;
+    ECS::ChangeGate m_TagChanges;
+    std::size_t m_TagStructureVersion = 0;
+    std::vector<std::uint64_t> m_BoundIds;
 };
 
 } // namespace GameEngine::Editor

@@ -6,6 +6,7 @@
 #include "Rendering/ShaderGraph/SgPropertyBinding.h"
 #include "Rendering/ShaderGraph/SgPseudoNodes.h"
 #include "Rendering/ShaderGraph/SgTagParser.h"
+#include "StagedTestPaths.h"
 #include "TestTempDir.h"
 
 #include <gtest/gtest.h>
@@ -460,6 +461,48 @@ TEST(ShaderGraphCompilerTests, MeshFieldOutputsCompileAgainstTheStagedLibrary)
         ASSERT_TRUE(result.Success) << (result.Errors.empty() ? "" : result.Errors.front().Message);
         EXPECT_NE(result.Body.find(std::string("SG_") + connection.Node + "(albedoMap,"), std::string::npos)
             << result.Body;
+    }
+}
+
+TEST(ShaderGraphCompilerTests, TerrainCaptureCompilesColorNormalAndCoverageFromWorldPosition)
+{
+    SgGraphDocument doc;
+    doc.GraphName = "TerrainCapture";
+    doc.Nodes.push_back({"ground", "SampleTerrainCapture", 0.f, 0.f, {}});
+    doc.Nodes.push_back({"out", "SurfaceOutput", 200.f, 0.f, {}});
+    doc.Edges.push_back({"ground", "color", "out", "BaseColor"});
+    doc.Edges.push_back({"ground", "normalWS", "out", "Normal"});
+    doc.Edges.push_back({"ground", "valid", "out", "AmbientOcclusion"});
+
+    const auto library = SgNodeReflector::BuildIndex(GetEngineGraphNodesRoot(), {});
+    const auto result = SgGraphCompiler::Compile(doc, library);
+    ASSERT_TRUE(result.Success) << (result.Errors.empty() ? "" : result.Errors.front().Message);
+    EXPECT_NE(result.Body.find("SG_SampleTerrainCapture(sIn.positionWS"), std::string::npos)
+        << result.Body;
+    EXPECT_NE(result.Body.find("ground_color"), std::string::npos);
+    EXPECT_NE(result.Body.find("ground_normalWS"), std::string::npos);
+    EXPECT_NE(result.Body.find("o.ao = _ground_valid;"), std::string::npos);
+}
+
+TEST(ShaderGraphCompilerTests, TerrainContactMaterialsSaveAndReopen)
+{
+    const GameEngine::TestUtils::ScopedTempDir temp(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("ge_terrain_capture_graphs"));
+    const auto assets = GameEngine::TestPaths::StagedEngineAssetsDir() / "Materials/Graph/Terrain";
+    const auto library = SgNodeReflector::BuildIndex(GetEngineGraphNodesRoot(), {});
+    for (const char* name : {"Rock.glsl", "TreeRoot.glsl"})
+    {
+        SCOPED_TRACE(name);
+        const auto original = LoadGraphFile(assets / name);
+        ASSERT_FALSE(original.Document.Nodes.empty());
+        const auto result = SgGraphCompiler::Compile(original.Document, library);
+        ASSERT_TRUE(result.Success) << (result.Errors.empty() ? "" : result.Errors.front().Message);
+        ASSERT_TRUE(SaveCompiledGraphFile(temp.Path() / name, original.Document, library));
+        const auto reopened = LoadGraphFile(temp.Path() / name);
+        const auto recompiled = SgGraphCompiler::Compile(reopened.Document, library);
+        ASSERT_TRUE(recompiled.Success);
+        EXPECT_EQ(recompiled.Body, result.Body);
+        EXPECT_NE(recompiled.Body.find("SG_SampleTerrainCapture(sIn.positionWS"), std::string::npos);
     }
 }
 
