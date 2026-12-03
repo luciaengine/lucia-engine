@@ -331,7 +331,7 @@ bool BindPaneImageRG(SceneViewRenderCoordinator::EditorWindowContext* ctx, Rende
     bool bound = false;
     if (controller && name)
     {
-        if (controller->UsesPresentedSnapshot())
+        if (controller->IsWaitingForExtraction())
         {
             bound = controller->GetLastPresentedTexture(device).IsValid();
         }
@@ -363,7 +363,7 @@ void PublishControllerImageRG(SceneViewRenderCoordinator::EditorWindowContext* c
     if (!name)
         return;
     const bool isMainScene = controller == ctx->scene.get();
-    if (controller->UsesPresentedSnapshot())
+    if (controller->IsWaitingForExtraction())
     {
         // Invalid across a device rebuild: this arm never
         // reaches the snapshot's Update, so the accessor's
@@ -605,7 +605,7 @@ static bool CollectPanelRG(
         return false;
 
     Engine::Renderer::Pipeline::ViewTargetsRG vt{};
-    if (!activeController->DeclareTargetsRG(frame, svW, svH, ctx->windowId, vt, ctx->allowSceneSnapshot))
+    if (!activeController->DeclareTargetsRG(frame, svW, svH, ctx->windowId, vt))
         return false;
     if (auto* rs = activeController->GetRenderServices())
         rs->Views().SetViewpointCamera(activeController->GetCameraId());
