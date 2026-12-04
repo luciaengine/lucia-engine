@@ -1,5 +1,6 @@
 set(expected_files
     "Packages/editroom/Host/Editroom.app/Contents/MacOS/Editroom"
+    "Packages/editroom/Host/Editroom.app/Contents/MacOS/EditroomAgent"
     "Packages/compositor/Host/Compositor.app/Contents/MacOS/Compositor"
     "../Resources/Packages/open-pencil/Host/index.html"
     "../Resources/Packages/open-pencil/Host/LICENSE")

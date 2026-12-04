@@ -14,6 +14,19 @@ The vcpkg ports pin [Editroom](https://github.com/robbietilton/Editroom) and
 carry their licenses. Editroom uses the manifest's FFmpeg executable for
 media that AVFoundation cannot read.
 
+## Editroom on macOS
+
+Open **Window > Editroom**. Use **+** beside the project tabs to start another project,
+or choose **File > Open** to bring an existing project into the workspace. The
+**File**, **Edit**, **Clip**, **Mark**, **View**, and **Tabs** menus operate on the
+current project. The **Export** button and the Settings gear are in the same toolbar.
+
+Enable Final Cut Pro XML export in **Settings > General**. To connect an AI app,
+open **Settings > Magic** and enable **Let AI apps edit in Editroom**. Connected
+apps can edit the current project while the workspace is visible. The **Updates**
+tab shows the bundled Editroom version and links to the upstream release notes.
+Editroom updates ship with Lucia Editor.
+
 ## Portable desktop hosts
 
 Windows and Linux builds can stage media hosts from a prepared directory. Set
