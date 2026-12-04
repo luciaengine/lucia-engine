@@ -1,5 +1,6 @@
 #include "Rendering/Materials/MaterialValidation.h"
 
+#include "AssetCore/GUID.h"
 #include "Rendering/Materials/LegacyMaterialLanes.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/Materials/Shader/ShaderPropertyTable.h"
@@ -118,7 +119,9 @@ MaterialValidationInput MakeMaterialValidationInput(const MaterialDocument& doc,
     input.usesLegacyProperties = surfaceProperties && !surfaceProperties->Rejected() &&
                                  (!surfaceProperties->HasSurfaceDeclarations || surfaceProperties->UsesLegacySurfaceLanes);
 
-    MaterialDocument defaults = MaterialDocument::CreateDefaultPBR("");
+    MaterialDocument defaults{};
+    defaults.lightingModel = doc.lightingModel;
+    defaults.FillMissingStandardPBRDefaults();
     defaults.properties["opacity"] = doc.DefaultOpacity();
     for (const auto& [name, value] : doc.properties)
     {
@@ -127,10 +130,11 @@ MaterialValidationInput MakeMaterialValidationInput(const MaterialDocument& doc,
             input.propertyNames.push_back(name);
     }
 
+    static const std::string kNullTextureReference = GUID::Null().ToString();
     for (const auto& [name, reference] : doc.textures)
     {
         input.textureNames.push_back(name);
-        if (reference.empty())
+        if (reference.empty() || reference == kNullTextureReference)
             input.unassignedTextureNames.push_back(name);
     }
     return input;
@@ -258,15 +262,6 @@ ValidationReport ValidateMaterialAgainstMeta(const ShaderMeta& meta,
     // Unknown properties -> warning (only when we actually have any reflected property names).
     if (!knownProperties.empty())
     {
-        // The transitional StandardPBR parse-time fill seeds its key set into
-        // every document, so a seeded key matching a laneless declaration is the
-        // fill's, not the author's — reporting it would flag every material.
-        std::unordered_set<std::string> seededKeys;
-        if (!lanelessDeclared.empty())
-        {
-            for (const auto& kv : MaterialDocument::CreateDefaultPBR("").properties)
-                seededKeys.insert(kv.first);
-        }
         for (const auto& prop : materialProps)
         {
             if (prop.empty())
@@ -279,8 +274,6 @@ ValidationReport ValidateMaterialAgainstMeta(const ShaderMeta& meta,
             const auto laneless = lanelessDeclared.find(prop);
             if (laneless != lanelessDeclared.end())
             {
-                if (seededKeys.count(prop) != 0)
-                    continue;
                 iss.Message = "Material property '" + prop +
                               "' matches an adapter constant no surface declares, so the value never "
                               "reaches the shader; add '// @property " +

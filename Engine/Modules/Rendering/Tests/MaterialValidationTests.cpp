@@ -81,10 +81,14 @@ TEST(MaterialValidation, SeededKeysMatchingLanelessDeclarationsStaySilent)
     meta.DeclaredProperties.push_back(Declared("transmissionColor", ShaderPropertyType::Color, false));
     meta.DeclaredProperties.push_back(Declared("transmissionWeight", ShaderPropertyType::Float, false));
 
-    MaterialValidationInput in{};
-    in.propertyNames = {"specularIor", "transmissionColor", "transmissionWeight"};
+    MaterialDocument doc{};
+    doc.lightingModel = "StandardPBR";
+    doc.FillMissingStandardPBRDefaults();
+    ShaderPropertyTable surface{};
+    surface.HasSurfaceDeclarations = true;
 
-    const auto report = ValidateMaterialAgainstMeta(meta, in);
+    const auto input = MakeMaterialValidationInput(doc, &surface, {});
+    const auto report = ValidateMaterialAgainstMeta(meta, input);
     EXPECT_TRUE(report.Issues.empty()) << Messages(report);
 }
 
@@ -123,15 +127,18 @@ TEST(MaterialValidation, DeclaredSurfaceStillWarnsOnUnsupportedOverridesAndAssig
 {
     ShaderMeta meta{};
     meta.DeclaredProperties.push_back(Declared("tint", ShaderPropertyType::Color, true));
+    meta.DeclaredProperties.push_back(Declared("specularIor", ShaderPropertyType::Float, false));
     ShaderPropertyTable surface{};
     surface.HasSurfaceDeclarations = true;
 
     MaterialDocument doc{};
-    doc.lightingModel = "StandardPBR";
+    doc.lightingModel = "Unlit";
     doc.FillMissingStandardPBRDefaults();
-    doc.properties["roughness"] = 0.9f;
+    doc.properties["roughness"] = 0.5f;
+    doc.properties["specularIor"] = 2.0f;
     doc.textures["mask"] = "Mask.png";
     doc.textures["oldMask"] = "";
+    doc.textures["anotherOldMask"] = "00000000-0000-0000-0000-000000000000";
     doc.textures["maskTypo"] = "Mask.png";
     const std::vector<std::string> slots{"mask", "optionalMask"};
 
@@ -139,7 +146,8 @@ TEST(MaterialValidation, DeclaredSurfaceStillWarnsOnUnsupportedOverridesAndAssig
     const auto report = ValidateMaterialAgainstMeta(meta, input);
     const auto messages = Messages(report);
 
-    EXPECT_EQ(report.Issues.size(), 2u) << messages;
+    EXPECT_EQ(report.Issues.size(), 3u) << messages;
     EXPECT_NE(messages.find("Material property 'roughness'"), std::string::npos) << messages;
+    EXPECT_NE(messages.find("// @property float specularIor"), std::string::npos) << messages;
     EXPECT_NE(messages.find("Material provides texture 'maskTypo'"), std::string::npos) << messages;
 }
