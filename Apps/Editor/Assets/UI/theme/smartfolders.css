@@ -19,14 +19,14 @@
 .tree .tree-item.smart-folder .tree-folder-icon {
 	background-image: url("editor:Icons/Folder@64px.svg");
 	background-image-tint: rgba(107, 164, 248, 1.0);
-	background-image-tint: var(--ui_smartfolder_icon_tint, rgba(107, 164, 248, 1.0));
+	background-image-tint: var(--ui_smartfolder_icon_tint, var(--smart-folder-icon-default, rgba(107, 164, 248, 1.0)));
 }
 
 /* Smart Folders section header: also use the blue-tinted folder icon */
 .tree .tree-item.smart-folders-section .tree-folder-icon {
 	background-image: url("editor:Icons/Folder@64px.svg");
 	background-image-tint: rgba(107, 164, 248, 1.0);
-	background-image-tint: var(--ui_smartfolder_icon_tint, rgba(107, 164, 248, 1.0));
+	background-image-tint: var(--ui_smartfolder_icon_tint, var(--smart-folder-icon-default, rgba(107, 164, 248, 1.0)));
 }
 
 .tree .tree-item.smart-folders-section.selected .tree-folder-icon {

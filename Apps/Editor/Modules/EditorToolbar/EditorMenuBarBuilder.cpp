@@ -2,6 +2,7 @@
 
 #include "Platform/Toolbar.h"
 #include "Types/StringUtils.h"
+#include "UI/EditorIcons.h"
 
 #include <string_view>
 #include <vector>
@@ -11,6 +12,21 @@ namespace GameEngine
 namespace
 {
 constexpr std::string_view kWindowMenu = "Window";
+
+const char* MenuCommandIcon(std::string_view path)
+{
+    if (path == "File/New Scene")
+        return EditorIcons::kScene;
+    if (path == "File/Open Scene...")
+        return EditorIcons::kFolderOpen;
+    if (path == "File/Save Scene" || path == "File/Save Scene As...")
+        return EditorIcons::kSave;
+    if (path == "File/Exit")
+        return EditorIcons::kClose;
+    if (path == "Tools/Lighting Bake")
+        return EditorIcons::kLight;
+    return EditorIcons::kScript;
+}
 
 // The non-empty segments of a menu path: "Tools//Bake" gives "Tools" and "Bake".
 std::vector<std::string_view> PathSegments(std::string_view path)
@@ -27,8 +43,9 @@ bool IsUnderWindowMenu(std::string_view path)
 }
 } // namespace
 
-EditorMenuBarBuilder::EditorMenuBarBuilder(INativeToolbar& toolbar)
+EditorMenuBarBuilder::EditorMenuBarBuilder(INativeToolbar& toolbar, ResolveIconTint resolveIconTint)
     : m_Toolbar(toolbar)
+    , m_ResolveIconTint(resolveIconTint)
 {
 }
 
@@ -77,7 +94,14 @@ void EditorMenuBarBuilder::AddPathItem(const EditorMenuPathItem& item)
             continue;
         }
         const std::string title(segments[i]);
-        parentMenuId = parentMenuId == 0 ? m_Toolbar.AddMenu(title) : m_Toolbar.AddSubMenu(parentMenuId, title);
+        if (parentMenuId == 0)
+            parentMenuId = m_Toolbar.AddMenu(title);
+        else
+        {
+            parentMenuId = m_Toolbar.AddSubMenu(parentMenuId, title);
+            const uint32_t tint = m_ResolveIconTint ? m_ResolveIconTint(EditorIcons::kFolder) : 0;
+            m_Toolbar.SetSubMenuIcon(parentMenuId, EditorIcons::kFolder, tint);
+        }
         m_MenuIds.InsertOrAssign(prefix, parentMenuId);
     }
 
@@ -90,5 +114,7 @@ void EditorMenuBarBuilder::AddPathItem(const EditorMenuPathItem& item)
         title += item.Shortcut;
     }
     m_Toolbar.AddItem(parentMenuId, title, item.CommandId);
+    const char* icon = MenuCommandIcon(item.Path);
+    m_Toolbar.SetItemIcon(item.CommandId, icon, m_ResolveIconTint ? m_ResolveIconTint(icon) : 0);
 }
 } // namespace GameEngine

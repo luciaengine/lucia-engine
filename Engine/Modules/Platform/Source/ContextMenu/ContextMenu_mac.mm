@@ -254,9 +254,10 @@ public:
         [img release];
     }
 
-    void SetItemIcon(uint32_t commandId, const std::string& imagePath) override {
+    void SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t tintOverride) override {
         if (imagePath.empty()) return;
-        NSImage* img = Platform::CreateMenuIconImage(imagePath, m_IconTint ? m_IconTint(imagePath) : 0);
+        const uint32_t tint = tintOverride ? tintOverride : (m_IconTint ? m_IconTint(imagePath) : 0);
+        NSImage* img = Platform::CreateMenuIconImage(imagePath, tint);
         if (!img) return;
         auto it = m_CommandItems.find(commandId);
         if (it != m_CommandItems.end()) {
@@ -266,11 +267,12 @@ public:
         [img release];
     }
 
-    void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath) override {
+    void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath, uint32_t tintOverride) override {
         if (imagePath.empty()) return;
         auto it = m_SubMenuItems.find(submenuId);
         if (it == m_SubMenuItems.end()) return;
-        NSImage* img = Platform::CreateMenuIconImage(imagePath, m_IconTint ? m_IconTint(imagePath) : 0);
+        const uint32_t tint = tintOverride ? tintOverride : (m_IconTint ? m_IconTint(imagePath) : 0);
+        NSImage* img = Platform::CreateMenuIconImage(imagePath, tint);
         if (!img) return;
         Platform::SetMenuItemImage(it->second, img);
         [img release];

@@ -431,6 +431,7 @@ set(EDITOR_TEST_SOURCES
 	# the re-Setup the toolbar performs on every layout pass. Shares the ToolbarDragDrop
 	# TU compiled in just above.
 	ToolbarDragDropSetupTests.cpp
+	TopToolbarColorTests.cpp
 	# The Play button's "Audio Enabled" menu row: it toggles the engine audio mute and the
 	# editor preference together, and the saved choice reaches the next session.
 	PlayButtonMenuTests.cpp

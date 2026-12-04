@@ -47,6 +47,12 @@ class RecordingToolbar final : public GameEngine::INativeToolbar
     // Records the separator as an item with an empty title, so its place among the items shows.
     void AddSeparator(uint32_t parentMenuId) override { Items.push_back({parentMenuId, {}}); }
 
+    void SetItemIcon(uint32_t, const std::string& path, uint32_t tint) override
+    {
+        Icons.push_back({tint, path});
+    }
+
+    std::vector<Entry> Icons;
     std::vector<std::string> Headings;
     std::vector<Entry> SubMenus;
     std::vector<Entry> Items;
@@ -83,6 +89,26 @@ TEST(EditorMenuBarBuilderTests, WindowComesAfterTheContributedMenus)
     EXPECT_EQ(toolbar.Items[1].Title, "Export\tCtrl+E");
     EXPECT_EQ(toolbar.Items[2].ParentMenuId, windowMenu);
     EXPECT_EQ(toolbar.Items[2].Title, "Profiler");
+}
+
+TEST(EditorMenuBarBuilderTests, FileCommandsGetTheirActionIcons)
+{
+    RecordingToolbar toolbar;
+    const std::array<EditorMenuPathItem, 4> commands{{
+        {"File/New Scene", 1, ""},
+        {"File/Open Scene...", 2, ""},
+        {"File/Save Scene", 3, ""},
+        {"File/Save Scene As...", 4, ""},
+    }};
+    EditorMenuBarBuilder(toolbar, [](std::string_view) -> uint32_t { return 0xFF77B9FF; })
+        .Build(commands, [](uint32_t) {}, [](uint32_t) { return 0u; });
+
+    ASSERT_EQ(toolbar.Icons.size(), commands.size());
+    EXPECT_EQ(toolbar.Icons[0].Title, "editor:Icons/scene.svg");
+    EXPECT_EQ(toolbar.Icons[1].Title, "editor:Icons/folder_open.svg");
+    EXPECT_EQ(toolbar.Icons[2].Title, "editor:Icons/save.svg");
+    EXPECT_EQ(toolbar.Icons[3].Title, toolbar.Icons[2].Title);
+    EXPECT_EQ(toolbar.Icons[0].ParentMenuId, 0xFF77B9FFu);
 }
 
 TEST(EditorMenuBarBuilderTests, PathsJoinTheBuiltInSubmenusAndAddMissingOnes)

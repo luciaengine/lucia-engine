@@ -30,6 +30,9 @@
   --ui_color_log_debug_edge: rgba(156, 220, 254, 0.7);
   /* Debug line text: --ui_color_text_dim with 30 % of --ui_color_log_debug. */
   --ui_color_log_debug_text: #ABBFC9;
+  --asset-folder-icon-default: #AAAAAA;
+  --smart-folder-icon-default: #6BA4F8;
+  --menu-icon-orange: #f5a36d;
   --menu-icon-coral: #ff887b;
   --menu-icon-green: #7bdc9e;
   --menu-icon-gold: #f3c66e;

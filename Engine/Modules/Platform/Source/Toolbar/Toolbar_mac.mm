@@ -22,6 +22,13 @@ namespace GameEngine { class MacToolbar; }
 namespace GameEngine {
 
 namespace {
+void SetSystemMenuSymbol(NSMenuItem* item, NSString* name)
+{
+    NSImage* image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+    if (image)
+        Platform::SetMenuItemImage(item, image);
+}
+
 void ApplyItemTitle(NSMenuItem* item, const std::string& title)
 {
     NSString* text = [NSString stringWithUTF8String:title.c_str()];
@@ -125,9 +132,10 @@ public:
         NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@""];
 
         NSString* aboutTitle = [@"About " stringByAppendingString:appName];
-        [appMenu addItemWithTitle:aboutTitle
-                           action:@selector(orderFrontStandardAboutPanel:)
-                    keyEquivalent:@""];
+        NSMenuItem* aboutItem = [appMenu addItemWithTitle:aboutTitle
+                                                   action:@selector(orderFrontStandardAboutPanel:)
+                                            keyEquivalent:@""];
+        SetSystemMenuSymbol(aboutItem, @"info.circle");
         [appMenu addItem:[NSMenuItem separatorItem]];
 
         NSMenuItem* servicesItem = [[NSMenuItem alloc] initWithTitle:@"Services"
@@ -136,6 +144,7 @@ public:
         NSMenu* servicesMenu = [[NSMenu alloc] initWithTitle:@"Services"];
         m_ServicesMenu = servicesMenu;
         [servicesItem setSubmenu:servicesMenu];
+        SetSystemMenuSymbol(servicesItem, @"gearshape.2");
         [appMenu addItem:servicesItem];
         [NSApp setServicesMenu:servicesMenu];
         [servicesMenu release];
@@ -143,24 +152,28 @@ public:
         [appMenu addItem:[NSMenuItem separatorItem]];
 
         NSString* hideTitle = [@"Hide " stringByAppendingString:appName];
-        [appMenu addItemWithTitle:hideTitle
-                           action:@selector(hide:)
-                    keyEquivalent:@"h"];
+        NSMenuItem* hideItem = [appMenu addItemWithTitle:hideTitle
+                                                  action:@selector(hide:)
+                                           keyEquivalent:@"h"];
+        SetSystemMenuSymbol(hideItem, @"eye.slash");
 
         NSMenuItem* hideOthersItem = [appMenu addItemWithTitle:@"Hide Others"
                                                         action:@selector(hideOtherApplications:)
                                                  keyEquivalent:@"h"];
+        SetSystemMenuSymbol(hideOthersItem, @"rectangle.on.rectangle.slash");
         [hideOthersItem setKeyEquivalentModifierMask:NSEventModifierFlagOption | NSEventModifierFlagCommand];
 
-        [appMenu addItemWithTitle:@"Show All"
-                           action:@selector(unhideAllApplications:)
-                    keyEquivalent:@""];
+        NSMenuItem* showAllItem = [appMenu addItemWithTitle:@"Show All"
+                                                     action:@selector(unhideAllApplications:)
+                                              keyEquivalent:@""];
+        SetSystemMenuSymbol(showAllItem, @"eye");
         [appMenu addItem:[NSMenuItem separatorItem]];
 
         NSString* quitTitle = [@"Quit " stringByAppendingString:appName];
         m_QuitItem = [appMenu addItemWithTitle:quitTitle
                            action:@selector(terminate:)
                     keyEquivalent:@"q"];
+        SetSystemMenuSymbol(m_QuitItem, @"power");
 
         [appItem setSubmenu:appMenu];
         [m_MenuBar addItem:appItem];
@@ -236,6 +249,18 @@ public:
         NSImage* image = Platform::CreateMenuIconImage(imagePath, tint);
         if (!image) return;
         Platform::SetMenuItemImage(*item, image);
+        [image release];
+    }
+
+    void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath, uint32_t tint) override {
+        NSMenu* menu = GetMenuById(submenuId);
+        NSMenu* parent = [menu supermenu];
+        if (!parent || parent == m_MenuBar) return;
+        const NSInteger index = [parent indexOfItemWithSubmenu:menu];
+        if (index < 0) return;
+        NSImage* image = Platform::CreateMenuIconImage(imagePath, tint);
+        if (!image) return;
+        Platform::SetMenuItemImage([parent itemAtIndex:index], image);
         [image release];
     }
 

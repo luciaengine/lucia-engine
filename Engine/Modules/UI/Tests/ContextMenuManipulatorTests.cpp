@@ -242,13 +242,13 @@ class RecordingMenu final : public INativeContextMenu
             if (row.CommandId == commandId && !row.Separator && row.SubMenuId == 0)
                 row.Color = hexColor;
     }
-    void SetItemIcon(uint32_t commandId, const std::string& imagePath) override
+    void SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t) override
     {
         for (BuiltRow& row : Rows)
             if (row.CommandId == commandId && !row.Separator && row.SubMenuId == 0)
                 row.Icon = imagePath;
     }
-    void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath) override
+    void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath, uint32_t) override
     {
         for (BuiltRow& row : Rows)
             if (row.SubMenuId == submenuId)

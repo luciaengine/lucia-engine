@@ -50,6 +50,7 @@ class EditorPanelManager
         std::string iconClass;
         std::string iconPath;
         bool showOnTopToolbarByDefault = false;
+        std::string iconUrl;
     };
 
     /// Returns the live, sorted panel inventory used by editor panel launchers.

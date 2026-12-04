@@ -45,15 +45,12 @@ namespace
 // neither class or the URL names no registered source; the path is not checked
 // for a file, and a platform menu that cannot load it shows the row without an
 // icon, which beats a guessed one.
-std::string ResolvePanelMenuIconFile(const UIManager& ui, const std::string& iconClass)
+std::string ResolvePanelMenuIconUrl(const UIManager& ui, const std::string& iconClass)
 {
     std::string url = UIStyleQuery::ResolveClassBackgroundImageUrl(ui.GetStylesheets(), iconClass);
     if (url.empty())
         url = UIStyleQuery::ResolveClassBackgroundImageUrl(ui.GetStylesheets(), "menulist-icon");
-    if (url.empty())
-        return url;
-    const std::filesystem::path file = EngineCore::GetInstance().GetAssetManager().ResolveAssetPath(url);
-    return file.empty() ? std::string{} : file.string();
+    return url;
 }
 } // namespace
 
@@ -76,7 +73,11 @@ std::vector<EditorPanelManager::PanelMenuEntry> EditorPanelManager::GetPanelMenu
         entry.title = (panel && !panel->GetTitle().empty()) ? panel->GetTitle() : panelId;
         entry.iconClass = panel ? std::string(panel->GetTabIcon()) : std::string{};
         if (ui)
-            entry.iconPath = ResolvePanelMenuIconFile(*ui, entry.iconClass);
+        {
+            entry.iconUrl = ResolvePanelMenuIconUrl(*ui, entry.iconClass);
+            if (!entry.iconUrl.empty())
+                entry.iconPath = EngineCore::GetInstance().GetAssetManager().ResolveAssetPath(entry.iconUrl).string();
+        }
         Editor::EditorPanelDescriptor descriptor;
         if (Editor::EditorPanelRegistry::Get().TryGetPanel(panelId, descriptor))
             entry.showOnTopToolbarByDefault = descriptor.ShowOnTopToolbarByDefault;

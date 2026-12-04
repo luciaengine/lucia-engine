@@ -43,6 +43,17 @@ constexpr uint32_t kCmdAssetRename = 0x3015;
 constexpr uint32_t kCmdAssetOpenSettingsTags = 0x500F;
 constexpr uint32_t kCmdAssetAssignTagBase = 0x5010;
 constexpr uint32_t kCmdAssetAssignTagMaxCount = 64;
+uint32_t AssetFolderMenuTint(Platform::Window* window, bool smart)
+{
+    const auto preference = smart ? HashStringId("--ui_smartfolder_icon_tint")
+                                  : HashStringId("--ui_asset_icon_tint");
+    if (const auto tint = ResolveMenuThemeColor(preference, window))
+        return tint;
+    const auto defaultColor = smart ? HashStringId("--smart-folder-icon-default")
+                                    : HashStringId("--asset-folder-icon-default");
+    return ResolveMenuThemeColor(defaultColor, window);
+}
+
 constexpr uint32_t kCmdDirectoryNewFolder = 0x3004;
 constexpr uint32_t kCmdDirectoryNewSmartFolder = 0x300C;
 constexpr uint32_t kCmdDirectoryRefresh = 0x3005;
@@ -954,9 +965,9 @@ void EditorContextMenu::ShowDirectoryMenu(const std::filesystem::path& directory
     builder.AddItem("Create", 0, MenuItemFlag_None, -1000, EditorIcons::kPlus)
         .AddItem("Create/Import...", kCmdDirectoryImport, MenuItemFlag_None, -1100, EditorIcons::kFolderOpen)
         .AddItem("Create/---0", 0, MenuItemFlag_None, -1099)
-        .AddItem("Create/New Folder", kCmdDirectoryNewFolder, MenuItemFlag_None, -1098, EditorIcons::kPlus)
+        .AddItem("Create/New Folder", kCmdDirectoryNewFolder, MenuItemFlag_None, -1098)
         .AddItem("Create/---1", 0, MenuItemFlag_None, -1097)
-        .AddItem("Create/Smart Folder", kCmdDirectoryNewSmartFolder, MenuItemFlag_None, -1096, EditorIcons::kFolder)
+        .AddItem("Create/Smart Folder", kCmdDirectoryNewSmartFolder, MenuItemFlag_None, -1096)
         .AddItem("Create/---2", 0, MenuItemFlag_None, -1095)
         .AddItem("Create/Scene", kCmdDirectoryCreateScene, MenuItemFlag_None, -1094, EditorIcons::kScene)
         .AddItem("Create/---3", 0, MenuItemFlag_None, -1093)
@@ -1037,6 +1048,10 @@ void EditorContextMenu::ShowDirectoryMenu(const std::filesystem::path& directory
         AddDirectoryEditItems(builder);
 
     builder.Build(m_Menu.get());
+    m_Menu->SetItemIcon(kCmdDirectoryNewFolder, EditorIcons::kFolder,
+                         AssetFolderMenuTint(m_Window, false));
+    m_Menu->SetItemIcon(kCmdDirectoryNewSmartFolder, EditorIcons::kFolder,
+                         AssetFolderMenuTint(m_Window, true));
 
     m_Menu->Show(m_Window, static_cast<int>(x), static_cast<int>(y));
 }
@@ -1174,11 +1189,13 @@ void EditorContextMenu::ShowSmartFolderMenu(float x, float y,
     m_Menu->Clear();
 
     ContextMenuBuilder builder;
-    builder.AddItem("New Smart Folder", kCmdSmartFolderNew, MenuItemFlag_None, -100, EditorIcons::kPlus)
+    builder.AddItem("New Smart Folder", kCmdSmartFolderNew, MenuItemFlag_None, -100)
         .AddItem("---", 0)
         .AddItem("Delete", kCmdSmartFolderDelete, MenuItemFlag_None, 0, EditorIcons::kTrash);
 
     builder.Build(m_Menu.get());
+    m_Menu->SetItemIcon(kCmdSmartFolderNew, EditorIcons::kFolder,
+                         AssetFolderMenuTint(m_Window, true));
     m_Menu->Show(m_Window, static_cast<int>(x), static_cast<int>(y));
 }
 

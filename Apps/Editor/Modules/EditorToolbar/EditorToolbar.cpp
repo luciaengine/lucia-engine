@@ -177,7 +177,7 @@ void EditorToolbar::Uninstall()
     m_ShortcutBindingsSaved.Reset();
     m_Window = nullptr;
     m_RefreshPending = false;
-    m_NativeIconTint = 0;
+    m_MenuIconTint = 0;
     if (m_Toolbar)
     {
         m_Toolbar->Uninstall();
@@ -221,11 +221,10 @@ void EditorToolbar::Update(UIElement* root)
     // Consume both flags even when one already asks for the rebuild.
     const bool scriptDirty = Editor::ScriptMenuRegistry::Get().ConsumeToolbarDirty();
     const bool nativeDirty = Editor::EditorMenuRegistry::Get().ConsumeDirty();
-    const uint32_t nativeIconTint = m_Toolbar && m_Toolbar->GetPresentation() == ToolbarPresentation::NativeMenuBar
-        ? ResolveMenuIconTint(EditorIcons::kEye) : 0;
-    if (m_RefreshPending || scriptDirty || nativeDirty || nativeIconTint != m_NativeIconTint)
+    const uint32_t menuIconTint = m_Toolbar ? ResolveMenuIconTint(EditorIcons::kEye) : 0;
+    if (m_RefreshPending || scriptDirty || nativeDirty || menuIconTint != m_MenuIconTint)
     {
-        m_NativeIconTint = nativeIconTint;
+        m_MenuIconTint = menuIconTint;
         Refresh();
     }
     if (!m_TitleBar.Get() && root)
@@ -287,7 +286,7 @@ void EditorToolbar::Build(EditorApplication* app)
         return;
 
     const std::vector<EditorMenuPathItem> items = CollectContributedMenuItems();
-    EditorMenuBarBuilder builder(*m_Toolbar);
+    EditorMenuBarBuilder builder(*m_Toolbar, ResolveMenuIconTint);
     builder.Build(
         items, [this, app](uint32_t editMenu) { FillEditMenu(app, editMenu); },
         [this](uint32_t windowMenu) { return FillWindowMenu(windowMenu); });
@@ -304,6 +303,7 @@ void EditorToolbar::FillEditMenu(EditorApplication* app, uint32_t editMenu)
     AddItem(editMenu, undoTitle, kCmdEditUndo);
     SetItemIcon(kCmdEditUndo, EditorIcons::kUndo);
     AddItem(editMenu, redoTitle, kCmdEditRedo);
+    SetItemIcon(kCmdEditRedo, EditorIcons::kReset);
 }
 
 // Window: every editor panel, then the Layout submenu.
@@ -319,7 +319,7 @@ uint32_t EditorToolbar::FillWindowMenu(uint32_t windowMenu)
             const auto& entry = panelEntries[i];
             const uint32_t commandId = kWindowPanelCommandFirst + static_cast<uint32_t>(i);
             AddItem(windowMenu, entry.title, commandId);
-            SetItemIcon(commandId, entry.iconPath);
+            m_Toolbar->SetItemIcon(commandId, entry.iconPath, ResolveMenuIconTint(entry.iconUrl));
             m_WindowPanelCommands.emplace(commandId, entry.panelId);
         }
     }
@@ -329,6 +329,8 @@ uint32_t EditorToolbar::FillWindowMenu(uint32_t windowMenu)
     SetItemIcon(kCmdWindowToggleLuciaToolbar, EditorIcons::kEye);
 #endif
     const uint32_t layoutMenu = AddSubMenu(windowMenu, "Layout");
+    constexpr const char* kLayoutIcon = "editor:Icons/layout3split.svg";
+    m_Toolbar->SetSubMenuIcon(layoutMenu, kLayoutIcon, ResolveMenuIconTint(kLayoutIcon));
     AddItem(layoutMenu, "Reset Layout", kCmdWindowLayoutReset);
     SetItemIcon(kCmdWindowLayoutReset, EditorIcons::kReset);
     return layoutMenu;
@@ -353,7 +355,10 @@ std::vector<EditorMenuPathItem> EditorToolbar::CollectContributedMenuItems()
     for (const auto& item : nativeItems)
     {
         if (item.Path == "File/Exit" && m_Toolbar->SetApplicationQuitCommand(item.CommandId))
+        {
+            SetItemIcon(item.CommandId, EditorIcons::kClose);
             continue;
+        }
         std::string shortcut = item.ShortcutGroup.empty() || item.ShortcutName.empty()
                                    ? std::string()
                                    : Editor::CatalogShortcutLabel(item.ShortcutGroup.c_str(), item.ShortcutName.c_str());

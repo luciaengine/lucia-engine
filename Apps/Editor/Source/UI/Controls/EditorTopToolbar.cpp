@@ -4,6 +4,7 @@
 #include "Core/Engine.h"
 #include "EditorPanelManager.h"
 #include "Editor/Settings/AudioEnabledSettings.h"
+#include "Editor/Settings/InterfaceSettingsPage.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "EditorPanelIds.h"
 #include "EditorContextMenu/UIContextMenu.h"
@@ -255,6 +256,13 @@ bool EditorTopToolbar::LoadAssets()
 
 void EditorTopToolbar::OnPostLayout()
 {
+    constexpr const char* kColoredToolbarClass = "toolbar-colored-icons";
+    const bool colored = Editor::GetColoredToolbarIcons();
+    if (colored && !HasClass(kColoredToolbarClass))
+        AddClass(kColoredToolbarClass);
+    else if (!colored && HasClass(kColoredToolbarClass))
+        RemoveClass(kColoredToolbarClass);
+
     if (!m_AssetsLoaded && !m_AssetLoadFailed)
         ScheduleAssetLoad();
 }

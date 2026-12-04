@@ -4,6 +4,7 @@
 #include "EditorContextMenu/ContextMenuBackendPolicy.h"
 #include "EditorContextMenu/InterceptableContextMenu.h"
 #include "UI/UIManagerRef.h"
+#include "Types/StringId.h"
 #include <string>
 #include <vector>
 #include <memory>
@@ -17,6 +18,9 @@ namespace GameEngine
 
     /// Returns the active menu icon tint for the editor theme, or zero for Current.
     uint32_t ResolveMenuIconTint(std::string_view iconPath);
+
+    /// Reads a theme color from a registered editor window.
+    uint32_t ResolveMenuThemeColor(StringId token, Platform::Window* window = nullptr);
 
     class UIContextMenu : public INativeContextMenu
     {
@@ -45,8 +49,8 @@ namespace GameEngine
 
         void SetItemEnabled(uint32_t commandId, bool enabled) override;
         void SetItemChecked(uint32_t commandId, bool checked) override;
-        void SetItemIcon(uint32_t commandId, const std::string& imagePath) override;
-        void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath) override;
+        void SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t tintOverride = 0) override;
+        void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath, uint32_t tintOverride = 0) override;
         void SetItemShortcut(uint32_t commandId, const std::string& keyText) override;
         void SetItemTooltip(uint32_t commandId, const std::string& text) override;
 
@@ -67,6 +71,7 @@ namespace GameEngine
             bool staticEnabled = true;
             bool staticChecked = false;
             std::string iconPath;
+            uint32_t iconTintOverride = 0;
             std::string colorHex; // "#RRGGBB": trailing swatch (tag dots, current color of a picker row)
             std::string shortcut; // the key that runs the command, drawn at the row's trailing edge
             std::string tooltip;  // the text a pointer on the row shows, enabled or not

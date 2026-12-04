@@ -243,11 +243,11 @@ void InterceptableContextMenu::SetItemColor(uint32_t commandId, const std::strin
             item.ColorHex = hexColor;
 }
 
-void InterceptableContextMenu::SetItemIcon(uint32_t commandId, const std::string& imagePath)
+void InterceptableContextMenu::SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t tintOverride)
 {
     if (commandId == 0)
         return;
-    m_Inner->SetItemIcon(commandId, imagePath);
+    m_Inner->SetItemIcon(commandId, imagePath, tintOverride);
     for (ShadowItem& item : m_Items)
     {
         if (item.CommandId == commandId)
@@ -274,11 +274,11 @@ void InterceptableContextMenu::SetItemTooltip(uint32_t commandId, const std::str
 
 // Zero is AddSubMenu's failure return, and every leaf and separator carries SubMenuId
 // 0 — stamping it would put the icon on all of them.
-void InterceptableContextMenu::SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath)
+void InterceptableContextMenu::SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath, uint32_t tintOverride)
 {
     if (submenuId == 0)
         return;
-    m_Inner->SetSubMenuIcon(submenuId, imagePath);
+    m_Inner->SetSubMenuIcon(submenuId, imagePath, tintOverride);
     for (ShadowItem& item : m_Items)
     {
         if (item.SubMenuId == submenuId)

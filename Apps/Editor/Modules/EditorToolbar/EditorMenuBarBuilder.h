@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace GameEngine
 {
@@ -33,7 +34,9 @@ class EditorMenuBarBuilder
     /// The editor's own items of Window; the argument is the menu id, the result the Layout submenu id.
     using FillWindowMenu = FunctionRef<uint32_t(uint32_t)>;
 
-    explicit EditorMenuBarBuilder(INativeToolbar& toolbar);
+    using ResolveIconTint = uint32_t(*)(std::string_view);
+
+    explicit EditorMenuBarBuilder(INativeToolbar& toolbar, ResolveIconTint resolveIconTint = nullptr);
 
     /// Adds every menu and item. `items` are in display order within each menu.
     void Build(std::span<const EditorMenuPathItem> items, FillEditMenu fillEdit, FillWindowMenu fillWindow);
@@ -42,6 +45,7 @@ class EditorMenuBarBuilder
     void AddPathItem(const EditorMenuPathItem& item);
 
     INativeToolbar& m_Toolbar;
+    ResolveIconTint m_ResolveIconTint;
     // Menu ids by path prefix: "Tools", "Tools/Bake".
     FlatMap<std::string, uint32_t> m_MenuIds;
 };
