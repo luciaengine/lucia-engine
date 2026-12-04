@@ -261,10 +261,6 @@ void BuildPanel::BuildUI()
     RebuildHeader();
     ApplyColumnWidths();
 
-    /* Initial sort by Platform ascending so sort indicator matches order */
-    std::sort(m_Platforms.begin(), m_Platforms.end(), [](const BuildPlatformEntry& a, const BuildPlatformEntry& b) {
-        return a.Name.compare(b.Name) < 0;
-    });
     UpdateBuildHeaderSortIndicators();
 
     auto rowsContainer = std::make_unique<UIElement>();
@@ -568,12 +564,6 @@ void BuildPanel::RebuildRows()
         row->AddClass("build-panel-row");
         if (entry.Enabled)
             row->AddClass("build-panel-row-enabled");
-        // Bold the label of every platform an exporter is registered for
-        // (.build-panel-row-selected); the roster itself stays GetBuildPlatforms().
-        Editor::BuildExporterDescriptor exporter{};
-        if (Editor::BuildExporterRegistry::Get().TryFindForPlatform(entry.Name, exporter))
-            row->AddClass("build-panel-row-selected");
-
         row->Style()
             .Set(Style::MinHeight, StyleLength::Px(24.0f))
             .Set(Style::Height, StyleLength::Px(24.0f));
@@ -704,8 +694,9 @@ void BuildPanel::OnBuildHeaderClicked(int logicalCol)
     {
     case kBuildColumnPlatform:
         std::sort(m_Platforms.begin(), m_Platforms.end(), [asc](const BuildPlatformEntry& a, const BuildPlatformEntry& b) {
-            int c = a.Name.compare(b.Name);
-            return asc ? (c < 0) : (c > 0);
+            const auto first = GetBuildPlatformIndex(a.Name);
+            const auto second = GetBuildPlatformIndex(b.Name);
+            return asc ? first < second : first > second;
         });
         break;
     case kBuildColumnVersion:
@@ -988,20 +979,7 @@ BuildSettings BuildPanel::GatherBuildSettings()
 
     // Player config derived from project settings.
     GameConfig& cfg = settings.playerConfig;
-    // Game name: the "build.gameName" project setting, else the project folder name,
-    // else a default. Drives the bundle/exe name, bundle identifier, and game.config.
-    {
-        std::string gameName;
-        auto prefs = wsRoot.empty() ? Editor::OpenEditorPreferences() : Editor::OpenProjectSettings(wsRoot);
-        std::string err;
-        prefs.Load(&err);
-        prefs.TryGetString("build.gameName", gameName);
-        if (gameName.empty() && !wsRoot.empty())
-            gameName = wsRoot.filename().string();
-        if (gameName.empty())
-            gameName = "My Game";
-        cfg.gameName = gameName;
-    }
+    cfg.gameName = Editor::LoadBuildStringSetting(Editor::kBuildGameNamePrefKey, Editor::kDefaultBuildGameName);
     cfg.startupScene = settings.scenes.empty() ? "" : settings.scenes[0];
     cfg.renderPipeline = settings.renderPipelinePath;
     cfg.windowWidth = 1920;

@@ -877,14 +877,14 @@ void AppendBuildPageFields(SettingsCategoryDescriptor& build, const BuildSetting
 
     {
         SettingsFieldDescriptor name = MakeStoreStringField(
-            "Name", kBuildGameNamePrefKey, {},
+            "Name", kBuildGameNamePrefKey, kDefaultBuildGameName,
             "Name of the shipped game. Used for the executable/bundle name, the bundle "
-            "identifier, and game.config. Defaults to the project folder name.",
+            "identifier, and game.config. Defaults to Game.",
             "build game name executable bundle identifier gameconfig");
         name.SectionHeader = "Game name";
         name.SectionDescription =
             "Name of the shipped game. Used for the executable/bundle name, the bundle "
-            "identifier, and game.config. Defaults to the project folder name.";
+            "identifier, and game.config. Defaults to Game.";
         build.Fields.push_back(std::move(name));
     }
 

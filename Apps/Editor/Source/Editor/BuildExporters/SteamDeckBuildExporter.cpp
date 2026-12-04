@@ -6,6 +6,7 @@
 #include "Editor/Settings/SettingsStore.h"
 #include "Core/ApplicationPaths.h"
 #include "Engine/Build/BuildPipeline.h"
+#include "Engine/Build/BuildPlatforms.h"
 #include "Engine/Build/GameConfig.h"
 #include "Engine/Build/LinuxRuntimeTemplate.h"
 #include "Engine/Build/ShellUtil.h"
@@ -32,6 +33,12 @@ bool IsSteamDeckPlatform(std::string_view platformName)
 {
     const std::string platform = ToLowerAscii(platformName);
     return platform == "steam" || platform == "steam deck" || platform == "steamdeck";
+}
+
+bool IsSteamMachinePlatform(std::string_view platformName)
+{
+    return EqualsIgnoreCase(platformName, kSteamMachineBuildPlatformName) ||
+           EqualsIgnoreCase(platformName, "Steam Machine");
 }
 
 std::filesystem::path FindSteamDeckBuildScript(const std::filesystem::path& workspaceRoot)
@@ -353,10 +360,13 @@ bool ExecuteSteamDeckTemplateExport(const BuildSettings& settings,
     BuildSettings exportSettings = settings;
     exportSettings.prebuiltPlayerDirectory = templateDir;
     exportSettings.outputDirectory = hostDistDir / ".steamdeck-export-staging" / "steamdeck-player";
-    exportSettings.renderPipelinePath = ResolveBuildRenderPipelineForPlatform("Steam");
+    exportSettings.renderPipelinePath = ResolveBuildRenderPipelineForPlatform(settings.platformName);
     exportSettings.playerConfig.renderPipeline = exportSettings.renderPipelinePath;
-    exportSettings.playerConfig.windowWidth = 1280;
-    exportSettings.playerConfig.windowHeight = 800;
+    if (IsSteamDeckPlatform(settings.platformName))
+    {
+        exportSettings.playerConfig.windowWidth = 1280;
+        exportSettings.playerConfig.windowHeight = 800;
+    }
     if (!pipeline.Execute(exportSettings, std::move(progress)))
         return false;
 
@@ -550,13 +560,13 @@ bool RunMacHostedLinuxBuild(const BuildSettings& settings, BuildPipeline& pipeli
         hostDistDir = settings.projectRoot / hostDistDir;
     if (hostDistDir.empty())
     {
-        Logger::Log::Error("Build: No Steam Deck output directory");
-        progress(BuildProgress{BuildProgress::Stage::Failed, 0.0f, "No Steam Deck output directory."});
+        Logger::Log::Error("Build: No SteamOS output directory");
+        progress(BuildProgress{BuildProgress::Stage::Failed, 0.0f, "No SteamOS output directory."});
         return false;
     }
 
     progress(BuildProgress{BuildProgress::Stage::PreparingProject, 0.05f,
-                                  "Looking for Steam Deck export template..."});
+                                  "Looking for SteamOS export template..."});
     const auto templateDir = FindSteamDeckExportTemplate(settings, hostDistDir, pipeline);
     if (!templateDir.empty())
     {
@@ -564,9 +574,9 @@ bool RunMacHostedLinuxBuild(const BuildSettings& settings, BuildPipeline& pipeli
             progress);
         BuildProgress result{};
         if (ok)
-            result = BuildProgress{BuildProgress::Stage::Complete, 1.0f, "Steam Deck export complete"};
+            result = BuildProgress{BuildProgress::Stage::Complete, 1.0f, "SteamOS export complete"};
         else
-            result = BuildProgress{BuildProgress::Stage::Failed, 0.0f, "Steam Deck packaging failed; see the build log"};
+            result = BuildProgress{BuildProgress::Stage::Failed, 0.0f, "SteamOS packaging failed; see the build log"};
         progress(result);
         return ok;
     }
@@ -577,15 +587,15 @@ bool RunMacHostedLinuxBuild(const BuildSettings& settings, BuildPipeline& pipeli
         return false;
     }
 
-    Logger::Log::Info("Build: No Steam Deck export template found; falling back to Docker player build");
+    Logger::Log::Info("Build: No SteamOS export template found; falling back to Docker player build");
 
     // The Docker build compiles the engine, so it runs from an engine checkout.
     const auto script = FindSteamDeckBuildScript(settings.projectRoot);
     if (script.empty())
     {
-        Logger::Log::Error("Build: Steam Deck Docker build script not found");
+        Logger::Log::Error("Build: SteamOS Docker build script not found");
         progress(BuildProgress{BuildProgress::Stage::Failed, 0.0f,
-                               "No matching Steam Deck runtime is cached, and rebuilding it needs the engine "
+                               "No matching SteamOS runtime is cached, and rebuilding it needs the engine "
                                "checkout's Tools/Scripts/build-steamdeck-docker.sh."});
         return false;
     }
@@ -622,13 +632,13 @@ bool RunMacHostedLinuxBuild(const BuildSettings& settings, BuildPipeline& pipeli
     appendEnv("GE_STEAMDECK_CONTAINER_DIST_DIR", containerDistDir.generic_string());
     appendEnv("GE_STEAMDECK_ASSET_ROOT", assetRoot);
     appendEnv("GE_STEAMDECK_STARTUP_SCENE", startupScene);
-    appendEnv("GE_STEAMDECK_RENDER_PIPELINE", ResolveBuildRenderPipelineForPlatform("Steam"));
+    appendEnv("GE_STEAMDECK_RENDER_PIPELINE", ResolveBuildRenderPipelineForPlatform(settings.platformName));
     appendEnv("GE_STEAMDECK_GAME_NAME", settings.playerConfig.gameName);
     command += " " + ShellQuote(script.string()) + scriptArg + " 2>&1";
 
-    Logger::Log::Info("Build: macOS hosted Steam Deck build: {}", command);
+    Logger::Log::Info("Build: macOS hosted SteamOS build: {}", command);
     progress(BuildProgress{BuildProgress::Stage::CompilingPlayer, 0.10f,
-                                  "Starting Steam Deck build with Docker..."});
+                                  "Starting SteamOS build with Docker..."});
 
     std::string lastLine;
     const bool dockerOk = RunBuildShellCommand(
@@ -649,7 +659,7 @@ bool RunMacHostedLinuxBuild(const BuildSettings& settings, BuildPipeline& pipeli
         }
 
         std::ostringstream oss;
-        oss << "Steam Deck Docker build failed";
+        oss << "SteamOS Docker build failed";
         if (!lastLine.empty())
             oss << ": " << lastLine;
         Logger::Log::Error("Build: {}", oss.str());
@@ -667,9 +677,9 @@ bool RunMacHostedLinuxBuild(const BuildSettings& settings, BuildPipeline& pipeli
         progress);
     BuildProgress result{};
     if (ok)
-        result = BuildProgress{BuildProgress::Stage::Complete, 1.0f, "Steam Deck export complete"};
+        result = BuildProgress{BuildProgress::Stage::Complete, 1.0f, "SteamOS export complete"};
     else
-        result = BuildProgress{BuildProgress::Stage::Failed, 0.0f, "Steam Deck packaging failed; see the build log"};
+        result = BuildProgress{BuildProgress::Stage::Failed, 0.0f, "SteamOS packaging failed; see the build log"};
     progress(result);
     return ok;
 }
@@ -685,17 +695,22 @@ bool UseMacHostedLinuxBuild()
 
 // The macOS export writes the deployable package into a folder inside the
 // output directory; every other host builds the game into it directly.
-std::filesystem::path SteamDeckOutputDirectory(const BuildSettings& settings)
+std::filesystem::path SteamOSOutputDirectory(const BuildSettings& settings)
 {
     return UseMacHostedLinuxBuild() ? settings.outputDirectory / "steamdeck-player" : settings.outputDirectory;
+}
+
+bool RunSteamOSBuild(const BuildSettings& settings, BuildPipeline& pipeline,
+                          const BuildExporterDescriptor::ProgressCallback& progress)
+{
+    return UseMacHostedLinuxBuild() ? RunMacHostedLinuxBuild(settings, pipeline, progress)
+                                    : pipeline.Execute(settings, progress);
 }
 
 bool RunSteamDeckBuild(const BuildSettings& settings, BuildPipeline& pipeline,
                        const BuildExporterDescriptor::ProgressCallback& progress)
 {
-    const bool built = UseMacHostedLinuxBuild() ? RunMacHostedLinuxBuild(settings, pipeline, progress)
-                                                : pipeline.Execute(settings, progress);
-    if (!built || pipeline.IsCancelled())
+    if (!RunSteamOSBuild(settings, pipeline, progress) || pipeline.IsCancelled())
         return false;
     return InstallOnSteamDeckAfterBuild(settings, pipeline, progress);
 }
@@ -709,8 +724,16 @@ void RegisterSteamDeckBuildExporter()
     exporter.DisplayName = "Steam Deck build";
     exporter.HandlesPlatform = &IsSteamDeckPlatform;
     exporter.Run = &RunSteamDeckBuild;
-    exporter.OutputDirectory = &SteamDeckOutputDirectory;
+    exporter.OutputDirectory = &SteamOSOutputDirectory;
     BuildExporterRegistry::Get().Register(std::move(exporter));
+
+    BuildExporterDescriptor machine;
+    machine.ExporterId = "steamMachine";
+    machine.DisplayName = "Steam Machine build";
+    machine.HandlesPlatform = &IsSteamMachinePlatform;
+    machine.Run = &RunSteamOSBuild;
+    machine.OutputDirectory = &SteamOSOutputDirectory;
+    BuildExporterRegistry::Get().Register(std::move(machine));
 }
 
 } // namespace GameEngine::Editor

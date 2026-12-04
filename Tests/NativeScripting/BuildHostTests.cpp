@@ -26,15 +26,18 @@ TEST(BuildHostTests, EachHostCompilesOnlyItsNativeTargets)
     EXPECT_TRUE(BuildHostCompilesTarget(BuildHost::Windows, "Windows"));
     EXPECT_FALSE(BuildHostCompilesTarget(BuildHost::Windows, "Linux"));
     EXPECT_FALSE(BuildHostCompilesTarget(BuildHost::Windows, "Steam"));
+    EXPECT_FALSE(BuildHostCompilesTarget(BuildHost::Windows, "SteamMachine"));
     EXPECT_FALSE(BuildHostCompilesTarget(BuildHost::Windows, "Mac"));
 
     EXPECT_TRUE(BuildHostCompilesTarget(BuildHost::Mac, "Mac"));
     EXPECT_FALSE(BuildHostCompilesTarget(BuildHost::Mac, "Windows"));
     EXPECT_FALSE(BuildHostCompilesTarget(BuildHost::Mac, "Linux"));
     EXPECT_FALSE(BuildHostCompilesTarget(BuildHost::Mac, "Steam"));
+    EXPECT_FALSE(BuildHostCompilesTarget(BuildHost::Mac, "SteamMachine"));
 
     EXPECT_TRUE(BuildHostCompilesTarget(BuildHost::Linux, "Linux"));
     EXPECT_TRUE(BuildHostCompilesTarget(BuildHost::Linux, "Steam"));
+    EXPECT_TRUE(BuildHostCompilesTarget(BuildHost::Linux, "SteamMachine"));
     EXPECT_FALSE(BuildHostCompilesTarget(BuildHost::Linux, "Windows"));
     EXPECT_FALSE(BuildHostCompilesTarget(BuildHost::Linux, "Mac"));
 }

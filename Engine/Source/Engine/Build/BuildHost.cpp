@@ -1,5 +1,7 @@
 #include "Engine/Build/BuildHost.h"
 
+#include "Engine/Build/BuildPlatforms.h"
+
 namespace GameEngine {
 
 BuildHost CurrentBuildHost()
@@ -22,7 +24,7 @@ bool BuildHostCompilesTarget(BuildHost host, std::string_view platformName)
     case BuildHost::Mac:
         return platformName == "Mac";
     case BuildHost::Linux:
-        return platformName == "Linux" || platformName == "Steam";
+        return platformName == "Linux" || platformName == "Steam" || platformName == kSteamMachineBuildPlatformName;
     }
     return false;
 }

@@ -17,6 +17,7 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "EditorChangeNotifications.h"
+#include "Core/ApplicationPaths.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "MarkupECS/MarkupService.h"
 #include "Mathematics/HalfFloat.h"
@@ -38,6 +39,8 @@
 #include "TestEnvVar.h"
 #include "TestTempDir.h"
 #include "Types/Color.h"
+#include "UI/Parsers/CSSParser.h"
+#include "UI/UIManager.h"
 
 #include <gtest/gtest.h>
 
@@ -50,6 +53,8 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -347,6 +352,47 @@ TEST_F(MarkupSceneViewTest, NothingDrawsInPlayMode)
     std::vector<MarkupLabelOverlay::Placement> labels;
     MarkupLabelOverlay::Collect(m_World, *m_Bridge, {}, ViewFrom(Vector3(0.0f, 0.0f, 0.0f)), labels);
     EXPECT_TRUE(labels.empty());
+}
+
+TEST(MarkupLabelLayout, OverlayUsesTheViewportOrigin)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    UIManager ui(device.get());
+    ui.SetLayoutSizeOverride(600, 400);
+    const auto assets = ApplicationPaths::GetInstallAssetsRoot();
+    for (const char* path : {"UI/controls/ViewOverlay/ViewOverlayLayer.css",
+                             "UI/controls/Markups/MarkupLabelOverlay.css"})
+    {
+        std::ifstream file(assets / path, std::ios::binary);
+        ASSERT_TRUE(file) << path;
+        const std::string css{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        auto sheet = std::make_shared<Stylesheet>();
+        ASSERT_TRUE(UIParsing::CSSParser::ParseStylesFromString(css, *sheet)) << path;
+        ui.AddStylesheet(std::move(sheet));
+    }
+
+    auto viewport = std::make_unique<UIElement>();
+    auto* viewportElement = viewport.get();
+    auto layer = std::make_unique<UIElement>();
+    auto* layerElement = layer.get();
+    layerElement->AddClass("view-overlay-layer");
+    viewportElement->AddChild(std::move(layer));
+    ui.SetRoot(std::move(viewport));
+
+    MarkupLabelOverlay overlay;
+    overlay.Present(Editor::ViewOverlayView::Scene, *layerElement, []() -> SceneViewController* {
+        return nullptr;
+    });
+    ASSERT_EQ(layerElement->GetChildren().size(), 1u);
+    const auto* container = layerElement->GetChildren().front().get();
+    ui.Update(1.0f / 60.0f, true);
+
+    ASSERT_FLOAT_EQ(viewportElement->GetLayoutWidth(), 600.0f);
+    EXPECT_FLOAT_EQ(container->GetLayoutX(), viewportElement->GetLayoutX());
+    EXPECT_FLOAT_EQ(container->GetLayoutY(), viewportElement->GetLayoutY());
 }
 
 // A label shows while the volume's bounding sphere spans kMinAngularRadius from the camera.
