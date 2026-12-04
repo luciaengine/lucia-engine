@@ -159,6 +159,31 @@ def defer_script_compiler(boot):
     return boot[:start] + json.dumps(config, indent=2) + boot[end:]
 
 
+def configure_webkit_asyncify(source):
+    # A suspension can start in a contended allocator wait. Reserve the stack
+    # before editor startup so that suspending that wait never calls malloc.
+    source = replace_once(source, "    var ptr = _malloc(12 + Asyncify.StackSize);",
+                          "    var ptr = Asyncify.webKitStack || _malloc(12 + Asyncify.StackSize);")
+    source = replace_once(source, "      _free(Asyncify.currData);",
+                          "      if (Asyncify.currData !== Asyncify.webKitStack) _free(Asyncify.currData);")
+    source = replace_once(source, "var getCFunc = ident => {", """if (!ENVIRONMENT_IS_PTHREAD && globalThis.navigator?.vendor === 'Apple Computer, Inc.') {
+  globalThis.geReserveWebKitStack = () => {
+    Asyncify.webKitStack = _malloc(12 + Asyncify.StackSize);
+    if (!Asyncify.webKitStack) throw new Error('Could not allocate the Web Editor startup stack.');
+  };
+}
+var getCFunc = ident => {""")
+    # Keep the audio callback out of the suspended editor's WASM stack.
+    processor = "\n    device.scriptNode.onaudioprocess = function(e) {\n"
+    return replace_once(source, processor, processor + """      if (Asyncify.webKitStack &&
+          (Asyncify.state !== 0 || Asyncify.currData || Asyncify.exportCallStack.length)) {
+        for (let channel = 0; channel < e.outputBuffer.numberOfChannels; ++channel)
+          e.outputBuffer.getChannelData(channel).fill(0);
+        return;
+      }
+""")
+
+
 def patch_glue(framework, archive):
     loader = framework / "dotnet.js"
     boot = loader.read_text()
@@ -257,7 +282,7 @@ def patch_glue(framework, archive):
     patched = replace_once(patched, "      _emscripten_proxy_execute_queue(queue);", """
       if (Asyncify.state === 0 && !Asyncify.currData && !Asyncify.exportCallStack.length)
         _emscripten_proxy_execute_queue(queue);""".lstrip("\n"))
-    patched = use_native_opfs_callbacks(patched)
+    patched = configure_webkit_asyncify(use_native_opfs_callbacks(patched))
     native.write_text(patched)
 
     # Some SDK versions attach a digest to the native JS resource.

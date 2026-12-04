@@ -26,13 +26,22 @@
 #include <emscripten/emscripten.h>
 #include <emscripten/html5.h>
 #include <emscripten/stack.h>
+#if defined(GE_WEB_MANAGED_EDITOR)
+#include <emscripten/atomic.h>
+#include <emscripten/proxying.h>
+#include <emscripten/threading.h>
+#endif
 #include <malloc.h>
 
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <sys/stat.h>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <string>
 
 namespace
@@ -77,7 +86,7 @@ std::string QueryParameter(const char* name)
 /// alone unless `?replant=1` / `GE_REPLANT=1` explicitly requests a wipe.
 /// A seed revision is not permission to discard an edited project. Other
 /// `/project/*` trees that were not in `/SeedProject` are never touched.
-void PlantSeedProject()
+void PlantSeedProject(bool forceReplant)
 {
     std::error_code probe;
     if (!std::filesystem::is_directory(kSeedProjectSource, probe))
@@ -85,10 +94,6 @@ void PlantSeedProject()
         std::printf("WEBEDITOR: no seed project preloaded at %s\n", kSeedProjectSource);
         return;
     }
-
-    const char* replantEnv = std::getenv("GE_REPLANT");
-    const bool forceReplant =
-        QueryParameter("replant") == "1" || (replantEnv != nullptr && std::string(replantEnv) == "1");
 
     std::error_code walk;
     for (const auto& seed : std::filesystem::directory_iterator(kSeedProjectSource, walk))
@@ -269,21 +274,192 @@ void MakePreloadedTreeWritable(const char* root)
     }
 }
 
+bool ShouldReplantSeed()
+{
+    const char* replantEnv = std::getenv("GE_REPLANT");
+    return QueryParameter("replant") == "1" ||
+           (replantEnv != nullptr && std::string(replantEnv) == "1");
+}
+
+void PrepareEditorStorage(bool forceReplant)
+{
+    // Before a project can be resolved, the projects tree has to be durable.
+    //
+    // This is the only OPFS mount, and everything that has to survive a reload
+    // lives inside it: ApplicationPaths::GetUserData/CacheDirectory() resolve to
+    // /project/.user-data and /project/.cache, hidden subtrees of this mount,
+    // because a second OPFS mount would alias this one instead of sitting
+    // beside it. Those roots are created on first use and only once the mount
+    // is up -- creating them any earlier plants a MEMFS directory at the mount
+    // point and poisons the mount itself.
+    //
+    // Keep these low-level mount diagnostics on stdout as well.
+    const bool projectsMounted = GameEngine::Platform::Web::MountPersistentStorage(kProjectsMount);
+    std::printf("WEBEDITOR: projects mount %s at %s\n", projectsMounted ? "ok" : "REFUSED",
+                kProjectsMount);
+
+    // The preloaded bundle trees stay read-only without this: asset downloads
+    // (Assets/Polyhaven) and every cook-cache write under /.Cache fail with
+    // EACCES otherwise.
+    MakePreloadedTreeWritable("/Assets");
+    MakePreloadedTreeWritable("/.Cache");
+    PlantSeedProject(forceReplant);
+    std::printf("WEBEDITOR: storage ready\n");
+
+}
+
+#if defined(GE_WEB_MANAGED_EDITOR)
+std::future<void> s_WebKitStorage;
+bool s_UsesWebKit = false;
+bool s_EditorCanSuspend = false;
+
+class ScopedBrowserWaits
+{
+public:
+    ScopedBrowserWaits() { s_EditorCanSuspend = s_UsesWebKit; }
+    ~ScopedBrowserWaits() { s_EditorCanSuspend = false; }
+
+    ScopedBrowserWaits(const ScopedBrowserWaits&) = delete;
+    ScopedBrowserWaits& operator=(const ScopedBrowserWaits&) = delete;
+};
+
+bool IsWebKitBrowserThread()
+{
+    return emscripten_is_main_browser_thread() && s_UsesWebKit;
+}
+#endif
+
 } // namespace
 
 #if defined(GE_WEB_MANAGED_EDITOR)
+extern "C" int __real_emscripten_futex_wait(volatile void* address, uint32_t expected, double timeout);
+
+extern "C" int __wrap_emscripten_futex_wait(volatile void* address, uint32_t expected, double timeout)
+{
+    if (!IsWebKitBrowserThread() || !s_EditorCanSuspend || timeout <= 0 ||
+        (reinterpret_cast<uintptr_t>(address) & (alignof(uint32_t) - 1)) != 0 ||
+        EM_ASM_INT({ return Asyncify.state === Asyncify.State.Unwinding; }))
+    {
+        return __real_emscripten_futex_wait(address, expected, timeout);
+    }
+
+    // A native wait must yield so WebKit can deliver asynchronous worker operations.
+    constexpr double kMaximumWaitSliceMilliseconds = 20;
+    const double deadline = emscripten_get_now() + timeout;
+    for (;;)
+    {
+        const double remaining = deadline - emscripten_get_now();
+        if (remaining <= 0)
+            return -ETIMEDOUT;
+
+        switch (emscripten_atomic_wait_suspending(
+            address, expected, std::min(remaining, kMaximumWaitSliceMilliseconds)))
+        {
+        case ATOMICS_WAIT_OK: return 0;
+        case ATOMICS_WAIT_NOT_EQUAL: return -EWOULDBLOCK;
+        default: break;
+        }
+    }
+}
+
+extern "C" bool __real_emscripten_proxy_sync_with_ctx(
+    em_proxying_queue* queue, pthread_t target, void (*work)(em_proxying_ctx*, void*), void* argument);
+
+extern "C" bool __wrap_emscripten_proxy_sync_with_ctx(
+    em_proxying_queue* queue, pthread_t target, void (*work)(em_proxying_ctx*, void*), void* argument)
+{
+    if (!IsWebKitBrowserThread())
+    {
+        return __real_emscripten_proxy_sync_with_ctx(queue, target, work, argument);
+    }
+
+    struct PendingProxy
+    {
+        void (*Work)(em_proxying_ctx*, void*);
+        void* Argument;
+        bool Finished = false;
+        bool Succeeded = false;
+    } pending{work, argument};
+    if (!emscripten_proxy_callback_with_ctx(
+            queue, target,
+            [](em_proxying_ctx* context, void* state) {
+                auto& proxy = *static_cast<PendingProxy*>(state);
+                proxy.Work(context, proxy.Argument);
+            },
+            [](void* state) {
+                auto& proxy = *static_cast<PendingProxy*>(state);
+                proxy.Succeeded = true;
+                proxy.Finished = true;
+            },
+            [](void* state) {
+                static_cast<PendingProxy*>(state)->Finished = true;
+            }, &pending))
+    {
+        return false;
+    }
+
+    // WebKit can complete worker storage promises only while the UI thread yields.
+    while (!pending.Finished)
+    {
+        emscripten_sleep(0);
+        emscripten_proxy_execute_queue(queue);
+    }
+    return pending.Succeeded;
+}
+
+extern "C" bool __real_emscripten_proxy_sync(
+    em_proxying_queue* queue, pthread_t target, void (*work)(void*), void* argument);
+
+extern "C" bool __wrap_emscripten_proxy_sync(
+    em_proxying_queue* queue, pthread_t target, void (*work)(void*), void* argument)
+{
+    if (!IsWebKitBrowserThread())
+    {
+        return __real_emscripten_proxy_sync(queue, target, work, argument);
+    }
+
+    struct PendingWork
+    {
+        void (*Work)(void*);
+        void* Argument;
+    } pending{work, argument};
+    return __wrap_emscripten_proxy_sync_with_ctx(
+        queue, target,
+        [](em_proxying_ctx* context, void* state) {
+            const auto& job = *static_cast<PendingWork*>(state);
+            job.Work(job.Argument);
+            emscripten_proxy_finish(context);
+        }, &pending);
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE void GePrepareEditorStorage()
 {
-    GameEngine::Platform::Web::PreparePersistentStorage(GameEngine::Platform::Web::kProjectsMount);
+    s_UsesWebKit = EM_ASM_INT({ return navigator.vendor === "Apple Computer, Inc."; });
+    if (s_UsesWebKit)
+    {
+        if (!s_WebKitStorage.valid())
+        {
+            GameEngine::Platform::Web::ImportEnvironmentFromUrl();
+            s_WebKitStorage = std::async(std::launch::async, PrepareEditorStorage, ShouldReplantSeed());
+        }
+        return;
+    }
+    GameEngine::Platform::Web::PreparePersistentStorage(kProjectsMount);
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE bool GeEditorStoragePrepared()
 {
+    if (s_UsesWebKit)
+    {
+        return s_WebKitStorage.valid() &&
+               s_WebKitStorage.wait_for(std::chrono::seconds::zero()) == std::future_status::ready;
+    }
     return GameEngine::Platform::Web::IsPersistentStoragePrepared();
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE bool GeTickEditor()
 {
+    const ScopedBrowserWaits waits;
     return TickFrame();
 }
 
@@ -307,28 +483,12 @@ int main()
 #endif
     Logger::Log::Initialize(logConfig);
 
-    // Before a project can be resolved, the projects tree has to be durable.
-    //
-    // This is the only OPFS mount, and everything that has to survive a reload
-    // lives inside it: ApplicationPaths::GetUserData/CacheDirectory() resolve to
-    // /project/.user-data and /project/.cache, hidden subtrees of this mount,
-    // because a second OPFS mount would alias this one instead of sitting
-    // beside it. Those roots are created on first use and only once the mount
-    // is up -- creating them any earlier plants a MEMFS directory at the mount
-    // point and poisons the mount itself.
-    //
-    // Keep these low-level mount diagnostics on stdout as well.
-    const bool projectsMounted = GameEngine::Platform::Web::MountPersistentStorage(kProjectsMount);
-    std::printf("WEBEDITOR: projects mount %s at %s\n", projectsMounted ? "ok" : "REFUSED",
-                kProjectsMount);
-
-    // The preloaded bundle trees stay read-only without this: asset downloads
-    // (Assets/Polyhaven) and every cook-cache write under /.Cache fail with
-    // EACCES otherwise.
-    MakePreloadedTreeWritable("/Assets");
-    MakePreloadedTreeWritable("/.Cache");
-    PlantSeedProject();
-    std::printf("WEBEDITOR: storage ready\n");
+#if defined(GE_WEB_MANAGED_EDITOR)
+    if (s_UsesWebKit)
+        s_WebKitStorage.get();
+    else
+#endif
+        PrepareEditorStorage(ShouldReplantSeed());
 
     GameEngine::ApplicationConfig config;
     config.Name = "Lucia Engine";
@@ -384,6 +544,9 @@ int main()
     static GameEngine::EditorApplication app(config);
     g_App = &app;
 
+#if defined(GE_WEB_MANAGED_EDITOR)
+    const ScopedBrowserWaits waits;
+#endif
     if (!app.Initialize())
     {
         Logger::Log::Error("WebEditor: EditorApplication::Initialize failed");
