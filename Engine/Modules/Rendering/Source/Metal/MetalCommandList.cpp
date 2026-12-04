@@ -1222,28 +1222,16 @@ void MetalCommandList::FillBuffer(BufferHandle dst, size_t offset, size_t size, 
     {
         return;
     }
-    // MTLBlitCommandEncoder fills bytes; the engine contract fills u32s. Use
-    // the blit fast path when the value byte-replicates, else a tiny compute
-    // kernel writes the words.
-    const uint8_t b0 = static_cast<uint8_t>(value & 0xFF);
-    const bool byteReplicable = ((value >> 8) & 0xFF) == b0 && ((value >> 16) & 0xFF) == b0 && ((value >> 24) & 0xFF) == b0;
-    if (byteReplicable)
-    {
-        MTL::BlitCommandEncoder* enc = EnsureBlitEncoder();
-        if (enc != nullptr)
-        {
-            InvalidateIndirectCountTranslationIfWritten(dstBuf);
-            enc->fillBuffer(dstBuf->buffer, NS::Range(offset, size), b0);
-        }
-        return;
-    }
-
+    // The engine contract fills u32s; a tiny compute kernel writes the words on
+    // the compute encoder, the encoder the frame's compute work shares. A blit
+    // encoder here would switch encoder type mid-frame for every fill.
     MTL::ComputePipelineState* fill = m_Device.GetFillBufferPipeline();
     MTL::ComputeCommandEncoder* enc = EnsureComputeEncoder();
     if (fill == nullptr || enc == nullptr)
     {
         return;
     }
+    InvalidateIndirectCountTranslationIfWritten(dstBuf);
     struct
     {
         uint32_t value;
@@ -1255,9 +1243,12 @@ void MetalCommandList::FillBuffer(BufferHandle dst, size_t offset, size_t size, 
     const NS::UInteger groupSize = 64;
     const NS::UInteger groups = (params.count + groupSize - 1) / groupSize;
     enc->dispatchThreadgroups(MTL::Size(groups, 1, 1), MTL::Size(groupSize, 1, 1));
-    // The encoder state no longer matches the bound engine pipeline; force
-    // re-binding on the next compute use.
-    EndActiveEncoders();
+    // The fill bound the destination buffer at slot 0 and its parameters at
+    // slot 1 outside the descriptor-set path. Teach the per-encoder tracker
+    // what those slots now hold so the next bound table re-binds when it must;
+    // the encoder stays open for the following compute work.
+    m_EncoderBoundSets[0] = {dstBuf->buffer, offset};
+    m_EncoderBoundSets[1] = {};
 }
 
 void MetalCommandList::CopyTextureToBuffer(TextureHandle srcTexture, BufferHandle dstBuffer, uint32_t width,
