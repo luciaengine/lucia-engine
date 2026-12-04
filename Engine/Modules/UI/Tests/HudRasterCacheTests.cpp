@@ -133,7 +133,7 @@ class HudFrameLoop
         const RenderGraph::RGGraph& graph = frame.Graph();
         result.UiPass = RGQuery::CountDeclared(graph, RGQuery::Exact{"UI Overlay"}) > 0;
         result.PartialPass = RGQuery::CountDeclared(graph, RGQuery::Exact{"UI Overlay partial"}) > 0;
-        result.CompositePass = RGQuery::CountDeclared(graph, RGQuery::Exact{"UI HUD raster composite"}) > 0;
+        result.CompositePass = RGQuery::CountDeclared(graph, RGQuery::Exact{"UI Overlay raster composite"}) > 0;
 
         frame.Execute();
         m_Device->WaitForIdle();
