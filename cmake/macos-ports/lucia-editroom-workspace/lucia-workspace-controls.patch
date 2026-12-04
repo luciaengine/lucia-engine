@@ -1,0 +1,2181 @@
+diff --git a/Editroom/App/EditroomApp.swift b/Editroom/App/EditroomApp.swift
+index 23ea8ca..25184e7 100644
+--- a/Editroom/App/EditroomApp.swift
++++ b/Editroom/App/EditroomApp.swift
+@@ -26,14 +26,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
+     /// After that macOS remembers whatever size the person leaves it at.
+     private func fillScreenOnFirstLaunch() {
+         let key = "filledScreenOnFirstLaunch"
+-        guard !UserDefaults.standard.bool(forKey: key) else { return }
++        guard !editroomDefaults.bool(forKey: key) else { return }
+         var token: NSObjectProtocol?
+         let fill: (NSWindow) -> Void = { window in
+-            guard !UserDefaults.standard.bool(forKey: key),
++            guard !editroomDefaults.bool(forKey: key),
+                   window.identifier?.rawValue.hasPrefix("main") == true,
+                   let screen = window.screen ?? NSScreen.main else { return }
+             window.setFrame(screen.visibleFrame, display: true, animate: false)
+-            UserDefaults.standard.set(true, forKey: key)
++            editroomDefaults.set(true, forKey: key)
+             if let token { NotificationCenter.default.removeObserver(token) }
+         }
+         token = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeMainNotification, object: nil, queue: .main) { note in
+@@ -217,7 +217,7 @@ struct EditroomApp: App {
+     /// The app used to be called Cut and Play. Its settings and its Application Support folder
+     /// (recovery file, converted and reversed media) move over once, the first time Editroom runs.
+     private static func carryOverFromCutAndPlay() {
+-        let defaults = UserDefaults.standard
++        let defaults = editroomDefaults
+         if let id = Bundle.main.bundleIdentifier,
+            defaults.persistentDomain(forName: id)?.isEmpty ?? true,
+            let old = defaults.persistentDomain(forName: "com.wonderassembly.CutAndPlay"), !old.isEmpty {
+@@ -247,111 +247,24 @@ struct EditroomApp: App {
+                 Button("Check for Updates…") { Updates.shared.check() }
+             }
+             CommandGroup(replacing: .newItem) {
+-                Button("New") { model.newProject() }.keyboardShortcut(keys.menu(.new))
+-                Button("Open…") { model.openProject() }.keyboardShortcut(keys.menu(.open))
+-                Menu("Open Recent") {
+-                    ForEach(model.recentProjects, id: \.self) { url in
+-                        Button(url.deletingPathExtension().lastPathComponent) { model.openRecent(url) }
+-                    }
+-                    if !model.recentProjects.isEmpty { Divider() }
+-                    Button("Clear Menu") { model.clearRecents() }
+-                        .disabled(model.recentProjects.isEmpty)
+-                }
+-                Divider()
+-                Button("Save") { model.save() }.keyboardShortcut(keys.menu(.save))
+-                Button("Save As…") { model.saveAs() }.keyboardShortcut(keys.menu(.saveAs))
+-                Divider()
+-                Button("Import Media…") { model.showImportPanel() }.keyboardShortcut(keys.menu(.importMedia))
+-                Button("Export…") { model.showExport = true }.keyboardShortcut(keys.menu(.export))
+-                Divider()
+-                // Always on: with Settings in front it closes Settings.
+-                Button("Close") { workspace.closeActive() }.keyboardShortcut(keys.menu(.closeTab))
++                commandItems.file
+             }
+             CommandGroup(replacing: .undoRedo) {
+-                Button("Undo") { model.undo() }.keyboardShortcut(keys.menu(.undo))
+-                Button("Redo") { model.redo() }.keyboardShortcut(keys.menu(.redo))
++                commandItems.edit
+             }
+             CommandMenu("Clip") {
+-                Button("Split at Playhead") { model.splitAtPlayhead() }.keyboardShortcut(keys.menu(.split))
+-                Button("Add Dissolve") { model.addTransitionAtPlayhead() }.keyboardShortcut(keys.menu(.addDissolve))
+-                    .disabled(!model.canAddDissolve)
+-                Button("Even Out Audio Levels") { model.evenOutLevels() }
+-                Button("Detach Audio") { model.detachAudio() }.keyboardShortcut(keys.menu(.detachAudio))
+-                    .disabled(!model.selectionIsLinked)
+-                Button("Duplicate") { model.duplicateSelection() }.keyboardShortcut(keys.menu(.duplicate))
+-                    .disabled(!model.canDuplicate)
+-                Button("Freeze Frame") { model.freezeFrame() }.keyboardShortcut(keys.menu(.freezeFrame))
+-                    .disabled(!model.canFreezeFrame)
+-                Button("Reverse") { model.reverseSelection() }.keyboardShortcut(keys.menu(.reverse))
+-                    .disabled(!model.canReverse)
+-                Divider()
+-                Button("Copy Properties") { model.copyProperties() }
+-                    .keyboardShortcut(keys.menu(.copyProperties))
+-                    .disabled(!model.canCopyProperties)
+-                Button("Paste Properties") { model.pasteProperties() }
+-                    .keyboardShortcut(keys.menu(.pasteProperties))
+-                    .disabled(!model.canPasteProperties)
+-                Button("Copy Grade") { model.copyGrade() }
+-                    .keyboardShortcut(keys.menu(.copyGrade))
+-                    .disabled(!model.canCopyGrade)
+-                Button("Paste Grade") { model.pasteGrade() }
+-                    .keyboardShortcut(keys.menu(.pasteGrade))
+-                    .disabled(!model.canPasteGrade)
+-                Divider()
+-                Button("Match Sequence to Clip") { if let a = model.matchableAsset { model.matchSequence(to: a) } }
+-                    .disabled(model.matchableAsset.map { model.sequenceMatches($0) } ?? true)
+-                Button("Reveal in Media") { model.revealInMedia() }.keyboardShortcut(keys.menu(.revealInMedia))
+-                    .disabled(model.revealableAsset == nil)
+-                Divider()
+-                Button("Delete") { model.deleteSelected() }.keyboardShortcut(keys.menu(.delete))
+-                    .disabled(!model.canDeleteSelected)
+-                Button("Ripple Delete") { model.deleteSelected(ripple: true) }.keyboardShortcut(keys.menu(.rippleDelete))
+-                    .disabled(!model.canDeleteSelected)
+-                Button("Ripple Trim Start to Playhead") { model.rippleTrim(head: true) }.keyboardShortcut(keys.menu(.rippleTrimStart))
+-                    .disabled(!model.canRippleTrim)
+-                Button("Ripple Trim End to Playhead") { model.rippleTrim(head: false) }.keyboardShortcut(keys.menu(.rippleTrimEnd))
+-                    .disabled(!model.canRippleTrim)
+-                Button("Close All Gaps") { model.closeAllGaps() }
+-                Divider()
+-                Button("Add Text") { model.addAtPlayhead(.text) }.keyboardShortcut(keys.menu(.addText))
+-                Button("Add Solid") { model.addAtPlayhead(.solid) }
+-                Button(model.captionsMenuTitle) { model.captionsFromMenu() }
+-                    .disabled(!model.canCaption)
+-                Divider()
+-                Button("Add Video Track") { model.addTrack(.video) }
+-                Button("Add Audio Track") { model.addTrack(.audio) }
++                commandItems.clip
+             }
+             // Plain-key shortcuts (M, I, O, ⇧X) are run by the editor window first (KeyCommands), and
+             // typed as text in a text field.
+             CommandMenu("Mark") {
+-                Button("Add Marker") { model.addMarker() }.keyboardShortcut(keys.menu(.addMarker))
+-                Button("Clear All Markers") { model.clearMarkers() }
+-                    .disabled((model.project.markers ?? []).isEmpty)
+-                Divider()
+-                Button("Set In") { model.setInPoint() }.keyboardShortcut(keys.menu(.setIn))
+-                Button("Set Out") { model.setOutPoint() }.keyboardShortcut(keys.menu(.setOut))
+-                Button("Clear In and Out") { model.clearRange() }.keyboardShortcut(keys.menu(.clearInOut))
+-                    .disabled(model.project.inPoint == nil && model.project.outPoint == nil)
++                commandItems.mark
+             }
+             CommandGroup(after: .toolbar) {
+-                Button("Zoom In") { model.zoom(by: 1.4) }.keyboardShortcut(keys.menu(.zoomIn))
+-                Button("Zoom Out") { model.zoom(by: 1 / 1.4) }.keyboardShortcut(keys.menu(.zoomOut))
+-                Button("Zoom to Fit") { model.zoomToFit() }.keyboardShortcut(keys.menu(.zoomToFit))
+-                Divider()
+-                // The timeline toolbar's toggles, in the same order, ticked when on. Typing in a text
+-                // field keeps these single keys (see KeyCommands); macOS puts Enter Full Screen after
+-                // them, and MenuCleanup keeps a line above it.
+-                Toggle("Filmstrips", isOn: bind(\.thumbnails))
+-                Toggle("Snapping", isOn: bind(\.snapping)).keyboardShortcut(keys.menu(.snapping))
+-                Toggle("Sticky Edges", isOn: bind(\.sticky)).keyboardShortcut(keys.menu(.sticky))
+-                Toggle("Skimming", isOn: bind(\.skimming)).keyboardShortcut(keys.menu(.skimming))
+-                Toggle("Audio Scrubbing", isOn: bind(\.audioScrub)).keyboardShortcut(keys.menu(.audioScrubbing))
++                commandItems.view
+             }
+             CommandGroup(before: .windowArrangement) {
+-                Button("Show Previous Tab") { workspace.selectPrevious() }.keyboardShortcut(keys.menu(.previousTab))
+-                    .disabled(workspace.tabs.count < 2)
+-                Button("Show Next Tab") { workspace.selectNext() }.keyboardShortcut(keys.menu(.nextTab))
+-                    .disabled(workspace.tabs.count < 2)
++                commandItems.tabs
+                 Divider()
+             }
+         }
+@@ -360,8 +273,7 @@ struct EditroomApp: App {
+         }
+     }
+ 
+-    private func bind(_ key: ReferenceWritableKeyPath<EditorModel, Bool>) -> Binding<Bool> {
+-        let model = model
+-        return Binding(get: { model[keyPath: key] }, set: { model[keyPath: key] = $0 })
++    private var commandItems: EditroomCommandItems {
++        EditroomCommandItems(workspace: workspace, closeTitle: "Close", close: workspace.closeActive)
+     }
+ }
+diff --git a/Editroom/App/EditroomCommandItems.swift b/Editroom/App/EditroomCommandItems.swift
+new file mode 100644
+index 0000000..dc0c711
+--- /dev/null
++++ b/Editroom/App/EditroomCommandItems.swift
+@@ -0,0 +1,126 @@
++import SwiftUI
++
++/// The same editing commands are available in the app menus and the hosted workspace.
++@MainActor
++struct EditroomCommandItems {
++    let workspace: Workspace
++    let closeTitle: String
++    let close: () -> Void
++    private var model: EditorModel { workspace.active }
++    private var keys: ShortcutStore { .shared }
++
++    @ViewBuilder var file: some View {
++        Button("New") { model.newProject() }.keyboardShortcut(keys.menu(.new))
++        Button("Open…") { model.openProject() }.keyboardShortcut(keys.menu(.open))
++        Menu("Open Recent") {
++            ForEach(model.recentProjects, id: \.self) { url in
++                Button(url.deletingPathExtension().lastPathComponent) { model.openRecent(url) }
++            }
++            if !model.recentProjects.isEmpty { Divider() }
++            Button("Clear Menu") { model.clearRecents() }
++                .disabled(model.recentProjects.isEmpty)
++        }
++        Divider()
++        Button("Save") { model.save() }.keyboardShortcut(keys.menu(.save))
++        Button("Save As…") { model.saveAs() }.keyboardShortcut(keys.menu(.saveAs))
++        Divider()
++        Button("Import Media…") { model.showImportPanel() }.keyboardShortcut(keys.menu(.importMedia))
++        Button("Export…") { model.showExport = true }.keyboardShortcut(keys.menu(.export))
++        Divider()
++        Button(closeTitle, action: close).keyboardShortcut(keys.menu(.closeTab))
++    }
++
++    @ViewBuilder var edit: some View {
++        Button("Undo") { model.undo() }.keyboardShortcut(keys.menu(.undo))
++        Button("Redo") { model.redo() }.keyboardShortcut(keys.menu(.redo))
++    }
++
++    @ViewBuilder var clip: some View {
++        Button("Split at Playhead") { model.splitAtPlayhead() }.keyboardShortcut(keys.menu(.split))
++        Button("Add Dissolve") { model.addTransitionAtPlayhead() }.keyboardShortcut(keys.menu(.addDissolve))
++            .disabled(!model.canAddDissolve)
++        Button("Even Out Audio Levels") { model.evenOutLevels() }
++        Button("Detach Audio") { model.detachAudio() }.keyboardShortcut(keys.menu(.detachAudio))
++            .disabled(!model.selectionIsLinked)
++        Button("Duplicate") { model.duplicateSelection() }.keyboardShortcut(keys.menu(.duplicate))
++            .disabled(!model.canDuplicate)
++        Button("Freeze Frame") { model.freezeFrame() }.keyboardShortcut(keys.menu(.freezeFrame))
++            .disabled(!model.canFreezeFrame)
++        Button("Reverse") { model.reverseSelection() }.keyboardShortcut(keys.menu(.reverse))
++            .disabled(!model.canReverse)
++        Divider()
++        Button("Copy Properties") { model.copyProperties() }
++            .keyboardShortcut(keys.menu(.copyProperties))
++            .disabled(!model.canCopyProperties)
++        Button("Paste Properties") { model.pasteProperties() }
++            .keyboardShortcut(keys.menu(.pasteProperties))
++            .disabled(!model.canPasteProperties)
++        Button("Copy Grade") { model.copyGrade() }
++            .keyboardShortcut(keys.menu(.copyGrade))
++            .disabled(!model.canCopyGrade)
++        Button("Paste Grade") { model.pasteGrade() }
++            .keyboardShortcut(keys.menu(.pasteGrade))
++            .disabled(!model.canPasteGrade)
++        Divider()
++        Button("Match Sequence to Clip") { if let a = model.matchableAsset { model.matchSequence(to: a) } }
++            .disabled(model.matchableAsset.map { model.sequenceMatches($0) } ?? true)
++        Button("Reveal in Media") { model.revealInMedia() }.keyboardShortcut(keys.menu(.revealInMedia))
++            .disabled(model.revealableAsset == nil)
++        Divider()
++        Button("Delete") { model.deleteSelected() }.keyboardShortcut(keys.menu(.delete))
++            .disabled(!model.canDeleteSelected)
++        Button("Ripple Delete") { model.deleteSelected(ripple: true) }.keyboardShortcut(keys.menu(.rippleDelete))
++            .disabled(!model.canDeleteSelected)
++        Button("Ripple Trim Start to Playhead") { model.rippleTrim(head: true) }.keyboardShortcut(keys.menu(.rippleTrimStart))
++            .disabled(!model.canRippleTrim)
++        Button("Ripple Trim End to Playhead") { model.rippleTrim(head: false) }.keyboardShortcut(keys.menu(.rippleTrimEnd))
++            .disabled(!model.canRippleTrim)
++        Button("Close All Gaps") { model.closeAllGaps() }
++        Divider()
++        Button("Add Text") { model.addAtPlayhead(.text) }.keyboardShortcut(keys.menu(.addText))
++        Button("Add Solid") { model.addAtPlayhead(.solid) }
++        Button(model.captionsMenuTitle) { model.captionsFromMenu() }
++            .disabled(!model.canCaption)
++        Divider()
++        Button("Add Video Track") { model.addTrack(.video) }
++        Button("Add Audio Track") { model.addTrack(.audio) }
++    }
++
++    @ViewBuilder var mark: some View {
++        Button("Add Marker") { model.addMarker() }.keyboardShortcut(keys.menu(.addMarker))
++        Button("Clear All Markers") { model.clearMarkers() }
++            .disabled((model.project.markers ?? []).isEmpty)
++        Divider()
++        Button("Set In") { model.setInPoint() }.keyboardShortcut(keys.menu(.setIn))
++        Button("Set Out") { model.setOutPoint() }.keyboardShortcut(keys.menu(.setOut))
++        Button("Clear In and Out") { model.clearRange() }.keyboardShortcut(keys.menu(.clearInOut))
++            .disabled(model.project.inPoint == nil && model.project.outPoint == nil)
++    }
++
++    @ViewBuilder var view: some View {
++        Button("Zoom In") { model.zoom(by: 1.4) }.keyboardShortcut(keys.menu(.zoomIn))
++        Button("Zoom Out") { model.zoom(by: 1 / 1.4) }.keyboardShortcut(keys.menu(.zoomOut))
++        Button("Zoom to Fit") { model.zoomToFit() }.keyboardShortcut(keys.menu(.zoomToFit))
++        Divider()
++        // The timeline toolbar's toggles, in the same order, ticked when on. Typing in a text
++        // field keeps these single keys (see KeyCommands); macOS puts Enter Full Screen after
++        // them, and MenuCleanup keeps a line above it.
++        Toggle("Filmstrips", isOn: bind(\.thumbnails))
++        Toggle("Snapping", isOn: bind(\.snapping)).keyboardShortcut(keys.menu(.snapping))
++        Toggle("Sticky Edges", isOn: bind(\.sticky)).keyboardShortcut(keys.menu(.sticky))
++        Toggle("Skimming", isOn: bind(\.skimming)).keyboardShortcut(keys.menu(.skimming))
++        Toggle("Audio Scrubbing", isOn: bind(\.audioScrub)).keyboardShortcut(keys.menu(.audioScrubbing))
++    }
++
++    @ViewBuilder var tabs: some View {
++        Button("Show Previous Tab") { workspace.selectPrevious() }.keyboardShortcut(keys.menu(.previousTab))
++            .disabled(workspace.tabs.count < 2)
++        Button("Show Next Tab") { workspace.selectNext() }.keyboardShortcut(keys.menu(.nextTab))
++            .disabled(workspace.tabs.count < 2)
++    }
++
++    private func bind(_ key: ReferenceWritableKeyPath<EditorModel, Bool>) -> Binding<Bool> {
++        let model = model
++        return Binding(get: { model[keyPath: key] }, set: { model[keyPath: key] = $0 })
++    }
++}
+diff --git a/Editroom/App/EditroomDefaults.swift b/Editroom/App/EditroomDefaults.swift
+new file mode 100644
+index 0000000..0dceb89
+--- /dev/null
++++ b/Editroom/App/EditroomDefaults.swift
+@@ -0,0 +1,54 @@
++import Foundation
++
++#if LUCIA_HOSTED
++let editroomDefaults = UserDefaults(suiteName: "lucia.workspace.editroom") ?? .standard
++let editroomRecoveryFolder = "Editroom/Lucia Recovery"
++
++/// Copies the previous hosted session into the workspace's own settings and recovery folder.
++func migrateHostedEditroomSession() {
++    let args = CommandLine.arguments
++    let migratedKey = "hostedSessionMigrated"
++    guard !args.contains("--open"), !args.contains("--selftest"),
++          !editroomDefaults.bool(forKey: migratedKey) else { return }
++    var retry = false
++    defer {
++        if !retry { editroomDefaults.set(true, forKey: migratedKey) }
++    }
++
++    let defaults = UserDefaults.standard
++    guard editroomDefaults.string(forKey: "lastSession") == nil,
++          let hostID = Bundle.main.bundleIdentifier,
++          let previous = defaults.persistentDomain(forName: hostID),
++          let last = previous["lastSession"] as? String else { return }
++    let recoveryFor = previous["recoveryFor"] as? String
++    let standalone = defaults.persistentDomain(forName: "com.wonderassembly.Editroom")
++    let standaloneOwnsRecovery = standalone?["lastSession"] as? String == "untitled" || standalone?["recoveryFor"] != nil
++
++    if (last == "untitled" || recoveryFor == last), !standaloneOwnsRecovery {
++        let files = FileManager.default
++        let support = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
++        let source = support.appendingPathComponent("Editroom/Recovery/Untitled.room")
++        let folder = support.appendingPathComponent(editroomRecoveryFolder, isDirectory: true)
++        let target = folder.appendingPathComponent("Untitled.room")
++        do {
++            try files.createDirectory(at: folder, withIntermediateDirectories: true)
++            if !files.contentsEqual(atPath: source.path, andPath: target.path) {
++                try files.copyItem(at: source, to: target)
++            }
++            editroomDefaults.set(last, forKey: "lastSession")
++            if let recoveryFor { editroomDefaults.set(recoveryFor, forKey: "recoveryFor") }
++            return
++        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
++            // If the recovery file is absent, reopen the saved project.
++        } catch {
++            retry = true
++            return
++        }
++    }
++
++    if last != "untitled" { editroomDefaults.set(last, forKey: "lastSession") }
++}
++#else
++let editroomDefaults = UserDefaults.standard
++let editroomRecoveryFolder = "Editroom/Recovery"
++#endif
+diff --git a/Editroom/App/LuciaWorkspace.swift b/Editroom/App/LuciaWorkspace.swift
+index df58838..79df648 100644
+--- a/Editroom/App/LuciaWorkspace.swift
++++ b/Editroom/App/LuciaWorkspace.swift
+@@ -8,41 +8,78 @@ public typealias LuciaTexturePreview = @convention(c) (
+ 
+ @MainActor
+ private struct HostedEditroom: View {
+-    @ObservedObject var model: EditorModel
++    @ObservedObject var workspace: Workspace
++    @ObservedObject private var themes = ThemeStore.shared
++    @AppStorage("magicEnabled") private var magicEnabled = true
++    @State private var showSettings = false
+ 
+     var body: some View {
++        let model = workspace.active
++        let commands = EditroomCommandItems(workspace: workspace, closeTitle: "Close Tab") {
++            workspace.close(workspace.active)
++        }
+         VStack(spacing: 0) {
+-            HStack {
+-                Button("New", action: model.newProject)
+-                Button("Open…", action: model.openProject)
+-                Button("Save", action: model.save)
+-                Button("Import Media…", action: model.showImportPanel)
++            HStack(spacing: 8) {
++                Menu("File") { commands.file }
++                Menu("Edit") { commands.edit }
++                Menu("Clip") { commands.clip }
++                Menu("Mark") { commands.mark }
++                Menu("View") { commands.view }
++                Menu("Tabs") { commands.tabs }
+                 Spacer()
+-                Button("Export…") { model.showExport = true }
++                ExportProgressPill(queue: model.exports)
++                if magicEnabled { MagicButton(model: model) }
++                PillButton(title: "Export", prominent: true) { model.showExport = true }
++                Button { showSettings = true } label: { Image(systemName: "gearshape") }
++                    .help("Editroom Settings")
++                    .accessibilityLabel("Editroom Settings")
++                    .keyboardShortcut(",", modifiers: .command)
++            }
++            .padding(.horizontal, 8)
++            .padding(.vertical, 4)
++            HStack {
++                TabStrip(workspace: workspace)
++                Spacer(minLength: 0)
++            }
++            .padding(.horizontal, 8)
++            .background(Theme.panel)
++            .id(themes.look)
++            ContentView(model: model, openHostedSettings: { showSettings = true })
++                .id(ObjectIdentifier(model))
++        }
++        .background(Theme.panel)
++        .sheet(isPresented: $showSettings) {
++            VStack(spacing: 0) {
++                SettingsView(model: model)
++                HStack {
++                    Spacer()
++                    Button("Done") { showSettings = false }
++                        .keyboardShortcut(.defaultAction)
++                }
++                .padding(12)
++                .background(Theme.panel)
+             }
+-            .buttonStyle(LuciaMediaButtonStyle())
+-            .padding(8)
+-            ContentView(model: model)
+-                .defaultAppStorage(UserDefaults(suiteName: "lucia.workspace.editroom") ?? .standard)
++        }
++        .onChange(of: ObjectIdentifier(model)) { _, _ in
++            if MCPServer.shared.model != nil { MCPServer.shared.attach(model) }
+         }
+     }
+ }
+ 
+-
+ @MainActor
+-private final class HostedEditroomView: NSHostingView<HostedEditroom> {
++private final class HostedEditroomView: NSHostingView<AnyView> {
+     private var playbackMonitor: Any?
+ 
+-    func installPlaybackMonitor(for model: EditorModel) {
+-        playbackMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak model] event in
++    func installPlaybackMonitor(for workspace: Workspace) {
++        playbackMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak workspace] event in
+             MainActor.assumeIsolated {
+-                guard let self, let model, let window = self.window,
+-                      !self.isHiddenOrHasHiddenAncestor, !model.viewerOnly else { return event }
++                guard let self, let workspace, let window = self.window,
++                      !self.isHiddenOrHasHiddenAncestor else { return event }
+                 if let responder = window.firstResponder as? NSView,
+                    responder !== window.contentView, !responder.isDescendant(of: self) {
+                     return event
+                 }
+-                return KeyCommands.handleHostedPlayback(event, model: model, window: window) ? nil : event
++                return KeyCommands.handleHosted(event, workspace: workspace, window: window) ? nil : event
+             }
+         }
+     }
+@@ -66,7 +103,7 @@ private final class EditroomDocumentTools {
+     private var expiresAt = Date.distantPast
+ 
+     private var tools: [[String: Any]] {
+-        MCPTools.definitions.filter { tool in
++        MCPToolCatalog.definitions.filter { tool in
+             guard let name = tool["name"] as? String else { return false }
+             return !Self.unavailable.contains(name)
+         }
+@@ -83,17 +120,19 @@ private final class EditroomDocumentTools {
+         let inputs = args["arguments"] as? [String: Any] ?? [:]
+         currentRequest = request
+         Task { @MainActor [weak self, weak model] in
+-            guard let self, let model else { return }
+-            let result: [String: Any]
+-            do {
+-                let content = try await MCPTools.call(name, inputs, model: model, client: nil)
+-                result = ["documentId": documentId, "tool": name, "content": content]
+-            } catch let error as MCPToolError {
+-                result = ["error": error.message]
+-            } catch {
+-                result = ["error": error.localizedDescription]
++            guard let self else { return }
++            if let model {
++                do {
++                    let content = try await MCPTools.call(name, inputs, model: model, client: nil)
++                    self.currentResult = ["documentId": documentId, "tool": name, "content": content]
++                } catch let error as MCPToolError {
++                    self.currentResult = ["error": error.message]
++                } catch {
++                    self.currentResult = ["error": error.localizedDescription]
++                }
++            } else {
++                self.currentResult = ["error": "The Editroom project was closed."]
+             }
+-            self.currentResult = result
+             self.expiresAt = Date().addingTimeInterval(30)
+         }
+         return ["pending": true]
+@@ -187,12 +226,16 @@ public func luciaCreateMediaWorkspace(_ bundlePath: UnsafePointer<CChar>, _: Uns
+     MainActor.assumeIsolated {
+         guard let bundle = Bundle(path: String(cString: bundlePath)) else { return nil }
+         WorkspaceResources.bundle = bundle
+-        let model = EditorModel()
+-        let view = HostedEditroomView(rootView: HostedEditroom(model: model))
+-        view.installPlaybackMonitor(for: model)
+-        let workspace = LuciaMediaWorkspaceHost(view: view) { model.confirmDiscard(quitting: true, forceSavePrompt: true) }
++        migrateHostedEditroomSession()
++        let editroom = Workspace.shared
++        let content = HostedEditroom(workspace: editroom).defaultAppStorage(editroomDefaults)
++        let view = HostedEditroomView(rootView: AnyView(content))
++        view.installPlaybackMonitor(for: editroom)
++        let workspace = LuciaMediaWorkspaceHost(view: view) {
++            editroom.confirmQuit(forceSavePrompt: true)
++        }
+         let tools = EditroomDocumentTools()
+-        workspace.documentCommand = { tools.command(model, $0) }
++        workspace.documentCommand = { tools.command(editroom.active, $0) }
+         return Unmanaged.passRetained(workspace).toOpaque()
+     }
+ }
+@@ -207,6 +250,7 @@ public func luciaPlaceMediaWorkspace(
+         guard let windowHandle,
+               let content = Unmanaged<NSWindow>.fromOpaque(windowHandle).takeUnretainedValue().contentView
+         else {
++            if !view.isHidden { MCPServer.shared.detach() }
+             view.isHidden = true
+             return
+         }
+@@ -217,6 +261,9 @@ public func luciaPlaceMediaWorkspace(
+             content.addSubview(view, positioned: .above, relativeTo: nil)
+         }
+         if view.frame != frame { view.frame = frame }
++        if view.isHidden || MCPServer.shared.model == nil {
++            MCPServer.shared.attach(Workspace.shared.active)
++        }
+         view.isHidden = false
+     }
+ }
+@@ -225,6 +272,7 @@ public func luciaPlaceMediaWorkspace(
+ public func luciaDestroyMediaWorkspace(_ viewHandle: UnsafeMutableRawPointer) {
+     MainActor.assumeIsolated {
+         let view = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(viewHandle).takeRetainedValue().view
++        MCPServer.shared.detach()
+         (view as? HostedEditroomView)?.removePlaybackMonitor()
+         view.removeFromSuperview()
+     }
+diff --git a/Editroom/App/SelfTest.swift b/Editroom/App/SelfTest.swift
+index a07950d..d06f3c7 100644
+--- a/Editroom/App/SelfTest.swift
++++ b/Editroom/App/SelfTest.swift
+@@ -2246,7 +2246,7 @@ enum SelfTest {
+         // Speech language: one this Mac can't hear is said (by name), not guessed at in English; one it can is used;
+         // Automatic is the Mac's. The setting is put back as it was.
+         if Transcripts.available {
+-            let defaults = UserDefaults.standard
++            let defaults = editroomDefaults
+             let before = defaults.string(forKey: Transcripts.languageKey)
+             defaults.set("vi_VN", forKey: Transcripts.languageKey)
+             let vi = await Transcripts.resolve()
+@@ -2857,7 +2857,7 @@ enum SelfTest {
+                 let launcher = out.appendingPathComponent("server/editroom-mcp")
+                 let script = (try? String(contentsOf: launcher, encoding: .utf8)) ?? ""
+                 let claudeOK = manifest["name"] as? String == "editroom" && manifest["manifest_version"] as? String == "0.3"
+-                    && server?["type"] as? String == "binary" && (manifest["tools"] as? [Any])?.count == MCPTools.definitions.count
++                    && server?["type"] as? String == "binary" && (manifest["tools"] as? [Any])?.count == MCPToolCatalog.definitions.count
+                     && script.contains("--mcp") && fm.isExecutableFile(atPath: launcher.path)
+                     && fm.fileExists(atPath: out.appendingPathComponent("icon.png").path)
+                 // The launcher really reaches the server (which answers on this thread, so wait elsewhere).
+@@ -3258,11 +3258,11 @@ enum SelfTest {
+         // Shortcuts: key presses find their action; changing one takes it from whatever had it; resetting
+         // brings the defaults back. The person's own shortcuts are put back afterwards.
+         do {
+-            let saved = UserDefaults.standard.data(forKey: "shortcuts")
++            let saved = editroomDefaults.data(forKey: "shortcuts")
+             defer {
+-                if let saved { UserDefaults.standard.set(saved, forKey: "shortcuts") } else { UserDefaults.standard.removeObject(forKey: "shortcuts") }
++                if let saved { editroomDefaults.set(saved, forKey: "shortcuts") } else { editroomDefaults.removeObject(forKey: "shortcuts") }
+             }
+-            UserDefaults.standard.removeObject(forKey: "shortcuts")
++            editroomDefaults.removeObject(forKey: "shortcuts")
+             let keys = ShortcutStore()
+             func press(_ chars: String, code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> KeyCombo? {
+                 NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+diff --git a/Editroom/App/Shortcuts.swift b/Editroom/App/Shortcuts.swift
+index e4254a4..1677e6c 100644
+--- a/Editroom/App/Shortcuts.swift
++++ b/Editroom/App/Shortcuts.swift
+@@ -277,7 +277,7 @@ final class ShortcutStore: ObservableObject {
+     @Published var recording: ShortcutAction?
+ 
+     init() {
+-        if let data = UserDefaults.standard.data(forKey: Self.key),
++        if let data = editroomDefaults.data(forKey: Self.key),
+            let saved = try? JSONDecoder().decode([String: [KeyCombo]].self, from: data) {
+             for (k, v) in saved { if let a = ShortcutAction(rawValue: k) { changed[a] = v } }
+         }
+@@ -338,9 +338,9 @@ final class ShortcutStore: ObservableObject {
+         var out: [String: [KeyCombo]] = [:]
+         for (k, v) in changed { out[k.rawValue] = v }
+         if out.isEmpty {
+-            UserDefaults.standard.removeObject(forKey: Self.key)
++            editroomDefaults.removeObject(forKey: Self.key)
+         } else if let data = try? JSONEncoder().encode(out) {
+-            UserDefaults.standard.set(data, forKey: Self.key)
++            editroomDefaults.set(data, forKey: Self.key)
+         }
+     }
+ }
+diff --git a/Editroom/App/UpdateDriver.swift b/Editroom/App/UpdateDriver.swift
+index 8d2d5fc..0079539 100644
+--- a/Editroom/App/UpdateDriver.swift
++++ b/Editroom/App/UpdateDriver.swift
+@@ -226,7 +226,7 @@ import Sparkle
+ final class UpdaterDelegate: NSObject, SPUUpdaterDelegate {
+     func feedURLString(for updater: SPUUpdater) -> String? {
+         #if DEBUG
+-        return UserDefaults.standard.string(forKey: "UpdateFeedURL")
++        return editroomDefaults.string(forKey: "UpdateFeedURL")
+         #else
+         return nil
+         #endif
+diff --git a/Editroom/App/Updates.swift b/Editroom/App/Updates.swift
+index 61f87b3..f6d5e72 100644
+--- a/Editroom/App/Updates.swift
++++ b/Editroom/App/Updates.swift
+@@ -27,7 +27,7 @@ final class Updates: ObservableObject {
+         u.publisher(for: \.canCheckForUpdates).receive(on: RunLoop.main).assign(to: &$canCheck)
+         #if DEBUG
+         // Trying an update against a local feed: check straight away.
+-        if UserDefaults.standard.string(forKey: "UpdateFeedURL") != nil { u.checkForUpdates() }
++        if editroomDefaults.string(forKey: "UpdateFeedURL") != nil { u.checkForUpdates() }
+         #endif
+     }
+ 
+diff --git a/Editroom/Engine/Transcripts.swift b/Editroom/Engine/Transcripts.swift
+index 634def6..18341ff 100644
+--- a/Editroom/Engine/Transcripts.swift
++++ b/Editroom/Engine/Transcripts.swift
+@@ -114,7 +114,7 @@ final class Transcripts: ObservableObject {
+ 
+     /// The speech language Settings › General picked ("" for Automatic: the Mac's own).
+     nonisolated static let languageKey = "speechLanguage"
+-    nonisolated static var chosenLanguage: String { UserDefaults.standard.string(forKey: languageKey) ?? "" }
++    nonisolated static var chosenLanguage: String { editroomDefaults.string(forKey: languageKey) ?? "" }
+ 
+     /// The language transcripts are being made in (its identifier), once worked out; saved transcripts in another
+     /// are made again.
+diff --git a/Editroom/MCP/AgentConnect.swift b/Editroom/MCP/AgentConnect.swift
+index b8d2f09..9334a33 100644
+--- a/Editroom/MCP/AgentConnect.swift
++++ b/Editroom/MCP/AgentConnect.swift
+@@ -62,7 +62,15 @@ final class AgentConnect: ObservableObject {
+ 
+     static let claudeBundleID = "com.anthropic.claudefordesktop"
+     static let chatgptBundleIDs = ["com.openai.codex", "com.openai.chat"]
++    #if LUCIA_HOSTED
++    static let serverName = "lucia-editroom"
++    static let executablePath = luciaWorkspaceResourceBundle.bundleURL
++        .appendingPathComponent("Contents/MacOS/EditroomAgent").path
++    #else
++    static let serverName = "editroom"
++    static let executablePath = Bundle.main.executableURL?.path ?? "/Applications/Editroom.app/Contents/MacOS/Editroom"
+     static let editroomBundleID = Bundle.main.bundleIdentifier ?? "com.wonderassembly.Editroom"
++    #endif
+ 
+     private var watch: Timer?
+ 
+@@ -100,8 +108,8 @@ final class AgentConnect: ObservableObject {
+     /// Disconnected in Editroom: the Claude app's extension may still be installed, but Editroom
+     /// won't answer it (or use Claude for Magic through it) until it's connected again.
+     var claudeAppOff: Bool {
+-        get { UserDefaults.standard.bool(forKey: "claudeAppDisconnected") }
+-        set { UserDefaults.standard.set(newValue, forKey: "claudeAppDisconnected") }
++        get { editroomDefaults.bool(forKey: "claudeAppDisconnected") }
++        set { editroomDefaults.set(newValue, forKey: "claudeAppDisconnected") }
+     }
+ 
+     // MARK: Connect
+@@ -116,7 +124,7 @@ final class AgentConnect: ObservableObject {
+                     // Installed already (and only turned off here): nothing more to do.
+                     if !claudeExtensionInstalled { try connectClaude() }
+                 case .chatgpt: try connectCodex()
+-                case .claudeCode: try await runClaudeCLI(["mcp", "add", "--scope", "user", "--transport", "http", "editroom", MCPServer.endpoint])
++                case .claudeCode: try await runClaudeCLI(["mcp", "add", "--scope", "user", "--transport", "http", Self.serverName, MCPServer.endpoint])
+                 }
+                 if app == .claude, openInClaude, !claudeExtensionInstalled {
+                     states[app] = .waiting
+@@ -139,7 +147,7 @@ final class AgentConnect: ObservableObject {
+                     // Claude keeps its own list of extensions; Editroom stops answering this one.
+                     claudeAppOff = true
+                 case .chatgpt: try disconnectCodex()
+-                case .claudeCode: try await runClaudeCLI(["mcp", "remove", "--scope", "user", "editroom"])
++                case .claudeCode: try await runClaudeCLI(["mcp", "remove", "--scope", "user", Self.serverName])
+                 }
+                 states[app] = status(of: app)
+             } catch {
+@@ -184,13 +192,24 @@ final class AgentConnect: ObservableObject {
+     // MARK: The program each app starts
+ 
+     private var supportFolder: URL {
++        #if LUCIA_HOSTED
++        home.appendingPathComponent("Library/Application Support/Editroom/Lucia Agents", isDirectory: true)
++        #else
+         home.appendingPathComponent("Library/Application Support/Editroom/Agents", isDirectory: true)
++        #endif
+     }
+ 
+     /// A small script that starts Editroom's connection program, finding Editroom even if it has moved.
+     /// `from` tells Editroom which app is calling (so a disconnected one can be turned away).
+     static func launcherScript(from: String = "") -> String {
+-        let binary = Bundle.main.executableURL?.path ?? "/Applications/Editroom.app/Contents/MacOS/Editroom"
++        #if LUCIA_HOSTED
++        return """
++        #!/bin/sh
++        exec \(shellQuote(executablePath)) --mcp\(from.isEmpty ? "" : " --from \(from)")
++
++        """
++        #else
++        let binary = executablePath
+         return """
+         #!/bin/sh
+         # Starts Editroom's connection for AI apps (Claude, ChatGPT's Codex).
+@@ -203,6 +222,7 @@ final class AgentConnect: ObservableObject {
+         exec "$app" --mcp\(from.isEmpty ? "" : " --from \(from)")
+ 
+         """
++        #endif
+     }
+ 
+     private static func shellQuote(_ s: String) -> String {
+@@ -231,7 +251,7 @@ final class AgentConnect: ObservableObject {
+         for item in (try? fm.contentsOfDirectory(at: extensions, includingPropertiesForKeys: nil)) ?? [] {
+             if let data = try? Data(contentsOf: item.appendingPathComponent("manifest.json")),
+                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+-               json["name"] as? String == "editroom" {
++               json["name"] as? String == Self.serverName {
+                 launchers.append((item.appendingPathComponent("server/editroom-mcp"), "claude-app"))
+             }
+         }
+@@ -255,13 +275,13 @@ final class AgentConnect: ObservableObject {
+             let manifest = item.appendingPathComponent("manifest.json")
+             if let data = try? Data(contentsOf: manifest),
+                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+-               json["name"] as? String == "editroom" { return true }
++               json["name"] as? String == Self.serverName { return true }
+         }
+         // Set up by hand in Claude's settings file.
+         let config = claudeSupport.appendingPathComponent("claude_desktop_config.json")
+         if let data = try? Data(contentsOf: config),
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+-           (json["mcpServers"] as? [String: Any])?["editroom"] != nil { return true }
++           (json["mcpServers"] as? [String: Any])?[Self.serverName] != nil { return true }
+         return false
+     }
+ 
+@@ -279,19 +299,26 @@ final class AgentConnect: ObservableObject {
+            let png = Self.resized(rep, to: 256).representation(using: .png, properties: [:]) {
+             try png.write(to: stage.appendingPathComponent("icon.png"))
+         }
+-        let tools = MCPTools.definitions.compactMap { d -> [String: String]? in
++        let tools = MCPToolCatalog.definitions.compactMap { d -> [String: String]? in
+             guard let name = d["name"] as? String else { return nil }
+             let text = (d["description"] as? String ?? "").components(separatedBy: ". ").first ?? ""
+             return ["name": name, "description": text.hasSuffix(".") ? text : text + "."]
+         }
+-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
++        #if LUCIA_HOSTED
++        let bundle = luciaWorkspaceResourceBundle
++        let summary = "Lets Claude edit the active project while the Editroom workspace is open in Lucia Engine."
++        #else
++        let bundle = Bundle.main
++        let summary = "Lets Claude edit in Editroom, the video editor on your Mac. Claude gets its own cursor in Editroom, so you can watch every edit, and each one can be undone. Editroom opens by itself when Claude needs it."
++        #endif
++        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+         var manifest: [String: Any] = [
+             "manifest_version": "0.3",
+-            "name": "editroom",
+-            "display_name": "Editroom",
++            "name": Self.serverName,
++            "display_name": Self.serverName == "editroom" ? "Editroom" : "Editroom in Lucia",
+             "version": Self.semver(version),
+             "description": "Edit your videos in Editroom: cut, trim, arrange, grade, add titles and music.",
+-            "long_description": "Lets Claude edit in Editroom, the video editor on your Mac. Claude gets its own cursor in Editroom, so you can watch every edit, and each one can be undone. Editroom opens by itself when Claude needs it.",
++            "long_description": summary,
+             "author": ["name": "Editroom"],
+             "server": [
+                 "type": "binary",
+@@ -351,7 +378,7 @@ final class AgentConnect: ObservableObject {
+ 
+     var codexHome: URL { home.appendingPathComponent(".codex", isDirectory: true) }
+     private var codexConfig: URL { codexHome.appendingPathComponent("config.toml") }
+-    private static let codexHeader = "[mcp_servers.editroom]"
++    private static let codexHeader = "[mcp_servers.\(serverName)]"
+ 
+     var codexConnected: Bool {
+         guard let text = try? String(contentsOf: codexConfig, encoding: .utf8) else { return false }
+@@ -366,7 +393,7 @@ final class AgentConnect: ObservableObject {
+         for line in text.components(separatedBy: "\n") {
+             let t = line.trimmingCharacters(in: .whitespaces)
+             if t.hasPrefix("[") {
+-                skipping = t == codexHeader || t.hasPrefix("[mcp_servers.editroom.")
++                skipping = t == codexHeader || t.hasPrefix("[mcp_servers.\(serverName).")
+             }
+             if !skipping { out.append(line) }
+         }
+@@ -413,7 +440,7 @@ final class AgentConnect: ObservableObject {
+         let file = home.appendingPathComponent(".claude.json")
+         guard let data = try? Data(contentsOf: file),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+-        return (json["mcpServers"] as? [String: Any])?["editroom"] != nil
++        return (json["mcpServers"] as? [String: Any])?[Self.serverName] != nil
+     }
+ 
+     /// The `codex` program: the one the ChatGPT app ships, or one installed on its own.
+diff --git a/Editroom/MCP/LuciaAgentMain.swift b/Editroom/MCP/LuciaAgentMain.swift
+new file mode 100644
+index 0000000..860c226
+--- /dev/null
++++ b/Editroom/MCP/LuciaAgentMain.swift
+@@ -0,0 +1,11 @@
++#if LUCIA_AGENT_HELPER
++import Foundation
++
++@main
++enum LuciaAgentMain {
++    static func main() {
++        MCPBridge.run(endpoint: URL(string: "http://127.0.0.1:\(luciaEditroomAgentPort)/mcp")!, app: nil,
++                      offlineHandshake: MCPHandshake.reply)
++    }
++}
++#endif
+diff --git a/Editroom/MCP/LuciaAgentPort.swift b/Editroom/MCP/LuciaAgentPort.swift
+new file mode 100644
+index 0000000..8f4f56b
+--- /dev/null
++++ b/Editroom/MCP/LuciaAgentPort.swift
+@@ -0,0 +1,3 @@
++#if LUCIA_HOSTED || LUCIA_AGENT_HELPER
++let luciaEditroomAgentPort: UInt16 = 47921
++#endif
+diff --git a/Editroom/MCP/MCPBridge.swift b/Editroom/MCP/MCPBridge.swift
+index 1afe76f..2d3de15 100644
+--- a/Editroom/MCP/MCPBridge.swift
++++ b/Editroom/MCP/MCPBridge.swift
+@@ -7,10 +7,17 @@ import Foundation
+ /// starting up or idling (a new chat, the app opening, its checks now and then) doesn't open Editroom;
+ /// the first tool it uses opens it. Nothing else is ever written to stdout.
+ enum MCPBridge {
++    private static let workspaceUnavailable = "Open the Editroom workspace in Lucia Engine and enable AI editing in Editroom Settings."
++
++    #if !LUCIA_AGENT_HELPER
+     static func runIfRequested() {
+         guard CommandLine.arguments.contains("--mcp") else { return }
++        run(endpoint: URL(string: MCPServer.endpoint)!, app: Bundle.main.bundleURL, offlineHandshake: MCPHandshake.reply)
++    }
++    #endif
++
++    static func run(endpoint: URL, app: URL?, offlineHandshake: ([String: Any]) -> [String: Any]?) {
+         setvbuf(stdout, nil, _IOLBF, 0)
+-        let endpoint = URL(string: MCPServer.endpoint)!
+         var session: String?
+         var launched = false
+         // Which app started this (from its launcher), so Editroom can turn away a disconnected one.
+@@ -44,15 +51,16 @@ enum MCPBridge {
+         /// it knows which agent this is (its name on the cursor).
+         var heldHello: Data?
+ 
++        func unavailable(_ status: Int) -> Bool { status == 0 || (app == nil && status == 403) }
++
+         func launchApp() {
+-            guard !launched else { return }
++            guard !launched, let app else { return }
+             launched = true
+             // The .app this program lives in; opened without taking focus.
+-            let bundle = Bundle.main.bundleURL
+             let config = NSWorkspace.OpenConfiguration()
+             config.activates = false
+             let opened = DispatchSemaphore(value: 0)
+-            NSWorkspace.shared.openApplication(at: bundle, configuration: config) { _, _ in opened.signal() }
++            NSWorkspace.shared.openApplication(at: app, configuration: config) { _, _ in opened.signal() }
+             _ = opened.wait(timeout: .now() + 10)
+         }
+ 
+@@ -65,16 +73,19 @@ enum MCPBridge {
+             var reply: Data?
+             // Anything but using a tool: Editroom's own answer if it's open; with it closed, answered here (what
+             // it would say, or that it doesn't do that), and Editroom isn't opened.
+-            if let json, !MCPHandler.opensEditroom(method) {
++            if let json, method != "tools/call" {
+                 let (body, status) = post(data)
+                 if status == 200 || status == 202 {
+                     reply = status == 200 ? body : nil
+-                } else if status == 0 {
++                } else if unavailable(status) {
+                     if method == "initialize" { heldHello = data }
+                     // A reply to something asked of the agent (no method) or a notification needs no answer.
+                     if !method.isEmpty, id != nil {
+-                        let answer = MainActor.assumeIsolated { MCPHandler.handshake(json) }
+-                            ?? ["jsonrpc": "2.0", "id": id ?? NSNull(), "error": ["code": -32601, "message": "Method not found: \(method)"]]
++                        let answer = offlineHandshake(json)
++                            ?? ["jsonrpc": "2.0", "id": id ?? NSNull(), "error": [
++                                "code": app == nil ? -32000 : -32601,
++                                "message": app == nil ? workspaceUnavailable : "Method not found: \(method)"
++                            ]]
+                         reply = try? JSONSerialization.data(withJSONObject: answer)
+                     }
+                 } else {
+@@ -86,33 +97,32 @@ enum MCPBridge {
+                 }
+                 continue
+             }
+-            // Up to about 20 seconds for the app to start and begin listening.
+-            for attempt in 0..<80 {
++            // A standalone app can take time to open. The hosted workspace must already be visible.
++            for _ in 0..<(app == nil ? 1 : 80) {
+                 // Editroom opened for this: it hears the agent's hello first.
+                 if let hello = heldHello {
+                     let (_, status) = post(hello)
+-                    if status == 0 {
++                    if unavailable(status) {
+                         launchApp()
+-                        Thread.sleep(forTimeInterval: 0.25)
++                        if app != nil { Thread.sleep(forTimeInterval: 0.25) }
+                         continue
+                     }
+                     heldHello = nil
+                 }
+                 let (body, status) = post(data)
+                 if status == 200 || status == 202 { reply = status == 200 ? body : nil; launched = false; break }
+-                if status == 0 {
++                if unavailable(status) {
+                     launchApp()
+-                    Thread.sleep(forTimeInterval: 0.25)
++                    if app != nil { Thread.sleep(forTimeInterval: 0.25) }
+                     continue
+                 }
+                 // The server answered with an error: report it rather than retrying.
+                 reply = body
+-                _ = attempt
+                 break
+             }
+             if reply == nil, id != nil {
+                 let err: [String: Any] = ["jsonrpc": "2.0", "id": id ?? NSNull(),
+-                                          "error": ["code": -32000, "message": "Editroom isn't answering. Open Editroom and turn on AI Agents (Editroom menu > AI Agents…)."]]
++                                          "error": ["code": -32000, "message": app == nil ? workspaceUnavailable : "Editroom isn't answering. Open Editroom and turn on AI Agents (Editroom menu > AI Agents…)."]]
+                 reply = try? JSONSerialization.data(withJSONObject: err)
+             }
+             if let reply, id != nil, var out = String(data: reply, encoding: .utf8) {
+diff --git a/Editroom/MCP/MCPHandshake.swift b/Editroom/MCP/MCPHandshake.swift
+new file mode 100644
+index 0000000..0c3290a
+--- /dev/null
++++ b/Editroom/MCP/MCPHandshake.swift
+@@ -0,0 +1,36 @@
++import Foundation
++
++enum MCPHandshake {
++    static let versions = ["2025-06-18", "2025-03-26", "2024-11-05"]
++
++    /// The handshake, ping and the tool list: needing nothing from the editor, so the bridge answers them
++    /// the same way while Editroom is closed (and doesn't open it just for an agent saying hello).
++    static func reply(_ req: [String: Any]) -> [String: Any]? {
++        let id = req["id"]
++        let params = req["params"] as? [String: Any] ?? [:]
++        func ok(_ result: [String: Any]) -> [String: Any] { ["jsonrpc": "2.0", "id": id ?? NSNull(), "result": result] }
++        switch req["method"] as? String ?? "" {
++        case "initialize":
++            let asked = params["protocolVersion"] as? String ?? versions[0]
++            return ok([
++                "protocolVersion": versions.contains(asked) ? asked : versions[0],
++                "capabilities": ["tools": ["listChanged": false]],
++                "serverInfo": ["name": "editroom", "title": "Editroom", "version": "1.0"],
++                "instructions": MCPToolCatalog.instructions,
++            ])
++        case "ping":
++            return ok([:])
++        case "tools/list":
++            return ok(["tools": MCPToolCatalog.definitions])
++        // Asked by some agents as they start (Codex): Editroom has neither, and saying so mustn't open it.
++        case "resources/list":
++            return ok(["resources": [Any]()])
++        case "resources/templates/list":
++            return ok(["resourceTemplates": [Any]()])
++        case "prompts/list":
++            return ok(["prompts": [Any]()])
++        default:
++            return nil
++        }
++    }
++}
+diff --git a/Editroom/MCP/MCPServer.swift b/Editroom/MCP/MCPServer.swift
+index 7b4da57..b901b12 100644
+--- a/Editroom/MCP/MCPServer.swift
++++ b/Editroom/MCP/MCPServer.swift
+@@ -9,7 +9,11 @@ import Network
+ @MainActor
+ final class MCPServer: ObservableObject {
+     static let shared = MCPServer()
++    #if LUCIA_HOSTED
++    nonisolated static let port = luciaEditroomAgentPort
++    #else
+     nonisolated static let port: UInt16 = 47920
++    #endif
+     nonisolated static var endpoint: String { "http://127.0.0.1:\(port)/mcp" }
+ 
+     struct Client: Identifiable {
+@@ -21,13 +25,20 @@ final class MCPServer: ObservableObject {
+     @Published private(set) var running = false
+     @Published private(set) var problem: String?
+     @Published private(set) var clients: [String: Client] = [:]
+-    @Published var enabled = UserDefaults.standard.object(forKey: "agentsEnabled") as? Bool ?? true {
++    @Published var enabled = editroomDefaults.object(forKey: "agentsEnabled") as? Bool ?? MCPServer.agentsEnabledByDefault {
+         didSet {
+-            UserDefaults.standard.set(enabled, forKey: "agentsEnabled")
+-            enabled ? start() : stop()
++            editroomDefaults.set(enabled, forKey: "agentsEnabled")
++            if enabled, model != nil { start() }
++            else if !enabled { stop() }
+         }
+     }
+ 
++    #if LUCIA_HOSTED
++    private static let agentsEnabledByDefault = false
++    #else
++    private static let agentsEnabledByDefault = true
++    #endif
++
+     private var listener: NWListener?
+     private(set) weak var model: EditorModel?
+     /// The port this copy is listening on: the usual one, or (when another copy of Editroom has it)
+@@ -41,6 +52,12 @@ final class MCPServer: ObservableObject {
+         if enabled { start() }
+     }
+ 
++    func detach() {
++        model = nil
++        clients.removeAll()
++        stop()
++    }
++
+     func start() { listen(on: Self.port) }
+ 
+     private func listen(on number: UInt16) {
+@@ -54,8 +71,9 @@ final class MCPServer: ObservableObject {
+             l.newConnectionHandler = { conn in
+                 Task { @MainActor in MCPServer.shared.accept(conn) }
+             }
+-            l.stateUpdateHandler = { state in
++            l.stateUpdateHandler = { [weak l] state in
+                 Task { @MainActor in
++                    guard let l, MCPServer.shared.listener === l else { return }
+                     switch state {
+                     case .ready:
+                         let s = MCPServer.shared
+@@ -225,46 +243,8 @@ struct HTTPRequest {
+ /// JSON-RPC methods: the MCP handshake, listing tools and calling them.
+ @MainActor
+ enum MCPHandler {
+-    static let versions = ["2025-06-18", "2025-03-26", "2024-11-05"]
+-
+-    /// The handshake, ping and the tool list: needing nothing from the editor, so the bridge answers them
+-    /// the same way while Editroom is closed (and doesn't open it just for an agent saying hello).
+-    static func handshake(_ req: [String: Any]) -> [String: Any]? {
+-        let id = req["id"]
+-        let params = req["params"] as? [String: Any] ?? [:]
+-        func ok(_ result: [String: Any]) -> [String: Any] { ["jsonrpc": "2.0", "id": id ?? NSNull(), "result": result] }
+-        switch req["method"] as? String ?? "" {
+-        case "initialize":
+-            let asked = params["protocolVersion"] as? String ?? versions[0]
+-            return ok([
+-                "protocolVersion": versions.contains(asked) ? asked : versions[0],
+-                "capabilities": ["tools": ["listChanged": false]],
+-                "serverInfo": ["name": "editroom", "title": "Editroom", "version": "1.0"],
+-                "instructions": MCPTools.instructions,
+-            ])
+-        case "ping":
+-            return ok([:])
+-        case "tools/list":
+-            return ok(["tools": MCPTools.definitions])
+-        // Asked by some agents as they start (Codex): Editroom has neither, and saying so mustn't open it.
+-        case "resources/list":
+-            return ok(["resources": [Any]()])
+-        case "resources/templates/list":
+-            return ok(["resourceTemplates": [Any]()])
+-        case "prompts/list":
+-            return ok(["prompts": [Any]()])
+-        default:
+-            return nil
+-        }
+-    }
+-
+-    /// Whether a request needs Editroom itself, and opens it when it's closed: only using a tool does. Everything
+-    /// else an agent sends (its hello, pings, asking what there is, as it starts up or now and then) is answered
+-    /// without it, so an AI app starting or idling never opens Editroom.
+-    nonisolated static func opensEditroom(_ method: String) -> Bool { method == "tools/call" }
+-
+     static func handle(_ req: [String: Any], client: MCPServer.Client?, draft token: String? = nil) async -> [String: Any] {
+-        if let reply = handshake(req) { return reply }
++        if let reply = MCPHandshake.reply(req) { return reply }
+         let id = req["id"]
+         let params = req["params"] as? [String: Any] ?? [:]
+         func ok(_ result: [String: Any]) -> [String: Any] { ["jsonrpc": "2.0", "id": id ?? NSNull(), "result": result] }
+diff --git a/Editroom/MCP/MCPToolCatalog.swift b/Editroom/MCP/MCPToolCatalog.swift
+new file mode 100644
+index 0000000..e10b2e3
+--- /dev/null
++++ b/Editroom/MCP/MCPToolCatalog.swift
+@@ -0,0 +1,194 @@
++import Foundation
++
++/// The tool descriptions used by both the editor and its connection helper.
++enum MCPToolCatalog {
++    static let instructions = """
++    Editroom is a video editor. Times are in seconds. Video tracks are V1, V2, … (V1 is the bottom; \
++    higher tracks cover lower ones) and audio tracks are A1, A2, …. A video with sound is placed as a \
++    linked pair: moving, trimming or deleting either moves both. Placing, moving or trimming a clip, \
++    title or solid over another on the same track overwrites what's underneath, as on the timeline. Start with \
++    get_project and list_media; analyze_media finds a clip's best moments or a song's beats; \
++    look_at_media shows you a clip or photo, and get_frame shows you the cut; search_media finds shots by what they \
++    show or what's said. After looking at a clip, save what you saw with note_media; list_media gives those notes \
++    back next time, so trust a clip's notes and look again only for an exact frame. Each edit is shown to the person with your own cursor and can be undone with history. \
++    auto_edit builds a whole cut on its own, and export delivers it to a file (vertical, square or portrait too, at a \
++    loudness target).
++    """
++
++    // MARK: Definitions
++
++    private static func tool(_ name: String, _ title: String, _ description: String, _ props: [String: Any] = [:],
++                             required: [String] = [], readOnly: Bool = false) -> [String: Any] {
++        [
++            "name": name,
++            "title": title,
++            "description": description,
++            "inputSchema": ["type": "object", "properties": props, "required": required] as [String: Any],
++            "annotations": ["readOnlyHint": readOnly, "destructiveHint": false, "openWorldHint": false],
++        ]
++    }
++    private static func num(_ d: String) -> [String: Any] { ["type": "number", "description": d] }
++    private static func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
++
++    static var definitions: [[String: Any]] {
++        [
++            tool("get_project", "Get project", "The sequence (size, frame rate, length), tracks, and every clip with its id, track, times, source, grade, sound and transition.", readOnly: true),
++            tool("list_media", "List media", "Everything in the library: id, name, kind (video, audio, image), the folder it's in, length, size, frame rate, what it shows, whether people talk in it, and notes saved from looking at it before.", readOnly: true),
++            tool("import_media", "Import media", "Adds files to the library. A folder brings in everything in it (and in folders inside it) and stays linked: files added to it later come in too, and list_media gives each item's folder.", ["paths": ["type": "array", "items": ["type": "string"], "description": "Absolute paths of files or folders."]], required: ["paths"]),
++            tool("download_media", "Download media", "Downloads one music or sound file you found online and adds it to the library, ready for add_clip. Give the direct link to the audio file (an .mp3, .m4a or .wav), not a web page. Only for music that's free to use; say where you found it and what its licence allows, which is noted beside the file.",
++                 ["url": str("https link to the audio file itself."), "name": str("What to call it, like the track and artist."),
++                  "source_page": str("The page you found it on."), "licence": str("What the licence says, for example \"Pixabay Content License: free to use, no attribution required\".")],
++                 required: ["url", "source_page", "licence"]),
++            tool("analyze_media", "Analyze media", "For a video or photo: its best moments, scored for focus, exposure, color, faces and steadiness. For music: tempo, beats and where bars start. Done on this Mac; cached.",
++                 ["asset_id": str("A library item's id."), "moment_length": num("Length of moments to look for, in seconds (default 2).")], required: ["asset_id"], readOnly: true),
++            tool("get_transcript", "Get transcript", "What's said in a video or sound file, heard on this Mac: its sentences and pauses with their times in the file (and each word's time if you ask). Use it for anything with people talking: to cut pauses, retakes and filler, keep sentences whole, find a moment by what's said, or put pictures over the talking. Made in the background after import; cached.",
++                 ["asset_id": str("A library item's id."), "words": ["type": "boolean", "description": "Also every word with its start and end (default false)."]], required: ["asset_id"], readOnly: true),
++            tool("look_at_media", "Look at media", "Shows you a library item: a photo, or frames from across a video in a grid, each marked with its time in the file. Use it to see what's in each shot before choosing.",
++                 ["asset_id": str("A library item's id."), "frames": ["type": "integer", "description": "How many frames from across a video (default 6, at most 12)."],
++                  "times": ["type": "array", "items": ["type": "number"], "description": "Or exactly which times in the file to show, in seconds (at most 12)."]],
++                 required: ["asset_id"], readOnly: true),
++            tool("note_media", "Note what's in media", "Saves what you saw in a library item after looking at it, for later edits: what happens and where (times in the file), the people, the place, the light, how steady, and its best and weakest moments. Two or three short lines. list_media hands it back as \"notes\", so it needn't be looked at again. Replaces any note it had; kept on this Mac, never in the project.",
++                 ["asset_id": str("A library item's id."), "notes": str("What's in it, with times, like \"0-3s girl in a high chair eating noodles; 3-8s close-up, laughing at the camera, best moment 5s; bright kitchen, handheld but steady.\"")],
++                 required: ["asset_id", "notes"]),
++            tool("get_frame", "Get frame", "A picture of the cut at a time (default: the playhead), 640 pixels on its longer side.", ["time": num("Seconds.")], readOnly: true),
++            tool("add_clip", "Add clip", "Drags a library item onto the timeline. A video with sound brings its audio, linked.",
++                 ["asset_id": str("A library item's id."), "start": num("Where on the timeline (default: the end of the track)."),
++                  "track": str("V1, V2… for video and photos; A1, A2… for audio (default V1 or A1)."),
++                  "source_start": num("Where in the file to start (default 0)."), "duration": num("How long (default: the rest of the file; 5 for a photo).")],
++                 required: ["asset_id"]),
++            tool("add_title", "Add title", "Adds a text title, typed in.", ["text": str("The words."), "start": num("Default 0."), "duration": num("Default 3."), "track": str("A video track (default: one that's free there, above V1).")], required: ["text"]),
++            tool("move_clip", "Move clip", "Moves a clip (and anything linked to it) in time, and optionally to another track of the same kind.", ["clip_id": str("A clip's id."), "start": num("New start."), "track": str("Optional new track.")], required: ["clip_id", "start"]),
++            tool("trim_clip", "Trim clip", "Moves a clip's start and/or end edge on the timeline (and its linked clip's). The source moves with the start edge.", ["clip_id": str("A clip's id."), "start": num("New start edge."), "end": num("New end edge.")], required: ["clip_id"]),
++            tool("set_speed", "Set speed", "Speeds a clip (and its linked sound) up or slows it down, keeping the same part of the file: 4 plays four times as fast and a quarter as long (a timelapse), 0.5 is slow motion. Clips after it on the track move to stay butted up.",
++                 ["clip_id": str("A clip's id."), "speed": num("0.05...100; 1 is normal.")], required: ["clip_id", "speed"]),
++            tool("set_speed_ramp", "Set speed ramp", "A speed ramp on a clip (and its linked sound): it plays at `around` speed, eases into `speed` for the part of the file from `from` to `to`, then eases back. For a slow-motion moment (speed 0.25, around 1), fast-normal-fast B-roll (speed 1, around 4), or ramping into a cut (`to` left out, `speed` 4: it eases up toward the clip's end). Times are seconds in the file, like source_start. The clip's length changes; clips after it on the track move to stay butted up. remove: true takes a clip's ramp away.",
++                 ["clip_id": str("A clip's id."), "speed": num("The speed from `from` to `to`, 0.05...100 (1 is normal)."),
++                  "from": num("Seconds in the file where it reaches `speed` (default: the clip's start, so no ease in)."),
++                  "to": num("Seconds in the file where it starts easing back (default: the clip's end, so no ease out)."),
++                  "ease": num("Seconds of the file each ease takes (default 0.4)."),
++                  "around": num("The speed before and after (default 1)."),
++                  "remove": ["type": "boolean", "description": "Take the clip's ramp away (its speed stays)."]],
++                 required: ["clip_id"]),
++            tool("set_captions", "Set captions", "Captions from what's said: a caption track above the video shows the words of each captioned clip in short phrases, timed to the speech, and follows every trim and move of those clips. Give clip_ids to caption those clips' speech (a video's sound is its linked audio clip); with none, every clip of people talking is captioned (sound from video files and voiceover tracks, not music). Also sets the captions' style, and with edit fixes captions: a misheard word, a name spelled right, or a caption taken out. remove: true takes captions off clip_ids, or removes the caption track with none. Returns the captions.",
++                 ["clip_ids": ["type": "array", "items": ["type": "string"], "description": "Clips whose speech to caption (or un-caption with remove)."],
++                  "remove": ["type": "boolean", "description": "Take captions off instead."],
++                  "size": num("Text size, 28...140 (default 64)."),
++                  "position": num("Where they sit, 0.1 (top) to 0.95 (bottom) of the frame (default 0.78)."),
++                  "highlight": ["type": "boolean", "description": "Light up each word as it's said (default true)."],
++                  "hidden": ["type": "boolean", "description": "Hide or show the caption track (hidden captions aren't exported)."],
++                  "edit": ["type": "array", "description": "Captions to change, each found by a timeline time inside it (as set_captions or get_project return them): the words it should say, or \"\" to take it out. The caption keeps its time.",
++                           "items": ["type": "object", "properties": ["at": ["type": "number", "description": "Timeline seconds inside the caption."],
++                                                                     "text": ["type": "string", "description": "What it should say."]],
++                                     "required": ["at", "text"]]]]),
++            tool("split_clip", "Split clip", "Cuts a clip (and its linked clip) in two with the blade. Returns the new right-hand pieces.", ["clip_id": str("A clip's id."), "at": num("Timeline time inside the clip.")], required: ["clip_id", "at"]),
++            tool("delete_clips", "Delete clips", "Deletes clips and anything linked to them.", ["clip_ids": ["type": "array", "items": ["type": "string"]], "ripple": ["type": "boolean", "description": "Close the gap left behind (default false)."]], required: ["clip_ids"]),
++            tool("set_grade", "Color", "The Color effect (look, exposure, contrast, saturation, temperature, wheels) for video and photo clips; titles and solids have their own color. Leave out what shouldn't change.",
++                 ["clip_ids": ["type": "array", "items": ["type": "string"]], "look": str("A look from list_looks, a .cube file path, or \"none\"."),
++                  "look_intensity": num("0...1."), "exposure": num("Stops, -2...2."), "contrast": num("-50...50."), "saturation": num("-100...100."),
++                  "temperature": num("-50...50, negative is cooler."), "tint": num("-50...50, positive is toward magenta."),
++                  "shadows_level": num("Brightness of the darks, -100...100: lift (positive) or crush them, the rest barely moves."),
++                  "midtones_level": num("Brightness of the middle tones, -100...100, like gamma."),
++                  "highlights_level": num("Brightness of the brights, -100...100: pull them down (negative) or push them up."),
++                  "enabled": ["type": "boolean", "description": "false switches the grade off without losing it (not shown or exported); true switches it back on."]], required: ["clip_ids"]),
++            tool("list_looks", "List looks", "The built-in looks for set_grade.", readOnly: true),
++            tool("set_audio", "Set level and fades", "A clip's sound level, and its fades: a sound clip's fade its sound, a video, photo, title or solid's fade its picture (in from black, out to black).", ["clip_id": str("A clip's id."), "gain_db": num("Sound level in dB, -60...12."), "fade_in": num("Seconds."), "fade_out": num("Seconds.")], required: ["clip_id"]),
++            tool("set_transition", "Set transition", "A transition into a clip from the clip that ends where it starts on the same track.", ["clip_id": str("The later clip's id."), "kind": ["type": "string", "enum": ["dissolve", "dipToBlack", "wipe", "none"]], "duration": num("Seconds (default 0.5).")], required: ["clip_id", "kind"]),
++            tool("add_track", "Add track", "Adds an empty track on top of the others of its kind.", ["kind": ["type": "string", "enum": ["video", "audio"]]], required: ["kind"]),
++            tool("set_sequence", "Set sequence", "The frame size, frame rate and dynamic range of the cut.", ["width": ["type": "integer"], "height": ["type": "integer"], "fps": num("23.976, 24, 25, 29.97, 30, 50, 59.94, 60, 100, 119.88 or 120."),
++                 "hdr": ["type": "boolean", "description": "true: HDR (HLG): HDR footage keeps its highlights in the viewer and the export (10-bit HEVC); false: SDR (Rec.709)."]]),
++            tool("playback", "Playback", "Play, pause or move the playhead.", ["action": ["type": "string", "enum": ["play", "pause", "seek"]], "time": num("For seek.")], required: ["action"]),
++            tool("history", "Undo or redo", "Undoes or redoes the last change (each tool call is one change).", ["action": ["type": "string", "enum": ["undo", "redo"]]], required: ["action"]),
++            tool("auto_edit", "Auto edit", "Builds a whole cut from the library on its own: best moments, cut to the beat of a song if there is one, titled. Replaces what's on the timeline (one undo brings it back)."),
++            tool("save_project", "Save project", "Saves the project to its file. A project that's never been saved has to be saved by the person."),
++        ] + moreDefinitions
++    }
++
++    // MARK: Calls
++
++    static var moreDefinitions: [[String: Any]] {
++        [
++            tool("export", "Export", "Exports the cut to a file, in the background (export_status says how it's going, or set wait). Saved in the folder the person last exported to (else beside the project, else Movies); never over an existing file. Not available while making a Magic edit.",
++                 ["name": str("File name, without extension (default: the project's)."),
++                  "format": ["type": "string", "enum": ["video", "audio"], "description": "An MP4, or a WAV of the sound (default video)."],
++                  "shape": ["type": "string", "enum": ["original", "vertical", "square", "portrait"], "description": "original is the sequence's own shape; vertical 9:16, square 1:1 and portrait 4:5 crop it."],
++                  "height": ["type": "integer", "description": "Output height in pixels (for vertical, square and portrait: the short side), e.g. 720, 1080, 2160. Default: the sequence's."],
++                  "codec": ["type": "string", "enum": ["h264", "hevc"]], "quality": ["type": "string", "enum": ["high", "web"]],
++                  "include_audio": ["type": "boolean", "description": "Default true."],
++                  "loudness": num("Target loudness in LUFS: -14 for YouTube and social, -16 for podcasts, -23 for broadcast. Peaks are limited to −1 dBTP, as Premiere does; the result says the loudness reached. Leave out to keep the levels."),
++                  "range_only": ["type": "boolean", "description": "Just the in/out range (see set_in_out)."],
++                  "reframe_x": num("For a crop: which part to keep, 0 (left) to 1 (right). Default 0.5."),
++                  "reframe_y": num("For a crop: 0 (top) to 1 (bottom). Default 0.5."),
++                  "wait": ["type": "boolean", "description": "Wait until it's done (up to about 4 minutes) instead of returning straight away."]]),
++            tool("export_status", "Export status", "Exports started from Editroom (by anyone): their files and whether they're waiting, running, done or failed.", readOnly: true),
++            tool("search_media", "Search media", "Finds library items by what they show (people, places, things: \"beach\", \"dog\", \"car at night\") and/or what's said in them, with the times in each file. Much quicker than looking at or transcribing each one. Seen and heard on this Mac in the background after import, so a new file may not be searchable yet.",
++                 ["shows": str("Words for what's in the shot; every word has to match."), "said": str("Words someone says, in order.")], readOnly: true),
++            tool("set_marker", "Set marker", "Adds a marker on the timeline, or changes one (give marker_id, from get_project). Use markers when asked to mark moments (beats, highlights, places to cut).",
++                 ["marker_id": str("To change an existing marker."), "time": num("Timeline seconds (needed for a new marker)."), "name": str("What to call it."),
++                  "color": ["type": "string", "enum": Marker.Tint.allCases.map(\.rawValue)]]),
++            tool("delete_markers", "Delete markers", "Removes markers.", ["marker_ids": ["type": "array", "items": ["type": "string"]], "all": ["type": "boolean", "description": "Remove every marker."]]),
++            tool("set_in_out", "Set in and out", "The in/out range: what Loop plays and what export can be limited to (range_only).",
++                 ["in": num("Timeline seconds."), "out": num("Timeline seconds."), "clear": ["type": "boolean", "description": "Remove the range."]]),
++            tool("set_effects", "Hue/saturation, levels, mask, green screen and voice isolation",
++                 "Effects on a video, photo or solid, and Voice Isolation on sound. voice_isolation (a sound clip, or a video's linked sound): as Final Cut's, keeps the voice and takes out everything else (noise, room, music); amount (0...100, default 100: all of it out); it's made in the background the first time. hue_saturation (video and photos): Photoshop's Hue/Saturation, for all colors (range master) or one range of them. levels (video and photos): black and white points, 0...255. mask: a rectangle on the clip's picture (before set_transform moves and scales it, so it goes with it), corners 100 for fully round (a circle when square), a shadow under it; a rounded mask with a shadow plus a smaller scale makes a picture-in-picture. green_screen: takes the green (or blue) screen out of the picture, showing what's on the tracks below. Give an object to add or change one (leave out what shouldn't change); {\"remove\": true} takes it off.",
++                 ["clip_id": str("A video, photo or solid clip's id."),
++                  "hue_saturation": ["type": "object", "description": "remove (true takes it off), on (boolean), range (master, reds, yellows, greens, cyans, blues or magentas; default master), hue (degrees, -180...180), saturation (-100...100), lightness (-100...100). Each range keeps its own values."],
++                  "levels": ["type": "object", "description": "remove (true takes it off), on (boolean), black (0...254: this and darker becomes black), white (1...255: this and brighter becomes white), midtones (on the same 0...255 scale, between black and white: halfway leaves the midtones, nearer black brightens them, nearer white darkens them; it keeps them in proportion if black or white move after). Give black and white first when changing them too."],
++                  "mask": ["type": "object", "description": "remove (true takes it off), on (boolean), x and y (its centre, 0...1 from the top left of the frame), width and height (0...1 of the frame), corners (0...100, 100 fully round), feather (soft edge, points for a 1080-pixel-tall frame, 0...200), shadow (0...100, a soft shadow under it; 0 none)."],
++                  "green_screen": ["type": "object", "description": "remove (true takes it off), on (boolean), screen (green or blue), threshold (0...100, how much goes; default 40), feather (0...100, how soft the edge; default 10)."],
++                  "voice_isolation": ["type": "object", "description": "remove (true takes it off), on (boolean), amount (0...100: how much of everything but the voice is taken out; default 100)."]],
++                 required: ["clip_id"]),
++            tool("set_transform", "Position, scale and zoom", "Moves and scales a video, photo or solid in the frame, for reframing (keeping a subject in a vertical crop, a picture-in-picture). With zoom, it animates over the clip between the full frame and this scale and framing: pushing in on a moment, or following the action in a screen recording. A title's place is set with set_title_style.",
++                 ["clip_id": str("A clip's id."), "scale": num("1 fits the frame; 2 is twice as big (0.05...10). With zoom, how far in it goes (default 2)."),
++                  "x": num("Offset of its centre across, as a fraction of the frame's width (0 is centred, 0.5 is the right edge)."),
++                  "y": num("Offset down, as a fraction of the frame's height (0 is centred, positive is lower)."),
++                  "focus_x": num("Instead of x: the point to frame, across the picture (0 left edge, 0.5 centre, 1 right edge). Scaled up, the picture is placed so that point is centred, as near as its edges allow."),
++                  "focus_y": num("Instead of y: the point to frame, down the picture (0 top, 0.5 centre, 1 bottom)."),
++                  "zoom": ["type": "string", "enum": ["in", "in_out", "out", "off"], "description": "Animate: in (zoom_from/full frame to this framing), in_out (in, hold, back out at the end), out (from this framing back to zoom_from/full frame), or off (stay at this framing)."],
++                  "zoom_from": num("Starting scale when animating zoom (default 1.0, full frame)."),
++                  "zoom_seconds": num("How long each move takes (default a quarter of the clip, 0.5 to 2 seconds)."),
++                  "zoom_start": num("Seconds into the clip when the move starts: for in and in_out, when it starts moving in (default 0); for out, when it starts moving out (default so it ends with the clip)."),
++                  "zoom_smooth": ["type": "boolean", "description": "Eased in and out (the default), or false for an even pace."],
++                  "x_move": ["type": "string", "enum": ["in", "in_out", "out", "off"], "description": "Animate X (pan): in (x_from to x), in_out (move and back), out (x back to x_from), or off."],
++                  "x_from": num("Starting X offset when animating X (same units as x; default 0). Passing x_from without x_move enables a full-clip linear/eased pan."),
++                  "from_focus_x": num("Instead of x_from: starting focus point across the picture (0 left, 0.5 centre, 1 right)."),
++                  "x_seconds": num("Duration of the X move in seconds (defaults to the full clip when x_from is given, or a quarter of the clip)."),
++                  "x_start": num("Seconds into the clip when the X move starts."),
++                  "x_smooth": ["type": "boolean", "description": "Eased X move (default true), or false for constant-speed linear pan."],
++                  "y_move": ["type": "string", "enum": ["in", "in_out", "out", "off"], "description": "Animate Y (tilt): in (y_from to y), in_out (move and back), out (y back to y_from), or off."],
++                  "y_from": num("Starting Y offset when animating Y (same units as y; default 0). Passing y_from without y_move enables a full-clip pan/tilt."),
++                  "from_focus_y": num("Instead of y_from: starting focus point down the picture (0 top, 0.5 centre, 1 bottom)."),
++                  "y_seconds": num("Duration of the Y move in seconds."),
++                  "y_start": num("Seconds into the clip when the Y move starts."),
++                  "y_smooth": ["type": "boolean", "description": "Eased Y move (default true), or false for constant-speed linear motion."],
++                  "reset": ["type": "boolean", "description": "Back to fitted and centred, with no zoom or position animation."]],
++                 required: ["clip_id"]),
++            tool("set_title_style", "Title style", "A title's words and look. Leave out what shouldn't change.",
++                 ["clip_id": str("A title clip's id."), "text": str("The words."), "font": str("A font family installed on this Mac, or \"System\"."),
++                  "size": num("Points, for a 1080-pixel-tall frame (12...600; default 110)."), "bold": ["type": "boolean"],
++                  "color": str("Hex, like #FFFFFF."), "x": num("Its centre across, 0 (left) to 1 (right)."), "y": num("Its centre down, 0 (top) to 1 (bottom)."),
++                  "outline": ["type": "boolean", "description": "An outline round the letters, on or off."],
++                  "outline_color": str("Hex, like #000000 (turns the outline on)."),
++                  "outline_width": num("Points, for a 1080-pixel-tall frame (1...40; default 6; turns the outline on)."),
++                  "shadow": ["type": "boolean", "description": "A soft drop shadow, on or off (helps light text over bright footage)."],
++                  "shadow_color": str("Hex (default #000000; turns the shadow on)."),
++                  "shadow_opacity": num("0...1 (default 0.6; turns the shadow on)."),
++                  "shadow_blur": num("Softness in points, for a 1080-pixel-tall frame (0...60; default 14; turns the shadow on)."),
++                  "shadow_distance": num("How far down, in points for a 1080-pixel-tall frame (0...60; default 5; turns the shadow on).")],
++                 required: ["clip_id"]),
++            tool("freeze_frame", "Freeze frame", "Holds one frame of a video clip: the clip is cut there, the held frame goes in, and what follows on its tracks moves along to make room.",
++                 ["clip_id": str("A video clip's id."), "at": num("Timeline time inside the clip (default: its middle)."), "seconds": num("How long to hold (default 2).")],
++                 required: ["clip_id"]),
++            tool("reverse_clip", "Reverse", "Plays a clip (and its linked sound) backwards; again plays it forwards.", ["clip_id": str("A clip's id.")], required: ["clip_id"]),
++            tool("detach_audio", "Detach audio", "Unlinks a video from its sound, so each can be moved, trimmed or deleted on its own.", ["clip_id": str("The video's or its sound's id.")], required: ["clip_id"]),
++            tool("duplicate_clip", "Duplicate clip", "Copies a clip (and anything linked to it) to another time.",
++                 ["clip_id": str("A clip's id."), "start": num("Where the copy starts (default: straight after the clip).")], required: ["clip_id"]),
++            tool("set_track", "Set track", "A track's switches and level.",
++                 ["track": str("V1, V2… or A1, A2…"), "hidden": ["type": "boolean", "description": "Video tracks."], "muted": ["type": "boolean", "description": "Audio tracks."],
++                  "solo": ["type": "boolean", "description": "Audio tracks."], "locked": ["type": "boolean"], "gain_db": num("Audio tracks, -60...12.")],
++                 required: ["track"]),
++            tool("add_solid", "Add solid", "Adds a solid color (a background, a flash, a color card).",
++                 ["color": str("Hex, like #000000 (default black)."), "start": num("Default 0."), "duration": num("Default 3."), "track": str("A video track (default: one that's free there).")]),
++            tool("set_solid_color", "Solid color", "Changes a solid's color.", ["clip_id": str("A solid's id."), "color": str("Hex, like #1A1A1A.")], required: ["clip_id", "color"]),
++        ]
++    }
++}
+diff --git a/Editroom/MCP/MCPTools.swift b/Editroom/MCP/MCPTools.swift
+index 3cd46f8..ca6f4d0 100644
+--- a/Editroom/MCP/MCPTools.swift
++++ b/Editroom/MCP/MCPTools.swift
+@@ -10,35 +10,10 @@ struct MCPToolError: Error {
+ /// cursor (dragging from the library, trimming edges, working the grade panel) and is one undo step.
+ @MainActor
+ enum MCPTools {
+-    static let instructions = """
+-    Editroom is a video editor. Times are in seconds. Video tracks are V1, V2, … (V1 is the bottom; \
+-    higher tracks cover lower ones) and audio tracks are A1, A2, …. A video with sound is placed as a \
+-    linked pair: moving, trimming or deleting either moves both. Placing, moving or trimming a clip, \
+-    title or solid over another on the same track overwrites what's underneath, as on the timeline. Start with \
+-    get_project and list_media; analyze_media finds a clip's best moments or a song's beats; \
+-    look_at_media shows you a clip or photo, and get_frame shows you the cut; search_media finds shots by what they \
+-    show or what's said. After looking at a clip, save what you saw with note_media; list_media gives those notes \
+-    back next time, so trust a clip's notes and look again only for an exact frame. Each edit is shown to the person with your own cursor and can be undone with history. \
+-    auto_edit builds a whole cut on its own, and export delivers it to a file (vertical, square or portrait too, at a \
+-    loudness target).
+-    """
+-
+     static func failure(_ message: String) -> [String: Any] {
+         ["content": [["type": "text", "text": message]], "isError": true]
+     }
+ 
+-    // MARK: Definitions
+-
+-    private static func tool(_ name: String, _ title: String, _ description: String, _ props: [String: Any] = [:],
+-                             required: [String] = [], readOnly: Bool = false) -> [String: Any] {
+-        [
+-            "name": name,
+-            "title": title,
+-            "description": description,
+-            "inputSchema": ["type": "object", "properties": props, "required": required] as [String: Any],
+-            "annotations": ["readOnlyHint": readOnly, "destructiveHint": false, "openWorldHint": false],
+-        ]
+-    }
+     /// What an export with a loudness target came out at, measured from the file.
+     static func loudnessJSON(_ r: LoudnessMeter.Result, target: Double?) -> [String: Any] {
+         var d: [String: Any] = ["loudness_lufs": NSDecimalNumber(string: String(format: "%.1f", r.lufs)),
+@@ -49,84 +24,6 @@ enum MCPTools {
+         return d
+     }
+ 
+-    private static func num(_ d: String) -> [String: Any] { ["type": "number", "description": d] }
+-    private static func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
+-
+-    static var definitions: [[String: Any]] {
+-        [
+-            tool("get_project", "Get project", "The sequence (size, frame rate, length), tracks, and every clip with its id, track, times, source, grade, sound and transition.", readOnly: true),
+-            tool("list_media", "List media", "Everything in the library: id, name, kind (video, audio, image), the folder it's in, length, size, frame rate, what it shows, whether people talk in it, and notes saved from looking at it before.", readOnly: true),
+-            tool("import_media", "Import media", "Adds files to the library. A folder brings in everything in it (and in folders inside it) and stays linked: files added to it later come in too, and list_media gives each item's folder.", ["paths": ["type": "array", "items": ["type": "string"], "description": "Absolute paths of files or folders."]], required: ["paths"]),
+-            tool("download_media", "Download media", "Downloads one music or sound file you found online and adds it to the library, ready for add_clip. Give the direct link to the audio file (an .mp3, .m4a or .wav), not a web page. Only for music that's free to use; say where you found it and what its licence allows, which is noted beside the file.",
+-                 ["url": str("https link to the audio file itself."), "name": str("What to call it, like the track and artist."),
+-                  "source_page": str("The page you found it on."), "licence": str("What the licence says, for example \"Pixabay Content License: free to use, no attribution required\".")],
+-                 required: ["url", "source_page", "licence"]),
+-            tool("analyze_media", "Analyze media", "For a video or photo: its best moments, scored for focus, exposure, color, faces and steadiness. For music: tempo, beats and where bars start. Done on this Mac; cached.",
+-                 ["asset_id": str("A library item's id."), "moment_length": num("Length of moments to look for, in seconds (default 2).")], required: ["asset_id"], readOnly: true),
+-            tool("get_transcript", "Get transcript", "What's said in a video or sound file, heard on this Mac: its sentences and pauses with their times in the file (and each word's time if you ask). Use it for anything with people talking: to cut pauses, retakes and filler, keep sentences whole, find a moment by what's said, or put pictures over the talking. Made in the background after import; cached.",
+-                 ["asset_id": str("A library item's id."), "words": ["type": "boolean", "description": "Also every word with its start and end (default false)."]], required: ["asset_id"], readOnly: true),
+-            tool("look_at_media", "Look at media", "Shows you a library item: a photo, or frames from across a video in a grid, each marked with its time in the file. Use it to see what's in each shot before choosing.",
+-                 ["asset_id": str("A library item's id."), "frames": ["type": "integer", "description": "How many frames from across a video (default 6, at most 12)."],
+-                  "times": ["type": "array", "items": ["type": "number"], "description": "Or exactly which times in the file to show, in seconds (at most 12)."]],
+-                 required: ["asset_id"], readOnly: true),
+-            tool("note_media", "Note what's in media", "Saves what you saw in a library item after looking at it, for later edits: what happens and where (times in the file), the people, the place, the light, how steady, and its best and weakest moments. Two or three short lines. list_media hands it back as \"notes\", so it needn't be looked at again. Replaces any note it had; kept on this Mac, never in the project.",
+-                 ["asset_id": str("A library item's id."), "notes": str("What's in it, with times, like \"0-3s girl in a high chair eating noodles; 3-8s close-up, laughing at the camera, best moment 5s; bright kitchen, handheld but steady.\"")],
+-                 required: ["asset_id", "notes"]),
+-            tool("get_frame", "Get frame", "A picture of the cut at a time (default: the playhead), 640 pixels on its longer side.", ["time": num("Seconds.")], readOnly: true),
+-            tool("add_clip", "Add clip", "Drags a library item onto the timeline. A video with sound brings its audio, linked.",
+-                 ["asset_id": str("A library item's id."), "start": num("Where on the timeline (default: the end of the track)."),
+-                  "track": str("V1, V2… for video and photos; A1, A2… for audio (default V1 or A1)."),
+-                  "source_start": num("Where in the file to start (default 0)."), "duration": num("How long (default: the rest of the file; 5 for a photo).")],
+-                 required: ["asset_id"]),
+-            tool("add_title", "Add title", "Adds a text title, typed in.", ["text": str("The words."), "start": num("Default 0."), "duration": num("Default 3."), "track": str("A video track (default: one that's free there, above V1).")], required: ["text"]),
+-            tool("move_clip", "Move clip", "Moves a clip (and anything linked to it) in time, and optionally to another track of the same kind.", ["clip_id": str("A clip's id."), "start": num("New start."), "track": str("Optional new track.")], required: ["clip_id", "start"]),
+-            tool("trim_clip", "Trim clip", "Moves a clip's start and/or end edge on the timeline (and its linked clip's). The source moves with the start edge.", ["clip_id": str("A clip's id."), "start": num("New start edge."), "end": num("New end edge.")], required: ["clip_id"]),
+-            tool("set_speed", "Set speed", "Speeds a clip (and its linked sound) up or slows it down, keeping the same part of the file: 4 plays four times as fast and a quarter as long (a timelapse), 0.5 is slow motion. Clips after it on the track move to stay butted up.",
+-                 ["clip_id": str("A clip's id."), "speed": num("0.05...100; 1 is normal.")], required: ["clip_id", "speed"]),
+-            tool("set_speed_ramp", "Set speed ramp", "A speed ramp on a clip (and its linked sound): it plays at `around` speed, eases into `speed` for the part of the file from `from` to `to`, then eases back. For a slow-motion moment (speed 0.25, around 1), fast-normal-fast B-roll (speed 1, around 4), or ramping into a cut (`to` left out, `speed` 4: it eases up toward the clip's end). Times are seconds in the file, like source_start. The clip's length changes; clips after it on the track move to stay butted up. remove: true takes a clip's ramp away.",
+-                 ["clip_id": str("A clip's id."), "speed": num("The speed from `from` to `to`, 0.05...100 (1 is normal)."),
+-                  "from": num("Seconds in the file where it reaches `speed` (default: the clip's start, so no ease in)."),
+-                  "to": num("Seconds in the file where it starts easing back (default: the clip's end, so no ease out)."),
+-                  "ease": num("Seconds of the file each ease takes (default 0.4)."),
+-                  "around": num("The speed before and after (default 1)."),
+-                  "remove": ["type": "boolean", "description": "Take the clip's ramp away (its speed stays)."]],
+-                 required: ["clip_id"]),
+-            tool("set_captions", "Set captions", "Captions from what's said: a caption track above the video shows the words of each captioned clip in short phrases, timed to the speech, and follows every trim and move of those clips. Give clip_ids to caption those clips' speech (a video's sound is its linked audio clip); with none, every clip of people talking is captioned (sound from video files and voiceover tracks, not music). Also sets the captions' style, and with edit fixes captions: a misheard word, a name spelled right, or a caption taken out. remove: true takes captions off clip_ids, or removes the caption track with none. Returns the captions.",
+-                 ["clip_ids": ["type": "array", "items": ["type": "string"], "description": "Clips whose speech to caption (or un-caption with remove)."],
+-                  "remove": ["type": "boolean", "description": "Take captions off instead."],
+-                  "size": num("Text size, 28...140 (default 64)."),
+-                  "position": num("Where they sit, 0.1 (top) to 0.95 (bottom) of the frame (default 0.78)."),
+-                  "highlight": ["type": "boolean", "description": "Light up each word as it's said (default true)."],
+-                  "hidden": ["type": "boolean", "description": "Hide or show the caption track (hidden captions aren't exported)."],
+-                  "edit": ["type": "array", "description": "Captions to change, each found by a timeline time inside it (as set_captions or get_project return them): the words it should say, or \"\" to take it out. The caption keeps its time.",
+-                           "items": ["type": "object", "properties": ["at": ["type": "number", "description": "Timeline seconds inside the caption."],
+-                                                                     "text": ["type": "string", "description": "What it should say."]],
+-                                     "required": ["at", "text"]]]]),
+-            tool("split_clip", "Split clip", "Cuts a clip (and its linked clip) in two with the blade. Returns the new right-hand pieces.", ["clip_id": str("A clip's id."), "at": num("Timeline time inside the clip.")], required: ["clip_id", "at"]),
+-            tool("delete_clips", "Delete clips", "Deletes clips and anything linked to them.", ["clip_ids": ["type": "array", "items": ["type": "string"]], "ripple": ["type": "boolean", "description": "Close the gap left behind (default false)."]], required: ["clip_ids"]),
+-            tool("set_grade", "Color", "The Color effect (look, exposure, contrast, saturation, temperature, wheels) for video and photo clips; titles and solids have their own color. Leave out what shouldn't change.",
+-                 ["clip_ids": ["type": "array", "items": ["type": "string"]], "look": str("A look from list_looks, a .cube file path, or \"none\"."),
+-                  "look_intensity": num("0...1."), "exposure": num("Stops, -2...2."), "contrast": num("-50...50."), "saturation": num("-100...100."),
+-                  "temperature": num("-50...50, negative is cooler."), "tint": num("-50...50, positive is toward magenta."),
+-                  "shadows_level": num("Brightness of the darks, -100...100: lift (positive) or crush them, the rest barely moves."),
+-                  "midtones_level": num("Brightness of the middle tones, -100...100, like gamma."),
+-                  "highlights_level": num("Brightness of the brights, -100...100: pull them down (negative) or push them up."),
+-                  "enabled": ["type": "boolean", "description": "false switches the grade off without losing it (not shown or exported); true switches it back on."]], required: ["clip_ids"]),
+-            tool("list_looks", "List looks", "The built-in looks for set_grade.", readOnly: true),
+-            tool("set_audio", "Set level and fades", "A clip's sound level, and its fades: a sound clip's fade its sound, a video, photo, title or solid's fade its picture (in from black, out to black).", ["clip_id": str("A clip's id."), "gain_db": num("Sound level in dB, -60...12."), "fade_in": num("Seconds."), "fade_out": num("Seconds.")], required: ["clip_id"]),
+-            tool("set_transition", "Set transition", "A transition into a clip from the clip that ends where it starts on the same track.", ["clip_id": str("The later clip's id."), "kind": ["type": "string", "enum": ["dissolve", "dipToBlack", "wipe", "none"]], "duration": num("Seconds (default 0.5).")], required: ["clip_id", "kind"]),
+-            tool("add_track", "Add track", "Adds an empty track on top of the others of its kind.", ["kind": ["type": "string", "enum": ["video", "audio"]]], required: ["kind"]),
+-            tool("set_sequence", "Set sequence", "The frame size, frame rate and dynamic range of the cut.", ["width": ["type": "integer"], "height": ["type": "integer"], "fps": num("23.976, 24, 25, 29.97, 30, 50, 59.94, 60, 100, 119.88 or 120."),
+-                 "hdr": ["type": "boolean", "description": "true: HDR (HLG): HDR footage keeps its highlights in the viewer and the export (10-bit HEVC); false: SDR (Rec.709)."]]),
+-            tool("playback", "Playback", "Play, pause or move the playhead.", ["action": ["type": "string", "enum": ["play", "pause", "seek"]], "time": num("For seek.")], required: ["action"]),
+-            tool("history", "Undo or redo", "Undoes or redoes the last change (each tool call is one change).", ["action": ["type": "string", "enum": ["undo", "redo"]]], required: ["action"]),
+-            tool("auto_edit", "Auto edit", "Builds a whole cut from the library on its own: best moments, cut to the beat of a song if there is one, titled. Replaces what's on the timeline (one undo brings it back)."),
+-            tool("save_project", "Save project", "Saves the project to its file. A project that's never been saved has to be saved by the person."),
+-        ] + moreDefinitions
+-    }
+-
+-    // MARK: Calls
+-
+     static func call(_ name: String, _ args: [String: Any], model: EditorModel, client: MCPServer.Client?,
+                      draft: MCPDraft? = nil) async throws -> [[String: Any]] {
+         let who = client?.name ?? "Agent"
+@@ -902,93 +799,6 @@ enum MCPTools {
+ // MARK: - Delivering, finding, marking, framing, and the rest
+ 
+ extension MCPTools {
+-    static var moreDefinitions: [[String: Any]] {
+-        [
+-            tool("export", "Export", "Exports the cut to a file, in the background (export_status says how it's going, or set wait). Saved in the folder the person last exported to (else beside the project, else Movies); never over an existing file. Not available while making a Magic edit.",
+-                 ["name": str("File name, without extension (default: the project's)."),
+-                  "format": ["type": "string", "enum": ["video", "audio"], "description": "An MP4, or a WAV of the sound (default video)."],
+-                  "shape": ["type": "string", "enum": ["original", "vertical", "square", "portrait"], "description": "original is the sequence's own shape; vertical 9:16, square 1:1 and portrait 4:5 crop it."],
+-                  "height": ["type": "integer", "description": "Output height in pixels (for vertical, square and portrait: the short side), e.g. 720, 1080, 2160. Default: the sequence's."],
+-                  "codec": ["type": "string", "enum": ["h264", "hevc"]], "quality": ["type": "string", "enum": ["high", "web"]],
+-                  "include_audio": ["type": "boolean", "description": "Default true."],
+-                  "loudness": num("Target loudness in LUFS: -14 for YouTube and social, -16 for podcasts, -23 for broadcast. Peaks are limited to −1 dBTP, as Premiere does; the result says the loudness reached. Leave out to keep the levels."),
+-                  "range_only": ["type": "boolean", "description": "Just the in/out range (see set_in_out)."],
+-                  "reframe_x": num("For a crop: which part to keep, 0 (left) to 1 (right). Default 0.5."),
+-                  "reframe_y": num("For a crop: 0 (top) to 1 (bottom). Default 0.5."),
+-                  "wait": ["type": "boolean", "description": "Wait until it's done (up to about 4 minutes) instead of returning straight away."]]),
+-            tool("export_status", "Export status", "Exports started from Editroom (by anyone): their files and whether they're waiting, running, done or failed.", readOnly: true),
+-            tool("search_media", "Search media", "Finds library items by what they show (people, places, things: \"beach\", \"dog\", \"car at night\") and/or what's said in them, with the times in each file. Much quicker than looking at or transcribing each one. Seen and heard on this Mac in the background after import, so a new file may not be searchable yet.",
+-                 ["shows": str("Words for what's in the shot; every word has to match."), "said": str("Words someone says, in order.")], readOnly: true),
+-            tool("set_marker", "Set marker", "Adds a marker on the timeline, or changes one (give marker_id, from get_project). Use markers when asked to mark moments (beats, highlights, places to cut).",
+-                 ["marker_id": str("To change an existing marker."), "time": num("Timeline seconds (needed for a new marker)."), "name": str("What to call it."),
+-                  "color": ["type": "string", "enum": Marker.Tint.allCases.map(\.rawValue)]]),
+-            tool("delete_markers", "Delete markers", "Removes markers.", ["marker_ids": ["type": "array", "items": ["type": "string"]], "all": ["type": "boolean", "description": "Remove every marker."]]),
+-            tool("set_in_out", "Set in and out", "The in/out range: what Loop plays and what export can be limited to (range_only).",
+-                 ["in": num("Timeline seconds."), "out": num("Timeline seconds."), "clear": ["type": "boolean", "description": "Remove the range."]]),
+-            tool("set_effects", "Hue/saturation, levels, mask, green screen and voice isolation",
+-                 "Effects on a video, photo or solid, and Voice Isolation on sound. voice_isolation (a sound clip, or a video's linked sound): as Final Cut's, keeps the voice and takes out everything else (noise, room, music); amount (0...100, default 100: all of it out); it's made in the background the first time. hue_saturation (video and photos): Photoshop's Hue/Saturation, for all colors (range master) or one range of them. levels (video and photos): black and white points, 0...255. mask: a rectangle on the clip's picture (before set_transform moves and scales it, so it goes with it), corners 100 for fully round (a circle when square), a shadow under it; a rounded mask with a shadow plus a smaller scale makes a picture-in-picture. green_screen: takes the green (or blue) screen out of the picture, showing what's on the tracks below. Give an object to add or change one (leave out what shouldn't change); {\"remove\": true} takes it off.",
+-                 ["clip_id": str("A video, photo or solid clip's id."),
+-                  "hue_saturation": ["type": "object", "description": "remove (true takes it off), on (boolean), range (master, reds, yellows, greens, cyans, blues or magentas; default master), hue (degrees, -180...180), saturation (-100...100), lightness (-100...100). Each range keeps its own values."],
+-                  "levels": ["type": "object", "description": "remove (true takes it off), on (boolean), black (0...254: this and darker becomes black), white (1...255: this and brighter becomes white), midtones (on the same 0...255 scale, between black and white: halfway leaves the midtones, nearer black brightens them, nearer white darkens them; it keeps them in proportion if black or white move after). Give black and white first when changing them too."],
+-                  "mask": ["type": "object", "description": "remove (true takes it off), on (boolean), x and y (its centre, 0...1 from the top left of the frame), width and height (0...1 of the frame), corners (0...100, 100 fully round), feather (soft edge, points for a 1080-pixel-tall frame, 0...200), shadow (0...100, a soft shadow under it; 0 none)."],
+-                  "green_screen": ["type": "object", "description": "remove (true takes it off), on (boolean), screen (green or blue), threshold (0...100, how much goes; default 40), feather (0...100, how soft the edge; default 10)."],
+-                  "voice_isolation": ["type": "object", "description": "remove (true takes it off), on (boolean), amount (0...100: how much of everything but the voice is taken out; default 100)."]],
+-                 required: ["clip_id"]),
+-            tool("set_transform", "Position, scale and zoom", "Moves and scales a video, photo or solid in the frame, for reframing (keeping a subject in a vertical crop, a picture-in-picture). With zoom, it animates over the clip between the full frame and this scale and framing: pushing in on a moment, or following the action in a screen recording. A title's place is set with set_title_style.",
+-                 ["clip_id": str("A clip's id."), "scale": num("1 fits the frame; 2 is twice as big (0.05...10). With zoom, how far in it goes (default 2)."),
+-                  "x": num("Offset of its centre across, as a fraction of the frame's width (0 is centred, 0.5 is the right edge)."),
+-                  "y": num("Offset down, as a fraction of the frame's height (0 is centred, positive is lower)."),
+-                  "focus_x": num("Instead of x: the point to frame, across the picture (0 left edge, 0.5 centre, 1 right edge). Scaled up, the picture is placed so that point is centred, as near as its edges allow."),
+-                  "focus_y": num("Instead of y: the point to frame, down the picture (0 top, 0.5 centre, 1 bottom)."),
+-                  "zoom": ["type": "string", "enum": ["in", "in_out", "out", "off"], "description": "Animate: in (zoom_from/full frame to this framing), in_out (in, hold, back out at the end), out (from this framing back to zoom_from/full frame), or off (stay at this framing)."],
+-                  "zoom_from": num("Starting scale when animating zoom (default 1.0, full frame)."),
+-                  "zoom_seconds": num("How long each move takes (default a quarter of the clip, 0.5 to 2 seconds)."),
+-                  "zoom_start": num("Seconds into the clip when the move starts: for in and in_out, when it starts moving in (default 0); for out, when it starts moving out (default so it ends with the clip)."),
+-                  "zoom_smooth": ["type": "boolean", "description": "Eased in and out (the default), or false for an even pace."],
+-                  "x_move": ["type": "string", "enum": ["in", "in_out", "out", "off"], "description": "Animate X (pan): in (x_from to x), in_out (move and back), out (x back to x_from), or off."],
+-                  "x_from": num("Starting X offset when animating X (same units as x; default 0). Passing x_from without x_move enables a full-clip linear/eased pan."),
+-                  "from_focus_x": num("Instead of x_from: starting focus point across the picture (0 left, 0.5 centre, 1 right)."),
+-                  "x_seconds": num("Duration of the X move in seconds (defaults to the full clip when x_from is given, or a quarter of the clip)."),
+-                  "x_start": num("Seconds into the clip when the X move starts."),
+-                  "x_smooth": ["type": "boolean", "description": "Eased X move (default true), or false for constant-speed linear pan."],
+-                  "y_move": ["type": "string", "enum": ["in", "in_out", "out", "off"], "description": "Animate Y (tilt): in (y_from to y), in_out (move and back), out (y back to y_from), or off."],
+-                  "y_from": num("Starting Y offset when animating Y (same units as y; default 0). Passing y_from without y_move enables a full-clip pan/tilt."),
+-                  "from_focus_y": num("Instead of y_from: starting focus point down the picture (0 top, 0.5 centre, 1 bottom)."),
+-                  "y_seconds": num("Duration of the Y move in seconds."),
+-                  "y_start": num("Seconds into the clip when the Y move starts."),
+-                  "y_smooth": ["type": "boolean", "description": "Eased Y move (default true), or false for constant-speed linear motion."],
+-                  "reset": ["type": "boolean", "description": "Back to fitted and centred, with no zoom or position animation."]],
+-                 required: ["clip_id"]),
+-            tool("set_title_style", "Title style", "A title's words and look. Leave out what shouldn't change.",
+-                 ["clip_id": str("A title clip's id."), "text": str("The words."), "font": str("A font family installed on this Mac, or \"System\"."),
+-                  "size": num("Points, for a 1080-pixel-tall frame (12...600; default 110)."), "bold": ["type": "boolean"],
+-                  "color": str("Hex, like #FFFFFF."), "x": num("Its centre across, 0 (left) to 1 (right)."), "y": num("Its centre down, 0 (top) to 1 (bottom)."),
+-                  "outline": ["type": "boolean", "description": "An outline round the letters, on or off."],
+-                  "outline_color": str("Hex, like #000000 (turns the outline on)."),
+-                  "outline_width": num("Points, for a 1080-pixel-tall frame (1...40; default 6; turns the outline on)."),
+-                  "shadow": ["type": "boolean", "description": "A soft drop shadow, on or off (helps light text over bright footage)."],
+-                  "shadow_color": str("Hex (default #000000; turns the shadow on)."),
+-                  "shadow_opacity": num("0...1 (default 0.6; turns the shadow on)."),
+-                  "shadow_blur": num("Softness in points, for a 1080-pixel-tall frame (0...60; default 14; turns the shadow on)."),
+-                  "shadow_distance": num("How far down, in points for a 1080-pixel-tall frame (0...60; default 5; turns the shadow on).")],
+-                 required: ["clip_id"]),
+-            tool("freeze_frame", "Freeze frame", "Holds one frame of a video clip: the clip is cut there, the held frame goes in, and what follows on its tracks moves along to make room.",
+-                 ["clip_id": str("A video clip's id."), "at": num("Timeline time inside the clip (default: its middle)."), "seconds": num("How long to hold (default 2).")],
+-                 required: ["clip_id"]),
+-            tool("reverse_clip", "Reverse", "Plays a clip (and its linked sound) backwards; again plays it forwards.", ["clip_id": str("A clip's id.")], required: ["clip_id"]),
+-            tool("detach_audio", "Detach audio", "Unlinks a video from its sound, so each can be moved, trimmed or deleted on its own.", ["clip_id": str("The video's or its sound's id.")], required: ["clip_id"]),
+-            tool("duplicate_clip", "Duplicate clip", "Copies a clip (and anything linked to it) to another time.",
+-                 ["clip_id": str("A clip's id."), "start": num("Where the copy starts (default: straight after the clip).")], required: ["clip_id"]),
+-            tool("set_track", "Set track", "A track's switches and level.",
+-                 ["track": str("V1, V2… or A1, A2…"), "hidden": ["type": "boolean", "description": "Video tracks."], "muted": ["type": "boolean", "description": "Audio tracks."],
+-                  "solo": ["type": "boolean", "description": "Audio tracks."], "locked": ["type": "boolean"], "gain_db": num("Audio tracks, -60...12.")],
+-                 required: ["track"]),
+-            tool("add_solid", "Add solid", "Adds a solid color (a background, a flash, a color card).",
+-                 ["color": str("Hex, like #000000 (default black)."), "start": num("Default 0."), "duration": num("Default 3."), "track": str("A video track (default: one that's free there).")]),
+-            tool("set_solid_color", "Solid color", "Changes a solid's color.", ["clip_id": str("A solid's id."), "color": str("Hex, like #1A1A1A.")], required: ["clip_id", "color"]),
+-        ]
+-    }
+-
+     static func hex(_ c: RGBA) -> String {
+         String(format: "#%02X%02X%02X", Int((c.r * 255).rounded()), Int((c.g * 255).rounded()), Int((c.b * 255).rounded()))
+     }
+@@ -1002,7 +812,7 @@ extension MCPTools {
+ 
+     private static func double(_ v: Any?) -> Double? { (v as? Double) ?? (v as? Int).map(Double.init) }
+ 
+-    /// The tools above; nil for a name that isn't one of them.
++    /// Returns nil for a name outside these editing commands.
+     static func callMore(_ name: String, _ args: [String: Any], model: EditorModel, who: String, draft: MCPDraft?) async throws -> [[String: Any]]? {
+         func now() -> Project { draft?.project ?? model.project }
+         func text(_ s: String) -> [[String: Any]] { [["type": "text", "text": s]] }
+diff --git a/Editroom/Magic/MagicAgent.swift b/Editroom/Magic/MagicAgent.swift
+index 61f8ff7..b0d44c9 100644
+--- a/Editroom/Magic/MagicAgent.swift
++++ b/Editroom/Magic/MagicAgent.swift
+@@ -47,8 +47,8 @@ final class MagicAgent: ObservableObject {
+     /// The popover's tab, remembered.
+     /// The prompt being typed in the Magic box, kept while it's closed and cleared when it's sent.
+     @Published var prompt = ""
+-    @Published var tab: Tab = Tab(rawValue: UserDefaults.standard.string(forKey: "magicTab") ?? "") ?? .claude {
+-        didSet { UserDefaults.standard.set(tab.rawValue, forKey: "magicTab") }
++    @Published var tab: Tab = Tab(rawValue: editroomDefaults.string(forKey: "magicTab") ?? "") ?? .claude {
++        didSet { editroomDefaults.set(tab.rawValue, forKey: "magicTab") }
+     }
+     /// The model and effort of the run in progress, for its note.
+     private var runDetail = ""
+@@ -156,13 +156,13 @@ final class MagicAgent: ObservableObject {
+     /// The chosen model: the one picked last time if it's still offered, or the first.
+     func model(for kind: Kind) -> String {
+         let options = models(for: kind)
+-        let saved = UserDefaults.standard.string(forKey: "magicModel.\(kind.rawValue)") ?? ""
++        let saved = editroomDefaults.string(forKey: "magicModel.\(kind.rawValue)") ?? ""
+         return options.contains { $0.id == saved } ? saved : options.first?.id ?? ""
+     }
+ 
+     func effort(for kind: Kind) -> String {
+         let option = models(for: kind).first { $0.id == model(for: kind) }
+-        let saved = UserDefaults.standard.string(forKey: "magicEffort.\(kind.rawValue)") ?? ""
++        let saved = editroomDefaults.string(forKey: "magicEffort.\(kind.rawValue)") ?? ""
+         if let option, option.efforts.contains(saved) { return saved }
+         return option?.defaultEffort ?? ""
+     }
+@@ -174,8 +174,8 @@ final class MagicAgent: ObservableObject {
+ 
+     func setModel(_ id: String, effort: String, for kind: Kind) {
+         objectWillChange.send()
+-        UserDefaults.standard.set(id, forKey: "magicModel.\(kind.rawValue)")
+-        UserDefaults.standard.set(effort, forKey: "magicEffort.\(kind.rawValue)")
++        editroomDefaults.set(id, forKey: "magicModel.\(kind.rawValue)")
++        editroomDefaults.set(effort, forKey: "magicEffort.\(kind.rawValue)")
+     }
+ 
+     /// "Opus 5.5 · Low"
+diff --git a/Editroom/Magic/MagicShow.swift b/Editroom/Magic/MagicShow.swift
+index d3d7cc8..9c66fe4 100644
+--- a/Editroom/Magic/MagicShow.swift
++++ b/Editroom/Magic/MagicShow.swift
+@@ -100,7 +100,7 @@ final class MagicShow: NSObject {
+     static private(set) var runID = 0
+ 
+     /// Whether Magic is shown at work (the cursors, scans and sketch), from Settings > Magic.
+-    static var animated: Bool { UserDefaults.standard.object(forKey: "magicShowWork") as? Bool ?? true }
++    static var animated: Bool { editroomDefaults.object(forKey: "magicShowWork") as? Bool ?? true }
+ 
+     /// The edit made at once, without the show: one undo step, the timeline fitted to it.
+     static func applyAtOnce(model: EditorModel, plan: MagicPlan) {
+diff --git a/Editroom/Model/EditorModel.swift b/Editroom/Model/EditorModel.swift
+index 03a742d..95855f0 100644
+--- a/Editroom/Model/EditorModel.swift
++++ b/Editroom/Model/EditorModel.swift
+@@ -73,6 +73,7 @@ final class EditorModel: ObservableObject {
+     @Published private(set) var project = Project() {
+         didSet { lastEdit = Date() }
+     }
++    var dragPayload: DragPayload?
+     @Published var selection: Set<UUID> = [] {
+         didSet {
+             if !selection.isEmpty, !captionSelection.isEmpty || captionsFocused { captionSelection = []; captionsFocused = false }
+@@ -125,23 +126,23 @@ final class EditorModel: ObservableObject {
+     @Published var tool: Tool = .move
+     @Published var snapping = true
+     /// Skimming: hovering over the timeline shows that frame in the viewer without moving the playhead.
+-    @Published var skimming = UserDefaults.standard.object(forKey: "skimming") as? Bool ?? true {
++    @Published var skimming = editroomDefaults.object(forKey: "skimming") as? Bool ?? true {
+         didSet {
+-            UserDefaults.standard.set(skimming, forKey: "skimming")
++            editroomDefaults.set(skimming, forKey: "skimming")
+             if !skimming { skim(to: nil) }
+         }
+     }
+     /// Clip thumbnails: pictures in video and image clips. Off draws every clip as flat colour by
+     /// media type, which reads more clearly on a busy or zoomed-out timeline.
+-    @Published var thumbnails = UserDefaults.standard.object(forKey: "thumbnails") as? Bool ?? true {
+-        didSet { UserDefaults.standard.set(thumbnails, forKey: "thumbnails") }
++    @Published var thumbnails = editroomDefaults.object(forKey: "thumbnails") as? Bool ?? true {
++        didSet { editroomDefaults.set(thumbnails, forKey: "thumbnails") }
+     }
+     /// Where the viewer is skimmed to, if anywhere.
+     private(set) var skimTime: Double?
+     /// Audio scrubbing: hear short snippets while dragging the playhead or skimming. Off unless turned on.
+-    @Published var audioScrub = UserDefaults.standard.bool(forKey: "audioScrub") {
++    @Published var audioScrub = editroomDefaults.bool(forKey: "audioScrub") {
+         didSet {
+-            UserDefaults.standard.set(audioScrub, forKey: "audioScrub")
++            editroomDefaults.set(audioScrub, forKey: "audioScrub")
+             if audioScrub {
+                 scrubber.warmUp()
+                 scrubber.prepare(project: project, media: media)
+@@ -162,8 +163,8 @@ final class EditorModel: ObservableObject {
+     }
+     /// Sticky edges: clips touching a clip that changes length move with it, closing or opening up
+     /// the space instead of leaving a gap or overlapping.
+-    @Published var sticky = UserDefaults.standard.bool(forKey: "stickyEdges") {
+-        didSet { UserDefaults.standard.set(sticky, forKey: "stickyEdges") }
++    @Published var sticky = editroomDefaults.bool(forKey: "stickyEdges") {
++        didSet { editroomDefaults.set(sticky, forKey: "stickyEdges") }
+     }
+     nonisolated(unsafe) private var gateActive = false
+     @Published private(set) var isPlaying = false {
+@@ -178,8 +179,8 @@ final class EditorModel: ObservableObject {
+     @Published var showExport = false
+     @Published var showAgents = false
+     /// Playback starts over from the beginning when it reaches the end.
+-    @Published var loop = UserDefaults.standard.bool(forKey: "loopPlayback") {
+-        didSet { UserDefaults.standard.set(loop, forKey: "loopPlayback") }
++    @Published var loop = editroomDefaults.bool(forKey: "loopPlayback") {
++        didSet { editroomDefaults.set(loop, forKey: "loopPlayback") }
+     }
+     /// Only the viewer is shown, full screen.
+     @Published private(set) var viewerOnly = false
+@@ -696,7 +697,7 @@ final class EditorModel: ObservableObject {
+     /// Unsaved work on an untitled project is kept here, and reopened on the next launch (one for each tab).
+     var recoveryURL: URL {
+         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+-            .appendingPathComponent("Editroom/Recovery", isDirectory: true)
++            .appendingPathComponent(editroomRecoveryFolder, isDirectory: true)
+         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+         // Test launches (`--open`, `--selftest`) keep theirs apart, so they never touch a real tab's.
+         let args = CommandLine.arguments
+@@ -709,18 +710,18 @@ final class EditorModel: ObservableObject {
+ 
+     /// What to reopen at launch: a project file's path, or "untitled" for the recovery copy.
+     private var lastSession: String? {
+-        get { UserDefaults.standard.string(forKey: slotKey("lastSession")) }
++        get { editroomDefaults.string(forKey: slotKey("lastSession")) }
+         set {
+             guard !CommandLine.arguments.contains("--open"), !CommandLine.arguments.contains("--selftest") else { return }
+-            UserDefaults.standard.set(newValue, forKey: slotKey("lastSession"))
++            editroomDefaults.set(newValue, forKey: slotKey("lastSession"))
+         }
+     }
+ 
+     /// The tab is closed for good: what it kept for next time goes.
+     func forgetSlot() {
+         try? FileManager.default.removeItem(at: recoveryURL)
+-        UserDefaults.standard.removeObject(forKey: slotKey("lastSession"))
+-        UserDefaults.standard.removeObject(forKey: slotKey("recoveryFor"))
++        editroomDefaults.removeObject(forKey: slotKey("lastSession"))
++        editroomDefaults.removeObject(forKey: slotKey("recoveryFor"))
+         autosaveTimer?.invalidate()
+         autosaveTimer = nil
+     }
+@@ -728,13 +729,13 @@ final class EditorModel: ObservableObject {
+     /// Settings > General > Auto-save. On (the default), a saved project is written in place as you edit.
+     /// Off, the project file changes only on Save; edits still go to the recovery copy, so a crash loses nothing.
+     static let autosaveKey = "autosave"
+-    static var autosaves: Bool { UserDefaults.standard.object(forKey: autosaveKey) as? Bool ?? true }
++    static var autosaves: Bool { editroomDefaults.object(forKey: autosaveKey) as? Bool ?? true }
+     /// The project file the recovery copy holds unsaved changes to, when Auto-save is off.
+     private var recoveryFor: String? {
+-        get { UserDefaults.standard.string(forKey: slotKey("recoveryFor")) }
++        get { editroomDefaults.string(forKey: slotKey("recoveryFor")) }
+         set {
+             guard !CommandLine.arguments.contains("--open"), !CommandLine.arguments.contains("--selftest") else { return }
+-            UserDefaults.standard.set(newValue, forKey: slotKey("recoveryFor"))
++            editroomDefaults.set(newValue, forKey: slotKey("recoveryFor"))
+         }
+     }
+ 
+@@ -945,7 +946,7 @@ final class EditorModel: ObservableObject {
+ 
+     /// Brought to the front again: the settings shared by all tabs are read again and the player is rebuilt.
+     func resume() {
+-        let d = UserDefaults.standard
++        let d = editroomDefaults
+         if let v = d.object(forKey: "skimming") as? Bool, v != skimming { skimming = v }
+         if let v = d.object(forKey: "thumbnails") as? Bool, v != thumbnails { thumbnails = v }
+         if d.bool(forKey: "stickyEdges") != sticky { sticky = d.bool(forKey: "stickyEdges") }
+@@ -1359,7 +1360,7 @@ final class EditorModel: ObservableObject {
+         #endif
+         sourcePreview.clear()
+         if let s = skimTime {
+-            if UserDefaults.standard.object(forKey: Self.playFromSkimmerKey) as? Bool ?? true {
++            if editroomDefaults.object(forKey: Self.playFromSkimmerKey) as? Bool ?? true {
+                 playhead = s
+             } else {
+                 // The viewer was showing the skimmed frame: back to the playhead to play from there.
+diff --git a/Editroom/Model/Marker.swift b/Editroom/Model/Marker.swift
+new file mode 100644
+index 0000000..04426df
+--- /dev/null
++++ b/Editroom/Model/Marker.swift
+@@ -0,0 +1,22 @@
++import Foundation
++
++struct Marker: Codable, Hashable, Identifiable {
++    enum Tint: String, Codable, CaseIterable {
++        case white, yellow, green, blue, purple, red
++        var hex: UInt32 {
++            switch self {
++            case .white: 0xEDEDEA
++            case .yellow: 0xF2B33D
++            case .green: 0x6CC08B
++            case .blue: 0x5B9BF0
++            case .purple: 0xB07CF0
++            case .red: 0xF0503C
++            }
++        }
++    }
++
++    var id = UUID()
++    var time: Double
++    var name: String
++    var tint: Tint = .yellow
++}
+diff --git a/Editroom/Model/Project.swift b/Editroom/Model/Project.swift
+index 0c16478..f9722c3 100644
+--- a/Editroom/Model/Project.swift
++++ b/Editroom/Model/Project.swift
+@@ -522,27 +522,6 @@ struct Project: Codable, Equatable {
+     var hiddenMedia: [String]?
+ }
+ 
+-struct Marker: Codable, Hashable, Identifiable {
+-    enum Tint: String, Codable, CaseIterable {
+-        case white, yellow, green, blue, purple, red
+-        var hex: UInt32 {
+-            switch self {
+-            case .white: 0xEDEDEA
+-            case .yellow: 0xF2B33D
+-            case .green: 0x6CC08B
+-            case .blue: 0x5B9BF0
+-            case .purple: 0xB07CF0
+-            case .red: 0xF0503C
+-            }
+-        }
+-    }
+-
+-    var id = UUID()
+-    var time: Double
+-    var name: String
+-    var tint: Tint = .yellow
+-}
+-
+ extension Project {
+     static let minClip = 1.0 / 60.0
+ 
+@@ -1211,7 +1190,7 @@ enum TimeStyle: String, CaseIterable, Identifiable {
+     case timecode, simple
+     var id: Self { self }
+     static let key = "timeStyle"
+-    static var current: TimeStyle { UserDefaults.standard.string(forKey: key).flatMap(TimeStyle.init(rawValue:)) ?? .timecode }
++    static var current: TimeStyle { editroomDefaults.string(forKey: key).flatMap(TimeStyle.init(rawValue:)) ?? .timecode }
+ }
+ 
+ enum Timecode {
+diff --git a/Editroom/Model/Workspace.swift b/Editroom/Model/Workspace.swift
+index 99c9a1d..c9fef1b 100644
+--- a/Editroom/Model/Workspace.swift
++++ b/Editroom/Model/Workspace.swift
+@@ -21,9 +21,9 @@ final class Workspace: ObservableObject {
+     private init() {
+         let args = CommandLine.arguments
+         persists = !args.contains("--open") && !args.contains("--selftest")
+-        var slots = persists ? (UserDefaults.standard.stringArray(forKey: Self.tabsKey) ?? [""]) : [""]
++        var slots = persists ? (editroomDefaults.stringArray(forKey: Self.tabsKey) ?? [""]) : [""]
+         if slots.isEmpty { slots = [""] }
+-        let front = slots.firstIndex(of: UserDefaults.standard.string(forKey: Self.activeKey) ?? "") ?? 0
++        let front = slots.firstIndex(of: editroomDefaults.string(forKey: Self.activeKey) ?? "") ?? 0
+         let models = slots.enumerated().map { EditorModel(slot: $0.element, background: $0.offset != front) }
+         tabs = models
+         active = models[front]
+@@ -39,8 +39,8 @@ final class Workspace: ObservableObject {
+ 
+     private func remember() {
+         guard persists else { return }
+-        UserDefaults.standard.set(tabs.map(\.slot), forKey: Self.tabsKey)
+-        UserDefaults.standard.set(active.slot, forKey: Self.activeKey)
++        editroomDefaults.set(tabs.map(\.slot), forKey: Self.tabsKey)
++        editroomDefaults.set(active.slot, forKey: Self.activeKey)
+     }
+ 
+     // MARK: Switching
+@@ -151,10 +151,10 @@ final class Workspace: ObservableObject {
+     // MARK: Quitting
+ 
+     /// Each tab with unsaved changes that need saving asks, in front, before Editroom quits.
+-    func confirmQuit() -> Bool {
++    func confirmQuit(forceSavePrompt: Bool = false) -> Bool {
+         for model in [active] + tabs.filter({ $0 !== active }) {
+-            if !EditorModel.autosaves, model.isDirty { select(model) }
+-            guard model.confirmDiscard(quitting: true) else { return false }
++            if forceSavePrompt || !EditorModel.autosaves, model.isDirty { select(model) }
++            guard model.confirmDiscard(quitting: true, forceSavePrompt: forceSavePrompt) else { return false }
+         }
+         return true
+     }
+diff --git a/Editroom/UI/ContentView.swift b/Editroom/UI/ContentView.swift
+index 85a1b0b..6774f7f 100644
+--- a/Editroom/UI/ContentView.swift
++++ b/Editroom/UI/ContentView.swift
+@@ -9,6 +9,7 @@ struct ContentView: View {
+     @ObservedObject private var magic = MagicState.shared
+     private var locked: Bool { magic.stage != nil }
+     @Environment(\.openSettings) private var openSettings
++    var openHostedSettings: (() -> Void)? = nil
+     /// A new theme rebuilds the editor's views, so every colour is read again.
+     @ObservedObject private var themes = ThemeStore.shared
+ 
+@@ -79,8 +80,9 @@ struct ContentView: View {
+             // (`--settings-tab shortcuts|magic|updates`, testing: that tab instead.)
+             let args = CommandLine.arguments
+             let tab = args.firstIndex(of: "--settings-tab").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "magic"
+-            UserDefaults.standard.set(tab, forKey: "settingsTab")
+-            openSettings()
++            editroomDefaults.set(tab, forKey: "settingsTab")
++            if let openHostedSettings { openHostedSettings() }
++            else { openSettings() }
+             model.showAgents = false
+         }
+         .alert("Import", isPresented: Binding(get: { model.importError != nil }, set: { if !$0 { model.importError = nil } })) {
+@@ -191,12 +193,7 @@ enum KeyCommands {
+         }
+ 
+         if e.keyCode == 53, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+-            if model.viewerOnly { model.toggleViewerFullScreen(); return true }
+-            model.selection = []
+-            model.mediaSelection = []
+-            model.folderSelection = []
+-            model.incomingSelection = []
+-            model.tool = .move
++            clearSelection(model)
+             return true
+         }
+         guard let combo, let action = keys.action(for: combo) else { return false }
+@@ -208,18 +205,36 @@ enum KeyCommands {
+ 
+     #if LUCIA_HOSTED
+     static func handleHostedPlayback(_ event: NSEvent, model: EditorModel, window: NSWindow) -> Bool {
++        guard event.window === window, ShortcutStore.shared.recording == nil,
++              let key = KeyCombo(event: event), ShortcutStore.shared.action(for: key) == .playPause else { return false }
++        if !event.isARepeat { perform(.playPause, model) }
++        return true
++    }
++
++    static func handleHosted(_ event: NSEvent, workspace: Workspace, window: NSWindow) -> Bool {
+         let shortcuts = ShortcutStore.shared
+         guard event.window === window, window.isKeyWindow, window.attachedSheet == nil,
+               NSApp.modalWindow == nil, !(window.firstResponder is NSText),
+-              shortcuts.recording == nil, !MagicShow.isRunning,
+-              let key = KeyCombo(event: event), shortcuts.action(for: key) == .playPause else { return false }
+-        if !event.isARepeat {
+-            perform(.playPause, model)
++              shortcuts.recording == nil, !MagicShow.isRunning else { return false }
++        let model = workspace.active
++        if event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
++            clearSelection(model)
++            return true
+         }
++        guard let key = KeyCombo(event: event), let action = shortcuts.action(for: key) else { return false }
++        if action == .playPause && event.isARepeat { return true }
++        perform(action, model)
+         return true
+     }
+     #endif
+ 
++    private static func clearSelection(_ model: EditorModel) {
++        if model.viewerOnly { model.toggleViewerFullScreen(); return }
++        model.selection = []
++        model.clearMediaPicks()
++        model.tool = .move
++    }
++
+     static func perform(_ a: ShortcutAction, _ model: EditorModel) {
+         switch a {
+         case .new: model.newProject()
+@@ -228,7 +243,12 @@ enum KeyCommands {
+         case .saveAs: model.saveAs()
+         case .importMedia: model.showImportPanel()
+         case .export: model.showExport = true
+-        case .closeTab: Workspace.shared.closeActive()
++        case .closeTab:
++            #if LUCIA_HOSTED
++            Workspace.shared.close(Workspace.shared.active)
++            #else
++            Workspace.shared.closeActive()
++            #endif
+         case .previousTab: Workspace.shared.selectPrevious()
+         case .nextTab: Workspace.shared.selectNext()
+         case .undo: model.undo()
+diff --git a/Editroom/UI/InspectorView.swift b/Editroom/UI/InspectorView.swift
+index ecdcb22..7214766 100644
+--- a/Editroom/UI/InspectorView.swift
++++ b/Editroom/UI/InspectorView.swift
+@@ -1373,7 +1373,7 @@ extension NSCursor {
+ enum InspectorSectionState {
+     static func key(_ title: String) -> String { "inspector.collapsed.\(title)" }
+     /// Opened, for a section that's about to appear (an effect just added).
+-    static func open(_ title: String) { UserDefaults.standard.set(false, forKey: key(title)) }
++    static func open(_ title: String) { editroomDefaults.set(false, forKey: key(title)) }
+     @MainActor static func discardFocus() {
+         NotificationCenter.default.post(name: .inspectorDiscardFocus, object: nil)
+         NSApp.keyWindow?.makeFirstResponder(nil)
+@@ -1408,7 +1408,7 @@ private struct InspectorSection<Content: View>: View {
+         self.status = status
+         self.content = content()
+         key = "inspector.collapsed.\(title)"
+-        _collapsed = State(initialValue: UserDefaults.standard.object(forKey: "inspector.collapsed.\(title)") as? Bool ?? collapsedByDefault)
++        _collapsed = State(initialValue: editroomDefaults.object(forKey: "inspector.collapsed.\(title)") as? Bool ?? collapsedByDefault)
+     }
+ 
+     var body: some View {
+@@ -1469,7 +1469,7 @@ private struct InspectorSection<Content: View>: View {
+ 
+     private func toggle() {
+         withAnimation(.easeOut(duration: 0.08)) { collapsed.toggle() }
+-        UserDefaults.standard.set(collapsed, forKey: key)
++        editroomDefaults.set(collapsed, forKey: key)
+     }
+ }
+ 
+diff --git a/Editroom/UI/LibraryView.swift b/Editroom/UI/LibraryView.swift
+index f3a6b82..5b5ad34 100644
+--- a/Editroom/UI/LibraryView.swift
++++ b/Editroom/UI/LibraryView.swift
+@@ -134,7 +134,6 @@ struct LibraryView: View {
+                                               picked: model.mediaSelection.contains(asset.id), pickedCount: pickedCount,
+                                               matchesSequence: model.sequenceMatches(asset))
+                                         .id(MediaPick.asset(asset.id))
+-                                        .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.asset(asset.id), in: order) })
+                                 }
+                                 // Files another app is still writing (Photos): where they'll land.
+                                 if folder == nil && !searching {
+@@ -159,7 +158,6 @@ struct LibraryView: View {
+                                              matchesSequence: model.sequenceMatches(asset))
+                                         // A click picks it (⇧ for a range, ⌘ to add or take away); a double-click adds it.
+                                         .id(MediaPick.asset(asset.id))
+-                                        .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.asset(asset.id), in: order) })
+                                 }
+                                 if folder == nil && !searching {
+                                     ForEach(model.incomingFiles, id: \.self) { id in
+@@ -399,7 +397,10 @@ private struct AddButton: View {
+             .animation(.easeOut(duration: 0.12), value: hovering)
+             .onTapGesture { model.addAtPlayhead(payload) }
+             .background(MagicAnchor(key: payload == .text ? "addText" : "addSolid"))
+-            .onDrag { TimelineMediaDrag.provider(for: [payload]) }
++            .onDrag {
++                model.dragPayload = payload
++                return TimelineMediaDrag.provider(for: [payload])
++            }
+             .help(help)
+     }
+ }
+@@ -423,7 +424,6 @@ private struct AssetActions: ViewModifier {
+ 
+     func body(content: Content) -> some View {
+         content
+-            .onTapGesture(count: 2) { model.addAtPlayhead(.asset(asset.id)) }
+             #if LUCIA_HOSTED
+             .overlay(HostedMediaDragSource(
+                 thumbnail: { model.media.posters[asset.id] }, payloads: dragPayloads,
+@@ -433,7 +433,12 @@ private struct AssetActions: ViewModifier {
+                     model.addAtPlayhead(.asset(asset.id))
+                 }))
+             #else
+-            .onDrag({ TimelineMediaDrag.provider(for: dragPayloads()) }, preview: { content })
++            .onTapGesture(count: 2) { model.addAtPlayhead(.asset(asset.id)) }
++            .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.asset(asset.id), in: order) })
++            .onDrag({
++                model.dragPayload = .asset(asset.id)
++                return TimelineMediaDrag.provider(for: dragPayloads())
++            }, preview: { content })
+             #endif
+             .contextMenu {
+                 if offline {
+diff --git a/Editroom/UI/SettingsView.swift b/Editroom/UI/SettingsView.swift
+index 997a426..991cafa 100644
+--- a/Editroom/UI/SettingsView.swift
++++ b/Editroom/UI/SettingsView.swift
+@@ -689,7 +689,15 @@ private struct OwnAgentRow: View {
+     @State private var copied = false
+ 
+     private var prompt: String {
+-        let launcher = Bundle.main.executablePath ?? "/Applications/Editroom.app/Contents/MacOS/Editroom"
++        let launcher = AgentConnect.executablePath
++        #if LUCIA_HOSTED
++        return """
++        Connect to the Editroom workspace in Lucia Engine and edit only through its MCP tools. \
++        While Editroom is visible and AI editing is enabled, connect to \(MCPServer.endpoint) (Streamable HTTP) \
++        or run "\(launcher)" with --mcp (stdio). Add the connection as "\(AgentConnect.serverName)". \
++        Then call get_project and list_media, and follow the instructions Editroom sends when you connect.
++        """
++        #else
+         return """
+         Connect to Editroom, the video editor on my Mac, and edit only through its MCP tools (never screenshots or clicks). \
+         Its MCP server runs as the command "\(launcher)" with the argument --mcp (stdio; it opens Editroom when needed), \
+@@ -697,6 +705,7 @@ private struct OwnAgentRow: View {
+         (or use the entry if it's already there). Until its tools appear in a new session, call the address directly. \
+         Then call get_project and list_media, and follow the instructions Editroom sends when you connect.
+         """
++        #endif
+     }
+ 
+     var body: some View {
+@@ -848,14 +857,25 @@ private struct AppRow: View {
+ 
+ /// Which version this is, and checking for new ones (Updates).
+ private struct UpdateSettings: View {
+-    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development" }
+-    private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—" }
++    private var versionBundle: Bundle {
++        #if LUCIA_HOSTED
++        luciaWorkspaceResourceBundle
++        #else
++        .main
++        #endif
++    }
++
++    private var version: String { versionBundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development" }
++    private var build: String { versionBundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—" }
++    #if !LUCIA_HOSTED
+     @ObservedObject private var updates = Updates.shared
+     private var checked: String {
+         guard let d = updates.lastCheck else { return "Never" }
+         return d.formatted(date: .abbreviated, time: .shortened)
+     }
+ 
++    #endif
++
+     var body: some View {
+         ScrollView {
+           VStack(alignment: .leading, spacing: 0) {
+@@ -864,6 +884,11 @@ private struct UpdateSettings: View {
+                 Card(title: "Software Update") {
+                     VStack(alignment: .leading, spacing: 12) {
+                         Row(name: "Installed version", value: "\(version) (\(build))")
++                        #if LUCIA_HOSTED
++                        Text("Editroom updates are included with Lucia Engine updates.")
++                            .font(.system(size: 12))
++                            .foregroundStyle(Theme.textDim)
++                        #else
+                         Row(name: "Last checked", value: checked)
+                         Divider().overlay(Theme.stroke)
+                         Toggle("Check for updates automatically", isOn: Binding(get: { updates.automatic }, set: { updates.automatic = $0 }))
+@@ -879,6 +904,7 @@ private struct UpdateSettings: View {
+                                 .font(.system(size: 11))
+                                 .foregroundStyle(Theme.textFaint)
+                         }
++                        #endif
+                     }
+                 }
+                 Card(title: "Release Notes") {
+diff --git a/Editroom/UI/TabStrip.swift b/Editroom/UI/TabStrip.swift
+index 90b08f7..6edba32 100644
+--- a/Editroom/UI/TabStrip.swift
++++ b/Editroom/UI/TabStrip.swift
+@@ -202,6 +202,7 @@ private struct TabCloseButton: View {
+         }
+         .buttonStyle(.plain)
+         .onHover { hovering = $0 }
++        .accessibilityLabel("Close Tab")
+         .help("Close Tab (\(ShortcutStore.shared.combos(.closeTab).first?.display ?? "⌘W"))")
+     }
+ }
+@@ -221,6 +222,7 @@ private struct NewTabButton: View {
+         }
+         .buttonStyle(.plain)
+         .onHover { hovering = $0 }
++        .accessibilityLabel("New Tab")
+         .help("New Tab (\(ShortcutStore.shared.combos(.new).first?.display ?? "⌘N"))")
+     }
+ }
+diff --git a/Editroom/UI/Theme.swift b/Editroom/UI/Theme.swift
+index 42e52d3..2e50bd5 100644
+--- a/Editroom/UI/Theme.swift
++++ b/Editroom/UI/Theme.swift
+@@ -50,7 +50,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
+     }
+ 
+     /// macOS is set to dark (or is dark right now, on its own Auto).
+-    static var macOSIsDark: Bool { UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" }
++    static var macOSIsDark: Bool { editroomDefaults.string(forKey: "AppleInterfaceStyle") == "Dark" }
+ 
+     static let key = "appearance"
+     static var saved: AppTheme {
+@@ -59,7 +59,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
+         #else
+         let defaultTheme: AppTheme = .dark
+         #endif
+-        return UserDefaults.standard.string(forKey: key).flatMap(AppTheme.init(rawValue:)) ?? defaultTheme
++        return editroomDefaults.string(forKey: key).flatMap(AppTheme.init(rawValue:)) ?? defaultTheme
+     }
+ }
+ 
+@@ -228,7 +228,7 @@ final class ThemeStore: ObservableObject {
+     @Published var theme: AppTheme = AppTheme.saved {
+         didSet {
+             guard theme != oldValue else { return }
+-            UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
++            editroomDefaults.set(theme.rawValue, forKey: AppTheme.key)
+             resolve()
+         }
+     }
+@@ -238,7 +238,7 @@ final class ThemeStore: ObservableObject {
+     @Published var timeStyle: TimeStyle = TimeStyle.current {
+         didSet {
+             guard timeStyle != oldValue else { return }
+-            UserDefaults.standard.set(timeStyle.rawValue, forKey: TimeStyle.key)
++            editroomDefaults.set(timeStyle.rawValue, forKey: TimeStyle.key)
+             TimelineCanvas.current?.needsDisplay = true
+         }
+     }
+diff --git a/Editroom/UI/TimelineCanvas.swift b/Editroom/UI/TimelineCanvas.swift
+index 43b9e01..e8d0a4b 100644
+--- a/Editroom/UI/TimelineCanvas.swift
++++ b/Editroom/UI/TimelineCanvas.swift
+@@ -1332,10 +1332,11 @@ final class TimelineCanvas: NSView {
+             return []
+         }
+ 
+-        return previewMediaDrop(at: convert(sender.draggingLocation, from: nil), payloads: payloads)
++        return previewMediaDrop(at: convert(sender.draggingLocation, from: nil), payloads: payloads,
++                                files: hasFiles ? fileURLs(from: sender) : [])
+     }
+ 
+-    private func previewMediaDrop(at p: CGPoint, payloads: [DragPayload]) -> NSDragOperation {
++    private func previewMediaDrop(at p: CGPoint, payloads: [DragPayload], files: [URL] = []) -> NSDragOperation {
+         let project = model.project
+         let vTracks = project.videoTracks, aTracks = project.audioTracks
+         guard !vTracks.isEmpty, !aTracks.isEmpty else { return [] }
+@@ -1388,7 +1389,6 @@ final class TimelineCanvas: NSView {
+             }
+         } else {
+             ghosts = [Clip(trackID: overAudio ? aTrack : vTrack, kind: overAudio ? .audio : .video, start: start, duration: duration)]
+-            let files = (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+             fileGhostLabel = files.first.map { f in
+                 let name = f.deletingPathExtension().lastPathComponent
+                 return files.count > 1 ? "\(name) + \(files.count - 1) more" : name
+@@ -1414,6 +1414,7 @@ final class TimelineCanvas: NSView {
+         let clips = ghosts
+         clearDrop()
+         model.insert(clips)
++        model.clearMediaPicks()
+         window?.makeFirstResponder(self)
+     }
+ 
+diff --git a/Editroom/UI/WindowDrops.swift b/Editroom/UI/WindowDrops.swift
+index 0559e58..b930d54 100644
+--- a/Editroom/UI/WindowDrops.swift
++++ b/Editroom/UI/WindowDrops.swift
+@@ -11,7 +11,6 @@ struct WindowDropCatcher: NSViewRepresentable {
+     func makeNSView(context: Context) -> Catcher {
+         let v = Catcher()
+         v.model = model
+-        // Files, and files another app promises (Photos, Mail).
+         // Files, and files another app promises (Photos, Mail); and Editroom's own clips from Media, but only over the
+         // track headers, where they're handed to the timeline.
+         v.registerForDraggedTypes([.fileURL, .string] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })

@@ -1,8 +1,8 @@
 diff --git a/Editroom/App/EditroomApp.swift b/Editroom/App/EditroomApp.swift
-index 2ccc1b2..9878fc8 100644
+index 2864ee2..23ea8ca 100644
 --- a/Editroom/App/EditroomApp.swift
 +++ b/Editroom/App/EditroomApp.swift
-@@ -174,7 +174,9 @@ enum AboutPanel {
+@@ -196,7 +196,9 @@ enum AboutPanel {
      }
  }
  
@@ -11,20 +11,24 @@ index 2ccc1b2..9878fc8 100644
 +#endif
  struct EditroomApp: App {
      @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-     @StateObject private var model = EditorModel()
+     @StateObject private var workspace = Workspace.shared
 diff --git a/Editroom/App/LuciaWorkspace.swift b/Editroom/App/LuciaWorkspace.swift
 new file mode 100644
-index 0000000..2b974f2
+index 0000000..df58838
 --- /dev/null
 +++ b/Editroom/App/LuciaWorkspace.swift
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,234 @@
 +#if LUCIA_HOSTED
 +import AppKit
 +import SwiftUI
 +
++public typealias LuciaTexturePreview = @convention(c) (
++    UnsafePointer<CChar>, UnsafePointer<UInt8>?, UInt32, UInt32, Int
++) -> Void
++
 +@MainActor
 +private struct HostedEditroom: View {
-+    @StateObject private var model = EditorModel()
++    @ObservedObject var model: EditorModel
 +
 +    var body: some View {
 +        VStack(spacing: 0) {
@@ -36,6 +40,7 @@ index 0000000..2b974f2
 +                Spacer()
 +                Button("Export…") { model.showExport = true }
 +            }
++            .buttonStyle(LuciaMediaButtonStyle())
 +            .padding(8)
 +            ContentView(model: model)
 +                .defaultAppStorage(UserDefaults(suiteName: "lucia.workspace.editroom") ?? .standard)
@@ -44,16 +49,171 @@ index 0000000..2b974f2
 +}
 +
 +
++@MainActor
++private final class HostedEditroomView: NSHostingView<HostedEditroom> {
++    private var playbackMonitor: Any?
++
++    func installPlaybackMonitor(for model: EditorModel) {
++        playbackMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak model] event in
++            MainActor.assumeIsolated {
++                guard let self, let model, let window = self.window,
++                      !self.isHiddenOrHasHiddenAncestor, !model.viewerOnly else { return event }
++                if let responder = window.firstResponder as? NSView,
++                   responder !== window.contentView, !responder.isDescendant(of: self) {
++                    return event
++                }
++                return KeyCommands.handleHostedPlayback(event, model: model, window: window) ? nil : event
++            }
++        }
++    }
++
++    func removePlaybackMonitor() {
++        if let playbackMonitor {
++            NSEvent.removeMonitor(playbackMonitor)
++            self.playbackMonitor = nil
++        }
++    }
++}
++
++@MainActor
++private final class EditroomDocumentTools {
++    // These operations are available on the bundled document. Network downloads
++    // and delegating to Editroom's independently configured assistant stay outside it.
++    private static let unavailable: Set<String> = ["download_media", "auto_edit", "look_at_media", "get_frame"]
++
++    private var currentRequest: String?
++    private var currentResult: [String: Any]?
++    private var expiresAt = Date.distantPast
++
++    private var tools: [[String: Any]] {
++        MCPTools.definitions.filter { tool in
++            guard let name = tool["name"] as? String else { return false }
++            return !Self.unavailable.contains(name)
++        }
++    }
++
++    private func run(_ model: EditorModel, _ args: [String: Any], documentId: String) -> [String: Any] {
++        guard let name = args["tool"] as? String, tools.contains(where: { $0["name"] as? String == name }),
++              let request = args["bridgeRequestId"] as? String else {
++            return ["error": "Choose an available Editroom document action."]
++        }
++        guard currentRequest == nil else {
++            return ["error": "Wait for the preceding Editroom action to finish."]
++        }
++        let inputs = args["arguments"] as? [String: Any] ?? [:]
++        currentRequest = request
++        Task { @MainActor [weak self, weak model] in
++            guard let self, let model else { return }
++            let result: [String: Any]
++            do {
++                let content = try await MCPTools.call(name, inputs, model: model, client: nil)
++                result = ["documentId": documentId, "tool": name, "content": content]
++            } catch let error as MCPToolError {
++                result = ["error": error.message]
++            } catch {
++                result = ["error": error.localizedDescription]
++            }
++            self.currentResult = result
++            self.expiresAt = Date().addingTimeInterval(30)
++        }
++        return ["pending": true]
++    }
++
++    func command(_ model: EditorModel, _ args: [String: Any]) -> [String: Any] {
++        if currentResult != nil && Date() > expiresAt {
++            currentRequest = nil
++            currentResult = nil
++        }
++        if args["operation"] as? String == "poll" {
++            guard let request = args["bridgeRequestId"] as? String, request == currentRequest else {
++                return ["error": "The Editroom action is no longer available."]
++            }
++            guard let result = currentResult else { return ["pending": true] }
++            currentRequest = nil
++            currentResult = nil
++            return result
++        }
++        let project = model.project
++        guard let id = (project.videoTracks.first ?? project.audioTracks.first)?.id.uuidString else {
++            return ["error": "Open an Editroom sequence with at least one track."]
++        }
++        if args["operation"] as? String == "inspect" {
++            if args["listTools"] as? Bool == true { return ["documentId": id, "tools": tools] }
++            if let name = args["tool"] as? String {
++                guard let tool = tools.first(where: { $0["name"] as? String == name }) else {
++                    return ["error": "That Editroom action is unavailable."]
++                }
++                return ["documentId": id, "tool": tool]
++            }
++            let offset = max(0, args["offset"] as? Int ?? 0)
++            let clips = project.clips.dropFirst(offset).prefix(100).map { clip -> [String: Any] in
++                ["id": clip.id.uuidString, "name": project.name(of: clip), "kind": clip.kind.rawValue,
++                 "trackId": clip.trackID.uuidString, "start": clip.start, "end": clip.end,
++                 "locked": project.isLocked(clip.trackID)]
++            }
++            let media = project.assets.dropFirst(offset).prefix(100).map { asset -> [String: Any] in
++                ["id": asset.id.uuidString, "name": asset.name, "kind": asset.kind.rawValue, "duration": asset.duration]
++            }
++            return ["documentId": id, "name": model.title, "playhead": model.playhead, "fps": project.fps,
++                    "clips": clips, "media": media, "clipCount": project.clips.count, "mediaCount": project.assets.count]
++        }
++
++        guard args["documentId"] as? String == id else {
++            return ["error": "The Editroom sequence changed. Inspect it again."]
++        }
++        if args["operation"] as? String == "run_tool" {
++            return run(model, args, documentId: id)
++        }
++        guard let itemId = (args["itemId"] as? String).flatMap(UUID.init(uuidString:)) else {
++            return ["error": "Provide a clip or media id from the active sequence."]
++        }
++        switch args["operation"] as? String {
++        case "add_media":
++            guard let asset = project.asset(itemId), !model.media.looksOffline(asset) else {
++                return ["error": "The requested media is missing or offline."]
++            }
++            model.addAtPlayhead(.asset(itemId))
++            return ["documentId": id, "insertedClipIds": model.selection.map(\.uuidString).sorted()]
++        case "split_clip":
++            guard let clip = project.clip(itemId), let seconds = args["time"] as? Double,
++                  seconds.isFinite, seconds > 0, seconds < clip.end else {
++                return ["error": "Provide a clip and a split time inside it."]
++            }
++            let time = project.snapFrame(seconds)
++            let margin = 0.5 / project.fps
++            let linked = project.linked([itemId])
++            guard time > clip.start + margin, time < clip.end - margin,
++                  project.clips.filter({ linked.contains($0.id) })
++                      .allSatisfy({ !project.isLocked($0.trackID) }) else {
++                return ["error": "Split inside the clip on unlocked tracks."]
++            }
++            let before = Set(project.clips.map(\.id))
++            model.split(clip: itemId, at: time)
++            return ["documentId": id, "time": time,
++                    "newClipIds": Set(model.project.clips.map(\.id)).subtracting(before).map(\.uuidString).sorted()]
++        default:
++            return ["error": "Editroom supports split_clip and add_media."]
++        }
++    }
++}
++
 +private enum WorkspaceResources {
 +    static var bundle: Bundle = .main
 +}
 +
-+@_cdecl("LuciaCreateMediaWorkspace")
-+public func luciaCreateMediaWorkspace(_ bundlePath: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
++@_cdecl("LuciaCreateProjectMediaWorkspace")
++public func luciaCreateMediaWorkspace(_ bundlePath: UnsafePointer<CChar>, _: UnsafePointer<CChar>,
++                                      _: LuciaTexturePreview) -> UnsafeMutableRawPointer? {
 +    MainActor.assumeIsolated {
 +        guard let bundle = Bundle(path: String(cString: bundlePath)) else { return nil }
 +        WorkspaceResources.bundle = bundle
-+        return Unmanaged.passRetained(NSHostingView(rootView: HostedEditroom())).toOpaque()
++        let model = EditorModel()
++        let view = HostedEditroomView(rootView: HostedEditroom(model: model))
++        view.installPlaybackMonitor(for: model)
++        let workspace = LuciaMediaWorkspaceHost(view: view) { model.confirmDiscard(quitting: true, forceSavePrompt: true) }
++        let tools = EditroomDocumentTools()
++        workspace.documentCommand = { tools.command(model, $0) }
++        return Unmanaged.passRetained(workspace).toOpaque()
 +    }
 +}
 +
@@ -63,7 +223,7 @@ index 0000000..2b974f2
 +    _ x: Double, _ y: Double, _ width: Double, _ height: Double
 +) {
 +    MainActor.assumeIsolated {
-+        let view = Unmanaged<NSView>.fromOpaque(viewHandle).takeUnretainedValue()
++        let view = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(viewHandle).takeUnretainedValue().view
 +        guard let windowHandle,
 +              let content = Unmanaged<NSWindow>.fromOpaque(windowHandle).takeUnretainedValue().contentView
 +        else {
@@ -84,27 +244,74 @@ index 0000000..2b974f2
 +@_cdecl("LuciaDestroyMediaWorkspace")
 +public func luciaDestroyMediaWorkspace(_ viewHandle: UnsafeMutableRawPointer) {
 +    MainActor.assumeIsolated {
-+        let view = Unmanaged<NSView>.fromOpaque(viewHandle).takeRetainedValue()
++        let view = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(viewHandle).takeRetainedValue().view
++        (view as? HostedEditroomView)?.removePlaybackMonitor()
 +        view.removeFromSuperview()
 +    }
 +}
 +
 +var luciaWorkspaceResourceBundle: Bundle { WorkspaceResources.bundle }
 +#endif
+diff --git a/Editroom/App/SelfTest.swift b/Editroom/App/SelfTest.swift
+index cf16806..a07950d 100644
+--- a/Editroom/App/SelfTest.swift
++++ b/Editroom/App/SelfTest.swift
+@@ -2959,9 +2959,12 @@ enum SelfTest {
+             p.clips += [t1, t2]
+             // Sharp in the middle of each file, soft at the ends.
+             func analysis() -> ClipAnalysis {
+-                ClipAnalysis(duration: 10, created: nil, samples: stride(from: 0.0, through: 10, by: 0.25).map { t in
+-                    ClipAnalysis.Sample(time: t, luma: 0.45, sharpness: 400 - 30 * abs(t - 5) * abs(t - 5), motion: 0.01, color: 0.3, faces: 0)
+-                })
++                let samples = stride(from: 0.0, through: 10, by: 0.25).map { time in
++                    let distance = abs(time - 5)
++                    let sharpness = 400 - 30 * distance * distance
++                    return ClipAnalysis.Sample(time: time, luma: 0.45, sharpness: sharpness, motion: 0.01, color: 0.3, faces: 0)
++                }
++                return ClipAnalysis(duration: 10, created: nil, samples: samples)
+             }
+             let music = MusicAnalysis(duration: 60, bpm: 120, beats: stride(from: 0.0, to: 60, by: 0.5).map { $0 }, barPhase: 0,
+                                       energy: Array(repeating: 0.5, count: 120))
+diff --git a/Editroom/App/Shortcuts.swift b/Editroom/App/Shortcuts.swift
+index c5831fc..e4254a4 100644
+--- a/Editroom/App/Shortcuts.swift
++++ b/Editroom/App/Shortcuts.swift
+@@ -196,8 +196,20 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
+     }
+ 
+     var defaults: [KeyCombo] {
++        #if LUCIA_HOSTED
+         switch self {
+-        // A new project opens in a tab of its own: ⌘T too, as for a new tab in Safari.
++        case .selectTool: return [KeyCombo("a")]
++        case .cutTool: return [KeyCombo("b")]
++        case .split: return [.cmd("b")]
++        case .snapping: return [KeyCombo("n")]
++        case .zoomToFit: return [KeyCombo("z", shift: true)]
++        case .loop: return [.cmd("/", shift: true)]
++        case .skimming: return [KeyCombo("k", shift: true)]
++        default: break
++        }
++        #endif
++
++        return switch self {
+         case .new: [.cmd("n"), .cmd("t")]
+         case .open: [.cmd("o")]
+         case .save: [.cmd("s")]
 diff --git a/Editroom/Engine/CompositionBuilder.swift b/Editroom/Engine/CompositionBuilder.swift
-index b68807d..c9ce4bc 100644
+index 3323b57..51f2144 100644
 --- a/Editroom/Engine/CompositionBuilder.swift
 +++ b/Editroom/Engine/CompositionBuilder.swift
-@@ -20,7 +20,7 @@ enum BaseVideo {
-     private static var asset: AVURLAsset?
- 
-     static func load() async {
--        guard track == nil, let url = Bundle.main.url(forResource: "Base", withExtension: "mp4") else { return }
-+        guard track == nil, let url = mediaResourceBundle.url(forResource: "Base", withExtension: "mp4") else { return }
+@@ -35,7 +35,7 @@ enum BaseVideo {
+     /// each keep their own file, and could leave the track of the one let go, which can't be read. The base video then
+     /// silently dropped out of the composition, and exports stopped at the last clip (a title or solid at the end cut).
+     private static let loading = Task<Loaded?, Never> {
+-        guard let url = Bundle.main.url(forResource: "Base", withExtension: "mp4") else { return nil }
++        guard let url = mediaResourceBundle.url(forResource: "Base", withExtension: "mp4") else { return nil }
          let a = AVURLAsset(url: url)
          guard let t = try? await a.loadTracks(withMediaType: .video).first,
-               let r = try? await t.load(.timeRange) else { return }
-@@ -438,3 +438,11 @@ enum TextRenderer {
+               let r = try? await t.load(.timeRange) else { return nil }
+@@ -670,3 +670,11 @@ enum TextRenderer {
          return image
      }
  }
@@ -117,10 +324,10 @@ index b68807d..c9ce4bc 100644
 +    #endif
 +}
 diff --git a/Editroom/Engine/MediaStore.swift b/Editroom/Engine/MediaStore.swift
-index e977a43..65fb2c6 100644
+index e711b18..c5a9456 100644
 --- a/Editroom/Engine/MediaStore.swift
 +++ b/Editroom/Engine/MediaStore.swift
-@@ -679,7 +679,7 @@ enum FFmpeg {
+@@ -795,7 +795,7 @@ enum FFmpeg {
      /// Editroom's own (a small LGPL build in the app, Contents/MacOS/ffmpeg); one installed on the
      /// Mac only if that's missing.
      static var binary: String? {
@@ -129,7 +336,7 @@ index e977a43..65fb2c6 100644
              + ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"])
              .first { FileManager.default.isExecutableFile(atPath: $0) }
      }
-@@ -731,3 +731,11 @@ enum FFmpeg {
+@@ -870,3 +870,11 @@ enum FFmpeg {
          }
      }
  }
@@ -141,18 +348,805 @@ index e977a43..65fb2c6 100644
 +    return .main
 +    #endif
 +}
+diff --git a/Editroom/Engine/SceneTags.swift b/Editroom/Engine/SceneTags.swift
+index 7537823..03b2faa 100644
+--- a/Editroom/Engine/SceneTags.swift
++++ b/Editroom/Engine/SceneTags.swift
+@@ -316,7 +316,7 @@ final class SceneTagStore: ObservableObject {
+     /// Up to a dozen keywords for a frame from Apple's on-device model (macOS 27 with Apple Intelligence
+     /// that can see images); nil where it can't.
+     nonisolated static func describe(_ image: CGImage) async -> [String]? {
+-        #if canImport(FoundationModels)
++        #if compiler(>=6.4) && canImport(FoundationModels)
+         if #available(macOS 27.0, *) {
+             let model = SystemLanguageModel.default
+             guard model.isAvailable, model.capabilities.contains(.vision) else { return nil }
+diff --git a/Editroom/Model/EditorModel.swift b/Editroom/Model/EditorModel.swift
+index 2de68ac..03a742d 100644
+--- a/Editroom/Model/EditorModel.swift
++++ b/Editroom/Model/EditorModel.swift
+@@ -6,12 +6,32 @@ import UniformTypeIdentifiers
+ 
+ enum Tool { case move, cut }
+ 
+-enum DragPayload: Equatable {
++enum DragPayload: Codable, Equatable {
+     case asset(UUID)
+     case solid
+     case text
+ }
+ 
++/// The pasteboard contract between the SwiftUI Media bin and the AppKit timeline.
++enum TimelineMediaDrag {
++    static let pasteboardType = NSPasteboard.PasteboardType("com.luciaengine.editroom.timeline-media")
++
++    static func provider(for payloads: [DragPayload]) -> NSItemProvider {
++        let data = try? JSONEncoder().encode(payloads)
++        let provider = NSItemProvider()
++        provider.registerDataRepresentation(forTypeIdentifier: pasteboardType.rawValue, visibility: .all) { completion in
++            completion(data, nil)
++            return nil
++        }
++        return provider
++    }
++
++    static func payloads(from pasteboard: NSPasteboard) -> [DragPayload] {
++        guard let data = pasteboard.data(forType: pasteboardType) else { return [] }
++        return (try? JSONDecoder().decode([DragPayload].self, from: data)) ?? []
++    }
++}
++
+ /// Zoom and scroll of the timeline. Kept separate so scrolling doesn't invalidate the whole UI.
+ @MainActor
+ final class TimelineViewState: ObservableObject {
+@@ -163,6 +183,9 @@ final class EditorModel: ObservableObject {
+     }
+     /// Only the viewer is shown, full screen.
+     @Published private(set) var viewerOnly = false
++    #if LUCIA_HOSTED
++    private var hostedViewerWindow: HostedViewerWindow?
++    #endif
+     @Published private(set) var importCount = 0
+     @Published var importError: String?
+ 
+@@ -176,8 +199,6 @@ final class EditorModel: ObservableObject {
+ 
+     private(set) var playhead: Double = 0
+     var tickHandlers: [() -> Void] = []
+-    /// Set while something is being dragged out of the library.
+-    var dragPayload: DragPayload?
+ 
+     private var undoStack: [Project] = []
+     private var redoStack: [Project] = []
+@@ -216,6 +237,7 @@ final class EditorModel: ObservableObject {
+             self.isPlaying = false
+             self.playhead = self.project.duration
+         }
++        #if !LUCIA_HOSTED
+         NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: nil, queue: .main) { [weak self] note in
+             MainActor.assumeIsolated {
+                 // Leaving macOS full screen while the viewer had it: back to the editor.
+@@ -225,6 +247,7 @@ final class EditorModel: ObservableObject {
+                 }
+             }
+         }
++        #endif
+         // Back from another app: any media saved over there is opened again.
+         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+             MainActor.assumeIsolated {
+@@ -1164,9 +1187,23 @@ final class EditorModel: ObservableObject {
+ 
+     /// Shows just the viewer, full screen, or goes back to the editor.
+     func toggleViewerFullScreen() {
++        #if LUCIA_HOSTED
++        if let viewer = hostedViewerWindow {
++            hostedViewerWindow = nil
++            viewerOnly = false
++            viewer.dismiss()
++        } else {
++            guard let owner = NSApp.keyWindow, let screen = owner.screen else { return }
++            let viewer = HostedViewerWindow(screen: screen, model: self)
++            hostedViewerWindow = viewer
++            viewerOnly = true
++            viewer.present(over: owner)
++        }
++        #else
+         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return }
+         viewerOnly.toggle()
+         if viewerOnly { ViewerScreen.enter(window) } else { ViewerScreen.exit(window) }
++        #endif
+         // The viewer is rebuilt in its new place; give it a frame to show while paused.
+         if !isPlaying {
+             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+@@ -1262,7 +1299,33 @@ final class EditorModel: ObservableObject {
+         mutate { p in p.inPoint = nil; p.outPoint = nil }
+     }
+ 
++    #if LUCIA_HOSTED
++    private var backwardShuttle: Task<Void, Never>?
++
++    func shuttleBackward() {
++        pause()
++        backwardShuttle = Task { [weak self] in
++            while !Task.isCancelled {
++                guard let self, self.playhead > 0 else { break }
++                let frame = 1 / self.project.fps
++                self.playhead = max(0, self.project.snapFrame(self.playhead - frame))
++                self.engine.seek(to: self.playhead, fast: true)
++                try? await Task.sleep(for: .seconds(frame))
++            }
++            if !Task.isCancelled { self?.backwardShuttle = nil }
++        }
++    }
++
++    private func stopBackwardShuttle() {
++        backwardShuttle?.cancel()
++        backwardShuttle = nil
++    }
++    #endif
++
+     func togglePlay() {
++        #if LUCIA_HOSTED
++        if backwardShuttle != nil { stopBackwardShuttle(); return }
++        #endif
+         isPlaying ? pause() : play()
+     }
+ 
+@@ -1291,6 +1354,9 @@ final class EditorModel: ObservableObject {
+     static let playFromSkimmerKey = "playFromSkimmer"
+ 
+     func play() {
++        #if LUCIA_HOSTED
++        stopBackwardShuttle()
++        #endif
+         sourcePreview.clear()
+         if let s = skimTime {
+             if UserDefaults.standard.object(forKey: Self.playFromSkimmerKey) as? Bool ?? true {
+@@ -1325,6 +1391,9 @@ final class EditorModel: ObservableObject {
+     }
+ 
+     func pause() {
++        #if LUCIA_HOSTED
++        stopBackwardShuttle()
++        #endif
+         guard isPlaying else { return }
+         startOnTick = false
+         engine.pause()
+@@ -1343,6 +1412,9 @@ final class EditorModel: ObservableObject {
+     }
+ 
+     func seek(to time: Double) {
++        #if LUCIA_HOSTED
++        stopBackwardShuttle()
++        #endif
+         sourcePreview.clear()
+         skimTime = nil
+         settleWork?.cancel()
+@@ -2989,8 +3061,8 @@ final class EditorModel: ObservableObject {
+ 
+     /// Before the project is closed (another opened, a new one, or quitting). With Auto-save on, a saved project
+     /// is already on disk; untitled work asks before it's thrown away. With it off, any unsaved changes ask to be saved.
+-    func confirmDiscard(quitting: Bool = false) -> Bool {
+-        if Self.autosaves {
++    func confirmDiscard(quitting: Bool = false, forceSavePrompt: Bool = false) -> Bool {
++        if Self.autosaves && !forceSavePrompt {
+             // Quitting keeps untitled work in the recovery copy, which reopens next time.
+             guard !quitting, isDirty, !project.clips.isEmpty else { return true }
+             if fileURL != nil { autosaveNow(); return true }
+@@ -3004,10 +3076,12 @@ final class EditorModel: ObservableObject {
+             return true
+         }
+         commitLive()
+-        guard isDirty, !(project.clips.isEmpty && project.assets.isEmpty) else { return true }
++        guard isDirty, forceSavePrompt || !(project.clips.isEmpty && project.assets.isEmpty) else { return true }
+         let alert = EditroomAlert()
+-        alert.messageText = "Save changes to “\(title)”?"
+-        alert.informativeText = "Your changes will be lost if you don't save them."
++        alert.messageText = forceSavePrompt ? "Save Editroom changes to “\(title)”?" : "Save changes to “\(title)”?"
++        alert.informativeText = forceSavePrompt
++            ? "Save an Editroom project file before closing Lucia."
++            : "Your changes will be lost if you don't save them."
+         alert.addButton(withTitle: "Save")
+         alert.addButton(withTitle: "Cancel")
+         let dont = alert.addButton(withTitle: "Don't Save")
+@@ -3018,7 +3092,7 @@ final class EditorModel: ObservableObject {
+             save()
+             return !isDirty
+         case .alertThirdButtonReturn:
+-            dropUnsaved()
++            if !forceSavePrompt { dropUnsaved() }
+             return true
+         default:
+             return false
+diff --git a/Editroom/Model/Project.swift b/Editroom/Model/Project.swift
+index e84d899..0c16478 100644
+--- a/Editroom/Model/Project.swift
++++ b/Editroom/Model/Project.swift
+@@ -654,25 +654,18 @@ extension Project {
+         return set.sorted()
+     }
+ 
+-    /// Allowed delta range for dragging a clip edge.
+-    func trimLimits(_ c: Clip, left: Bool, excluding ids: Set<UUID>) -> ClosedRange<Double> {
+-        let others = clips.filter { $0.trackID == c.trackID && !ids.contains($0.id) && $0.id != c.id }
++    /// Source and timeline bounds for an overwrite trim.
++    func trimLimits(_ c: Clip, left: Bool) -> ClosedRange<Double> {
+         let minDur = max(Project.minClip, 1 / fps)
+         if left {
+-            let prevEnd = others.filter { $0.end <= c.start + 1e-6 }.map(\.end).max() ?? 0
+-            var lo = prevEnd - c.start
++            var lo = -c.start
+             if c.playsSource { lo = max(lo, -c.timelineSpan(from: 0, to: c.sourceStart)) }
+             let hi = c.duration - minDur
+             return min(lo, hi)...hi
+-        } else {
+-            let nextStart = others.filter { $0.start >= c.end - 1e-6 }.map(\.start).min() ?? .infinity
+-            var hi = nextStart - c.end
+-            if let limit = sourceLimit(c) {
+-                hi = min(hi, c.timelineSpan(from: c.sourceStart, to: limit) - c.duration)
+-            }
+-            let lo = minDur - c.duration
+-            return lo...max(lo, hi)
+         }
++        let lo = minDur - c.duration
++        let hi = sourceLimit(c).map { c.timelineSpan(from: c.sourceStart, to: $0) - c.duration } ?? .infinity
++        return lo...max(lo, hi)
+     }
+ 
+     /// First track of a kind (bottom-up for video, top-down for audio) that is empty across a range.
 diff --git a/Editroom/UI/ContentView.swift b/Editroom/UI/ContentView.swift
-index 5fef208..c4ae7f0 100644
+index beeff3c..85a1b0b 100644
 --- a/Editroom/UI/ContentView.swift
 +++ b/Editroom/UI/ContentView.swift
-@@ -136,8 +136,10 @@ struct ContentView: View {
+@@ -16,7 +16,11 @@ struct ContentView: View {
+         GeometryReader { geo in
+             let frame = geo.frame(in: .global)
+             if model.viewerOnly {
++                #if LUCIA_HOSTED
++                Color.clear
++                #else
+                 PreviewView(model: model)
++                #endif
+             } else {
+             VStack(spacing: 0) {
+                 HStack(spacing: 0) {
+@@ -85,8 +89,10 @@ struct ContentView: View {
              Text(model.importError ?? "")
          }
          .onAppear {
 +            #if !LUCIA_HOSTED
-             KeyCommands.install(model)
+             KeyCommands.install()
              AppDelegate.shared?.model = model
 +            #endif
          }
      }
  }
+@@ -200,6 +206,20 @@ enum KeyCommands {
+         return true
+     }
+ 
++    #if LUCIA_HOSTED
++    static func handleHostedPlayback(_ event: NSEvent, model: EditorModel, window: NSWindow) -> Bool {
++        let shortcuts = ShortcutStore.shared
++        guard event.window === window, window.isKeyWindow, window.attachedSheet == nil,
++              NSApp.modalWindow == nil, !(window.firstResponder is NSText),
++              shortcuts.recording == nil, !MagicShow.isRunning,
++              let key = KeyCombo(event: event), shortcuts.action(for: key) == .playPause else { return false }
++        if !event.isARepeat {
++            perform(.playPause, model)
++        }
++        return true
++    }
++    #endif
++
+     static func perform(_ a: ShortcutAction, _ model: EditorModel) {
+         switch a {
+         case .new: model.newProject()
+diff --git a/Editroom/UI/EditroomAlert.swift b/Editroom/UI/EditroomAlert.swift
+index 6171d1d..4a7e12c 100644
+--- a/Editroom/UI/EditroomAlert.swift
++++ b/Editroom/UI/EditroomAlert.swift
+@@ -6,6 +6,9 @@ import AppKit
+ final class EditroomAlert: NSAlert {
+     @discardableResult
+     override func runModal() -> NSApplication.ModalResponse {
++        #if LUCIA_HOSTED
++        return LuciaMediaDialog.run(self)
++        #else
+         // Clicks and keys still waiting from before it opened (made while an import kept the app busy, or the
+         // click that brought Editroom to the front) were meant for the window behind it: let go of, rather than
+         // turned away with macOS's beep once the alert is up.
+@@ -36,6 +39,7 @@ final class EditroomAlert: NSAlert {
+         let response = NSApp.runModal(for: window)
+         window.orderOut(nil)
+         return response
++        #endif
+     }
+ 
+     @objc private func stopModal(_ sender: NSButton) {
+diff --git a/Editroom/UI/InspectorView.swift b/Editroom/UI/InspectorView.swift
+index 2c8bb57..ecdcb22 100644
+--- a/Editroom/UI/InspectorView.swift
++++ b/Editroom/UI/InspectorView.swift
+@@ -1535,10 +1535,19 @@ struct ThinSlider: View {
+ 
+     var body: some View {
+         GeometryReader { geo in
++            #if LUCIA_HOSTED
++            let knob = LuciaMediaControls.sliderThumbSize
++            #else
+             let knob: CGFloat = 13
++            #endif
+             let travel = max(1, geo.size.width - knob)
+             let x = CGFloat(min(1, max(0, value))) * travel
+             ZStack(alignment: .leading) {
++                #if LUCIA_HOSTED
++                Capsule().fill(LuciaMediaControls.sliderTrack).frame(height: 3)
++                Capsule().fill(LuciaMediaControls.sliderFill).frame(width: x + knob / 2, height: 3)
++                LuciaMediaControls.sliderThumb().offset(x: x)
++                #else
+                 Capsule().fill(Theme.ink.opacity(0.12)).frame(height: 2)
+                 Capsule().fill(Theme.text).frame(width: x + knob / 2, height: 2)
+                 Circle()
+@@ -1547,6 +1556,7 @@ struct ThinSlider: View {
+                     .overlay(Circle().strokeBorder(Theme.panel, lineWidth: 3).padding(-3))
+                     .scaleEffect(dragging || hovering ? 1.12 : 1)
+                     .offset(x: x)
++                #endif
+             }
+             .frame(height: geo.size.height)
+             .contentShape(Rectangle())
+diff --git a/Editroom/UI/LibraryView.swift b/Editroom/UI/LibraryView.swift
+index 8f43c69..f3a6b82 100644
+--- a/Editroom/UI/LibraryView.swift
++++ b/Editroom/UI/LibraryView.swift
+@@ -130,7 +130,7 @@ struct LibraryView: View {
+                                         .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.folder(f), in: order) })
+                                 }
+                                 ForEach(shown) { asset in
+-                                    AssetTile(model: model, media: media, asset: asset, snippet: snippet(asset), place: place(asset), offline: media.looksOffline(asset), selected: false,
++                                    AssetTile(model: model, media: media, asset: asset, order: order, snippet: snippet(asset), place: place(asset), offline: media.looksOffline(asset), selected: false,
+                                               picked: model.mediaSelection.contains(asset.id), pickedCount: pickedCount,
+                                               matchesSequence: model.sequenceMatches(asset))
+                                         .id(MediaPick.asset(asset.id))
+@@ -154,7 +154,7 @@ struct LibraryView: View {
+                                         .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.folder(f), in: order) })
+                                 }
+                                 ForEach(shown) { asset in
+-                                    AssetRow(model: model, media: media, asset: asset, snippet: snippet(asset), place: place(asset), thumbWidth: thumbWidth, offline: media.looksOffline(asset), selected: false,
++                                    AssetRow(model: model, media: media, asset: asset, order: order, snippet: snippet(asset), place: place(asset), thumbWidth: thumbWidth, offline: media.looksOffline(asset), selected: false,
+                                              picked: model.mediaSelection.contains(asset.id), pickedCount: pickedCount,
+                                              matchesSequence: model.sequenceMatches(asset))
+                                         // A click picks it (⇧ for a range, ⌘ to add or take away); a double-click adds it.
+@@ -399,10 +399,7 @@ private struct AddButton: View {
+             .animation(.easeOut(duration: 0.12), value: hovering)
+             .onTapGesture { model.addAtPlayhead(payload) }
+             .background(MagicAnchor(key: payload == .text ? "addText" : "addSolid"))
+-            .onDrag {
+-                model.dragPayload = payload
+-                return NSItemProvider(object: ("editroom:" + (payload == .text ? "text" : "solid")) as NSString)
+-            }
++            .onDrag { TimelineMediaDrag.provider(for: [payload]) }
+             .help(help)
+     }
+ }
+@@ -411,22 +408,33 @@ private struct AddButton: View {
+ private struct AssetActions: ViewModifier {
+     let model: EditorModel
+     let asset: MediaAsset
++    let order: [MediaPick]
+     let offline: Bool
+     let picked: Bool
+     let pickedCount: Int
+     let matchesSequence: Bool
+ 
++    private func dragPayloads() -> [DragPayload] {
++        let ids = picked && pickedCount > 1
++            ? model.project.assets.map(\.id).filter { model.mediaSelection.contains($0) }
++            : [asset.id]
++        return ids.map(DragPayload.asset)
++    }
++
+     func body(content: Content) -> some View {
+         content
+             .onTapGesture(count: 2) { model.addAtPlayhead(.asset(asset.id)) }
+-            .onDrag {
+-                model.dragPayload = .asset(asset.id)
+-                // Dragging one of several picked items takes them all, in the Media panel's order.
+-                let ids = picked && pickedCount > 1
+-                    ? model.project.assets.map(\.id).filter { model.mediaSelection.contains($0) }
+-                    : [asset.id]
+-                return NSItemProvider(object: ("editroom:" + ids.map(\.uuidString).joined(separator: ",")) as NSString)
+-            }
++            #if LUCIA_HOSTED
++            .overlay(HostedMediaDragSource(
++                thumbnail: { model.media.posters[asset.id] }, payloads: dragPayloads,
++                click: {
++                    model.clickMedia(.asset(asset.id), in: order)
++                }, doubleClick: {
++                    model.addAtPlayhead(.asset(asset.id))
++                }))
++            #else
++            .onDrag({ TimelineMediaDrag.provider(for: dragPayloads()) }, preview: { content })
++            #endif
+             .contextMenu {
+                 if offline {
+                     Button("Locate…") { model.locate(asset.id) }
+@@ -456,10 +464,118 @@ private struct AssetActions: ViewModifier {
+     }
+ }
+ 
++#if LUCIA_HOSTED
++/// A hosted media item tracks its own pointer and passes its preview to the visible timeline.
++private struct HostedMediaDragSource: NSViewRepresentable {
++    let thumbnail: () -> NSImage?
++    let payloads: () -> [DragPayload]
++    let click: () -> Void
++    let doubleClick: () -> Void
++
++    func makeNSView(context: Context) -> SourceView { SourceView(frame: .zero) }
++
++    func updateNSView(_ view: SourceView, context: Context) {
++        view.thumbnail = thumbnail
++        view.payloads = payloads
++        view.click = click
++        view.doubleClick = doubleClick
++    }
++
++    @MainActor
++    final class SourceView: NSView {
++        private final class Ghost: NSImageView {
++            override func hitTest(_ point: NSPoint) -> NSView? { nil }
++        }
++
++        var thumbnail: (() -> NSImage?)?
++        var payloads: (() -> [DragPayload])?
++        var click: (() -> Void)?
++        var doubleClick: (() -> Void)?
++
++        private var press: CGPoint?
++        private var dragging: [DragPayload] = []
++        private var ghost: Ghost?
++        private weak var target: TimelineCanvas?
++
++        override func hitTest(_ point: NSPoint) -> NSView? {
++            switch NSApp.currentEvent?.type {
++            case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
++                return super.hitTest(point)
++            default:
++                return nil
++            }
++        }
++
++        override var acceptsFirstResponder: Bool { true }
++        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
++
++        override func mouseDown(with event: NSEvent) {
++            cancelDrag()
++            press = event.locationInWindow
++        }
++
++        override func mouseDragged(with event: NSEvent) {
++            guard let press, let window, let container = window.contentView else { return }
++            let pointer = event.locationInWindow
++            if dragging.isEmpty {
++                guard hypot(pointer.x - press.x, pointer.y - press.y) >= 4,
++                      let payloads = payloads?(), !payloads.isEmpty else { return }
++                dragging = payloads
++                if let thumbnail = thumbnail?() {
++                    let preview = Ghost(frame: .zero)
++                    preview.image = thumbnail
++                    preview.imageScaling = .scaleProportionallyUpOrDown
++                    preview.alphaValue = 0.82
++                    container.addSubview(preview, positioned: .above, relativeTo: nil)
++                    ghost = preview
++                }
++            }
++
++            let point = container.convert(pointer, from: nil)
++            let width = min(bounds.width, 104)
++            ghost?.frame = CGRect(x: point.x + 8, y: point.y + 8, width: width, height: width * 9 / 16)
++            let timeline = TimelineCanvas.current
++            if let timeline, timeline.window === window,
++               timeline.updateHostedMediaDrop(dragging, at: pointer) {
++                target = timeline
++            } else {
++                target?.cancelHostedMediaDrop()
++                target = nil
++            }
++        }
++
++        override func mouseUp(with event: NSEvent) {
++            if dragging.isEmpty {
++                if event.clickCount >= 2 { doubleClick?() } else { click?() }
++            } else {
++                target?.finishHostedMediaDrop(dragging, at: event.locationInWindow)
++            }
++            cancelDrag()
++        }
++
++        override func viewWillMove(toWindow newWindow: NSWindow?) {
++            if newWindow !== window { cancelDrag() }
++            super.viewWillMove(toWindow: newWindow)
++        }
++
++        private func cancelDrag() {
++            press = nil
++            target?.cancelHostedMediaDrop()
++            target = nil
++            dragging.removeAll()
++            ghost?.removeFromSuperview()
++            ghost = nil
++        }
++    }
++}
++
++#endif
++
+ private struct AssetRow: View {
+     let model: EditorModel
+     let media: MediaStore
+     let asset: MediaAsset
++    let order: [MediaPick]
+     /// Where it says what's being searched for.
+     var snippet: (before: String, match: String, after: String)?
+     /// The folder it's in, for search results from other folders.
+@@ -524,7 +640,7 @@ private struct AssetRow: View {
+         .onHover { hovering = $0 }
+         .animation(.easeOut(duration: 0.12), value: hovering)
+         .help(details)
+-        .modifier(AssetActions(model: model, asset: asset, offline: offline, picked: picked, pickedCount: pickedCount,
++        .modifier(AssetActions(model: model, asset: asset, order: order, offline: offline, picked: picked, pickedCount: pickedCount,
+                                matchesSequence: matchesSequence))
+     }
+ }
+@@ -542,6 +658,7 @@ private struct AssetTile: View {
+     let model: EditorModel
+     let media: MediaStore
+     let asset: MediaAsset
++    let order: [MediaPick]
+     var snippet: (before: String, match: String, after: String)?
+     var place: String?
+     let offline: Bool
+@@ -585,7 +702,7 @@ private struct AssetTile: View {
+         .contentShape(Rectangle())
+         .onHover { hovering = $0 }
+         .animation(.easeOut(duration: 0.12), value: hovering)
+-        .modifier(AssetActions(model: model, asset: asset, offline: offline, picked: picked, pickedCount: pickedCount,
++        .modifier(AssetActions(model: model, asset: asset, order: order, offline: offline, picked: picked, pickedCount: pickedCount,
+                                matchesSequence: matchesSequence))
+     }
+ }
+diff --git a/Editroom/UI/Theme.swift b/Editroom/UI/Theme.swift
+index 6a3f7a6..42e52d3 100644
+--- a/Editroom/UI/Theme.swift
++++ b/Editroom/UI/Theme.swift
+@@ -53,7 +53,14 @@ enum AppTheme: String, CaseIterable, Identifiable {
+     static var macOSIsDark: Bool { UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" }
+ 
+     static let key = "appearance"
+-    static var saved: AppTheme { UserDefaults.standard.string(forKey: key).flatMap(AppTheme.init(rawValue:)) ?? .dark }
++    static var saved: AppTheme {
++        #if LUCIA_HOSTED
++        let defaultTheme: AppTheme = .grey
++        #else
++        let defaultTheme: AppTheme = .dark
++        #endif
++        return UserDefaults.standard.string(forKey: key).flatMap(AppTheme.init(rawValue:)) ?? defaultTheme
++    }
+ }
+ 
+ /// Every colour a theme sets. Chrome tints (hovers, strokes, quiet fills) are `ink` at low opacity:
+@@ -257,10 +264,12 @@ final class ThemeStore: ObservableObject {
+ 
+     /// The windows' own colours, and light or dark for what macOS draws.
+     func apply() {
++        #if !LUCIA_HOSTED
+         NSApp.appearance = NSAppearance(named: resolved.isLight ? .aqua : .darkAqua)
+         for window in NSApp.windows where window.canBecomeMain || window.title == "Settings" {
+             window.backgroundColor = Theme.NS.panel
+         }
++        #endif
+         TimelineCanvas.current?.needsDisplay = true
+     }
+ }
+diff --git a/Editroom/UI/TimelineCanvas.swift b/Editroom/UI/TimelineCanvas.swift
+index 316fa04..43b9e01 100644
+--- a/Editroom/UI/TimelineCanvas.swift
++++ b/Editroom/UI/TimelineCanvas.swift
+@@ -172,7 +172,7 @@ final class TimelineCanvas: NSView {
+         playheadView.wantsLayer = true
+         playheadView.layerContentsRedrawPolicy = .onSetNeedsDisplay
+         addSubview(playheadView)
+-        registerForDraggedTypes([.fileURL, .string])
++        registerForDraggedTypes([.fileURL, TimelineMediaDrag.pasteboardType])
+ 
+         model.objectWillChange.sink { [weak self] _ in self?.needsDisplay = true }.store(in: &bag)
+         model.$editingMarker.receive(on: DispatchQueue.main).sink { [weak self] id in self?.showMarkerPanel(id) }.store(in: &bag)
+@@ -209,6 +209,37 @@ final class TimelineCanvas: NSView {
+ 
+     override var isFlipped: Bool { true }
+     override var acceptsFirstResponder: Bool { true }
++
++    #if LUCIA_HOSTED
++    override func keyDown(with event: NSEvent) {
++        if !handleHostedShortcut(event) { super.keyDown(with: event) }
++    }
++
++    override func performKeyEquivalent(with event: NSEvent) -> Bool {
++        if window?.firstResponder === self, event.modifierFlags.contains(.command),
++           handleHostedShortcut(event) { return true }
++        return super.performKeyEquivalent(with: event)
++    }
++
++    private func handleHostedShortcut(_ event: NSEvent) -> Bool {
++        let shortcuts = ShortcutStore.shared
++        guard window?.attachedSheet == nil, shortcuts.recording == nil, !MagicShow.isRunning,
++              let key = KeyCombo(event: event) else { return false }
++
++        if let action = shortcuts.action(for: key) {
++            KeyCommands.perform(action, model)
++            return true
++        }
++        guard !key.command, !key.shift, !key.option, !key.control else { return false }
++        switch key.key {
++        case "j": model.shuttleBackward()
++        case "k": model.pause()
++        case "l": model.play()
++        default: return false
++        }
++        return true
++    }
++    #endif
+     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+ 
+     override func setFrameSize(_ newSize: NSSize) {
+@@ -944,7 +975,7 @@ final class TimelineCanvas: NSView {
+         }
+         var lo = -Double.infinity, hi = Double.infinity
+         for c in originals {
+-            let range = project.trimLimits(c, left: left, excluding: ids)
++            let range = project.trimLimits(c, left: left)
+             lo = max(lo, range.lowerBound)
+             hi = min(hi, range.upperBound)
+         }
+@@ -1289,28 +1320,22 @@ final class TimelineCanvas: NSView {
+ 
+     // MARK: Drag & drop
+ 
+-    /// What's being dragged in from the Media panel: one item, or several picked ones, which land end to end.
+-    private func payloads(from sender: NSDraggingInfo) -> [DragPayload] {
+-        if let s = sender.draggingPasteboard.string(forType: .string), s.hasPrefix("editroom:") {
+-            let body = String(s.dropFirst("editroom:".count))
+-            if body == "solid" { return [.solid] }
+-            if body == "text" { return [.text] }
+-            let ids = body.split(separator: ",").compactMap { UUID(uuidString: String($0)) }
+-            if !ids.isEmpty { return ids.map { .asset($0) } }
+-        }
+-        return model.dragPayload.map { [$0] } ?? []
+-    }
+-
+     private func fileURLs(from sender: NSDraggingInfo) -> [URL] {
+         (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+     }
+ 
+     private func updateDrop(_ sender: NSDraggingInfo) -> NSDragOperation {
+-        let p = convert(sender.draggingLocation, from: nil)
+-        let hasFiles = sender.draggingPasteboard.types?.contains(.fileURL) ?? false
+-        let payloads = hasFiles ? [] : self.payloads(from: sender)
+-        guard hasFiles || !payloads.isEmpty else { return [] }
++        let payloads = TimelineMediaDrag.payloads(from: sender.draggingPasteboard)
++        let hasFiles = payloads.isEmpty && (sender.draggingPasteboard.types?.contains(.fileURL) ?? false)
++        guard hasFiles || !payloads.isEmpty else {
++            clearDrop()
++            return []
++        }
++
++        return previewMediaDrop(at: convert(sender.draggingLocation, from: nil), payloads: payloads)
++    }
+ 
++    private func previewMediaDrop(at p: CGPoint, payloads: [DragPayload]) -> NSDragOperation {
+         let project = model.project
+         let vTracks = project.videoTracks, aTracks = project.audioTracks
+         guard !vTracks.isEmpty, !aTracks.isEmpty else { return [] }
+@@ -1374,6 +1399,27 @@ final class TimelineCanvas: NSView {
+         return .copy
+     }
+ 
++    #if LUCIA_HOSTED
++    func updateHostedMediaDrop(_ payloads: [DragPayload], at locationInWindow: CGPoint) -> Bool {
++        let point = convert(locationInWindow, from: nil)
++        guard visibleRect.contains(point), !payloads.isEmpty else {
++            clearDrop()
++            return false
++        }
++        return previewMediaDrop(at: point, payloads: payloads) == .copy
++    }
++
++    func finishHostedMediaDrop(_ payloads: [DragPayload], at locationInWindow: CGPoint) {
++        guard updateHostedMediaDrop(payloads, at: locationInWindow), !ghosts.isEmpty else { return }
++        let clips = ghosts
++        clearDrop()
++        model.insert(clips)
++        window?.makeFirstResponder(self)
++    }
++
++    func cancelHostedMediaDrop() { clearDrop() }
++    #endif
++
+     private func clearDrop() {
+         ghosts = []
+         fileGhostLabel = nil
+@@ -1388,8 +1434,7 @@ final class TimelineCanvas: NSView {
+     override func draggingEnded(_ sender: NSDraggingInfo) { clearDrop() }
+ 
+     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+-        _ = updateDrop(sender)
+-        guard let info = dropInfo else { return false }
++        guard updateDrop(sender) == .copy, let info = dropInfo else { return false }
+         let urls = fileURLs(from: sender)
+         let pending = ghosts
+         clearDrop()
+diff --git a/Editroom/UI/ViewerScreen.swift b/Editroom/UI/ViewerScreen.swift
+index 0ca6a4e..8fb4d23 100644
+--- a/Editroom/UI/ViewerScreen.swift
++++ b/Editroom/UI/ViewerScreen.swift
+@@ -82,3 +82,58 @@ private final class CoverView: NSView {
+         path.fill()
+     }
+ }
++
++
++#if LUCIA_HOSTED
++import SwiftUI
++
++/// A borderless playback window on the display that contains the Lucia editor.
++@MainActor
++final class HostedViewerWindow: NSWindow {
++    private weak var model: EditorModel?
++    private var priorPresentation: NSApplication.PresentationOptions = []
++
++    init(screen: NSScreen, model: EditorModel) {
++        self.model = model
++        super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
++        isReleasedWhenClosed = false
++        backgroundColor = .black
++        hasShadow = false
++        collectionBehavior = [.fullScreenAuxiliary]
++        contentView = NSHostingView(rootView: PreviewView(model: model))
++        setFrame(screen.frame, display: false)
++    }
++
++    override var canBecomeKey: Bool { true }
++
++    func present(over owner: NSWindow) {
++        priorPresentation = NSApp.presentationOptions
++        NSApp.presentationOptions = [.hideDock, .hideMenuBar]
++        owner.addChildWindow(self, ordered: .above)
++        makeKeyAndOrderFront(nil)
++    }
++
++    func dismiss() {
++        let owner = parent
++        owner?.removeChildWindow(self)
++        orderOut(nil)
++        contentView = nil
++        NSApp.presentationOptions = priorPresentation
++        owner?.makeKey()
++    }
++
++    override func sendEvent(_ event: NSEvent) {
++        if event.type == .keyDown {
++            if let model, KeyCommands.handleHostedPlayback(event, model: model, window: self) {
++                return
++            }
++            let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
++            if event.keyCode == 53 || (modifiers.isEmpty && event.charactersIgnoringModifiers == "f") {
++                model?.toggleViewerFullScreen()
++                return
++            }
++        }
++        super.sendEvent(event)
++    }
++}
++#endif
