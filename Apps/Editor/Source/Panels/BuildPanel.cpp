@@ -18,6 +18,7 @@
 #include "Engine/Build/PlayerBuildConfig.h"
 #include "JobSystem/JobChannel.h"
 #include "Logger/Logger.h"
+#include "Platform/Clipboard.h"
 #include "Platform/Shell.h"
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
@@ -30,6 +31,7 @@
 #include "UI/UIStyle.h"
 #include "UI/StyleProperties.h"
 #include "Scheduler/Scheduler.h"
+#include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
 #include <array>
@@ -41,6 +43,7 @@
 #include <iomanip>
 #include <iterator>
 #include <sstream>
+#include <system_error>
 
 namespace GameEngine {
 
@@ -48,13 +51,22 @@ namespace
 {
 constexpr float kBuildPanelOutputControlHeightPx = 24.0f;
 constexpr float kBuildPanelOutputFontPx = 14.0f;
-constexpr size_t kBuildPanelColumnCount = 6;
+constexpr size_t kBuildPanelColumnCount = 7;
 constexpr int kBuildColumnPlatform = 0;
 constexpr int kBuildColumnVersion = 1;
 constexpr int kBuildColumnEnabled = 2;
 constexpr int kBuildColumnProgress = 3;
 constexpr int kBuildColumnCompleted = 4;
 constexpr int kBuildColumnTime = 5;
+constexpr int kBuildColumnOutput = 6;
+
+std::filesystem::path ResolveBuildOutputDirectory(const std::filesystem::path& projectRoot,
+                                                  const std::string& platformName)
+{
+    const auto outputPath = PathFromUtf8(Editor::LoadBuildStringSetting(
+        Editor::BuildPlatformPrefKey(platformName, "outputDir"), std::string(Editor::kDefaultBuildFolderName)));
+    return (outputPath.is_absolute() ? outputPath : projectRoot / outputPath) / platformName;
+}
 
 static std::string BuildPlatformDisplayName(const std::string& platformName)
 {
@@ -166,8 +178,8 @@ void BuildPanel::BuildUI()
     auto scrollContent = std::make_unique<UIElement>();
     scrollContent->AddClass("build-panel-scroll-content");
 
-    m_ColumnWidths = { 84.0f, 48.0f, 50.0f, 78.0f, 58.0f, 48.0f };
-    m_ColumnOrder = { 2, 0, 1, 3, 5, 4 };  // default: Enabled, Platform, Version, Progress, Time, Completed
+    m_ColumnWidths = { 102.0f, 48.0f, 50.0f, 78.0f, 58.0f, 48.0f, 48.0f };
+    m_ColumnOrder = { 2, 0, 1, 3, 5, 4, 6 };
 
     auto header = std::make_unique<UIElement>();
     header->AddClass("build-panel-header");
@@ -409,6 +421,7 @@ static const char* GetHeaderLabel(int logicalCol)
         case kBuildColumnProgress: return "Progress";
         case kBuildColumnCompleted: return "Done";
         case kBuildColumnTime: return "Time";
+        case kBuildColumnOutput: return "Folder";
         default: return "";
     }
 }
@@ -422,6 +435,7 @@ static const char* GetHeaderCellClass(int logicalCol)
         case kBuildColumnProgress: return "build-panel-header-progress";
         case kBuildColumnCompleted: return "build-panel-header-completed";
         case kBuildColumnTime: return "build-panel-header-time";
+        case kBuildColumnOutput: return "build-panel-header-output";
         default: return "";
     }
 }
@@ -664,6 +678,23 @@ void BuildPanel::RebuildRows()
                 cell->AddChild(std::move(timeLabel));
                 break;
             }
+            case kBuildColumnOutput: {
+                cell = std::make_unique<UIElement>();
+                cell->AddClass("build-panel-row-cell");
+                cell->AddClass("build-panel-col-output");
+                auto button = std::make_unique<Button>();
+                button->AddClass("icon-button");
+                button->AddClass("folder-open-icon");
+                button->AddClass("build-panel-reveal-output");
+                button->SetEnabled(!entry.BuildRunning);
+                button->SetTooltip("Reveal " + BuildPlatformDisplayName(entry.Name) + " build output");
+                button->RegisterEventHandler(kEventButtonClick,
+                    [this, platform = entry.Name, path = entry.OutputDirectory](UIEvent&) {
+                        RevealBuildOutput(platform, path);
+                    });
+                cell->AddChild(std::move(button));
+                break;
+            }
             default:
                 cell = std::make_unique<UIElement>();
                 cell->AddClass("build-panel-row-cell");
@@ -679,7 +710,7 @@ void BuildPanel::RebuildRows()
 
 void BuildPanel::OnBuildHeaderClicked(int logicalCol)
 {
-    if (logicalCol < 0 || logicalCol >= (int)kBuildPanelColumnCount)
+    if (logicalCol < 0 || logicalCol >= kBuildColumnOutput)
         return;
     if (m_SortColumn == logicalCol)
         m_SortAscending = !m_SortAscending;
@@ -899,6 +930,27 @@ void BuildPanel::SaveOutputDirectoryForAllPlatforms(const std::string& value)
     prefs.Save(&err);
 }
 
+void BuildPanel::RevealBuildOutput(const std::string& platform, std::filesystem::path path)
+{
+    if (path.empty())
+    {
+        BuildSettings settings;
+        settings.platformName = platform;
+        settings.projectRoot = EngineCore::GetInstance().GetWorkspaceRoot();
+        settings.outputDirectory = ResolveBuildOutputDirectory(settings.projectRoot, platform);
+        Editor::BuildExporterDescriptor exporter;
+        path = Editor::BuildExporterRegistry::Get().TryFindForPlatform(platform, exporter) && exporter.OutputDirectory
+            ? exporter.OutputDirectory(settings) : settings.outputDirectory;
+    }
+    std::error_code error;
+    if (!std::filesystem::is_directory(path, error) || !Platform::OpenPath(path))
+    {
+        Platform::SetClipboardText(PathToUtf8(path).c_str());
+        if (m_StatusLabel)
+            m_StatusLabel->SetText("Build output path copied");
+    }
+}
+
 void BuildPanel::BrowseOutputDirectory()
 {
     const auto& root = EngineCore::GetInstance().GetWorkspaceRoot();
@@ -956,21 +1008,7 @@ BuildSettings BuildPanel::GatherBuildSettings()
 
     settings.renderPipelinePath = ResolveBuildRenderPipelineForPlatform(settings.platformName);
 
-    // Build output directory from settings (or default).
-    {
-        std::string outputDirKey = "build.platform." + settings.platformName + ".outputDir";
-        std::string outputDir;
-        auto prefs = wsRoot.empty() ? Editor::OpenEditorPreferences() : Editor::OpenProjectSettings(wsRoot);
-        std::string err;
-        prefs.Load(&err);
-        prefs.TryGetString(outputDirKey, outputDir);
-        if (outputDir.empty())
-            outputDir = std::string(Editor::kDefaultBuildFolderName);
-        const std::filesystem::path outputPath(outputDir);
-        settings.outputDirectory = outputPath.is_absolute()
-                                       ? (outputPath / settings.platformName)
-                                       : (wsRoot / outputPath / settings.platformName);
-    }
+    settings.outputDirectory = ResolveBuildOutputDirectory(wsRoot, settings.platformName);
 
     // Project and SDK paths.
     settings.projectRoot = wsRoot;
@@ -1130,9 +1168,10 @@ void BuildPanel::OnBuildClicked()
         Logger::Log::Warning("Build: A build is already in progress");
         return;
     }
+    std::uint64_t generation;
     {
         std::lock_guard<std::mutex> lock(m_ProgressMutex);
-        ++m_BuildGeneration;
+        generation = ++m_BuildGeneration;
         m_BuildSucceeded = false;
         m_LatestProgress = BuildProgress{};
         m_BuildOutputDirectory.clear();
@@ -1149,10 +1188,11 @@ void BuildPanel::OnBuildClicked()
     Editor::BuildExporterDescriptor exporter;
     const bool hasExporter =
         Editor::BuildExporterRegistry::Get().TryFindForPlatform(settings.platformName, exporter);
+    const auto outputDirectory = hasExporter && exporter.OutputDirectory ? exporter.OutputDirectory(settings)
+                                                                          : settings.outputDirectory;
     {
         std::lock_guard<std::mutex> lock(m_ProgressMutex);
-        m_BuildOutputDirectory = hasExporter && exporter.OutputDirectory ? exporter.OutputDirectory(settings)
-                                                                         : settings.outputDirectory;
+        m_BuildOutputDirectory = outputDirectory;
     }
 
     if (settings.scenes.empty())
@@ -1176,32 +1216,16 @@ void BuildPanel::OnBuildClicked()
 
     // m_BuildRunning already set to true by compare_exchange_strong above.
     const auto buildStartedAt = std::chrono::steady_clock::now();
-    bool markedAnyPlatform = false;
     for (auto& plat : m_Platforms)
     {
-        if (plat.Enabled)
+        if (plat.Name == settings.platformName)
         {
             plat.Completed = false;
             plat.Progress = 0.0f;
             plat.BuildRunning = true;
             plat.BuildElapsedSeconds = 0.0;
             plat.BuildStartedAt = buildStartedAt;
-            markedAnyPlatform = true;
-        }
-    }
-    if (!markedAnyPlatform)
-    {
-        for (auto& plat : m_Platforms)
-        {
-            if (plat.Name == settings.platformName)
-            {
-                plat.Completed = false;
-                plat.Progress = 0.0f;
-                plat.BuildRunning = true;
-                plat.BuildElapsedSeconds = 0.0;
-                plat.BuildStartedAt = buildStartedAt;
-                break;
-            }
+            break;
         }
     }
     RebuildRows();
@@ -1214,7 +1238,7 @@ void BuildPanel::OnBuildClicked()
         m_ExportChannel = std::make_unique<JobSystem::JobChannel>(
             EngineCore::GetInstance().GetJobSystem(), JobSystem::JobChannelDesc{.Name = "Game export", .MaxRunning = 1});
     m_BuildJob = m_ExportChannel->Submit([this, settings = std::move(settings), exporter = std::move(exporter),
-                                          hasExporter]() {
+                                          hasExporter, outputDirectory, generation]() {
         const auto reportProgress = [this](const BuildProgress& progress) { OnBuildProgress(progress); };
         bool ok = hasExporter ? exporter.Run(settings, *m_Pipeline, reportProgress)
                               : m_Pipeline->Execute(settings, reportProgress);
@@ -1262,20 +1286,25 @@ void BuildPanel::OnBuildClicked()
 
         // Post UI update back to main thread (panel-only cosmetics; dropped
         // harmlessly if the panel closed mid-build).
-        this->PostAction([this, ok, cancelled,
+        this->PostAction([this, ok, cancelled, platform = settings.platformName, outputDirectory, generation,
                           warningCount = buildWarnings.size()]() {
+            const auto row = std::find_if(m_Platforms.begin(), m_Platforms.end(),
+                [&platform](const BuildPlatformEntry& entry) { return entry.Name == platform; });
+            if (ok && row != m_Platforms.end())
+                row->OutputDirectory = outputDirectory;
+            {
+                std::lock_guard<std::mutex> lock(m_ProgressMutex);
+                if (generation != m_BuildGeneration)
+                    return;
+            }
+
             UpdateBuildButtonState();
             UpdateRunningBuildDurations();
-
-            // Update the platform row: mark as completed.
-            for (auto& plat : m_Platforms)
+            if (row != m_Platforms.end())
             {
-                if (plat.Enabled || plat.BuildRunning)
-                {
-                    plat.Completed = ok;
-                    plat.Progress = ok ? 1.0f : plat.Progress;
-                    plat.BuildRunning = false;
-                }
+                row->Completed = ok;
+                row->Progress = ok ? 1.0f : row->Progress;
+                row->BuildRunning = false;
             }
             RebuildRows();
 
@@ -1316,11 +1345,11 @@ void BuildPanel::OnBuildProgress(const BuildProgress& progress)
             p = m_LatestProgress;
         }
 
-        // Update progress for enabled platforms.
+        // Update progress for the active build.
         UpdateRunningBuildDurations();
         for (auto& plat : m_Platforms)
         {
-            if (plat.Enabled)
+            if (plat.BuildRunning)
                 plat.Progress = p.progress;
         }
         RebuildRows();
