@@ -356,9 +356,16 @@ extern "C" int __wrap_emscripten_futex_wait(volatile void* address, uint32_t exp
         return __real_emscripten_futex_wait(address, expected, timeout);
     }
 
-    // A native wait must yield so WebKit can deliver asynchronous worker operations.
+    constexpr double kShortNativeWaitMilliseconds = 2;
     constexpr double kMaximumWaitSliceMilliseconds = 20;
     const double deadline = emscripten_get_now() + timeout;
+    // Keep routine mutex contention on the SDK path. A longer wait must yield
+    // so WebKit can deliver asynchronous worker operations.
+    const double shortWait = std::min(timeout, kShortNativeWaitMilliseconds);
+    const int result = __real_emscripten_futex_wait(address, expected, shortWait);
+    if (result != -ETIMEDOUT || shortWait == timeout)
+        return result;
+
     for (;;)
     {
         // Workers that release this wait may need to proxy work to the editor.
