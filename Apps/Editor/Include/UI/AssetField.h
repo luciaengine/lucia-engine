@@ -51,6 +51,9 @@ public:
     /// Further restrict accepted/searchable assets by metadata.
     void SetMetadataFilter(std::function<bool(const AssetIndexRecord&)> filter);
 
+    /// Add a None choice and open the picker at the top of the results.
+    void SetShowNoneInPicker(bool show) { m_ShowNoneInPicker = show; }
+
     /// Provide access to the asset registry for metadata lookup and search.
     void SetAssetRegistry(AssetRegistry* registry);
 
@@ -99,6 +102,7 @@ private:
     bool IsAcceptedExtension(const std::string& ext) const;
 
     GUID m_Value;
+    bool m_ShowNoneInPicker = false;
     std::vector<AssetType> m_AcceptedTypes;
     std::function<bool(const AssetIndexRecord&)> m_MetadataFilter;
     AssetRegistry* m_Registry = nullptr;

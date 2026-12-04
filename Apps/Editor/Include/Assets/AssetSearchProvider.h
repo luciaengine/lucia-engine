@@ -43,6 +43,9 @@ public:
     /// fall back to the CSS class icon.
     void SetThumbnailProvider(IThumbnailProvider* provider);
 
+    /// Include a null asset choice ahead of the asset results.
+    void SetIncludeNone(bool include) { m_IncludeNone = include; }
+
     void BeginSearch(const std::string& query, ResultSink sink) override;
     void CancelSearch() override;
     std::string GetPlaceholderText() const override;
@@ -62,6 +65,7 @@ private:
     std::unordered_set<AssetType> m_TypeFilter;
     std::function<bool(const AssetIndexRecord&)> m_MetadataFilter;
     bool m_ShowFullPath = true;
+    bool m_IncludeNone = false;
     std::atomic<bool> m_Cancelled{false};
 };
 

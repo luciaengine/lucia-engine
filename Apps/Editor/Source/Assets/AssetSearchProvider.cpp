@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <limits>
 
 namespace GameEngine
 {
@@ -17,6 +18,7 @@ namespace
 // Search dialog path line clips with overflow:hidden (no start-ellipsis); keep the
 // string biased toward the asset name and parent folder when the full path is long.
 constexpr size_t kMaxPathDetailChars = 52;
+constexpr SearchItemId kNoneResultId = std::numeric_limits<SearchItemId>::max();
 
 std::string ParentFolderAndFileName(const std::filesystem::path& relPath)
 {
@@ -208,7 +210,16 @@ void AssetSearchProvider::BeginSearch(const std::string& query, ResultSink sink)
     });
 
     std::vector<SearchResultItem> results;
-    results.reserve(scored.size());
+    const bool includeNone = m_IncludeNone && ContainsIgnoreCase("None", query);
+    results.reserve(scored.size() + (includeNone ? 1u : 0u));
+    if (includeNone)
+    {
+        SearchResultItem none;
+        none.Id = kNoneResultId;
+        none.Label = "None";
+        none.UserData = GUID::Null();
+        results.push_back(std::move(none));
+    }
     for (auto& s : scored)
         results.push_back(std::move(s.Item));
 
