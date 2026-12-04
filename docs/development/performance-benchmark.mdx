@@ -34,6 +34,16 @@ Known limits of the set:
 - The sprites are untextured quads. They measure blending, sorting and draw submission, not texture sampling.
 - The `Crowd` fox has fewer bones than the default bone LOD budget, so bone LOD selects a tier but evaluates the same bones.
 
+### 100,000-rock LOD comparison
+
+Use `Tools/Benchmarks/Scenes/prepare_rockfield_lod.py` with a local copy of the fixed-LOD0 Rockfield project. The tool copies the source project to a new directory. Its default `game.config` uses automatic mesh detail with a +1 bias on the rocks. `game-fixed-lod0.config` loads the original scene.
+
+```bash title="Prepare the Rockfield comparison"
+python3 Tools/Benchmarks/Scenes/prepare_rockfield_lod.py fixed-rockfield rockfield-comparison
+```
+
+Run the Release Player with each config and the same benchmark plan. Compare ground-level and overhead views. Keep resolution and anti-aliasing constant, and capture both views at each setting to inspect the detail trade-off.
+
 ## What one run measures
 
 `Player --benchmark <plan> --benchmark-output <raw>` runs one scene. Each benchmark needs an active root camera with a Transform. After the startup scene is ready, the Player applies each pose immediately before rendering and stops the run if a frame fails to submit.

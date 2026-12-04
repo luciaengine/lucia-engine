@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import benchmark  # noqa: E402
+import prepare_rockfield_lod  # noqa: E402
 
 
 def raw_pose(frames, gpu_frames):
@@ -24,6 +25,39 @@ def result(sha, frame_ms, pass_ms=1.0, valid=True):
     pose = benchmark.reduce_pose(raw_pose([frame_ms] * 10, [[["Shadow.Cascade0", pass_ms, True]]] * 4), [])
     return {"buildSha": sha, "machine": {"gpu": {"name": "gpu"}}, "resolution": [1920, 1080],
             "scenes": {"Forest": {"valid": valid, "poses": [pose]}}}
+
+
+class RockfieldLodTests(unittest.TestCase):
+    def test_prepare_keeps_the_control_and_changes_only_rock_bias(self):
+        fixed = ('[scene name="Rockfield" version=1]\n'
+                 '[entity id="rock_0"]\nLODGroup.Bias = 16\n'
+                 '[entity id="other"]\nLODGroup.Bias = 16\n')
+        config = {"startupScene": "Scenes/Rockfield.scene", "window": {"vsync": False}}
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source"
+            output = Path(directory) / "output"
+            scenes = source / "Assets/Scenes"
+            scenes.mkdir(parents=True)
+            fixed_scene = scenes / "Rockfield.scene"
+            fixed_scene.write_text(fixed, encoding="utf-8")
+            (source / "game.config").write_text(json.dumps(config), encoding="utf-8")
+
+            with patch.object(prepare_rockfield_lod, "ROCK_COUNT", 1):
+                prepare_rockfield_lod.prepare(source, output)
+
+            self.assertEqual(fixed_scene.read_text(encoding="utf-8"), fixed)
+            self.assertEqual((output / "Assets/Scenes/Rockfield.scene").read_text(encoding="utf-8"), fixed)
+            detail_scene = output / "Assets/Scenes/RockfieldAutoLOD.scene"
+            self.assertEqual(detail_scene.read_text(encoding="utf-8"),
+                             fixed.replace("LODGroup.Bias = 16", "LODGroup.Bias = 1", 1))
+            self.assertEqual(json.loads((output / "game-fixed-lod0.config").read_text(encoding="utf-8")), config)
+            self.assertEqual(json.loads((output / "game.config").read_text(encoding="utf-8")),
+                             {**config, "startupScene": "Scenes/RockfieldAutoLOD.scene"})
+
+    def test_rejects_duplicate_rock_entity(self):
+        row = '[entity id="rock_0"]\nLODGroup.Bias = 16\n'
+        with self.assertRaisesRegex(ValueError, "Duplicate rock entity rock_0"):
+            prepare_rockfield_lod.rockfield_detail_scene(row * 2)
 
 
 class ReduceTests(unittest.TestCase):
