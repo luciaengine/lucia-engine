@@ -544,7 +544,8 @@ TEST_F(VolumetricFogGpu, PointShadowUsesAssignedAtlasSlotAndRejectsMissingSlots)
     auto lights = LocalLight(1);
     inputs.lights = Buffer(&lights, sizeof(lights));
     std::array<PointSlot, 2> slots{};
-    for (auto& matrix : slots[1].vp) Identity(matrix);
+    // The center froxel faces negative Z from the light. Only that face can project it.
+    Identity(slots[1].vp[5]);
     slots[1].params = {1, 6, 0, 0};
     slots[1].extra = {4, 0.01f, 10, 0.5f};
     inputs.pointData = Buffer(slots.data(), sizeof(slots));
