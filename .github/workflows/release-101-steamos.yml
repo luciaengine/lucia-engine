@@ -35,7 +35,48 @@ jobs:
           dockerfile.write_text(text.replace('WORKDIR /src', packages + '\nWORKDIR /src'))
           PYTHON
           printf '\nset(VCPKG_BUILD_TYPE release)\n' >> cmake/triplets/x64-steamdeck.cmake
-          printf '\nadd_subdirectory(TexturePackageCook)\n' >> Tools/CMakeLists.txt
+          git apply <<'COOKER_PATCH'
+          diff --git a/Tools/CMakeLists.txt b/Tools/CMakeLists.txt
+          index 671536f3d..c792a3471 100644
+          --- a/Tools/CMakeLists.txt
+          +++ b/Tools/CMakeLists.txt
+          @@ -5,3 +5,4 @@ add_subdirectory(MeshDistanceFieldCook)
+           add_subdirectory(ForestPlacementCook)
+           add_subdirectory(ScriptingDiagnostics)
+           add_subdirectory(TextureCompiler)
+          +add_subdirectory(TexturePackageCook)
+          diff --git a/Tools/TexturePackageCook/TexturePackageCook.cpp b/Tools/TexturePackageCook/TexturePackageCook.cpp
+          index ad1b6a9bd..1e5110c6e 100644
+          --- a/Tools/TexturePackageCook/TexturePackageCook.cpp
+          +++ b/Tools/TexturePackageCook/TexturePackageCook.cpp
+          @@ -18,9 +18,10 @@ int main(int argc, char** argv)
+               }
+               try {
+                   const auto root = fs::canonical(argv[1]);
+          +        JobSystem::WorkStealingThreadPool pool{16};
+                   AssetManifest manifest;
+                   const auto collect = [&](const fs::path& mount, const std::string& alias) {
+          -            AssetDatabase::AssetStore_TextJsonl store;
+          +            AssetDatabase::AssetStore_TextJsonl store{&pool};
+                       std::string error;
+                       const auto manifestPath = mount / "Assets/.assetmanifest";
+                       if (!fs::is_regular_file(manifestPath))
+          @@ -50,13 +51,12 @@ int main(int argc, char** argv)
+                   // No mounted source registry: staged artifacts are still reused and
+                   // validated by the shared cooker; no external authoring cache is touched.
+                   AssetRegistry registry;
+          -        JobSystem::WorkStealingThreadPool pool{16};
+                   auto gate = std::make_shared<AssetDecodeGate>(16, 0, nullptr);
+                   TextureCookWorkers workers{pool, std::move(gate)};
+                   TexturePackageCookStats stats;
+                   std::string error;
+                   if (!StagePackagedTextureCooks(root, manifest, registry,
+          -                &workers, {}, stats, error)) {
+          +                &workers, &pool, {}, stats, error)) {
+                       std::cerr << error << '\n';
+                       return 1;
+                   }
+          COOKER_PATCH
           if ! bash Tools/Scripts/build-steamdeck-docker.sh -j 4; then
             diagnostic_dir="$GE_STEAMDECK_HOST_DIST_DIR/vcpkg-failure-logs"
             if [ -d "$diagnostic_dir" ]; then
