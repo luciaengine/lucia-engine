@@ -1,0 +1,63 @@
+name: Lucia 1.0.1 macOS Release
+on:
+  push:
+    branches: [release-build/1.0.1]
+permissions:
+  contents: read
+env:
+  SOURCE_COMMIT: 49ad7fb1b883aad328a97521cdfc93183ca0606c
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            arch: arm64
+            preset: macos-arm64-ninja
+          - runner: macos-26-intel
+            arch: x86_64
+            preset: macos-x64-ninja
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 49ad7fb1b883aad328a97521cdfc93183ca0606c
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install build dependencies
+        run: brew install ninja pkg-config molten-vk autoconf autoconf-archive automake libtool
+      - name: Configure and build Release
+        shell: bash
+        env:
+          VCPKG_MAX_CONCURRENCY: '4'
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(cat VERSION)" = 1.0.1
+          cmake --preset ${{ matrix.preset }} -B "$RUNNER_TEMP/lucia-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=OFF
+          cmake --build "$RUNNER_TEMP/lucia-build" --target Editor Player --parallel 4
+      - name: Package and inspect both applications
+        shell: bash
+        run: |
+          name=LuciaEngine-1.0.1-macOS-${{ matrix.arch }}
+          stage="$RUNNER_TEMP/$name"
+          mkdir -p "$stage" "$RUNNER_TEMP/lucia-artifacts"
+          for app in Editor Player; do
+            ditto "$RUNNER_TEMP/lucia-build/bin/Release/Apps/$app/$app.app" "$stage/$app.app"
+            lipo "$stage/$app.app/Contents/MacOS/$app" -verify_arch ${{ matrix.arch }}
+            codesign --verify --deep --strict "$stage/$app.app"
+          done
+          cp LICENSE THIRD_PARTY_NOTICES.md "$stage/"
+          printf 'Source commit: %s\nmacOS Release. Extract before opening Editor.app.\n' "$SOURCE_COMMIT" > "$stage/README.txt"
+          ditto -c -k --keepParent "$stage" "$RUNNER_TEMP/lucia-artifacts/$name.zip"
+          shasum -a 256 "$RUNNER_TEMP/lucia-artifacts/$name.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lucia-macos-${{ matrix.arch }}-49ad7fb1b
+          path: ${{ runner.temp }}/lucia-artifacts/*.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
