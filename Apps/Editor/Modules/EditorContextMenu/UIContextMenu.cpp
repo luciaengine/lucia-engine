@@ -346,19 +346,20 @@ StringId IconColorToken(std::string_view path)
     if (stem == "plus")
         return HashStringId("--menu-icon-green");
     if (stem == "folder_open" || stem == "folder@64px" || stem == "book" || stem == "pointlight" ||
-        stem == "directionallight" || stem == "spotlight" || stem == "ambientlight" || stem == "arealight")
+        stem == "directionallight" || stem == "spotlight" || stem == "ambientlight" || stem == "arealight" ||
+        stem == "lockclosed")
         return HashStringId("--menu-icon-gold");
     if (stem == "copy" || stem == "paste" || stem == "save" || stem == "scene" ||
         stem == "emptyentity" || stem == "cube" || stem == "sphere" || stem == "capsule" || stem == "plane" ||
         stem == "grid" || stem == "skyenvironment" || stem == "info" || stem == "list" ||
-        stem == "arrowup" || stem == "arrowdown" || stem == "arrowmouse")
+        stem == "arrowup" || stem == "arrowdown" || stem == "arrowmouse" || stem == "settingsversioncontrol")
         return HashStringId("--menu-icon-blue");
     if (stem == "undo" || stem == "redo" || stem == "resetreload" || stem == "draw_curve" ||
         stem == "settings" || stem == "material" || stem == "node" || stem == "film" ||
-        stem == "decal-projector" || stem == "probe")
+        stem == "decal-projector" || stem == "probe" || stem == "brush")
         return HashStringId("--menu-icon-violet");
     if (stem == "eye" || stem == "eye-off" || stem == "camera" || stem == "videocam" ||
-        stem == "log" || stem == "settingstags")
+        stem == "log" || stem == "settingstags" || stem == "lockopen")
         return HashStringId("--menu-icon-teal");
     return 0;
 }
