@@ -380,8 +380,8 @@ void SettingsPanel::ConfirmComponentTagNameEdit(std::string from, std::string to
             for (const auto& [entity, tags] : changed)
                 scene->AddComponentImmediate(entity, tags);
             if (context->ChangeNotifications)
-                for (const auto& [entity, tags] : changed)
-                    context->ChangeNotifications->NotifyComponentChange<Tags>(scene, entity, Editor::EditChangeKind::Commit);
+                for (const auto& change : changed)
+                    context->ChangeNotifications->NotifyComponentChange<Tags>(scene, change.first, Editor::EditChangeKind::Commit);
             panel->ShowCategoryContent(SettingsCategory::Tags);
         });
     });
