@@ -175,7 +175,7 @@ TEST(SssrPrefilterFootprint, RowMasksVisitEveryContributingNeighborInOrder)
     EXPECT_NE(prefilter.find("(sConfidentTaps[centerRow + y] >> uint(firstColumn)) & footprintMask"),
               std::string::npos);
     EXPECT_NE(prefilter.find("taps &= ~(1u << uint(radius));"), std::string::npos);
-    EXPECT_NE(prefilter.find("int x = findLSB(taps) - radius;"), std::string::npos);
+    EXPECT_NE(prefilter.find("int x = findLSB(int(taps)) - radius;"), std::string::npos);
     EXPECT_NE(prefilter.find("taps &= taps - 1u;"), std::string::npos);
 
     for (int center = 0; center < kWorkgroupWidth; ++center)
