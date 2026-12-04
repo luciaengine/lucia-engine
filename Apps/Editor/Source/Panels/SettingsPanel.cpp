@@ -11529,11 +11529,6 @@ void SettingsPanel::CreateTagsSettingsContent()
         auto row = std::make_unique<UIElement>();
         row->AddClass("settings-row");
         row->AddClass("settings-tag-row");
-        row->Style()
-            .Set(Style::Display, DisplayMode::Flex)
-            .Set(Style::FlexDir, FlexDirection::Row)
-            .Set(Style::AlignItems, AlignItems::Center)
-            .Set(Style::Gap, StyleLength::Px(8.0f));
 
         auto swatch = std::make_unique<UIElement>();
         std::string bgColor = tags[tagIndex].Color.empty() ? "#444" : tags[tagIndex].Color;
@@ -11591,7 +11586,6 @@ void SettingsPanel::CreateTagsSettingsContent()
         delBtn->AddClass("secondary");
         delBtn->AddClass("icon-button");
         delBtn->AddClass("trash-icon");
-        delBtn->Style().Set(Style::FlexShrink, 0.0f);
         const auto deleteTag = [this, tagIndex](const std::string& expectedName) {
                 std::vector<EditorTagDefinition> t = EditorTags::Load();
                 if (tagIndex >= t.size() || t[tagIndex].Name != expectedName) return;
