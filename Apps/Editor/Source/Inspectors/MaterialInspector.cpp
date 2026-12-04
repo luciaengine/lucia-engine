@@ -1894,6 +1894,8 @@ void BuildMaterialInspectorUI(UIElement* root, MaterialAsset* mat, OpenColorPick
         }
     }
 
+    const auto surfaceTextures = ResolveSurfaceTextureUse(mat, doc);
+
     // ========================================================================
     // [v] Textures section
     // ========================================================================
@@ -2355,7 +2357,6 @@ void BuildMaterialInspectorUI(UIElement* root, MaterialAsset* mat, OpenColorPick
             wrap->AddChild(std::move(previewHost));
         };
 
-        const Engine::Renderer::MaterialSystem::SurfaceTextureUse surfaceTextures = ResolveSurfaceTextureUse(mat, doc);
         for (const auto& texName : Editor::MaterialRows::TextureSlotOrder())
         {
             if (!Editor::MaterialRows::IsTextureVisible(texName, doc, surfaceTextures.DeclaredNames))
@@ -2633,14 +2634,9 @@ void BuildMaterialInspectorUI(UIElement* root, MaterialAsset* mat, OpenColorPick
             }
 
             // Material vs meta validation
-            Rendering::MaterialValidationInput mvi{};
-            for (const auto& kv : doc.properties)
-                mvi.propertyNames.push_back(kv.first);
-            for (const auto& kv : doc.textures)
-                mvi.textureNames.push_back(kv.first);
-            mvi.bindings = doc.bindings;
-
-            auto matReport = Rendering::ValidateMaterialAgainstMeta(*shaderMeta, mvi);
+            const auto validationInput =
+                Rendering::MakeMaterialValidationInput(doc, declared.get(), surfaceTextures.DeclaredNames);
+            const auto matReport = Rendering::ValidateMaterialAgainstMeta(*shaderMeta, validationInput);
             if (!matReport.Issues.empty())
             {
                 std::ostringstream oss;

@@ -9,6 +9,7 @@
 #include "Rendering/Core/Device.h"
 #include "Rendering/Materials/MaterialBuildService.h"
 #include "Rendering/Materials/MaterialDocument.h"
+#include "Rendering/Materials/MaterialValidation.h"
 #include "Rendering/Materials/Shader/ShaderComposer.h"
 #include "Rendering/Materials/Shader/ShaderPropertyTable.h"
 #include "Rendering/Materials/SurfaceShaderTemplate.h"
@@ -91,6 +92,28 @@ TEST(SurfaceShaderTemplate, PairCompilesThroughRealPipeline)
     const auto result = BuildTemplatePair(tree, doc, "NewSurface");
     SKIP_WITHOUT_SHADERC(result);
     ExpectBuildSucceeded(result);
+}
+
+TEST(SurfaceShaderTemplate, FreshCompanionMaterialHasNoValidationIssues)
+{
+    TempTree tree("ge_tmpl_validation");
+    MaterialDocument doc = MakeSurfaceShaderTemplateMaterial("NewSurface");
+    doc.FillMissingStandardPBRDefaults();
+    const auto result = BuildTemplatePair(tree, doc, "NewSurface");
+    SKIP_WITHOUT_SHADERC(result);
+    ASSERT_TRUE(result.success) << (result.errors.empty() ? "" : result.errors.front());
+    ASSERT_NE(result.package, nullptr);
+
+    ShaderPropertyTable surface{};
+    surface.HasSurfaceDeclarations = true;
+    const auto slots = ShaderComposer::ResolveTextureSlots(MakeSurfaceShaderTemplateSource());
+    std::vector<std::string> slotNames;
+    for (const auto& [name, ordinal] : slots.DeclaredSlots)
+        slotNames.push_back(name);
+    const auto input = MakeMaterialValidationInput(doc, &surface, slotNames);
+    const auto report = ValidateMaterialAgainstMeta(result.package->meta, input);
+    for (const auto& issue : report.Issues)
+        ADD_FAILURE() << issue.Code << ": " << issue.Message;
 }
 
 TEST(SurfaceShaderTemplate, CompilesWithoutTheKeywordVariant)
