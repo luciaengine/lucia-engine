@@ -11493,6 +11493,7 @@ void SettingsPanel::CreateTagsSettingsContent()
         addBtn->SetId("add-asset-tag");
         addBtn->SetTooltip("Add asset tag");
         addBtn->AddClass("icon-button");
+        addBtn->AddClass("plus-icon");
         addBtn->AddClass("settings-tag-add-button");
         addBtn->AddClass("secondary");
         addBtn->RegisterEventHandler(kEventButtonClick, [this, newNamePtr, hasProject](UIEvent&) {

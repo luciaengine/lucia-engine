@@ -93,6 +93,7 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
     addButton->SetId("add-component-tag");
     addButton->SetTooltip("Add component tag");
     addButton->AddClass("icon-button");
+    addButton->AddClass("plus-icon");
     addButton->AddClass("settings-tag-add-button");
     addButton->AddClass("secondary");
     addButton->SetEnabled(!project.empty());
