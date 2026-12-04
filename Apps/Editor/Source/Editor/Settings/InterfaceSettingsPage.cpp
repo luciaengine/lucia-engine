@@ -36,6 +36,14 @@ ContextMenuBackend BackendFromValue(const std::string& value)
     return value == kBackendNative ? ContextMenuBackend::Native : ContextMenuBackend::BuiltIn;
 }
 
+void ApplyColoredIcons(bool enabled)
+{
+    if (GetColoredContextMenuIcons() == enabled)
+        return;
+    SetColoredContextMenuIcons(enabled);
+    InterfaceColoredIconsChanged().Invoke(enabled);
+}
+
 void ApplyStoredValues()
 {
     SettingsStore prefs = OpenEditorPreferences();
@@ -48,7 +56,7 @@ void ApplyStoredValues()
 
     std::string iconStyle;
     prefs.TryGetString(kIconStyleKey, iconStyle);
-    SetColoredContextMenuIcons(iconStyle == kColoredIcons);
+    ApplyColoredIcons(iconStyle == kColoredIcons);
 
     bool keepOpen = true;
     if (prefs.TryGetBool(kContextMenuKeepOpenPrefKey, keepOpen))
@@ -56,6 +64,12 @@ void ApplyStoredValues()
 }
 
 } // namespace
+
+Event<bool>& InterfaceColoredIconsChanged()
+{
+    static Event<bool> changed;
+    return changed;
+}
 
 void RegisterInterfaceSettingsCategory()
 {
@@ -93,7 +107,7 @@ void RegisterInterfaceSettingsCategory()
 
     SettingsFieldDescriptor icons;
     icons.Label = "Colored Icons";
-    icons.Tooltip = "Use color accents for monochrome context menu and Window menu icons.";
+    icons.Tooltip = "Use color accents for monochrome menu icons and scene-file icons in Assets.";
     icons.SearchKeywords = "icon style context menu icons color colored appearance";
     SettingsFieldDescriptor::ToggleField styles;
     styles.DefaultValue = false;
@@ -107,7 +121,7 @@ void RegisterInterfaceSettingsCategory()
             prefs.SetString(kIconStyleKey, enabled ? kColoredIcons : kCurrentIcons);
             prefs.Save();
         }
-        SetColoredContextMenuIcons(enabled);
+        ApplyColoredIcons(enabled);
     };
     icons.Control = std::move(styles);
     interface_.Fields.push_back(std::move(icons));

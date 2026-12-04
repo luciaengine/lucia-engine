@@ -51,15 +51,19 @@
 	background-image-tint: var(--ui_asset_icon_tint, rgba(170, 170, 170, 1.0));
 }
 
+.assets-colored-scene-icons {
+	--ui_scene_asset_icon_tint: var(--menu-icon-blue);
+}
+
 /* Scene file icon in grid view */
 .grid-cell.scene .thumb {
 	background-image: url("editor:Icons/sceneicon.svg");
 	background-size: contain;
 	background-position: center;
 	background-repeat: no-repeat;
-	/* Match folder/neutral icon tint (overridden by --ui_asset_icon_tint when set) */
+	/* Scene files use the Assets icon tint when no scene accent is set. */
 	background-image-tint: rgba(170, 170, 170, 1.0);
-	background-image-tint: var(--ui_asset_icon_tint, rgba(170, 170, 170, 1.0));
+	background-image-tint: var(--ui_scene_asset_icon_tint, var(--ui_asset_icon_tint, rgba(170, 170, 170, 1.0)));
 }
 
 /* When a saved scene has an actual thumbnail, show it at 80% alpha (no icon tint). */
@@ -1031,9 +1035,9 @@ ListView {
 	background-size: contain;
 	background-position: center;
 	background-repeat: no-repeat;
-	/* Match folder/neutral icon tint (overridden by --ui_asset_icon_tint when set) */
+	/* Scene files use the Assets icon tint when no scene accent is set. */
 	background-image-tint: rgba(170, 170, 170, 1.0);
-	background-image-tint: var(--ui_asset_icon_tint, rgba(170, 170, 170, 1.0));
+	background-image-tint: var(--ui_scene_asset_icon_tint, var(--ui_asset_icon_tint, rgba(170, 170, 170, 1.0)));
 }
 
 /* Rendered scene thumbnail: show at full color, no tint */

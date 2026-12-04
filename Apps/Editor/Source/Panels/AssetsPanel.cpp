@@ -1,5 +1,7 @@
 #include "Panels/AssetsPanel.h"
 #include "Editor/EditorTreeTitleIconVars.h"
+#include "Editor/Settings/InterfaceSettingsPage.h"
+#include "EditorContextMenu/ContextMenuBackendPolicy.h"
 #include "Mathematics/Interpolation.h"
 #include "Panels/InspectorPanel.h"
 #include "Panels/AddTagModal.h"
@@ -178,6 +180,15 @@ void SetAssetsVirtualizedViewActive(UIElement* view, bool active)
 AssetsPanel::AssetsPanel()
     : DockPanel("Assets")
 {
+    auto updateSceneIcons = [this](bool colored) {
+        if (colored)
+            AddClass("assets-colored-scene-icons");
+        else
+            RemoveClass("assets-colored-scene-icons");
+    };
+    updateSceneIcons(GetColoredContextMenuIcons());
+    m_ColoredIconsSubscription = Editor::InterfaceColoredIconsChanged().Subscribe(updateSceneIcons);
+
     // Load default view preference (list view = false, grid view = true)
     {
         auto prefs = Editor::OpenEditorPreferences();
