@@ -97,6 +97,7 @@ std::string VideoThumbnailHandler::GetOrRequest(const std::filesystem::path& ass
     EngineCore::GetInstance().GetJobSystem().EnqueueWork([state = m_State, assetPath, cachePath, assetsRoot, onReady, key]()
     {
         Video::VideoPlayer player;
+        player.SetMuted(true);
         bool extracted = false;
 
         if (player.Load(assetPath.string()))

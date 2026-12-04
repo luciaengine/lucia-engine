@@ -349,23 +349,23 @@ void AssetViewPanel::EnsureUi()
 
         if (m_IsVideoPreview)
         {
-            if (!m_DidDrag)
+            if (m_IsDragging && !m_DidDrag && m_VideoPlayer.IsLoaded())
             {
-                auto now = std::chrono::steady_clock::now();
-                if ((now - m_VideoLastClickTime) < GameEngine::Platform::GetDoubleClickInterval())
-                {
-                    // Double-click: rewind to start and play.
+                const auto now = std::chrono::steady_clock::now();
+                const bool rewind = now - m_VideoLastClickTime < GameEngine::Platform::GetDoubleClickInterval();
+                m_VideoLastClickTime = rewind ? std::chrono::steady_clock::time_point{} : now;
+                if (rewind)
                     m_VideoPlayer.Seek(0.0f);
-                    m_VideoPlayer.Play();
-                }
+
+                const bool canEnableAudio = m_VideoPlayer.HasAudio() && m_VideoPlayer.IsMuted();
+                if (!rewind && m_VideoPlayer.IsPlaying() && !canEnableAudio)
+                    m_VideoPlayer.Pause();
                 else
                 {
-                    // Single click: toggle play/pause.
-                    if (m_VideoPlayer.IsPlaying())
-                        m_VideoPlayer.Pause();
-                    else
+                    if (canEnableAudio)
+                        m_VideoPlayer.SetMuted(false);
+                    if (rewind || !m_VideoPlayer.IsPlaying())
                         m_VideoPlayer.Play();
-                    m_VideoLastClickTime = now;
                 }
             }
             m_IsDragging = false;
@@ -411,6 +411,15 @@ void AssetViewPanel::EnsureUi()
         {
             ModelThumbnailHandler::SetOrbitVelocity(0.0f);
         }
+        e.Stop();
+    });
+
+    image->RegisterEventHandler(kEventMouseCancel, [this](UIEvent& e)
+    {
+        if (!m_IsDragging)
+            return;
+        m_IsDragging = false;
+        m_DidDrag = false;
         e.Stop();
     });
 
@@ -872,8 +881,13 @@ void AssetViewPanel::StartVideoPreview(const std::filesystem::path& path)
     UpdateHdriExposureBadge(false);
     m_VideoPreviewPath = path;
     m_VideoPlayer.SetLoop(true);
+    m_VideoPlayer.SetMuted(true);
     if (m_VideoPlayer.Load(path.string()))
     {
+        if (m_Image)
+            m_Image->SetTooltip(m_VideoPlayer.HasAudio()
+                ? "Click to play with sound or pause. Drag to scrub."
+                : "Click to play or pause. Drag to scrub.");
         m_VideoPlayer.Play();
         m_VideoPlayer.WaitForFrame(kVideoFirstFrameTimeoutSeconds);
         if (UploadVideoFrameIfReady())
@@ -896,6 +910,11 @@ void AssetViewPanel::StartVideoPreview(const std::filesystem::path& path)
 
 void AssetViewPanel::StopVideoDecoder()
 {
+    m_IsDragging = false;
+    m_DidDrag = false;
+    m_VideoLastClickTime = {};
+    if (m_IsVideoPreview && m_Image)
+        m_Image->SetTooltip({});
     if (m_VideoPlayer.IsLoaded())
     {
         m_VideoPlayer.Stop();
@@ -1182,6 +1201,11 @@ AssetViewPanel::PreviewDebugState AssetViewPanel::GetPreviewDebugState() const
     state.previewEnabled = m_PreviewEnabled;
     state.isVideoPreview = m_IsVideoPreview;
     state.videoPlayerLoaded = m_VideoPlayer.IsLoaded();
+    if (state.videoPlayerLoaded)
+    {
+        state.videoPlaying = m_VideoPlayer.IsPlaying();
+        state.videoMuted = m_VideoPlayer.IsMuted();
+    }
     state.videoTextureUploaded = m_VideoTextureUploaded;
     state.videoNeedsBackgroundBind = m_VideoNeedsBackgroundBind;
     state.videoTextureWidth = m_VideoTextureW;

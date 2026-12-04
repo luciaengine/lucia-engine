@@ -3,7 +3,10 @@
 namespace GameEngine::Video
 {
 
-struct VideoPlayer::Impl {};
+struct VideoPlayer::Impl
+{
+    bool Muted = false;
+};
 
 VideoPlayer::VideoPlayer()  : m_Impl(std::make_unique<Impl>()) {}
 VideoPlayer::~VideoPlayer() = default;
@@ -15,6 +18,9 @@ void  VideoPlayer::Play() {}
 void  VideoPlayer::Pause() {}
 void  VideoPlayer::Stop() {}
 bool  VideoPlayer::IsPlaying() const { return false; }
+void  VideoPlayer::SetMuted(bool muted) { m_Impl->Muted = muted; }
+bool  VideoPlayer::IsMuted() const { return m_Impl->Muted; }
+bool  VideoPlayer::HasAudio() const { return false; }
 void  VideoPlayer::SetLoop(bool) {}
 bool  VideoPlayer::IsLooping() const { return false; }
 void  VideoPlayer::SetPlaybackSpeed(float) {}

@@ -65,6 +65,7 @@ struct VideoPlayer::Impl
     float duration = 0.0f;
     double frameInterval = 1.0 / kDefaultFrameRate;
     bool loaded = false;   // written only by Load/Unload
+    bool HasAudioTrack = false;
 
     // ── Shared handoff ────────────────────────────────────────────────────
     mutable std::mutex Mutex;
@@ -74,6 +75,7 @@ struct VideoPlayer::Impl
     bool Running = false;
     bool Playing = false;
     bool Loop = true;
+    bool Muted = false;
     bool Ended = false;
     float Speed = 1.0f;
     int Width = 0;
@@ -140,6 +142,7 @@ struct VideoPlayer::Impl
         duration = 0.0f;
         frameInterval = 1.0 / kDefaultFrameRate;
         loaded = false;
+        HasAudioTrack = false;
 
         HasReadyFrame = false;
         Playing = false;
@@ -390,11 +393,10 @@ bool VideoPlayer::Load(const std::string& path)
         AVAssetTrack* track = nil;
         for (AVAssetTrack* candidate in asset.tracks)
         {
-            if ([candidate.mediaType isEqualToString:AVMediaTypeVideo])
-            {
+            if (!track && [candidate.mediaType isEqualToString:AVMediaTypeVideo])
                 track = candidate;
-                break;
-            }
+            if ([candidate.mediaType isEqualToString:AVMediaTypeAudio])
+                m_Impl->HasAudioTrack = true;
         }
         if (!track)
             return false;
@@ -427,7 +429,7 @@ bool VideoPlayer::Load(const std::string& path)
         [m_Impl->item addOutput:m_Impl->output];
 
         m_Impl->player = [[AVPlayer alloc] initWithPlayerItem:m_Impl->item];
-        m_Impl->player.muted = NO;
+        m_Impl->player.muted = m_Impl->Muted;
         if ([m_Impl->player respondsToSelector:@selector(setAutomaticallyWaitsToMinimizeStalling:)])
             m_Impl->player.automaticallyWaitsToMinimizeStalling = NO;
         [m_Impl->player setRate:0.0f];  // start paused
@@ -507,6 +509,22 @@ bool VideoPlayer::IsPlaying() const
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->Playing;
 }
+
+void VideoPlayer::SetMuted(bool muted)
+{
+    std::lock_guard<std::mutex> guard(m_Impl->Mutex);
+    m_Impl->Muted = muted;
+    if (m_Impl->player)
+        m_Impl->player.muted = muted;
+}
+
+bool VideoPlayer::IsMuted() const
+{
+    std::lock_guard<std::mutex> guard(m_Impl->Mutex);
+    return m_Impl->player ? static_cast<bool>(m_Impl->player.muted) : m_Impl->Muted;
+}
+
+bool VideoPlayer::HasAudio() const { return m_Impl->loaded && m_Impl->HasAudioTrack; }
 
 void VideoPlayer::SetLoop(bool loop)
 {

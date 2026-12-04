@@ -71,6 +71,30 @@ class VideoPlayerTest : public ::testing::Test
     Video::VideoPlayer m_Player;
 };
 
+TEST_F(VideoPlayerTest, MuteAppliesWhenLoadingAndDuringPlayback)
+{
+    ASSERT_FALSE(m_Player.IsMuted());
+    m_Player.SetMuted(true);
+    LoadVideo();
+    if (IsSkipped() || HasFatalFailure()) return;
+
+#if defined(__APPLE__)
+    EXPECT_TRUE(m_Player.HasAudio());
+#endif
+    EXPECT_TRUE(m_Player.IsMuted());
+    m_Player.Play();
+    EXPECT_TRUE(m_Player.IsMuted());
+    m_Player.Pause();
+    m_Player.SetMuted(false);
+    EXPECT_FALSE(m_Player.IsMuted());
+
+    m_Player.Unload();
+    m_Player.SetMuted(true);
+    LoadVideo();
+    if (IsSkipped() || HasFatalFailure()) return;
+    EXPECT_TRUE(m_Player.IsMuted());
+}
+
 // The decisive one. Poll as fast as the CPU allows for a fixed wall-clock window
 // and count both sides: a player that decodes inside PollNewFrame publishes one
 // frame per poll (ratio 1), a player paced off the wall clock publishes at the
