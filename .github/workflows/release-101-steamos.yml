@@ -77,6 +77,15 @@ jobs:
                        return 1;
                    }
           COOKER_PATCH
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          script = Path('Tools/Scripts/build-steamdeck-docker.sh')
+          text = script.read_text()
+          line = 'docker run "${docker_run_args[@]}" "$image_tag" bash -lc "$container_script"'
+          assert text.count(line) == 1
+          ownership = 'sudo chown -R "$(id -u):$(id -g)" "$candidate_root"'
+          script.write_text(text.replace(line, line + '\n' + ownership))
+          PYTHON
           if ! bash Tools/Scripts/build-steamdeck-docker.sh -j 4; then
             diagnostic_dir="$GE_STEAMDECK_HOST_DIST_DIR/vcpkg-failure-logs"
             if [ -d "$diagnostic_dir" ]; then

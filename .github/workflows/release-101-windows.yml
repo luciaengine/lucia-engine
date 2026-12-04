@@ -57,6 +57,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
+          $source = 'Apps/Editor/Source/Editor/Settings/ComponentTagSettingsSection.cpp'
+          $text = [System.IO.File]::ReadAllText($source)
+          $before = 'for (const auto& [entity, tags] : changed)'
+          if ([regex]::Matches($text, [regex]::Escape($before)).Count -ne 2) { throw 'Unexpected tag settings loop' }
+          $text = $text.Replace($before + "`n                    context->ChangeNotifications", 'for (const auto& change : changed)' + "`n                    context->ChangeNotifications")
+          $text = $text.Replace('NotifyComponentChange<Tags>(scene, entity, Editor::EditChangeKind::Commit)', 'NotifyComponentChange<Tags>(scene, change.first, Editor::EditChangeKind::Commit)')
+          if (!$text.Contains('for (const auto& change : changed)')) { throw 'Tag notification fix did not apply' }
+          [System.IO.File]::WriteAllText($source, $text)
           cmake --build D:/lucia-release --config Release --target Editor Player --parallel 4
       - name: Package staged Editor
         shell: pwsh
