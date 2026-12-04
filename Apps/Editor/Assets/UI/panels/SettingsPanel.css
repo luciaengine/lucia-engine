@@ -240,7 +240,7 @@
 }
 
 /* Shared row sizing for asset and component tags. */
-.settings-tag-row {
+.settings-row.settings-tag-row {
     min-height: 32px;
 }
 
@@ -287,11 +287,11 @@
     font-style: normal;
 }
 
-.settings-row-refusal.component-tag-add-status {
+.settings-row-refusal.settings-tag-add-status {
     margin-left: calc(20px + var(--ui_spacing_md));
 }
 
-.component-tag-add-status.component-tag-added {
+.settings-tag-add-status.component-tag-added {
     color: var(--ui_color_text_dim);
 }
 
@@ -1305,7 +1305,9 @@ button.trash-icon,
 }
 
 .component-tag-name {
-    align-self: stretch;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     padding: 4px 12px;
     color: var(--ui_color_text);
     cursor: text;

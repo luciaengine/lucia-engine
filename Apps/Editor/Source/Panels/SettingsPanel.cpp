@@ -11489,6 +11489,18 @@ void SettingsPanel::CreateTagsSettingsContent()
         newNameField->AddClass("settings-tag-name-field");
         TextField* newNamePtr = newNameField.get();
 
+        auto addStatus = std::make_unique<Label>();
+        addStatus->SetId("asset-tag-add-status");
+        addStatus->SetText("Enter an asset tag name.");
+        addStatus->AddClass("settings-row-refusal");
+        addStatus->AddClass("settings-tag-add-status");
+        addStatus->AddClass("hidden");
+        const auto feedback = MakeWeakRef(addStatus.get());
+        newNameField->SetOnValueChanging([feedback](const std::string&) {
+            if (auto* message = feedback.Get())
+                message->AddClass("hidden");
+        });
+
         auto addBtn = std::make_unique<Button>();
         addBtn->SetId("add-asset-tag");
         addBtn->SetTooltip("Add asset tag");
@@ -11496,7 +11508,7 @@ void SettingsPanel::CreateTagsSettingsContent()
         addBtn->AddClass("plus-icon");
         addBtn->AddClass("settings-tag-add-button");
         addBtn->AddClass("secondary");
-        const auto addTag = [this, newNamePtr, hasProject] {
+        const auto addTag = [this, newNamePtr, hasProject, feedback] {
             if (!hasProject || !newNamePtr) return;
             std::string name = newNamePtr->GetValue();
             while (!name.empty() && (name.back() == ' ' || name.back() == '\t'))
@@ -11504,7 +11516,12 @@ void SettingsPanel::CreateTagsSettingsContent()
             for (size_t i = 0; i < name.size(); )
                 if (name[i] == ' ' || name[i] == '\t') name.erase(i, 1);
                 else ++i;
-            if (name.empty()) return;
+            if (name.empty())
+            {
+                if (auto* message = feedback.Get())
+                    message->RemoveClass("hidden");
+                return;
+            }
             newNamePtr->SetValue("");
             std::string nameCopy = name;
             this->PostAction([this, nameCopy]() {
@@ -11519,6 +11536,7 @@ void SettingsPanel::CreateTagsSettingsContent()
         row->AddChild(std::move(addBtn));
         row->AddChild(std::move(newNameField));
         container->AddChild(std::move(row));
+        container->AddChild(std::move(addStatus));
     }
 
     std::vector<EditorTagDefinition> tags = EditorTags::Load();

@@ -54,7 +54,7 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
     auto addStatus = std::make_unique<Label>();
     addStatus->SetId("component-tag-add-status");
     addStatus->AddClass("settings-row-refusal");
-    addStatus->AddClass("component-tag-add-status");
+    addStatus->AddClass("settings-tag-add-status");
     addStatus->AddClass("hidden");
     const auto feedback = MakeWeakRef(addStatus.get());
     newTag->SetOnValueChanging([feedback](const std::string&) {
