@@ -1257,7 +1257,9 @@ if(EMSCRIPTEN)
 	# GameEngine.Native ABI handshake, device-loss relaunch args); WebMain.cpp
 	# drives the same EditorApplication from the browser's rAF instead.
 	set(WEB_EDITOR_SOURCES ${EDITOR_SOURCES})
-	list(REMOVE_ITEM WEB_EDITOR_SOURCES Source/main.cpp)
+	list(REMOVE_ITEM WEB_EDITOR_SOURCES
+		Source/main.cpp
+		Source/Editor/BuildExporters/MobileBuildExporter.cpp)
 	list(APPEND WEB_EDITOR_SOURCES Source/WebMain.cpp)
 	add_executable(WebEditor
 		${WEB_EDITOR_SOURCES}
@@ -1681,6 +1683,7 @@ if(EMSCRIPTEN)
 		# so the picker reads manifest.json and Basic3D/thumbnail.png from here;
 		# without this the template cards fall back to the placeholder. ~164 KB.
 		"SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/ProjectTemplates@/ProjectTemplates"
+		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Engine/Assets/DayCycles@/Assets/DayCycles"
 		# The editor's sample videos are dead weight on this target: the web
 		# build has the Null video backend, and logo.mov is referenced by
 		# nothing. A third of the data payload for files that cannot play.
@@ -1713,6 +1716,7 @@ if(EMSCRIPTEN)
 		"${CMAKE_SOURCE_DIR}/Tools/Web/smoke-project/ASSET_PROVENANCE.md"
 		"${CMAKE_SOURCE_DIR}/Tools/Web/smoke-project/.seed-revision"
 		"${CMAKE_SOURCE_DIR}/Engine/Assets/RenderPipelines/*"
+		"${CMAKE_SOURCE_DIR}/Engine/Assets/DayCycles/*"
 		"${CMAKE_SOURCE_DIR}/Packages/eztree/package.json"
 		"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/*"
 		"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/leaves/*"
