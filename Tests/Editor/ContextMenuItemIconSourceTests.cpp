@@ -14,8 +14,12 @@
 #include "UI/StyleProperties.h"
 #include "UI/UIStyle.h"
 
+#include <cstdint>
+#include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 using namespace GameEngine;
 
@@ -93,11 +97,48 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
         InspectorLayoutTesting::ReadEditorFile("Assets/UI/theme/tokens.css"), sheet));
     auto& root = *manager.GetRootElement();
     root.GetMutableResolvedStyle() = UIParsing::CSSParser::ComputeStyleFor(root, sheet, {});
-    const auto coral = manager.GetRootElement()->GetResolvedStyle().GetCustomColor(HashStringId("--menu-icon-coral"));
-    const auto gold = manager.GetRootElement()->GetResolvedStyle().GetCustomColor(HashStringId("--menu-icon-gold"));
+    const auto& theme = root.GetResolvedStyle();
+    const auto coral = theme.GetCustomColor(HashStringId("--menu-icon-coral"));
+    const auto gold = theme.GetCustomColor(HashStringId("--menu-icon-gold"));
+    const auto blue = theme.GetCustomColor(HashStringId("--menu-icon-blue"));
+    const auto teal = theme.GetCustomColor(HashStringId("--menu-icon-teal"));
+    const auto violet = theme.GetCustomColor(HashStringId("--menu-icon-violet"));
     ASSERT_TRUE(coral.has_value());
     ASSERT_TRUE(gold.has_value());
+    ASSERT_TRUE(blue.has_value());
+    ASSERT_TRUE(teal.has_value());
+    ASSERT_TRUE(violet.has_value());
     EXPECT_NE(coral, gold);
+    EXPECT_NE(blue, teal);
+    EXPECT_NE(blue, violet);
+
+    const struct
+    {
+        const char* Label;
+        const char* Path;
+        std::optional<uint32_t> Tint;
+        bool Enabled = true;
+    } cases[]{
+        {"Delete", "editor:Icons/trash.svg", coral},
+        {"Unavailable", "editor:Icons/copy.svg", std::nullopt, false},
+        {"Point", "editor:Icons/PointLight.svg", gold},
+        {"Ambient", "editor:Icons/AmbientLight.svg", gold},
+        {"Scene", "editor:Icons/scene.svg", blue},
+        {"C# Script", "editor:Icons/log.svg", teal},
+        {"Material", "editor:Icons/material.svg", violet},
+        {"Shader Graph", "editor:Icons/node.svg", violet},
+        {"Animation", "editor:Icons/film.svg", violet},
+        {"Navigation Grid", "editor:Icons/grid.svg", blue},
+        {"Empty Entity", "editor:Icons/EmptyEntity.svg", blue},
+        {"Shape", "editor:Icons/Cube.svg", blue},
+        {"Camera", "editor:Icons/videocam.svg", teal},
+        {"Manage Tags", "editor:Icons/SettingsTags.svg", teal},
+        {"Bookmarks", "editor:Icons/book.svg", gold},
+        {"Terrain", "editor:Icons/terrain.svg", std::nullopt},
+        {"Ocean", "editor:Icons/ocean.svg", std::nullopt},
+        {"Particle Emitter", "editor:Icons/sparkles.svg", std::nullopt},
+        {"Package Action", "package:Icons/trash.svg", std::nullopt},
+    };
 
     const bool saved = GetColoredContextMenuIcons();
     UIContextMenu::Register(FakeWindow(), &manager);
@@ -108,18 +149,12 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
         menu.Clear();
         const auto folder = menu.AddSubMenu(0, "Folder");
         menu.SetSubMenuIcon(folder, "editor:Icons/folder_open.svg");
-        menu.AddItem(0, "Delete", 7);
-        menu.SetItemIcon(7, "editor:Icons/trash.svg");
-        menu.AddItem(0, "Unavailable", 8, MenuItemFlag_Disabled);
-        menu.SetItemIcon(8, "editor:Icons/copy.svg");
-        menu.AddItem(0, "Point", 9);
-        menu.SetItemIcon(9, "editor:Icons/PointLight.svg");
-        menu.AddItem(0, "Ambient", 10);
-        menu.SetItemIcon(10, "editor:Icons/AmbientLight.svg");
-        menu.AddItem(0, "Terrain", 11);
-        menu.SetItemIcon(11, "editor:Icons/terrain.svg");
-        menu.AddItem(0, "Package Action", 12);
-        menu.SetItemIcon(12, "package:Icons/trash.svg");
+        uint32_t command = 1;
+        for (const auto& test : cases)
+        {
+            menu.AddItem(0, test.Label, command, test.Enabled ? MenuItemFlag_None : MenuItemFlag_Disabled);
+            menu.SetItemIcon(command++, test.Path);
+        }
         menu.Show(FakeWindow(), 10, 10);
         const auto* rows = FindFirstWithClass(*manager.GetRootElement(), "context-menu-rows");
         EXPECT_NE(rows, nullptr);
@@ -132,10 +167,14 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
             if (const auto* icon = FindFirstWithClass(*row, "context-menu-item-icon"))
                 tints.push_back(icon->Style().Get(Style::BackgroundTint));
         }
-        const std::vector<std::optional<uint32_t>> expected{
-            colored ? gold : std::nullopt, colored ? coral : std::nullopt, std::nullopt,
-            colored ? gold : std::nullopt, colored ? gold : std::nullopt, std::nullopt, std::nullopt};
-        EXPECT_EQ(tints, expected);
+
+        EXPECT_EQ(tints.size(), 1 + std::size(cases));
+        if (tints.size() != 1 + std::size(cases))
+            break;
+        EXPECT_EQ(tints.front(), colored ? gold : std::nullopt);
+        size_t index = 1;
+        for (const auto& test : cases)
+            EXPECT_EQ(tints[index++], colored ? test.Tint : std::nullopt) << test.Label;
     }
     UIContextMenu::Unregister(FakeWindow());
     SetColoredContextMenuIcons(saved);
