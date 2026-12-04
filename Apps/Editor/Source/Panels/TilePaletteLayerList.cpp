@@ -556,8 +556,8 @@ void TilePaletteLayerList::ShowRowMenu(uint32 layerId, int x, int y)
     {
         const std::string count = std::to_string(batch.size());
         builder.AddItem("---2", 0, MenuItemFlag_None, 0);
-        builder.AddItem("Show " + count + " Selected", kCmdSelectedShow, MenuItemFlag_None, 0);
-        builder.AddItem("Hide " + count + " Selected", kCmdSelectedHide, MenuItemFlag_None, 0);
+        builder.AddItem("Show " + count + " Selected", kCmdSelectedShow, MenuItemFlag_None, 0, EditorIcons::kEye);
+        builder.AddItem("Hide " + count + " Selected", kCmdSelectedHide, MenuItemFlag_None, 0, EditorIcons::kEyeOff);
         builder.AddItem("Lock " + count + " Selected", kCmdSelectedLock, MenuItemFlag_None, 0,
                         EditorIcons::kLockClosed);
         builder.AddItem("Unlock " + count + " Selected", kCmdSelectedUnlock, MenuItemFlag_None, 0,
