@@ -54,6 +54,7 @@ set(EDITOR_SOURCES
     Source/EditorTreeTitleIconVars.cpp
     Source/Editor/Settings/Render/RenderPipelineSettings.cpp
     Source/Editor/Assets/AssetRelativePath.cpp
+    Source/Editor/BuildExporters/MobileBuildExporter.cpp
     Source/Editor/BuildExporters/SteamDeckBuildExporter.cpp
     Source/Editor/BuildExporters/WebBuildExporter.cpp
     Source/Editor/Settings/BuildRenderPipelineSettings.cpp
@@ -1999,6 +2000,8 @@ endif()
 # name a config (Release, RelWithDebInfo and MinSizeRel all define NDEBUG; DebugFast defines
 # neither macro). Scoped to the Editor target, the sole consumer.
 target_compile_definitions(Editor PRIVATE GE_BUILD_CONFIG="$<CONFIG>")
+set_property(SOURCE Source/Editor/BuildExporters/MobileBuildExporter.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS GE_MOBILE_ENGINE_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
 
 find_path(RENDERDOC_APP_API_INCLUDE_DIR NAMES renderdoc_app.h REQUIRED)
 
@@ -2622,6 +2625,7 @@ endif()
 # else re-fired the staging. The installed triplet's share tree is globbed too,
 # so an added or removed port restages the third-party notices.
 file(GLOB_RECURSE _GE_STAGE_INPUTS CONFIGURE_DEPENDS
+	"${CMAKE_SOURCE_DIR}/Tools/Mobile/*"
 	"${_GE_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/*"
 	"${CMAKE_SOURCE_DIR}/Managed/licenses/*"
 	"${CMAKE_CURRENT_SOURCE_DIR}/Assets/*"
@@ -2709,6 +2713,14 @@ set(_GE_EDITOR_MIRROR_COMMANDS "")
 # Editor-owned assets: icons, fonts, themes, UI, default graphs and scenes.
 _ge_editor_mirror_commands(_GE_EDITOR_MIRROR_COMMANDS
 	"${CMAKE_CURRENT_SOURCE_DIR}/Assets" "${_GE_EDITOR_ASSETS_DEST}")
+_ge_editor_mirror_commands(_GE_EDITOR_MIRROR_COMMANDS
+	"${CMAKE_SOURCE_DIR}/Tools/Mobile" "${_GE_EDITOR_ASSETS_DEST}/Tools/Mobile")
+if(GLSLC_EXECUTABLE)
+	list(APPEND _GE_STAGE_INPUTS "${GLSLC_EXECUTABLE}")
+	list(APPEND _GE_EDITOR_MIRROR_COMMANDS
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different
+			"${GLSLC_EXECUTABLE}" "${_GE_EDITOR_ASSETS_DEST}/Tools/glslc${CMAKE_EXECUTABLE_SUFFIX}")
+endif()
 # The UI module's control styles and layouts. They join the editor's UI tree at the same
 # relative paths; the export collector ships them from UI/ControlAssetPaths.h.
 _ge_editor_mirror_commands(_GE_EDITOR_MIRROR_COMMANDS
