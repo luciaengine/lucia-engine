@@ -121,6 +121,12 @@
       }
     },
     {
+      "enabled": true,
+      "id": "Sky",
+      "output": "View.Color",
+      "type": "SkyRender"
+    },
+    {
       "colorResolveTarget": "SceneColor",
       "enabled": true,
       "id": "World",
