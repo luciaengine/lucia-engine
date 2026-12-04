@@ -99,7 +99,7 @@ void InspectorPanel::AddEntityTagLabel(const std::string& name, size_t ordinal)
 {
     auto label = std::make_unique<Label>();
     label->AddClass("gameplay-tag-pill");
-    label->AddClass("inspector-entity-tag-action");
+    label->AddClass("inspector-entity-tag");
     if (name.empty())
     {
         label->AddClass("inspector-add-tag-pill");
@@ -121,7 +121,8 @@ void InspectorPanel::AddEntityTagLabel(const std::string& name, size_t ordinal)
         }
         label->SetText(name);
     }
-    label->SetTooltip(name.empty() ? "Add a gameplay tag to this object" : "Gameplay tag: " + name);
+    label->SetTooltip(name.empty() ? "Add a gameplay tag to this object"
+                                   : "Gameplay tag: " + name + "\nRight-click for options");
     auto anchor = UIElement::MakeWeakRef(label.get());
     auto resolve = [this, anchor, id = m_World->GetWorldId(), epoch = m_World->GetEntityHandleEpoch()]() -> ECS::World* {
         auto* world = ECS::World::FindLiveWorld(id);
@@ -130,21 +131,24 @@ void InspectorPanel::AddEntityTagLabel(const std::string& name, size_t ordinal)
     auto selection = [this] {
         return m_Entities.empty() ? std::vector<ECS::EntityHandle>{m_Entity} : m_Entities;
     };
-    auto openPicker = [this, anchor, resolve, selection] {
-        if (auto* world = resolve())
-            Editor::OpenHierarchyTagPicker(*anchor.Get(), *world, selection(), m_Undo, m_ChangeNotifications, resolve);
-    };
-    label->SetFocusable(true);
-    label->AddManipulator(std::make_shared<TagPickerActivation>(openPicker));
-    label->RegisterEventHandler(kEventKeyDown, [openPicker](UIEvent& event) {
-        if (event.Key == Input::kKeyCode_Enter || event.Key == Input::kKeyCode_Space)
-        {
-            event.Stop();
-            openPicker();
-        }
-    });
     std::vector<ContextMenuManipulator::Item> items;
-    if (!name.empty())
+    if (name.empty())
+    {
+        auto openPicker = [this, anchor, resolve, selection] {
+            if (auto* world = resolve())
+                Editor::OpenHierarchyTagPicker(*anchor.Get(), *world, selection(), m_Undo, m_ChangeNotifications, resolve);
+        };
+        label->SetFocusable(true);
+        label->AddManipulator(std::make_shared<TagPickerActivation>(openPicker));
+        label->RegisterEventHandler(kEventKeyDown, [openPicker](UIEvent& event) {
+            if (event.Key == Input::kKeyCode_Enter || event.Key == Input::kKeyCode_Space)
+            {
+                event.Stop();
+                openPicker();
+            }
+        });
+    }
+    else
         items.push_back({.Path = "Remove Tag", .IconPath = EditorIcons::kTrash, .OnActivate = [this, resolve, selection, name] {
             if (auto* world = resolve())
                 Editor::ApplyHierarchyTagEdit(*world, selection(), m_Undo, m_ChangeNotifications, name, true);

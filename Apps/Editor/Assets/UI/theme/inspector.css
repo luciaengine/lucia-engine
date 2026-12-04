@@ -359,16 +359,12 @@
 	background-image-tint: var(--search-result-icon-tint);
 }
 
-.inspector-entity-tag-action {
+.inspector-entity-tag {
 	color: var(--ui_color_icon);
-	cursor: pointer;
-}
-
-.inspector-entity-tag-action:focus {
-	color: var(--ui_color_accent);
 }
 
 .inspector-add-tag-pill {
+    cursor: pointer;
     padding-left: 20px;
     background-image: url("editor:Icons/plus.svg");
     background-position: 6px 50%;
@@ -390,6 +386,7 @@
 }
 
 .inspector-add-tag-pill:focus {
+    color: var(--ui_color_accent);
     background-image-tint: var(--ui_color_accent);
 }
 
