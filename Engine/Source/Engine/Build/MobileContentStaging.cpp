@@ -10,6 +10,7 @@
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 #include "NativeScripting/NativeSourceTree.h"
+#include "Scripting/ScriptManager.h"
 #include <fstream>
 #include <nlohmann/json.hpp>
 
@@ -86,9 +87,13 @@ bool BuildPipeline::PrepareMobileContent(const BuildSettings& settings, std::fil
         fs::path scriptsProject;
         fs::path dotnet;
         bool noProject = false;
-        if (!PrepareScriptProject(settings, scriptsProject, dotnet, noProject))
+        bool prepared = false;
+        const bool ran = EngineCore::GetInstance().GetScriptManager().RunCompile([this, &settings, &scriptsProject, &dotnet, &noProject, &prepared]() {
+            prepared = PrepareScriptProject(settings, scriptsProject, dotnet, noProject);
+        });
+        if (!ran || !prepared)
         {
-            error = m_Progress.errors.back();
+            error = ran ? m_Progress.errors.back() : "The script manager is shutting down.";
             return false;
         }
         if (noProject)

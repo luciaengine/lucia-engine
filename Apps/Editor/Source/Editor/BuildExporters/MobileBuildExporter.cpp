@@ -62,8 +62,8 @@ bool RunMobileBuild(const BuildSettings& settings, BuildPipeline& pipeline,
     }
     auto nextProgress = std::chrono::steady_clock::time_point{};
     const bool ok = RunMobileBuildTool(settings, pipeline, inputs, contentRoot,
-        [&progress, &nextProgress](const std::string& line) {
-            Logger::Log::Info("Build: {}", line);
+        [&platform, &progress, &nextProgress](const std::string& line) {
+            Logger::Log::Info("Build [{}]: {}", platform, line);
             const auto now = std::chrono::steady_clock::now();
             if (now >= nextProgress)
             {

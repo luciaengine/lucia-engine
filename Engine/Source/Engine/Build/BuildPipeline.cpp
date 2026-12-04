@@ -1085,7 +1085,7 @@ bool BuildPipeline::ExecuteImpl(const BuildSettings& settings)
 
 bool BuildPipeline::PreparePlayerProject(const BuildSettings& s, const fs::path& /*stagingDir*/)
 {
-    const fs::path buildDir = s.projectRoot / ".Build" / "Player";
+    const fs::path buildDir = GetPlayerBuildProjectDirectory(s.projectRoot, s.platformName);
     std::error_code ec;
     fs::create_directories(buildDir, ec);
 
@@ -1193,7 +1193,7 @@ static std::string FindCmakeExecutable()
 
 bool BuildPipeline::CompilePlayer(const BuildSettings& s)
 {
-    const fs::path sourceDir = s.projectRoot / ".Build" / "Player";
+    const fs::path sourceDir = GetPlayerBuildProjectDirectory(s.projectRoot, s.platformName);
     const fs::path buildDir = sourceDir / "build";
 
     static std::string cmakeExe = FindCmakeExecutable();
@@ -1216,7 +1216,7 @@ bool BuildPipeline::CompilePlayer(const BuildSettings& s)
                           "in the project's .Editor/ProjectSettings.json to the engine build's "
                           "vcpkg_installed directory");
     // find_package() consults the cached GameEngine_DIR before the template's
-    // PATHS hint, so a .Build/Player/build/CMakeCache.txt from a previous
+    // PATHS hint, so a .Build/Player/<platform>/build/CMakeCache.txt from a previous
     // editor keeps pinning that editor's SDK (stale libs → LNK2038 CRT
     // mismatch). Pass the current SDK explicitly — the -D overwrites the cache
     // on every configure.
@@ -1552,8 +1552,15 @@ bool BuildPipeline::WriteNativeAotProject(const BuildSettings& s, const fs::path
     ScriptPackageRestoreResult restored;
     if (mobile && scriptsProj.empty())
         restored.Success = true; // Package-only C# export without a project script csproj.
-    else
-        restored = RestoreScriptPackages(scriptsProj, dependencies, engineBinDir, mobile ? &m_CancelRequested : nullptr);
+    else if (!EngineCore::GetInstance().GetScriptManager().RunCompile(
+                 [this, &restored, &scriptsProj, &dependencies, &engineBinDir, mobile]() {
+                     restored = RestoreScriptPackages(
+                         scriptsProj, dependencies, engineBinDir, mobile ? &m_CancelRequested : nullptr);
+                 }))
+    {
+        m_Progress.errors.push_back("The script manager is shutting down.");
+        return false;
+    }
     m_Progress.warnings.insert(m_Progress.warnings.end(), restored.Warnings.begin(), restored.Warnings.end());
     if (!restored.Success)
     {
@@ -2011,6 +2018,7 @@ DesktopMaterialCookInputs BuildPipeline::MakeMaterialCookInputs(const fs::path& 
     // The cook composes the project assets and the engine shader tree this export staged, so its keys
     // are the ones the packaged runtime computes.
     DesktopMaterialCookInputs inputs = ExportMaterialCookInputs(contentRoot, s.projectRoot, packageRoots);
+    inputs.Cache /= s.platformName;
     // A program the editor already compiled is the same program under the same key, so the cook copies it.
     const fs::path editorCache = ShaderProgramAsset::GetShaderCacheRoots().Writable;
     if (!editorCache.empty() && fs::is_directory(editorCache) && editorCache != inputs.Cache)
@@ -2261,7 +2269,7 @@ bool BuildPipeline::CopyWindowsPlayerRuntime(const fs::path& stagingDir, const B
     std::error_code ec;
 
     // Copy Player.exe from the build output.
-    const fs::path playerBuildDir = s.projectRoot / ".Build" / "Player" / "build";
+    const fs::path playerBuildDir = GetPlayerBuildProjectDirectory(s.projectRoot, s.platformName) / "build";
     fs::path playerExe;
 
     // Search common output locations.
@@ -2345,7 +2353,7 @@ bool BuildPipeline::CopyRuntimeDependencies(const fs::path& stagingDir, const Bu
     {
         ProcessLaunch install;
         install.Executable = FindCmakeExecutable();
-        install.Arguments = {"--install", (s.projectRoot / ".Build" / "Player" / "build").string(),
+        install.Arguments = {"--install", (GetPlayerBuildProjectDirectory(s.projectRoot, s.platformName) / "build").string(),
                              "--config", s.buildConfiguration, "--prefix", stagingDir.string()};
         const ShellProcessResult result = RunProcess(install);
         if (result.cancelled)

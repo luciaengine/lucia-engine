@@ -1,5 +1,6 @@
 #include "Panels/BuildPanel.h"
 #include "Panels/BuildPanel/ExportRequirementsSection.h"
+#include "AssetCore/PathNormalization.h"
 #include "Editor/Registries/BuildExporterRegistry.h"
 #include "Editor/Settings/BuildFolderDefaults.h"
 #include "Editor/Settings/BuildRenderPipelineSettings.h"
@@ -38,6 +39,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <iomanip>
@@ -66,6 +68,35 @@ std::filesystem::path ResolveBuildOutputDirectory(const std::filesystem::path& p
     const auto outputPath = PathFromUtf8(Editor::LoadBuildStringSetting(
         Editor::BuildPlatformPrefKey(platformName, "outputDir"), std::string(Editor::kDefaultBuildFolderName)));
     return (outputPath.is_absolute() ? outputPath : projectRoot / outputPath) / platformName;
+}
+
+std::array<std::filesystem::path, 4> BuildOutputPaths(const std::filesystem::path& output)
+{
+    // Staging and promotion use sibling directories. Fold paths because output
+    // can be on a case-insensitive volume, even before the directories exist.
+    std::array paths{output, output, output, output};
+    paths[1] += ".staging";
+    paths[2] += ".previous";
+    paths[3] += ".discard";
+    for (auto& path : paths)
+    {
+        std::error_code error;
+        const auto canonical = std::filesystem::weakly_canonical(path, error);
+        const auto& comparisonPath = error ? path : canonical;
+        path = PathFromUtf8(AssetPaths::NormalizeForRegistryKey(comparisonPath));
+    }
+    return paths;
+}
+
+bool BuildOutputsOverlap(const std::array<std::filesystem::path, 4>& first,
+                         const std::array<std::filesystem::path, 4>& second)
+{
+    for (const auto& left : first)
+        for (const auto& right : second)
+            if (left == right || !RelativePathUnderRoot(left, right).empty() ||
+                !RelativePathUnderRoot(right, left).empty())
+                return true;
+    return false;
 }
 
 static std::string BuildPlatformDisplayName(const std::string& platformName)
@@ -147,16 +178,28 @@ void BuildPanel::ShowEnabledPlatformRequirements()
         m_RequirementsSection->ShowRequirements(std::move(requirements));
 }
 
+struct BuildPanel::PlatformBuild
+{
+    BuildSettings settings;
+    Editor::BuildExporterDescriptor exporter;
+    PlatformStatus status;
+    std::unique_ptr<BuildPipeline> pipeline;
+    JobSystem::TaskHandle job;
+    std::chrono::steady_clock::time_point started;
+    std::chrono::steady_clock::time_point finished;
+};
+
 BuildPanel::~BuildPanel()
 {
     s_OnBuildVersionChanged = nullptr;
     // Cancel, then wait: a build waiting for the editor's native module builds
     // (BuildPipeline::WaitForNativeModuleBuilds) waits on main-thread Ticks, and this
     // destructor blocks the main thread, so a plain wait would never return.
-    if (m_Pipeline)
-        m_Pipeline->RequestCancel();
-    if (m_BuildJob.IsValid())
-        m_BuildJob.Wait();
+    for (const auto& build : m_Builds)
+        build->pipeline->RequestCancel();
+    for (const auto& build : m_Builds)
+        if (build->job.IsValid())
+            build->job.Wait();
 }
 
 void NotifyBuildVersionChanged()
@@ -401,7 +444,7 @@ void BuildPanel::BuildUI()
     buildBtn->SetTooltip("Build the enabled platforms");
     m_BuildButton = buildBtn.get();
     buildBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
-        if (m_BuildRunning.load())
+        if (IsBuilding())
             OnCancelClicked();
         else
             OnBuildClicked();
@@ -655,6 +698,7 @@ void BuildPanel::RebuildRows()
                 auto progress = std::make_unique<ProgressBar>();
                 progress->AddClass("build-panel-progress");
                 progress->SetValueWithoutNotify(entry.Progress);
+                progress->SetTooltip(entry.BuildMessage);
                 cell->AddChild(std::move(progress));
                 break;
             }
@@ -666,6 +710,8 @@ void BuildPanel::RebuildRows()
                 completedDot->AddClass("build-panel-enabled-dot");
                 if (entry.Completed)
                     completedDot->AddClass("enabled");
+                else if (entry.BuildFailed)
+                    completedDot->AddClass("build-panel-build-failed");
                 cell->AddChild(std::move(completedDot));
                 break;
             }
@@ -980,29 +1026,15 @@ void BuildPanel::BrowseOutputDirectory()
     SaveOutputDirectoryForAllPlatforms(value);
 }
 
-BuildSettings BuildPanel::GatherBuildSettings()
+BuildSettings BuildPanel::GatherBuildSettings(const std::string& platform)
 {
     BuildSettings settings;
 
     auto& engine = EngineCore::GetInstance();
     const auto& wsRoot = engine.GetWorkspaceRoot();
 
-    // Find the first enabled platform and use its scene list.
-    for (const auto& plat : m_Platforms)
-    {
-        if (plat.Enabled)
-        {
-            settings.platformName = plat.Name;
-            settings.scenes = Editor::LoadEffectiveBuildScenes(plat.Name);
-            break;
-        }
-    }
-    if (settings.platformName.empty() && !m_Platforms.empty())
-    {
-        // Fallback to first platform if none enabled.
-        settings.platformName = m_Platforms[0].Name;
-        settings.scenes = Editor::LoadEffectiveBuildScenes(settings.platformName);
-    }
+    settings.platformName = platform;
+    settings.scenes = Editor::LoadEffectiveBuildScenes(platform);
 
     settings.applicationIconPath = LoadBuildIconForPlatform(settings.platformName);
 
@@ -1161,219 +1193,254 @@ BuildSettings BuildPanel::GatherBuildSettings()
 
 void BuildPanel::OnBuildClicked()
 {
-    // Atomically check-and-set to prevent race on rapid double-clicks.
-    bool expected = false;
-    if (!m_BuildRunning.compare_exchange_strong(expected, true))
-    {
-        Logger::Log::Warning("Build: A build is already in progress");
+    if (IsBuilding())
         return;
-    }
-    std::uint64_t generation;
+
+    std::vector<std::unique_ptr<PlatformBuild>> builds;
+    for (const auto& row : m_Platforms)
     {
-        std::lock_guard<std::mutex> lock(m_ProgressMutex);
-        generation = ++m_BuildGeneration;
-        m_BuildSucceeded = false;
-        m_LatestProgress = BuildProgress{};
-        m_BuildOutputDirectory.clear();
+        if (!row.Enabled)
+            continue;
+        auto build = std::make_unique<PlatformBuild>();
+        build->settings = GatherBuildSettings(row.Name);
+        Editor::BuildExporterRegistry::Get().TryFindForPlatform(row.Name, build->exporter);
+        build->status.platform = row.Name;
+        build->status.outputDirectory = build->exporter.OutputDirectory
+            ? build->exporter.OutputDirectory(build->settings) : build->settings.outputDirectory;
+        build->status.progress.statusMessage = "Waiting to start...";
+        build->pipeline = std::make_unique<BuildPipeline>(EngineCore::GetInstance().GetNativeScriptManager());
+        builds.push_back(std::move(build));
     }
-
-    // The previous export job has cleared the flag we just set; wait for the rest of it.
-    if (m_BuildJob.IsValid())
-        m_BuildJob.Wait();
-
-    BuildSettings settings = GatherBuildSettings();
-
-    // A platform with a registered exporter runs it instead of BuildPipeline's
-    // native compile-and-package phases.
-    Editor::BuildExporterDescriptor exporter;
-    const bool hasExporter =
-        Editor::BuildExporterRegistry::Get().TryFindForPlatform(settings.platformName, exporter);
-    const auto outputDirectory = hasExporter && exporter.OutputDirectory ? exporter.OutputDirectory(settings)
-                                                                          : settings.outputDirectory;
+    if (builds.empty())
     {
-        std::lock_guard<std::mutex> lock(m_ProgressMutex);
-        m_BuildOutputDirectory = outputDirectory;
-    }
-
-    if (settings.scenes.empty())
-    {
-        const std::string message = DescribeMissingBuildScene(settings.platformName);
-        Logger::Log::Error("Build: {}", message);
         if (m_StatusLabel)
-            m_StatusLabel->SetText(message);
-        {
-            std::lock_guard<std::mutex> lock(m_ProgressMutex);
-            m_LatestProgress.currentStage = BuildProgress::Stage::Failed;
-            m_LatestProgress.statusMessage = message;
-            m_LatestProgress.errors.push_back(message);
-            m_BuildRunning.store(false);
-        }
+            m_StatusLabel->SetText("Enable at least one platform to build.");
         return;
     }
 
-    Logger::Log::Info("Build: Starting build for platform '{}' ({} scene(s))",
-                      settings.platformName, settings.scenes.size());
-
-    // m_BuildRunning already set to true by compare_exchange_strong above.
-    const auto buildStartedAt = std::chrono::steady_clock::now();
-    for (auto& plat : m_Platforms)
+    for (auto first = builds.begin(); first != builds.end(); ++first)
     {
-        if (plat.Name == settings.platformName)
+        const auto firstPaths = BuildOutputPaths((*first)->settings.outputDirectory);
+        for (auto second = std::next(first); second != builds.end(); ++second)
         {
-            plat.Completed = false;
-            plat.Progress = 0.0f;
-            plat.BuildRunning = true;
-            plat.BuildElapsedSeconds = 0.0;
-            plat.BuildStartedAt = buildStartedAt;
-            break;
+            if (!BuildOutputsOverlap(firstPaths, BuildOutputPaths((*second)->settings.outputDirectory)))
+                continue;
+            const std::string error = "Choose separate build folders for " +
+                BuildPlatformDisplayName((*first)->status.platform) + " and " +
+                BuildPlatformDisplayName((*second)->status.platform) + ".";
+            (*first)->status.progress.errors.push_back(error);
+            (*second)->status.progress.errors.push_back(error);
         }
     }
-    RebuildRows();
-    UpdateBuildButtonState();
-    ScheduleBuildTimerTick();
 
-    m_Pipeline = std::make_unique<BuildPipeline>(EngineCore::GetInstance().GetNativeScriptManager());
+    // A job can finish its progress record just before returning to the channel.
+    for (const auto& build : m_Builds)
+        if (build->job.IsValid())
+            build->job.Wait();
+
+    if (!m_Builds.empty())
+        RefreshBuildRows();
+
+    {
+        std::lock_guard<std::mutex> lock(m_ProgressMutex);
+        ++m_BuildGeneration;
+        m_Builds = std::move(builds);
+        m_RunningBuilds = m_Builds.size();
+    }
+    m_Cancelling = false;
+    RefreshBuildRows();
 
     if (!m_ExportChannel)
         m_ExportChannel = std::make_unique<JobSystem::JobChannel>(
-            EngineCore::GetInstance().GetJobSystem(), JobSystem::JobChannelDesc{.Name = "Game export", .MaxRunning = 1});
-    m_BuildJob = m_ExportChannel->Submit([this, settings = std::move(settings), exporter = std::move(exporter),
-                                          hasExporter, outputDirectory, generation]() {
-        const auto reportProgress = [this](const BuildProgress& progress) { OnBuildProgress(progress); };
-        bool ok = hasExporter ? exporter.Run(settings, *m_Pipeline, reportProgress)
-                              : m_Pipeline->Execute(settings, reportProgress);
+            EngineCore::GetInstance().GetJobSystem(),
+            JobSystem::JobChannelDesc{.Name = "Game export", .MaxRunning = static_cast<std::uint32_t>(m_Platforms.size())});
 
-        bool cancelled = false;
+    for (const auto& build : m_Builds)
+    {
+        bool hasOutputConflict;
         {
             std::lock_guard<std::mutex> lock(m_ProgressMutex);
-            cancelled = m_LatestProgress.cancelled;
+            hasOutputConflict = !build->status.progress.errors.empty();
         }
-        if (!cancelled && m_Pipeline && m_Pipeline->IsCancelled())
-            cancelled = true;
-
-        if (cancelled)
-            ok = false;
-
+        if (hasOutputConflict)
         {
-            std::lock_guard<std::mutex> lock(m_ProgressMutex);
-            m_BuildSucceeded = ok && !cancelled;
-            m_BuildRunning.store(false);
+            FinishPlatformBuild(*build, false);
+            continue;
         }
-
-        // Surface accumulated warnings/errors and the completion verdict from
-        // the build thread itself — otherwise a degraded bundle (missing native
-        // dylib, zero managed assemblies, missing render pipeline) reports a
-        // green "Build complete!" with no diagnostics anywhere. Logger is
-        // thread-safe, and doing it here (not in the PostAction) means a build
-        // triggered headless/via IPC still lands its diagnostics in the log
-        // when the panel is closed and its posted actions are dropped.
-        std::vector<std::string> buildWarnings, buildErrors;
+        build->job = m_ExportChannel->Submit([this, entry = build.get()] { RunPlatformBuild(*entry); });
+        if (!build->job.IsValid())
         {
-            std::lock_guard<std::mutex> lock(m_ProgressMutex);
-            buildWarnings = m_LatestProgress.warnings;
-            buildErrors = m_LatestProgress.errors;
-        }
-        for (const auto& w : buildWarnings)
-            Logger::Log::Warning("Build: {}", w);
-        for (const auto& e : buildErrors)
-            Logger::Log::Error("Build: {}", e);
-        if (cancelled)
-            Logger::Log::Info("Build: Cancelled by user");
-        else if (ok)
-            Logger::Log::Info("Build: Completed successfully!");
-        else
-            Logger::Log::Error("Build: Failed. Check log for details.");
-
-        // Post UI update back to main thread (panel-only cosmetics; dropped
-        // harmlessly if the panel closed mid-build).
-        this->PostAction([this, ok, cancelled, platform = settings.platformName, outputDirectory, generation,
-                          warningCount = buildWarnings.size()]() {
-            const auto row = std::find_if(m_Platforms.begin(), m_Platforms.end(),
-                [&platform](const BuildPlatformEntry& entry) { return entry.Name == platform; });
-            if (ok && row != m_Platforms.end())
-                row->OutputDirectory = outputDirectory;
             {
                 std::lock_guard<std::mutex> lock(m_ProgressMutex);
-                if (generation != m_BuildGeneration)
-                    return;
+                build->status.progress.errors.push_back("The build job could not start.");
             }
+            FinishPlatformBuild(*build, false);
+        }
+    }
+    if (RefreshBuildRows())
+        ScheduleBuildTimerTick();
+}
 
-            UpdateBuildButtonState();
-            UpdateRunningBuildDurations();
-            if (row != m_Platforms.end())
-            {
-                row->Completed = ok;
-                row->Progress = ok ? 1.0f : row->Progress;
-                row->BuildRunning = false;
-            }
-            RebuildRows();
+void BuildPanel::RunPlatformBuild(PlatformBuild& build)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_ProgressMutex);
+        build.started = std::chrono::steady_clock::now();
+    }
 
-            if (m_StatusLabel)
-            {
-                if (cancelled)
-                    m_StatusLabel->SetText("Build cancelled.");
-                else if (ok)
-                    m_StatusLabel->SetText(warningCount == 0
-                                               ? "Build complete!"
-                                               : ("Build complete with " +
-                                                  std::to_string(warningCount) + " warning(s) — see log."));
-                else
-                    m_StatusLabel->SetText("Build failed. Check log for details.");
-            }
-        });
-    });
+    bool succeeded = false;
+    try
+    {
+        if (build.settings.scenes.empty())
+        {
+            std::lock_guard<std::mutex> lock(m_ProgressMutex);
+            build.status.progress.statusMessage = DescribeMissingBuildScene(build.status.platform);
+            build.status.progress.errors.push_back(build.status.progress.statusMessage);
+        }
+        else if (!build.pipeline->IsCancelled())
+        {
+            Logger::Log::Info("Build: Starting build for platform '{}' ({} scene(s))",
+                              build.status.platform, build.settings.scenes.size());
+            const auto reportProgress = [this, &build](const BuildProgress& progress) {
+                std::lock_guard<std::mutex> lock(m_ProgressMutex);
+                build.status.progress = progress;
+            };
+            succeeded = build.exporter.Run
+                ? build.exporter.Run(build.settings, *build.pipeline, reportProgress)
+                : build.pipeline->Execute(build.settings, reportProgress);
+        }
+    }
+    catch (const std::exception& error)
+    {
+        std::lock_guard<std::mutex> lock(m_ProgressMutex);
+        build.status.progress.errors.push_back(error.what());
+    }
+    catch (...)
+    {
+        std::lock_guard<std::mutex> lock(m_ProgressMutex);
+        build.status.progress.errors.push_back("Unexpected build error.");
+    }
+    FinishPlatformBuild(build, succeeded);
+}
+
+void BuildPanel::FinishPlatformBuild(PlatformBuild& build, bool succeeded)
+{
+    BuildProgress result;
+    {
+        std::lock_guard<std::mutex> lock(m_ProgressMutex);
+        BuildProgress& progress = build.status.progress;
+        progress.cancelled |= build.pipeline->IsCancelled();
+        succeeded &= !progress.cancelled;
+        if (succeeded)
+        {
+            progress.progress = 1.0f;
+            if (progress.currentStage != BuildProgress::Stage::Complete)
+                progress.statusMessage = "Build complete!";
+        }
+        else if (progress.cancelled)
+            progress.statusMessage = "Build cancelled.";
+        else if (progress.currentStage != BuildProgress::Stage::Failed)
+            progress.statusMessage = progress.errors.empty() ? "Build failed." : progress.errors.back();
+        progress.currentStage = succeeded ? BuildProgress::Stage::Complete : BuildProgress::Stage::Failed;
+        build.finished = std::chrono::steady_clock::now();
+        build.status.succeeded = succeeded;
+        build.status.running = false;
+        --m_RunningBuilds;
+        result = progress;
+    }
+
+    for (const auto& warning : result.warnings)
+        Logger::Log::Warning("Build [{}]: {}", build.status.platform, warning);
+    for (const auto& error : result.errors)
+        Logger::Log::Error("Build [{}]: {}", build.status.platform, error);
+    if (succeeded || result.cancelled)
+        Logger::Log::Info("Build [{}]: {}", build.status.platform, result.statusMessage);
+    else
+        Logger::Log::Error("Build [{}]: {}", build.status.platform, result.statusMessage);
+}
+
+bool BuildPanel::IsBuilding()
+{
+    std::lock_guard<std::mutex> lock(m_ProgressMutex);
+    return m_RunningBuilds != 0;
 }
 
 BuildPanel::StatusSnapshot BuildPanel::GetBuildStatus()
 {
     std::lock_guard<std::mutex> lock(m_ProgressMutex);
-    return {m_BuildRunning.load(), m_BuildSucceeded, m_BuildGeneration, m_LatestProgress, m_BuildOutputDirectory};
+    StatusSnapshot status;
+    status.generation = m_BuildGeneration;
+    status.running = m_RunningBuilds != 0;
+    status.succeeded = !status.running && !m_Builds.empty();
+    for (const auto& build : m_Builds)
+    {
+        status.platforms.push_back(build->status);
+        status.succeeded &= build->status.succeeded;
+    }
+    if (status.platforms.size() == 1)
+    {
+        status.progress = status.platforms.front().progress;
+        status.outputDirectory = status.platforms.front().outputDirectory;
+    }
+    else if (!status.platforms.empty())
+    {
+        for (const auto& platform : status.platforms)
+        {
+            status.progress.progress += platform.progress.progress;
+            status.progress.cancelled |= platform.progress.cancelled;
+            for (const auto& error : platform.progress.errors)
+                status.progress.errors.push_back(platform.platform + ": " + error);
+            for (const auto& warning : platform.progress.warnings)
+                status.progress.warnings.push_back(platform.platform + ": " + warning);
+        }
+        status.progress.progress /= static_cast<float>(status.platforms.size());
+        if (status.running)
+            status.progress.statusMessage = std::to_string(m_RunningBuilds) + " of " +
+                                            std::to_string(status.platforms.size()) + " builds running...";
+        else if (status.succeeded)
+            status.progress.statusMessage = "All builds complete!";
+        else if (status.progress.cancelled)
+            status.progress.statusMessage = "Builds cancelled.";
+        else
+            status.progress.statusMessage = "Some builds failed. See platform progress for details.";
+    }
+    return status;
 }
 
-void BuildPanel::OnBuildProgress(const BuildProgress& progress)
+bool BuildPanel::RefreshBuildRows()
 {
+    const StatusSnapshot status = GetBuildStatus();
     {
         std::lock_guard<std::mutex> lock(m_ProgressMutex);
-        m_LatestProgress = progress;
-    }
-
-    // Post progress UI update to main thread.
-    this->PostAction([this]() {
-        BuildProgress p;
+        const auto now = std::chrono::steady_clock::now();
+        for (const auto& build : m_Builds)
         {
-            std::lock_guard<std::mutex> lock(m_ProgressMutex);
-            p = m_LatestProgress;
+            const PlatformStatus& platform = build->status;
+            const auto row = std::find_if(m_Platforms.begin(), m_Platforms.end(),
+                [&platform](const BuildPlatformEntry& entry) { return entry.Name == platform.platform; });
+            if (row == m_Platforms.end())
+                continue;
+            row->Progress = platform.progress.progress;
+            row->BuildMessage = platform.progress.statusMessage;
+            row->BuildRunning = platform.running;
+            row->Completed = platform.succeeded;
+            row->BuildFailed = !platform.running && !platform.succeeded && !platform.progress.cancelled;
+            if (platform.succeeded)
+                row->OutputDirectory = platform.outputDirectory;
+            row->BuildElapsedSeconds = build->started == std::chrono::steady_clock::time_point{}
+                ? 0.0 : std::chrono::duration<double>((platform.running ? now : build->finished) - build->started).count();
         }
-
-        // Update progress for the active build.
-        UpdateRunningBuildDurations();
-        for (auto& plat : m_Platforms)
-        {
-            if (plat.BuildRunning)
-                plat.Progress = p.progress;
-        }
-        RebuildRows();
-
-        // Update status label.
-        if (m_StatusLabel)
-            m_StatusLabel->SetText(p.statusMessage);
-    });
-}
-
-void BuildPanel::UpdateRunningBuildDurations()
-{
-    const auto now = std::chrono::steady_clock::now();
-    for (auto& plat : m_Platforms)
-    {
-        if (!plat.BuildRunning || plat.BuildStartedAt == std::chrono::steady_clock::time_point{})
-            continue;
-        plat.BuildElapsedSeconds = std::chrono::duration<double>(now - plat.BuildStartedAt).count();
     }
+    RebuildRows();
+    UpdateBuildButtonState();
+    if (m_StatusLabel)
+        m_StatusLabel->SetText(m_Cancelling && status.running ? "Cancelling builds..." : status.progress.statusMessage);
+    return status.running;
 }
 
 void BuildPanel::ScheduleBuildTimerTick()
 {
-    if (m_BuildTimerTickScheduled || !m_BuildRunning.load())
+    if (m_BuildTimerTickScheduled)
         return;
 
     UIManager* owner = GetOwnerManager();
@@ -1382,7 +1449,7 @@ void BuildPanel::ScheduleBuildTimerTick()
         m_BuildTimerTickScheduled = true;
         // The task lives in the manager's scheduler, so it cannot outlive the manager; the
         // weak reference covers the panel being destroyed first.
-        scheduler->ScheduleAfter(std::chrono::seconds(1), [panel = MakeWeakRef(this)]() {
+        scheduler->ScheduleAfter(std::chrono::milliseconds(200), [panel = MakeWeakRef(this)]() {
             if (BuildPanel* live = panel.Get())
                 live->RunBuildTimerTick();
         });
@@ -1396,9 +1463,7 @@ void BuildPanel::ScheduleBuildTimerTick()
 void BuildPanel::RunBuildTimerTick()
 {
     m_BuildTimerTickScheduled = false;
-    UpdateRunningBuildDurations();
-    RebuildRows();
-    if (m_BuildRunning.load())
+    if (RefreshBuildRows())
         ScheduleBuildTimerTick();
 }
 
@@ -1441,23 +1506,21 @@ bool BuildPanel::SetOnlyEnabledPlatform(const std::string& platformName)
 
 void BuildPanel::OnCancelClicked()
 {
-    if (!m_BuildRunning.load())
+    if (!IsBuilding())
         return;
 
-    if (m_Pipeline)
-        m_Pipeline->RequestCancel();
-
-    PostAction([this]() {
-        if (m_StatusLabel)
-            m_StatusLabel->SetText("Cancelling build...");
-    });
+    m_Cancelling = true;
+    for (const auto& build : m_Builds)
+        build->pipeline->RequestCancel();
+    if (m_StatusLabel)
+        m_StatusLabel->SetText("Cancelling builds...");
 }
 
 void BuildPanel::UpdateBuildButtonState()
 {
     if (!m_BuildButton)
         return;
-    if (m_BuildRunning.load())
+    if (IsBuilding())
         m_BuildButton->SetText("Cancel");
     else
         m_BuildButton->SetText("Build");

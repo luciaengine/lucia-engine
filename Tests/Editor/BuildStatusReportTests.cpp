@@ -36,4 +36,40 @@ TEST(BuildStatusReport, CountsUniqueLinesAndListsTheFirstErrorsAndWarningsOnlyOn
     EXPECT_EQ(withWarnings["warningLines"].size(), GameEngine::Editor::kBuildStatusMaxWarningLines);
 }
 
+TEST(BuildStatusReport, ReportsEachPlatformInTheSameBuildGeneration)
+{
+    GameEngine::BuildPanel::StatusSnapshot status;
+    status.generation = 4;
+    status.running = true;
+    auto& android = status.platforms.emplace_back();
+    android.platform = "Android";
+    android.running = false;
+    android.succeeded = true;
+    android.progress.progress = 1.0f;
+    android.progress.statusMessage = "Android build complete";
+    android.outputDirectory = "C:/Out/Android";
+    auto& ios = status.platforms.emplace_back();
+    ios.platform = "iOS";
+    ios.progress.progress = 0.5f;
+    ios.progress.statusMessage = "Compiling iOS game";
+    ios.outputDirectory = "C:/Out/iOS";
+
+    const auto report = GameEngine::Editor::DescribeBuildStatus(status, false);
+    EXPECT_EQ(report["generation"], 4);
+    EXPECT_EQ(report["running"], true);
+    const auto& platforms = report.at("platforms");
+    ASSERT_EQ(platforms.size(), 2);
+    EXPECT_EQ(platforms[0]["platform"], "Android");
+    EXPECT_EQ(platforms[0]["running"], false);
+    EXPECT_EQ(platforms[0]["succeeded"], true);
+    EXPECT_EQ(platforms[0]["progress"], 1.0f);
+    EXPECT_EQ(platforms[0]["outputDirectory"], "C:/Out/Android");
+    EXPECT_EQ(platforms[1]["platform"], "iOS");
+    EXPECT_EQ(platforms[1]["running"], true);
+    EXPECT_EQ(platforms[1]["succeeded"], false);
+    EXPECT_EQ(platforms[1]["progress"], 0.5f);
+    EXPECT_EQ(platforms[1]["message"], "Compiling iOS game");
+    EXPECT_EQ(platforms[1]["outputDirectory"], "C:/Out/iOS");
+}
+
 } // namespace

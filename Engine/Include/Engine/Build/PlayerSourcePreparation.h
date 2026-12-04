@@ -8,6 +8,10 @@
 namespace GameEngine
 {
 
+/// Each platform keeps its own generated sources and incremental CMake tree.
+std::filesystem::path GetPlayerBuildProjectDirectory(const std::filesystem::path& projectRoot,
+                                                     std::string_view platformName);
+
 struct PlayerCMakeTemplateValues
 {
     std::string_view GameName;
@@ -27,7 +31,7 @@ std::vector<std::filesystem::path> CollectCustomPlayerSources(const std::filesys
 /// Prepares the desktop executable's source list. Custom sources are read-only;
 /// a custom main.cpp or PlayerApplication.cpp replaces the default application.
 /// Otherwise DesktopSources.txt in the SDK selects templates to refresh ONLY in
-/// generatedSourceDir (normally <project>/.Build/Player/Source).
+/// generatedSourceDir (normally <project>/.Build/Player/<platform>/Source).
 /// Old Assets/Source template copies have no ownership marker and remain custom
 /// project files; exporting never overwrites or deletes them.
 bool PreparePlayerSources(const std::filesystem::path& templateDir,
