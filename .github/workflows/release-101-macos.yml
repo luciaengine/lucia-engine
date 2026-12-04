@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  SOURCE_COMMIT: 49ad7fb1b883aad328a97521cdfc93183ca0606c
+  SOURCE_COMMIT: 88b25bb4e991a00a3f67d520e8239f44a06d29a9
 jobs:
   macos:
     strategy:
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 49ad7fb1b883aad328a97521cdfc93183ca0606c
+          ref: 88b25bb4e991a00a3f67d520e8239f44a06d29a9
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
@@ -37,8 +37,8 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           test "$(cat VERSION)" = 1.0.1
-          cmake --preset ${{ matrix.preset }} -B "$RUNNER_TEMP/lucia-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=OFF
-          cmake --build "$RUNNER_TEMP/lucia-build" --target Editor Player --parallel 4
+          cmake --preset ${{ matrix.preset }} -B "$RUNNER_TEMP/lucia-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON
+          cmake --build "$RUNNER_TEMP/lucia-build" --target Editor Player TexturePackageCook --parallel 4
       - name: Package and inspect both applications
         shell: bash
         run: |
@@ -50,13 +50,16 @@ jobs:
             lipo "$stage/$app.app/Contents/MacOS/$app" -verify_arch ${{ matrix.arch }}
             codesign --verify --deep --strict "$stage/$app.app"
           done
+          ditto "$RUNNER_TEMP/lucia-build/bin/Release/Tools" "$stage/Tools"
+          test -x "$stage/Tools/MaterialVariantCook"
+          test -x "$stage/Tools/TexturePackageCook"
           cp LICENSE THIRD_PARTY_NOTICES.md "$stage/"
           printf 'Source commit: %s\nmacOS Release. Extract before opening Editor.app.\n' "$SOURCE_COMMIT" > "$stage/README.txt"
           ditto -c -k --keepParent "$stage" "$RUNNER_TEMP/lucia-artifacts/$name.zip"
           shasum -a 256 "$RUNNER_TEMP/lucia-artifacts/$name.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: lucia-macos-${{ matrix.arch }}-49ad7fb1b
+          name: lucia-macos-${{ matrix.arch }}-88b25bb4e
           path: ${{ runner.temp }}/lucia-artifacts/*.zip
           compression-level: 0
           if-no-files-found: error

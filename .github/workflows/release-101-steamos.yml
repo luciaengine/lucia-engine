@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  SOURCE_COMMIT: 49ad7fb1b883aad328a97521cdfc93183ca0606c
+  SOURCE_COMMIT: 88b25bb4e991a00a3f67d520e8239f44a06d29a9
 jobs:
   steam-deck:
     runs-on: ubuntu-24.04
@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 49ad7fb1b883aad328a97521cdfc93183ca0606c
+          ref: 88b25bb4e991a00a3f67d520e8239f44a06d29a9
           persist-credentials: false
       - name: Build and package the Steam Runtime 4 Player
         shell: bash
@@ -50,7 +50,7 @@ jobs:
           sha256sum "$GE_STEAMDECK_HOST_DIST_DIR/LuciaEngine-1.0.1-SteamOS-x86_64.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
-          name: lucia-steam-deck-player-49ad7fb1b
+          name: lucia-steam-deck-player-88b25bb4e
           path: ${{ runner.temp }}/lucia-steam-deck/LuciaEngine-1.0.1-SteamOS-x86_64.tar.gz
           compression-level: 0
           if-no-files-found: error

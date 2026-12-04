@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 49ad7fb1b883aad328a97521cdfc93183ca0606c
+          ref: 88b25bb4e991a00a3f67d520e8239f44a06d29a9
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
@@ -40,10 +40,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          if ((git rev-parse HEAD) -ne '49ad7fb1b883aad328a97521cdfc93183ca0606c') { throw 'Unexpected checkout' }
+          if ((git rev-parse HEAD) -ne '88b25bb4e991a00a3f67d520e8239f44a06d29a9') { throw 'Unexpected checkout' }
           if ((Get-Content VERSION -Raw).Trim() -ne '1.0.1') { throw 'Unexpected engine version' }
           New-Item -ItemType Directory -Force D:/lucia-vcpkg-binaries | Out-Null
-          cmake --preset ${{ matrix.preset }} -B D:/lucia-release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_TOOLS=OFF
+          cmake --preset ${{ matrix.preset }} -B D:/lucia-release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_TOOLS=ON
       - name: Save vcpkg binary cache
         if: steps.vcpkg-cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -56,7 +56,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          cmake --build D:/lucia-release --config Release --target Editor Player --parallel 4
+          cmake --build D:/lucia-release --config Release --target Editor Player TexturePackageCook --parallel 4
       - name: Package staged Editor
         shell: pwsh
         run: |
@@ -72,7 +72,7 @@ jobs:
           Copy-Item LICENSE,THIRD_PARTY_NOTICES.md "$stage/"
           @'
           Lucia Engine 1.0.1
-          Source commit: 49ad7fb1b883aad328a97521cdfc93183ca0606c
+          Source commit: 88b25bb4e991a00a3f67d520e8239f44a06d29a9
           Platform: Windows ${{ matrix.arch }}
 
           Extract the entire archive. Open Apps/Editor/Editor.exe to create
@@ -97,7 +97,7 @@ jobs:
           Get-FileHash "D:/lucia-artifacts/$name.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: lucia-windows-${{ matrix.arch }}-49ad7fb1b
+          name: lucia-windows-${{ matrix.arch }}-88b25bb4e
           path: D:/lucia-artifacts/*.zip
           if-no-files-found: error
           compression-level: 0
