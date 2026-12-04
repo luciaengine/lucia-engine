@@ -54,7 +54,7 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
     auto addStatus = std::make_unique<Label>();
     addStatus->SetId("component-tag-add-status");
     addStatus->AddClass("settings-row-refusal");
-    addStatus->AddClass("component-tag-add-status");
+    addStatus->AddClass("settings-tag-add-status");
     addStatus->AddClass("hidden");
     const auto feedback = MakeWeakRef(addStatus.get());
     newTag->SetOnValueChanging([feedback](const std::string&) {
@@ -116,6 +116,7 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
     {
         auto row = std::make_unique<UIElement>();
         row->AddClass("settings-row");
+        row->AddClass("settings-tag-row");
         auto caption = std::make_unique<Label>();
         caption->SetText(name);
         caption->SetTooltip("Click to rename " + name);
@@ -136,6 +137,7 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
         });
         auto nameColumn = std::make_unique<UIElement>();
         nameColumn->AddClass("settings-row-label");
+        nameColumn->AddClass("settings-row-field");
         nameColumn->AddClass("component-tag-name-column");
         nameColumn->AddChild(std::move(caption));
 
