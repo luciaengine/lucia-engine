@@ -1,0 +1,31 @@
+# GameEngine AssetDatabase.assetdb (authoritative)
+# Format: JSON Lines (one JSON object per line). Lines starting with '#' are comments.
+# v2 (append-only journal + compaction): first non-comment line is a {format,version} record.
+# Asset upsert:    {"guid":"...","path":"...","type":"Texture","missing":false,"kv":{...}}
+# Asset delete:    {"guid":"...","deleted":true}
+# Redirect upsert: {"redirect_from":"...","redirect_to":"..."}
+# Redirect delete: {"redirect_from":"...","redirect_to":""}
+#
+{"format":"assetdb","version":2}
+{"guid":"15be957c-321d-42ac-9be3-ab0c49c4f388","path":"Scenes/Interior.scene","type":"Scene"}
+{"guid":"1c6e648f-d2ea-45ec-a823-6a90ea833cdf","path":"Materials/Sprite2.material","type":"Material"}
+{"guid":"1f55d81a-c858-444a-b403-1f187fb190f1","path":"UI/BenchmarkPanels.css","type":"UIStyle"}
+{"guid":"3a528378-85cd-4baf-a25f-c743c16b24a2","path":"Materials/Sprite0.material","type":"Material"}
+{"guid":"402c1cb0-b256-4a08-98d0-f31b496608a0","path":"Scenes/Forest.scene","type":"Scene"}
+{"guid":"4f224f3e-bfea-4cd6-b3f9-b0da63e1b4db","path":"Materials/Sprite5.material","type":"Material"}
+{"guid":"4ff4f08a-25a4-4f6d-8bc5-8c2d77613927","path":"Scenes/OpenWorld.scene","type":"Scene"}
+{"guid":"60175b19-7d06-4c2c-998c-5e8f36fa987a","path":"Materials/White.material","type":"Material"}
+{"guid":"726a52da-3803-44fc-a527-5fc01916796f","path":"Scenes/Crowd.scene","type":"Scene"}
+{"guid":"7a81a2e3-707b-4c00-a9a2-16418b33619c","path":"Materials/Ground.material","type":"Material"}
+{"guid":"7b743d29-11cc-4c0c-be20-d9e9c377f5cf","path":"Materials/Sprite1.material","type":"Material"}
+{"guid":"843a01ac-a021-42a5-8a33-20229f8bf475","path":"Materials/Rock.material","type":"Material"}
+{"guid":"8e8ee80e-28a0-4cd0-b524-041cb7b23849","path":"Scenes/City.scene","type":"Scene"}
+{"guid":"9a3c51c8-43a2-47ed-854a-f1e539ad3b27","path":"Materials/Concrete.material","type":"Material"}
+{"guid":"9dc01256-5736-4a18-9ed8-23db2a08d4e8","path":"Materials/Sprite3.material","type":"Material"}
+{"guid":"9e4ae7b5-346b-41fa-b15f-4309e210a51e","path":"Materials/Sprite4.material","type":"Material"}
+{"guid":"af3823cf-0f0c-43d8-9892-00e10ceb223f","path":"Materials/Blue.material","type":"Material"}
+{"guid":"bf1f8c1c-6064-45f5-a480-0fc28064d656","path":"Scenes/Sprites2D.scene","type":"Scene"}
+{"guid":"c2b5196d-81d6-43ef-b4ff-f25d561a1491","path":"Materials/Asphalt.material","type":"Material"}
+{"guid":"e63dd925-a64b-486d-a227-c905c65bb35f","path":"Materials/Red.material","type":"Material"}
+{"guid":"ea74ea11-6e9b-4fda-a213-4a4d3a4e5d76","path":"Materials/Metal.material","type":"Material"}
+{"guid":"f4df0a1a-9453-4f27-b039-760819050203","path":"UI/BenchmarkPanels.uxml","type":"UILayout"}

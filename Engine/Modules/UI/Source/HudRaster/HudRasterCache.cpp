@@ -98,8 +98,8 @@ bool HudRasterCache::EnsurePipelines(uint64_t deviceGeneration)
     m_ClearPipeline = {};
 
     PipelineDesc composite{};
-    if (!RenderGraph::LoadCopyPipelineDesc(m_Device.PreferredShaderSource(), "UI HUD raster composite",
-                                           "UI HUD raster composite.Set0", m_CompositeLayout, composite))
+    if (!RenderGraph::LoadCopyPipelineDesc(m_Device.PreferredShaderSource(), "UI Overlay raster composite",
+                                           "UI Overlay raster composite.Set0", m_CompositeLayout, composite))
         return false;
     // The UI pipeline's blend: premultiplied source-over.
     composite.EnableBlending(true, BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
@@ -293,7 +293,7 @@ void HudRasterCache::DeclareComposite(RenderGraph::RGFrame& frame, RenderGraph::
 
     const RenderGraph::RGTexture cache = plan.Cache;
     frame.AddPass(
-        "UI HUD raster composite", static_cast<int32_t>(PassPhase::kUI),
+        "UI Overlay raster composite", static_cast<int32_t>(PassPhase::kUI),
         [cache, target](RenderGraph::RGPassBuilder& p)
         {
             p.Read(cache, RenderGraph::RGTextureRead::Sampled);
