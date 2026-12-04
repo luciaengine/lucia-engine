@@ -72,6 +72,7 @@
 #include "Editor/Settings/FbxImportSettings.h"
 #include "Editor/Entities/SpriteEntityFactory.h"
 #include "EditorContext.h"
+#include "Panels/SettingsPanel.h"
 #include "EditorContextMenu/UIContextMenu.h"
 #include "InspectorRegistry.h"
 #include "Inspectors/ComponentPresets.h"
@@ -1324,7 +1325,11 @@ HierarchyPanel::HierarchyPanel()
             builder.AddItem("Create/As Empty Parent", kCmdCreateAsEmptyParent, MenuItemFlag_None, -99, kIconEmptyEntity);
             Editor::AddHierarchyEntityEditItems(builder);
             if (m_ContextTargetEntity.IsValid())
-                builder.AddItem("Manage Tags…", HierarchyCommandIds::kCmdManageTags, MenuItemFlag_None, -49, EditorIcons::kTag);
+            {
+                builder.AddItem("Add Tag…", HierarchyCommandIds::kCmdAddTag, MenuItemFlag_None, -49, EditorIcons::kPlus);
+                if (m_Context && m_Context->OpenSettingsCategory)
+                    builder.AddItem("Manage Tags…", HierarchyCommandIds::kCmdManageTags, MenuItemFlag_None, -49, EditorIcons::kTag);
+            }
 
             if (m_OnAddEntitiesToBookmarks)
                 builder.AddItem("Add to Bookmarks", kCmdAddToBookmarks, MenuItemFlag_None, -48, EditorIcons::kBookmark);
@@ -2412,6 +2417,12 @@ void HierarchyPanel::DuplicateSelectedEntities()
 bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
 {
     if (cmd == HierarchyCommandIds::kCmdManageTags)
+    {
+        if (m_Context && m_Context->OpenSettingsCategory)
+            m_Context->OpenSettingsCategory(SettingsCategory::Tags);
+        return true;
+    }
+    if (cmd == HierarchyCommandIds::kCmdAddTag)
     {
         if (m_World && m_Tree && m_World->GetWorldId() == m_ContextWorldId &&
             m_World->GetEntityHandleEpoch() == m_ContextWorldEpoch && m_World->IsValid(m_ContextTargetEntity))

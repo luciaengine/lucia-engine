@@ -3,6 +3,8 @@
 #include "Components/GameplayTags.h"
 #include "ECS/ECSTemplates.h"
 #include "Editor/Hierarchy/HierarchyGameplayTags.h"
+#include "EditorContext.h"
+#include "Panels/SettingsPanel.h"
 #include "Input/KeyCodes.h"
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Label.h"
@@ -147,7 +149,11 @@ void InspectorPanel::AddEntityTagLabel(const std::string& name, size_t ordinal)
             if (auto* world = resolve())
                 Editor::ApplyHierarchyTagEdit(*world, selection(), m_Undo, m_ChangeNotifications, name, true);
         }});
-    items.push_back({.Path = "Manage Tags…", .IconPath = EditorIcons::kTag, .OnActivate = openPicker});
+    if (m_Context && m_Context->OpenSettingsCategory)
+        items.push_back({.Path = "Manage Tags…", .IconPath = EditorIcons::kTag,
+                         .OnActivate = [openSettings = m_Context->OpenSettingsCategory] {
+                             openSettings(SettingsCategory::Tags);
+                         }});
     label->AddManipulator(ContextMenuManipulator::Create(std::move(items)));
     m_EntityTagList->AddChild(std::move(label));
 }
