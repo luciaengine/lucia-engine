@@ -67,14 +67,16 @@ class ClusterLODSplits
     /// Restores the owner and destroys its parts.
     void End(ECS::World& world, Rendering::GPUScene* scene, ECS::EntityHandle owner);
     /// Forgets every instance and does not touch entities. Call it when the world changes generation.
-    void Clear() { m_Instances.clear(); }
+    void Clear();
 
-    Instance* Find(ECS::EntityHandle owner);
+    /// True while the owner has a pending or active split.
+    bool Contains(ECS::EntityHandle owner) const { return m_Owners.contains(owner.id); }
     std::vector<Instance>& Instances() { return m_Instances; }
     size_t Count() const { return m_Instances.size(); }
 
   private:
     std::vector<Instance> m_Instances;
+    FastHashSet<uint32> m_Owners;
 };
 
 } // namespace Engine::Renderer

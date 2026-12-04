@@ -983,6 +983,22 @@ TEST_F(ClusterLODTriangleBudgetTest, TheBudgetCapsEverySplitAndForcedLodZeroIgno
     ASSERT_NO_FATAL_FAILURE(PrepareUntilBothFine()) << "forced LOD 0 ignores the cap";
 }
 
+TEST_F(ClusterLODTriangleBudgetTest, SplitOwnersCanBeRemovedIndependently)
+{
+    ASSERT_NO_FATAL_FAILURE(PrepareUntilBothFine());
+    m_World.AddComponent(m_Entity, Components::SkinnedMeshRenderer{});
+    m_World.ProcessCommands();
+    Prepare();
+    EXPECT_FALSE(IsFine(m_Entity));
+    EXPECT_TRUE(IsFine(m_Other));
+
+    m_World.AddComponent(m_Other, Components::SkinnedMeshRenderer{});
+    m_World.ProcessCommands();
+    Prepare();
+    EXPECT_FALSE(IsFine(m_Other));
+    EXPECT_FALSE(IsEvicted(m_World, m_Other));
+}
+
 TEST_F(ClusterLODRuntimeTest, TheNextScheduledSystemSeesFineAndCoarseInTheSameCycle)
 {
     uint64 observed = 0;
