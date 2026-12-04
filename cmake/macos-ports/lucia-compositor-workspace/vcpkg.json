@@ -1,7 +1,7 @@
 {
   "name": "lucia-compositor-workspace",
   "version-string": "2026.11.25",
-  "port-version": 4,
+  "port-version": 5,
   "description": "Compositor native workspace for the Lucia Editor",
   "homepage": "https://github.com/robbietilton/Compositor",
   "license": "MIT",

@@ -19,3 +19,13 @@ endif()
 if(EXISTS "${EDITOR_EXECUTABLE_DIR}/Packages/rapidraw")
     message(FATAL_ERROR "The Editor bundle contains the removed RapidRAW workspace")
 endif()
+
+# Both Cocoa workspace hosts must support the same foreground clipping ABI.
+foreach(workspace IN ITEMS Editroom Compositor)
+    string(TOLOWER "${workspace}" directory)
+    set(binary "${EDITOR_EXECUTABLE_DIR}/Packages/${directory}/Host/${workspace}.app/Contents/MacOS/${workspace}")
+    execute_process(COMMAND /usr/bin/nm -gU "${binary}" RESULT_VARIABLE status OUTPUT_VARIABLE symbols)
+    if(NOT status EQUAL 0 OR NOT symbols MATCHES "_LuciaSetMediaWorkspaceOcclusion")
+        message(FATAL_ERROR "${workspace} host does not export foreground clipping.")
+    endif()
+endforeach()

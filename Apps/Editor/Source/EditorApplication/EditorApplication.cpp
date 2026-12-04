@@ -7,6 +7,7 @@
 #include "EditorPanelIds.h"
 #include "EditorPanelManager.h"
 #include "Mathematics/Vector2.h"
+#include "UI/ForegroundOverlayBounds.h"
 #include "UI/Controls/EditorTopToolbar.h"
 #include "UI/Controls/SceneViewToolbar.h"
 #include "UI/BuiltInViewOverlays.h"
@@ -8825,15 +8826,8 @@ void EditorApplication::SyncWebViewStacking(EditorWindowContext& ctx)
     const bool modalBlocking =
         (m_ProjectPickerModal && m_ProjectPickerModal->ShouldSuppressNativeWebView()) ||
         (m_SceneEditor && m_SceneEditor->IsAnyModalOpen()) || m_VideoPlayer.IsOpen();
-    auto* root = ctx.ui->GetRootElement();
-    const auto* dockOverlay = root ? root->FindById("dock-overlay"_sid) : nullptr;
-    const bool dockPreviewOpen = dockOverlay && dockOverlay->GetOverlayLayer() == OverlayLayer::DragPreview;
-    const bool editorOverlayOpen = dockPreviewOpen || (root && std::ranges::any_of(root->GetChildren(),
-        [](const auto& child)
-        {
-            return child && (child->GetOverlayLayer() == OverlayLayer::ContextMenu ||
-                             child->GetOverlayLayer() == OverlayLayer::DragPreview);
-        }));
+    std::vector<Mathematics::Rect> foreground;
+    Editor::CollectForegroundOverlayBounds(ctx.ui->GetRootElement(), foreground);
 
     // Native WebViews composite above the GPU. A snapshot lets short-lived editor overlays
     // draw on top while the active page stays alive off-screen.
@@ -8846,7 +8840,12 @@ void EditorApplication::SyncWebViewStacking(EditorWindowContext& ctx)
         if (activeTab)
             webPanel->SetWindow(ctx.window.get());
         if (webPanel->IsHostedBy(ctx.window.get()))
-            webPanel->SetWebViewOffScreen(!activeTab || modalBlocking, editorOverlayOpen);
+        {
+            const bool covered = std::ranges::any_of(foreground, [webPanel](const Mathematics::Rect& rect) {
+                return webPanel->OverlapsWebView(rect);
+            });
+            webPanel->SetWebViewOffScreen(!activeTab || modalBlocking, covered);
+        }
     }
 }
 

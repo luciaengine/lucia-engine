@@ -901,6 +901,11 @@ void WebPanel::UpdateNavigationControls()
     m_ShownNavigation = navigation;
 }
 
+bool WebPanel::OverlapsWebView(const Mathematics::Rect& rect) const
+{
+    return m_WebViewContainer && m_WebViewContainer->GetWindowRect().Overlaps(rect);
+}
+
 void WebPanel::SetWebViewOffScreen(bool offScreen, bool editorOverlayOpen)
 {
     UpdateEditorOverlayBackdrop(!offScreen && editorOverlayOpen);

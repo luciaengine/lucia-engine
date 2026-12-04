@@ -1,0 +1,36 @@
+--- a/Compositor/LuciaWorkspace.swift
++++ b/Compositor/LuciaWorkspace.swift
+@@ -192,29 +192,16 @@
+     _ x: Double, _ y: Double, _ width: Double, _ height: Double
+ ) {
+     MainActor.assumeIsolated {
+-        let view = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(viewHandle).takeUnretainedValue().view
+-        guard let windowHandle,
+-              let content = Unmanaged<NSWindow>.fromOpaque(windowHandle).takeUnretainedValue().contentView
+-        else {
+-            view.isHidden = true
+-            return
+-        }
+-        let top = content.isFlipped ? y : content.bounds.height - y - height
+-        let frame = NSRect(x: x, y: top, width: width, height: height)
+-        if view.superview !== content {
+-            view.removeFromSuperview()
+-            content.addSubview(view, positioned: .above, relativeTo: nil)
+-        }
+-        if view.frame != frame { view.frame = frame }
+-        view.isHidden = false
++        let host = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(viewHandle).takeUnretainedValue()
++        _ = host.place(in: windowHandle, x: x, y: y, width: width, height: height)
+     }
+ }
+ 
+ @_cdecl("LuciaDestroyMediaWorkspace")
+ public func luciaDestroyMediaWorkspace(_ viewHandle: UnsafeMutableRawPointer) {
+     MainActor.assumeIsolated {
+-        let view = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(viewHandle).takeRetainedValue().view
+-        view.removeFromSuperview()
++        let host = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(viewHandle).takeRetainedValue()
++        host.remove()
+     }
+ }
+ 

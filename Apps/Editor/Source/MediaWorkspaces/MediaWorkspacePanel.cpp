@@ -9,6 +9,7 @@
 #include "Logger/Logger.h"
 #include "Types/PathUtils.h"
 #include "UI/Controls/Label.h"
+#include "UI/ForegroundOverlayBounds.h"
 #include "UI/Interaction/DragDrop/DragDropManager.h"
 #include "UI/UIManager.h"
 
@@ -61,6 +62,7 @@ struct MediaWorkspacePanel::Workspace
     using Pump = void (*)();
     using DocumentReply = void (*)(void*, const char*);
     using DocumentCommand = void (*)(void*, const char*, void*, DocumentReply);
+    using SetOcclusion = void (*)(void*, const float*, uint32_t);
     using ProjectFileDrop = int32_t (*)(void*, const char*, double, double, int32_t);
 
     void* Image = nullptr;
@@ -72,6 +74,7 @@ struct MediaWorkspacePanel::Workspace
     Pump PumpEvents = nullptr;
     DocumentCommand RunDocumentCommand = nullptr;
     ProjectFileDrop DropProjectFiles = nullptr;
+    SetOcclusion SetViewOcclusion = nullptr;
     void* HostedWindow = nullptr;
 
     static void UpdateTexturePreview(const char* path, const uint8_t* rgba, uint32_t width,
@@ -148,6 +151,7 @@ struct MediaWorkspacePanel::Workspace
         PumpEvents = Symbol<Pump>("LuciaPumpMediaWorkspaceEvents");
         RunDocumentCommand = Symbol<DocumentCommand>("LuciaRunMediaDocumentCommand");
         DropProjectFiles = Symbol<ProjectFileDrop>("LuciaDropProjectMediaFiles");
+        SetViewOcclusion = Symbol<SetOcclusion>("LuciaSetMediaWorkspaceOcclusion");
         if (CreateView && PlaceView && DestroyView)
             return true;
 
@@ -326,11 +330,32 @@ void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
             m_Workspace->PumpEvents();
         return;
     }
-    const double scale = host.UiScale;
-    m_HostScale = scale;
-    m_Workspace->PlaceView(m_Workspace->View, host.Window,
-                           bounds->GetLayoutX() * scale, bounds->GetLayoutY() * scale,
-                           bounds->GetLayoutWidth() * scale, bounds->GetLayoutHeight() * scale);
+    m_HostScale = host.UiScale;
+    const Mathematics::Rect panel{bounds->GetLayoutX(), bounds->GetLayoutY(),
+                                  bounds->GetLayoutWidth(), bounds->GetLayoutHeight()};
+    std::vector<Mathematics::Rect> foreground;
+    if (const auto* manager = GetOwnerManager())
+        CollectForegroundOverlayBounds(manager->GetRootElement(), foreground);
+
+    // The host ABI takes packed rectangles in panel-local points.
+    std::vector<float> occlusion;
+    for (const auto& rect : foreground)
+    {
+        const auto overlap = panel.Intersection(rect);
+        if (!overlap.IsEmpty())
+        {
+            occlusion.insert(occlusion.end(), {(overlap.X - panel.X) * host.UiScale,
+                (overlap.Y - panel.Y) * host.UiScale, overlap.Width * host.UiScale,
+                overlap.Height * host.UiScale});
+        }
+    }
+
+    // Hosts without clipping can still yield to a foreground control.
+    void* window = !occlusion.empty() && !m_Workspace->SetViewOcclusion ? nullptr : host.Window;
+    m_Workspace->PlaceView(m_Workspace->View, window, panel.X * m_HostScale, panel.Y * m_HostScale,
+                           panel.Width * m_HostScale, panel.Height * m_HostScale);
+    if (m_Workspace->SetViewOcclusion)
+        m_Workspace->SetViewOcclusion(m_Workspace->View, occlusion.data(), static_cast<uint32_t>(occlusion.size() / 4));
     if (m_Workspace->PumpEvents)
         m_Workspace->PumpEvents();
     if (host.Window && m_Workspace->HostedWindow != host.Window)
