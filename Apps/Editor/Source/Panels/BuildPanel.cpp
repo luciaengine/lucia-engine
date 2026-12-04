@@ -1,5 +1,6 @@
 #include "Panels/BuildPanel.h"
 #include "Panels/BuildPanel/ExportRequirementsSection.h"
+#include "AssetCore/PathNormalization.h"
 #include "Editor/Registries/BuildExporterRegistry.h"
 #include "Editor/Settings/BuildFolderDefaults.h"
 #include "Editor/Settings/BuildRenderPipelineSettings.h"
@@ -71,15 +72,18 @@ std::filesystem::path ResolveBuildOutputDirectory(const std::filesystem::path& p
 
 std::array<std::filesystem::path, 4> BuildOutputPaths(const std::filesystem::path& output)
 {
-    // The pipeline stages and replaces builds using sibling directories.
-    std::array paths{output, std::filesystem::path(output.string() + ".staging"),
-                    std::filesystem::path(output.string() + ".previous"),
-                    std::filesystem::path(output.string() + ".discard")};
+    // Staging and promotion use sibling directories. Fold paths because output
+    // can be on a case-insensitive volume, even before the directories exist.
+    std::array paths{output, output, output, output};
+    paths[1] += ".staging";
+    paths[2] += ".previous";
+    paths[3] += ".discard";
     for (auto& path : paths)
     {
         std::error_code error;
         const auto canonical = std::filesystem::weakly_canonical(path, error);
-        path = error ? path.lexically_normal() : canonical;
+        const auto& comparisonPath = error ? path : canonical;
+        path = PathFromUtf8(AssetPaths::NormalizeForRegistryKey(comparisonPath));
     }
     return paths;
 }

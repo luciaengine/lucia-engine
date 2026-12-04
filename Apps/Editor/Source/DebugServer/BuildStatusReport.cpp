@@ -1,5 +1,7 @@
 #include "DebugServer/BuildStatusReport.h"
 
+#include "Types/PathUtils.h"
+
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -52,7 +54,7 @@ nlohmann::json DescribeBuildStatus(const BuildPanel::StatusSnapshot& status, boo
     reply["running"] = status.running;
     reply["succeeded"] = status.succeeded;
     reply["generation"] = status.generation;
-    reply["outputDirectory"] = status.outputDirectory.string();
+    reply["outputDirectory"] = PathToUtf8(status.outputDirectory);
     auto& platforms = reply["platforms"] = nlohmann::json::array();
     for (const auto& platform : status.platforms)
     {
@@ -60,7 +62,7 @@ nlohmann::json DescribeBuildStatus(const BuildPanel::StatusSnapshot& status, boo
         entry["platform"] = platform.platform;
         entry["running"] = platform.running;
         entry["succeeded"] = platform.succeeded;
-        entry["outputDirectory"] = platform.outputDirectory.string();
+        entry["outputDirectory"] = PathToUtf8(platform.outputDirectory);
         platforms.push_back(std::move(entry));
     }
     return reply;
