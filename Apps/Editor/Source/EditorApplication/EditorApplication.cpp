@@ -1,4 +1,5 @@
 #include "EditorApplication/EditorApplication.h"
+#include "Editor/BuildExporters/MobileBuildExporter.h"
 #include "Editor/BuildExporters/SteamDeckBuildExporter.h"
 #include "Editor/BuildExporters/WebBuildExporter.h"
 #include "Editor/Application/EditorVersion.h"
@@ -4576,6 +4577,7 @@ bool EditorApplication::Initialize()
                             // Build exporters register before any build can be triggered (panel or debug server).
                             Editor::RegisterWebBuildExporter();
                             Editor::RegisterSteamDeckBuildExporter();
+                            Editor::RegisterMobileBuildExporters();
                         }
                         // Load play fullscreen preference from cached prefs.
                         cachedPrefs.TryGetBool("ui.playFullscreen", m_PlayFullscreenOnEnter);
