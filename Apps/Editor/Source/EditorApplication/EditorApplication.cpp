@@ -9123,6 +9123,7 @@ void EditorApplication::ShowTabContextMenu(const std::string& panelId, float x, 
         const bool pinned = floatingWindowContext->window && floatingWindowContext->window->IsAlwaysOnTop();
         menu->AddSeparator(0);
         menu->AddItem(0, "Pin on Top", kPinOnTop, pinned ? MenuItemFlag_Checked : MenuItemFlag_None);
+        menu->SetItemIcon(kPinOnTop, "editor:Icons/pin.svg");
     }
 
     menu->SetCommandHandler([this, windowContext, panelId, floatingWindowContext](uint32_t cmd) {

@@ -504,9 +504,10 @@ class PrefabHierarchyMenu final : public IEditorPlugin
         const uint32_t unpackFlags = FlagsFor(CanUnpack(world, entity));
         builder.AddItem("Prefab", 0, MenuItemFlag_None, kPrefabMenuPriority, EditorIcons::kCube);
         builder.AddItem("Prefab/Create Prefab\xe2\x80\xa6", kCmdCreatePrefab, FlagsFor(createRefusal.empty()),
-                        kPrefabMenuPriority, {}, CatalogShortcutLabel(kShortcutGroup, kCreatePrefabShortcut),
+                        kPrefabMenuPriority, EditorIcons::kPlus, CatalogShortcutLabel(kShortcutGroup, kCreatePrefabShortcut),
                         createRefusal);
-        builder.AddItem(SelectPrefabLabel(world, entity), kCmdSelectPrefabAsset, selectFlags, kPrefabMenuPriority);
+        builder.AddItem(SelectPrefabLabel(world, entity), kCmdSelectPrefabAsset, selectFlags, kPrefabMenuPriority,
+                        EditorIcons::kFolderOpen);
         builder.AddItem("Prefab/Unpack", kCmdUnpackPrefab, unpackFlags, kPrefabMenuPriority);
         builder.AddItem("Prefab/Unpack Completely", kCmdUnpackPrefabCompletely, unpackFlags, kPrefabMenuPriority);
     }
