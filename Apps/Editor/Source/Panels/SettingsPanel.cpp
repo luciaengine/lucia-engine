@@ -11496,7 +11496,7 @@ void SettingsPanel::CreateTagsSettingsContent()
         addBtn->AddClass("plus-icon");
         addBtn->AddClass("settings-tag-add-button");
         addBtn->AddClass("secondary");
-        addBtn->RegisterEventHandler(kEventButtonClick, [this, newNamePtr, hasProject](UIEvent&) {
+        const auto addTag = [this, newNamePtr, hasProject] {
             if (!hasProject || !newNamePtr) return;
             std::string name = newNamePtr->GetValue();
             while (!name.empty() && (name.back() == ' ' || name.back() == '\t'))
@@ -11513,7 +11513,9 @@ void SettingsPanel::CreateTagsSettingsContent()
                 if (EditorTags::Save(t))
                     ShowCategoryContent(SettingsCategory::Tags);
             });
-        });
+        };
+        newNameField->SetOnEnter(addTag);
+        addBtn->RegisterEventHandler(kEventButtonClick, [addTag](UIEvent&) { addTag(); });
         row->AddChild(std::move(addBtn));
         row->AddChild(std::move(newNameField));
         container->AddChild(std::move(row));

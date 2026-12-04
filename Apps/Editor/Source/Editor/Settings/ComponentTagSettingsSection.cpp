@@ -51,10 +51,12 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
     newTag->SetEnabled(!project.empty());
     const auto field = MakeWeakRef(newTag.get());
 
-    auto refusal = std::make_unique<Label>();
-    refusal->AddClass("settings-row-refusal");
-    refusal->AddClass("hidden");
-    const auto feedback = MakeWeakRef(refusal.get());
+    auto addStatus = std::make_unique<Label>();
+    addStatus->SetId("component-tag-add-status");
+    addStatus->AddClass("settings-row-refusal");
+    addStatus->AddClass("component-tag-add-status");
+    addStatus->AddClass("hidden");
+    const auto feedback = MakeWeakRef(addStatus.get());
     newTag->SetOnValueChanging([feedback](const std::string&) {
         if (auto* message = feedback.Get())
             message->AddClass("hidden");
@@ -80,11 +82,18 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
                 else if (GameplayTagStyles::Save(name, {.Color = {}, .Icon = {}, .IsDefined = true}))
                 {
                     ShowCategoryContent(SettingsCategory::Tags);
+                    if (auto* status = dynamic_cast<Label*>(FindById("component-tag-add-status"_sid)))
+                    {
+                        status->SetText("Component tag added");
+                        status->AddClass("component-tag-added");
+                        status->RemoveClass("hidden");
+                    }
                     return;
                 }
                 else
                     message->SetText("Could not save the component tag.");
             }
+            message->RemoveClass("component-tag-added");
             message->RemoveClass("hidden");
         });
     };
@@ -101,7 +110,7 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
     addRow->AddChild(std::move(addButton));
     addRow->AddChild(std::move(newTag));
     container.AddChild(std::move(addRow));
-    container.AddChild(std::move(refusal));
+    container.AddChild(std::move(addStatus));
 
     for (const auto& [name, appearance] : componentTags)
     {

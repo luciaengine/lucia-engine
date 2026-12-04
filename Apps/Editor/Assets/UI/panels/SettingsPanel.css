@@ -278,7 +278,17 @@
 }
 
 .settings-tag-name-field .field-placeholder {
+    --ui_field_placeholder_left: 12px;
+    --ui_field_placeholder_right: 12px;
     font-style: normal;
+}
+
+.settings-row-refusal.component-tag-add-status {
+    margin-left: calc(20px + var(--ui_spacing_md));
+}
+
+.component-tag-add-status.component-tag-added {
+    color: var(--ui_color_text_dim);
 }
 
 .component-tag-icon-field {
