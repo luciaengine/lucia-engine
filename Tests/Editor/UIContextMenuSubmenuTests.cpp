@@ -327,13 +327,17 @@ TEST_F(UIContextMenuSubmenuTests, OnlyVisibleMenuPanelsCoverNativeContent)
 
     auto* root = Ui().GetRootElement();
     std::vector<Mathematics::Rect> foreground;
-    UI::CollectForegroundOverlayBounds(root, *root, foreground);
+    std::vector<Mathematics::Rect> foregroundInput;
+    UI::CollectForegroundOverlayBounds(root, *root, foreground, &foregroundInput);
     EXPECT_EQ(foreground, (std::vector{open.Root->GetWindowRect(), open.Submenu->GetWindowRect()}));
+    EXPECT_EQ(foregroundInput, (std::vector{root->GetWindowRect()}));
 
     MoveTo(700.0f, 550.0f);
     Click();
     ASSERT_TRUE(OpenPanels(Ui()).empty());
     foreground.clear();
-    UI::CollectForegroundOverlayBounds(root, *root, foreground);
+    foregroundInput.clear();
+    UI::CollectForegroundOverlayBounds(root, *root, foreground, &foregroundInput);
     EXPECT_TRUE(foreground.empty());
+    EXPECT_TRUE(foregroundInput.empty());
 }

@@ -56,6 +56,13 @@ public:
                 bounds.push_back(rect);
         }
     }
+
+    void AppendForegroundInputBounds(std::vector<Mathematics::Rect>& bounds) const override
+    {
+        const auto rect = GetWindowRect();
+        if (!rect.IsEmpty())
+            bounds.push_back(rect);
+    }
 };
 
 // Each menu surface — the root panel and every open submenu — registers as a

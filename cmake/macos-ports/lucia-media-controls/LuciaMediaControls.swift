@@ -143,22 +143,11 @@ enum LuciaMediaDialog {
 private final class LuciaMediaSurface: NSView {
     private let visibilityMask = CAShapeLayer()
     private var coveredRects: [NSRect] = []
+    private var coveredInputRects: [NSRect] = []
     private var maskBounds = NSRect.zero
 
     func setOcclusion(_ values: UnsafePointer<Float>?, count: Int) {
-        let rects: [NSRect]
-        if let values {
-            rects = (0..<count).map { index in
-                let offset = index * 4
-                let height = CGFloat(values[offset + 3])
-                return NSRect(x: CGFloat(values[offset]),
-                              y: bounds.height - CGFloat(values[offset + 1]) - height,
-                              width: CGFloat(values[offset + 2]), height: height)
-            }
-        } else {
-            rects = []
-        }
-
+        let rects = localRects(values, count: count)
         guard rects != coveredRects || bounds != maskBounds else { return }
         coveredRects = rects
         maskBounds = bounds
@@ -179,9 +168,25 @@ private final class LuciaMediaSurface: NSView {
         CATransaction.commit()
     }
 
+    func setInputOcclusion(_ values: UnsafePointer<Float>?, count: Int) {
+        coveredInputRects = localRects(values, count: count)
+    }
+
+    private func localRects(_ values: UnsafePointer<Float>?, count: Int) -> [NSRect] {
+        guard let values else { return [] }
+        return (0..<count).map { index in
+            let offset = index * 4
+            let height = CGFloat(values[offset + 3])
+            return NSRect(x: CGFloat(values[offset]),
+                          y: bounds.height - CGFloat(values[offset + 1]) - height,
+                          width: CGFloat(values[offset + 2]), height: height)
+        }
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        if coveredRects.contains(where: { $0.contains(local) }) { return nil }
+        if coveredRects.contains(where: { $0.contains(local) }) ||
+            coveredInputRects.contains(where: { $0.contains(local) }) { return nil }
         return super.hitTest(point)
     }
 }
@@ -222,6 +227,10 @@ final class LuciaMediaWorkspaceHost {
 
     func remove() { surface.removeFromSuperview() }
 
+    fileprivate func setInputOcclusion(_ values: UnsafePointer<Float>?, count: Int) {
+        surface.setInputOcclusion(values, count: count)
+    }
+
     fileprivate func setOcclusion(_ values: UnsafePointer<Float>?, count: Int) {
         surface.setOcclusion(values, count: count)
     }
@@ -234,6 +243,16 @@ public func luciaSetMediaWorkspaceOcclusion(
     MainActor.assumeIsolated {
         let workspace = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(handle).takeUnretainedValue()
         workspace.setOcclusion(rectangles, count: Int(count))
+    }
+}
+
+@_cdecl("LuciaSetMediaWorkspaceInputOcclusion")
+public func luciaSetMediaWorkspaceInputOcclusion(
+    _ handle: UnsafeMutableRawPointer, _ rectangles: UnsafePointer<Float>?, _ count: UInt32
+) {
+    MainActor.assumeIsolated {
+        let workspace = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(handle).takeUnretainedValue()
+        workspace.setInputOcclusion(rectangles, count: Int(count))
     }
 }
 
