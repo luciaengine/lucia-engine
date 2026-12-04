@@ -1,0 +1,142 @@
+diff --git a/Editroom/App/LuciaWorkspace.swift b/Editroom/App/LuciaWorkspace.swift
+index 79df648..ee80dff 100644
+--- a/Editroom/App/LuciaWorkspace.swift
++++ b/Editroom/App/LuciaWorkspace.swift
+@@ -70,6 +70,32 @@ private struct HostedEditroom: View {
+ private final class HostedEditroomView: NSHostingView<AnyView> {
+     private var playbackMonitor: Any?
+ 
++    var projectAssetsRoot: URL?
++
++    func routeProjectFiles(_ paths: [String], x: Double, y: Double, commit: Bool) -> Bool {
++        guard let root = projectAssetsRoot, let window, window.attachedSheet == nil,
++              !isHiddenOrHasHiddenAncestor else { return false }
++        let point = CGPoint(x: bounds.minX + x, y: isFlipped ? bounds.minY + y : bounds.maxY - y)
++        guard bounds.contains(point) else { return false }
++
++        let urls = paths.compactMap { path -> URL? in
++            guard path.hasPrefix("/") else { return nil }
++            let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
++            guard url != root, MediaFolder.contains(root.path, url.path), MediaFolder.isMedia(url) else { return nil }
++            if commit, (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) != true { return nil }
++            return url
++        }
++        guard !urls.isEmpty else { return false }
++        if commit {
++            let model = Workspace.shared.active
++            let location = convert(point, to: nil)
++            if let timeline = TimelineCanvas.current, timeline.isDescendant(of: self),
++               timeline.dropHostedFiles(urls, at: location, into: model) { return true }
++            model.importFiles(urls)
++        }
++        return true
++    }
++
+     func installPlaybackMonitor(for workspace: Workspace) {
+         playbackMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak workspace] event in
+             MainActor.assumeIsolated {
+@@ -221,7 +247,7 @@ private enum WorkspaceResources {
+ }
+ 
+ @_cdecl("LuciaCreateProjectMediaWorkspace")
+-public func luciaCreateMediaWorkspace(_ bundlePath: UnsafePointer<CChar>, _: UnsafePointer<CChar>,
++public func luciaCreateMediaWorkspace(_ bundlePath: UnsafePointer<CChar>, _ projectAssetsPath: UnsafePointer<CChar>,
+                                       _: LuciaTexturePreview) -> UnsafeMutableRawPointer? {
+     MainActor.assumeIsolated {
+         guard let bundle = Bundle(path: String(cString: bundlePath)) else { return nil }
+@@ -230,6 +256,10 @@ public func luciaCreateMediaWorkspace(_ bundlePath: UnsafePointer<CChar>, _: Uns
+         let editroom = Workspace.shared
+         let content = HostedEditroom(workspace: editroom).defaultAppStorage(editroomDefaults)
+         let view = HostedEditroomView(rootView: AnyView(content))
++        let projectAssets = String(cString: projectAssetsPath)
++        if projectAssets.hasPrefix("/") {
++            view.projectAssetsRoot = URL(fileURLWithPath: projectAssets).resolvingSymlinksInPath().standardizedFileURL
++        }
+         view.installPlaybackMonitor(for: editroom)
+         let workspace = LuciaMediaWorkspaceHost(view: view) {
+             editroom.confirmQuit(forceSavePrompt: true)
+@@ -240,6 +270,18 @@ public func luciaCreateMediaWorkspace(_ bundlePath: UnsafePointer<CChar>, _: Uns
+     }
+ }
+ 
++@_cdecl("LuciaDropProjectMediaFiles")
++public func luciaDropProjectMediaFiles(_ handle: UnsafeMutableRawPointer, _ pathsJSON: UnsafePointer<CChar>,
++                                       _ x: Double, _ y: Double, _ commit: Int32) -> Int32 {
++    MainActor.assumeIsolated {
++        let host = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(handle).takeUnretainedValue()
++        let data = Data(String(cString: pathsJSON).utf8)
++        guard let view = host.view as? HostedEditroomView,
++              let paths = try? JSONDecoder().decode([String].self, from: data) else { return 0 }
++        return view.routeProjectFiles(paths, x: x, y: y, commit: commit != 0) ? 1 : 0
++    }
++}
++
+ @_cdecl("LuciaPlaceMediaWorkspace")
+ public func luciaPlaceMediaWorkspace(
+     _ viewHandle: UnsafeMutableRawPointer, _ windowHandle: UnsafeMutableRawPointer?,
+diff --git a/Editroom/UI/TimelineCanvas.swift b/Editroom/UI/TimelineCanvas.swift
+index e8d0a4b..05c0adf 100644
+--- a/Editroom/UI/TimelineCanvas.swift
++++ b/Editroom/UI/TimelineCanvas.swift
+@@ -1418,6 +1418,17 @@ final class TimelineCanvas: NSView {
+         window?.makeFirstResponder(self)
+     }
+ 
++    func dropHostedFiles(_ urls: [URL], at locationInWindow: CGPoint, into activeModel: EditorModel) -> Bool {
++        let point = convert(locationInWindow, from: nil)
++        guard model === activeModel, !isHiddenOrHasHiddenAncestor,
++              visibleRect.contains(point) || headersInWindow.contains(locationInWindow),
++              previewMediaDrop(at: point, payloads: [], files: urls) == .copy,
++              let info = dropInfo else { return false }
++        clearDrop()
++        importFiles(urls, at: info)
++        return true
++    }
++
+     func cancelHostedMediaDrop() { clearDrop() }
+     #endif
+ 
+@@ -1440,19 +1451,7 @@ final class TimelineCanvas: NSView {
+         let pending = ghosts
+         clearDrop()
+         if !urls.isEmpty {
+-            let model = self.model
+-            model.importFiles(urls) { assets in
+-                var t = info.start
+-                var clips: [Clip] = []
+-                for a in assets {
+-                    let payload = DragPayload.asset(a.id)
+-                    clips += model.makeClips(payload, at: t, videoTrack: info.video, audioTrack: info.audio)
+-                    t += model.payloadDuration(payload)
+-                }
+-                model.insert(clips)
+-                // Only the new timeline clips are picked, so Delete takes them off the timeline, not out of Media.
+-                model.clearMediaPicks()
+-            }
++            importFiles(urls, at: info)
+             return true
+         }
+         guard !pending.isEmpty else { return false }
+@@ -1464,6 +1463,22 @@ final class TimelineCanvas: NSView {
+         return true
+     }
+ 
++    private func importFiles(_ urls: [URL], at info: (video: UUID, audio: UUID, start: Double)) {
++        let model = self.model
++        model.importFiles(urls) { assets in
++            var t = info.start
++            var clips: [Clip] = []
++            for a in assets {
++                let payload = DragPayload.asset(a.id)
++                clips += model.makeClips(payload, at: t, videoTrack: info.video, audioTrack: info.audio)
++                t += model.payloadDuration(payload)
++            }
++            model.insert(clips)
++            // Only the new timeline clips are picked, so Delete takes them off the timeline, not out of Media.
++            model.clearMediaPicks()
++        }
++    }
++
+     // MARK: Drawing
+ 
+     private static let labelAttrs: [NSAttributedString.Key: Any] = [
