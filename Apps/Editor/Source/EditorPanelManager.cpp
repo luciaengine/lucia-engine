@@ -263,8 +263,6 @@ static void PostBuildPanelVersionsAndRequirementsRefresh(EditorPanelManager& man
 void EditorPanelManager::ShowOrActivatePanelAtDefaultPlacement(
     EditorWindowContext* ctx, const std::string& panelId)
 {
-    // These panels intentionally own a dedicated split below Hierarchy. Their
-    // specialized paths still restore the session's last-closed placement first.
     if (panelId == EditorPanelIds::Build)
     {
         ShowOrActivateBuildPanel(ctx);
@@ -424,49 +422,8 @@ void EditorPanelManager::ShowOrActivateBuildPanel(EditorWindowContext* ctx)
     if (!ctx || !ctx->docking)
         return;
 
-    if (ActivateOpenPanel(ctx, EditorPanelIds::Build))
-    {
-        RefreshPanelUI(ctx, EditorPanelIds::Build);
-        PostBuildPanelVersionsAndRequirementsRefresh(*this, *ctx);
-        return;
-    }
-
-    if (m_IsLayoutDirty && m_IsLayoutDirty() &&
-        ctx->docking->RestoreLastClosedTab(EditorPanelIds::Build))
-    {
-        RebuildDockspace(ctx);
-        RefreshPanelUI(ctx, EditorPanelIds::Build);
-        return;
-    }
-
-    // When Build is not in the layout, dock it below Hierarchy (~70% / ~30% split).
-    DockNode* root = ctx->docking->GetRoot();
-    if (root)
-    {
-        std::string hierarchyPath;
-        if (FindPathToLeafContainingPanel(root, "Hierarchy", "", hierarchyPath) &&
-            !hierarchyPath.empty() &&
-            ctx->docking->DockSplitSubtreeByPath(hierarchyPath, DockPosition::Bottom, EditorPanelIds::Build))
-        {
-            ctx->docking->SetSplitRatioByPath(hierarchyPath, 0.70f); // ~70% top (Hierarchy), ~30% bottom (Build)
-            ctx->docking->ActivateTab(EditorPanelIds::Build);
-            RebuildDockspace(ctx);
-            RefreshPanelUI(ctx, EditorPanelIds::Build);
-            PostBuildPanelVersionsAndRequirementsRefresh(*this, *ctx);
-            return;
-        }
-        // Fallback: add to first available leaf
-        DockNode* targetLeaf = FindFirstLeaf(root);
-        if (targetLeaf)
-        {
-            targetLeaf->AddTab(EditorPanelIds::Build);
-            ctx->docking->ActivateTab(EditorPanelIds::Build);
-            RebuildDockspace(ctx);
-            RefreshPanelUI(ctx, EditorPanelIds::Build);
-            PostBuildPanelVersionsAndRequirementsRefresh(*this, *ctx);
-            return;
-        }
-    }
+    ShowOrActivatePanel(ctx, EditorPanelIds::Build);
+    PostBuildPanelVersionsAndRequirementsRefresh(*this, *ctx);
 }
 
 void EditorPanelManager::ShowOrActivateMixerPanel(EditorWindowContext* ctx)
@@ -488,7 +445,7 @@ void EditorPanelManager::ShowOrActivateMixerPanel(EditorWindowContext* ctx)
         return;
     }
 
-    // When Mixer is not in the layout, open it in the same position as Build (below Hierarchy).
+    // Mixer opens in a dedicated split below Hierarchy.
     DockNode* root = ctx->docking->GetRoot();
     if (root)
     {

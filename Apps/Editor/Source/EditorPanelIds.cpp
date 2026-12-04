@@ -11,7 +11,7 @@ const char* DefaultPanelLeafAnchor(std::string_view panelId)
         panelId == Bookmarks)
         return Hierarchy;
 
-    if (panelId == Inspector || panelId == Inspector2 ||
+    if (panelId == Inspector || panelId == Inspector2 || panelId == Build ||
         panelId == UndoHistory || panelId == Log)
         return Inspector;
 

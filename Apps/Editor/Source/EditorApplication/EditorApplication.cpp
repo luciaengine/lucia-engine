@@ -3191,12 +3191,12 @@ bool EditorApplication::Initialize()
                     ip->SetDockTabPanelId(entry.PanelId);
             }
 
-            // Default layout (legacy fallback): matches layout.uxml (Build stays in inventory only;
-            // opening it uses EditorPanelManager::ShowOrActivateBuildPanel → split below Hierarchy).
-            // Root: [ Workspace (left ~80%) | Inspector (right ~20%) ]
+            // Root: [ Workspace (left ~80%) | Inspector and Build (right ~20%) ]
             // Workspace: vertical split [ Top (Hierarchy | SceneView) ~75% / Bottom (Assets…) ~25% ]
             auto root = DockNode::MakeSplit(DockPosition::Left, 0.80f);
             root->Second()->AddTab(EditorPanelIds::Inspector);
+            root->Second()->AddTab(EditorPanelIds::Build);
+            root->Second()->ActivateTab(EditorPanelIds::Build);
             root->First()->SetSplit(DockPosition::Top, 0.75f, DockNode::MakeLeaf(), DockNode::MakeLeaf());
             root->First()->Second()->AddTab(EditorPanelIds::Assets);
             root->First()->Second()->AddTab(EditorPanelIds::Log);
