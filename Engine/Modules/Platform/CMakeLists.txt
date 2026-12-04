@@ -354,6 +354,9 @@ if(BUILD_TESTING)
         target_link_libraries(PlatformToolbarMacTests PRIVATE Engine GTest::gtest GTest::gtest_main "-framework Cocoa")
         ge_set_output_tests(PlatformToolbarMacTests)
         ge_stage_runtime_dependencies(PlatformToolbarMacTests)
+        ge_stage_test_asset(PlatformToolbarMacTests
+            "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/Icons/copy.svg"
+            "PlatformToolbarMacFixtures/copy.svg")
         add_test(NAME PlatformToolbarMacTests COMMAND PlatformToolbarMacTests)
         set_tests_properties(PlatformToolbarMacTests PROPERTIES RUN_SERIAL TRUE)
 
