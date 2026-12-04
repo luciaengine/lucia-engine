@@ -94,6 +94,7 @@ struct VideoPlayer::Impl
     bool   Running  = false;
     bool   Playing  = false;
     bool   Loop     = true;
+    bool   Muted    = false;
     bool   Ended    = false;
     float  Speed    = 1.0f;
     double PositionPts = 0.0;
@@ -596,6 +597,20 @@ bool VideoPlayer::IsPlaying() const
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->Playing;
 }
+
+void VideoPlayer::SetMuted(bool muted)
+{
+    std::lock_guard<std::mutex> guard(m_Impl->Mutex);
+    m_Impl->Muted = muted;
+}
+
+bool VideoPlayer::IsMuted() const
+{
+    std::lock_guard<std::mutex> guard(m_Impl->Mutex);
+    return m_Impl->Muted;
+}
+
+bool VideoPlayer::HasAudio() const { return false; }
 
 void VideoPlayer::SetLoop(bool loop)
 {

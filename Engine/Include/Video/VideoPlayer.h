@@ -41,6 +41,12 @@ public:
     void Stop();   // Stops and rewinds to start
     bool IsPlaying() const;
 
+    /// Sets the audio mute state, including for clips loaded later.
+    void SetMuted(bool muted);
+    bool IsMuted() const;
+    /// Whether the loaded clip has an audio track this backend can play.
+    bool HasAudio() const;
+
     void SetLoop(bool loop);
     bool IsLooping() const;
 

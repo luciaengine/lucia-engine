@@ -54,6 +54,8 @@ public:
         bool previewEnabled = false;
         bool isVideoPreview = false;
         bool videoPlayerLoaded = false;
+        bool videoPlaying = false;
+        bool videoMuted = true;
         bool videoTextureUploaded = false;
         bool videoNeedsBackgroundBind = false;
         int videoTextureWidth = 0;
