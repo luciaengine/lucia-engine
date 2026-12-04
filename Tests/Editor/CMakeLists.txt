@@ -762,6 +762,8 @@ set(EDITOR_TEST_SOURCES
 	# SceneEditorController opens a project's startup scene from its build scenes and settings.
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Projects/ProjectStartupScene.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/BuildSettingsStore.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/BuildExporters/MobileBuildExporter.cpp
+	${CMAKE_SOURCE_DIR}/Tests/EditorSDK/MobileBuildExporterTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Scene/SceneDocumentManager.cpp
 	# SceneDocumentManager's asset resolver reports references it could bind to
 	# neither a record nor a file into the tracker.
@@ -1237,6 +1239,8 @@ set(EDITOR_TEST_SOURCES
     GraphPreviewAtlasPreparationTests.cpp
 )
 # Always create EditorTests when BUILD_TESTING is enabled; no UISystem/UI gating.
+set_property(SOURCE "${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/BuildExporters/MobileBuildExporter.cpp"
+    APPEND PROPERTY COMPILE_DEFINITIONS GE_MOBILE_ENGINE_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
 add_executable(EditorTests ${EDITOR_TEST_SOURCES})
 
 # Find Google Test
