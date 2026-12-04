@@ -19,8 +19,9 @@ namespace
 class MediaWorkspacePlugin final : public IEditorPlugin
 {
   public:
-    MediaWorkspacePlugin(const char* id, const char* title)
+    MediaWorkspacePlugin(const char* id, const char* title, const char* tabIconClass)
         : m_Descriptor{id, title, "0.1.0", true}
+        , m_TabIconClass(tabIconClass)
     {
     }
 
@@ -84,6 +85,7 @@ class MediaWorkspacePlugin final : public IEditorPlugin
         EditorPanelDescriptor panel;
         panel.PanelId = name;
         panel.Title = name;
+        panel.TabIconClass = m_TabIconClass;
         panel.AssetSourceAlias = kAssetSourceAliasEditor;
         panel.LayoutAssetPath = MediaWorkspacePanel::kLayoutAssetPath;
         panel.StyleAssetPath = MediaWorkspacePanel::kStyleAssetPath;
@@ -97,6 +99,7 @@ class MediaWorkspacePlugin final : public IEditorPlugin
     }
 
     Plugins::PluginDescriptor m_Descriptor;
+    const char* m_TabIconClass;
     std::vector<UIElement::WeakRef<MediaWorkspacePanel>> m_Panels;
     std::function<NativePanelHost(UIManager*)> m_NativeHostForPanel;
 };
@@ -105,8 +108,8 @@ class MediaWorkspacePlugin final : public IEditorPlugin
 
 IEditorPlugin& GetMediaWorkspaceEditorPlugin(MediaWorkspaceKind kind)
 {
-    static MediaWorkspacePlugin editroom{"editroom", "Editroom"};
-    static MediaWorkspacePlugin compositor{"compositor", "Compositor"};
+    static MediaWorkspacePlugin editroom{"editroom", "Editroom", "dock-editroom-icon"};
+    static MediaWorkspacePlugin compositor{"compositor", "Compositor", "dock-compositor-icon"};
     switch (kind)
     {
     case MediaWorkspaceKind::Editroom: return editroom;

@@ -382,14 +382,16 @@ StringId IconColorToken(std::string_view path)
     if (stem == "folder_open" || stem == "folder@64px" || stem == "folder" || stem == "book" ||
         stem == "box" || stem == "pointlight" ||
         stem == "directionallight" || stem == "spotlight" || stem == "ambientlight" || stem == "arealight" ||
-        stem == "lockclosed" || stem == "film" || stem == "dockclipeditor" || stem == "timer")
+        stem == "lockclosed" || stem == "film" || stem == "dockclipeditor" || stem == "timer" ||
+        stem == "workspace-editroom")
         return HashStringId("--menu-icon-gold");
     if (stem == "copy" || stem == "paste" || stem == "save" || stem == "scene" ||
         stem == "grid" || stem == "physicssettings" || stem == "cube" || stem == "sphere" ||
         stem == "capsule" || stem == "plane" || stem == "skyenvironment" || stem == "info" || stem == "list" ||
         stem == "arrowup" || stem == "arrowdown" || stem == "arrowmouse" || stem == "settingsversioncontrol" ||
         stem == "dropdown/shape-box" || stem == "sceneicon" || stem == "menulist" || stem == "layout3split" || stem == "computer" ||
-        stem == "desktop" || stem == "hardware-chip" || stem == "stats" || stem == "game-controller" || stem == "tileset")
+        stem == "desktop" || stem == "hardware-chip" || stem == "stats" || stem == "game-controller" ||
+        stem == "tileset" || stem == "workspace-open-pencil")
         return HashStringId("--menu-icon-blue");
     if (stem == "undo" || stem == "redo" || stem == "resetreload" || stem == "draw_curve" ||
         stem == "settings" || stem == "material" || stem == "decal-projector" || stem == "brush" ||
@@ -398,7 +400,7 @@ StringId IconColorToken(std::string_view path)
     if (stem == "eye" || stem == "eye-off" || stem == "camera" || stem == "videocam" ||
         stem == "log" || stem == "music-note-icon@32px" || stem == "settingstags" || stem == "lockopen" ||
         stem == "mixer" || stem == "docklog" || stem == "pulse" || stem == "node" ||
-        stem == "codeicon")
+        stem == "codeicon" || stem == "workspace-compositor")
         return HashStringId("--menu-icon-teal");
     return 0;
 }
