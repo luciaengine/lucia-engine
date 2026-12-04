@@ -117,6 +117,34 @@
     background-image: url("editor:Icons/game-controller.svg");
 }
 
+.settings-tree-pane .platform-windows-row .tree-title {
+    background-image: url("editor:Icons/SettingsWindows.svg");
+}
+
+.settings-tree-pane .platform-mac-row .tree-title {
+    background-image: url("editor:Icons/SettingsMac.svg");
+}
+
+.settings-tree-pane .platform-steam-deck-row .tree-title {
+    background-image: url("editor:Icons/SettingsSteamDeck.svg");
+}
+
+.settings-tree-pane .platform-steam-machine-row .tree-title {
+    background-image: url("editor:Icons/SettingsSteamMachine.svg");
+}
+
+.settings-tree-pane .platform-ios-row .tree-title {
+    background-image: url("editor:Icons/SettingsIOS.svg");
+}
+
+.settings-tree-pane .platform-android-row .tree-title {
+    background-image: url("editor:Icons/SettingsAndroid.svg");
+}
+
+.settings-tree-pane .platform-web-row .tree-title {
+    background-image: url("editor:Icons/SettingsWeb.svg");
+}
+
 .settings-tree-pane .platform-linux-row .tree-title {
     background-image: url("editor:Icons/SettingsLinux.svg");
 }

@@ -112,7 +112,7 @@
           </DockSplit>
 
           <!-- Right side: Inspector and Build -->
-          <DockLeafNode active="Build">
+          <DockLeafNode active="Inspector">
             <DockTabNode panel="Inspector" />
             <DockTabNode panel="Build" />
           </DockLeafNode>
