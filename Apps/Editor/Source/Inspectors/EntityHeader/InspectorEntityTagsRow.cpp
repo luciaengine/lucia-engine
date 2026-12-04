@@ -88,11 +88,9 @@ void InspectorPanel::RefreshEntityTagsRow(bool force)
         return;
     m_PresentedTagNames = std::move(names);
     m_EntityTagList->RemoveAllChildren();
-    if (m_PresentedTagNames.empty())
-        AddEntityTagLabel({}, 0);
-    else
-        for (size_t i = 0; i < m_PresentedTagNames.size(); ++i)
-            AddEntityTagLabel(m_PresentedTagNames[i], i + 1);
+    for (size_t i = 0; i < m_PresentedTagNames.size(); ++i)
+        AddEntityTagLabel(m_PresentedTagNames[i], i + 1);
+    AddEntityTagLabel({}, 0);
 }
 
 void InspectorPanel::AddEntityTagLabel(const std::string& name, size_t ordinal)
@@ -103,7 +101,10 @@ void InspectorPanel::AddEntityTagLabel(const std::string& name, size_t ordinal)
     if (name.empty())
     {
         label->AddClass("inspector-add-tag-pill");
-        label->SetText("Tag");
+        if (m_PresentedTagNames.empty())
+            label->SetText("Tag");
+        else
+            label->AddClass("inspector-add-tag-icon-only");
     }
     else if (GameplayTagStyles::IconsOnly())
         GameplayTagStyles::ApplyIconOnly(*label, name, ordinal);

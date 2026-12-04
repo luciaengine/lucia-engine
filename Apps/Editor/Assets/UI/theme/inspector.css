@@ -355,7 +355,7 @@
 }
 
 .inspector-entity-tag-action {
-	color: var(--inspector-header-text, #B3B3B3);
+	color: var(--ui_color_icon);
 	cursor: pointer;
 }
 
@@ -363,13 +363,29 @@
 	color: var(--ui_color_accent);
 }
 
-.gameplay-tag-pill.inspector-add-tag-pill {
+.inspector-add-tag-pill {
     padding-left: 20px;
     background-image: url("editor:Icons/plus.svg");
     background-position: 6px 50%;
     background-size: 11px 11px;
     background-repeat: no-repeat;
     background-image-tint: var(--inspector-header-text, #B3B3B3);
+}
+
+.inspector-add-tag-icon-only {
+    flex-shrink: 0;
+    width: 22px;
+    height: 18px;
+    padding: 0;
+    background-position: center;
+}
+
+.inspector-add-tag-pill:hover {
+    background-image-tint: var(--ui_color_text);
+}
+
+.inspector-add-tag-pill:focus {
+    background-image-tint: var(--ui_color_accent);
 }
 
 /* Entity icon before the name: same artwork as Hierarchy (see views.css comma selectors).
@@ -3553,7 +3569,7 @@ button.inspector-button.inspector-new-material-button,
     cursor: default;
 }
 
-.gameplay-tag-pill.component-tag-with-icon {
+.component-tag-with-icon {
 	padding-left: 21px;
 	background-repeat: no-repeat;
 	background-position: 4px 50%;
@@ -3564,4 +3580,5 @@ button.inspector-button.inspector-new-material-button,
 
 .inspector-tag-default-icon {
 	background-image: url("editor:Icons/SettingsTags.svg");
+	background-image-tint: var(--ui_color_icon);
 }
