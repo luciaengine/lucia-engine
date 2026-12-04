@@ -43,6 +43,7 @@
 #include <iomanip>
 #include <iterator>
 #include <sstream>
+#include <system_error>
 
 namespace GameEngine {
 
@@ -62,8 +63,8 @@ constexpr int kBuildColumnOutput = 6;
 std::filesystem::path ResolveBuildOutputDirectory(const std::filesystem::path& projectRoot,
                                                   const std::string& platformName)
 {
-    const std::filesystem::path outputPath = Editor::LoadBuildStringSetting(
-        Editor::BuildPlatformPrefKey(platformName, "outputDir"), std::string(Editor::kDefaultBuildFolderName));
+    const auto outputPath = PathFromUtf8(Editor::LoadBuildStringSetting(
+        Editor::BuildPlatformPrefKey(platformName, "outputDir"), std::string(Editor::kDefaultBuildFolderName)));
     return (outputPath.is_absolute() ? outputPath : projectRoot / outputPath) / platformName;
 }
 
@@ -941,7 +942,8 @@ void BuildPanel::RevealBuildOutput(const std::string& platform, std::filesystem:
         path = Editor::BuildExporterRegistry::Get().TryFindForPlatform(platform, exporter) && exporter.OutputDirectory
             ? exporter.OutputDirectory(settings) : settings.outputDirectory;
     }
-    if (!Platform::OpenPath(path))
+    std::error_code error;
+    if (!std::filesystem::is_directory(path, error) || !Platform::OpenPath(path))
     {
         Platform::SetClipboardText(PathToUtf8(path).c_str());
         if (m_StatusLabel)
