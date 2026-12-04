@@ -5,7 +5,7 @@ description: Author hierarchical tags on entities and prefabs, query their colle
 
 Gameplay tags belong to scene objects and can be queried by scripts. Asset tags in the Assets panel label project files for search and organization.
 
-Select an entity to see its tags beneath its name in the Inspector. Click a tag or **+ Tag** to open the searchable dropdown, then select an existing tag to add it. You can also right-click an entity in the Hierarchy and choose **Manage Tags…** to open the dropdown. With several entities selected, a tag appears in the dropdown if it can be added to any of them. Choosing it adds the tag to the selected entities that still need it.
+Select an entity to see its tags beneath its name in the Inspector. Click a tag or **+ Tag** to open the searchable dropdown, then select an existing tag to add it. You can also right-click an entity in the Hierarchy and choose **Manage Tags…** to open the dropdown. With several entities selected, the dropdown offers a tag when at least one selected entity lacks it and every selected entity that lacks it has room. Choosing the tag adds it to those entities.
 
 To remove an exact tag, right-click its Inspector pill and choose **Remove Tag**. The command removes that tag from the selected entities that carry it. Undo and Redo apply to both actions. Right-click the Hierarchy and enable **Hierarchy Options → Show Tags** to show each assigned tag as a pill just before the eye icon. Save the entity as a prefab to give its instances the same tags.
 
