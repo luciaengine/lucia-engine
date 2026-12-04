@@ -3,6 +3,7 @@
 
 #include "Engine/Build/BuildPipeline.h"
 #include "Engine/Build/CancellableShellProcess.h"
+#include "Engine/Build/PlayerSourcePreparation.h"
 #include "Core/Engine.h"
 #include "Logger/Logger.h"
 #include "Core/Application.h"
@@ -554,7 +555,7 @@ bool PackageLinuxIconsToStaging(const BuildSettings& settings, const fs::path& s
     if (kind != IconBundleKind::Linux)
         return true;
 
-    const fs::path linuxIcons = settings.projectRoot / ".Build" / "Player" / "icons" / "Linux" / "hicolor";
+    const fs::path linuxIcons = GetPlayerBuildProjectDirectory(settings.projectRoot, settings.platformName) / "icons" / "Linux" / "hicolor";
     std::error_code ec;
     if (!fs::is_directory(linuxIcons, ec))
         return true;

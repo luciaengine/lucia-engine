@@ -5,7 +5,6 @@
 #include "Engine/Build/GameConfig.h"
 #include "JobSystem/TaskHandle.h"
 
-#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -35,8 +34,9 @@ struct BuildPlatformEntry {
     float Progress = 0.0f;  // 0..1
     bool Completed = false;
     bool BuildRunning = false;
+    bool BuildFailed = false;
+    std::string BuildMessage;
     double BuildElapsedSeconds = 0.0;
-    std::chrono::steady_clock::time_point BuildStartedAt{};
     std::filesystem::path OutputDirectory;
 };
 
@@ -71,6 +71,15 @@ public:
     /** Enable only the requested platform before a programmatic build. */
     bool SetOnlyEnabledPlatform(const std::string& platformName);
 
+    struct PlatformStatus
+    {
+        std::string platform;
+        bool running = true;
+        bool succeeded = false;
+        BuildProgress progress;
+        std::filesystem::path outputDirectory;
+    };
+
     struct StatusSnapshot
     {
         bool running = false;
@@ -78,6 +87,7 @@ public:
         uint64_t generation = 0;
         BuildProgress progress;
         std::filesystem::path outputDirectory;
+        std::vector<PlatformStatus> platforms;
     };
     // A completion receipt for automation; starting a build is not completion.
     StatusSnapshot GetBuildStatus();
@@ -95,12 +105,15 @@ private:
     // Build pipeline integration
     void OnBuildClicked();
     void OnCancelClicked();
-    BuildSettings GatherBuildSettings();
-    void OnBuildProgress(const BuildProgress& progress);
+    struct PlatformBuild;
+    BuildSettings GatherBuildSettings(const std::string& platform);
+    void RunPlatformBuild(PlatformBuild& build);
+    void FinishPlatformBuild(PlatformBuild& build, bool succeeded);
+    bool IsBuilding();
+    bool RefreshBuildRows();
     void ScheduleBuildTimerTick();
     // One timer tick: refresh the running durations and rows, then re-arm while a build runs.
     void RunBuildTimerTick();
-    void UpdateRunningBuildDurations();
     void UpdateBuildButtonState();
     void SaveOutputDirectoryForAllPlatforms(const std::string& value);
     void BrowseOutputDirectory();
@@ -139,20 +152,15 @@ private:
 
     std::function<void()> m_OnOpenBuildSettings;
 
-    // Build pipeline state
-    std::unique_ptr<BuildPipeline> m_Pipeline;
-    // "Game export" (cap 1): the export is a job of it on the job system's blocking
-    // threads (it waits on compilers, dotnet and the disk for minutes, and forks its
-    // own cook work onto the pool). Created by the first build.
+    // Each blocking export job owns its pipeline and output. Workers only publish
+    // progress under m_ProgressMutex. The UI thread owns the jobs and table rows.
     std::unique_ptr<JobSystem::JobChannel> m_ExportChannel;
-    // The latest export job; the destructor and the next build wait on it.
-    JobSystem::TaskHandle m_BuildJob;
-    std::atomic<bool> m_BuildRunning{false};
+    std::vector<std::unique_ptr<PlatformBuild>> m_Builds;
     std::mutex m_ProgressMutex;
-    BuildProgress m_LatestProgress;
-    bool m_BuildSucceeded = false; // protected by m_ProgressMutex
+    std::size_t m_RunningBuilds = 0;
     uint64_t m_BuildGeneration = 0;
-    std::filesystem::path m_BuildOutputDirectory;
+    bool m_Cancelling = false;
+
 };
 
 /** Call when build version is changed in Settings so the Build panel can refresh (only on value change and first load). */

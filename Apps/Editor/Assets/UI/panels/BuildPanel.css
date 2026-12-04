@@ -344,6 +344,10 @@
     background-color: #4CAF50;
 }
 
+.build-panel-enabled-dot.build-panel-build-failed {
+    background-color: var(--ui_color_error_text);
+}
+
 /* The ProgressBar fills the progress column; its look is the control's default. */
 .build-panel-progress {
     width: 100%;

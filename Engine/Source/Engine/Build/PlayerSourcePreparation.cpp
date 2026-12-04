@@ -12,6 +12,11 @@ namespace GameEngine
 
 namespace fs = std::filesystem;
 
+fs::path GetPlayerBuildProjectDirectory(const fs::path& projectRoot, std::string_view platformName)
+{
+    return projectRoot / ".Build" / "Player" / platformName;
+}
+
 std::string ExpandPlayerCMakeTemplate(std::string_view source, const PlayerCMakeTemplateValues& values)
 {
     using Marker = std::pair<std::string_view, std::string_view>;

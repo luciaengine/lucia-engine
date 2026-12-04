@@ -17,6 +17,9 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <mutex>
+#include <optional>
+#include <shared_mutex>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -540,6 +543,9 @@ bool InstallOnSteamDeckAfterBuild(const BuildSettings& settings, BuildPipeline& 
     return true;
 }
 
+// Template readers can export together. The Docker fallback also owns one shared CMake tree.
+std::shared_mutex s_SteamOSTemplateMutex;
+
 // macOS cannot run BuildPipeline's Linux compile phases, so the Deck package is
 // assembled from a cached export template when one exists and built in Docker
 // otherwise.
@@ -567,19 +573,25 @@ bool RunMacHostedLinuxBuild(const BuildSettings& settings, BuildPipeline& pipeli
 
     progress(BuildProgress{BuildProgress::Stage::PreparingProject, 0.05f,
                                   "Looking for SteamOS export template..."});
-    const auto templateDir = FindSteamDeckExportTemplate(settings, hostDistDir, pipeline);
-    if (!templateDir.empty())
-    {
-        const bool ok = ExecuteSteamDeckTemplateExport(settings, hostDistDir, templateDir, pipeline,
-            progress);
-        BuildProgress result{};
-        if (ok)
-            result = BuildProgress{BuildProgress::Stage::Complete, 1.0f, "SteamOS export complete"};
-        else
-            result = BuildProgress{BuildProgress::Stage::Failed, 0.0f, "SteamOS packaging failed; see the build log"};
-        progress(result);
+    const auto findAndExportTemplate = [&settings, &hostDistDir, &pipeline, &progress]() -> std::optional<bool> {
+        const auto templateDir = FindSteamDeckExportTemplate(settings, hostDistDir, pipeline);
+        if (templateDir.empty())
+            return std::nullopt;
+        const bool ok = ExecuteSteamDeckTemplateExport(settings, hostDistDir, templateDir, pipeline, progress);
+        progress(ok ? BuildProgress{BuildProgress::Stage::Complete, 1.0f, "SteamOS export complete"}
+                    : BuildProgress{BuildProgress::Stage::Failed, 0.0f, "SteamOS packaging failed; see the build log"});
         return ok;
+    };
+
+    {
+        const std::shared_lock lock(s_SteamOSTemplateMutex);
+        if (const auto result = findAndExportTemplate())
+            return *result;
     }
+
+    std::unique_lock fallbackLock(s_SteamOSTemplateMutex);
+    if (const auto result = findAndExportTemplate())
+        return *result;
 
     if (pipeline.IsCancelled())
     {
@@ -667,14 +679,14 @@ bool RunMacHostedLinuxBuild(const BuildSettings& settings, BuildPipeline& pipeli
         return false;
     }
 
-    if (!InstallSteamDeckExportTemplateFromBuild(runtimeDistDir / "steamdeck-player"))
+    const auto builtTemplate = runtimeDistDir / "steamdeck-player";
+    if (!InstallSteamDeckExportTemplateFromBuild(builtTemplate))
     {
         progress(BuildProgress{BuildProgress::Stage::Failed, 0.0f, "Failed to cache the built Deck runtime"});
         return false;
     }
-    const bool ok = ExecuteSteamDeckTemplateExport(settings, hostDistDir,
-        SteamDeckSharedTemplateCacheDir(), pipeline,
-        progress);
+    fallbackLock.unlock();
+    const bool ok = ExecuteSteamDeckTemplateExport(settings, hostDistDir, builtTemplate, pipeline, progress);
     BuildProgress result{};
     if (ok)
         result = BuildProgress{BuildProgress::Stage::Complete, 1.0f, "SteamOS export complete"};
