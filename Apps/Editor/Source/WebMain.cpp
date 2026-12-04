@@ -312,22 +312,12 @@ void PrepareEditorStorage(bool forceReplant)
 std::future<void> s_WebKitStorage;
 bool s_UsesWebKit = false;
 bool s_EditorCanSuspend = false;
-bool s_SuspendStartupFutex = false;
 
 class ScopedBrowserWaits
 {
 public:
-    explicit ScopedBrowserWaits(bool initializing)
-    {
-        s_EditorCanSuspend = s_UsesWebKit;
-        s_SuspendStartupFutex = s_UsesWebKit && initializing;
-    }
-
-    ~ScopedBrowserWaits()
-    {
-        s_SuspendStartupFutex = false;
-        s_EditorCanSuspend = false;
-    }
+    ScopedBrowserWaits() { s_EditorCanSuspend = s_UsesWebKit; }
+    ~ScopedBrowserWaits() { s_EditorCanSuspend = false; }
 
     ScopedBrowserWaits(const ScopedBrowserWaits&) = delete;
     ScopedBrowserWaits& operator=(const ScopedBrowserWaits&) = delete;
@@ -350,7 +340,7 @@ extern "C" int __real_emscripten_futex_wait(volatile void* address, uint32_t exp
 
 extern "C" int __wrap_emscripten_futex_wait(volatile void* address, uint32_t expected, double timeout)
 {
-    if (!s_SuspendStartupFutex || !CanSuspendEditorWait() || timeout <= 0 ||
+    if (!CanSuspendEditorWait() || timeout <= 0 ||
         (reinterpret_cast<uintptr_t>(address) & (alignof(uint32_t) - 1)) != 0)
     {
         return __real_emscripten_futex_wait(address, expected, timeout);
@@ -481,9 +471,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE bool GeEditorStoragePrepared()
 
 extern "C" EMSCRIPTEN_KEEPALIVE bool GeTickEditor()
 {
-    // Frame-side storage can suspend at its proxy boundary. GPU resource locks
-    // use the SDK wait so resource allocation does not unwind a recording frame.
-    const ScopedBrowserWaits waits(false);
+    const ScopedBrowserWaits waits;
     return TickFrame();
 }
 
@@ -493,7 +481,7 @@ int main()
 #endif
 {
 #if defined(GE_WEB_MANAGED_EDITOR)
-    const ScopedBrowserWaits waits(true);
+    const ScopedBrowserWaits waits;
 #endif
     // Diagnostic switches first: the query string is this host's environment,
     // and engine subsystems read theirs as they initialize.
