@@ -213,6 +213,7 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
         if (m_EditorContext)
             icon->SetThumbnailProvider(m_EditorContext->Thumbnails);
         icon->SetAcceptedTypes({AssetType::Texture});
+        icon->SetShowNoneInPicker(true);
         icon->SetAssetRegistry(&EngineCore::GetInstance().GetAssetManager().GetRegistry());
         icon->SetTooltip("Choose a texture for the " + name + " icon");
         icon->SetValue(appearance.Icon);

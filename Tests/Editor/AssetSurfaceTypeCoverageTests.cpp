@@ -159,4 +159,29 @@ TEST_F(AssetSurfaceTypeCoverage, AssetSearchReturnsAssetsOfEveryRegisteredType)
     EXPECT_EQ(terrain->TypeKey, AssetTypeToString(AssetType::TerrainHeightmap));
 }
 
+TEST_F(AssetSurfaceTypeCoverage, OptionalNoneResultComesFirstAndCarriesANullGuid)
+{
+    AssetSearchProvider provider(&m_Registry);
+    std::vector<SearchResultItem> results;
+    const auto collect = [&results](std::vector<SearchResultItem> batch, bool)
+    {
+        results = std::move(batch);
+    };
+
+    provider.BeginSearch("", collect);
+    EXPECT_EQ(FindByLabel(results, "None"), nullptr);
+
+    provider.SetIncludeNone(true);
+    provider.BeginSearch("", collect);
+    ASSERT_GT(results.size(), 1u);
+    EXPECT_EQ(results.front().Label, "None");
+    const auto* guid = std::any_cast<GUID>(&results.front().UserData);
+    ASSERT_NE(guid, nullptr);
+    EXPECT_TRUE(guid->IsNull());
+
+    provider.BeginSearch(kProbeQuery, collect);
+    EXPECT_EQ(FindByLabel(results, "None"), nullptr);
+    EXPECT_NE(FindByLabel(results, kMaterialProbeName), nullptr);
+}
+
 } // namespace

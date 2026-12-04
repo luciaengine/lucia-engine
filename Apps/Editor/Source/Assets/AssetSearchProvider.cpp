@@ -208,7 +208,15 @@ void AssetSearchProvider::BeginSearch(const std::string& query, ResultSink sink)
     });
 
     std::vector<SearchResultItem> results;
-    results.reserve(scored.size());
+    const bool includeNone = m_IncludeNone && ContainsIgnoreCase("None", query);
+    results.reserve(scored.size() + (includeNone ? 1u : 0u));
+    if (includeNone)
+    {
+        SearchResultItem none;
+        none.Label = "None";
+        none.UserData = GUID::Null();
+        results.push_back(std::move(none));
+    }
     for (auto& s : scored)
         results.push_back(std::move(s.Item));
 

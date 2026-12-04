@@ -246,6 +246,7 @@ std::unique_ptr<ISearchProvider> AssetField::CreateProvider()
     if (m_MetadataFilter)
         provider->SetMetadataFilter(m_MetadataFilter);
     provider->SetShowFullPath(true);
+    provider->SetIncludeNone(m_ShowNoneInPicker);
     if (m_Thumbnails)
         provider->SetThumbnailProvider(m_Thumbnails);
     return provider;
@@ -259,11 +260,14 @@ void AssetField::OnResultSelected(const SearchResultItem& item)
 
 SearchItemId AssetField::CurrentResultId() const
 {
-    return AssetSearchProvider::ResultIdFor(m_Value);
+    return m_ShowNoneInPicker ? SearchItemId{0} : AssetSearchProvider::ResultIdFor(m_Value);
 }
 
 void AssetField::PositionDialog(SearchDialog& dialog)
 {
+    if (m_ShowNoneInPicker)
+        dialog.SetHighlightsFirstBeforeQuery(false);
+
     // Anchor the panel's right edge to the field's right edge (Inspector fields sit
     // on the window edge, so the panel extends left).
     dialog.SetAnchorPosition(GetLayoutX() + GetLayoutWidth(), GetLayoutY() + GetLayoutHeight(),
