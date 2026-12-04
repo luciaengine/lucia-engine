@@ -1,0 +1,29 @@
+---
+title: Player device model
+description: Detect Steam Deck and Steam Machine at runtime to select device-specific settings.
+---
+
+Use the device model when a game has a preset for a known device. The result comes from desktop Linux firmware data, so it works in Desktop Mode and Gaming Mode. The Steam Deck LCD and OLED both return `SteamDeck`, and the Steam Machine returns `SteamMachine`. Other hardware and unavailable firmware data return `Unknown`. Use the game's regular default preset for that result.
+
+:::::tabs
+::::tab[C++]
+
+```cpp
+#include "Platform/DeviceScriptApi.h"
+
+const auto model = GameEngine::Platform::Script::GetModel();
+const bool useHandheldPreset = model == GameEngine::Platform::DeviceModel::SteamDeck;
+```
+
+::::
+::::tab[C#]
+
+```csharp
+using GameEngine.Scripting;
+
+DeviceModel model = Device.GetModel();
+bool useHandheldPreset = model == DeviceModel.SteamDeck;
+```
+
+::::
+:::::
