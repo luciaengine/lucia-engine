@@ -4,10 +4,13 @@
 #include "Assets/AssetRegistry.h"
 #include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
+#include "Editor/DragDropPayloads.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"
 #include "Types/PathUtils.h"
 #include "UI/Controls/Label.h"
+#include "UI/Interaction/DragDrop/DragDropManager.h"
+#include "UI/UIManager.h"
 
 #include <filesystem>
 #include <utility>
@@ -58,6 +61,7 @@ struct MediaWorkspacePanel::Workspace
     using Pump = void (*)();
     using DocumentReply = void (*)(void*, const char*);
     using DocumentCommand = void (*)(void*, const char*, void*, DocumentReply);
+    using ProjectFileDrop = int32_t (*)(void*, const char*, double, double, int32_t);
 
     void* Image = nullptr;
     void* View = nullptr;
@@ -67,6 +71,7 @@ struct MediaWorkspacePanel::Workspace
     Confirm ConfirmViewClose = nullptr;
     Pump PumpEvents = nullptr;
     DocumentCommand RunDocumentCommand = nullptr;
+    ProjectFileDrop DropProjectFiles = nullptr;
     void* HostedWindow = nullptr;
 
     static void UpdateTexturePreview(const char* path, const uint8_t* rgba, uint32_t width,
@@ -142,6 +147,7 @@ struct MediaWorkspacePanel::Workspace
         ConfirmViewClose = Symbol<Confirm>("LuciaConfirmMediaWorkspaceClose");
         PumpEvents = Symbol<Pump>("LuciaPumpMediaWorkspaceEvents");
         RunDocumentCommand = Symbol<DocumentCommand>("LuciaRunMediaDocumentCommand");
+        DropProjectFiles = Symbol<ProjectFileDrop>("LuciaDropProjectMediaFiles");
         if (CreateView && PlaceView && DestroyView)
             return true;
 
@@ -257,6 +263,54 @@ nlohmann::json MediaWorkspacePanel::RunDocumentCommand(const nlohmann::json& req
     return result;
 }
 
+bool MediaWorkspacePanel::AcceptsPayload(UI::Interaction::PayloadTypeId typeId) const
+{
+    return m_Mounted && m_Workspace && m_Workspace->DropProjectFiles &&
+           typeId == UI::Interaction::GetPayloadTypeId<AssetPathsDragPayload>();
+}
+
+bool MediaWorkspacePanel::HitTestDropTarget(float x, float y, UI::Interaction::DropHit& hit) const
+{
+    if (!ContainsPoint(x, y))
+        return false;
+    hit.Location = UI::Interaction::DropLocation::OnEmptySpace;
+    return true;
+}
+
+UI::Interaction::DropFeedback MediaWorkspacePanel::CanDrop(const UI::Interaction::DropRequest& request) const
+{
+    UI::Interaction::DropFeedback feedback;
+    feedback.Allowed = RouteProjectFileDrop(request, false);
+    return feedback;
+}
+
+void MediaWorkspacePanel::PerformDrop(const UI::Interaction::DropRequest& request)
+{
+    (void)RouteProjectFileDrop(request, true);
+}
+
+bool MediaWorkspacePanel::RouteProjectFileDrop(const UI::Interaction::DropRequest& request, bool commit) const
+{
+    if (!AcceptsPayload(request.payload.TypeId))
+        return false;
+    const auto* payload = request.payload.TryGet<AssetPathsDragPayload>();
+    const auto* owner = GetOwnerManager();
+    const auto* drag = owner ? owner->GetDragDropManager() : nullptr;
+    if (!payload || payload->paths.empty() || !drag)
+        return false;
+
+    const auto x = drag->GetLastHoverMouseX();
+    const auto y = drag->GetLastHoverMouseY();
+    if (!ContainsPoint(x, y))
+        return false;
+    nlohmann::json paths = nlohmann::json::array();
+    for (const auto& path : payload->paths)
+        paths.push_back(PathToUtf8(path));
+    return m_Workspace->DropProjectFiles(m_Workspace->View, paths.dump().c_str(),
+                                          (x - GetLayoutX()) * m_HostScale,
+                                          (y - GetLayoutY()) * m_HostScale, commit ? 1 : 0) != 0;
+}
+
 void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
 {
     if (m_Mounted && IsLayoutBound() && host.Window && !m_LoadAttempted)
@@ -273,6 +327,7 @@ void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
         return;
     }
     const double scale = host.UiScale;
+    m_HostScale = scale;
     m_Workspace->PlaceView(m_Workspace->View, host.Window,
                            bounds->GetLayoutX() * scale, bounds->GetLayoutY() * scale,
                            bounds->GetLayoutWidth() * scale, bounds->GetLayoutHeight() * scale);
