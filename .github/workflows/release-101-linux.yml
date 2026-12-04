@@ -2,6 +2,7 @@ name: Lucia 1.0.1 Linux Release
 on:
   push:
     branches: [release-build/1.0.1]
+    paths: [.github/workflows/release-101-linux.yml]
 permissions:
   contents: read
 env:
@@ -29,7 +30,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           test "$(cat VERSION)" = 1.0.1
           cmake --preset linux-x64-local -B "$RUNNER_TEMP/lucia-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON
-          cmake --build "$RUNNER_TEMP/lucia-build" --target Editor Player TexturePackageCook --parallel 4
+          cmake --build "$RUNNER_TEMP/lucia-build" --target Editor Player --parallel 4
       - name: Package and inspect both applications
         shell: bash
         run: |

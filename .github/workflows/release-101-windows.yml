@@ -2,6 +2,7 @@ name: Lucia 1.0.1 Windows Release
 on:
   push:
     branches: [release-build/1.0.1]
+    paths: [.github/workflows/release-101-windows.yml]
 permissions:
   contents: read
 jobs:
@@ -56,7 +57,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          cmake --build D:/lucia-release --config Release --target Editor Player TexturePackageCook --parallel 4
+          cmake --build D:/lucia-release --config Release --target Editor Player --parallel 4
       - name: Package staged Editor
         shell: pwsh
         run: |
