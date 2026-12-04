@@ -5,13 +5,13 @@ sidebar:
   order: 2
 ---
 
-One rule for the sources a desktop export compiles: the engine owns the default application and keeps it out of the project, and the project owns everything it wrote itself. Windows and macOS exports prepare the default application in `<project>/.Build/Player/Source`. Nothing is created, refreshed, or deleted inside project `Assets`.
+One rule for the sources a desktop export compiles: the engine owns the default application and keeps it out of the project, and the project owns everything it wrote itself. Windows and macOS exports prepare the default application in `<project>/.Build/Player/<platform>/Source`. Nothing is created, refreshed, or deleted inside project `Assets`.
 
 ## Who owns which sources
 
 | Tree | Owner | What export does with it |
 |---|---|---|
-| `<project>/.Build/Player/Source` | Engine | Written and refreshed on every export from the SDK template set. Changed files are rewritten, newly listed companions are added, unchanged files are left alone. |
+| `<project>/.Build/Player/<platform>/Source` | Engine | Written and refreshed on every export from the SDK template set. Changed files are rewritten, newly listed companions are added, unchanged files are left alone. |
 | `<project>/Assets/Source` | Project | Read only. A `main.cpp` or `PlayerApplication.cpp` here selects the application and suppresses the generated default entirely. Other files there join the source list as helpers. |
 | `<project>/Assets` (everything else) | Project | Compiled into the native user module and shipped through native module staging. Never linked into the Player a second time. |
 
