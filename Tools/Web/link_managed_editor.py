@@ -171,7 +171,7 @@ function webKitEditorIsSuspended() {
   return Asyncify.state !== 0 || Asyncify.currData || Asyncify.exportCallStack.length;
 }
 function dispatchWebKitEditorInput(callback) {
-  if (!Asyncify.webKitStack || !webKitEditorIsSuspended()) callback();
+  if (!Asyncify.webKitStack || (!webKitEditorIsSuspended() && !webKitEditorInput.length)) callback();
   else webKitEditorInput.push(callback);
 }
 if (!ENVIRONMENT_IS_PTHREAD && globalThis.navigator?.vendor === 'Apple Computer, Inc.') {
@@ -181,32 +181,38 @@ if (!ENVIRONMENT_IS_PTHREAD && globalThis.navigator?.vendor === 'Apple Computer,
     for (const name of [
       'onKeydown', 'onKeyPress', 'onKeyup', 'onBlur', 'onMousemove',
       'onMouseButtonDown', 'onMouseButtonUp', 'onMouseWheel', 'onMouseenter', 'onMouseleave',
-      'onGamepadConnected', 'onGamepadDisconnected', 'onCanvasResize', 'onDevicePixelRatioChange',
+      'onGamepadConnected', 'onGamepadDisconnected', 'onCanvasResize', 'onDevicePixelRatioChange', 'onDrop',
     ]) {
       const handler = GLFW[name];
       GLFW[name] = function(...args) {
-        if (!webKitEditorIsSuspended()) return handler.apply(this, args);
+        if (!webKitEditorIsSuspended() && !webKitEditorInput.length) return handler.apply(this, args);
         args[0]?.preventDefault?.();
+        if (name === 'onDrop' && args[0]?.dataTransfer) {
+          const data = args[0].dataTransfer;
+          const files = Array.from(data.files);
+          const items = Array.from(data.items, item => {
+            const entry = item.webkitGetAsEntry?.();
+            return { webkitGetAsEntry: () => entry };
+          });
+          args[0] = {dataTransfer: {files, items}, preventDefault() {}};
+        }
         dispatchWebKitEditorInput(() => handler.apply(this, args));
       };
     }
   };
   globalThis.geDeliverWebKitInput = () => {
-    const pending = webKitEditorInput.splice(0);
-    for (const callback of pending) dispatchWebKitEditorInput(callback);
+    if (webKitEditorIsSuspended()) return;
+    for (const callback of webKitEditorInput.splice(0)) callback();
   };
 }
 var getCFunc = ident => {""")
-    source = replace_once(source, """          ((a1, a2, a3) => dynCall_viii(GLFW.active.dropFunc, a1, a2, a3))(GLFW.active.id, filenamesArray.length, filenames);
-          for (var i = 0; i < filenamesArray.length; ++i) {
-            _free(filenamesArray[i]);
-          }
-          _free(filenames);""", """          dispatchWebKitEditorInput(() => {
-            if (GLFW.active?.dropFunc)
-              dynCall_viii(GLFW.active.dropFunc, GLFW.active.id, filenamesArray.length, filenames);
-            for (const filename of filenamesArray) _free(filename);
-            _free(filenames);
-          });""")
+    # FileReader and directory enumeration complete independently of the drop event.
+    source = replace_once(source, "      reader.onloadend = e => {\n        if (reader.readyState != 2)",
+                          "      reader.onloadend = e => dispatchWebKitEditorInput(() => {\n        if (reader.readyState != 2)")
+    source = replace_once(source, "      };\n      reader.readAsArrayBuffer(file);",
+                          "      });\n      reader.readAsArrayBuffer(file);")
+    source = replace_once(source, "      function processEntry(entry) {",
+                          "      function processEntry(entry) {\n        dispatchWebKitEditorInput(() => processDropEntry(entry));\n      }\n      function processDropEntry(entry) {")
     # Keep the audio callback out of the suspended editor's WASM stack.
     processor = "\n    device.scriptNode.onaudioprocess = function(e) {\n"
     return replace_once(source, processor, processor + """      if (Asyncify.webKitStack && webKitEditorIsSuspended()) {
