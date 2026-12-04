@@ -109,6 +109,7 @@ set(UI_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Interaction/FocusQueries.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Interaction/ItemResizeGesture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Interaction/DragDrop/DragDropManager.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/ForegroundOverlayBounds.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Interaction/DragDrop/DragDropOverlay.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Interaction/DragDrop/DragDropGhostRendererRegistry.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Interaction/TooltipOverlay.cpp

@@ -351,7 +351,7 @@ void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
                                   bounds->GetLayoutWidth(), bounds->GetLayoutHeight()};
     std::vector<Mathematics::Rect> foreground;
     if (const auto* manager = GetOwnerManager())
-        CollectForegroundOverlayBounds(manager->GetRootElement(), foreground);
+        UI::CollectForegroundOverlayBounds(manager->GetRootElement(), foreground);
 
     // The host ABI takes packed rectangles in panel-local points.
     std::vector<float> occlusion;

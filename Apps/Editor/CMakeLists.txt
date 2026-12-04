@@ -131,7 +131,6 @@ set(EDITOR_SOURCES
     Source/Assets/Polyhaven/PolyhavenPlaceholderFactory.cpp
     Source/Assets/Polyhaven/PolyhavenService.cpp
     Source/UI/InlineRenameSession.cpp
-    Source/UI/ForegroundOverlayBounds.cpp
     Source/UI/SmartFolder/SmartFolder.cpp
     Source/UI/SmartFolder/SmartFolderController.cpp
     Source/UI/SmartFolder/SmartFolderManager.cpp

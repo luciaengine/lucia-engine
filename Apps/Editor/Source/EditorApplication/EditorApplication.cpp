@@ -8827,7 +8827,7 @@ void EditorApplication::SyncWebViewStacking(EditorWindowContext& ctx)
         (m_ProjectPickerModal && m_ProjectPickerModal->ShouldSuppressNativeWebView()) ||
         (m_SceneEditor && m_SceneEditor->IsAnyModalOpen()) || m_VideoPlayer.IsOpen();
     std::vector<Mathematics::Rect> foreground;
-    Editor::CollectForegroundOverlayBounds(ctx.ui->GetRootElement(), foreground);
+    UI::CollectForegroundOverlayBounds(ctx.ui->GetRootElement(), foreground);
 
     // Native WebViews composite above the GPU. A snapshot lets short-lived editor overlays
     // draw on top while the active page stays alive off-screen.

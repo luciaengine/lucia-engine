@@ -2,7 +2,7 @@
 
 #include "UI/UIElement.h"
 
-namespace GameEngine::Editor
+namespace GameEngine::UI
 {
 void CollectForegroundOverlayBounds(UIElement* element, std::vector<Mathematics::Rect>& bounds)
 {

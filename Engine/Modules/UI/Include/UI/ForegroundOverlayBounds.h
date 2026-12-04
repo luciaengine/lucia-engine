@@ -8,7 +8,7 @@ namespace GameEngine
 {
 class UIElement;
 
-namespace Editor
+namespace UI
 {
 /// Window-space bounds of visible overlays that paint over native panel content.
 void CollectForegroundOverlayBounds(UIElement* element, std::vector<Mathematics::Rect>& bounds);
