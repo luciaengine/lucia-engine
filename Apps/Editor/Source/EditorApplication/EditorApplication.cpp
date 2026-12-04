@@ -195,6 +195,7 @@
 #include "ColorPicker/ColorPickerEditorIntegration.h"
 #include "ColorPicker/ColorPickerPresenter.h"
 #include "UI/EditorIcons.h"
+#include "UI/Controls/TextField.h"
 #include "UI/UIAccentStyleHelper.h"
 #include "UI/EditorUIFontSettings.h"
 #include "UI/UICursorHelper.h"
@@ -2863,6 +2864,7 @@ bool EditorApplication::Initialize()
         // backend, wrapped in the automation interceptor — never CreateNativeContextMenu,
         // which would drop both.
         ContextMenuManipulator::SetMenuFactory([] { return CreateContextMenu(); });
+        TextField::SetClipboardContextMenuIcons(EditorIcons::kCopy, EditorIcons::kPaste);
         ApplyUiRuntimeConfig(main->ui.get());
         Logger::Log::Info("[Startup]   UIManager ctor: {:.1f}ms", MsSince(tUiSub));
         if (main->ui)
@@ -9121,6 +9123,7 @@ void EditorApplication::ShowTabContextMenu(const std::string& panelId, float x, 
         const bool pinned = floatingWindowContext->window && floatingWindowContext->window->IsAlwaysOnTop();
         menu->AddSeparator(0);
         menu->AddItem(0, "Pin on Top", kPinOnTop, pinned ? MenuItemFlag_Checked : MenuItemFlag_None);
+        menu->SetItemIcon(kPinOnTop, "editor:Icons/pin.svg");
     }
 
     menu->SetCommandHandler([this, windowContext, panelId, floatingWindowContext](uint32_t cmd) {

@@ -92,15 +92,23 @@ void RegisterInterfaceSettingsCategory()
     interface_.Fields.push_back(std::move(backend));
 
     SettingsFieldDescriptor icons;
-    icons.Label = "Icon Style";
-    icons.Tooltip = "Choose the current artwork or a colored version for context menu and Window menu icons.";
-    icons.SearchKeywords = "context menu icons color colored appearance";
-    icons.PrefKey = kIconStyleKey;
-    SettingsFieldDescriptor::DropdownField styles;
-    styles.Options = {kCurrentIcons, kColoredIcons};
-    styles.DefaultValue = kCurrentIcons;
-    styles.Get = [] { return std::string(GetColoredContextMenuIcons() ? kColoredIcons : kCurrentIcons); };
-    styles.Set = [](const std::string& value) { SetColoredContextMenuIcons(value == kColoredIcons); };
+    icons.Label = "Colored Icons";
+    icons.Tooltip = "Use color accents for monochrome context menu and Window menu icons.";
+    icons.SearchKeywords = "icon style context menu icons color colored appearance";
+    SettingsFieldDescriptor::ToggleField styles;
+    styles.DefaultValue = false;
+    styles.Get = [] { return GetColoredContextMenuIcons(); };
+    styles.Set = [](bool enabled) {
+        if (GetColoredContextMenuIcons() == enabled)
+            return;
+        auto prefs = OpenEditorPreferences();
+        if (prefs.Load())
+        {
+            prefs.SetString(kIconStyleKey, enabled ? kColoredIcons : kCurrentIcons);
+            prefs.Save();
+        }
+        SetColoredContextMenuIcons(enabled);
+    };
     icons.Control = std::move(styles);
     interface_.Fields.push_back(std::move(icons));
 

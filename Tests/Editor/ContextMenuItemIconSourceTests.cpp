@@ -84,7 +84,7 @@ TEST(ContextMenuItemIconSource, AnAliasPathNamesItsSource)
     EXPECT_EQ(source.Value, "Icons/menulist.svg");
 }
 
-TEST(ContextMenuItemIconSource, ColoredStyleUsesTheThemeForSubmenusAndPackageActions)
+TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesAuthoredColors)
 {
     UIManager manager{nullptr};
     manager.SetRoot(std::make_unique<UIElement>());
@@ -109,9 +109,17 @@ TEST(ContextMenuItemIconSource, ColoredStyleUsesTheThemeForSubmenusAndPackageAct
         const auto folder = menu.AddSubMenu(0, "Folder");
         menu.SetSubMenuIcon(folder, "editor:Icons/folder_open.svg");
         menu.AddItem(0, "Delete", 7);
-        menu.SetItemIcon(7, "package:Icons/trash.svg");
+        menu.SetItemIcon(7, "editor:Icons/trash.svg");
         menu.AddItem(0, "Unavailable", 8, MenuItemFlag_Disabled);
         menu.SetItemIcon(8, "editor:Icons/copy.svg");
+        menu.AddItem(0, "Point", 9);
+        menu.SetItemIcon(9, "editor:Icons/PointLight.svg");
+        menu.AddItem(0, "Ambient", 10);
+        menu.SetItemIcon(10, "editor:Icons/AmbientLight.svg");
+        menu.AddItem(0, "Terrain", 11);
+        menu.SetItemIcon(11, "editor:Icons/terrain.svg");
+        menu.AddItem(0, "Package Action", 12);
+        menu.SetItemIcon(12, "package:Icons/trash.svg");
         menu.Show(FakeWindow(), 10, 10);
         const auto* rows = FindFirstWithClass(*manager.GetRootElement(), "context-menu-rows");
         EXPECT_NE(rows, nullptr);
@@ -125,7 +133,8 @@ TEST(ContextMenuItemIconSource, ColoredStyleUsesTheThemeForSubmenusAndPackageAct
                 tints.push_back(icon->Style().Get(Style::BackgroundTint));
         }
         const std::vector<std::optional<uint32_t>> expected{
-            colored ? gold : std::nullopt, colored ? coral : std::nullopt, std::nullopt};
+            colored ? gold : std::nullopt, colored ? coral : std::nullopt, std::nullopt,
+            colored ? gold : std::nullopt, colored ? gold : std::nullopt, std::nullopt, std::nullopt};
         EXPECT_EQ(tints, expected);
     }
     UIContextMenu::Unregister(FakeWindow());
