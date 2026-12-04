@@ -44,6 +44,16 @@ python3 Tools/Benchmarks/Scenes/prepare_rockfield_lod.py fixed-rockfield rockfie
 
 Run the Release Player with each config and the same benchmark plan. Compare ground-level and overhead views. Keep resolution and anti-aliasing constant, and capture both views at each setting to inspect the detail trade-off.
 
+### Rockfield depth prepass comparison
+
+Pass `--no-prepass` to apply the Rockfield render graph to the default `game.config`. The two +1 LOD runs use the same lit materials, lights, and geometry. `game-with-prepass.config` uses the stock graph and provides the matched control.
+
+```bash title="Prepare the lit Rockfield prepass comparison"
+python3 Tools/Benchmarks/Scenes/prepare_rockfield_lod.py fixed-rockfield rockfield-prepass --no-prepass
+```
+
+This option requires the stock ForwardPlus graph. Rockfield uses a sun and sky. Other scenes can use current-frame prepass depth for effects and visibility before opaque rendering.
+
 ## What one run measures
 
 `Player --benchmark <plan> --benchmark-output <raw>` runs one scene. Each benchmark needs an active root camera with a Transform. After the startup scene is ready, the Player applies each pose immediately before rendering and stops the run if a frame fails to submit.

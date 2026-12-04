@@ -9,6 +9,9 @@ import tempfile
 from pathlib import Path
 
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+FORWARD_PLUS = Path("RenderPipelines/ForwardPlus.rendergraph")
+ROCKFIELD_PIPELINE = FORWARD_PLUS.with_name("RockfieldNoPrepass.rendergraph")
 ROCK_COUNT = 100_000
 FIXED_BIAS = "LODGroup.Bias = 16"
 DETAIL_BIAS = "LODGroup.Bias = 1"
@@ -38,7 +41,19 @@ def rockfield_detail_scene(source):
     )
 
 
-def prepare(source, output):
+def rockfield_no_prepass(config, assets):
+    """Use the stock graph with its camera prepass disabled."""
+    if config.get("renderPipeline") not in (None, "", FORWARD_PLUS.as_posix()) or (assets / FORWARD_PLUS).exists():
+        raise ValueError("--no-prepass requires the stock ForwardPlus render graph")
+    pipeline = json.loads((REPO_ROOT / "Engine/Assets" / FORWARD_PLUS).read_text(encoding="utf-8"))
+    nodes = [node for node in pipeline["passes"] if node["type"] == "DepthPrepass"]
+    if len(nodes) != 1 or not nodes[0].get("enabled", True):
+        raise ValueError("Expected one enabled camera depth prepass in the stock graph")
+    nodes[0]["enabled"] = False
+    return pipeline
+
+
+def prepare(source, output, *, no_prepass=False):
     source, output = source.resolve(), output.resolve()
     if output.exists() or source in output.parents:
         raise ValueError("Choose a new output directory outside the source project")
@@ -53,6 +68,11 @@ def prepare(source, output):
     fixed_config = "game-fixed-lod0.config"
     if (assets / detail_path).exists() or (source / fixed_config).exists():
         raise ValueError("The source project already contains a comparison output")
+    pipeline = None
+    if no_prepass:
+        if (assets / ROCKFIELD_PIPELINE).exists() or (source / "game-with-prepass.config").exists():
+            raise ValueError("The source project already contains a prepass comparison output")
+        pipeline = rockfield_no_prepass(config, assets)
     contents = scene_file.read_text(encoding="utf-8")
     detail_scene = rockfield_detail_scene(contents)
 
@@ -63,6 +83,12 @@ def prepare(source, output):
         (prepared / "Assets" / detail_path).write_text(detail_scene, encoding="utf-8")
         (prepared / "game.config").rename(prepared / fixed_config)
         config["startupScene"] = detail_path.as_posix()
+        if pipeline is not None:
+            graph_file = prepared / "Assets" / ROCKFIELD_PIPELINE
+            graph_file.parent.mkdir(parents=True, exist_ok=True)
+            graph_file.write_text(json.dumps(pipeline, indent=2) + "\n", encoding="utf-8")
+            (prepared / "game-with-prepass.config").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+            config["renderPipeline"] = ROCKFIELD_PIPELINE.as_posix()
         (prepared / "game.config").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
         prepared.rename(output)
 
@@ -71,9 +97,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Fixed-LOD0 Rockfield project with its assets")
     parser.add_argument("output", type=Path, help="New project directory")
+    parser.add_argument("--no-prepass", action="store_true", help="Disable the camera prepass in the Rockfield copy")
     args = parser.parse_args()
     try:
-        prepare(args.source, args.output)
+        prepare(args.source, args.output, no_prepass=args.no_prepass)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"{error}\n")
 
