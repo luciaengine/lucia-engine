@@ -10,6 +10,7 @@
 #include "UI/Controls/AxisModel.h"  // StringId, SortDirection, TrackDef
 #include "UI/Interaction/Selection.h"
 #include "UI/UiCoalescedPost.h"
+#include "Events/Event.h"
 #include "MissingAssetTracker.h"
 #include "VersionControl/EditorVersionControlService.h"
 
@@ -217,6 +218,7 @@ private:
     // fires on the provider's status thread and only calls m_VcsRefresh.Request.
     UI::UiCoalescedPost m_VcsRefresh;
     EditorVersionControlService::Subscription m_VcsSubscription;
+    EventSubscription m_ColoredIconsSubscription;
 
     // Missing-asset refresh subscription. Re-runs RefreshViews when the
     // tracker rescans, so phantom rows appear/disappear without a reopen.
