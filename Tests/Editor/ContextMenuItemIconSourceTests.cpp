@@ -129,7 +129,7 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
         {"Shader Graph", "editor:Icons/node.svg", violet},
         {"Animation", "editor:Icons/film.svg", violet},
         {"Navigation Grid", "editor:Icons/grid.svg", blue},
-        {"Empty Entity", "editor:Icons/EmptyEntity.svg", blue},
+        {"Empty Entity", "editor:Icons/EmptyEntity.svg", std::nullopt},
         {"Shape", "editor:Icons/Cube.svg", blue},
         {"Camera", "editor:Icons/videocam.svg", teal},
         {"Manage Tags", "editor:Icons/SettingsTags.svg", teal},

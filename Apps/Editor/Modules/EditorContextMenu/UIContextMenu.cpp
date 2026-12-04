@@ -350,7 +350,7 @@ StringId IconColorToken(std::string_view path)
         stem == "lockclosed")
         return HashStringId("--menu-icon-gold");
     if (stem == "copy" || stem == "paste" || stem == "save" || stem == "scene" ||
-        stem == "emptyentity" || stem == "cube" || stem == "sphere" || stem == "capsule" || stem == "plane" ||
+        stem == "cube" || stem == "sphere" || stem == "capsule" || stem == "plane" ||
         stem == "grid" || stem == "skyenvironment" || stem == "info" || stem == "list" ||
         stem == "arrowup" || stem == "arrowdown" || stem == "arrowmouse" || stem == "settingsversioncontrol")
         return HashStringId("--menu-icon-blue");
