@@ -354,7 +354,7 @@ diff --git a/Editroom/App/LuciaWorkspace.swift b/Editroom/App/LuciaWorkspace.swi
 index df58838..79df648 100644
 --- a/Editroom/App/LuciaWorkspace.swift
 +++ b/Editroom/App/LuciaWorkspace.swift
-@@ -8,41 +8,78 @@ public typealias LuciaTexturePreview = @convention(c) (
+@@ -8,41 +8,82 @@ public typealias LuciaTexturePreview = @convention(c) (
  
  @MainActor
  private struct HostedEditroom: View {
@@ -376,12 +376,16 @@ index df58838..79df648 100644
 -                Button("Save", action: model.save)
 -                Button("Import Media…", action: model.showImportPanel)
 +            HStack(spacing: 8) {
-+                Menu("File") { commands.file }
-+                Menu("Edit") { commands.edit }
-+                Menu("Clip") { commands.clip }
-+                Menu("Mark") { commands.mark }
-+                Menu("View") { commands.view }
-+                Menu("Tabs") { commands.tabs }
++                Group {
++                    Menu("File") { commands.file }
++                    Menu("Edit") { commands.edit }
++                    Menu("Clip") { commands.clip }
++                    Menu("Mark") { commands.mark }
++                    Menu("View") { commands.view }
++                    Menu("Tabs") { commands.tabs }
++                }
++                .menuStyle(.borderlessButton)
++                .fixedSize(horizontal: true, vertical: false)
                  Spacer()
 -                Button("Export…") { model.showExport = true }
 +                ExportProgressPill(queue: model.exports)
