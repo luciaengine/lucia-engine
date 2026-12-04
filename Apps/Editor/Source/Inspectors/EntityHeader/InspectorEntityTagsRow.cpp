@@ -89,25 +89,30 @@ void InspectorPanel::RefreshEntityTagsRow(bool force)
     m_PresentedTagNames = std::move(names);
     m_EntityTagList->RemoveAllChildren();
     if (m_PresentedTagNames.empty())
-        AddEntityTagLabel({});
+        AddEntityTagLabel({}, 0);
     else
-        for (const auto& name : m_PresentedTagNames)
-            AddEntityTagLabel(name);
+        for (size_t i = 0; i < m_PresentedTagNames.size(); ++i)
+            AddEntityTagLabel(m_PresentedTagNames[i], i + 1);
 }
 
-void InspectorPanel::AddEntityTagLabel(const std::string& name)
+void InspectorPanel::AddEntityTagLabel(const std::string& name, size_t ordinal)
 {
     auto label = std::make_unique<Label>();
     label->AddClass("gameplay-tag-pill");
     label->AddClass("inspector-entity-tag-action");
-    if (auto appearance = GameplayTagStyles::Find(name))
-        appearance->Apply(*label, false);
-    if (!name.empty() && !label->HasClass("component-tag-with-icon"))
+    if (!name.empty() && GameplayTagStyles::IconsOnly())
+        GameplayTagStyles::ApplyIconOnly(*label, name, ordinal);
+    else
     {
-        label->AddClass("component-tag-with-icon");
-        label->AddClass("inspector-tag-default-icon");
+        if (auto appearance = GameplayTagStyles::Find(name))
+            appearance->Apply(*label, false);
+        if (!name.empty() && !label->HasClass("component-tag-with-icon"))
+        {
+            label->AddClass("component-tag-with-icon");
+            label->AddClass("inspector-tag-default-icon");
+        }
+        label->SetText(name.empty() ? "+ Tag" : name);
     }
-    label->SetText(name.empty() ? "+ Tag" : name);
     label->SetTooltip(name.empty() ? "Add a gameplay tag to this object" : "Gameplay tag: " + name);
     auto anchor = UIElement::MakeWeakRef(label.get());
     auto resolve = [this, anchor, id = m_World->GetWorldId(), epoch = m_World->GetEntityHandleEpoch()]() -> ECS::World* {

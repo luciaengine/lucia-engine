@@ -365,7 +365,7 @@ private:
     void SyncInspectorHistoryButtonState();
     // Appends the header row's end from its layout: the override badge, hidden, and the history arrows.
     // On the entity-name header it then sets the name's override mark, so the badge exists before any mark.
-    void AddEntityTagLabel(const std::string& name);
+    void AddEntityTagLabel(const std::string& name, size_t ordinal);
     void MountEntityTagsRow(UIElement& parent);
     void RefreshEntityTagsRow(bool force = false);
     void MountHeaderTrailingSlot(UIElement& headerContainer);

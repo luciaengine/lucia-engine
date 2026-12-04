@@ -9,6 +9,7 @@
 
 namespace GameEngine
 {
+class Label;
 class UIElement;
 
 struct GameplayTagAppearance
@@ -26,6 +27,9 @@ namespace GameplayTagStyles
 {
 const std::map<std::string, GameplayTagAppearance>& All();
 uint64_t Revision();
+bool IconsOnly();
+bool SaveIconsOnly(bool enabled);
+void ApplyIconOnly(Label& pill, const std::string& name, size_t ordinal);
 std::optional<GameplayTagAppearance> Find(const std::string& name);
 /// A transient color override for the editor surfaces that display this tag.
 void PreviewColor(const std::string& name, std::optional<uint32_t> color);
