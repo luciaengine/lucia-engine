@@ -24,6 +24,7 @@ class UIElement;
 class ExportRequirementsSection;
 class ScrollView;
 class Label;
+class ProgressBar;
 class Button;
 class TextField;
 
@@ -33,7 +34,6 @@ struct BuildPlatformEntry {
     bool Enabled = false;
     float Progress = 0.0f;  // 0..1
     bool Completed = false;
-    bool BuildRunning = false;
     bool BuildFailed = false;
     std::string BuildMessage;
     double BuildElapsedSeconds = 0.0;
@@ -117,8 +117,15 @@ private:
     void UpdateBuildButtonState();
     void SaveOutputDirectoryForAllPlatforms(const std::string& value);
     void BrowseOutputDirectory();
-    void RevealBuildOutput(const std::string& platform, std::filesystem::path path);
+    void RevealBuildOutput(const BuildPlatformEntry& platform);
     void ShowEnabledPlatformRequirements();
+
+    struct RowIndicators
+    {
+        ProgressBar* Progress = nullptr;
+        UIElement* Completed = nullptr;
+        Label* Time = nullptr;
+    };
 
     UIElement* m_MainContainer = nullptr;
     ExportRequirementsSection* m_RequirementsSection = nullptr;
@@ -133,6 +140,7 @@ private:
     std::vector<UIElement*> m_HeaderSortIcons;
 
     std::vector<BuildPlatformEntry> m_Platforms;
+    std::vector<RowIndicators> m_RowIndicators;
     std::vector<float> m_ColumnWidths;
     std::vector<int> m_ColumnOrder;
 
