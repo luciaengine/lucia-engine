@@ -239,9 +239,13 @@
     max-height: 28px;
 }
 
-/* Tags settings: fixed-size name field and icon-only delete button (toolbar style) */
-.settings-tag-row {
+/* Shared row sizing for asset and component tags. */
+.settings-row.settings-tag-row {
     min-height: 32px;
+}
+
+.settings-tag-row .trash-icon {
+    flex-shrink: 0;
 }
 
 /* Colour setting swatch; the background is the setting's colour, set per swatch. */
@@ -283,11 +287,11 @@
     font-style: normal;
 }
 
-.settings-row-refusal.component-tag-add-status {
+.settings-row-refusal.settings-tag-add-status {
     margin-left: calc(20px + var(--ui_spacing_md));
 }
 
-.component-tag-add-status.component-tag-added {
+.settings-tag-add-status.component-tag-added {
     color: var(--ui_color_text_dim);
 }
 
@@ -1301,13 +1305,23 @@ button.trash-icon,
 }
 
 .component-tag-name {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 4px 12px;
+    color: var(--ui_color_text);
     cursor: text;
-    padding: 4px 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .settings-row-label.component-tag-name-column {
     --settings-label-width: 55%;
     --settings-label-wide-limit: 55%;
+    flex: 0 0 var(--settings-label-width);
+    width: var(--settings-label-width);
+    max-width: var(--settings-label-width);
     padding: 0;
     justify-content: center;
 }
