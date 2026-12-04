@@ -1145,6 +1145,9 @@ void WebGpuCommandList::EndRenderPass()
     m_RenderPass = nullptr;
     m_AppliedRenderPipeline = PipelineHandle{};
     m_PassDepthReadOnly = false;
+    // A cached viewport belongs to the attachment size of the pass that used it.
+    // Later passes start with their attachment-sized default, unless set explicitly.
+    m_HasViewport = false;
 }
 
 // The engine's viewport is a framebuffer pixel rect in one orientation: clip
