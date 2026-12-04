@@ -2161,6 +2161,10 @@ bool EditorApplication::Initialize()
             });
     }
 
+    m_EditorContext->OpenSettingsCategory = [this](SettingsCategory category) {
+        if (m_PanelManager && !m_Windows.empty())
+            m_PanelManager->ShowOrActivateSettingsPanelToCategory(m_Windows.front().get(), category);
+    };
     m_EditorContext->OnSceneDirty = [this]() { if (m_SceneEditor) m_SceneEditor->MarkSceneDirty(); };
     m_EditorContext->AssetsPanelFolder = [this]()
     {
@@ -4079,9 +4083,8 @@ bool EditorApplication::Initialize()
                     if (assetsPanel && editorCtx)
                     {
                         assetsPanel->SetContext(editorCtx);
-                        assetsPanel->SetOnOpenSettingsToTags([this, main]() {
-                            if (main && m_PanelManager)
-                                m_PanelManager->ShowOrActivateSettingsPanelToCategory(main, SettingsCategory::Tags);
+                        assetsPanel->SetOnOpenSettingsToTags([editorCtx]() {
+                            editorCtx->OpenSettingsCategory(SettingsCategory::Tags);
                         });
                         // Assets folder tree row height (separate from Hierarchy).
                         {

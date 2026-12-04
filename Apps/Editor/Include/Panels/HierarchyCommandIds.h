@@ -43,6 +43,7 @@ inline constexpr std::uint32_t kCmdShowSortingLayer = 0x4177;
 inline constexpr std::uint32_t kCmdShowSceneViewEye = 0x4178;
 inline constexpr std::uint32_t kCmdShowTags = 0x4179;
 inline constexpr std::uint32_t kCmdManageTags = 0x417A;
+inline constexpr std::uint32_t kCmdAddTag = 0x417B;
 inline constexpr std::uint32_t kCmdShowMeshLocation = 0x4180;
 inline constexpr std::uint32_t kCmdAddToBookmarks = 0x4190;
 inline constexpr std::uint32_t kCmdLoadRecentSceneBase = 0x41A0;

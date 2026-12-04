@@ -8,6 +8,7 @@ namespace GameEngine {
 
 class AssetManager;
 class EditorApplication;
+enum class SettingsCategory : uint64_t;
 class FileWatchingService;
 class IThumbnailProvider; // to be defined by ThumbnailService later
 class EditorVersionControlService;
@@ -45,6 +46,8 @@ struct EditorContext {
     /// and lets future multi-world editing change a single field instead of
     /// every consumer.
     ECS::World*           World = nullptr;
+    /// Opens the Settings panel on the requested category.
+    std::function<void(SettingsCategory)> OpenSettingsCategory;
     std::function<void()> OnSceneDirty; // optional (mark scene dirty from drop handlers)
     std::function<bool()> IsSceneView2D; // optional (true if the active scene view is in 2D mode)
     // Optional: the absolute folder the Assets panel lists; empty when no Assets panel lists a folder.
