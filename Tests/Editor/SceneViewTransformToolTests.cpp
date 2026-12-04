@@ -160,6 +160,59 @@ TEST_F(SceneViewTransformToolTests, UniversalModeSeparatesMoveRotateAndScaleTarg
     }
 }
 
+TEST_F(SceneViewTransformToolTests, UniversalPlaneDragKeepsItsNormalPositionWhenGridSnapping)
+{
+    using GameEngine::Editor::SceneTools::SceneToolContext;
+    using GameEngine::Editor::SceneTools::TransformAxisSpace;
+
+    auto& world = *GetWorld();
+    const std::array<Vector3, 3> axes = {Vector3{1, 0, 0}, Vector3{0, 1, 0}, Vector3{0, 0, 1}};
+    for (size_t plane = 0; plane < axes.size(); ++plane)
+    {
+        SCOPED_TRACE(plane);
+        const auto& axisA = axes[plane];
+        const auto& axisB = axes[(plane + 1) % axes.size()];
+        const auto& normal = axes[(plane + 2) % axes.size()];
+        const Vector3 pivot = normal * 0.13f;
+        Entity entity = world.Create();
+        entity.Set(Transform::FromTRS(WorldPosition::FromVector3(pivot), Quaternion(1, 0, 0, 0), Vector3(1, 1, 1)));
+        world.ProcessCommands();
+        TransformHierarchySystem hierarchy;
+        hierarchy.Update(world, 0);
+
+        TransformTool tool(world);
+        tool.SetTargetEntity(entity.GetHandle());
+        tool.SetPivot(pivot);
+        tool.SetAxisSpace(TransformAxisSpace::World);
+        tool.SetConstantScreenSize(false);
+        tool.SetMode(TransformMode::Universal);
+        tool.SetGridSnap(true, 0.1f);
+
+        SceneToolContext context;
+        context.SetActiveTool(&tool);
+        ScenePointerEvent event{};
+        event.button = PointerButton::Left;
+        event.ray.direction = (axisA * 0.35f + axisB * 0.30f + normal).Normalize();
+        event.ray.origin = pivot + (axisA + axisB) * 0.18f - event.ray.direction * 10.0f;
+        event.phase = PointerPhase::Down;
+        context.HandlePointerEvent(event);
+        event.phase = PointerPhase::Move;
+        event.ray.origin = event.ray.origin + axisA * 0.23f + axisB * 0.12f;
+        event.viewX += 50.0f;
+        context.HandlePointerEvent(event);
+        event.phase = PointerPhase::Up;
+        context.HandlePointerEvent(event);
+
+        const auto* local = world.GetComponent<Transform>(entity.GetHandle());
+        ASSERT_NE(local, nullptr);
+        const Vector3 position = local->GetPosition() - WorldPosition{};
+        EXPECT_NEAR(Vector3::Dot(position, axisA), 0.20f, kPosEpsilon);
+        EXPECT_NEAR(Vector3::Dot(position, axisB), 0.10f, kPosEpsilon);
+        EXPECT_NEAR(Vector3::Dot(position, normal), 0.13f, kPosEpsilon);
+        EXPECT_NEAR((local->GetScale() - Vector3(1, 1, 1)).Length(), 0.0f, kPosEpsilon);
+    }
+}
+
 TEST_F(SceneViewTransformToolTests, DraggingDecalFaceResizesTheFootprintAroundItsCenter)
 {
     auto& world = *GetWorld();

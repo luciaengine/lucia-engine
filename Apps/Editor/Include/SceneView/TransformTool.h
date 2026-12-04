@@ -429,6 +429,8 @@ class TransformTool : public ISceneTool
     friend class TransformTranslateGizmo;
     friend class TransformRotateGizmo;
     friend class TransformScaleGizmo;
+    void ApplyTranslationDeltaWithSnapPlane(const Mathematics::Vector3& deltaWorld,
+                                            const Mathematics::Vector3& snapPlaneNormal);
     float AxisHandleReach(float length, const Mathematics::Vector3& direction,
                           const Mathematics::Vector3* cameraPosition) const;
 

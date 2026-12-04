@@ -1128,7 +1128,10 @@ bool TransformTranslateGizmo::HandlePointerEvent(const ScenePointerEvent& event,
                 return true;
             }
 
-            m_Owner->ApplyTranslationDelta(deltaWorld);
+            if (m_Owner->GetMode() == TransformMode::Universal)
+                m_Owner->ApplyTranslationDeltaWithSnapPlane(deltaWorld, m_PlaneNormal);
+            else
+                m_Owner->ApplyTranslationDelta(deltaWorld);
             return true;
         }
 
@@ -3325,6 +3328,11 @@ void TransformTool::EnsureTransformDragBaselines(GameEngine::ECS::World* world)
 
 void TransformTool::ApplyTranslationDelta(const Vector3& deltaWorld)
 {
+    ApplyTranslationDeltaWithSnapPlane(deltaWorld, Vector3{});
+}
+
+void TransformTool::ApplyTranslationDeltaWithSnapPlane(const Vector3& deltaWorld, const Vector3& snapPlaneNormal)
+{
     GE_CPU_PROFILE_SCOPE("TransformTool.ApplyTranslationDelta");
 
     if (HasExternalPointTarget())
@@ -3379,6 +3387,14 @@ void TransformTool::ApplyTranslationDelta(const Vector3& deltaWorld)
             newWorldPos.x = std::round(newWorldPos.x / m_SnapSize) * m_SnapSize;
             newWorldPos.y = std::round(newWorldPos.y / m_SnapSize) * m_SnapSize;
             newWorldPos.z = std::round(newWorldPos.z / m_SnapSize) * m_SnapSize;
+
+            if (snapPlaneNormal.LengthSquared() > 0.0f)
+            {
+                // Keep the snapped displacement in the plane through the drag start.
+                const Vector3 snappedDelta = newWorldPos - primaryBase->worldPos;
+                const Vector3 normalDelta = snapPlaneNormal * Vector3::Dot(snappedDelta, snapPlaneNormal);
+                newWorldPos = primaryBase->worldPos + (snappedDelta - normalDelta);
+            }
         }
 
     const bool trace = IsFrameTraceEnabled();
