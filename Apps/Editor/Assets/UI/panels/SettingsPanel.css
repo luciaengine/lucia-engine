@@ -278,6 +278,8 @@
 }
 
 .settings-tag-name-field .field-placeholder {
+    --ui_field_placeholder_left: 12px;
+    --ui_field_placeholder_right: 12px;
     font-style: normal;
 }
 
