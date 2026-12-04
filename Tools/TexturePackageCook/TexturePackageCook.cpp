@@ -18,9 +18,10 @@ int main(int argc, char** argv)
     }
     try {
         const auto root = fs::canonical(argv[1]);
+        JobSystem::WorkStealingThreadPool pool{16};
         AssetManifest manifest;
         const auto collect = [&](const fs::path& mount, const std::string& alias) {
-            AssetDatabase::AssetStore_TextJsonl store;
+            AssetDatabase::AssetStore_TextJsonl store{&pool};
             std::string error;
             const auto manifestPath = mount / "Assets/.assetmanifest";
             if (!fs::is_regular_file(manifestPath))
@@ -50,13 +51,12 @@ int main(int argc, char** argv)
         // No mounted source registry: staged artifacts are still reused and
         // validated by the shared cooker; no external authoring cache is touched.
         AssetRegistry registry;
-        JobSystem::WorkStealingThreadPool pool{16};
         auto gate = std::make_shared<AssetDecodeGate>(16, 0, nullptr);
         TextureCookWorkers workers{pool, std::move(gate)};
         TexturePackageCookStats stats;
         std::string error;
         if (!StagePackagedTextureCooks(root, manifest, registry,
-                &workers, {}, stats, error)) {
+                &workers, &pool, {}, stats, error)) {
             std::cerr << error << '\n';
             return 1;
         }
