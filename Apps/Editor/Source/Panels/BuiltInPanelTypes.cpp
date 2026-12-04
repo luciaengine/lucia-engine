@@ -48,6 +48,8 @@ namespace
 
 using PanelFactory = std::unique_ptr<UIElement> (*)();
 
+constexpr const char* kOpenPencilTabIconClass = "dock-open-pencil-icon";
+
 struct BuiltInPanelType
 {
     const char* TypeKey;
@@ -64,7 +66,9 @@ std::unique_ptr<UIElement> MakeOpenPencilPanel()
 {
     if (!Platform::IsWebViewAvailable())
         return nullptr;
-    return std::make_unique<WebPanel>("OpenPencil Online", "https://cloud.openpencil.dev/");
+    auto panel = std::make_unique<WebPanel>("OpenPencil Online", "https://cloud.openpencil.dev/");
+    panel->SetTabIcon(kOpenPencilTabIconClass);
+    return panel;
 }
 
 std::unique_ptr<UIElement> MakeLocalOpenPencilPanel()
@@ -73,7 +77,9 @@ std::unique_ptr<UIElement> MakeLocalOpenPencilPanel()
     std::error_code error;
     if (!std::filesystem::is_regular_file(host / "index.html", error) || !Platform::IsWebViewAvailable())
         return nullptr;
-    return std::make_unique<WebPanel>("OpenPencil", "", host);
+    auto panel = std::make_unique<WebPanel>("OpenPencil", "", host);
+    panel->SetTabIcon(kOpenPencilTabIconClass);
+    return panel;
 }
 
 std::unique_ptr<UIElement> MakeMaterialGraphPanel()

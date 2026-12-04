@@ -51,6 +51,18 @@
 	background-image: url("editor:Icons/computer.svg");
 }
 
+.dock-editroom-icon {
+	background-image: url("editor:Icons/workspace-editroom.svg");
+}
+
+.dock-compositor-icon {
+	background-image: url("editor:Icons/workspace-compositor.svg");
+}
+
+.dock-open-pencil-icon {
+	background-image: url("editor:Icons/workspace-open-pencil.svg");
+}
+
 .dock-log-icon {
 	background-image: url("editor:Icons/DockLog.svg");
 }
