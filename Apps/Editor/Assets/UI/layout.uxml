@@ -77,11 +77,11 @@
 
       <!-- Default docking tree (describes *placement* using panel ids from the inventory) -->
       <DockLayout id="default">
-        <!-- Root: [ Workspace (left ~80%) | Inspector (right ~20%) ] -->
+        <!-- Root: [ Workspace (left ~80%) | Inspector and Build (right ~20%) ] -->
         <DockSplit dir="Left" ratio="0.80">
           <!-- Left workspace: vertical split [ Top ~75% / Bottom ~25% ] -->
           <DockSplit dir="Top" ratio="0.75">
-            <!-- Top: [ Hierarchy (left ~25%) | SceneView (right) ]; Build opens from toolbar below Hierarchy -->
+            <!-- Top: [ Hierarchy (left ~25%) | SceneView (right) ] -->
             <DockSplit dir="Left" ratio="0.25">
               <DockLeafNode>
                 <DockTabNode panel="Hierarchy" />
@@ -111,9 +111,10 @@
             </DockSplit>
           </DockSplit>
 
-          <!-- Right side: Inspector -->
-          <DockLeafNode>
+          <!-- Right side: Inspector and Build -->
+          <DockLeafNode active="Build">
             <DockTabNode panel="Inspector" />
+            <DockTabNode panel="Build" />
           </DockLeafNode>
         </DockSplit>
       </DockLayout>
