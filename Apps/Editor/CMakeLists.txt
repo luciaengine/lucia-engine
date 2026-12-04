@@ -1252,7 +1252,17 @@ if(EMSCRIPTEN)
 		return()
 	endif()
 
-	set(GE_WEB_SHELL ${CMAKE_SOURCE_DIR}/Tools/Web/shell.html)
+	set(_ge_web_shell_template "${CMAKE_SOURCE_DIR}/Tools/Web/shell.html")
+	set(_ge_web_loading_logo "${CMAKE_SOURCE_DIR}/Tools/Web/lucia-editor-logo.webp")
+	set(GE_WEB_SHELL "${CMAKE_CURRENT_BINARY_DIR}/WebEditorShell.html")
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_ge_web_shell_template}")
+	file(READ "${_ge_web_shell_template}" _ge_web_shell_html)
+	string(REGEX REPLACE "<svg[^>]*>[^~]*</svg>"
+		"<img src=\"lucia-editor-logo.webp\" alt=\"Lucia Engine\" width=\"72\" height=\"72\">"
+		_ge_web_shell_html "${_ge_web_shell_html}")
+	string(REPLACE "<title>GameEngine wasm</title>" "<title>Lucia Engine</title>"
+		_ge_web_shell_html "${_ge_web_shell_html}")
+	file(CONFIGURE OUTPUT "${GE_WEB_SHELL}" CONTENT "${_ge_web_shell_html}" @ONLY)
 	# main.cpp is a desktop host (SEH crash dumps, per-process log file, the
 	# GameEngine.Native ABI handshake, device-loss relaunch args); WebMain.cpp
 	# drives the same EditorApplication from the browser's rAF instead.
@@ -1310,7 +1320,11 @@ if(EMSCRIPTEN)
 	set_target_properties(WebEditor PROPERTIES
 		SUFFIX ".html"
 		UNITY_BUILD OFF
-		LINK_DEPENDS ${GE_WEB_SHELL})
+		LINK_DEPENDS "${GE_WEB_SHELL};${_ge_web_loading_logo}")
+	add_custom_command(TARGET WebEditor POST_BUILD
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_ge_web_loading_logo}"
+			"$<TARGET_FILE_DIR:WebEditor>/lucia-editor-logo.webp"
+		VERBATIM)
 	if(GE_WASM_SINGLE_THREAD)
 		set(_ge_webeditor_env "SHELL:-s ENVIRONMENT=web")
 	else()
