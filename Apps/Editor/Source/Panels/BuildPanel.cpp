@@ -999,17 +999,16 @@ void BuildPanel::RevealBuildOutput(const BuildPlatformEntry& platform)
         return;
 
     Platform::SetClipboardText(PathToUtf8(path).c_str());
-    for (auto parent = path.parent_path(); parent.has_relative_path(); parent = parent.parent_path())
+    for (auto parent = path.parent_path(); !parent.empty(); parent = parent.parent_path())
     {
-        if (!std::filesystem::is_directory(parent, error))
-            continue;
-        if (Platform::OpenPath(parent))
+        if (std::filesystem::is_directory(parent, error) && Platform::OpenPath(parent))
         {
             if (m_StatusLabel)
                 m_StatusLabel->SetText("Opened the nearest folder. Build output path copied.");
             return;
         }
-        break;
+        if (parent == parent.root_path())
+            break;
     }
     if (m_StatusLabel)
         m_StatusLabel->SetText("Build output path copied");
@@ -1442,7 +1441,7 @@ bool BuildPanel::RefreshBuildRows()
             row->BuildMessage = platform.progress.statusMessage;
             row->Completed = platform.succeeded;
             row->BuildFailed = !platform.running && !platform.succeeded && !platform.progress.cancelled;
-            row->OutputDirectory = platform.outputDirectory;
+            row->OutputDirectory = platform.running ? platform.outputDirectory : std::filesystem::path{};
             row->BuildElapsedSeconds = build->started == std::chrono::steady_clock::time_point{}
                 ? 0.0 : std::chrono::duration<double>((platform.running ? now : build->finished) - build->started).count();
         }
