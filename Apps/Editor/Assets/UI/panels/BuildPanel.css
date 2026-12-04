@@ -277,13 +277,10 @@
     color: rgba(255, 255, 255, 0.7);
 }
 
-.build-panel-row.build-panel-row-enabled {
-    color: var(--ui_color_text_bright);
+.build-panel-row-enabled {
+    color: var(--ui_color_text);
 }
 
-.build-panel-row-selected .build-panel-col-platform {
-    font-weight: bold;
-}
 .build-panel-col-platform > *,
 .build-panel-col-version > *,
 .build-panel-col-time > * {

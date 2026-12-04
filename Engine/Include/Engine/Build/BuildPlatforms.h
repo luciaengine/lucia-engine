@@ -35,6 +35,9 @@ struct BuildPlatformInfo
 /// build path and its settings page both recognise it by name.
 inline constexpr std::string_view kWebBuildPlatformName = "Web";
 
+/// Stored name of the Steam Machine target. It uses the SteamOS x64 runtime.
+inline constexpr std::string_view kSteamMachineBuildPlatformName = "SteamMachine";
+
 /// Every build target, in presentation order.
 ///
 /// The single list: the Build panel, the settings tree and the debug/MCP

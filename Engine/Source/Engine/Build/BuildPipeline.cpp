@@ -1,4 +1,5 @@
 #include "Engine/Build/BuildPipeline.h"
+
 #include "ForestStandExport.h"
 #include "Core/ApplicationPaths.h"
 #include "Engine/Build/AppIconGenerator.h"
@@ -517,7 +518,7 @@ bool BuildPipeline::ExecuteImpl(const BuildSettings& settings)
             ReportProgress(BuildProgress::Stage::Failed, 0.0f, "Unsafe template output directory");
             return false;
         }
-        if ((settings.platformName != "Steam" && settings.platformName != "Linux") ||
+        if (!BuildHostCompilesTarget(BuildHost::Linux, settings.platformName) ||
             !IsLinuxX64Elf(settings.prebuiltPlayerDirectory / "Player"))
         {
             m_Progress.errors.push_back("A Linux runtime template requires a Linux/Steam target and an x64 ELF Player");

@@ -20,6 +20,7 @@ void SaveBuildBoolSetting(const std::string& prefKey, bool value);
 
 // Pref keys the Build page, the Build panel and the exporters share.
 inline constexpr const char* kBuildGameNamePrefKey = "build.gameName";
+inline constexpr const char* kDefaultBuildGameName = "Game";
 inline constexpr const char* kGlobalBuildIconPrefKey = "build.globalIcon";
 
 std::string BuildPlatformPrefKey(const std::string& platformName, const std::string& leaf);
