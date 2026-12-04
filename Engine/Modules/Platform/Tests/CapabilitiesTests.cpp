@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "Platform/Capabilities.h"
+#include "Platform/DeviceScriptApi.h"
 #include "Platform/Thread.h"
 
 using namespace GameEngine;
@@ -32,3 +33,11 @@ TEST(PlatformCapabilities, DesktopBlockingThreadBudgetIs64)
 {
     EXPECT_EQ(Platform::BlockingThreadBudget(), 64u);
 }
+
+
+#if !defined(__linux__) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+TEST(PlatformCapabilities, DeviceModelIsUnknownWithoutLinuxFirmwareData)
+{
+    EXPECT_EQ(Platform::Script::GetModel(), Platform::DeviceModel::Unknown);
+}
+#endif

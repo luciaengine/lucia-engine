@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "name": "Device",
+  "hash": "0x72be2d78cd40f813",
+  "constants": [],
+  "enums": [
+    {
+      "id": "Device.DeviceModel",
+      "name": "DeviceModel",
+      "cpp": "GameEngine::Platform::DeviceModel",
+      "header": "Platform/DeviceScriptApi.h",
+      "line": 10,
+      "doc": "The hardware model of the device running the Player.",
+      "underlying": "Int32",
+      "values": [
+        {
+          "name": "Unknown",
+          "value": 0
+        },
+        {
+          "name": "SteamDeck",
+          "value": 1
+        },
+        {
+          "name": "SteamMachine",
+          "value": 2
+        }
+      ]
+    }
+  ],
+  "events": [],
+  "functions": [
+    {
+      "id": "Device.GetModel",
+      "name": "GetModel",
+      "cpp": "GameEngine::Platform::Script::GetModel",
+      "header": "Platform/DeviceScriptApi.h",
+      "line": 23,
+      "doc": "Returns the hardware model from desktop Linux firmware data. Returns Unknown when the model cannot be identified.",
+      "thread": "any",
+      "returns": {
+        "kind": "Enum",
+        "type": "Device.DeviceModel"
+      },
+      "params": []
+    }
+  ],
+  "handles": [],
+  "records": []
+}

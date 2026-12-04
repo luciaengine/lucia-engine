@@ -4,6 +4,7 @@ project(Platform VERSION 1.0.0 LANGUAGES CXX)
 
 set(PLATFORM_SOURCES
 	Source/Capabilities.cpp
+	Source/DeviceModel.cpp
 	Source/Thread.cpp
 )
 
