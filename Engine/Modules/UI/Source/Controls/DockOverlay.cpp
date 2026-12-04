@@ -10,6 +10,19 @@ bool DockOverlay::s_DebugZonesEnabled = false;
 void DockOverlay::SetDebugZonesEnabled(bool enabled) { s_DebugZonesEnabled = enabled; }
 bool DockOverlay::IsDebugZonesEnabled() { return s_DebugZonesEnabled; }
 
+void DockOverlay::AppendForegroundOverlayBounds(std::vector<Mathematics::Rect>& bounds) const
+{
+    // The zones use the parent dockspace's local coordinates.
+    const auto* space = GetParent() ? GetParent() : this;
+    const auto rect = space->GetWindowRect();
+    if (rect.IsEmpty() || space->GetLayoutWidth() <= 0.0f || space->GetLayoutHeight() <= 0.0f)
+        return;
+    const float scaleX = rect.Width / space->GetLayoutWidth();
+    const float scaleY = rect.Height / space->GetLayoutHeight();
+    for (const auto& zone : GetZones())
+        bounds.push_back({rect.X + zone.X * scaleX, rect.Y + zone.Y * scaleY, zone.W * scaleX, zone.H * scaleY});
+}
+
 void DockOverlay::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
                                        const ResolvedStyle& /*style*/,
                                        float x, float y, float /*w*/, float /*h*/) {

@@ -10,7 +10,16 @@ class UIElement;
 
 namespace UI
 {
+/// Supplies the painted areas of an overlay whose layout box includes transparent space.
+class IForegroundOverlayBounds
+{
+public:
+    virtual ~IForegroundOverlayBounds() = default;
+    virtual void AppendForegroundOverlayBounds(std::vector<Mathematics::Rect>& bounds) const = 0;
+};
+
 /// Window-space bounds of visible overlays that paint over native panel content.
-void CollectForegroundOverlayBounds(UIElement* element, std::vector<Mathematics::Rect>& bounds);
+void CollectForegroundOverlayBounds(UIElement* root, const UIElement& nativeHost,
+                                    std::vector<Mathematics::Rect>& bounds);
 }
 }

@@ -3,6 +3,7 @@
 #include <vector>
 #include <cstdint>
 #include "UI/UIElement.h"
+#include "UI/ForegroundOverlayBounds.h"
 #include "UI/ThemeAccent.h"
 #include "UI/UIPrimitive.h"
 #include "UI/ResolvedStyle.h"
@@ -13,8 +14,10 @@
 namespace GameEngine {
 
 // Debug-only overlay for visualizing docking zones and previews.
-class DockOverlay : public UIElement {
+class DockOverlay : public UIElement, public UI::IForegroundOverlayBounds {
 public:
+    void AppendForegroundOverlayBounds(std::vector<Mathematics::Rect>& bounds) const override;
+
     static void SetDebugZonesEnabled(bool enabled);
     static bool IsDebugZonesEnabled();
 private:

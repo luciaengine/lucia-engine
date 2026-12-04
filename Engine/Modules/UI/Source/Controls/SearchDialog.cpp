@@ -247,6 +247,14 @@ SearchDialog::~SearchDialog()
 {
 }
 
+void SearchDialog::AppendForegroundOverlayBounds(std::vector<Mathematics::Rect>& bounds) const
+{
+    const bool dimmed = m_Backdrop && (m_Backdrop->GetResolvedStyle().Visual.BackgroundColor & 0xFF000000u) != 0;
+    const auto* painted = dimmed ? m_Backdrop : m_Panel;
+    if (painted)
+        bounds.push_back(painted->GetWindowRect());
+}
+
 SearchDialog::SearchDialog()
     : SearchDialog(Presentation::Standard)
 {

@@ -2,7 +2,6 @@
 
 #include "UI/Controls/DockPanel.h"
 
-#include "Mathematics/Rect.h"
 #include "Platform/WebView.h"
 #include "Rendering/Core/Device.h"
 #include "UI/UIManagerRef.h"
@@ -64,7 +63,7 @@ class WebPanel : public DockPanel
     // When the panel is not the active dock tab, move the web views off-screen instead of
     // hiding them, so pages stay alive and audio keeps playing in the background.
     void SetWebViewOffScreen(bool offScreen, bool editorOverlayOpen);
-    bool OverlapsWebView(const Mathematics::Rect& rect) const;
+    bool OverlapsEditorForeground() const;
 
     /// The installed app owns the current pointer drag.
     bool HasBundledAppDragFramePriority();

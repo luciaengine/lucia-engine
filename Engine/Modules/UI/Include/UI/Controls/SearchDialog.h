@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "UI/UIElement.h"
+#include "UI/ForegroundOverlayBounds.h"
 #include "UI/Controls/ChangeTrackingProvider.h"
 #include "UI/Interaction/DismissablePopup.h"
 
@@ -121,9 +122,11 @@ enum class SearchDialogHorizontalAnchor : std::uint8_t
 ///   dialog->SetOnResult([](const SearchResultItem& item) { ... });
 ///   root->AddChild(std::move(dialog));
 ///   dialog->Show();
-class SearchDialog : public UIElement, public DismissablePopup
+class SearchDialog : public UIElement, public DismissablePopup, public UI::IForegroundOverlayBounds
 {
 public:
+    void AppendForegroundOverlayBounds(std::vector<Mathematics::Rect>& bounds) const override;
+
     enum class Presentation : std::uint8_t
     {
         Standard,

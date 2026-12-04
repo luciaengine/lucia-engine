@@ -6,6 +6,7 @@ find_package(GTest REQUIRED)
 # New lightweight unit tests for our UI docking data model
 add_executable(UIDockingModelTests
     DockingModelUnitTests.cpp
+    ForegroundOverlayBoundsTests.cpp
 )
 
 # Engine ONLY — UI / AssetCore / AssetRuntime / GameEngineRendering are OBJECT

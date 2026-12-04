@@ -11,6 +11,7 @@
 #include "Core/Engine.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Utils/TextureUploadHelpers.h"
+#include "UI/ForegroundOverlayBounds.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/Assets/UILayoutAsset.h"
 #include "UI/Assets/UIStyleAsset.h"
@@ -901,9 +902,18 @@ void WebPanel::UpdateNavigationControls()
     m_ShownNavigation = navigation;
 }
 
-bool WebPanel::OverlapsWebView(const Mathematics::Rect& rect) const
+bool WebPanel::OverlapsEditorForeground() const
 {
-    return m_WebViewContainer && m_WebViewContainer->GetWindowRect().Overlaps(rect);
+    const auto* manager = GetOwnerManager();
+    if (!manager || !m_WebViewContainer)
+        return false;
+
+    std::vector<Mathematics::Rect> foreground;
+    UI::CollectForegroundOverlayBounds(manager->GetRootElement(), *m_WebViewContainer, foreground);
+    const auto container = m_WebViewContainer->GetWindowRect();
+    return std::ranges::any_of(foreground, [&container](const Mathematics::Rect& rect) {
+        return rect.Overlaps(container);
+    });
 }
 
 void WebPanel::SetWebViewOffScreen(bool offScreen, bool editorOverlayOpen)
