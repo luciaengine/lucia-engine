@@ -12,6 +12,7 @@
 #include "Components/Hierarchy.h"
 #include "Editor/Hierarchy/HierarchyLayerControls.h"
 #include "InspectorRegistry.h"
+#include "Input/KeyCodes.h"
 #include "Panels/HierarchyCommandIds.h"
 #include "ECS/World.h"
 #include "ECS/ECSTemplates.h"
@@ -29,7 +30,10 @@
 #include "UI/Controls/CollapsibleInfoCard.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/IntField.h"
+#include "UI/Controls/SearchDialog.h"
+#include "UI/Controls/TextField.h"
 #include "UI/UIElement.h"
+#include "UI/UIManager.h"
 #include "UI/StyleProperties.h"
 #include "UndoRedo/UndoRedoService.h"
 
@@ -70,6 +74,93 @@ protected:
         return entity;
     }
 };
+
+TEST_F(RenderSortingEditorTests, EmptyTagPickerCreatesAProjectTagAndAssignsItWithUndo)
+{
+    auto& engine = EngineCore::GetInstance();
+    const auto previousProject = engine.GetWorkspaceRoot();
+    engine.SetWorkspaceRoot(ProjectRoot);
+    const auto entity = Mesh();
+
+    UIManager manager(nullptr);
+    manager.SetRoot(std::make_unique<UIElement>());
+    auto* root = manager.GetRootElement();
+    auto anchor = std::make_unique<UIElement>();
+    auto* source = anchor.get();
+    root->AddChild(std::move(anchor));
+
+    const auto open = [this, source, root, entity] {
+        OpenHierarchyTagPicker(*source, World, {entity}, &Undo, nullptr, [this] { return &World; });
+        return dynamic_cast<SearchDialog*>(root->GetChildren().back().get());
+    };
+    const auto field = [&manager, root] {
+        return dynamic_cast<TextField*>(root->FindById(HashStringId(manager.GetFocusedElementId())));
+    };
+    const auto submit = [&manager](SearchDialog& popup) {
+        manager.DrainDeferredActionsOnce();
+        UIEvent enter{};
+        enter.Id = kEventKeyDown;
+        enter.Key = Input::kKeyCode_Enter;
+        enter.Target = &popup;
+        enter.CurrentTarget = &popup;
+        popup.OnEvent(enter);
+        manager.DrainDeferredActionsOnce();
+    };
+
+    auto* popup = open();
+    ASSERT_NE(popup, nullptr);
+    auto* input = field();
+    ASSERT_NE(input, nullptr);
+
+    ASSERT_TRUE(input->OnChar('.'));
+    submit(*popup);
+    ASSERT_EQ(root->GetChildren().size(), 2u);
+    ASSERT_TRUE(popup->IsOpen());
+    EXPECT_FALSE(World.HasComponent<Components::GameplayTags>(entity));
+    input->SetValue("");
+
+    const std::string name = "State.Ready";
+    const auto typeName = [&name](TextField& input) {
+        for (const unsigned char character : name)
+            EXPECT_TRUE(input.OnChar(character));
+    };
+    typeName(*input);
+    ASSERT_TRUE(GameplayTagStyles::Save("State.Idle", {.Color = {}, .Icon = {}, .IsDefined = true}));
+    submit(*popup);
+    ASSERT_EQ(root->GetChildren().size(), 1u);
+    EXPECT_FALSE(World.HasComponent<Components::GameplayTags>(entity));
+    EXPECT_FALSE(GameplayTagStyles::All().contains(name));
+    ASSERT_TRUE(GameplayTagStyles::ChangeName("State.Idle", {}));
+
+    popup = open();
+    ASSERT_NE(popup, nullptr);
+    ASSERT_NE(field(), nullptr);
+    typeName(*field());
+    const auto settingsPath = OpenProjectSettings(ProjectRoot).GetFilePath();
+    std::ofstream(settingsPath) << "{ malformed settings";
+    submit(*popup);
+    ASSERT_EQ(root->GetChildren().size(), 1u);
+    EXPECT_FALSE(World.HasComponent<Components::GameplayTags>(entity));
+    EXPECT_FALSE(GameplayTagStyles::All().contains(name));
+    ASSERT_TRUE(std::filesystem::remove(settingsPath));
+
+    popup = open();
+    ASSERT_NE(popup, nullptr);
+    ASSERT_NE(field(), nullptr);
+    typeName(*field());
+    submit(*popup);
+
+    ASSERT_EQ(root->GetChildren().size(), 1u);
+    const auto* tags = World.GetComponent<Components::GameplayTags>(entity);
+    ASSERT_NE(tags, nullptr);
+    EXPECT_TRUE(tags->Contains(name, true));
+    ASSERT_TRUE(GameplayTagStyles::All().contains(name));
+    EXPECT_TRUE(GameplayTagStyles::All().at(name).IsDefined);
+    Undo.Undo();
+    EXPECT_FALSE(World.HasComponent<Components::GameplayTags>(entity));
+    EXPECT_TRUE(GameplayTagStyles::All().contains(name));
+    engine.SetWorkspaceRoot(previousProject);
+}
 
 TEST_F(RenderSortingEditorTests, TagAppearancePersistsByProjectAndResetPreservesAssetTags)
 {

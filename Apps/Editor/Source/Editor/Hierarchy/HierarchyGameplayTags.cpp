@@ -1,8 +1,11 @@
 #include "Editor/Hierarchy/HierarchyGameplayTags.h"
 
+#include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "EditorChangeNotifications.h"
 #include "Gameplay/GameplayTagMessages.h"
+#include "Logger/Logger.h"
+#include "Types/StringUtils.h"
 #include "UI/Controls/SearchDialog.h"
 #include "UI/UIManager.h"
 #include "UI/GameplayTagAppearance.h"
@@ -44,6 +47,31 @@ bool CanAdd(const std::vector<GameplayTags>& selection, std::string_view name)
     return changes;
 }
 
+bool TrySaveFirstTag(ECS::World& world, const std::vector<ECS::EntityHandle>& entities,
+                     const std::filesystem::path& project, const std::string& name)
+{
+    if (project != EngineCore::GetInstance().GetWorkspaceRoot())
+        return false;
+    const auto selected = ReadSelection(world, entities);
+    if (selected.empty() || !CanAdd(selected, name))
+        return false;
+
+    const auto& styles = GameplayTagStyles::All();
+    const auto& names = GameplayTagMessages::ForWorld(world).Registry().Names();
+    if (styles.contains(name) || names.Find(HashStringId(name)))
+        return true;
+    if (!styles.empty() || !names.Empty())
+    {
+        Logger::Log::Warning("The tag list changed. Reopen the tag picker.");
+        return false;
+    }
+    if (project.empty() || GameplayTagStyles::Save(name, {.Color = {}, .Icon = {}, .IsDefined = true}))
+        return true;
+
+    Logger::Log::Warning("Could not save component tag {} in project settings", name);
+    return false;
+}
+
 class GameplayTagSearch final : public ISearchProvider
 {
   public:
@@ -57,13 +85,34 @@ class GameplayTagSearch final : public ISearchProvider
         m_Names.erase(std::unique(m_Names.begin(), m_Names.end()), m_Names.end());
     }
 
-    std::string GetPlaceholderText() const override { return "Find a tag to add"; }
+    bool IsCreatingFirstTag() const { return m_Names.empty(); }
+
+    std::string GetPlaceholderText() const override
+    {
+        return IsCreatingFirstTag() ? "Name a tag" : "Find a tag to add";
+    }
+
+    std::string FormatResultSummary(std::span<const SearchResultItem> results) const override
+    {
+        if (!IsCreatingFirstTag())
+            return ISearchProvider::FormatResultSummary(results);
+        return m_EnteredName ? "Enter a valid dotted tag name." : "Type a name to create the first tag.";
+    }
     void CancelSearch() override {}
 
     void BeginSearch(const std::string& query, ResultSink sink) override
     {
         const auto icon = SearchIcon::FromClass("icon-gameplay-tag-picker");
         std::vector<SearchResultItem> items;
+        if (IsCreatingFirstTag())
+        {
+            const auto name = TrimWhitespace(query);
+            m_EnteredName = !name.empty();
+            if (m_EnteredName && CanAdd(m_Current, name))
+                items.push_back({HashStringId(name), "Create " + name, {}, {}, icon, name});
+            sink(std::move(items), true);
+            return;
+        }
         for (const auto& name : m_Names)
         {
             if (name.find(query) == name.npos || !CanAdd(m_Current, name))
@@ -75,7 +124,7 @@ class GameplayTagSearch final : public ISearchProvider
                 if (tagIcon.ImagePath.empty() && appearance->Color)
                     tagIcon.SwatchArgb = *appearance->Color;
             }
-            items.push_back({HashStringId(name), name, {}, {}, std::move(tagIcon)});
+            items.push_back({HashStringId(name), name, {}, {}, std::move(tagIcon), name});
         }
         sink(std::move(items), true);
     }
@@ -83,6 +132,7 @@ class GameplayTagSearch final : public ISearchProvider
   private:
     std::vector<GameplayTags> m_Current;
     std::vector<std::string> m_Names;
+    bool m_EnteredName = false;
 };
 
 bool StorageRequired(ECS::World& world, ECS::EntityHandle entity)
@@ -210,21 +260,27 @@ void OpenHierarchyTagPicker(UIElement& source, ECS::World& world, std::vector<EC
 
     auto& registry = GameplayTagMessages::ForWorld(world).Registry();
     auto provider = std::make_shared<GameplayTagSearch>(registry, std::move(selection));
+    const bool createTag = provider->IsCreatingFirstTag();
     auto choose = [worldId = world.GetWorldId(), epoch = world.GetEntityHandleEpoch(),
-                   entities = std::move(entities), undo, notifications, panelWorld = std::move(panelWorld)](const std::string& name) {
+                   project = EngineCore::GetInstance().GetWorkspaceRoot(), entities = std::move(entities),
+                   undo, notifications, panelWorld = std::move(panelWorld), createTag](const std::string& name) {
         auto* current = ECS::World::FindLiveWorld(worldId);
-        if (current && current == panelWorld() && current->GetEntityHandleEpoch() == epoch)
-            ApplyHierarchyTagEdit(*current, entities, undo, notifications, name, false);
+        if (!current || current != panelWorld() || current->GetEntityHandleEpoch() != epoch)
+            return;
+        if (createTag && !TrySaveFirstTag(*current, entities, project, name))
+            return;
+        ApplyHierarchyTagEdit(*current, entities, undo, notifications, name, false);
     };
     auto dialog = std::make_unique<SearchDialog>(SearchDialog::Presentation::Dropdown);
     auto* picker = dialog.get();
     picker->AddClass("gameplay-tag-picker");
     picker->SetPanelWidth(kTagPickerWidth);
     picker->SetMaxListHeight(kTagPickerListHeight);
-    picker->SetHighlightsFirstBeforeQuery(false);
+    picker->SetHighlightsFirstBeforeQuery(createTag);
     picker->SetProvider(provider.get());
     picker->SetOnResult([root, picker, provider, anchor = UIElement::MakeWeakRef(&source), choose](const SearchResultItem& item) {
-        root->PostSafeAction([root, picker, anchor, choose, name = item.Label] {
+        const auto& tagName = std::any_cast<const std::string&>(item.UserData);
+        root->PostSafeAction([root, picker, anchor, choose, name = tagName] {
             root->RemoveChild(picker);
             if (anchor.Get())
                 choose(name);
