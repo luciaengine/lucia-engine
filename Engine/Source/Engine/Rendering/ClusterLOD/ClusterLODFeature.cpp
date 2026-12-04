@@ -1037,7 +1037,7 @@ struct ClusterLODFeature::State
             WorldGeneration = world.GetEntityHandleEpoch();
         }
         // The parts of a split instance count their own triangles. An evicted member draws nothing.
-        if (Splits.Find(entity) || IsHlodEvicted(world, entity))
+        if (Splits.Contains(entity) || IsHlodEvicted(world, entity))
             return;
         const auto& manifest = *model->GetClusterLODManifest();
         const uint32 mesh = ResolveSubmeshIndex(guid, *model, renderer);

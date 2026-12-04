@@ -61,6 +61,7 @@ ClusterLODSplits::Instance& ClusterLODSplits::Begin(ECS::EntityHandle owner, con
     instance.ReadyGeometry.assign(unitCount, 0);
     instance.Shown.assign(unitCount, 0);
     instance.LastWantedEpoch = epoch;
+    m_Owners.insert(owner.id);
     return m_Instances.emplace_back(std::move(instance));
 }
 
@@ -182,15 +183,15 @@ void ClusterLODSplits::End(ECS::World& world, Rendering::GPUScene* scene, ECS::E
             Evict(world, *scene, part);
         world.DestroyEntity(part);
     }
+    m_Owners.erase(owner.id);
     m_Instances.erase(found);
     world.ProcessCommands();
 }
 
-ClusterLODSplits::Instance* ClusterLODSplits::Find(ECS::EntityHandle owner)
+void ClusterLODSplits::Clear()
 {
-    const auto found = std::find_if(m_Instances.begin(), m_Instances.end(),
-                                    [owner](const Instance& instance) { return instance.Owner == owner; });
-    return found == m_Instances.end() ? nullptr : &*found;
+    m_Owners.clear();
+    m_Instances.clear();
 }
 
 } // namespace GameEngine::Engine::Renderer
