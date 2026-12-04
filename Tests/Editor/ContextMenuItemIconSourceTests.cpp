@@ -103,11 +103,13 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
     const auto blue = theme.GetCustomColor(HashStringId("--menu-icon-blue"));
     const auto teal = theme.GetCustomColor(HashStringId("--menu-icon-teal"));
     const auto violet = theme.GetCustomColor(HashStringId("--menu-icon-violet"));
+    const auto orange = theme.GetCustomColor(HashStringId("--menu-icon-orange"));
     ASSERT_TRUE(coral.has_value());
     ASSERT_TRUE(gold.has_value());
     ASSERT_TRUE(blue.has_value());
     ASSERT_TRUE(teal.has_value());
     ASSERT_TRUE(violet.has_value());
+    ASSERT_TRUE(orange.has_value());
     EXPECT_NE(coral, gold);
     EXPECT_NE(blue, teal);
     EXPECT_NE(blue, violet);
@@ -118,6 +120,7 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
         const char* Path;
         std::optional<uint32_t> Tint;
         bool Enabled = true;
+        uint32_t TintOverride = 0;
     } cases[]{
         {"Delete", "editor:Icons/trash.svg", coral},
         {"Unavailable", "editor:Icons/copy.svg", std::nullopt, false},
@@ -130,16 +133,19 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
         {"Animation", "editor:Icons/film.svg", violet},
         {"Navigation Grid", "editor:Icons/grid.svg", blue},
         {"Empty Entity", "editor:Icons/EmptyEntity.svg", std::nullopt},
-        {"Shape", "editor:Icons/Dropdown/shape-box.svg", std::nullopt},
+        {"Shape", "editor:Icons/Dropdown/shape-box.svg", blue},
         {"Cube", "editor:Icons/Cube.svg", blue},
         {"Sphere", "editor:Icons/Sphere.svg", blue},
         {"Capsule", "editor:Icons/Capsule.svg", blue},
         {"Plane", "editor:Icons/Plane.svg", blue},
         {"Physics", "editor:Icons/PhysicsSettings.svg", blue},
         {"Audio", "editor:Icons/music-note-icon@32px.svg", teal},
-        {"Spline", "editor:Icons/spline_curve.svg", violet},
+        {"Spline", "editor:Icons/spline_curve.svg", orange},
         {"Camera", "editor:Icons/videocam.svg", teal},
         {"Manage Tags", "editor:Icons/SettingsTags.svg", teal},
+        {"Scene View", "editor:Icons/sceneicon.svg", blue},
+        {"Assets", "editor:Icons/folder.svg", gold},
+        {"Package Artwork", "package:Icons/mixer.svg", std::nullopt},
         {"Bookmarks", "editor:Icons/book.svg", gold},
         {"Edit Tag", "editor:Icons/brush.svg", violet},
         {"Version Control", "editor:Icons/SettingsVersionControl.svg", blue},
@@ -148,6 +154,8 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
         {"Terrain", "editor:Icons/terrain.svg", std::nullopt},
         {"Ocean", "editor:Icons/ocean.svg", std::nullopt},
         {"Particle Emitter", "editor:Icons/sparkles.svg", std::nullopt},
+        {"New Folder", "editor:Icons/Folder@64px.svg", std::optional<uint32_t>{0xFFAAAAAA}, true, 0xFFAAAAAA},
+        {"Smart Folder", "editor:Icons/Folder@64px.svg", std::optional<uint32_t>{0xFF6BA4F8}, true, 0xFF6BA4F8},
         {"Package Action", "package:Icons/trash.svg", std::nullopt},
     };
 
@@ -164,7 +172,7 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
         for (const auto& test : cases)
         {
             menu.AddItem(0, test.Label, command, test.Enabled ? MenuItemFlag_None : MenuItemFlag_Disabled);
-            menu.SetItemIcon(command++, test.Path);
+            menu.SetItemIcon(command++, test.Path, test.TintOverride);
         }
         menu.Show(FakeWindow(), 10, 10);
         const auto* rows = FindFirstWithClass(*manager.GetRootElement(), "context-menu-rows");
@@ -185,7 +193,7 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
         EXPECT_EQ(tints.front(), colored ? gold : std::nullopt);
         size_t index = 1;
         for (const auto& test : cases)
-            EXPECT_EQ(tints[index++], colored ? test.Tint : std::nullopt) << test.Label;
+            EXPECT_EQ(tints[index++], (colored || test.TintOverride) ? test.Tint : std::nullopt) << test.Label;
     }
     UIContextMenu::Unregister(FakeWindow());
     SetColoredContextMenuIcons(saved);

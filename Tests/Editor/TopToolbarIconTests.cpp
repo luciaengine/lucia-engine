@@ -168,3 +168,35 @@ TEST(TopToolbarIcons, PlayingTintSurvivesAClickAndClearsWhenPlayStops)
     ASSERT_TRUE(play->GetResolvedStyle().Visual.BackgroundImage.HasTint);
     EXPECT_EQ(play->GetResolvedStyle().Visual.BackgroundImage.Tint, restingTint);
 }
+
+TEST(TopToolbarIcons, AccentModeLeavesRecordArtworkUntouched)
+{
+    EditorChromeHost host(false);
+    if (!host.Device) GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_TRUE(host.Ready);
+    auto toolbar = std::make_unique<UIElement>();
+    auto* toolbarElement = toolbar.get();
+    toolbarElement->AddClass("editor-top-toolbar");
+    host.Ui->GetRootElement()->AddChild(std::move(toolbar));
+    ASSERT_TRUE(host.Ui->InstantiateLayoutChildrenFromAssetPath(toolbarElement, "editor:UI/controls/EditorTopToolbar.uxml"));
+    ASSERT_TRUE(host.Ui->AttachStyleToSubtreeFromAssetPath(toolbarElement, "editor:UI/controls/EditorTopToolbar.css"));
+
+    auto* save = toolbarElement->FindById("TopToolbarLeft1"_sid);
+    auto* record = toolbarElement->FindById("TopToolbarRecord"_sid);
+    ASSERT_NE(save, nullptr);
+    ASSERT_NE(record, nullptr);
+    host.Settle();
+    const auto defaultSave = save->GetResolvedStyle().Visual.BackgroundImage;
+    const auto defaultRecord = record->GetResolvedStyle().Visual.BackgroundImage;
+
+    toolbarElement->AddClass("toolbar-colored-icons");
+    host.Settle();
+    const auto& accentedSave = save->GetResolvedStyle().Visual.BackgroundImage;
+    const auto& accentedRecord = record->GetResolvedStyle().Visual.BackgroundImage;
+    const auto blue = host.Ui->GetRootElement()->GetResolvedStyle().GetCustomColor("--menu-icon-blue"_sid);
+    ASSERT_TRUE(blue.has_value());
+    EXPECT_NE(defaultSave.Tint, *blue);
+    EXPECT_EQ(accentedSave.Tint, *blue);
+    EXPECT_EQ(accentedRecord.HasTint, defaultRecord.HasTint);
+    EXPECT_EQ(accentedRecord.Tint, defaultRecord.Tint);
+}

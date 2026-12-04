@@ -215,3 +215,40 @@
 .editor-top-toolbar .button.toolbar-panel-button {
     background-size: 24px 24px;
 }
+
+/* Only assigned monochrome artwork takes an accent. */
+.toolbar-accent-blue {
+	--toolbar-icon-accent: var(--menu-icon-blue);
+}
+
+.toolbar-accent-gold {
+	--toolbar-icon-accent: var(--menu-icon-gold);
+}
+
+.toolbar-accent-violet {
+	--toolbar-icon-accent: var(--menu-icon-violet);
+}
+
+.toolbar-accent-teal {
+	--toolbar-icon-accent: var(--menu-icon-teal);
+}
+
+.toolbar-accent-green {
+	--toolbar-icon-accent: var(--menu-icon-green);
+}
+
+.toolbar-accent-coral {
+	--toolbar-icon-accent: var(--menu-icon-coral);
+}
+
+.toolbar-colored-icons .button.toolbar-accent {
+	background-image-tint: var(--toolbar-icon-accent);
+}
+
+.toolbar-colored-icons .button.toolbar-accent:hover {
+	background-image-tint: var(--toolbar-icon-accent);
+}
+
+.toolbar-colored-icons .button.toolbar-panel-button {
+	background-image-tint: #FFFFFF;
+}

@@ -45,11 +45,11 @@ class RecordingBackendMenu final : public INativeContextMenu
     {
         Calls.push_back({"SetItemColor", id});
     }
-    void SetItemIcon(uint32_t id, const std::string&) override
+    void SetItemIcon(uint32_t id, const std::string&, uint32_t) override
     {
         Calls.push_back({"SetItemIcon", id});
     }
-    void SetSubMenuIcon(uint32_t id, const std::string&) override
+    void SetSubMenuIcon(uint32_t id, const std::string&, uint32_t) override
     {
         Calls.push_back({"SetSubMenuIcon", id});
     }

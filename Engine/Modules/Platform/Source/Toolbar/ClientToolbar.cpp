@@ -127,12 +127,30 @@ void ClientToolbar::AddSeparator(uint32_t parentMenuId)
     }
 }
 
-void ClientToolbar::SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t /*tint*/)
+void ClientToolbar::SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t tint)
 {
     for (auto& menu : m_Menus)
         for (auto& entry : menu.Entries)
             if (entry.SubMenuId == 0 && entry.CommandId == commandId)
+            {
                 entry.Icon = imagePath;
+                entry.Tint = tint;
+            }
+}
+
+void ClientToolbar::SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath, uint32_t tint)
+{
+    if (submenuId == 0)
+        return;
+
+    for (auto& menu : m_Menus)
+        for (auto& entry : menu.Entries)
+            if (entry.SubMenuId == submenuId)
+            {
+                entry.Icon = imagePath;
+                entry.Tint = tint;
+                return;
+            }
 }
 
 void ClientToolbar::UpdateItemTitle(uint32_t commandId, const std::string& title)
@@ -166,6 +184,8 @@ void ClientToolbar::PopulatePopup(uint32_t menuId, uint32_t popupParent)
         if (entry.SubMenuId != 0)
         {
             const uint32_t child = m_Popup->AddSubMenu(popupParent, entry.Title);
+            if (!entry.Icon.empty())
+                m_Popup->SetSubMenuIcon(child, entry.Icon, entry.Tint);
             PopulatePopup(entry.SubMenuId, child);
             continue;
         }
@@ -174,7 +194,7 @@ void ClientToolbar::PopulatePopup(uint32_t menuId, uint32_t popupParent)
         if (tab != std::string::npos)
             m_Popup->SetItemShortcut(entry.CommandId, entry.Title.substr(tab + 1));
         if (!entry.Icon.empty())
-            m_Popup->SetItemIcon(entry.CommandId, entry.Icon);
+            m_Popup->SetItemIcon(entry.CommandId, entry.Icon, entry.Tint);
     }
 }
 

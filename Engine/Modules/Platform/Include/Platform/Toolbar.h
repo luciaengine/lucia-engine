@@ -92,6 +92,9 @@ class INativeToolbar
     // same asset aliases as native context-menu icons (for example editor:Icons/foo.png).
     virtual void SetItemIcon(uint32_t /*commandId*/, const std::string& /*imagePath*/, uint32_t /*tint*/ = 0) {}
 
+    /// Assigns an icon to a submenu row. Top-level menu headings have no icon.
+    virtual void SetSubMenuIcon(uint32_t /*submenuId*/, const std::string& /*imagePath*/, uint32_t /*tint*/ = 0) {}
+
     // Optional: update the title for an existing item identified by commandId.
     // Default implementation is a no-op so platforms that do not support
     // in-place relabeling can ignore this while still compiling.

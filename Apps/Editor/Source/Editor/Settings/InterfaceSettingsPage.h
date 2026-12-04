@@ -9,6 +9,9 @@ namespace GameEngine::Editor
 /// the stored values so they take effect without visiting the page.
 void RegisterInterfaceSettingsCategory();
 
+/// Whether the top toolbar uses accented icons.
+bool GetColoredToolbarIcons();
+
 /// Main-thread notification when the Colored Icons preference changes.
 Event<bool>& InterfaceColoredIconsChanged();
 

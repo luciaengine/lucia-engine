@@ -48,7 +48,7 @@
 	background-color: var(--ui_color_bg_hover_alt);
 	/* Tint for folder icons in grid view (overridden by --ui_asset_icon_tint when set) */
 	background-image-tint: rgba(170, 170, 170, 1.0);
-	background-image-tint: var(--ui_asset_icon_tint, rgba(170, 170, 170, 1.0));
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
 }
 
 .assets-colored-scene-icons {
@@ -63,7 +63,7 @@
 	background-repeat: no-repeat;
 	/* Scene files use the Assets icon tint when no scene accent is set. */
 	background-image-tint: rgba(170, 170, 170, 1.0);
-	background-image-tint: var(--ui_scene_asset_icon_tint, var(--ui_asset_icon_tint, rgba(170, 170, 170, 1.0)));
+	background-image-tint: var(--ui_scene_asset_icon_tint, var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0))));
 }
 
 /* When a saved scene has an actual thumbnail, show it at 80% alpha (no icon tint). */
@@ -79,7 +79,7 @@
 	background-repeat: no-repeat;
 	/* Match folder/neutral icon tint (overridden by --ui_asset_icon_tint when set) */
 	background-image-tint: rgba(170, 170, 170, 1.0);
-	background-image-tint: var(--ui_asset_icon_tint, rgba(170, 170, 170, 1.0));
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
 }
 
 /* Video file icon in grid view (no tint — extracted frame thumbnails must match preview) */
@@ -1026,7 +1026,7 @@ ListView {
 	background-repeat: no-repeat;
 	/* Neutral tint for folder icons in list view (overridden by --ui_asset_icon_tint when set) */
 	background-image-tint: rgba(170, 170, 170, 1.0);
-	background-image-tint: var(--ui_asset_icon_tint, rgba(170, 170, 170, 1.0));
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
 }
 
 /* Scene icon in list view */
@@ -1037,7 +1037,7 @@ ListView {
 	background-repeat: no-repeat;
 	/* Scene files use the Assets icon tint when no scene accent is set. */
 	background-image-tint: rgba(170, 170, 170, 1.0);
-	background-image-tint: var(--ui_scene_asset_icon_tint, var(--ui_asset_icon_tint, rgba(170, 170, 170, 1.0)));
+	background-image-tint: var(--ui_scene_asset_icon_tint, var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0))));
 }
 
 /* Rendered scene thumbnail: show at full color, no tint */
@@ -1053,7 +1053,7 @@ ListView {
 	background-repeat: no-repeat;
 	/* Match folder/neutral icon tint (overridden by --ui_asset_icon_tint when set) */
 	background-image-tint: rgba(170, 170, 170, 1.0);
-	background-image-tint: var(--ui_asset_icon_tint, rgba(170, 170, 170, 1.0));
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
 }
 
 /* Video icon in list view (no tint — extracted frame thumbnails must match preview) */
@@ -1208,7 +1208,7 @@ ListView {
 	background-position: center;
 	/* Default hierarchy folder icon tint (overridden for Smart Folders and by --ui_asset_icon_tint when set) */
 	background-image-tint: rgba(170, 170, 170, 1.0);
-	background-image-tint: var(--ui_asset_icon_tint, rgba(170, 170, 170, 1.0));
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
 	margin-right: 4px;
 	align-self: center;
 	flex-shrink: 0;

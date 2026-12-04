@@ -24,6 +24,9 @@ struct PopupRecord
     };
     std::vector<Row> Rows;
     std::string Icon;
+    uint32_t IconTint = 0;
+    std::string SubMenuIcon;
+    uint32_t SubMenuIconTint = 0;
     std::string Shortcut;
     INativeContextMenu::CommandCallback Command;
     std::function<void()> Closed;
@@ -58,7 +61,16 @@ class RecordingPopup final : public INativeContextMenu
     void SetStateProvider(StateProviderCallback) override {}
     void SetItemEnabled(uint32_t, bool) override {}
     void SetItemChecked(uint32_t, bool) override {}
-    void SetItemIcon(uint32_t, const std::string& icon) override { m_Record->Icon = icon; }
+    void SetItemIcon(uint32_t, const std::string& icon, uint32_t tint) override
+    {
+        m_Record->Icon = icon;
+        m_Record->IconTint = tint;
+    }
+    void SetSubMenuIcon(uint32_t, const std::string& icon, uint32_t tint) override
+    {
+        m_Record->SubMenuIcon = icon;
+        m_Record->SubMenuIconTint = tint;
+    }
     void SetItemShortcut(uint32_t, const std::string& shortcut) override { m_Record->Shortcut = shortcut; }
     void Show(Platform::Window* window, int x, int y) override
     {

@@ -76,11 +76,12 @@ public:
     /// Optional: set a small image/icon for a menu item. UI menus resolve this
     /// like CSS background-image paths, so aliases such as "editor:Icons/foo.png"
     /// are valid. Native menus may ignore this when not supported.
-    virtual void SetItemIcon(uint32_t commandId, const std::string& imagePath) { (void)commandId; (void)imagePath; }
+    /// A nonzero ARGB tint overrides the menu's automatic icon palette.
+    virtual void SetItemIcon(uint32_t /*commandId*/, const std::string& /*imagePath*/, uint32_t /*tintOverride*/ = 0) {}
 
     /// Optional: set a small image/icon for a submenu row. Native menus may
     /// ignore this when not supported.
-    virtual void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath) { (void)submenuId; (void)imagePath; }
+    virtual void SetSubMenuIcon(uint32_t /*submenuId*/, const std::string& /*imagePath*/, uint32_t /*tintOverride*/ = 0) {}
 
     /// Optional: the key that runs the item's command, as the user reads it ("F2", "Ctrl+D"),
     /// shown at the row's trailing edge. The menu only shows it; the key itself is handled by

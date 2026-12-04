@@ -128,18 +128,16 @@ public:
         SetMenuItemBitmapRecursive(m_Menu, commandId, bmp);
     }
 
-    void SetItemIcon(uint32_t commandId, const std::string& imagePath) override {
-        if (HBITMAP icon = GetIconBitmap(imagePath))
+    void SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t tintOverride) override {
+        if (HBITMAP icon = GetIconBitmap(imagePath, tintOverride))
             SetMenuItemBitmapRecursive(m_Menu, commandId, icon);
     }
 
-    void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath) override {
-        if (!m_IconTint)
-            return;
+    void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath, uint32_t tintOverride) override {
         auto it = m_SubMenus.find(submenuId);
         if (it == m_SubMenus.end())
             return;
-        if (HBITMAP icon = GetIconBitmap(imagePath)) {
+        if (HBITMAP icon = GetIconBitmap(imagePath, tintOverride)) {
             MENUITEMINFOW info{};
             info.cbSize = sizeof(info);
             info.fMask = MIIM_BITMAP;
@@ -195,15 +193,14 @@ private:
         m_IconBitmaps.clear();
     }
 
-    HBITMAP GetIconBitmap(const std::string& imagePath) {
+    HBITMAP GetIconBitmap(const std::string& imagePath, uint32_t tintOverride = 0) {
         if (imagePath.empty()) return nullptr;
-        // Keyed on the URI, not the command: rows commonly share an image, and
-        // a menu is rebuilt from scratch on every open.
-        auto it = m_IconBitmaps.find(imagePath);
+        const uint32_t tint = tintOverride ? tintOverride : (m_IconTint ? m_IconTint(imagePath) : 0);
+        const std::string key = std::to_string(tint) + ':' + imagePath;
+        auto it = m_IconBitmaps.find(key);
         if (it == m_IconBitmaps.end()) {
             const int size = Platform::MenuIconPixelSize();
-            const uint32_t tint = m_IconTint ? m_IconTint(imagePath) : 0;
-            it = m_IconBitmaps.emplace(imagePath, Platform::CreateMenuIconBitmap(imagePath, size, size, tint)).first;
+            it = m_IconBitmaps.emplace(key, Platform::CreateMenuIconBitmap(imagePath, size, size, tint)).first;
         }
         return it->second;
     }

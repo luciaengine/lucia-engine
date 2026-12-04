@@ -72,7 +72,7 @@ class EditorToolbar
     EventSubscription m_ShortcutBindingsSaved;
     std::string m_Caption;
     bool m_RefreshPending = false;
-    uint32_t m_NativeIconTint = 0;
+    uint32_t m_MenuIconTint = 0;
 #if defined(__APPLE__)
     bool m_LuciaToolbarVisible = true;
 #endif

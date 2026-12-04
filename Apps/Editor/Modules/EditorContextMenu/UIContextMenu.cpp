@@ -367,26 +367,34 @@ StringId IconColorToken(std::string_view path)
     const auto stem = ToLowerAscii(name.substr(0, name.find_last_of('.')));
 
     // Only opt known monochrome artwork into the command palette.
-    if (stem == "trash" || stem == "xclose")
+    if (stem == "trash" || stem == "xclose" || stem == "dockshadererrors" ||
+        stem == "dockscripterrors")
         return HashStringId("--menu-icon-coral");
+    if (stem == "spline_curve")
+        return HashStringId("--menu-icon-orange");
     if (stem == "plus")
         return HashStringId("--menu-icon-green");
-    if (stem == "folder_open" || stem == "folder@64px" || stem == "book" || stem == "pointlight" ||
+    if (stem == "folder_open" || stem == "folder@64px" || stem == "folder" || stem == "book" ||
+        stem == "box" || stem == "pointlight" ||
         stem == "directionallight" || stem == "spotlight" || stem == "ambientlight" || stem == "arealight" ||
         stem == "lockclosed")
         return HashStringId("--menu-icon-gold");
     if (stem == "copy" || stem == "paste" || stem == "save" || stem == "scene" ||
         stem == "grid" || stem == "physicssettings" || stem == "cube" || stem == "sphere" ||
         stem == "capsule" || stem == "plane" || stem == "skyenvironment" || stem == "info" || stem == "list" ||
-        stem == "arrowup" || stem == "arrowdown" || stem == "arrowmouse" || stem == "settingsversioncontrol")
+        stem == "arrowup" || stem == "arrowdown" || stem == "arrowmouse" || stem == "settingsversioncontrol" ||
+        stem == "dropdown/shape-box" || stem == "sceneicon" || stem == "menulist" || stem == "layout3split" || stem == "computer" ||
+        stem == "desktop" || stem == "hardware-chip" || stem == "stats" || stem == "game-controller")
         return HashStringId("--menu-icon-blue");
     if (stem == "undo" || stem == "redo" || stem == "resetreload" || stem == "draw_curve" ||
-        stem == "spline_curve" ||
         stem == "settings" || stem == "material" || stem == "node" || stem == "film" ||
-        stem == "decal-projector" || stem == "probe" || stem == "brush")
+        stem == "decal-projector" || stem == "probe" || stem == "brush" || stem == "alarm" ||
+        stem == "options" || stem == "dockclipeditor" || stem == "pie-chart")
         return HashStringId("--menu-icon-violet");
     if (stem == "eye" || stem == "eye-off" || stem == "camera" || stem == "videocam" ||
-        stem == "log" || stem == "music-note-icon@32px" || stem == "settingstags" || stem == "lockopen")
+        stem == "log" || stem == "music-note-icon@32px" || stem == "settingstags" || stem == "lockopen" ||
+        stem == "mixer" || stem == "docklog" || stem == "pulse" ||
+        stem == "timer" || stem == "codeicon")
         return HashStringId("--menu-icon-teal");
     return 0;
 }
@@ -414,19 +422,15 @@ BackgroundImageSource IconImageSource(const std::string& iconPath)
 } // namespace
 
 
-uint32_t ResolveMenuIconTint(std::string_view iconPath)
+uint32_t ResolveMenuThemeColor(StringId token, Platform::Window* window)
 {
-    if (!GetColoredContextMenuIcons())
-        return 0;
-
-    // Native menus receive their images before Show supplies the window.
-    // Every editor root loads the same interface theme.
-    const StringId token = IconColorToken(iconPath);
     if (!token)
         return 0;
-    for (const auto& entry : s_WindowRegistry)
+    for (const auto& [registeredWindow, manager] : s_WindowRegistry)
     {
-        const UIElement* root = entry.second ? entry.second->GetRootElement() : nullptr;
+        if (window && window != registeredWindow)
+            continue;
+        const UIElement* root = manager ? manager->GetRootElement() : nullptr;
         if (root)
         {
             if (const auto color = root->GetResolvedStyle().GetCustomColor(token))
@@ -434,6 +438,11 @@ uint32_t ResolveMenuIconTint(std::string_view iconPath)
         }
     }
     return 0;
+}
+
+uint32_t ResolveMenuIconTint(std::string_view iconPath)
+{
+    return GetColoredContextMenuIcons() ? ResolveMenuThemeColor(IconColorToken(iconPath)) : 0;
 }
 
 std::unique_ptr<INativeContextMenu> CreateSelectedContextMenuBackend()
@@ -590,10 +599,14 @@ UIContextMenu::UIContextMenu() = default;
             item->colorHex = hexColor;
     }
 
-    void UIContextMenu::SetItemIcon(uint32_t commandId, const std::string& imagePath)
+    void UIContextMenu::SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t tintOverride)
     {
         auto* item = FindItem(commandId, m_RootItems);
-        if (item) item->iconPath = imagePath;
+        if (item)
+        {
+            item->iconPath = imagePath;
+            item->iconTintOverride = tintOverride;
+        }
     }
 
     void UIContextMenu::SetItemShortcut(uint32_t commandId, const std::string& keyText)
@@ -610,10 +623,14 @@ UIContextMenu::UIContextMenu() = default;
 
     // Submenu rows draw from the same icon field as leaves; ids never collide
     // because submenus number from kFirstSubMenuId.
-    void UIContextMenu::SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath)
+    void UIContextMenu::SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath, uint32_t tintOverride)
     {
         auto* item = FindItem(submenuId, m_RootItems);
-        if (item) item->iconPath = imagePath;
+        if (item)
+        {
+            item->iconPath = imagePath;
+            item->iconTintOverride = tintOverride;
+        }
     }
 
     void UIContextMenu::CloseAll()
@@ -1151,7 +1168,9 @@ UIContextMenu::UIContextMenu() = default;
         const std::string& iconPath = item.iconPath;
         if (!iconPath.empty())
         {
-            if (enabled && GetColoredContextMenuIcons())
+            if (enabled && item.iconTintOverride)
+                icon->Style().Set(Style::BackgroundTint, item.iconTintOverride);
+            else if (enabled && GetColoredContextMenuIcons())
             {
                 const auto& theme = m_UIManager->GetRootElement()->GetResolvedStyle();
                 if (const auto token = IconColorToken(iconPath))

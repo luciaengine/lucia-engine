@@ -80,7 +80,7 @@ class Win32Toolbar : public INativeToolbar
         m_Menus.Clear();
         m_TopMenus.clear();
         m_Regions.clear();
-        m_SubMenuTitles.Clear();
+        m_SubMenuTexts.Clear();
         m_ItemTexts.Clear();
         m_CustomCaption = false;
         m_MenuHeadingPressed = false;
@@ -112,7 +112,7 @@ class Win32Toolbar : public INativeToolbar
 
         m_Menus.Clear();
         m_TopMenus.clear();
-        m_SubMenuTitles.Clear();
+        m_SubMenuTexts.Clear();
         m_ItemTexts.Clear();
         ++m_MenuRevision;
         m_NextMenuId = 1;
@@ -148,7 +148,7 @@ class Win32Toolbar : public INativeToolbar
         AppendMenuW(parent, MF_POPUP, reinterpret_cast<UINT_PTR>(child), ToWide(title).c_str());
         uint32_t id = m_NextMenuId++;
         m_Menus.InsertOrAssign(id, child);
-        m_SubMenuTitles.InsertOrAssign(child, title);
+        m_SubMenuTexts.InsertOrAssign(child, ItemText{title, {}});
         return id;
     }
 
@@ -170,12 +170,24 @@ class Win32Toolbar : public INativeToolbar
     }
 
     // The popup reads the title and the icon when it opens.
-    void SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t /*tint*/) override
+    void SetItemIcon(uint32_t commandId, const std::string& imagePath, uint32_t tint) override
     {
         if (imagePath.empty())
             return;
         if (ItemText* text = m_ItemTexts.Find(commandId))
+        {
             text->Icon = imagePath;
+            text->Tint = tint;
+        }
+    }
+
+    void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath, uint32_t tint) override
+    {
+        if (ItemText* text = m_SubMenuTexts.Find(GetMenuById(submenuId)))
+        {
+            text->Icon = imagePath;
+            text->Tint = tint;
+        }
     }
 
     void UpdateItemTitle(uint32_t commandId, const std::string& title) override
@@ -250,6 +262,7 @@ class Win32Toolbar : public INativeToolbar
     {
         std::string Title;
         std::string Icon;
+        uint32_t Tint = 0;
     };
 
     // Copies one native menu level into the popup. The titles, shortcuts and icons
@@ -271,8 +284,11 @@ class Win32Toolbar : public INativeToolbar
             }
             if (info.hSubMenu)
             {
-                const std::string* title = m_SubMenuTitles.Find(info.hSubMenu);
-                PopulatePopup(info.hSubMenu, m_Popup->AddSubMenu(popupParent, title ? *title : std::string()));
+                const ItemText* submenu = m_SubMenuTexts.Find(info.hSubMenu);
+                const uint32_t child = m_Popup->AddSubMenu(popupParent, submenu ? submenu->Title : std::string());
+                if (submenu && !submenu->Icon.empty())
+                    m_Popup->SetSubMenuIcon(child, submenu->Icon, submenu->Tint);
+                PopulatePopup(info.hSubMenu, child);
                 continue;
             }
             const ItemText* text = m_ItemTexts.Find(info.wID);
@@ -283,7 +299,7 @@ class Win32Toolbar : public INativeToolbar
             if (tab != std::string::npos)
                 m_Popup->SetItemShortcut(info.wID, text->Title.substr(tab + 1));
             if (!text->Icon.empty())
-                m_Popup->SetItemIcon(info.wID, text->Icon);
+                m_Popup->SetItemIcon(info.wID, text->Icon, text->Tint);
         }
     }
 
@@ -423,7 +439,7 @@ class Win32Toolbar : public INativeToolbar
     CommandCallback m_Callback;
     MenuFactory m_Factory;
     std::unique_ptr<INativeContextMenu> m_Popup;
-    FlatMap<HMENU, std::string> m_SubMenuTitles;
+    FlatMap<HMENU, ItemText> m_SubMenuTexts;
     FlatMap<uint32_t, ItemText> m_ItemTexts;
     Platform::WindowFrame m_Frame;
     std::vector<ToolbarMenu> m_TopMenus;

@@ -59,7 +59,7 @@ public:
     void SetStateProvider(StateProviderCallback) override {}
     void SetItemEnabled(uint32_t, bool) override {}
     void SetItemChecked(uint32_t, bool) override {}
-    void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath) override
+    void SetSubMenuIcon(uint32_t submenuId, const std::string& imagePath, uint32_t) override
     {
         m_SubMenuIcons.emplace_back(submenuId, imagePath);
     }

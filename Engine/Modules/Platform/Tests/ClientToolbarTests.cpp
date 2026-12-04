@@ -79,6 +79,7 @@ TEST_F(ClientToolbarTests, OverflowRetainsTheCompleteNestedMenuTree)
     const auto window = m_Toolbar.AddMenu("Window");
     const auto layout = m_Toolbar.AddSubMenu(window, "Layout");
     m_Toolbar.AddItem(layout, "Reset Layout", 0x2001);
+    m_Toolbar.SetSubMenuIcon(layout, "editor:Icons/layout3split.svg", 0xFF77B9FF);
     m_Toolbar.SetTitleBarLayout(32, {{0, {12, 0, 60, 32}}});
     m_Toolbar.ShowTitleBarMenu(0);
     ASSERT_EQ(m_Record->Rows.size(), 7u);
@@ -87,6 +88,8 @@ TEST_F(ClientToolbarTests, OverflowRetainsTheCompleteNestedMenuTree)
     EXPECT_EQ(m_Record->Rows[5].Title, "Layout");
     EXPECT_EQ(m_Record->Rows[6].Parent, m_Record->Rows[5].Submenu);
     EXPECT_EQ(m_Record->Rows[6].Command, 0x2001u);
+    EXPECT_EQ(m_Record->SubMenuIcon, "editor:Icons/layout3split.svg");
+    EXPECT_EQ(m_Record->SubMenuIconTint, 0xFF77B9FFu);
     EXPECT_EQ(m_Record->X, 12);
 }
 
@@ -105,13 +108,14 @@ TEST_F(ClientToolbarTests, ASeparatorOpensBetweenTheItemsAroundIt)
 
 TEST_F(ClientToolbarTests, RelabelingKeepsIconsAndShortcutHints)
 {
-    m_Toolbar.SetItemIcon(kNewCommand, "editor:Icons/scene.svg");
+    m_Toolbar.SetItemIcon(kNewCommand, "editor:Icons/scene.svg", 0xFF77B9FF);
     m_Toolbar.UpdateItemTitle(kNewCommand, "New Scene\tCtrl+N");
     m_Toolbar.ShowTitleBarMenu(m_File);
     ASSERT_FALSE(m_Record->Rows.empty());
     EXPECT_EQ(m_Record->Rows[0].Title, "New Scene");
     EXPECT_EQ(m_Record->Rows[0].Command, kNewCommand);
     EXPECT_EQ(m_Record->Icon, "editor:Icons/scene.svg");
+    EXPECT_EQ(m_Record->IconTint, 0xFF77B9FFu);
     EXPECT_EQ(m_Record->Shortcut, "Ctrl+N");
 }
 

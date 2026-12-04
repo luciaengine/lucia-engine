@@ -20,6 +20,8 @@ constexpr const char* kContextMenuBackendPrefKey = "interface.contextMenuBackend
 constexpr const char* kContextMenuKeepOpenPrefKey = "interface.contextMenuKeepOpenOnToggle";
 
 constexpr const char* kIconStyleKey = "interface.contextMenuIconStyle";
+constexpr const char* kToolbarColoredIconsKey = "ui.toolbar.coloredIcons";
+bool s_ColoredToolbarIcons = false;
 constexpr const char* kCurrentIcons = "Current";
 constexpr const char* kColoredIcons = "Colored";
 
@@ -57,6 +59,7 @@ void ApplyStoredValues()
     std::string iconStyle;
     prefs.TryGetString(kIconStyleKey, iconStyle);
     ApplyColoredIcons(iconStyle == kColoredIcons);
+    prefs.TryGetBool(kToolbarColoredIconsKey, s_ColoredToolbarIcons);
 
     bool keepOpen = true;
     if (prefs.TryGetBool(kContextMenuKeepOpenPrefKey, keepOpen))
@@ -69,6 +72,11 @@ Event<bool>& InterfaceColoredIconsChanged()
 {
     static Event<bool> changed;
     return changed;
+}
+
+bool GetColoredToolbarIcons()
+{
+    return s_ColoredToolbarIcons;
 }
 
 void RegisterInterfaceSettingsCategory()
@@ -107,7 +115,7 @@ void RegisterInterfaceSettingsCategory()
 
     SettingsFieldDescriptor icons;
     icons.Label = "Colored Icons";
-    icons.Tooltip = "Use color accents for monochrome menu icons and scene-file icons in Assets.";
+    icons.Tooltip = "Use color accents in the menu bar, right-click menus, and for scene files in Assets.";
     icons.SearchKeywords = "icon style context menu icons color colored appearance";
     SettingsFieldDescriptor::ToggleField styles;
     styles.DefaultValue = false;
@@ -142,6 +150,23 @@ void RegisterInterfaceSettingsCategory()
     interface_.Fields.push_back(std::move(keepOpen));
 
     EditorSettingsRegistry::Get().RegisterCategory(std::move(interface_));
+    SettingsCategoryDescriptor toolbar;
+    toolbar.CategoryId = "toolbar";
+    toolbar.Title = "Toolbar";
+    toolbar.Group = SettingsCategoryGroup::UIAppearance;
+
+    SettingsFieldDescriptor toolbarIcons;
+    toolbarIcons.Label = "Colored Toolbar Icons";
+    toolbarIcons.Tooltip = "Use color accents on the buttons in Lucia's top toolbar.";
+    toolbarIcons.SearchKeywords = "icon color colored top toolbar appearance";
+    toolbarIcons.PrefKey = kToolbarColoredIconsKey;
+    SettingsFieldDescriptor::ToggleField toolbarIconColors;
+    toolbarIconColors.DefaultValue = false;
+    toolbarIconColors.Get = GetColoredToolbarIcons;
+    toolbarIconColors.Set = [](bool enabled) { s_ColoredToolbarIcons = enabled; };
+    toolbarIcons.Control = std::move(toolbarIconColors);
+    toolbar.Fields.push_back(std::move(toolbarIcons));
+    EditorSettingsRegistry::Get().RegisterCategory(std::move(toolbar));
     ApplyStoredValues();
 }
 
