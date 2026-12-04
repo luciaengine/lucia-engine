@@ -2,6 +2,7 @@ name: Lucia 1.0.1 SteamOS Runtime
 on:
   push:
     branches: [release-build/1.0.1]
+    paths: [.github/workflows/release-101-steamos.yml]
 permissions:
   contents: read
 env:
@@ -34,6 +35,7 @@ jobs:
           dockerfile.write_text(text.replace('WORKDIR /src', packages + '\nWORKDIR /src'))
           PYTHON
           printf '\nset(VCPKG_BUILD_TYPE release)\n' >> cmake/triplets/x64-steamdeck.cmake
+          printf '\nadd_subdirectory(TexturePackageCook)\n' >> Tools/CMakeLists.txt
           if ! bash Tools/Scripts/build-steamdeck-docker.sh -j 4; then
             diagnostic_dir="$GE_STEAMDECK_HOST_DIST_DIR/vcpkg-failure-logs"
             if [ -d "$diagnostic_dir" ]; then
