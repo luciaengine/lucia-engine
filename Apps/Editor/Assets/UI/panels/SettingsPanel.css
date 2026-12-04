@@ -237,7 +237,7 @@
     min-height: 28px;
     padding: 0;
     background-image: url("editor:Icons/plus.svg");
-    background-size: 22px 22px;
+    background-size: 16px 16px;
     background-position: center;
     background-repeat: no-repeat;
     background-image-tint: var(--ui_icon_tint_default);
@@ -279,6 +279,18 @@
     width: 200px;
     min-width: 200px;
     max-width: 200px;
+}
+
+.settings-tag-name-field .field-placeholder {
+    font-style: normal;
+}
+
+.component-tag-icon-field {
+    flex: 1 1 0%;
+}
+
+.asset-field.component-tag-icon-field .asset-field-name {
+    font-style: normal;
 }
 
 /* Same opacity and hover as other toolbar icon buttons (save-icon, box-icon, etc.) */
