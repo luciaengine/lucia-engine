@@ -202,9 +202,13 @@ TEST_F(SpriteWorldDraw, MatchingWorldProducesGpuBatchBeforeForeignWorldIsRejecte
     Services.Views().SetViewPixelPerfect(viewId, pixelPerfect);
     constexpr double kBoundary = 100000256.0;
     sprite.Center = Mathematics::WorldPosition{kBoundary + 0.25, 0.0, 0.5};
-    std::vector<SpriteLightDraw> lightDraws(1);
-    lightDraws[0].Position = Mathematics::WorldPosition{kBoundary + 0.5, 0.0, 0.5};
-    lightDraws[0].Gpu.PositionType[3] = static_cast<float32>(Components::LightType::Point);
+    SpriteLightDraw nearLight;
+    nearLight.Position = Mathematics::WorldPosition{kBoundary + 0.5, 0.0, 0.5};
+    nearLight.Gpu.PositionType[3] = static_cast<float32>(Components::LightType::Point);
+    nearLight.Gpu.ColorRange[3] = 4.0f;
+    SpriteLightDraw farLight = nearLight;
+    farLight.Position.X += 128.0;
+    std::vector<SpriteLightDraw> lightDraws{farLight, nearLight};
     Feature->SetSpriteLights(lightDraws);
     const auto secondCameraId = Services.Views().AllocateCamera("SpriteOtherOrigin");
     const auto secondViewId = Services.Views().AllocateView("SpriteOtherOrigin", secondCameraId);

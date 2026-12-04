@@ -6,6 +6,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Assets/TextureCook.h"
+#include "Components/Rendering/Light.h"
 #include "Logger/Logger.h"
 #include "Rendering/Common/Frustum.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
@@ -247,6 +248,23 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
         if (a.Sort != b.Sort) return RenderSortBefore(a.Sort, b.Sort);
         return a.Draw->Entity.id < b.Draw->Entity.id;
     });
+    if (m_ViewDraws.empty())
+        return;
+
+    m_LightScratch.clear();
+    for (const auto& light : m_Lights)
+    {
+        const Vector3 relative = ViewRelativePoint(*camera, light.Position);
+        if (light.Gpu.PositionType[3] == static_cast<float32>(Components::LightType::Point) &&
+            !TestSphereFrustum(relative, light.Gpu.ColorRange[3], frustumPlanes))
+            continue;
+
+        SpriteLight packed = light.Gpu;
+        for (int32 axis = 0; axis < 3; ++axis)
+            packed.PositionType[axis] = relative[axis];
+        m_LightScratch.push_back(packed);
+    }
+
     GUID atlasGuid;
     GUID normalGuid;
     TextureHandle atlas;
@@ -303,7 +321,7 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
         inst.Surface[0]=draw.Lit?1.f:0.f;
         inst.Surface[1]=draw.NormalStrength;
         inst.Surface[2]=draw.NormalMap.IsNull()?0.f:1.f;
-        inst.Surface[3]=float(m_Lights.size());
+        inst.Surface[3]=static_cast<float32>(m_LightScratch.size());
         inst.Center[3] = 0.0f;
         inst.AxisX[3] = 0.0f;
         inst.AxisY[3] = 0.0f;
@@ -337,7 +355,7 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
         uploaded.swap(m_InstanceScratch);
     }
 
-    const size_t lightCount=std::max(size_t(1),m_Lights.size());
+    const size_t lightCount=std::max(size_t(1),m_LightScratch.size());
     if(!ring.Lights[slot].IsValid() || ring.LightCapacity[slot]<lightCount) {
         if(ring.Lights[slot].IsValid())m_Device->DestroyBuffer(ring.Lights[slot]);
         BufferDesc bd{};bd.size=lightCount*sizeof(SpriteLight);
@@ -347,15 +365,6 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
         ring.LightCapacity[slot]=lightCount;
     }
     if(!ring.Lights[slot].IsValid()){outBatches.clear();return;}
-    m_LightScratch.clear();
-    for (const auto& light : m_Lights)
-    {
-        SpriteLight packed = light.Gpu;
-        const Vector3 relative = ViewRelativePoint(*camera, light.Position);
-        for (int32 axis = 0; axis < 3; ++axis)
-            packed.PositionType[axis] = relative[axis];
-        m_LightScratch.push_back(packed);
-    }
     if (!m_LightScratch.empty())
         m_Device->UpdateBuffer(ring.Lights[slot], 0, m_LightScratch.size() * sizeof(SpriteLight), m_LightScratch.data());
     for (SpriteBatch& batch : outBatches) {batch.Instances=buffer;batch.Lights=ring.Lights[slot];}

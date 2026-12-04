@@ -49,7 +49,7 @@ vec4 SampleFrame(sampler2D source)
 vec3 SurfaceNormal()
 {
     vec2 tilt = vec2(0.0);
-    if (vSurface.z > 0.5)
+    if (vSurface.z > 0.5 && vSurface.y > 0.0)
         tilt = (SampleFrame(uNormal).xy * 2.0 - 1.0) * vSurface.y;
     const vec3 n = vec3(tilt, sqrt(max(0.0001, 1.0 - dot(tilt, tilt))));
     return normalize(normalize(vTangent) * n.x + normalize(vBitangent) * n.y + normalize(vNormal) * n.z);
@@ -69,22 +69,29 @@ vec3 Irradiance(vec3 N)
             irradiance += light.ColorRange.rgb;
             continue;
         }
-        vec3 L = -normalize(light.DirectionFalloff.xyz);
+        vec3 L;
         float attenuation = 1.0;
         if (type == kLightPoint)
         {
             const vec3 delta = light.PositionType.xyz - vPosition;
-            const float distanceToLight = length(delta);
+            const float distanceSquared = dot(delta, delta);
+            const float range = light.ColorRange.w;
+            if (distanceSquared >= range * range)
+                continue;
+            const float distanceToLight = sqrt(distanceSquared);
             L = delta / max(distanceToLight, 0.0001);
-            const float rangeFade = max(0.0, 1.0 - distanceToLight / light.ColorRange.w);
+            const float rangeFade = max(0.0, 1.0 - distanceToLight / range);
             const int falloff = int(light.DirectionFalloff.w);
             if (falloff == kFalloffLinear)
                 attenuation = rangeFade;
             else if (falloff == kFalloffPhysicalInverseSquare)
-                attenuation = rangeFade * rangeFade / max(distanceToLight * distanceToLight, 0.01);
+                attenuation = rangeFade * rangeFade / max(distanceSquared, 0.01);
             else
                 attenuation = rangeFade * rangeFade;
         }
+        else
+            L = -normalize(light.DirectionFalloff.xyz);
+
         irradiance += light.ColorRange.rgb * max(dot(N, L), 0.0) * attenuation;
     }
     return irradiance;
