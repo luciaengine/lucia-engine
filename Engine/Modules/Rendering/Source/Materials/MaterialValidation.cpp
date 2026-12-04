@@ -1,5 +1,6 @@
 #include "Rendering/Materials/MaterialValidation.h"
 
+#include "Rendering/Materials/LegacyMaterialLanes.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/Materials/Shader/ShaderPropertyTable.h"
 #include "Types/NearestName.h"
@@ -107,6 +108,34 @@ static void AddMaterialPropertyAliases(std::unordered_set<std::string>& inOutKno
 
 } // namespace
 
+MaterialValidationInput MakeMaterialValidationInput(const MaterialDocument& doc,
+                                                   const ShaderPropertyTable* surfaceProperties,
+                                                   std::span<const std::string> declaredTextureNames)
+{
+    MaterialValidationInput input;
+    input.bindings = doc.bindings;
+    input.declaredTextureNames.assign(declaredTextureNames.begin(), declaredTextureNames.end());
+    input.usesLegacyProperties = surfaceProperties && !surfaceProperties->Rejected() &&
+                                 (!surfaceProperties->HasSurfaceDeclarations || surfaceProperties->UsesLegacySurfaceLanes);
+
+    MaterialDocument defaults = MaterialDocument::CreateDefaultPBR("");
+    defaults.properties["opacity"] = doc.DefaultOpacity();
+    for (const auto& [name, value] : doc.properties)
+    {
+        const auto fallback = defaults.properties.find(name);
+        if (input.usesLegacyProperties || fallback == defaults.properties.end() || fallback->second != value)
+            input.propertyNames.push_back(name);
+    }
+
+    for (const auto& [name, reference] : doc.textures)
+    {
+        input.textureNames.push_back(name);
+        if (reference.empty())
+            input.unassignedTextureNames.push_back(name);
+    }
+    return input;
+}
+
 ValidationReport ValidateMaterialAgainstMeta(const ShaderMeta& meta,
                                             const MaterialValidationInput& input)
 {
@@ -141,10 +170,14 @@ ValidationReport ValidateMaterialAgainstMeta(const ShaderMeta& meta,
         }
     }
 
-    // Unknown textures -> warning
+    // Bindless slots do not appear in SPIR-V as individual descriptors. Their
+    // declaration permits a binding without requiring it to be assigned.
+    knownTextureBindings.insert(input.declaredTextureNames.begin(), input.declaredTextureNames.end());
+    const std::unordered_set<std::string> unassignedTextures(input.unassignedTextureNames.begin(),
+                                                             input.unassignedTextureNames.end());
     for (const auto& provided : materialTextures)
     {
-        if (!provided.empty() && knownTextureBindings.find(provided) == knownTextureBindings.end())
+        if (!provided.empty() && !knownTextureBindings.contains(provided) && !unassignedTextures.contains(provided))
         {
             ValidationIssue iss{};
             iss.Severity = IssueSeverity::Warning;
@@ -176,6 +209,13 @@ ValidationReport ValidateMaterialAgainstMeta(const ShaderMeta& meta,
         }
     }
     AddMaterialPropertyAliases(knownProperties);
+    if (input.usesLegacyProperties)
+    {
+        for (const auto& lane : kLegacyMaterialLanes)
+            knownProperties.emplace(lane.Name);
+        for (const auto& [name, value] : MaterialDocument::CreateDefaultPBR("").properties)
+            knownProperties.insert(name);
+    }
 
     // A program's `// @property` declarations are the authoritative key set for
     // a declared surface; their names are also the suggestions for a typo. A

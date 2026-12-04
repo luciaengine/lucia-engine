@@ -8,6 +8,8 @@
 #include <gtest/gtest.h>
 
 #include "Rendering/Materials/MaterialValidation.h"
+#include "Rendering/Materials/MaterialDocument.h"
+#include "Rendering/Materials/Shader/ShaderPropertyTable.h"
 
 #include <string>
 
@@ -101,4 +103,43 @@ TEST(MaterialValidation, UnknownKeySuggestsNearestDeclaredNameNotALanelessOne)
     EXPECT_NE(all.find("did you mean 'pulseSpeed'"), std::string::npos) << all;
     EXPECT_EQ(all.find("did you mean 'specularIor'"), std::string::npos)
         << "a laneless name is not authorable, so it is no typo suggestion\n" << all;
+}
+
+TEST(MaterialValidation, NewStandardMaterialRecognizesLegacyPropertiesAndBindlessSlots)
+{
+    ShaderMeta meta{};
+    meta.SpecConstants.emplace_back().Name = "ge_variant";
+    const auto doc = MaterialDocument::CreateDefaultPBR("NewMaterial");
+    const ShaderPropertyTable surface{};
+    const std::vector<std::string> slots{"albedoMap", "normalMap", "metallicRoughnessMap", "heightMap"};
+
+    const auto input = MakeMaterialValidationInput(doc, &surface, slots);
+    const auto report = ValidateMaterialAgainstMeta(meta, input);
+
+    EXPECT_TRUE(report.Issues.empty()) << Messages(report);
+}
+
+TEST(MaterialValidation, DeclaredSurfaceStillWarnsOnUnsupportedOverridesAndAssignedTextures)
+{
+    ShaderMeta meta{};
+    meta.DeclaredProperties.push_back(Declared("tint", ShaderPropertyType::Color, true));
+    ShaderPropertyTable surface{};
+    surface.HasSurfaceDeclarations = true;
+
+    MaterialDocument doc{};
+    doc.lightingModel = "StandardPBR";
+    doc.FillMissingStandardPBRDefaults();
+    doc.properties["roughness"] = 0.9f;
+    doc.textures["mask"] = "Mask.png";
+    doc.textures["oldMask"] = "";
+    doc.textures["maskTypo"] = "Mask.png";
+    const std::vector<std::string> slots{"mask", "optionalMask"};
+
+    const auto input = MakeMaterialValidationInput(doc, &surface, slots);
+    const auto report = ValidateMaterialAgainstMeta(meta, input);
+    const auto messages = Messages(report);
+
+    EXPECT_EQ(report.Issues.size(), 2u) << messages;
+    EXPECT_NE(messages.find("Material property 'roughness'"), std::string::npos) << messages;
+    EXPECT_NE(messages.find("Material provides texture 'maskTypo'"), std::string::npos) << messages;
 }
