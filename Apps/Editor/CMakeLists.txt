@@ -1257,7 +1257,9 @@ if(EMSCRIPTEN)
 	# GameEngine.Native ABI handshake, device-loss relaunch args); WebMain.cpp
 	# drives the same EditorApplication from the browser's rAF instead.
 	set(WEB_EDITOR_SOURCES ${EDITOR_SOURCES})
-	list(REMOVE_ITEM WEB_EDITOR_SOURCES Source/main.cpp)
+	list(REMOVE_ITEM WEB_EDITOR_SOURCES
+		Source/main.cpp
+		Source/Editor/BuildExporters/MobileBuildExporter.cpp)
 	list(APPEND WEB_EDITOR_SOURCES Source/WebMain.cpp)
 	add_executable(WebEditor
 		${WEB_EDITOR_SOURCES}

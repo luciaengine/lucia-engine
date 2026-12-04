@@ -4577,7 +4577,9 @@ bool EditorApplication::Initialize()
                             // Build exporters register before any build can be triggered (panel or debug server).
                             Editor::RegisterWebBuildExporter();
                             Editor::RegisterSteamDeckBuildExporter();
+#if !defined(__EMSCRIPTEN__)
                             Editor::RegisterMobileBuildExporters();
+#endif
                         }
                         // Load play fullscreen preference from cached prefs.
                         cachedPrefs.TryGetBool("ui.playFullscreen", m_PlayFullscreenOnEnter);

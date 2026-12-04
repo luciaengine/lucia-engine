@@ -113,7 +113,9 @@
 #include "EditorPanelIds.h"
 #include "Docking/WindowDockingController.h"
 #include "EditorPanelManager.h"
+#if !defined(__EMSCRIPTEN__)
 #include "MediaWorkspaces/MediaWorkspacePanel.h"
+#endif
 #include "Packages/OpenPencilPackageOptions.h"
 #include "Panels/WebPanel.h"
 #include "Panels/LightTablePanel.h"
@@ -3574,6 +3576,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
             }, 600);
             return EditorDebugServer::DeferredMarker();
         }
+#if !defined(__EMSCRIPTEN__)
         if (auto* media = dynamic_cast<Editor::MediaWorkspacePanel*>(panel))
         {
             const std::string requestId = GUID::Generate().ToString();
@@ -3600,6 +3603,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
                 }, 1800);
             return EditorDebugServer::DeferredMarker();
         }
+#endif
         if (auto* web = dynamic_cast<WebPanel*>(panel); web && workspace->Id == "openpencil")
         {
             auto reply = std::make_shared<std::optional<std::string>>();
