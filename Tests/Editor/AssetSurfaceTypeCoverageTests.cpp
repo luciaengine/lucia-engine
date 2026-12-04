@@ -175,6 +175,7 @@ TEST_F(AssetSurfaceTypeCoverage, OptionalNoneResultComesFirstAndCarriesANullGuid
     provider.BeginSearch("", collect);
     ASSERT_GT(results.size(), 1u);
     EXPECT_EQ(results.front().Label, "None");
+    EXPECT_NE(results.front().Id, 0u);
     const auto* guid = std::any_cast<GUID>(&results.front().UserData);
     ASSERT_NE(guid, nullptr);
     EXPECT_TRUE(guid->IsNull());
