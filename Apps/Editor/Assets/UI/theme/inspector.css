@@ -363,6 +363,15 @@
 	color: var(--ui_color_accent);
 }
 
+.gameplay-tag-pill.inspector-add-tag-pill {
+    padding-left: 20px;
+    background-image: url("editor:Icons/plus.svg");
+    background-position: 6px 50%;
+    background-size: 11px 11px;
+    background-repeat: no-repeat;
+    background-image-tint: var(--inspector-header-text, #B3B3B3);
+}
+
 /* Entity icon before the name: same artwork as Hierarchy (see views.css comma selectors).
    All icons use a fixed 32×32 slot so inspector header rows never change height
    when switching between sprite-icon entities and model-thumbnail entities. */
