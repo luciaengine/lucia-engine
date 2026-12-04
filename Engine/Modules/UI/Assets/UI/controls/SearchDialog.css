@@ -48,6 +48,12 @@
 	   via the `no-picker-shadow` root class from User Settings ▸ Appearance. */
 }
 
+.search-dialog-dropdown-panel {
+	background-color: var(--ui_color_bg_field);
+	border-color: var(--ui_color_border_subtle);
+	border-radius: var(--ui_radius_sm);
+}
+
 .search-dialog-drag-handle {
 	display: none;
 	height: 18px;
@@ -233,6 +239,10 @@ button.search-dialog-result-view-toggle,
 	padding: 4px 12px;
 	cursor: pointer;
 	border-bottom: 1px solid transparent;
+}
+
+.search-dialog-dropdown-row {
+	padding: 2px 8px;
 }
 
 .search-result-row:hover {

@@ -354,6 +354,11 @@
 	font-size: 16px;
 }
 
+.icon-gameplay-tag-picker {
+	background-image: url("editor:Icons/SettingsTags.svg");
+	background-image-tint: var(--search-result-icon-tint);
+}
+
 .inspector-entity-tag-action {
 	color: var(--ui_color_icon);
 	cursor: pointer;
@@ -953,10 +958,6 @@ button.flare-element-header-menu,
 
 .inspector-section.disabled .inspector-section-icon {
 	opacity: 0.5;
-}
-
-.inspector-section-icon.inspector-section-icon-gameplay-tag {
-	background-image: url("editor:Icons/SettingsTags.svg");
 }
 
 .inspector-section-icon.inspector-section-icon-transform {
