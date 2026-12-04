@@ -121,7 +121,8 @@ void InspectorPanel::AddEntityTagLabel(const std::string& name, size_t ordinal)
         }
         label->SetText(name);
     }
-    label->SetTooltip(name.empty() ? "Add a gameplay tag to this object" : "Gameplay tag: " + name);
+    label->SetTooltip(name.empty() ? "Add a gameplay tag to this object"
+                                   : "Gameplay tag: " + name + "\nRight-click for options");
     auto anchor = UIElement::MakeWeakRef(label.get());
     auto resolve = [this, anchor, id = m_World->GetWorldId(), epoch = m_World->GetEntityHandleEpoch()]() -> ECS::World* {
         auto* world = ECS::World::FindLiveWorld(id);
