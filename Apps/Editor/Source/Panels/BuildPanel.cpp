@@ -1168,9 +1168,10 @@ void BuildPanel::OnBuildClicked()
         Logger::Log::Warning("Build: A build is already in progress");
         return;
     }
+    std::uint64_t generation;
     {
         std::lock_guard<std::mutex> lock(m_ProgressMutex);
-        ++m_BuildGeneration;
+        generation = ++m_BuildGeneration;
         m_BuildSucceeded = false;
         m_LatestProgress = BuildProgress{};
         m_BuildOutputDirectory.clear();
@@ -1237,7 +1238,7 @@ void BuildPanel::OnBuildClicked()
         m_ExportChannel = std::make_unique<JobSystem::JobChannel>(
             EngineCore::GetInstance().GetJobSystem(), JobSystem::JobChannelDesc{.Name = "Game export", .MaxRunning = 1});
     m_BuildJob = m_ExportChannel->Submit([this, settings = std::move(settings), exporter = std::move(exporter),
-                                          hasExporter, outputDirectory]() {
+                                          hasExporter, outputDirectory, generation]() {
         const auto reportProgress = [this](const BuildProgress& progress) { OnBuildProgress(progress); };
         bool ok = hasExporter ? exporter.Run(settings, *m_Pipeline, reportProgress)
                               : m_Pipeline->Execute(settings, reportProgress);
@@ -1285,22 +1286,25 @@ void BuildPanel::OnBuildClicked()
 
         // Post UI update back to main thread (panel-only cosmetics; dropped
         // harmlessly if the panel closed mid-build).
-        this->PostAction([this, ok, cancelled, platform = settings.platformName, outputDirectory,
+        this->PostAction([this, ok, cancelled, platform = settings.platformName, outputDirectory, generation,
                           warningCount = buildWarnings.size()]() {
+            const auto row = std::find_if(m_Platforms.begin(), m_Platforms.end(),
+                [&platform](const BuildPlatformEntry& entry) { return entry.Name == platform; });
+            if (ok && row != m_Platforms.end())
+                row->OutputDirectory = outputDirectory;
+            {
+                std::lock_guard<std::mutex> lock(m_ProgressMutex);
+                if (generation != m_BuildGeneration)
+                    return;
+            }
+
             UpdateBuildButtonState();
             UpdateRunningBuildDurations();
-
-            // Update the platform row: mark as completed.
-            for (auto& plat : m_Platforms)
+            if (row != m_Platforms.end())
             {
-                if (plat.Name == platform)
-                {
-                    if (ok)
-                        plat.OutputDirectory = outputDirectory;
-                    plat.Completed = ok;
-                    plat.Progress = ok ? 1.0f : plat.Progress;
-                    plat.BuildRunning = false;
-                }
+                row->Completed = ok;
+                row->Progress = ok ? 1.0f : row->Progress;
+                row->BuildRunning = false;
             }
             RebuildRows();
 
