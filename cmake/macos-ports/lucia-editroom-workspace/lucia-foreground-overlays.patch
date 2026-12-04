@@ -1,0 +1,48 @@
+--- a/Editroom/App/LuciaWorkspace.swift
++++ b/Editroom/App/LuciaWorkspace.swift
+@@ -288,35 +288,23 @@
+     _ x: Double, _ y: Double, _ width: Double, _ height: Double
+ ) {
+     MainActor.assumeIsolated {
+-        let view = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(viewHandle).takeUnretainedValue().view
+-        guard let windowHandle,
+-              let content = Unmanaged<NSWindow>.fromOpaque(windowHandle).takeUnretainedValue().contentView
+-        else {
+-            if !view.isHidden { MCPServer.shared.detach() }
+-            view.isHidden = true
+-            return
+-        }
+-        let top = content.isFlipped ? y : content.bounds.height - y - height
+-        let frame = NSRect(x: x, y: top, width: width, height: height)
+-        if view.superview !== content {
+-            view.removeFromSuperview()
+-            content.addSubview(view, positioned: .above, relativeTo: nil)
+-        }
+-        if view.frame != frame { view.frame = frame }
+-        if view.isHidden || MCPServer.shared.model == nil {
+-            MCPServer.shared.attach(Workspace.shared.active)
+-        }
+-        view.isHidden = false
++        let host = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(viewHandle).takeUnretainedValue()
++        let wasVisible = host.view.window != nil && !host.view.isHiddenOrHasHiddenAncestor
++        if host.place(in: windowHandle, x: x, y: y, width: width, height: height) {
++            if !wasVisible || MCPServer.shared.model == nil { MCPServer.shared.attach(Workspace.shared.active) }
++        } else if wasVisible {
++            MCPServer.shared.detach()
++        }
+     }
+ }
+ 
+ @_cdecl("LuciaDestroyMediaWorkspace")
+ public func luciaDestroyMediaWorkspace(_ viewHandle: UnsafeMutableRawPointer) {
+     MainActor.assumeIsolated {
+-        let view = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(viewHandle).takeRetainedValue().view
++        let host = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(viewHandle).takeRetainedValue()
+         MCPServer.shared.detach()
+-        (view as? HostedEditroomView)?.removePlaybackMonitor()
+-        view.removeFromSuperview()
++        (host.view as? HostedEditroomView)?.removePlaybackMonitor()
++        host.remove()
+     }
+ }
+ 

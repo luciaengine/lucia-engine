@@ -1,5 +1,6 @@
 #if LUCIA_HOSTED
 import AppKit
+import QuartzCore
 import SwiftUI
 
 /// Mirrors the Lucia editor's standard secondary button and slider styles.
@@ -139,14 +140,100 @@ enum LuciaMediaDialog {
 
 #if LUCIA_HOSTED
 @MainActor
+private final class LuciaMediaSurface: NSView {
+    private let visibilityMask = CAShapeLayer()
+    private var coveredRects: [NSRect] = []
+    private var maskBounds = NSRect.zero
+
+    func setOcclusion(_ values: UnsafePointer<Float>?, count: Int) {
+        let rects: [NSRect]
+        if let values {
+            rects = (0..<count).map { index in
+                let offset = index * 4
+                let height = CGFloat(values[offset + 3])
+                return NSRect(x: CGFloat(values[offset]),
+                              y: bounds.height - CGFloat(values[offset + 1]) - height,
+                              width: CGFloat(values[offset + 2]), height: height)
+            }
+        } else {
+            rects = []
+        }
+
+        guard rects != coveredRects || bounds != maskBounds else { return }
+        coveredRects = rects
+        maskBounds = bounds
+        guard !rects.isEmpty else {
+            layer?.mask = nil
+            return
+        }
+
+        var path = CGPath(rect: bounds, transform: nil)
+        for rect in rects {
+            path = path.subtracting(CGPath(rect: rect, transform: nil))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        visibilityMask.frame = bounds
+        visibilityMask.path = path
+        layer?.mask = visibilityMask
+        CATransaction.commit()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        if coveredRects.contains(where: { $0.contains(local) }) { return nil }
+        return super.hitTest(point)
+    }
+}
+
+@MainActor
 final class LuciaMediaWorkspaceHost {
     let view: NSView
     let confirmClose: @MainActor () async -> Bool
     var documentCommand: (([String: Any]) -> [String: Any])?
+    private let surface = LuciaMediaSurface()
 
     init(view: NSView, confirmClose: @escaping @MainActor () async -> Bool) {
         self.view = view
         self.confirmClose = confirmClose
+        surface.wantsLayer = true
+        surface.isHidden = true
+        view.frame = surface.bounds
+        view.autoresizingMask = [.width, .height]
+        surface.addSubview(view)
+    }
+
+    func place(in window: UnsafeMutableRawPointer?, x: Double, y: Double, width: Double, height: Double) -> Bool {
+        guard let window,
+              let content = Unmanaged<NSWindow>.fromOpaque(window).takeUnretainedValue().contentView else {
+            surface.isHidden = true
+            return false
+        }
+        let top = content.isFlipped ? content.bounds.minY + y : content.bounds.maxY - y - height
+        let frame = NSRect(x: content.bounds.minX + x, y: top, width: width, height: height)
+        if surface.superview !== content {
+            surface.removeFromSuperview()
+            content.addSubview(surface, positioned: .above, relativeTo: nil)
+        }
+        if surface.frame != frame { surface.frame = frame }
+        surface.isHidden = false
+        return true
+    }
+
+    func remove() { surface.removeFromSuperview() }
+
+    fileprivate func setOcclusion(_ values: UnsafePointer<Float>?, count: Int) {
+        surface.setOcclusion(values, count: count)
+    }
+}
+
+@_cdecl("LuciaSetMediaWorkspaceOcclusion")
+public func luciaSetMediaWorkspaceOcclusion(
+    _ handle: UnsafeMutableRawPointer, _ rectangles: UnsafePointer<Float>?, _ count: UInt32
+) {
+    MainActor.assumeIsolated {
+        let workspace = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(handle).takeUnretainedValue()
+        workspace.setOcclusion(rectangles, count: Int(count))
     }
 }
 

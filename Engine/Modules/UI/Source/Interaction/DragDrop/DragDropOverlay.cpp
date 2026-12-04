@@ -143,6 +143,7 @@ void DragDropOverlay::EnsureGhost(UIElement* root)
     }
     if (m_Ghost)
     {
+        m_Ghost->SetOverlayLayer(OverlayLayer::DragPreview);
         m_Ghost->Style()
             .Set(Style::Position, PositionType::Absolute)
             .Set(Style::PointerEvents, false)
@@ -193,6 +194,7 @@ void DragDropOverlay::EnsureTooltip(UIElement* root)
     }
     if (m_Tooltip)
     {
+        m_Tooltip->SetOverlayLayer(OverlayLayer::DragPreview);
         m_Tooltip->Style()
             .Set(Style::Position, PositionType::Absolute)
             .Set(Style::PointerEvents, false)

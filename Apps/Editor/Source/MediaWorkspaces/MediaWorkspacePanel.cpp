@@ -9,6 +9,7 @@
 #include "Logger/Logger.h"
 #include "Types/PathUtils.h"
 #include "UI/Controls/Label.h"
+#include "UI/ForegroundOverlayBounds.h"
 #include "UI/Interaction/DragDrop/DragDropManager.h"
 #include "UI/UIManager.h"
 
@@ -61,6 +62,7 @@ struct MediaWorkspacePanel::Workspace
     using Pump = void (*)();
     using DocumentReply = void (*)(void*, const char*);
     using DocumentCommand = void (*)(void*, const char*, void*, DocumentReply);
+    using SetOcclusion = void (*)(void*, const float*, uint32_t);
     using ProjectFileDrop = int32_t (*)(void*, const char*, double, double, int32_t);
 
     void* Image = nullptr;
@@ -72,6 +74,8 @@ struct MediaWorkspacePanel::Workspace
     Pump PumpEvents = nullptr;
     DocumentCommand RunDocumentCommand = nullptr;
     ProjectFileDrop DropProjectFiles = nullptr;
+    ProjectFileDrop PreviewProjectFiles = nullptr;
+    SetOcclusion SetViewOcclusion = nullptr;
     void* HostedWindow = nullptr;
 
     static void UpdateTexturePreview(const char* path, const uint8_t* rgba, uint32_t width,
@@ -148,6 +152,8 @@ struct MediaWorkspacePanel::Workspace
         PumpEvents = Symbol<Pump>("LuciaPumpMediaWorkspaceEvents");
         RunDocumentCommand = Symbol<DocumentCommand>("LuciaRunMediaDocumentCommand");
         DropProjectFiles = Symbol<ProjectFileDrop>("LuciaDropProjectMediaFiles");
+        PreviewProjectFiles = Symbol<ProjectFileDrop>("LuciaPreviewProjectMediaFiles");
+        SetViewOcclusion = Symbol<SetOcclusion>("LuciaSetMediaWorkspaceOcclusion");
         if (CreateView && PlaceView && DestroyView)
             return true;
 
@@ -280,20 +286,34 @@ bool MediaWorkspacePanel::HitTestDropTarget(float x, float y, UI::Interaction::D
 UI::Interaction::DropFeedback MediaWorkspacePanel::CanDrop(const UI::Interaction::DropRequest& request) const
 {
     UI::Interaction::DropFeedback feedback;
-    feedback.Allowed = RouteProjectFileDrop(request, false);
+    feedback.Allowed = RouteProjectFileDrop(request.payload, DropPhase::Validate);
     return feedback;
 }
 
 void MediaWorkspacePanel::PerformDrop(const UI::Interaction::DropRequest& request)
 {
-    (void)RouteProjectFileDrop(request, true);
+    (void)RouteProjectFileDrop(request.payload, DropPhase::Commit);
 }
 
-bool MediaWorkspacePanel::RouteProjectFileDrop(const UI::Interaction::DropRequest& request, bool commit) const
+void MediaWorkspacePanel::SetDropPreview(const UI::Interaction::DropPreviewState& state)
 {
-    if (!AcceptsPayload(request.payload.TypeId))
+    if (!m_Workspace || !m_Workspace->PreviewProjectFiles)
+        return;
+
+    const auto* owner = GetOwnerManager();
+    const auto* drag = owner ? owner->GetDragDropManager() : nullptr;
+    if (state.Visible && state.Allowed && drag &&
+        RouteProjectFileDrop(drag->GetPayload(), DropPhase::Preview))
+        return;
+
+    m_Workspace->PreviewProjectFiles(m_Workspace->View, nullptr, 0, 0, 0);
+}
+
+bool MediaWorkspacePanel::RouteProjectFileDrop(const UI::Interaction::DragPayload& dragPayload, DropPhase phase) const
+{
+    if (!AcceptsPayload(dragPayload.TypeId))
         return false;
-    const auto* payload = request.payload.TryGet<AssetPathsDragPayload>();
+    const auto* payload = dragPayload.TryGet<AssetPathsDragPayload>();
     const auto* owner = GetOwnerManager();
     const auto* drag = owner ? owner->GetDragDropManager() : nullptr;
     if (!payload || payload->paths.empty() || !drag)
@@ -306,9 +326,9 @@ bool MediaWorkspacePanel::RouteProjectFileDrop(const UI::Interaction::DropReques
     nlohmann::json paths = nlohmann::json::array();
     for (const auto& path : payload->paths)
         paths.push_back(PathToUtf8(path));
-    return m_Workspace->DropProjectFiles(m_Workspace->View, paths.dump().c_str(),
-                                          (x - GetLayoutX()) * m_HostScale,
-                                          (y - GetLayoutY()) * m_HostScale, commit ? 1 : 0) != 0;
+    const auto handler = phase == DropPhase::Preview ? m_Workspace->PreviewProjectFiles : m_Workspace->DropProjectFiles;
+    return handler && handler(m_Workspace->View, paths.dump().c_str(), (x - GetLayoutX()) * m_HostScale,
+                              (y - GetLayoutY()) * m_HostScale, phase == DropPhase::Commit ? 1 : 0) != 0;
 }
 
 void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
@@ -326,11 +346,32 @@ void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
             m_Workspace->PumpEvents();
         return;
     }
-    const double scale = host.UiScale;
-    m_HostScale = scale;
-    m_Workspace->PlaceView(m_Workspace->View, host.Window,
-                           bounds->GetLayoutX() * scale, bounds->GetLayoutY() * scale,
-                           bounds->GetLayoutWidth() * scale, bounds->GetLayoutHeight() * scale);
+    m_HostScale = host.UiScale;
+    const Mathematics::Rect panel{bounds->GetLayoutX(), bounds->GetLayoutY(),
+                                  bounds->GetLayoutWidth(), bounds->GetLayoutHeight()};
+    std::vector<Mathematics::Rect> foreground;
+    if (const auto* manager = GetOwnerManager())
+        UI::CollectForegroundOverlayBounds(manager->GetRootElement(), *bounds, foreground);
+
+    // The host ABI takes packed rectangles in panel-local points.
+    std::vector<float> occlusion;
+    for (const auto& rect : foreground)
+    {
+        const auto overlap = panel.Intersection(rect);
+        if (!overlap.IsEmpty())
+        {
+            occlusion.insert(occlusion.end(), {(overlap.X - panel.X) * host.UiScale,
+                (overlap.Y - panel.Y) * host.UiScale, overlap.Width * host.UiScale,
+                overlap.Height * host.UiScale});
+        }
+    }
+
+    // Hosts without clipping can still yield to a foreground control.
+    void* window = !occlusion.empty() && !m_Workspace->SetViewOcclusion ? nullptr : host.Window;
+    m_Workspace->PlaceView(m_Workspace->View, window, panel.X * m_HostScale, panel.Y * m_HostScale,
+                           panel.Width * m_HostScale, panel.Height * m_HostScale);
+    if (m_Workspace->SetViewOcclusion)
+        m_Workspace->SetViewOcclusion(m_Workspace->View, occlusion.data(), static_cast<uint32_t>(occlusion.size() / 4));
     if (m_Workspace->PumpEvents)
         m_Workspace->PumpEvents();
     if (host.Window && m_Workspace->HostedWindow != host.Window)
@@ -342,6 +383,8 @@ void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
 
 void MediaWorkspacePanel::OnMountVisibilityChanged(bool visible)
 {
+    if (!visible)
+        SetDropPreview({});
     m_Mounted = visible;
     if (!visible && m_Workspace)
         m_Workspace->PlaceView(m_Workspace->View, nullptr, 0, 0, 0, 0);

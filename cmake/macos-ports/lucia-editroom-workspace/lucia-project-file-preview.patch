@@ -1,0 +1,104 @@
+--- a/Editroom/App/LuciaWorkspace.swift
++++ b/Editroom/App/LuciaWorkspace.swift
+@@ -72,19 +72,28 @@
+ 
+     var projectAssetsRoot: URL?
+ 
+-    func routeProjectFiles(_ paths: [String], x: Double, y: Double, commit: Bool) -> Bool {
+-        guard let root = projectAssetsRoot, let window, window.attachedSheet == nil,
+-              !isHiddenOrHasHiddenAncestor else { return false }
++    private weak var previewTimeline: TimelineCanvas?
++
++    private func projectDropPoint(x: Double, y: Double) -> CGPoint? {
++        guard let window, window.attachedSheet == nil, !isHiddenOrHasHiddenAncestor else { return nil }
+         let point = CGPoint(x: bounds.minX + x, y: isFlipped ? bounds.minY + y : bounds.maxY - y)
+-        guard bounds.contains(point) else { return false }
+-
+-        let urls = paths.compactMap { path -> URL? in
++        return bounds.contains(point) ? point : nil
++    }
++
++    private func projectMedia(_ paths: [String], checkRegularFile: Bool) -> [URL] {
++        guard let root = projectAssetsRoot else { return [] }
++        return paths.compactMap { path -> URL? in
+             guard path.hasPrefix("/") else { return nil }
+             let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+             guard url != root, MediaFolder.contains(root.path, url.path), MediaFolder.isMedia(url) else { return nil }
+-            if commit, (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) != true { return nil }
++            if checkRegularFile, (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) != true { return nil }
+             return url
+         }
++    }
++
++    func routeProjectFiles(_ paths: [String], x: Double, y: Double, commit: Bool) -> Bool {
++        guard let point = projectDropPoint(x: x, y: y) else { return false }
++        let urls = projectMedia(paths, checkRegularFile: commit)
+         guard !urls.isEmpty else { return false }
+         if commit {
+             let model = Workspace.shared.active
+@@ -94,6 +103,24 @@
+             model.importFiles(urls)
+         }
+         return true
++    }
++
++    func previewProjectFiles(_ paths: [String], x: Double, y: Double) -> Bool {
++        let urls = projectMedia(paths, checkRegularFile: false)
++        if let point = projectDropPoint(x: x, y: y), !urls.isEmpty,
++           let timeline = TimelineCanvas.current, timeline.isDescendant(of: self),
++           timeline.previewHostedFiles(urls, at: convert(point, to: nil), in: Workspace.shared.active) {
++            if previewTimeline !== timeline { clearProjectFilePreview() }
++            previewTimeline = timeline
++            return true
++        }
++        clearProjectFilePreview()
++        return false
++    }
++
++    func clearProjectFilePreview() {
++        previewTimeline?.cancelHostedMediaDrop()
++        previewTimeline = nil
+     }
+ 
+     func installPlaybackMonitor(for workspace: Workspace) {
+@@ -282,6 +309,19 @@
+     }
+ }
+ 
++@_cdecl("LuciaPreviewProjectMediaFiles")
++public func luciaPreviewProjectMediaFiles(_ handle: UnsafeMutableRawPointer, _ pathsJSON: UnsafePointer<CChar>?,
++                                          _ x: Double, _ y: Double, _: Int32) -> Int32 {
++    MainActor.assumeIsolated {
++        let host = Unmanaged<LuciaMediaWorkspaceHost>.fromOpaque(handle).takeUnretainedValue()
++        guard let view = host.view as? HostedEditroomView else { return 0 }
++        guard let pathsJSON else { view.clearProjectFilePreview(); return 0 }
++        let data = Data(String(cString: pathsJSON).utf8)
++        guard let paths = try? JSONDecoder().decode([String].self, from: data) else { return 0 }
++        return view.previewProjectFiles(paths, x: x, y: y) ? 1 : 0
++    }
++}
++
+ @_cdecl("LuciaPlaceMediaWorkspace")
+ public func luciaPlaceMediaWorkspace(
+     _ viewHandle: UnsafeMutableRawPointer, _ windowHandle: UnsafeMutableRawPointer?,
+--- a/Editroom/UI/TimelineCanvas.swift
++++ b/Editroom/UI/TimelineCanvas.swift
+@@ -1418,11 +1418,15 @@
+         window?.makeFirstResponder(self)
+     }
+ 
+-    func dropHostedFiles(_ urls: [URL], at locationInWindow: CGPoint, into activeModel: EditorModel) -> Bool {
++    func previewHostedFiles(_ urls: [URL], at locationInWindow: CGPoint, in activeModel: EditorModel) -> Bool {
+         let point = convert(locationInWindow, from: nil)
+         guard model === activeModel, !isHiddenOrHasHiddenAncestor,
+-              visibleRect.contains(point) || headersInWindow.contains(locationInWindow),
+-              previewMediaDrop(at: point, payloads: [], files: urls) == .copy,
++              visibleRect.contains(point) || headersInWindow.contains(locationInWindow) else { return false }
++        return previewMediaDrop(at: point, payloads: [], files: urls) == .copy
++    }
++
++    func dropHostedFiles(_ urls: [URL], at locationInWindow: CGPoint, into activeModel: EditorModel) -> Bool {
++        guard previewHostedFiles(urls, at: locationInWindow, in: activeModel),
+               let info = dropInfo else { return false }
+         clearDrop()
+         importFiles(urls, at: info)

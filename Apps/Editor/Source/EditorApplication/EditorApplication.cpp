@@ -8825,16 +8825,6 @@ void EditorApplication::SyncWebViewStacking(EditorWindowContext& ctx)
     const bool modalBlocking =
         (m_ProjectPickerModal && m_ProjectPickerModal->ShouldSuppressNativeWebView()) ||
         (m_SceneEditor && m_SceneEditor->IsAnyModalOpen()) || m_VideoPlayer.IsOpen();
-    auto* root = ctx.ui->GetRootElement();
-    const auto* dockOverlay = root ? root->FindById("dock-overlay"_sid) : nullptr;
-    const bool dockPreviewOpen = dockOverlay && dockOverlay->GetOverlayLayer() == OverlayLayer::DragPreview;
-    const bool editorOverlayOpen = dockPreviewOpen || (root && std::ranges::any_of(root->GetChildren(),
-        [](const auto& child)
-        {
-            return child && (child->GetOverlayLayer() == OverlayLayer::ContextMenu ||
-                             child->GetOverlayLayer() == OverlayLayer::DragPreview);
-        }));
-
     // Native WebViews composite above the GPU. A snapshot lets short-lived editor overlays
     // draw on top while the active page stays alive off-screen.
     for (const auto& [id, panel] : ctx.docking->GetPanels())
@@ -8846,7 +8836,10 @@ void EditorApplication::SyncWebViewStacking(EditorWindowContext& ctx)
         if (activeTab)
             webPanel->SetWindow(ctx.window.get());
         if (webPanel->IsHostedBy(ctx.window.get()))
-            webPanel->SetWebViewOffScreen(!activeTab || modalBlocking, editorOverlayOpen);
+        {
+            const bool offScreen = !activeTab || modalBlocking;
+            webPanel->SetWebViewOffScreen(offScreen, !offScreen && webPanel->OverlapsEditorForeground());
+        }
     }
 }
 
