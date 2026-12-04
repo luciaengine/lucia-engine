@@ -40,7 +40,7 @@ void CollectDeferredOverlays(UIElement& element, std::vector<UIElement*>& overla
 }
 
 void CollectForegroundOverlayBounds(UIElement* root, const UIElement& nativeHost,
-                                    std::vector<Mathematics::Rect>& bounds)
+                                    std::vector<Mathematics::Rect>& bounds, std::vector<Mathematics::Rect>* inputBounds)
 {
     if (!root || !root->HasOverlayInSubtree())
         return;
@@ -70,7 +70,11 @@ void CollectForegroundOverlayBounds(UIElement* root, const UIElement& nativeHost
         if (!(*entry)->GetResolvedStyle().Visual.Visible)
             continue;
         if (const auto* painted = dynamic_cast<const IForegroundOverlayBounds*>(*entry))
+        {
             painted->AppendForegroundOverlayBounds(bounds);
+            if (inputBounds)
+                painted->AppendForegroundInputBounds(*inputBounds);
+        }
         else if (const auto rect = (*entry)->GetWindowRect(); !rect.IsEmpty())
             bounds.push_back(rect);
     }

@@ -909,11 +909,13 @@ bool WebPanel::OverlapsEditorForeground() const
         return false;
 
     std::vector<Mathematics::Rect> foreground;
-    UI::CollectForegroundOverlayBounds(manager->GetRootElement(), *m_WebViewContainer, foreground);
+    std::vector<Mathematics::Rect> foregroundInput;
+    UI::CollectForegroundOverlayBounds(manager->GetRootElement(), *m_WebViewContainer, foreground, &foregroundInput);
     const auto container = m_WebViewContainer->GetWindowRect();
-    return std::ranges::any_of(foreground, [&container](const Mathematics::Rect& rect) {
+    const auto overlaps = [&container](const Mathematics::Rect& rect) {
         return rect.Overlaps(container);
-    });
+    };
+    return std::ranges::any_of(foreground, overlaps) || std::ranges::any_of(foregroundInput, overlaps);
 }
 
 void WebPanel::SetWebViewOffScreen(bool offScreen, bool editorOverlayOpen)

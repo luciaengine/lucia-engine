@@ -76,6 +76,7 @@ struct MediaWorkspacePanel::Workspace
     ProjectFileDrop DropProjectFiles = nullptr;
     ProjectFileDrop PreviewProjectFiles = nullptr;
     SetOcclusion SetViewOcclusion = nullptr;
+    SetOcclusion SetViewInputOcclusion = nullptr;
     void* HostedWindow = nullptr;
 
     static void UpdateTexturePreview(const char* path, const uint8_t* rgba, uint32_t width,
@@ -154,6 +155,7 @@ struct MediaWorkspacePanel::Workspace
         DropProjectFiles = Symbol<ProjectFileDrop>("LuciaDropProjectMediaFiles");
         PreviewProjectFiles = Symbol<ProjectFileDrop>("LuciaPreviewProjectMediaFiles");
         SetViewOcclusion = Symbol<SetOcclusion>("LuciaSetMediaWorkspaceOcclusion");
+        SetViewInputOcclusion = Symbol<SetOcclusion>("LuciaSetMediaWorkspaceInputOcclusion");
         if (CreateView && PlaceView && DestroyView)
             return true;
 
@@ -331,6 +333,21 @@ bool MediaWorkspacePanel::RouteProjectFileDrop(const UI::Interaction::DragPayloa
                               (y - GetLayoutY()) * m_HostScale, phase == DropPhase::Commit ? 1 : 0) != 0;
 }
 
+// The host ABI takes packed rectangles in panel-local points.
+static std::vector<float> PackNativeOcclusion(const std::vector<Mathematics::Rect>& rectangles,
+                                             const Mathematics::Rect& panel, float scale)
+{
+    std::vector<float> packed;
+    for (const auto& rect : rectangles)
+    {
+        const auto overlap = panel.Intersection(rect);
+        if (!overlap.IsEmpty())
+            packed.insert(packed.end(), {(overlap.X - panel.X) * scale, (overlap.Y - panel.Y) * scale,
+                                         overlap.Width * scale, overlap.Height * scale});
+    }
+    return packed;
+}
+
 void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
 {
     if (m_Mounted && IsLayoutBound() && host.Window && !m_LoadAttempted)
@@ -350,28 +367,23 @@ void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
     const Mathematics::Rect panel{bounds->GetLayoutX(), bounds->GetLayoutY(),
                                   bounds->GetLayoutWidth(), bounds->GetLayoutHeight()};
     std::vector<Mathematics::Rect> foreground;
+    std::vector<Mathematics::Rect> foregroundInput;
     if (const auto* manager = GetOwnerManager())
-        UI::CollectForegroundOverlayBounds(manager->GetRootElement(), *bounds, foreground);
+        UI::CollectForegroundOverlayBounds(manager->GetRootElement(), *bounds, foreground, &foregroundInput);
 
-    // The host ABI takes packed rectangles in panel-local points.
-    std::vector<float> occlusion;
-    for (const auto& rect : foreground)
-    {
-        const auto overlap = panel.Intersection(rect);
-        if (!overlap.IsEmpty())
-        {
-            occlusion.insert(occlusion.end(), {(overlap.X - panel.X) * host.UiScale,
-                (overlap.Y - panel.Y) * host.UiScale, overlap.Width * host.UiScale,
-                overlap.Height * host.UiScale});
-        }
-    }
-
-    // Hosts without clipping can still yield to a foreground control.
-    void* window = !occlusion.empty() && !m_Workspace->SetViewOcclusion ? nullptr : host.Window;
-    m_Workspace->PlaceView(m_Workspace->View, window, panel.X * m_HostScale, panel.Y * m_HostScale,
+    const auto occlusion = PackNativeOcclusion(foreground, panel, host.UiScale);
+    const auto inputOcclusion = PackNativeOcclusion(foregroundInput, panel, host.UiScale);
+    // Older hosts yield when a foreground control needs to receive input.
+    const bool mustYield = (!occlusion.empty() && !m_Workspace->SetViewOcclusion) ||
+                           (!inputOcclusion.empty() && !m_Workspace->SetViewInputOcclusion);
+    m_Workspace->PlaceView(m_Workspace->View, mustYield ? nullptr : host.Window,
+                           panel.X * m_HostScale, panel.Y * m_HostScale,
                            panel.Width * m_HostScale, panel.Height * m_HostScale);
     if (m_Workspace->SetViewOcclusion)
         m_Workspace->SetViewOcclusion(m_Workspace->View, occlusion.data(), static_cast<uint32_t>(occlusion.size() / 4));
+    if (m_Workspace->SetViewInputOcclusion)
+        m_Workspace->SetViewInputOcclusion(m_Workspace->View, inputOcclusion.data(),
+                                           static_cast<uint32_t>(inputOcclusion.size() / 4));
     if (m_Workspace->PumpEvents)
         m_Workspace->PumpEvents();
     if (host.Window && m_Workspace->HostedWindow != host.Window)
