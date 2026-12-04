@@ -13,6 +13,8 @@ namespace GameEngine::Editor
 namespace
 {
 using Components::GameplayTags;
+constexpr float kTagPickerWidth = 300.0f;
+constexpr float kTagPickerListHeight = 240.0f;
 
 std::vector<GameplayTags> ReadSelection(const ECS::World& world, const std::vector<ECS::EntityHandle>& entities)
 {
@@ -55,16 +57,16 @@ class GameplayTagSearch final : public ISearchProvider
         m_Names.erase(std::unique(m_Names.begin(), m_Names.end()), m_Names.end());
     }
 
-    std::string GetPlaceholderText() const override { return "Find a tag to add or remove"; }
+    std::string GetPlaceholderText() const override { return "Find a tag to add"; }
     void CancelSearch() override {}
 
     void BeginSearch(const std::string& query, ResultSink sink) override
     {
-        const auto icon = SearchIcon::FromClass("inspector-section-icon-gameplay-tag");
+        const auto icon = SearchIcon::FromClass("icon-gameplay-tag-picker");
         std::vector<SearchResultItem> items;
         for (const auto& name : m_Names)
         {
-            if (name.find(query) == name.npos)
+            if (name.find(query) == name.npos || !CanAdd(m_Current, name))
                 continue;
             auto tagIcon = icon;
             if (auto appearance = GameplayTagStyles::Find(name))
@@ -73,13 +75,8 @@ class GameplayTagSearch final : public ISearchProvider
                 if (tagIcon.ImagePath.empty() && appearance->Color)
                     tagIcon.SwatchArgb = *appearance->Color;
             }
-            if (CanAdd(m_Current, name))
-                items.push_back({HashStringId("+" + name), name, "Add tag", {}, tagIcon});
-            if (std::ranges::any_of(m_Current, [&](const GameplayTags& tags) { return tags.Contains(name, true); }))
-                items.push_back({HashStringId("-" + name), name, "Remove tag", {}, tagIcon, true});
+            items.push_back({HashStringId(name), name, {}, {}, std::move(tagIcon)});
         }
-        if (!std::ranges::binary_search(m_Names, query) && CanAdd(m_Current, query))
-            items.push_back({HashStringId("+" + query), query, "Create tag", {}, icon});
         sink(std::move(items), true);
     }
 
@@ -214,20 +211,23 @@ void OpenHierarchyTagPicker(UIElement& source, ECS::World& world, std::vector<EC
     auto& registry = GameplayTagMessages::ForWorld(world).Registry();
     auto provider = std::make_shared<GameplayTagSearch>(registry, std::move(selection));
     auto choose = [worldId = world.GetWorldId(), epoch = world.GetEntityHandleEpoch(),
-                   entities = std::move(entities), undo, notifications, panelWorld = std::move(panelWorld)](const std::string& name, bool remove) {
+                   entities = std::move(entities), undo, notifications, panelWorld = std::move(panelWorld)](const std::string& name) {
         auto* current = ECS::World::FindLiveWorld(worldId);
         if (current && current == panelWorld() && current->GetEntityHandleEpoch() == epoch)
-            ApplyHierarchyTagEdit(*current, entities, undo, notifications, name, remove);
+            ApplyHierarchyTagEdit(*current, entities, undo, notifications, name, false);
     };
-    auto dialog = std::make_unique<SearchDialog>();
+    auto dialog = std::make_unique<SearchDialog>(SearchDialog::Presentation::Dropdown);
     auto* picker = dialog.get();
     picker->AddClass("gameplay-tag-picker");
+    picker->SetPanelWidth(kTagPickerWidth);
+    picker->SetMaxListHeight(kTagPickerListHeight);
+    picker->SetHighlightsFirstBeforeQuery(false);
     picker->SetProvider(provider.get());
     picker->SetOnResult([root, picker, provider, anchor = UIElement::MakeWeakRef(&source), choose](const SearchResultItem& item) {
-        root->PostSafeAction([root, picker, anchor, choose, name = item.Label, remove = item.UserData.has_value()] {
+        root->PostSafeAction([root, picker, anchor, choose, name = item.Label] {
             root->RemoveChild(picker);
             if (anchor.Get())
-                choose(name, remove);
+                choose(name);
         });
     });
     picker->SetOnCancel([root, picker] {

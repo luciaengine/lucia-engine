@@ -124,7 +124,15 @@ enum class SearchDialogHorizontalAnchor : std::uint8_t
 class SearchDialog : public UIElement, public DismissablePopup
 {
 public:
+    enum class Presentation : std::uint8_t
+    {
+        Standard,
+        Dropdown
+    };
+
     SearchDialog();
+    /// The dropdown uses single-line rows and shows the status only when the list is empty.
+    explicit SearchDialog(Presentation presentation);
     ~SearchDialog() override;
 
     // Maintains UIManager's dismissable-popup registry, which drives the
@@ -235,6 +243,7 @@ private:
     ShouldCloseOnResultCallback m_ShouldCloseOnResult;
     CancelCallback   m_OnCancel;
     bool             m_Open = false;
+    const Presentation m_Presentation;
 
     // Child elements (raw pointers; owned by UIElement children vector)
     UIElement* m_Backdrop = nullptr;

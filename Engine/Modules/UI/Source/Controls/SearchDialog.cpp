@@ -26,6 +26,7 @@ namespace GameEngine
 namespace
 {
 constexpr float kDefaultResultRowHeight = 36.0f;
+constexpr float kDropdownResultRowHeight = 30.0f;
 constexpr float kMinResultIconSize = 20.0f;
 constexpr float kMaxResultIconSize = 512.0f;
 constexpr float kResultIconStep = 4.0f;
@@ -247,8 +248,15 @@ SearchDialog::~SearchDialog()
 }
 
 SearchDialog::SearchDialog()
-    : DismissablePopup(this)
+    : SearchDialog(Presentation::Standard)
 {
+}
+
+SearchDialog::SearchDialog(Presentation presentation)
+    : DismissablePopup(this), m_Presentation(presentation)
+{
+    if (m_Presentation == Presentation::Dropdown)
+        m_ResultRowHeight = kDropdownResultRowHeight;
     AddClass("search-dialog");
     RequestSubtreeStyleAssetPath("UI/controls/SearchDialog.css", "editor");
     SetOverlayLayer(OverlayLayer::Modal);
@@ -315,7 +323,9 @@ void SearchDialog::SetResultIconSize(float size)
     const int selectedIndex = m_ResultsList ? m_ResultsList->GetSelectedIndex() : -1;
     const float scrollOffset = m_ResultsList ? m_ResultsList->GetScrollOffset() : 0.0f;
     m_ResultIconSize = quantized;
-    m_ResultRowHeight = std::max(kDefaultResultRowHeight, m_ResultIconSize + kResultRowPadding);
+    const float minimumRowHeight = m_Presentation == Presentation::Dropdown
+        ? kDropdownResultRowHeight : kDefaultResultRowHeight;
+    m_ResultRowHeight = std::max(minimumRowHeight, m_ResultIconSize + kResultRowPadding);
     m_ResultsProvider->SetItemHeight(m_ResultRowHeight);
     if (m_ResultsGrid)
         m_ResultsGrid->SetIconSize(std::max(32.0f, m_ResultIconSize));
@@ -408,8 +418,9 @@ float SearchDialog::GetChromeHeight() const
 {
     // Chrome metrics come from the stylesheet so the panel-height math cannot
     // drift when the CSS changes.
+    const bool showStatus = m_Presentation == Presentation::Standard || m_Results.empty();
     return StyledOuterHeight(m_SearchBar, kFallbackSearchFieldHeight) +
-           StyledOuterHeight(m_StatusBar, kFallbackStatusBarHeight) +
+           (showStatus ? StyledOuterHeight(m_StatusBar, kFallbackStatusBarHeight) : 0.0f) +
            (m_ManipulationEnabled ? StyledOuterHeight(m_DragHandle, kFallbackDragHandleHeight) : 0.0f);
 }
 
@@ -562,6 +573,8 @@ void SearchDialog::ApplyClampedPanelPosition()
 
 void SearchDialog::UpdatePanelHeight()
 {
+    if (m_Presentation == Presentation::Dropdown)
+        UI::Layout::SetElementHidden(*m_StatusBar, !m_Results.empty());
     const float listHeight = m_FixedHeight
         ? m_MaxListHeight
         : std::min(static_cast<float>(m_Results.size()) * m_ResultRowHeight, m_MaxListHeight);
@@ -572,7 +585,9 @@ void SearchDialog::UpdatePanelHeight()
 
 void SearchDialog::BuildStructure()
 {
+    const bool dropdown = m_Presentation == Presentation::Dropdown;
     m_ResultsProvider = std::make_unique<ResultsDataProvider>();
+    m_ResultsProvider->SetItemHeight(m_ResultRowHeight);
     m_ResultsGridProvider = std::make_unique<ResultsGridDataProvider>();
 
     // ---- Backdrop: fullscreen, click-to-dismiss ----
@@ -592,6 +607,8 @@ void SearchDialog::BuildStructure()
     auto panel = std::make_unique<UIElement>();
     m_Panel = panel.get();
     m_Panel->AddClass("search-dialog-panel");
+    if (dropdown)
+        m_Panel->AddClass("search-dialog-dropdown-panel");
     // Drag gestures are owned entirely by the drag handle (top bar) and the
     // status bar (bottom bar); both capture their full down/move/up sequence.
 
@@ -692,16 +709,18 @@ void SearchDialog::BuildStructure()
     m_ResultsList->SetDataProvider(m_ResultsProvider.get());
     m_ResultsList->SetPickerActivation(true);
 
-    m_ResultsList->SetItemFactory([](ListId /*id*/, IListDataProvider* /*provider*/) {
+    m_ResultsList->SetItemFactory([dropdown](ListId /*id*/, IListDataProvider* /*provider*/) {
         auto row = std::make_unique<UIElement>();
         row->AddClass("search-result-row");
+        if (dropdown)
+            row->AddClass("search-dialog-dropdown-row");
 
         // Icon
         auto icon = std::make_unique<UIElement>();
         icon->AddClass("search-result-icon");
         row->AddChild(std::move(icon));
 
-        // Text wrapper (label + detail stacked vertically)
+        // The text wrapper may have a second line in the standard presentation.
         auto textWrapper = std::make_unique<UIElement>();
         textWrapper->AddClass("search-result-text");
 
@@ -709,9 +728,12 @@ void SearchDialog::BuildStructure()
         label->AddClass("search-result-label");
         textWrapper->AddChild(std::move(label));
 
-        auto detail = std::make_unique<Label>();
-        detail->AddClass("search-result-detail");
-        textWrapper->AddChild(std::move(detail));
+        if (!dropdown)
+        {
+            auto detail = std::make_unique<Label>();
+            detail->AddClass("search-result-detail");
+            textWrapper->AddChild(std::move(detail));
+        }
 
         row->AddChild(std::move(textWrapper));
         return row;
@@ -731,14 +753,11 @@ void SearchDialog::BuildStructure()
         UIElement* iconEl = children[0].get();
         BindSearchResultIcon(*iconEl, item->Icon, m_ResultIconSize);
 
-        // Text wrapper -> label + detail
-        UIElement* textWrapper = children[1].get();
-        auto& textChildren = textWrapper->GetChildren();
-        if (textChildren.size() >= 2)
-        {
+        const auto& textChildren = children[1]->GetChildren();
+        if (!textChildren.empty())
             static_cast<Label*>(textChildren[0].get())->SetText(item->Label);
+        if (textChildren.size() >= 2)
             static_cast<Label*>(textChildren[1].get())->SetText(item->Detail);
-        }
     });
 
     m_ResultsList->SetOnItemActivated([this](ListId id) {
