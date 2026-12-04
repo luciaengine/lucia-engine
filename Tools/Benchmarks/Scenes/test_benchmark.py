@@ -54,6 +54,31 @@ class RockfieldLodTests(unittest.TestCase):
             self.assertEqual(json.loads((output / "game.config").read_text(encoding="utf-8")),
                              {**config, "startupScene": "Scenes/RockfieldAutoLOD.scene"})
 
+            no_prepass = Path(directory) / "no-prepass"
+            material = scenes.parent / "Rock.material"
+            material.write_text('{"lightingModel":"PBR"}', encoding="utf-8")
+            with patch.object(prepare_rockfield_lod, "ROCK_COUNT", 1):
+                prepare_rockfield_lod.prepare(source, no_prepass, no_prepass=True)
+
+            default_config = json.loads((no_prepass / "game.config").read_text(encoding="utf-8"))
+            graph = no_prepass / "Assets" / default_config.pop("renderPipeline")
+            prepass_config = no_prepass / "game-with-prepass.config"
+            self.assertEqual(default_config, json.loads(prepass_config.read_text(encoding="utf-8")))
+            self.assertEqual(material.read_bytes(), (no_prepass / "Assets/Rock.material").read_bytes())
+            edited_graph = json.loads(graph.read_text(encoding="utf-8"))
+            prepass = next(node for node in edited_graph["passes"] if node["type"] == "DepthPrepass")
+            self.assertIs(prepass["enabled"], False)
+            prepass["enabled"] = True
+            stock = prepare_rockfield_lod.REPO_ROOT / "Engine/Assets" / prepare_rockfield_lod.FORWARD_PLUS
+            self.assertEqual(edited_graph, json.loads(stock.read_text(encoding="utf-8")))
+
+    def test_no_prepass_requires_the_stock_graph(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "requires the stock ForwardPlus"):
+                prepare_rockfield_lod.rockfield_no_prepass(
+                    {"renderPipeline": "RenderPipelines/Custom.rendergraph"}, Path(directory)
+                )
+
     def test_rejects_duplicate_rock_entity(self):
         row = '[entity id="rock_0"]\nLODGroup.Bias = 16\n'
         with self.assertRaisesRegex(ValueError, "Duplicate rock entity rock_0"):
