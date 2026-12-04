@@ -370,7 +370,8 @@ void main()
             taps &= ~(1u << uint(radius));
         while (taps != 0u)
         {
-            int x = findLSB(taps) - radius;
+            // Keep the bit index signed for the filter offset.
+            int x = findLSB(int(taps)) - radius;
             taps &= taps - 1u;
             int index = centerIndex + y * kTileSpan + x;
             TileSample q = LoadTileSample(index, unpackHalf2x16(sTileRadianceBA[index]));
