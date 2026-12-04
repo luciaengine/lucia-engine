@@ -235,10 +235,7 @@ Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
 ; ---- Audio smoke ----------------------------------------------------------
-; A looping 2D emitter on the SFX bus. The audio ECS systems run only in play
-; mode, so entering play mode is the gesture that both unlocks the browser's
-; AudioContext and starts this voice: audible output proves the Web Audio
-; device end to end without driving the editor UI.
+; Enable Play on Start to exercise browser audio with this looping SFX emitter.
 
 [entity id="e_audio"]
 Name.value = "Audio Smoke"
@@ -246,7 +243,7 @@ AudioEmitter.clipGuid = [path="Audio/TestAudio.wav"]
 AudioEmitter.enabled = true
 AudioEmitter.spatialized = false
 AudioEmitter.loop = true
-AudioEmitter.playOnStart = true
+AudioEmitter.playOnStart = false
 AudioEmitter.bus = 2
 AudioEmitter.volume = 0.5
 AudioEmitter.pitch = 1
