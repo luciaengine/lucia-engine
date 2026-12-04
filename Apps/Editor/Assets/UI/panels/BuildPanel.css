@@ -129,6 +129,22 @@
 .build-panel-header-completed { width: 88px; min-width: 88px; max-width: 88px; flex: 0 0 88px; justify-content: center; align-items: center; overflow: hidden; }
 .build-panel-col-completed { width: 88px; min-width: 88px; max-width: 88px; flex: 0 0 88px; justify-content: center; align-items: center; overflow: hidden; cursor: default; pointer-events: none; }
 
+.build-panel-header-output,
+.build-panel-col-output {
+    justify-content: center;
+    align-items: center;
+    overflow: hidden;
+}
+
+.build-panel-reveal-output {
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    background-size: 15px 15px;
+}
+
 .build-panel-row-cell {
     display: flex;
     flex-direction: row;

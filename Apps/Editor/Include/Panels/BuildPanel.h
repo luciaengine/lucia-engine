@@ -37,6 +37,7 @@ struct BuildPlatformEntry {
     bool BuildRunning = false;
     double BuildElapsedSeconds = 0.0;
     std::chrono::steady_clock::time_point BuildStartedAt{};
+    std::filesystem::path OutputDirectory;
 };
 
 class BuildPanel : public DockPanel {
@@ -103,6 +104,7 @@ private:
     void UpdateBuildButtonState();
     void SaveOutputDirectoryForAllPlatforms(const std::string& value);
     void BrowseOutputDirectory();
+    void RevealBuildOutput(const std::string& platform, std::filesystem::path path);
     void ShowEnabledPlatformRequirements();
 
     UIElement* m_MainContainer = nullptr;
