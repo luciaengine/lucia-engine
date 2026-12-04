@@ -10,6 +10,8 @@ try {
     await runMain(getConfig().mainAssemblyName, []);
     globalThis.geReserveWebKitStack?.();
     delete globalThis.geReserveWebKitStack;
+    const deliverWebKitInput = globalThis.geDeliverWebKitInput;
+    delete globalThis.geDeliverWebKitInput;
     const installEditorAssets = globalThis.geInstallEditorAssets;
     delete globalThis.geInstallEditorAssets;
     await installEditorAssets(Module);
@@ -43,6 +45,7 @@ try {
 
     async function frame() {
         try {
+            deliverWebKitInput?.();
             const keepRunning = await Module.ccall('GeTickEditor', 'boolean', [], [], { async: true });
             shaders.mountReady();
             await scriptSession.runPending();

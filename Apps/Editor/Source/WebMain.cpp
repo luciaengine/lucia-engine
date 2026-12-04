@@ -323,9 +323,13 @@ public:
     ScopedBrowserWaits& operator=(const ScopedBrowserWaits&) = delete;
 };
 
-bool IsWebKitBrowserThread()
+bool CanSuspendEditorWait()
 {
-    return emscripten_is_main_browser_thread() && s_UsesWebKit;
+    return emscripten_is_main_browser_thread() && s_EditorCanSuspend &&
+           !EM_ASM_INT({
+               return Asyncify.state === Asyncify.State.Unwinding ||
+                   (Asyncify.state === Asyncify.State.Normal && Asyncify.currData !== null);
+           });
 }
 #endif
 
@@ -336,9 +340,8 @@ extern "C" int __real_emscripten_futex_wait(volatile void* address, uint32_t exp
 
 extern "C" int __wrap_emscripten_futex_wait(volatile void* address, uint32_t expected, double timeout)
 {
-    if (!IsWebKitBrowserThread() || !s_EditorCanSuspend || timeout <= 0 ||
-        (reinterpret_cast<uintptr_t>(address) & (alignof(uint32_t) - 1)) != 0 ||
-        EM_ASM_INT({ return Asyncify.state === Asyncify.State.Unwinding; }))
+    if (!CanSuspendEditorWait() || timeout <= 0 ||
+        (reinterpret_cast<uintptr_t>(address) & (alignof(uint32_t) - 1)) != 0)
     {
         return __real_emscripten_futex_wait(address, expected, timeout);
     }
@@ -348,6 +351,8 @@ extern "C" int __wrap_emscripten_futex_wait(volatile void* address, uint32_t exp
     const double deadline = emscripten_get_now() + timeout;
     for (;;)
     {
+        // Workers that release this wait may need to proxy work to the editor.
+        emscripten_current_thread_process_queued_calls();
         const double remaining = deadline - emscripten_get_now();
         if (remaining <= 0)
             return -ETIMEDOUT;
@@ -368,7 +373,7 @@ extern "C" bool __real_emscripten_proxy_sync_with_ctx(
 extern "C" bool __wrap_emscripten_proxy_sync_with_ctx(
     em_proxying_queue* queue, pthread_t target, void (*work)(em_proxying_ctx*, void*), void* argument)
 {
-    if (!IsWebKitBrowserThread())
+    if (!CanSuspendEditorWait())
     {
         return __real_emscripten_proxy_sync_with_ctx(queue, target, work, argument);
     }
@@ -413,7 +418,7 @@ extern "C" bool __real_emscripten_proxy_sync(
 extern "C" bool __wrap_emscripten_proxy_sync(
     em_proxying_queue* queue, pthread_t target, void (*work)(void*), void* argument)
 {
-    if (!IsWebKitBrowserThread())
+    if (!CanSuspendEditorWait())
     {
         return __real_emscripten_proxy_sync(queue, target, work, argument);
     }
@@ -468,6 +473,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE int GeStartEditor()
 int main()
 #endif
 {
+#if defined(GE_WEB_MANAGED_EDITOR)
+    const ScopedBrowserWaits waits;
+#endif
     // Diagnostic switches first: the query string is this host's environment,
     // and engine subsystems read theirs as they initialize.
     GameEngine::Platform::Web::ImportEnvironmentFromUrl();
@@ -544,9 +552,6 @@ int main()
     static GameEngine::EditorApplication app(config);
     g_App = &app;
 
-#if defined(GE_WEB_MANAGED_EDITOR)
-    const ScopedBrowserWaits waits;
-#endif
     if (!app.Initialize())
     {
         Logger::Log::Error("WebEditor: EditorApplication::Initialize failed");

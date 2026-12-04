@@ -166,17 +166,50 @@ def configure_webkit_asyncify(source):
                           "    var ptr = Asyncify.webKitStack || _malloc(12 + Asyncify.StackSize);")
     source = replace_once(source, "      _free(Asyncify.currData);",
                           "      if (Asyncify.currData !== Asyncify.webKitStack) _free(Asyncify.currData);")
-    source = replace_once(source, "var getCFunc = ident => {", """if (!ENVIRONMENT_IS_PTHREAD && globalThis.navigator?.vendor === 'Apple Computer, Inc.') {
+    source = replace_once(source, "var getCFunc = ident => {", """const webKitEditorInput = [];
+function webKitEditorIsSuspended() {
+  return Asyncify.state !== 0 || Asyncify.currData || Asyncify.exportCallStack.length;
+}
+function dispatchWebKitEditorInput(callback) {
+  if (!Asyncify.webKitStack || !webKitEditorIsSuspended()) callback();
+  else webKitEditorInput.push(callback);
+}
+if (!ENVIRONMENT_IS_PTHREAD && globalThis.navigator?.vendor === 'Apple Computer, Inc.') {
   globalThis.geReserveWebKitStack = () => {
     Asyncify.webKitStack = _malloc(12 + Asyncify.StackSize);
     if (!Asyncify.webKitStack) throw new Error('Could not allocate the Web Editor startup stack.');
+    for (const name of [
+      'onKeydown', 'onKeyPress', 'onKeyup', 'onBlur', 'onMousemove',
+      'onMouseButtonDown', 'onMouseButtonUp', 'onMouseWheel', 'onMouseenter', 'onMouseleave',
+      'onGamepadConnected', 'onGamepadDisconnected', 'onCanvasResize', 'onDevicePixelRatioChange',
+    ]) {
+      const handler = GLFW[name];
+      GLFW[name] = function(...args) {
+        if (!webKitEditorIsSuspended()) return handler.apply(this, args);
+        args[0]?.preventDefault?.();
+        dispatchWebKitEditorInput(() => handler.apply(this, args));
+      };
+    }
+  };
+  globalThis.geDeliverWebKitInput = () => {
+    const pending = webKitEditorInput.splice(0);
+    for (const callback of pending) dispatchWebKitEditorInput(callback);
   };
 }
 var getCFunc = ident => {""")
+    source = replace_once(source, """          ((a1, a2, a3) => dynCall_viii(GLFW.active.dropFunc, a1, a2, a3))(GLFW.active.id, filenamesArray.length, filenames);
+          for (var i = 0; i < filenamesArray.length; ++i) {
+            _free(filenamesArray[i]);
+          }
+          _free(filenames);""", """          dispatchWebKitEditorInput(() => {
+            if (GLFW.active?.dropFunc)
+              dynCall_viii(GLFW.active.dropFunc, GLFW.active.id, filenamesArray.length, filenames);
+            for (const filename of filenamesArray) _free(filename);
+            _free(filenames);
+          });""")
     # Keep the audio callback out of the suspended editor's WASM stack.
     processor = "\n    device.scriptNode.onaudioprocess = function(e) {\n"
-    return replace_once(source, processor, processor + """      if (Asyncify.webKitStack &&
-          (Asyncify.state !== 0 || Asyncify.currData || Asyncify.exportCallStack.length)) {
+    return replace_once(source, processor, processor + """      if (Asyncify.webKitStack && webKitEditorIsSuspended()) {
         for (let channel = 0; channel < e.outputBuffer.numberOfChannels; ++channel)
           e.outputBuffer.getChannelData(channel).fill(0);
         return;
