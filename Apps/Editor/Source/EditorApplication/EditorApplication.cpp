@@ -4414,6 +4414,7 @@ bool EditorApplication::Initialize()
                                     panel.iconPath,
                                     panel.iconClass,
                                     panel.showOnTopToolbarByDefault,
+                                    panel.iconUrl,
                                 });
                             }
                             return entries;

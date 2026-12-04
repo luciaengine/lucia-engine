@@ -233,6 +233,10 @@
 	--toolbar-icon-accent: var(--menu-icon-teal);
 }
 
+.toolbar-accent-orange {
+	--toolbar-icon-accent: var(--menu-icon-orange);
+}
+
 .toolbar-accent-green {
 	--toolbar-icon-accent: var(--menu-icon-green);
 }

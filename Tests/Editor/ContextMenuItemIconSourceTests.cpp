@@ -104,12 +104,14 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
     const auto teal = theme.GetCustomColor(HashStringId("--menu-icon-teal"));
     const auto violet = theme.GetCustomColor(HashStringId("--menu-icon-violet"));
     const auto orange = theme.GetCustomColor(HashStringId("--menu-icon-orange"));
+    const auto green = theme.GetCustomColor(HashStringId("--menu-icon-green"));
     ASSERT_TRUE(coral.has_value());
     ASSERT_TRUE(gold.has_value());
     ASSERT_TRUE(blue.has_value());
     ASSERT_TRUE(teal.has_value());
     ASSERT_TRUE(violet.has_value());
     ASSERT_TRUE(orange.has_value());
+    ASSERT_TRUE(green.has_value());
     EXPECT_NE(coral, gold);
     EXPECT_NE(blue, teal);
     EXPECT_NE(blue, violet);
@@ -121,6 +123,7 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
         std::optional<uint32_t> Tint;
         bool Enabled = true;
         uint32_t TintOverride = 0;
+        const char* PaletteUrl = nullptr;
     } cases[]{
         {"Delete", "editor:Icons/trash.svg", coral},
         {"Unavailable", "editor:Icons/copy.svg", std::nullopt, false},
@@ -129,8 +132,15 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
         {"Scene", "editor:Icons/scene.svg", blue},
         {"C# Script", "editor:Icons/log.svg", teal},
         {"Material", "editor:Icons/material.svg", violet},
-        {"Shader Graph", "editor:Icons/node.svg", violet},
-        {"Animation", "editor:Icons/film.svg", violet},
+        {"Shader Graph", "editor:Icons/node.svg", teal},
+        {"Timeline", "editor:Icons/film.svg", gold},
+        {"Animation", "editor:Icons/alarm.svg", orange},
+        {"Render Graph", "editor:Icons/pie-chart.svg", green},
+        {"Panel icon file", "/editor-assets/node.svg", teal, true, 0, "editor:Icons/node.svg"},
+        {"AI Assistant", "ai-assistant:Editor/Icons/chatbox.svg", teal},
+        {"Localization", "localization:Editor/Icons/localization.svg", green},
+        {"Reflection Probe", "editor:Icons/probe.svg", std::nullopt},
+        {"Tree Stats", "/editor-assets/leaf.svg", std::nullopt, true, 0, "editor:Icons/leaf.svg"},
         {"Navigation Grid", "editor:Icons/grid.svg", blue},
         {"Empty Entity", "editor:Icons/EmptyEntity.svg", std::nullopt},
         {"Shape", "editor:Icons/Dropdown/shape-box.svg", blue},
@@ -144,6 +154,9 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
         {"Camera", "editor:Icons/videocam.svg", teal},
         {"Manage Tags", "editor:Icons/SettingsTags.svg", teal},
         {"Scene View", "editor:Icons/sceneicon.svg", blue},
+        {"Editroom", "editor:Icons/workspace-editroom.svg", gold},
+        {"Compositor", "editor:Icons/workspace-compositor.svg", teal},
+        {"OpenPencil", "editor:Icons/workspace-open-pencil.svg", blue},
         {"Assets", "editor:Icons/folder.svg", gold},
         {"Package Artwork", "package:Icons/mixer.svg", std::nullopt},
         {"Bookmarks", "editor:Icons/book.svg", gold},
@@ -172,7 +185,8 @@ TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesA
         for (const auto& test : cases)
         {
             menu.AddItem(0, test.Label, command, test.Enabled ? MenuItemFlag_None : MenuItemFlag_Disabled);
-            menu.SetItemIcon(command++, test.Path, test.TintOverride);
+            const uint32_t tint = test.PaletteUrl ? ResolveMenuIconTint(test.PaletteUrl) : test.TintOverride;
+            menu.SetItemIcon(command++, test.Path, tint);
         }
         menu.Show(FakeWindow(), 10, 10);
         const auto* rows = FindFirstWithClass(*manager.GetRootElement(), "context-menu-rows");
