@@ -34,6 +34,7 @@ namespace GameEngine::EditorIcons
     inline constexpr const char* kPencil = "editor:Icons/draw_curve.svg";
     // Visibility and ordering.
     inline constexpr const char* kEye = "editor:Icons/eye.svg";
+    inline constexpr const char* kEyeOff = "editor:Icons/eye-off.svg";
     inline constexpr const char* kSortList = "editor:Icons/list.svg";
     inline constexpr const char* kArrowUp = "editor:Icons/ArrowUp.svg";
     inline constexpr const char* kArrowDown = "editor:Icons/ArrowDown.svg";

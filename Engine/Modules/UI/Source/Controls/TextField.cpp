@@ -34,6 +34,18 @@ namespace GameEngine
 using namespace Rendering::Text;
 using namespace Rendering::Geometry;
 
+namespace
+{
+std::string clipboardCopyIcon;
+std::string clipboardPasteIcon;
+}
+
+void TextField::SetClipboardContextMenuIcons(std::string copy, std::string paste)
+{
+    clipboardCopyIcon = std::move(copy);
+    clipboardPasteIcon = std::move(paste);
+}
+
 void TextField::EnableClipboardContextMenu()
 {
     const auto field = MakeWeakRef(this);
@@ -46,6 +58,7 @@ void TextField::EnableClipboardContextMenu()
 
     AddManipulator(ContextMenuManipulator::Create({
         {.Path = "Copy",
+         .IconPath = clipboardCopyIcon,
          .OnActivate = [runClipboardAction]() { runClipboardAction(Input::kKeyCode_C); },
          .State = [field]()
          {
@@ -53,7 +66,7 @@ void TextField::EnableClipboardContextMenu()
              const TextInput* input = target ? target->GetTextInput() : nullptr;
              return ContextMenuManipulator::ItemState{.Enabled = input && input->HasSelection() && !input->IsMasked()};
          }},
-        {.Path = "Paste", .OnActivate = [runClipboardAction]() { runClipboardAction(Input::kKeyCode_V); }},
+        {.Path = "Paste", .IconPath = clipboardPasteIcon, .OnActivate = [runClipboardAction]() { runClipboardAction(Input::kKeyCode_V); }},
     }));
 }
 

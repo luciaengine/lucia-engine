@@ -839,6 +839,9 @@ class TextField : public TextFieldBase<std::string>
         SetSelectsAllOnMouseFocus(false);
     }
 
+    /// Optional icon paths supplied by the host for text clipboard menus.
+    static void SetClipboardContextMenuIcons(std::string copy, std::string paste);
+
     /// Offer Copy and Paste using the host's context menu and normal text editing actions.
     void EnableClipboardContextMenu();
 
