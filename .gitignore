@@ -482,6 +482,8 @@ mcp/node_modules/
 # whichever project the editor opens.
 GameEngine.Scripts.csproj
 GameEngine.Scripts.csproj.lscache
+GameEngine.Scripts.Engine.props
+GameEngine.Scripts.Engine.targets
 
 # Editor's per-project AssetDatabase cache (regenerated on demand)
 integration_test_assets/.Cache/

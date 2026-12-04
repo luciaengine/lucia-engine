@@ -142,7 +142,7 @@ uint32_t CountHudRasterComposites(UIManager& ui, UiRgHarness& rg)
     const RenderGraph::RGTexture scene = frame.CreateTexture("GameUIHostTests.Scene", td);
     EXPECT_TRUE(ui.RenderRG(frame, scene, UI::UITargetSpace::EncodedSrgb(), RenderGraph::RGLoadOp::Load));
     return GameEngine::Testing::RGQuery::CountDeclared(
-        frame.Graph(), GameEngine::Testing::RGQuery::Exact{"UI HUD raster composite"});
+        frame.Graph(), GameEngine::Testing::RGQuery::Exact{"UI Overlay raster composite"});
 }
 
 // One translucent panel, laid out at 200 x 200.
