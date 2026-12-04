@@ -183,19 +183,7 @@ void WebGpuCommandList::EnsureEncoder()
 
 void WebGpuCommandList::ClosePasses()
 {
-    if (m_RenderPass != nullptr)
-    {
-        while (m_RenderPassDebugDepth > 0)
-        {
-            wgpuRenderPassEncoderPopDebugGroup(m_RenderPass);
-            --m_RenderPassDebugDepth;
-        }
-        wgpuRenderPassEncoderEnd(m_RenderPass);
-        wgpuRenderPassEncoderRelease(m_RenderPass);
-        m_RenderPass = nullptr;
-        m_AppliedRenderPipeline = PipelineHandle{};
-        m_PassDepthReadOnly = false;
-    }
+    EndRenderPass();
     CloseComputePass();
 }
 
@@ -1146,6 +1134,11 @@ void WebGpuCommandList::EndRenderPass()
     if (m_RenderPass == nullptr)
     {
         return;
+    }
+    while (m_RenderPassDebugDepth > 0)
+    {
+        wgpuRenderPassEncoderPopDebugGroup(m_RenderPass);
+        --m_RenderPassDebugDepth;
     }
     wgpuRenderPassEncoderEnd(m_RenderPass);
     wgpuRenderPassEncoderRelease(m_RenderPass);
