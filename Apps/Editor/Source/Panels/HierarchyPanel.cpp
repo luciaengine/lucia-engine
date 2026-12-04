@@ -1350,7 +1350,7 @@ HierarchyPanel::HierarchyPanel()
                 }
             }
         }
-        builder.AddItem("Create/Shape", 0, MenuItemFlag_None, -98, EditorIcons::kCube);
+        builder.AddItem("Create/Shape", 0, MenuItemFlag_None, -98, EditorIcons::kShapeMenu);
         builder.AddItem("Create/Shape/Cube", kCmdCreateShapeCube, MenuItemFlag_None, -98, EditorIcons::kCube);
         builder.AddItem("Create/Shape/Sphere", kCmdCreateShapeSphere, MenuItemFlag_None, -97, EditorIcons::kSphere);
         builder.AddItem("Create/Shape/Capsule", kCmdCreateShapeCapsule, MenuItemFlag_None, -96, EditorIcons::kCapsule);

@@ -54,6 +54,30 @@ TEST_F(ToolbarMacTests, KeepsFileAfterTheStandardApplicationMenu)
     EXPECT_NE(QuitItem(), nil);
 }
 
+TEST_F(ToolbarMacTests, ExplicitWindowMenuImageIsVisible)
+{
+    const auto window = m_Toolbar->AddMenu("Window");
+    m_Toolbar->AddItem(window, "Hierarchy", 1);
+    m_Toolbar->AddItem(window, "Text Only", 2);
+    NSString* executableDirectory = [NSBundle.mainBundle.executablePath stringByDeletingLastPathComponent];
+    NSString* fixture = [executableDirectory stringByAppendingPathComponent:@"PlatformToolbarMacFixtures/copy.svg"];
+    m_Toolbar->SetItemIcon(1, fixture.fileSystemRepresentation);
+
+    NSMenu* menu = [[[NSApp mainMenu] itemWithTitle:@"Window"] submenu];
+    NSMenuItem* hierarchy = [menu itemWithTitle:@"Hierarchy"];
+    NSMenuItem* plain = [menu itemWithTitle:@"Text Only"];
+    ASSERT_NE(hierarchy, nil);
+    ASSERT_NE(plain, nil);
+    EXPECT_NE(hierarchy.image, nil);
+    EXPECT_EQ(plain.image, nil);
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+    if (@available(macOS 27.0, *)) {
+        EXPECT_EQ(hierarchy.preferredImageVisibility, NSMenuItemImageVisibilityVisible);
+        EXPECT_EQ(plain.preferredImageVisibility, NSMenuItemImageVisibilityAutomatic);
+    }
+#endif
+}
+
 TEST_F(ToolbarMacTests, ApplicationQuitUsesTheToolbarCommandDispatcher)
 {
     constexpr uint32_t kQuitCommand = 0x6000;

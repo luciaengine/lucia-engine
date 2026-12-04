@@ -76,6 +76,17 @@ NSImage* CreateMenuIconImage(const std::string& imagePath, uint32_t tint) {
     return img;
 }
 
+void SetMenuItemImage(NSMenuItem* item, NSImage* image)
+{
+    [item setImage:image];
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+    if (@available(macOS 27.0, *)) {
+        [item setPreferredImageVisibility:image ? NSMenuItemImageVisibilityVisible
+                                                : NSMenuItemImageVisibilityAutomatic];
+    }
+#endif
+}
+
 } // namespace Platform
 
 class MacContextMenu; }
@@ -238,7 +249,7 @@ public:
         auto it = m_CommandItems.find(commandId);
         if (it != m_CommandItems.end()) {
             for (NSMenuItem* item : it->second)
-                [item setImage:img];
+                Platform::SetMenuItemImage(item, img);
         }
         [img release];
     }
@@ -250,7 +261,7 @@ public:
         auto it = m_CommandItems.find(commandId);
         if (it != m_CommandItems.end()) {
             for (NSMenuItem* item : it->second)
-                [item setImage:img];
+                Platform::SetMenuItemImage(item, img);
         }
         [img release];
     }
@@ -261,7 +272,7 @@ public:
         if (it == m_SubMenuItems.end()) return;
         NSImage* img = Platform::CreateMenuIconImage(imagePath, m_IconTint ? m_IconTint(imagePath) : 0);
         if (!img) return;
-        [it->second setImage:img];
+        Platform::SetMenuItemImage(it->second, img);
         [img release];
     }
 
@@ -538,7 +549,7 @@ private:
         [result setTag:[item tag]];
         [result setEnabled:[item isEnabled]];
         [result setState:[item state]];
-        [result setImage:[item image]];
+        Platform::SetMenuItemImage(result, [item image]);
         [result setToolTip:path];
         ApplySearchHighlight(result, true, true, false);
         [outResults addObject:result];

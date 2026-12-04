@@ -376,15 +376,17 @@ StringId IconColorToken(std::string_view path)
         stem == "lockclosed")
         return HashStringId("--menu-icon-gold");
     if (stem == "copy" || stem == "paste" || stem == "save" || stem == "scene" ||
-        stem == "grid" || stem == "skyenvironment" || stem == "info" || stem == "list" ||
+        stem == "grid" || stem == "physicssettings" || stem == "cube" || stem == "sphere" ||
+        stem == "capsule" || stem == "plane" || stem == "skyenvironment" || stem == "info" || stem == "list" ||
         stem == "arrowup" || stem == "arrowdown" || stem == "arrowmouse" || stem == "settingsversioncontrol")
         return HashStringId("--menu-icon-blue");
     if (stem == "undo" || stem == "redo" || stem == "resetreload" || stem == "draw_curve" ||
+        stem == "spline_curve" ||
         stem == "settings" || stem == "material" || stem == "node" || stem == "film" ||
         stem == "decal-projector" || stem == "probe" || stem == "brush")
         return HashStringId("--menu-icon-violet");
     if (stem == "eye" || stem == "eye-off" || stem == "camera" || stem == "videocam" ||
-        stem == "log" || stem == "settingstags" || stem == "lockopen")
+        stem == "log" || stem == "music-note-icon@32px" || stem == "settingstags" || stem == "lockopen")
         return HashStringId("--menu-icon-teal");
     return 0;
 }

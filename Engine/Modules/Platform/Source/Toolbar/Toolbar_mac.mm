@@ -235,7 +235,7 @@ public:
         if (!item || !*item || imagePath.empty()) return;
         NSImage* image = Platform::CreateMenuIconImage(imagePath, tint);
         if (!image) return;
-        [*item setImage:image];
+        Platform::SetMenuItemImage(*item, image);
         [image release];
     }
 
