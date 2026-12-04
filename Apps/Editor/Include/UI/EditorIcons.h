@@ -61,6 +61,7 @@ namespace GameEngine::EditorIcons
     inline constexpr const char* kNavGrid = "editor:Icons/grid.svg";
     inline constexpr const char* kNode = "editor:Icons/node.svg";
     inline constexpr const char* kBox = "editor:Icons/box.svg";
+    inline constexpr const char* kShapeMenu = "editor:Icons/Dropdown/shape-box.svg";
     inline constexpr const char* kCube = "editor:Icons/Cube.svg";
     inline constexpr const char* kSphere = "editor:Icons/Sphere.svg";
     inline constexpr const char* kPlane = "editor:Icons/Plane.svg";
