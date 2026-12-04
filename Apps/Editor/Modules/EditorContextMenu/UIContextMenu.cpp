@@ -4,6 +4,7 @@
 #include "UI/UIElement.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/SearchFieldWithFilter.h"
+#include "UI/ForegroundOverlayBounds.h"
 #include "UI/Layout/PopupPlacement.h"
 #include "UI/Interaction/DismissablePopup.h"
 #include "UI/StyleProperties.h"
@@ -38,6 +39,24 @@ constexpr float kSubmenuGap = 2.0f;
 constexpr const char* kSearchFieldId = "context-menu-search-field";
 // Separates submenu titles in a filtered row's origin path.
 constexpr const char* kMenuPathSeparator = " > ";
+
+// The blocker receives outside presses. Only its menu panels paint pixels.
+class ContextMenuOverlay final : public UIElement, public UI::IForegroundOverlayBounds
+{
+public:
+    void AppendForegroundOverlayBounds(std::vector<Mathematics::Rect>& bounds) const override
+    {
+        for (const auto& panel : GetChildren())
+        {
+            const auto& style = panel->GetResolvedStyle();
+            if (style.Layout.DisplayMode == DisplayMode::None || !style.Visual.Visible || style.Visual.Opacity <= 0.0f)
+                continue;
+            const auto rect = panel->GetWindowRect();
+            if (!rect.IsEmpty())
+                bounds.push_back(rect);
+        }
+    }
+};
 
 // Each menu surface — the root panel and every open submenu — registers as a
 // DismissablePopup. That is what makes the manager gate pointer targets to the
@@ -666,7 +685,7 @@ UIContextMenu::UIContextMenu() = default;
         m_SavedFocusId = m_UIManager->GetFocusedElementId();
 
         // Create a full-screen blocker
-        auto blocker = std::make_unique<UIElement>();
+        auto blocker = std::make_unique<ContextMenuOverlay>();
         m_OverlayRoot = blocker.get();
         blocker->AddClass("context-menu-blocker");
         // Submenus mount under this blocker, so the whole menu rides this layer.

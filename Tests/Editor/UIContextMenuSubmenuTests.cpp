@@ -9,6 +9,7 @@
 #include "EditorContextMenu/UIContextMenu.h"
 #include "InspectorLayoutFixture.h"
 #include "UI/Controls/Label.h"
+#include "UI/ForegroundOverlayBounds.h"
 #include "UI/UIElement.h"
 #include "UI/UIManager.h"
 
@@ -315,4 +316,24 @@ TEST_F(UIContextMenuSubmenuTests, ARowShowsItsKeyAfterItsTitle)
     const float panelRight = RectOf(*panels[0]).Right();
     EXPECT_LE(keyRight, panelRight + kTolerance) << "the key runs past the menu's edge";
     EXPECT_GE(keyRight, panelRight - 24.0f) << "the key is not at the row's trailing edge";
+}
+
+TEST_F(UIContextMenuSubmenuTests, OnlyVisibleMenuPanelsCoverNativeContent)
+{
+    ShowAt(100.0f, 100.0f);
+    const auto open = HoverCreate();
+    ASSERT_NE(open.Root, nullptr);
+    ASSERT_NE(open.Submenu, nullptr);
+
+    auto* root = Ui().GetRootElement();
+    std::vector<Mathematics::Rect> foreground;
+    UI::CollectForegroundOverlayBounds(root, *root, foreground);
+    EXPECT_EQ(foreground, (std::vector{open.Root->GetWindowRect(), open.Submenu->GetWindowRect()}));
+
+    MoveTo(700.0f, 550.0f);
+    Click();
+    ASSERT_TRUE(OpenPanels(Ui()).empty());
+    foreground.clear();
+    UI::CollectForegroundOverlayBounds(root, *root, foreground);
+    EXPECT_TRUE(foreground.empty());
 }
