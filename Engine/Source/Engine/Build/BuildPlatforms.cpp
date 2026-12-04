@@ -7,14 +7,14 @@ namespace GameEngine {
 namespace {
 
 constexpr std::array<BuildPlatformInfo, 8> kBuildPlatforms = {{
-    {"Windows", "Windows", "1.0", true, true, "platform-row"},
-    {"Mac", "Mac", ".", false, true, "platform-row"},
+    {"Windows", "Windows", "1.0", true, true, "platform-windows-row"},
+    {"Mac", "Mac", ".", false, true, "platform-mac-row"},
     {"Linux", "Linux", ".", false, true, "platform-linux-row"},
-    {"Steam", "Steam Deck", ".", false, true, "platform-row"},
-    {kSteamMachineBuildPlatformName, "Steam Machine", ".", false, true, "platform-row"},
-    {"iOS", "iOS", "1.0", false, true, "platform-row"},
-    {"Android", "Android", "1.0", false, true, "platform-row"},
-    {kWebBuildPlatformName, "Web", ".", false, true, "platform-row"},
+    {"Steam", "Steam Deck", ".", false, true, "platform-steam-deck-row"},
+    {kSteamMachineBuildPlatformName, "Steam Machine", ".", false, true, "platform-steam-machine-row"},
+    {"iOS", "iOS", "1.0", false, true, "platform-ios-row"},
+    {"Android", "Android", "1.0", false, true, "platform-android-row"},
+    {kWebBuildPlatformName, "Web", ".", false, true, "platform-web-row"},
 }};
 
 } // namespace

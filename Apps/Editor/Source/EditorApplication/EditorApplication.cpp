@@ -3196,7 +3196,7 @@ bool EditorApplication::Initialize()
             auto root = DockNode::MakeSplit(DockPosition::Left, 0.80f);
             root->Second()->AddTab(EditorPanelIds::Inspector);
             root->Second()->AddTab(EditorPanelIds::Build);
-            root->Second()->ActivateTab(EditorPanelIds::Build);
+            root->Second()->ActivateTab(EditorPanelIds::Inspector);
             root->First()->SetSplit(DockPosition::Top, 0.75f, DockNode::MakeLeaf(), DockNode::MakeLeaf());
             root->First()->Second()->AddTab(EditorPanelIds::Assets);
             root->First()->Second()->AddTab(EditorPanelIds::Log);

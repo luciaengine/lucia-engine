@@ -5,6 +5,7 @@
 #include "Docking/WorkingLayoutPersistence.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "EditorDockNodeJson.h"
+#include "EditorPanelIds.h"
 #include "EditorPanelManager.h"
 #include "Logger/Logger.h"
 #include "Panels/RenameLayoutModal.h"
@@ -411,15 +412,20 @@ void EditorApplication::RestoreWorkingLayout(bool rebuildDockspace)
         return;
     std::unique_ptr<DockNode> working = Editor::WorkingLayoutPersistence::Load(
         EngineCore::GetInstance().GetWorkspaceRoot(), *m_Docking);
-    if (!working)
-        return;
+    const bool restored = working != nullptr;
+    if (working)
+    {
+        if (rebuildDockspace)
+            DismissTornOffPanelsForLayoutRestore();
+        m_Docking->SetRoot(std::move(working));
+    }
 
-    // Load already reduced the tree to the panels this dock can show, plus the
-    // placeholders package panels bind to when they register.
-    if (rebuildDockspace)
-        DismissTornOffPanelsForLayoutRestore();
-    m_Docking->SetRoot(std::move(working));
-    if (rebuildDockspace && !m_Windows.empty())
+    DockNode* inspector = EditorPanelManager::FindLeafContainingPanel(m_Docking->GetRoot(), EditorPanelIds::Inspector);
+    const bool showInspector = inspector && inspector->GetActivePanelId() == EditorPanelIds::Build;
+    if (showInspector)
+        inspector->ActivateTab(EditorPanelIds::Inspector);
+
+    if (rebuildDockspace && (restored || showInspector) && !m_Windows.empty())
         EditorPanelManager::RebuildDockspace(m_Windows[0].get());
 }
 
