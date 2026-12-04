@@ -142,6 +142,7 @@ struct VisibilityRow
     std::string IconPath;
     bool CanHide = true;
     bool SeparatorBefore = false;
+    std::string IconUrl;
 };
 
 std::vector<VisibilityRow> BuildVisibilityRows(const std::vector<EditorTopToolbar::PanelMenuEntry>& panels)
@@ -160,7 +161,7 @@ std::vector<VisibilityRow> BuildVisibilityRows(const std::vector<EditorTopToolba
     {
         const ToolbarButtonInfo* fixed = FindFixedPanelButton(panel.panelId);
         rows.push_back({fixed ? std::string(fixed->id) : MakePanelButtonId(panel.panelId), panel.title,
-                        panel.iconPath, true, &panel == &panels.front()});
+                        panel.iconPath, true, &panel == &panels.front(), panel.iconUrl});
     }
     return rows;
 }
@@ -339,8 +340,9 @@ void EditorTopToolbar::WireControls(UIElement* rootEl, Platform::Window* window,
                 for (uint32_t i = 0; i < entries.size(); ++i)
                 {
                     const uint32_t commandId = i + 1;
-                    m_PanelMenu->AddItem(0, entries[i].title, commandId);
-                    m_PanelMenu->SetItemIcon(commandId, entries[i].iconPath);
+                    const PanelMenuEntry& entry = entries[i];
+                    m_PanelMenu->AddItem(0, entry.title, commandId);
+                    m_PanelMenu->SetItemIcon(commandId, entry.iconPath, ResolveMenuIconTint(entry.iconUrl));
                 }
                 m_PanelMenu->SetCommandHandler(
                     [entries = std::move(entries), openPanel](uint32_t commandId)
@@ -825,7 +827,7 @@ void EditorTopToolbar::WireRightClickToggles(UIElement* rootEl, Platform::Window
             if (row.SeparatorBefore)
                 m_ButtonVisibilityMenu->AddSeparator(0);
             m_ButtonVisibilityMenu->AddItem(0, row.Title, commandId, flags);
-            m_ButtonVisibilityMenu->SetItemIcon(commandId, row.IconPath);
+            m_ButtonVisibilityMenu->SetItemIcon(commandId, row.IconPath, ResolveMenuIconTint(row.IconUrl));
         }
 
         m_ButtonVisibilityMenu->SetCommandHandler([rootEl, rows = std::move(rows)](uint32_t commandId)
