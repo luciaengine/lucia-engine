@@ -371,7 +371,11 @@ layout(set = 0, binding = 6) uniform LightUBO {
 #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS) && !defined(GE_GLASS_SHADOW_COLOR) \
     && !defined(GE_IMPOSTOR_BAKE)
 #define GE_SHADES_SCENE_COLOUR
+#if defined(GE_COMPAT_PROFILE)
+#define GE_EXPOSURE_HISTORY_UNIFORM
+#endif
 #include "../Includes/view_exposure.glsl"
+#undef GE_EXPOSURE_HISTORY_UNIFORM
 // The fog by this surface's own distance, under the HeightFog and VolumetricFog pass keywords: no pass
 // fogs a surface after it is drawn. Declared ahead of the IBL, which keeps the glass's view of the
 // scene grab apart for it.

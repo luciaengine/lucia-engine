@@ -21,6 +21,8 @@
 
 #ifdef GE_EXPOSURE_HISTORY_WRITABLE
 layout(set = 0, binding = GE_EXPOSURE_HISTORY_BINDING, std430) restrict buffer ExposureHistoryBlock
+#elif defined(GE_EXPOSURE_HISTORY_UNIFORM)
+layout(set = 0, binding = GE_EXPOSURE_HISTORY_BINDING, std140) uniform ExposureHistoryBlock
 #else
 layout(set = 0, binding = GE_EXPOSURE_HISTORY_BINDING, std430) readonly buffer ExposureHistoryBlock
 #endif

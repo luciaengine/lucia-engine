@@ -2719,6 +2719,10 @@ PipelineBufferBindingRG RenderPipelineInstance::MaterializeBuffer(Rendering::Ren
         }
     }
 
+    // Compatibility forward shading consumes this state as a uniform buffer.
+    if (name == Names::Res::ExposureHistory)
+        usage |= static_cast<uint32_t>(Rendering::BufferUsage::Uniform);
+
     // zeroOnCreate: history-class buffers (read before first write, contents
     // trusted across frames) must not observe recycled pool garbage — the
     // creation frame schedules a declared zero-fill before any consumer.

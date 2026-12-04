@@ -43,6 +43,7 @@ PipelineBufferBindingRG ResolveViewExposureHistory(ViewDeclare& d)
     Rendering::BufferDesc desc{};
     desc.size = kViewExposureHistoryBytes;
     desc.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage) |
+                 static_cast<uint32_t>(Rendering::BufferUsage::Uniform) |
                  static_cast<uint32_t>(Rendering::BufferUsage::TransferDst);
     desc.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
     desc.debugName = name.c_str();
