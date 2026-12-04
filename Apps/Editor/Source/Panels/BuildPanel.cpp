@@ -610,12 +610,15 @@ void BuildPanel::RebuildRows()
         return;
 
     m_RowsContainer->RemoveAllChildren();
+    m_RowIndicators.clear();
+    m_RowIndicators.reserve(m_Platforms.size());
 
     const int enabledVisualIndex = VisualIndexForLogicalColumn(2);
 
     for (size_t rowIndex = 0; rowIndex < m_Platforms.size(); ++rowIndex)
     {
         const BuildPlatformEntry& entry = m_Platforms[rowIndex];
+        RowIndicators& indicators = m_RowIndicators.emplace_back();
 
         auto row = std::make_unique<UIElement>();
         row->AddClass("build-panel-row");
@@ -699,6 +702,7 @@ void BuildPanel::RebuildRows()
                 progress->AddClass("build-panel-progress");
                 progress->SetValueWithoutNotify(entry.Progress);
                 progress->SetTooltip(entry.BuildMessage);
+                indicators.Progress = progress.get();
                 cell->AddChild(std::move(progress));
                 break;
             }
@@ -712,6 +716,7 @@ void BuildPanel::RebuildRows()
                     completedDot->AddClass("enabled");
                 else if (entry.BuildFailed)
                     completedDot->AddClass("build-panel-build-failed");
+                indicators.Completed = completedDot.get();
                 cell->AddChild(std::move(completedDot));
                 break;
             }
@@ -721,6 +726,7 @@ void BuildPanel::RebuildRows()
                 cell->AddClass("build-panel-col-time");
                 auto timeLabel = std::make_unique<Label>();
                 timeLabel->SetText(FormatBuildDuration(entry.BuildElapsedSeconds));
+                indicators.Time = timeLabel.get();
                 cell->AddChild(std::move(timeLabel));
                 break;
             }
@@ -732,12 +738,11 @@ void BuildPanel::RebuildRows()
                 button->AddClass("icon-button");
                 button->AddClass("folder-open-icon");
                 button->AddClass("build-panel-reveal-output");
-                button->SetEnabled(!entry.BuildRunning);
                 button->SetTooltip("Reveal " + BuildPlatformDisplayName(entry.Name) + " build output");
-                button->RegisterEventHandler(kEventButtonClick,
-                    [this, platform = entry.Name, path = entry.OutputDirectory](UIEvent&) {
-                        RevealBuildOutput(platform, path);
-                    });
+                button->RegisterEventHandler(kEventButtonClick, [this, rowIndex](UIEvent&) {
+                    if (rowIndex < m_Platforms.size())
+                        RevealBuildOutput(m_Platforms[rowIndex]);
+                });
                 cell->AddChild(std::move(button));
                 break;
             }
@@ -976,25 +981,38 @@ void BuildPanel::SaveOutputDirectoryForAllPlatforms(const std::string& value)
     prefs.Save(&err);
 }
 
-void BuildPanel::RevealBuildOutput(const std::string& platform, std::filesystem::path path)
+void BuildPanel::RevealBuildOutput(const BuildPlatformEntry& platform)
 {
+    std::filesystem::path path = platform.OutputDirectory;
     if (path.empty())
     {
         BuildSettings settings;
-        settings.platformName = platform;
+        settings.platformName = platform.Name;
         settings.projectRoot = EngineCore::GetInstance().GetWorkspaceRoot();
-        settings.outputDirectory = ResolveBuildOutputDirectory(settings.projectRoot, platform);
+        settings.outputDirectory = ResolveBuildOutputDirectory(settings.projectRoot, platform.Name);
         Editor::BuildExporterDescriptor exporter;
-        path = Editor::BuildExporterRegistry::Get().TryFindForPlatform(platform, exporter) && exporter.OutputDirectory
+        path = Editor::BuildExporterRegistry::Get().TryFindForPlatform(platform.Name, exporter) && exporter.OutputDirectory
             ? exporter.OutputDirectory(settings) : settings.outputDirectory;
     }
     std::error_code error;
-    if (!std::filesystem::is_directory(path, error) || !Platform::OpenPath(path))
+    if (std::filesystem::is_directory(path, error) && Platform::OpenPath(path))
+        return;
+
+    Platform::SetClipboardText(PathToUtf8(path).c_str());
+    for (auto parent = path.parent_path(); parent.has_relative_path(); parent = parent.parent_path())
     {
-        Platform::SetClipboardText(PathToUtf8(path).c_str());
-        if (m_StatusLabel)
-            m_StatusLabel->SetText("Build output path copied");
+        if (!std::filesystem::is_directory(parent, error))
+            continue;
+        if (Platform::OpenPath(parent))
+        {
+            if (m_StatusLabel)
+                m_StatusLabel->SetText("Opened the nearest folder. Build output path copied.");
+            return;
+        }
+        break;
     }
+    if (m_StatusLabel)
+        m_StatusLabel->SetText("Build output path copied");
 }
 
 void BuildPanel::BrowseOutputDirectory()
@@ -1422,16 +1440,33 @@ bool BuildPanel::RefreshBuildRows()
                 continue;
             row->Progress = platform.progress.progress;
             row->BuildMessage = platform.progress.statusMessage;
-            row->BuildRunning = platform.running;
             row->Completed = platform.succeeded;
             row->BuildFailed = !platform.running && !platform.succeeded && !platform.progress.cancelled;
-            if (platform.succeeded)
-                row->OutputDirectory = platform.outputDirectory;
+            row->OutputDirectory = platform.outputDirectory;
             row->BuildElapsedSeconds = build->started == std::chrono::steady_clock::time_point{}
                 ? 0.0 : std::chrono::duration<double>((platform.running ? now : build->finished) - build->started).count();
         }
     }
-    RebuildRows();
+    // Keep the row buttons alive while the exporter updates their indicators.
+    if (!m_RebuildRowsPosted && m_RowIndicators.size() == m_Platforms.size())
+    {
+        for (size_t rowIndex = 0; rowIndex < m_Platforms.size(); ++rowIndex)
+        {
+            const BuildPlatformEntry& entry = m_Platforms[rowIndex];
+            const RowIndicators& indicators = m_RowIndicators[rowIndex];
+            indicators.Progress->SetValueWithoutNotify(entry.Progress);
+            indicators.Progress->SetTooltip(entry.BuildMessage);
+            if (entry.Completed)
+                indicators.Completed->AddClass("enabled");
+            else
+                indicators.Completed->RemoveClass("enabled");
+            if (entry.BuildFailed)
+                indicators.Completed->AddClass("build-panel-build-failed");
+            else
+                indicators.Completed->RemoveClass("build-panel-build-failed");
+            indicators.Time->SetText(FormatBuildDuration(entry.BuildElapsedSeconds));
+        }
+    }
     UpdateBuildButtonState();
     if (m_StatusLabel)
         m_StatusLabel->SetText(m_Cancelling && status.running ? "Cancelling builds..." : status.progress.statusMessage);
