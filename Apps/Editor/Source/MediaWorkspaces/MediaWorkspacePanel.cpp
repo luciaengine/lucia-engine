@@ -74,6 +74,7 @@ struct MediaWorkspacePanel::Workspace
     Pump PumpEvents = nullptr;
     DocumentCommand RunDocumentCommand = nullptr;
     ProjectFileDrop DropProjectFiles = nullptr;
+    ProjectFileDrop PreviewProjectFiles = nullptr;
     SetOcclusion SetViewOcclusion = nullptr;
     void* HostedWindow = nullptr;
 
@@ -151,6 +152,7 @@ struct MediaWorkspacePanel::Workspace
         PumpEvents = Symbol<Pump>("LuciaPumpMediaWorkspaceEvents");
         RunDocumentCommand = Symbol<DocumentCommand>("LuciaRunMediaDocumentCommand");
         DropProjectFiles = Symbol<ProjectFileDrop>("LuciaDropProjectMediaFiles");
+        PreviewProjectFiles = Symbol<ProjectFileDrop>("LuciaPreviewProjectMediaFiles");
         SetViewOcclusion = Symbol<SetOcclusion>("LuciaSetMediaWorkspaceOcclusion");
         if (CreateView && PlaceView && DestroyView)
             return true;
@@ -284,20 +286,34 @@ bool MediaWorkspacePanel::HitTestDropTarget(float x, float y, UI::Interaction::D
 UI::Interaction::DropFeedback MediaWorkspacePanel::CanDrop(const UI::Interaction::DropRequest& request) const
 {
     UI::Interaction::DropFeedback feedback;
-    feedback.Allowed = RouteProjectFileDrop(request, false);
+    feedback.Allowed = RouteProjectFileDrop(request.payload, DropPhase::Validate);
     return feedback;
 }
 
 void MediaWorkspacePanel::PerformDrop(const UI::Interaction::DropRequest& request)
 {
-    (void)RouteProjectFileDrop(request, true);
+    (void)RouteProjectFileDrop(request.payload, DropPhase::Commit);
 }
 
-bool MediaWorkspacePanel::RouteProjectFileDrop(const UI::Interaction::DropRequest& request, bool commit) const
+void MediaWorkspacePanel::SetDropPreview(const UI::Interaction::DropPreviewState& state)
 {
-    if (!AcceptsPayload(request.payload.TypeId))
+    if (!m_Workspace || !m_Workspace->PreviewProjectFiles)
+        return;
+
+    const auto* owner = GetOwnerManager();
+    const auto* drag = owner ? owner->GetDragDropManager() : nullptr;
+    if (state.Visible && state.Allowed && drag &&
+        RouteProjectFileDrop(drag->GetPayload(), DropPhase::Preview))
+        return;
+
+    m_Workspace->PreviewProjectFiles(m_Workspace->View, nullptr, 0, 0, 0);
+}
+
+bool MediaWorkspacePanel::RouteProjectFileDrop(const UI::Interaction::DragPayload& dragPayload, DropPhase phase) const
+{
+    if (!AcceptsPayload(dragPayload.TypeId))
         return false;
-    const auto* payload = request.payload.TryGet<AssetPathsDragPayload>();
+    const auto* payload = dragPayload.TryGet<AssetPathsDragPayload>();
     const auto* owner = GetOwnerManager();
     const auto* drag = owner ? owner->GetDragDropManager() : nullptr;
     if (!payload || payload->paths.empty() || !drag)
@@ -310,9 +326,9 @@ bool MediaWorkspacePanel::RouteProjectFileDrop(const UI::Interaction::DropReques
     nlohmann::json paths = nlohmann::json::array();
     for (const auto& path : payload->paths)
         paths.push_back(PathToUtf8(path));
-    return m_Workspace->DropProjectFiles(m_Workspace->View, paths.dump().c_str(),
-                                          (x - GetLayoutX()) * m_HostScale,
-                                          (y - GetLayoutY()) * m_HostScale, commit ? 1 : 0) != 0;
+    const auto handler = phase == DropPhase::Preview ? m_Workspace->PreviewProjectFiles : m_Workspace->DropProjectFiles;
+    return handler && handler(m_Workspace->View, paths.dump().c_str(), (x - GetLayoutX()) * m_HostScale,
+                              (y - GetLayoutY()) * m_HostScale, phase == DropPhase::Commit ? 1 : 0) != 0;
 }
 
 void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
@@ -367,6 +383,8 @@ void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
 
 void MediaWorkspacePanel::OnMountVisibilityChanged(bool visible)
 {
+    if (!visible)
+        SetDropPreview({});
     m_Mounted = visible;
     if (!visible && m_Workspace)
         m_Workspace->PlaceView(m_Workspace->View, nullptr, 0, 0, 0, 0);

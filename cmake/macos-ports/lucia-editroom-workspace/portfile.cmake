@@ -7,7 +7,7 @@ vcpkg_from_github(
     REPO robbietilton/Editroom
     REF 1ff993be6f063601c35507d25e897d3fec9a9648
     SHA512 ff7142cc297d15467e4580e7654e7761694cf6b2c90a63a3d41a77ecf3b63547a1ff989192beed021f5f8ac2885ae5a4336597020328d7c981cdf70bbd8e3a5f
-    PATCHES lucia-workspace.patch lucia-workspace-controls.patch lucia-project-file-drop.patch lucia-foreground-overlays.patch
+    PATCHES lucia-workspace.patch lucia-workspace-controls.patch lucia-project-file-drop.patch lucia-project-file-preview.patch lucia-foreground-overlays.patch
 )
 
 file(COPY_FILE "${CURRENT_INSTALLED_DIR}/share/lucia-media-controls/LuciaMediaControls.swift"

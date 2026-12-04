@@ -33,14 +33,15 @@ class MediaWorkspacePanel final : public AssetBoundDockPanel, public UI::Interac
     bool HitTestDropTarget(float x, float y, UI::Interaction::DropHit& hit) const override;
     UI::Interaction::DropFeedback CanDrop(const UI::Interaction::DropRequest& request) const override;
     void PerformDrop(const UI::Interaction::DropRequest& request) override;
-    void SetDropPreview(const UI::Interaction::DropPreviewState&) override {}
+    void SetDropPreview(const UI::Interaction::DropPreviewState& state) override;
 
   private:
     struct Workspace;
 
     void SetStatus(const std::string& status);
     void LoadWorkspace();
-    bool RouteProjectFileDrop(const UI::Interaction::DropRequest& request, bool commit) const;
+    enum class DropPhase { Validate, Preview, Commit };
+    bool RouteProjectFileDrop(const UI::Interaction::DragPayload& payload, DropPhase phase) const;
 
     std::string m_Name;
     std::string m_PackageId;
