@@ -6,12 +6,15 @@
 #include "Core/Engine.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "UI/UIElement.h"
+#include "UI/Controls/Label.h"
 
 namespace GameEngine
 {
 namespace
 {
 // SettingsStore merges top-level keys, so simultaneous edits to different tags need separate keys.
+constexpr std::string_view kIconsOnlyKey = "componentTags.iconsOnly";
+bool iconsOnly = false;
 constexpr std::string_view kSettingsPrefix = "componentTagAppearance.";
 std::filesystem::path loadedProject;
 std::map<std::string, GameplayTagAppearance> styles;
@@ -45,12 +48,16 @@ const std::map<std::string, GameplayTagAppearance>& GameplayTagStyles::All()
     {
         loadedProject = project;
         previewColors.clear();
+        iconsOnly = false;
         styles.clear();
         if (!project.empty())
         {
             auto store = Editor::OpenProjectSettings(project);
             if (store.Load())
+            {
                 ReadStyles(store);
+                store.TryGetBool(kIconsOnlyKey, iconsOnly);
+            }
         }
         ++revision;
     }
@@ -61,6 +68,41 @@ uint64_t GameplayTagStyles::Revision()
 {
     All();
     return revision;
+}
+
+bool GameplayTagStyles::IconsOnly()
+{
+    All();
+    return iconsOnly;
+}
+
+bool GameplayTagStyles::SaveIconsOnly(bool enabled)
+{
+    if (IconsOnly() == enabled)
+        return true;
+    if (loadedProject.empty())
+        return false;
+    auto store = Editor::OpenProjectSettings(loadedProject);
+    if (!store.Load())
+        return false;
+    store.SetBool(kIconsOnlyKey, enabled);
+    if (!store.Save())
+        return false;
+    iconsOnly = enabled;
+    ++revision;
+    return true;
+}
+
+void GameplayTagStyles::ApplyIconOnly(Label& pill, const std::string& name, size_t ordinal)
+{
+    pill.AddClass("gameplay-tag-icon-only");
+    if (auto appearance = Find(name))
+        appearance->Apply(pill, true);
+    if (pill.HasClass("component-tag-custom-glyph"))
+        return;
+
+    pill.AddClass("gameplay-tag-icon-only-number");
+    pill.SetText(std::to_string(ordinal));
 }
 
 std::optional<GameplayTagAppearance> GameplayTagStyles::Find(const std::string& name)

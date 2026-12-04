@@ -178,20 +178,22 @@ void PresentTags(UIElement& row, const Components::GameplayTags* tags, float pan
     if (!group)
         return;
 
-    const bool compact = panelWidth < kNarrowPanelPx;
+    const bool iconsOnly = GameplayTagStyles::IconsOnly();
+    const bool compact = iconsOnly || panelWidth < kNarrowPanelPx;
     // Leave room for indentation, the entity name, the eye and the lock.
     const auto tagCount = names.empty() ? 0 : 1 + std::count(names.begin(), names.end(), ' ');
     const float tagSpace = std::min(panelWidth * 0.48f, panelWidth - 128.0f);
-    const bool numbered = compact && tagSpace >= tagCount * 38.0f;
+    const bool numbered = !iconsOnly && compact && tagSpace >= tagCount * 38.0f;
     if (!refreshStyle && group->GetTooltip() == names && group->HasClass("compact") == compact &&
-        group->HasClass("numbered") == numbered)
+        group->HasClass("numbered") == numbered && group->HasClass("tag-icons-only") == iconsOnly)
         return;
 
     SetClass(*group, "compact", compact);
     SetClass(*group, "numbered", numbered);
+    SetClass(*group, "tag-icons-only", iconsOnly);
     group->SetTooltip(std::string(names));
     group->RemoveAllChildren();
-    int ordinal = 0;
+    size_t ordinal = 0;
     for (auto name : Split(names, ' '))
     {
         if (name.empty())
@@ -199,7 +201,9 @@ void PresentTags(UIElement& row, const Components::GameplayTags* tags, float pan
         auto pill = std::make_unique<Label>();
         pill->AddClass("gameplay-tag-pill");
         ++ordinal;
-        if (compact)
+        if (iconsOnly)
+            GameplayTagStyles::ApplyIconOnly(*pill, std::string(name), ordinal);
+        else if (compact)
         {
             pill->AddClass("hierarchy-tag-glyph");
             if (numbered)
@@ -210,8 +214,9 @@ void PresentTags(UIElement& row, const Components::GameplayTags* tags, float pan
         }
         else
             pill->SetText(std::string(name));
-        if (auto appearance = GameplayTagStyles::Find(std::string(name)))
-            appearance->Apply(*pill, compact);
+        if (!iconsOnly)
+            if (auto appearance = GameplayTagStyles::Find(std::string(name)))
+                appearance->Apply(*pill, compact);
         pill->SetTooltip(std::string(name));
         group->AddChild(std::move(pill));
     }

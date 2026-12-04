@@ -126,6 +126,38 @@ TEST_F(RenderSortingEditorTests, TagAppearancePersistsByProjectAndResetPreserves
 
 }
 
+TEST_F(RenderSortingEditorTests, IconOnlyTagModeUsesOrdinalsAndPersistsByProject)
+{
+    auto& engine = EngineCore::GetInstance();
+    const auto first = ProjectRoot / "first";
+    const auto second = ProjectRoot / "second";
+    std::filesystem::create_directories(first / "Assets");
+    std::filesystem::create_directories(second / "Assets");
+    engine.SetWorkspaceRoot(first);
+    EXPECT_FALSE(GameplayTagStyles::IconsOnly());
+    ASSERT_TRUE(GameplayTagStyles::SaveIconsOnly(true));
+
+    const auto entity = Mesh();
+    World.AddComponentImmediate(entity, Components::GameplayTags{"State.Stunned Damage.Ice"});
+    UIElement row;
+    HierarchyLayerControls controls;
+    ASSERT_TRUE(controls.HandleCommand(HierarchyCommandIds::kCmdShowTags));
+    controls.Present(World, entity, row, 500.0f, {}, &Undo, nullptr);
+    auto* group = FindChildWithClass<UIElement>(row, "hierarchy-gameplay-tags");
+    ASSERT_NE(group, nullptr);
+    ASSERT_EQ(group->GetChildren().size(), 2u);
+    EXPECT_EQ(group->GetChildren()[0]->GetTooltip(), "State.Stunned");
+    EXPECT_EQ(group->GetChildren()[1]->GetTooltip(), "Damage.Ice");
+    EXPECT_EQ(group->GetChildren()[0]->GetTextContent(), "1");
+    EXPECT_EQ(group->GetChildren()[1]->GetTextContent(), "2");
+
+    engine.SetWorkspaceRoot(second);
+    EXPECT_FALSE(GameplayTagStyles::IconsOnly());
+    engine.SetWorkspaceRoot(first);
+    EXPECT_TRUE(GameplayTagStyles::IconsOnly());
+    ASSERT_TRUE(GameplayTagStyles::SaveIconsOnly(false));
+}
+
 TEST_F(RenderSortingEditorTests, ProjectTagRenameUpdatesExactTagsAndPrefabOverrides)
 {
     const auto scene = ProjectRoot / "first.scene";

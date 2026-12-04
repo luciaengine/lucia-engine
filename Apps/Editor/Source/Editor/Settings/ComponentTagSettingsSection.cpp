@@ -17,6 +17,7 @@
 #include "UI/Controls/Button.h"
 #include "UI/Controls/CollapsibleInfoCard.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/Toggle.h"
 #include "UI/GameplayTagAppearance.h"
 #include "UI/UIEvents.h"
 
@@ -40,6 +41,27 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
         "the Inspector. Scripts can check these labels to decide how an entity behaves. Set a color or icon "
         "here to identify the tag throughout the project."));
     const auto project = EngineCore::GetInstance().GetWorkspaceRoot();
+
+    auto displayRow = std::make_unique<UIElement>();
+    displayRow->AddClass("settings-row");
+    auto displayLabel = std::make_unique<Label>();
+    displayLabel->SetText("Icons Only");
+    displayLabel->AddClass("settings-row-label");
+    displayRow->AddChild(std::move(displayLabel));
+    auto displayToggle = std::make_unique<Toggle>();
+    displayToggle->SetId("component-tag-icons-only");
+    displayToggle->AddClass("settings-toggle");
+    displayToggle->SetTooltip("Show icons or numbers on tag pills in the Inspector and Hierarchy.");
+    displayToggle->SetChecked(GameplayTagStyles::IconsOnly());
+    displayToggle->SetEnabled(!project.empty());
+    const auto toggle = MakeWeakRef(displayToggle.get());
+    displayToggle->SetOnValueChanged([toggle, project](const bool& enabled) {
+        if (project != EngineCore::GetInstance().GetWorkspaceRoot() || !GameplayTagStyles::SaveIconsOnly(enabled))
+            if (auto* control = toggle.Get())
+                control->SetValueWithoutNotify(GameplayTagStyles::IconsOnly());
+    });
+    displayRow->AddChild(std::move(displayToggle));
+    container.AddChild(std::move(displayRow));
 
     auto addRow = std::make_unique<UIElement>();
     addRow->AddClass("settings-row");
