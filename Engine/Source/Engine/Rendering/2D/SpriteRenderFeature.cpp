@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <string>
 
 namespace GameEngine::Engine::Renderer
@@ -180,6 +181,7 @@ BufferHandle SpriteRenderFeature::AcquireInstanceBuffer(uint32 viewId, uint32 in
     {
         ring.Buffers.assign(m_FramesInFlight, {});
         ring.Capacity.assign(m_FramesInFlight, 0u);
+        ring.UploadedInstances.resize(m_FramesInFlight);
         ring.Lights.assign(m_FramesInFlight, {});
         ring.LightCapacity.assign(m_FramesInFlight, 0);
     }
@@ -200,6 +202,7 @@ BufferHandle SpriteRenderFeature::AcquireInstanceBuffer(uint32 viewId, uint32 in
         bd.debugName = "Sprite2D_Instances";
         ring.Buffers[slot] = m_Device->CreateBuffer(bd);
         ring.Capacity[slot] = ring.Buffers[slot].IsValid() ? capacity : 0;
+        ring.UploadedInstances[slot].clear();
     }
     return ring.Buffers[slot];
 }
@@ -244,19 +247,36 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
         if (a.Sort != b.Sort) return RenderSortBefore(a.Sort, b.Sort);
         return a.Draw->Entity.id < b.Draw->Entity.id;
     });
+    GUID atlasGuid;
+    GUID normalGuid;
+    TextureHandle atlas;
+    TextureHandle normalMap;
     for (const ViewDraw& viewDraw : m_ViewDraws)
     {
         const SpriteDraw& draw = *viewDraw.Draw;
-        // Re-resolve every frame: the texture service retires and re-mints the
-        // GPU texture behind a GUID (cook adoption, hot-reload, eviction), so a
-        // latched handle would sample whatever inherited the slot.
-        const TextureHandle atlas = rs.Textures().GetOrUpload(draw.Texture);
+        // Reuse a handle within this view build. Resolve it again on the next
+        // build so cook adoption, hot reload and eviction can replace it.
+        if (draw.Texture != atlasGuid || !atlas.IsValid())
+        {
+            atlasGuid = draw.Texture;
+            atlas = rs.Textures().GetOrUpload(atlasGuid);
+        }
         if (!atlas.IsValid())
             continue;
 
-        if(!draw.NormalMap.IsNull())rs.Textures().DeclareTextureClassification(draw.NormalMap,TextureColorSpace::Linear,TextureCookUsage::Normal);
-        const TextureHandle normal=draw.NormalMap.IsNull()?atlas:rs.Textures().GetOrUpload(draw.NormalMap);
-        if(!normal.IsValid())continue;
+        TextureHandle normal = atlas;
+        if (!draw.NormalMap.IsNull())
+        {
+            if (draw.NormalMap != normalGuid || !normalMap.IsValid())
+            {
+                normalGuid = draw.NormalMap;
+                rs.Textures().DeclareTextureClassification(normalGuid, TextureColorSpace::Linear, TextureCookUsage::Normal);
+                normalMap = rs.Textures().GetOrUpload(normalGuid);
+            }
+            normal = normalMap;
+        }
+        if (!normal.IsValid())
+            continue;
         if (outBatches.empty() || !CanAppendSpriteBatch(outBatches.back(),atlas,normal,viewDraw.Sort,draw.LinearFiltering))
         {
             SpriteBatch batch{};
@@ -307,11 +327,16 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
         outBatches.clear();
         return;
     }
-    m_Device->UpdateBuffer(buffer, 0, instanceCount * sizeof(SpriteInstance),
-                           m_InstanceScratch.data());
+    auto& ring = m_ViewRings[viewId];
+    const uint32 slot = m_Device->GetFrameIndex() % m_FramesInFlight;
+    auto& uploaded = ring.UploadedInstances[slot];
+    const size_t bytes = instanceCount * sizeof(SpriteInstance);
+    if (uploaded.size() != instanceCount || std::memcmp(uploaded.data(), m_InstanceScratch.data(), bytes) != 0)
+    {
+        m_Device->UpdateBuffer(buffer, 0, bytes, m_InstanceScratch.data());
+        uploaded.swap(m_InstanceScratch);
+    }
 
-    auto& ring=m_ViewRings[viewId];
-    const uint32 slot=m_Device->GetFrameIndex()%m_FramesInFlight;
     const size_t lightCount=std::max(size_t(1),m_Lights.size());
     if(!ring.Lights[slot].IsValid() || ring.LightCapacity[slot]<lightCount) {
         if(ring.Lights[slot].IsValid())m_Device->DestroyBuffer(ring.Lights[slot]);
@@ -388,7 +413,11 @@ void SpriteRenderFeature::EmitDraws(ForwardEmitContext& context)
             services.EmitForwardSampledRead(*context.Frame, context.ViewId,
                 context.Frame->ImportExternalTexture("Sprite2D.Texture", texture.Texture,
                                                      ResourceState::ShaderResource));
-        for (const auto& buffer : buffers)
+    }
+    // Every batch reads the same instance and light buffers for this view.
+    if (!commands.Buffers.empty())
+    {
+        for (const auto& buffer : commands.Buffers.front())
             services.EmitForwardSampledBufferRead(*context.Frame, context.ViewId,
                 context.Frame->ImportExternalBuffer("Sprite2D.Storage", buffer.Buffer),
                 RenderGraph::RGBufferRead::Storage, ForwardBufferReaders::WorldPass);

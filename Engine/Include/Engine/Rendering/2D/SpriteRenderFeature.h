@@ -186,6 +186,7 @@ private:
     {
         std::vector<::GameEngine::Rendering::BufferHandle> Buffers;
         std::vector<uint32> Capacity;
+        std::vector<std::vector<SpriteInstance>> UploadedInstances;
         std::vector<::GameEngine::Rendering::BufferHandle> Lights;
         std::vector<size_t> LightCapacity;
     };
