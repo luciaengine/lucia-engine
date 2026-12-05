@@ -5,6 +5,7 @@
 #include "Editor/Registries/EditorPluginRegistry.h"
 #include "JobSystem/JobChannel.h"
 #include <memory>
+#include <vector>
 #endif
 
 #include <utility>
@@ -37,11 +38,29 @@ public:
             JobSystem::JobChannelDesc{.Name = "Browser Assistant requests", .MaxRunning = 1});
     }
 
-    void OnEditorShutdown() override { m_Requests.reset(); }
+    void OnEditorUpdate() override
+    {
+        auto actions = std::exchange(m_FrameActions, {});
+        for (auto& action : actions)
+            action();
+    }
+
+    void OnEditorShutdown() override
+    {
+        m_FrameActions.clear();
+        m_Requests.reset();
+    }
+
     JobSystem::JobChannel* Requests() const { return m_Requests.get(); }
+
+    void QueueFrameAction(std::function<void()> action)
+    {
+        m_FrameActions.push_back(std::move(action));
+    }
 
 private:
     std::unique_ptr<JobSystem::JobChannel> m_Requests;
+    std::vector<std::function<void()>> m_FrameActions;
 };
 
 struct BrowserAssistantRegistrar
@@ -69,6 +88,11 @@ std::string AiAssistantPanelService::TakePrefill()
 JobSystem::JobChannel* AiAssistantPanelService::BrowserRequests()
 {
     return s_BrowserAssistant.Plugin.Requests();
+}
+
+void AiAssistantPanelService::QueueBrowserFrameAction(std::function<void()> action)
+{
+    s_BrowserAssistant.Plugin.QueueFrameAction(std::move(action));
 }
 #endif
 } // namespace GameEngine

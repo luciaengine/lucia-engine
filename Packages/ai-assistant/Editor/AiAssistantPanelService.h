@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 
 #if defined(__EMSCRIPTEN__)
@@ -24,6 +25,8 @@ public:
 #if defined(__EMSCRIPTEN__)
     /// Available while the browser editor host is attached. Main thread only.
     static JobSystem::JobChannel* BrowserRequests();
+    /// Run an input action during the editor frame, where browser storage can yield.
+    static void QueueBrowserFrameAction(std::function<void()> action);
 #endif
 };
 } // namespace GameEngine

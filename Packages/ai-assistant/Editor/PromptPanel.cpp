@@ -403,7 +403,7 @@ void PromptPanel::OnLayoutBound()
         return false;
     });
     // Enter sends, Shift+Enter breaks the line: the text area's own submit mode.
-    m_PromptText->SetOnSubmit([this]() { SubmitPrompt(); });
+    m_PromptText->SetOnSubmit([this]() { RequestSubmitPrompt(); });
 
     m_ClearPromptButton->SetFocusable(false);
     m_ClearPromptButton->SetTooltip("Clear prompt");
@@ -443,7 +443,7 @@ void PromptPanel::OnLayoutBound()
     attachButton->SetTooltip("Add image or text files to the prompt");
     attachButton->SetOnClick([this](UIEvent&) { PostAction([this]() { m_FileTray->Pick(); }); });
     m_SendButton->SetTooltip("Send prompt (Enter); a prompt sent while a reply runs waits its turn");
-    m_SendButton->SetOnClick([this](UIEvent&) { SubmitPrompt(); });
+    m_SendButton->SetOnClick([this](UIEvent&) { RequestSubmitPrompt(); });
     BindMicButton(dynamic_cast<PromptMicButton*>(findElement("PromptMicButton"_sid)));
     BindSpeechLevels(findElement("PromptSpeechLevelsLeft"_sid), findElement("PromptSpeechLevelsRight"_sid));
 
@@ -808,6 +808,18 @@ bool PromptPanel::NavigatePromptRecall(int direction)
         m_PromptText->SetValue(m_PromptRecall[static_cast<std::size_t>(m_PromptRecallCursor)]);
 
     return true;
+}
+
+void PromptPanel::RequestSubmitPrompt()
+{
+#if defined(__EMSCRIPTEN__)
+    AiAssistantPanelService::QueueBrowserFrameAction([panel = MakeWeakRef(this)] {
+        if (auto* live = panel.Get())
+            live->SubmitPrompt();
+    });
+#else
+    SubmitPrompt();
+#endif
 }
 
 void PromptPanel::SubmitPrompt()

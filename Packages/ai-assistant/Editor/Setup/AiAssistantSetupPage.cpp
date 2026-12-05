@@ -226,8 +226,18 @@ bool BrowseInto(TextField& field)
 // Runs `commit` with the field's text when the user presses Enter or leaves the field.
 void OnCommit(TextField& field, std::function<void(const std::string&)> commit)
 {
-    field.SetOnValueChanged(commit);
-    field.RegisterEventHandler(kEventFocusOut, [&field, commit](UIEvent&) { commit(field.GetValue()); });
+#if defined(__EMSCRIPTEN__)
+    auto apply = [fieldRef = MakeWeakRef(&field), commit = std::move(commit)](const std::string& value) {
+        AiAssistantPanelService::QueueBrowserFrameAction([fieldRef, commit, value] {
+            if (fieldRef.Get())
+                commit(value);
+        });
+    };
+#else
+    auto apply = std::move(commit);
+#endif
+    field.SetOnValueChanged(apply);
+    field.RegisterEventHandler(kEventFocusOut, [&field, apply](UIEvent&) { apply(field.GetValue()); });
 }
 } // namespace
 

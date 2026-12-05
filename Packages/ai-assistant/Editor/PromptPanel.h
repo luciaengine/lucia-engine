@@ -57,6 +57,7 @@ public:
 private:
     void OnLayoutBound() override;
 
+    void RequestSubmitPrompt();
     void SubmitPrompt();
     void StopTurns();
     void RetryTurn(size_t messageIndex);
