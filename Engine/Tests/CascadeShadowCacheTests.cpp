@@ -571,6 +571,39 @@ TEST(CascadeCacheLogFormat, CasterVersionPrintsWithNoCasterMisses)
               std::string::npos);
 }
 
+TEST(CascadeCacheLogFormat, SwayPendingContentAndMotionWindowsAreExpectedNotStorms)
+{
+    using namespace GameEngine::Engine::Renderer;
+    const auto setCause = [](CascadeShadowCache::Stats& stats, CascadeCacheDirtyCause cause,
+                             uint64_t value)
+    { stats.CauseCounts[static_cast<size_t>(cause)] = value; };
+    const DepthUnderDrawReasonCounts none{};
+
+    CascadeShadowCache::Stats sway{};
+    sway.Evaluated = 1200;
+    setCause(sway, CascadeCacheDirtyCause::CasterDeformed, 1200);
+    EXPECT_TRUE(WindowMissesAreExpected(sway, none));
+
+    CascadeShadowCache::Stats pending{};
+    pending.Evaluated = 1196;
+    setCause(pending, CascadeCacheDirtyCause::ExecUnderDraw, 1192);
+    DepthUnderDrawReasonCounts reasons{};
+    reasons[static_cast<size_t>(DepthUnderDrawReason::DepthVariantPending)] = 1043;
+    reasons[static_cast<size_t>(DepthUnderDrawReason::EmptySlice)] = 149;
+    reasons[static_cast<size_t>(DepthUnderDrawReason::DrawRangeInvalid)] = 4;
+    EXPECT_TRUE(WindowMissesAreExpected(pending, reasons));
+
+    CascadeShadowCache::Stats churn{};
+    churn.Evaluated = 1200;
+    setCause(churn, CascadeCacheDirtyCause::CasterContentChanged, 1192);
+    EXPECT_FALSE(WindowMissesAreExpected(churn, none));
+
+    CascadeShadowCache::Stats camera{};
+    camera.Evaluated = 1200;
+    setCause(camera, CascadeCacheDirtyCause::CameraChanged, 1200);
+    EXPECT_TRUE(WindowMissesAreExpected(camera, none));
+}
+
 TEST(CascadeShadowCache, DepthAndTintSlotsAreIndependent)
 {
     CacheDriver drv;
