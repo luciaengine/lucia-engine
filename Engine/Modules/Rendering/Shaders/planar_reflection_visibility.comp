@@ -1,0 +1,72 @@
+#version 450
+layout(local_size_x = 64) in;
+struct GPUInstance {
+#include "Includes/gpu_instance_fields.glsl"
+};
+#include "Includes/gpu_mesh.glsl"
+#include "Includes/draw_stream_batch_table.glsl"
+#include "Includes/instance_sector.glsl"
+#define GE_CULL_DEFORMATION_MARGIN_BINDING 5
+#include "Includes/cull_deformation_margin.glsl"
+
+layout(set = 0, binding = 0, std430) readonly buffer CaptureTiles { uint words[]; };
+layout(set = 0, binding = 1, std430) readonly buffer InstanceBuffer { GPUInstance instances[]; };
+layout(set = 0, binding = 2, std430) readonly buffer MeshBuffer { GPUMesh meshes[]; };
+layout(set = 0, binding = 3, std430) readonly buffer OriginalVisibility { uint originalFlags[]; };
+layout(set = 0, binding = 4, std430) buffer FilteredVisibility { uint visible[]; };
+layout(push_constant) uniform VisibilityParams
+{
+    mat4 reflectedVP;
+    ivec2 captureSize;
+    uint rowWords;
+    uint hasOriginalFlags;
+};
+bool SphereTouchesTile(GPUInstance instance)
+{
+    // Skinned bounds and linked billboard extents may change independently
+    // of the geometry bounds. Retain the original view decision for them.
+    if ((instance.flags & kRigidMaterialBoundsBit) == 0u) return true;
+    if (instance.runtimeId != 0u || instance.skinPaletteOffset != 0u ||
+        instance.meshIndex >= uint(meshes.length()) || meshes[instance.meshIndex].impostorCard != 0u ||
+        instance.sectorPacked0 != 0u || instance.sectorPacked1 != 0u) return true;
+    // A material can displace vertices in any local-space direction. Under
+    // shear this displacement can exceed every individual basis length.
+    // Preserve the original view decision for those authored envelopes.
+    if (instance.materialIndex < uint(deformationMargins.length()) &&
+        deformationMargins[instance.materialIndex] > 0.0) return true;
+    float radius = instance.boundingRadius;
+    mat4 rows = transpose(reflectedVP);
+    vec4 clip = reflectedVP * vec4(instance.boundingCenter, 1);
+    float minW = clip.w - radius * length(rows[3].xyz);
+    if (!(minW > 1e-5) || !(radius >= 0.0)) return true;
+    vec2 center = clip.xy / clip.w;
+    vec2 extent = radius / minW * vec2(length(rows[0].xyz - center.x * rows[3].xyz),
+                                        length(rows[1].xyz - center.y * rows[3].xyz));
+    if (any(isnan(extent)) || any(isinf(extent)) || any(isnan(center)) || any(isinf(center))) return true;
+    vec2 size = vec2(captureSize);
+    ivec2 first = ivec2(clamp(floor(((center - extent) * 0.5 + 0.5) * size) - 1.0, vec2(0), size - 1)) / 16;
+    ivec2 last = ivec2(clamp(ceil(((center + extent) * 0.5 + 0.5) * size) + 1.0, vec2(0), size - 1)) / 16;
+    for (int y = first.y; y <= last.y; ++y)
+    {
+        for (int word = first.x / 32; word <= last.x / 32; ++word)
+        {
+            uint low = word == first.x / 32 ? ~0u << (first.x % 32) : ~0u;
+            uint high = word == last.x / 32 ? ~0u >> (31 - last.x % 32) : ~0u;
+            if ((words[y * rowWords + word] & low & high) != 0u) return true;
+        }
+    }
+    return false;
+}
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    uint count = uint(instances.length());
+    if (i >= count || i >= uint(visible.length())) return;
+    if (hasOriginalFlags != 0u && originalFlags[i] == 0u) { visible[i] = 0u; return; }
+    uint readyWord = rowWords * uint((captureSize.y + 15) / 16);
+    bool ready = readyWord < uint(words.length()) && words[readyWord] != 0u;
+    bool kept = !ready || SphereTouchesTile(instances[i]);
+    visible[i] = kept ? 1u : 0u;
+    // The optional trailing word is read back only on probe frames.
+    if (!kept && uint(visible.length()) > count) atomicAdd(visible[count], 1u);
+}

@@ -16,6 +16,7 @@ const uint kBatchNotFound = 0xFFFFFFFFu;
 
 // GPUInstance.flags depth-class bits and the two shadow-table class sentinels.
 // MUST match Rendering::GPUInstanceDepthClass.h and GPUDrawStreamBuilder.
+const uint kRigidMaterialBoundsBit = 1u << 9;      // kInstanceFlagRigidMaterialBounds
 const uint kDepthMaterialDependentBit = 4u;        // flags bit 2
 const uint kDepthDoubleSidedBit       = 8u;        // flags bit 3
 const uint kMirroredBit               = 16u;       // flags bit 4 (negative-det world transform)

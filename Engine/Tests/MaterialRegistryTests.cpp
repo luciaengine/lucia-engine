@@ -409,6 +409,37 @@ TEST(MaterialPrewarmVariantsTest, MaskIncludesCoverageDepthVariant)
     }
 }
 
+TEST(MaterialBoundsTest, RigidCutoutsQualifyWhileBlendAndVertexModifiersKeepOrdinaryVisibility)
+{
+    Material mat = Material::TestFactory::Create(GUID::Generate(), "MirrorBounds", 32u);
+    for (auto alpha : {MaterialAlphaMode::Opaque, MaterialAlphaMode::Mask})
+    {
+        Material::TestFactory::SetAlphaMode(mat, alpha);
+        Material::TestFactory::SetVariantKey(mat, {});
+        EXPECT_TRUE(HasRigidReflectionBounds(mat));
+        for (auto keyword : {MaterialKeyword::HasVertexMod, MaterialKeyword::HasVertexOutputMod,
+                             MaterialKeyword::Transmission})
+        {
+            ShaderVariantKey key{};
+            key.materialKeywords = keyword;
+            Material::TestFactory::SetVariantKey(mat, key);
+            EXPECT_FALSE(HasRigidReflectionBounds(mat));
+        }
+    }
+    Material::TestFactory::SetVariantKey(mat, {});
+    Material::TestFactory::SetAlphaMode(mat, MaterialAlphaMode::Blend);
+    EXPECT_FALSE(HasRigidReflectionBounds(mat));
+    Material::TestFactory::SetAlphaMode(mat, MaterialAlphaMode::Mask);
+    auto spec = mat.GetCompileSpec();
+    spec.customVertexShader = true;
+    Material::TestFactory::SetCompileSpec(mat, spec);
+    EXPECT_FALSE(HasRigidReflectionBounds(mat));
+    spec.customVertexShader = false;
+    Material::TestFactory::SetCompileSpec(mat, spec);
+    Material::TestFactory::SetBlendState(mat, MaterialBlendState{});
+    EXPECT_FALSE(HasRigidReflectionBounds(mat));
+}
+
 // A parallax material's camera prepass head marches the relief and writes its depth, off the
 // shared depth pipeline; the shadow cascades keep the polygon on the shared pipeline, so the flat
 // polygon casts and the depth class does not change. Its crossfade tail keeps the relief's depth.

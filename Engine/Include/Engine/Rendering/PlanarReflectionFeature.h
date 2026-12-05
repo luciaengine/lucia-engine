@@ -4,6 +4,7 @@
 #include "Engine/Rendering/PlanarReflectionMath.h"
 #include "Engine/Rendering/MirrorCaptureView.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include <functional>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -27,7 +28,9 @@ public:
         Rendering::RenderGraph::RGTexture Color{};
         Rendering::CameraData Camera{};
     };
-    Capture DeclareCapture(Pipeline::ViewDeclare& d, const PlanarReflectionPlane& plane);
+    Capture DeclareCapture(Pipeline::ViewDeclare& d, const PlanarReflectionPlane& plane,
+                           const Rendering::CameraData& reflected,
+                           const std::function<Rendering::RenderGraph::RGBuffer(Rendering::ViewId)>& visibility);
 
 private:
     struct CaptureKey

@@ -780,6 +780,10 @@ class RenderServices
     bool ScheduleBucketerDispatchesForViewSlices(Rendering::RenderGraph::RGFrame& frame,
                                                  Rendering::ViewId viewId,
                                                  std::span<const uint8_t> cascadeIndices);
+    bool ScheduleBucketerDispatchesForViewSlices(Rendering::RenderGraph::RGFrame& frame,
+                                                 Rendering::ViewId viewId,
+                                                 std::span<const uint8_t> cascadeIndices,
+                                                 Rendering::RenderGraph::RGBuffer filteredVisibility);
 
     // ── RenderGraph arms.
     // Frame-local RGBuffer VALUES thread through m_FrameRG — THE replacement

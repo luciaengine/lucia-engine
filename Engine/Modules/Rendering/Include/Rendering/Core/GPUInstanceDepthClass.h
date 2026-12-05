@@ -46,7 +46,10 @@ enum class MaterialDepthClass : uint8_t
 //   bit  6     DDGI GI emitter
 //   bit  7     shadows only               (no color pass draws it; bit 0 is set too)
 //   bit  8     editor hidden              (the Scene View eye; the Scene View's color culls drop it)
+//   bit  9     rigid opaque or masked material (eligible for receiver bounds culling)
 //   bits 16..31  16-bit world tag
+/// Set by extraction when the color material draws undeformed opaque or masked geometry.
+inline constexpr uint32_t kInstanceFlagRigidMaterialBounds = 1u << 9;
 inline constexpr uint32_t kInstanceFlagDepthMaterialDependent = 1u << 2;
 inline constexpr uint32_t kInstanceFlagDepthDoubleSided       = 1u << 3;
 

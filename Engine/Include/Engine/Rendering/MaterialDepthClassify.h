@@ -28,6 +28,20 @@
 namespace GameEngine::Engine::Renderer
 {
 
+/// Whether the color material keeps its vertices within the mesh bounds during mirror rendering.
+inline bool HasRigidReflectionBounds(const Material& material)
+{
+    namespace R = ::GameEngine::Rendering;
+    const auto alpha = material.GetAlphaMode();
+    return (alpha == MaterialAlphaMode::Opaque || alpha == MaterialAlphaMode::Mask)
+        && !material.GetBlendState().has_value()
+        && material.GetDepthTestOverride().value_or(true)
+        && material.GetDepthWriteOverride().value_or(true)
+        && !material.GetCompileSpec().customVertexShader
+        && !MaterialDeformsVertices(material)
+        && !R::HasKeyword(material.GetVariantKey().materialKeywords, R::MaterialKeyword::Transmission);
+}
+
 inline ::GameEngine::Rendering::MaterialDepthClass ClassifyMaterialDepthClass(const Material& mat)
 {
     namespace R = ::GameEngine::Rendering;
