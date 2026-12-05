@@ -97,6 +97,8 @@ var getCFunc = ident => {
         handlers = "const webKitEditorInput = [];" + handlers.split("var getCFunc", 1)[0]
         platform = Path(__file__).resolve().parents[2] / "Engine/Modules/Platform/Source"
         window = (platform / "Window.cpp").read_text()
+        init = window.split("bool Window::Initialize()", 1)[1]
+        self.assertLess(init.index("GeWebInstallPasteHandler("), init.index("glfwInit()"))
         install = window.split("GeWebInstallPasteHandler, (int primaryModifier), {", 1)[1].split("\n});", 1)[0]
         clipboard = (platform / "Clipboard_Web.cpp").read_text()
         read = clipboard.split("GeWebClipboardRead, (), {", 1)[1].split("\n});", 1)[0]
@@ -136,7 +138,16 @@ const GLFW = {
     onKeyPress: event => seen.push(["text", event.key]),
 };
 const _malloc = () => 8;
-globalThis.addEventListener = (name, handler) => listeners.set(name, handler);
+globalThis.addEventListener = (name, handler) => {
+    if (!listeners.has(name)) listeners.set(name, []);
+    listeners.get(name).push(handler);
+};
+function dispatch(name, event) {
+    for (const listener of listeners.get(name)) {
+        listener(event);
+        if (event.stopped) break;
+    }
+}
 globalThis.setTimeout = handler => timers.push(handler);
 const getWasmTableEntry = _fn => (_window, key, _scan, action, modifiers) =>
     seen.push(["paste", readClipboard(), key, action, modifiers]);
@@ -153,6 +164,7 @@ function makeEvent(key, properties = {}) {
         script += "\nfunction installBrowserPaste(primaryModifier) {" + install + "}\n" + """
 geInstallEditorInput();
 installBrowserPaste(8);
+addEventListener("keydown", event => GLFW.onKeydown(event));
 const down = makeEvent("a");
 Asyncify.state = 1;
 GLFW.onKeydown(down);
@@ -170,13 +182,13 @@ assert.equal(readClipboard(), "Tab copy");
 assert.equal(copyListeners.size, 0);
 
 const key = makeEvent("v", {code: "KeyV", metaKey: true});
-listeners.get("keydown")(key);
+dispatch("keydown", key);
 assert.equal(key.defaultPrevented, false);
 assert.equal(key.stopped, true);
 const paste = makeEvent("", {
     clipboardData: {types: ["text/plain"], getData: () => "External paste"},
 });
-listeners.get("paste")(paste);
+dispatch("paste", paste);
 assert.equal(paste.defaultPrevented, true);
 timers.shift()();
 assert.deepEqual(seen.slice(2), [["paste", "External paste", 86, 1, 8]]);
@@ -184,11 +196,15 @@ assert.equal(readClipboard(), "Tab copy");
 
 
 delete globalThis.geDispatchWebKitEditorInput;
-listeners.get("keydown")(makeEvent("v", {code: "KeyV", ctrlKey: true}));
+dispatch("keydown", makeEvent("v", {code: "KeyV", ctrlKey: true}));
 timers.shift()();
 assert.deepEqual(seen.at(-1), ["paste", "Tab copy", 86, 1, 2]);
-listeners.get("paste")(paste);
-assert.deepEqual(seen.at(-1), ["paste", "External paste", 86, 1, 8]);
+dispatch("paste", paste);
+assert.deepEqual(seen.slice(2), [
+    ["paste", "External paste", 86, 1, 8],
+    ["paste", "Tab copy", 86, 1, 2],
+    ["paste", "External paste", 86, 1, 8],
+]);
 assert.equal(permissionApiAccesses, 0);
 """
         result = subprocess.run(["node"], input=script, text=True, capture_output=True, timeout=15)

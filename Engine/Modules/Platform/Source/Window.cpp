@@ -390,6 +390,11 @@ bool Window::Initialize()
     if (s_GlfwInitialized)
         return true;
 
+#if defined(__EMSCRIPTEN__)
+    // Register the capture listener before GLFW registers its keydown handler.
+    GeWebInstallPasteHandler(PrimaryShortcutModifierIsCommand() ? GLFW_MOD_SUPER : GLFW_MOD_CONTROL);
+#endif
+
     if (!glfwInit())
     {
         const char* glfwError = nullptr;
@@ -553,7 +558,6 @@ bool Window::Create(const WindowDesc& desc)
     CheckMonitorChanged();
 
 #if defined(__EMSCRIPTEN__)
-    GeWebInstallPasteHandler(PrimaryShortcutModifierIsCommand() ? GLFW_MOD_SUPER : GLFW_MOD_CONTROL);
     // The page's CSS owns the canvas's displayed size where it gives one; the
     // engine owns only the drawing buffer (the CSS size times the pixel ratio).
     // emscripten's GLFW writes the window size into the canvas's style as
