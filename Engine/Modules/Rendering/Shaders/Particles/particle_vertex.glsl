@@ -11,7 +11,11 @@ layout(location = 2) in vec2 aUV0;
 #include "Includes/particle_mesh_animation.glsl"
 #include "Includes/view_params.glsl"
 #if !defined(GE_USER_PARTICLE_LIT)
+#if defined(GE_COMPAT_PROFILE)
+#define GE_EXPOSURE_HISTORY_UNIFORM
+#endif
 #include "Includes/view_exposure.glsl"
+#undef GE_EXPOSURE_HISTORY_UNIFORM
 #endif
 #if !defined(GE_COMPAT_PROFILE)
 #extension GL_EXT_nonuniform_qualifier : require

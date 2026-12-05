@@ -26,13 +26,22 @@
 #include <emscripten/emscripten.h>
 #include <emscripten/html5.h>
 #include <emscripten/stack.h>
+#if defined(GE_WEB_MANAGED_EDITOR)
+#include <emscripten/atomic.h>
+#include <emscripten/proxying.h>
+#include <emscripten/threading.h>
+#endif
 #include <malloc.h>
 
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <sys/stat.h>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <string>
 
 namespace
@@ -77,7 +86,7 @@ std::string QueryParameter(const char* name)
 /// alone unless `?replant=1` / `GE_REPLANT=1` explicitly requests a wipe.
 /// A seed revision is not permission to discard an edited project. Other
 /// `/project/*` trees that were not in `/SeedProject` are never touched.
-void PlantSeedProject()
+void PlantSeedProject(bool forceReplant)
 {
     std::error_code probe;
     if (!std::filesystem::is_directory(kSeedProjectSource, probe))
@@ -85,10 +94,6 @@ void PlantSeedProject()
         std::printf("WEBEDITOR: no seed project preloaded at %s\n", kSeedProjectSource);
         return;
     }
-
-    const char* replantEnv = std::getenv("GE_REPLANT");
-    const bool forceReplant =
-        QueryParameter("replant") == "1" || (replantEnv != nullptr && std::string(replantEnv) == "1");
 
     std::error_code walk;
     for (const auto& seed : std::filesystem::directory_iterator(kSeedProjectSource, walk))
@@ -269,44 +274,15 @@ void MakePreloadedTreeWritable(const char* root)
     }
 }
 
-} // namespace
-
-#if defined(GE_WEB_MANAGED_EDITOR)
-extern "C" EMSCRIPTEN_KEEPALIVE void GePrepareEditorStorage()
+bool ShouldReplantSeed()
 {
-    GameEngine::Platform::Web::PreparePersistentStorage(GameEngine::Platform::Web::kProjectsMount);
+    const char* replantEnv = std::getenv("GE_REPLANT");
+    return QueryParameter("replant") == "1" ||
+           (replantEnv != nullptr && std::string(replantEnv) == "1");
 }
 
-extern "C" EMSCRIPTEN_KEEPALIVE bool GeEditorStoragePrepared()
+void PrepareEditorStorage(bool forceReplant)
 {
-    return GameEngine::Platform::Web::IsPersistentStoragePrepared();
-}
-
-extern "C" EMSCRIPTEN_KEEPALIVE bool GeTickEditor()
-{
-    return TickFrame();
-}
-
-extern "C" EMSCRIPTEN_KEEPALIVE int GeStartEditor()
-#else
-int main()
-#endif
-{
-    // Diagnostic switches first: the query string is this host's environment,
-    // and engine subsystems read theirs as they initialize.
-    GameEngine::Platform::Web::ImportEnvironmentFromUrl();
-
-    // The release browser host must initialize logging just like native main.
-    // Without this, Log's pre-initialization stdout fallback bypasses every
-    // sink, including the editor's Log panel and startup ring buffer.
-    Logger::Log::Config logConfig;
-    logConfig.GlobalMinLevel = Logger::LogLevel::Debug;
-    logConfig.ConsoleUseStderr = false;
-#if LOGGER_ENABLE_SOURCE_LOCATION
-    logConfig.EnableSourceLocation = true;
-#endif
-    Logger::Log::Initialize(logConfig);
-
     // Before a project can be resolved, the projects tree has to be durable.
     //
     // This is the only OPFS mount, and everything that has to survive a reload
@@ -327,8 +303,207 @@ int main()
     // EACCES otherwise.
     MakePreloadedTreeWritable("/Assets");
     MakePreloadedTreeWritable("/.Cache");
-    PlantSeedProject();
+    PlantSeedProject(forceReplant);
     std::printf("WEBEDITOR: storage ready\n");
+
+}
+
+#if defined(GE_WEB_MANAGED_EDITOR)
+std::future<void> s_WebKitStorage;
+bool s_UsesWebKit = false;
+bool s_EditorCanSuspend = false;
+
+class ScopedBrowserWaits
+{
+public:
+    ScopedBrowserWaits() { s_EditorCanSuspend = s_UsesWebKit; }
+    ~ScopedBrowserWaits() { s_EditorCanSuspend = false; }
+
+    ScopedBrowserWaits(const ScopedBrowserWaits&) = delete;
+    ScopedBrowserWaits& operator=(const ScopedBrowserWaits&) = delete;
+};
+
+bool CanSuspendEditorWait()
+{
+    return emscripten_is_main_browser_thread() && s_EditorCanSuspend &&
+           !EM_ASM_INT({
+               return Asyncify.state === Asyncify.State.Unwinding ||
+                   (Asyncify.state === Asyncify.State.Normal && Asyncify.currData !== null);
+           });
+}
+#endif
+
+} // namespace
+
+#if defined(GE_WEB_MANAGED_EDITOR)
+extern "C" int __real_emscripten_futex_wait(volatile void* address, uint32_t expected, double timeout);
+
+extern "C" int __wrap_emscripten_futex_wait(volatile void* address, uint32_t expected, double timeout)
+{
+    if (!CanSuspendEditorWait() || timeout <= 0 ||
+        (reinterpret_cast<uintptr_t>(address) & (alignof(uint32_t) - 1)) != 0)
+    {
+        return __real_emscripten_futex_wait(address, expected, timeout);
+    }
+
+    constexpr double kShortNativeWaitMilliseconds = 2;
+    constexpr double kMaximumWaitSliceMilliseconds = 20;
+    const double deadline = emscripten_get_now() + timeout;
+    // Keep routine mutex contention on the SDK path. A longer wait must yield
+    // so WebKit can deliver asynchronous worker operations.
+    const double shortWait = std::min(timeout, kShortNativeWaitMilliseconds);
+    const int result = __real_emscripten_futex_wait(address, expected, shortWait);
+    if (result != -ETIMEDOUT || shortWait == timeout)
+        return result;
+
+    for (;;)
+    {
+        // Workers that release this wait may need to proxy work to the editor.
+        emscripten_current_thread_process_queued_calls();
+        const double remaining = deadline - emscripten_get_now();
+        if (remaining <= 0)
+            return -ETIMEDOUT;
+
+        switch (emscripten_atomic_wait_suspending(
+            address, expected, std::min(remaining, kMaximumWaitSliceMilliseconds)))
+        {
+        case ATOMICS_WAIT_OK: return 0;
+        case ATOMICS_WAIT_NOT_EQUAL: return -EWOULDBLOCK;
+        default: break;
+        }
+    }
+}
+
+extern "C" bool __real_emscripten_proxy_sync_with_ctx(
+    em_proxying_queue* queue, pthread_t target, void (*work)(em_proxying_ctx*, void*), void* argument);
+
+extern "C" bool __wrap_emscripten_proxy_sync_with_ctx(
+    em_proxying_queue* queue, pthread_t target, void (*work)(em_proxying_ctx*, void*), void* argument)
+{
+    if (!CanSuspendEditorWait())
+    {
+        return __real_emscripten_proxy_sync_with_ctx(queue, target, work, argument);
+    }
+
+    struct PendingProxy
+    {
+        void (*Work)(em_proxying_ctx*, void*);
+        void* Argument;
+        bool Finished = false;
+        bool Succeeded = false;
+    } pending{work, argument};
+    if (!emscripten_proxy_callback_with_ctx(
+            queue, target,
+            [](em_proxying_ctx* context, void* state) {
+                auto& proxy = *static_cast<PendingProxy*>(state);
+                proxy.Work(context, proxy.Argument);
+            },
+            [](void* state) {
+                auto& proxy = *static_cast<PendingProxy*>(state);
+                proxy.Succeeded = true;
+                proxy.Finished = true;
+            },
+            [](void* state) {
+                static_cast<PendingProxy*>(state)->Finished = true;
+            }, &pending))
+    {
+        return false;
+    }
+
+    // WebKit can complete worker storage promises only while the UI thread yields.
+    while (!pending.Finished)
+    {
+        emscripten_sleep(0);
+        emscripten_proxy_execute_queue(queue);
+    }
+    return pending.Succeeded;
+}
+
+extern "C" bool __real_emscripten_proxy_sync(
+    em_proxying_queue* queue, pthread_t target, void (*work)(void*), void* argument);
+
+extern "C" bool __wrap_emscripten_proxy_sync(
+    em_proxying_queue* queue, pthread_t target, void (*work)(void*), void* argument)
+{
+    if (!CanSuspendEditorWait())
+    {
+        return __real_emscripten_proxy_sync(queue, target, work, argument);
+    }
+
+    struct PendingWork
+    {
+        void (*Work)(void*);
+        void* Argument;
+    } pending{work, argument};
+    return __wrap_emscripten_proxy_sync_with_ctx(
+        queue, target,
+        [](em_proxying_ctx* context, void* state) {
+            const auto& job = *static_cast<PendingWork*>(state);
+            job.Work(job.Argument);
+            emscripten_proxy_finish(context);
+        }, &pending);
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void GePrepareEditorStorage()
+{
+    s_UsesWebKit = EM_ASM_INT({ return navigator.vendor === "Apple Computer, Inc."; });
+    if (s_UsesWebKit)
+    {
+        if (!s_WebKitStorage.valid())
+        {
+            GameEngine::Platform::Web::ImportEnvironmentFromUrl();
+            s_WebKitStorage = std::async(std::launch::async, PrepareEditorStorage, ShouldReplantSeed());
+        }
+        return;
+    }
+    GameEngine::Platform::Web::PreparePersistentStorage(kProjectsMount);
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE bool GeEditorStoragePrepared()
+{
+    if (s_UsesWebKit)
+    {
+        return s_WebKitStorage.valid() &&
+               s_WebKitStorage.wait_for(std::chrono::seconds::zero()) == std::future_status::ready;
+    }
+    return GameEngine::Platform::Web::IsPersistentStoragePrepared();
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE bool GeTickEditor()
+{
+    const ScopedBrowserWaits waits;
+    return TickFrame();
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE int GeStartEditor()
+#else
+int main()
+#endif
+{
+#if defined(GE_WEB_MANAGED_EDITOR)
+    const ScopedBrowserWaits waits;
+#endif
+    // Diagnostic switches first: the query string is this host's environment,
+    // and engine subsystems read theirs as they initialize.
+    GameEngine::Platform::Web::ImportEnvironmentFromUrl();
+
+    // The release browser host must initialize logging just like native main.
+    // Without this, Log's pre-initialization stdout fallback bypasses every
+    // sink, including the editor's Log panel and startup ring buffer.
+    Logger::Log::Config logConfig;
+    logConfig.GlobalMinLevel = Logger::LogLevel::Debug;
+    logConfig.ConsoleUseStderr = false;
+#if LOGGER_ENABLE_SOURCE_LOCATION
+    logConfig.EnableSourceLocation = true;
+#endif
+    Logger::Log::Initialize(logConfig);
+
+#if defined(GE_WEB_MANAGED_EDITOR)
+    if (s_UsesWebKit)
+        s_WebKitStorage.get();
+    else
+#endif
+        PrepareEditorStorage(ShouldReplantSeed());
 
     GameEngine::ApplicationConfig config;
     config.Name = "Lucia Engine";

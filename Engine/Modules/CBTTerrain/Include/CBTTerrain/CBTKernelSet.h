@@ -126,10 +126,7 @@ class CBTKernelSet
     // `narrowHeap` selects the collapsed texture ring that arm declares (CBTTextureRingFor).
     static Rendering::DescriptorSetLayoutDesc MakeDescriptorSetLayout(bool narrowHeap);
 
-    // The layout ONE kernel needs. On a profile with a per-stage storage-buffer limit below what
-    // the family needs between them, each kernel carries only the bindings its own cooked program
-    // declares, and its descriptor set must match that exactly. Empty on the profile where every
-    // kernel shares the full layout.
+    // The WGSL kernel's declared bindings. Returns null when the kernel family shares one layout.
     const Rendering::DescriptorSetLayoutDesc* KernelLayout(uint32_t kernelIndex) const;
     bool UsesPerKernelLayouts() const { return !m_KernelLayouts.empty(); }
 

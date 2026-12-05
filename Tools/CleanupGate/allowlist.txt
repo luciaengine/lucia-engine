@@ -30,6 +30,9 @@ Apps/Editor/Source/Prefabs/PrefabEditorRegistration.cpp:add_child_calls:3       
 Apps/Editor/Source/Prefabs/PrefabEditorRegistration.cpp:files_assembling_ui:1                # attaches as the eight dialogs before it; the shared modal mount is #5071
 Apps/Editor/Source/Prefabs/PrefabEditorRegistration.cpp:imperative_no_asset:1                # attaches as the eight dialogs before it; the shared modal mount is #5071
 Apps/Editor/Source/Projects/SubprocessStream.cpp:std_thread:1                                # a process host (pipes block)
+Apps/Editor/Source/WebMain.cpp:std_async:1       # Browser storage preparation runs before the engine job system starts.
+Apps/Editor/Source/WebMain.cpp:future_promise:1  # The browser host polls the pre-engine storage task without blocking.
+Apps/Editor/Source/WebMain.cpp:os_time:3         # Frame pacing and Emscripten futex waits use the browser clock in milliseconds.
 Apps/Editor/Source/SceneView/SceneViewExposureHintOverlay.cpp:add_child_calls:1              # ViewOverlay::Present builds an overlay's element into the layer the host gives it, as every view overlay does; the host could place what Present returns
 Apps/Editor/Source/SceneView/SceneViewExposureHintOverlay.cpp:files_assembling_ui:1          # ViewOverlay::Present builds an overlay's element into the layer the host gives it, as every view overlay does; the host could place what Present returns
 Apps/Editor/Source/SceneView/SceneViewNoticeOverlay.cpp:add_child_calls:2                    # ViewOverlay::Present builds the overlay's banner and notice into the layer the host gives it, as every view overlay does

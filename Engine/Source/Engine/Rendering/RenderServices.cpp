@@ -548,7 +548,8 @@ void RenderServices::CreateFallbackBuffers()
         // ExposureHistory: nothing metered, so GE_ViewExposureScale falls back to the view's
         // static scale where the render graph has no metering or has not materialized it.
         const ExposureReadbackFeature::State unmetered{};
-        registerFallback("ExposureHistory", Rendering::BufferUsage::Storage, sizeof(unmetered),
+        registerFallback("ExposureHistory", Rendering::BufferUsage::Storage | Rendering::BufferUsage::Uniform,
+                         sizeof(unmetered),
                          "RenderServices.Fallback.ExposureHistory", &unmetered);
         // HeightFogParams: intensity 0, which the fog term reads as no fog, for a draw keyed with the
         // HeightFog keyword in a pass whose view uploads no parameters (a contributor that chose its

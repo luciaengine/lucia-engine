@@ -183,19 +183,7 @@ void WebGpuCommandList::EnsureEncoder()
 
 void WebGpuCommandList::ClosePasses()
 {
-    if (m_RenderPass != nullptr)
-    {
-        while (m_RenderPassDebugDepth > 0)
-        {
-            wgpuRenderPassEncoderPopDebugGroup(m_RenderPass);
-            --m_RenderPassDebugDepth;
-        }
-        wgpuRenderPassEncoderEnd(m_RenderPass);
-        wgpuRenderPassEncoderRelease(m_RenderPass);
-        m_RenderPass = nullptr;
-        m_AppliedRenderPipeline = PipelineHandle{};
-        m_PassDepthReadOnly = false;
-    }
+    EndRenderPass();
     CloseComputePass();
 }
 
@@ -1147,11 +1135,19 @@ void WebGpuCommandList::EndRenderPass()
     {
         return;
     }
+    while (m_RenderPassDebugDepth > 0)
+    {
+        wgpuRenderPassEncoderPopDebugGroup(m_RenderPass);
+        --m_RenderPassDebugDepth;
+    }
     wgpuRenderPassEncoderEnd(m_RenderPass);
     wgpuRenderPassEncoderRelease(m_RenderPass);
     m_RenderPass = nullptr;
     m_AppliedRenderPipeline = PipelineHandle{};
     m_PassDepthReadOnly = false;
+    // A cached viewport belongs to the attachment size of the pass that used it.
+    // Later passes start with their attachment-sized default, unless set explicitly.
+    m_HasViewport = false;
 }
 
 // The engine's viewport is a framebuffer pixel rect in one orientation: clip

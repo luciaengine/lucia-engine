@@ -1790,6 +1790,10 @@ if(EMSCRIPTEN)
 		if(GE_WASM_SINGLE_THREAD OR NOT CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
 			message(FATAL_ERROR "The managed web editor requires a threaded wasm build with Ninja or Make.")
 		endif()
+		target_link_options(WebEditor PRIVATE
+			"-Wl,--wrap=emscripten_proxy_sync_with_ctx"
+			"-Wl,--wrap=emscripten_proxy_sync"
+			"-Wl,--wrap=emscripten_futex_wait")
 		find_program(GE_WEB_DOTNET NAMES dotnet REQUIRED)
 		set(_ge_managed_web_root "${CMAKE_SOURCE_DIR}/Managed/Scripting.Web")
 		set(_ge_managed_web_host "${_ge_managed_web_root}/EditorHost")
