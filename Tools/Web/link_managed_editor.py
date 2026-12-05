@@ -174,31 +174,65 @@ function dispatchWebKitEditorInput(callback) {
   if (!Asyncify.webKitStack || (!webKitEditorIsSuspended() && !webKitEditorInput.length)) callback();
   else webKitEditorInput.push(callback);
 }
-if (!ENVIRONMENT_IS_PTHREAD && globalThis.navigator?.vendor === 'Apple Computer, Inc.') {
-  globalThis.geReserveWebKitStack = () => {
-    Asyncify.webKitStack = _malloc(12 + Asyncify.StackSize);
-    if (!Asyncify.webKitStack) throw new Error('Could not allocate the Web Editor startup stack.');
-    for (const name of [
-      'onKeydown', 'onKeyPress', 'onKeyup', 'onBlur', 'onMousemove',
-      'onMouseButtonDown', 'onMouseButtonUp', 'onMouseWheel', 'onMouseenter', 'onMouseleave',
-      'onGamepadConnected', 'onGamepadDisconnected', 'onCanvasResize', 'onDevicePixelRatioChange', 'onDrop',
-    ]) {
-      const handler = GLFW[name];
-      GLFW[name] = function(...args) {
-        if (!webKitEditorIsSuspended() && !webKitEditorInput.length) return handler.apply(this, args);
-        args[0]?.preventDefault?.();
-        if (name === 'onDrop' && args[0]?.dataTransfer) {
-          const data = args[0].dataTransfer;
-          const files = Array.from(data.files);
-          const items = Array.from(data.items, item => {
-            const entry = item.webkitGetAsEntry?.();
-            return { webkitGetAsEntry: () => entry };
-          });
-          args[0] = {dataTransfer: {files, items}, preventDefault() {}};
-        }
-        dispatchWebKitEditorInput(() => handler.apply(this, args));
-      };
+if (!ENVIRONMENT_IS_PTHREAD) {
+  globalThis.geInstallEditorInput = () => {
+    if (globalThis.navigator?.vendor === 'Apple Computer, Inc.') {
+      Asyncify.webKitStack = _malloc(12 + Asyncify.StackSize);
+      if (!Asyncify.webKitStack) throw new Error('Could not allocate the Web Editor startup stack.');
+      for (const name of [
+        'onKeydown', 'onKeyPress', 'onKeyup', 'onBlur', 'onMousemove',
+        'onMouseButtonDown', 'onMouseButtonUp', 'onMouseWheel', 'onMouseenter', 'onMouseleave',
+        'onGamepadConnected', 'onGamepadDisconnected', 'onCanvasResize', 'onDevicePixelRatioChange', 'onDrop',
+      ]) {
+        const handler = GLFW[name];
+        GLFW[name] = function(...args) {
+          if (!webKitEditorIsSuspended() && !webKitEditorInput.length) return handler.apply(this, args);
+          const event = args[0];
+          // A printable keydown must keep its default action to produce keypress.
+          if (name !== 'onKeydown' || event?.key === 'Backspace' || event?.key === 'Tab')
+            event?.preventDefault?.();
+          if (name === 'onDrop' && args[0]?.dataTransfer) {
+            const data = args[0].dataTransfer;
+            const files = Array.from(data.files);
+            const items = Array.from(data.items, item => {
+              const entry = item.webkitGetAsEntry?.();
+              return { webkitGetAsEntry: () => entry };
+            });
+            args[0] = {dataTransfer: {files, items}, preventDefault() {}};
+          }
+          dispatchWebKitEditorInput(() => handler.apply(this, args));
+        };
+      }
     }
+
+    // Let the browser provide clipboard text through its paste event.
+    const onKeydown = GLFW.onKeydown;
+    GLFW.onKeydown = event => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey &&
+          (event.code === 'KeyV' || event.key?.toLowerCase() === 'v'))
+        return;
+      onKeydown(event);
+    };
+    globalThis.addEventListener('paste', event => {
+      if (!GLFW.active?.keyFunc || !event.clipboardData?.types.includes('text/plain'))
+        return;
+      event.preventDefault();
+      const text = event.clipboardData.getData('text/plain');
+      dispatchWebKitEditorInput(() => {
+        const window = GLFW.active;
+        if (!window?.keyFunc)
+          return;
+        const keyV = 86;
+        const press = 1;
+        const control = 2;
+        globalThis.geEditorPastedText = text;
+        try {
+          dynCall_viiiii(window.keyFunc, window.id, keyV, keyV, press, control);
+        } finally {
+          delete globalThis.geEditorPastedText;
+        }
+      });
+    }, true);
   };
   globalThis.geDeliverWebKitInput = () => {
     if (webKitEditorIsSuspended()) return;

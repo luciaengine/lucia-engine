@@ -12,6 +12,11 @@
 #include <cstdlib>
 #include <string>
 
+EM_JS(char*, GeWebReadPasteEvent, (), {
+    const text = globalThis.geEditorPastedText;
+    return typeof text === "string" ? stringToNewUTF8(text) : 0;
+});
+
 // Returns a malloc'd UTF-8 string the caller frees, or 0 on failure (no
 // permission, denied, empty, or not a secure context).
 EM_ASYNC_JS(char*, GeWebClipboardRead, (), {
@@ -39,7 +44,9 @@ namespace Platform
 
 std::string GetClipboardText()
 {
-    char* text = GeWebClipboardRead();
+    char* text = GeWebReadPasteEvent();
+    if (text == nullptr)
+        text = GeWebClipboardRead();
     if (text == nullptr)
         return {};
     std::string result(text);
