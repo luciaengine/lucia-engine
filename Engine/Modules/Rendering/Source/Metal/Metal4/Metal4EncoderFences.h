@@ -91,6 +91,9 @@ class Metal4EncoderFences
     std::vector<WaitedFence> m_WaitedFences; // scratch of Flush
     bool m_CommandsSinceBarrier = false;
     bool m_CommandsInList = false;
+    // GE_METAL_DISABLE_ENCODER_FENCES: BeginEncoder tracks nothing; no encoder updates a fence and
+    // Flush encodes no waits, so the command buffer orders the encoders implicitly.
+    bool m_DisableFences = false;
 };
 
 } // namespace GameEngine::Rendering

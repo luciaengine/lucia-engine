@@ -6,6 +6,7 @@
 
 #include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/CommandList.h"
+#include "Platform/Environment.h"
 
 #include <algorithm>
 
@@ -37,7 +38,11 @@ void AppendEncoder(std::vector<uint32_t>& encoders, uint32_t encoder)
 }
 } // namespace
 
-Metal4EncoderFences::Metal4EncoderFences(Metal4Context& context) : m_Context(context) {}
+Metal4EncoderFences::Metal4EncoderFences(Metal4Context& context)
+    : m_Context(context)
+    , m_DisableFences(Platform::EnvironmentSwitchEnabled("GE_METAL_DISABLE_ENCODER_FENCES", false))
+{
+}
 
 void Metal4EncoderFences::Begin(Metal4Recording& recording)
 {
@@ -125,7 +130,7 @@ bool Metal4EncoderFences::Order(const ResourceBarrier& barrier, MTL::Stages dest
 
 void Metal4EncoderFences::BeginEncoder()
 {
-    if (m_Recording == nullptr)
+    if (m_Recording == nullptr || m_DisableFences)
         return;
     m_OpenEncoder = static_cast<uint32_t>(m_Recording->EncoderFences.size());
     m_Recording->EncoderFences.push_back(m_Context.AcquireFence());
