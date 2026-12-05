@@ -304,19 +304,16 @@ bool CBTKernelSet::Initialize(IDevice& device, const std::filesystem::path& shad
             kHeap32DecodeSubdiv, kMaxDecodeSubdiv);
     }
 
-    // The shared layout names every storage buffer the family needs between them. A
-    // device whose per-stage budget is below that cannot intern it at all; each kernel
-    // then carries only the bindings its own program declares, and CBTResources builds a
-    // descriptor set per kernel to match. Declared bindings are read from WGSL text, so
-    // the filtered shape exists only where per-kernel WGSL programs do.
+    // WGSL kernels bind only the resources they declare. A shared layout would
+    // bind the indirect arguments as writable storage even when the kernel only
+    // consumes them as dispatch arguments, which WebGPU rejects.
     const DescriptorSetLayoutDesc sharedLayout = MakeDescriptorSetLayout(m_NarrowHeap);
     uint32_t sharedStorageBuffers = 0;
     for (const DescriptorBinding& b : sharedLayout.bindings)
         if (b.type == DescriptorType::StorageBuffer)
             ++sharedStorageBuffers;
-    const bool filterLayouts =
-        caps.maxPerStageStorageBuffers != 0 && caps.maxPerStageStorageBuffers < sharedStorageBuffers;
-    if (filterLayouts && !wgslPrograms)
+    if (!wgslPrograms && caps.maxPerStageStorageBuffers != 0 &&
+        caps.maxPerStageStorageBuffers < sharedStorageBuffers)
     {
         Logger::Log::Error("CBTKernelSet: the device binds {} storage buffers per stage but the "
                            "kernel family needs {}, and only per-kernel WGSL programs can be "
@@ -326,7 +323,7 @@ bool CBTKernelSet::Initialize(IDevice& device, const std::filesystem::path& shad
     }
 
     const DescriptorSetLayoutId dslId =
-        filterLayouts ? DescriptorSetLayoutId{} : device.InternDescriptorSetLayout(sharedLayout);
+        wgslPrograms ? DescriptorSetLayoutId{} : device.InternDescriptorSetLayout(sharedLayout);
 
     std::shared_ptr<const std::vector<uint8_t>> sharedBlob;
     if (!perKernelPrograms)
@@ -351,7 +348,7 @@ bool CBTKernelSet::Initialize(IDevice& device, const std::filesystem::path& shad
     // the pipeline's ContentHash, so distinct KERNEL ids intern distinctly (kCBTKernelCount of
     // them, one specialization each). Distinct per-kernel PROGRAMS intern distinctly on
     // their own, so the no-specialization arm needs nothing extra.
-    if (filterLayouts)
+    if (wgslPrograms)
         m_KernelLayouts.resize(kCBTKernelCount);
     for (uint32_t i = 0; i < kCBTKernelCount; ++i)
     {
@@ -370,7 +367,7 @@ bool CBTKernelSet::Initialize(IDevice& device, const std::filesystem::path& shad
                 Shutdown();
                 return false;
             }
-            if (filterLayouts)
+            if (wgslPrograms)
             {
                 const std::vector<uint32_t> declared =
                     DeclaredBindings(program, kCBTComputeDescriptorSet);

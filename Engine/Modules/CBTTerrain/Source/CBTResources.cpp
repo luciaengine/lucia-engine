@@ -395,7 +395,10 @@ void CBTResources::WriteDescriptorSet()
         return;
     }
     for (size_t k = 0; k < m_KernelSets.size(); ++k)
-        WriteOneSet(m_KernelSets[k], m_KernelSetBindings[k]);
+    {
+        if (!m_KernelSetBindings[k].empty())
+            WriteOneSet(m_KernelSets[k], m_KernelSetBindings[k]);
+    }
 }
 
 // `only` empty means "this set carries every binding"; otherwise a binding absent from it belongs
