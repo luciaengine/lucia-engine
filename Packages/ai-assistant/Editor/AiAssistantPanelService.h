@@ -2,8 +2,6 @@
 
 #include <string>
 
-namespace GameEngine
-{
 #if defined(__EMSCRIPTEN__)
 namespace JobSystem
 {
@@ -11,6 +9,8 @@ class JobChannel;
 }
 #endif
 
+namespace GameEngine
+{
 /// Hands text to the AI Assistant panel's prompt from outside the panel ("Ask the AI
 /// Assistant" on a mark-up). Main thread only.
 class AiAssistantPanelService
