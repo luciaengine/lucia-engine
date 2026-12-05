@@ -13,8 +13,8 @@
 #include "Logger/Logger.h"
 
 #if defined(__EMSCRIPTEN__)
-#include "Core/Engine.h"
-#include "JobSystem/WorkStealingThreadPool.h"
+#include "AiAssistantPanelService.h"
+#include "JobSystem/JobChannel.h"
 #endif
 
 #include <algorithm>
@@ -556,10 +556,16 @@ void AgentConversationController::StartNextTurn()
     // (AgentSessionState::SetSessionId matches by instance).
     m_InFlight = inFlight;
 #if defined(__EMSCRIPTEN__)
-    (void)EngineCore::GetInstance().GetJobSystem().Submit([mailbox = m_Shared->Mailbox, inFlight] {
-        MailboxTurnEvents events(*mailbox, inFlight->Turn, *inFlight->Provider);
-        RunProviderTurn(*inFlight->Provider, inFlight->Request, events, inFlight->Cancel);
-    }, JobSystem::JobPriority::Background);
+    auto* requests = AiAssistantPanelService::BrowserRequests();
+    if (requests && requests->Submit([mailbox = m_Shared->Mailbox, inFlight] {
+            MailboxTurnEvents events(*mailbox, inFlight->Turn, *inFlight->Provider);
+            RunProviderTurn(*inFlight->Provider, inFlight->Request, events, inFlight->Cancel);
+        }).IsValid())
+        return;
+    TurnResult refused;
+    refused.Error = "The AI Assistant is unavailable.";
+    m_Conversation.Finish(turn, refused);
+    m_InFlight.reset();
 #else
     {
         std::lock_guard lock(m_Shared->HandoffMutex);

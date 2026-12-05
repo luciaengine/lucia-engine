@@ -23,8 +23,8 @@
 #include "Platform/SecretStore.h"
 
 #if defined(__EMSCRIPTEN__)
-#include "Core/Engine.h"
-#include "JobSystem/WorkStealingThreadPool.h"
+#include "AiAssistantPanelService.h"
+#include "JobSystem/JobChannel.h"
 #endif
 #include "Platform/Shell.h"
 #include "Platform/SpeechInput.h"
@@ -779,9 +779,13 @@ void AiAssistantSetupPage::StartCheck(std::function<Platform::SecretStoreStatus(
     m_Pending->KeyWrite = std::move(keyWrite);
 #if defined(__EMSCRIPTEN__)
     m_Pending->EndpointKeys = AgentSessionState::Get().EndpointKeys();
-    (void)EngineCore::GetInstance().GetJobSystem().Submit(
-        [pending = m_Pending, provider = std::move(provider)] { RunCheck(pending, provider, {}, 0); },
-        JobSystem::JobPriority::Background);
+    auto* requests = AiAssistantPanelService::BrowserRequests();
+    if (requests && requests->Submit(
+            [pending = m_Pending, provider = std::move(provider)] { RunCheck(pending, provider, {}, 0); })
+            .IsValid())
+        return;
+    m_Pending.reset();
+    ShowStatus(ThrownStatus("The AI Assistant is unavailable."), false);
 #else
     // A thread of its own, never a JobSystem job: the check waits on child processes for up to
     // their time limits. CheckSetup returns once the destructor cancels it.
