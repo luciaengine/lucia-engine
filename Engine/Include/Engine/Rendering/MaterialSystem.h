@@ -295,6 +295,9 @@ class MaterialSystem
                    ? static_cast<Rendering::MaterialDepthClass>(m_MaterialDepthClass[materialIndex])
                    : Rendering::MaterialDepthClass::MaterialDependent;
     }
+    /// Changes when a registered material gains or loses rigid reflection bounds.
+    uint64_t RigidBoundsRevision() const { return m_RigidBoundsRevision; }
+
     std::span<const uint8_t> MaterialDepthClassSpan() const { return m_MaterialDepthClass; }
     // Deforming-motion membership per materialIndex (MaterialDeformationClassify.h),
     // refreshed on the same register / re-register edge as the depth class above.
@@ -306,11 +309,8 @@ class MaterialSystem
         return materialIndex < m_MaterialDeformationMotion.size()
                && m_MaterialDeformationMotion[materialIndex] != 0u;
     }
-    // Index-mapping generation: bumped on GpuSceneMaterialIndex assignment,
-    // unregister-free, and shutdown. Together with MaterialDepthClassSpan()
-    // this is the extraction fast path's material-dirtiness digest (E7):
-    // equal (generation, depth-class bytes) implies the extraction-visible
-    // derived material state did not move.
+    // Extraction tracks index mapping, depth classes and rigid-bounds membership
+    // separately so in-place material edits invalidate the retained draw flags.
     uint64_t MaterialSSBOGeneration() const { return m_MaterialSSBOGeneration; }
 
     /// The stamp per-frame consumers gate their registry sweeps on (see
@@ -752,6 +752,7 @@ class MaterialSystem
     uint64_t m_MaterialColorClassGeneration = kInvalidColorClassGeneration;
     Rendering::BufferHandle m_MaterialParamsSSBOFallback{};
     uint64_t m_MaterialSSBOGeneration = 0;
+    uint64_t m_RigidBoundsRevision = 0;
     struct PackedMaterialSlot
     {
         Rendering::BufferHandle Buffer{};

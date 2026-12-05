@@ -793,11 +793,17 @@ bool RenderServices::ScheduleBucketerDispatchesForViewSlices(
     Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
     std::span<const uint8_t> cascadeIndices)
 {
+    return ScheduleBucketerDispatchesForViewSlices(frame, viewId, cascadeIndices, {});
+}
+bool RenderServices::ScheduleBucketerDispatchesForViewSlices(
+    Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
+    std::span<const uint8_t> cascadeIndices, Rendering::RenderGraph::RGBuffer filteredVisibility)
+{
     if (!Spine().BindWorldGeometry(frame))
         return false;
 
     namespace RenderGraph = Rendering::RenderGraph;
-    if (cascadeIndices.empty())
+    if (cascadeIndices.empty() || (filteredVisibility.IsValid() && cascadeIndices.size() != 1))
         return false;
 
     // Compat profile: the scatter's records are only reachable through a device
@@ -831,7 +837,7 @@ bool RenderServices::ScheduleBucketerDispatchesForViewSlices(
     // with disableVisibilityCheck) but the buffer must exist to bind. It is
     // invalid only until the first culling of the session ever ran — defer
     // until then.
-    Rendering::RenderGraph::RGBuffer visRG = m_FrameRG.Visibility;
+    Rendering::RenderGraph::RGBuffer visRG = filteredVisibility.IsValid() ? filteredVisibility : m_FrameRG.Visibility;
     if (!visRG.IsValid())
         visRG = m_GpuCullingPipeline->ImportVisibility(frame);
     if (!visRG.IsValid())
@@ -891,8 +897,8 @@ bool RenderServices::ScheduleBucketerDispatchesForViewSlices(
         s.viewId                 = static_cast<uint32_t>(viewId);
         s.cascadeIndex           = cascadeIdx;
         s.table                  = Rendering::GPUDrawStreamBuilder::SliceTable::Color;
-        s.visibilityOffsetBytes  = visOffsetBytesForView(viewId, cascadeIdx);
-        s.disableVisibilityCheck = !hasVisRangeForCascade(viewId, cascadeIdx);
+        s.visibilityOffsetBytes  = filteredVisibility.IsValid() ? 0u : visOffsetBytesForView(viewId, cascadeIdx);
+        s.disableVisibilityCheck = !filteredVisibility.IsValid() && !hasVisRangeForCascade(viewId, cascadeIdx);
         s.viewWorldKey           = viewWorldKey;
         s.lod                    = lod;
         m_DrawStreamBuilder->RegisterSlice(s);
@@ -903,6 +909,7 @@ bool RenderServices::ScheduleBucketerDispatchesForViewSlices(
     // Captured snapshot: this arm's own FlushGPUBuffers ran above (the
     // mid-frame thumbnail seam), so the registry matches the buffer content.
     RefreshScatterElisionContext();
+    if (filteredVisibility.IsValid()) m_DrawStreamBuilder->SetElisionFrameContext({});
     const ScatterGroupMaps groupMaps = MeshPoolGroupMapsForScatter();
     const RenderGraph::RGBuffer ordering = m_DrawStreamBuilder->ScheduleUnifiedScatter(
         frame, passSuffix, static_cast<int32_t>(Rendering::PassPhase::kEarlySetup),

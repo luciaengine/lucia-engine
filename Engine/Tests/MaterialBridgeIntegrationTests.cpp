@@ -1775,9 +1775,11 @@ TEST_F(MaterialPipelineCompilationTest, ZTestEditRebuildsThePipeline)
     ASSERT_NE(before, nullptr);
     ASSERT_TRUE(before->DepthStencil.depthTestEnable);
 
+    const uint64_t boundsBefore = m_rs->Materials().RigidBoundsRevision();
     doc.zTest = false;
     ASSERT_EQ(m_rs->Materials().RegisterMaterialFromDocument(guid, doc), mat);
 
+    EXPECT_GT(m_rs->Materials().RigidBoundsRevision(), boundsBefore);
     EXPECT_GT(mat->GetVersion(), versionBefore) << "a zTest edit must recompile";
     const auto* after = m_device->LookupGraphicsPipeline(mat->GetGraphicsPipelineId());
     ASSERT_NE(after, nullptr);

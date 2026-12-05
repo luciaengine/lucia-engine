@@ -1161,6 +1161,7 @@ Material* MaterialSystem::RegisterMaterialFromDocument(
         : Rendering::DerivedBlendState{};
     // Color-class inputs captured BEFORE Register() overwrites them in place, so
     // a re-registration that edits the PSO signature can be detected below.
+    const bool previousRigidBounds = previousMat && HasRigidReflectionBounds(*previousMat);
     const bool previousColorMergeEligible = previousMat && IsColorMergeEligible(*previousMat);
     const ColorClassSignature previousColorClassSignature =
         previousMat ? ComputeColorClassSignature(*previousMat) : ColorClassSignature{};
@@ -1340,6 +1341,11 @@ Material* MaterialSystem::RegisterMaterialFromDocument(
             m_MaterialDeformationMotion[idx] = SupportsDeformationMotion(*mat) ? 1u : 0u;
         }
     }
+
+    // A masked material can gain a vertex modifier without changing depth class.
+    // Invalidate extraction's retained instance flags for that in-place edit.
+    if (previousMat && mat && previousRigidBounds != HasRigidReflectionBounds(*mat))
+        ++m_RigidBoundsRevision;
 
     // The color class needs the same "on register AND re-register" treatment, but
     // it is a cached whole-array build rather than a per-material byte, and its

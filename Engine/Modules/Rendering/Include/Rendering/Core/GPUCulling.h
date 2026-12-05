@@ -305,6 +305,8 @@ class GPUCullingPipeline
     // epilogue passes skip with the same decision. Pending prevVisible resets
     // force a recompute (the reset fill must be declared before any skip).
     void SetElisionFrameContext(const ElisionFrameContext& ctx) { m_ElisionCtx = ctx; }
+    /// Binds the same deformation envelope for every visibility pass in this frame.
+    const CullDeformationMargins& FrameDeformationMargins(RenderGraph::RGFrame& frame);
     // The per-material deformation margins (local meters, indexed by
     // GPUInstance::materialIndex) both culling kernels bind this frame, set
     // before EndFrame. Uploaded once per frame and keyed into the elision record,
@@ -427,7 +429,7 @@ class GPUCullingPipeline
     // This frame's upload of m_MaterialDeformationMargins; invalid until the
     // first dispatch of the frame asks for it.
     CullDeformationMargins m_FrameDeformationMargins{};
-    const CullDeformationMargins& FrameDeformationMargins(RenderGraph::RGFrame& frame);
+
     CullDeformationMargins UploadDeformationMargins(RenderGraph::RGFrame& frame) const;
     uint64_t m_ElisionFrameStamp = 0;     // ticks per BeginFrame (the gate's stamp)
     uint64_t m_VisibilityWriteEpoch = 0;

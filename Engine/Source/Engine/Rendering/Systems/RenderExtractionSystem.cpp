@@ -12,6 +12,7 @@
 #include "Engine/Rendering/Camera.h"
 #include "Engine/Rendering/DrawCommand.h"
 #include "Engine/Rendering/Material.h"
+#include "Engine/Rendering/MaterialDepthClassify.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/PostProcessSettings.h"
@@ -424,7 +425,7 @@ Mathematics::Matrix4x4 PreviousMatrixInSector(const Mathematics::Matrix4x4& row,
 // it, its shadow and its emission.
 uint32 ComputeInstanceFlags(Components::ShadowCasting shadowCasting, bool boundsCastShadows,
                             bool receiveShadows, Rendering::MaterialDepthClass depthClass,
-                            bool sortedTransparent, bool giEmitter, bool editorHidden, uint64 worldId)
+                            const Material& material, bool hasRigidGeometry, bool giEmitter, bool editorHidden, uint64 worldId)
 {
     uint32 flags = 0u;
     if (shadowCasting != Components::ShadowCasting::Off && boundsCastShadows)
@@ -434,7 +435,9 @@ uint32 ComputeInstanceFlags(Components::ShadowCasting shadowCasting, bool bounds
     if (receiveShadows)
         flags |= 2u;
     flags |= Rendering::DepthClassInstanceFlagBits(depthClass);
-    if (sortedTransparent)
+    if (hasRigidGeometry && HasRigidReflectionBounds(material))
+        flags |= Rendering::kInstanceFlagRigidMaterialBounds;
+    if (IsOrderDependentBlendMaterial(material))
         flags |= Rendering::kInstanceFlagSortedTransparent;
     // Emission belongs to a drawn surface: a shadows-only proxy publishes no DDGI light.
     if (giEmitter && shadowCasting != Components::ShadowCasting::ShadowsOnly)
@@ -760,7 +763,7 @@ void PrepareRecord(const WorldRenderableRecord& rec,
                                               !rec.hasBounds || rec.bounds.CastShadows,
                                               rec.meshRenderer.receiveShadows,
                                               rs.Materials().GetMaterialDepthClass(matIdx),
-                                              IsOrderDependentBlendMaterial(*material),
+                                              *material, rec.hasBounds && !Rendering::IsSkinned(meshEntry->vertexFlags),
                                               rec.giEmitter, rec.editorHidden, worldId);
 
     // Bone-palette atlas offset (SkinDiag logging is intentionally omitted here —
@@ -1884,6 +1887,7 @@ uint64 RenderExtractionSystem::ComputeMaterialDigest() const
     constexpr uint64 kFnvOffsetBasis = 14695981039346656037ull;
     auto& materials = m_RenderServices->Materials();
     uint64 digest = Fnv1a64Value(kFnvOffsetBasis, materials.MaterialSSBOGeneration());
+    digest = Fnv1a64Value(digest, materials.RigidBoundsRevision());
     const auto depthClasses = materials.MaterialDepthClassSpan();
     digest = Fnv1a64Value(digest, static_cast<uint64>(depthClasses.size()));
     if (!depthClasses.empty())
@@ -2219,7 +2223,7 @@ uint32 RenderExtractionSystem::RefreshAlwaysRefreshSubset(ECS::World& world, GPU
         const uint32 flags =
             ComputeInstanceFlags(mr->shadowCasting, !hasBounds || lb->CastShadows, mr->receiveShadows,
                                  m_RenderServices->Materials().GetMaterialDepthClass(matIdx),
-                                 IsOrderDependentBlendMaterial(*material), giEmitter,
+                                 *material, hasBounds && !Rendering::IsSkinned(meshEntry->vertexFlags), giEmitter,
                                  hidden != nullptr || hiddenInHierarchy != nullptr, worldId);
         const bool castsShadows =
             mr->shadowCasting != Components::ShadowCasting::Off && (!hasBounds || lb->CastShadows);
