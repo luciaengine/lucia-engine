@@ -112,6 +112,7 @@ public:
     using ContactCallback = GameEngine::Function<void(const ContactEvent&)>;
     using TriggerCallback = GameEngine::Function<void(const TriggerEvent&)>;
 
+    virtual void SetSurfaceMixCallbacks(SurfaceMixCallback, SurfaceMixCallback) {}
     virtual void SetContactModifyCallback(ContactModifyCallback callback, void* context) = 0;
     virtual void SetBodyContactFlags(BodyHandle body, uint32 contactFlags) = 0;
     virtual void SetContactCallback(ContactCallback callback) = 0;

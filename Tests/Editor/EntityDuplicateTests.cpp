@@ -2143,6 +2143,7 @@ protected:
             PhysicsWorldService::Shutdown();
 
         GameEngine::Physics::PhysicsWorldSettings settings{};
+        settings.backend = GameEngine::Physics::PhysicsBackend::Jolt;
         settings.gravity = GameEngine::Physics::Vector3(0.0f, -9.81f, 0.0f);
         settings.numThreads = 1;
         settings.maxBodies = 1024;

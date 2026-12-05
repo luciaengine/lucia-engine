@@ -238,6 +238,7 @@ bool RunWebExport(const BuildSettings& settings,
     const auto generatedConfig = settings.outputDirectory.parent_path() / ".web-export-game.config";
     std::filesystem::create_directories(generatedConfig.parent_path(), ec);
     GameConfig config = settings.playerConfig;
+    config.physics = LoadProjectPhysicsSettings(settings.projectRoot);
     config.uiScale = UIScaleProjectSettings::Load(settings.projectRoot);
     if (!SaveGameConfig(generatedConfig, config))
     {

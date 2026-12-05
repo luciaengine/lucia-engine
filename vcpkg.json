@@ -141,8 +141,8 @@
     },
 
     "physics": {
-      "description": "Jolt physics integration (Physics + PhysicsECS modules). Opting out auto-disables the Jolt backend via CMake's find_package(Jolt CONFIG QUIET); the Physics module compiles as a stub.",
-      "dependencies": [ "joltphysics" ]
+      "description": "Rigid-body physics dependencies for Jolt, Box3D and Box2D.",
+      "dependencies": [ "joltphysics", "box3d", "box2d" ]
     },
 
     "nav": {

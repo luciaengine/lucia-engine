@@ -1,11 +1,15 @@
 #include <gtest/gtest.h>
 
 #include "Editor/Settings/PhysicsProjectSettings.h"
+#include "Engine/Build/GameConfig.h"
+#include "Editor/Settings/EditorSettingsRegistry.h"
+#include "Editor/Settings/PhysicsSettingsPage.h"
 
 #include "../TestTempDir.h"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -15,7 +19,7 @@ namespace
 using namespace GameEngine;
 namespace fs = std::filesystem;
 
-// The Physics settings page owns four keys -- gravity, fixedTimeStep,
+// The Physics settings page owns backend, gravity, fixedTimeStep,
 // maxSubSteps, collisionSteps -- but the block also carries keys only the world
 // bootstrap reads (the Jolt capacity limits, numThreads, layerCollisionMatrix)
 // and, in a project touched by a newer build, keys this build has never heard
@@ -91,7 +95,40 @@ class PhysicsProjectSettingsTest : public ::testing::Test
     fs::path m_WorkspaceRoot;
 };
 
-// The regression pin. Every key the page does not own must come back byte-for-byte.
+TEST_F(PhysicsProjectSettingsTest, DropdownListsBuiltSolversAndShowsEngineDefault)
+{
+    Editor::RegisterPhysicsSettingsCategory();
+    Editor::SettingsCategoryDescriptor category;
+    ASSERT_TRUE(Editor::EditorSettingsRegistry::Get().TryGet("physics", category));
+    ASSERT_FALSE(category.Fields.empty());
+    const auto& row = category.Fields.front();
+    EXPECT_EQ(row.Label, "Physics Backend");
+    const auto* dropdown = std::get_if<Editor::SettingsFieldDescriptor::DropdownField>(&row.Control);
+    ASSERT_NE(dropdown, nullptr);
+    EXPECT_EQ(dropdown->DefaultValue, Physics::PhysicsBackendName(Physics::DefaultPhysicsBackend()));
+    for (auto backend : {Physics::PhysicsBackend::Box3D, Physics::PhysicsBackend::Box2D, Physics::PhysicsBackend::Jolt})
+    {
+        const auto found = std::find(dropdown->Options.begin(), dropdown->Options.end(), Physics::PhysicsBackendName(backend));
+        EXPECT_EQ(found != dropdown->Options.end(), Physics::IsPhysicsBackendAvailable(backend));
+    }
+}
+
+TEST_F(PhysicsProjectSettingsTest, ProjectSolverRoundTripsThroughExportedGameConfig)
+{
+    WriteSettingsFile(kSeedSettingsJson);
+    auto settings = Editor::PhysicsProjectSettings::Load(m_WorkspaceRoot);
+    settings.gravity = {1, -3, 5};
+    settings.collisionSteps = 3;
+    settings.backend = Physics::PhysicsBackend::Box2D;
+    ASSERT_TRUE(Editor::PhysicsProjectSettings::SaveSimulationSettings(m_WorkspaceRoot, settings));
+    EXPECT_EQ(Editor::PhysicsProjectSettings::Load(m_WorkspaceRoot).backend, settings.backend);
+    GameConfig config;
+    config.physics = LoadProjectPhysicsSettings(m_WorkspaceRoot);
+    const auto path = m_WorkspaceRoot / "game.config";
+    ASSERT_TRUE(SaveGameConfig(path, config));
+    EXPECT_EQ(LoadGameConfig(path).physics, settings);
+}
+
 TEST_F(PhysicsProjectSettingsTest, SaveKeepsKeysThePageDoesNotOwn)
 {
     WriteSettingsFile(kSeedSettingsJson);

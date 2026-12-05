@@ -774,6 +774,7 @@ std::filesystem::path MovieRecorderController::WriteMovieGameConfig(const Settin
     cfg.windowHeight = static_cast<uint32_t>(settings.Height);
     cfg.windowMode = WindowMode::Windowed;
     cfg.vsync = false;
+    cfg.physics = LoadProjectPhysicsSettings(wsRoot);
     cfg.uiScale = UIScaleProjectSettings::Load(wsRoot);
     cfg.renderPipeline = LoadActiveRenderPipelinePathFromProjectSettings(wsRoot).generic_string();
     if (cfg.renderPipeline.empty())

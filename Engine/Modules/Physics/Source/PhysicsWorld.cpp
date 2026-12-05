@@ -3,6 +3,7 @@
 #include "Physics/Backend/IPhysicsBackend.h"
 #include "Physics/Backend/JoltPhysicsBackend.h"
 
+#include "Backend/BoxPhysicsFactory.h"
 #include "Logger/Logger.h"
 
 namespace GameEngine::Physics
@@ -92,8 +93,24 @@ public:
     void ProcessEvents() override {}
 };
 
-static std::unique_ptr<IPhysicsBackend> CreateDefaultBackend()
+static std::unique_ptr<IPhysicsBackend> CreateBackend(PhysicsBackend backend)
 {
+    if (backend == PhysicsBackend::Box3D)
+    {
+#ifdef GE_PHYSICS_HAS_BOX3D
+        return CreateBox3DBackend();
+#else
+        return nullptr;
+#endif
+    }
+    if (backend == PhysicsBackend::Box2D)
+    {
+#ifdef GE_PHYSICS_HAS_BOX2D
+        return CreateBox2DBackend();
+#else
+        return nullptr;
+#endif
+    }
 #if GE_PHYSICS_BACKEND_JOLT
     return std::make_unique<JoltPhysicsBackend>();
 #else
@@ -103,11 +120,14 @@ static std::unique_ptr<IPhysicsBackend> CreateDefaultBackend()
 } // namespace
 
 PhysicsWorld::PhysicsWorld(const PhysicsWorldSettings& settings)
+    : m_DefaultCollisionSteps(std::max(1, settings.collisionSteps))
 {
-    m_Backend = CreateDefaultBackend();
-    if (!m_Backend->Initialize(settings))
+    const auto backend = ResolvePhysicsBackend(settings.backend);
+    m_Backend = CreateBackend(backend);
+    if (!m_Backend || !m_Backend->Initialize(settings))
     {
-        Logger::Log::Error("[Physics] Backend init failed; physics disabled");
+        const char* name = PhysicsBackendName(backend);
+        Logger::Log::Error("[Physics] {} could not initialize. Check its build option and physics dependencies.", name);
         m_Backend = std::make_unique<NullPhysicsBackend>();
         (void)m_Backend->Initialize(settings);
     }
@@ -372,6 +392,12 @@ bool PhysicsWorld::BoxOverlap(const BoxOverlapQuery& query, std::vector<OverlapR
         return false;
     }
     return m_Backend->BoxOverlap(query, outResults, maxResults);
+}
+
+void PhysicsWorld::SetSurfaceMixCallbacks(SurfaceMixCallback friction, SurfaceMixCallback restitution)
+{
+    if (m_Backend)
+        m_Backend->SetSurfaceMixCallbacks(friction, restitution);
 }
 
 void PhysicsWorld::SetContactModifyCallback(ContactModifyCallback callback, void* context)

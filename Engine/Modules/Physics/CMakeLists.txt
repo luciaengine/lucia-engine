@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.20)
 project(Physics LANGUAGES CXX)
 
 add_library(Physics OBJECT
+    Source/PhysicsBackend.cpp
     Source/PhysicsWorld.cpp
 )
 
@@ -26,7 +27,7 @@ target_link_libraries(Physics
         JobSystem
 )
 
-# Jolt via vcpkg (default backend). vcpkg manifest feature: `physics`.
+# Jolt via vcpkg. vcpkg manifest feature: `physics`.
 # Auto-detect availability and gracefully degrade to a stub backend if the
 # user opted out of the `physics` feature in VCPKG_MANIFEST_FEATURES.
 option(GE_PHYSICS_BACKEND_JOLT "Enable Jolt backend for Physics module" ON)
@@ -60,3 +61,17 @@ else()
     target_compile_definitions(Physics PRIVATE GE_PHYSICS_BACKEND_JOLT=0)
 endif()
 
+
+foreach(package IN ITEMS box2d box3d)
+    string(TOUPPER "${package}" name)
+    option(GE_PHYSICS_BACKEND_${name} "Enable the ${package} physics backend" ON)
+    if(GE_PHYSICS_BACKEND_${name})
+        find_package(${package} CONFIG QUIET)
+        if(TARGET ${package}::${package})
+            string(REPLACE "BOX" "Box" backend "${name}")
+            target_sources(Physics PRIVATE Source/Backend/${backend}PhysicsBackend.cpp)
+            target_link_libraries(Physics PRIVATE ${package}::${package})
+            target_compile_definitions(Physics PRIVATE GE_PHYSICS_HAS_${name}=1)
+        endif()
+    endif()
+endforeach()

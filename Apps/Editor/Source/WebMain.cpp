@@ -11,6 +11,7 @@
 // callback that runs Application::Tick once per frame, then returns with the
 // runtime kept alive.
 
+#include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "EditorApplication/EditorApplication.h"
 
 #include "Audio/AudioTypes.h"
@@ -535,6 +536,7 @@ int main()
     if (!requestedProject.empty() && std::getenv("GE_EDITOR_STARTUP_SCENE") == nullptr)
     {
         const auto gameConfig = GameEngine::LoadGameConfig(requestedProject / "game.config");
+        GameEngine::PhysicsECS::PhysicsWorldBootstrapSystem::SetProjectSettings(gameConfig.physics);
         if (!gameConfig.startupScene.empty())
             setenv("GE_EDITOR_STARTUP_SCENE", gameConfig.startupScene.c_str(), 0);
     }

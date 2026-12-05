@@ -37,9 +37,7 @@ PhysicsWorldSettingsUpsertResult UpsertPhysicsWorldSettingsComponent(
         r.entity = first;
         if (auto* c = world.GetComponentForWrite<GameEngine::Components::PhysicsWorldSettingsComponent>(first))
         {
-            // Always update; this is called during initialization paths where caller intends
-            // these settings to become authoritative defaults (unless overridden elsewhere).
-            c->settings = settings;
+            c->ApplyProjectDefaults(settings);
             r.updated = true;
         }
         return r;
@@ -49,7 +47,9 @@ PhysicsWorldSettingsUpsertResult UpsertPhysicsWorldSettingsComponent(
         return r;
 
     r.entity = world.CreateEntity();
-    world.AddComponentImmediate(r.entity, GameEngine::Components::PhysicsWorldSettingsComponent{settings});
+    auto sceneSettings = settings;
+    sceneSettings.backend = Physics::PhysicsBackend::ProjectDefault;
+    world.AddComponentImmediate(r.entity, GameEngine::Components::PhysicsWorldSettingsComponent{sceneSettings, 0});
     // Ensure a stable editor-facing name for the bootstrap physics settings entity.
     {
         using GameEngine::Components::Name;

@@ -1,4 +1,5 @@
 #include "PlayerApplication.h"
+#include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "PlayerRunOptions.h"
 
 #include "Benchmark/PlayerBenchmark.h"
@@ -170,6 +171,7 @@ PlayerApplication::PlayerApplication(const ApplicationConfig& config, const Game
 #endif
     , m_ScreenshotPath(std::move(screenshotPath))
 {
+    PhysicsECS::PhysicsWorldBootstrapSystem::SetProjectSettings(gameConfig.physics);
     RuntimeHostHooks hooks;
     hooks.OnDeviceFailed = [this] { HandleFatalDeviceLoss(); };
     hooks.OnFrameComposited = [this](RuntimeFrameReadback& readback) { OnFrameComposited(readback); };

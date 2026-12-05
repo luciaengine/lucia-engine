@@ -74,6 +74,97 @@ static Rendering::HdrSwapchainBitDepth ParseHdrSwapchainBitDepth(const json& val
     return Rendering::HdrSwapchainBitDepth::Bit10;
 }
 
+namespace
+{
+constexpr const char* kPhysicsKey = "physics";
+constexpr const char* kBackendKey = "backend";
+constexpr const char* kGravityKey = "gravity";
+constexpr const char* kFixedTimeStepKey = "fixedTimeStep";
+constexpr const char* kMaxSubStepsKey = "maxSubSteps";
+constexpr const char* kCollisionStepsKey = "collisionSteps";
+constexpr const char* kMaxBodiesKey = "maxBodies";
+constexpr const char* kMaxBodyPairsKey = "maxBodyPairs";
+constexpr const char* kMaxContactConstraintsKey = "maxContactConstraints";
+constexpr const char* kTempAllocatorBytesKey = "tempAllocatorBytes";
+constexpr const char* kNumThreadsKey = "numThreads";
+constexpr const char* kLayerCollisionMatrixKey = "layerCollisionMatrix";
+
+void ReadU32(const nlohmann::json& physics, const char* key, uint32& dst)
+{
+    const auto it = physics.find(key);
+    if (it == physics.end() || !(it->is_number_integer() || it->is_number_unsigned()))
+        return;
+    dst = static_cast<uint32>(std::min<uint64_t>(it->get<uint64_t>(), 0xFFFFFFFFull));
+}
+
+void ReadI32(const nlohmann::json& physics, const char* key, int32& dst)
+{
+    const auto it = physics.find(key);
+    if (it == physics.end() || !it->is_number_integer())
+        return;
+    const auto v = it->get<int64_t>();
+    dst = static_cast<int32>(std::clamp<int64_t>(v, INT32_MIN, INT32_MAX));
+}
+}
+
+Physics::PhysicsWorldSettings ReadPhysicsSettings(const nlohmann::json& physics)
+{
+    Physics::PhysicsWorldSettings out{};
+    if (!physics.is_object())
+        return out;
+    if (const auto token = physics.find(kBackendKey); token != physics.end() && token->is_string())
+        Physics::TryParsePhysicsBackend(token->get_ref<const std::string&>(), out.backend);
+
+    // Every element is checked before any is read: a partial fill would leave
+    // gravity pointing somewhere the file never asked for.
+    if (const auto it = physics.find(kGravityKey);
+        it != physics.end() && it->is_array() && it->size() == 3 && (*it)[0].is_number() &&
+        (*it)[1].is_number() && (*it)[2].is_number())
+    {
+        out.gravity.x = static_cast<float32>((*it)[0].get<double>());
+        out.gravity.y = static_cast<float32>((*it)[1].get<double>());
+        out.gravity.z = static_cast<float32>((*it)[2].get<double>());
+    }
+
+    if (const auto it = physics.find(kFixedTimeStepKey);
+        it != physics.end() && it->is_number())
+    {
+        out.fixedTimeStep = static_cast<float32>(it->get<double>());
+    }
+
+    ReadI32(physics, kMaxSubStepsKey, out.maxSubSteps);
+    ReadI32(physics, kCollisionStepsKey, out.collisionSteps);
+    ReadI32(physics, kNumThreadsKey, out.numThreads);
+    ReadU32(physics, kMaxBodiesKey, out.maxBodies);
+    ReadU32(physics, kMaxBodyPairsKey, out.maxBodyPairs);
+    ReadU32(physics, kMaxContactConstraintsKey, out.maxContactConstraints);
+    ReadU32(physics, kTempAllocatorBytesKey, out.tempAllocatorBytes);
+
+    if (const auto it = physics.find(kLayerCollisionMatrixKey);
+        it != physics.end() && it->is_array() && it->size() == Physics::kMaxCollisionLayers)
+    {
+        for (uint32 i = 0; i < Physics::kMaxCollisionLayers; ++i)
+        {
+            const auto& v = (*it)[i];
+            if (v.is_number_integer() || v.is_number_unsigned())
+                out.layerCollisionMatrix.mask[i] = static_cast<uint32>(v.get<uint64_t>());
+        }
+    }
+    return out;
+}
+
+Physics::PhysicsWorldSettings LoadProjectPhysicsSettings(const std::filesystem::path& projectRoot)
+{
+    if (projectRoot.empty())
+        return {};
+    std::ifstream input(projectRoot / ".Editor" / "ProjectSettings.json");
+    if (!input)
+        return {};
+    const auto settings = json::parse(input, nullptr, false);
+    const auto physics = settings.find(kPhysicsKey);
+    return physics == settings.end() ? Physics::PhysicsWorldSettings{} : ReadPhysicsSettings(*physics);
+}
+
 GameConfig LoadGameConfig(const std::filesystem::path& path)
 {
     GameConfig cfg;
@@ -114,6 +205,10 @@ GameConfig LoadGameConfig(const std::filesystem::path& path)
     if (doc.contains("appIcon") && doc["appIcon"].is_string())
         cfg.appIconPath = doc["appIcon"].get<std::string>();
 
+    if (const auto physics = doc.find(kPhysicsKey); physics != doc.end())
+        cfg.physics = ReadPhysicsSettings(*physics);
+    else if (const auto backend = doc.find("physicsBackend"); backend != doc.end() && backend->is_string())
+        Physics::TryParsePhysicsBackend(backend->get_ref<const std::string&>(), cfg.physics.backend);
     if (const auto uiScale = doc.find(UIScaleProjectSettings::kUIScaleKey); uiScale != doc.end())
         cfg.uiScale = UIScaleProjectSettings::ReadFrom(*uiScale);
 
@@ -214,6 +309,20 @@ bool SaveGameConfig(const std::filesystem::path& path, const GameConfig& cfg)
 {
     json doc = json::object();
     doc["gameName"] = cfg.gameName;
+    const auto& settings = cfg.physics;
+    auto& physics = doc[kPhysicsKey];
+    if (settings.backend != Physics::PhysicsBackend::ProjectDefault)
+        physics[kBackendKey] = Physics::PhysicsBackendName(settings.backend);
+    physics[kGravityKey] = {settings.gravity.x, settings.gravity.y, settings.gravity.z};
+    physics[kFixedTimeStepKey] = settings.fixedTimeStep;
+    physics[kMaxSubStepsKey] = settings.maxSubSteps;
+    physics[kCollisionStepsKey] = settings.collisionSteps;
+    physics[kNumThreadsKey] = settings.numThreads;
+    physics[kMaxBodiesKey] = settings.maxBodies;
+    physics[kMaxBodyPairsKey] = settings.maxBodyPairs;
+    physics[kMaxContactConstraintsKey] = settings.maxContactConstraints;
+    physics[kTempAllocatorBytesKey] = settings.tempAllocatorBytes;
+    physics[kLayerCollisionMatrixKey] = settings.layerCollisionMatrix.mask;
     UIScaleProjectSettings::WriteTo(cfg.uiScale, doc[UIScaleProjectSettings::kUIScaleKey]);
     doc["startupScene"] = cfg.startupScene;
     doc["renderPipeline"] = cfg.renderPipeline;

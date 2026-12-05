@@ -8,6 +8,7 @@
 
 #include "GenerationalVector/GenerationalHandle.h"
 
+#include "Physics/PhysicsBackend.h"
 #include "Physics/PhysicsMaterial.h"
 
 namespace GameEngine::Physics
@@ -110,6 +111,8 @@ struct LayerCollisionMatrix
             mask[i] = 0xFFFFFFFFu;
     }
 
+    bool operator==(const LayerCollisionMatrix&) const = default;
+
     void SetAll(bool enabled)
     {
         const uint32 v = enabled ? 0xFFFFFFFFu : 0u;
@@ -203,6 +206,7 @@ struct BodySettings
     uint32 materialIndex = 0;
 };
 
+
 struct PhysicsWorldSettings
 {
     Vector3 gravity{0.0f, -9.81f, 0.0f};
@@ -215,9 +219,8 @@ struct PhysicsWorldSettings
     float32 fixedTimeStep = 1.0f / 60.0f;
     int32 maxSubSteps = 4;
 
-    // Backend collision iterations per step (passed through to Jolt's PhysicsSystem::Update).
-    // Jolt recommends 1 for most games; increase for fast-moving objects that tunnel.
-    int32 collisionSteps = 1;
+    // Four collision substeps keep a falling sphere close to the contact plane at 60 Hz.
+    int32 collisionSteps = 4;
 
     uint32 maxBodies = 65536;
     uint32 maxBodyPairs = 65536;
@@ -228,6 +231,16 @@ struct PhysicsWorldSettings
     uint32 tempAllocatorBytes = 64u * 1024u * 1024u; // 64 MiB
 
     int32 numThreads = -1; // -1 => auto
+    PhysicsBackend backend = PhysicsBackend::ProjectDefault;
+
+    bool operator==(const PhysicsWorldSettings& other) const
+    {
+        return gravity.x == other.gravity.x && gravity.y == other.gravity.y && gravity.z == other.gravity.z &&
+               layerCollisionMatrix == other.layerCollisionMatrix && fixedTimeStep == other.fixedTimeStep &&
+               maxSubSteps == other.maxSubSteps && collisionSteps == other.collisionSteps && maxBodies == other.maxBodies &&
+               maxBodyPairs == other.maxBodyPairs && maxContactConstraints == other.maxContactConstraints &&
+               tempAllocatorBytes == other.tempAllocatorBytes && numThreads == other.numThreads && backend == other.backend;
+    }
 };
 
 } // namespace GameEngine::Physics

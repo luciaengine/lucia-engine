@@ -43,6 +43,9 @@ struct PhysicsMaterial
     MaterialCombine restitutionCombine = MaterialCombine::Average;
 };
 
+/// Material-only solvers receive the two shape coefficients and their authored material indices.
+using SurfaceMixCallback = float (*)(float, std::uint64_t, float, std::uint64_t);
+
 /** The stronger of two requested modes; see MaterialCombine's priority order. */
 constexpr MaterialCombine ResolveCombineMode(MaterialCombine a, MaterialCombine b)
 {

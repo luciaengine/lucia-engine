@@ -60,6 +60,7 @@
 #include "PhysicsECS/Components/PlaneColliderShape.h"
 #include "PhysicsECS/Components/SphereColliderShape.h"
 #include "PhysicsECS/PhysicsWorldService.h"
+#include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1156,15 +1157,28 @@ void PhysicsWorldSettingsSchema::Serialize(const ECS::World& world, ECS::EntityH
         return;
 
     const auto& s = c->settings;
-    outLines.push_back(std::string("PhysicsWorldSettingsComponent.gravity = ") + FormatFloat3(s.gravity.x, s.gravity.y, s.gravity.z));
-    outLines.push_back(std::string("PhysicsWorldSettingsComponent.fixedTimeStep = ") + FormatFloat(s.fixedTimeStep));
-    outLines.push_back(std::string("PhysicsWorldSettingsComponent.maxSubSteps = ") + std::to_string(s.maxSubSteps));
-    outLines.push_back(std::string("PhysicsWorldSettingsComponent.collisionSteps = ") + std::to_string(s.collisionSteps));
-    outLines.push_back(std::string("PhysicsWorldSettingsComponent.maxBodies = ") + std::to_string(s.maxBodies));
-    outLines.push_back(std::string("PhysicsWorldSettingsComponent.maxBodyPairs = ") + std::to_string(s.maxBodyPairs));
-    outLines.push_back(std::string("PhysicsWorldSettingsComponent.maxContactConstraints = ") + std::to_string(s.maxContactConstraints));
-    outLines.push_back(std::string("PhysicsWorldSettingsComponent.tempAllocatorBytes = ") + std::to_string(s.tempAllocatorBytes));
-    outLines.push_back(std::string("PhysicsWorldSettingsComponent.numThreads = ") + std::to_string(s.numThreads));
+    if (!c->overrides && s.backend == Physics::PhysicsBackend::ProjectDefault)
+        outLines.emplace_back("PhysicsWorldSettingsComponent");
+    if (s.backend != Physics::PhysicsBackend::ProjectDefault)
+        outLines.emplace_back(std::string("PhysicsWorldSettingsComponent.backend = ") + Physics::PhysicsBackendName(s.backend));
+    if (c->overrides & Components::PhysicsWorldSettingsComponent::Gravity)
+        outLines.push_back(std::string("PhysicsWorldSettingsComponent.gravity = ") + FormatFloat3(s.gravity.x, s.gravity.y, s.gravity.z));
+    if (c->overrides & Components::PhysicsWorldSettingsComponent::FixedTimeStep)
+        outLines.push_back(std::string("PhysicsWorldSettingsComponent.fixedTimeStep = ") + FormatFloat(s.fixedTimeStep));
+    if (c->overrides & Components::PhysicsWorldSettingsComponent::MaxSubSteps)
+        outLines.push_back(std::string("PhysicsWorldSettingsComponent.maxSubSteps = ") + std::to_string(s.maxSubSteps));
+    if (c->overrides & Components::PhysicsWorldSettingsComponent::CollisionSteps)
+        outLines.push_back(std::string("PhysicsWorldSettingsComponent.collisionSteps = ") + std::to_string(s.collisionSteps));
+    if (c->overrides & Components::PhysicsWorldSettingsComponent::MaxBodies)
+        outLines.push_back(std::string("PhysicsWorldSettingsComponent.maxBodies = ") + std::to_string(s.maxBodies));
+    if (c->overrides & Components::PhysicsWorldSettingsComponent::MaxBodyPairs)
+        outLines.push_back(std::string("PhysicsWorldSettingsComponent.maxBodyPairs = ") + std::to_string(s.maxBodyPairs));
+    if (c->overrides & Components::PhysicsWorldSettingsComponent::MaxContactConstraints)
+        outLines.push_back(std::string("PhysicsWorldSettingsComponent.maxContactConstraints = ") + std::to_string(s.maxContactConstraints));
+    if (c->overrides & Components::PhysicsWorldSettingsComponent::TempAllocatorBytes)
+        outLines.push_back(std::string("PhysicsWorldSettingsComponent.tempAllocatorBytes = ") + std::to_string(s.tempAllocatorBytes));
+    if (c->overrides & Components::PhysicsWorldSettingsComponent::NumThreads)
+        outLines.push_back(std::string("PhysicsWorldSettingsComponent.numThreads = ") + std::to_string(s.numThreads));
 }
 
 bool PhysicsWorldSettingsSchema::ApplyProperty(ECS::World& world,
@@ -1174,11 +1188,20 @@ bool PhysicsWorldSettingsSchema::ApplyProperty(ECS::World& world,
                                                std::string_view value,
                                                std::string* outError) const
 {
-    Components::PhysicsWorldSettingsComponent c{};
+    Components::PhysicsWorldSettingsComponent c{PhysicsECS::PhysicsWorldBootstrapSystem::GetProjectSettings(), 0};
     if (auto* existing = world.GetComponent<Components::PhysicsWorldSettingsComponent>(entity))
         c = *existing;
 
-    if (property == "gravity")
+    if (property == "backend")
+    {
+        if (!Physics::TryParsePhysicsBackend(value, c.settings.backend))
+        {
+            if (outError)
+                *outError = "PhysicsWorldSettingsComponent.backend must be Jolt, Box3D or Box2D";
+            return false;
+        }
+    }
+    else if (property == "gravity")
     {
         Float3 g{0, -9.81f, 0};
         if (!ParseFloat3(value, g))
@@ -1187,6 +1210,7 @@ bool PhysicsWorldSettingsSchema::ApplyProperty(ECS::World& world,
                 *outError = "PhysicsWorldSettingsComponent.gravity must be (x, y, z)";
             return false;
         }
+        c.overrides |= Components::PhysicsWorldSettingsComponent::Gravity;
         c.settings.gravity = {g.X, g.Y, g.Z};
     }
     else if (property == "fixedtimestep")
@@ -1194,6 +1218,7 @@ bool PhysicsWorldSettingsSchema::ApplyProperty(ECS::World& world,
         float32 f = c.settings.fixedTimeStep;
         if (!ParseF32(value, f, outError))
             return false;
+        c.overrides |= Components::PhysicsWorldSettingsComponent::FixedTimeStep;
         c.settings.fixedTimeStep = f;
     }
     else if (property == "maxsubsteps")
@@ -1201,6 +1226,7 @@ bool PhysicsWorldSettingsSchema::ApplyProperty(ECS::World& world,
         int32_t i = c.settings.maxSubSteps;
         if (!ParseI32(value, i, outError))
             return false;
+        c.overrides |= Components::PhysicsWorldSettingsComponent::MaxSubSteps;
         c.settings.maxSubSteps = i;
     }
     else if (property == "collisionsteps")
@@ -1208,6 +1234,7 @@ bool PhysicsWorldSettingsSchema::ApplyProperty(ECS::World& world,
         int32_t i = c.settings.collisionSteps;
         if (!ParseI32(value, i, outError))
             return false;
+        c.overrides |= Components::PhysicsWorldSettingsComponent::CollisionSteps;
         c.settings.collisionSteps = i;
     }
     else if (property == "maxbodies")
@@ -1215,6 +1242,7 @@ bool PhysicsWorldSettingsSchema::ApplyProperty(ECS::World& world,
         uint32_t v = c.settings.maxBodies;
         if (!ParseU32(value, v, outError))
             return false;
+        c.overrides |= Components::PhysicsWorldSettingsComponent::MaxBodies;
         c.settings.maxBodies = v;
     }
     else if (property == "maxbodypairs")
@@ -1222,6 +1250,7 @@ bool PhysicsWorldSettingsSchema::ApplyProperty(ECS::World& world,
         uint32_t v = c.settings.maxBodyPairs;
         if (!ParseU32(value, v, outError))
             return false;
+        c.overrides |= Components::PhysicsWorldSettingsComponent::MaxBodyPairs;
         c.settings.maxBodyPairs = v;
     }
     else if (property == "maxcontactconstraints")
@@ -1229,6 +1258,7 @@ bool PhysicsWorldSettingsSchema::ApplyProperty(ECS::World& world,
         uint32_t v = c.settings.maxContactConstraints;
         if (!ParseU32(value, v, outError))
             return false;
+        c.overrides |= Components::PhysicsWorldSettingsComponent::MaxContactConstraints;
         c.settings.maxContactConstraints = v;
     }
     else if (property == "tempallocatorbytes")
@@ -1236,6 +1266,7 @@ bool PhysicsWorldSettingsSchema::ApplyProperty(ECS::World& world,
         uint32_t v = c.settings.tempAllocatorBytes;
         if (!ParseU32(value, v, outError))
             return false;
+        c.overrides |= Components::PhysicsWorldSettingsComponent::TempAllocatorBytes;
         c.settings.tempAllocatorBytes = v;
     }
     else if (property == "numthreads")
@@ -1243,6 +1274,7 @@ bool PhysicsWorldSettingsSchema::ApplyProperty(ECS::World& world,
         int32_t i = c.settings.numThreads;
         if (!ParseI32(value, i, outError))
             return false;
+        c.overrides |= Components::PhysicsWorldSettingsComponent::NumThreads;
         c.settings.numThreads = i;
     }
     else
@@ -1259,7 +1291,7 @@ bool PhysicsWorldSettingsSchema::AddDefault(ECS::World& world, ECS::EntityHandle
     (void)outError;
     if (world.GetComponent<Components::PhysicsWorldSettingsComponent>(entity))
         return true;
-    Components::PhysicsWorldSettingsComponent c{};
+    Components::PhysicsWorldSettingsComponent c{PhysicsECS::PhysicsWorldBootstrapSystem::GetProjectSettings(), 0};
     world.AddComponentImmediate(entity, c);
     return true;
 }

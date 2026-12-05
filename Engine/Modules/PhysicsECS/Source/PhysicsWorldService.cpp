@@ -22,12 +22,13 @@ void PhysicsWorldService::Initialize(const Physics::PhysicsWorldSettings& settin
     if (s_World)
         return;
     s_Settings = settings;
+    s_Settings.backend = Physics::ResolvePhysicsBackend(settings.backend);
     s_StepMs = 0.0f;
     s_LastBodiesComposed = 0;
     s_LastCharactersComposed = 0;
     s_LastKinematicBodiesMoving = 0;
     ++s_WorldGeneration;
-    s_World = std::make_unique<Physics::PhysicsWorld>(settings);
+    s_World = std::make_unique<Physics::PhysicsWorld>(s_Settings);
     ContactSurfaceTable::Reset();
     ContactSurfaceTable::Install(*s_World);
     auto& engine = EngineCore::GetInstance();

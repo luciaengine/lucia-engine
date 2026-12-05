@@ -8,6 +8,7 @@
 // Application::Tick once per frame — main returns with the runtime kept alive,
 // and the tab owns shutdown.
 
+#include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "PlayerApplication.h"
 #include "WebDistLoader.h"
 
@@ -93,6 +94,7 @@ int main()
                 dist.EntryScene.c_str());
 
     GameEngine::GameConfig gameConfig = GameEngine::LoadGameConfig(contentRoot / "game.config");
+    GameEngine::PhysicsECS::PhysicsWorldBootstrapSystem::SetProjectSettings(gameConfig.physics);
 
     GameEngine::ApplicationConfig appConfig;
     appConfig.Name = gameConfig.gameName;

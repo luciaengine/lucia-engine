@@ -1,4 +1,7 @@
 #include "PlayMode/PlayModeManager.h"
+#include "Editor/Settings/PhysicsProjectSettings.h"
+#include "PhysicsECS/PhysicsWorldSettingsHelpers.h"
+#include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
 #include "Automation/UiReplayCommandIds.h"
 #include "PlayMode/ModelAnimationPlayMode.h"
@@ -481,6 +484,9 @@ void PlayModeManager::EnterPlayMode()
     Editor::AnimationPreviewManager::DisableAllPreviews(*m_World);
 
     // TODO(p4_runtime_gating): enable runtime systems (physics step, animation, user tick, etc).
+    const auto settings = Editor::PhysicsProjectSettings::Load(EngineCore::GetInstance().GetWorkspaceRoot());
+    PhysicsECS::PhysicsWorldBootstrapSystem::SetProjectSettings(settings);
+    PhysicsECS::UpsertPhysicsWorldSettingsComponent(*m_World, settings, true);
     SetRuntimeSimulationSystemsEnabled(true);
     SetWorldSimulating(*m_World, true);
 

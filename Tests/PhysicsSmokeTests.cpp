@@ -1694,7 +1694,7 @@ TEST(Physics, BootstrapLogsAFixedTimeStepOfZero)
     }
     PhysicsWorldService::Shutdown();
     const bool refused = std::any_of(lines.begin(), lines.end(), [](const std::string& line)
-                                     { return line.find("fixed delta 0 s refused; give a value above 0") != std::string::npos; });
+                                     { return line.find("fixed delta 0 s refused; give a finite value above 0") != std::string::npos; });
     EXPECT_TRUE(refused);
     EXPECT_EQ(world.GetSimulationClock().GetFixedDeltaSeconds(), ECS::SimulationClock::kDefaultFixedDeltaSeconds);
 }
