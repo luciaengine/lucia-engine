@@ -21,6 +21,8 @@ void UpdateMirrorCaptureView(RenderServices& services, const Rendering::ViewDesc
                              const Rendering::CameraData& reflected, uint32_t mask,
                              MirrorCaptureView& capture);
 bool PrepareMirrorCaptureView(Pipeline::ViewDeclare& d, const MirrorCaptureView& capture);
+bool PrepareMirrorCaptureView(Pipeline::ViewDeclare& d, const MirrorCaptureView& capture,
+                              Rendering::RenderGraph::RGBuffer visibility);
 bool DeclareMirrorCaptureWorld(Pipeline::ViewDeclare& d, const MirrorCaptureView& capture,
     Rendering::RenderGraph::RGTexture color, Rendering::RenderGraph::RGTexture depth,
     Rendering::RenderGraph::RGTexture resolve = {});

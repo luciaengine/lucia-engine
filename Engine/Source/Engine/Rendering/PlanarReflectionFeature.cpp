@@ -107,14 +107,12 @@ bool PlanarReflectionFeature::HasPlanes(const ViewDesc& view) const
 }
 
 PlanarReflectionFeature::Capture PlanarReflectionFeature::DeclareCapture(
-    Pipeline::ViewDeclare& d, const PlanarReflectionPlane& plane)
+    Pipeline::ViewDeclare& d, const PlanarReflectionPlane& plane, const CameraData& reflected,
+    const std::function<RenderGraph::RGBuffer(ViewId)>& visibility)
 {
     std::lock_guard lock(m_Mutex);
     const ViewDesc mainView = d.View;
     auto& rs = d.Services;
-    const auto* mainCamera = rs.Views().FindCameraData(mainView.cameraId);
-    CameraData reflected{};
-    if (!mainCamera || !MakePlanarReflectionCamera(*mainCamera, plane, reflected)) return {};
     m_Services = &rs;
     const CaptureKey key{mainView.worldId, static_cast<uint32_t>(mainView.id), plane.EntityId};
     const std::string name = "PlanarReflection.W" + std::to_string(key.World) + ".View" +
@@ -123,7 +121,7 @@ PlanarReflectionFeature::Capture PlanarReflectionFeature::DeclareCapture(
     UpdateMirrorCaptureView(rs, mainView, reflected, plane.Settings.CullMask, capture);
     // First activation waits for extraction. Never present stale content after
     // a hidden view resumes or a different world is loaded.
-    if (!PrepareMirrorCaptureView(d, capture)) return {};
+    if (!PrepareMirrorCaptureView(d, capture, visibility(capture.View))) return {};
 
     const uint32_t width = std::max(1u, static_cast<uint32_t>(
         std::ceil(d.RenderWidth * plane.Settings.ResolutionScale)));

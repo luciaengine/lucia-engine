@@ -35,13 +35,20 @@ void UpdateMirrorCaptureView(RenderServices& services, const ViewDesc& mainView,
 }
 bool PrepareMirrorCaptureView(Pipeline::ViewDeclare& d, const MirrorCaptureView& capture)
 {
+    return PrepareMirrorCaptureView(d, capture, {});
+}
+bool PrepareMirrorCaptureView(Pipeline::ViewDeclare& d, const MirrorCaptureView& capture,
+                              RenderGraph::RGBuffer visibility)
+{
     auto& rs = d.Services;
     if (!capture.View) return false;
     rs.Views().RequestViewFrame(capture.View);
     if (!rs.Views().IsViewExtractionCurrent(capture.View)) return false;
     rs.WriteViewLightBuffer(capture.View);
     rs.BuildWorldBatchKeysForView(capture.View);
-    return rs.ScheduleBucketerDispatchesForView(d.Frame, capture.View);
+    if (!visibility.IsValid()) return rs.ScheduleBucketerDispatchesForView(d.Frame, capture.View);
+    const uint8_t cascade[] = {Rendering::GPUDrawStreamBuilder::kCascadeIndexNone};
+    return rs.ScheduleBucketerDispatchesForViewSlices(d.Frame, capture.View, cascade, visibility);
 }
 bool DeclareMirrorCaptureWorld(Pipeline::ViewDeclare& d, const MirrorCaptureView& capture,
     RenderGraph::RGTexture color, RenderGraph::RGTexture depth, RenderGraph::RGTexture resolve)
