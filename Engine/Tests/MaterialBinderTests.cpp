@@ -207,8 +207,8 @@ TEST(MaterialBinderTests, SetCountersCountOnlyAfterTheFirstRead)
     ASSERT_TRUE(binder.BuildSetForBinding(pass, perPass, 3, DrawBindings{}).IsValid());
     const MaterialBinder::SetCounters second = binder.GetSetCounters();
     EXPECT_EQ(second.Requests, 3u);
-    EXPECT_EQ(second.UncachedBuilds, 1u) << "the per-draw set";
-    EXPECT_EQ(second.CachedBuilds, 1u) << "the first per-pass request";
+    EXPECT_EQ(second.UncachedBuilds, 2u) << "the per-draw set and the first per-pass request";
+    EXPECT_EQ(second.CachedBuilds, 0u) << "the rotating pass buffer never reaches the device cache";
     EXPECT_EQ(second.L1Hits, 1u) << "the second per-pass request on the same thread";
     EXPECT_EQ(second.L2Hits, 0u);
     EXPECT_EQ(second.SharedSets, 0u);
@@ -424,7 +424,7 @@ TEST(MaterialBinderTests, PerPassCache_DistinguishesByInstanceIndex)
 // per-pass cache, the same content returns the same set instead of a new
 // transient one. Changed content still builds a different set.
 
-TEST(MaterialBinderTests, PerPassSet_IsReusedAcrossFramesFromTheDeviceSetCache)
+TEST(MaterialBinderTests, PerPassSet_WithARotatingBufferSlotIsRebuiltPerFrame)
 {
     auto device = CreateVulkanDeviceFast();
     if (!device)
@@ -461,8 +461,8 @@ TEST(MaterialBinderTests, PerPassSet_IsReusedAcrossFramesFromTheDeviceSetCache)
     const auto first = binder.BuildSetForBinding(pass, mat, 3, draw);
     ASSERT_TRUE(first.IsValid());
     binder.OnBeginFrame();
-    EXPECT_EQ(binder.BuildSetForBinding(pass, mat, 3, draw), first)
-        << "unchanged per-pass content built a new set in the next frame";
+    EXPECT_NE(binder.BuildSetForBinding(pass, mat, 3, draw), first)
+        << "the pass buffer rotates across frames, so its set builds transiently every frame";
 
     auto otherPass = MakeEmptyPassContext();
     otherPass.PassResources.Buffers.push_back({HashStringId("Cam"), otherCamBuf, 0, 0});
@@ -543,7 +543,7 @@ TEST(MaterialBinderTests, PerPassL1_DoesNotServeADeadBindersHandle)
            "binder occupying its address. The new binder's own per-pass cache is "
            "empty, so its first request must miss. Whatever validates an L1 slot "
            "must not be a value a later binder can repeat.";
-    EXPECT_EQ(counters.CachedBuilds, 1u);
+    EXPECT_EQ(counters.UncachedBuilds, 1u) << "the new binder's own build, not the dead slot";
 
     device->DestroyBuffer(camBuf);
     rs.Shutdown();
@@ -1099,7 +1099,7 @@ TEST_F(MaterialBindingPlanTests, ServedSetUsesItsProviderAndExactBufferSlice)
     // Identical physical writes share one device set, so a binder cache entry
     // served for another plan shows in the per-pass misses, not in the handle.
     (void)binder.GetSetCounters(); // counting starts at the first read
-    const auto misses = [&] { return binder.GetSetCounters().CachedBuilds; };
+    const auto misses = [&] { return binder.GetSetCounters().UncachedBuilds; };
     const auto original = build(camera);
     ASSERT_TRUE(original.IsValid());
     EXPECT_NE(original, build(light));

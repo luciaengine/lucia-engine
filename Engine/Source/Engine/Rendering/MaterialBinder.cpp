@@ -346,6 +346,9 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
     const auto resolution = ResolveBindings(pass.PassResources, material, setMeta.Set, *plan, draw, writes);
     if (outUnresolvable && resolution.Unresolvable)
         *outUnresolvable = true;
+    // The per-pass caches still serve a rotating set to same-frame repeats; only the
+    // underlying build goes transient, because the content cache never hits twice.
+    const bool rotating = resolution.RotatingBuffer;
     if (resolution.PerDraw || resolution.Unresolvable)
     {
         if (!countSets)
@@ -394,11 +397,11 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
     }
 
     const auto buildBegin = countSets ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    auto handle = GetCachedSet(setMeta, *plan, writes);
+    auto handle = rotating ? BuildSetInternal(setMeta, *plan, writes) : GetCachedSet(setMeta, *plan, writes);
     if (countSets)
     {
         m_SetCounters.BuildNs.fetch_add(NanosecondsSince(buildBegin), std::memory_order_relaxed);
-        CountOne(m_SetCounters.CachedBuilds);
+        CountOne(rotating ? m_SetCounters.UncachedBuilds : m_SetCounters.CachedBuilds);
     }
     if (!handle.IsValid())
         return {};
@@ -486,6 +489,7 @@ MaterialBinder::Resolution MaterialBinder::ResolveBindings(
                     write.Buffer = entry->Buffer;
                     write.Offset = entry->Offset;
                     write.Range = entry->Range;
+                    result.RotatingBuffer = true;
                 }
                 if (!write.Buffer.IsValid())
                 {
