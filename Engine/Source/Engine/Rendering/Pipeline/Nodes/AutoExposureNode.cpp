@@ -123,26 +123,32 @@ void AutoExposureNode::DeclareMetering(ViewDeclare& d, RenderGraph::RGBuffer exp
 
     // Per-view histogram (also persistent; zero-filled at the top of the histogram
     // pass each frame, so first-use garbage and pool-recycled contents never meter).
-    // The resolve binds it under either meter; only the picture meter fills and reads it.
+    // The manual resolve reads neither the histogram nor the compensation: importing them would
+    // schedule per-frame barriers for buffers the P-only dispatch never touches.
     const std::string viewSuffix = std::to_string(static_cast<uint32_t>(d.View.id));
-    Rendering::BufferDesc histDesc{};
-    histDesc.size = kHistogramBytes;
-    // TransferDst: zero-filled via FillBuffer at the top of the histogram pass.
-    histDesc.usage = static_cast<uint32_t>(BufferUsage::Storage) |
-                     static_cast<uint32_t>(BufferUsage::TransferDst);
-    histDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
-    const std::string histName = m_HistogramPrefix + viewSuffix;
-    histDesc.debugName = histName.c_str();
-    const RenderGraph::RGBuffer histogram = d.Frame.ImportPersistentBuffer(histName.c_str(), histDesc);
-    if (!histogram.IsValid())
-        return;
+    RenderGraph::RGBuffer histogram;
+    PipelineBufferBindingRG compensation;
+    if (autoActive)
+    {
+        Rendering::BufferDesc histDesc{};
+        histDesc.size = kHistogramBytes;
+        // TransferDst: zero-filled via FillBuffer at the top of the histogram pass.
+        histDesc.usage = static_cast<uint32_t>(BufferUsage::Storage) |
+                         static_cast<uint32_t>(BufferUsage::TransferDst);
+        histDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        const std::string histName = m_HistogramPrefix + viewSuffix;
+        histDesc.debugName = histName.c_str();
+        histogram = d.Frame.ImportPersistentBuffer(histName.c_str(), histDesc);
+        if (!histogram.IsValid())
+            return;
 
-    if (autoActive && !lightsMeter && !DeclareHistogramPass(d, histogram, exposure))
-        return;
+        if (!lightsMeter && !DeclareHistogramPass(d, histogram, exposure))
+            return;
 
-    const PipelineBufferBindingRG compensation = ResolveViewExposureCompensation(d);
-    if (!compensation.IsValid())
-        return;
+        compensation = ResolveViewExposureCompensation(d);
+        if (!compensation.IsValid())
+            return;
+    }
 
     const float dt = m_DeltaTimeSeconds;
     const uint32_t exposureMeter = lightsMeter ? 1u : 0u;
@@ -150,15 +156,25 @@ void AutoExposureNode::DeclareMetering(ViewDeclare& d, RenderGraph::RGBuffer exp
     // Pass 2: the metered average (picture: the histograms, geometry with the sky as a ceiling; lights:
     // the incident reading) -> adapted LINEAR exposure (single thread). Reads the histograms + previous
     // exposure, writes the new exposure.
+    // The manual resolve has no intra-frame dependency (the P-only path touches only the state
+    // buffer), so it takes the early-setup phase and overlaps the frame head like the snapshot
+    // pass it replaces. The auto resolve reads the histogram and stays behind it.
     d.Frame.AddComputePass(
-        d.PassName("AutoExposureResolve").c_str(), Rendering::PassPhase::kDefault,
+        d.PassName("AutoExposureResolve").c_str(),
+        autoActive ? Rendering::PassPhase::kDefault : Rendering::PassPhase::kEarlySetup,
         [&](RenderGraph::RGPassBuilder& p)
         {
             p.UsePipeline(m_ResolvePipelineId);
-            p.Read(histogram, RenderGraph::RGBufferRead::Storage);
             p.Read(exposure, RenderGraph::RGBufferRead::Storage);
             p.Write(exposure, RenderGraph::RGBufferWrite::Storage);
-            p.Write(compensation.Graph, RenderGraph::RGBufferWrite::Storage);
+            // The manual path writes the pair from the static scale and touches neither the
+            // histogram nor the compensation; declaring them would schedule barriers for buffers
+            // the dispatch never reads or writes.
+            if (autoActive)
+            {
+                p.Read(histogram, RenderGraph::RGBufferRead::Storage);
+                p.Write(compensation.Graph, RenderGraph::RGBufferWrite::Storage);
+            }
         },
         [this, histogram, exposure, compensation, settings, dt, exposureMeter, lightsLogLuminance](RenderGraph::RGContext& ctx)
         {
@@ -166,9 +182,13 @@ void AutoExposureNode::DeclareMetering(ViewDeclare& d, RenderGraph::RGBuffer exp
             auto* cl = ctx.Cmd;
             if (!dev || !cl)
                 return;
-            const auto histBuf = ctx.GetBuffer(histogram);
+            // GetBuffer asserts on a resource the frame never imported; the manual resolve
+            // imports neither the histogram nor the compensation.
+            BufferHandle histBuf{};
+            if (histogram.IsValid())
+                histBuf = ctx.GetBuffer(histogram);
             const auto expBuf = ctx.GetBuffer(exposure);
-            if (!histBuf.IsValid() || !expBuf.IsValid())
+            if (!expBuf.IsValid())
                 return;
 
             DescriptorSetDesc dsDesc{};
@@ -179,9 +199,11 @@ void AutoExposureNode::DeclareMetering(ViewDeclare& d, RenderGraph::RGBuffer exp
             if (m_ResolveMeta)
             {
                 NamedDescriptorWriter wd(dev, ds, *m_ResolveMeta, 0);
-                wd.AddStorageBuffer("HistogramBuffer", histBuf, 0, kHistogramBytes);
+                if (histBuf.IsValid())
+                    wd.AddStorageBuffer("HistogramBuffer", histBuf, 0, kHistogramBytes);
                 wd.AddStorageBuffer("state", expBuf, 0, kExposureStateBytes);
-                wd.AddStorageBuffer("uCompensation", compensation.Buffer, compensation.Offset, compensation.Size);
+                if (compensation.Buffer.IsValid())
+                    wd.AddStorageBuffer("uCompensation", compensation.Buffer, compensation.Offset, compensation.Size);
                 wd.Flush();
             }
 
