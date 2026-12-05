@@ -226,19 +226,10 @@ bool BrowseInto(TextField& field)
 // Runs `commit` with the field's text when the user presses Enter or leaves the field.
 void OnCommit(TextField& field, std::function<void(const std::string&)> commit)
 {
-#if defined(__EMSCRIPTEN__)
-    auto apply = [fieldRef = MakeWeakRef(&field), commit = std::move(commit)](const std::string& value) {
-        AiAssistantPanelService::QueueBrowserFrameAction([fieldRef, commit, value] {
-            if (fieldRef.Get())
-                commit(value);
-        });
-    };
-#else
-    auto apply = std::move(commit);
-#endif
-    field.SetOnValueChanged(apply);
-    field.RegisterEventHandler(kEventFocusOut, [&field, apply](UIEvent&) { apply(field.GetValue()); });
+    field.SetOnValueChanged(commit);
+    field.RegisterEventHandler(kEventFocusOut, [&field, commit](UIEvent&) { commit(field.GetValue()); });
 }
+
 } // namespace
 
 // The check owns its shared state until it returns. PollCheck reads results for the current page.
@@ -363,8 +354,18 @@ bool AiAssistantSetupPage::Build(UIManager& ui)
                                   "login and the editor's tools.");
 #endif
     m_Steps->SetOnCheckAgain([this] {
+#if defined(__EMSCRIPTEN__)
+        AiAssistantPanelService::QueueBrowserFrameAction([page = MakeWeakRef(this)] {
+            if (auto* live = page.Get())
+            {
+                AiAssistantSettings::CheckSetupAgain();
+                live->FollowSetup();
+            }
+        });
+#else
         AiAssistantSettings::CheckSetupAgain();
         FollowSetup();
+#endif
     });
     OnCommit(*m_ExecutableField, [this](const std::string& value) { StoreExecutable(value); });
     executableBrowse->SetTooltip("Choose the program.");
@@ -377,14 +378,25 @@ bool AiAssistantSetupPage::Build(UIManager& ui)
     m_EndpointServerDropdown->SetOnValueChanged([this](const std::string& value) { ChooseLocalServer(value); });
     m_EndpointUrlRow->SetTooltip(kEndpointUrlTooltip);
     OnCommit(*m_EndpointUrlField, [](const std::string& url) {
+#if defined(__EMSCRIPTEN__)
+        AiAssistantPanelService::QueueBrowserFrameAction([url] { AiAssistantSettings::SetEndpointUrl(url); });
+#else
         if (AiAssistantSettings::Provider() == TensorFoldConnection::kId)
             AiAssistantSettings::SetTensorFoldUrl(url);
         else
             AiAssistantSettings::SetEndpointUrl(url);
+#endif
     });
     m_EndpointModelRow->SetTooltip(kEndpointModelTooltip);
-    OnCommit(*m_EndpointModelField,
-             [](const std::string& model) { AiAssistantSettings::SetModel(OpenAiCompatibleProvider::kId, model); });
+    OnCommit(*m_EndpointModelField, [](const std::string& model) {
+#if defined(__EMSCRIPTEN__)
+        AiAssistantPanelService::QueueBrowserFrameAction([model] {
+            AiAssistantSettings::SetModel(OpenAiCompatibleProvider::kId, model);
+        });
+#else
+        AiAssistantSettings::SetModel(OpenAiCompatibleProvider::kId, model);
+#endif
+    });
 
     m_ModelDropdown->SetOnValueChanged(
         [](const std::string& model) { AiAssistantSettings::SetModel(AiAssistantSettings::Provider(), model); });
@@ -417,7 +429,13 @@ bool AiAssistantSetupPage::Build(UIManager& ui)
 
     m_PromptMonospace->SetTooltip("Shows the prompt you type in the script face, the editor's monospaced font. "
                                   "Off uses the editor's UI font.");
-    m_PromptMonospace->SetOnValueChanged([](const bool& monospace) { AiAssistantSettings::SetPromptMonospace(monospace); });
+    m_PromptMonospace->SetOnValueChanged([](const bool& monospace) {
+#if defined(__EMSCRIPTEN__)
+        AiAssistantPanelService::QueueBrowserFrameAction([monospace] { AiAssistantSettings::SetPromptMonospace(monospace); });
+#else
+        AiAssistantSettings::SetPromptMonospace(monospace);
+#endif
+    });
     m_HoldToSpeak->SetTooltip(kHoldToSpeakTooltip);
     m_HoldToSpeak->SetOnValueChanged([](const bool& hold) { AiAssistantSettings::SetHoldToSpeak(hold); });
     m_SendWhenMicStops->SetTooltip(kSendWhenMicStopsTooltip);
@@ -754,11 +772,17 @@ void AiAssistantSetupPage::ShowSteps(const SetupStatus& status, bool running)
 
 void AiAssistantSetupPage::WriteKey(std::function<Platform::SecretStoreStatus()> keyWrite)
 {
-    CancelCheck();
 #if defined(__EMSCRIPTEN__)
-    ShowKeyWriteResult(keyWrite());
-    StartCheck({});
+    AiAssistantPanelService::QueueBrowserFrameAction([page = MakeWeakRef(this), keyWrite = std::move(keyWrite)] {
+        if (auto* live = page.Get())
+        {
+            live->CancelCheck();
+            live->ShowKeyWriteResult(keyWrite());
+            live->StartCheck({});
+        }
+    });
 #else
+    CancelCheck();
     StartCheck(std::move(keyWrite));
     // With no provider no check starts, and nothing runs the write.
     if (!m_Pending)

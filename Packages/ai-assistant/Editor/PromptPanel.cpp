@@ -403,7 +403,7 @@ void PromptPanel::OnLayoutBound()
         return false;
     });
     // Enter sends, Shift+Enter breaks the line: the text area's own submit mode.
-    m_PromptText->SetOnSubmit([this]() { RequestSubmitPrompt(); });
+    m_PromptText->SetOnSubmit([this]() { SubmitPrompt(); });
 
     m_ClearPromptButton->SetFocusable(false);
     m_ClearPromptButton->SetTooltip("Clear prompt");
@@ -443,7 +443,7 @@ void PromptPanel::OnLayoutBound()
     attachButton->SetTooltip("Add image or text files to the prompt");
     attachButton->SetOnClick([this](UIEvent&) { PostAction([this]() { m_FileTray->Pick(); }); });
     m_SendButton->SetTooltip("Send prompt (Enter); a prompt sent while a reply runs waits its turn");
-    m_SendButton->SetOnClick([this](UIEvent&) { RequestSubmitPrompt(); });
+    m_SendButton->SetOnClick([this](UIEvent&) { SubmitPrompt(); });
     BindMicButton(dynamic_cast<PromptMicButton*>(findElement("PromptMicButton"_sid)));
     BindSpeechLevels(findElement("PromptSpeechLevelsLeft"_sid), findElement("PromptSpeechLevelsRight"_sid));
 
@@ -810,18 +810,6 @@ bool PromptPanel::NavigatePromptRecall(int direction)
     return true;
 }
 
-void PromptPanel::RequestSubmitPrompt()
-{
-#if defined(__EMSCRIPTEN__)
-    AiAssistantPanelService::QueueBrowserFrameAction([panel = MakeWeakRef(this)] {
-        if (auto* live = panel.Get())
-            live->SubmitPrompt();
-    });
-#else
-    SubmitPrompt();
-#endif
-}
-
 void PromptPanel::SubmitPrompt()
 {
     if (!m_PromptText)
@@ -841,32 +829,45 @@ void PromptPanel::SubmitPrompt()
         return;
     }
 
-    // A prompt over the cap is refused whole and stays in the field to be shortened.
-    const std::string providerId = AiAssistantSettings::Provider();
-    FollowProvider(providerId);
+    if (prompt.size() > Conversation::kMaxMessageBytes)
+    {
+        SetStatus(PromptTooLongStatus(prompt.size()));
+        return;
+    }
     if (m_FileTray->IsLoading())
     {
         SetStatus("Wait for the files to finish loading, then send again");
         return;
     }
-    // The mark-ups the prompt names are read now, as they are when it is sent.
-    MarkupTurnContext markups = MarkupContext::ForPrompt(prompt, Editor::EditorMarkupRequests::Get());
-    if (!m_Controller->Send(prompt, SentMarkups{std::move(markups.Text), std::move(markups.Mentions)},
-                            AiAssistantSettings::Model(providerId),
-                            AiAssistantSettings::Effort(providerId), m_FileTray->Files()))
-    {
-        SetStatus(PromptTooLongStatus(prompt.size()));
-        return;
-    }
-    if (!markups.Notice.empty())
-        SetStatus(markups.Notice);
 
+    auto files = m_FileTray->Files();
     if (m_PromptRecall.empty() || m_PromptRecall.back() != prompt)
         m_PromptRecall.push_back(prompt);
     m_PromptRecallCursor = -1;
     m_PromptRecallDraft.clear();
     m_PromptText->SetValue("");
     m_FileTray->Clear();
+#if defined(__EMSCRIPTEN__)
+    AiAssistantPanelService::QueueBrowserFrameAction([panel = MakeWeakRef(this), prompt, files = std::move(files)]() mutable {
+        if (auto* live = panel.Get())
+            live->SendPrompt(std::move(prompt), std::move(files));
+    });
+#else
+    SendPrompt(prompt, std::move(files));
+#endif
+}
+
+void PromptPanel::SendPrompt(std::string prompt, std::vector<PromptFile> files)
+{
+    const std::string providerId = AiAssistantSettings::Provider();
+    FollowProvider(providerId);
+    // The mark-ups the prompt names are read as it is sent.
+    MarkupTurnContext markups = MarkupContext::ForPrompt(prompt, Editor::EditorMarkupRequests::Get());
+    m_Controller->Send(std::move(prompt), SentMarkups{std::move(markups.Text), std::move(markups.Mentions)},
+                       AiAssistantSettings::Model(providerId), AiAssistantSettings::Effort(providerId),
+                       std::move(files));
+    if (!markups.Notice.empty())
+        SetStatus(markups.Notice);
     UpdateConversation();
 }
 
@@ -1338,6 +1339,18 @@ void PromptPanel::ShowSpeechLevels(const Platform::SpeechInput::LevelArray& leve
 }
 
 // The size slider at the end of the status line: the conversation's text size in px.
+namespace
+{
+void StoreAssistantTextSize(float size)
+{
+#if defined(__EMSCRIPTEN__)
+    AiAssistantPanelService::QueueBrowserFrameAction([size] { AiAssistantSettings::SetTextSize(size); });
+#else
+    AiAssistantSettings::SetTextSize(size);
+#endif
+}
+} // namespace
+
 void PromptPanel::BuildTextSizeSlider(UIElement* host)
 {
     if (!host)
@@ -1353,7 +1366,7 @@ void PromptPanel::BuildTextSizeSlider(UIElement* host)
     m_TextSizeSlider->SetOnValueChanged([this](const float& px)
     {
         ApplyTextSize(px);
-        AiAssistantSettings::SetTextSize(px);
+        StoreAssistantTextSize(px);
     });
     m_TextSizeSlider->SetOnResizeGesture([this](float scrollY) { StepTextSize(scrollY); });
     host->AddChild(std::move(slider));
@@ -1378,7 +1391,7 @@ void PromptPanel::StepTextSize(float scrollY)
                                 AiAssistantSettings::kMaxTextSizePx);
     m_TextSizeSlider->SetValueWithoutNotify(px);
     ApplyTextSize(px);
-    AiAssistantSettings::SetTextSize(px);
+    StoreAssistantTextSize(px);
 }
 
 // The conversation's text scale over its default size, the custom property every conversation

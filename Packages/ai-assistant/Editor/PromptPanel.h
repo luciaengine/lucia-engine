@@ -57,8 +57,8 @@ public:
 private:
     void OnLayoutBound() override;
 
-    void RequestSubmitPrompt();
     void SubmitPrompt();
+    void SendPrompt(std::string prompt, std::vector<PromptFile> files);
     void StopTurns();
     void RetryTurn(size_t messageIndex);
     void ClearSession();

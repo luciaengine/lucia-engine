@@ -168,9 +168,15 @@ void AiAssistantApiKeyRow::Save()
                  true);
         return;
     }
+#if defined(__EMSCRIPTEN__)
+    KeyWrite write = [store = m_Purpose.Store, value = std::string(key)] {
+        return store().Save(value);
+    };
+#else
     KeyWrite write = [keys = m_Purpose.Store(), value = std::string(key)] {
         return keys.Save(value);
     };
+#endif
     m_Field->SetValue("");
     m_Writing = Writing::Save;
     SyncButtons();
@@ -183,7 +189,11 @@ void AiAssistantApiKeyRow::Remove()
         return;
     m_Writing = Writing::Remove;
     SyncButtons();
+#if defined(__EMSCRIPTEN__)
+    m_RunWrite([store = m_Purpose.Store] { return store().Remove(); });
+#else
     m_RunWrite([keys = m_Purpose.Store()] { return keys.Remove(); });
+#endif
 }
 
 void AiAssistantApiKeyRow::ShowWriteResult(Platform::SecretStoreStatus status)
