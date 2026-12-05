@@ -7,6 +7,7 @@
 // declaration) so the text is unit-testable without a device.
 
 #include "Engine/Rendering/CascadeShadowCache.h"
+#include "Engine/Rendering/DepthDrawRecorder.h"
 
 #include <cstdint>
 #include <string>
@@ -27,6 +28,12 @@ namespace Engine::Renderer
 // is the cache comparing against a record that never committed.
 std::string FormatCascadeCacheCauseHistogram(const CascadeShadowCache::Stats& window,
                                              uint64_t casterContentVersion);
+
+// True when every miss of the window is an expected re-render: camera, fit, cull-settle or
+// caster-deformation motion, or an underdraw that waits on pending content or an empty slice.
+// Any other zero-skip window is the invalidation storm the tripwire exists for.
+bool WindowMissesAreExpected(const CascadeShadowCache::Stats& window,
+                             const DepthUnderDrawReasonCounts& underDrawReasons);
 
 } // namespace Engine::Renderer
 } // namespace GameEngine

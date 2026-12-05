@@ -1575,29 +1575,22 @@ void ShadowMapRenderFeature::LogCascadeCacheStatsPeriodic(Rendering::ViewId view
 
     const uint64_t evalW = window.Evaluated;
     const uint64_t skipW = window.Skipped;
-    auto causeW = [&window](CascadeCacheDirtyCause c)
-    { return window.CauseCounts[static_cast<size_t>(c)]; };
-    const uint64_t cachedW = causeW(CascadeCacheDirtyCause::Cached);
+    const uint64_t cachedW = window.CauseCounts[static_cast<size_t>(CascadeCacheDirtyCause::Cached)];
 
-    // Zero hits over a full enabled window is only a STORM when the misses are
-    // not plain camera motion: a sustained orbit legitimately re-renders every
-    // frame (camera/fit/settle causes) and must log as Info, not Warning.
-    // Everything else (epoch churn, under-draw loops, physical thrash) with
-    // zero hits is the storm the tripwire exists for — and it warns on the
-    // FIRST window of an episode only (edge-triggered), then drops to Info.
-    const uint64_t missW = evalW - cachedW;
-    const uint64_t motionW = causeW(CascadeCacheDirtyCause::CameraChanged) +
-                             causeW(CascadeCacheDirtyCause::CascadeFitChanged) +
-                             causeW(CascadeCacheDirtyCause::CullNotSettled);
-    const bool expectedMotionWindow = missW > 0 && motionW * 100 >= missW * 95;
+    // WindowMissesAreExpected separates the re-renders a scene owes (motion causes; underdraws
+    // waiting on pending content or empty slices) from the storm the tripwire exists for; the
+    // warning is edge-triggered, later windows of an episode log as Info.
+    const DepthUnderDrawReasonCounts underDrawReasons =
+        underDraw.ConsumeCascadeReasons(static_cast<uint32_t>(viewId));
+    const bool expectedWindow = WindowMissesAreExpected(window, underDrawReasons);
     const bool stormWindow =
-        enabled && skipW == 0 && evalW >= kLogPeriodFrames && !expectedMotionWindow;
+        enabled && skipW == 0 && evalW >= kLogPeriodFrames && !expectedWindow;
     const bool wasStormActive = m_CascadeShadowCache.ExchangeStormActive(viewId, stormWindow);
     const bool warnStorm = stormWindow && !wasStormActive;
 
     const std::string causes =
         FormatCascadeCacheCauseHistogram(window, casterContentVersion) + " | underdraw reasons: " +
-        FormatDepthUnderDrawReasons(underDraw.ConsumeCascadeReasons(static_cast<uint32_t>(viewId)));
+        FormatDepthUnderDrawReasons(underDrawReasons);
     if (warnStorm)
     {
         Logger::Log::Warning(
