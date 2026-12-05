@@ -101,10 +101,9 @@ EM_JS(void, GeWebInstallPasteHandler, (int primaryModifier), {
     GLFW.gePasteHandlerInstalled = true;
 
     let pasteShortcut;
-    function deliverPaste(text, modifiers) {
+    function deliverPaste(window, text, modifiers) {
         const deliver = () => {
-            const window = GLFW.active;
-            if (!window?.keyFunc)
+            if (GLFW.active !== window || !window.keyFunc)
                 return;
             const keyV = 86;
             const press = 1;
@@ -122,7 +121,8 @@ EM_JS(void, GeWebInstallPasteHandler, (int primaryModifier), {
     }
 
     globalThis.addEventListener("keydown", event => {
-        if (!GLFW.active?.keyFunc || (!event.ctrlKey && !event.metaKey) || event.altKey ||
+        const window = GLFW.active;
+        if (!window?.keyFunc || (!event.ctrlKey && !event.metaKey) || event.altKey ||
             (event.code !== "KeyV" && event.key?.toLowerCase() !== "v"))
             return;
 
@@ -130,23 +130,24 @@ EM_JS(void, GeWebInstallPasteHandler, (int primaryModifier), {
         // the clipboard data, or on its own if the browser supplies no text.
         event.stopImmediatePropagation();
         const modifiers = (event.shiftKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 8 : 0);
-        const shortcut = {modifiers};
+        const shortcut = {window, modifiers};
         pasteShortcut = shortcut;
         setTimeout(() => {
             if (pasteShortcut === shortcut) {
                 pasteShortcut = undefined;
-                deliverPaste(undefined, modifiers);
+                deliverPaste(window, undefined, modifiers);
             }
         }, 0);
     }, true);
 
     globalThis.addEventListener("paste", event => {
-        if (!GLFW.active?.keyFunc || !event.clipboardData?.types.includes("text/plain"))
+        const window = GLFW.active;
+        if (!window?.keyFunc || !event.clipboardData?.types.includes("text/plain"))
             return;
         event.preventDefault();
-        const modifiers = pasteShortcut?.modifiers ?? primaryModifier;
+        const modifiers = pasteShortcut?.window === window ? pasteShortcut.modifiers : primaryModifier;
         pasteShortcut = undefined;
-        deliverPaste(event.clipboardData.getData("text/plain"), modifiers);
+        deliverPaste(window, event.clipboardData.getData("text/plain"), modifiers);
     }, true);
 });
 // clang-format on

@@ -775,9 +775,11 @@ void AiAssistantSetupPage::WriteKey(std::function<Platform::SecretStoreStatus()>
 #if defined(__EMSCRIPTEN__)
     AiAssistantPanelService::QueueBrowserFrameAction([page = MakeWeakRef(this), keyWrite = std::move(keyWrite)] {
         if (auto* live = page.Get())
-        {
             live->CancelCheck();
-            live->ShowKeyWriteResult(keyWrite());
+        const auto status = keyWrite();
+        if (auto* live = page.Get())
+        {
+            live->ShowKeyWriteResult(status);
             live->StartCheck({});
         }
     });

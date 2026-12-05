@@ -205,6 +205,10 @@ assert.deepEqual(seen.slice(2), [
     ["paste", "Tab copy", 86, 1, 2],
     ["paste", "External paste", 86, 1, 8],
 ]);
+dispatch("keydown", makeEvent("v", {code: "KeyV", ctrlKey: true}));
+GLFW.active = {keyFunc: 3, id: 4};
+timers.shift()();
+assert.equal(seen.length, 5);
 assert.equal(permissionApiAccesses, 0);
 """
         result = subprocess.run(["node"], input=script, text=True, capture_output=True, timeout=15)
