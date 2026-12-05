@@ -1,9 +1,5 @@
-// Clipboard on web. Emscripten's GLFW clipboard entry points are no-ops, so the
-// desktop TU would silently lose every copy. This routes through the browser's
-// async Clipboard API instead: copy fire-and-forgets writeText (called inside the
-// Ctrl+C key gesture, where the browser allows it); paste blocks on readText via
-// Asyncify (enabled in this build) so the synchronous engine API can return the
-// text. Both need a secure context (https/localhost); readText may prompt once.
+// Browser Paste supplies external text through the user's paste event. Editor
+// commands can always read and write the tab's own clipboard synchronously.
 
 #include "Platform/Clipboard.h"
 
@@ -12,28 +8,32 @@
 #include <cstdlib>
 #include <string>
 
-EM_JS(char*, GeWebReadPasteEvent, (), {
-    const text = globalThis.geEditorPastedText;
+EM_JS(char*, GeWebClipboardRead, (), {
+    const text = globalThis.geEditorPastedText ?? globalThis.geEditorClipboardText;
     return typeof text === "string" ? stringToNewUTF8(text) : 0;
 });
 
-// Returns a malloc'd UTF-8 string the caller frees, or 0 on failure (no
-// permission, denied, empty, or not a secure context).
-EM_ASYNC_JS(char*, GeWebClipboardRead, (), {
-    try {
-        const text = await navigator.clipboard.readText();
-        if (!text)
-            return 0;
-        return stringToNewUTF8(text);
-    } catch (e) {
-        return 0;
-    }
-});
-
 EM_JS(void, GeWebClipboardWrite, (const char* utf8), {
+    const text = UTF8ToString(utf8);
+    globalThis.geEditorClipboardText = text;
+
+    // A copy from a user gesture can also publish to the system clipboard
+    // through the browser's copy event. The tab copy survives a declined command.
+    if (typeof document === "undefined")
+        return;
+    const write = event => {
+        if (event.clipboardData) {
+            event.clipboardData.setData("text/plain", text);
+            event.preventDefault();
+        }
+    };
+    document.addEventListener("copy", write, true);
     try {
-        navigator.clipboard.writeText(UTF8ToString(utf8)).catch(function () {});
-    } catch (e) {
+        document.execCommand("copy");
+    } catch (error) {
+        // The browser may reject a system copy outside its user gesture.
+    } finally {
+        document.removeEventListener("copy", write, true);
     }
 });
 
@@ -44,9 +44,7 @@ namespace Platform
 
 std::string GetClipboardText()
 {
-    char* text = GeWebReadPasteEvent();
-    if (text == nullptr)
-        text = GeWebClipboardRead();
+    char* text = GeWebClipboardRead();
     if (text == nullptr)
         return {};
     std::string result(text);

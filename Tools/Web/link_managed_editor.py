@@ -234,7 +234,7 @@ if (!ENVIRONMENT_IS_PTHREAD) {
       setTimeout(() => {
         if (pasteShortcut === shortcut) {
           pasteShortcut = undefined;
-          deliverPaste('', modifiers);
+          deliverPaste(undefined, modifiers);
         }
       }, 0);
     };

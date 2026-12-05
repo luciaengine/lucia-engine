@@ -120,15 +120,7 @@ bool PrimaryShortcutModifierIsCommand();
 
 /**
  * @brief Whether reading the clipboard can show the user a permission prompt.
- * True on wasm: every read is a real navigator.clipboard.readText() call, and
- * unlike a copy (fired inside the Ctrl+C keystroke, where the browser allows
- * it without asking) a read reached from building a context menu is not
- * always inside a strong enough user gesture to suppress the dialog. A caller
- * that reads only to preview content — a menu's Paste-item enabled state —
- * skips the read when this is true rather than risk a prompt on every
- * right-click; a caller fulfilling an actual Paste command still reads
- * unconditionally, on every platform, since that read is what the user asked
- * for.
+ * Web reads use the current browser paste event or the in-editor clipboard.
  */
 bool ClipboardReadCanPromptUser();
 
