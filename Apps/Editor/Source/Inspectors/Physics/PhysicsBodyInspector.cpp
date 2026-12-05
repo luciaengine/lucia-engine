@@ -135,15 +135,16 @@ class PhysicsBodyInspectorSection final : public UIElement
         if (!body)
             return;
 
-        // Motion type (simple int for now: 0=Static, 1=Kinematic, 2=Dynamic)
-        {
-            UIElement* row = InspectorPhysicsUI::AddRow(this);
-            InspectorPhysicsUI::AddLabel(row, "Motion Type", "0 = Static, 1 = Kinematic, 2 = Dynamic");
-            UIElement* field = InspectorPhysicsUI::AddFieldContainer(row);
-            m_MotionType = InspectorPhysicsUI::AddInt(field, static_cast<int>(body->motionType));
-            m_MotionType->SetOnValueChanging([this](int v) { OnMotionTypeChanging(v); });
-            m_MotionType->SetOnValueChanged([this](int v) { OnMotionTypeChanged(v); });
-        }
+        m_MotionType = InspectorUI::AddDropdownRow(this, "Motion Type",
+            {{"Static", "Static"}, {"Kinematic", "Kinematic"}, {"Dynamic", "Dynamic"}},
+            static_cast<int>(body->motionType), "How the physics body moves");
+        m_MotionType->SetOnValueChanged([this](const std::string&) {
+            const auto motionType = static_cast<Physics::MotionType>(m_MotionType->GetSelectedIndex());
+            CommitEdit("Physics Motion Type", [this, motionType]() {
+                if (auto* selected = m_World->GetComponentForWrite<Components::PhysicsBody>(m_Entity))
+                    selected->motionType = motionType;
+            });
+        });
 
         // Mass / damping / gravity
         AddFloatRow("Mass", body->mass, m_Mass,
@@ -239,15 +240,8 @@ class PhysicsBodyInspectorSection final : public UIElement
                 field->SetValue(value);
         };
 
-        auto setInt = [&focusId](IntField* field, int value)
-        {
-            if (!field || InspectorUI::ContainsFocusedElement(field, focusId))
-                return;
-            if (field->GetValue() != value)
-                field->SetValue(value);
-        };
-
-        setInt(m_MotionType, static_cast<int>(body->motionType));
+        if (m_MotionType->GetSelectedIndex() != static_cast<int>(body->motionType))
+            m_MotionType->SetSelectedIndexWithoutNotify(static_cast<int>(body->motionType));
         setFloat(m_Mass, body->mass);
         setFloat(m_LinearDamping, body->linearDamping);
         setFloat(m_AngularDamping, body->angularDamping);
@@ -412,29 +406,6 @@ class PhysicsBodyInspectorSection final : public UIElement
         m_ActiveEdit = {};
     }
 
-    void OnMotionTypeChanging(int v)
-    {
-        PreviewEdit("Physics Motion Type", [this, v]()
-                    {
-                        if (auto* body = m_World->GetComponentForWrite<Components::PhysicsBody>(m_Entity))
-                        {
-                            int clamped = v;
-                            if (clamped < 0) clamped = 0;
-                            if (clamped > 2) clamped = 2;
-                            body->motionType = static_cast<Physics::MotionType>(clamped);
-                        }
-                    });
-    }
-    void OnMotionTypeChanged(int v) { CommitEdit("Physics Motion Type", [this, v]() {
-        if (auto* body = m_World->GetComponentForWrite<Components::PhysicsBody>(m_Entity))
-        {
-            int clamped = v;
-            if (clamped < 0) clamped = 0;
-            if (clamped > 2) clamped = 2;
-            body->motionType = static_cast<Physics::MotionType>(clamped);
-        }
-    }); }
-
     void OnMassChanging(float v) { PreviewEdit("Physics Mass", [this, v]() { if (auto* b = m_World->GetComponentForWrite<Components::PhysicsBody>(m_Entity)) b->mass = v; }); }
     void OnMassChanged(float v) { CommitEdit("Physics Mass", [this, v]() { if (auto* b = m_World->GetComponentForWrite<Components::PhysicsBody>(m_Entity)) b->mass = v; }); }
 
@@ -490,7 +461,7 @@ class PhysicsBodyInspectorSection final : public UIElement
 
     Editor::UndoRedoService::InteractiveEdit m_ActiveEdit{};
 
-    IntField* m_MotionType = nullptr;
+    Dropdown* m_MotionType = nullptr;
     FloatField* m_Mass = nullptr;
     FloatField* m_LinearDamping = nullptr;
     FloatField* m_AngularDamping = nullptr;
