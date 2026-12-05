@@ -133,7 +133,7 @@ class MaterialBinder
         uint64_t L1Hits = 0;         // found in this thread's per-pass cache
         uint64_t L2Hits = 0;         // found in the shared per-pass cache
         uint64_t CachedBuilds = 0;   // per-pass cache misses, served by the device set cache
-        uint64_t UncachedBuilds = 0; // builds for one draw, or with a binding that has no provider
+        uint64_t UncachedBuilds = 0; // builds for one draw, a rotating pass buffer, or no provider
         uint64_t BuildNs = 0;
         uint64_t PrepareDrawCalls = 0; // calls to PrepareMaterialForDraw
         uint64_t PrepareDrawNs = 0;
@@ -187,6 +187,9 @@ class MaterialBinder
     struct Resolution
     {
         bool PerDraw = false;
+        // A buffer slot resolves from the pass and its handle rotates across frames: the set
+        // cannot be content-cached, so it builds transiently instead of churning the set cache.
+        bool RotatingBuffer = false;
         bool Unresolvable = false;
     };
     Resolution ResolveBindings(const ResolvedPassResources& pass, const Material& material, uint32_t setIndex,
