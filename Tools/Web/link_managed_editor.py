@@ -206,32 +206,45 @@ if (!ENVIRONMENT_IS_PTHREAD) {
     }
 
     // Let the browser provide clipboard text through its paste event.
-    const onKeydown = GLFW.onKeydown;
-    GLFW.onKeydown = event => {
-      if ((event.ctrlKey || event.metaKey) && !event.altKey &&
-          (event.code === 'KeyV' || event.key?.toLowerCase() === 'v'))
-        return;
-      onKeydown(event);
-    };
-    globalThis.addEventListener('paste', event => {
-      if (!GLFW.active?.keyFunc || !event.clipboardData?.types.includes('text/plain'))
-        return;
-      event.preventDefault();
-      const text = event.clipboardData.getData('text/plain');
+    let pasteShortcut;
+    function deliverPaste(text, modifiers) {
       dispatchWebKitEditorInput(() => {
         const window = GLFW.active;
         if (!window?.keyFunc)
           return;
         const keyV = 86;
         const press = 1;
-        const control = 2;
         globalThis.geEditorPastedText = text;
         try {
-          dynCall_viiiii(window.keyFunc, window.id, keyV, keyV, press, control);
+          dynCall_viiiii(window.keyFunc, window.id, keyV, keyV, press, modifiers);
         } finally {
           delete globalThis.geEditorPastedText;
         }
       });
+    }
+    const onKeydown = GLFW.onKeydown;
+    GLFW.onKeydown = event => {
+      if ((!event.ctrlKey && !event.metaKey) || event.altKey ||
+          (event.code !== 'KeyV' && event.key?.toLowerCase() !== 'v'))
+        return onKeydown(event);
+      const modifiers = (event.shiftKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 8 : 0);
+      const shortcut = {modifiers};
+      pasteShortcut = shortcut;
+      // Internal editor clipboards still need their shortcut when the browser has no text.
+      setTimeout(() => {
+        if (pasteShortcut === shortcut) {
+          pasteShortcut = undefined;
+          deliverPaste('', modifiers);
+        }
+      }, 0);
+    };
+    globalThis.addEventListener('paste', event => {
+      if (!GLFW.active?.keyFunc || !event.clipboardData?.types.includes('text/plain'))
+        return;
+      event.preventDefault();
+      const modifiers = pasteShortcut?.modifiers ?? 2;
+      pasteShortcut = undefined;
+      deliverPaste(event.clipboardData.getData('text/plain'), modifiers);
     }, true);
   };
   globalThis.geDeliverWebKitInput = () => {
