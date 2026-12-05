@@ -264,7 +264,11 @@ OpenAiCompatibleProvider::OpenAiCompatibleProvider(ApiKeyStore keys, std::string
 
 ProviderCapabilities OpenAiCompatibleProvider::Capabilities() const
 {
+#if defined(__EMSCRIPTEN__)
+    return {.Streams = false, .OwnsTranscript = false, .NeedsKey = false, .CanActWithTools = false};
+#else
     return {.Streams = true, .OwnsTranscript = false, .NeedsKey = false, .CanActWithTools = true};
+#endif
 }
 
 SetupStatus OpenAiCompatibleProvider::CheckSetup(const CancelToken& cancel, SetupSurface surface,

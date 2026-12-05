@@ -62,6 +62,11 @@ public:
     /// Platform::StoreSecret, ReadSecret, DeleteSecret and SecretStoreName.
     static Backend SystemBackend();
 
+#if defined(__EMSCRIPTEN__)
+    /// Holds the credential in memory for the supplied normalized endpoint.
+    static ApiKeyStore BrowserSession(std::string endpoint);
+#endif
+
     explicit ApiKeyStore(Backend backend, Slot slot = kClaudeSlot);
 
     /// The key a turn uses. Reads the credential store, which can block (the macOS Keychain asks

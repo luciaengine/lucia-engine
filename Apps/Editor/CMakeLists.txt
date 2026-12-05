@@ -1296,6 +1296,13 @@ if(EMSCRIPTEN)
 	target_sources(WebEditor PRIVATE
 		${_ge_eztree_native_sources}
 		${_ge_eztree_editor_sources})
+	if(NOT GE_WASM_SINGLE_THREAD)
+		set(_ge_ai_assistant_package "${CMAKE_SOURCE_DIR}/Packages/ai-assistant")
+		file(GLOB_RECURSE _ge_ai_assistant_sources CONFIGURE_DEPENDS
+			"${_ge_ai_assistant_package}/Editor/*.cpp")
+		target_sources(WebEditor PRIVATE ${_ge_ai_assistant_sources})
+		target_include_directories(WebEditor PRIVATE "${_ge_ai_assistant_package}/Editor")
+	endif()
 	target_include_directories(WebEditor PRIVATE
 		${CMAKE_SOURCE_DIR}/Engine/Include
 		${CMAKE_SOURCE_DIR}/Engine/Modules/Audio/Include
@@ -1702,6 +1709,11 @@ if(EMSCRIPTEN)
 		# build has the Null video backend, and logo.mov is referenced by
 		# nothing. A third of the data payload for files that cannot play.
 		"SHELL:--exclude-file *Assets/Sample/*")
+	if(NOT GE_WASM_SINGLE_THREAD)
+		list(APPEND _ge_webeditor_preload
+			"SHELL:--preload-file ${_ge_ai_assistant_package}/package.json@/Packages/ai-assistant/package.json"
+			"SHELL:--preload-file ${_ge_ai_assistant_package}/Assets@/Packages/ai-assistant/Assets")
+	endif()
 	# DDGI Sponza parity project: a ~100 MB glTF seed that pushes WebEditor.data
 	# well past the deploy site's 25 MiB static-asset cap. Off for shipping builds;
 	# enable for local parity work with -DGE_WEB_PARITY_SEEDS=ON.
@@ -1736,6 +1748,12 @@ if(EMSCRIPTEN)
 		"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/leaves/*"
 		"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/bark/*"
 		"${GE_EZTREE_PRESETS_SOURCE_DIR}/*")
+	if(NOT GE_WASM_SINGLE_THREAD)
+		file(GLOB_RECURSE _ge_webeditor_assistant_preload_files CONFIGURE_DEPENDS
+			"${_ge_ai_assistant_package}/package.json"
+			"${_ge_ai_assistant_package}/Assets/*")
+		list(APPEND _ge_webeditor_preload_files ${_ge_webeditor_assistant_preload_files})
+	endif()
 	if(GE_WEB_PARITY_SEEDS)
 		file(GLOB_RECURSE _ge_webeditor_parity_preload_files CONFIGURE_DEPENDS
 			"${CMAKE_SOURCE_DIR}/Tools/Web/ddgi-sponza-project/Assets/*"

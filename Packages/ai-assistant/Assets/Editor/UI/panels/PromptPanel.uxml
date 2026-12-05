@@ -16,7 +16,7 @@
       <ScrollView id="PromptHistoryScroll" class="prompt-panel-history-scroll">
         <UIElement id="PromptHistoryList" class="prompt-panel-history-list" focusable="true">
           <Label id="PromptContinuedSession" class="prompt-panel-continued hidden" />
-          <Label id="PromptHistoryEmpty" class="prompt-panel-history-empty" text="Your conversation appears here. Send a prompt below: the reply streams in under it, and prompts sent while it runs wait their turn." />
+          <Label id="PromptHistoryEmpty" class="prompt-panel-history-empty" text="Type a prompt and press Enter. Prompts are answered in order." />
         </UIElement>
       </ScrollView>
       <PromptFileDropZone id="PromptFileStrip" class="prompt-panel-files hidden">

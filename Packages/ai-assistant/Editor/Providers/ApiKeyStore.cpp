@@ -1,6 +1,7 @@
 #include "ApiKeyStore.h"
 
 #include <cstdlib>
+#include <mutex>
 #include <utility>
 
 namespace GameEngine
@@ -12,6 +13,42 @@ ApiKeyStore::Backend ApiKeyStore::SystemBackend()
             .Delete = &Platform::DeleteSecret,
             .StoreName = std::string(Platform::SecretStoreName())};
 }
+
+#if defined(__EMSCRIPTEN__)
+ApiKeyStore ApiKeyStore::BrowserSession(std::string endpoint)
+{
+    static std::mutex keyMutex;
+    static std::string keyEndpoint;
+    static std::string keyValue;
+    Backend backend{
+        .Store = [endpoint](std::string_view, std::string_view key) {
+            if (endpoint.empty() || key.size() > Platform::kMaxSecretBytes ||
+                key.find('\0') != std::string_view::npos)
+                return Platform::SecretStoreStatus::Failed;
+            std::lock_guard lock(keyMutex);
+            keyEndpoint = endpoint;
+            keyValue = key;
+            return Platform::SecretStoreStatus::Done;
+        },
+        .Read = [endpoint](std::string_view) {
+            std::lock_guard lock(keyMutex);
+            return !keyValue.empty() && endpoint == keyEndpoint
+                ? Platform::SecretReadResult{.Status = Platform::SecretStoreStatus::Done, .Value = keyValue}
+                : Platform::SecretReadResult{.Status = Platform::SecretStoreStatus::NotFound};
+        },
+        .Delete = [endpoint](std::string_view) {
+            std::lock_guard lock(keyMutex);
+            if (keyValue.empty() || endpoint != keyEndpoint)
+                return Platform::SecretStoreStatus::NotFound;
+            keyValue.clear();
+            keyEndpoint.clear();
+            return Platform::SecretStoreStatus::Done;
+        },
+        .StoreName = "this browser tab",
+    };
+    return ApiKeyStore(std::move(backend), kEndpointSlot);
+}
+#endif
 
 ApiKeyStore::ApiKeyStore(Backend backend, Slot slot) : m_Backend(std::move(backend)), m_Slot(slot)
 {
