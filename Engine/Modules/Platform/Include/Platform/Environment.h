@@ -35,4 +35,19 @@ inline bool EnvironmentSwitchEnabled(const char* name, bool valueWhenUnset)
     return !IsEnvironmentSwitchOffValue(value);
 }
 
+/// Read a developer integer from the process environment.
+///
+/// Unset, empty or unparseable returns `valueWhenUnset`.
+inline int EnvironmentIntOr(const char* name, int valueWhenUnset)
+{
+    const char* value = std::getenv(name);
+    if (value == nullptr || value[0] == '\0')
+        return valueWhenUnset;
+    char* end = nullptr;
+    const long parsed = std::strtol(value, &end, 10);
+    if (end == value || *end != '\0')
+        return valueWhenUnset;
+    return static_cast<int>(parsed);
+}
+
 } // namespace GameEngine::Platform

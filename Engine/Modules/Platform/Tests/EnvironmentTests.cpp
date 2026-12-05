@@ -68,3 +68,44 @@ TEST(EnvironmentSwitch, AnyOtherValueIsOn)
         EXPECT_TRUE(EnvironmentSwitchEnabled(kSwitch, false)) << on;
     }
 }
+
+namespace
+{
+
+constexpr const char* kInt = "GE_PLATFORM_ENVIRONMENT_TEST_INT";
+
+void SetInt(const char* value)
+{
+#if defined(_WIN32)
+    _putenv_s(kInt, value);
+#else
+    setenv(kInt, value, 1);
+#endif
+}
+
+void ClearInt()
+{
+#if defined(_WIN32)
+    _putenv_s(kInt, "");
+#else
+    unsetenv(kInt);
+#endif
+}
+
+} // namespace
+
+TEST(PlatformEnvironment, IntReadsFollowTheUnsetMeansDefaultRule)
+{
+    using GameEngine::Platform::EnvironmentIntOr;
+    ClearInt();
+    EXPECT_EQ(EnvironmentIntOr(kInt, 120), 120) << "unset";
+    SetInt("");
+    EXPECT_EQ(EnvironmentIntOr(kInt, 120), 120) << "empty";
+    SetInt("400");
+    EXPECT_EQ(EnvironmentIntOr(kInt, 120), 400);
+    SetInt("400x");
+    EXPECT_EQ(EnvironmentIntOr(kInt, 120), 120) << "a trailing character is unparseable";
+    SetInt("-7");
+    EXPECT_EQ(EnvironmentIntOr(kInt, 120), -7);
+    ClearInt();
+}

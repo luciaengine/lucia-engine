@@ -1393,8 +1393,10 @@ void MetalDevice::ArmGpuCaptureIfRequested()
 {
     static bool s_Requested = Platform::EnvironmentSwitchEnabled("GE_METAL_GPU_CAPTURE", false);
     static bool s_Done = false;
-    // Capture the 120th frame: the scene view is fully up by then.
-    static int s_FrameCountdown = 120;
+    // Capture the 120th frame: the scene view is fully up by then. Streaming
+    // scenes need a later frame before their assets have landed.
+    static int s_FrameCountdown =
+        Platform::EnvironmentIntOr("GE_METAL_GPU_CAPTURE_FRAME", 120);
     if (!s_Requested || s_Done || m_GpuCaptureActive)
     {
         return;
