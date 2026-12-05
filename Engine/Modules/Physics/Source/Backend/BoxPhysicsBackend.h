@@ -179,6 +179,7 @@ public:
         body->dynamic = settings.motionType == MotionType::Dynamic;
         auto shape = Native::DefaultShapeDef();
         Native::Material(shape, settings);
+        shape.enablePreSolveEvents = m_Modify != nullptr;
         shape.isSensor = settings.isSensor;
         shape.enableContactEvents = true;
         shape.enableSensorEvents = true;
@@ -437,9 +438,20 @@ public:
     }
     void SetContactModifyCallback(ContactModifyCallback callback, void* context) override
     {
+        const bool enabled = callback != nullptr;
+        const bool changed = enabled != (m_Modify != nullptr);
         m_Modify = callback;
         m_Context = context;
-        Native::SetPreSolve(m_World, this, callback != nullptr);
+        if (!changed)
+            return;
+        Native::SetPreSolve(m_World, this, enabled);
+        std::vector<Shape> shapes;
+        m_Bodies.ForEach([enabled, &shapes](BodyHandle, const std::unique_ptr<Body>& body) {
+            shapes.resize(Native::ShapeCount(body->id));
+            const int count = Native::GetShapes(body->id, shapes.data(), static_cast<int>(shapes.size()));
+            for (int index = 0; index < count; ++index)
+                Native::EnablePreSolve(shapes[index], enabled);
+        });
     }
     ContactModification Modify(Shape shapeA, Shape shapeB, auto point, auto normal) const
     {

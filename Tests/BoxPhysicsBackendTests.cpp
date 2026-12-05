@@ -93,6 +93,29 @@ TEST_P(BoxPhysicsBackendTests, SensorReportsEntryAndExitWithoutBlockingTheBody)
     EXPECT_GT(world.GetBodyTransform(body).position.X, 3);
 }
 
+TEST_P(BoxPhysicsBackendTests, FastBodyStopsAtAWallWithoutAContactModifier)
+{
+    PhysicsWorldSettings settings;
+    settings.backend = GetParam();
+    settings.gravity = {};
+    PhysicsWorld world(settings);
+    BodySettings wall;
+    wall.motionType = MotionType::Static;
+    wall.layer = Layers::Static;
+    wall.shape = world.CreateShape(BoxShapeDef{{0.1f, 3.f, 3.f}});
+    ASSERT_TRUE(world.IsBodyValid(world.CreateBody(wall)));
+    BodySettings moving;
+    moving.position = {-1, 0, 0};
+    moving.shape = world.CreateShape(SphereShapeDef{0.12f});
+    moving.linearVelocity = {120, 0, 0};
+    moving.continuousCollision = true;
+    const auto body = world.CreateBody(moving);
+    ASSERT_TRUE(world.IsBodyValid(body));
+    for (int step = 0; step < 3; ++step)
+        world.Step(1.f / 60, 1);
+    EXPECT_LT(world.GetBodyTransform(body).position.X, 0);
+}
+
 TEST_P(BoxPhysicsBackendTests, OutOfPlaneImpulseFollowsSelectedDimension)
 {
     PhysicsWorldSettings settings;

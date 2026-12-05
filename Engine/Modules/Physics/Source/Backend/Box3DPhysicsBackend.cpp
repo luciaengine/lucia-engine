@@ -19,6 +19,9 @@ struct Box3D
     static constexpr auto BodyValid = b3Body_IsValid;
     static constexpr auto ShapeValid = b3Shape_IsValid;
     static constexpr auto Step = b3World_Step;
+    static constexpr auto ShapeCount = b3Body_GetShapeCount;
+    static constexpr auto GetShapes = b3Body_GetShapes;
+    static constexpr auto EnablePreSolve = b3Shape_EnablePreSolveEvents;
     static constexpr auto GetBody = b3Shape_GetBody;
     static constexpr auto GetUserData = b3Body_GetUserData;
     static constexpr auto GetCenter = b3Body_GetWorldCenterOfMass;
@@ -88,7 +91,6 @@ struct Box3D
     {
         def.baseMaterial.friction = std::max(0.f, settings.friction);
         def.baseMaterial.restitution = std::max(0.f, settings.restitution);
-        def.enablePreSolveEvents = true;
     }
     static void SetMass(BodyId id, const BodySettings& settings)
     {

@@ -19,6 +19,9 @@ struct Box2D
     static constexpr auto BodyValid = b2Body_IsValid;
     static constexpr auto ShapeValid = b2Shape_IsValid;
     static constexpr auto Step = b2World_Step;
+    static constexpr auto ShapeCount = b2Body_GetShapeCount;
+    static constexpr auto GetShapes = b2Body_GetShapes;
+    static constexpr auto EnablePreSolve = b2Shape_EnablePreSolveEvents;
     static constexpr auto GetBody = b2Shape_GetBody;
     static constexpr auto GetUserData = b2Body_GetUserData;
     static constexpr auto GetCenter = b2Body_GetWorldCenter;
@@ -89,7 +92,6 @@ struct Box2D
     {
         def.material.friction = std::max(0.f, settings.friction);
         def.material.restitution = std::max(0.f, settings.restitution);
-        def.enablePreSolveEvents = true;
     }
     static void SetMass(BodyId id, const BodySettings& settings)
     {
@@ -163,7 +165,10 @@ struct Box2D
             if (!static_cast<Backend*>(context)->Modify(a, b, point, manifold->normal).accept)
                 manifold->pointCount = 0;
         };
-        b2World_SetPreSolveCallback(world, enabled ? +callback : nullptr, nullptr, backend);
+        auto continuous = [](Shape a, Shape b, b2Pos point, b2Vec2 normal, void* context) {
+            return static_cast<Backend*>(context)->Modify(a, b, point, normal).accept;
+        };
+        b2World_SetPreSolveCallback(world, enabled ? +callback : nullptr, enabled ? +continuous : nullptr, backend);
     }
 };
 }
