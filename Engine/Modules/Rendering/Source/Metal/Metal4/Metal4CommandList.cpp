@@ -13,6 +13,7 @@
 #include "../MetalMappings.h"
 
 #include "Logger/Logger.h"
+#include "Platform/Environment.h"
 
 #include <algorithm>
 #include <cstring>
@@ -27,6 +28,13 @@ constexpr MTL::Stages kRenderEncoderStages =
 constexpr MTL::Stages kComputeEncoderStages = MTL::StageDispatch | MTL::StageBlit | MTL::StageAccelerationStructure;
 constexpr MTL::RenderStages kTableRenderStages =
     MTL::RenderStageVertex | MTL::RenderStageFragment | MTL::RenderStageObject | MTL::RenderStageMesh;
+
+// GE_METAL_ENCODER_TIMESTAMPS=0 skips the per-encoder boundary timestamp writes.
+bool EncoderTimestampsArmed()
+{
+    static const bool armed = Platform::EnvironmentSwitchEnabled("GE_METAL_ENCODER_TIMESTAMPS", true);
+    return armed;
+}
 
 MTL4::ArgumentTable* NewArgumentTable(MTL::Device* device, const char* label, uint32_t buffers, uint32_t textures,
                                       uint32_t samplers)
@@ -247,6 +255,8 @@ void Metal4CommandList::LabelEncoder(MTL4::CommandEncoder* encoder) const
 
 void Metal4CommandList::BeginEncoderTimestamps(MTL4::RenderCommandEncoder* encoder)
 {
+    if (!EncoderTimestampsArmed())
+        return;
     // The vertex and fragment stages of one render encoder run apart on Apple GPUs; each stage is
     // timed on its own so that the wait between them is not charged to the pass.
     MetalQueryPool* pool = m_Timestamps.GetPool();
@@ -263,6 +273,8 @@ void Metal4CommandList::BeginEncoderTimestamps(MTL4::RenderCommandEncoder* encod
 
 void Metal4CommandList::BeginEncoderTimestamps(MTL4::ComputeCommandEncoder* encoder)
 {
+    if (!EncoderTimestampsArmed())
+        return;
     MetalQueryPool* pool = m_Timestamps.GetPool();
     MTL4::CounterHeap* heap = pool != nullptr ? pool->GetCurrentCounterHeap() : nullptr;
     MetalQueryPool::EncoderSampleSlots slots;
