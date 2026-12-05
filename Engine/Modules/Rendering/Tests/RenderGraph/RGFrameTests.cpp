@@ -211,6 +211,36 @@ TEST(RGFrame, AllCulledRunsNothingSafely)
 // evidence: it moves exactly once per Execute that recorded a live pass, and not
 // at all for a frame declared and then abandoned before Execute, or whose every
 // pass was culled.
+TEST(RGFrame, NeverImportedResourcesReadAsInvalidHandles)
+{
+    RG_REQUIRE_DEVICE(dev);
+    FramePools pools(dev.get());
+    RGFrame frame(dev.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+    frame.BeginFrame(0);
+
+    RGTexture colorA = frame.CreateTexture("ColorA", ColorDesc());
+    bool ran = false;
+    BufferHandle buffer{};
+    TextureHandle texture{};
+    // A caller holding a default-constructed handle (never imported) must get an
+    // invalid handle back, not the missing-physical assert: the node layer branches
+    // on validity to skip binds it has no buffer for.
+    frame.AddPass("None", 0, [&, colorA](RGPassBuilder& p)
+                  { p.AttachColor(0, colorA, {.Load = RGLoadOp::Clear, .Clear = {.Color = {0, 0, 0, 1}}}); },
+                  [&](RGContext& ctx)
+                  {
+                      buffer = ctx.GetBuffer(RGBuffer{});
+                      texture = ctx.GetTexture(RGTexture{});
+                      ran = true;
+                  });
+    frame.MarkOutput(colorA);
+    frame.Execute();
+
+    ASSERT_TRUE(ran);
+    EXPECT_FALSE(buffer.IsValid());
+    EXPECT_FALSE(texture.IsValid());
+}
+
 TEST(RGFrame, SubmittedFrameCountMovesOnlyWhenExecuteRecordsALivePass)
 {
     RG_REQUIRE_DEVICE(dev);

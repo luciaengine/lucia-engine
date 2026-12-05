@@ -959,11 +959,12 @@ class RGFrame
 
     uint64_t PhysicalOf(RGResourceId id) const
     {
-        // Loud in release too: a transient queried before Execute's
-        // realization (or a culled/stale id) returns a null handle with an
-        // error log instead of silently handing out garbage. Imports and
-        // pool resources have physicals from declaration; TRANSIENTS only
-        // after Execute realizes them.
+        // A never-imported id (a default-constructed handle) has no resource
+        // entry: a null handle for the caller's validity branch, not the assert.
+        // Real ids with no physical stay loud in release too — a transient queried
+        // before Execute's realization, or a culled/stale id, gets an error log.
+        if (id == kInvalidId)
+            return 0;
         if (id >= m_HasPhysical.size() || !m_HasPhysical[id])
             return MissingPhysical(id);
         return m_Physical[id];
