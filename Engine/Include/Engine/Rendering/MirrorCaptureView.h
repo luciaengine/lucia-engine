@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Rendering/Pipeline/Nodes/ForwardShaderSpecialization.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 
@@ -15,6 +16,12 @@ struct MirrorCaptureView
     Rendering::CameraId Camera = 0;
     Rendering::ViewId View = 0;
     Rendering::ViewId SourceView = 0;
+    /// Resolve material constants for this view and its shadow source during pass declaration.
+    std::shared_ptr<const Rendering::SpecializationConstants> ResolveForwardSpecialization(
+        RenderServices& services, bool sharedShadows) const;
+
+private:
+    mutable ForwardShaderSpecialization m_ForwardSpecialization;
 };
 void ReleaseMirrorCaptureView(RenderServices& services, MirrorCaptureView& capture);
 void UpdateMirrorCaptureView(RenderServices& services, const Rendering::ViewDesc& mainView,
