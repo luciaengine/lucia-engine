@@ -2,6 +2,7 @@
 #include "Mathematics/HalfFloat.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/ViewParamsLayout.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "TestDeviceHelper.h"
@@ -196,6 +197,92 @@ TEST_F(PlanarCompositeComputeTest, ReconstructsInsideTheCameraViewportAndLeavesB
 TEST_F(PlanarCompositeComputeTest, ZeroMaterialCoverageLeavesTheSceneUnchanged)
 {
     Run(false, 0.0f);
+}
+
+TEST_F(PlanarCompositeComputeTest, VisibilityKeepsDeformingGeometryAndHonorsOriginalFlags)
+{
+    ShaderPackage package;
+    std::string error;
+    ASSERT_TRUE(LoadShaderPkg("Shaders/planar_reflection_visibility.shaderpkg",
+                              Device->PreferredShaderSource(), package, &error)) << error;
+    DescriptorSetLayoutDesc layout;
+    for (uint32_t slot = 0; slot < 6; ++slot)
+    {
+        DescriptorBinding binding{};
+        binding.binding = slot;
+        binding.type = DescriptorType::StorageBuffer;
+        binding.count = 1;
+        binding.shaderStages = kShaderStageCompute;
+        layout.bindings.push_back(binding);
+    }
+    ComputePipelineDesc pipelineDesc{};
+    pipelineDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(package.stageBytes.at("cs"));
+    pipelineDesc.DescriptorSetLayouts.push_back(Device->InternDescriptorSetLayout(layout));
+    struct Params { glm::mat4 Matrix{1.0f}; int32_t Width = 64, Height = 16, Words = 1, HasOriginal = 1; } params;
+    pipelineDesc.PushConstants.Size = sizeof(params);
+    pipelineDesc.PushConstants.StageMask = kShaderStageCompute;
+    const auto pipeline = Device->GetOrCreateComputePipeline(Device->InternComputePipeline(pipelineDesc));
+    ASSERT_TRUE(pipeline.IsValid());
+    DescriptorSetDesc setDesc{};
+    setDesc.layout = layout;
+    const auto set = Device->CreateDescriptorSet(setDesc);
+    ASSERT_TRUE(set.IsValid());
+    Sets.push_back(set);
+    std::array<GPUInstance, 7> objects{};
+    for (auto& obj : objects)
+    {
+        obj.transform = Mathematics::Matrix4x4::Identity();
+        obj.boundingCenter = Mathematics::Vector3(.7f, 0, .5f);
+        obj.boundingRadius = .01f;
+    }
+    objects[1].boundingCenter.x = -.8f;
+    objects[2].skinPaletteOffset = 1;
+    objects[3].materialIndex = 1;
+    objects[4].meshIndex = 1;
+    objects[5].sectorPacked[0] = 1;
+    objects[6].runtimeId = 2;
+    std::array<GPUMesh, 2> meshes{};
+    meshes[1].impostorCard = 1;
+    const std::array<float, 2> margins{0.f, 2.f};
+    const std::array<uint32_t, 7> original{1,1,1,1,1,1,0};
+    auto bind = [&](uint32_t slot, const auto& data)
+    {
+        const auto src = MakeBuffer(sizeof(data), BufferUsage::Storage, BufferMemoryUsage::Upload, &data);
+        Device->UpdateStorageBufferBinding(set, slot, src, 0, sizeof(data));
+    };
+    bind(1, objects);
+    bind(2, meshes);
+    bind(3, original);
+    bind(5, margins);
+    auto check = [&](uint32_t ready, const std::array<uint32_t, 8>& expected)
+    {
+        const std::array<uint32_t, 2> tiles{1, ready};
+        bind(0, tiles);
+        const auto result = MakeBuffer(sizeof(expected), BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst, BufferMemoryUsage::DeviceLocal);
+        const auto readback = MakeBuffer(sizeof(expected), BufferUsage::TransferDst, BufferMemoryUsage::Readback);
+        ASSERT_TRUE(result.IsValid() && readback.IsValid());
+        Device->UpdateStorageBufferBinding(set, 4, result, 0, sizeof(expected));
+        auto cmd = Device->CreateCommandList(IDevice::QueueType::Graphics);
+        cmd->Begin();
+        cmd->FillBuffer(result, sizeof(original), sizeof(uint32_t), 0);
+        cmd->Barrier(ResourceBarrier::CreateBufferBarrier(result, ResourceState::CopyDest, ResourceState::UnorderedAccess));
+        cmd->SetPipeline(pipeline);
+        cmd->BindDescriptorSet(0, set, pipeline);
+        cmd->SetPushConstants(params);
+        cmd->Dispatch(1, 1, 1);
+        cmd->Barrier(ResourceBarrier::CreateBufferBarrier(result, ResourceState::UnorderedAccess, ResourceState::CopySource));
+        cmd->CopyBuffer(result, readback, sizeof(expected));
+        cmd->End();
+        Device->ExecuteCommandLists({cmd.get()});
+        Device->WaitForIdle();
+        auto* flags = static_cast<const uint32_t*>(Device->MapBuffer(readback));
+        ASSERT_NE(flags, nullptr);
+        for (size_t i = 0; i < original.size(); ++i) EXPECT_EQ(flags[i], expected[i]) << "instance " << i;
+        EXPECT_EQ(flags[original.size()], expected.back()) << "newly rejected instances";
+        Device->UnmapBuffer(readback);
+    };
+    check(1, {0, 1, 1, 1, 1, 1, 0, 1});
+    check(0, {1, 1, 1, 1, 1, 1, 0, 0});
 }
 
 }

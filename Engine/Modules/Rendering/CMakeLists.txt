@@ -1600,6 +1600,8 @@ if (TARGET CompileShaders AND (TARGET ShaderReflect OR GE_SHADERREFLECT_EXECUTAB
     _ge_add_shaderpkg_compute(sssr_composite sssr_composite.comp)
     _ge_add_shaderpkg_compute(planar_reflection_blur planar_reflection_blur.comp)
     _ge_add_shaderpkg_compute(planar_reflection_composite planar_reflection_composite.comp)
+    _ge_add_shaderpkg_compute(planar_reflection_demand planar_reflection_demand.comp)
+    _ge_add_shaderpkg_compute(planar_reflection_visibility planar_reflection_visibility.comp)
     _ge_add_shaderpkg_graphics(fog_glow_prefilter fullscreen_noinput.vert fog_glow_prefilter.frag)
     _ge_add_shaderpkg_graphics(fog_glow_fast fullscreen_noinput.vert fog_glow_fast.frag)
     _ge_add_shaderpkg_graphics(fog_glow_downsample fullscreen_noinput.vert fog_glow_downsample.frag)
