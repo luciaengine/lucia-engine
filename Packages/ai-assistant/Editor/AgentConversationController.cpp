@@ -12,6 +12,11 @@
 #include "Editor/Registries/DebugRequestGateRegistry.h"
 #include "Logger/Logger.h"
 
+#if defined(__EMSCRIPTEN__)
+#include "Core/Engine.h"
+#include "JobSystem/WorkStealingThreadPool.h"
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <exception>
@@ -550,6 +555,12 @@ void AgentConversationController::StartNextTurn()
     // settings replace mid-turn cannot record its session into the new connection
     // (AgentSessionState::SetSessionId matches by instance).
     m_InFlight = inFlight;
+#if defined(__EMSCRIPTEN__)
+    (void)EngineCore::GetInstance().GetJobSystem().Submit([mailbox = m_Shared->Mailbox, inFlight] {
+        MailboxTurnEvents events(*mailbox, inFlight->Turn, *inFlight->Provider);
+        RunProviderTurn(*inFlight->Provider, inFlight->Request, events, inFlight->Cancel);
+    }, JobSystem::JobPriority::Background);
+#else
     {
         std::lock_guard lock(m_Shared->HandoffMutex);
         m_Shared->Handoff = std::move(inFlight);
@@ -557,6 +568,7 @@ void AgentConversationController::StartNextTurn()
     if (!m_Thread.joinable())
         m_Thread = std::thread(RunTurnThread, m_Shared);
     m_Shared->HandoffReady.notify_one();
+#endif
 }
 
 void AgentConversationController::RunTurnThread(std::shared_ptr<ThreadShared> shared)

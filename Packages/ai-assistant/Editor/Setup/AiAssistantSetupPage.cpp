@@ -21,6 +21,11 @@
 #include "Editor/Registries/DebugRequestGateRegistry.h"
 #include "Logger/Logger.h"
 #include "Platform/SecretStore.h"
+
+#if defined(__EMSCRIPTEN__)
+#include "Core/Engine.h"
+#include "JobSystem/WorkStealingThreadPool.h"
+#endif
 #include "Platform/Shell.h"
 #include "Platform/SpeechInput.h"
 #include "UI/Controls/Button.h"
@@ -774,8 +779,9 @@ void AiAssistantSetupPage::StartCheck(std::function<Platform::SecretStoreStatus(
     m_Pending->KeyWrite = std::move(keyWrite);
 #if defined(__EMSCRIPTEN__)
     m_Pending->EndpointKeys = AgentSessionState::Get().EndpointKeys();
-    // The browser transport can still be waiting after the page closes.
-    std::thread(RunCheck, m_Pending, std::move(provider), std::string(), uint16_t{0}).detach();
+    (void)EngineCore::GetInstance().GetJobSystem().Submit(
+        [pending = m_Pending, provider = std::move(provider)] { RunCheck(pending, provider, {}, 0); },
+        JobSystem::JobPriority::Background);
 #else
     // A thread of its own, never a JobSystem job: the check waits on child processes for up to
     // their time limits. CheckSetup returns once the destructor cancels it.
