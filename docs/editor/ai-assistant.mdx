@@ -7,11 +7,17 @@ The **AI Assistant** panel sends what you type to a language model and shows its
 
 ## Where to start
 
-Open the panel from the **Panels** button at the right end of the top toolbar and choose **AI Assistant**. It opens as a tab beside the Scene View. Pick a provider in the dropdown in the panel's top bar: **Claude (Subscription)**, the default, needs only Claude Code installed and logged in on this machine. Type a request in the prompt field, for example "Create an empty entity named Lantern at (0, 2, 0)", and press Enter.
+Open the panel from the **Panels** button at the right end of the top toolbar and choose **AI Assistant**. It opens as a tab beside the Scene View. In the desktop editor, choose a provider from the dropdown in the panel's top bar. The default **Claude (Subscription)** connection uses Claude Code installed and logged in on this machine. Type a request in the prompt field and press Enter.
 
 ![The AI Assistant panel before the first prompt](img/ai-assistant-panel.png)
 
 *The panel before the first prompt: the provider dropdown and the model button in the top bar, then the prompt field with the mode control, Session…, and the send button.*
+
+## Web Editor
+
+Open **Settings > AI Assistant**. Enter the URL and model for an OpenAI-compatible chat server. The URL is the API root, such as `https://models.example.com/v1`. For a server on another origin, enable CORS for your Web Editor origin and allow the request headers the server uses.
+
+Enter an API key if the server requires one. The browser tab holds the key in memory for that endpoint until you close or reload the tab. Click **Check again**, then open **Panels > AI Assistant** and send a prompt. The Web Editor uses conversation mode and displays the reply once the server finishes sending it.
 
 ## LightTable photo catalogs
 

@@ -35,8 +35,12 @@ std::string NoStoreNote(std::string_view variable)
 
 std::string KeptNote(const std::string& storeName, const std::string& getKeyLine)
 {
+#if defined(__EMSCRIPTEN__)
+    std::string note = "The key stays in " + storeName + " until you close or reload it.";
+#else
     std::string note = "A key you save stays in the system's credential store (" + storeName +
                        ") for your user on this computer, never in a file or the project.";
+#endif
     if (!getKeyLine.empty())
         note += " " + getKeyLine;
     return note;
@@ -98,9 +102,14 @@ bool AiAssistantApiKeyRow::Build(UIManager& ui)
         if (m_Save->IsEnabled())
             Save();
     });
+#if defined(__EMSCRIPTEN__)
+    m_Save->SetTooltip("Keeps the key in this tab and checks it.");
+    m_Remove->SetTooltip("Clears the key from this tab.");
+#else
     m_Save->SetTooltip("Saves the key in the system's credential store and checks it.");
-    m_Save->SetOnClick([this](UIEvent&) { Save(); });
     m_Remove->SetTooltip("Deletes the saved key from the system's credential store.");
+#endif
+    m_Save->SetOnClick([this](UIEvent&) { Save(); });
     m_Remove->SetOnClick([this](UIEvent&) { Remove(); });
     ShowPurpose();
     return true;
