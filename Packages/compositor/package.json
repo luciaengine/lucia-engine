@@ -2,6 +2,7 @@
   "name": "compositor",
   "version": "0.1.0",
   "displayName": "Compositor",
+  "icon": "Preview/icon.svg",
   "enabledByDefault": true,
   "assets": "",
   "modules": [
