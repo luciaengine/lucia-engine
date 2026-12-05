@@ -809,7 +809,7 @@ TEST_F(PreExposureReader, ReflectionRaysCompressFirefliesInAbsoluteLuminance)
 
 // Test 1 of the pre-exposure design: a radiance of 1e-6 scene-linear, below fp16's normal floor
 // (6.1e-5), survives scene colour. A shipped writer (the lens flare, one full-screen quad) draws it
-// into an RGBA16F target at the P a settled night exposure gives, 2^16 (pre_exposure_snapshot.comp
+// into an RGBA16F target at the P a settled night exposure gives, 2^16 (auto_exposure_resolve.comp
 // rounds the adapted scale to a power of two; PreExposureDeclare pins that from the shipped graph),
 // and the stored value divided by P is within 1 % of 1e-6. At P = 1 the same write lands in
 // fp16's subnormals, which cannot hold it to 1 %: that arm is the check that the test can fail.

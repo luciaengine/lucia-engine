@@ -101,14 +101,16 @@ void AutoExposureNode::DeclareMetering(ViewDeclare& d, RenderGraph::RGBuffer exp
         return;
     const PostProcessSettings settings =
         d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
-    if (!settings.IsAutoExposureActive())
-        return;
+    // The resolve pass runs every frame: under auto it adapts and writes the pre-exposure pair;
+    // under manual it writes the pair from the static scale and leaves the adaptation state alone
+    // (the tonemap ignores it). Only the metering passes gate on the mode.
+    const bool autoActive = settings.IsAutoExposureActive();
 
     // The lights meter reads the light falling on the world, never the frame: no histogram pass.
     // Until the environment's first reading lands there is nothing to meter, so the resolve does not
     // run and the history holds (a fresh view falls back to its static exposure in the tonemap).
-    const bool lightsMeter =
-        settings.AutoExposureMeter == static_cast<int32>(Components::ExposureMeter::Lights);
+    const bool lightsMeter = autoActive &&
+                             settings.AutoExposureMeter == static_cast<int32>(Components::ExposureMeter::Lights);
     float lightsLogLuminance = 0.0f;
     if (lightsMeter)
     {
@@ -135,7 +137,7 @@ void AutoExposureNode::DeclareMetering(ViewDeclare& d, RenderGraph::RGBuffer exp
     if (!histogram.IsValid())
         return;
 
-    if (!lightsMeter && !DeclareHistogramPass(d, histogram, exposure))
+    if (autoActive && !lightsMeter && !DeclareHistogramPass(d, histogram, exposure))
         return;
 
     const PipelineBufferBindingRG compensation = ResolveViewExposureCompensation(d);

@@ -22,7 +22,7 @@ class ExposureReadbackFeature : public IRenderFeature
 {
   public:
     // CPU mirror of the per-view ExposureHistory SSBO (auto_exposure_resolve.comp
-    // writes Scale and Valid, pre_exposure_snapshot.comp the pre-exposure pair) —
+    // writes Scale, Valid and the pre-exposure pair) —
     // the one layout both the node's copy size and the ring slot size derive from.
     struct State
     {

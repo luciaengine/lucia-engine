@@ -13,8 +13,8 @@ namespace GameEngine::Engine::Renderer::Pipeline
 {
 struct ViewDeclare;
 
-/// Bytes of a view's ExposureHistory state: the adapted exposure the auto-exposure resolve writes
-/// and the pre-exposure pair the PreExposureSnapshot pass writes (ExposureReadbackFeature::State).
+/// Bytes of a view's ExposureHistory state: the adapted exposure and the pre-exposure pair the
+/// auto-exposure resolve writes (ExposureReadbackFeature::State).
 inline constexpr uint32_t kViewExposureHistoryBytes = 16u;
 
 /// The view's ExposureHistory buffer, for a pass that reads the view's exposure or the pre-exposure

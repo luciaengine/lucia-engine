@@ -1812,7 +1812,7 @@ struct RenderPipelineInstance::ResourceDescription
     Kind Type = Kind::Invalid;
     bool PerView = false;
     // "preExposed": the texture holds scene colour stored at the frame's pre-exposure P
-    // (pre_exposure_snapshot.comp); a reader of absolute values divides by P.
+    // (auto_exposure_resolve.comp); a reader of absolute values divides by P.
     bool PreExposed = false;
     bool AbsoluteExtent = false;
     bool OutputExtent = false;

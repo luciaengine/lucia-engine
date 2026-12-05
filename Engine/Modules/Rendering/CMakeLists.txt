@@ -1701,7 +1701,6 @@ if (TARGET CompileShaders AND (TARGET ShaderReflect OR GE_SHADERREFLECT_EXECUTAB
     _ge_add_shaderpkg_compute(gtao_upsample gtao_upsample.comp)
     _ge_add_shaderpkg_compute(auto_exposure_histogram auto_exposure_histogram.comp)
     _ge_add_shaderpkg_compute(auto_exposure_resolve auto_exposure_resolve.comp)
-    _ge_add_shaderpkg_compute(pre_exposure_snapshot pre_exposure_snapshot.comp)
     # Temporal AA (TAA P0): movers motion-vector raster + accumulate/resolve.
     # TAAU adds the upscale resolve variant (internal->display) + the display
     # depth reconstitution for overlay depth testing.

@@ -21,28 +21,6 @@
       "type": "HeightFogParamsUpload"
     },
     {
-      "bufferUsages": {
-        "state": "StorageReadWrite"
-      },
-      "buffers": {
-        "state": "ExposureHistory"
-      },
-      "dispatch": {
-        "x": 1,
-        "y": 1,
-        "z": 1
-      },
-      "enabled": true,
-      "id": "PreExposureSnapshot",
-      "ppOverrides": true,
-      "pushConstants": {
-        "exposure": 1.0,
-        "useAutoExposure": 0
-      },
-      "shaderPkg": "Shaders/pre_exposure_snapshot.shaderpkg",
-      "type": "ComputeShader"
-    },
-    {
       "enabled": true,
       "id": "TerrainUpload",
       "type": "TerrainUpload"

@@ -1,6 +1,6 @@
-// The shipped pre-exposure snapshot and the textures it scales. The PreExposureSnapshot pass, read
-// from ForwardPlus.rendergraph and run as it ships, writes the view's exposure rounded to a power of
-// two into the view's ExposureHistory as P, and the pipeline names that buffer as the pre-exposure of
+// The shipped pre-exposure write and the textures it scales. The AutoExposure node, read from
+// ForwardPlus.rendergraph and run as it ships, writes the view's exposure rounded to a power of two
+// into the view's ExposureHistory as P, and the pipeline names that buffer as the pre-exposure of
 // exactly the textures holding scene colour: the view's colour target, the graph's "preExposed"
 // textures and the ones a node marks (what the editor's resource capture divides). A view with no sky
 // gets its clear colour drawn at P by SkyRender's ClearColorBackdrop.
@@ -54,25 +54,25 @@ nlohmann::json ShippedForwardPlus()
     return nlohmann::json::parse(text.str());
 }
 
-// The shipped snapshot pass with the shipped ExposureHistory, SceneColor and LDRFinal resources.
-RenderPipelineBlueprint SnapshotBlueprint()
+// The shipped AutoExposure node with the shipped ExposureHistory, SceneColor and LDRFinal resources.
+RenderPipelineBlueprint ExposureBlueprint()
 {
     const nlohmann::json pipeline = ShippedForwardPlus();
     RenderPipelineBlueprint bp;
     bp.pipelineName = kPipelineName;
     for (const nlohmann::json& pass : pipeline["passes"])
     {
-        if (pass.value("id", std::string()) != "PreExposureSnapshot")
+        if (pass.value("id", std::string()) != "AutoExposure")
             continue;
         RenderPipelineBlueprint::Pass p;
-        p.id = "PreExposureSnapshot";
+        p.id = "AutoExposure";
         p.type = pass.value("type", std::string());
         p.enabled = true;
         p.perView = true;
         p.passJson = pass.dump();
         bp.passes.push_back(p);
     }
-    EXPECT_EQ(bp.passes.size(), 1u) << "ForwardPlus.rendergraph has no PreExposureSnapshot pass";
+    EXPECT_EQ(bp.passes.size(), 1u) << "ForwardPlus.rendergraph has no AutoExposure node";
     RenderPipelineBlueprint::Pass probe;
     probe.id = "Probe";
     probe.type = "PreExposedProbe";
@@ -141,7 +141,7 @@ class PreExposedProbeNode final : public IRenderPipelineNode
     ProbeIds& m_Ids;
 };
 
-struct SnapshotFrame
+struct ExposureFrame
 {
     bool Declared = false;
     bool ViewColorNamesTheExposure = false;
@@ -163,10 +163,10 @@ struct BackdropFrame
     float Texel[4] = {};
 };
 
-// The snapshot blueprint followed by the shipped per-view ViewParamsUpload, SkyRender and WorldRender.
+// The exposure blueprint followed by the shipped per-view ViewParamsUpload, SkyRender and WorldRender.
 RenderPipelineBlueprint SkylessBlueprint()
 {
-    RenderPipelineBlueprint bp = SnapshotBlueprint();
+    RenderPipelineBlueprint bp = ExposureBlueprint();
     for (const char* type : {"ViewParamsUpload", "SkyRender", "WorldRender"})
     {
         RenderPipelineBlueprint::Pass p;
@@ -211,12 +211,12 @@ struct PreExposureFixture
         return true;
     }
 
-    // One frame of the shipped snapshot, then the view's ExposureHistory read back.
-    SnapshotFrame Run()
+    // One frame of the shipped AutoExposure node, then the view's ExposureHistory read back.
+    ExposureFrame Run()
     {
-        SnapshotFrame out;
+        ExposureFrame out;
         RenderPipelineInstance instance(*Rs, Registry);
-        instance.SetBlueprint(SnapshotBlueprint());
+        instance.SetBlueprint(ExposureBlueprint());
 
         RenderGraph::RGResourcePool persistent(Device);
         RenderGraph::RGTransientPool transient(Device);
@@ -348,14 +348,14 @@ struct PreExposureFixture
 } // namespace
 
 // Manual exposure 3: P is the nearest power of two, 4, from the first frame on, with a history ratio
-// of 1 on that frame. A shipped pass still pinned to its push-constant defaults would leave P at 1.
-TEST(PreExposureDeclare, TheShippedSnapshotStoresTheViewsExposureAsAPowerOfTwo)
+// of 1 on that frame. The node reads the view's settings, so P follows the view, not a graph default.
+TEST(PreExposureDeclare, TheShippedResolvePassStoresTheViewsExposureAsAPowerOfTwo)
 {
     PreExposureFixture f;
     if (!f.Up(3.0f))
         GTEST_SKIP() << "No Vulkan device available";
-    const SnapshotFrame r = f.Run();
-    ASSERT_TRUE(r.Declared) << "the snapshot did not resolve the view's ExposureHistory";
+    const ExposureFrame r = f.Run();
+    ASSERT_TRUE(r.Declared) << "the resolve pass did not resolve the view's ExposureHistory";
     EXPECT_EQ(r.State.PreExposure, 4.0f) << "P is the view's exposure rounded to a power of two";
     EXPECT_EQ(r.State.PreviousPreExposure, 4.0f) << "the first frame's history ratio is 1";
     EXPECT_EQ(ExposureReadbackFeature::ResolvePreExposure(r.State), 4.0f);
@@ -367,7 +367,7 @@ TEST(PreExposureDeclare, OnlyTexturesHoldingSceneColourNameTheViewsExposure)
     PreExposureFixture f;
     if (!f.Up())
         GTEST_SKIP() << "No Vulkan device available";
-    const SnapshotFrame r = f.Run();
+    const ExposureFrame r = f.Run();
     EXPECT_TRUE(r.SceneColorNamesTheExposure) << "SceneColor is declared preExposed";
     EXPECT_TRUE(r.ViewColorNamesTheExposure) << "the view's colour target is scene colour";
     EXPECT_TRUE(r.NodeMarkedNamesTheExposure) << "a texture a node creates and marks (a TAA history)";
@@ -383,7 +383,7 @@ TEST(PreExposureDeclare, OnlyTexturesHoldingSceneColourNameTheViewsExposure)
 
 TEST(PreExposureDeclare, AnUnwrittenPreExposureReadsAsOne)
 {
-    // The fallback buffer and a view whose graph has no snapshot hold zeros: absolute scene colour.
+    // The fallback buffer and a view whose graph has no AutoExposure node hold zeros: absolute colour.
     EXPECT_EQ(ExposureReadbackFeature::ResolvePreExposure(ExposureReadbackFeature::State{}), 1.0f);
     ExposureReadbackFeature::State written{};
     written.PreExposure = 0.25f;

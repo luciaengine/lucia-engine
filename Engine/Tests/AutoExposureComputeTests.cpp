@@ -1,10 +1,10 @@
-// Execute the shipping auto-exposure shaders (auto_exposure_histogram.comp, auto_exposure_resolve.comp,
-// pre_exposure_snapshot.comp) on synthetic frames: the histogram pass's split of the frame into
-// geometry and sky by depth and its read of colour stored at the pre-exposure, the resolve's metering
-// rule (the geometry is metered; the sky holds the exposure back only when it is a large share of the
-// frame and more than two stops over the key; an all-sky frame meters the sky), the lights meter (the
-// resolve takes the incident reading in place of the histograms, under the same clamp, compensation
-// and smoothing), and the snapshot's choice of the pre-exposure. The rules are stated in the shaders;
+// Execute the shipping auto-exposure shaders (auto_exposure_histogram.comp, auto_exposure_resolve.comp)
+// on synthetic frames: the histogram pass's split of the frame into geometry and sky by depth and its
+// read of colour stored at the pre-exposure, the resolve's metering rule (the geometry is metered; the
+// sky holds the exposure back only when it is a large share of the frame and more than two stops over
+// the key; an all-sky frame meters the sky), the lights meter (the resolve takes the incident reading
+// in place of the histograms, under the same clamp, compensation and smoothing), and the resolve's
+// choice of the pre-exposure. The rules are stated in the shaders;
 // the expectations below restate them numerically.
 #include "Components/Rendering/ExposureCompensationCurve.h"
 #include "Components/Rendering/PostProcessVolume.h"
@@ -53,15 +53,15 @@ float BinLog(uint32_t bin)
     return kMinLogLum + (float(bin - 1u) / float(kBinCount - 2u)) * kLogLumRange;
 }
 
-// The ExposureHistory state the snapshot reads and writes (ExposureReadbackFeature::State).
-struct SnapshotState
+// The ExposureHistory state the resolve reads and writes (ExposureReadbackFeature::State).
+struct ExposureState
 {
     float ExposureScale = 0.0f;
     uint32_t Valid = 0u;
     float PreExposure = 0.0f;
     float PreviousPreExposure = 0.0f;
 };
-static_assert(sizeof(SnapshotState) == kStateBytes);
+static_assert(sizeof(ExposureState) == kStateBytes);
 
 struct Program
 {
@@ -255,6 +255,9 @@ class AutoExposureComputeTest : public ::testing::Test
                                   pc.Add("exposureKey", kKey);
                                   pc.Add("minExposure", 1.0e-12f);
                                   pc.Add("maxExposure", 1.0e12f);
+                                  // The metering tests run the auto path; without the flag the
+                                  // resolve takes its manual pre-exposure-only return.
+                                  pc.Add("useAutoExposure", 1);
                               });
     }
 
@@ -349,12 +352,14 @@ class AutoExposureComputeTest : public ::testing::Test
         return std::log2(kKey / RunResolve());
     }
 
-    // One snapshot dispatch over `state` with the view's static scale and auto-exposure flag.
+    // One resolve dispatch over `state` with the view's static scale and auto-exposure flag: under
+    // auto the pair follows the adapted history, under manual it follows the static scale. The
+    // adaptation members stay at their zero defaults; the tests read the pre-exposure pair only.
     // Returns the state it leaves.
-    SnapshotState RunSnapshot(const SnapshotState& state, float staticScale, int useAutoExposure)
+    ExposureState RunResolvePair(const ExposureState& state, float staticScale, int useAutoExposure)
     {
         WriteBuffer(State, &state, kStateBytes);
-        Program& program = Load("pre_exposure_snapshot");
+        Program& program = Load("auto_exposure_resolve");
         auto cl = Device->CreateCommandList(IDevice::QueueType::Graphics);
         cl->Begin();
         DescriptorSetDesc dd{};
@@ -362,7 +367,9 @@ class AutoExposureComputeTest : public ::testing::Test
         dd.transient = true;
         auto ds = Device->CreateDescriptorSet(dd);
         NamedDescriptorWriter writer(Device.get(), ds, program.Meta, 0);
+        writer.AddStorageBuffer("HistogramBuffer", Histogram, 0, kHistogramBytes);
         writer.AddStorageBuffer("state", State, 0, kStateBytes);
+        writer.AddStorageBuffer("uCompensation", Compensation, 0, kStateBytes);
         writer.Flush();
         cl->SetPipeline(program.Pipeline);
         NamedPushConstantWriter pc(program.Meta, program.Meta.PushConstants[0].Name);
@@ -375,7 +382,7 @@ class AutoExposureComputeTest : public ::testing::Test
         const auto out = ReadWords(State, kStateBytes);
         std::array<uint32_t, kStateBytes / sizeof(uint32_t)> words{};
         std::copy_n(out.begin(), words.size(), words.begin());
-        return std::bit_cast<SnapshotState>(words);
+        return std::bit_cast<ExposureState>(words);
     }
 
     std::unique_ptr<IDevice> Device;
@@ -678,53 +685,52 @@ TEST_F(AutoExposureComputeTest, HistogramBinsAbsoluteLuminanceFromPreExposedColo
     EXPECT_EQ(preExposed, absolute) << "colour stored at P = 16 must meter as the same absolute scene";
 }
 
-// The snapshot's rule (pre_exposure_snapshot.comp): P is the view's exposure rounded to a power of two.
-TEST_F(AutoExposureComputeTest, SnapshotFirstFrameSnapsToTheRoundedStaticScale)
+// The resolve's pre-exposure rule: P is the view's exposure rounded to a power of two.
+TEST_F(AutoExposureComputeTest, ResolveFirstFrameSnapsToTheRoundedStaticScale)
 {
     // A zero-filled buffer (the first frame): no valid history, so the static scale, log2(3) = 1.58
     // rounded to 2: P = 4. The previous P equals it, so the history ratio is 1.
-    const auto out = RunSnapshot({0.0f, 0u, 0.0f, 0.0f}, 3.0f, /*useAutoExposure=*/1);
+    const auto out = RunResolvePair({0.0f, 0u, 0.0f, 0.0f}, 3.0f, /*useAutoExposure=*/1);
     EXPECT_EQ(out.PreExposure, 4.0f);
     EXPECT_EQ(out.PreviousPreExposure, 4.0f);
-    EXPECT_EQ(out.ExposureScale, 0.0f) << "the snapshot never writes the adapted exposure";
 }
 
-TEST_F(AutoExposureComputeTest, SnapshotUnderManualExposureUsesTheStaticScaleEveryFrame)
+TEST_F(AutoExposureComputeTest, ResolveUnderManualExposureUsesTheStaticScaleEveryFrame)
 {
     // A valid adapted history is ignored under manual exposure: log2(0.3) = -1.74 rounds to -2.
-    const auto out = RunSnapshot({100.0f, 1u, 8.0f, 8.0f}, 0.3f, /*useAutoExposure=*/0);
+    const auto out = RunResolvePair({100.0f, 1u, 8.0f, 8.0f}, 0.3f, /*useAutoExposure=*/0);
     EXPECT_EQ(out.PreExposure, 0.25f);
     EXPECT_EQ(out.PreviousPreExposure, 8.0f) << "last frame's P carries into previousPreExposure";
 }
 
-TEST_F(AutoExposureComputeTest, SnapshotUnderAutoExposureUsesLastFramesAdaptedScale)
+TEST_F(AutoExposureComputeTest, ResolveUnderAutoExposureUsesLastFramesAdaptedScale)
 {
     // log2(100) = 6.64 rounds to 7: P = 128.
-    const auto out = RunSnapshot({100.0f, 1u, 4.0f, 2.0f}, 1.0f, /*useAutoExposure=*/1);
+    const auto out = RunResolvePair({100.0f, 1u, 4.0f, 2.0f}, 1.0f, /*useAutoExposure=*/1);
     EXPECT_EQ(out.PreExposure, 128.0f);
     EXPECT_EQ(out.PreviousPreExposure, 4.0f);
 }
 
-TEST_F(AutoExposureComputeTest, SnapshotSnapsOnAnUnusableHistoryLikeTheResolve)
+TEST_F(AutoExposureComputeTest, ResolveSnapsOnAnUnusableHistoryLikeTheResolve)
 {
     const float nan = std::numeric_limits<float>::quiet_NaN();
-    EXPECT_EQ(RunSnapshot({nan, 1u, 4.0f, 4.0f}, 2.0f, 1).PreExposure, 2.0f) << "a NaN history snaps";
-    EXPECT_EQ(RunSnapshot({-1.0f, 1u, 4.0f, 4.0f}, 2.0f, 1).PreExposure, 2.0f) << "a negative history snaps";
-    const auto badPrevious = RunSnapshot({8.0f, 1u, nan, 0.0f}, 1.0f, 1);
+    EXPECT_EQ(RunResolvePair({nan, 1u, 4.0f, 4.0f}, 2.0f, 1).PreExposure, 2.0f) << "a NaN history snaps";
+    EXPECT_EQ(RunResolvePair({-1.0f, 1u, 4.0f, 4.0f}, 2.0f, 1).PreExposure, 2.0f) << "a negative history snaps";
+    const auto badPrevious = RunResolvePair({8.0f, 1u, nan, 0.0f}, 1.0f, 1);
     EXPECT_EQ(badPrevious.PreExposure, 8.0f);
     EXPECT_EQ(badPrevious.PreviousPreExposure, 8.0f) << "an unusable previous P starts the history ratio at 1";
 }
 
-TEST_F(AutoExposureComputeTest, SnapshotWithoutAStaticScaleStoresAbsoluteColour)
+TEST_F(AutoExposureComputeTest, ResolveWithoutAStaticScaleStoresAbsoluteColour)
 {
-    EXPECT_EQ(RunSnapshot({0.0f, 0u, 0.0f, 0.0f}, 0.0f, 0).PreExposure, 1.0f);
+    EXPECT_EQ(RunResolvePair({0.0f, 0u, 0.0f, 0.0f}, 0.0f, 0).PreExposure, 1.0f);
 }
 
-TEST_F(AutoExposureComputeTest, SnapshotWithTheShippedPinIsTheIdentity)
+TEST_F(AutoExposureComputeTest, ResolveWithTheShippedPinIsTheIdentity)
 {
-    // The shipped graphs' PreExposureSnapshot pass passes exposure 1 and auto exposure off, whatever
-    // the view meters: P stays 1, so every multiply and divide by it is exact.
-    const auto out = RunSnapshot({0.02f, 1u, 1.0f, 1.0f}, 1.0f, 0);
+    // A view whose static scale is 1 with auto exposure off, whatever the view meters: P stays 1,
+    // so every multiply and divide by it is exact.
+    const auto out = RunResolvePair({0.02f, 1u, 1.0f, 1.0f}, 1.0f, 0);
     EXPECT_EQ(out.PreExposure, 1.0f);
     EXPECT_EQ(out.PreviousPreExposure, 1.0f);
 }

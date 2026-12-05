@@ -1380,9 +1380,9 @@ void DeclareExposureFrame(RGGraph& g, uint64_t exposurePhysical = kExposurePhysi
     g.SetCrossFramePhysical(exposure, exposurePhysical);
     const RGResourceId color = Tex(g, "Color");
     g.MarkExternal(color);
-    const RGPassId snapshot = g.AddPass({"PreExposureSnapshot", 0, RGQueue::Compute});
-    g.Read(snapshot, exposure, RGAccess::StorageRead);
-    g.Write(snapshot, exposure, RGAccess::StorageWrite);
+    const RGPassId resolve = g.AddPass({"AutoExposureResolve", 0, RGQueue::Compute});
+    g.Read(resolve, exposure, RGAccess::StorageRead);
+    g.Write(resolve, exposure, RGAccess::StorageWrite);
     const RGPassId tonemap = g.AddPass({"Tonemap", 0, RGQueue::Graphics});
     g.Read(tonemap, exposure, RGAccess::StorageRead);
     g.Write(tonemap, color, RGAccess::ColorAttachment);

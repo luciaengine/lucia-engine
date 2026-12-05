@@ -3060,7 +3060,7 @@ endif()
 			        Tests/CascadeReaderRelativeFrameTests.cpp
 			        # The view output reaches the Tonemap node: no look skips the blended look.
 			        Tests/TonemapViewOutputDeclareTests.cpp
-			        # The shipped pre-exposure snapshot's pin and the textures it scales.
+			        # The shipped pre-exposure write and the textures it scales.
 			        Tests/PreExposureDeclareTests.cpp
 			        # AddFullscreenPass's input caps: the underwater overlay's five buffers fit, over-cap is refused.
 			        Tests/FullscreenPassInputsDeclareTests.cpp

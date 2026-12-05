@@ -12,7 +12,7 @@ namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 {
 // The backdrop of a view whose sky draws nothing (SkyRenderNode): its clear colour, drawn into the
 // view's colour target at the frame's pre-exposure P. A clear value is a constant set on the CPU,
-// which cannot know P (it lives on the GPU, written by the PreExposureSnapshot pass), so a non-black
+// which cannot know P (it lives on the GPU, written by the resolve pass), so a non-black
 // clear would store an absolute colour where every other writer stores colour times P. The view's
 // world pass then loads the target instead of clearing it. A black clear needs no pass: 0 x P is 0.
 class ClearColorBackdrop

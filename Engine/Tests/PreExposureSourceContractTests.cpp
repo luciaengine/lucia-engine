@@ -1,4 +1,4 @@
-// Scene colour is stored at the frame's pre-exposure P (pre_exposure_snapshot.comp). A pass that
+// Scene colour is stored at the frame's pre-exposure P (auto_exposure_resolve.comp). A pass that
 // writes radiance into it without multiplying by P renders wrong by a factor of P, and a reader that
 // compares it with an absolute value without dividing by P changes its look with the exposure; the
 // pixel tests only see that once P is not 1. These contracts pin the closed lists from the source.
@@ -119,34 +119,22 @@ TEST(PreExposureSourceContract, AbsoluteStoresNeverReadThePreExposure)
         EXPECT_FALSE(ReadsThePreExposure(ReadSource(path))) << path << " is an absolute store";
 }
 
-TEST(PreExposureSourceContract, TheShippedGraphsSnapshotTheViewsExposureBeforeAnyWriter)
+TEST(PreExposureSourceContract, TheShippedGraphsDelegateThePreExposureWriteToTheAutoExposureNode)
 {
     for (const char* path : {"Engine/Assets/RenderPipelines/ForwardPlus.rendergraph",
                              "Apps/WebLibrary/Assets/RenderPipelines/Web.rendergraph"})
     {
         SCOPED_TRACE(path);
         const nlohmann::json graph = ReadGraph(path);
-        int snapshot = -1, sky = -1, index = 0;
+        bool autoExposureNode = false;
         for (const auto& pass : graph["passes"])
         {
             const std::string id = pass.value("id", std::string());
-            if (id == "PreExposureSnapshot")
-            {
-                snapshot = index;
-                EXPECT_EQ(pass["buffers"]["state"], "ExposureHistory");
-                EXPECT_EQ(pass["bufferUsages"]["state"], "StorageReadWrite");
-                // P follows the view's exposure: the static scale and the auto-exposure flag come
-                // from the view's post-process settings, as the tonemap's do.
-                EXPECT_TRUE(pass.value("ppOverrides", false));
-                EXPECT_TRUE(pass["pushConstants"].contains("exposure"));
-                EXPECT_TRUE(pass["pushConstants"].contains("useAutoExposure"));
-            }
-            if (id == "Sky")
-                sky = index;
-            ++index;
+            EXPECT_NE(id, "PreExposureSnapshot") << "the pair now belongs to the resolve shader";
+            if (id == "AutoExposure")
+                autoExposureNode = true;
         }
-        ASSERT_GE(snapshot, 0);
-        EXPECT_LT(snapshot, sky) << "the snapshot must precede the first scene colour writer";
+        EXPECT_TRUE(autoExposureNode) << "the resolve pass is declared by the AutoExposure node";
         EXPECT_TRUE(graph["resources"]["SceneColor"].value("preExposed", false));
     }
 }

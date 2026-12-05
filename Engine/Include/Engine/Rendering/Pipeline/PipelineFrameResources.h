@@ -94,7 +94,7 @@ struct PipelineFrameResources
     FastHashMap<Key, ::GameEngine::Rendering::RenderGraph::RGTexture, KeyHash> Textures;
     FastHashMap<Key, PipelineBufferBindingRG, KeyHash> Buffers;
     FastHashMap<::GameEngine::Rendering::ViewId, ViewInfo> Views;
-    // Textures holding scene colour stored at a view's pre-exposure P (pre_exposure_snapshot.comp),
+    // Textures holding scene colour stored at a view's pre-exposure P (auto_exposure_resolve.comp),
     // by render graph resource id: the view's colour target, the blueprint's "preExposed" textures
     // when they materialize, and the ones nodes create (ViewDeclare::MarkPreExposed).
     FastHashMap<uint32_t, ::GameEngine::Rendering::ViewId> PreExposedTextures;

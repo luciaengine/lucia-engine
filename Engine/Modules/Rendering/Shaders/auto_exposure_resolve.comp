@@ -49,10 +49,35 @@ const float kSkyShareFull = 0.30;
 // Below this share of geometry the frame is metered as sky (looking up into open sky).
 const float kMinGeometryShare = 0.05;
 
+// log2(P) is held to this range so P and 1/P stay normal fp32 numbers.
+const float kMaxPreExposureLog2 = 64.0;
+
+bool IsUsableScale(float scale)
+{
+#if defined(GE_COMPAT_PROFILE)
+    // naga has no OpIsNan/OpIsInf: NaN is self-inequal, Inf exceeds FLT_MAX.
+    return scale == scale && abs(scale) < 3.4e38 && scale > 0.0;
+#else
+    return !isnan(scale) && !isinf(scale) && scale > 0.0;
+#endif
+}
+
+// Nearest power of two in log2, ties upward; an unusable scale gives 1.
+float QuantisePreExposure(float scale)
+{
+    if (!IsUsableScale(scale))
+        return 1.0;
+    const float exponent = clamp(floor(log2(scale) + 0.5), -kMaxPreExposureLog2, kMaxPreExposureLog2);
+    // ldexp builds the power of two exactly; exp2 is approximate on Metal (exp2(-2.0) = 0.24999997).
+    return ldexp(1.0, int(exponent));
+}
+
 layout(set = 0, binding = 0, std430) restrict buffer HistogramBuffer { uint histogram[]; };
 
-// Persistent state. exposureScale is what the tonemap reads (N-1 latency). The pre-exposure pair
-// belongs to pre_exposure_snapshot.comp; this pass never writes it.
+// Persistent state. exposureScale is what the tonemap reads (N-1 latency). This pass also writes
+// the pre-exposure pair: P is the exposure the view will be shown at, rounded to a power of two so
+// the multiply at write and the divide at read are exact for every value in fp16's normal range.
+// Under manual exposure the pair comes from the static scale and the adaptation state stays.
 #define GE_EXPOSURE_HISTORY_BINDING 1
 #define GE_EXPOSURE_HISTORY_NAME state
 #define GE_EXPOSURE_HISTORY_WRITABLE
@@ -78,6 +103,8 @@ layout(push_constant) uniform PC {
     float maxExposure;   // linear clamp (from MinEv, bias pre-applied)
     uint  exposureMeter; // Components::ExposureMeter: 0 = picture, 1 = lights
     float lightsLogLuminance; // lights meter: the metered log2 luminance
+    float exposure;        // the view's static (Fixed/Manual/Physical) linear exposure scale
+    int   useAutoExposure; // != 0 when auto exposure meters the view
     float compensationStartLogLuminance; // the metered log2 luminance of the first sample
     float compensationSamplesPerStop;    // sample spacing; 0 = a constant curve (the first sample)
     vec4  compensationStops[4];          // kCompensationSampleCount samples, stops (+ brightens)
@@ -196,6 +223,16 @@ void main()
     // do not trust `valid` alone: also reject a non-finite/non-positive previous exposure, and clamp a
     // finite-but-stale value into range before smoothing so it can never flash.
     float prev = state.exposureScale;
+    const float prevP = state.preExposure;
+    // Manual exposure: the pair is the static scale's power of two and the adaptation state stays
+    // as the last auto frame left it (the tonemap ignores it under manual).
+    if (pc.useAutoExposure == 0)
+    {
+        const float manualP = QuantisePreExposure(pc.exposure);
+        state.previousPreExposure = IsUsableScale(prevP) ? prevP : manualP;
+        state.preExposure = manualP;
+        return;
+    }
 #if defined(GE_COMPAT_PROFILE)
     // naga has no OpIsNan/OpIsInf: NaN is self-inequal, Inf exceeds FLT_MAX.
     bool snap = (state.valid != 1u) || (prev != prev) || (abs(prev) >= 3.4e38) || prev <= 0.0;
@@ -219,6 +256,14 @@ void main()
 
     state.exposureScale = resolved;
     state.valid = 1u;
+
+    // Auto exposure: P is the adapted scale the resolve wrote last frame (`prev`, read before the
+    // overwrite) or the static scale when the history is unusable; previousP keeps the history
+    // ratio at 1 on the first frame a usable history exists. The resolve runs after the early
+    // scene-colour writers, so they store at the previous frame's P.
+    const float preExposure = QuantisePreExposure(snap ? pc.exposure : prev);
+    state.previousPreExposure = IsUsableScale(prevP) ? prevP : preExposure;
+    state.preExposure = preExposure;
 
     // The histograms are zero-filled by the CPU (FillBuffer) at the top of the histogram pass each
     // frame — covering the never-initialized first frame and pool-recycled buffers, which an
