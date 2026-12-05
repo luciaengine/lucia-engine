@@ -110,6 +110,7 @@ const Detection& Detected()
 }
 
 // The connection detection picks while the user has chosen none.
+#if !defined(__EMSCRIPTEN__)
 std::string DetectedProvider()
 {
     {
@@ -125,6 +126,7 @@ std::string DetectedProvider()
     const char* key = std::getenv(std::string(ApiKeyStore::kVariable).c_str());
     return std::string(key && *key ? ClaudeApiProvider::kId : ClaudeSessionProvider::kId);
 }
+#endif
 
 // What detection found for `programName`; null for a program it does not look for.
 const std::optional<BackendDetection::Found>* DetectedProgram(const Detection& detected, std::string_view programName)
@@ -176,6 +178,16 @@ std::string SessionModeKey(std::string_view providerId)
     return "aiAssistant.sessionMode." + std::string(providerId);
 }
 
+#if defined(__EMSCRIPTEN__)
+constexpr AiAssistantSettings::AssistantChoice kAssistantChoices[] = {
+    {"Custom", "Connect to an OpenAI-compatible chat server."},
+};
+constexpr AiAssistantSettings::ProviderChoice kProviderChoices[] = {
+    {OpenAiCompatibleProvider::kId, "Custom (OpenAI-compatible)", "Custom", "OpenAI-compatible",
+     "An OpenAI-compatible chat server with browser access enabled.",
+     "Enter the server URL and model. The API key is optional."},
+};
+#else
 constexpr AiAssistantSettings::AssistantChoice kAssistantChoices[] = {
     {"Claude", "Anthropic's assistant. Can act in the editor when you sign in with your subscription."},
     {"Codex", "OpenAI's assistant. On Windows it answers in the panel but cannot act in the editor."},
@@ -208,6 +220,7 @@ constexpr AiAssistantSettings::ProviderChoice kProviderChoices[] = {
      "Needs the server's URL and model, a key only when the server asks for one, and Node.js 20 or later "
      "for the editor's tools, which need a model that calls tools."},
 };
+#endif
 
 // The CLI's family aliases, each the latest model of its family, the initial choice
 // first; the version that answered is read from the turn (SetAnsweredModel).
@@ -339,7 +352,7 @@ std::vector<AiAssistantSettings::ProviderChoice> AiAssistantSettings::MethodChoi
 const AiAssistantSettings::ProviderChoice& AiAssistantSettings::ProviderChoiceOf(std::string_view providerId)
 {
     const ProviderChoice* choice = FindProviderChoice(providerId);
-    return choice ? *choice : *FindProviderChoice(ClaudeSessionProvider::kId);
+    return choice ? *choice : kProviderChoices[0];
 }
 
 void AiAssistantSettings::SetAssistant(std::string_view assistant)
@@ -353,10 +366,14 @@ void AiAssistantSettings::SetAssistant(std::string_view assistant)
 
 std::string AiAssistantSettings::Provider()
 {
+#if defined(__EMSCRIPTEN__)
+    return std::string(kProviderChoices[0].Id);
+#else
     std::string id = ReadPreference(kPrefProvider, {});
     if (id.empty())
         return DetectedProvider();
     return IsKnownProvider(id) ? id : std::string(ClaudeSessionProvider::kId);
+#endif
 }
 
 void AiAssistantSettings::SetProvider(const std::string& providerId)

@@ -12,6 +12,11 @@
 #include "Editor/Registries/DebugRequestGateRegistry.h"
 #include "Logger/Logger.h"
 
+#if defined(__EMSCRIPTEN__)
+#include "AiAssistantPanelService.h"
+#include "JobSystem/JobChannel.h"
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <exception>
@@ -201,6 +206,9 @@ struct AgentConversationController::TurnInFlight
     CancelToken Cancel;
     /// The editor's MCP server the request attaches, when it does.
     std::optional<AgentToolAttachment> Tools;
+#if defined(__EMSCRIPTEN__)
+    JobSystem::TaskHandle BrowserRequest;
+#endif
 };
 
 AgentConversationController::AgentConversationController(ProviderLookup lookup)
@@ -401,6 +409,9 @@ void AgentConversationController::Stop()
     if (!m_InFlight)
         return;
     m_InFlight->Cancel.Cancel();
+#if defined(__EMSCRIPTEN__)
+    m_InFlight->BrowserRequest.Cancel();
+#endif
     // The turn's calls waiting on their rows are cancelled now, not when its CLI exits.
     if (m_InFlight->Tools && m_GateSession != 0)
         AssistantGate::Get().EndTurn(m_GateSession);
@@ -499,6 +510,18 @@ bool AgentConversationController::Update()
             ForgetLostSession(*m_InFlight->Provider);
         m_InFlight.reset();
     }
+#if defined(__EMSCRIPTEN__)
+    if (m_InFlight && m_InFlight->BrowserRequest.HasFailed())
+    {
+        TurnResult refused;
+        if (m_InFlight->Cancel.IsCancelled())
+            refused.Outcome = TurnOutcome::Stopped;
+        else
+            refused.Error = "The AI Assistant request could not run.";
+        m_Conversation.Finish(m_InFlight->Turn, refused);
+        m_InFlight.reset();
+    }
+#endif
     TakeSessionList();
     // A changed executable or connection makes the last tools answer stale.
     if (AiAssistantSettings::SetupGeneration() != m_ActingGeneration)
@@ -550,6 +573,20 @@ void AgentConversationController::StartNextTurn()
     // settings replace mid-turn cannot record its session into the new connection
     // (AgentSessionState::SetSessionId matches by instance).
     m_InFlight = inFlight;
+#if defined(__EMSCRIPTEN__)
+    auto* requests = AiAssistantPanelService::BrowserRequests();
+    if (requests)
+        inFlight->BrowserRequest = requests->Submit([mailbox = m_Shared->Mailbox, inFlight] {
+            MailboxTurnEvents events(*mailbox, inFlight->Turn, *inFlight->Provider);
+            RunProviderTurn(*inFlight->Provider, inFlight->Request, events, inFlight->Cancel);
+        });
+    if (inFlight->BrowserRequest.IsValid())
+        return;
+    TurnResult refused;
+    refused.Error = "The AI Assistant is unavailable.";
+    m_Conversation.Finish(turn, refused);
+    m_InFlight.reset();
+#else
     {
         std::lock_guard lock(m_Shared->HandoffMutex);
         m_Shared->Handoff = std::move(inFlight);
@@ -557,6 +594,7 @@ void AgentConversationController::StartNextTurn()
     if (!m_Thread.joinable())
         m_Thread = std::thread(RunTurnThread, m_Shared);
     m_Shared->HandoffReady.notify_one();
+#endif
 }
 
 void AgentConversationController::RunTurnThread(std::shared_ptr<ThreadShared> shared)

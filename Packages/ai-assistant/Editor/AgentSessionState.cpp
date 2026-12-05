@@ -84,7 +84,12 @@ std::shared_ptr<IAgentProvider> AgentSessionState::Provider(std::string_view pro
         connection.Provider = std::make_shared<HarnessSessionProvider>(executable, directory);
     else if (providerId == OpenAiCompatibleProvider::kId)
         connection.Provider = std::make_shared<OpenAiCompatibleProvider>(
-            m_EndpointKeys, endpointUrl, endpointModel, OpenAiCompatibleProvider::kId,
+#if defined(__EMSCRIPTEN__)
+            ApiKeyStore::BrowserSession(OpenAiCompatibleProvider::NormalizeBaseUrl(endpointUrl)),
+#else
+            m_EndpointKeys,
+#endif
+            endpointUrl, endpointModel, OpenAiCompatibleProvider::kId,
             OpenAiCompatibleProvider::ModelSource::Given, toolRequestLimit);
     else if (providerId == TensorFoldConnection::kId)
         connection.Provider = std::make_shared<OpenAiCompatibleProvider>(
@@ -112,8 +117,12 @@ void AgentSessionState::UseApiConnectionForTesting(ApiKeyStore keys, std::string
 
 ApiKeyStore AgentSessionState::EndpointKeys() const
 {
+#if defined(__EMSCRIPTEN__)
+    return ApiKeyStore::BrowserSession(OpenAiCompatibleProvider::NormalizeBaseUrl(AiAssistantSettings::EndpointUrl()));
+#else
     std::lock_guard lock(m_Mutex);
     return m_EndpointKeys;
+#endif
 }
 
 void AgentSessionState::UseEndpointKeysForTesting(ApiKeyStore keys)

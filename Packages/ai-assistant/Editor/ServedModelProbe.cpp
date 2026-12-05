@@ -7,6 +7,11 @@
 
 #include "JobSystem/WorkStealingThreadPool.h"
 
+#if defined(__EMSCRIPTEN__)
+#include "AiAssistantPanelService.h"
+#include "JobSystem/JobChannel.h"
+#endif
+
 #include <string>
 #include <utility>
 
@@ -31,14 +36,18 @@ void ServedModelProbe::Ask(std::string_view providerId)
     if (m_Cancel)
         m_Cancel->Cancel();
     m_Cancel = std::make_shared<CancelToken>();
-    m_Jobs.EnqueueWork(
-        [provider, cancel = m_Cancel, id = std::string(providerId)]()
-        {
-            OpenAiCompatibleProvider::ServedModel served = provider->ReadServedModel(*cancel);
-            // A server that did not answer keeps what it said last.
-            if (!cancel->IsCancelled() && !served.Name.empty())
-                AiAssistantSettings::SetServedModel(id, served);
-        },
-        JobSystem::JobPriority::Background);
+    auto probe = [provider, cancel = m_Cancel, id = std::string(providerId)] {
+        if (cancel->IsCancelled())
+            return;
+        OpenAiCompatibleProvider::ServedModel served = provider->ReadServedModel(*cancel);
+        if (!cancel->IsCancelled() && !served.Name.empty())
+            AiAssistantSettings::SetServedModel(id, served);
+    };
+#if defined(__EMSCRIPTEN__)
+    if (auto* requests = AiAssistantPanelService::BrowserRequests())
+        (void)requests->Submit(std::move(probe));
+#else
+    m_Jobs.EnqueueWork(std::move(probe), JobSystem::JobPriority::Background);
+#endif
 }
 } // namespace GameEngine

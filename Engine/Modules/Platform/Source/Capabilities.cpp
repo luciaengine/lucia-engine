@@ -161,11 +161,7 @@ bool PrimaryShortcutModifierIsCommand()
 
 bool ClipboardReadCanPromptUser()
 {
-#if defined(__EMSCRIPTEN__)
-    return true;
-#else
     return false;
-#endif
 }
 
 } // namespace Platform

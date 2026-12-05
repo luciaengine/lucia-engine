@@ -1,4 +1,5 @@
 #include "Platform/Window.h"
+#include "Platform/Capabilities.h"
 #include "Platform/Display.h"
 #include "Platform/SystemTheme.h"
 #include "Logger/Logger.h"
@@ -92,6 +93,62 @@ EM_JS(void, GeWebSetGlfwPixelRatio, (double ratio), {
         };
     }
     GLFW.onDevicePixelRatioChange();
+});
+// A browser paste carries the user's clipboard data with the input event.
+EM_JS(void, GeWebInstallPasteHandler, (int primaryModifier), {
+    if (GLFW.gePasteHandlerInstalled)
+        return;
+    GLFW.gePasteHandlerInstalled = true;
+
+    let pasteShortcut;
+    function deliverPaste(window, text, modifiers) {
+        const deliver = () => {
+            if (GLFW.active !== window || !window.keyFunc)
+                return;
+            const keyV = 86;
+            const press = 1;
+            globalThis.geEditorPastedText = text;
+            try {
+                getWasmTableEntry(window.keyFunc)(window.id, keyV, keyV, press, modifiers);
+            } finally {
+                delete globalThis.geEditorPastedText;
+            }
+        };
+        if (globalThis.geDispatchWebKitEditorInput)
+            globalThis.geDispatchWebKitEditorInput(deliver);
+        else
+            deliver();
+    }
+
+    globalThis.addEventListener("keydown", event => {
+        const window = GLFW.active;
+        if (!window?.keyFunc || (!event.ctrlKey && !event.metaKey) || event.altKey ||
+            (event.code !== "KeyV" && event.key?.toLowerCase() !== "v"))
+            return;
+
+        // Leave the default action to the browser. GLFW gets the shortcut with
+        // the clipboard data, or on its own if the browser supplies no text.
+        event.stopImmediatePropagation();
+        const modifiers = (event.shiftKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 8 : 0);
+        const shortcut = {window, modifiers};
+        pasteShortcut = shortcut;
+        setTimeout(() => {
+            if (pasteShortcut === shortcut) {
+                pasteShortcut = undefined;
+                deliverPaste(window, undefined, modifiers);
+            }
+        }, 0);
+    }, true);
+
+    globalThis.addEventListener("paste", event => {
+        const window = GLFW.active;
+        if (!window?.keyFunc || !event.clipboardData?.types.includes("text/plain"))
+            return;
+        event.preventDefault();
+        const modifiers = pasteShortcut?.window === window ? pasteShortcut.modifiers : primaryModifier;
+        pasteShortcut = undefined;
+        deliverPaste(window, event.clipboardData.getData("text/plain"), modifiers);
+    }, true);
 });
 // clang-format on
 #endif
@@ -333,6 +390,11 @@ bool Window::Initialize()
 #endif
     if (s_GlfwInitialized)
         return true;
+
+#if defined(__EMSCRIPTEN__)
+    // Register the capture listener before GLFW registers its keydown handler.
+    GeWebInstallPasteHandler(PrimaryShortcutModifierIsCommand() ? GLFW_MOD_SUPER : GLFW_MOD_CONTROL);
+#endif
 
     if (!glfwInit())
     {

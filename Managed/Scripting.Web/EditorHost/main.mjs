@@ -8,8 +8,8 @@ try {
         .withConfig({ pthreadPoolInitialSize: 16, pthreadPoolUnusedSize: 4 })
         .withModuleConfig({ canvas, print, printErr }).create();
     await runMain(getConfig().mainAssemblyName, []);
-    globalThis.geReserveWebKitStack?.();
-    delete globalThis.geReserveWebKitStack;
+    globalThis.geInstallEditorInput?.();
+    delete globalThis.geInstallEditorInput;
     const deliverWebKitInput = globalThis.geDeliverWebKitInput;
     delete globalThis.geDeliverWebKitInput;
     const installEditorAssets = globalThis.geInstallEditorAssets;

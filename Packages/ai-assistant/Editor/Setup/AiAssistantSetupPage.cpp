@@ -21,6 +21,11 @@
 #include "Editor/Registries/DebugRequestGateRegistry.h"
 #include "Logger/Logger.h"
 #include "Platform/SecretStore.h"
+
+#if defined(__EMSCRIPTEN__)
+#include "AiAssistantPanelService.h"
+#include "JobSystem/JobChannel.h"
+#endif
 #include "Platform/Shell.h"
 #include "Platform/SpeechInput.h"
 #include "UI/Controls/Button.h"
@@ -179,8 +184,13 @@ bool RunsLocalProgram(std::string_view providerId)
 // A connection that can run the editor's tools, which Node runs.
 bool UsesEditorTools(std::string_view providerId)
 {
+#if defined(__EMSCRIPTEN__)
+    const auto provider = AgentSessionState::Get().Provider(providerId);
+    return provider && provider->Capabilities().CanActWithTools;
+#else
     return providerId == ClaudeSessionProvider::kId || providerId == CodexSessionProvider::kId ||
            providerId == TensorFoldConnection::kId || providerId == OpenAiCompatibleProvider::kId;
+#endif
 }
 
 // The session whose Editor tools step the page runs after `provider`'s own steps pass; null for
@@ -219,10 +229,10 @@ void OnCommit(TextField& field, std::function<void(const std::string&)> commit)
     field.SetOnValueChanged(commit);
     field.RegisterEventHandler(kEventFocusOut, [&field, commit](UIEvent&) { commit(field.GetValue()); });
 }
+
 } // namespace
 
-// Written by the check thread, read by PollCheck(). The page's destructor cancels the check and
-// joins the thread, so a program that does not answer never outlives the page.
+// The check owns its shared state until it returns. PollCheck reads results for the current page.
 struct AiAssistantSetupPage::PendingCheck
 {
     CancelToken Cancel;
@@ -234,6 +244,10 @@ struct AiAssistantSetupPage::PendingCheck
     std::optional<std::vector<LocalServerScan::Server>> LocalServers;
     /// Whether an API key is saved, read with a Claude (API key) or custom endpoint check; else empty.
     std::optional<bool> KeySaved;
+#if defined(__EMSCRIPTEN__)
+    std::optional<ApiKeyStore> EndpointKeys;
+    JobSystem::TaskHandle BrowserRequest;
+#endif
     /// The key store write that runs before the check; empty for a check alone. Set before the
     /// thread starts and read only by it.
     std::function<Platform::SecretStoreStatus()> KeyWrite;
@@ -333,11 +347,25 @@ bool AiAssistantSetupPage::Build(UIManager& ui)
     m_Steps = steps.get();
     stepsHost->AddChild(std::move(steps));
 
+#if defined(__EMSCRIPTEN__)
+    m_Steps->SetCheckAgainTooltip("Checks the server URL, model, and API key.");
+#else
     m_Steps->SetCheckAgainTooltip("Checks the connection again the way the first prompt does: the program, the "
                                   "login and the editor's tools.");
+#endif
     m_Steps->SetOnCheckAgain([this] {
+#if defined(__EMSCRIPTEN__)
+        AiAssistantPanelService::QueueBrowserFrameAction([page = MakeWeakRef(this)] {
+            if (auto* live = page.Get())
+            {
+                AiAssistantSettings::CheckSetupAgain();
+                live->FollowSetup();
+            }
+        });
+#else
         AiAssistantSettings::CheckSetupAgain();
         FollowSetup();
+#endif
     });
     OnCommit(*m_ExecutableField, [this](const std::string& value) { StoreExecutable(value); });
     executableBrowse->SetTooltip("Choose the program.");
@@ -350,14 +378,25 @@ bool AiAssistantSetupPage::Build(UIManager& ui)
     m_EndpointServerDropdown->SetOnValueChanged([this](const std::string& value) { ChooseLocalServer(value); });
     m_EndpointUrlRow->SetTooltip(kEndpointUrlTooltip);
     OnCommit(*m_EndpointUrlField, [](const std::string& url) {
+#if defined(__EMSCRIPTEN__)
+        AiAssistantPanelService::QueueBrowserFrameAction([url] { AiAssistantSettings::SetEndpointUrl(url); });
+#else
         if (AiAssistantSettings::Provider() == TensorFoldConnection::kId)
             AiAssistantSettings::SetTensorFoldUrl(url);
         else
             AiAssistantSettings::SetEndpointUrl(url);
+#endif
     });
     m_EndpointModelRow->SetTooltip(kEndpointModelTooltip);
-    OnCommit(*m_EndpointModelField,
-             [](const std::string& model) { AiAssistantSettings::SetModel(OpenAiCompatibleProvider::kId, model); });
+    OnCommit(*m_EndpointModelField, [](const std::string& model) {
+#if defined(__EMSCRIPTEN__)
+        AiAssistantPanelService::QueueBrowserFrameAction([model] {
+            AiAssistantSettings::SetModel(OpenAiCompatibleProvider::kId, model);
+        });
+#else
+        AiAssistantSettings::SetModel(OpenAiCompatibleProvider::kId, model);
+#endif
+    });
 
     m_ModelDropdown->SetOnValueChanged(
         [](const std::string& model) { AiAssistantSettings::SetModel(AiAssistantSettings::Provider(), model); });
@@ -390,7 +429,13 @@ bool AiAssistantSetupPage::Build(UIManager& ui)
 
     m_PromptMonospace->SetTooltip("Shows the prompt you type in the script face, the editor's monospaced font. "
                                   "Off uses the editor's UI font.");
-    m_PromptMonospace->SetOnValueChanged([](const bool& monospace) { AiAssistantSettings::SetPromptMonospace(monospace); });
+    m_PromptMonospace->SetOnValueChanged([](const bool& monospace) {
+#if defined(__EMSCRIPTEN__)
+        AiAssistantPanelService::QueueBrowserFrameAction([monospace] { AiAssistantSettings::SetPromptMonospace(monospace); });
+#else
+        AiAssistantSettings::SetPromptMonospace(monospace);
+#endif
+    });
     m_HoldToSpeak->SetTooltip(kHoldToSpeakTooltip);
     m_HoldToSpeak->SetOnValueChanged([](const bool& hold) { AiAssistantSettings::SetHoldToSpeak(hold); });
     m_SendWhenMicStops->SetTooltip(kSendWhenMicStopsTooltip);
@@ -631,11 +676,17 @@ void AiAssistantSetupPage::ShowOptions(const std::string& providerId)
     if (codex)
         m_CodexModelField->SetValue(AiAssistantSettings::Model(providerId));
     // The tool loop the editor runs itself: the model API connections.
-    const bool runsToolLoop = providerId == TensorFoldConnection::kId || providerId == OpenAiCompatibleProvider::kId;
+    const bool runsToolLoop =
+        UsesEditorTools(providerId) &&
+        (providerId == TensorFoldConnection::kId || providerId == OpenAiCompatibleProvider::kId);
     SetHidden(*m_ToolLimitRow, !runsToolLoop);
     if (runsToolLoop)
         m_ToolLimitField->SetValue(std::to_string(AiAssistantSettings::ToolRequestLimit()));
 
+#if defined(__EMSCRIPTEN__)
+    if (auto* modeRow = FindById("AiSetupModeRow"_sid))
+        SetHidden(*modeRow, true);
+#endif
     m_ModeDropdown->SetSelectedValue(std::string(DescribeAssistantMode(AiAssistantSettings::LastMode()).Id));
     // Node runs the editor's tools, which only a session that signs in through its program uses.
     SetHidden(*m_NodeRow, !UsesEditorTools(providerId));
@@ -663,8 +714,10 @@ void AiAssistantSetupPage::ShowOptionsSummary(const std::string& providerId)
         for (const AiAssistantSettings::Choice& choice : AiAssistantSettings::EffortChoices(providerId))
             if (choice.Id == effort)
                 summary += " \xC2\xB7 " + std::string(choice.Label) + " effort";
+#if !defined(__EMSCRIPTEN__)
     summary += " \xC2\xB7 new conversations: " +
                std::string(DescribeAssistantMode(AiAssistantSettings::LastMode()).Label);
+#endif
     m_Options->SetTitle(summary);
 }
 
@@ -719,20 +772,34 @@ void AiAssistantSetupPage::ShowSteps(const SetupStatus& status, bool running)
 
 void AiAssistantSetupPage::WriteKey(std::function<Platform::SecretStoreStatus()> keyWrite)
 {
+#if defined(__EMSCRIPTEN__)
+    AiAssistantPanelService::QueueBrowserFrameAction([page = MakeWeakRef(this), keyWrite = std::move(keyWrite)] {
+        if (auto* live = page.Get())
+            live->CancelCheck();
+        const auto status = keyWrite();
+        if (auto* live = page.Get())
+        {
+            live->ShowKeyWriteResult(status);
+            live->StartCheck({});
+        }
+    });
+#else
     CancelCheck();
     StartCheck(std::move(keyWrite));
     // With no provider no check starts, and nothing runs the write.
     if (!m_Pending)
         m_ApiKeyRow->ShowWriteResult(Platform::SecretStoreStatus::Failed);
+#endif
 }
 
 void AiAssistantSetupPage::StartCheck(std::function<Platform::SecretStoreStatus()> keyWrite)
 {
     if (!m_Built || m_Pending)
         return;
-    // The previous check has ended (PollCheck cleared m_Pending); reap its thread.
+#if !defined(__EMSCRIPTEN__)
     if (m_CheckThread.joinable())
         m_CheckThread.join();
+#endif
 
     std::shared_ptr<IAgentProvider> provider = AgentSessionState::Get().Provider(AiAssistantSettings::Provider());
     if (!provider)
@@ -747,10 +814,22 @@ void AiAssistantSetupPage::StartCheck(std::function<Platform::SecretStoreStatus(
     m_ShownStepCount = 0;
     m_Pending = std::make_shared<PendingCheck>();
     m_Pending->KeyWrite = std::move(keyWrite);
+#if defined(__EMSCRIPTEN__)
+    m_Pending->EndpointKeys = AgentSessionState::Get().EndpointKeys();
+    auto* requests = AiAssistantPanelService::BrowserRequests();
+    if (requests)
+        m_Pending->BrowserRequest = requests->Submit(
+            [pending = m_Pending, provider = std::move(provider)] { RunCheck(pending, provider, {}, 0); });
+    if (m_Pending->BrowserRequest.IsValid())
+        return;
+    m_Pending.reset();
+    ShowStatus(ThrownStatus("The AI Assistant is unavailable."), false);
+#else
     // A thread of its own, never a JobSystem job: the check waits on child processes for up to
     // their time limits. CheckSetup returns once the destructor cancels it.
     m_CheckThread = std::thread(RunCheck, m_Pending, std::move(provider), AiAssistantSettings::NodeExecutable(),
                                 Editor::EditorDebugPort());
+#endif
 }
 
 // An exception that escapes a thread function terminates the process, so whatever the check
@@ -796,13 +875,20 @@ void AiAssistantSetupPage::RunCheck(std::shared_ptr<PendingCheck> pending, std::
         status = ThrownStatus("The check stopped with an unknown error.");
     }
     std::optional<std::vector<LocalServerScan::Server>> localServers;
+#if !defined(__EMSCRIPTEN__)
     if (provider->Id() == OpenAiCompatibleProvider::kId)
         localServers = LocalServerScan::Scan(LocalServerScan::DefaultCandidates(), pending->Cancel);
+#endif
     std::optional<bool> keySaved;
+#if defined(__EMSCRIPTEN__)
+    if (pending->EndpointKeys)
+        keySaved = pending->EndpointKeys->HasSavedKey();
+#else
     if (provider->Id() == ClaudeApiProvider::kId)
         keySaved = AgentSessionState::Get().ApiKeys().HasSavedKey();
     else if (provider->Id() == OpenAiCompatibleProvider::kId)
         keySaved = AgentSessionState::Get().EndpointKeys().HasSavedKey();
+#endif
     std::lock_guard lock(pending->Mutex);
     // A write that threw leaves KeyWrite set: the row must still leave its writing state.
     if (pending->KeyWrite)
@@ -818,10 +904,16 @@ void AiAssistantSetupPage::CancelCheck()
 {
     if (m_Pending)
         m_Pending->Cancel.Cancel();
+#if defined(__EMSCRIPTEN__)
+    if (m_Pending)
+        m_Pending->BrowserRequest.Cancel();
+#endif
+#if !defined(__EMSCRIPTEN__)
     if (m_CheckThread.joinable())
         m_CheckThread.join();
     if (m_Pending && m_Pending->KeyWriteStatus)
         ShowKeyWriteResult(*m_Pending->KeyWriteStatus);
+#endif
     m_Pending.reset();
 }
 
@@ -866,6 +958,14 @@ void AiAssistantSetupPage::PollCheck()
 {
     if (!m_Pending)
         return;
+#if defined(__EMSCRIPTEN__)
+    if (m_Pending->BrowserRequest.HasFailed())
+    {
+        m_Pending.reset();
+        ShowStatus(ThrownStatus("The AI Assistant check could not run."), false);
+        return;
+    }
+#endif
     SetupStatus status;
     bool done = false;
     std::optional<bool> keySaved;

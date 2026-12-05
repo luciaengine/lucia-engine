@@ -4,6 +4,7 @@
 #include "Logger/Logger.h"
 
 #ifndef GE_WASM_SINGLE_THREAD
+#include <emscripten/emscripten.h>
 #include <emscripten/fetch.h>
 #include <emscripten/threading.h>
 #endif
@@ -75,6 +76,22 @@ bool HttpClient::IsAvailable()
 
 namespace
 {
+
+// Emscripten passes request bytes as a view of shared Wasm memory.
+// XMLHttpRequest accepts ordinary upload buffers, so copy the shared view before sending.
+EM_JS(void, InstallSharedRequestBodyCopy, (), {
+    const xhr = XMLHttpRequest.prototype;
+    const installed = Symbol.for("lucia.http.sharedRequestBodyCopy");
+    if (xhr[installed])
+        return;
+    const send = xhr.send;
+    xhr.send = function(body) {
+        if (ArrayBuffer.isView(body) && body.buffer instanceof SharedArrayBuffer)
+            body = new Uint8Array(body.buffer, body.byteOffset, body.byteLength).slice();
+        return send.call(this, body);
+    };
+    xhr[installed] = true;
+});
 
 // getAllResponseHeaders() text: CRLF-separated "name: value" lines, names
 // lowercased by the browser. Same trimming as the desktop backend's
@@ -170,6 +187,7 @@ HttpClient::HttpResponse Perform(const char* method,
 
     if (body && !body->empty())
     {
+        InstallSharedRequestBodyCopy();
         attr.requestData = body->data();
         attr.requestDataSize = body->size();
     }
