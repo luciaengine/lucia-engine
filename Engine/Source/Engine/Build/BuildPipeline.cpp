@@ -2453,7 +2453,7 @@ bool BuildPipeline::WriteGameConfig(const fs::path& stagingDir, const BuildSetti
     cfg.renderLayerNames = Rendering::RenderLayerNames::Load(s.projectRoot);
 
     // The game UI scale policy authored in the project settings.
-    cfg.physicsBackend = LoadProjectPhysicsBackend(s.projectRoot);
+    cfg.physics = LoadProjectPhysicsSettings(s.projectRoot);
     cfg.uiScale = UIScaleProjectSettings::Load(s.projectRoot);
 
     if (!SaveGameConfig(configPath, cfg))

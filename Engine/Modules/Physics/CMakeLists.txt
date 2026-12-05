@@ -27,7 +27,7 @@ target_link_libraries(Physics
         JobSystem
 )
 
-# Jolt via vcpkg (default backend). vcpkg manifest feature: `physics`.
+# Jolt via vcpkg. vcpkg manifest feature: `physics`.
 # Auto-detect availability and gracefully degrade to a stub backend if the
 # user opted out of the `physics` feature in VCPKG_MANIFEST_FEATURES.
 option(GE_PHYSICS_BACKEND_JOLT "Enable Jolt backend for Physics module" ON)

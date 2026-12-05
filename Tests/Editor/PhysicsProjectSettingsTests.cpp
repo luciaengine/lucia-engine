@@ -115,15 +115,18 @@ TEST_F(PhysicsProjectSettingsTest, DropdownListsBuiltSolversAndShowsEngineDefaul
 
 TEST_F(PhysicsProjectSettingsTest, ProjectSolverRoundTripsThroughExportedGameConfig)
 {
+    WriteSettingsFile(kSeedSettingsJson);
     auto settings = Editor::PhysicsProjectSettings::Load(m_WorkspaceRoot);
+    settings.gravity = {1, -3, 5};
+    settings.collisionSteps = 3;
     settings.backend = Physics::PhysicsBackend::Box2D;
     ASSERT_TRUE(Editor::PhysicsProjectSettings::SaveSimulationSettings(m_WorkspaceRoot, settings));
     EXPECT_EQ(Editor::PhysicsProjectSettings::Load(m_WorkspaceRoot).backend, settings.backend);
     GameConfig config;
-    config.physicsBackend = LoadProjectPhysicsBackend(m_WorkspaceRoot);
+    config.physics = LoadProjectPhysicsSettings(m_WorkspaceRoot);
     const auto path = m_WorkspaceRoot / "game.config";
     ASSERT_TRUE(SaveGameConfig(path, config));
-    EXPECT_EQ(LoadGameConfig(path).physicsBackend, settings.backend);
+    EXPECT_EQ(LoadGameConfig(path).physics, settings);
 }
 
 TEST_F(PhysicsProjectSettingsTest, SaveKeepsKeysThePageDoesNotOwn)

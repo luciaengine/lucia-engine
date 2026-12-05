@@ -6,6 +6,7 @@
 #include "PhysicsECS/PhysicsMaterialAsset.h"
 #include "Physics/PhysicsWorld.h"
 
+#include <cmath>
 #include <filesystem>
 #include <mutex>
 #include <optional>
@@ -205,6 +206,23 @@ void ContactSurfaceTable::Reset()
 void ContactSurfaceTable::Install(Physics::PhysicsWorld& world)
 {
     // The table is file-static, so the callback needs no context of its own.
+    world.SetSurfaceMixCallbacks(
+        [](float a, std::uint64_t indexA, float b, std::uint64_t indexB) {
+            if (indexA == kNoMaterial && indexB == kNoMaterial)
+                return std::sqrt(a * b);
+            const auto& left = MaterialAt(static_cast<uint32>(indexA));
+            const auto& right = MaterialAt(static_cast<uint32>(indexB));
+            return Physics::CombineValues(indexA ? left.friction : a, indexB ? right.friction : b,
+                Physics::ResolveCombineMode(left.frictionCombine, right.frictionCombine));
+        },
+        [](float a, std::uint64_t indexA, float b, std::uint64_t indexB) {
+            if (indexA == kNoMaterial && indexB == kNoMaterial)
+                return std::max(a, b);
+            const auto& left = MaterialAt(static_cast<uint32>(indexA));
+            const auto& right = MaterialAt(static_cast<uint32>(indexB));
+            return Physics::CombineValues(indexA ? left.restitution : a, indexB ? right.restitution : b,
+                Physics::ResolveCombineMode(left.restitutionCombine, right.restitutionCombine));
+        });
     world.SetContactModifyCallback(&ContactSurfaceTable::Decide, nullptr);
 }
 

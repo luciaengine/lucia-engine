@@ -2,6 +2,7 @@
 #include "PhysicsECS/PhysicsWorldSettingsHelpers.h"
 #include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "PhysicsECS/PhysicsWorldService.h"
+#include "PhysicsECS/ContactSurfaceTable.h"
 #include "Scene/SceneIOContext.h"
 #include "Scene/SceneSchemaRegistry.h"
 #include "ECS/ECSTemplates.h"
@@ -10,6 +11,127 @@
 namespace GameEngine::Physics
 {
 class BoxPhysicsBackendTests : public testing::TestWithParam<PhysicsBackend> {};
+
+TEST_P(BoxPhysicsBackendTests, UnitBoxAutomaticMassAndCenterOffsetUseAuthoredUnits)
+{
+    PhysicsWorldSettings settings;
+    settings.backend = GetParam();
+    settings.gravity = {};
+    PhysicsWorld world(settings);
+    BodySettings box;
+    box.shape = world.CreateShape(BoxShapeDef{{0.5f, 0.5f, 0.5f}});
+    box.mass = 0;
+    box.centerOfMassOffset = {0.1f, 0, 0};
+    const auto body = world.CreateBody(box);
+    ASSERT_TRUE(world.IsBodyValid(body));
+    EXPECT_NEAR(world.GetCenterOfMassPosition(body).X, 0.1, 0.001);
+    world.AddImpulse(body, {1000, 0, 0});
+    EXPECT_NEAR(world.GetLinearVelocity(body).x, 1, 0.01);
+}
+
+TEST_P(BoxPhysicsBackendTests, AuthoredMinimumRestitutionStopsTheBallOnAnElasticFloor)
+{
+    PhysicsWorldSettings settings;
+    settings.backend = GetParam();
+    PhysicsWorld world(settings);
+    PhysicsECS::ContactSurfaceTable::Install(world);
+    PhysicsMaterial material;
+    material.restitution = 0;
+    material.restitutionCombine = MaterialCombine::Minimum;
+    BodySettings floor;
+    floor.motionType = MotionType::Static;
+    floor.restitution = 1;
+    floor.layer = Layers::Static;
+    floor.shape = world.CreateShape(PlaneShapeDef{});
+    ASSERT_TRUE(world.IsBodyValid(world.CreateBody(floor)));
+    BodySettings sphere;
+    sphere.shape = world.CreateShape(SphereShapeDef{0.5f});
+    sphere.materialIndex = PhysicsECS::ContactSurfaceTable::AddMaterial(material);
+    sphere.position = {0, 3, 0};
+    sphere.restitution = 0;
+    const auto body = world.CreateBody(sphere);
+    ASSERT_TRUE(world.IsBodyValid(body));
+    bool landed = false;
+    double peakAfterLanding = 0;
+    for (int step = 0; step < 180; ++step)
+    {
+        world.Step(1.f / 60, 1);
+        const auto height = world.GetBodyTransform(body).position.Y;
+        landed |= height < 0.55;
+        if (landed)
+            peakAfterLanding = std::max(peakAfterLanding, height);
+    }
+    EXPECT_TRUE(landed);
+    EXPECT_LT(peakAfterLanding, 0.58);
+}
+
+TEST_P(BoxPhysicsBackendTests, GravityScaleMassAndImpulseUseWorldUnits)
+{
+    PhysicsWorldSettings settings;
+    settings.backend = GetParam();
+    settings.gravity = {0, -4, 0};
+    PhysicsWorld world(settings);
+    BodySettings sphere;
+    sphere.mass = 2;
+    sphere.gravityScale = 0.5f;
+    sphere.linearDamping = 0;
+    sphere.shape = world.CreateShape(SphereShapeDef{0.5f});
+    const auto body = world.CreateBody(sphere);
+    ASSERT_TRUE(world.IsBodyValid(body));
+    world.AddImpulse(body, {6, 0, 0});
+    for (int step = 0; step < 60; ++step)
+        world.Step(1.f / 60, 1);
+    const auto velocity = world.GetLinearVelocity(body);
+    EXPECT_NEAR(velocity.x, 3, 0.01);
+    EXPECT_NEAR(velocity.y, -2, 0.01);
+    EXPECT_NEAR(world.GetBodyTransform(body).position.X, 3, 0.02);
+}
+
+TEST_P(BoxPhysicsBackendTests, DefaultStepKeepsAFallingSphereWithinFiveMillimetersOfThePlane)
+{
+    PhysicsWorldSettings settings;
+    settings.backend = GetParam();
+    PhysicsWorld world(settings);
+    BodySettings floor;
+    floor.motionType = MotionType::Static;
+    floor.layer = Layers::Static;
+    floor.shape = world.CreateShape(PlaneShapeDef{});
+    ASSERT_TRUE(world.IsBodyValid(world.CreateBody(floor)));
+    BodySettings sphere;
+    sphere.position = {0, 3, 0};
+    sphere.shape = world.CreateShape(SphereShapeDef{0.5f});
+    const auto body = world.CreateBody(sphere);
+    ASSERT_TRUE(world.IsBodyValid(body));
+    for (int step = 0; step < 180; ++step)
+    {
+        world.Step(1.f / 60);
+        ASSERT_GT(world.GetBodyTransform(body).position.Y, 0.495) << "step " << step;
+    }
+    EXPECT_NEAR(world.GetBodyTransform(body).position.Y, 0.5, 0.002);
+}
+
+TEST_P(BoxPhysicsBackendTests, SphereStartsAndStaysOnDefaultGroundPlane)
+{
+    PhysicsWorldSettings settings;
+    settings.backend = GetParam();
+    PhysicsWorld world(settings);
+    BodySettings floor;
+    floor.motionType = MotionType::Static;
+    floor.layer = Layers::Static;
+    floor.shape = world.CreateShape(PlaneShapeDef{}, {6000, 1, 6000});
+    ASSERT_TRUE(world.IsBodyValid(world.CreateBody(floor)));
+    BodySettings sphere;
+    sphere.shape = world.CreateShape(SphereShapeDef{0.5f});
+    sphere.position = {-1.25, 0.5, 0};
+    sphere.layer = Layers::Dynamic;
+    const auto body = world.CreateBody(sphere);
+    ASSERT_TRUE(world.IsBodyValid(body));
+    for (int step = 0; step < 180; ++step)
+    {
+        world.Step(1.f / 60, 1);
+        ASSERT_NEAR(world.GetBodyTransform(body).position.Y, 0.5, 0.003) << "step " << step;
+    }
+}
 
 TEST_P(BoxPhysicsBackendTests, DynamicSphereLandsOnStaticBoxAndCanBeQueried)
 {
@@ -134,6 +256,35 @@ TEST_P(BoxPhysicsBackendTests, OutOfPlaneImpulseFollowsSelectedDimension)
         EXPECT_DOUBLE_EQ(world.GetBodyTransform(handle).position.Z, 7);
     else
         EXPECT_GT(world.GetBodyTransform(handle).position.Z, 7);
+}
+
+TEST(BoxPhysicsScene, ChangingSolverKeepsProjectGravityAndSceneStepOverride)
+{
+    Scene::RegisterBuiltInSceneSchemas();
+    auto* schema = Scene::SceneSchemaRegistry::Find("PhysicsWorldSettingsComponent");
+    ASSERT_NE(schema, nullptr);
+    ECS::World scene;
+    const auto entity = scene.CreateEntity();
+    std::string error;
+    ASSERT_TRUE(schema->ApplyProperty(scene, entity, {}, "fixedtimestep", "0.025", &error));
+    ASSERT_TRUE(schema->ApplyProperty(scene, entity, {}, "backend", "Box2D", &error));
+    PhysicsWorldSettings project;
+    project.gravity = {0, -3, 0};
+    project.collisionSteps = 3;
+    PhysicsECS::PhysicsWorldBootstrapSystem::SetProjectSettings(project);
+    PhysicsECS::PhysicsWorldBootstrapSystem bootstrap;
+    PhysicsECS::PhysicsWorldService::Shutdown();
+    bootstrap.Update(scene, 0);
+    const auto settings = PhysicsECS::PhysicsWorldService::GetSettings();
+    PhysicsECS::PhysicsWorldService::Shutdown();
+    PhysicsECS::PhysicsWorldBootstrapSystem::SetProjectSettings({});
+    EXPECT_FLOAT_EQ(settings.gravity.y, -3);
+    EXPECT_FLOAT_EQ(settings.fixedTimeStep, 0.025f);
+    EXPECT_EQ(settings.collisionSteps, 3);
+    EXPECT_EQ(settings.backend, PhysicsBackend::Box2D);
+    std::vector<std::string> lines;
+    schema->Serialize(scene, entity, {}, lines);
+    EXPECT_EQ(lines.size(), 2u);
 }
 
 TEST(BoxPhysicsScene, AuthoredBackendSurvivesProjectDefaultsAndBootstraps)

@@ -120,6 +120,7 @@ static std::unique_ptr<IPhysicsBackend> CreateBackend(PhysicsBackend backend)
 } // namespace
 
 PhysicsWorld::PhysicsWorld(const PhysicsWorldSettings& settings)
+    : m_DefaultCollisionSteps(std::max(1, settings.collisionSteps))
 {
     const auto backend = ResolvePhysicsBackend(settings.backend);
     m_Backend = CreateBackend(backend);
@@ -391,6 +392,12 @@ bool PhysicsWorld::BoxOverlap(const BoxOverlapQuery& query, std::vector<OverlapR
         return false;
     }
     return m_Backend->BoxOverlap(query, outResults, maxResults);
+}
+
+void PhysicsWorld::SetSurfaceMixCallbacks(SurfaceMixCallback friction, SurfaceMixCallback restitution)
+{
+    if (m_Backend)
+        m_Backend->SetSurfaceMixCallbacks(friction, restitution);
 }
 
 void PhysicsWorld::SetContactModifyCallback(ContactModifyCallback callback, void* context)

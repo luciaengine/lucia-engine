@@ -178,6 +178,10 @@ public:
         body->sensor = settings.isSensor;
         body->dynamic = settings.motionType == MotionType::Dynamic;
         auto shape = Native::DefaultShapeDef();
+        // Jolt's automatic mass uses 1000 kg/m³. The planar solver assumes one meter of depth.
+        constexpr float kDefaultDensity = 1000.f;
+        if (body->dynamic && settings.mass <= 0)
+            shape.density = kDefaultDensity;
         Native::Material(shape, settings);
         shape.enablePreSolveEvents = m_Modify != nullptr;
         shape.isSensor = settings.isSensor;
@@ -435,6 +439,11 @@ public:
             if (m_Contact) m_Contact(contact);
         for (const auto& trigger : triggers)
             if (m_Trigger) m_Trigger(trigger);
+    }
+    void SetSurfaceMixCallbacks(SurfaceMixCallback friction, SurfaceMixCallback restitution) override
+    {
+        Native::SetFrictionMix(m_World, friction);
+        Native::SetRestitutionMix(m_World, restitution);
     }
     void SetContactModifyCallback(ContactModifyCallback callback, void* context) override
     {

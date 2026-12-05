@@ -87,17 +87,24 @@ struct Box3D
     {
         return !AABB::Intersection(a, b).IsEmpty();
     }
+    static constexpr auto SetFrictionMix = b3World_SetFrictionCallback;
+    static constexpr auto SetRestitutionMix = b3World_SetRestitutionCallback;
     static void Material(b3ShapeDef& def, const BodySettings& settings)
     {
+        def.baseMaterial.userMaterialId = settings.materialIndex;
         def.baseMaterial.friction = std::max(0.f, settings.friction);
-        def.baseMaterial.restitution = std::max(0.f, settings.restitution);
+        def.baseMaterial.restitution = std::clamp(settings.restitution, 0.f, 1.f);
     }
     static void SetMass(BodyId id, const BodySettings& settings)
     {
         auto mass = b3Body_GetMassData(id);
-        if (!(mass.mass > 0 && settings.mass > 0)) return;
-        mass.inertia = b3MulSM(settings.mass / mass.mass, mass.inertia);
-        mass.mass = settings.mass;
+        if (!(mass.mass > 0))
+            return;
+        if (settings.mass > 0)
+        {
+            mass.inertia = b3MulSM(settings.mass / mass.mass, mass.inertia);
+            mass.mass = settings.mass;
+        }
         mass.center = b3Add(mass.center, Vector(settings.centerOfMassOffset));
         b3Body_SetMassData(id, mass);
     }

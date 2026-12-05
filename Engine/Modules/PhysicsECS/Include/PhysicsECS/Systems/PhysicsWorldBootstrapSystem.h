@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ECS/Systems.h"
+#include "Physics/PhysicsTypes.h"
 
 namespace GameEngine::PhysicsECS
 {
@@ -10,6 +11,8 @@ class PhysicsWorldBootstrapSystem : public ECS::ISystem
 {
 public:
     const char* GetName() const override { return "PhysicsWorldBootstrap"; }
+    static void SetProjectSettings(const Physics::PhysicsWorldSettings& settings);
+    static Physics::PhysicsWorldSettings GetProjectSettings();
     /// Replaces the active solver after a single-scene load released the outgoing bodies.
     static void OnSceneReplaced(ECS::World& world);
     void Update(ECS::World& world, float32 deltaTime) override;

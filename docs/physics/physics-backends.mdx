@@ -18,6 +18,12 @@ PhysicsWorldSettingsComponent.backend = Box2D
 
 Box2D preserves a body's authored Z depth for rendering. Bodies at different Z depths can collide. Linear forces and gravity use their XY components, and torque uses its Z component. For ground, use a plane whose normal has an XY component. Both Box backends support rigid-body motion, contact and sensor events, ray casts, and box overlap queries.
 
-Use Jolt for scenes that require a character motor, terrain heightfields, triangle meshes, authored convex hulls, or custom per-contact friction and restitution. The Box backends use their native material mixing and support contact rejection. Their standard builds use single-precision simulation coordinates.
+Use Jolt for scenes that require a character motor, terrain heightfields, triangle meshes, or authored convex hulls. All three solvers apply the authored physics material friction and restitution combine modes. The Box backends support contact rejection. Arbitrary per-contact coefficient overrides from a custom pre-solve callback require Jolt. The standard Box builds use single-precision simulation coordinates.
 
 The solver takes effect when the physics world starts or a replacement scene loads. Additive content joins the active world's solver.
+
+Changing the project solver carries over gravity, fixed timestep, maximum substeps, collision steps, and the layer collision matrix. New projects use four collision steps per fixed tick. An existing explicit value takes precedence. More steps reduce penetration on impact and increase physics time. Bodies keep their authored mass, center of mass, initial velocity, damping, gravity scale, surface material, trigger, sleep, and continuous-collision settings. Box2D projects motion onto XY. Resting contact depth, bounce height and stack settling can differ because each solver integrates motion and resolves contacts differently.
+
+With automatic mass, Box3D and Jolt use 1,000 kg/m³. Box2D uses 1,000 kg/m², equivalent to one meter of depth. Set an explicit mass to keep the same response to an in-plane impulse across different shape projections.
+
+Jolt uses the body, body-pair, contact-constraint, temporary-memory and worker-count settings to size its simulation. Box2D and Box3D manage their own solver storage and use one worker in Lucia. These Jolt settings stay in the project when switching backends.

@@ -1,3 +1,4 @@
+#include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "EditorApplication/EditorApplication.h"
 #include "Editor/BuildExporters/MobileBuildExporter.h"
 #include "Editor/BuildExporters/SteamDeckBuildExporter.h"
@@ -1233,7 +1234,7 @@ static void EnsureWorldHasPhysicsSettingsFromProject(GameEngine::ECS::World& wor
 {
     using namespace GameEngine;
     const Physics::PhysicsWorldSettings s = Editor::PhysicsProjectSettings::Load(workspaceRoot);
-    Physics::SetProjectPhysicsBackend(s.backend);
+    PhysicsECS::PhysicsWorldBootstrapSystem::SetProjectSettings(s);
     (void)PhysicsECS::UpsertPhysicsWorldSettingsComponent(world, s, /*createIfMissing=*/true);
 }
 

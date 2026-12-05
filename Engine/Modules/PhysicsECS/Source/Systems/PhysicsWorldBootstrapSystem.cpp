@@ -8,13 +8,18 @@
 #include "ECS/Query.h"
 #include "Logger/Logger.h"
 
+#include <mutex>
+
 namespace GameEngine::PhysicsECS
 {
 namespace
 {
+std::mutex s_ProjectMutex;
+Physics::PhysicsWorldSettings s_ProjectSettings;
+
 Physics::PhysicsWorldSettings ReadWorldSettings(ECS::World& world)
 {
-    Physics::PhysicsWorldSettings settings{};
+    auto settings = PhysicsWorldBootstrapSystem::GetProjectSettings();
     bool foundSettings = false;
     int settingsCount = 0;
 
@@ -24,7 +29,9 @@ Physics::PhysicsWorldSettings ReadWorldSettings(ECS::World& world)
             ++settingsCount;
             if (!foundSettings)
             {
-                settings = c.settings;
+                auto effective = c;
+                effective.ApplyProjectDefaults(settings);
+                settings = effective.settings;
                 foundSettings = true;
             }
         });
@@ -47,12 +54,28 @@ void ApplyClockSettings(ECS::World& world, const Physics::PhysicsWorldSettings& 
 }
 }
 
+void PhysicsWorldBootstrapSystem::SetProjectSettings(const Physics::PhysicsWorldSettings& settings)
+{
+    std::lock_guard lock(s_ProjectMutex);
+    s_ProjectSettings = settings;
+    Physics::SetProjectPhysicsBackend(settings.backend);
+}
+
+Physics::PhysicsWorldSettings PhysicsWorldBootstrapSystem::GetProjectSettings()
+{
+    std::lock_guard lock(s_ProjectMutex);
+    auto settings = s_ProjectSettings;
+    settings.backend = Physics::PhysicsBackend::ProjectDefault;
+    return settings;
+}
+
 void PhysicsWorldBootstrapSystem::OnSceneReplaced(ECS::World& world)
 {
     if (!PhysicsWorldService::IsInitialized())
         return;
-    const auto settings = ReadWorldSettings(world);
-    if (Physics::ResolvePhysicsBackend(settings.backend) == PhysicsWorldService::GetSettings().backend)
+    auto settings = ReadWorldSettings(world);
+    settings.backend = Physics::ResolvePhysicsBackend(settings.backend);
+    if (settings == PhysicsWorldService::GetSettings())
         return;
     PhysicsWorldService::Shutdown();
     PhysicsWorldService::Initialize(settings);

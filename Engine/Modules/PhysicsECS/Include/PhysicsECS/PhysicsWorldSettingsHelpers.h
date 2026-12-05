@@ -17,7 +17,7 @@ struct PhysicsWorldSettingsUpsertResult
 // Ensures the world has exactly-one-authoritative settings component (singleton-style).
 //
 // Behavior:
-// - If a component exists, applies the project defaults to it and keeps its scene-authored backend.
+// - If a component exists, updates inherited fields and keeps scene-authored overrides.
 // - If none exist: creates an entity and adds the component (when createIfMissing=true).
 //
 // Note: if multiple exist, this does not delete extras (we just pick the first).

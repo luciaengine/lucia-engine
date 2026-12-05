@@ -326,7 +326,8 @@ void WireSettingsFloatLabelDrag(EditorContext* context,
                                 float minValue,
                                 float maxValue,
                                 std::function<float(float)> normalize,
-                                std::function<void(float)> applyValue)
+                                std::function<void(float)> applyValue,
+                                std::optional<std::function<void(float)>> previewValue = std::nullopt)
 {
     if (!label || !field || !applyValue)
         return;
@@ -342,10 +343,11 @@ void WireSettingsFloatLabelDrag(EditorContext* context,
     auto undoName = std::make_shared<std::string>(actionName ? actionName : "Change Setting");
     field->SetValue(*lastCommitted);
 
-    auto preview = [field, normalize, applyValue]() {
+    auto preview = [field, normalize, previewValue = previewValue.value_or(applyValue)]() {
         const float value = normalize(field->GetValue());
         field->SetValue(value);
-        applyValue(value);
+        if (previewValue)
+            previewValue(value);
     };
 
     auto commit = [context, field, undoName, normalize, applyValue, lastCommitted]() {
@@ -388,7 +390,8 @@ void WireSettingsIntLabelDrag(EditorContext* context,
                               int minValue,
                               int maxValue,
                               std::function<int(int)> normalize,
-                              std::function<void(int)> applyValue)
+                              std::function<void(int)> applyValue,
+                              std::optional<std::function<void(int)>> previewValue = std::nullopt)
 {
     if (!label || !field || !applyValue)
         return;
@@ -404,10 +407,11 @@ void WireSettingsIntLabelDrag(EditorContext* context,
     auto undoName = std::make_shared<std::string>(actionName ? actionName : "Change Setting");
     field->SetValue(*lastCommitted);
 
-    auto preview = [field, normalize, applyValue]() {
+    auto preview = [field, normalize, previewValue = previewValue.value_or(applyValue)]() {
         const int value = normalize(field->GetValue());
         field->SetValue(value);
-        applyValue(value);
+        if (previewValue)
+            previewValue(value);
     };
 
     auto commit = [context, field, undoName, normalize, applyValue, lastCommitted]() {
@@ -8507,6 +8511,27 @@ struct SettingsDropdownConfig
     std::function<void(const std::string&)> onValueChanged;
 };
 
+template<class Widget, class Number, class Wire>
+void AddSettingsNumberRow(const Editor::SettingsFieldDescriptor& descriptor, const Number& number,
+                          EditorContext* context, ScrollView* contentBody, Wire wire)
+{
+    auto row = std::make_unique<UIElement>();
+    row->AddClass("settings-row");
+    auto label = std::make_unique<Label>();
+    label->SetText(descriptor.Label);
+    label->AddClass("settings-row-label");
+    label->SetTooltip(descriptor.Tooltip);
+    auto input = std::make_unique<Widget>();
+    input->AddClass("settings-row-value");
+    input->SetValue(number.Get ? number.Get() : number.DefaultValue);
+    const std::string action = "Change " + descriptor.Label;
+    wire(context, label.get(), input.get(), action.c_str(), number.DefaultValue,
+         number.MinValue, number.MaxValue, {}, number.Set, number.Preview);
+    row->AddChild(std::move(label));
+    row->AddChild(std::move(input));
+    contentBody->AddContent(std::move(row));
+}
+
 void CreateSettingsDropdownRow(const SettingsDropdownConfig& config, ScrollView* contentBody)
 {
     auto row = std::make_unique<UIElement>();
@@ -8626,6 +8651,14 @@ void SettingsPanel::CreateRegistrySettingsContent(const Editor::SettingsCategory
             config.onValueChanged = slider->Set;
             config.onValueChanging = slider->Set;
             CreateSettingsSliderRow(config, m_ContentBody);
+        }
+        else if (const auto* number = std::get_if<SettingsFieldDescriptor::NumberField>(&field.Control))
+        {
+            AddSettingsNumberRow<FloatField>(field, *number, m_EditorContext, m_ContentBody, WireSettingsFloatLabelDrag);
+        }
+        else if (const auto* integer = std::get_if<SettingsFieldDescriptor::IntegerField>(&field.Control))
+        {
+            AddSettingsNumberRow<IntField>(field, *integer, m_EditorContext, m_ContentBody, WireSettingsIntLabelDrag);
         }
         else if (const auto* dropdown = std::get_if<SettingsFieldDescriptor::DropdownField>(&field.Control))
         {

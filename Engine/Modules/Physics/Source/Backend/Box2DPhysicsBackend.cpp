@@ -88,17 +88,24 @@ struct Box2D
         return a.min.x <= b.max.x && a.max.x >= b.min.x &&
                a.min.y <= b.max.y && a.max.y >= b.min.y;
     }
+    static constexpr auto SetFrictionMix = b2World_SetFrictionCallback;
+    static constexpr auto SetRestitutionMix = b2World_SetRestitutionCallback;
     static void Material(b2ShapeDef& def, const BodySettings& settings)
     {
+        def.material.userMaterialId = settings.materialIndex;
         def.material.friction = std::max(0.f, settings.friction);
-        def.material.restitution = std::max(0.f, settings.restitution);
+        def.material.restitution = std::clamp(settings.restitution, 0.f, 1.f);
     }
     static void SetMass(BodyId id, const BodySettings& settings)
     {
         auto mass = b2Body_GetMassData(id);
-        if (!(mass.mass > 0 && settings.mass > 0)) return;
-        mass.rotationalInertia *= settings.mass / mass.mass;
-        mass.mass = settings.mass;
+        if (!(mass.mass > 0))
+            return;
+        if (settings.mass > 0)
+        {
+            mass.rotationalInertia *= settings.mass / mass.mass;
+            mass.mass = settings.mass;
+        }
         mass.center = b2Add(mass.center, Vector(settings.centerOfMassOffset));
         b2Body_SetMassData(id, mass);
     }

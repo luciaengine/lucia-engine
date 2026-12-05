@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Physics/PhysicsBackend.h"
+#include "Physics/PhysicsTypes.h"
+#include <nlohmann/json_fwd.hpp>
 
 #include "Engine/Rendering/AntiAliasingProjectSettings.h"
 #include "Engine/Rendering/SortingLayers.h"
@@ -49,7 +50,7 @@ struct GameConfig
     // The Player waits for startup spline recipes before its ready line and screenshot.
     bool waitForSplineRecipes = true;
 
-    Physics::PhysicsBackend physicsBackend = Physics::PhysicsBackend::ProjectDefault;
+    Physics::PhysicsWorldSettings physics;
     LodImportConfig lod;
 
     // Runtime LOD SELECTION, distinct from the import defaults above: which
@@ -96,8 +97,9 @@ bool TryParseWindowMode(std::string_view text, WindowMode& outMode);
 /// Serialize a window mode for game.config and build settings.
 const char* WindowModeToString(WindowMode mode);
 
-/// Read the project solver selected for export.
-Physics::PhysicsBackend LoadProjectPhysicsBackend(const std::filesystem::path& projectRoot);
+/// Parse the shared physics settings block from a project or exported game.
+Physics::PhysicsWorldSettings ReadPhysicsSettings(const nlohmann::json& physics);
+Physics::PhysicsWorldSettings LoadProjectPhysicsSettings(const std::filesystem::path& projectRoot);
 /// Load a GameConfig from a JSON file. Returns default config on parse failure.
 GameConfig LoadGameConfig(const std::filesystem::path& path);
 

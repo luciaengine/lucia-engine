@@ -1,4 +1,5 @@
 #include "Editor/Settings/PhysicsSettingsPage.h"
+#include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 
 #include "Core/Engine.h"
 #include "Editor/Settings/EditorSettingsRegistry.h"
@@ -32,7 +33,7 @@ void SaveBackend(const std::string& value)
         return;
     settings.backend = selected;
     if (PhysicsProjectSettings::SaveSimulationSettings(ProjectRoot(), settings))
-        Physics::SetProjectPhysicsBackend(selected);
+        PhysicsECS::PhysicsWorldBootstrapSystem::SetProjectSettings(settings);
 }
 
 SettingsFieldDescriptor BackendRow()

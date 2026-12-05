@@ -32,7 +32,8 @@ public:
     // ---------------------------------------------------------------------
     // Simulation
     // ---------------------------------------------------------------------
-    void Step(float32 deltaTime, int32 collisionSteps = 1);
+    void Step(float32 deltaTime) { Step(deltaTime, m_DefaultCollisionSteps); }
+    void Step(float32 deltaTime, int32 collisionSteps);
     void OptimizeBroadphase();
 
     // ---------------------------------------------------------------------
@@ -173,6 +174,8 @@ public:
     // through a platform it rests on — the caller must wake the affected body
     // (ActivateBodiesInAABB); nothing else can observe that change.
     void SetContactModifyCallback(ContactModifyCallback callback, void* context);
+    /// Installs material-only mixing for solvers that resolve coefficients separately from pre-solve.
+    void SetSurfaceMixCallbacks(SurfaceMixCallback friction, SurfaceMixCallback restitution);
 
     // Replaces the contact flags snapshotted at body creation. It writes,
     // unsynchronized, the table the callback reads from workers, so the caller
@@ -193,6 +196,7 @@ public:
     uint32 GetContactPairCount() const { return m_LastContactPairCount; }
 
 private:
+    int32 m_DefaultCollisionSteps;
     void UpdateBackendEventCallbacks();
 
     std::unique_ptr<IPhysicsBackend> m_Backend;
