@@ -245,6 +245,7 @@ struct AiAssistantSetupPage::PendingCheck
     std::optional<bool> KeySaved;
 #if defined(__EMSCRIPTEN__)
     std::optional<ApiKeyStore> EndpointKeys;
+    JobSystem::TaskHandle BrowserRequest;
 #endif
     /// The key store write that runs before the check; empty for a check alone. Set before the
     /// thread starts and read only by it.
@@ -780,9 +781,10 @@ void AiAssistantSetupPage::StartCheck(std::function<Platform::SecretStoreStatus(
 #if defined(__EMSCRIPTEN__)
     m_Pending->EndpointKeys = AgentSessionState::Get().EndpointKeys();
     auto* requests = AiAssistantPanelService::BrowserRequests();
-    if (requests && requests->Submit(
-            [pending = m_Pending, provider = std::move(provider)] { RunCheck(pending, provider, {}, 0); })
-            .IsValid())
+    if (requests)
+        m_Pending->BrowserRequest = requests->Submit(
+            [pending = m_Pending, provider = std::move(provider)] { RunCheck(pending, provider, {}, 0); });
+    if (m_Pending->BrowserRequest.IsValid())
         return;
     m_Pending.reset();
     ShowStatus(ThrownStatus("The AI Assistant is unavailable."), false);
@@ -866,6 +868,10 @@ void AiAssistantSetupPage::CancelCheck()
 {
     if (m_Pending)
         m_Pending->Cancel.Cancel();
+#if defined(__EMSCRIPTEN__)
+    if (m_Pending)
+        m_Pending->BrowserRequest.Cancel();
+#endif
 #if !defined(__EMSCRIPTEN__)
     if (m_CheckThread.joinable())
         m_CheckThread.join();
@@ -916,6 +922,14 @@ void AiAssistantSetupPage::PollCheck()
 {
     if (!m_Pending)
         return;
+#if defined(__EMSCRIPTEN__)
+    if (m_Pending->BrowserRequest.HasFailed())
+    {
+        m_Pending.reset();
+        ShowStatus(ThrownStatus("The AI Assistant check could not run."), false);
+        return;
+    }
+#endif
     SetupStatus status;
     bool done = false;
     std::optional<bool> keySaved;
