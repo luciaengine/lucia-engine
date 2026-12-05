@@ -17,6 +17,7 @@ import argparse
 import base64
 import datetime
 import hashlib
+import contextlib
 import json
 import math
 import os
@@ -384,7 +385,13 @@ def command_run(args):
               "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
               "machine": {"gpu": gpu_info(), "cpu": cpu_name(), "cores": os.cpu_count(), "os": platform.platform()},
               "resolution": manifest["resolution"], "run": manifest["run"], "scenes": {}}
-    with tempfile.TemporaryDirectory(prefix="project-", dir=work) as project_directory:
+    # A kept project leaves the generated render graphs and configs inspectable and lets the
+    # Player run against the work folder directly; a later kept run merges into the folder.
+    if args.keep_project:
+        project_context = contextlib.nullcontext(str(work / "project"))
+    else:
+        project_context = tempfile.TemporaryDirectory(prefix="project-", dir=work)
+    with project_context as project_directory:
         project = Path(project_directory)
         prepare(project, work, manifest, scenes, player)
         for name in scenes:
@@ -524,6 +531,8 @@ def main():
     run.add_argument("--configuration", default="Release", help="the build configuration, stored in the result")
     run.add_argument("--max-load", type=float, default=1.5, help="refuse to start above this load average; 0 turns the check off")
     run.add_argument("--timeout", type=float, default=1800, help="seconds per scene before the Player is stopped")
+    run.add_argument("--keep-project", action="store_true",
+                     help="keep the run's project copy at <work>/project instead of deleting it")
     noise = sub.add_parser("noise", help="measure the noise threshold from repeat results of one build")
     noise.add_argument("results", nargs="+")
     noise.add_argument("--out", required=True)

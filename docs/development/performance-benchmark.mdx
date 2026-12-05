@@ -96,7 +96,7 @@ cmake --build build/linux-x64-local --target Player MeshClusterCook
 python3 Tools/Benchmarks/Scenes/benchmark.py run --player build/linux-x64-local/bin/Release/Apps/Player/Player --out results/main.json
 ```
 
-3. Pass `--scenes Forest,City` to run some scenes. Pass `--build-sha <sha>` when the source is not a git checkout.
+3. Pass `--scenes Forest,City` to run some scenes. Pass `--build-sha <sha>` when the source is not a git checkout. Pass `--keep-project` to keep the project copy at `<work>/project`, so the Player can be run against the benchmark scene directly after the run.
 
 The Player needs a display whose size is the manifest's resolution. A session compositor can size the window to the screen, so the runner then marks every scene not valid. On the Steam Machine, start the build container inside a headless gamescope of the manifest's size, and give the container its X display:
 
