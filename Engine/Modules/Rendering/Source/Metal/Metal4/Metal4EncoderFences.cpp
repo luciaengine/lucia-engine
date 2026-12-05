@@ -96,6 +96,10 @@ bool Metal4EncoderFences::Order(const ResourceBarrier& barrier, MTL::Stages dest
 {
     if (m_Recording == nullptr || barrier.type == ResourceBarrier::Memory)
         return false;
+    if (m_DisableFences)
+        // No fence orders a barrier; only a queue barrier covers a write whose
+        // encoder overlap the implicit order of the command buffer does not fix.
+        return !Metal4BarrierSourceWrites(barrier);
     // The first barrier after commands begins the next pass: the phases of the earlier pass end.
     if (m_CommandsSinceBarrier)
     {
