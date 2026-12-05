@@ -1,4 +1,5 @@
 #include "Platform/Window.h"
+#include "Platform/Capabilities.h"
 #include "Platform/Display.h"
 #include "Platform/SystemTheme.h"
 #include "Logger/Logger.h"
@@ -92,6 +93,61 @@ EM_JS(void, GeWebSetGlfwPixelRatio, (double ratio), {
         };
     }
     GLFW.onDevicePixelRatioChange();
+});
+// A browser paste carries the user's clipboard data with the input event.
+EM_JS(void, GeWebInstallPasteHandler, (int primaryModifier), {
+    if (GLFW.gePasteHandlerInstalled)
+        return;
+    GLFW.gePasteHandlerInstalled = true;
+
+    let pasteShortcut;
+    function deliverPaste(text, modifiers) {
+        const deliver = () => {
+            const window = GLFW.active;
+            if (!window?.keyFunc)
+                return;
+            const keyV = 86;
+            const press = 1;
+            globalThis.geEditorPastedText = text;
+            try {
+                getWasmTableEntry(window.keyFunc)(window.id, keyV, keyV, press, modifiers);
+            } finally {
+                delete globalThis.geEditorPastedText;
+            }
+        };
+        if (globalThis.geDispatchWebKitEditorInput)
+            globalThis.geDispatchWebKitEditorInput(deliver);
+        else
+            deliver();
+    }
+
+    globalThis.addEventListener("keydown", event => {
+        if (!GLFW.active?.keyFunc || (!event.ctrlKey && !event.metaKey) || event.altKey ||
+            (event.code !== "KeyV" && event.key?.toLowerCase() !== "v"))
+            return;
+
+        // Leave the default action to the browser. GLFW gets the shortcut with
+        // the clipboard data, or on its own if the browser supplies no text.
+        event.stopImmediatePropagation();
+        const modifiers = (event.shiftKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 8 : 0);
+        const shortcut = {modifiers};
+        pasteShortcut = shortcut;
+        setTimeout(() => {
+            if (pasteShortcut === shortcut) {
+                pasteShortcut = undefined;
+                deliverPaste(undefined, modifiers);
+            }
+        }, 0);
+    }, true);
+
+    globalThis.addEventListener("paste", event => {
+        if (!GLFW.active?.keyFunc || !event.clipboardData?.types.includes("text/plain"))
+            return;
+        event.preventDefault();
+        const modifiers = pasteShortcut?.modifiers ?? primaryModifier;
+        pasteShortcut = undefined;
+        deliverPaste(event.clipboardData.getData("text/plain"), modifiers);
+    }, true);
 });
 // clang-format on
 #endif
@@ -497,6 +553,7 @@ bool Window::Create(const WindowDesc& desc)
     CheckMonitorChanged();
 
 #if defined(__EMSCRIPTEN__)
+    GeWebInstallPasteHandler(PrimaryShortcutModifierIsCommand() ? GLFW_MOD_SUPER : GLFW_MOD_CONTROL);
     // The page's CSS owns the canvas's displayed size where it gives one; the
     // engine owns only the drawing buffer (the CSS size times the pixel ratio).
     // emscripten's GLFW writes the window size into the canvas's style as

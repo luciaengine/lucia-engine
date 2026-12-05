@@ -95,8 +95,10 @@ var getCFunc = ident => {
         patched = linker.configure_webkit_asyncify(sdk)
         handlers = patched.split("const webKitEditorInput = [];", 1)[1]
         handlers = "const webKitEditorInput = [];" + handlers.split("var getCFunc", 1)[0]
-        clipboard = (Path(__file__).resolve().parents[2] /
-                     "Engine/Modules/Platform/Source/Clipboard_Web.cpp").read_text()
+        platform = Path(__file__).resolve().parents[2] / "Engine/Modules/Platform/Source"
+        window = (platform / "Window.cpp").read_text()
+        install = window.split("GeWebInstallPasteHandler, (int primaryModifier), {", 1)[1].split("\n});", 1)[0]
+        clipboard = (platform / "Clipboard_Web.cpp").read_text()
         read = clipboard.split("GeWebClipboardRead, (), {", 1)[1].split("\n});", 1)[0]
         write = clipboard.split("GeWebClipboardWrite, (const char* utf8), {", 1)[1].split("\n});", 1)[0]
         script = """
@@ -106,10 +108,12 @@ const timers = [];
 const listeners = new Map();
 const copyListeners = new Map();
 let copied;
+let permissionApiAccesses = 0;
 let systemCopyAllowed = true;
 Object.defineProperty(globalThis, "navigator", {configurable: true, value: {
     vendor: "Apple Computer, Inc.",
-    get clipboard() { throw new Error("The runtime requested clipboard permissions"); },
+    platform: "MacIntel",
+    get clipboard() { ++permissionApiAccesses; throw new Error("Clipboard permission API used"); },
 }});
 const document = {
     addEventListener: (name, handler) => copyListeners.set(name, handler),
@@ -134,15 +138,21 @@ const GLFW = {
 const _malloc = () => 8;
 globalThis.addEventListener = (name, handler) => listeners.set(name, handler);
 globalThis.setTimeout = handler => timers.push(handler);
-const dynCall_viiiii = (_fn, _window, key, _scan, action, modifiers) =>
+const getWasmTableEntry = _fn => (_window, key, _scan, action, modifiers) =>
     seen.push(["paste", readClipboard(), key, action, modifiers]);
 const UTF8ToString = text => text;
 const stringToNewUTF8 = text => text;
 function makeEvent(key, properties = {}) {
-    return {key, ...properties, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }};
+    return {
+        key, ...properties, defaultPrevented: false, stopped: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopImmediatePropagation() { this.stopped = true; },
+    };
 }
-""" + handlers + "\nfunction readClipboard() {" + read + "}\nfunction writeClipboard(utf8) {" + write + "}\n" + """
+""" + handlers + "\nfunction readClipboard() {" + read + "}\nfunction writeClipboard(utf8) {" + write + "}\n"
+        script += "\nfunction installBrowserPaste(primaryModifier) {" + install + "}\n" + """
 geInstallEditorInput();
+installBrowserPaste(8);
 const down = makeEvent("a");
 Asyncify.state = 1;
 GLFW.onKeydown(down);
@@ -160,8 +170,9 @@ assert.equal(readClipboard(), "Tab copy");
 assert.equal(copyListeners.size, 0);
 
 const key = makeEvent("v", {code: "KeyV", metaKey: true});
-GLFW.onKeydown(key);
+listeners.get("keydown")(key);
 assert.equal(key.defaultPrevented, false);
+assert.equal(key.stopped, true);
 const paste = makeEvent("", {
     clipboardData: {types: ["text/plain"], getData: () => "External paste"},
 });
@@ -171,9 +182,14 @@ timers.shift()();
 assert.deepEqual(seen.slice(2), [["paste", "External paste", 86, 1, 8]]);
 assert.equal(readClipboard(), "Tab copy");
 
-GLFW.onKeydown(makeEvent("v", {code: "KeyV", ctrlKey: true}));
+
+delete globalThis.geDispatchWebKitEditorInput;
+listeners.get("keydown")(makeEvent("v", {code: "KeyV", ctrlKey: true}));
 timers.shift()();
 assert.deepEqual(seen.at(-1), ["paste", "Tab copy", 86, 1, 2]);
+listeners.get("paste")(paste);
+assert.deepEqual(seen.at(-1), ["paste", "External paste", 86, 1, 8]);
+assert.equal(permissionApiAccesses, 0);
 """
         result = subprocess.run(["node"], input=script, text=True, capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
