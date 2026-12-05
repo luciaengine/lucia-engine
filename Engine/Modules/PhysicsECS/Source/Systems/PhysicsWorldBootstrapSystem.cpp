@@ -52,7 +52,7 @@ void PhysicsWorldBootstrapSystem::OnSceneReplaced(ECS::World& world)
     if (!PhysicsWorldService::IsInitialized())
         return;
     const auto settings = ReadWorldSettings(world);
-    if (settings.backend == PhysicsWorldService::GetSettings().backend)
+    if (Physics::ResolvePhysicsBackend(settings.backend) == PhysicsWorldService::GetSettings().backend)
         return;
     PhysicsWorldService::Shutdown();
     PhysicsWorldService::Initialize(settings);

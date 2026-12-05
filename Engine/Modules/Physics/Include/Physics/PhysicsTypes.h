@@ -8,6 +8,7 @@
 
 #include "GenerationalVector/GenerationalHandle.h"
 
+#include "Physics/PhysicsBackend.h"
 #include "Physics/PhysicsMaterial.h"
 
 namespace GameEngine::Physics
@@ -203,12 +204,6 @@ struct BodySettings
     uint32 materialIndex = 0;
 };
 
-enum class PhysicsBackend : uint8
-{
-    Jolt,
-    Box3D,
-    Box2D,
-};
 
 struct PhysicsWorldSettings
 {
@@ -235,7 +230,7 @@ struct PhysicsWorldSettings
     uint32 tempAllocatorBytes = 64u * 1024u * 1024u; // 64 MiB
 
     int32 numThreads = -1; // -1 => auto
-    PhysicsBackend backend = PhysicsBackend::Jolt;
+    PhysicsBackend backend = PhysicsBackend::ProjectDefault;
 };
 
 } // namespace GameEngine::Physics

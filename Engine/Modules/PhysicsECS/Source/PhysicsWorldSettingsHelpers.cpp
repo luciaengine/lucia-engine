@@ -51,7 +51,9 @@ PhysicsWorldSettingsUpsertResult UpsertPhysicsWorldSettingsComponent(
         return r;
 
     r.entity = world.CreateEntity();
-    world.AddComponentImmediate(r.entity, GameEngine::Components::PhysicsWorldSettingsComponent{settings});
+    auto sceneSettings = settings;
+    sceneSettings.backend = Physics::PhysicsBackend::ProjectDefault;
+    world.AddComponentImmediate(r.entity, GameEngine::Components::PhysicsWorldSettingsComponent{sceneSettings});
     // Ensure a stable editor-facing name for the bootstrap physics settings entity.
     {
         using GameEngine::Components::Name;

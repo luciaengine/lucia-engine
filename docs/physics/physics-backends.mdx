@@ -3,7 +3,7 @@ title: Choose a physics backend
 description: Select Jolt, Box3D, or Box2D for a scene and choose compatible colliders.
 ---
 
-Each scene uses one rigid-body solver. Jolt is the default when the scene omits the backend setting. To select a solver, set `backend` on the scene's single `PhysicsWorldSettingsComponent`. For example, an XY platformer can use this entity in its scene file.
+Box3D is the default rigid-body solver in standard builds. Choose **Project Settings → Physics → Physics Backend** to set the solver for the next Play session and exported games. Scenes without an override inherit the project choice. To override it for one scene, set `backend` on the scene's single `PhysicsWorldSettingsComponent`. For example, an XY platformer can use this entity in its scene file.
 
 ```ini title="Use Box2D for a scene"
 [entity id="physics_settings"]

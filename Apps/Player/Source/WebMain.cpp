@@ -93,6 +93,7 @@ int main()
                 dist.EntryScene.c_str());
 
     GameEngine::GameConfig gameConfig = GameEngine::LoadGameConfig(contentRoot / "game.config");
+    GameEngine::Physics::SetProjectPhysicsBackend(gameConfig.physicsBackend);
 
     GameEngine::ApplicationConfig appConfig;
     appConfig.Name = gameConfig.gameName;

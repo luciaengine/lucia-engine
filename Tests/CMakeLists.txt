@@ -1132,6 +1132,7 @@ set_tests_properties(BuildOutputPromotionTests PROPERTIES
 
 # Physics smoke tests (Jolt backend): validates basic gravity + collisions.
 add_executable(PhysicsSmokeTests
+  JoltPhysicsTestEnvironment.cpp
   PhysicsSmokeTests.cpp
 )
 # Modules are OBJECT libs aggregated into Engine.dll; link Engine to resolve
@@ -1169,19 +1170,19 @@ if("GE_PHYSICS_HAS_BOX2D=1" IN_LIST physics_definitions OR "GE_PHYSICS_HAS_BOX3D
 endif()
 
 if(GE_PHYSICS_BACKEND_JOLT)
-  add_executable(PhysicsRayCastTests PhysicsRayCastTests.cpp)
+  add_executable(PhysicsRayCastTests JoltPhysicsTestEnvironment.cpp PhysicsRayCastTests.cpp)
   target_link_libraries(PhysicsRayCastTests PRIVATE Engine GTest::gtest)
   ge_set_output_tests(PhysicsRayCastTests)
   ge_stage_runtime_dependencies(PhysicsRayCastTests)
   add_test(NAME PhysicsRayCastTests COMMAND $<TARGET_FILE:PhysicsRayCastTests>)
   set_tests_properties(PhysicsRayCastTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-  add_executable(PhysicsHeightFieldSeamTests PhysicsHeightFieldSeamTests.cpp)
+  add_executable(PhysicsHeightFieldSeamTests JoltPhysicsTestEnvironment.cpp PhysicsHeightFieldSeamTests.cpp)
   target_link_libraries(PhysicsHeightFieldSeamTests PRIVATE Engine GTest::gtest)
   ge_set_output_tests(PhysicsHeightFieldSeamTests)
   ge_stage_runtime_dependencies(PhysicsHeightFieldSeamTests)
   add_test(NAME PhysicsHeightFieldSeamTests COMMAND $<TARGET_FILE:PhysicsHeightFieldSeamTests>)
   set_tests_properties(PhysicsHeightFieldSeamTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-  add_executable(PhysicsBoxOverlapTests PhysicsBoxOverlapTests.cpp)
+  add_executable(PhysicsBoxOverlapTests JoltPhysicsTestEnvironment.cpp PhysicsBoxOverlapTests.cpp)
   target_link_libraries(PhysicsBoxOverlapTests PRIVATE Engine GTest::gtest)
   ge_set_output_tests(PhysicsBoxOverlapTests)
   ge_stage_runtime_dependencies(PhysicsBoxOverlapTests)
@@ -1190,6 +1191,7 @@ if(GE_PHYSICS_BACKEND_JOLT)
 endif()
 
 add_executable(CharacterControllerTests
+  JoltPhysicsTestEnvironment.cpp
   CharacterControllerTests.cpp
 )
 target_link_libraries(CharacterControllerTests PRIVATE Engine GTest::gtest GTest::gtest_main)

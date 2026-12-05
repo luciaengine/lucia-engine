@@ -535,6 +535,7 @@ int main()
     if (!requestedProject.empty() && std::getenv("GE_EDITOR_STARTUP_SCENE") == nullptr)
     {
         const auto gameConfig = GameEngine::LoadGameConfig(requestedProject / "game.config");
+        GameEngine::Physics::SetProjectPhysicsBackend(gameConfig.physicsBackend);
         if (!gameConfig.startupScene.empty())
             setenv("GE_EDITOR_STARTUP_SCENE", gameConfig.startupScene.c_str(), 0);
     }

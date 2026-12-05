@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Physics/PhysicsBackend.h"
+
 #include "Engine/Rendering/AntiAliasingProjectSettings.h"
 #include "Engine/Rendering/SortingLayers.h"
 #include "Engine/Rendering/RenderLayerNames.h"
@@ -47,6 +49,7 @@ struct GameConfig
     // The Player waits for startup spline recipes before its ready line and screenshot.
     bool waitForSplineRecipes = true;
 
+    Physics::PhysicsBackend physicsBackend = Physics::PhysicsBackend::ProjectDefault;
     LodImportConfig lod;
 
     // Runtime LOD SELECTION, distinct from the import defaults above: which
@@ -93,6 +96,8 @@ bool TryParseWindowMode(std::string_view text, WindowMode& outMode);
 /// Serialize a window mode for game.config and build settings.
 const char* WindowModeToString(WindowMode mode);
 
+/// Read the project solver selected for export.
+Physics::PhysicsBackend LoadProjectPhysicsBackend(const std::filesystem::path& projectRoot);
 /// Load a GameConfig from a JSON file. Returns default config on parse failure.
 GameConfig LoadGameConfig(const std::filesystem::path& path);
 

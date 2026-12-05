@@ -13,6 +13,7 @@
 #include "Editor/Settings/AssetPreviewSettings.h"
 #include "Editor/Settings/InfoCardAppearanceSettings.h"
 #include "Editor/Settings/GameUIScaleSettingsPage.h"
+#include "Editor/Settings/PhysicsSettingsPage.h"
 #include "Editor/Settings/SceneViewExposureSettingsPage.h"
 #include "Editor/Settings/GraphSettingsPage.h"
 #include "Editor/Settings/LodSettingsPage.h"
@@ -469,6 +470,7 @@ void EditorApplication::InitializeAssetsGridAndSmartFolderSettings(SettingsPanel
     Editor::RegisterScriptPackagesSettingsCategory();
     // Game UI Scaling likewise; the game UI hosts read it back from the project.
     Editor::RegisterGameUIScaleSettingsCategory();
+    Editor::RegisterPhysicsSettingsCategory();
     // The Scene View's exposure rows, inline on its Preferences page.
     Editor::RegisterSceneViewExposureSettingsCategory();
     // Experimental renderer switches own theirs, and apply them at startup.

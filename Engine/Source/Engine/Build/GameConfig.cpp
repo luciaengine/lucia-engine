@@ -74,6 +74,25 @@ static Rendering::HdrSwapchainBitDepth ParseHdrSwapchainBitDepth(const json& val
     return Rendering::HdrSwapchainBitDepth::Bit10;
 }
 
+Physics::PhysicsBackend LoadProjectPhysicsBackend(const std::filesystem::path& projectRoot)
+{
+    Physics::PhysicsBackend backend = Physics::PhysicsBackend::ProjectDefault;
+    if (projectRoot.empty())
+        return backend;
+    std::ifstream input(projectRoot / ".Editor" / "ProjectSettings.json");
+    if (!input)
+        return backend;
+    const auto settings = json::parse(input, nullptr, false);
+    const auto physics = settings.find("physics");
+    if (physics != settings.end() && physics->is_object())
+    {
+        const auto token = physics->find("backend");
+        if (token != physics->end() && token->is_string())
+            Physics::TryParsePhysicsBackend(token->get_ref<const std::string&>(), backend);
+    }
+    return backend;
+}
+
 GameConfig LoadGameConfig(const std::filesystem::path& path)
 {
     GameConfig cfg;
@@ -114,6 +133,8 @@ GameConfig LoadGameConfig(const std::filesystem::path& path)
     if (doc.contains("appIcon") && doc["appIcon"].is_string())
         cfg.appIconPath = doc["appIcon"].get<std::string>();
 
+    if (const auto it = doc.find("physicsBackend"); it != doc.end() && it->is_string())
+        Physics::TryParsePhysicsBackend(it->get_ref<const std::string&>(), cfg.physicsBackend);
     if (const auto uiScale = doc.find(UIScaleProjectSettings::kUIScaleKey); uiScale != doc.end())
         cfg.uiScale = UIScaleProjectSettings::ReadFrom(*uiScale);
 
@@ -214,6 +235,8 @@ bool SaveGameConfig(const std::filesystem::path& path, const GameConfig& cfg)
 {
     json doc = json::object();
     doc["gameName"] = cfg.gameName;
+    if (cfg.physicsBackend != Physics::PhysicsBackend::ProjectDefault)
+        doc["physicsBackend"] = Physics::PhysicsBackendName(cfg.physicsBackend);
     UIScaleProjectSettings::WriteTo(cfg.uiScale, doc[UIScaleProjectSettings::kUIScaleKey]);
     doc["startupScene"] = cfg.startupScene;
     doc["renderPipeline"] = cfg.renderPipeline;

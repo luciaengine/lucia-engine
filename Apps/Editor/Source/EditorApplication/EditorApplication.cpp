@@ -1233,6 +1233,7 @@ static void EnsureWorldHasPhysicsSettingsFromProject(GameEngine::ECS::World& wor
 {
     using namespace GameEngine;
     const Physics::PhysicsWorldSettings s = Editor::PhysicsProjectSettings::Load(workspaceRoot);
+    Physics::SetProjectPhysicsBackend(s.backend);
     (void)PhysicsECS::UpsertPhysicsWorldSettingsComponent(world, s, /*createIfMissing=*/true);
 }
 

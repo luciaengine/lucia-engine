@@ -12,6 +12,7 @@ namespace GameEngine::Editor::PhysicsProjectSettings
 namespace
 {
 constexpr const char* kPhysicsKey = "physics";
+constexpr const char* kBackendKey = "backend";
 constexpr const char* kGravityKey = "gravity";
 constexpr const char* kFixedTimeStepKey = "fixedTimeStep";
 constexpr const char* kMaxSubStepsKey = "maxSubSteps";
@@ -71,6 +72,9 @@ Physics::PhysicsWorldSettings Load(const std::filesystem::path& workspaceRoot)
         const nlohmann::json* physics = FindPhysicsObject(store);
         if (physics == nullptr)
             return out;
+
+        if (const auto token = physics->find(kBackendKey); token != physics->end() && token->is_string())
+            Physics::TryParsePhysicsBackend(token->get_ref<const std::string&>(), out.backend);
 
         // Every element is checked before any is read: a partial fill would leave
         // gravity pointing somewhere the file never asked for.
@@ -144,6 +148,10 @@ bool SaveSimulationSettings(const std::filesystem::path& workspaceRoot,
     if (!physics.is_object())
         physics = nlohmann::json::object();
 
+    if (settings.backend != Physics::PhysicsBackend::ProjectDefault)
+        physics[kBackendKey] = Physics::PhysicsBackendName(settings.backend);
+    else
+        physics.erase(kBackendKey);
     physics[kGravityKey] =
         nlohmann::json::array({settings.gravity.x, settings.gravity.y, settings.gravity.z});
     physics[kFixedTimeStepKey] = settings.fixedTimeStep;

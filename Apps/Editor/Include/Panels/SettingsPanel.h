@@ -58,7 +58,6 @@ enum class SettingsCategory : uint64_t {
     Rendering = 108,       // Project rendering settings (pipeline, quality, etc.)
     Tags = 109,            // Project tags (name + color for asset labeling)
     Scene = 117,           // Scene auto-save backup (Project Settings)
-    Physics = 118,         // Physics world settings (gravity, stepping, etc.)
     HDROutput = 120,       // Project HDR output settings and display diagnostics
     AssetImport = 121,      // Project asset import defaults
     // 110 (Build, with its per-platform children) migrated to
@@ -423,7 +422,6 @@ private:
     void CreateGridAndSnappingContent();
     void CreatePerformanceSettingsContent();
     void CreateProjectSettingsContent();
-    void CreatePhysicsSettingsContent();
     void CreateVersionControlContent();
     // Per-provider VCS tabs are dynamic: content comes from
     // EditorVcsProviderRegistry descriptors (BuildSettingsContent).

@@ -170,6 +170,7 @@ PlayerApplication::PlayerApplication(const ApplicationConfig& config, const Game
 #endif
     , m_ScreenshotPath(std::move(screenshotPath))
 {
+    Physics::SetProjectPhysicsBackend(gameConfig.physicsBackend);
     RuntimeHostHooks hooks;
     hooks.OnDeviceFailed = [this] { HandleFatalDeviceLoss(); };
     hooks.OnFrameComposited = [this](RuntimeFrameReadback& readback) { OnFrameComposited(readback); };

@@ -29,16 +29,8 @@ namespace PhysicsProjectSettings
 // only itself -- never the keys read after it.
 Physics::PhysicsWorldSettings Load(const std::filesystem::path& workspaceRoot);
 
-// Read-modify-write of the four keys the Physics settings page can change --
-// gravity, fixedTimeStep, maxSubSteps, collisionSteps. Every other key in the
-// block (the Jolt capacity limits, numThreads, layerCollisionMatrix, and
-// anything a newer build writes that this one has never heard of) is left
-// exactly as stored: this function must never be the reason a key disappears.
-//
-// All four are written unconditionally, so none can go stale -- the page has no
-// affordance for unsetting one, and its reset-to-default writes the default
-// value rather than removing the key.
-//
+// Merges the backend, gravity, and simulation stepping settings into the stored block.
+// Unrelated project settings and newer keys survive edits.
 // Returns false without writing anything if the stored file cannot be read (a
 // truncated or merge-conflicted document): there is nothing to merge into, and
 // writing would replace the whole file. A file that does not exist yet is not

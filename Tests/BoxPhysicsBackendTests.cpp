@@ -160,6 +160,17 @@ TEST(BoxPhysicsScene, AuthoredBackendSurvivesProjectDefaultsAndBootstraps)
     PhysicsECS::PhysicsWorldService::Shutdown();
 }
 
+TEST(BoxPhysicsScene, UnspecifiedSceneInheritsProjectChoiceAndStartsWithBox3D)
+{
+#if GE_PHYSICS_HAS_BOX3D
+    EXPECT_EQ(ResolvePhysicsBackend(PhysicsWorldSettings{}.backend), PhysicsBackend::Box3D);
+#endif
+    SetProjectPhysicsBackend(PhysicsBackend::Jolt);
+    EXPECT_EQ(ResolvePhysicsBackend(PhysicsWorldSettings{}.backend), PhysicsBackend::Jolt);
+    EXPECT_EQ(ResolvePhysicsBackend(PhysicsBackend::Box2D), PhysicsBackend::Box2D);
+    SetProjectPhysicsBackend(PhysicsBackend::ProjectDefault);
+}
+
 constexpr PhysicsBackend kBackends[] = {
 #if GE_PHYSICS_HAS_BOX2D
     PhysicsBackend::Box2D,

@@ -127,7 +127,6 @@ constexpr bool kInspectorBigNumberSpacingDefault = true;
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/Controls/IntField.h"
 #include "Physics/PhysicsTypes.h"
-#include "Editor/Settings/PhysicsProjectSettings.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "UI/Controls/CollapsibleInfoCard.h"
 #include "UI/InfoCard.h"
@@ -1018,7 +1017,6 @@ SettingsTreeDataProvider::SettingsTreeDataProvider()
             static_cast<TreeId>(SettingsCategory::Camera),
             static_cast<TreeId>(SettingsCategory::Animation),
             static_cast<TreeId>(SettingsCategory::Input),
-            static_cast<TreeId>(SettingsCategory::Physics),
             static_cast<TreeId>(SettingsCategory::AssetImport),
             static_cast<TreeId>(SettingsCategory::Rendering),
             static_cast<TreeId>(SettingsCategory::HDROutput),
@@ -1055,7 +1053,6 @@ SettingsTreeDataProvider::SettingsTreeDataProvider()
 
     // Project Settings children (leaf nodes)
     m_Nodes[static_cast<TreeId>(SettingsCategory::AudioSettings)] = {"Audio Settings", {}, false};
-    m_Nodes[static_cast<TreeId>(SettingsCategory::Physics)] = {"Physics", {}, false};
     m_Nodes[static_cast<TreeId>(SettingsCategory::Camera)] = {"Scene View", {}, false};
     m_Nodes[static_cast<TreeId>(SettingsCategory::Animation)] = {"Animation", {}, false};
     m_Nodes[static_cast<TreeId>(SettingsCategory::Input)] = {"Input", {}, false};
@@ -1536,7 +1533,6 @@ void SettingsPanel::CreateTreeView(UIElement* parent)
         if (id == static_cast<TreeId>(SettingsCategory::Camera)) return "camera-row";
         if (id == static_cast<TreeId>(SettingsCategory::Animation)) return "animation-row";
         if (id == static_cast<TreeId>(SettingsCategory::Input)) return "input-row";
-        if (id == static_cast<TreeId>(SettingsCategory::Physics)) return "physics-row";
         if (id == static_cast<TreeId>(SettingsCategory::AssetImport)) return "asset-import-row";
         if (id == static_cast<TreeId>(SettingsCategory::Rendering)) return "rendering-row";
         if (id == static_cast<TreeId>(SettingsCategory::HDROutput)) return "hdr-row";
@@ -3236,7 +3232,6 @@ void SettingsPanel::OnCategorySelected(TreeId id)
         category == SettingsCategory::Camera ||
         category == SettingsCategory::Animation ||
         category == SettingsCategory::Input ||
-        category == SettingsCategory::Physics ||
         category == SettingsCategory::AssetImport ||
         category == SettingsCategory::Rendering ||
         category == SettingsCategory::HDROutput ||
@@ -3433,7 +3428,6 @@ void SettingsPanel::RequestShowCategory(SettingsCategory category)
     {
         if (category == SettingsCategory::AudioSettings || category == SettingsCategory::Camera ||
             category == SettingsCategory::Animation || category == SettingsCategory::Input ||
-            category == SettingsCategory::Physics ||
             category == SettingsCategory::AssetImport ||
             category == SettingsCategory::Rendering || category == SettingsCategory::HDROutput ||
             category == SettingsCategory::Scene ||
@@ -3586,10 +3580,6 @@ void SettingsPanel::ShowCategoryContent(SettingsCategory category)
         case SettingsCategory::Input:
             headerText = "Project Settings - Input";
             CreateInputSettingsContent();
-            break;
-        case SettingsCategory::Physics:
-            headerText = "Project Settings - Physics";
-            CreatePhysicsSettingsContent();
             break;
         case SettingsCategory::AssetImport:
             headerText = "Project Settings - Asset Import";
@@ -7126,131 +7116,6 @@ void SettingsPanel::CreateUIInspectorContent()
         });
         m_ContentBody->AddContent(std::move(section));
     }
-}
-
-void SettingsPanel::CreatePhysicsSettingsContent()
-{
-    if (!m_ContentBody)
-        return;
-
-    const Physics::PhysicsWorldSettings s =
-        Editor::PhysicsProjectSettings::Load(EngineCore::GetInstance().GetWorkspaceRoot());
-
-    // Persists the four keys this page owns, merging them into the stored block.
-    // The new values reach the physics world the next time it is created --
-    // PhysicsWorldBootstrapSystem reads PhysicsWorldSettingsComponent only at
-    // PhysicsWorld construction, so there is no live-apply path to call here.
-    auto save = [](const Physics::PhysicsWorldSettings& settings) {
-        (void)Editor::PhysicsProjectSettings::SaveSimulationSettings(
-            EngineCore::GetInstance().GetWorkspaceRoot(), settings);
-    };
-
-    // Helper: single-row float field
-    auto addFloatRow = [&](const char* labelText, float initialValue,
-                           float defaultValue,
-                           float minValue,
-                           float maxValue,
-                           std::function<void(float)> onCommit) {
-        auto row = std::make_unique<UIElement>();
-        row->AddClass("settings-row");
-        auto label = std::make_unique<Label>();
-        label->SetText(labelText);
-        label->AddClass("settings-row-label");
-        Label* labelPtr = label.get();
-        row->AddChild(std::move(label));
-        auto field = std::make_unique<FloatField>();
-        field->AddClass("settings-row-value");
-        FloatField* fieldPtr = field.get();
-        field->SetValue(initialValue);
-        WireSettingsFloatLabelDrag(
-            m_EditorContext,
-            labelPtr,
-            fieldPtr,
-            (std::string("Change Physics ") + labelText).c_str(),
-            defaultValue,
-            minValue,
-            maxValue,
-            [minValue, maxValue](float value) { return std::clamp(value, minValue, maxValue); },
-            std::move(onCommit));
-        row->AddChild(std::move(field));
-        m_ContentBody->AddContent(std::move(row));
-    };
-
-    // Helper: single-row int field
-    auto addIntRow = [&](const char* labelText, int initialValue,
-                         int defaultValue,
-                         int minValue,
-                         int maxValue,
-                         std::function<void(int)> onCommit) {
-        auto row = std::make_unique<UIElement>();
-        row->AddClass("settings-row");
-        auto label = std::make_unique<Label>();
-        label->SetText(labelText);
-        label->AddClass("settings-row-label");
-        Label* labelPtr = label.get();
-        row->AddChild(std::move(label));
-        auto field = std::make_unique<IntField>();
-        field->AddClass("settings-row-value");
-        IntField* fieldPtr = field.get();
-        field->SetValue(initialValue);
-        WireSettingsIntLabelDrag(
-            m_EditorContext,
-            labelPtr,
-            fieldPtr,
-            (std::string("Change Physics ") + labelText).c_str(),
-            defaultValue,
-            minValue,
-            maxValue,
-            [minValue, maxValue](int value) { return std::clamp(value, minValue, maxValue); },
-            std::move(onCommit));
-        row->AddChild(std::move(field));
-        m_ContentBody->AddContent(std::move(row));
-    };
-
-    // Gravity section
-    {
-        auto header = std::make_unique<Label>();
-        header->SetText("Gravity");
-        header->AddClass("settings-section-header");
-        m_ContentBody->AddContent(std::move(header));
-    }
-
-    auto currentSettings = std::make_shared<Physics::PhysicsWorldSettings>(s);
-    const Physics::PhysicsWorldSettings defaults{};
-
-    addFloatRow("X", s.gravity.x, defaults.gravity.x, -1000.0f, 1000.0f, [currentSettings, save](float v) {
-        currentSettings->gravity.x = v;
-        save(*currentSettings);
-    });
-    addFloatRow("Y", s.gravity.y, defaults.gravity.y, -1000.0f, 1000.0f, [currentSettings, save](float v) {
-        currentSettings->gravity.y = v;
-        save(*currentSettings);
-    });
-    addFloatRow("Z", s.gravity.z, defaults.gravity.z, -1000.0f, 1000.0f, [currentSettings, save](float v) {
-        currentSettings->gravity.z = v;
-        save(*currentSettings);
-    });
-
-    // Simulation section
-    {
-        auto header = std::make_unique<Label>();
-        header->SetText("Simulation");
-        header->AddClass("settings-section-header");
-        m_ContentBody->AddContent(std::move(header));
-    }
-
-    addFloatRow("Fixed Time Step", s.fixedTimeStep, defaults.fixedTimeStep, 0.0001f, 1.0f, [currentSettings, save](float v) {
-        currentSettings->fixedTimeStep = std::max(0.0001f, v);
-        save(*currentSettings);
-    });
-    addIntRow("Max Sub Steps", s.maxSubSteps, defaults.maxSubSteps, 1, 128, [currentSettings, save](int v) {
-        currentSettings->maxSubSteps = std::max(1, v);
-        save(*currentSettings);
-    });
-    addIntRow("Collision Steps", s.collisionSteps, defaults.collisionSteps, 1, 128, [currentSettings, save](int v) {
-        currentSettings->collisionSteps = std::max(1, v);
-        save(*currentSettings);
-    });
 }
 
 void SettingsPanel::CreateAudioSettingsContent()
@@ -12716,11 +12581,6 @@ void SettingsPanel::RegisterSearchableItems()
     // Scene (auto-save backup)
     m_SearchableItems.push_back({"Scene auto-save", "auto save backup scene interval seconds", SettingsCategory::Scene, nullptr});
 
-    // Physics Settings
-    m_SearchableItems.push_back({"Gravity", "physics gravity simulation world", SettingsCategory::Physics, nullptr});
-    m_SearchableItems.push_back({"Fixed Time Step", "physics time step simulation stepping", SettingsCategory::Physics, nullptr});
-    m_SearchableItems.push_back({"Max Sub Steps", "physics substeps simulation", SettingsCategory::Physics, nullptr});
-    m_SearchableItems.push_back({"Collision Steps", "physics collision iterations", SettingsCategory::Physics, nullptr});
 
     // Rendering Settings
     m_SearchableItems.push_back({"Active Render Pipeline", "render pipeline rendergraph passes forward clustered", SettingsCategory::Rendering, nullptr});
@@ -13192,7 +13052,6 @@ void SettingsPanel::ShowSearchResults(const std::string& query)
         case SettingsCategory::Camera: return "Scene View Settings";
         case SettingsCategory::Animation: return "Animation Settings";
         case SettingsCategory::Input: return "Input Settings";
-        case SettingsCategory::Physics: return "Physics Settings";
         case SettingsCategory::AssetImport: return "Asset Import Settings";
         case SettingsCategory::Scene: return "Scene Settings";
         case SettingsCategory::Rendering: return "Rendering Settings";

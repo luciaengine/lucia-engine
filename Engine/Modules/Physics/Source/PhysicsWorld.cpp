@@ -121,11 +121,11 @@ static std::unique_ptr<IPhysicsBackend> CreateBackend(PhysicsBackend backend)
 
 PhysicsWorld::PhysicsWorld(const PhysicsWorldSettings& settings)
 {
-    m_Backend = CreateBackend(settings.backend);
+    const auto backend = ResolvePhysicsBackend(settings.backend);
+    m_Backend = CreateBackend(backend);
     if (!m_Backend || !m_Backend->Initialize(settings))
     {
-        const char* name = settings.backend == PhysicsBackend::Box2D ? "Box2D" :
-                           settings.backend == PhysicsBackend::Box3D ? "Box3D" : "Jolt";
+        const char* name = PhysicsBackendName(backend);
         Logger::Log::Error("[Physics] {} could not initialize. Check its build option and physics dependencies.", name);
         m_Backend = std::make_unique<NullPhysicsBackend>();
         (void)m_Backend->Initialize(settings);

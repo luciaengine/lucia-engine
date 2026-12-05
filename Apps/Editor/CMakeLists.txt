@@ -69,6 +69,7 @@ set(EDITOR_SOURCES
     Source/Editor/Settings/ControlAppearanceSettings.cpp
     Source/Editor/Settings/AudioEnabledSettings.cpp
     Source/Editor/Settings/LodProjectSettingsWriter.cpp
+    Source/Editor/Settings/PhysicsSettingsPage.cpp
     Source/Editor/Settings/GameUIScaleSettingsPage.cpp
     Source/Editor/Settings/SceneViewExposureSettingsPage.cpp
     Source/Editor/Settings/GraphSettingsPage.cpp

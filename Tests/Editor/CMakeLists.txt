@@ -655,6 +655,7 @@ set(EDITOR_TEST_SOURCES
 	# Sole owner of the project settings "physics" block; stateless free
 	# functions over SettingsStore, same compile-the-source pattern.
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/PhysicsProjectSettings.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/PhysicsSettingsPage.cpp
 	# Session-provenance derivation for EditorSessionDescriptorTests — same
 	# stateless free-function pattern; it takes the exe directory as a parameter
 	# so tests can point it at synthetic trees.

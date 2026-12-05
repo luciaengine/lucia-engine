@@ -1156,9 +1156,8 @@ void PhysicsWorldSettingsSchema::Serialize(const ECS::World& world, ECS::EntityH
         return;
 
     const auto& s = c->settings;
-    if (s.backend != Physics::PhysicsBackend::Jolt)
-        outLines.emplace_back(s.backend == Physics::PhysicsBackend::Box3D
-            ? "PhysicsWorldSettingsComponent.backend = Box3D" : "PhysicsWorldSettingsComponent.backend = Box2D");
+    if (s.backend != Physics::PhysicsBackend::ProjectDefault)
+        outLines.emplace_back(std::string("PhysicsWorldSettingsComponent.backend = ") + Physics::PhysicsBackendName(s.backend));
     outLines.push_back(std::string("PhysicsWorldSettingsComponent.gravity = ") + FormatFloat3(s.gravity.x, s.gravity.y, s.gravity.z));
     outLines.push_back(std::string("PhysicsWorldSettingsComponent.fixedTimeStep = ") + FormatFloat(s.fixedTimeStep));
     outLines.push_back(std::string("PhysicsWorldSettingsComponent.maxSubSteps = ") + std::to_string(s.maxSubSteps));
@@ -1183,13 +1182,7 @@ bool PhysicsWorldSettingsSchema::ApplyProperty(ECS::World& world,
 
     if (property == "backend")
     {
-        if (value == "Box2D")
-            c.settings.backend = Physics::PhysicsBackend::Box2D;
-        else if (value == "Box3D")
-            c.settings.backend = Physics::PhysicsBackend::Box3D;
-        else if (value == "Jolt")
-            c.settings.backend = Physics::PhysicsBackend::Jolt;
-        else
+        if (!Physics::TryParsePhysicsBackend(value, c.settings.backend))
         {
             if (outError)
                 *outError = "PhysicsWorldSettingsComponent.backend must be Jolt, Box3D or Box2D";
