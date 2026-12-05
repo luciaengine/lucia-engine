@@ -1,0 +1,23 @@
+---
+title: Choose a physics backend
+description: Select Jolt, Box3D, or Box2D for a scene and choose compatible colliders.
+---
+
+Each scene uses one rigid-body solver. Jolt is the default when the scene omits the backend setting. To select a solver, set `backend` on the scene's single `PhysicsWorldSettingsComponent`. For example, an XY platformer can use this entity in its scene file.
+
+```ini title="Use Box2D for a scene"
+[entity id="physics_settings"]
+PhysicsWorldSettingsComponent.backend = Box2D
+```
+
+| Scene value | Simulation | Collider support |
+|---|---|---|
+| `Jolt` | 3D | All Lucia collider types and character controllers |
+| `Box3D` | 3D | Boxes, spheres, capsules, bounded planes, and compounds of these shapes |
+| `Box2D` | XY with rotation about Z | Rectangles, circles, capsules, bounded ground surfaces, and compounds of these shapes |
+
+Box2D preserves a body's authored Z depth for rendering. Bodies at different Z depths can collide. Linear forces and gravity use their XY components, and torque uses its Z component. For ground, use a plane whose normal has an XY component. Both Box backends support rigid-body motion, contact and sensor events, ray casts, and box overlap queries.
+
+Use Jolt for scenes that require a character motor, terrain heightfields, triangle meshes, authored convex hulls, or custom per-contact friction and restitution. The Box backends use their native material mixing and support contact rejection. Their standard builds use single-precision simulation coordinates.
+
+The solver takes effect when the physics world starts or a replacement scene loads. Additive content joins the active world's solver.

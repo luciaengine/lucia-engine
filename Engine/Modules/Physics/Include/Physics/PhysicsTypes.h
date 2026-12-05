@@ -203,6 +203,13 @@ struct BodySettings
     uint32 materialIndex = 0;
 };
 
+enum class PhysicsBackend : uint8
+{
+    Jolt,
+    Box3D,
+    Box2D,
+};
+
 struct PhysicsWorldSettings
 {
     Vector3 gravity{0.0f, -9.81f, 0.0f};
@@ -228,6 +235,7 @@ struct PhysicsWorldSettings
     uint32 tempAllocatorBytes = 64u * 1024u * 1024u; // 64 MiB
 
     int32 numThreads = -1; // -1 => auto
+    PhysicsBackend backend = PhysicsBackend::Jolt;
 };
 
 } // namespace GameEngine::Physics

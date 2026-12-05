@@ -1,5 +1,6 @@
 #include "Engine/Loading/SceneLoader.h"
 
+#include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "Assets/AssetManager.h"
 #include "Components/Rendering/Camera.h"
 #include "Core/Engine.h"
@@ -316,7 +317,10 @@ void SceneLoader::Instantiate()
     }
     // The clear destroyed the recorded cameras. OnInstantiated sees the new scene's cameras paused.
     if (!additive)
+    {
+        PhysicsECS::PhysicsWorldBootstrapSystem::OnSceneReplaced(*world);
         m_PausedCameras.clear();
+    }
     if (state.Request.PauseWorldDrawing)
         PauseWorldDrawing();
 

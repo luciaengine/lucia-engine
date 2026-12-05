@@ -39,7 +39,9 @@ PhysicsWorldSettingsUpsertResult UpsertPhysicsWorldSettingsComponent(
         {
             // Always update; this is called during initialization paths where caller intends
             // these settings to become authoritative defaults (unless overridden elsewhere).
+            const auto sceneBackend = c->settings.backend;
             c->settings = settings;
+            c->settings.backend = sceneBackend;
             r.updated = true;
         }
         return r;

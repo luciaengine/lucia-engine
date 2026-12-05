@@ -10,6 +10,8 @@ class PhysicsWorldBootstrapSystem : public ECS::ISystem
 {
 public:
     const char* GetName() const override { return "PhysicsWorldBootstrap"; }
+    /// Replaces the active solver after a single-scene load released the outgoing bodies.
+    static void OnSceneReplaced(ECS::World& world);
     void Update(ECS::World& world, float32 deltaTime) override;
 };
 } // namespace GameEngine::PhysicsECS

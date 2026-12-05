@@ -1158,6 +1158,16 @@ set_tests_properties(PhysicsSmokeTests PROPERTIES
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )
 
+get_target_property(physics_definitions Physics COMPILE_DEFINITIONS)
+if("GE_PHYSICS_HAS_BOX2D=1" IN_LIST physics_definitions OR "GE_PHYSICS_HAS_BOX3D=1" IN_LIST physics_definitions)
+  add_executable(BoxPhysicsBackendTests BoxPhysicsBackendTests.cpp)
+  target_link_libraries(BoxPhysicsBackendTests PRIVATE Engine GTest::gtest_main)
+  target_compile_definitions(BoxPhysicsBackendTests PRIVATE ${physics_definitions})
+  ge_set_output_tests(BoxPhysicsBackendTests)
+  ge_stage_runtime_dependencies(BoxPhysicsBackendTests)
+  add_test(NAME BoxPhysicsBackendTests COMMAND $<TARGET_FILE:BoxPhysicsBackendTests>)
+endif()
+
 if(GE_PHYSICS_BACKEND_JOLT)
   add_executable(PhysicsRayCastTests PhysicsRayCastTests.cpp)
   target_link_libraries(PhysicsRayCastTests PRIVATE Engine GTest::gtest)
