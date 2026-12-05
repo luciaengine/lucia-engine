@@ -329,9 +329,7 @@ bool CBTResources::Initialize(IDevice& device, const CBTKernelSet& kernelSet, ui
     m_TextureRing = CBTTextureRingFor(kernelSet.IsNarrowHeap());
     if (kernelSet.UsesPerKernelLayouts())
     {
-        // One set per kernel, each matching that kernel's filtered layout: the shared
-        // layout exceeds the device's per-stage storage-buffer budget, and a set must
-        // match its pipeline's layout exactly.
+        // Each WGSL kernel's descriptor set matches its declared bindings.
         m_KernelSets.resize(kCBTKernelCount);
         m_KernelSetBindings.resize(kCBTKernelCount);
     }
@@ -651,14 +649,6 @@ void CBTResources::UploadSurfaceParams(uint32_t frameCounter, const CBTSurfacePa
     m_Device->UnmapBuffer(m_SurfaceParams);
 }
 
-// Rewrite one ring element of a terrain-source binding in every set that binds it.
-// On the web build each kernel binds its OWN set (bind groups must match the
-// kernel's exact layout), so a runtime rebind must fan out — writing only
-// m_DescriptorSet updates a set no web kernel binds, and VertexEval keeps
-// sampling whatever the set held at creation (the flat default: terrain uploads
-// land in the texture yet the terrain renders flat, with no validation error).
-// The backend drops writes to bindings a set's layout does not declare, so the
-// fan-out is safe for kernels without the binding.
 bool CBTResources::WaitForSourceReaders()
 {
     return !m_SourceReadersSubmitted || WaitForGraphicsReaders();
@@ -713,10 +703,12 @@ bool CBTResources::UpdateTerrainSourceBinding(uint32_t binding, Rendering::Textu
                                                     m_HeightSampler, slot);
         return true;
     }
-    for (const auto& set : m_KernelSets)
+    for (size_t kernel = 0; kernel < m_KernelSets.size(); ++kernel)
     {
-        if (set.IsValid())
-            m_Device->UpdateCombinedImageSamplerBinding(set, binding, texture, m_HeightSampler, slot);
+        const auto& bindings = m_KernelSetBindings[kernel];
+        if (std::find(bindings.begin(), bindings.end(), binding) != bindings.end())
+            m_Device->UpdateCombinedImageSamplerBinding(m_KernelSets[kernel], binding, texture,
+                                                        m_HeightSampler, slot);
     }
     return true;
 }
@@ -912,6 +904,11 @@ void CBTResources::Shutdown()
         if (m_DescriptorSet.IsValid())
             m_Device->DestroyDescriptorSet(m_DescriptorSet);
         m_DescriptorSet = {};
+        for (const auto& set : m_KernelSets)
+        {
+            if (set.IsValid())
+                m_Device->DestroyDescriptorSet(set);
+        }
         for (auto& b : m_Buffers)
         {
             if (b.IsValid())
@@ -972,6 +969,8 @@ void CBTResources::Shutdown()
             m_Device->DestroyBuffer(m_Readback);
         m_Readback = {};
     }
+    m_KernelSets.clear();
+    m_KernelSetBindings.clear();
     m_PoolSize = 0;
     m_PersistentBytes = 0;
     m_ReadbackSize = 0;
@@ -987,6 +986,8 @@ void CBTResources::ReprovisionAfterDeviceRebuild()
     // handles. Nulling m_Device additionally makes the Shutdown() that Initialize()
     // runs first a no-op, so the re-bring-up cannot resurrect that path.
     m_DescriptorSet = {};
+    m_KernelSets.clear();
+    m_KernelSetBindings.clear();
     for (auto& b : m_Buffers)
         b = {};
     m_IdentityIndexBuffer = {};

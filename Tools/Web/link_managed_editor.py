@@ -211,8 +211,14 @@ var getCFunc = ident => {""")
                           "      reader.onloadend = e => dispatchWebKitEditorInput(() => {\n        if (reader.readyState != 2)")
     source = replace_once(source, "      };\n      reader.readAsArrayBuffer(file);",
                           "      });\n      reader.readAsArrayBuffer(file);")
-    source = replace_once(source, "      function processEntry(entry) {",
-                          "      function processEntry(entry) {\n        dispatchWebKitEditorInput(() => processDropEntry(entry));\n      }\n      function processDropEntry(entry) {")
+    source = replace_once(source, "          entry.file(f => {",
+                          "          entry.file(f => dispatchWebKitEditorInput(() => {")
+    source = replace_once(source, "            markDone(fp, false);\n          });",
+                          "            markDone(fp, false);\n          }));")
+    source = replace_once(source, "          var rRead = function(dirEntries) {",
+                          "          var rRead = dirEntries => dispatchWebKitEditorInput(() => {")
+    source = replace_once(source, "            reader.readEntries(rRead);\n          };",
+                          "            reader.readEntries(rRead);\n          });")
     # Keep the audio callback out of the suspended editor's WASM stack.
     processor = "\n    device.scriptNode.onaudioprocess = function(e) {\n"
     return replace_once(source, processor, processor + """      if (Asyncify.webKitStack && webKitEditorIsSuspended()) {
