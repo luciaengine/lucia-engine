@@ -2643,11 +2643,9 @@ void MaterialSystem::FlushAsyncMaterialCompiles()
 void MaterialSystem::PrewarmMaterialBaseShader(const MaterialDocument& doc,
                                                const std::filesystem::path& materialAssetPath)
 {
-    if (!m_Device)
-        return;
-
-    auto& engine = GameEngine::EngineCore::GetInstance();
-    if (!engine.IsInitialized())
+    // On owner-thread-only devices the draw path resolves its cooked program
+    // on demand. A speculative worker must not enter that shader path.
+    if (!CanSubmitAsyncBaseCompile())
         return;
 
     // Worker captures buildContext by value below — populate before the snapshot
@@ -3017,11 +3015,9 @@ void MaterialSystem::PrewarmMaterialVariantSet(const Rendering::ShaderVariantKey
                                                Rendering::MaterialKeyword colorPassKeywords,
                                                PrewarmOrigin origin)
 {
-    if (!m_Device)
-        return;
-
-    auto& engine = GameEngine::EngineCore::GetInstance();
-    if (!engine.IsInitialized())
+    // On owner-thread-only devices the draw path resolves its cooked program
+    // on demand. A speculative worker must not enter that shader path.
+    if (!CanSubmitAsyncBaseCompile())
         return;
 
     // Populate the build context before snapshotting it for the worker. Without

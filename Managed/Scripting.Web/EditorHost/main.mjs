@@ -43,14 +43,21 @@ try {
         throw new Error('The native editor failed to start.');
     pageModule.onRuntimeInitialized();
 
+    // WebKit forwards WebGPU commands and bind-group destruction to its GPU process.
+    // Yield to that process between frames so a costly view cannot fill the IPC buffer.
+    const webKitContext = navigator.vendor === 'Apple Computer, Inc.' ? canvas.getContext('webgpu') : null;
     async function frame() {
         try {
             deliverWebKitInput?.();
             const keepRunning = await Module.ccall('GeTickEditor', 'boolean', [], [], { async: true });
             shaders.mountReady();
             await scriptSession.runPending();
-            if (keepRunning)
+            if (keepRunning) {
+                const queue = webKitContext?.getConfiguration?.()?.device.queue;
+                if (queue)
+                    await queue.onSubmittedWorkDone();
                 scheduleFrame();
+            }
         } catch (error) {
             report(error);
         }
