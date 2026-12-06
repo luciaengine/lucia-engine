@@ -70,6 +70,9 @@
 #include "Engine/Build/GameConfig.h"
 #include "Core/Time.h"
 #include "Core/WindowInputRouter.h"
+#if defined(__EMSCRIPTEN__)
+#include "Editor/WebEditorFrame.h"
+#endif
 // A2.4-P0-R: full JobSystem headers to build the RGFrame fork-join primitive
 // (Core/Engine.h only forward-declares WorkStealingThreadPool).
 #include "JobSystem/JobChannel.h"
@@ -2459,6 +2462,9 @@ bool EditorApplication::Initialize()
     { return GetPlaySurface(mainWindow); };
     mainCtxRaw->inputConfig = mainInput;
     WindowInputRouter::BindBasicHandlers(mainCtxRaw->inputConfig);
+#if defined(__EMSCRIPTEN__)
+    Editor::BindWebEditorPointerInput(mainCtxRaw->inputConfig);
+#endif
     mainCtx->window->SetRefreshHandler([this]
     {
 #if defined(__APPLE__)

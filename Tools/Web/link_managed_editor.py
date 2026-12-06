@@ -226,6 +226,21 @@ var getCFunc = ident => {""")
                           "          var rRead = dirEntries => dispatchWebKitEditorInput(() => {")
     source = replace_once(source, "            reader.readEntries(rRead);\n          };",
                           "            reader.readEntries(rRead);\n          });")
+    # Timer nesting adds a delay to each WebKit storage proxy poll. A message
+    # yields to the browser so workers can finish without waiting for a timer.
+    source = replace_once(source, "  let innerFunc = () => new Promise(resolve => setTimeout(resolve, ms));",
+                          """  if (ms === 0 && Asyncify.webKitStack) {
+    return Asyncify.handleAsync(() => new Promise(resolve => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        channel.port2.close();
+        resolve();
+      };
+      channel.port2.postMessage(null);
+    }));
+  }
+  let innerFunc = () => new Promise(resolve => setTimeout(resolve, ms));""")
     # Keep the audio callback out of the suspended editor's WASM stack.
     processor = "\n    device.scriptNode.onaudioprocess = function(e) {\n"
     return replace_once(source, processor, processor + """      if (Asyncify.webKitStack && webKitEditorIsSuspended()) {
