@@ -176,6 +176,8 @@ TEST(AiAssistantSettingsTests, TheLastSessionIsStoredPerConnectionAndProject)
 
     AiAssistantSettings::SetLastSession("claude-session", game, "claude-id");
     AiAssistantSettings::SetLastSession("codex-session", game, "codex-id");
+    EXPECT_EQ(AiAssistantSettings::SessionProviderOnOpen(game, "claude-session"), "codex-session");
+    EXPECT_EQ(AiAssistantSettings::SessionProviderOnOpen(other, "claude-session"), "claude-session");
     EXPECT_EQ(AiAssistantSettings::LastSession("claude-session", game), "claude-id");
     EXPECT_EQ(AiAssistantSettings::LastSession("codex-session", game), "codex-id");
     EXPECT_EQ(AiAssistantSettings::LastSession("claude-session", other), "");

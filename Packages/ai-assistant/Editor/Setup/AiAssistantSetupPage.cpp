@@ -65,7 +65,7 @@ constexpr const char* kSavedNotCheckedStatus = "Saved, not checked";
 
 constexpr const char* kModeTooltip = "What the assistant may do in the editor when a new conversation starts; the "
                                      "panel's mode control changes it, and a resumed session keeps its own.";
-constexpr const char* kEffortTooltip = "How much a Claude (Subscription) turn reasons before it answers. The panel's "
+constexpr const char* kEffortTooltip = "How much the model reasons before answering. The panel's "
                                        "model button changes it too.";
 constexpr const char* kCodexModelTooltip =
     "The model a Codex (Subscription) turn asks for, as Codex names it; empty uses Codex's own default.";
@@ -402,7 +402,7 @@ bool AiAssistantSetupPage::Build(UIManager& ui)
         [](const std::string& model) { AiAssistantSettings::SetModel(AiAssistantSettings::Provider(), model); });
     m_EffortRow->SetTooltip(kEffortTooltip);
     m_EffortDropdown->SetOnValueChanged([](const std::string& effort)
-                                        { AiAssistantSettings::SetEffort(ClaudeSessionProvider::kId, effort); });
+                                        { AiAssistantSettings::SetEffort(AiAssistantSettings::Provider(), effort); });
     m_CodexModelRow->SetTooltip(kCodexModelTooltip);
     m_ToolLimitRow->SetTooltip(kToolLimitTooltip);
     OnCommit(*m_ToolLimitField, [this](const std::string& text) { StoreToolLimit(text); });
