@@ -58,6 +58,10 @@ A reply shows the Markdown the model writes: headings, bold and italic, inline c
 | Choose another provider | Starts a new conversation: the rows and the queue are cleared. A local session keeps its own conversation, so choosing it again continues it. |
 | The model button beside the provider, in the top bar | Opens a small panel under it with the **Model** and, for Claude (Subscription), an **Effort** slider. The button reads your choice: **Opus (latest) · High** until a reply names the version, then **Opus 5.5 · High**. In a narrow panel the button drops "(latest)", then the effort, before it cuts its text, and its tooltip holds the whole choice. A change is kept at once and applies from the next prompt you send, in the same conversation. Prompts already queued keep what they were sent with. Click outside the panel or press Esc to close it. |
 
+To build a game in the editor, choose **Edit freely** in the conversation’s mode menu. The assistant can use the Hierarchy and Inspector, move the editor pointer, click, drag, and edit fields. For gameplay code, it can create a C# game system, open the script, edit and save its source, check compiler messages, and test the scene in Play. Saving uses the Script Editor’s managed hot reload in Edit and Play modes.
+
+Ask the assistant to draw a sprite, icon, or texture and specify its dimensions. It renders its SVG artwork to a transparent PNG in the project’s **Textures** folder and returns the asset path. You can undo image creation.
+
 ### Model and effort
 
 The top bar shows what the next prompt talks to: the provider dropdown, then the model button with the model and the effort you chose, for example **inkling-2-mini · High**. The editor reads a server connection's model list when you choose the connection and after each reply. TensorFold Bar serves its model as `local-model`, so that name is shown for it.

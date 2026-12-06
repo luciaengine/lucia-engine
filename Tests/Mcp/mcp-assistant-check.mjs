@@ -307,6 +307,27 @@ try {
         await mcp.stop();
     }
 
+    // Game authoring uses editor requests so the Script Editor and asset registry see the edits.
+    {
+        const tools = ['open_asset', 'edit_game_script', 'create_image_asset'];
+        const mcp = new McpProcess({ ...assistantEnv, GE_MCP_TOOLS: tools.join(',') });
+        await mcp.initialize();
+        editor.requests.length = 0;
+        const path = 'Assets/Scripts/Score.cs';
+        const payloads = [
+            { path },
+            { path, expected: 'class Score {}', source: 'class Score {\n    int points;\n}' },
+            { name: 'Ball', svg: '<svg width="32" height="32"><circle r="8"/></svg>', width: 32, height: 32 },
+        ];
+        for (const [i, name] of tools.entries())
+            await mcp.request('tools/call', { name, arguments: payloads[i] });
+        const calls = editor.requests.filter(r => r.method !== 'assistant_bind');
+        check('script source and sprite artwork reach the editor intact', calls.length === tools.length &&
+              calls.every((r, i) => r.method === tools[i] &&
+                Object.entries(payloads[i]).every(([key, value]) => r.params[key] === value)), JSON.stringify(calls));
+        await mcp.stop();
+    }
+
     // A refused binding refuses every call and sends nothing else.
     {
         editor.requests.length = 0;
