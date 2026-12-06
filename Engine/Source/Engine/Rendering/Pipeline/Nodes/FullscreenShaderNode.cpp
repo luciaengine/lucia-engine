@@ -889,6 +889,10 @@ void FullscreenShaderNode::RequestPausedViewPipelines(const PausedViewPrewarm& p
 {
     // The gates of the live declare (Detail::FullscreenShaderNodeRenderer::Declare): with a missing
     // package, shader or service texture, or skipWhen fields that all hold, the node draws nothing.
+    // The live pass resolves its depth attachment from the graph. A color-only
+    // prewarm key is invalid for fragment shaders that write depth.
+    if (!m_DepthOutputRef.empty())
+        return;
     if (!m_RequiredPackage.empty() && !prewarm.Services.IsPackageAvailable(m_RequiredPackage))
         return;
     EnsureCachedResources(prewarm.Services.GetDevice());

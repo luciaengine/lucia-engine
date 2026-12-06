@@ -26,25 +26,25 @@ kShaderSourceDir = cook.kRepoRoot / "Engine" / "Modules" / "Rendering" / "Shader
 kMaxWorkers = 12
 
 
-def PackageStages() -> set[tuple[str, tuple[str, ...], bool]]:
-    """(GLSL source, extra defines, shared include roots) for every built-in stage.
+def PackageStages() -> set[tuple[str, tuple[str, ...], bool, bool]]:
+    """(GLSL source, extra defines, shared include roots, optimize SPIR-V) for every built-in stage.
 
     A package stage cooks without the shared roots, a stage shader with them, as in builtin_shader_cook.py.
     """
-    stages: set[tuple[str, tuple[str, ...], bool]] = set()
+    stages: set[tuple[str, tuple[str, ...], bool, bool]] = set()
     for packages in (cook.kPackages, cook.kEditorPackages, cook.kLibraryPackages):
         for package in packages.values():
             for stageSource in package.values():
                 sourceName, defines = (stageSource, []) if isinstance(stageSource, str) else stageSource
-                stages.add((sourceName, tuple(defines), False))
-    for sourceName, defines in cook.kEditorStageShaders.values():
-        stages.add((sourceName, tuple(defines), True))
+                stages.add((sourceName, tuple(defines), False, True))
+    for name, (sourceName, defines) in cook.kEditorStageShaders.items():
+        stages.add((sourceName, tuple(defines), True, name not in cook.kUnoptimizedStageShaders))
     return stages
 
 
-def CookStage(stage: tuple[str, tuple[str, ...], bool], toolchain, scratchRoot: Path) -> str | None:
+def CookStage(stage: tuple[str, tuple[str, ...], bool, bool], toolchain, scratchRoot: Path) -> str | None:
     """Return None when the stage cooks, else a one-line failure."""
-    sourceName, defines, sharedRoots = stage
+    sourceName, defines, sharedRoots, optimize = stage
     glslc, naga, tint = toolchain
     source = cook.ResolveShaderSource(sourceName, kShaderSourceDir)
     stageName = cook.kStageByExtension.get(source.suffix)
@@ -55,7 +55,7 @@ def CookStage(stage: tuple[str, tuple[str, ...], bool], toolchain, scratchRoot: 
     try:
         shadercook.CookFile(source, stageName, glslc, naga, tint, True,
                             cook.kWebDefines + list(defines), includeDirs,
-                            scratch / f"{source.stem}.wgsl", scratch)
+                            scratch / f"{source.stem}.wgsl", scratch, optimize_spirv=optimize)
     except shadercook.CookError as error:
         detail = " | ".join(line for line in str(error).splitlines()[1:4] if line.strip())
         return f"{sourceName} {list(defines)}: {detail}"

@@ -71,9 +71,6 @@ kShippedPorts = {"Engine/Modules/Ocean/NOTICE"}
 # carries one. Every row is carried by the model or marked here or in kShippedPorts.
 kUnshippedPorts = {
     "ThirdParty/Slug/LICENSE-MIT": "ui_sdf is an editor stage shader; the pack cooks only the IBL ones, a game none",
-    "Packages/film-simulation/LICENSE.txt": "film_simulation_grain is an editor package, not a library package",
-    "ThirdParty/GTAO/LICENSE.txt": "the gtao packages are editor packages, not library packages",
-    "ThirdParty/PunikontaVhs/LICENSE.md": "the vhs packages are editor packages, not library packages",
 }
 
 

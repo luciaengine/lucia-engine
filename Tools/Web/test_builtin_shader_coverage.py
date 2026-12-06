@@ -46,8 +46,6 @@ kNotCookedForWeb: dict[str, str] = {
     "hzb_spd_nearest": "binds an array of storage images, which WebGPU cannot bind; HZBBuildNode runs the per-mip chain",
     "hzb_spd_nearest_finalize": "binds an array of storage images, which WebGPU cannot bind; HZBBuildNode runs the "
                                 "per-mip chain",
-    "sky_render_fog": "SkyRenderer draws the sky without the height fog's sky fill",
-    "sky_stars_billboard_fog": "SkyRenderer draws the stars without the height fog's sky fill",
     "volumetric_clouds_noise_normalize": "its ForwardPlus.rendergraph passes declare no WGSL source",
 }
 
