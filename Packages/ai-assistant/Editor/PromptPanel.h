@@ -27,6 +27,7 @@ class Button;
 class Dropdown;
 class Label;
 class ScrollView;
+class Toggle;
 class PromptMicButton;
 class PromptTextArea;
 class PromptFileTray;
@@ -194,6 +195,10 @@ private:
     std::string m_LastDictation;
     // True while the panel itself writes the prompt, so the change is not read as typing.
     bool m_SettingPromptText = false;
+    Toggle* m_Goal = nullptr;
+    Toggle* m_AutoSuggest = nullptr;
+    Toggle* m_AutoContinue = nullptr;
+    void SyncChatControls();
     Button* m_SendButton = nullptr;
     Button* m_ClearPromptButton = nullptr;
 

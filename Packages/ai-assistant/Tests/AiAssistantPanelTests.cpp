@@ -140,8 +140,8 @@ public:
         TurnResult result;
         for (int delta = 0; delta < Deltas; ++delta)
         {
-            events.OnTextDelta("x");
-            result.Text += "x";
+            events.OnTextDelta(DeltaText);
+            result.Text += DeltaText;
             if (ThrowOnce.exchange(false))
                 throw std::runtime_error("scripted provider failure");
             while (delta == HoldAfterDelta && Hold && (IgnoreCancel || !cancel.IsCancelled()))
@@ -169,6 +169,7 @@ public:
         return m_Observed;
     }
 
+    std::string DeltaText = "x";
     int Deltas = 3;
     /// The model a turn reports as the one that answered; empty for none.
     std::string AnsweredModel;
@@ -420,6 +421,90 @@ TEST(AiAssistantPanelTests, ACompletionBehind200DeltasIsDeliveredWithEveryDelta)
     EXPECT_TRUE(controller.Update());
     EXPECT_EQ(controller.GetConversation().Messages()[1].Status, MessageStatus::Complete);
     EXPECT_FALSE(controller.IsBusy());
+}
+
+TEST(AiAssistantPanelTests, GoalCapturesOnePromptAndPresentsASuggestionWhileBusy)
+{
+    LocalClaudeSession project;
+    auto provider = std::make_shared<ScriptedProvider>("goal-test");
+    provider->Hold = true;
+    provider->Deltas = 1;
+    provider->DeltaText = "Next prompt: Test the selected mesh.\nWorking";
+    auto controller = MakeController({provider});
+    controller.SetProvider("goal-test");
+    controller.SetAutoSuggest(true);
+    controller.SetGoalEnabled(true);
+    EXPECT_TRUE(controller.SuggestedPrompt().empty());
+    ASSERT_TRUE(controller.Send("Inspect the mesh", {}, "", ""));
+    ASSERT_TRUE(PumpUntil(controller, [&] { return controller.SuggestedPrompt() == "Test the selected mesh."; }));
+    EXPECT_TRUE(controller.IsBusy());
+    EXPECT_EQ(controller.GetConversation().Messages()[1].Text, "Working");
+    controller.Send("Include normals", {}, "", "");
+    EXPECT_EQ(controller.Controls().Objective, "Inspect the mesh");
+    provider->Hold = false;
+    ASSERT_TRUE(PumpUntil(controller, [&] { return !controller.IsBusy(); }));
+    const auto turns = provider->Observed();
+    ASSERT_EQ(turns.size(), 2u);
+    EXPECT_NE(turns[1].UserText.find("Current goal: Inspect the mesh"), std::string::npos);
+    controller.SetAutoSuggest(false);
+    EXPECT_TRUE(controller.SuggestedPrompt().empty());
+    controller.NewConversation();
+    EXPECT_FALSE(controller.Controls().GoalEnabled);
+}
+
+TEST(AiAssistantPanelTests, GoalFollowsAnExplicitContinuationAndStopsAfterCompletion)
+{
+    LocalClaudeSession project;
+    auto provider = std::make_shared<ScriptedProvider>("goal-rounds");
+    provider->Deltas = 1;
+    provider->DeltaText = "[Continue goal]";
+    provider->Hold = true;
+    auto controller = MakeController({provider});
+    controller.SetProvider("goal-rounds");
+    controller.SetGoalEnabled(true);
+    controller.Send("Verify the materials", {}, "", "");
+    ASSERT_TRUE(PumpUntil(controller, [&] { return provider->Holding.load(); }));
+    provider->Hold = false;
+    ASSERT_TRUE(WaitFor([&] { return provider->Finished.load(); }));
+    provider->DeltaText = "[Goal complete]\n";
+    ASSERT_TRUE(PumpUntil(controller, [&] { return !controller.IsBusy(); }));
+    EXPECT_EQ(provider->Observed().size(), 2u);
+    EXPECT_FALSE(controller.Controls().GoalEnabled);
+}
+
+TEST(AiAssistantPanelTests, RestartResumesTheInterruptedGoalOnceAndStopDisarmsRecovery)
+{
+    LocalClaudeSession project;
+    auto provider = std::make_shared<ScriptedProvider>("restart-test");
+    provider->Hold = true;
+    {
+        auto controller = MakeController({provider});
+        controller.SetProvider("restart-test");
+        controller.SetAutoContinue(true);
+        controller.SetGoalEnabled(true);
+        controller.Send("Inspect the scene", {}, "chosen", "high");
+        ASSERT_TRUE(PumpUntil(controller, [&] { return provider->Holding.load(); }));
+    }
+    ASSERT_TRUE(WaitFor([&] { return provider->Finished.load(); }));
+    provider->Finished = false;
+    provider->Holding = false;
+    {
+        auto controller = MakeController({provider});
+        controller.SetProvider("restart-test");
+        EXPECT_TRUE(controller.Controls().GoalEnabled);
+        ASSERT_TRUE(PumpUntil(controller, [&] { return provider->Holding.load(); }));
+        const auto turns = provider->Observed();
+        ASSERT_EQ(turns.size(), 2u);
+        EXPECT_NE(turns[1].UserText.find("Inspect the scene"), std::string::npos);
+        EXPECT_NE(turns[1].UserText.find("before repeating actions"), std::string::npos);
+        EXPECT_EQ(turns[1].Model, "chosen");
+        EXPECT_EQ(turns[1].Effort, "high");
+        controller.Stop();
+        ASSERT_TRUE(PumpUntil(controller, [&] { return !controller.IsBusy(); }));
+    }
+    auto reopened = MakeController({provider});
+    reopened.SetProvider("restart-test");
+    EXPECT_FALSE(reopened.IsBusy());
 }
 
 TEST(AiAssistantPanelTests, TheMailboxCoalescesAFramesDeltasIntoOneUpdate)
