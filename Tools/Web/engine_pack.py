@@ -26,6 +26,8 @@ Layout:
     Assets/Shaders/**/*.wgsl                   pipeline's sky lighting (IBL) loads by name
                                                (builtin_shader_cook.py)
     Assets/Shaders/**/*.shaderpkg
+    Packages/*/package.json !                  runtime package aliases for post effects
+    Packages/*/Assets/** !                    their authored assets
     Assets/Fonts/Roboto-Regular.ttf !          the UI fallback font: a page has no system fonts
     Assets/SkeletonProfiles/*.profile.json !   the engine's skeleton profiles (Engine/Assets/SkeletonProfiles):
                                                every model load resolves the humanoid one
@@ -38,14 +40,8 @@ Layout:
 Every .shaderpkg in the pack carries its stages as WGSL and keeps SPIR-V only for a stage
 the cook gave no WGSL, because a browser reads nothing else.
 
-The seed project is Tools/Web/smoke-project, the web Player's smoke project: its materials
-are cooked beside the engine's own documents. The pipeline is the library's: the web
-export's compatibility-profile graph (the seed project's Web.rendergraph) with the sky pass
-and the sky's image-based lighting added, because a page's default world has a sky and no
-other light on the model's shaded side, and with the desktop default pipeline's
-(ForwardPlus.rendergraph) sun glare, bloom, auto exposure, TAA and render-scale crossing
-(TemporalAA, RenderScaleUpscale), whose packages (builtin_shader_cook.kLibraryPackages) the pack
-cooks on top of the web export's.
+The seed project's materials are cooked beside the engine's own documents. The library graph
+uses the shared web post-effect packages, with sky image-based lighting and software DDGI.
 
     python3 Tools/Web/engine_pack.py --out opengine-core.gepak --build-tree build/vs2026-x64-local
 """

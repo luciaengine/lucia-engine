@@ -1,4 +1,4 @@
-[scene name="WebSmoke" version=1]
+[scene name="PostFxAll" version=1]
 ; Web Player phase-6 smoke scene: primitive meshes only (generated at runtime
 ; by PrimitiveGenerator — no cooked models or textures), one shadow-casting
 ; PostFxAll: the WebSmoke scene with every post effect enabled (see the volume).
@@ -9,7 +9,8 @@
 [entity id="e_1"]
 Light.type = 0
 Light.color = (1, 0.96, 0.9)
-Light.intensity = 2.5
+Light.intensity = 100000
+Light.intensityUnit = Lux
 Light.castsShadows = true
 Light.castsLight = true
 Light.cascadeCount = 4
@@ -22,8 +23,41 @@ Transform.scale = (1, 1, 1)
 [entity id="e_2"]
 Light.type = 3
 Light.color = (0.6, 0.65, 0.75)
-Light.intensity = 0.35
+Light.intensity = 14000
+Light.intensityUnit = Lux
 Name.value = "Ambient"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+
+; ---- Sky ------------------------------------------------------------------
+; Without a SkyEnvironment there is no sky to draw, so the dome stays at the
+; clear colour and everything above the horizon reads black.
+;
+; The gradient sky is both the visible dome and the image-based fill.
+; GradientSkyIntensity is in NITS on the same 203-nit reference white as the
+; lights above, so at the Scene View's pinned sunlit EV100 the horizon band's
+; luma lands near 0.29 scene-linear and the zenith's near 0.17 — above middle
+; grey, well under the 1.0 that stop maps to white. Its diffuse fill on an
+; up-facing surface lands within a tenth of a stop of the ambient light above,
+; which is what lights the scene wherever no sky pass runs.
+;
+; TimeOfDayDrivesSunLight is off, so the link is a FOLLOW: the sky takes its sun
+; direction from the light instead of placing a sun of its own, and never writes
+; the light back. The lux authored above stays the scene's key.
+
+[entity id="e_sky"]
+Name.value = "Sky Environment"
+SkyEnvironment.Enabled = true
+SkyEnvironment.Mode = 1
+SkyEnvironment.GradientSkyTopColor = (0.2, 0.42, 0.78)
+SkyEnvironment.GradientSkyHorizonColor = (0.6, 0.72, 0.86)
+SkyEnvironment.GradientSkyBottomColor = (0.32, 0.3, 0.28)
+SkyEnvironment.GradientSkyIntensity = 18000
+SkyEnvironment.AutoSunMoon = false
+SkyEnvironment.TimeOfDayDrivesSunLight = false
+SkyEnvironment.SunLight = "e_1"
 Transform.position = (0, 0, 0)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
@@ -93,12 +127,12 @@ Camera.nearZ = 0.1
 Camera.farZ = 300
 ; Fixed exposure: this pipeline has no AutoExposureNode, so Auto would leave the
 ; metering buffer unwritten and fall back to a sunlit physical stop.
-Camera.exposureControl = 0
-Camera.exposure = 1.0
+Camera.exposureControl = 1
+Camera.manualExposureEV = 15.4
 Name.value = "Main Camera"
-; Eye height just above the primitives: the grazing view is what puts each
-; mirror image on the pad inside the frame rather than behind the objects.
-Transform.position = (0, 1.4, -6)
+; Above the terrain: the composed surface is ~53 m at this XZ and the grass
+; blades stand 2.4 m over it, so the eye clears both and frames the hill.
+Transform.position = (0, 70, -6)
 Transform.rotation = (0.06, 0, 0, 0.9982)
 Transform.scale = (1, 1, 1)
 
@@ -174,6 +208,9 @@ AmbientOcclusionEffect.radius = 1.5
 AmbientOcclusionEffect.thickness = 1
 ; Depth of field (FidelityFX, four compute stages the web cook rewrites for
 ; naga) on the same volume; the camera's aperture and focus distance drive it.
+DepthPixelationEffect.enabled = true
+RainSettingsEffect.enabled = true
+RainSettingsEffect.lensRainIntensity = 0.8
 DepthOfFieldEffect.enabled = true
 DepthOfFieldEffect.maxRadius = 16
 ; ---- Every remaining post effect, for the all-effects web gate ------------
@@ -184,17 +221,24 @@ BloomEffect.enabled = true
 CrtEffect.enabled = true
 VhsEffect.enabled = true
 ExposureAdjustmentEffect.enabled = true
+ExposureAdjustmentEffect.compensation = 1
 DebandEffect.enabled = true
 ContrastAdaptiveSharpenEffect.enabled = true
 FastBlurEffect.enabled = true
+FastBlurEffect.intensity = 0.4
 HeatDistortionEffect.enabled = true
 VignetteEffect.enabled = true
+VignetteEffect.intensity = 0.45
 ColorFilterEffect.enabled = true
+ColorFilterEffect.colorG = 0.8
 ColorGradeEffect.enabled = true
+ColorGradeEffect.saturation = 0.8
 ChromaticAberrationEffect.enabled = true
 FilmSimulationEffect.enabled = true
 ShadowSettingsEffect.enabled = true
+ShadowSettingsEffect.screenSpaceShadows = true
 CubeLutEffect.enabled = true
+CubeLutEffect.lutAsset = [path="Luts/PostFxTest.cube"]
 VolumetricFogEffect.enabled = true
 HeightFogEffect.enabled = true
 AtmosphericCloudLayer.enabled = true

@@ -71,6 +71,30 @@ class ProjectContentTests(unittest.TestCase):
                 self.assertFalse(outside.exists())
 
 
+class PostEffectPipelineTests(unittest.TestCase):
+    def testWebGraphsCarryTheDefaultPostEffectChain(self):
+        root = export_web_player.kRepoRoot
+        desktop = json.loads((root / "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph").read_text())
+        passes = desktop["passes"]
+        start = next(index for index, row in enumerate(passes) if row["id"] == "AtmosphericCloudLayer")
+        for folder in ("Tools/Web/smoke-project", "Apps/WebLibrary"):
+            with self.subTest(target=folder):
+                graph = json.loads((root / folder / "Assets/RenderPipelines/Web.rendergraph").read_text())
+                web = {row["id"]: row for row in graph["passes"]}
+                for row in passes[start:]:
+                    actual = web[row["id"]]
+                    if row["id"] == "FinalCopy":
+                        bands = web["DepthPixelation"]
+                        self.assertEqual(bands["type"], "DepthPixelation")
+                        self.assertEqual(bands["source"], row["inputs"]["uTex"])
+                        self.assertEqual(actual["inputs"]["uTex"], bands["output"])
+                    else:
+                        self.assertEqual(actual.get("inputs"), row.get("inputs"), row["id"])
+                    self.assertEqual(actual.get("output"), row.get("output"), row["id"])
+                    self.assertEqual(actual.get("shaderPkg"), row.get("shaderPkg"), row["id"])
+                    self.assertEqual(actual.get("enabled"), row.get("enabled"), row["id"])
+
+
 class TemplateTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="ge_web_export_template_"))
