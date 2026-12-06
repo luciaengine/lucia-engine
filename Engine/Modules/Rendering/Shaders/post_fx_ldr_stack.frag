@@ -24,20 +24,44 @@ float Luma(vec3 c)
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
-vec3 ApplyCas(vec3 c, vec2 texel)
+// URP-exact procedural vignette (UberPost.hlsl), applied on display-referred LDR color.
+vec3 ApplyVignette(vec3 c, vec2 uv)
+{
+    float w = clamp(pc.vignetteIntensity, 0.0, 1.0);
+    if (w <= 1e-5)
+        return c;
+
+    vec2 sz = vec2(textureSize(uSceneColor, 0));
+    float aspect = sz.x / max(sz.y, 1.0);
+    vec2 d = abs(uv - vec2(0.5)) * (w * 3.0);
+    d.x *= (pc.vignetteRounded != 0) ? aspect : 1.0;
+    float vf = pow(clamp(1.0 - dot(d, d), 0.0, 1.0), clamp(pc.vignetteSmoothness, 0.0, 1.0) * 5.0);
+    vec3 vigColor = vec3(pc.vignetteColorR, pc.vignetteColorG, pc.vignetteColorB);
+    return c * mix(vigColor, vec3(1.0), vf);
+}
+
+// CAS must see the same stage of the stack at the center and at every tap.
+vec3 CasTap(vec2 offset, vec2 texel, bool vignetteFirst)
+{
+    vec2 uv = clamp(vUV + offset * texel, 0.5 * texel, 1.0 - 0.5 * texel);
+    vec3 color = texture(uSceneColor, uv).rgb;
+    return vignetteFirst ? ApplyVignette(color, uv) : color;
+}
+
+vec3 ApplyCas(vec3 c, vec2 texel, bool vignetteFirst)
 {
     float w = clamp(pc.casStrength, 0.0, 1.0);
     if (w <= 1e-5)
         return c;
 
-    vec3 n = texture(uSceneColor, vUV + vec2(0.0, -texel.y)).rgb;
-    vec3 s = texture(uSceneColor, vUV + vec2(0.0,  texel.y)).rgb;
-    vec3 e = texture(uSceneColor, vUV + vec2( texel.x, 0.0)).rgb;
-    vec3 wv = texture(uSceneColor, vUV + vec2(-texel.x, 0.0)).rgb;
-    vec3 ne = texture(uSceneColor, vUV + vec2( texel.x, -texel.y)).rgb;
-    vec3 nw = texture(uSceneColor, vUV + vec2(-texel.x, -texel.y)).rgb;
-    vec3 se = texture(uSceneColor, vUV + vec2( texel.x,  texel.y)).rgb;
-    vec3 sw = texture(uSceneColor, vUV + vec2(-texel.x,  texel.y)).rgb;
+    vec3 n = CasTap(vec2(0.0, -1.0), texel, vignetteFirst);
+    vec3 s = CasTap(vec2(0.0, 1.0), texel, vignetteFirst);
+    vec3 e = CasTap(vec2(1.0, 0.0), texel, vignetteFirst);
+    vec3 wv = CasTap(vec2(-1.0, 0.0), texel, vignetteFirst);
+    vec3 ne = CasTap(vec2(1.0, -1.0), texel, vignetteFirst);
+    vec3 nw = CasTap(vec2(-1.0, -1.0), texel, vignetteFirst);
+    vec3 se = CasTap(vec2(1.0, 1.0), texel, vignetteFirst);
+    vec3 sw = CasTap(vec2(-1.0, 1.0), texel, vignetteFirst);
 
     vec3 avgCardinal = (n + s + e + wv) * 0.25;
     vec3 avgDiagonal = (ne + nw + se + sw) * 0.25;
@@ -64,22 +88,6 @@ vec3 ApplyCas(vec3 c, vec2 texel)
     return max(c + detail * gain, min(c, vec3(0.0)));
 }
 
-// URP-exact procedural vignette (UberPost.hlsl), applied on display-referred LDR color.
-vec3 ApplyVignette(vec3 c)
-{
-    float w = clamp(pc.vignetteIntensity, 0.0, 1.0);
-    if (w <= 1e-5)
-        return c;
-
-    vec2 sz = vec2(textureSize(uSceneColor, 0));
-    float aspect = sz.x / max(sz.y, 1.0);
-    vec2 d = abs(vUV - vec2(0.5)) * (w * 3.0);
-    d.x *= (pc.vignetteRounded != 0) ? aspect : 1.0;
-    float vf = pow(clamp(1.0 - dot(d, d), 0.0, 1.0), clamp(pc.vignetteSmoothness, 0.0, 1.0) * 5.0);
-    vec3 vigColor = vec3(pc.vignetteColorR, pc.vignetteColorG, pc.vignetteColorB);
-    return c * mix(vigColor, vec3(1.0), vf);
-}
-
 void main()
 {
     vec4 src = texture(uSceneColor, vUV);
@@ -94,11 +102,11 @@ void main()
     bool vignetteFirst = pc.vignetteStackOrder < pc.casStackOrder;
     vec3 rgb = src.rgb;
     if (vignetteFirst && vigW > 1e-5)
-        rgb = ApplyVignette(rgb);
+        rgb = ApplyVignette(rgb, vUV);
     if (casW > 1e-5)
-        rgb = ApplyCas(rgb, texel);
+        rgb = ApplyCas(rgb, texel, vignetteFirst && vigW > 1e-5);
     if (!vignetteFirst && vigW > 1e-5)
-        rgb = ApplyVignette(rgb);
+        rgb = ApplyVignette(rgb, vUV);
 
     oColor = vec4(rgb, src.a);
 }

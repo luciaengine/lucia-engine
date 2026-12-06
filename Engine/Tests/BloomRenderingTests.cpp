@@ -452,6 +452,24 @@ TEST_F(BloomRendering, HalationPreservesUniformTonesAcrossExposure)
     }
 }
 
+TEST_F(BloomRendering, SharpenAfterVignetteMatchesTwoSeparatePasses)
+{
+    const auto scene = Solid(32, 16, {0.5f, 0.5f, 0.5f, 1});
+    const Params sharpen{{"casStrength", 1.0f}, {"casStackOrder", int32_t(1)}};
+    const Params vignette{{"vignetteIntensity", 0.45f}, {"vignetteSmoothness", 0.2f}};
+    auto render = [&](Image input, const Params& params) {
+        return Render("post_fx_ldr_stack", 32, 16, {{"uSceneColor", input}}, params);
+    };
+    for (const auto& px : Read(render(scene, sharpen)))
+        EXPECT_NEAR(px[0], 0.5f, 1e-5);
+    Params both = sharpen;
+    both.insert(vignette.begin(), vignette.end());
+    const auto reference = Read(render(render(scene, vignette), sharpen));
+    const auto fused = Read(render(scene, both));
+    for (size_t i = 0; i < reference.size(); ++i)
+        ASSERT_NEAR(fused[i][0], reference[i][0], 1e-5) << "pixel " << i;
+}
+
 TEST_F(BloomRendering, PureScatteringDoesNotSampleElidedHighlightAlias)
 {
     auto scene = Solid(8, 8, {4, 2, 1, 1});
