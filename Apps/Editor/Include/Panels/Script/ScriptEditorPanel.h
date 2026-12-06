@@ -71,6 +71,10 @@ public:
      * @return true if the file was successfully opened
      */
     bool OpenScript(const std::filesystem::path& scriptPath);
+    /// The source displayed in the editor, including unsaved edits.
+    std::string CurrentSource() const;
+    /// Replace the reviewed source through the normal editor change and save paths.
+    bool ReplaceAndSaveSource(const std::string& expected, const std::string& replacement);
     void PromptSaveBeforeQuit(std::function<void()> onProceed);
 
     /**

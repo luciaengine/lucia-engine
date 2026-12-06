@@ -56,7 +56,11 @@ A reply shows the Markdown the model writes: headings, bold and italic, inline c
 | Copy on a finished or stopped reply | Copies the reply's text (without the ellipsis). The status line reads **Reply copied**. |
 | Retry on a failed reply | Sends the same prompt again, to the same provider and model, as a new message at the end of the conversation (queued like any prompt if a reply is being written). The failed reply stays where it was and reads **Retried below** in place of the button. It is never sent to the provider as part of the conversation. If the retry fails too, its own row offers Retry. |
 | Choose another provider | Starts a new conversation: the rows and the queue are cleared. A local session keeps its own conversation, so choosing it again continues it. |
-| The model button beside the provider, in the top bar | Opens a small panel under it with the **Model** and, for Claude (Subscription), an **Effort** slider. The button reads your choice: **Opus (latest) · High** until a reply names the version, then **Opus 5.5 · High**. In a narrow panel the button drops "(latest)", then the effort, before it cuts its text, and its tooltip holds the whole choice. A change is kept at once and applies from the next prompt you send, in the same conversation. Prompts already queued keep what they were sent with. Click outside the panel or press Esc to close it. |
+| The model button beside the provider, in the top bar | Opens a small panel under it with the **Model** and an **Effort** slider when the provider supports them. The button reads your choice: **Opus (latest) · High** until a reply names the version, then **Opus 5.5 · High**. In a narrow panel the button drops "(latest)", then the effort, before it cuts its text, and its tooltip holds the whole choice. A change is kept at once and applies from the next prompt you send, in the same conversation. Prompts already queued keep what they were sent with. Click outside the panel or press Esc to close it. |
+
+To build a game in the editor, choose **Edit freely** in the conversation’s mode menu. The assistant can use the Hierarchy and Inspector, move the editor pointer, click, drag, and edit fields. For gameplay code, it can create a C# game system, open the script, edit and save its source, check compiler messages, and test the scene in Play. Saving uses the Script Editor’s managed hot reload in Edit and Play modes.
+
+Ask the assistant to draw a sprite, icon, or texture and specify its dimensions. It renders its SVG artwork to a transparent PNG in the project’s **Textures** folder and returns the asset path. You can undo image creation.
 
 ### Model and effort
 
@@ -66,7 +70,7 @@ The top bar shows what the next prompt talks to: the provider dropdown, then the
 |---|---|---|
 | Claude (Subscription) | **Opus** (the first choice), **Fable**, **Sonnet**, **Haiku**: each the latest model of its family, so a new release needs no editor update. Once a reply has named the version, the button and the list show it. | **Low**, **Medium**, **High** (the first choice), **Extra high**, **Max**: how much the model reasons before it answers. Higher levels answer more carefully, take longer, and cost more. |
 | Claude (API key) | Opus 5.5, Sonnet 5.5, Haiku 4.5. | None. |
-| Codex (Subscription) | The button is hidden: Codex names its own models, so the **Model** row of the settings page takes the name as Codex spells it. | None. |
+| Codex (Subscription) | Set the model name in **Settings**, or leave it empty to use the Codex default. | Open the button beside the provider to choose **Default**, **Low**, **Medium**, **High**, **Extra high**, **Max**, or **Ultra**. Default lets Codex choose. Available reasoning levels depend on the model. |
 | TensorFold (Local), Custom (OpenAI-compatible) | The model the server serves, named by its model list. The model list has no choice to make, so the panel shows no **Model** row. | **Default** (the first choice), then the efforts the server's model list names under `reasoning.supported_efforts`, lowest first. **Default** sends no effort, so the server keeps its own setting. Another level is sent as `reasoning_effort`. The button shows when the server lists at least one effort. |
 
 The choice is yours, not the project's: it is kept in your editor settings and applies to every project you open. A model your account cannot use fails the prompt with Claude Code's own message ("There's an issue with the selected model …"). Choose another and send again.
@@ -205,7 +209,9 @@ Before the first prompt of each session the editor runs the same checks itself, 
 
 ### Conversations
 
-A local session keeps its own transcript: each prompt continues the conversation, and the program remembers the earlier turns. The editor keeps each session for as long as it runs, so closing the panel and opening it again continues the same conversation, although the panel no longer lists the earlier turns. The trash button (behind the **Prompt settings** button at the top right of the panel) clears the panel and starts a new conversation on the next prompt. Changing a session's executable or opening another project also starts a new one, as does restarting the editor, until you pick a session with the **Session…** button.
+Reopening the project automatically continues its last local AI session with the same provider and session mode. The **Continued session** row shows that your next prompt will use the earlier conversation. The provider keeps the transcript. Choose **New session** to start fresh, including the next time you open the editor. **Resume last** still lets you return to your previous session.
+
+The Web Editor restores completed prompts and replies when you reopen the same project in the same browser with the same endpoint. Your next prompt includes those turns. Clearing the conversation also clears its saved browser history.
 
 ### Picking a session
 
@@ -305,7 +311,7 @@ The other rows sit in the **Model and options** foldout under the checks, closed
 | Row | Shown for | What it sets |
 |---|---|---|
 | Model | Claude (Subscription), Claude (API key) | The model of a turn (the same choice as the panel's model button). Claude (API key) defaults to `claude-opus-5-5`. |
-| Effort | Claude (Subscription) | The effort of a turn (the same choice as the panel's effort slider). |
+| Effort | Claude (Subscription), Codex (Subscription), and server connections that list efforts | The effort of a turn (the same choice as the panel's effort slider). |
 | Model | Codex (Subscription) | The model name as Codex spells it; empty for Codex's default. |
 | Mode for new conversations | Every connection | The mode a new conversation starts in; the panel's mode control changes it. |
 | Node executable | Claude (Subscription), Codex (Subscription), TensorFold (Local), Custom (OpenAI-compatible) | `node` on `PATH` by default, or a full path to `node.exe` (Windows) or `node` (macOS, Linux), Node 20 or later, which runs the editor's tools for the assistant. |

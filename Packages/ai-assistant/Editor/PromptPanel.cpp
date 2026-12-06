@@ -8,6 +8,7 @@
 #include "AgentSessionPicker.h"
 #include "AgentSessionSearchProvider.h"
 #include "AgentSessionState.h"
+#include "Editor/EditorPaths.h"
 #include "AgentStatusMessages.h"
 #include "AiAssistantSettings.h"
 #include "AssistantMode.h"
@@ -247,6 +248,12 @@ void PromptPanel::OnLayoutBound()
     ConfigurePromptScrollView(*m_PromptInputScroll, true);
 
     m_Connections = std::make_unique<AgentConnectionDropdown>(*m_ProviderDropdown);
+#if !defined(__EMSCRIPTEN__)
+    const std::string connection = AiAssistantSettings::SessionProviderOnOpen(
+        Editor::GetCurrentEditorProjectPaths().projectRoot, AiAssistantSettings::Provider());
+    if (!connection.empty())
+        AiAssistantSettings::SetProvider(connection);
+#endif
     m_ProviderGeneration = AiAssistantSettings::ProviderGeneration();
     m_Connections->Show(AiAssistantSettings::Provider());
     m_ServedModelProbe = std::make_unique<ServedModelProbe>(EngineCore::GetInstance().GetJobSystem());
@@ -295,7 +302,16 @@ void PromptPanel::OnLayoutBound()
     if (Button* clearSession = findButton("PromptClearSession"_sid))
     {
         clearSession->SetTooltip("Start a new conversation");
+#if defined(__EMSCRIPTEN__)
+        clearSession->SetOnClick([this](UIEvent&) {
+            AiAssistantPanelService::QueueBrowserFrameAction([panel = MakeWeakRef(this)] {
+                if (auto* live = panel.Get())
+                    live->ClearSession();
+            });
+        });
+#else
         clearSession->SetOnClick([this](UIEvent&) { ClearSession(); });
+#endif
     }
 
     m_HistoryScroll->SetOnScrollChanged([this](float, float) { RefreshHistoryTextVisuals(); });
@@ -927,7 +943,9 @@ void PromptPanel::ClearSession()
     m_InputPaneManualHeightPx = 0.0f;
     m_Controller->NewConversation();
     // The next turn of each local session starts a new conversation.
+#if !defined(__EMSCRIPTEN__)
     AgentSessionState::Get().ForgetSessions();
+#endif
     UpdateConversation();
     SetStatus("New conversation");
 }

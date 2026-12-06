@@ -88,6 +88,8 @@ std::vector<std::string> CodexSessionProvider::TurnArguments(const AgentTurnRequ
         arguments.push_back("-m");
         arguments.push_back(request.Model);
     }
+    if (!request.Effort.empty())
+        arguments.insert(arguments.end(), {"-c", "model_reasoning_effort=" + TomlString(request.Effort)});
     if (!request.SessionId.empty())
     {
         arguments.push_back("resume");

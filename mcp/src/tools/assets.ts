@@ -4,10 +4,32 @@ import { proxyTool } from "./proxy.js";
 
 export const tools: ToolDef[] = [
   proxyTool({
+    name: "create_image_asset",
+    category: "assets",
+    description: "Draw a sprite, icon, or texture from SVG artwork. Saves a uniquely named RGBA PNG in the project's Textures folder and returns its asset path. Use SVG paths, gradients, and transparent areas to define the artwork.",
+    schema: {
+      name: z.string().describe("File stem containing letters, digits, spaces, underscores, or hyphens"),
+      svg: z.string().describe("Self-contained SVG markup with a viewBox and explicit artwork"),
+      width: z.number().int().min(1).max(2048).default(256),
+      height: z.number().int().min(1).max(2048).default(256),
+    },
+  }),
+  proxyTool({
     name: "open_asset",
     category: "assets",
-    description: "Open an asset in the appropriate editor panel (.timeline, .glsl shader graph, .graph, animation, etc.). Returns openMs for graph assets.",
+    description: "Open an asset in the appropriate editor panel (project C# scripts, timeline, shader graphs, animation). Returns editable source for C# and openMs for graphs.",
     schema: { path: z.string().describe("Absolute or project-relative path to the asset file") },
+  }),
+
+  proxyTool({
+    name: "edit_game_script",
+    category: "assets",
+    description: "Save multiline C# gameplay code in the Script Editor and trigger managed hot reload. Open the file with open_asset first. Check get_log for compiler diagnostics and verify behavior in Play.",
+    schema: {
+      path: z.string().describe("Path to the open C# file in the project Assets directory"),
+      expected: z.string().describe("The full source returned by open_asset"),
+      source: z.string().describe("The complete replacement C# source"),
+    },
   }),
 
   proxyTool({

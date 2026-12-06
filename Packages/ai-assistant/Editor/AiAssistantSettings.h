@@ -226,6 +226,11 @@ public:
     static void SetSessionMode(std::string_view providerId, const std::filesystem::path& projectRoot,
                                std::string_view sessionId, AssistantMode mode);
 
+    /// The connection whose session should reopen. Empty means the user chose New session.
+    /// Older projects fall back to the selected connection.
+    static std::string SessionProviderOnOpen(const std::filesystem::path& projectRoot, std::string fallback);
+    static void ClearSessionOnOpen(const std::filesystem::path& projectRoot);
+
     /// The session `providerId` last ran in the project at `projectRoot`, kept in the
     /// editor's per-user settings for that project (`aiAssistant.session.<providerId>`)
     /// so a later editor run can resume it; empty when none is stored or

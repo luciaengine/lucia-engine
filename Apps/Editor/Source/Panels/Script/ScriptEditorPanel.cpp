@@ -574,6 +574,22 @@ void ScriptEditorPanel::PromptSaveBeforeQuit(std::function<void()> onProceed)
         "\"" + filename + "\" has unsaved changes.\nSave before closing?");
 }
 
+std::string ScriptEditorPanel::CurrentSource() const
+{
+    return m_TextArea ? m_TextArea->GetValue() : std::string{};
+}
+
+bool ScriptEditorPanel::ReplaceAndSaveSource(const std::string& expected, const std::string& replacement)
+{
+    if (!m_TextArea || HasUnsavedChanges() || m_TextArea->GetValue() != expected)
+        return false;
+    String diskText;
+    if (!ReadFileTextShared(m_CurrentScriptPath, diskText) || diskText != expected)
+        return false;
+    m_TextArea->SetValue(replacement);
+    return SaveScript();
+}
+
 bool ScriptEditorPanel::SaveScript()
 {
     return SaveScriptAndThen({});
