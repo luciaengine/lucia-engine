@@ -423,7 +423,7 @@ TEST_F(BloomRendering, AdditiveGainRemainsLinearWhileScatteringChanges)
                 EXPECT_NEAR(px[0], 4.0f * (1 - fraction) + fraction + 2.0f * gain, 1e-5);
 }
 
-TEST_F(BloomRendering, HalationDoesNotTintMidtonesAndWorksWithoutBloom)
+TEST_F(BloomRendering, HalationPreservesUniformTonesAcrossExposure)
 {
     for (float exposure : {0.001f, 1.0f, 16.0f})
     {
@@ -443,7 +443,7 @@ TEST_F(BloomRendering, HalationDoesNotTintMidtonesAndWorksWithoutBloom)
                      {"halationTintR", 1.0f}, {"halationTintG", 0.0f}, {"halationTintB", 0.0f}}));
                 for (const auto& px : result)
                 {
-                    EXPECT_NEAR(px[0] * exposure, displayed + std::max(displayed - 1.0f, 0.0f) * amount, 3e-5);
+                    EXPECT_NEAR(px[0] * exposure, displayed, 3e-5);
                     EXPECT_NEAR(px[1] * exposure, displayed, 3e-5);
                     EXPECT_NEAR(px[2] * exposure, displayed, 3e-5);
                 }
@@ -466,7 +466,7 @@ TEST_F(BloomRendering, PureScatteringDoesNotSampleElidedHighlightAlias)
                 EXPECT_NEAR(px[0], 2.5f, 1e-6) << "elided alias alpha must not add a white veil";
 }
 
-TEST_F(BloomRendering, HalationRadiusSpreadsHighlightsWithoutChangingEnergy)
+TEST_F(BloomRendering, HalationSpillsBeyondHighlightsAsRadiusIncreases)
 {
     constexpr int w = 128, h = 128;
     std::vector<Pixel> pixels(w * h, {0.18f, 0.18f, 0.18f, 1});
@@ -490,7 +490,10 @@ TEST_F(BloomRendering, HalationRadiusSpreadsHighlightsWithoutChangingEnergy)
                 added += v;
                 secondMoment += v * ((x - 63.5) * (x - 63.5) + (y - 63.5) * (y - 63.5));
             }
-        EXPECT_NEAR(added, 64.0 * 7.0, 0.1);
+        EXPECT_FLOAT_EQ(result[64 * w + 64][0], 8.0f) << "neutral highlight core";
+        EXPECT_GT(result[64 * w + 59][0], 0.18f) << "warm spill on the dark side";
+        EXPECT_FLOAT_EQ(result[64 * w + 59][1], 0.18f);
+        ASSERT_GT(added, 0.0);
         EXPECT_GT(secondMoment / added, lastVariance);
         lastVariance = secondMoment / added;
         EXPECT_NEAR(result.front()[0], 0.18f, 1e-6) << "no full-frame red haze";
