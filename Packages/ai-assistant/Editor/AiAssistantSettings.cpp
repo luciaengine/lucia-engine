@@ -403,6 +403,8 @@ std::string AiAssistantSettings::Model(std::string_view providerId)
 {
     if (providerId == CodexSessionProvider::kId)
         return ReadPreference(kPrefCodexModel, {});
+    if (providerId == TensorFoldConnection::kId)
+        return ReadPreference("aiAssistant.tensorFoldModel", {});
     if (providerId == OpenAiCompatibleProvider::kId)
         return ReadPreference(kPrefEndpointModel, {});
     const char* key = ModelKey(providerId);
@@ -426,11 +428,12 @@ void AiAssistantSettings::SetModel(std::string_view providerId, std::string_view
         s_ModelGeneration.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    if (providerId == OpenAiCompatibleProvider::kId)
+    if (IsServerConnection(providerId))
     {
         if (modelId == Model(providerId))
             return;
-        WritePreference(kPrefEndpointModel, std::string(modelId));
+        WritePreference(providerId == TensorFoldConnection::kId ? "aiAssistant.tensorFoldModel" : kPrefEndpointModel,
+                        std::string(modelId));
         s_ModelGeneration.fetch_add(1, std::memory_order_relaxed);
         s_SetupGeneration.fetch_add(1, std::memory_order_relaxed);
         return;
@@ -480,6 +483,14 @@ void AiAssistantSettings::SetAnsweredModel(std::string_view providerId, std::str
     s_ModelGeneration.fetch_add(1, std::memory_order_relaxed);
 }
 
+std::vector<std::string> AiAssistantSettings::ListedModelIds(std::string_view providerId)
+{
+    std::vector<std::string> ids;
+    for (const auto& entry : ServedModelOf(providerId).Models)
+        ids.push_back(entry.Id);
+    return ids;
+}
+
 std::string AiAssistantSettings::ServedModelName(std::string_view providerId)
 {
     return ServedModelOf(providerId).Name;
@@ -507,7 +518,12 @@ std::vector<AiAssistantSettings::Choice> AiAssistantSettings::EffortChoices(std:
         return {std::begin(kClaudeSessionEfforts), std::end(kClaudeSessionEfforts)};
     if (!IsServerConnection(providerId))
         return {};
-    const std::vector<std::string> listed = ServedModelOf(providerId).Efforts;
+    const auto served = ServedModelOf(providerId);
+    const auto selected = Model(providerId);
+    const auto match = std::find_if(served.Models.begin(), served.Models.end(),
+        [&selected](const auto& entry) { return entry.Id == selected; });
+    const auto listed = match != served.Models.end() ? match->Efforts :
+        selected.empty() || selected == served.Name ? served.Efforts : std::vector<std::string>{};
     std::vector<Choice> choices;
     for (const Choice& effort : kServerEfforts)
         if (std::find(listed.begin(), listed.end(), effort.Id) != listed.end())
@@ -583,6 +599,7 @@ void AiAssistantSettings::SetTensorFoldUrl(const std::string& url)
     if (url == ReadPreference(kPrefTensorFoldUrl, {}))
         return;
     WritePreference(kPrefTensorFoldUrl, url);
+    SetServedModel(TensorFoldConnection::kId, {});
     s_SetupGeneration.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -591,6 +608,7 @@ void AiAssistantSettings::SetEndpointUrl(const std::string& url)
     if (url == EndpointUrl())
         return;
     WritePreference(kPrefEndpointUrl, url);
+    SetServedModel(OpenAiCompatibleProvider::kId, {});
     s_SetupGeneration.fetch_add(1, std::memory_order_relaxed);
 }
 

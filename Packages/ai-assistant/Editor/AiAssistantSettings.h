@@ -114,6 +114,7 @@ public:
 
     /// The model a server connection (TensorFold, the custom endpoint) serves, as its model list
     /// last named it (SetServedModel()); empty until the list has been read.
+    static std::vector<std::string> ListedModelIds(std::string_view providerId);
     static std::string ServedModelName(std::string_view providerId);
     /// Records what the model list of `providerId`'s server says; a change bumps ModelGeneration().
     static void SetServedModel(std::string_view providerId, const OpenAiCompatibleProvider::ServedModel& served);

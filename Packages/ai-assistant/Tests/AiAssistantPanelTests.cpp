@@ -1965,7 +1965,8 @@ TEST(AiAssistantPanelTests, AServerConnectionOffersTheEffortsItsServerLists)
     const std::string tensorFold(TensorFoldConnection::kId);
     AiAssistantSettings::SetServedModel(tensorFold, {});
     popover.SetProvider(tensorFold);
-    EXPECT_TRUE(button.HasClass("hidden")) << "nothing to choose before the server's list is read";
+    EXPECT_FALSE(button.HasClass("hidden"));
+    EXPECT_EQ(button.GetText(), "Choose model");
 
     AiAssistantSettings::SetServedModel(tensorFold, {.Name = "inkling-2-mini",
                                                      .Efforts = {"max", "xhigh", "high", "medium", "low", "minimal"}});
@@ -1977,7 +1978,7 @@ TEST(AiAssistantPanelTests, AServerConnectionOffersTheEffortsItsServerLists)
     auto* effort = dynamic_cast<Slider*>(popover.FindById("AgentEffortSlider"_sid));
     UIElement* modelRow = popover.FindById("AgentModelRow"_sid);
     ASSERT_TRUE(effort && modelRow);
-    EXPECT_TRUE(modelRow->HasClass("hidden")) << "the server serves one model";
+    EXPECT_FALSE(modelRow->HasClass("hidden"));
     std::vector<std::string> labels;
     for (const AiAssistantSettings::Choice& choice : AiAssistantSettings::EffortChoices(tensorFold))
         labels.emplace_back(choice.Label);
@@ -1990,7 +1991,16 @@ TEST(AiAssistantPanelTests, AServerConnectionOffersTheEffortsItsServerLists)
     EXPECT_EQ(AiAssistantSettings::Effort(tensorFold), "xhigh");
     EXPECT_EQ(button.GetText(), "inkling-2-mini · Extra high");
 
-    AiAssistantSettings::SetServedModel(tensorFold, {.Name = "local-model", .Efforts = {"low", "none"}});
+    AiAssistantSettings::SetServedModel(tensorFold, {.Name = "local-model", .Efforts = {"low", "none"},
+        .Models = {{"local-model", {"low", "none"}}, {"second-model", {}}}});
+    popover.Update();
+    auto* models = dynamic_cast<Dropdown*>(popover.FindById("AgentModelDropdown"_sid));
+    ASSERT_NE(models, nullptr);
+    models->SetSelectedValue("second-model");
+    EXPECT_EQ(AiAssistantSettings::Model(tensorFold), "second-model");
+    EXPECT_EQ(button.GetText(), "second-model");
+    EXPECT_FALSE(effort->IsEnabled());
+    AiAssistantSettings::SetModel(tensorFold, "");
     EXPECT_EQ(AiAssistantSettings::Effort(tensorFold), "") << "an effort the new model does not list is not sent";
     AiAssistantSettings::SetServedModel(tensorFold, {});
 }

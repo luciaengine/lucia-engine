@@ -259,7 +259,8 @@ void PromptPanel::OnLayoutBound()
     m_ProviderGeneration = AiAssistantSettings::ProviderGeneration();
     m_Connections->Show(AiAssistantSettings::Provider());
     m_ServedModelProbe = std::make_unique<ServedModelProbe>(EngineCore::GetInstance().GetJobSystem());
-    auto modelPopover = std::make_unique<AgentModelPopover>(*m_ModelButton);
+    auto modelPopover = std::make_unique<AgentModelPopover>(*m_ModelButton,
+        [this](std::string_view provider) { m_ServedModelProbe->Ask(provider); });
     m_ModelPopover = modelPopover.get();
     AddChild(std::move(modelPopover));
     if (UIManager* ui = GetOwnerManager())

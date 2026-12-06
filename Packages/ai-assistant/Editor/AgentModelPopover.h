@@ -4,6 +4,7 @@
 #include "UI/UIElement.h"
 
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,7 +28,7 @@ class Slider;
 class AgentModelPopover final : public UIElement, public DismissablePopup
 {
 public:
-    explicit AgentModelPopover(Button& button);
+    explicit AgentModelPopover(Button& button, std::function<void(std::string_view)> refreshModels = {});
 
     /// Instantiates the popover's layout; false, with the reason in the log, when the
     /// package's layout is missing.
@@ -63,6 +64,7 @@ private:
     void OnEffortMoved(float stop, bool commit);
 
     Button& m_Button;
+    std::function<void(std::string_view)> m_RefreshModels;
     std::string m_ProviderId;
     bool m_Open = false;
     // AiAssistantSettings::ModelGeneration() the button and the controls last showed.

@@ -40,7 +40,7 @@ void ServedModelProbe::Ask(std::string_view providerId)
         if (cancel->IsCancelled())
             return;
         OpenAiCompatibleProvider::ServedModel served = provider->ReadServedModel(*cancel);
-        if (!cancel->IsCancelled() && !served.Name.empty())
+        if (!cancel->IsCancelled())
             AiAssistantSettings::SetServedModel(id, served);
     };
 #if defined(__EMSCRIPTEN__)
