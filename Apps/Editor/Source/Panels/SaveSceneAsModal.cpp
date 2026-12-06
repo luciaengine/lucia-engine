@@ -1,5 +1,9 @@
 #include "Panels/SaveSceneAsModal.h"
 
+#if defined(__EMSCRIPTEN__)
+#include "Editor/WebEditorFrame.h"
+#endif
+
 #include "Input/KeyCodes.h"
 #include "Logger/Logger.h"
 #include "Platform/Capabilities.h"
@@ -78,13 +82,13 @@ SaveSceneAsModal::SaveSceneAsModal(std::string_view idPrefix)
     m_OverwriteWarningLabel = dynamic_cast<Label*>(backdrop->FindById("save-scene-as-warning"_sid));
     m_SaveButton = dynamic_cast<Button*>(backdrop->FindById("save-scene-as-save"_sid));
     if (m_NameField)
-        m_NameField->SetOnCommit([this]() { OnSaveClicked(); });
+        m_NameField->SetOnEnter([this]() { RunDialogAction(&SaveSceneAsModal::OnSaveClicked); });
     backdrop->FindById("save-scene-as-browse"_sid)
-        ->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { OnBrowseClicked(); });
+        ->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { RunDialogAction(&SaveSceneAsModal::OnBrowseClicked); });
     backdrop->FindById("save-scene-as-cancel"_sid)
-        ->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { OnCancelClicked(); });
+        ->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { RunDialogAction(&SaveSceneAsModal::OnCancelClicked); });
     backdrop->FindById("save-scene-as-save"_sid)
-        ->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { OnSaveClicked(); });
+        ->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { RunDialogAction(&SaveSceneAsModal::OnSaveClicked); });
 
     backdrop->RegisterEventHandler(kEventKeyDown, [this](UIEvent& e)
     {
@@ -93,12 +97,12 @@ SaveSceneAsModal::SaveSceneAsModal(std::string_view idPrefix)
         if (e.Key == Input::kKeyCode_Enter || e.Key == Input::kKeyCode_NumPadEnter)
         {
             e.Handled = true;
-            OnSaveClicked();
+            RunDialogAction(&SaveSceneAsModal::OnSaveClicked);
         }
         else if (e.Key == Input::kKeyCode_Escape)
         {
             e.Handled = true;
-            OnCancelClicked();
+            RunDialogAction(&SaveSceneAsModal::OnCancelClicked);
         }
     });
 
@@ -108,6 +112,19 @@ SaveSceneAsModal::SaveSceneAsModal(std::string_view idPrefix)
             backdrop->FindById(HashStringId(id))->SetId(std::string(idPrefix) + "-" + std::string(id));
     }
     AddChild(std::move(backdrop));
+}
+
+void SaveSceneAsModal::RunDialogAction(void (SaveSceneAsModal::*action)())
+{
+#if defined(__EMSCRIPTEN__)
+    // Project storage can suspend the browser frame. A DOM input callback cannot.
+    Editor::QueueWebEditorFrameAction([modal = MakeWeakRef(this), action] {
+        if (auto* live = modal.Get(); live && live->IsVisible())
+            (live->*action)();
+    });
+#else
+    (this->*action)();
+#endif
 }
 
 void SaveSceneAsModal::Show(const std::filesystem::path& initialDirectory,
@@ -231,7 +248,7 @@ bool SaveSceneAsModal::AddFolderRow(const std::string& text, const std::filesyst
         m_SelectedDir = target;
         if (m_DirLabel)
             m_DirLabel->SetText(m_SelectedDir.string());
-        PopulateFolderList();
+        RunDialogAction(&SaveSceneAsModal::PopulateFolderList);
     });
     m_FolderList->AddChild(std::move(row));
     return true;

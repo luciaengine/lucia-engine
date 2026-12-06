@@ -15,7 +15,9 @@
 #include "ECS/World.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Core/Device.h"
+#include "Input/KeyCodes.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/TextField.h"
 #include "UI/UIElement.h"
 
 #include "TestDeviceHelper.h"
@@ -153,6 +155,24 @@ TEST_F(NewSceneSeedTests, FileSaveSceneNamesAnUntitledScene)
     }
     ASSERT_TRUE(invoked);
     EXPECT_EQ(m_Controller.GetActiveModalKind(), "saveAs");
+}
+
+TEST_F(NewSceneSeedTests, EditingTheSaveAsNameOnlySubmitsOnEnter)
+{
+    SaveSceneAsModal modal;
+    std::filesystem::path saved;
+    modal.SetOnSave([&](const std::filesystem::path& path) { saved = path; });
+    modal.Show(m_Project.Path() / "Assets");
+    auto* name = dynamic_cast<TextField*>(modal.FindById("save-scene-as-name"_sid));
+    ASSERT_NE(name, nullptr);
+    name->OnFocusChanged(true);
+    name->SelectAll();
+    ASSERT_TRUE(name->OnChar('A'));
+    name->OnFocusChanged(false);
+    EXPECT_TRUE(saved.empty());
+    EXPECT_TRUE(modal.IsVisible());
+    ASSERT_TRUE(name->OnKey(Input::kKeyCode_Enter, 0, nullptr));
+    EXPECT_EQ(saved, m_Project.Path() / "Assets/A.scene");
 }
 
 TEST_F(NewSceneSeedTests, HierarchyAndPickerSeedTheSameEntitiesAsStartup)

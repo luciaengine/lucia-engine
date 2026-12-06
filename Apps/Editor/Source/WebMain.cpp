@@ -17,6 +17,8 @@
 #include "Audio/AudioTypes.h"
 #include "Core/Application.h"
 #include "Core/Engine.h"
+#include "Core/DeferredActionQueue.h"
+#include "Editor/WebEditorFrame.h"
 #include "Engine/Build/GameConfig.h"
 #include "FileSystem/FileSystem.h"
 #include "Logger/Logger.h"
@@ -47,6 +49,8 @@
 
 namespace
 {
+
+GameEngine::DeferredActionQueue g_FrameActions;
 
 // MEMFS root: the dist unpacks mirroring the desktop next-to-exe layout, so
 // the wasm "executable directory" is the filesystem root.
@@ -199,6 +203,7 @@ size_t WasmHeapBytes()
 
 bool TickFrame()
 {
+    g_FrameActions.FlushOnce();
     ++g_Frame;
     // The first frames are reported individually: a browser build that wedges
     // does so in frame 1 or 2, and a heartbeat every 300 frames cannot tell
@@ -335,6 +340,11 @@ bool CanSuspendEditorWait()
 #endif
 
 } // namespace
+
+void GameEngine::Editor::QueueWebEditorFrameAction(std::function<void()> action)
+{
+    g_FrameActions.Enqueue(std::move(action));
+}
 
 #if defined(GE_WEB_MANAGED_EDITOR)
 extern "C" int __real_emscripten_futex_wait(volatile void* address, uint32_t expected, double timeout);
