@@ -4,6 +4,7 @@
 #include "AssistantMode.h"
 #include "AssistantTurnUndo.h"
 #include "Conversation.h"
+#include "Conversation/ChatControls.h"
 #include "TurnMailbox.h"
 
 #include <condition_variable>
@@ -84,6 +85,12 @@ public:
     /// Ends the running turn (its reply ends Stopped with the text so far) and every
     /// queued turn.
     void Stop();
+
+    const ChatControls& Controls() const { return m_Controls; }
+    void SetGoalEnabled(bool enabled);
+    void SetAutoSuggest(bool enabled);
+    void SetAutoContinue(bool enabled);
+    std::string_view SuggestedPrompt() const;
     /// Stop(), then drops every message; the conversation no longer continues a
     /// chosen session.
     void NewConversation();
@@ -166,6 +173,17 @@ private:
     void AttachTools(TurnInFlight& turn);
     AssistantMode ModeOfSession(std::string_view sessionId) const;
 
+    void RestoreChat();
+    void SaveChat() const;
+    void BeginCheckpoint();
+    void CheckpointTurn();
+    void ReadSuggestion(TurnUpdate& update);
+    std::string m_Suggestion;
+    void FinishGoal(const TurnUpdate& update);
+    ChatControls m_Controls;
+    std::filesystem::path m_ChatProject;
+    Conversation::TurnId m_FirstGoalTurn = 0;
+    std::chrono::steady_clock::time_point m_LastCheckpoint{};
     ProviderLookup m_Lookup;
     std::string m_ProviderId;
     Conversation m_Conversation;

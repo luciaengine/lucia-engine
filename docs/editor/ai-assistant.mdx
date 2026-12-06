@@ -9,6 +9,12 @@ The **AI Assistant** panel sends what you type to a language model and shows its
 
 Open the panel from the **Panels** button at the right end of the top toolbar and choose **AI Assistant**. It opens as a tab beside the Scene View. In the desktop editor, choose a provider from the dropdown in the panel's top bar. The default **Claude (Subscription)** connection uses Claude Code installed and logged in on this machine. Type a request in the prompt field and press Enter.
 
+The chat controls work with every provider. All three start off.
+
+- **Goal** uses the first prompt you send after enabling it as the objective. Later prompts add instructions. Hover over the switch to read the objective, or turn it off to clear it. The assistant can take up to eight follow-up turns and waits when it needs your input.
+- **Auto Suggest** shows a possible next prompt in the empty input field, including while a reply is streaming. Press Tab to put the suggestion in your draft. Enter sends it.
+- **Auto Continue** saves the running request and its progress in your per-user project settings. When you reopen the project's chat after a restart, Lucia continues the interrupted reply with its model, effort, permission mode, and goal. Pressing Stop cancels recovery.
+
 ![The AI Assistant panel before the first prompt](img/ai-assistant-panel.png)
 
 *The panel before the first prompt: the provider dropdown and the model button in the top bar, then the prompt field with the mode control, Session…, and the send button.*

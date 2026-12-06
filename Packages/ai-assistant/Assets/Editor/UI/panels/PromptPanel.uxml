@@ -62,6 +62,21 @@
     </UIElement>
   </SplitView>
 
+  <UIElement class="prompt-chat-controls">
+    <UIElement class="prompt-chat-option">
+      <Label text="Goal" />
+      <Toggle id="PromptGoal" />
+    </UIElement>
+    <UIElement class="prompt-chat-option">
+      <Label text="Auto Suggest" />
+      <Toggle id="PromptAutoSuggest" />
+    </UIElement>
+    <UIElement class="prompt-chat-option">
+      <Label text="Auto Continue" />
+      <Toggle id="PromptAutoContinue" />
+    </UIElement>
+  </UIElement>
+
   <UIElement class="prompt-panel-status-row">
     <Label id="PromptStatusLabel" class="prompt-panel-status" text="Ready" />
     <UIElement class="prompt-panel-text-size-glyph" />
