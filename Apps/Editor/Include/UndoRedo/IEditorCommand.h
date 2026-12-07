@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -43,6 +44,10 @@ public:
     // already commit a single command).
     virtual bool CanMergeWith(const IEditorCommand& /*other*/) const { return false; }
     virtual bool MergeWith(const IEditorCommand& /*other*/) { return false; }
+
+    /// The bytes of state this step keeps for undo and redo that no earlier step keeps,
+    /// such as the chunks a stroke wrote. The history's memory limit adds them up.
+    virtual std::size_t EstimateMemoryBytes() const { return 0; }
 };
 
 } // namespace GameEngine::Editor

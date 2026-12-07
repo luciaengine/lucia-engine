@@ -3,6 +3,7 @@
 #include "Panels/ScriptHistoryDocument.h"
 #include "UndoRedo/IEditorCommand.h"
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <utility>
@@ -37,6 +38,7 @@ public:
         m_After = static_cast<const ScriptTextEditCommand&>(other).m_After;
         return true;
     }
+    std::size_t EstimateMemoryBytes() const override { return m_Before.size() + m_After.size(); }
 
 private:
     std::shared_ptr<ScriptHistoryDocument> m_Document;
