@@ -118,16 +118,31 @@ void EditorPluginRegistry::Shutdown()
     m_HostServices = {};
 }
 
+bool EditorPluginRegistry::IsDispatchable(const Entry& entry) const
+{
+    return entry.Attached && IsEnabled(entry.Plugin->GetDescriptor()) &&
+           (!entry.Module.IsSet() || !m_HostServices.IsModuleAvailable ||
+            m_HostServices.IsModuleAvailable(entry.Module.ModuleId));
+}
+
 bool EditorPluginRegistry::TryInvokeCommand(std::string_view method,
                                            const nlohmann::json& parameters,
                                            nlohmann::json& result)
 {
     const auto entries = m_Plugins;
     for (const Entry& entry : entries)
-        if (entry.Attached && IsEnabled(entry.Plugin->GetDescriptor()) &&
-            (!entry.Module.IsSet() || !m_HostServices.IsModuleAvailable ||
-             m_HostServices.IsModuleAvailable(entry.Module.ModuleId)) &&
-            entry.Plugin->TryInvokeCommand(method, parameters, result))
+        if (IsDispatchable(entry) && entry.Plugin->TryInvokeCommand(method, parameters, result))
+            return true;
+    return false;
+}
+
+bool EditorPluginRegistry::TryStartDeferredCommand(std::string_view method,
+                                                  const nlohmann::json& parameters,
+                                                  DeferredCommandPoll& poll)
+{
+    const auto entries = m_Plugins;
+    for (const Entry& entry : entries)
+        if (IsDispatchable(entry) && entry.Plugin->TryStartDeferredCommand(method, parameters, poll))
             return true;
     return false;
 }
