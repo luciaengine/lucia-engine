@@ -33,6 +33,8 @@ class SlugWarningCounter
     SlugWarningCounter()
     {
         Logger::Log::Initialize({Logger::LogLevel::Debug, false});
+        // Earlier thumbnail tests use the same slugs and may still have queued warnings.
+        Logger::Log::Flush();
         auto sink = std::make_unique<Logger::CallbackSink>();
         m_Sink = sink.get();
         Logger::Log::AddSink(std::move(sink));
