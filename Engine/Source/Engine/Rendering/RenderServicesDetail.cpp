@@ -223,6 +223,7 @@ Rendering::SamplerPreset SamplerPresetFromMaterialFilter(MaterialTextureFilter f
     {
     case MaterialTextureFilter::Point:    return Rendering::SamplerPreset::PointRepeat;
     case MaterialTextureFilter::Bilinear: return Rendering::SamplerPreset::BilinearRepeat;
+    case MaterialTextureFilter::TrilinearIsotropic: return Rendering::SamplerPreset::LinearRepeatIsotropic;
     case MaterialTextureFilter::Trilinear:
     default:                              return Rendering::SamplerPreset::LinearRepeat;
     }

@@ -53,9 +53,13 @@ set(EDITOR_TEST_SOURCES
 	SplineConformHoldTests.cpp
 	TerrainBrushPlanetCastTests.cpp
 	UndoRedoServiceTests.cpp
+	# The Transform inspector and the basis: a typed position keeps a sheared or mirrored basis, and each scale
+	# preview starts from the transform at the start of the edit.
+	TransformInspectorBasisTests.cpp
 	PlayModeChangeReviewTests.cpp
 	PlayModeMarkupNotesTests.cpp
 	PlayModePauseTests.cpp
+	PlayModeSceneDirtyTests.cpp
 	RenderPipelineInspectorTests.cpp
 	# The shader inspector's stage handling for a .slang module.
 	ShaderInspectorTests.cpp
