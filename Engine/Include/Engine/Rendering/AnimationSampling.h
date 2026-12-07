@@ -37,7 +37,7 @@ using PoseSampleWorkspace = ::GameEngine::Animation::PoseSampleWorkspace;
 /// is for this rig (cross-rig retargeting is HumanoidRetargetSystem). channelBones[i] is the bone of the clip's
 /// channel i (Animation::BindClipChannels, or ClipChannelBonesTable for a system); no bone is looked up by name.
 void SampleAnimationPose(const SkeletonData& skeleton,
-                         const AnimationClip* clip,
+                         const Animation::AnimationClipData* data,
                          std::span<const uint32> channelBones,
                          float time,
                          std::vector<float>* outNodeWorldMatrices,

@@ -880,11 +880,13 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
             auto prev = clipStore.Get(item.PrevClipIndex);
             auto* runtime = skStore.GetRuntime(item.RuntimeId);
             if (!prev || !runtime || !item.CachedSkeleton) continue;
-            SampleAnimationPose(*item.CachedSkeleton, prev.get(),
-                                m_ChannelBones.GetOrBind(item.SkeletonId, item.PrevClipIndex, *item.CachedSkeleton, *prev).Bones,
+            const auto prevData = prev->GetRuntimeData();
+            SampleAnimationPose(*item.CachedSkeleton, prevData.get(),
+                                m_ChannelBones.GetOrBind(item.SkeletonId, item.PrevClipIndex, *item.CachedSkeleton, prevData.get()).Bones,
                                 item.PrevTime, nullptr, nullptr, m_BlendFrom, plan.get());
-            SampleAnimationPose(*item.CachedSkeleton, clipPtr.get(),
-                                m_ChannelBones.GetOrBind(item.SkeletonId, item.ClipIndex, *item.CachedSkeleton, *clipPtr).Bones,
+            const auto clipPtrData = clipPtr->GetRuntimeData();
+            SampleAnimationPose(*item.CachedSkeleton, clipPtrData.get(),
+                                m_ChannelBones.GetOrBind(item.SkeletonId, item.ClipIndex, *item.CachedSkeleton, clipPtrData.get()).Bones,
                                 item.Time, nullptr, nullptr, m_Workspace, plan.get());
             Animation::BlendLocalPoses(*item.CachedSkeleton, m_Workspace, m_BlendFrom, item.BlendAlpha, plan.get());
             ::GameEngine::Animation::BuildPoseToSkinMatrices(
@@ -943,8 +945,9 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
         auto* runtime = skStore.GetRuntime(item.RuntimeId);
         if (!runtime || !item.CachedSkeleton)
             continue;
-        SampleAnimationPose(*item.CachedSkeleton, clipPtr.get(),
-                            m_ChannelBones.GetOrBind(item.SkeletonId, item.ClipIndex, *item.CachedSkeleton, *clipPtr).Bones,
+        const auto clipPtrData = clipPtr->GetRuntimeData();
+        SampleAnimationPose(*item.CachedSkeleton, clipPtrData.get(),
+                            m_ChannelBones.GetOrBind(item.SkeletonId, item.ClipIndex, *item.CachedSkeleton, clipPtrData.get()).Bones,
                             item.Time, nullptr, &runtime->CompactSkinMatrices, m_Workspace, plan.get());
     }
 }
@@ -1076,9 +1079,11 @@ void SampleByRefsForTest(Components::AnimatorRef& animRef, uint32 skeletonId, fl
         auto prev = clipStore.Get(animRef.PrevClipIndex);
         if (prev)
         {
-            SampleAnimationPose(*skel, prev.get(), Animation::BindClipChannels(*skel, *prev).Bones, animRef.PrevTime,
+            const auto prevData = prev->GetRuntimeData();
+            SampleAnimationPose(*skel, prevData.get(), Animation::BindClipChannels(*skel, prevData.get()).Bones, animRef.PrevTime,
                                 nullptr, nullptr, blendFrom);
-            SampleAnimationPose(*skel, clip.get(), Animation::BindClipChannels(*skel, *clip).Bones, animRef.Time,
+            const auto clipData = clip->GetRuntimeData();
+            SampleAnimationPose(*skel, clipData.get(), Animation::BindClipChannels(*skel, clipData.get()).Bones, animRef.Time,
                                 nullptr, nullptr, workspace);
             Animation::BlendLocalPoses(*skel, workspace, blendFrom, animRef.BlendAlpha());
             ::GameEngine::Animation::BuildPoseToSkinMatrices(
@@ -1086,7 +1091,8 @@ void SampleByRefsForTest(Components::AnimatorRef& animRef, uint32 skeletonId, fl
             return;
         }
     }
-    SampleAnimationPose(*skel, clip.get(), Animation::BindClipChannels(*skel, *clip).Bones, animRef.Time, nullptr,
+    const auto clipData = clip->GetRuntimeData();
+    SampleAnimationPose(*skel, clipData.get(), Animation::BindClipChannels(*skel, clipData.get()).Bones, animRef.Time, nullptr,
                         &runtime->CompactSkinMatrices, workspace);
 }
 

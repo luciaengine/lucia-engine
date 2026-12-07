@@ -665,8 +665,9 @@ void HumanoidRetargetSystem::Update(ECS::World& world, float32 deltaTime)
         // blend samples the outgoing clip onto a retained workspace and
         // lerps source locals before retarget — one RetargetNode pass.
         const auto sampleStart = std::chrono::steady_clock::now();
-        SampleAnimationPose(*srcSkel, clip.get(),
-                            m_ChannelBones.GetOrBind(desiredSrcId, rc.SourceClipIndex, *srcSkel, *clip).Bones,
+        const auto clipData = clip->GetRuntimeData();
+        SampleAnimationPose(*srcSkel, clipData.get(),
+                            m_ChannelBones.GetOrBind(desiredSrcId, rc.SourceClipIndex, *srcSkel, clipData.get()).Bones,
                             rc.ClipTimeSeconds, nullptr, nullptr, m_SourceSampleWorkspace);
         const Animation::AnimationClip* blendPrevClip = nullptr;
         uint32 blendPrevClipIndex = 0;
@@ -682,8 +683,9 @@ void HumanoidRetargetSystem::Update(ECS::World& world, float32 deltaTime)
                     blendPrevClipIndex = anim->PrevClipIndex;
                     blendPrevTime = anim->PrevTime;
                     blendAlpha = anim->BlendAlpha();
-                    SampleAnimationPose(*srcSkel, prev.get(),
-                                        m_ChannelBones.GetOrBind(desiredSrcId, blendPrevClipIndex, *srcSkel, *prev).Bones,
+                    const auto prevData = prev->GetRuntimeData();
+                    SampleAnimationPose(*srcSkel, prevData.get(),
+                                        m_ChannelBones.GetOrBind(desiredSrcId, blendPrevClipIndex, *srcSkel, prevData.get()).Bones,
                                         blendPrevTime, nullptr, nullptr, m_BlendFromWorkspace);
                     Animation::BlendLocalPoses(*srcSkel, m_SourceSampleWorkspace, m_BlendFromWorkspace, blendAlpha);
                 }
@@ -1006,7 +1008,8 @@ bool RunCPUEvaluateForTest(const AAnim::RetargetMap& map,
     static AAnim::PoseSampleWorkspace s_SrcWs;
     static AAnim::PoseSampleWorkspace s_TgtWs;
 
-    SampleAnimationPose(*srcSkel, clip.get(), AAnim::BindClipChannels(*srcSkel, *clip).Bones, clipTime, nullptr, nullptr,
+    const auto clipData = clip->GetRuntimeData();
+    SampleAnimationPose(*srcSkel, clipData.get(), AAnim::BindClipChannels(*srcSkel, clipData.get()).Bones, clipTime, nullptr, nullptr,
                         s_SrcWs);
 
     StoredPoseProvider provider;

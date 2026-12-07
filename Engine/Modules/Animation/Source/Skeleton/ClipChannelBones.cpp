@@ -1,6 +1,5 @@
 #include "Animation/Skeleton/ClipChannelBones.h"
 
-#include "Animation/AnimationClip.h"
 #include "Animation/Compression/AnimationClipData.h"
 #include "Animation/Skeleton/SkeletonData.h"
 #include "Logger/Logger.h"
@@ -19,10 +18,9 @@ constexpr size_t kLoggedUnmatchedNames = 30; // the most unmatched clip names th
 
 } // namespace
 
-ClipChannelBones BindClipChannels(const SkeletonData& skeleton, const AnimationClip& clip)
+ClipChannelBones BindClipChannels(const SkeletonData& skeleton, const AnimationClipData* data)
 {
     ClipChannelBones binding;
-    const SharedPtr<const AnimationClipData> data = clip.GetRuntimeData();
     if (!data)
         return binding;
     binding.ClipStamp = data->Revision();
@@ -37,10 +35,9 @@ ClipChannelBones BindClipChannels(const SkeletonData& skeleton, const AnimationC
     return binding;
 }
 
-void LogClipChannelBinding(uint32 skeletonId, uint32 clipIndex, const SkeletonData& skeleton, const AnimationClip& clip,
+void LogClipChannelBinding(uint32 skeletonId, uint32 clipIndex, const SkeletonData& skeleton, const AnimationClipData* data,
                            const ClipChannelBones& binding)
 {
-    const SharedPtr<const AnimationClipData> data = clip.GetRuntimeData();
     const std::span<const AnimationClipData::Track> tracks =
         data ? data->Tracks() : std::span<const AnimationClipData::Track>{};
     uint32 resolvedByName = 0;

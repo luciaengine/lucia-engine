@@ -137,7 +137,7 @@ void InitPoseToRest(const SkeletonData& skeleton, PoseSampleWorkspace& ws)
 // The bones that no channel writes keep their rest transform. A channel past the end of `channelBones`, or bound to
 // UINT32_MAX or to a bone past the skeleton, writes nothing.
 void SampleAnimationPose(const SkeletonData& skeleton,
-                         const AnimationClip* clip,
+                         const Animation::AnimationClipData* data,
                          std::span<const uint32> channelBones,
                          float time,
                          std::vector<float>* outNodeWorldMatrices,
@@ -185,10 +185,9 @@ void SampleAnimationPose(const SkeletonData& skeleton,
     workspace.ChangedScale.clear();
     workspace.ChangedScale.resize(bones, 0u);
 
-    if (clip)
+    if (data)
     {
-        const auto data = clip->GetRuntimeData();
-        const auto channels = data ? data->Tracks() : std::span<const Animation::AnimationClipData::Track>{};
+        const auto channels = data->Tracks();
 
         const size_t boundChannels = std::min(channels.size(), channelBones.size());
         for (size_t channelIndex = 0; channelIndex < boundChannels; ++channelIndex)

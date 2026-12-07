@@ -23,7 +23,7 @@ public:
     /// either. The reference is valid until the next call.
     const Animation::ClipChannelBones& GetOrBind(uint32 skeletonId, uint32 clipIndex,
                                                  const Animation::SkeletonData& skeleton,
-                                                 const Animation::AnimationClip& clip);
+                                                 const Animation::AnimationClipData* data);
 
 private:
     FastHashMap<uint64, Animation::ClipChannelBones> m_Entries;

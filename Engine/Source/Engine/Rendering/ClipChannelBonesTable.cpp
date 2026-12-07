@@ -1,6 +1,5 @@
 #include "Engine/Rendering/ClipChannelBonesTable.h"
 
-#include "Animation/AnimationClip.h"
 #include "Animation/Compression/AnimationClipData.h"
 #include "ECSModules/Rendering/SkeletonStore.h"
 
@@ -11,19 +10,18 @@ namespace Engine::Renderer
 
 const Animation::ClipChannelBones& ClipChannelBonesTable::GetOrBind(uint32 skeletonId, uint32 clipIndex,
                                                                     const Animation::SkeletonData& skeleton,
-                                                                    const Animation::AnimationClip& clip)
+                                                                    const Animation::AnimationClipData* data)
 {
     // Read before the names: a write during the build leaves an old stamp, so the next ask binds again.
     const uint64 skeletonStamp = SkeletonStore::Instance().GetSkeletonWriteStamp(skeletonId);
     const uint64 key = (static_cast<uint64>(skeletonId) << 32) | static_cast<uint64>(clipIndex);
-    const SharedPtr<const Animation::AnimationClipData> data = clip.GetRuntimeData();
     const uint64 clipStamp = data ? data->Revision() : 0;
     Animation::ClipChannelBones& entry = m_Entries[key];
     if (entry.SkeletonStamp != skeletonStamp || entry.ClipStamp != clipStamp)
     {
-        entry = Animation::BindClipChannels(skeleton, clip);
+        entry = Animation::BindClipChannels(skeleton, data);
         entry.SkeletonStamp = skeletonStamp;
-        Animation::LogClipChannelBinding(skeletonId, clipIndex, skeleton, clip, entry);
+        Animation::LogClipChannelBinding(skeletonId, clipIndex, skeleton, data, entry);
     }
     return entry;
 }

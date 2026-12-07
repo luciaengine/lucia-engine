@@ -156,7 +156,8 @@ CrowdFrameTimes SampleCrowdBindingEachSample(const SkeletonData& rig, const Anim
     return SampleCrowd(
         [&rig, &clip](float time, GERender::PoseSampleWorkspace& workspace)
         {
-            GERender::SampleAnimationPose(rig, &clip, BindClipChannels(rig, clip).Bones, time, nullptr, nullptr,
+            const auto clipData = clip.GetRuntimeData();
+            GERender::SampleAnimationPose(rig, clipData.get(), BindClipChannels(rig, clipData.get()).Bones, time, nullptr, nullptr,
                                           workspace);
         });
 }
@@ -168,7 +169,8 @@ CrowdFrameTimes SampleCrowdBound(const SkeletonData& rig, const AnimationClip& c
     return SampleCrowd(
         [&rig, &clip, &table](float time, GERender::PoseSampleWorkspace& workspace)
         {
-            GERender::SampleAnimationPose(rig, &clip, table.GetOrBind(kBenchSkeletonId, kBenchClipIndex, rig, clip).Bones,
+            const auto clipData = clip.GetRuntimeData();
+            GERender::SampleAnimationPose(rig, clipData.get(), table.GetOrBind(kBenchSkeletonId, kBenchClipIndex, rig, clipData.get()).Bones,
                                           time, nullptr, nullptr, workspace);
         });
 }
@@ -184,13 +186,16 @@ void SampleBothPlacements(uint32 boneCount)
     // The name, not the stored index, places each named channel, so both poses are equal on every bone.
     GERender::PoseSampleWorkspace byNamePose;
     GERender::PoseSampleWorkspace byIndexPose;
-    GERender::SampleAnimationPose(rig, byName.get(), BindClipChannels(rig, *byName).Bones, 0.5f, nullptr, nullptr,
+    const auto byNameData = byName->GetRuntimeData();
+    GERender::SampleAnimationPose(rig, byNameData.get(), BindClipChannels(rig, byNameData.get()).Bones, 0.5f, nullptr, nullptr,
                                   byNamePose);
-    GERender::SampleAnimationPose(rig, byIndex.get(), BindClipChannels(rig, *byIndex).Bones, 0.5f, nullptr, nullptr,
+    const auto byIndexData = byIndex->GetRuntimeData();
+    GERender::SampleAnimationPose(rig, byIndexData.get(), BindClipChannels(rig, byIndexData.get()).Bones, 0.5f, nullptr, nullptr,
                                   byIndexPose);
     GERender::ClipChannelBonesTable table;
     GERender::PoseSampleWorkspace boundPose;
-    GERender::SampleAnimationPose(rig, byName.get(), table.GetOrBind(kBenchSkeletonId, kBenchClipIndex, rig, *byName).Bones,
+    const auto byNameData = byName->GetRuntimeData();
+    GERender::SampleAnimationPose(rig, byNameData.get(), table.GetOrBind(kBenchSkeletonId, kBenchClipIndex, rig, byNameData.get()).Bones,
                                   0.5f, nullptr, nullptr, boundPose);
     ASSERT_EQ(boundPose.Pose.size(), boneCount);
     ASSERT_EQ(byNamePose.Pose.size(), boneCount);

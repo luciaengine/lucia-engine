@@ -922,7 +922,8 @@ TEST_F(EmbeddedAnimationPersistence, PoseClipOfLengthZeroPlaysAndHoldsItsKey)
     skeleton->JointNodes = {0};
     std::vector<float> skinMatrices;
     PoseSampleWorkspace workspace;
-    SampleAnimationPose(*skeleton, clip.get(), GameEngine::Animation::BindClipChannels(*skeleton, *clip).Bones,
+    const auto clipData = clip->GetRuntimeData();
+    SampleAnimationPose(*skeleton, clipData.get(), GameEngine::Animation::BindClipChannels(*skeleton, clipData.get()).Bones,
                         animatorRef.Time, nullptr, &skinMatrices, workspace);
     ASSERT_GE(skinMatrices.size(), 16u);
     EXPECT_FLOAT_EQ(skinMatrices[13], 0.5f) << "the sample at time " << animatorRef.Time << " lost the key";

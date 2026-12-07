@@ -59,7 +59,8 @@ std::vector<float32> FreshlyBoundPalette(uint32 skeletonId, uint32 clipIndex)
     Engine::Renderer::PoseSampleWorkspace workspace;
     const auto& skeleton = *Engine::Renderer::SkeletonStore::Instance().Get(skeletonId);
     const auto clip = Engine::Renderer::ClipStore::Instance().Get(clipIndex);
-    Engine::Renderer::SampleAnimationPose(skeleton, clip.get(), Animation::BindClipChannels(skeleton, *clip).Bones,
+    const auto clipData = clip->GetRuntimeData();
+    Engine::Renderer::SampleAnimationPose(skeleton, clipData.get(), Animation::BindClipChannels(skeleton, clipData.get()).Bones,
                                           0.0f, nullptr, &palette, workspace);
     return palette;
 }
@@ -129,6 +130,23 @@ protected:
         return Engine::Renderer::ClipStore::Instance().GetIndexIfPresent(guid);
     }
 };
+
+TEST_F(ClipChannelBindingTests, ReloadBetweenBindingAndSamplingKeepsTheBoundChannels)
+{
+    const uint32 rig = MakeRig(true);
+    SharedPtr<AnimationClip> clip;
+    const uint32 index = RegisterClip({QuarterTurn(0, "Hips"), MakeRotationChannelByName(1, "Spine")}, &clip);
+    const auto expected = FreshlyBoundPalette(rig, index);
+    const auto& skeleton = *Engine::Renderer::SkeletonStore::Instance().Get(rig);
+    const auto snapshot = clip->GetRuntimeData();
+    const auto binding = Animation::BindClipChannels(skeleton, snapshot.get());
+    clip->SetChannelsAndDurationForTest({QuarterTurn(1, "Spine"), MakeRotationChannelByName(0, "Hips")}, 1.0f);
+    ASSERT_NE(expected, FreshlyBoundPalette(rig, index));
+    std::vector<float32> palette;
+    Engine::Renderer::PoseSampleWorkspace workspace;
+    Engine::Renderer::SampleAnimationPose(skeleton, snapshot.get(), binding.Bones, 0.0f, nullptr, &palette, workspace);
+    EXPECT_EQ(palette, expected);
+}
 
 TEST_F(ClipChannelBindingTests, ASecondFrameOfTheAnimationSystemLooksUpNoBoneByName)
 {
@@ -243,7 +261,7 @@ TEST_F(ClipChannelBindingTests, ASecondPairWithEqualCountsThatDropsAChannelLogsI
             playsA.Frame();
             playsB.Frame();
         }
-        Animation::BindClipChannels(*Engine::Renderer::SkeletonStore::Instance().Get(rigB), *tailClip);
+        Animation::BindClipChannels(*Engine::Renderer::SkeletonStore::Instance().Get(rigB), tailClip->GetRuntimeData().get());
         Logger::Log::Flush();
     }
     EXPECT_EQ(TestLog::CountLinesContaining(lines, "skeletonBones=2 clipChannels=2 | resolvedByName=0 dropped=1"), 1u);
@@ -272,8 +290,8 @@ TEST_F(ClipChannelBindingTests, OneClipOnTwoRigsIsBoundOnEachRig)
     for (int ask = 0; ask < 2; ++ask)
     {
         const uint64 before = NameLookups();
-        EXPECT_EQ(table.GetOrBind(rigA, clipIndex, *skeletons.Get(rigA), *clip).Bones, std::vector<uint32>{1u}) << ask;
-        EXPECT_EQ(table.GetOrBind(rigB, clipIndex, *skeletonB, *clip).Bones, std::vector<uint32>{0u}) << ask;
+        EXPECT_EQ(table.GetOrBind(rigA, clipIndex, *skeletons.Get(rigA), clip->GetRuntimeData().get()).Bones, std::vector<uint32>{1u}) << ask;
+        EXPECT_EQ(table.GetOrBind(rigB, clipIndex, *skeletonB, clip->GetRuntimeData().get()).Bones, std::vector<uint32>{0u}) << ask;
         // Rig A's bone 1 is Spine, so only rig B looks the name up.
         EXPECT_EQ(NameLookups() - before, ask == 0 ? 1u : 0u) << "ask " << ask;
     }
@@ -287,7 +305,8 @@ TEST_F(ClipChannelBindingTests, AChannelPastTheEndOfTheBonesWritesNothing)
     ASSERT_NE(RegisterClip({QuarterTurn(0, "Hips"), QuarterTurn(1, "Spine")}, &clip), 0u);
     const std::vector<uint32> bothBones{0u, 1u};
     Engine::Renderer::PoseSampleWorkspace workspace;
-    Engine::Renderer::SampleAnimationPose(*Engine::Renderer::SkeletonStore::Instance().Get(rig), clip.get(),
+    const auto clipData = clip->GetRuntimeData();
+    Engine::Renderer::SampleAnimationPose(*Engine::Renderer::SkeletonStore::Instance().Get(rig), clipData.get(),
                                           std::span(bothBones).first(1), 0.0f, nullptr, nullptr, workspace);
     ASSERT_EQ(workspace.Pose.size(), 2u);
     EXPECT_EQ(workspace.ChangedRotation[0], 1u) << "channel 0 turns the Hips";
@@ -304,7 +323,8 @@ TEST_F(ClipChannelBindingTests, ABonePastTheSkeletonWritesNothing)
     const std::vector<uint32> pastTheBones{2u};
     Engine::Renderer::PoseSampleWorkspace workspace;
     std::vector<float32> palette;
-    Engine::Renderer::SampleAnimationPose(*Engine::Renderer::SkeletonStore::Instance().Get(rig), clip.get(),
+    const auto clipData = clip->GetRuntimeData();
+    Engine::Renderer::SampleAnimationPose(*Engine::Renderer::SkeletonStore::Instance().Get(rig), clipData.get(),
                                           pastTheBones, 0.0f, nullptr, &palette, workspace);
     ASSERT_EQ(workspace.Pose.size(), 2u);
     EXPECT_EQ(workspace.ChangedRotation, (std::vector<uint8>{0u, 0u}));

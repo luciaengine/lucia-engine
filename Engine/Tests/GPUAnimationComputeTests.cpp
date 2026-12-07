@@ -332,7 +332,8 @@ std::vector<float> SampleCpuReference(uint32 skeletonId, uint32 clipIndex, float
     const auto clip = ClipStore::Instance().Get(clipIndex);
     std::vector<float> skinMatrices;
     PoseSampleWorkspace workspace;
-    SampleAnimationPose(*skeleton, clip.get(), GameEngine::Animation::BindClipChannels(*skeleton, *clip).Bones, time,
+    const auto clipData = clip->GetRuntimeData();
+    SampleAnimationPose(*skeleton, clipData.get(), GameEngine::Animation::BindClipChannels(*skeleton, clipData.get()).Bones, time,
                         nullptr, &skinMatrices, workspace);
     return skinMatrices;
 }
@@ -735,12 +736,13 @@ TEST_P(GPUAnimationLODTest, ReducedSelectionMatchesIndependentRestClampedCpuRefe
     PoseSampleWorkspace workspace;
     std::vector<float> cpuReduced;
     const auto clip = ClipStore::Instance().Get(rig.ClipIndex);
+    const auto clipData = clip->GetRuntimeData();
     const GameEngine::Animation::ClipChannelBones channelBones =
-        GameEngine::Animation::BindClipChannels(*skeleton, *clip);
+        GameEngine::Animation::BindClipChannels(*skeleton, clipData.get());
     for (uint32 instance = 0u; instance < kPopulation; ++instance)
     {
         std::vector<float> palette;
-        SampleAnimationPose(*skeleton, clip.get(), channelBones.Bones,
+        SampleAnimationPose(*skeleton, clipData.get(), channelBones.Bones,
             kSampleTime + kLODInstanceTimeStep * static_cast<float>(instance), nullptr, &palette, workspace, plan.get());
         cpuReduced.insert(cpuReduced.end(), palette.begin(), palette.end());
     }
