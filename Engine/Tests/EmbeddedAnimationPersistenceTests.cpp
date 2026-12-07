@@ -18,6 +18,7 @@
 #include "Scene/SceneSchemaRegistry.h"
 #include "Animation/AnimationController.h"
 #include "Animation/AnimationLibrary.h"
+#include "Animation/Skeleton/ClipChannelBones.h"
 #include "Assets/AssetRegistry.h"
 #include "EngineLogCapture.h"
 #include "JobSystem/WorkStealingThreadPool.h"
@@ -921,7 +922,8 @@ TEST_F(EmbeddedAnimationPersistence, PoseClipOfLengthZeroPlaysAndHoldsItsKey)
     skeleton->JointNodes = {0};
     std::vector<float> skinMatrices;
     PoseSampleWorkspace workspace;
-    SampleAnimationPose(*skeleton, clip.get(), animatorRef.Time, nullptr, &skinMatrices, workspace);
+    SampleAnimationPose(*skeleton, clip.get(), GameEngine::Animation::BindClipChannels(*skeleton, *clip).Bones,
+                        animatorRef.Time, nullptr, &skinMatrices, workspace);
     ASSERT_GE(skinMatrices.size(), 16u);
     EXPECT_FLOAT_EQ(skinMatrices[13], 0.5f) << "the sample at time " << animatorRef.Time << " lost the key";
 }

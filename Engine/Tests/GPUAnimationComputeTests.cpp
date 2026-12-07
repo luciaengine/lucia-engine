@@ -19,6 +19,7 @@
 #include "ECSModules/Rendering/ClipStore.h"
 #include "Assets/AnimationClip.h"
 #include "Animation/BoneEvaluationPlan.h"
+#include "Animation/Skeleton/ClipChannelBones.h"
 #include "StagedTestPaths.h"
 #include "Components/Animation/AnimatorRef.h"
 #include "Components/Animation/SkeletonRef.h"
@@ -331,7 +332,8 @@ std::vector<float> SampleCpuReference(uint32 skeletonId, uint32 clipIndex, float
     const auto clip = ClipStore::Instance().Get(clipIndex);
     std::vector<float> skinMatrices;
     PoseSampleWorkspace workspace;
-    SampleAnimationPose(*skeleton, clip.get(), time, nullptr, &skinMatrices, workspace);
+    SampleAnimationPose(*skeleton, clip.get(), GameEngine::Animation::BindClipChannels(*skeleton, *clip).Bones, time,
+                        nullptr, &skinMatrices, workspace);
     return skinMatrices;
 }
 
@@ -733,11 +735,13 @@ TEST_P(GPUAnimationLODTest, ReducedSelectionMatchesIndependentRestClampedCpuRefe
     PoseSampleWorkspace workspace;
     std::vector<float> cpuReduced;
     const auto clip = ClipStore::Instance().Get(rig.ClipIndex);
+    const GameEngine::Animation::ClipChannelBones channelBones =
+        GameEngine::Animation::BindClipChannels(*skeleton, *clip);
     for (uint32 instance = 0u; instance < kPopulation; ++instance)
     {
         std::vector<float> palette;
-        SampleAnimationPose(*skeleton, clip.get(), kSampleTime + kLODInstanceTimeStep * static_cast<float>(instance),
-            nullptr, &palette, workspace, plan.get());
+        SampleAnimationPose(*skeleton, clip.get(), channelBones.Bones,
+            kSampleTime + kLODInstanceTimeStep * static_cast<float>(instance), nullptr, &palette, workspace, plan.get());
         cpuReduced.insert(cpuReduced.end(), palette.begin(), palette.end());
     }
     EXPECT_EQ(workspace.ChangedTranslation[33u], 0u);

@@ -7,7 +7,6 @@
 #include "Assets/ModelAsset.h"
 #include "Components/Rendering/MorphTargetWeights.h"
 #include "ECSModules/Rendering/ClipStore.h"
-#include "Logger/Logger.h"
 
 #include <algorithm>
 #include <array>
@@ -16,8 +15,8 @@
 #include <cctype>
 #include <cstring>
 #include <limits>
+#include <span>
 #include <string>
-#include <unordered_map>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -135,8 +134,11 @@ void InitPoseToRest(const SkeletonData& skeleton, PoseSampleWorkspace& ws)
 
 } // namespace {
 
+// The bones that no channel writes keep their rest transform. A channel past the end of `channelBones`, or bound to
+// UINT32_MAX or to a bone past the skeleton, writes nothing.
 void SampleAnimationPose(const SkeletonData& skeleton,
                          const AnimationClip* clip,
+                         std::span<const uint32> channelBones,
                          float time,
                          std::vector<float>* outNodeWorldMatrices,
                          std::vector<float>* outCompactSkinMatrices,
@@ -188,43 +190,13 @@ void SampleAnimationPose(const SkeletonData& skeleton,
         const auto data = clip->GetRuntimeData();
         const auto channels = data ? data->Tracks() : std::span<const Animation::AnimationClipData::Track>{};
 
-        // Resolution policy:
-        //   - If both clip channel and skeleton carry name hashes (StringId),
-        //     look up the channel's targetNameId in the skeleton's pre-built
-        //     hashmap and write to that bone.
-        //   - If a name id is set but the skeleton can't resolve it, drop
-        //     the channel. `channel.BoneIndex` indexes the source skeleton,
-        //     so it would write an unrelated bone of this skeleton. The
-        //     dropped bone keeps its rest transform.
-        //   - Otherwise (a clip with no name id, or a skeleton with no
-        //     name table), use the stored BoneIndex.
-        const bool skeletonHasNames = !skeleton.BoneNameLookup.empty();
-        uint32 resolvedByName = 0;
-        uint32 dropped = 0;
-        std::vector<std::string> unmatchedNames;
-        for (const auto& channel : channels)
+        const size_t boundChannels = std::min(channels.size(), channelBones.size());
+        for (size_t channelIndex = 0; channelIndex < boundChannels; ++channelIndex)
         {
+            const auto& channel = channels[channelIndex];
             if (channel.Path == AnimPath::MorphWeight)
                 continue;
-            uint32 resolvedIndex;
-            if (channel.TargetNameId != 0 && skeletonHasNames)
-            {
-                resolvedIndex = skeleton.ResolveBoneIndex(channel.TargetNameId, UINT32_MAX);
-                if (resolvedIndex == UINT32_MAX)
-                {
-                    ++dropped;
-                    if (!channel.TargetName.empty()
-                        && std::find(unmatchedNames.begin(), unmatchedNames.end(), channel.TargetName) == unmatchedNames.end())
-                        unmatchedNames.push_back(channel.TargetName);
-                    continue; // drop — see policy comment above
-                }
-                if (resolvedIndex != channel.BoneIndex)
-                    ++resolvedByName;
-            }
-            else
-            {
-                resolvedIndex = channel.BoneIndex;
-            }
+            const uint32 resolvedIndex = channelBones[channelIndex];
             if (resolvedIndex >= bones || (reduced && plan->EvaluatedAncestors()[resolvedIndex] != resolvedIndex))
                 continue;
             Mathematics::Vector4 value;
@@ -244,46 +216,6 @@ void SampleAnimationPose(const SkeletonData& skeleton,
             {
                 workspace.Pose[resolvedIndex].r = glm::quat(value.w, value.x, value.y, value.z);
                 workspace.ChangedRotation[resolvedIndex] = 1u;
-            }
-        }
-
-        // One-shot diagnostic per (skeletonBoneCount, channelCount) pair.
-        static std::unordered_map<uint64_t, bool> s_LoggedPairs;
-        const uint64_t pairKey = (static_cast<uint64_t>(bones) << 32) | static_cast<uint64_t>(channels.size());
-        if (s_LoggedPairs.find(pairKey) == s_LoggedPairs.end())
-        {
-            s_LoggedPairs[pairKey] = true;
-            Logger::Log::Info("AnimationSampling: skeletonBones={} clipChannels={} | resolvedByName={} dropped={}",
-                              bones, channels.size(), resolvedByName, dropped);
-            std::string skeletonHead;
-            for (uint32 index = 0; index < std::min<uint32>(bones, 6u); ++index)
-            {
-                if (index < skeleton.BoneNames.size() && !skeleton.BoneNames[index].empty())
-                {
-                    if (!skeletonHead.empty()) skeletonHead += ", ";
-                    skeletonHead += skeleton.BoneNames[index];
-                }
-            }
-            std::string clipHead;
-            for (size_t index = 0; index < std::min<size_t>(channels.size(), 6u); ++index)
-            {
-                if (!channels[index].TargetName.empty())
-                {
-                    if (!clipHead.empty()) clipHead += ", ";
-                    clipHead += channels[index].TargetName;
-                }
-            }
-            Logger::Log::Info("AnimationSampling: skel head=[{}] | clip head=[{}]", skeletonHead, clipHead);
-            if (!unmatchedNames.empty())
-            {
-                std::string unmatched;
-                for (size_t index = 0; index < std::min<size_t>(unmatchedNames.size(), 30u); ++index)
-                {
-                    if (!unmatched.empty()) unmatched += ", ";
-                    unmatched += unmatchedNames[index];
-                }
-                Logger::Log::Info("AnimationSampling: unmatched clip bones (first 30 of {}): [{}]",
-                                  unmatchedNames.size(), unmatched);
             }
         }
     }

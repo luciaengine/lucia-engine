@@ -16,6 +16,7 @@
 #include "Animation/PoseStack.h"
 #include "Animation/PoseToSkinMatrices.h"
 #include "Animation/RetargetMap.h"
+#include "Animation/Skeleton/ClipChannelBones.h"
 #include "Animation/Skeleton/SkeletonData.h"
 #include "Animation/Skeleton/SkeletonProfile.h"
 
@@ -171,16 +172,6 @@ void EmitSkinMatricesFromPose(const AAnim::SkeletonData& skel,
     ws.ChangedScale.assign(boneCount, 1u);
 
     AAnim::BuildPoseToSkinMatrices(skel, nullptr, &outCompactSkinMatrices, ws);
-}
-
-// Sample clip onto skeleton, write workspace.Pose. Mirrors the relevant
-// portion of SampleAnimationPose without going to skin matrices.
-void SampleClipOntoSkeleton(const AAnim::SkeletonData& skel,
-                            const AnimationClip* clip,
-                            float time,
-                            AAnim::PoseSampleWorkspace& ws)
-{
-    SampleAnimationPose(skel, clip, time, nullptr, nullptr, ws);
 }
 
 } // namespace
@@ -674,7 +665,9 @@ void HumanoidRetargetSystem::Update(ECS::World& world, float32 deltaTime)
         // blend samples the outgoing clip onto a retained workspace and
         // lerps source locals before retarget — one RetargetNode pass.
         const auto sampleStart = std::chrono::steady_clock::now();
-        SampleClipOntoSkeleton(*srcSkel, clip.get(), rc.ClipTimeSeconds, m_SourceSampleWorkspace);
+        SampleAnimationPose(*srcSkel, clip.get(),
+                            m_ChannelBones.GetOrBind(desiredSrcId, rc.SourceClipIndex, *srcSkel, *clip).Bones,
+                            rc.ClipTimeSeconds, nullptr, nullptr, m_SourceSampleWorkspace);
         const Animation::AnimationClip* blendPrevClip = nullptr;
         uint32 blendPrevClipIndex = 0;
         float32 blendPrevTime = 0.0f;
@@ -689,7 +682,9 @@ void HumanoidRetargetSystem::Update(ECS::World& world, float32 deltaTime)
                     blendPrevClipIndex = anim->PrevClipIndex;
                     blendPrevTime = anim->PrevTime;
                     blendAlpha = anim->BlendAlpha();
-                    SampleClipOntoSkeleton(*srcSkel, prev.get(), blendPrevTime, m_BlendFromWorkspace);
+                    SampleAnimationPose(*srcSkel, prev.get(),
+                                        m_ChannelBones.GetOrBind(desiredSrcId, blendPrevClipIndex, *srcSkel, *prev).Bones,
+                                        blendPrevTime, nullptr, nullptr, m_BlendFromWorkspace);
                     Animation::BlendLocalPoses(*srcSkel, m_SourceSampleWorkspace, m_BlendFromWorkspace, blendAlpha);
                 }
             }
@@ -1011,7 +1006,8 @@ bool RunCPUEvaluateForTest(const AAnim::RetargetMap& map,
     static AAnim::PoseSampleWorkspace s_SrcWs;
     static AAnim::PoseSampleWorkspace s_TgtWs;
 
-    SampleClipOntoSkeleton(*srcSkel, clip.get(), clipTime, s_SrcWs);
+    SampleAnimationPose(*srcSkel, clip.get(), AAnim::BindClipChannels(*srcSkel, *clip).Bones, clipTime, nullptr, nullptr,
+                        s_SrcWs);
 
     StoredPoseProvider provider;
     WorkspaceToAnimationPose(s_SrcWs, srcSkel->BoneCount, provider.Pose);
