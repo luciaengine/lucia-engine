@@ -172,10 +172,8 @@ void RunFrame(OceanFeatureCollisionProvider& provider, GPUQueryRender& render, u
     render.Render(frame);
 }
 
-// Bodies submit in each step, as the buoyancy system makes them, and a step runs in each frame. A new submit
-// ends the request of the points it replaces, so each body keeps at most one request in the queue, and no
-// result of a replaced request stays in the store.
-TEST(OceanQueryStorageTests, BodiesThatSubmitInEachFrameKeepOneGPURequestEachAndNoResult)
+// Each owner keeps at most one outstanding request, including a result ready for the next update.
+TEST(OceanQueryStorageTests, BodiesThatSubmitInEachFrameKeepBoundedGPURequestsAndResults)
 {
     for (const uint32 bodyCount : {1u, 2u, 64u})
     {
@@ -195,7 +193,7 @@ TEST(OceanQueryStorageTests, BodiesThatSubmitInEachFrameKeepOneGPURequestEachAnd
             mostStored = std::max(mostStored, OceanGPUQueryTestAccess::StoredCount(query));
         }
         EXPECT_LE(mostWaiting, bodyCount) << "requests that wait, at most, in " << kGPUQueryFrames << " frames";
-        EXPECT_EQ(mostStored, 0u) << "results in the store, at most, in " << kGPUQueryFrames << " frames";
+        EXPECT_LE(mostStored, bodyCount) << "results in the store, at most, in " << kGPUQueryFrames << " frames";
     }
 }
 
@@ -250,6 +248,32 @@ TEST(OceanQueryStorageTests, ClearLeavesNoGPURequestOrResult)
         render.Render(frame);
     }
     EXPECT_EQ(OceanGPUQueryTestAccess::StoredCount(query), 0u);
+}
+
+TEST(OceanQueryStorageTests, RepeatedSubmissionsDeliverDelayedGPUResultsAndDispatchTheLatestPoints)
+{
+    OceanRenderFeature feature;
+    MakeWaterWithGPUQuery(feature);
+    auto& provider = static_cast<OceanFeatureCollisionProvider&>(feature.GetCollisionProvider());
+    provider.SetMode(OceanCollisionProviderMode::GPUQueries);
+    GPUQueryRender render(feature.GetGPUQuery());
+    OceanCollisionQueryHandle handle{};
+    for (uint32 frame = 0; frame <= kGPUReturnFrames; ++frame)
+    {
+        handle = SubmitBody(provider, 0u, 0.0f);
+        provider.Update();
+        const auto dispatched = render.Render(frame);
+        EXPECT_EQ(dispatched.size(), frame == 0 ? kProbeCount : 0u);
+    }
+    SubmitBody(provider, 0u, 3.0f);
+    provider.Update();
+    OceanSurfaceSample samples[kProbeCount]{};
+    ASSERT_TRUE(provider.CopyResults(handle, samples, nullptr, kProbeCount));
+    EXPECT_EQ(samples[0].Source, OceanQuerySource::GPUQuery);
+    EXPECT_FLOAT_EQ(samples[0].PositionWS.x, 0.5f);
+    const auto next = render.Render(kGPUReturnFrames + 1);
+    ASSERT_EQ(next.size(), kProbeCount);
+    EXPECT_FLOAT_EQ(next[0].X, 3.5f);
 }
 
 // A body that submits once and waits reads the GPU result of its points.

@@ -276,13 +276,14 @@ void OceanFeatureCollisionProvider::Update(uint32 maxBatches)
         if (tookGPURequest)
             nextGPURequest = 0u;
 
-        // A request that has not returned ends when new points replace its points. No result of it can serve
-        // the batch.
-        if (nextGPURequest != 0u && item.HasNewRequest)
+        const bool wantsGPU = allowGPU && m_Impl->Feature.IsGPUQueryReady() &&
+            (mode == OceanCollisionProviderMode::GPUQueries || mode == OceanCollisionProviderMode::Auto);
+        if (!wantsGPU && nextGPURequest != 0u)
         {
             m_Impl->Feature.GetGPUQuery().Cancel(nextGPURequest);
             nextGPURequest = 0u;
         }
+        const bool deferLatest = item.HasNewRequest && nextGPURequest != 0u;
 
         if (mode == OceanCollisionProviderMode::None)
         {
@@ -345,7 +346,7 @@ void OceanFeatureCollisionProvider::Update(uint32 maxBatches)
             {
                 status = OceanQueryStatus::NotReady;
             }
-            if (item.HasNewRequest && allowGPU && m_Impl->Feature.IsGPUQueryReady() &&
+            if (item.HasNewRequest && !deferLatest && wantsGPU &&
                 item.Points.size() <= kMaxOceanGPUQueryPointsPerDispatch)
                 nextGPURequest = m_Impl->Feature.GetGPUQuery().Enqueue(
                     item.Points.data(), static_cast<uint32>(item.Points.size()),
@@ -390,7 +391,7 @@ void OceanFeatureCollisionProvider::Update(uint32 maxBatches)
                 if (!surface[i].Valid)
                     status = OceanQueryStatus::ProviderUnavailable;
             }
-            if (item.HasNewRequest && allowGPU && m_Impl->Feature.IsGPUQueryReady() &&
+            if (item.HasNewRequest && !deferLatest && wantsGPU &&
                 item.Points.size() <= kMaxOceanGPUQueryPointsPerDispatch)
                 nextGPURequest = m_Impl->Feature.GetGPUQuery().Enqueue(
                     item.Points.data(), static_cast<uint32>(item.Points.size()),
@@ -433,6 +434,8 @@ void OceanFeatureCollisionProvider::Update(uint32 maxBatches)
         Impl::Batch& batch = found->second;
         if (nextGPURequest != item.GPURequest)
             batch.GPURequest = nextGPURequest;
+        // Submit replaces the points of the next dispatch while the current token finishes.
+        batch.Pending |= deferLatest;
         batch.Status = status;
         if (OceanQuerySucceeded(status))
         {
