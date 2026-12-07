@@ -314,7 +314,7 @@ class WebMaterialVariantCook : public MaterialVariantCook
 
 TEST_F(WebMaterialVariantCook, CompatVariantsTranslateToWgslAndServeWithoutACompiler)
 {
-    ScopedCompatShaderProfile compat;
+    ScopedCompatShaderProfile compat(true);
     ScopedWebCacheSpirvTarget webSpirv;
     TempTree cookDir("ge_web_variant_cook");
     const CookedProject project = MakeProject(cookDir.Root, m_EngineShaderDir);
@@ -661,6 +661,7 @@ TEST_F(MaterialVariantCook, UnlitParticlesReadTheViewsExposure)
 // draw's blend constant, the blended frame's.
 TEST_F(MaterialVariantCook, ParticlesWithoutATextureFetchNoSheet)
 {
+    ScopedCompatShaderProfile fullProfile(false);
     TempTree dir("ge_variant_cook_particle_sheet");
     MaterialBuildContext context{};
     context.AdapterShaderDir = m_EngineShaderDir;
@@ -700,7 +701,7 @@ TEST_F(MaterialVariantCook, EZTreeLeafRuntimeShapeInternsFromPackageAndStagedMod
         GTEST_SKIP() << "eztree package shaders not found: " << eztreeShaders.string();
     }
 
-    ScopedCompatShaderProfile compat;
+    ScopedCompatShaderProfile compat(true);
     ScopedWebCacheSpirvTarget webSpirv;
     TempTree dir("ge_variant_cook_eztree_leaf");
     const fs::path cacheRoot = dir.Root / ".Cache" / "Shaders";
@@ -804,7 +805,7 @@ TEST_F(MaterialVariantCook, EZTreeLeafGetOrCompileShapeInternsCookedRows)
         GTEST_SKIP() << "eztree package shaders not found: " << eztreeShaders.string();
     }
 
-    ScopedCompatShaderProfile compat;
+    ScopedCompatShaderProfile compat(true);
     ScopedWebCacheSpirvTarget webSpirv;
     TempTree dir("ge_variant_cook_eztree_leaf_intern");
     const fs::path cacheRoot = dir.Root / ".Cache" / "Shaders";
@@ -897,7 +898,7 @@ TEST_F(MaterialVariantCook, EZTreeLeafInternsShippedWebEditorCache)
     if (!fs::is_directory(cacheRoot) || !fs::exists(eztreeShaders / "Surfaces" / "ez_tree_leaves.glsl"))
         GTEST_SKIP() << "shipped web editor cache not present: " << cacheRoot.string();
 
-    ScopedCompatShaderProfile compat;
+    ScopedCompatShaderProfile compat(true);
     ScopedWebCacheSpirvTarget webSpirv;
     const MaterialDocument cookDoc = EZTreeECS::MakeLeafRuntimeMaterialShape();
     MaterialDocument internDoc{};
@@ -1064,7 +1065,7 @@ TEST_F(MaterialVariantCook, TerrainGrassDitherInternsShippedWebEditorCache)
     if (!fs::is_directory(cacheRoot) || !fs::is_directory(grassShaders))
         GTEST_SKIP() << "shipped web editor cache not present: " << cacheRoot.string();
 
-    ScopedCompatShaderProfile compat;
+    ScopedCompatShaderProfile compat(true);
     ScopedWebCacheSpirvTarget webSpirv;
 
     // The wasm editor's /Assets/Shaders: engine tree + the TerrainGrass and CBT

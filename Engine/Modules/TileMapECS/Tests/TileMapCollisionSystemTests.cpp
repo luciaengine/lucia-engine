@@ -285,6 +285,14 @@ TEST_F(TileMapCollisionSystemTest, SphereComesToRestOnPaintedFloor)
 
 TEST_F(TileMapCollisionSystemTest, ASphereSettlesInsideAConcaveTilesNotch)
 {
+    // The tile baker extrudes the notch into convex hulls, which require Jolt.
+    if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))
+        GTEST_SKIP() << "Convex tile collision requires the Jolt backend.";
+    PhysicsECS::PhysicsWorldService::Shutdown();
+    auto settings = SmallDeterministicSettings();
+    settings.backend = Physics::PhysicsBackend::Jolt;
+    PhysicsECS::PhysicsWorldService::Initialize(settings);
+
     // The cup's inner floor is at y = 0.25; its convex hull would be the whole
     // cell, and the ball would come to rest on top at y = 1 instead.
     ASSERT_TRUE(Store().SetCell(m_MapGuid, kGroundLayerId, 10, 0, MakeCell(kNotchTileId)));

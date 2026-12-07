@@ -15,7 +15,7 @@ TEST(ShadowFilterDefault, TheCompatProfileStartsWithDpcf)
         const ShadowMapRenderFeature desktop;
         EXPECT_EQ(desktop.GetFilterQuality(), ShadowFilterQuality::PCSS);
     }
-    ScopedCompatShaderProfile compat;
+    ScopedCompatShaderProfile compat(true);
     const ShadowMapRenderFeature web;
     EXPECT_EQ(web.GetFilterQuality(), ShadowFilterQuality::DPCF);
 }

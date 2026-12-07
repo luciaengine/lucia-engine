@@ -547,9 +547,8 @@ TerrainPages& TerrainService::GetTerrainPages()
             profile.Slots = std::max(1u, static_cast<uint32>(std::strtoul(overrideSlots, nullptr, 10)));
         // No reader threads: the residency reads cooked pages on Background jobs, as it evaluates
         // generated ones. Before EngineCore::Initialize there is no pool, and the pages load inline.
-        EngineCore& engine = EngineCore::GetInstance();
-        m_TerrainPages = std::make_unique<TerrainPages>(engine.IsInitialized() ? &engine.GetJobSystem() : nullptr,
-                                                        nullptr, profile, PlatformSurfacePageProfile());
+        m_TerrainPages = std::make_unique<TerrainPages>(EngineCore::GetInstance().FindJobSystem(), nullptr, profile,
+                                                        PlatformSurfacePageProfile());
     }
     return *m_TerrainPages;
 }
@@ -558,9 +557,7 @@ TerrainHeightFunctionInstances& TerrainService::GetHeightFunctionInstances()
 {
     if (!m_HeightFunctions)
     {
-        EngineCore& engine = EngineCore::GetInstance();
-        m_HeightFunctions =
-            std::make_unique<TerrainHeightFunctionInstances>(engine.IsInitialized() ? &engine.GetJobSystem() : nullptr);
+        m_HeightFunctions = std::make_unique<TerrainHeightFunctionInstances>(EngineCore::GetInstance().FindJobSystem());
     }
     return *m_HeightFunctions;
 }

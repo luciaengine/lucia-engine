@@ -3027,7 +3027,9 @@ TEST_F(TextureHotReloadPropagationTest, RestoreAfterOverrideReturnsSlotToDefault
 
     m_rs->Textures().BindMaterialTexture(mat, slot, overrideTex);
     ASSERT_EQ(mat->GetTexture(slot), overrideTex);
-    ASSERT_NE(mat->GetBindlessTextureIndex(slot), defaultIdx);
+    // The compatibility profile binds per-material sets and keeps no bindless index.
+    if (m_rs->Textures().IsBindlessEnabled())
+        ASSERT_NE(mat->GetBindlessTextureIndex(slot), defaultIdx);
 
     // No authored ref for this slot: ending the override must return it to the
     // slot's bindless default, not leave the material sampling a texture that
@@ -4875,7 +4877,9 @@ TEST_F(MaterialBridgeIntegrationTest, UnknownTextureKey_WellKnownKeysStillBindWi
     m_rs->Textures().BindMaterialTexture(mat, "albedoMap"_sid, tex);
 
     EXPECT_EQ(mat->GetTexture("albedoMap"_sid), tex);
-    EXPECT_NE(mat->GetBindlessTextureIndex("albedoMap"_sid), defaultIdx);
+    // The compatibility profile binds per-material sets and keeps no bindless index.
+    if (m_rs->Textures().IsBindlessEnabled())
+        EXPECT_NE(mat->GetBindlessTextureIndex("albedoMap"_sid), defaultIdx);
     EXPECT_EQ(warnings.Count(), 0);
 
     m_rs->Textures().DiscardTextureDeferred(tex);

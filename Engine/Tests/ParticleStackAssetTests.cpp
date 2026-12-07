@@ -114,26 +114,26 @@ namespace
 // Assets/, the manifest naming each by its source path and its path under the root.
 struct StagedContent
 {
-    std::filesystem::path Root = TempFile("ge_staged_content");
+    std::filesystem::path Project = std::filesystem::temp_directory_path() / ("ge_staged_content_" + GUID::Generate().ToString());
+    std::filesystem::path Root = Project / "Build";
     AssetManifest Manifest;
 
-    StagedContent()
-    {
-        std::filesystem::remove_all(Root);
-    }
     ~StagedContent()
     {
-        std::filesystem::remove_all(Root);
+        std::filesystem::remove_all(Project);
     }
 
     std::filesystem::path Stage(const std::string& relative, const std::string& text)
     {
         const auto file = Root / relative;
         std::filesystem::create_directories(file.parent_path());
-        WriteText(file, text);
+        const auto source = Project / relative;
+        std::filesystem::create_directories(source.parent_path());
+        WriteText(source, text);
+        std::filesystem::copy_file(source, file);
         AssetManifestEntry entry;
         entry.guid = GUID::Generate();
-        entry.sourcePath = std::filesystem::path("C:/Project") / relative;
+        entry.sourcePath = source;
         entry.outputPath = relative;
         Manifest.entries.push_back(entry);
         return file;
