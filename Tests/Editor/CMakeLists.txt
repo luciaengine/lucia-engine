@@ -549,9 +549,8 @@ set(EDITOR_TEST_SOURCES
 	# How a handler's result becomes the response: a RefuseRequest refusal goes out as
 	# ok:false, any other result — one with its own "error" member included — as ok:true;
 	# plus a source scan that no handler spells a refusal as an "error" member. Leaf TU
-	# (nlohmann only); the pointer-request helpers above refuse through it as well.
+	# (EditorSDK); the pointer-request helpers above refuse through it as well.
 	DebugServerReplyTests.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/DebugServerReply.cpp
 	# Whether a UI-tree dump may claim it can prove an id absent. Two defaults quietly cut the
 	# walk — maxDepth, and the hidden filter that drops whole subtrees — so an incomplete dump
 	# is the normal reply, and this bookkeeping is what stops a caller reading a filter as an

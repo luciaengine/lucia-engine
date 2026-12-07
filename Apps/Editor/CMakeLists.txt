@@ -717,7 +717,6 @@ set(EDITOR_SOURCES
 	Source/DebugServer/AI/AiDebugHandlers.cpp
 	Source/DebugServer/AI/AiTraceReport.cpp
 	Source/DebugServer/DebugHandlers.cpp
-	Source/DebugServer/DebugServerReply.cpp
 	Source/DebugServer/ElementPointerTarget.cpp
 	Source/DebugServer/AssistantSessionHandlers.cpp
 	Source/DebugServer/GpuToolingHandlers.cpp
@@ -776,7 +775,6 @@ set(EDITOR_HEADERS
 	Source/DebugServer/Components/SchemaComponentApply.h
 	Source/DebugServer/AI/AiDebugHandlers.h
 	Source/DebugServer/DebugHandlers.h
-	Source/DebugServer/DebugServerReply.h
 	Source/DebugServer/ElementPointerTarget.h
 	Source/DebugServer/GpuToolingHandlers.h
 	Source/DebugServer/GroundQueryDebugHandlers.h
@@ -1125,6 +1123,8 @@ set(EDITOR_SDK_SOURCES
 	Source/Editor/Registries/AssetOpenerRegistry.cpp
 	Source/Editor/Registries/BuildExporterRegistry.cpp
 	Source/Editor/Registries/DebugRequestGateRegistry.cpp
+	# The debug-server reply format: package debug methods refuse with it too.
+	Source/DebugServer/DebugServerReply.cpp
 	Source/Editor/Registries/EditorPluginRegistry.cpp
 	Source/Editor/Entities/EditorComponentTraits.cpp
 	Source/Editor/Registries/EditorPanelRegistry.cpp
