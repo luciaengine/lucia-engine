@@ -139,18 +139,19 @@ void AddPartMaterialRows(const InspectorContext& ctx, const Stand& stand, AssetR
         rows = std::min(rows + 1, Components::kForestStandPartCapacity);
     }
 
-    ECS::World* w = ctx.World;
-    const ECS::EntityHandle e = ctx.Entity;
-    Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
+    ECS::World* world = ctx.World;
+    const ECS::EntityHandle entity = ctx.Entity;
+    Editor::EditorChangeNotifications* notifications = ctx.ChangeNotifications;
     Editor::UndoRedoService* undo = ctx.Undo;
     for (uint32 part = 0; part < rows; ++part)
     {
         InspectorUI::AddAssetFieldRow(ctx.Parent, PartRowLabel(model, part), stand.PartMaterials[part].ToGuid(),
             {AssetType::Material}, &registry,
-            [w, e, n, undo, part](const GUID& picked)
+            [world, entity, notifications, undo, part](const GUID& picked)
             {
-                InspectorDrag::CommitComponentWithUndo<Stand>(w, e, n, undo, "Change Forest Stand Part Material",
-                    [part, picked](Stand& u) { u.PartMaterials[part].Set(picked); });
+                InspectorDrag::CommitComponentWithUndo<Stand>(world, entity, notifications, undo,
+                    "Change Forest Stand Part Material",
+                    [part, picked](Stand& updated) { updated.PartMaterials[part].Set(picked); });
             },
             ctx.Thumbnails, "The material of this part of the tree model, for the near meshes and the impostor "
                             "card. Empty uses the material in the model file.");
@@ -168,9 +169,9 @@ void BuildForestStandInspector(const InspectorContext& ctx)
     if (!stand)
         return;
 
-    ECS::World* w = ctx.World;
-    const ECS::EntityHandle e = ctx.Entity;
-    Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
+    ECS::World* world = ctx.World;
+    const ECS::EntityHandle entity = ctx.Entity;
+    Editor::EditorChangeNotifications* notifications = ctx.ChangeNotifications;
     Editor::UndoRedoService* undo = ctx.Undo;
     auto& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
 
@@ -178,18 +179,20 @@ void BuildForestStandInspector(const InspectorContext& ctx)
 
     InspectorUI::AddAssetFieldRow(ctx.Parent, "Archive", stand->Archive.ToGuid(), {AssetType::ForestPlacementArchive},
         &registry,
-        [w, e, n, undo](const GUID& picked)
+        [world, entity, notifications, undo](const GUID& picked)
         {
-            InspectorDrag::CommitComponentWithUndo<Stand>(w, e, n, undo, "Change Forest Stand Archive",
-                [picked](Stand& u) { u.Archive.Set(picked); });
+            InspectorDrag::CommitComponentWithUndo<Stand>(world, entity, notifications, undo,
+                "Change Forest Stand Archive",
+                [picked](Stand& updated) { updated.Archive.Set(picked); });
         },
         nullptr, "The .geforest file that ForestPlacementCook wrote with this entity's overview mesh.");
 
     InspectorUI::AddAssetFieldRow(ctx.Parent, "Tree Model", stand->TreeModel.ToGuid(), {AssetType::Model}, &registry,
-        [w, e, n, undo, refresh = ctx.RequestInspectorRefresh](const GUID& picked)
+        [world, entity, notifications, undo, refresh = ctx.RequestInspectorRefresh](const GUID& picked)
         {
-            InspectorDrag::CommitComponentWithUndo<Stand>(w, e, n, undo, "Change Forest Stand Tree Model",
-                [picked](Stand& u) { u.TreeModel.Set(picked); });
+            InspectorDrag::CommitComponentWithUndo<Stand>(world, entity, notifications, undo,
+                "Change Forest Stand Tree Model",
+                [picked](Stand& updated) { updated.TreeModel.Set(picked); });
             // The part rows follow the parts of the tree model.
             if (refresh)
                 refresh();
@@ -199,17 +202,19 @@ void BuildForestStandInspector(const InspectorContext& ctx)
                  "and draws the trees when the first view is hidden.");
     AddPartMaterialRows(ctx, *stand, registry);
 
-    auto distance = InspectorDrag::MakeComponentInteractiveHandlers<Stand, float>(w, e, n, undo,
-        "Change Forest Stand Detail Distance", [](Stand& u, float v) { u.DetailDistance = std::max(0.0f, v); }, {});
+    auto distance = InspectorDrag::MakeComponentInteractiveHandlers<Stand, float>(world, entity, notifications, undo,
+        "Change Forest Stand Detail Distance",
+        [](Stand& updated, float value) { updated.DetailDistance = std::max(0.0f, value); }, {});
     InspectorDrag::AddFloatRowWithDrag(ctx.Parent, "Detail Distance", stand->DetailDistance,
         std::move(distance.first), std::move(distance.second), Stand{}.DetailDistance,
         "Meters from the camera within which pages can draw trees. The slot budget favors closer pages. "
         "0 draws the overview only.",
         0.0f);
 
-    auto budget = InspectorDrag::MakeComponentInteractiveHandlers<Stand, int>(w, e, n, undo,
+    auto budget = InspectorDrag::MakeComponentInteractiveHandlers<Stand, int>(world, entity, notifications, undo,
         "Change Forest Stand Near Mesh Budget",
-        [](Stand& u, int v) { u.NearMeshBudget = static_cast<uint32>(std::clamp<int>(v, 0, Stand::kMaxNearMeshBudget)); },
+        [](Stand& updated, int value)
+        { updated.NearMeshBudget = static_cast<uint32>(std::clamp<int>(value, 0, Stand::kMaxNearMeshBudget)); },
         {});
     IntField* budgetField = InspectorDrag::AddIntRowWithDrag(ctx.Parent, "Near Mesh Budget",
         static_cast<int>(std::min(stand->NearMeshBudget, Stand::kMaxNearMeshBudget)),
@@ -222,10 +227,11 @@ void BuildForestStandInspector(const InspectorContext& ctx)
         stand->FarRepresentation,
         "Cards show the impostor baked from the tree model. Splats draw animated disks from the splat bake "
         "and fade into the overview beyond Detail Distance.");
-    farField->SetOnValueChanged([w, e, n, undo, refresh = ctx.RequestInspectorRefresh](Far picked)
+    farField->SetOnValueChanged([world, entity, notifications, undo, refresh = ctx.RequestInspectorRefresh](Far picked)
         {
-            InspectorDrag::CommitComponentWithUndo<Stand>(w, e, n, undo, "Change Forest Stand Far Representation",
-                [picked](Stand& u) { u.FarRepresentation = picked; });
+            InspectorDrag::CommitComponentWithUndo<Stand>(world, entity, notifications, undo,
+                "Change Forest Stand Far Representation",
+                [picked](Stand& updated) { updated.FarRepresentation = picked; });
             // The Splats row shows only for the Splats representation.
             if (refresh)
                 refresh();
@@ -233,10 +239,11 @@ void BuildForestStandInspector(const InspectorContext& ctx)
     if (stand->FarRepresentation != Far::Splats)
         return;
     InspectorUI::AddAssetFieldRow(ctx.Parent, "Splats", stand->Splats.ToGuid(), {AssetType::ForestSplats}, &registry,
-        [w, e, n, undo](const GUID& picked)
+        [world, entity, notifications, undo](const GUID& picked)
         {
-            InspectorDrag::CommitComponentWithUndo<Stand>(w, e, n, undo, "Change Forest Stand Splats",
-                [picked](Stand& u) { u.Splats.Set(picked); });
+            InspectorDrag::CommitComponentWithUndo<Stand>(world, entity, notifications, undo,
+                "Change Forest Stand Splats",
+                [picked](Stand& updated) { updated.Splats.Set(picked); });
         },
         nullptr, "The .geforestsplats file that ForestPlacementCook --splats baked from the tree model. Without it "
                  "the stand draws cards.");
