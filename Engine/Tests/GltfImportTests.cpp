@@ -30,11 +30,16 @@
 #include "ModelAssetFbxTestAccess.h"
 #include "ModelAssetLoadGltf.h"
 #include "StagedTestPaths.h"
+#include "Types/Base64.h"
 #include "Types/Fnv1a.h"
 
 #include <cgltf.h>
+#if defined(GE_HAVE_MESHOPTIMIZER)
+#include <meshoptimizer.h>
+#endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -189,7 +194,7 @@ constexpr std::string_view kAccessorPastBufferView = R"({
   "buffers": [{"byteLength": 36, "uri": "data:application/octet-stream;base64,AACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/"}]
 })";
 
-// A valid triangle whose file requires two extensions the engine does not implement and one it
+// A valid triangle whose file requires one extension the engine does not implement and two it
 // does.
 constexpr std::string_view kRequiresUnimplementedExtensions = R"({
   "asset": {"version": "2.0"},
@@ -1513,12 +1518,14 @@ TEST(GltfImport, NodeMatrixWithAProjectiveRowIsRefusedByName)
 
 TEST(GltfImport, RequiredExtensionsTheEngineLacksAreRefusedByName)
 {
-    const ModelLoad load = LoadModel(kRequiresUnimplementedExtensions, "requires_meshopt.gltf");
+    const ModelLoad load = LoadModel(kRequiresUnimplementedExtensions, "requires_draco.gltf");
     ASSERT_EQ(TestLog::CountLinesContaining(load.Lines, "sink is live"), 1u);
     EXPECT_FALSE(load.Loaded);
-    const std::string refusal = TestLog::FirstLineContaining(load.Lines, "requires_meshopt.gltf");
-    EXPECT_NE(refusal.find("EXT_meshopt_compression"), std::string::npos) << refusal;
+    const std::string refusal = TestLog::FirstLineContaining(load.Lines, "requires_draco.gltf");
     EXPECT_NE(refusal.find("KHR_draco_mesh_compression"), std::string::npos) << refusal;
+#if defined(GE_HAVE_MESHOPTIMIZER)
+    EXPECT_EQ(refusal.find("EXT_meshopt_compression"), std::string::npos) << refusal;
+#endif
     EXPECT_EQ(refusal.find("KHR_mesh_quantization"), std::string::npos) << refusal;
 }
 
@@ -1534,6 +1541,158 @@ TEST(GltfImport, RequiredMeshQuantizationLoads)
     EXPECT_FLOAT_EQ(mesh.Vertices[1].Position[1], 1.0f);
     EXPECT_FLOAT_EQ(mesh.Vertices[2].Position[2], 1.0f);
 }
+
+#if defined(GE_HAVE_MESHOPTIMIZER)
+// A quad in the XY plane: four float positions, four unit normals (x, y, z and a w that
+// meshopt_encodeFilterOct keeps) and two triangles.
+constexpr std::array<float, 12> kQuadPositions = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+constexpr std::array<float, 16> kQuadNormals = {0.0f, 0.0f, 1.0f, 0.0f, 0.6f, 0.0f, 0.8f, 0.0f,
+                                                0.0f, 0.6f, 0.8f, 0.0f, -0.8f, 0.0f, 0.6f, 0.0f};
+constexpr std::array<uint32, 6> kQuadIndices = {0, 1, 2, 0, 2, 3};
+
+// The quad with float positions, float normals and u16 indices in one plain buffer.
+std::string UncompressedQuad()
+{
+    std::string bytes(reinterpret_cast<const char*>(kQuadPositions.data()), sizeof(kQuadPositions));
+    for (size_t vertex = 0; vertex < 4; ++vertex)
+        bytes.append(reinterpret_cast<const char*>(&kQuadNormals[vertex * 4]), 3 * sizeof(float));
+    for (const uint32 index : kQuadIndices) {
+        const uint16_t narrow = static_cast<uint16_t>(index);
+        bytes.append(reinterpret_cast<const char*>(&narrow), sizeof(narrow));
+    }
+    return R"({
+  "asset": {"version": "2.0"},
+  "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2}]}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+                {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"},
+                {"bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR"}],
+  "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 48},
+                  {"buffer": 0, "byteOffset": 48, "byteLength": 48},
+                  {"buffer": 0, "byteOffset": 96, "byteLength": 12}],
+  "buffers": [{"byteLength": 108, "uri": "data:application/octet-stream;base64,)" +
+           Base64Encode(bytes) + R"("}]
+})";
+}
+
+// `bytes` padded with zeros to a multiple of four bytes, so that the next stream starts aligned.
+std::string PaddedToFourBytes(std::string bytes)
+{
+    bytes.resize((bytes.size() + 3) / 4 * 4, '\0');
+    return bytes;
+}
+
+std::string MeshoptVertexStream(const void* vertices, size_t count, size_t vertexSize)
+{
+    std::string stream(meshopt_encodeVertexBufferBound(count, vertexSize), '\0');
+    stream.resize(meshopt_encodeVertexBuffer(reinterpret_cast<unsigned char*>(stream.data()), stream.size(),
+                                             vertices, count, vertexSize));
+    return stream;
+}
+
+std::string MeshoptIndexStream(bool asSequence)
+{
+    const size_t count = kQuadIndices.size();
+    std::string stream(std::max(meshopt_encodeIndexBufferBound(count, 4), meshopt_encodeIndexSequenceBound(count, 4)),
+                       '\0');
+    auto* bytes = reinterpret_cast<unsigned char*>(stream.data());
+    stream.resize(asSequence ? meshopt_encodeIndexSequence(bytes, stream.size(), kQuadIndices.data(), count)
+                             : meshopt_encodeIndexBuffer(bytes, stream.size(), kQuadIndices.data(), count));
+    return stream;
+}
+
+// The quad in a file that requires EXT_meshopt_compression and KHR_mesh_quantization. Buffer 0 holds
+// the compressed streams: float positions (ATTRIBUTES), BYTE normals (ATTRIBUTES, OCTAHEDRAL) and u16
+// indices in `indexMode`. The views lie in buffer 1, a fallback buffer without data. The positions
+// stream declares `positionCount` elements and, when given, `positionByteLength` compressed bytes.
+std::string MeshoptQuad(std::string_view indexMode, size_t positionCount = 4,
+                        std::optional<size_t> positionByteLength = std::nullopt)
+{
+    std::array<int8_t, 16> octahedralNormals{};
+    meshopt_encodeFilterOct(octahedralNormals.data(), 4, 4, 8, kQuadNormals.data());
+    const std::string positions = MeshoptVertexStream(kQuadPositions.data(), 4, 12);
+    const std::string normals = MeshoptVertexStream(octahedralNormals.data(), 4, 4);
+    const std::string indices = MeshoptIndexStream(indexMode == "INDICES");
+    const size_t normalsOffset = PaddedToFourBytes(positions).size();
+    const size_t indicesOffset = normalsOffset + PaddedToFourBytes(normals).size();
+    const std::string compressed = PaddedToFourBytes(positions) + PaddedToFourBytes(normals) + indices;
+    return R"({
+  "asset": {"version": "2.0"},
+  "extensionsUsed": ["EXT_meshopt_compression", "KHR_mesh_quantization"],
+  "extensionsRequired": ["EXT_meshopt_compression", "KHR_mesh_quantization"],
+  "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2}]}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+                {"bufferView": 1, "componentType": 5120, "normalized": true, "count": 4, "type": "VEC3"},
+                {"bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR"}],
+  "bufferViews": [
+    {"buffer": 1, "byteOffset": 0, "byteLength": 48, "byteStride": 12, "extensions": {"EXT_meshopt_compression":
+      {"buffer": 0, "byteOffset": 0, "byteLength": )" + std::to_string(positionByteLength.value_or(positions.size())) +
+           R"(, "byteStride": 12, "count": )" + std::to_string(positionCount) + R"(, "mode": "ATTRIBUTES"}}},
+    {"buffer": 1, "byteOffset": 48, "byteLength": 16, "byteStride": 4, "extensions": {"EXT_meshopt_compression":
+      {"buffer": 0, "byteOffset": )" + std::to_string(normalsOffset) + R"(, "byteLength": )" + std::to_string(normals.size()) +
+           R"(, "byteStride": 4, "count": 4, "mode": "ATTRIBUTES", "filter": "OCTAHEDRAL"}}},
+    {"buffer": 1, "byteOffset": 64, "byteLength": 12, "extensions": {"EXT_meshopt_compression":
+      {"buffer": 0, "byteOffset": )" + std::to_string(indicesOffset) + R"(, "byteLength": )" +
+           std::to_string(indices.size()) + R"(, "byteStride": 2, "count": 6, "mode": ")" + std::string(indexMode) + R"("}}}],
+  "buffers": [{"byteLength": )" + std::to_string(compressed.size()) + R"(, "uri": "data:application/octet-stream;base64,)" +
+           Base64Encode(compressed) + R"("},
+              {"byteLength": 76, "extensions": {"EXT_meshopt_compression": {"fallback": true}}}]
+})";
+}
+
+TEST(GltfImport, MeshoptCompressedQuadLoadsAsItsUncompressedTwin)
+{
+    const Mesh twin = LoadOnlyMesh(UncompressedQuad(), "quad.gltf");
+    ASSERT_EQ(twin.Vertices.size(), 4u);
+    for (const std::string_view indexMode : {"TRIANGLES", "INDICES"}) {
+        SCOPED_TRACE(indexMode);
+        const Mesh mesh = LoadOnlyMesh(MeshoptQuad(indexMode), "meshopt_quad.gltf");
+        ASSERT_EQ(mesh.Vertices.size(), twin.Vertices.size());
+        for (size_t vertex = 0; vertex < twin.Vertices.size(); ++vertex) {
+            for (size_t axis = 0; axis < 3; ++axis)
+                EXPECT_EQ(mesh.Vertices[vertex].Position[axis], twin.Vertices[vertex].Position[axis]);
+        }
+        EXPECT_EQ(mesh.Indices, twin.Indices);
+    }
+}
+
+TEST(GltfImport, MeshoptOctahedralNormalsLoadAsTheirUnitVectors)
+{
+    const Mesh twin = LoadOnlyMesh(UncompressedQuad(), "quad.gltf");
+    const Mesh mesh = LoadOnlyMesh(MeshoptQuad("TRIANGLES"), "meshopt_quad.gltf");
+    ASSERT_EQ(twin.Vertices.size(), 4u);
+    ASSERT_EQ(mesh.Vertices.size(), 4u);
+    // Eight-bit octahedral components hold a unit vector to about 1/127 a component.
+    constexpr float kOctahedralTolerance = 0.02f;
+    for (size_t vertex = 0; vertex < 4; ++vertex) {
+        for (size_t axis = 0; axis < 3; ++axis)
+            EXPECT_NEAR(mesh.Vertices[vertex].Normal[axis], twin.Vertices[vertex].Normal[axis], kOctahedralTolerance);
+    }
+}
+
+TEST(GltfImport, MalformedMeshoptBufferViewsAreRefusedByName)
+{
+    struct MalformedCase
+    {
+        std::string Json;
+        const char* Expected;
+    };
+    const MalformedCase cases[] = {
+        {MeshoptQuad("TRIANGLES", 5), "buffer view 0 declares byteLength 48"},
+        {MeshoptQuad("STRIPS"), "buffer view 2 has an EXT_meshopt_compression mode"},
+        {MeshoptQuad("TRIANGLES", 4, 4), "buffer view 0 does not decode"},
+    };
+    for (const MalformedCase& malformed : cases) {
+        SCOPED_TRACE(malformed.Expected);
+        const ModelLoad load = LoadModel(malformed.Json, "malformed_meshopt.gltf");
+        ASSERT_EQ(TestLog::CountLinesContaining(load.Lines, "sink is live"), 1u);
+        EXPECT_FALSE(load.Loaded);
+        const std::string refusal = TestLog::FirstLineContaining(load.Lines, "malformed_meshopt.gltf");
+        EXPECT_NE(refusal.find(malformed.Expected), std::string::npos) << refusal;
+    }
+}
+#endif
 
 TEST(GltfImport, OptionalExtensionsTheEngineIgnoresAreListedOnce)
 {
