@@ -1121,6 +1121,7 @@ set(EDITOR_SDK_SOURCES
 	Source/UI/InspectorSection.cpp
 	Source/Panels/ConfirmActionModal.cpp
     Source/UndoRedo/History/HistoryComponentTargets.cpp
+    Source/UndoRedo/History/HistoryGraph.cpp
     Source/UndoRedo/History/HistoryValueFormatter.cpp
 	Source/Editor/Registries/AssetOpenerRegistry.cpp
 	Source/Editor/Registries/BuildExporterRegistry.cpp

@@ -3,6 +3,7 @@
 #include "UndoRedo/History/HistorySnapshotTarget.h"
 #include "UndoRedo/IEditorCommand.h"
 
+#include <cstddef>
 #include <string>
 #include <utility>
 
@@ -32,6 +33,7 @@ public:
         if (m_Target.Notify)
             m_Target.Notify(EditChangeKind::UndoRedo);
     }
+    std::size_t EstimateMemoryBytes() const override { return m_Before.size() + m_After.size(); }
 
 private:
     bool Apply(const HistorySnapshotTarget::Snapshot& snapshot)

@@ -25,6 +25,7 @@
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Core/RendererProfile.h"
 #include "Rendering/Materials/MaterialBuildContext.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
 #include "SharedHeadlessDevice.h"
@@ -421,6 +422,8 @@ TEST(RenderPipelineDeclareTests, WaterSurfaceKeepsWritingTheReflectionSlices)
     auto* device = SharedHeadlessDevice();
     if (!device)
         GTEST_SKIP() << "No Vulkan device available";
+    if (Rendering::RendererProfile::FromCapabilities(device->GetCapabilities()).IsCompat())
+        GTEST_SKIP() << "the compatibility profile's water keeps the world pass's reflection slices as they are";
 
     WaterReflectionSlices withReflections;
     ASSERT_TRUE(withReflections.Up(device, true));
@@ -449,6 +452,8 @@ TEST(RenderPipelineDeclareTests, WaterSurfaceDrawsTheProgramThatWritesTheSlices)
     auto* device = SharedHeadlessDevice();
     if (!device)
         GTEST_SKIP() << "No Vulkan device available";
+    if (Rendering::RendererProfile::FromCapabilities(device->GetCapabilities()).IsCompat())
+        GTEST_SKIP() << "the compatibility profile's water keeps the world pass's reflection slices as they are";
 
     WaterReflectionSlices withReflections;
     ASSERT_TRUE(withReflections.Up(device, true));

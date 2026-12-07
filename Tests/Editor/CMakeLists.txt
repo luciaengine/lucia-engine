@@ -2960,7 +2960,10 @@ add_test(NAME RenderSortingEditorTests
         -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
 )
 
-add_executable(UndoHistoryTests UndoHistoryTests.cpp)
+add_executable(UndoHistoryTests
+    UndoHistoryTests.cpp
+    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UndoRedo/History/HistoryGraph.cpp
+)
 target_include_directories(UndoHistoryTests PRIVATE
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Include
     ${CMAKE_SOURCE_DIR}/Engine/Include

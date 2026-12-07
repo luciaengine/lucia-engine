@@ -16,6 +16,7 @@
 #include "Engine/Rendering/ModelMaterialBridge.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/RendererProfile.h"
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Materials/LegacyMaterialLanes.h"
 #include "Rendering/Materials/MaterialBuildContext.h"
@@ -302,7 +303,7 @@ TEST(MaterialPrewarmVariantsTest, EveryParallaxWarmKeyCompiles)
 
 TEST(MaterialPrewarmVariantsTest, EveryParallaxWarmKeyCompilesOnTheCompatArm)
 {
-    TestSupport::ScopedCompatShaderProfile compat;
+    TestSupport::ScopedCompatShaderProfile compat(true);
     ExpectEveryParallaxWarmKeyCompiles(MaterialAlphaMode::Opaque);
     ExpectEveryParallaxWarmKeyCompiles(MaterialAlphaMode::Mask);
 }
@@ -445,6 +446,7 @@ TEST(MaterialBoundsTest, RigidCutoutsQualifyWhileBlendAndVertexModifiersKeepOrdi
 // polygon casts and the depth class does not change. Its crossfade tail keeps the relief's depth.
 TEST(MaterialPrewarmVariantsTest, OnlyTheCameraPrepassWritesTheReliefDepth)
 {
+    TestSupport::ScopedCompatShaderProfile fullProfile(false);
     const MaterialKeyword pass = MaterialKeyword::Instanced;
     const DepthSegmentPipelineChoice prepass =
         ChooseDepthHeadPipeline(pass, DepthPassType::Prepass, false, false, true, true);
@@ -468,7 +470,7 @@ TEST(MaterialPrewarmVariantsTest, OnlyTheCameraPrepassWritesTheReliefDepth)
     EXPECT_EQ(flat.Keywords, pass) << "a material that does not march never carries the relief's depth";
     EXPECT_TRUE(flat.UseSharedDepth);
     {
-        TestSupport::ScopedCompatShaderProfile compat;
+        TestSupport::ScopedCompatShaderProfile compat(true);
         const DepthSegmentPipelineChoice head =
             ChooseDepthHeadPipeline(pass, DepthPassType::Prepass, false, false, false, true);
         EXPECT_FALSE(HasKeyword(head.Keywords, MaterialKeyword::ParallaxDepthOffset))
@@ -554,6 +556,7 @@ TEST(MaterialPrewarmVariantsTest, TheColourPassReadsThePrepassReliefDepthWhereIt
 // strips: it marches from the colour pass's tangent frame. Every other depth head keeps the stripped layout.
 TEST(MaterialPrewarmVariantsTest, TheReliefPrepassHeadKeepsTheTangentStream)
 {
+    TestSupport::ScopedCompatShaderProfile fullProfile(false);
     constexpr VertexAttributeFlags stripped =
         VertexAttributeFlags::HasPosition | VertexAttributeFlags::HasNormal | VertexAttributeFlags::HasUV0;
     constexpr VertexAttributeFlags colorPass = stripped | VertexAttributeFlags::HasTangent;
@@ -722,6 +725,7 @@ TEST(MaterialPrewarmVariantsTest, AVertexModifiedMaterialWarmsTheDepthHeadsItDra
 // heads, AVertexColourMaskWarmsTheDepthHeadsItDrawsBesideAColourStream).
 TEST(MaterialPrewarmVariantsTest, AMaskHeadReadsTheColorStreamItsColourPassReads)
 {
+    TestSupport::ScopedCompatShaderProfile fullProfile(false);
     constexpr VertexAttributeFlags stripped =
         VertexAttributeFlags::HasPosition | VertexAttributeFlags::HasNormal | VertexAttributeFlags::HasUV0;
     constexpr VertexAttributeFlags colorPass =
@@ -1870,6 +1874,8 @@ TEST_F(MaterialShaderIdentityTest, DepthHexSpecializationFollowsTheCompiledSurfa
 {
     namespace fs = std::filesystem;
     using K = Rendering::MaterialKeyword;
+    if (Rendering::RendererProfile::FromCapabilities(m_device->GetCapabilities()).IsCompat())
+        GTEST_SKIP() << "the compatibility profile has no indexed depth reuse, so it certifies no stock mask";
     const fs::path root = fs::temp_directory_path() / ("ge-depth-hex-" + GUID::Generate().ToString());
     for (const bool projectOverride : {false, true})
     {

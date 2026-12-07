@@ -36,6 +36,7 @@ struct FeatureCullingContext
     // The RenderGraph frame the pipeline captured at BeginFrame. Features that only
     // Submit* (CSM) don't need it — they go through the culling backend.
     GameEngine::Rendering::RenderGraph::RGFrame* Frame = nullptr;
+    // Null on the compatibility profile, which culls on the CPU.
     GameEngine::Rendering::GPUCullingPipeline* CullingPipeline = nullptr;
     GameEngine::Rendering::GPUScene* Scene = nullptr;
     // The services the frame is scheduled on: what a feature reads to build its
@@ -58,7 +59,8 @@ class IRenderFeature
     // ICullingStrategy::ScheduleCulling calls and before
     // GPUCullingPipeline::EndFrame. CSM uses this to fan a single view out
     // into N cascade-specific ViewCullingInput entries; other features (HZB
-    // refinement, async sky probe culling) can layer in the same way.
+    // refinement, async sky probe culling) can layer in the same way. It runs on
+    // every profile, so a feature can also keep its per-frame bookkeeping here.
     virtual void OnScheduleCulling(const FeatureCullingContext& /*ctx*/) {}
 
     // True while the feature rasterizes depth that can change every frame

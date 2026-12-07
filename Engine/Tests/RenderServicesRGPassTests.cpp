@@ -1887,6 +1887,11 @@ TEST(RenderServicesRGPassTests, WorldScatterRegistersSlicesOnlyForParticipatingV
     RsFixture f;
     if (!f.Up())
         GTEST_SKIP() << "No Vulkan device available";
+    if (f.Rs.GetProfile().IsCompat())
+    {
+        f.Down();
+        GTEST_SKIP() << "the compatibility profile draws from CPU instance lists and schedules no world scatter";
+    }
     {
         auto* builder = f.Rs.GetDrawStreamBuilder();
         ASSERT_NE(builder, nullptr);
@@ -1932,6 +1937,11 @@ TEST(RenderServicesRGPassTests, ACameraViewKeepsTheRenderedHistoryTheMotionProdu
     RsFixture f;
     if (!f.Up())
         GTEST_SKIP() << "No Vulkan device available";
+    if (f.Rs.GetProfile().IsCompat())
+    {
+        f.Down();
+        GTEST_SKIP() << "the compatibility profile draws from CPU instance lists and schedules no world scatter";
+    }
     {
         auto* builder = f.Rs.GetDrawStreamBuilder();
         ASSERT_NE(builder, nullptr);
@@ -1966,6 +1976,11 @@ TEST(RenderServicesRGPassTests, AReleasedViewDropsItsRenderedHistory)
     RsFixture f;
     if (!f.Up())
         GTEST_SKIP() << "No Vulkan device available";
+    if (f.Rs.GetProfile().IsCompat())
+    {
+        f.Down();
+        GTEST_SKIP() << "the compatibility profile draws from CPU instance lists and schedules no world scatter";
+    }
     {
         auto* builder = f.Rs.GetDrawStreamBuilder();
         ASSERT_NE(builder, nullptr);
@@ -2009,6 +2024,11 @@ TEST(RenderServicesRGPassTests, PublishedRangesForAPhaseAreThisFramesOnly)
     RsFixture f;
     if (!f.Up())
         GTEST_SKIP() << "No Vulkan device available";
+    if (f.Rs.GetProfile().IsCompat())
+    {
+        f.Down();
+        GTEST_SKIP() << "the compatibility profile draws from CPU instance lists and schedules no world scatter";
+    }
     {
         auto* builder = f.Rs.GetDrawStreamBuilder();
         ASSERT_NE(builder, nullptr);
