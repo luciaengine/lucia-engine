@@ -1366,11 +1366,6 @@ TEST(MaskVertexAlphaDepth, ComposedMaskedCardsKeepNearCoverageInTheMipTail)
     auto device = CreateVulkanDeviceFast();
     if (!device)
         GTEST_SKIP() << "No graphics device available";
-    if (IsCompatibilityProfile(*device))
-    {
-        device->Shutdown();
-        GTEST_SKIP() << "the compatibility profile composes no far-mask coverage";
-    }
     auto document = StandardDocument("MipTailMask", MaterialAlphaMode::Mask);
     document.textures["albedoMap"] = {};
     float nearCoverage = 0.0f;
@@ -1382,8 +1377,13 @@ TEST(MaskVertexAlphaDepth, ComposedMaskedCardsKeepNearCoverageInTheMipTail)
     RecordProperty("NearCoverage", std::to_string(nearCoverage));
     RecordProperty("MipTailCoverage", std::to_string(farCoverage));
     EXPECT_NEAR(nearCoverage, 0.25f, 0.07f);
-    EXPECT_NEAR(farCoverage, nearCoverage, 0.09f);
+    const bool compat = IsCompatibilityProfile(*device);
     device->Shutdown();
+    if (compat)
+        GTEST_SKIP() << "the compatibility profile composes no far-mask coverage (GE_MASK_COVERAGE_SEED), so masked "
+                        "cards vanish in the mip tail (issue #912); mip-tail coverage "
+                     << farCoverage;
+    EXPECT_NEAR(farCoverage, nearCoverage, 0.09f);
 }
 
 TEST(MaskVertexAlphaDepth, FailedRigidRestoreReplaysPreparedRigidGeometry)
