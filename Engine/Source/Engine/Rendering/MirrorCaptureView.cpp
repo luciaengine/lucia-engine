@@ -1,6 +1,7 @@
 #include "Engine/Rendering/MirrorCaptureView.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Rendering/Core/ReverseZ.h"
 
 namespace GameEngine::Engine::Renderer
@@ -70,8 +71,32 @@ bool DeclareMirrorCaptureWorld(Pipeline::ViewDeclare& d, const MirrorCaptureView
         rs.GetAreaShadowFallbackTexture(), ResourceState::ShaderResource, TextureFormat{});
     if (!targets.DepthResolved.IsValid()) return false;
     auto keywords = MaterialKeyword::Instanced | MaterialKeyword::IBL;
-    if (rs.ShareDirectionalShadowsRG(d.Frame, capture.SourceView, capture.View))
+    const bool sharedShadows = rs.ShareDirectionalShadowsRG(d.Frame, capture.SourceView, capture.View);
+    if (sharedShadows)
         keywords = keywords | MaterialKeyword::Shadows;
-    return rs.AddWorldPassForView(d.Frame, capture.View, targets, keywords).Pass.IsValid();
+    const auto pass = rs.AddWorldPassForView(d.Frame, capture.View, targets, keywords).Pass;
+    if (!pass.IsValid())
+        return false;
+
+    d.Frame.SetGraphicsPipelineSpecialization(pass, capture.ResolveForwardSpecialization(rs, sharedShadows));
+    return true;
+}
+
+std::shared_ptr<const SpecializationConstants> MirrorCaptureView::ResolveForwardSpecialization(
+    RenderServices& services, bool sharedShadows) const
+{
+    const auto* view = services.Views().FindViewDesc(View);
+    if (!view)
+        return {};
+    // The mirror borrows the source shadow map. Its shader must still read the
+    // filter from that map's uniforms when the views resolve different filters.
+    if (sharedShadows)
+    {
+        const auto* shadows = services.GetFeature<ShadowMapRenderFeature>();
+        if (shadows && shadows->ResolveEffectiveFilterQuality(services, SourceView) !=
+                       shadows->ResolveEffectiveFilterQuality(services, View))
+            return {};
+    }
+    return m_ForwardSpecialization.Resolve(services, *view);
 }
 }

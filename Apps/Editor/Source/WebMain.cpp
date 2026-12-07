@@ -17,6 +17,10 @@
 #include "Audio/AudioTypes.h"
 #include "Core/Application.h"
 #include "Core/Engine.h"
+#include "Core/DeferredActionQueue.h"
+#include "Core/WindowInputRouter.h"
+#include "Platform/Window.h"
+#include "Editor/WebEditorFrame.h"
 #include "Engine/Build/GameConfig.h"
 #include "FileSystem/FileSystem.h"
 #include "Logger/Logger.h"
@@ -47,6 +51,8 @@
 
 namespace
 {
+
+GameEngine::DeferredActionQueue g_FrameActions;
 
 // MEMFS root: the dist unpacks mirroring the desktop next-to-exe layout, so
 // the wasm "executable directory" is the filesystem root.
@@ -199,6 +205,7 @@ size_t WasmHeapBytes()
 
 bool TickFrame()
 {
+    g_FrameActions.FlushOnce();
     ++g_Frame;
     // The first frames are reported individually: a browser build that wedges
     // does so in frame 1 or 2, and a heartbeat every 300 frames cannot tell
@@ -335,6 +342,52 @@ bool CanSuspendEditorWait()
 #endif
 
 } // namespace
+
+#if defined(GE_WEB_MANAGED_EDITOR)
+namespace
+{
+template <typename Handler>
+auto DuringBrowserFrame(Handler handler)
+{
+    return [handler](auto... values) {
+        g_FrameActions.Enqueue([handler, values...] { handler(values...); });
+    };
+}
+}
+#endif
+
+void GameEngine::Editor::BindWebEditorPointerInput(const WindowInputRouterConfig& input)
+{
+#if defined(GE_WEB_MANAGED_EDITOR)
+    if (!s_UsesWebKit)
+        return;
+
+    // Hit testing, selection and inspector construction can read project storage.
+    // Preserve event coordinates and order before leaving the browser callback.
+    input.window->SetMouseMoveHandler(DuringBrowserFrame([&input](float x, float y) {
+        WindowInputRouter::RouteMouseMove(input, input.window, x, y);
+    }));
+    input.window->SetMouseButtonHandler(DuringBrowserFrame([&input](int button, bool pressed, int mods) {
+        WindowInputRouter::RouteMouseButton(input, button, pressed, mods);
+    }));
+    input.window->SetCursorEnterHandler(DuringBrowserFrame([&input](bool entered) {
+        WindowInputRouter::RouteCursorEnter(input, entered);
+    }));
+    input.window->SetScrollHandler(DuringBrowserFrame([&input](float x, float y, int mods) {
+        WindowInputRouter::RouteScroll(input, x, y, mods);
+    }));
+    input.window->SetFocusHandler(DuringBrowserFrame([&input](bool focused) {
+        WindowInputRouter::RouteFocusChange(input, focused);
+    }));
+#else
+    (void)input;
+#endif
+}
+
+void GameEngine::Editor::QueueWebEditorFrameAction(std::function<void()> action)
+{
+    g_FrameActions.Enqueue(std::move(action));
+}
 
 #if defined(GE_WEB_MANAGED_EDITOR)
 extern "C" int __real_emscripten_futex_wait(volatile void* address, uint32_t expected, double timeout);

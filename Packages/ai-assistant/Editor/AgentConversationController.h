@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <memory>
@@ -173,6 +174,7 @@ private:
     void AttachTools(TurnInFlight& turn);
     AssistantMode ModeOfSession(std::string_view sessionId) const;
 
+    void ResumeContinuedSession(CliSessionSummary session);
     void RestoreChat();
     void SaveChat() const;
     void BeginCheckpoint();
@@ -184,6 +186,14 @@ private:
     std::filesystem::path m_ChatProject;
     Conversation::TurnId m_FirstGoalTurn = 0;
     std::chrono::steady_clock::time_point m_LastCheckpoint{};
+#if defined(__EMSCRIPTEN__)
+    void FollowBrowserConversation();
+    void SaveBrowserConversation() const;
+    std::filesystem::path m_BrowserProject;
+    std::string m_BrowserStorageKey;
+    std::string m_BrowserEndpoint;
+    uint64_t m_BrowserSetupGeneration = 0;
+#endif
     ProviderLookup m_Lookup;
     std::string m_ProviderId;
     Conversation m_Conversation;

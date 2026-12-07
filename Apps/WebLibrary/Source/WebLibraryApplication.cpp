@@ -1,6 +1,8 @@
 #include "WebLibraryApplication.h"
 
 #include "Assets/AssetManager.h"
+#include "Assets/Packages/PackageMounts.h"
+#include "Assets/Packages/PackageResolver.h"
 #include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
 #include "Engine/Build/PackagedGameLayout.h"
@@ -68,6 +70,9 @@ bool WebLibraryApplication::Start(std::string& outError)
     if (const auto editorSource =
             BuildPlayerEditorSourceDesc(engine.GetResolvedAssetRoot(), ApplicationPaths::GetInstallAssetsRoot()))
         assets.RegisterSource(*editorSource);
+
+    const auto packages = PackageResolver::Resolve(engine.GetResolvedAssetRoot().parent_path());
+    MountResolvedPackages(assets, packages, engine.GetAssetDbCacheRoot());
 
     if (!m_Host->InitRendering())
     {

@@ -5,7 +5,7 @@
 namespace GameEngine
 {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ChatControls, Suggest, AutoContinue, GoalEnabled, Objective,
-                                                Prompt, Context, Images, Progress, Model, Effort, Session, Mode, GoalRounds)
+                                                Prompt, Context, Images, Progress, Model, Effort, Mode, GoalRounds)
 
 void ChatControls::ClearCheckpoint()
 {
@@ -13,7 +13,6 @@ void ChatControls::ClearCheckpoint()
     Context.clear();
     Images.clear();
     Progress.clear();
-    Session.clear();
     Model.clear();
     Effort.clear();
     Mode.clear();

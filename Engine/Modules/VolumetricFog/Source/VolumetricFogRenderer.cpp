@@ -10,6 +10,7 @@
 #include "Engine/Rendering/Pipeline/ViewExposureHistory.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
+#include "Engine/Rendering/TextureService.h"
 #include "Logger/Logger.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Interpolation.h"
@@ -1232,7 +1233,12 @@ void VolumetricFogRenderer::DeclareForView(Pipeline::ViewDeclare& d,
     const bool emissionGridActive = VolumesModifyEmission(state.settings.localVolumes);
     TextureDesc emissionDesc = gridDesc;
     if (!emissionGridActive)
-        emissionDesc.width = emissionDesc.height = emissionDesc.depth = 1;
+    {
+        emissionDesc.width = emissionDesc.height = 1;
+        // TextureDesc selects a 3D image when depth exceeds one. Both emission
+        // bindings still require a volume when the uniform supplies its value.
+        emissionDesc.depth = 2;
+    }
     emissionDesc.debugName = "VolumetricFog.Emission";
     const auto emissionTex = d.Frame.CreateTexture((base + ".Emission").c_str(), emissionDesc);
     gridDesc.debugName = "VolumetricFog.Lighting";
@@ -1290,6 +1296,14 @@ void VolumetricFogRenderer::DeclareForView(Pipeline::ViewDeclare& d,
             "IBL_Irradiance", ibl->GetIrradianceCube(), ResourceState::ShaderResource,
             TextureFormat::R16G16B16A16_FLOAT, 1, ImageBasedLightingFeature::kNumCaptureFaces);
         iblCubeSampler = ibl->GetCubeSampler();
+    }
+    if (!iblIrradianceTex.IsValid() || !iblCubeSampler.IsValid())
+    {
+        // Views without IBL still sample a cube in the lighting and composite shaders.
+        iblIrradianceTex = d.Frame.ImportExternalTexture(
+            "Fog_BlackIrradiance", services.Textures().GetDefaultBlackCubeTexture(),
+            ResourceState::ShaderResource, TextureFormat::RGBA8_UNORM, 1, ImageBasedLightingFeature::kNumCaptureFaces);
+        iblCubeSampler = m_LinearClampSampler;
     }
 
     const std::string passBase =

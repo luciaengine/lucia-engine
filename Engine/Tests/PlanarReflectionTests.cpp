@@ -9,6 +9,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "TestCameraEye.h"
+#include "TestDeviceHelper.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.h"
 #include "Engine/Rendering/Pipeline/Nodes/PlanarReflectionNode.h"
@@ -224,6 +225,40 @@ TEST(PlanarReflectionMath, SharedShadowsPreserveSourceProjectionAndDepthAcrossOr
     const auto depth = Tests::ExactViewDepth(source, Mathematics::WorldPosition{world.x, world.y, world.z});
     EXPECT_NEAR(glm::dot(glm::make_vec4(data.ShadowReferenceDepth),glm::vec4(world-origin(receiver),1)),depth,1e-4f);
 }
+TEST(PlanarReflectionSystem, MirrorShaderTracksLightsInTheCapturedWorld)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices services;
+        ASSERT_TRUE(services.Initialize(device.get()));
+        auto& caps = const_cast<Rendering::RenderingDeviceCapabilities&>(device->GetCapabilities());
+        const bool originalPreference = caps.prefersForwardShaderSpecialization;
+        caps.prefersForwardShaderSpecialization = true;
+        constexpr uint64_t kWorld = 12;
+        MirrorCaptureView capture;
+        capture.Camera = services.Views().AllocateCamera("Mirror");
+        capture.View = services.Views().AllocateView("Mirror", capture.Camera);
+        services.Views().SetViewWorldId(capture.View, kWorld);
+        const auto withoutLocalLights = capture.ResolveForwardSpecialization(services, false);
+        ASSERT_NE(withoutLocalLights, nullptr);
+        ExtractedLight point{};
+        point.type = Components::LightType::Point;
+        services.SubmitLight(kWorld + 1, point);
+        EXPECT_EQ(capture.ResolveForwardSpecialization(services, false), withoutLocalLights);
+        services.SubmitLight(kWorld, point);
+        const auto withLocalLights = capture.ResolveForwardSpecialization(services, false);
+        ASSERT_NE(withLocalLights, nullptr);
+        EXPECT_NE(withLocalLights, withoutLocalLights);
+        caps.prefersForwardShaderSpecialization = false;
+        EXPECT_EQ(capture.ResolveForwardSpecialization(services, false), nullptr);
+        caps.prefersForwardShaderSpecialization = originalPreference;
+        ReleaseMirrorCaptureView(services, capture);
+    }
+    device->Shutdown();
+}
+
 TEST(PlanarReflectionSystem, SharedCaptureTracksWorldMaskAndReleasesItsRegistryEntries)
 {
     RenderServices services;

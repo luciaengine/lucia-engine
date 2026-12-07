@@ -2,8 +2,8 @@
 """Static file server for wasm builds.
 
 Sends the cross-origin-isolation headers a threaded (SharedArrayBuffer) build
-requires, the correct wasm MIME type, and no-store cache headers so a rebuild
-is always what the browser runs.
+requires, the correct wasm MIME type, and cache headers that let workers reuse
+fingerprinted framework modules while a rebuild refreshes the editor.
 
     python3 Tools/Web/serve.py --root build/wasm-debug/bin --port 8080
 """
@@ -11,6 +11,8 @@ is always what the browser runs.
 import argparse
 import http.server
 import os
+import re
+from urllib.parse import urlsplit
 
 
 class WasmHandler(http.server.SimpleHTTPRequestHandler):
@@ -20,6 +22,21 @@ class WasmHandler(http.server.SimpleHTTPRequestHandler):
         ".js": "text/javascript",
         ".mjs": "text/javascript",
     }
+
+    def send_head(self):
+        self.framework_etag = None
+        path = urlsplit(self.path).path
+        if "/_framework/" in path and path.endswith((".js", ".data")):
+            try:
+                info = os.stat(self.translate_path(path))
+            except OSError:
+                return super().send_head()
+            self.framework_etag = f'"{info.st_mtime_ns:x}-{info.st_size:x}"'
+            if self.headers.get("If-None-Match") == self.framework_etag:
+                self.send_response(304)
+                self.end_headers()
+                return None
+        return super().send_head()
 
     def end_headers(self):
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
@@ -37,7 +54,15 @@ class WasmHandler(http.server.SimpleHTTPRequestHandler):
         # Chromium-only: Firefox confers isolation for require-corp alone, so a
         # Firefox host would have to choose between threads and the panel.
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
-        self.send_header("Cache-Control", "no-store")
+        path = urlsplit(self.path).path
+        policy = "no-store"
+        if re.search(r"/_framework/[^/]+\.[a-z0-9]{10}\.wasm$", path):
+            policy = "public, max-age=31536000, immutable"
+        elif getattr(self, "framework_etag", None):
+            # The editor patches the SDK JavaScript after it assigns the file name.
+            self.send_header("ETag", self.framework_etag)
+            policy = "no-cache"
+        self.send_header("Cache-Control", policy)
         super().end_headers()
 
 

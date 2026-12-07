@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "Core/CpuProfiler.h"
+#include "Engine/Rendering/RenderServices.h"
 #include "Mathematics/Ray.h"
 #include "Types/FunctionRef.h"
 #include "Scene/SceneTlas.h"
@@ -110,6 +111,20 @@ TEST_F(CpuProfilerModuleBoundaryFixture, EngineDllScopeIsVisibleInTheFlatSamples
         << "no '" << kEngineScope << "' sample: the scope recorded into a CpuProfiler instance "
         << "other than the one this image reads through Get()";
     EXPECT_GE(sample.count, 1u);
+}
+
+TEST_F(CpuProfilerModuleBoundaryFixture, RecordsSortedTransparentBuildsPerView)
+{
+    GameEngine::Engine::Renderer::RenderServices services;
+    services.BuildSortedTransparentForView(1);
+    services.BuildSortedTransparentForView(2);
+    CpuProfiler::Get().BeginFrame();
+
+    std::vector<std::pair<std::string_view, CpuProfiler::Sample>> samples;
+    CpuProfiler::Get().CopyFrameSamples(samples);
+    CpuProfiler::Sample sample{};
+    ASSERT_TRUE(FindFlatSample(samples, "World.Declare.SortedTransparent", sample));
+    EXPECT_EQ(sample.count, 2u);
 }
 
 // The scope stack half. It is thread_local inside Engine.dll; a per-image copy

@@ -28,6 +28,7 @@ namespace GameEngine
 {
 namespace
 {
+constexpr const char* kSessionProviderOnOpen = "aiAssistant.sessionProviderOnOpen";
 constexpr const char* kPrefProvider = "aiAssistant.provider";
 constexpr const char* kPrefClaudeSessionModel = "aiAssistant.claudeSessionModel";
 constexpr const char* kPrefClaudeApiModel = "aiAssistant.claudeApiModel";
@@ -35,6 +36,7 @@ constexpr const char* kPrefCodexModel = "aiAssistant.codexModel";
 constexpr const char* kPrefEndpointModel = "aiAssistant.endpointModel";
 constexpr const char* kPrefEndpointUrl = "aiAssistant.endpointUrl";
 constexpr const char* kPrefTensorFoldUrl = "aiAssistant.tensorFoldUrl";
+constexpr const char* kPrefCodexSessionEffort = "aiAssistant.codexSessionEffort";
 constexpr const char* kPrefClaudeSessionEffort = "aiAssistant.claudeSessionEffort";
 constexpr const char* kPrefTensorFoldEffort = "aiAssistant.tensorFoldEffort";
 constexpr const char* kPrefEndpointEffort = "aiAssistant.endpointEffort";
@@ -248,6 +250,11 @@ constexpr AiAssistantSettings::Choice kClaudeSessionEfforts[] = {
 };
 static_assert(std::size(kClaudeSessionEfforts) == std::size(ClaudeSessionProvider::kEffortLevels));
 
+constexpr AiAssistantSettings::Choice kCodexSessionEfforts[] = {
+    {"", "Default"}, {"low", "Low"}, {"medium", "Medium"}, {"high", "High"},
+    {"xhigh", "Extra high"}, {"max", "Max"}, {"ultra", "Ultra"},
+};
+
 // The efforts a server connection can list, lowest first, after Default: the server's own choice,
 // sent as no reasoning_effort at all.
 constexpr AiAssistantSettings::Choice kServerDefaultEffort = {"", "Default"};
@@ -301,8 +308,12 @@ bool IsServerConnection(std::string_view providerId)
     return providerId == TensorFoldConnection::kId || providerId == OpenAiCompatibleProvider::kId;
 }
 
-const char* ServerEffortKey(std::string_view providerId)
+const char* EffortKey(std::string_view providerId)
 {
+    if (providerId == CodexSessionProvider::kId)
+        return kPrefCodexSessionEffort;
+    if (providerId == ClaudeSessionProvider::kId)
+        return kPrefClaudeSessionEffort;
     return providerId == TensorFoldConnection::kId ? kPrefTensorFoldEffort : kPrefEndpointEffort;
 }
 
@@ -516,6 +527,8 @@ std::vector<AiAssistantSettings::Choice> AiAssistantSettings::EffortChoices(std:
 {
     if (providerId == ClaudeSessionProvider::kId)
         return {std::begin(kClaudeSessionEfforts), std::end(kClaudeSessionEfforts)};
+    if (providerId == CodexSessionProvider::kId)
+        return {std::begin(kCodexSessionEfforts), std::end(kCodexSessionEfforts)};
     if (!IsServerConnection(providerId))
         return {};
     const auto served = ServedModelOf(providerId);
@@ -535,9 +548,9 @@ std::vector<AiAssistantSettings::Choice> AiAssistantSettings::EffortChoices(std:
 
 std::string AiAssistantSettings::Effort(std::string_view providerId)
 {
-    if (IsServerConnection(providerId))
+    if (providerId == CodexSessionProvider::kId || IsServerConnection(providerId))
     {
-        const std::string effort = ReadPreference(ServerEffortKey(providerId), {});
+        const std::string effort = ReadPreference(EffortKey(providerId), {});
         return Contains(EffortChoices(providerId), effort) ? effort : std::string();
     }
     if (providerId != ClaudeSessionProvider::kId)
@@ -554,8 +567,7 @@ void AiAssistantSettings::SetEffort(std::string_view providerId, std::string_vie
 {
     if (!Contains(EffortChoices(providerId), effortId) || effortId == Effort(providerId))
         return;
-    WritePreference(IsServerConnection(providerId) ? ServerEffortKey(providerId) : kPrefClaudeSessionEffort,
-                    std::string(effortId));
+    WritePreference(EffortKey(providerId), std::string(effortId));
     s_ModelGeneration.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -778,6 +790,28 @@ void AiAssistantSettings::SetSessionMode(std::string_view providerId, const std:
     settings.Save();
 }
 
+std::string AiAssistantSettings::SessionProviderOnOpen(const std::filesystem::path& projectRoot, std::string fallback)
+{
+    if (projectRoot.empty())
+        return {};
+    std::lock_guard lock(s_ProjectSettingsMutex);
+    Editor::SettingsStore settings = Editor::OpenUserProjectSettings(projectRoot);
+    settings.Load();
+    std::string provider;
+    return settings.TryGetString(kSessionProviderOnOpen, provider) ? provider : fallback;
+}
+
+void AiAssistantSettings::ClearSessionOnOpen(const std::filesystem::path& projectRoot)
+{
+    if (projectRoot.empty())
+        return;
+    std::lock_guard lock(s_ProjectSettingsMutex);
+    Editor::SettingsStore settings = Editor::OpenUserProjectSettings(projectRoot);
+    settings.Load();
+    settings.SetString(kSessionProviderOnOpen, "");
+    settings.Save();
+}
+
 std::string AiAssistantSettings::LastSession(std::string_view providerId, const std::filesystem::path& projectRoot)
 {
     if (projectRoot.empty())
@@ -807,8 +841,11 @@ void AiAssistantSettings::SetLastSession(std::string_view providerId, const std:
     else
     {
         std::string stored;
-        if (settings.TryGetString(key, stored) && stored == sessionId)
+        std::string active;
+        if (settings.TryGetString(key, stored) && stored == sessionId &&
+            settings.TryGetString(kSessionProviderOnOpen, active) && active == providerId)
             return;
+        settings.SetString(kSessionProviderOnOpen, std::string(providerId));
         settings.SetString(key, sessionId);
     }
     settings.Save();

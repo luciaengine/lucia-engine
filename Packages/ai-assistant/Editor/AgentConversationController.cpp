@@ -16,6 +16,11 @@
 
 #if defined(__EMSCRIPTEN__)
 #include "AiAssistantPanelService.h"
+#include "Core/Engine.h"
+#include <emscripten.h>
+#include <cstdlib>
+#include <nlohmann/json.hpp>
+#include "Providers/OpenAiCompatibleProvider.h"
 #include "JobSystem/JobChannel.h"
 #endif
 
@@ -295,6 +300,20 @@ void AgentConversationController::SetProvider(std::string providerId)
     m_SessionList.reset();
     // The connection's own session, if it continues one, keeps the mode it ran in.
     m_Mode = ModeOfSession(AgentSessionState::Get().SessionId(m_ProviderId));
+#if !defined(__EMSCRIPTEN__)
+    // The conversation is empty on open, so the session resumes without NewConversation(),
+    // which would discard the restart checkpoint that RestoreChat() reads.
+    if (opening && AiAssistantSettings::SessionProviderOnOpen(ProjectRoot(), m_ProviderId) == m_ProviderId)
+    {
+        const std::string id = AiAssistantSettings::LastSession(m_ProviderId, ProjectRoot());
+        if (!id.empty() && std::dynamic_pointer_cast<CliSessionProvider>(m_Lookup(m_ProviderId)))
+        {
+            CliSessionSummary session;
+            session.Id = id;
+            ResumeContinuedSession(std::move(session));
+        }
+    }
+#endif
     if (opening)
         RestoreChat();
     FollowActing();
@@ -415,7 +434,6 @@ void AgentConversationController::CheckpointTurn()
     m_Controls.Prompt = user->Text;
     m_Controls.Model = m_InFlight->Request.Model;
     m_Controls.Effort = m_InFlight->Request.Effort;
-    m_Controls.Session = AgentSessionState::Get().SessionId(m_ProviderId);
     m_Controls.Mode = DescribeAssistantMode(m_Mode).Id;
     if (const auto* reply = m_Conversation.Reply(m_InFlight->Turn))
     {
@@ -431,15 +449,8 @@ void AgentConversationController::RestoreChat()
 {
     if (!m_Controls.AutoContinue || m_Controls.Prompt.empty())
         return;
-    const auto provider = m_Lookup(m_ProviderId);
-    if (!provider)
+    if (!m_Lookup(m_ProviderId))
         return;
-    if (provider->Capabilities().OwnsTranscript)
-    {
-        const auto& session = m_Controls.Session;
-        if (!session.empty())
-            AgentSessionState::Get().ResumeSession(m_ProviderId, session);
-    }
     if (const auto mode = ParseAssistantMode(m_Controls.Mode))
         m_Mode = *mode;
     SentMarkups context;
@@ -598,9 +609,109 @@ void AgentConversationController::AttachTools(TurnInFlight& turn)
     gate.StartTurn(m_GateSession, turn.Turn);
 }
 
+#if defined(__EMSCRIPTEN__)
+// The Emscripten assembly macros reference their arguments as $0 and $1.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdollar-in-identifier-extension"
+void AgentConversationController::FollowBrowserConversation()
+{
+    if (m_ProviderId.empty())
+        return;
+    const auto& project = EngineCore::GetInstance().GetWorkspaceRoot();
+    const auto generation = AiAssistantSettings::SetupGeneration();
+    if (m_BrowserProject == project && m_BrowserSetupGeneration == generation && !m_BrowserStorageKey.empty())
+        return;
+    const auto endpoint = OpenAiCompatibleProvider::NormalizeBaseUrl(AiAssistantSettings::EndpointUrl());
+    m_BrowserSetupGeneration = generation;
+    if (project == m_BrowserProject && endpoint == m_BrowserEndpoint)
+        return;
+
+    Stop();
+    m_Conversation.Clear();
+    m_BrowserProject = project;
+    m_BrowserEndpoint = endpoint;
+    m_BrowserStorageKey.clear();
+    if (project.empty() || endpoint.empty())
+        return;
+    m_BrowserStorageKey = "lucia.aiAssistant.history:" + nlohmann::json::array({project.generic_string(), endpoint}).dump();
+    auto* saved = static_cast<char*>(MAIN_THREAD_EM_ASM_PTR({
+        try {
+            const value = localStorage.getItem(UTF8ToString($0));
+            return value ? stringToNewUTF8(value) : 0;
+        } catch (e) { return 0; }
+    }, m_BrowserStorageKey.c_str()));
+    if (!saved)
+        return;
+    const auto rows = nlohmann::json::parse(saved, nullptr, false);
+    std::free(saved);
+    if (!rows.is_array())
+        return;
+    for (const auto& row : rows)
+    {
+        if (!row.is_object() || !row.contains("prompt") || !row.at("prompt").is_string() ||
+            !row.contains("reply") || !row.at("reply").is_string())
+            continue;
+        const auto text = [&](const char* key) {
+            const auto field = row.find(key);
+            return field != row.end() && field->is_string() ? field->get<std::string>() : std::string{};
+        };
+        const auto stamp = row.find("time");
+        const auto millis = stamp != row.end() && stamp->is_number_integer() ? stamp->get<int64_t>() : 0;
+        SentMarkups context;
+        context.Blocks = text("context");
+        const auto turn = m_Conversation.AddTurn(text("prompt"), std::move(context), m_ProviderId, text("model"),
+            text("effort"), std::chrono::system_clock::time_point(std::chrono::milliseconds(millis)));
+        TurnResult result;
+        result.Outcome = TurnOutcome::Succeeded;
+        result.Text = text("reply");
+        result.Model = text("answeredModel");
+        m_Conversation.Finish(turn, result);
+    }
+}
+
+void AgentConversationController::SaveBrowserConversation() const
+{
+    if (m_BrowserStorageKey.empty())
+        return;
+    nlohmann::json rows = nlohmann::json::array();
+    const auto messages = m_Conversation.Messages();
+    for (size_t i = 0; i + 1 < messages.size(); i += 2)
+    {
+        const auto& prompt = messages[i];
+        const auto& reply = messages[i + 1];
+        if (reply.Status != MessageStatus::Complete)
+            continue;
+        const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(prompt.Time.time_since_epoch());
+        std::string context = prompt.Markups.Blocks;
+        const std::string files = PromptFiles::Blocks(prompt.Files);
+        if (!files.empty())
+            context += (context.empty() ? "" : "\n\n") + files;
+        rows.push_back({{"prompt", prompt.Text}, {"context", context}, {"reply", reply.Text},
+                        {"model", reply.Model}, {"answeredModel", reply.AnsweredModel},
+                        {"effort", reply.Effort}, {"time", millis.count()}});
+    }
+    const std::string serialized = rows.empty() ? std::string{} : rows.dump();
+    const bool saved = MAIN_THREAD_EM_ASM_INT({
+        try {
+            const key = UTF8ToString($0);
+            const value = UTF8ToString($1);
+            if (value) localStorage.setItem(key, value);
+            else localStorage.removeItem(key);
+            return 1;
+        } catch (e) { return 0; }
+    }, m_BrowserStorageKey.c_str(), serialized.c_str());
+    if (!saved)
+        Logger::Log::Warning("AI Assistant: could not save the browser conversation.");
+}
+#pragma clang diagnostic pop
+#endif
+
 bool AgentConversationController::Send(std::string text, SentMarkups markups, std::string model,
                                        std::string effort, std::vector<PromptFile> files)
 {
+#if defined(__EMSCRIPTEN__)
+    FollowBrowserConversation();
+#endif
     if (text.size() > Conversation::kMaxMessageBytes)
         return false;
     const bool capture = m_Controls.GoalEnabled && m_Controls.Objective.empty() &&
@@ -666,6 +777,9 @@ void AgentConversationController::NewConversation()
     SetGoalEnabled(false);
     m_Suggestion.clear();
     m_Conversation.Clear();
+#if defined(__EMSCRIPTEN__)
+    SaveBrowserConversation();
+#endif
     m_ContinuedSession.reset();
     m_SessionLost = false;
     m_Mode = AiAssistantSettings::LastMode();
@@ -674,6 +788,11 @@ void AgentConversationController::NewConversation()
 void AgentConversationController::ContinueSession(CliSessionSummary session)
 {
     NewConversation();
+    ResumeContinuedSession(std::move(session));
+}
+
+void AgentConversationController::ResumeContinuedSession(CliSessionSummary session)
+{
     m_Mode = ModeOfSession(session.Id);
     AgentSessionState::Get().ResumeSession(m_ProviderId, session.Id);
     m_ContinuedSession = std::move(session);
@@ -732,6 +851,9 @@ void AgentConversationController::ForgetLostSession(const IAgentProvider& provid
 
 bool AgentConversationController::Update()
 {
+#if defined(__EMSCRIPTEN__)
+    FollowBrowserConversation();
+#endif
     const uint64_t revision = m_Conversation.Revision();
     for (TurnUpdate& update : m_Shared->Mailbox->Take())
     {
@@ -745,6 +867,10 @@ bool AgentConversationController::Update()
             continue;
         }
         m_Conversation.Finish(update.Turn, *update.Result);
+#if defined(__EMSCRIPTEN__)
+        if (update.Result->Outcome == TurnOutcome::Succeeded && m_Conversation.Reply(update.Turn))
+            SaveBrowserConversation();
+#endif
         if (update.Result->Outcome == TurnOutcome::Succeeded && !update.Result->Model.empty())
             if (const ConversationMessage* reply = m_Conversation.Reply(update.Turn); reply && !reply->Model.empty())
                 AiAssistantSettings::SetAnsweredModel(reply->ProviderId, reply->Model, update.Result->Model);

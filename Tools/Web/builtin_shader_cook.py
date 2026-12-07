@@ -135,18 +135,6 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "fxaa": {"cs": "fxaa.comp"},
     "fxaa_quality": {"cs": "fxaa_quality.comp"},
     "fxaa_resolve": {"cs": "fxaa_resolve.comp"},
-}
-
-# Built-in packages only the Editor's own render path binds, on top of
-# kPackages. Determined from what the wasm Editor asks for at runtime (the
-# "failed to load shaderpkg" lines in its first frame), not from filenames.
-kEditorPackages: dict[str, dict[str, str]] = {
-    # The frustum-culling half of the GPU-culling set. hzb_culling and
-    # runtime_visibility_aggregate are NOT here: tint rejects them (the
-    # GPU-driven path's constructs), and the compat profile never dispatches
-    # them anyway — their absence costs a startup warning, not a pass.
-    "frustum_culling": {"cs": "frustum_culling.comp"},
-    "visibility_union": {"cs": "visibility_union.comp"},
     # Requested at runtime by pipeline NODES rather than declared in the graph
     # JSON (AutoExposure, TAA, SSSR, GTAO, HZB build, lens flare), so the graph
     # compiles without them and the frame then reports them missing.
@@ -155,43 +143,16 @@ kEditorPackages: dict[str, dict[str, str]] = {
     # Declared in the graph JSON (ForwardPlus and Web: the PreExposureSnapshot pass) but listed
     # with the exposure pair it shares the ExposureHistory buffer with.
     "pre_exposure_snapshot": {"cs": "pre_exposure_snapshot.comp"},
-    # DDGI probe update + resolve, software-trace lane only. The hardware
-    # classify/trace/refit-HW use ray queries, which WebGPU has no equivalent
-    # for — their absence is what routes the feature to this lane.
-    "ddgi_clear": {"cs": "ddgi_clear.comp"},
-    "ddgi_upload": {"cs": "ddgi_upload.comp"},
-    "ddgi_classify_sw": {"cs": "ddgi_classify_sw.comp"},
-    "ddgi_bvh_refit": {"cs": "ddgi_bvh_refit.comp"},
-    "ddgi_trace_sw": {"cs": "ddgi_trace_sw.comp"},
-    "ddgi_blend": {"cs": "ddgi_blend.comp"},
-    "ddgi_rough_upload": {"cs": "ddgi_rough_upload.comp"},
-    "ddgi_rough_blend": {"cs": "ddgi_rough_blend.comp"},
-    "ddgi_glossy_upload": {"cs": "ddgi_glossy_upload.comp"},
-    "ddgi_glossy_blend": {"cs": "ddgi_glossy_blend.comp"},
-    "ddgi_map_atlas_blit": {"cs": "ddgi_map_atlas_blit.comp"},
-    "ddgi_glossy_resolve": {"cs": "ddgi_glossy_resolve.comp"},
-    "ddgi_glossy_resolve_blur": {"cs": "ddgi_glossy_resolve_blur.comp"},
-    "ddgi_skin_positions": {"cs": "ddgi_skin_positions.comp"},
     "gtao_prepare": {"cs": "AmbientOcclusion/gtao_prepare.comp"},
     "gtao_depth_mip": {"cs": "AmbientOcclusion/gtao_depth_mip.comp"},
     "gtao": {"cs": "AmbientOcclusion/gtao.comp"},
     "gtao_blur": {"cs": "AmbientOcclusion/gtao_blur.comp"},
     "gtao_upsample": {"cs": "AmbientOcclusion/gtao_upsample.comp"},
     "gtao_temporal": {"cs": "AmbientOcclusion/gtao_temporal.comp"},
-    "hzb_build": {"cs": "hzb_build.comp"},
-    "decal_projector_ms": {"vs": "fullscreen_noinput.vert", "fs": "decal_projector_ms.frag"},
-    "decal_projector": {"vs": "fullscreen_noinput.vert", "fs": "decal_projector.frag"},
     "lens_flare": {"vs": "lens_flare.vert", "fs": "lens_flare.frag"},
     "sun_glare": {"vs": "sun_glare.vert", "fs": "sun_glare.frag"},
     "sun_glare_ms": {"vs": "sun_glare_ms.vert", "fs": "sun_glare.frag"},
     "sun_glare_casters": {"cs": "sun_glare_casters.comp"},
-    "sssr_classify": {"cs": "ScreenSpaceReflections/sssr_classify.comp"},
-    "sssr_composite": {"cs": "ScreenSpaceReflections/sssr_composite.comp"},
-    "sssr_intersect": {"cs": "ScreenSpaceReflections/sssr_intersect.comp"},
-    "sssr_prefilter": {"cs": "ScreenSpaceReflections/sssr_prefilter.comp"},
-    "sssr_prepare_args": {"cs": "ScreenSpaceReflections/sssr_prepare_args.comp"},
-    "sssr_reproject": {"cs": "ScreenSpaceReflections/sssr_reproject.comp"},
-    "sssr_temporal": {"cs": "ScreenSpaceReflections/sssr_temporal.comp"},
     # Volumetric fog: five compute stages + the fullscreen composite. Sources
     # live in Engine/Modules/VolumetricFog/Shaders (an extra-root glob).
     "volumetric_fog_media": {"cs": "volumetric_fog_media.comp"},
@@ -201,41 +162,6 @@ kEditorPackages: dict[str, dict[str, str]] = {
     "volumetric_fog_integrate": {"cs": "volumetric_fog_integrate.comp"},
     "volumetric_fog_temporal": {"cs": "volumetric_fog_temporal.comp"},
     "volumetric_fog_composite": {"vs": "fullscreen_noinput.vert", "fs": "volumetric_fog_composite.frag"},
-    # Ocean. Every one of these was missing, so the module reported six compile
-    # failures at boot and the water never simulated: the FFT cascades, the
-    # sim passes that feed them, and the underwater/caustics fullscreen work.
-    # Sources live in Engine/Modules/Rendering/Shaders/Ocean; the programs are
-    # requested by debugName from Engine/Modules/Ocean.
-    "ocean_fft_init": {"cs": "ocean_fft_spectrum_init.comp"},
-    "ocean_fft_update": {"cs": "ocean_fft_spectrum_update.comp"},
-    "ocean_fft_h": {"cs": "ocean_fft_horizontal.comp"},
-    "ocean_fft_v": {"cs": "ocean_fft_vertical.comp"},
-    "ocean_combine": {"cs": "ocean_combine.comp"},
-    "ocean_albedo_sim": {"cs": "ocean_albedo_sim.comp"},
-    "ocean_wavemask_sim": {"cs": "ocean_wavemask_sim.comp"},
-    "ocean_clip_sim": {"cs": "ocean_clip_sim.comp"},
-    "ocean_flow_sim": {"cs": "ocean_flow_sim.comp"},
-    "ocean_foam_sim": {"cs": "ocean_foam_sim.comp"},
-    "ocean_dynwaves_sim": {"cs": "ocean_dynwaves_sim.comp"},
-    "ocean_dynwaves_query": {"cs": "ocean_dynwaves_query.comp"},
-    "ocean_gpu_query": {"cs": "ocean_gpu_query.comp"},
-    "ocean_height_query": {"cs": "ocean_height_query.comp"},
-    "ocean_raster_depth_convert": {"cs": "ocean_raster_depth_convert.comp"},
-    "ocean_seafloor_depth": {"cs": "ocean_seafloor_depth.comp"},
-    "ocean_shadow_sim": {"cs": "ocean_shadow_sim.comp"},
-    "ocean_spline_raster_depth": {"cs": "ocean_spline_raster_depth.comp"},
-    "ocean_spline_raster_flow": {"cs": "ocean_spline_raster_flow.comp"},
-    "ocean_spline_raster_clip": {"cs": "ocean_spline_raster_clip.comp"},
-    "ocean_spline_raster_albedo": {"cs": "ocean_spline_raster_albedo.comp"},
-    "ocean_spray_sim": {"cs": "ocean_spray_gpu_sim.comp"},
-    "ocean_spray_cull": {"cs": "ocean_spray_gpu_cull.comp"},
-    "ocean_spray_draw": {"vs": "ocean_spray_gpu.vert", "fs": "ocean_spray_gpu.frag"},
-    "ocean_underwater": {"vs": "ocean_fullscreen.vert", "fs": "ocean_underwater.frag"},
-    "ocean_underwater_shadowed": {"vs": "ocean_fullscreen.vert", "fs": "ocean_underwater.frag"},
-    "ocean_underwater_resolve": {"vs": "ocean_fullscreen.vert", "fs": "ocean_resolve.frag"},
-    "ocean_scenegrab_resolve": {"vs": "ocean_fullscreen.vert", "fs": "ocean_scene_resolve.frag"},
-    "ocean_reflected_caustics": {"vs": "ocean_fullscreen.vert", "fs": "ocean_lightshafts.frag"},
-    "ocean_reflected_caustics_resolve": {"vs": "ocean_fullscreen.vert", "fs": "ocean_resolve.frag"},
     "taa_motion_vectors": {"vs": "taa_motion_vectors.vert", "fs": "taa_motion_vectors.frag"},
     "taa_motion_vectors_skinned": {"vs": "taa_motion_vectors_skinned.vert", "fs": "taa_motion_vectors.frag"},
     "taa_resolve": {"cs": "taa_resolve.comp"},
@@ -279,27 +205,81 @@ kEditorPackages: dict[str, dict[str, str]] = {
     "vhs_interference": {"vs": "fullscreen_noinput.vert", "fs": "vhs_interference.frag"},
     "vhs_rf_dropouts": {"vs": "fullscreen_noinput.vert", "fs": "vhs_rf_dropouts.frag"},
     "vhs_signal_glitches": {"vs": "fullscreen_noinput.vert", "fs": "vhs_signal_glitches.frag"},
+    "camera_rain": {"vs": "fullscreen_noinput.vert", "fs": "camera_rain.frag"},
+    "spatial_upscale": {"vs": "fullscreen_noinput.vert", "fs": "spatial_upscale.frag"},
+    "depth_pixelation": {"vs": "fullscreen_noinput.vert", "fs": "depth_pixelation.frag"},
+    "sky_render_fog": {"vs": "fullscreen_noinput.vert", "fs": ("sky_render.frag", ["GE_SKY_HEIGHT_FOG"])},
+    "sky_stars_billboard_fog": {"vs": ("sky_stars_billboard.vert", ["GE_SKY_HEIGHT_FOG"]), "fs": "sky_stars_billboard.frag"},
+    "sky_view_lut_half": {"cs": ("sky_view_lut.comp", ["GE_SKY_VIEW_LUT_HALF"])},
+}
+
+# Additional packages used by the editor.
+kEditorPackages: dict[str, dict[str, str]] = {
+    # The frustum-culling half of the GPU-culling set. hzb_culling and
+    # runtime_visibility_aggregate are NOT here: tint rejects them (the
+    # GPU-driven path's constructs), and the compat profile never dispatches
+    # them anyway — their absence costs a startup warning, not a pass.
+    "frustum_culling": {"cs": "frustum_culling.comp"},
+    "visibility_union": {"cs": "visibility_union.comp"},
+    # DDGI probe update + resolve, software-trace lane only. The hardware
+    # classify/trace/refit-HW use ray queries, which WebGPU has no equivalent
+    # for — their absence is what routes the feature to this lane.
+    "ddgi_clear": {"cs": "ddgi_clear.comp"},
+    "ddgi_upload": {"cs": "ddgi_upload.comp"},
+    "ddgi_classify_sw": {"cs": "ddgi_classify_sw.comp"},
+    "ddgi_bvh_refit": {"cs": "ddgi_bvh_refit.comp"},
+    "ddgi_trace_sw": {"cs": "ddgi_trace_sw.comp"},
+    "ddgi_blend": {"cs": "ddgi_blend.comp"},
+    "ddgi_rough_upload": {"cs": "ddgi_rough_upload.comp"},
+    "ddgi_rough_blend": {"cs": "ddgi_rough_blend.comp"},
+    "ddgi_glossy_upload": {"cs": "ddgi_glossy_upload.comp"},
+    "ddgi_glossy_blend": {"cs": "ddgi_glossy_blend.comp"},
+    "ddgi_map_atlas_blit": {"cs": "ddgi_map_atlas_blit.comp"},
+    "ddgi_glossy_resolve": {"cs": "ddgi_glossy_resolve.comp"},
+    "ddgi_glossy_resolve_blur": {"cs": "ddgi_glossy_resolve_blur.comp"},
+    "ddgi_skin_positions": {"cs": "ddgi_skin_positions.comp"},
+    "decal_projector_ms": {"vs": "fullscreen_noinput.vert", "fs": "decal_projector_ms.frag"},
+    "decal_projector": {"vs": "fullscreen_noinput.vert", "fs": "decal_projector.frag"},
+    # Ocean. Every one of these was missing, so the module reported six compile
+    # failures at boot and the water never simulated: the FFT cascades, the
+    # sim passes that feed them, and the underwater/caustics fullscreen work.
+    # Sources live in Engine/Modules/Rendering/Shaders/Ocean; the programs are
+    # requested by debugName from Engine/Modules/Ocean.
+    "ocean_fft_init": {"cs": "ocean_fft_spectrum_init.comp"},
+    "ocean_fft_update": {"cs": "ocean_fft_spectrum_update.comp"},
+    "ocean_fft_h": {"cs": "ocean_fft_horizontal.comp"},
+    "ocean_fft_v": {"cs": "ocean_fft_vertical.comp"},
+    "ocean_combine": {"cs": "ocean_combine.comp"},
+    "ocean_albedo_sim": {"cs": "ocean_albedo_sim.comp"},
+    "ocean_wavemask_sim": {"cs": "ocean_wavemask_sim.comp"},
+    "ocean_clip_sim": {"cs": "ocean_clip_sim.comp"},
+    "ocean_flow_sim": {"cs": "ocean_flow_sim.comp"},
+    "ocean_foam_sim": {"cs": "ocean_foam_sim.comp"},
+    "ocean_dynwaves_sim": {"cs": "ocean_dynwaves_sim.comp"},
+    "ocean_dynwaves_query": {"cs": "ocean_dynwaves_query.comp"},
+    "ocean_gpu_query": {"cs": "ocean_gpu_query.comp"},
+    "ocean_height_query": {"cs": "ocean_height_query.comp"},
+    "ocean_raster_depth_convert": {"cs": "ocean_raster_depth_convert.comp"},
+    "ocean_seafloor_depth": {"cs": "ocean_seafloor_depth.comp"},
+    "ocean_shadow_sim": {"cs": "ocean_shadow_sim.comp"},
+    "ocean_spline_raster_depth": {"cs": "ocean_spline_raster_depth.comp"},
+    "ocean_spline_raster_flow": {"cs": "ocean_spline_raster_flow.comp"},
+    "ocean_spline_raster_clip": {"cs": "ocean_spline_raster_clip.comp"},
+    "ocean_spline_raster_albedo": {"cs": "ocean_spline_raster_albedo.comp"},
+    "ocean_spray_sim": {"cs": "ocean_spray_gpu_sim.comp"},
+    "ocean_spray_cull": {"cs": "ocean_spray_gpu_cull.comp"},
+    "ocean_spray_draw": {"vs": "ocean_spray_gpu.vert", "fs": "ocean_spray_gpu.frag"},
+    "ocean_underwater": {"vs": "ocean_fullscreen.vert", "fs": "ocean_underwater.frag"},
+    "ocean_underwater_shadowed": {"vs": "ocean_fullscreen.vert", "fs": "ocean_underwater.frag"},
+    "ocean_underwater_resolve": {"vs": "ocean_fullscreen.vert", "fs": "ocean_resolve.frag"},
+    "ocean_scenegrab_resolve": {"vs": "ocean_fullscreen.vert", "fs": "ocean_scene_resolve.frag"},
+    "ocean_reflected_caustics": {"vs": "ocean_fullscreen.vert", "fs": "ocean_lightshafts.frag"},
+    "ocean_reflected_caustics_resolve": {"vs": "ocean_fullscreen.vert", "fs": "ocean_resolve.frag"},
     "editor_lines": {"vs": "lines.vert", "fs": "lines.frag"},
 }
 
-# Built-in packages the web library's engine pack (engine_pack.py) cooks on top of
-# kPackages: those the library's own pipeline (Apps/WebLibrary/Assets/RenderPipelines/
-# Web.rendergraph) adds to the web export's graph (auto exposure, sun glare, bloom and TAA), and
-# the DDGI software lane with its screen-space resolve, which the graph's DDGIGen pass and
-# the compat forward pass (GE_DDGI_RESOLVE_ONLY, Includes/ibl.glsl) run once a page adds a
-# DDGIVolume: without them the volume lights nothing.
-kLibraryPackages: dict[str, dict[str, str]] = {
-    name: kEditorPackages[name] for name in (
-        "auto_exposure_histogram", "auto_exposure_resolve", "pre_exposure_snapshot", "sun_glare",
-        "sun_glare_ms", "sun_glare_casters",
-        "bloom_threshold", "bloom_downsample", "bloom_octave_gather", "bloom_lens_dirt_gather",
-        "bloom_combine", "bloom_lens_dirt",
-        "taa_motion_vectors", "taa_motion_vectors_skinned", "taa_resolve", "taa_resolve_upscale",
-        *(name for name in kEditorPackages if name.startswith("ddgi_")))
-}
-# The render-scale crossing without TAA (RenderScaleUpscaleNode): the graph's RenderScaleUpscale pass
-# resamples a view whose camera sets a render scale and runs no TAA.
-kLibraryPackages["spatial_upscale"] = {"vs": "fullscreen_noinput.vert", "fs": "spatial_upscale.frag"}
+# The web library also ships software DDGI.
+kLibraryPackages = {name: stages for name, stages in kEditorPackages.items() if name.startswith("ddgi_")}
 
 # Stage shaders with no package: name as the runtime asks for it (minus the
 # .spv), then the GLSL source and any defines beyond kWebDefines. Same runtime

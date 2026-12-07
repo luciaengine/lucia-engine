@@ -65,6 +65,8 @@ constexpr AssistantTool kTools[] = {
     {"simulate_mouse_drag", "simulate_mouse_drag", Class::Input, "Drag the pointer", {"elementId", "", ""}},
     {"send_scroll", "send_scroll", Class::Input, "Turn the mouse wheel", {"elementId", "", ""}},
     {"input_text", "input_text", Class::Input, "Type text", {"elementId", "", ""}},
+    {"create_image_asset", "create_image_asset", Class::UndoableEdit, "Create an image", {"name", "width", "height"}},
+    {"edit_game_script", "edit_game_script", Class::Gated, "Edit gameplay code", {"path", "", ""}},
     {"open_asset", "open_asset", Class::View, "Open an asset", {"path", "", ""}},
     {"select_asset", "select_asset", Class::View, "Select an asset", {"path", "", ""}},
     {"generate_folder_thumbnails", "generate_folder_thumbnails", Class::Gated, "Generate thumbnails", {"path", "", ""}},

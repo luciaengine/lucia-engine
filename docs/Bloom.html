@@ -24,8 +24,7 @@ Finite HDR range and edge clamping limit this screen-space approximation.</p>
 HDR scene, before downsampling, using a soft knee and a bounded HDR contribution.
 It does not read the scattering pyramid, bloom tint, intensity, threshold or
 depth veil. Ordinary midtones therefore do not acquire full-screen red haze.
-A normalized separable Gaussian spreads the source; radius changes spread,
-not total halo energy. Its three passes are skipped when halation is off.</p>
+Radius controls how far highlight light spreads. The tint appears where that light exceeds the local scene brightness, leaving uniform white highlights neutral. Its three passes are skipped when halation is off.</p>
 <h2>Filtering and cost</h2>
 <p>Bloom thresholds in exposed units before the wide prefilter. Anti Flicker adds
 a shared-RGB, neighbor-relative soft shoulder for isolated hot samples, preserving

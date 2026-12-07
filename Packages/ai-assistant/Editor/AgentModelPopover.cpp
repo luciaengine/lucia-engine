@@ -188,10 +188,14 @@ void AgentModelPopover::Refresh()
     const std::string model = AskedModel(m_ProviderId);
     const std::string answered = AiAssistantSettings::AnsweredModel(m_ProviderId, model);
     const std::string effortSuffix = EffortSuffix(m_ProviderId, AiAssistantSettings::Effort(m_ProviderId));
-    m_FullText = AiAssistantSettings::ModelLabel(m_ProviderId, model) + effortSuffix;
+    const std::string modelLabel = AiAssistantSettings::ModelLabel(m_ProviderId, model);
+    m_FullText = (modelLabel.empty() ? "Effort" : modelLabel) + effortSuffix;
     m_ModelText = ModelDisplayName(answered.empty() ? model : answered);
-    if (model.empty())
+    // A server connection lists models to choose from; a session such as Codex runs its default.
+    if (model.empty() && UsesServerModelList(m_ProviderId))
         m_ModelText = m_FullText = "Choose model";
+    else if (m_ModelText.empty())
+        m_ModelText = "Effort";
     m_CompactText = m_ModelText + effortSuffix;
     m_Button.SetTooltip(m_FullText + "\n" + kButtonTooltip);
     SizeButton();
@@ -255,7 +259,11 @@ void AgentModelPopover::SizeButton()
         names.push_back(AiAssistantSettings::ModelLabel(m_ProviderId, choice.Id));
     }
     if (names.empty())
+    {
+        const std::string label = AiAssistantSettings::ModelLabel(m_ProviderId, AskedModel(m_ProviderId));
+        names.push_back(label.empty() ? "Effort" : label);
         names.push_back(m_ModelText);
+    }
     for (const std::string& name : names)
     {
         if (efforts.empty())

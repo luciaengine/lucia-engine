@@ -150,18 +150,13 @@ std::string AgentSessionState::SessionId(std::string_view providerId) const
 
 void AgentSessionState::SetSessionId(const IAgentProvider& provider, std::string sessionId)
 {
-    std::filesystem::path directory;
-    {
-        std::lock_guard lock(m_Mutex);
-        const auto it = std::find_if(m_Connections.begin(), m_Connections.end(),
-                                     [&provider](const Connection& c) { return c.Provider.get() == &provider; });
-        if (it == m_Connections.end())
-            return;
-        it->SessionId = sessionId;
-        directory = it->Directory;
-    }
-    // Outside the lock: the store reads and writes a file.
-    AiAssistantSettings::SetLastSession(provider.Id(), directory, sessionId);
+    std::lock_guard lock(m_Mutex);
+    const auto it = std::find_if(m_Connections.begin(), m_Connections.end(),
+                                 [&provider](const Connection& c) { return c.Provider.get() == &provider; });
+    if (it == m_Connections.end())
+        return;
+    it->SessionId = sessionId;
+    AiAssistantSettings::SetLastSession(provider.Id(), it->Directory, sessionId);
 }
 
 void AgentSessionState::ResumeSession(std::string_view providerId, std::string sessionId)
@@ -174,7 +169,13 @@ void AgentSessionState::ForgetSessions()
 {
     std::lock_guard lock(m_Mutex);
     for (Connection& connection : m_Connections)
+    {
         connection.SessionId.clear();
+        // Ignore late session IDs from a turn cancelled by New session.
+        if (connection.Provider && connection.Provider->Capabilities().OwnsTranscript)
+            connection.Provider.reset();
+    }
+    AiAssistantSettings::ClearSessionOnOpen(Editor::GetCurrentEditorProjectPaths().projectRoot);
 }
 
 std::optional<AssistantMode> AgentSessionState::SessionMode(std::string_view providerId,

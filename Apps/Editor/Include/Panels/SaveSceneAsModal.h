@@ -34,6 +34,7 @@ class SaveSceneAsModal final : public UIElement
     void ChooseCancel() { OnCancelClicked(); }
 
   private:
+    void RunDialogAction(void (SaveSceneAsModal::*action)());
     void OnBrowseClicked();
     void OnSaveClicked();
     void OnCancelClicked();

@@ -23,7 +23,7 @@ Scattering preserves constant fields and approximately preserves integrated scen
 
 ## Cinematic halation
 
-Halation extracts highlights above one exposed display white from the original HDR scene, before downsampling, using a soft knee and a bounded HDR contribution. It does not read the scattering pyramid, bloom tint, intensity, threshold, or depth veil. Ordinary midtones therefore do not acquire full-screen red haze. A normalized separable Gaussian spreads the source. Radius changes spread, not total halo energy. Its three passes are skipped when halation is off.
+Halation extracts highlights above one exposed display white from the original HDR scene, before downsampling, using a soft knee and a bounded HDR contribution. It does not read the scattering pyramid, bloom tint, intensity, threshold, or depth veil. Ordinary midtones therefore do not acquire full-screen red haze. Radius controls how far highlight light spreads. The tint appears where that light exceeds the local scene brightness, leaving uniform white highlights neutral. Its three passes are skipped when halation is off.
 
 ## Filtering and cost
 

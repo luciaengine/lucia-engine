@@ -19,7 +19,6 @@ struct ChatControls
     std::string Progress;
     std::string Model;
     std::string Effort;
-    std::string Session;
     std::string Mode;
     unsigned GoalRounds = 0;
 

@@ -242,10 +242,10 @@ class ProgramIndexTests(unittest.TestCase):
 
     def test_the_shipped_marks_agree_with_the_index(self):
         self.assertEqual(MarksDisagreeingWithIndex(self.Named([self.kOcean])), [])
-        problems = MarksDisagreeingWithIndex(self.Named(["engine/vhs.frag"]))
+        problems = MarksDisagreeingWithIndex(self.Named(["engine/UI/slug_functions.glsl"]))
         self.assertEqual(len(problems), 2)
         self.assertIn("Engine/Modules/Ocean/NOTICE is marked shipped", problems[0])
-        self.assertIn("ThirdParty/PunikontaVhs/LICENSE.md is marked not shipped", problems[1])
+        self.assertIn("ThirdParty/Slug/LICENSE-MIT is marked not shipped", problems[1])
 
     def test_another_index_version_is_refused(self):
         with self.assertRaises(ValueError):

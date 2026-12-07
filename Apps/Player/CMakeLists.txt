@@ -40,6 +40,9 @@ if(EMSCRIPTEN)
         Source/WebPackReader.h
         Source/PlayerApplication.cpp
         Source/PlayerApplication.h
+        Source/PlayerRunOptions.cpp
+        Source/Benchmark/PlayerBenchmark.cpp
+        Source/Benchmark/PlayerBenchmarkPlan.cpp
         Source/PlayerStartupReadiness.cpp
         Source/PlayerStartupReadiness.h
     )

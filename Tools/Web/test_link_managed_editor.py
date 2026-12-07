@@ -76,7 +76,7 @@ class EditorPreloadTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "Node is required to exercise the emitted runtime")
 class EditorInputTests(unittest.TestCase):
-    def test_browser_typing_and_clipboard_need_no_permissions(self):
+    def patched_runtime(self):
         sdk = """    var ptr = _malloc(12 + Asyncify.StackSize);
       _free(Asyncify.currData);
 var getCFunc = ident => {
@@ -90,9 +90,38 @@ var getCFunc = ident => {
           var rRead = function(dirEntries) {
             reader.readEntries(rRead);
           };
+var _emscripten_sleep = function(ms) {
+  let innerFunc = () => new Promise(resolve => setTimeout(resolve, ms));
+  return Asyncify.handleAsync(innerFunc);
+};
+_emscripten_sleep.isAsync = true;
     device.scriptNode.onaudioprocess = function(e) {
 """
-        patched = linker.configure_webkit_asyncify(sdk)
+        return linker.configure_webkit_asyncify(sdk)
+
+    def test_webkit_storage_yields_without_a_nested_timer(self):
+        patched = self.patched_runtime()
+        sleep = patched[patched.index("var _emscripten_sleep = "):patched.index("_emscripten_sleep.isAsync")]
+        script = """
+const assert = require("node:assert/strict");
+const timers = [];
+const Asyncify = { webKitStack: 1, handleAsync: callback => callback() };
+globalThis.setTimeout = (resolve, ms) => { timers.push(ms); resolve(); };
+""" + sleep + """
+(async () => {
+    await _emscripten_sleep(0);
+    assert.deepEqual(timers, []);
+    await _emscripten_sleep(15);
+    Asyncify.webKitStack = 0;
+    await _emscripten_sleep(0);
+    assert.deepEqual(timers, [15, 0]);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node"], input=script, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_browser_typing_and_clipboard_need_no_permissions(self):
+        patched = self.patched_runtime()
         handlers = patched.split("const webKitEditorInput = [];", 1)[1]
         handlers = "const webKitEditorInput = [];" + handlers.split("var getCFunc", 1)[0]
         platform = Path(__file__).resolve().parents[2] / "Engine/Modules/Platform/Source"

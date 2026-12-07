@@ -96,6 +96,14 @@ TEST(CliSessionProviderTests, CodexTurnArgumentsPutTheExecOptionsBeforeResume)
         "exec", "--json", "--skip-git-repo-check", "-C", std::filesystem::path("C:/Project").string(),
         "-s", "read-only", "resume", "thread-1", "-"};
     EXPECT_EQ(provider.TurnArguments(request), expected);
+
+    request.Effort = "high";
+    auto withEffort = expected;
+    withEffort.insert(withEffort.end() - 3, {"-c", "model_reasoning_effort=\"high\""});
+    EXPECT_EQ(provider.TurnArguments(request), withEffort);
+    request.SessionId.clear();
+    withEffort.erase(withEffort.end() - 3, withEffort.end() - 1);
+    EXPECT_EQ(provider.TurnArguments(request), withEffort);
 }
 
 TEST(CliSessionProviderTests, RecordedClaudeTurnYieldsTheSessionIdTheDeltasInOrderAndTheAccounting)

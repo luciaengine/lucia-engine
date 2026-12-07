@@ -3,6 +3,7 @@
 #include "Automation/UiReplayCommandIds.h"
 #include "AssetDatabase/IAssetDbCache.h"
 #include "Assets/AssetCreation.h"
+#include "Assets/SvgRasterizer.h"
 #include "Assets/AssetManager.h"
 #include "Assets/BoneLOD/ModelBoneLOD.h"
 #include "Assets/TextureCookActivity.h"
@@ -160,6 +161,7 @@
 #include "Graph/GraphKindChrome.h"
 #include "Graph/GraphPanelFactory.h"
 #include "Panels/SettingsPanel.h"
+#include "Panels/Script/ScriptEditorPanel.h"
 #include "SceneView/SceneViewPanel.h"
 #include "PhysicsECS/Components/BoxColliderShape.h"
 #include "PhysicsECS/Components/CapsuleColliderShape.h"
@@ -7575,11 +7577,60 @@ void RegisterDebugHandlers(EditorDebugServer& server,
                     {"outputDir", outputDir.string()},
                     {"entries", std::move(entries)}}; });
 
-    server.RegisterHandler("open_asset", [&app](const EditorDebugServer::RequestContext& ctx) -> json
+    // Code edits target existing C# files in the open project's Assets directory.
+    const auto projectScript = [](const std::filesystem::path& requested) -> std::filesystem::path
+    {
+        const auto& project = EngineCore::GetInstance().GetWorkspaceRoot();
+        if (project.empty() || requested.empty() || LowerCaseExtension(requested) != ".cs")
+            return {};
+        std::error_code ec;
+        const auto assets = std::filesystem::canonical(project / "Assets", ec);
+        if (ec)
+            return {};
+        const auto candidate = requested.is_absolute() || *requested.begin() == "Assets"
+            ? project / requested : assets / requested;
+        const auto script = std::filesystem::canonical(candidate, ec);
+        const auto relative = script.lexically_relative(assets);
+        if (ec || relative.empty() || *relative.begin() == ".." || LowerCaseExtension(script) != ".cs" ||
+            !std::filesystem::is_regular_file(script, ec))
+            return {};
+        return script;
+    };
+
+    server.RegisterHandler("edit_game_script", [&app, projectScript](const EditorDebugServer::RequestContext& ctx) -> json
+                           {
+        const auto path = projectScript(ctx.params.value("path", std::string{}));
+        auto* panel = FindPanel<ScriptEditorPanel>(app.m_PanelStorage);
+        if (path.empty() || !panel || panel->GetCurrentScriptPath() != path)
+            return Editor::RefuseRequest("Open this project C# script with open_asset first");
+        if (!ctx.params.contains("expected") || !ctx.params["expected"].is_string() ||
+            !ctx.params.contains("source") || !ctx.params["source"].is_string())
+            return Editor::RefuseRequest("Provide the expected source and the replacement source");
+        if (EngineCore::GetInstance().GetScriptManager().IsAsyncHotReloadInProgress())
+            return Editor::RefuseRequest("Script compilation is in progress. Retry when it finishes.");
+        if (!panel->ReplaceAndSaveSource(ctx.params["expected"].get<std::string>(), ctx.params["source"].get<std::string>()))
+            return Editor::RefuseRequest("Could not save this edit. Check for unsaved edits or changed source and reopen the script.");
+        return json{{"ok", true}, {"path", path.string()}}; });
+
+    server.RegisterHandler("open_asset", [&app, projectScript](const EditorDebugServer::RequestContext& ctx) -> json
                            {
         const std::string requestedPath = ctx.params.value("path", std::string{});
         if (requestedPath.empty())
             return Editor::RefuseRequest("Provide path");
+        if (LowerCaseExtension(requestedPath) == ".cs")
+        {
+            const auto script = projectScript(requestedPath);
+            if (script.empty())
+                return Editor::RefuseRequest("Provide an existing C# file in the open project's Assets directory");
+            if (!app.m_PanelManager || app.m_Windows.empty())
+                return Editor::RefuseRequest("Script Editor unavailable");
+            app.m_PanelManager->ShowOrActivateScriptEditorPanel(app.m_Windows[0].get());
+            auto* panel = FindPanel<ScriptEditorPanel>(app.m_PanelStorage);
+            if (!panel || !panel->OpenScript(script))
+                return Editor::RefuseRequest("Script Editor failed to open the file");
+            return json{{"ok", true}, {"path", script.string()}, {"panel", EditorPanelIds::ScriptEditor},
+                        {"source", panel->CurrentSource()}, {"unsaved", panel->HasUnsavedChanges()}};
+        }
         const std::filesystem::path path =
             Editor::ResolveOpenAssetPath(EngineCore::GetInstance().GetAssetManager(), requestedPath);
         if (path.empty())
@@ -8030,16 +8081,49 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         return m;
     };
 
-    server.RegisterHandler("create_render_pipeline", [&app](const EditorDebugServer::RequestContext& ctx) -> json
+    const auto validAssetName = [](const std::string& name)
+    {
+        return !name.empty() && name.size() <= 80 && name.front() != ' ' && name.back() != ' ' &&
+            std::ranges::all_of(name, [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                       (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_';
+            });
+    };
+    server.RegisterHandler("create_image_asset", [&app, validAssetName](const EditorDebugServer::RequestContext& ctx) -> json
+    {
+        const auto name = ctx.params.value("name", std::string{});
+        const auto svg = ctx.params.value("svg", std::string{});
+        const int width = ctx.params.value("width", 256);
+        const int height = ctx.params.value("height", 256);
+        if (!validAssetName(name) || svg.empty() || width < 1 || height < 1 || width > 2048 || height > 2048)
+            return Editor::RefuseRequest("Provide an asset name, SVG artwork, and dimensions from 1 to 2048 pixels.");
+        auto& engine = EngineCore::GetInstance();
+        const auto& root = engine.GetResolvedAssetRoot();
+        if (engine.GetWorkspaceRoot().empty() || root.empty())
+            return Editor::RefuseRequest("Open a project before creating an image.");
+        const auto directory = root / "Textures";
+        std::error_code ec;
+        if (std::filesystem::is_symlink(std::filesystem::symlink_status(directory, ec)))
+            return Editor::RefuseRequest("Textures must be a folder in the project.");
+        SvgRasterizedImage raster;
+        if (!RasterizeSvgToRgbaAtDimensions(svg, width, height, raster))
+            return Editor::RefuseRequest("Could not render the SVG artwork.");
+        const auto png = Image::EncodePng({raster.Data.get(), raster.DataSize}, raster.Width, raster.Height);
+        if (png.empty())
+            return Editor::RefuseRequest("Could not encode the image as PNG.");
+        const auto created = Editor::CreateAssetFile(directory, name, ".png",
+            [&png](const std::string&) { return std::string(reinterpret_cast<const char*>(png.data()), png.size()); },
+            "Create Image", app.m_UndoRedo.get(), &engine.GetAssetManager());
+        if (created.path.empty() || std::filesystem::file_size(created.path, ec) != png.size() || ec)
+            return Editor::RefuseRequest("Could not save the image in the project.");
+        return {{"path", created.path.lexically_relative(root).generic_string()}, {"width", raster.Width}, {"height", raster.Height}};
+    });
+
+    server.RegisterHandler("create_render_pipeline", [&app, validAssetName](const EditorDebugServer::RequestContext& ctx) -> json
     {
         const auto name = ctx.params.value("name", std::string{});
         const auto definition = ctx.params.find("definition");
-        if (name.empty() || name.size() > 80 || name.front() == ' ' || name.back() == ' ' ||
-            !std::ranges::all_of(name, [](char c) {
-                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                       (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_';
-            }) ||
-            definition == ctx.params.end() || !definition->is_object())
+        if (!validAssetName(name) || definition == ctx.params.end() || !definition->is_object())
             return Editor::RefuseRequest("Provide a pipeline name and a render graph JSON object.");
 
         auto& engine = EngineCore::GetInstance();

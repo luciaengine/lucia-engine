@@ -1,5 +1,6 @@
 // Prepares depth/shadow draws before recording and replays frame-owned packets.
 #include "Engine/Rendering/DepthDrawRecorder.h"
+#include "Core/CpuProfiler.h"
 #include "IndexedDepthDraw.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
 #include "Rendering/Core/DrawProducerRegistry.h"
@@ -937,6 +938,7 @@ class DepthPassPreparation
     ResolvedDepthPipeline ResolvePipeline(const DepthBatchPreparation& batch, Rendering::FrontFace winding,
                                           bool crossfading, bool withoutHexTiling = false)
     {
+        GE_CPU_PROFILE_SCOPE("Depth.Prepare.ResolvePipeline");
         ResolvedDepthPipeline resolved{};
         const DepthSegmentPipelineChoice choice = ChooseDepthSegmentPipeline(
             batch.Head.Keywords, batch.Head.UseSharedDepth, batch.Head.ComposesFragment, crossfading);
@@ -1052,6 +1054,7 @@ class DepthPassPreparation
     // the depth variant of its material (PrepareMaterialContributor).
     void PrepareContributor(const DrawCommand& command)
     {
+        GE_CPU_PROFILE_SCOPE("Depth.Prepare.Contributor");
         if (m_Services.Meshes.IsBufferInStorageDomain(command.Geometry.AltGeom.VB, Rendering::MeshGPUStorageDomain::ClusterFine) ||
             m_Services.Meshes.IsBufferInStorageDomain(command.Geometry.AltGeom.IB, Rendering::MeshGPUStorageDomain::ClusterFine))
             return;
@@ -1237,6 +1240,7 @@ std::string FormatDepthUnderDrawReasons(const DepthUnderDrawReasonCounts& counts
 bool PrepareDepthOnlyPass(RenderGraph::RGPrepareContext& context,
                           PreparedDepthOnlyPass& data, const DepthDrawServices& services)
 {
+    GE_CPU_PROFILE_SCOPE("Depth.Prepare");
     return DepthPassPreparation(context, data, services).Prepare();
 }
 

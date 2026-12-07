@@ -18,6 +18,7 @@
 #include "AssistantAttachment.h"
 #include "AssistantMode.h"
 #include "Conversation.h"
+#include "Conversation/ChatControls.h"
 #include "AgentStatusMessages.h"
 #include "FakeApiKeyStore.h"
 #include "ScopedEnvironmentVariable.h"
@@ -1835,7 +1836,7 @@ TEST(AiAssistantPanelTests, TheReplyHeaderNamesTheModelThatAnsweredAndTheEffort)
     const Conversation::TurnId codexDefault = conversation.AddTurn("hi", {}, "codex-session", "", "", {});
     EXPECT_EQ(header(codexDefault), "Codex (Subscription) · default model");
     const Conversation::TurnId codex = conversation.AddTurn("hi", {}, "codex-session", "gpt-5-codex", "high", {});
-    EXPECT_EQ(header(codex), "Codex (Subscription) · gpt-5-codex") << "another vendor's id as it is, no effort";
+    EXPECT_EQ(header(codex), "Codex (Subscription) · gpt-5-codex · High");
 }
 
 // A successful turn records the model that answered for the model it asked for, which
@@ -1933,7 +1934,14 @@ TEST(AiAssistantPanelTests, TheModelPopoverStoresEachChoiceAndItsButtonReadsIt)
     EXPECT_TRUE(effortRow->HasClass("hidden")) << "Claude (API key) has no effort levels";
     EXPECT_EQ(button.GetText(), "Opus 5.5");
     popover.SetProvider("codex-session");
-    EXPECT_TRUE(button.HasClass("hidden")) << "Codex names its own models in settings";
+    ASSERT_FALSE(button.HasClass("hidden"));
+    popover.Open();
+    EXPECT_FALSE(effortRow->HasClass("hidden"));
+    EXPECT_EQ(button.GetText(), "Effort · Default");
+    effort->SetValue(3.0f);
+    EXPECT_EQ(button.GetText(), "Effort · High");
+    EXPECT_EQ(AiAssistantSettings::Effort("codex-session"), "high");
+    EXPECT_EQ(AiAssistantSettings::Effort(session), "xhigh");
 }
 
 // A server connection has no model list: once its server's list names the model and its efforts,
@@ -2299,6 +2307,59 @@ TEST(AiAssistantPanelTests, AContinuedSessionResumesItsIdOnTheFirstTurnAndANewSe
     const std::string fresh = controller.GetConversation().Messages()[1].Text;
     EXPECT_NE(fresh.find("args="), std::string::npos) << fresh;
     EXPECT_EQ(fresh.find("--resume"), std::string::npos) << fresh;
+}
+
+TEST(AiAssistantPanelTests, ReopeningTheProjectContinuesTheLastSessionWithoutSendingATurn)
+{
+    LocalClaudeSession local;
+    ScopedEnvironmentVariable mode("FAKE_AGENT_CLI_MODE", "args");
+    const std::string providerId(ClaudeSessionProvider::kId);
+    AiAssistantSettings::SetLastSession(providerId, local.ProjectRoot(), "stored-session");
+    AiAssistantSettings::SetSessionMode(providerId, local.ProjectRoot(), "stored-session", AssistantMode::ReadOnly);
+    AgentConversationController controller = local.MakeController();
+    controller.SetProvider(providerId);
+    ASSERT_TRUE(controller.ContinuedSession());
+    EXPECT_EQ(controller.ContinuedSession()->Id, "stored-session");
+    EXPECT_EQ(controller.Mode(), AssistantMode::ReadOnly);
+    EXPECT_FALSE(controller.IsBusy());
+    ASSERT_TRUE(controller.Send("continue", {}, "", ""));
+    ASSERT_TRUE(PumpUntil(controller, [&] { return !controller.IsBusy(); }));
+    EXPECT_NE(controller.GetConversation().Messages()[1].Text.find("--resume stored-session "), std::string::npos);
+
+    controller.NewConversation();
+    AgentSessionState::Get().ForgetSessions();
+    auto reopened = local.MakeController();
+    reopened.SetProvider(providerId);
+    EXPECT_FALSE(reopened.ContinuedSession());
+    EXPECT_EQ(local.StoredSession(), kFakeCliSession) << "Resume last stays available after an explicit New session";
+}
+
+// Reopening a project with an interrupted request and a stored local session resumes
+// both: the session continues, and the request is sent again in it with its goal kept.
+TEST(AiAssistantPanelTests, ReopeningContinuesTheSessionAndResendsTheInterruptedRequestInIt)
+{
+    LocalClaudeSession local;
+    ScopedEnvironmentVariable mode("FAKE_AGENT_CLI_MODE", "args");
+    const std::string providerId(ClaudeSessionProvider::kId);
+    AiAssistantSettings::SetLastSession(providerId, local.ProjectRoot(), "stored-session");
+    ChatControls checkpoint;
+    checkpoint.AutoContinue = true;
+    checkpoint.GoalEnabled = true;
+    checkpoint.Objective = "Inspect the scene";
+    checkpoint.Prompt = "Inspect the scene";
+    checkpoint.Save(local.ProjectRoot(), providerId);
+
+    AgentConversationController controller = local.MakeController();
+    controller.SetProvider(providerId);
+    ASSERT_TRUE(controller.ContinuedSession());
+    EXPECT_EQ(controller.ContinuedSession()->Id, "stored-session");
+    EXPECT_TRUE(controller.Controls().GoalEnabled);
+    EXPECT_EQ(controller.Controls().Objective, "Inspect the scene");
+    ASSERT_TRUE(PumpUntil(controller, [&] { return !controller.IsBusy(); }));
+    const auto& messages = controller.GetConversation().Messages();
+    ASSERT_EQ(messages.size(), 2u);
+    EXPECT_EQ(messages[0].Text, "Inspect the scene");
+    EXPECT_NE(messages[1].Text.find("--resume stored-session "), std::string::npos) << messages[1].Text;
 }
 
 // The mode control's memory: a new conversation starts in the mode last chosen (Auto
@@ -2788,7 +2849,12 @@ TEST(AiAssistantPanelTests, TheSetupPageShowsTwoSignInTilesForClaudeAndOneLineFo
     EXPECT_TRUE(line->GetText().starts_with("Subscription: ")) << line->GetText();
     EXPECT_EQ(page.Text("AiSetupExecutableLabel").GetText(), "Codex executable");
     EXPECT_FALSE(page.Element("AiSetupCodexModelRow").HasClass("hidden"));
-    EXPECT_TRUE(page.Element("AiSetupEffortRow").HasClass("hidden"));
+    ASSERT_FALSE(page.Element("AiSetupEffortRow").HasClass("hidden"));
+    auto& effort = *dynamic_cast<Dropdown*>(page.Page->FindById("AiSetupEffort"_sid));
+    effort.SetSelectedValue("high");
+    EXPECT_EQ(AiAssistantSettings::Effort("codex-session"), "high");
+    effort.SetSelectedValue("");
+    EXPECT_TRUE(AiAssistantSettings::Effort("codex-session").empty());
 }
 
 // The API key method runs no program: the page hides the executable and Node rows, and the
