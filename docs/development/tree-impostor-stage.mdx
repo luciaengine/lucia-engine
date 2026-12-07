@@ -112,7 +112,8 @@ Any static mesh gets the stage, and the selection runs on the GPU. The tree pack
 - Camera slices read the hysteresis state from the rendered history of the owner (level 255 is a card). Every part of a placement therefore reads the same history and switches in the same frame. The mesh LOD history (`prevLod`) does not hold card state.
 - Cascade slices select with the view camera (they already do for mesh LOD) and have no history. They switch at the enter coverage, so inside the hysteresis band a far tree can cast the mesh shadow while it draws the card, or the reverse.
 - Slices that force a level (virtual shadow pages, editor 2D views) never draw cards.
-- A card frame writes no crossfade pair and records level 255 in the rendered history, so a motion consumer sees the switch as a break.
+- **The crossfade.** When the view has a LOD crossfade duration, a camera slice dithers between the mesh parts and the card for that duration. The owner's rendered history holds the fade start (`ge_ImpostorFadeWeight`), so every part and the card read one weight. The card record takes phase 0 and each mesh part record phase 1 with the same weight, in the tail of its own row, so the dither tests of `Includes/lod_crossfade.glsl` split the pixels with no holes in the depth prepass and the color pass. A reversal mid-fade reflects the elapsed time. The fade starts only when the card and mesh tail pipelines of the view are built for the color pass and, where the view has one, the prepass (`PublishFadeReadiness`); until then the last target draws opaque. A full tail drops the pair and draws the target opaque. Cascade slices do not fade.
+- The rendered history records level 255 for a card, so a motion consumer sees the switch as a break.
 
 **The card vertex stage.** The card draws with the mesh instance's own `GPUInstance`. A vertex modifier may define `ModifyInstance`, which the adapter runs before `ModifyVertex`. The impostor card modifier computes `custom0` there from the pass's viewer and the instance transform: the octahedral code of the view direction in the object's frame and the cosine and sine of its yaw. The surface shader reads `custom0` as before. The viewer comes from the rebased view-projection that the pass projects with (`Cam.uVPRel`): the eye of a perspective pass, and the direction toward the light of an orthographic pass. So a cascade draws the card that the light sees, which makes the shadow cards face the light. A tilted instance gets card normals that turn with the yaw only.
 
@@ -128,7 +129,6 @@ Any static mesh gets the stage, and the selection runs on the GPU. The tree pack
 
 Not in this step, and the next steps for the stage:
 
-- The dither crossfade between mesh and card (`Includes/lod_crossfade.glsl`).
 - Depth from the atlas.
 
 ### Verification
