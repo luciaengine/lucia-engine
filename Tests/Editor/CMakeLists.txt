@@ -56,6 +56,7 @@ set(EDITOR_TEST_SOURCES
 	PlayModeChangeReviewTests.cpp
 	PlayModeMarkupNotesTests.cpp
 	PlayModePauseTests.cpp
+	PlayModeSceneDirtyTests.cpp
 	RenderPipelineInspectorTests.cpp
 	# The shader inspector's stage handling for a .slang module.
 	ShaderInspectorTests.cpp

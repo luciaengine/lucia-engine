@@ -532,16 +532,10 @@ void PlayModeManager::EnterPlayMode()
         {
             Logger::Log::Warning("PlayMode: managed OnEnter returned rc={}", rc);
         }
-
-        // Managed play-mode hooks may have created/destroyed entities.
-        // Notify the editor so the hierarchy panel refreshes.
-        if (m_Notifications && m_World)
-        {
-            EditorChangeNotifications::WorldStructureChangedEvent e{};
-            e.world = m_World;
-            m_Notifications->NotifyWorldStructureChanged(e);
-        }
     }
+
+    // The game's start hooks, native and managed, can make entities: the panels read the world again.
+    NotifyWorldStructure(m_Notifications, m_World, WorldStructureChange::PlayBegan);
 
     SetState(PlayModeState::Play);
 }
@@ -649,14 +643,9 @@ void PlayModeManager::ExitPlayMode()
         nativeScripts->TriggerDeferredHotReloadIfPending();
     }
 
-    // Snapshot restore may have created/destroyed entities.
-    // Notify the editor so the hierarchy panel refreshes.
-    if (m_Notifications && m_World)
-    {
-        EditorChangeNotifications::WorldStructureChangedEvent e{};
-        e.world = m_World;
-        m_Notifications->NotifyWorldStructureChanged(e);
-    }
+    // The restore put the scene's entities in the place of Play's: the panels read the world again.
+    if (m_World)
+        NotifyWorldStructure(m_Notifications, m_World, WorldStructureChange::PlayEnded);
 
     // Capture play-mode history for change review, then restore edit-mode history.
     if (m_UndoRedo && m_UndoStash)
