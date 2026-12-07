@@ -192,6 +192,341 @@ TEST(RenderPipelineCompiler, UnknownPipelineOutputRefIsError)
     EXPECT_TRUE(HasIssue(bp, PipelineIssueSeverity::Error, "View.Nonexistent")) << IssuesToString(bp);
 }
 
+// A pass that reads a declared resource no pass writes samples a pool texture nothing wrote. The
+// compiler refuses the read and names the pass, the resource and the fix.
+TEST(RenderPipelineCompiler, AReadOfADeclaredResourceThatNoPassWritesIsRefusedWithTheFix)
+{
+    const std::string json = R"json({
+      "schemaVersion": 2, "pipelineName": "NoWriter",
+      "resources": {
+        "SceneColor": { "kind": "Texture", "format": "R16G16B16A16_FLOAT", "scope": "PerView" },
+        "BloomColor": { "kind": "Texture", "format": "R16G16B16A16_FLOAT", "scope": "PerView" }
+      },
+      "passes": [
+        { "id": "World", "type": "WorldRender", "colorResolveTarget": "SceneColor" },
+        { "id": "Composite", "type": "FullscreenShader", "shaderPkg": "composite.shaderpkg",
+          "inputs": { "uScene": "SceneColor", "uBloom": "BloomColor" }, "output": "View.Resolve" }
+      ]
+    })json";
+    const auto bp = CompileText(json);
+    EXPECT_EQ(CountSeverity(bp, PipelineIssueSeverity::Error), 1) << IssuesToString(bp);
+    EXPECT_TRUE(HasIssue(bp, PipelineIssueSeverity::Error,
+                         "pass 'Composite' reads 'BloomColor', which the pipeline declares but no pass writes. Add "
+                         "the pass that writes 'BloomColor' or correct the name it writes, or remove the read"))
+        << IssuesToString(bp);
+}
+
+TEST(RenderPipelineCompiler, AnExplicitOutputNeedsAWriter)
+{
+    const auto bp = CompileText(R"json({
+      "schemaVersion": 2, "pipelineName": "UnwrittenOutput",
+      "resources": { "Unlit": { "kind": "Texture", "format": "R16G16B16A16_FLOAT", "scope": "PerView" } },
+      "passes": [ { "id": "World", "type": "WorldRender", "colorResolveTarget": "View.Resolve" } ],
+      "outputs": { "FinalColor": "Unlit" }
+    })json");
+    EXPECT_TRUE(HasIssue(bp, PipelineIssueSeverity::Error, "output 'FinalColor' reads 'Unlit'"))
+        << IssuesToString(bp);
+}
+
+// A writer that is present but disabled keeps the read accepted: enabling the pass is a setting, not
+// an authoring defect.
+TEST(RenderPipelineCompiler, ADisabledWriterKeepsTheReadOfItsResourceAccepted)
+{
+    const std::string json = R"json({
+      "schemaVersion": 2, "pipelineName": "DisabledWriter",
+      "resources": {
+        "SceneColor": { "kind": "Texture", "format": "R16G16B16A16_FLOAT", "scope": "PerView" },
+        "BloomColor": { "kind": "Texture", "format": "R16G16B16A16_FLOAT", "scope": "PerView" }
+      },
+      "passes": [
+        { "id": "World", "type": "WorldRender", "colorResolveTarget": "SceneColor" },
+        { "id": "Bloom", "type": "FullscreenShader", "shaderPkg": "bloom.shaderpkg", "enabled": false,
+          "inputs": { "uScene": "SceneColor" }, "output": "BloomColor" },
+        { "id": "Composite", "type": "FullscreenShader", "shaderPkg": "composite.shaderpkg",
+          "inputs": { "uScene": "SceneColor", "uBloom": "BloomColor" }, "output": "View.Resolve" }
+      ]
+    })json";
+    const auto bp = CompileText(json);
+    EXPECT_FALSE(bp.HasErrors()) << IssuesToString(bp);
+}
+
+// A compute pass writes a buffer it binds with a storage-write usage or fills by "uniformWrites"; a
+// later pass that reads either buffer has a writer.
+TEST(RenderPipelineCompiler, ABufferAComputePassMarksAsWrittenHasAWriter)
+{
+    const std::string json = R"json({
+      "schemaVersion": 2, "pipelineName": "AccessWrites",
+      "resources": {
+        "MinMax": { "kind": "Buffer", "memoryUsage": "DeviceLocal", "usage": ["Storage"], "size": { "bytes": 8 } },
+        "Params": { "kind": "Buffer", "memoryUsage": "Upload", "usage": ["ConstantBuffer"], "size": { "bytes": 16 } }
+      },
+      "passes": [
+        { "id": "Bake", "type": "ComputeShader", "shaderPkg": "bake.shaderpkg", "dispatch": { "x": 1, "y": 1, "z": 1 },
+          "buffers": { "NoiseMinMax": "MinMax", "BakeParams": "Params" },
+          "bufferUsages": { "NoiseMinMax": "StorageWrite" },
+          "uniformWrites": { "BakeParams": { "u32x4": [1, 2, 3, 4] } } },
+        { "id": "Normalize", "type": "ComputeShader", "shaderPkg": "normalize.shaderpkg",
+          "dispatch": { "x": 1, "y": 1, "z": 1 },
+          "buffers": { "NoiseMinMax": "MinMax", "BakeParams": "Params" },
+          "bufferUsages": { "NoiseMinMax": "StorageRead" } }
+      ]
+    })json";
+    const auto bp = CompileText(json);
+    EXPECT_FALSE(bp.HasErrors()) << IssuesToString(bp);
+}
+
+// A buffer that starts at zero (zeroOnCreate, perFrameCopies) is a history whose zeros read as "not
+// written yet", so a read of it with no writer is defined.
+TEST(RenderPipelineCompiler, AReadOfABufferThatStartsAtZeroNeedsNoWriter)
+{
+    const std::string json = R"json({
+      "schemaVersion": 2, "pipelineName": "ZeroStart",
+      "resources": {
+        "ExposureHistory": { "kind": "Buffer", "memoryUsage": "DeviceLocal", "usage": ["Storage"],
+                             "size": { "bytes": 16 }, "zeroOnCreate": true },
+        "CarriedHistory": { "kind": "Buffer", "memoryUsage": "DeviceLocal", "usage": ["Storage"],
+                            "size": { "bytes": 16 }, "perFrameCopies": true }
+      },
+      "passes": [
+        { "id": "Composite", "type": "FullscreenShader", "shaderPkg": "composite.shaderpkg",
+          "inputs": { "uScene": "View.Color" },
+          "buffers": { "uExposure": "ExposureHistory", "uCarried": "CarriedHistory" }, "output": "View.Resolve" }
+      ]
+    })json";
+    const auto bp = CompileText(json);
+    EXPECT_FALSE(bp.HasErrors()) << IssuesToString(bp);
+}
+
+// Only buffer materialization zeroes memory: a texture with "zeroOnCreate" still needs a writer, and
+// the error for a buffer names the zero-start fix.
+TEST(RenderPipelineCompiler, OnlyABufferStartsAtZero)
+{
+    const auto bp = CompileText(R"json({
+      "schemaVersion": 2, "pipelineName": "ZeroStartKinds",
+      "resources": {
+        "MaskHistory": { "kind": "Texture", "format": "RGBA8_UNORM", "zeroOnCreate": true },
+        "Params": { "kind": "Buffer", "memoryUsage": "DeviceLocal", "usage": ["Storage"], "size": { "bytes": 16 } }
+      },
+      "passes": [
+        { "id": "Composite", "type": "FullscreenShader", "shaderPkg": "composite.shaderpkg",
+          "inputs": { "uScene": "View.Color", "uMask": "MaskHistory" }, "buffers": { "uParams": "Params" },
+          "output": "View.Resolve" }
+      ]
+    })json");
+    EXPECT_EQ(CountSeverity(bp, PipelineIssueSeverity::Error), 2) << IssuesToString(bp);
+    EXPECT_TRUE(HasIssue(bp, PipelineIssueSeverity::Error,
+                         "reads 'MaskHistory', which the pipeline declares but no pass writes. Add the pass that "
+                         "writes 'MaskHistory' or correct the name it writes, or remove the read"))
+        << IssuesToString(bp);
+    EXPECT_FALSE(HasIssue(bp, PipelineIssueSeverity::Error, "'MaskHistory' or correct the name it writes, or remove "
+                                                            "the read. For a history buffer"))
+        << IssuesToString(bp);
+    EXPECT_TRUE(HasIssue(bp, PipelineIssueSeverity::Error,
+                         "reads 'Params', which the pipeline declares but no pass writes. Add the pass that writes "
+                         "'Params' or correct the name it writes, or remove the read. For a history buffer that "
+                         "starts empty, add \"zeroOnCreate\": true to its declaration"))
+        << IssuesToString(bp);
+}
+
+// The names the engine writes with no pass: the view targets the spine seeds, the bloom delta the
+// instance imports and the reflection normals ReflectionsProvider creates. A graph may declare them and
+// read them with no writer. View.SSRSpecularWeight is not one of them: the world pass writes it.
+TEST(RenderPipelineCompiler, OnlyTheEngineSeededNamesCountAsWrittenWithNoPass)
+{
+    const auto seeded = CompileText(R"json({
+      "schemaVersion": 2, "pipelineName": "Seeded",
+      "resources": {
+        "View.Color": { "kind": "Texture", "format": "R16G16B16A16_FLOAT" },
+        "View.Depth": { "kind": "Texture", "format": "D32_FLOAT" },
+        "View.Resolve": { "kind": "Texture", "format": "R16G16B16A16_FLOAT" },
+        "View.DepthResolved": { "kind": "Texture", "format": "D32_FLOAT" },
+        "View.BloomSampleDelta": { "kind": "Texture", "format": "R16G16B16A16_FLOAT" },
+        "View.NormalRoughness": { "kind": "Texture", "format": "R16G16B16A16_FLOAT" }
+      },
+      "passes": [
+        { "id": "Composite", "type": "FullscreenShader", "shaderPkg": "composite.shaderpkg",
+          "inputs": { "uColor": "View.Color", "uDepth": "View.Depth", "uResolve": "View.Resolve",
+                      "uDepthResolved": "View.DepthResolved", "uBloomDelta": "View.BloomSampleDelta",
+                      "uNormals": "View.NormalRoughness" },
+          "output": "LDRColor" }
+      ],
+      "outputs": { "FinalColor": "LDRColor" }
+    })json");
+    EXPECT_FALSE(seeded.HasErrors()) << IssuesToString(seeded);
+
+    const auto normals = CompileText(R"json({
+      "schemaVersion": 2, "pipelineName": "NoWorldPass",
+      "resources": { "View.SSRSpecularWeight": { "kind": "Texture", "format": "R16G16B16A16_FLOAT" } },
+      "passes": [
+        { "id": "Composite", "type": "FullscreenShader", "shaderPkg": "composite.shaderpkg",
+          "inputs": { "uScene": "View.Color", "uWeight": "View.SSRSpecularWeight" }, "output": "View.Resolve" }
+      ]
+    })json");
+    EXPECT_EQ(CountSeverity(normals, PipelineIssueSeverity::Error), 1) << IssuesToString(normals);
+    EXPECT_TRUE(HasIssue(normals, PipelineIssueSeverity::Error, "reads 'View.SSRSpecularWeight'"))
+        << IssuesToString(normals);
+}
+
+// A node type that registers no resource fields (a project's type) has unknown writes: it counts as
+// writing every resource name its JSON holds, so the pass that reads its output is not refused.
+TEST(RenderPipelineCompiler, ATypeWithNoResourceFieldsWritesTheNamesItsPassHolds)
+{
+    RenderPipelineNodeRegistry reg = BuildRegistry();
+    ASSERT_TRUE(reg.Register("MissionBlur", [] { return std::unique_ptr<IRenderPipelineNode>{}; }, true));
+    const auto bp = CompileText(R"json({
+      "schemaVersion": 2, "pipelineName": "ProjectType",
+      "resources": { "BlurColor": { "kind": "Texture", "format": "R16G16B16A16_FLOAT" } },
+      "passes": [
+        { "id": "Blur", "type": "MissionBlur", "source": "View.Color", "output": "BlurColor" },
+        { "id": "Composite", "type": "FullscreenShader", "shaderPkg": "composite.shaderpkg",
+          "inputs": { "uBlur": "BlurColor" }, "output": "View.Resolve" }
+      ]
+    })json", reg);
+    EXPECT_FALSE(bp.HasErrors()) << IssuesToString(bp);
+}
+
+// The world pass draws into the reflection G-buffer slices and publishes the DDGI resolves, and the
+// depth resolve publishes the occluder depth: a graph may declare these names and read them.
+TEST(RenderPipelineCompiler, TheNamesEnginePassesWriteOutsideTheirFieldsHaveAWriter)
+{
+    const auto bp = CompileText(R"json({
+      "schemaVersion": 2, "pipelineName": "EngineWrites",
+      "resources": {
+        "View.NormalRoughness": { "kind": "Texture", "format": "R16G16B16A16_FLOAT" },
+        "View.SSRSpecularWeight": { "kind": "Texture", "format": "R16G16B16A16_FLOAT" },
+        "View.SSRSpecularRadiance": { "kind": "Texture", "format": "R16G16B16A16_FLOAT" },
+        "View.DDGIResolveLobes": { "kind": "Texture", "format": "R16G16B16A16_FLOAT" },
+        "View.DDGIResolveIrradiance": { "kind": "Texture", "format": "R16G16B16A16_FLOAT" },
+        "View.DDGIResolveGatherNormal": { "kind": "Texture", "format": "R16G16B16A16_FLOAT" },
+        "View.OccluderDepthResolved": { "kind": "Texture", "format": "D32_FLOAT" }
+      },
+      "passes": [
+        { "id": "ViewParams", "type": "ViewParamsUpload" },
+        { "id": "Resolve", "type": "DepthResolve" },
+        { "id": "World", "type": "WorldRender" },
+        { "id": "Composite", "type": "FullscreenShader", "shaderPkg": "composite.shaderpkg",
+          "inputs": { "uNormals": "View.NormalRoughness", "uWeight": "View.SSRSpecularWeight",
+                      "uRadiance": "View.SSRSpecularRadiance", "uLobes": "View.DDGIResolveLobes",
+                      "uIrradiance": "View.DDGIResolveIrradiance", "uGatherNormal": "View.DDGIResolveGatherNormal",
+                      "uOccluders": "View.OccluderDepthResolved" },
+          "output": "View.Resolve" }
+      ]
+    })json");
+    EXPECT_FALSE(bp.HasErrors()) << IssuesToString(bp);
+}
+
+namespace
+{
+// A FullscreenShader pass that binds MaskImage and Counts with `usage`, and a pass that reads both.
+RenderPipelineBlueprint CompileFullscreenWritesWithUsage(const std::string& usage)
+{
+    return CompileText(R"json({
+      "schemaVersion": 2, "pipelineName": "FullscreenWrites",
+      "resources": {
+        "MaskImage": { "kind": "Texture", "format": "RGBA8_UNORM", "usage": ["ShaderResource", "Storage"] },
+        "Counts": { "kind": "Buffer", "memoryUsage": "DeviceLocal", "usage": ["Storage"], "size": { "bytes": 16 } }
+      },
+      "passes": [
+        { "id": "Mask", "type": "FullscreenShader", "shaderPkg": "mask.shaderpkg",
+          "inputs": { "uScene": "View.Color", "uMask": "MaskImage" }, "inputUsages": { "uMask": ")json" +
+                       usage + R"json(" },
+          "buffers": { "uCounts": "Counts" }, "bufferUsages": { "uCounts": ")json" + usage + R"json(" },
+          "output": "MaskedColor" },
+        { "id": "Composite", "type": "FullscreenShader", "shaderPkg": "composite.shaderpkg",
+          "inputs": { "uScene": "MaskedColor", "uMask": "MaskImage" }, "buffers": { "uCounts": "Counts" },
+          "output": "View.Resolve" }
+      ]
+    })json");
+}
+
+// A ComputeShader pass that binds the Noise image with the access maps `usages`, and a pass that reads it.
+RenderPipelineBlueprint CompileComputeImageWithUsages(const std::string& usages)
+{
+    return CompileText(R"json({
+      "schemaVersion": 2, "pipelineName": "ComputeImageWrites",
+      "resources": {
+        "Noise": { "kind": "Texture", "format": "RGBA8_UNORM", "usage": ["ShaderResource", "Storage"] }
+      },
+      "passes": [
+        { "id": "Bake", "type": "ComputeShader", "shaderPkg": "bake.shaderpkg",
+          "dispatch": { "x": 1, "y": 1, "z": 1 }, "inputs": { "uNoise": "Noise" }, )json" +
+                       usages + R"json( },
+        { "id": "Composite", "type": "FullscreenShader", "shaderPkg": "composite.shaderpkg",
+          "inputs": { "uScene": "View.Color", "uNoise": "Noise" }, "output": "View.Resolve" }
+      ]
+    })json");
+}
+} // namespace
+
+// A FullscreenShader writes a binding whose usage is a write ("StorageWrite", "UAV", in any case) and
+// only reads one marked "StorageReadWrite", as the node declares it to the render graph. A binding it
+// only writes is not a read, so the writer is never refused as a reader of its own output.
+TEST(RenderPipelineCompiler, AFullscreenPassWritesTheBindingsItsUsagesMarkAsWrites)
+{
+    for (const char* usage : {"StorageWrite", "storageWrite", "UAV"})
+    {
+        const auto written = CompileFullscreenWritesWithUsage(usage);
+        EXPECT_FALSE(written.HasErrors()) << usage << IssuesToString(written);
+    }
+    const auto readWrite = CompileFullscreenWritesWithUsage("StorageReadWrite");
+    EXPECT_EQ(CountSeverity(readWrite, PipelineIssueSeverity::Error), 4) << IssuesToString(readWrite);
+    EXPECT_TRUE(HasIssue(readWrite, PipelineIssueSeverity::Error, "pass 'Composite' reads 'Counts'"))
+        << IssuesToString(readWrite);
+    EXPECT_TRUE(HasIssue(readWrite, PipelineIssueSeverity::Error, "pass 'Mask' reads 'MaskImage'"))
+        << IssuesToString(readWrite);
+}
+
+// A ComputeShader writes an image whose "inputUsages" entry is a write and declares a
+// "StorageReadWrite" image as a read. It reads "textureUsages" only when the pass has no "inputUsages".
+TEST(RenderPipelineCompiler, AComputePassWritesTheImagesItsInputUsagesMarkAsWrites)
+{
+    EXPECT_FALSE(CompileComputeImageWithUsages(R"("inputUsages": { "uNoise": "StorageWrite" })").HasErrors());
+    EXPECT_FALSE(CompileComputeImageWithUsages(R"("textureUsages": { "uNoise": "StorageWrite" })").HasErrors());
+    EXPECT_TRUE(CompileComputeImageWithUsages(R"("inputUsages": { "uNoise": "StorageReadWrite" })").HasErrors());
+    EXPECT_TRUE(CompileComputeImageWithUsages(
+                    R"("inputUsages": { "uOther": "StorageWrite" }, "textureUsages": { "uNoise": "StorageWrite" })")
+                    .HasErrors());
+}
+
+// A ComputeShader reads and writes a buffer marked "StorageReadWrite", so the pass is the buffer's writer.
+TEST(RenderPipelineCompiler, AComputePassWritesTheBufferItMarksStorageReadWrite)
+{
+    const auto bp = CompileText(R"json({
+      "schemaVersion": 2, "pipelineName": "ComputeReadWrite",
+      "resources": {
+        "Counts": { "kind": "Buffer", "memoryUsage": "DeviceLocal", "usage": ["Storage"], "size": { "bytes": 16 } }
+      },
+      "passes": [
+        { "id": "Count", "type": "ComputeShader", "shaderPkg": "count.shaderpkg",
+          "dispatch": { "x": 1, "y": 1, "z": 1 },
+          "buffers": { "uCounts": "Counts" }, "bufferUsages": { "uCounts": "StorageReadWrite" } },
+        { "id": "Composite", "type": "FullscreenShader", "shaderPkg": "composite.shaderpkg",
+          "inputs": { "uScene": "View.Color" }, "buffers": { "uCounts": "Counts" }, "output": "View.Resolve" }
+      ]
+    })json");
+    EXPECT_FALSE(bp.HasErrors()) << IssuesToString(bp);
+}
+
+// A light upload with "forwardBuffer" publishes the forward light block under that name, so a pass
+// that reads the declared buffer has a writer.
+TEST(RenderPipelineCompiler, ALightUploadWritesItsForwardBuffer)
+{
+    const auto bp = CompileText(R"json({
+      "schemaVersion": 2, "pipelineName": "ForwardLights",
+      "resources": {
+        "RainLights": { "kind": "Buffer", "memoryUsage": "Upload", "usage": ["ConstantBuffer"],
+                        "size": { "bytes": 3840 } }
+      },
+      "passes": [
+        { "id": "Lights", "type": "LightUpload", "forwardBuffer": "RainLights" },
+        { "id": "Rain", "type": "FullscreenShader", "shaderPkg": "rain.shaderpkg",
+          "inputs": { "uScene": "View.Color" }, "buffers": { "RainLights": "RainLights" },
+          "bufferUsages": { "RainLights": "ConstantBuffer" }, "output": "View.Resolve" }
+      ]
+    })json");
+    EXPECT_FALSE(bp.HasErrors()) << IssuesToString(bp);
+}
+
 // ── Resource blob enums ───────────────────────────────────────────────────────
 
 TEST(RenderPipelineCompiler, BadTextureFormatIsError)
@@ -1049,10 +1384,11 @@ TEST(RenderPipelineCompilerFleet, AllRepoBlueprintsCompileWithoutErrors)
     namespace fs = std::filesystem;
     const fs::path root = GE_RENDERER_REPO_ROOT;
     const std::vector<fs::path> roots = {
-        root / "Assets",
+        root / "Engine" / "Assets",
         root / "Tests" / "Projects",
         root / "Tests" / "EditorHarness",
         root / "Tools" / "Web",
+        root / "Apps" / "WebLibrary" / "Assets",
     };
 
     const RenderPipelineNodeRegistry reg = BuildRegistry();

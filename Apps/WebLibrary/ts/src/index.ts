@@ -6,3 +6,4 @@ export { OrbitControlsImpl as OrbitControls } from './orbit-controls.js';
 export { OpenEngineError } from './errors.js';
 export { Vector3 } from './vector3.js';
 export { Transform, Light, LocalBounds, MeshRenderer, Camera, SkyEnvironment, DDGIVolume } from './components.js';
+export { LuciaRenderer } from './three/lucia-renderer.js';

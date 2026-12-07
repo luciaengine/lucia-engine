@@ -33,14 +33,21 @@ SkeletonData* SkeletonStore::Get(uint32 skeletonId) {
     if (skeletonId == 0) return nullptr;
     size_t idx = static_cast<size_t>(skeletonId - 1);
     if (idx >= m_SkeletonCount.load(std::memory_order_acquire)) return nullptr;
-    return &m_Skeletons[idx];
+    return &m_Skeletons[idx].Data;
 }
 
 const SkeletonData* SkeletonStore::Get(uint32 skeletonId) const {
     if (skeletonId == 0) return nullptr;
     size_t idx = static_cast<size_t>(skeletonId - 1);
     if (idx >= m_SkeletonCount.load(std::memory_order_acquire)) return nullptr;
-    return &m_Skeletons[idx];
+    return &m_Skeletons[idx].Data;
+}
+
+uint64 SkeletonStore::GetSkeletonWriteStamp(uint32 skeletonId) const {
+    if (skeletonId == 0) return 0;
+    const size_t skeletonIndex = static_cast<size_t>(skeletonId - 1);
+    if (skeletonIndex >= m_SkeletonCount.load(std::memory_order_acquire)) return 0;
+    return m_Skeletons[skeletonIndex].WriteStamp.load(std::memory_order_acquire);
 }
 
 uint32 SkeletonStore::GetCount() const {
@@ -52,16 +59,19 @@ void SkeletonStore::EnsureSizes(uint32 skeletonId, uint32 boneCount) {
     if (skeletonId == 0) return;
     size_t idx = static_cast<size_t>(skeletonId - 1);
     if (idx >= m_Skeletons.size()) return;
-    auto* sk = &m_Skeletons[idx];
+    auto* sk = &m_Skeletons[idx].Data;
     if (sk->BoneCount != boneCount) {
         sk->BoneCount = boneCount;
         sk->Parent.resize(boneCount, -1);
         sk->BindPose.resize(static_cast<size_t>(boneCount) * 16, 0.0f);
         sk->InverseBind.resize(static_cast<size_t>(boneCount) * 16, 0.0f);
+        m_Skeletons[idx].WriteStamp.fetch_add(1, std::memory_order_release);
     }
 }
 
-void SkeletonStore::JointCountsWritten() {
+void SkeletonStore::SkeletonWritten(uint32 skeletonId) {
+    if (skeletonId != 0 && static_cast<size_t>(skeletonId - 1) < m_SkeletonCount.load(std::memory_order_acquire))
+        m_Skeletons[static_cast<size_t>(skeletonId - 1)].WriteStamp.fetch_add(1, std::memory_order_release);
     m_PaletteBonesEpoch.fetch_add(1, std::memory_order_release);
 }
 
@@ -88,7 +98,7 @@ uint32 SkeletonStore::CreateRuntime(uint32 skeletonId)
     if (skeletonId == 0) return 0;
     size_t skelIdx = static_cast<size_t>(skeletonId - 1);
     if (skelIdx >= m_Skeletons.size()) return 0;
-    auto* skel = &m_Skeletons[skelIdx];
+    auto* skel = &m_Skeletons[skelIdx].Data;
 
     const uint64 generation = m_RuntimeCreateEpoch.fetch_add(1, std::memory_order_relaxed) + 1;
     m_PaletteBonesEpoch.fetch_add(1, std::memory_order_release);

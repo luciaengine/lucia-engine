@@ -509,9 +509,9 @@ bool ModelAsset::LoadFromData(std::span<const uint8> data) {
             SetState(AssetState::Failed);
             return false;
     }
-    // A reload writes the joint counts of the skeleton that live runtimes use.
+    // A reload writes the bones and joint counts of the skeleton that live runtimes and animation systems use.
     if (m_SkeletonId != 0)
-        Engine::Renderer::SkeletonStore::Instance().JointCountsWritten();
+        Engine::Renderer::SkeletonStore::Instance().SkeletonWritten(m_SkeletonId);
 
     if (success) {
         // Fold `_LOD<N>` submesh families into authored LOD chains before bounds /
@@ -566,7 +566,10 @@ bool ModelAssetFbxTestAccess::Load(ModelAsset& asset, const Vector<uint8>& data,
     asset.m_HasAnimations = false;
     asset.m_AnimationNames.clear();
     asset.m_EmbeddedClipGuids.clear();
-    if (!asset.LoadFBX(data, asset.GetPath(), options))
+    const bool loaded = asset.LoadFBX(data, asset.GetPath(), options);
+    if (asset.m_SkeletonId != 0)
+        Engine::Renderer::SkeletonStore::Instance().SkeletonWritten(asset.m_SkeletonId);
+    if (!loaded)
     {
         asset.SetState(AssetState::Failed);
         return false;
@@ -592,7 +595,10 @@ bool ModelAssetFbxTestAccess::LoadGltf(ModelAsset& asset, const Vector<uint8>& d
     asset.m_HasAnimations = false;
     asset.m_AnimationNames.clear();
     asset.m_EmbeddedClipGuids.clear();
-    if (!asset.LoadGLTF(data, options))
+    const bool loaded = asset.LoadGLTF(data, options);
+    if (asset.m_SkeletonId != 0)
+        Engine::Renderer::SkeletonStore::Instance().SkeletonWritten(asset.m_SkeletonId);
+    if (!loaded)
     {
         asset.SetState(AssetState::Failed);
         return false;
@@ -621,7 +627,10 @@ bool ModelAssetFbxTestAccess::LoadBlend(ModelAsset& asset, const Vector<uint8>& 
     asset.m_HasAnimations = false;
     asset.m_AnimationNames.clear();
     asset.m_EmbeddedClipGuids.clear();
-    if (!asset.LoadFromBlendData(data, asset.GetPath(), options))
+    const bool loaded = asset.LoadFromBlendData(data, asset.GetPath(), options);
+    if (asset.m_SkeletonId != 0)
+        Engine::Renderer::SkeletonStore::Instance().SkeletonWritten(asset.m_SkeletonId);
+    if (!loaded)
     {
         asset.SetState(AssetState::Failed);
         return false;
@@ -1046,7 +1055,7 @@ static void CopySkeletonStoreEntry(uint32 dstId, uint32 srcId)
     if (!dst)
         return;
     *dst = *src;
-    store.JointCountsWritten();
+    store.SkeletonWritten(dstId);
 }
 
 bool ModelAsset::AdoptReloadedPayload(Asset& staged) {
