@@ -309,10 +309,10 @@ On macOS, a separate Ninja tree with `-fsanitize=address` on the **Debug** confi
 ```bash
 cmake --preset macos-arm64-local-asan
 cmake --build --preset macos-arm64-local-asan --target <Target> -j 12
-ASAN_OPTIONS=detect_container_overflow=0 ./build/macos-arm64-local-asan/bin/Debug/Tests/<Suite>
+./build/macos-arm64-local-asan/bin/Debug/Tests/<Suite>
 ```
 
-The vcpkg Google Test library is not built with AddressSanitizer, so its container annotations do not match the instrumented engine and a suite reports false container-overflow errors. `detect_container_overflow=0` turns off only that check.
+The preset uses the `arm64-osx-asan` triplet (`cmake/triplets/arm64-osx-asan.cmake`), which compiles every vcpkg port with AddressSanitizer, so the first configure builds all ports. The ports must be instrumented: dyld binds a weak template instantiation such as `std::vector` code to the copy in the executable, and an uninstrumented copy from a static library gives false container-overflow reports in engine code.
 
 ## ThreadSanitizer
 
