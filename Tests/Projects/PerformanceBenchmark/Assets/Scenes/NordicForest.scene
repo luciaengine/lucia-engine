@@ -754,13 +754,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_Black_Alder_01_A-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_Black_Alder_01_A.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_Black_Alder_01_A.glb"]
 ForestStand.Splats = [path="Forests/SM_Black_Alder_01_A.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 24
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_Black_Alder_01_A-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_Black_Alder_01_A-Leaves.material"]
 
 [entity id="packed_SM_Black_Alder_01_B"]
 Name.value = "Packed SM_Black_Alder_01_B"
@@ -768,13 +770,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_Black_Alder_01_B-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_Black_Alder_01_B.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_Black_Alder_01_B.glb"]
 ForestStand.Splats = [path="Forests/SM_Black_Alder_01_B.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 24
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_Black_Alder_01_B-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_Black_Alder_01_B-Leaves.material"]
 
 [entity id="packed_SM_Common_Hazel_01_A"]
 Name.value = "Packed SM_Common_Hazel_01_A"
@@ -782,13 +786,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_Common_Hazel_01_A-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_Common_Hazel_01_A.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_Common_Hazel_01_A.glb"]
 ForestStand.Splats = [path="Forests/SM_Common_Hazel_01_A.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 24
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_Common_Hazel_01_A-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_Common_Hazel_01_A-Leaves.material"]
 
 [entity id="packed_SM_Common_Hazel_01_B"]
 Name.value = "Packed SM_Common_Hazel_01_B"
@@ -796,13 +802,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_Common_Hazel_01_B-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_Common_Hazel_01_B.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_Common_Hazel_01_B.glb"]
 ForestStand.Splats = [path="Forests/SM_Common_Hazel_01_B.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 24
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_Common_Hazel_01_B-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_Common_Hazel_01_B-Leaves.material"]
 
 [entity id="packed_SM_European_Aspen_01_A"]
 Name.value = "Packed SM_European_Aspen_01_A"
@@ -810,13 +818,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_European_Aspen_01_A-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_European_Aspen_01_A.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_European_Aspen_01_A.glb"]
 ForestStand.Splats = [path="Forests/SM_European_Aspen_01_A.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 24
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_European_Aspen_01_A-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_European_Aspen_01_A-Leaves.material"]
 
 [entity id="packed_SM_European_Aspen_01_B"]
 Name.value = "Packed SM_European_Aspen_01_B"
@@ -824,13 +834,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_European_Aspen_01_B-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_European_Aspen_01_B.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_European_Aspen_01_B.glb"]
 ForestStand.Splats = [path="Forests/SM_European_Aspen_01_B.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 24
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_European_Aspen_01_B-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_European_Aspen_01_B-Leaves.material"]
 
 [entity id="packed_SM_European_Beech_01_A"]
 Name.value = "Packed SM_European_Beech_01_A"
@@ -838,13 +850,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_European_Beech_01_A-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_European_Beech_01_A.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_European_Beech_01_A.glb"]
 ForestStand.Splats = [path="Forests/SM_European_Beech_01_A.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 24
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_European_Beech_01_A-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_European_Beech_01_A-Leaves.material"]
 
 [entity id="packed_SM_European_Beech_01_B"]
 Name.value = "Packed SM_European_Beech_01_B"
@@ -852,13 +866,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_European_Beech_01_B-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_European_Beech_01_B.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_European_Beech_01_B.glb"]
 ForestStand.Splats = [path="Forests/SM_European_Beech_01_B.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 24
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_European_Beech_01_B-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_European_Beech_01_B-Leaves.material"]
 
 [entity id="packed_SM_Norway_Maple_Forest_01_A"]
 Name.value = "Packed SM_Norway_Maple_Forest_01_A"
@@ -866,13 +882,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_Norway_Maple_Forest_01_A-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_Norway_Maple_Forest_01_A.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_Norway_Maple_Forest_01_A.glb"]
 ForestStand.Splats = [path="Forests/SM_Norway_Maple_Forest_01_A.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 24
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_Norway_Maple_Forest_01_A-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_Norway_Maple_Forest_01_A-Leaves.material"]
 
 [entity id="packed_SM_Norway_Maple_Forest_01_B"]
 Name.value = "Packed SM_Norway_Maple_Forest_01_B"
@@ -880,13 +898,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_Norway_Maple_Forest_01_B-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_Norway_Maple_Forest_01_B.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_Norway_Maple_Forest_01_B.glb"]
 ForestStand.Splats = [path="Forests/SM_Norway_Maple_Forest_01_B.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 24
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_Norway_Maple_Forest_01_B-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_Norway_Maple_Forest_01_B-Leaves.material"]
 
 [entity id="packed_SM_Quixel_BalticPine_A"]
 Name.value = "Packed SM_Quixel_BalticPine_A"
@@ -894,13 +914,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_Quixel_BalticPine_A-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_Quixel_BalticPine_A.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_Quixel_BalticPine_A.glb"]
 ForestStand.Splats = [path="Forests/SM_Quixel_BalticPine_A.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 88
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_Quixel_BalticPine_A-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_Quixel_BalticPine_A-Leaves.material"]
 
 [entity id="packed_SM_Quixel_BalticPine_B"]
 Name.value = "Packed SM_Quixel_BalticPine_B"
@@ -908,13 +930,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_Quixel_BalticPine_B-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_Quixel_BalticPine_B.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_Quixel_BalticPine_B.glb"]
 ForestStand.Splats = [path="Forests/SM_Quixel_BalticPine_B.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 88
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_Quixel_BalticPine_B-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_Quixel_BalticPine_B-Leaves.material"]
 
 [entity id="packed_SM_Quixel_NorwaySpruce_A"]
 Name.value = "Packed SM_Quixel_NorwaySpruce_A"
@@ -922,13 +946,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_Quixel_NorwaySpruce_A-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_Quixel_NorwaySpruce_A.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_Quixel_NorwaySpruce_A.glb"]
 ForestStand.Splats = [path="Forests/SM_Quixel_NorwaySpruce_A.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 88
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_Quixel_NorwaySpruce_A-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_Quixel_NorwaySpruce_A-Leaves.material"]
 
 [entity id="packed_SM_Quixel_NorwaySpruce_B"]
 Name.value = "Packed SM_Quixel_NorwaySpruce_B"
@@ -936,13 +962,15 @@ Transform.position = (0, 0, 0)
 MeshRenderer.meshAsset = [path="Forests/SM_Quixel_NorwaySpruce_B-Canopy.glb"]
 MeshRenderer.meshId = 0
 MeshRenderer.renderLayers = none
-MeshRenderer.shadowCasting = Off
+MeshRenderer.shadowCasting = On
 ForestStand.Archive = [path="Forests/SM_Quixel_NorwaySpruce_B.geforest"]
 ForestStand.TreeModel = [path="Models/Forest/SM_Quixel_NorwaySpruce_B.glb"]
 ForestStand.Splats = [path="Forests/SM_Quixel_NorwaySpruce_B.geforestsplats"]
 ForestStand.FarRepresentation = Splats
 ForestStand.DetailDistance = 1830
 ForestStand.NearMeshBudget = 88
+ForestStand.PartMaterials0 = [path="Materials/Forest/SM_Quixel_NorwaySpruce_B-Bark.material"]
+ForestStand.PartMaterials1 = [path="Materials/Forest/SM_Quixel_NorwaySpruce_B-Leaves.material"]
 
 [entity id="creek_detail_34"]
 Name.value = "NordicRock"

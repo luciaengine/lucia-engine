@@ -10,7 +10,9 @@
 #include "ForestClusterGeometry.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/Impostors/ImpostorStage.h"
+#include "Components/Rendering/ForestStand.h"
 
+#include <array>
 #include <memory>
 #include <optional>
 
@@ -38,9 +40,21 @@ struct ForestImpostorCard
 /// The farthest point of the card from the tree root at unit scale: its corner and its largest sway.
 float ForestCardReach(const ForestImpostorCard& card);
 
+/// The material of each part of a stand's tree model, by mesh index. A null entry keeps the model's material.
+using ForestPartMaterials = std::array<GUID, Components::kForestStandPartCapacity>;
+
+/// A tree model that a stand draws, with the stand's part materials.
+struct ForestTreeSource
+{
+    GUID Model;
+    ForestPartMaterials PartMaterials{};
+    // Another stand of the world names the model with other part materials, which have no effect.
+    bool ConflictingPartMaterials = false;
+};
+
 /// Owns placement sessions through render graph submission and device recovery.
-/// Thread contract: Attach and the frame members run on the main thread. ClearCards, WantsCard and
-/// PublishCard run in the exclusive update of the MeshImpostor system, never while a frame declares.
+/// Thread contract: Attach and the frame members run on the main thread. ClearCards, TreeModels, WantsCard
+/// and PublishCard run in the exclusive update of the MeshImpostor system, never while a frame declares.
 class ForestPlacementFeature final : public IRenderFeature
 {
 public:
@@ -59,6 +73,10 @@ public:
     /// Meters past the detail distance over which splats fade into the overview.
     static constexpr float kSplatHandoffWidth = 64.0f;
 
+    /// The tree models of the world's sessions that are not refused, sorted by model, each model once with
+    /// the part materials of its first session. Each is a card source: the MeshImpostor system bakes its card
+    /// from the model asset and these materials when no scene instance draws the model.
+    std::vector<ForestTreeSource> TreeModels(uint64 world) const;
     /// True when a session of the world draws the model's cards near the camera.
     bool WantsCard(uint64 world, const GUID& model) const;
     /// Merges the packed casters' world bounds, which GPUScene cannot see.

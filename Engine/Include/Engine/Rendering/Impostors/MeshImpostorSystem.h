@@ -2,23 +2,30 @@
 
 #include "AssetCore/AssetReloadInvalidator.h"
 #include "AssetCore/GUID.h"
+#include "Components/Rendering/ForestStand.h"
 #include "ECS/ChangeFilter.h"
 #include "ECS/Systems.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
+#include "JobSystem/TaskHandle.h"
 #include "Mathematics/Vector3.h"
 #include "Types/FlatMap.h"
 #include "Types/FlatSet.h"
 #include "Types/Types.h"
 
+#include <array>
 #include <atomic>
 #include <cstddef>
+#include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace GameEngine
 {
 class Asset;
+class AssetFuture;
 class AssetManager;
+class ModelAsset;
 namespace Components
 {
 struct MeshRenderer;
@@ -41,10 +48,14 @@ class RenderServices;
 /// such model, bakes the model's atlas, registers its card material and links the parts to the
 /// card once the card can draw. The scatter then selects mesh or card per instance on the GPU.
 /// An evicted atlas unlinks the parts, so they draw their meshes again.
+/// The tree model of a packed forest stand is a card source too: its parts come from the model asset
+/// with the stand's part materials, so the stand draws its cards and near meshes without a scene
+/// instance of the model. A scene instance of the model gives the parts instead.
 class MeshImpostorSystem : public ECS::ISystem
 {
 public:
-    explicit MeshImpostorSystem(RenderServices* renderServices);
+    /// `assets` gives the models; null finds no model.
+    MeshImpostorSystem(RenderServices* renderServices, AssetManager* assets);
     ~MeshImpostorSystem() override;
 
     const char* GetName() const override { return "MeshImpostor"; }
@@ -82,6 +93,9 @@ private:
         float SwitchCoverage = 0.0f;
         uint64 MeshHash = 0;
         bool HasConflictingParts = false;
+        // The parts come from the model asset for the forest stands that name the model. No scene
+        // instance draws the model, so no placement links to a card.
+        bool FromStands = false;
         // The card material index and the part mesh indices the link holds; empty while not linked.
         uint32 LinkedMaterial = 0xFFFFFFFFu;
         std::vector<uint32> LinkedMeshes;
@@ -101,8 +115,51 @@ private:
         bool MissingInstance = false;
     };
 
+    // A stand part material while it loads and registers.
+    struct PartMaterialLoad
+    {
+        std::unique_ptr<AssetFuture> Load;
+        // Parses the material's surface before it registers (ParseMaterialSurfacesOffThread).
+        JobSystem::TaskHandle SurfaceParse;
+        bool SurfaceParseStarted = false;
+        SharedPtr<Asset> Landed;
+    };
+
+    // A tree model that the world's forest stands name, with its parts from the model asset.
+    struct StandModel
+    {
+        // The stand's material of each part, by mesh index; a null entry keeps the model's material.
+        std::array<GUID, Components::kForestStandPartCapacity> Materials{};
+        std::array<PartMaterialLoad, Components::kForestStandPartCapacity> MaterialLoads;
+        // The load while the model is not resident.
+        std::unique_ptr<AssetFuture> Load;
+        // Parses the surfaces of the model's materials before they register (ParseModelSurfacesOffThread).
+        JobSystem::TaskHandle SurfaceParse;
+        bool SurfaceParseStarted = false;
+        // Indexed by submesh, with the materials of the model file; empty until they are registered.
+        std::vector<Part> EmbeddedParts;
+        // EmbeddedParts with Materials applied; empty until every stand material is registered.
+        std::vector<Part> Parts;
+        // The model can never take a card. LogRefusal gave the reason.
+        bool Refused = false;
+    };
+
     // Rebuilds the parts of the opted-in models from the world's mesh renderers.
     void Scan(ECS::World& world);
+    // Adds the tree models that the world's forest stands name and no scene instance draws. Removes
+    // the models that no stand names now.
+    void AddStandModels(uint64 worldId);
+    // The model once its parts are registered, else null. It requests the load and the registration
+    // and does not wait for them, so a later update finds the model.
+    SharedPtr<Asset> ResolveStandModel(const GUID& model, StandModel& stand);
+    // True once the model's meshes and materials are registered and EmbeddedParts holds them. It does not wait.
+    bool RegisterEmbeddedParts(const GUID& model, StandModel& stand, Asset& asset);
+    // True once the stand's material of the part is registered. It requests the load and does not wait.
+    bool ResolvePartMaterial(const GUID& model, StandModel& stand, uint32 part);
+    // Marks the stand model as one that can never take a card, and warns once.
+    void RefuseStandModel(const GUID& model, StandModel& stand, std::string_view reason);
+    // The impostor of an opted-in model, without parts.
+    static ModelImpostor DescribeModel(const GUID& guid, const ModelAsset& model);
     // Adds one mesh renderer to the scan: the model's eligibility on first sight, then its part and
     // its place in the placement of its world transform.
     static void AddRenderer(ScanState& scan, const Components::MeshRenderer& renderer,
@@ -117,11 +174,16 @@ private:
     void PublishForestCard(const GUID& model, const ModelImpostor& impostor, const ImpostorAtlas& atlas,
                            const ImpostorBakeRequest& request, uint64 worldId, float normalCoherenceWeight);
     void UnlinkModel(ModelImpostor& impostor);
-    // Warns once that an opted-in model keeps its meshes, and why.
-    void LogRefusal(const GUID& model, std::string_view reason);
+    // Warns once that a model takes no card, and why. Its scene instances keep their meshes, or with
+    // `forStands`, the forest stands that name it draw no trees.
+    void LogRefusal(const GUID& model, std::string_view reason, bool forStands);
+    // The project path of the model, else its GUID.
+    std::string ModelName(const GUID& model) const;
 
     RenderServices* m_RenderServices = nullptr;
+    AssetManager* m_Assets = nullptr;
     FlatMap<GUID, ModelImpostor> m_Models;
+    FlatMap<GUID, StandModel> m_StandModels;
     // The owners on the GPU scene, by instance (GPUScene::SetInstanceImpostorOwner).
     FlatMap<uint32, uint32> m_Owners;
     // A part without a GPU instance retries the scan after kRescanInterval updates, not every frame.
@@ -130,6 +192,8 @@ private:
     bool m_RescanPending = false;
     // The models with a refusal warning; a model leaves the set when it links.
     FlatSet<GUID> m_RefusalsLogged;
+    // The models whose stands set different part materials, with a warning.
+    FlatSet<GUID> m_PartMaterialConflictsLogged;
     ECS::ChangeGate m_MeshRendererGate;
     // A destroy that empties its chunk stamps no column, so the structural version also starts a scan.
     std::size_t m_StructuralVersion = static_cast<std::size_t>(-1);

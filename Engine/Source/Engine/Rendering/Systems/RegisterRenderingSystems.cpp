@@ -128,7 +128,7 @@ void AddRenderingSystemsToSchedule(ECS::SystemScheduleBuilder& schedule, RenderS
     // runs apart from every other GPUScene writer and before extraction.
     schedule.Add<MeshImpostorSystem>(kMeshImpostor, SystemPhase::Extraction, 5,
                                      {kMorph, kHlodSelect, kForestStand, OptionalDependency("EZTreeExtraction")},
-                                     renderServices);
+                                     renderServices, EngineCore::GetInstance().TryGetAssetManager());
 
     // The systems that write WorldTransform after the hierarchy. The wave
     // solver orders by declared edges only (phase and order sort within a

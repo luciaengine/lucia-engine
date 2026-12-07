@@ -23,7 +23,7 @@ namespace GameEngine.Scripting
     /// <summary>
     /// A cooked forest stand on the entity whose MeshRenderer holds its overview mesh, with render layers None. It draws the overview and, with a tree model, the trees near the camera, at the archive's world positions; the entity's transform has no effect.
     /// </summary>
-    [StructLayout(LayoutKind.Explicit, Size = 60)]
+    [StructLayout(LayoutKind.Explicit, Size = 188)]
     [BuiltInComponent("GameEngine::Components::ForestStand")]
     public partial struct ForestStand : IComponent
     {
@@ -59,5 +59,14 @@ namespace GameEngine.Scripting
                 ? value
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "ForestStand.FarRepresentation is Cards or Splats.");
         }
+
+        [InlineArray(8)]
+        public struct PartMaterialsArray
+        {
+            private AssetGuid m_Element;
+        }
+
+        [FieldOffset(57)]
+        public PartMaterialsArray PartMaterials;
     }
 }

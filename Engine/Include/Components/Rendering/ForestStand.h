@@ -8,6 +8,9 @@
 namespace GameEngine {
 namespace Components {
 
+/// The most parts of a stand's tree model that can take a material of the stand.
+inline constexpr uint32 kForestStandPartCapacity = 8;
+
 /// What the trees beyond the near meshes draw as, out to Detail Distance.
 enum class ForestFarRepresentation : uint8
 {
@@ -41,6 +44,9 @@ struct ForestStand
     ForestSplatsRef Splats;
     /// What the trees beyond the near meshes draw as.
     ForestFarRepresentation FarRepresentation = ForestFarRepresentation::Cards;
+    /// The material of each part of the tree model, by mesh index: the pairs that ForestPlacementCook --splats
+    /// takes. An empty entry draws the part with the material in the model file.
+    MaterialRef PartMaterials[kForestStandPartCapacity];
 };
 
 static_assert(std::is_trivially_copyable_v<ForestStand>, "ForestStand must be trivially copyable for ECS");
