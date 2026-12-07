@@ -1,0 +1,76 @@
+---
+title: three.js compatibility
+description: The design for running three.js applications on the engine's web build, and the order in which three.js features arrive.
+---
+
+Status: ACTIVE. Slice 1 is in progress.
+
+## Goal
+
+A three.js application runs on the engine's web build and keeps its own code. The application changes one line: it creates `LuciaRenderer` where it created `WebGLRenderer` or `WebGPURenderer`. Every other three.js API works as it does in three.js.
+
+## Decision: keep three.js, replace only its renderer
+
+The bridge does not reimplement three.js. The application loads the real `three` package. Everything in three.js except the renderer is plain JavaScript and runs unchanged: math, `Object3D` and the scene graph, `BufferGeometry`, materials as parameter objects, loaders (`GLTFLoader`, `TextureLoader`, and the others), `AnimationMixer`, `Raycaster`, and the controls in `three/addons`.
+
+`LuciaRenderer` implements the public surface of `WebGLRenderer`. Each `render(scene, camera)` call does three things:
+
+1. It walks the three.js scene graph.
+2. It writes what changed to engine entities and engine resources.
+3. It ticks the engine for one frame.
+
+The engine draws the frame with its own renderer: GPU-driven batching, clustered lights, cascaded shadows, and its post-processing stack.
+
+The rejected alternative is a second implementation of the three.js API on top of the engine's ECS. That alternative must track every three.js release by hand, and it drops the large part of three.js that has nothing to do with drawing.
+
+`LuciaRenderer` is an export of `@openengine/web`. The bridge never imports `three`: it reads the application's objects through their `is*` flags, so the application's own copy of three.js is the only one on the page. The tests use `three` as a pinned development dependency. Code lives in `Apps/WebLibrary/ts/src/three/`. The engine side is `Apps/WebLibrary/Source/AbiRenderResources.cpp` (the ABI calls) and `PageRenderResources.cpp` (the handle tables).
+
+## Coordinate conversion
+
+three.js is right-handed. The engine is left-handed with +Y up and +Z forward. The bridge uses the conversion that the engine's glTF import uses (default Mirror X, `Engine/Source/Assets/GltfAxisConversion.h`). This lets a model that the bridge uploads and a model that `scene.load` imports agree.
+
+| three.js value | Engine value |
+|---|---|
+| Position `(x, y, z)` | `(-x, y, z)` |
+| Normal `(x, y, z)` | `(-x, y, z)` |
+| Tangent `(x, y, z, w)` | `(-x, y, z, -w)` |
+| Quaternion `(x, y, z, w)` | `(x, -y, -z, w)` |
+| Scale | Unchanged |
+| Triangle `(a, b, c)` | `(a, c, b)` |
+| Camera orientation | Mirrored, then turned 180 degrees about local Y (a three.js camera looks down its -Z, an engine camera down its +Z) |
+
+## Scene synchronization
+
+- Each drawn part of a visible mesh (one per geometry group) and each light owns one engine entity. Engine entities are flat: the bridge writes world transforms and does not mirror the three.js hierarchy. The bridge stores the entity in a `WeakMap` keyed by the object. It never adds a property to the application's objects.
+- The bridge writes world matrices, not local ones, after `scene.updateMatrixWorld()`. three.js hierarchy semantics (`matrixAutoUpdate`, `matrixWorldAutoUpdate`, manual matrices) then stay exactly as three.js defines them. Only objects whose world matrix changed are written. Slice 1 writes each entity with field calls; the bulk query path (`ge_query_begin`) replaces that when a measured scene shows the cost.
+- A `BufferGeometry` maps to one engine mesh per geometry, shared by every object that uses it. The bridge uploads again when an attribute `version` changes. Slice 1 registers the mesh again on every change. Same-shape position and normal updates move to the in-place rewrite path (`MeshGPURegistry::RewriteSubmeshVertices`) in a later slice.
+- A `Material` maps to one engine material per material. The bridge pushes parameters again when `material.version` changes or a tracked parameter changes.
+- A `Texture` maps to one engine texture asset, keyed by its `source` (slice 2). The bridge uploads again when `source.version` changes.
+- Disposal follows three.js: `geometry.dispose()` and `texture.dispose()` free the engine resource. `material.dispose()` ends the engine material's handle, and the engine keeps the registered material for the next material with the same shader. The engine frees no registered material while a frame can still draw it. An object removed from the scene loses its entity on the next `render`.
+
+## Feature coverage, in delivery order
+
+Each slice is one pull request, with a sample page and a test.
+
+| Slice | three.js features | Engine work |
+|---|---|---|
+| 1 | `LuciaRenderer` (`init`, `render`, `setSize`, `setPixelRatio`, `setAnimationLoop`, `domElement`, `dispose`). `Mesh` with indexed or non-indexed `BufferGeometry` (position, normal, uv, color, tangent). `MeshStandardMaterial`, `MeshBasicMaterial` and `MeshLambertMaterial` without maps. `PerspectiveCamera`. `DirectionalLight`, `PointLight`, `SpotLight`, `AmbientLight` and `HemisphereLight`. `scene.background` as a color. `visible`, `castShadow` and `receiveShadow`. | ABI calls for mesh, material and renderer binding |
+| 2 | Textures: `map`, `normalMap`, `roughnessMap`, `metalnessMap`, `emissiveMap`, `aoMap`, `alphaMap`, `colorSpace`, `wrapS` and `wrapT`, `DataTexture`, `CanvasTexture`, `VideoTexture` | Texture binding to material slots; wrap and filter per slot |
+| 3 | `MeshPhysicalMaterial` (clearcoat, sheen, transmission, iridescence, anisotropy), `transparent`, `opacity`, `alphaTest`, `side`, `depthWrite`, `depthTest`, `blending` | Cooked web variants for the lobes |
+| 4 | `InstancedMesh` (matrices and colors), `BatchedMesh`, `OrthographicCamera` | Per-instance color through `GPUInstance.custom0` |
+| 5 | `SkinnedMesh` and `Skeleton` driven by `AnimationMixer`, morph targets | Bone matrices from the page, morph weights from the page |
+| 6 | `Points`, `Line`, `LineSegments`, `Sprite`, `scene.fog` and `FogExp2`, `scene.environment`, `CubeTexture`, PMREM | Point and line variants, linear and exp2 fog, a user cubemap path |
+| 7 | `WebGLRenderTarget`, several cameras, `setViewport` and `setScissor`, `renderer.readRenderTargetPixels` | Views that render to a texture |
+| 8 | `ShaderMaterial`, `RawShaderMaterial`, `onBeforeCompile`, and TSL node materials | The browser shader compiler (GLSL to SPIR-V to WGSL) in the web build, with a uniform-binding layer |
+| 9 | `EffectComposer` and the passes in `three/addons/postprocessing` | Common passes map to engine post effects. Custom passes need slice 8 |
+
+## Differences that stay
+
+- Lighting is physical. Light intensities convert with three.js physical units (candela for point and spot lights, lux for directional lights). The engine's camera exposure replaces three.js `toneMappingExposure`. Pictures match in character, not pixel for pixel. The engine's tone mapper always runs; three.js `toneMapping` and `outputColorSpace` are accepted and have no effect.
+- The engine adds its own features (sky, global illumination, engine post effects). They stay off unless the application turns them on through `renderer.lucia`, the engine API object of the bridge.
+
+## Verification
+
+- `Apps/WebLibrary/examples/three/` holds one page per slice, written as a plain three.js application.
+- The facade test harness (`ts/test/`) checks the conversion rules and the resource lifetime against a fake ABI.
+- A headed browser check at each slice compares the sample page in three.js and on the engine.
