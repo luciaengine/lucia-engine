@@ -1448,19 +1448,24 @@
 	background-image-tint: var(--ui_color_axis_x);
 }
 
+/* The chat switches sit in the top bar after the model button. In a narrow panel they
+   give up width before the connection and model buttons do. */
 .prompt-chat-controls {
     display: flex;
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
-    flex-shrink: 0;
+    flex-shrink: 8;
+    min-width: 0;
+    overflow: hidden;
     gap: 12px;
-    padding: 3px 6px;
+    margin-left: 6px;
 }
 
 .prompt-chat-option {
     display: flex;
     flex-direction: row;
     align-items: center;
+    flex-shrink: 0;
     gap: 4px;
 }

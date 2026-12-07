@@ -3,6 +3,20 @@
     <UIElement class="prompt-panel-toolbar">
       <Dropdown id="PromptProviderDropdown" class="prompt-panel-task prompt-panel-input-task" />
       <Button id="PromptModelButton" class="secondary hidden" text="Opus (latest) · High" focusable="false" />
+      <UIElement class="prompt-chat-controls">
+        <UIElement class="prompt-chat-option">
+          <Label text="Goal" />
+          <Toggle id="PromptGoal" />
+        </UIElement>
+        <UIElement class="prompt-chat-option">
+          <Label text="Auto Suggest" />
+          <Toggle id="PromptAutoSuggest" />
+        </UIElement>
+        <UIElement class="prompt-chat-option">
+          <Label text="Auto Continue" />
+          <Toggle id="PromptAutoContinue" />
+        </UIElement>
+      </UIElement>
       <Button id="PromptSettingsToggle" class="icon-button prompt-panel-settings-button" />
     </UIElement>
 
@@ -61,21 +75,6 @@
       </UIElement>
     </UIElement>
   </SplitView>
-
-  <UIElement class="prompt-chat-controls">
-    <UIElement class="prompt-chat-option">
-      <Label text="Goal" />
-      <Toggle id="PromptGoal" />
-    </UIElement>
-    <UIElement class="prompt-chat-option">
-      <Label text="Auto Suggest" />
-      <Toggle id="PromptAutoSuggest" />
-    </UIElement>
-    <UIElement class="prompt-chat-option">
-      <Label text="Auto Continue" />
-      <Toggle id="PromptAutoContinue" />
-    </UIElement>
-  </UIElement>
 
   <UIElement class="prompt-panel-status-row">
     <Label id="PromptStatusLabel" class="prompt-panel-status" text="Ready" />
