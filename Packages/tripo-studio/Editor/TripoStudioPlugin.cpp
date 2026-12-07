@@ -3,9 +3,13 @@
 #include "Connection/TripoConnection.h"
 #include "TripoToolRequests.h"
 
+#include "Assets/AssetManager.h"
 #include "Core/Engine.h"
+#include "DebugServer/DebugServerReply.h"
+#include "Logger/Logger.h"
 
 #include <atomic>
+#include <filesystem>
 #include <functional>
 #include <memory>
 
@@ -38,6 +42,18 @@ std::function<nlohmann::json()> RequestWork(std::string_view method, const nlohm
         };
     return {};
 }
+
+// Registers the model an import wrote, so the Assets panel and the importers see it at once.
+// Runs on the main thread, as the asset registry's other editor writers do.
+void RegisterImportedModel(const nlohmann::json& result)
+{
+    if (Editor::IsRefusal(result) || !result.contains("path"))
+        return;
+    EngineCore& engine = EngineCore::GetInstance();
+    const std::filesystem::path path = engine.GetResolvedAssetRoot() / result["path"].get<std::string>();
+    if (!engine.GetAssetManager().GetRegistry().RegisterAsset(path))
+        Logger::Log::Warning("Tripo Studio: the asset database did not register {}.", path.generic_string());
+}
 } // namespace
 
 const Plugins::PluginDescriptor& TripoStudioPlugin::GetDescriptor() const
@@ -67,10 +83,13 @@ bool TripoStudioPlugin::TryStartDeferredCommand(std::string_view method, const n
         outcome->Result = work();
         outcome->Done = true;
     });
-    poll = [outcome](nlohmann::json& result) {
+    const bool import = method == "tripo_import_model";
+    poll = [outcome, import](nlohmann::json& result) {
         if (!outcome->Done)
             return false;
         result = std::move(outcome->Result);
+        if (import)
+            RegisterImportedModel(result);
         return true;
     };
     return true;

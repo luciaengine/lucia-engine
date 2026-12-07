@@ -42,14 +42,15 @@ Generation runs at Tripo and takes from seconds to minutes. The assistant reads 
 
 `tripo_import_model` writes the model to the `Tripo` folder of the project's assets, for example `Assets/Tripo/Wooden Chair.glb`. A file that exists already is kept: the new file gets a number, as in `Wooden Chair (1).glb`. The editor imports the file as any model you add to the project.
 
-- Formats: glTF binary (`.glb`), FBX (`.fbx`) and OBJ (`.obj`). Tripo makes `.glb` by default. For another format, the assistant asks Tripo for an export first.
+- Formats: glTF binary (`.glb`) and FBX (`.fbx`), which hold the whole model in one file. Tripo makes `.glb` by default. For FBX, the assistant asks Tripo for an export first.
 - The editor checks that the file is the format its name says before it writes it.
 - The download link from Tripo stays in the editor. The assistant gets the path of the new file, not the link.
+- The new file appears in the Assets panel at once.
 
 ## What leaves your computer
 
 - The editor sends your prompts, images and the assistant's tool calls to Tripo, with the sign-in.
-- Tripo's answers to the tools, other than the download link of an import, go to the AI Assistant's provider as part of the conversation.
+- Tripo's answers to the tools go to the AI Assistant's provider as part of the conversation. The editor removes Tripo's signed links from them first: a signed link downloads a file without a sign-in, so it stays in the editor.
 
 ## When something fails
 

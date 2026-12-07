@@ -41,7 +41,7 @@ export const tools: ToolDef[] = [
   proxyTool({
     name: "tripo_import_model",
     category: "assets",
-    description: "Download a finished Tripo Studio model or export into the project's Tripo folder (glb, fbx or obj). The editor reads a fresh download link from Tripo and keeps it; the link does not pass through this tool. Returns the new asset's path and format. Give exactly one of modelId and exportId.",
+    description: "Download a finished Tripo Studio model or export into the project's Tripo folder (glb or fbx). The editor reads a fresh download link from Tripo and keeps it; the link does not pass through this tool. Returns the new asset's path and format. Give exactly one of modelId and exportId.",
     schema: {
       modelId: z.string().optional().describe("A finished model's id, from its task"),
       exportId: z.string().optional().describe("A finished export's id, for a format other than the model's own"),

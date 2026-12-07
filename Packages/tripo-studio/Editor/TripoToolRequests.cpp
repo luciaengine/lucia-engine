@@ -31,11 +31,51 @@ nlohmann::json CallParams(const nlohmann::json& params)
     return {{"name", name}, {"arguments", std::move(arguments)}};
 }
 
+constexpr std::string_view kLinkScheme = "https://";
+constexpr std::string_view kKeptLink = "(signed link kept in the editor: import the model with tripo_import_model)";
+
+// The end of the link that starts at `start` in `text`: the first space, quote or angle bracket.
+size_t LinkEnd(std::string_view text, size_t start)
+{
+    const size_t end = text.find_first_of(" \t\r\n\"'<>", start);
+    return end == std::string_view::npos ? text.size() : end;
+}
+
+// `text` with each https link that carries a query replaced by kKeptLink. A signed link
+// authorizes a download by its query alone, so it must not reach the model's provider.
+std::string WithoutSignedLinks(std::string_view text)
+{
+    std::string kept;
+    size_t position = 0;
+    for (size_t start = text.find(kLinkScheme); start != std::string_view::npos;
+         start = text.find(kLinkScheme, position))
+    {
+        const size_t end = LinkEnd(text, start);
+        const std::string_view link = text.substr(start, end - start);
+        kept.append(text.substr(position, start - position));
+        kept.append(link.find('?') == std::string_view::npos ? link : kKeptLink);
+        position = end;
+    }
+    kept.append(text.substr(position));
+    return kept;
+}
+
+void RemoveSignedLinks(nlohmann::json& value)
+{
+    if (value.is_string())
+        value = WithoutSignedLinks(value.get_ref<const std::string&>());
+    else if (value.is_structured())
+        for (nlohmann::json& child : value)
+            RemoveSignedLinks(child);
+}
+
+// A Tripo tool result without its signed links, also inside a text block that holds JSON.
 nlohmann::json Call(TripoConnection& connection, const nlohmann::json& call)
 {
     McpAnswer answer = connection.Call("tools/call", call);
     if (!answer.Ok())
         return Editor::RefuseRequest(answer.Error);
+    RemoveSignedLinks(answer.Result);
     return std::move(answer.Result);
 }
 } // namespace

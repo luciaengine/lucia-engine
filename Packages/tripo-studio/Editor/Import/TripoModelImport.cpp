@@ -114,8 +114,6 @@ std::string TripoModelImport::CheckedFormat(std::string_view extension, std::str
         return bytes.substr(0, 18) == "Kaydara FBX Binary" || bytes.find("FBXHeaderExtension") != std::string_view::npos
                    ? "fbx"
                    : "";
-    if (extension == "obj")
-        return bytes.find("v ") != std::string_view::npos ? "obj" : "";
     return {};
 }
 
@@ -161,8 +159,9 @@ ModelImportResult TripoModelImport::Run(TripoConnection& connection, const nlohm
         return {.Error = "Tripo's download link is not an https link, so the editor did not follow it."};
 
     const std::string extension = UrlExtension(url);
-    // A .gltf file names its buffers and images as separate files, so one download is not the whole model.
-    if (extension != "glb" && extension != "fbx" && extension != "obj")
+    // Only a file that holds its buffers, materials and images is a whole model in one download:
+    // a .gltf names separate buffers and images, an .obj a separate .mtl.
+    if (extension != "glb" && extension != "fbx")
         return {.Error = "Tripo delivers this model as ." + extension +
                          ", which the editor does not import as one file. Export it as glb with Tripo's "
                          "tripo_export_model tool (tripo_run_tool), then import it with its exportId."};

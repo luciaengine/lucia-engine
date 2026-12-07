@@ -35,7 +35,7 @@ public:
     /// parsed as JSON; null when it has neither.
     static nlohmann::json ToolPayload(const nlohmann::json& toolResult);
 
-    /// The model format of `bytes` named by its file `extension` ("glb", "fbx", "obj"),
+    /// The model format of `bytes` named by its file `extension` ("glb" or "fbx"),
     /// checked against the file's own signature; empty when the bytes are not that format.
     static std::string CheckedFormat(std::string_view extension, std::string_view bytes);
 

@@ -49,6 +49,8 @@ Each tool has the name of its debug method, as the lightmap package's tools do.
 | `tripo_run_tool` | Gated | Runs any Tripo tool. It can spend credits, so Auto mode asks first. |
 | `tripo_import_model` | Gated | Reads a model asset or an export, downloads its file into `Assets/Tripo/`, and returns the project path. The signed URL never reaches the model. Gated, because the package writes the file itself and the write is not an undo step. |
 
+Every reply of `tripo_query_tool` and `tripo_run_tool` passes through the editor first: an https link with a query (a signed link) is replaced, because the query alone authorizes the download. Only `tripo_import_model` uses the link, inside the editor. The import accepts `.glb` and `.fbx`, the formats that hold a whole model in one file. It registers the file with the asset registry on the main thread, in the deferred poll.
+
 The methods run on the connection's blocking job channel and answer through the deferred plugin poll. `proxyTool` takes a per-tool time limit: 150 s for a Tripo call (the editor's own limit is 120 s), 11 minutes for an import (the download limit is 10 minutes).
 
 The Tripo tool list is dynamic. The editor's tool table stays fixed, so a new Tripo tool needs no editor change.

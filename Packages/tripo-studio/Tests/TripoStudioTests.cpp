@@ -429,6 +429,21 @@ TEST(TripoStudioRequests, QueryRefusesAToolThatIsNotReadOnly)
     EXPECT_FALSE(Editor::IsRefusal(run)) << run.dump();
 }
 
+TEST(TripoStudioRequests, SignedLinksStayInTheEditor)
+{
+    FakeTripo tripo;
+    tripo.ModelUrl = "https://cdn.example.test/model.glb?Expires=1&Signature=secret";
+    FakeSystem system;
+    TripoConnection connection(system.Make(tripo.McpUrl()));
+    connection.SignIn();
+
+    const nlohmann::json read = TripoToolRequests::RunTool(connection, {{"name", "tripo_get_model_asset"}});
+    ASSERT_FALSE(Editor::IsRefusal(read)) << read.dump();
+    const std::string text = read.dump();
+    EXPECT_EQ(text.find("Signature=secret"), std::string::npos) << text;
+    EXPECT_NE(text.find("kept in the editor"), std::string::npos) << text;
+}
+
 TEST(TripoStudioImport, ToolPayloadPrefersStructuredContentThenTheFirstTextBlock)
 {
     EXPECT_EQ(TripoModelImport::ToolPayload({{"structuredContent", {{"a", 1}}},
@@ -465,5 +480,21 @@ TEST(TripoStudioImport, AModelLinkThatIsNotHttpsIsNotFollowed)
     EXPECT_NE(result.Error.find("not an https link"), std::string::npos) << result.Error;
     EXPECT_FALSE(std::filesystem::exists(root / "Tripo"));
     EXPECT_NE(TripoModelImport::Run(connection, {{"modelId", "m"}, {"exportId", "e"}}, root).Error, "");
+}
+
+TEST(TripoStudioImport, AModelThatIsNotOneSelfContainedFileIsNotDownloaded)
+{
+    FakeTripo tripo;
+    tripo.ModelUrl = "https://127.0.0.1:1/model.obj?Signature=secret";
+    FakeSystem system;
+    TripoConnection connection(system.Make(tripo.McpUrl()));
+    connection.SignIn();
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "TripoStudioImportObjTest";
+    std::filesystem::remove_all(root);
+
+    const ModelImportResult result = TripoModelImport::Run(connection, {{"modelId", "m-1"}}, root);
+    EXPECT_NE(result.Error.find("Export it as glb"), std::string::npos) << result.Error;
+    EXPECT_EQ(result.Error.find("Signature"), std::string::npos) << "a refusal never repeats the link";
+    EXPECT_FALSE(std::filesystem::exists(root / "Tripo"));
 }
 } // namespace GameEngine::TripoStudio
