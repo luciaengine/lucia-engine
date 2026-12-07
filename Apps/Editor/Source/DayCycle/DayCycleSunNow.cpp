@@ -1,7 +1,6 @@
 #include "DayCycle/DayCycleSunNow.h"
 
 #include "Assets/DayCycleProfile.h"
-#include "Components/Rendering/Light.h"
 #include "Components/Rendering/SkyEnvironment.h"
 #include "Components/Rendering/SkySunIlluminance.h"
 #include "DayCycle/DayCycleAxis.h"
@@ -15,14 +14,6 @@
 namespace GameEngine::Editor
 {
 
-ECS::EntityHandle DayCycleFollowedLight(const ECS::World& world, const Components::SkyEnvironment& sky)
-{
-    if (sky.TimeOfDayDrivesSunLight || !world.IsValid(sky.SunLight))
-        return {};
-    const auto* light = world.GetComponent<Components::Light>(sky.SunLight);
-    return light && light->Type == Components::LightType::Directional ? sky.SunLight : ECS::EntityHandle{};
-}
-
 DayCycleSunNow ReadDayCycleSunNow(ECS::World& world, const Engine::Renderer::RenderServices* render,
                                   const Engine::Renderer::SkyEnvironmentSystem* sky)
 {
@@ -30,7 +21,7 @@ DayCycleSunNow ReadDayCycleSunNow(ECS::World& world, const Engine::Renderer::Ren
     const ECS::EntityHandle skyEntity = Components::SkySunIlluminance::RenderedSky(world);
     const auto* component = skyEntity.IsValid() ? world.GetComponent<Components::SkyEnvironment>(skyEntity) : nullptr;
     now.HasSky = component != nullptr;
-    now.HourPlacesSun = component && component->AutoSunMoon && !DayCycleFollowedLight(world, *component).IsValid();
+    now.HourPlacesSun = component && component->AutoSunMoon && !Components::SkySunIlluminance::FollowedSunLight(world, *component).IsValid();
     const Components::SkyEnvironment path = component ? *component : Components::SkyEnvironment{};
     now.Path = DayCyclePathOf(path);
     const std::optional<float> preview = sky ? sky->GetPreviewHour(world.GetWorldId()) : std::nullopt;

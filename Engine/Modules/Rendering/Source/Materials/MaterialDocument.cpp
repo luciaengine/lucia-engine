@@ -12,6 +12,7 @@ const char* MaterialTextureFilterToString(MaterialTextureFilter f)
     {
     case MaterialTextureFilter::Bilinear: return "Bilinear";
     case MaterialTextureFilter::Point:    return "Point";
+    case MaterialTextureFilter::TrilinearIsotropic: return "TrilinearIsotropic";
     case MaterialTextureFilter::Trilinear:
     default:                              return "Trilinear";
     }
@@ -25,6 +26,7 @@ MaterialTextureFilter MaterialTextureFilterFromString(const std::string& s)
         lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
     if (lower == "point" || lower == "nearest") return MaterialTextureFilter::Point;
     if (lower == "bilinear")                    return MaterialTextureFilter::Bilinear;
+    if (lower == "trilinearisotropic")          return MaterialTextureFilter::TrilinearIsotropic;
     return MaterialTextureFilter::Trilinear;
 }
 

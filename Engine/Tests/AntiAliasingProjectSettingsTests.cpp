@@ -31,6 +31,7 @@
 #include "Engine/Rendering/AntiAliasingProjectSettings.h"
 #include "Engine/Rendering/RenderServices.h"
 
+#include "ScopedEnvVar.h"
 #include "TestTempDir.h"
 
 #include <gtest/gtest.h>
@@ -47,46 +48,10 @@ namespace gr = GameEngine::Rendering;
 using GameEngine::GameConfig;
 using er::AntiAliasingMode;
 using er::RenderServices;
+using GameEngine::TestSupport::ScopedEnvVar;
 
 namespace
 {
-
-// Sets an environment variable for one test and restores it after, so an
-// override under test cannot leak into the suite's other rows.
-class ScopedEnvVar
-{
-  public:
-    ScopedEnvVar(const char* name, const char* value) : m_Name(name)
-    {
-        if (const char* existing = std::getenv(name))
-        {
-            m_Had = true;
-            m_Previous = existing;
-        }
-        Set(value);
-    }
-    ~ScopedEnvVar() { Set(m_Had ? m_Previous.c_str() : nullptr); }
-
-    ScopedEnvVar(const ScopedEnvVar&) = delete;
-    ScopedEnvVar& operator=(const ScopedEnvVar&) = delete;
-
-  private:
-    void Set(const char* value) const
-    {
-#if defined(_WIN32)
-        _putenv_s(m_Name, value ? value : "");
-#else
-        if (value)
-            setenv(m_Name, value, 1);
-        else
-            unsetenv(m_Name);
-#endif
-    }
-
-    const char* m_Name;
-    bool m_Had = false;
-    std::string m_Previous;
-};
 
 // The "rendering" object as JSON, without going through the writer under test.
 nlohmann::json ParseRendering(const std::string& body)

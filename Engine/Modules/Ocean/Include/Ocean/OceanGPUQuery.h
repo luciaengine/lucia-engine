@@ -7,11 +7,11 @@
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/RenderGraph/RGReadbackRing.h"
+#include "Types/Types.h"
 
 #include <atomic>
 #include <deque>
 #include <mutex>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::Rendering
@@ -59,6 +59,7 @@ static_assert(sizeof(OceanGPUQueryParamsGPU) ==
 // Arbitrary world-point FFT/combined-cascade queries. Requests are queued from
 // extraction/physics, one bounded batch is dispatched per render frame, and a
 // token-signaled readback ring publishes results without stalling either thread.
+// A result is kept only for a token that a caller waits for: from Enqueue to TryTake or Cancel.
 class OceanGPUQuery
 {
 public:
@@ -110,6 +111,9 @@ public:
     }
 
 private:
+    friend class OceanFeatureCollisionProvider;
+    friend struct OceanGPUQueryTestAccess;
+
     struct Request
     {
         OceanGPUQueryToken Token = 0u;
@@ -128,6 +132,18 @@ private:
         Mathematics::Vector4 Normal;
         Mathematics::Vector4 Displacement;
     };
+    // The result slot of a token that a caller waits for. Returned is set when the poll stores the result.
+    struct AwaitedResult
+    {
+        std::vector<OceanSurfaceSample> Samples;
+        bool Returned = false;
+    };
+
+    // Ends the wait for `token`, from any thread: a waiting request leaves the queue, and the poll drops its result.
+    // A request that PrepareNext took is still dispatched. A token that is not awaited is ignored.
+    void Cancel(OceanGPUQueryToken token);
+    // The poll's last step: keeps the result of an awaited token and drops the result of any other token.
+    void StoreResult(OceanGPUQueryToken token, std::vector<OceanSurfaceSample> samples);
 
     ::GameEngine::Rendering::IDevice* m_Device = nullptr;
     bool m_Ready = false;
@@ -137,7 +153,8 @@ private:
 
     mutable std::mutex m_Mutex;
     std::deque<Request> m_Pending;
-    std::unordered_map<OceanGPUQueryToken, std::vector<OceanSurfaceSample>> m_Completed;
+    // Each token from Enqueue until TryTake or Cancel.
+    FastHashMap<OceanGPUQueryToken, AwaitedResult> m_Awaited;
     std::atomic<OceanGPUQueryToken> m_NextToken{1u};
     Request m_Active;
     OceanGPUQueryParamsGPU m_Params{};

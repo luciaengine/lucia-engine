@@ -1,9 +1,10 @@
 #include <gtest/gtest.h>
 
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
-#include "ScopedCompatShaderProfile.h"
+#include "ScopedShaderProfile.h"
 
-using GameEngine::TestSupport::ScopedCompatShaderProfile;
+using GameEngine::TestSupport::ScopedShaderProfile;
+using GameEngine::TestSupport::ShaderProfile;
 using GameEngine::Engine::Renderer::ShadowFilterQuality;
 using GameEngine::Engine::Renderer::ShadowMapRenderFeature;
 
@@ -15,7 +16,7 @@ TEST(ShadowFilterDefault, TheCompatProfileStartsWithDpcf)
         const ShadowMapRenderFeature desktop;
         EXPECT_EQ(desktop.GetFilterQuality(), ShadowFilterQuality::PCSS);
     }
-    ScopedCompatShaderProfile compat(true);
+    ScopedShaderProfile compat(ShaderProfile::Compat);
     const ShadowMapRenderFeature web;
     EXPECT_EQ(web.GetFilterQuality(), ShadowFilterQuality::DPCF);
 }

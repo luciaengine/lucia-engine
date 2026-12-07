@@ -40,7 +40,15 @@ class UndoRedoService
 public:
     using SnapshotTarget = HistorySnapshotTarget;
     using NodeId = HistoryGraph::NodeId;
-    struct Config { std::size_t maxUndo = 1024; };
+    /// Default byte limit (256 MiB) on the step state retained across all branches of the undo history.
+    static constexpr std::size_t kDefaultMaxUndoBytes = std::size_t{256} * 1024u * 1024u;
+    struct Config
+    {
+        // The most revisions the graph keeps, over all branches. 0 keeps every revision.
+        std::size_t maxUndo = 1024;
+        // The most bytes of step state the graph keeps, over all branches. 0 keeps every revision.
+        std::size_t maxUndoBytes = kDefaultMaxUndoBytes;
+    };
     struct History
     {
         HistoryGraph Graph;
@@ -484,7 +492,7 @@ private:
         if (!m_CompoundStack.empty())
             m_CompoundStack.back()->Add(std::move(command));
         else
-            m_Graph.Append(id ? id : m_NextEntryId++, std::move(command), m_Config.maxUndo);
+            m_Graph.Append(id ? id : m_NextEntryId++, std::move(command), m_Config.maxUndo, m_Config.maxUndoBytes);
         NotifyHistoryChanged();
     }
     void NotifyHistoryChanged()
