@@ -7,6 +7,8 @@
 #include "UI/UIManager.h"
 
 #include <algorithm>
+#include <memory>
+#include <utility>
 
 namespace GameEngine
 {
@@ -105,7 +107,7 @@ void WindowInputRouter::RefreshUiMouseCoordinates(Platform::Window* window, UIMa
     SendUiMouseFromClientPixels(window, ui, cx, cy);
 }
 
-void WindowInputRouter::BindBasicHandlers(const WindowInputRouterConfig& config)
+void WindowInputRouter::BindBasicHandlers(const WindowInputRouterConfig& config, QueuePointerEvent enqueue)
 {
     if (!config.window)
     {
@@ -114,19 +116,30 @@ void WindowInputRouter::BindBasicHandlers(const WindowInputRouterConfig& config)
 
     Platform::Window* window = config.window;
 
-    window->SetMouseMoveHandler([window, config](float x, float y)
-                                { RouteMouseMove(config, window, x, y); });
+    auto pointerHandler = [enqueue](auto route)
+    {
+        using Handler = decltype(std::function{route});
+        if (!enqueue)
+            return Handler{std::move(route)};
 
-    window->SetCursorEnterHandler([config](bool entered) { RouteCursorEnter(config, entered); });
+        // Queued events share the bound route and own their event coordinates.
+        auto bound = std::make_shared<decltype(route)>(std::move(route));
+        return Handler{[enqueue, bound](auto... values)
+        {
+            enqueue([bound, values...] { (*bound)(values...); });
+        }};
+    };
 
-    window->SetFocusHandler([config](bool focused)
-                            { RouteFocusChange(config, focused); });
-
-    window->SetScrollHandler([config](float dx, float dy, int mods)
-                             { RouteScroll(config, dx, dy, mods); });
-
-    window->SetMouseButtonHandler([config](int button, bool pressed, int mods)
-                                  { RouteMouseButton(config, button, pressed, mods); });
+    window->SetMouseMoveHandler(pointerHandler([window, config](float x, float y)
+    { RouteMouseMove(config, window, x, y); }));
+    window->SetCursorEnterHandler(pointerHandler([config](bool entered)
+    { RouteCursorEnter(config, entered); }));
+    window->SetFocusHandler(pointerHandler([config](bool focused)
+    { RouteFocusChange(config, focused); }));
+    window->SetScrollHandler(pointerHandler([config](float dx, float dy, int mods)
+    { RouteScroll(config, dx, dy, mods); }));
+    window->SetMouseButtonHandler(pointerHandler([config](int button, bool pressed, int mods)
+    { RouteMouseButton(config, button, pressed, mods); }));
 
     window->SetCharHandler([config](unsigned int codepoint) { RouteChar(config, codepoint); });
 

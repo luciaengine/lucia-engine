@@ -4,6 +4,7 @@
 // points back are one-line forwarders bound in BindBasicHandlers.
 #include <gtest/gtest.h>
 
+#include "Core/DeferredActionQueue.h"
 #include "Core/WindowInputRouter.h"
 #include "Engine/GameUI/GameUIHost.h"
 #include "Input/InputSystem.h"
@@ -1505,6 +1506,34 @@ TEST(WindowInputRoutingTests, BindingAWindowReportsItsFocusToEverySink)
     WindowInputRouter::BindBasicHandlers(config);
     EXPECT_TRUE(application.IsWindowFocused()) << "binding an unfocused window must not unfocus a shared sink";
     EXPECT_TRUE(runtime.IsWindowFocused());
+}
+
+TEST(WindowInputRoutingTests, DeferredPointerEventsReachTheSinkInOrderWhenTheFrameRuns)
+{
+    NullPlatformSession platform;
+    ASSERT_TRUE(platform.IsNullPlatform());
+    Platform::Window window;
+    ASSERT_TRUE(CreateTestWindow(window, /*visible=*/true));
+
+    static DeferredActionQueue frame;
+    frame.Clear();
+    std::vector<int> buttons;
+    WindowInputRouterConfig config;
+    config.window = &window;
+    config.onMouseButtonPost = [&](int button, bool pressed)
+    { if (pressed) buttons.push_back(button); };
+    WindowInputRouter::BindBasicHandlers(config, [](std::function<void()> action)
+    { frame.Enqueue(std::move(action)); });
+
+    GLFWwindow* handle = window.GetGLFWHandle();
+    const auto callback = glfwSetMouseButtonCallback(handle, nullptr);
+    ASSERT_NE(callback, nullptr);
+    glfwSetMouseButtonCallback(handle, callback);
+    callback(handle, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
+    callback(handle, GLFW_MOUSE_BUTTON_RIGHT, GLFW_PRESS, 0);
+    EXPECT_TRUE(buttons.empty());
+    frame.FlushOnce();
+    EXPECT_EQ(buttons, (std::vector<int>{GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT}));
 }
 
 // Every pointer move a tool injects (the debug server's move_pointer, clicks,
