@@ -82,13 +82,28 @@ TEST(MeshLODGeometry, UnsupportedStreamsUseUnexpandedBase) {
     }
 }
 
+TEST(MeshLODGeometry, LowerGeometryRetainsRepresentableExtremeRadius) {
+    Mesh m = BoundsMesh();
+    AddOwn(m, 90.0f);
+    constexpr float maxExtent = std::numeric_limits<float>::max();
+    m.ExtraLODVertices[0][0].Position[2] = maxExtent;
+    const auto g = ResolveMeshLODGeometry(m);
+    EXPECT_EQ(g.LevelCount, 2u);
+    EXPECT_EQ(g.Issue, MeshLODGeometryIssue::None);
+    EXPECT_EQ(g.Bounds.Radius(), maxExtent);
+}
+
 TEST(MeshLODGeometry, InvalidLowerGeometryCannotPublishNonfiniteBounds) {
     for (int invalid = 0; invalid < 4; ++invalid) {
         Mesh m = BoundsMesh();
         AddOwn(m, 90.0f);
         if (invalid == 0) m.ExtraLODVertices[0][0].Position[0] = std::numeric_limits<float>::quiet_NaN();
         if (invalid == 1) m.ExtraLODVertices[0][0].Position[1] = std::numeric_limits<float>::infinity();
-        if (invalid == 2) m.ExtraLODVertices[0][0].Position[2] = std::numeric_limits<float>::max();
+        if (invalid == 2) {
+            // Each extent is finite, but their diagonal exceeds the float range.
+            m.ExtraLODVertices[0][0].Position[1] = std::numeric_limits<float>::max();
+            m.ExtraLODVertices[0][0].Position[2] = std::numeric_limits<float>::max();
+        }
         if (invalid == 3) m.ExtraLODs[0][2] = 3;
         const auto g = ResolveMeshLODGeometry(m);
         EXPECT_EQ(g.LevelCount, 1u);
