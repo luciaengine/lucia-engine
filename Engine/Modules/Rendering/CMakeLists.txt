@@ -2015,6 +2015,7 @@ if(GTest_FOUND OR TARGET GTest::gtest)
         Tests/RenderGraph/RGSubresourceTests.cpp
         Tests/RenderGraph/RGSubmissionTests.cpp
         Tests/RenderGraph/RGFrameTests.cpp
+        Tests/RenderGraph/RGAttachUsageTests.cpp
         Tests/RenderGraph/RGFrameDeviceRebuildTests.cpp
         Tests/RenderGraph/RGRecordTests.cpp
         Tests/RenderGraph/QueueOwnershipTransferExemptionTests.cpp

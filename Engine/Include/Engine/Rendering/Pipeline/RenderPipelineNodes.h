@@ -244,11 +244,24 @@ enum class RenderPipelineViewResource
     Shadows
 };
 
+// A reference map whose entries a node writes when its access map marks them
+// (ParsePipelineBindingAccess). A Write usage, or an object value (a fill such
+// as "uniformWrites"), writes the entry's resource and does not read it.
+struct RenderPipelineWriteAccessKeys
+{
+    // The reference map, for example "buffers".
+    std::string RefMapKey;
+    // The access maps, in order: the node reads only the first one the pass holds.
+    std::vector<std::string> AccessMapKeys;
+    // True when the node declares a ReadWrite usage as a write; else as a read only.
+    bool ReadWriteWrites = false;
+};
+
 // The JSON keys through which a node type references and publishes pipeline
 // resources. Blueprint validation resolves every reference against the builtin
-// view names, the declared resources and the names passes publish, so a type
-// that registers no fields gets no reference checks and publishes nothing a
-// downstream pass could name.
+// view names, the declared resources and the names passes publish. A type that
+// registers no fields gets no reference checks, and the compiler counts it as
+// writing every resource name its JSON holds: its writes are unknown.
 struct RenderPipelineNodeResourceFields
 {
     // Keys whose string value names one resource.
@@ -266,6 +279,8 @@ struct RenderPipelineNodeResourceFields
     // producer. A producer included in the blueprint must declare first.
     std::vector<RenderPipelineViewResource> ReadsViewResources;
     std::vector<RenderPipelineViewResource> WritesViewResources;
+    // The reference-map entries the node writes, by their access maps.
+    std::vector<RenderPipelineWriteAccessKeys> WriteAccessKeys;
 };
 
 struct RenderPipelineNodeTypeInfo

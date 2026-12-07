@@ -211,9 +211,11 @@ void TemporalFxaaNode::DeclareForView(ViewDeclare& d)
     rgbaDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess) |
                      static_cast<uint32_t>(TextureUsage::ShaderResource);
 
-    // POOL-backed output: FinalCopy (a FullscreenShader) binds its input by
-    // physical handle at declare time, which only pool/imported textures have.
+    // Pool-backed: FinalCopy binds its input by physical handle at declaration.
+    // RenderTarget: FinalCopy can publish this image as FinalColor, and hosts
+    // attach FinalColor as a color target.
     TextureDesc outDesc = rgbaDesc;
+    outDesc.usage |= static_cast<uint32_t>(TextureUsage::RenderTarget);
     outDesc.persistent = true;
     outDesc.debugName = "FXAA.Output";
     const RenderGraph::RGTexture outColor =

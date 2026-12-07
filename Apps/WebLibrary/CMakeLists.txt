@@ -26,8 +26,12 @@ add_library(WebLibraryAbi OBJECT
     Source/AbiQuery.cpp
     Source/AbiQuery.h
     Source/AbiReflection.cpp
+    Source/AbiRenderResources.cpp
+    Source/AbiRenderResources.h
     Source/PageReflection.cpp
     Source/PageReflection.h
+    Source/PageRenderResources.cpp
+    Source/PageRenderResources.h
     Source/UrlAssetLoads.cpp
     Source/UrlAssetLoads.h
     Source/WebLibraryApplication.cpp
@@ -44,6 +48,8 @@ set(GE_WEB_LIBRARY_EXPORTS
     _ge_create _ge_tick _ge_update_assets _ge_resize _ge_shutdown
     _ge_load_asset _ge_asset_status _ge_instantiate_model _ge_model_emissive_strength
     _ge_entity_create _ge_entity_bounds _ge_entity_destroy _ge_entity_parent _ge_entity_children _ge_entity_set_mesh
+    _ge_mesh_create _ge_mesh_destroy _ge_material_create _ge_material_update _ge_material_destroy
+    _ge_entity_set_renderer
     _ge_component_add _ge_component_remove _ge_component_has
     _ge_field_get _ge_field_set
     _ge_query_begin _ge_query_next_chunk _ge_query_end

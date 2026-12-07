@@ -9,7 +9,11 @@
     "allowJs": true,
     "checkJs": true,
     "skipLibCheck": false,
-    "paths": { "@openengine/web": ["./opengine.d.ts"] }
+    "paths": {
+      "@openengine/web": ["./opengine.d.ts"],
+      "three": ["./node_modules/@types/three/index.d.ts"],
+      "three/addons/*": ["./node_modules/@types/three/examples/jsm/*"]
+    }
   },
   "include": ["opengine.d.ts", "components.d.ts", "src/**/*", "test/types/**/*", "../examples/*/main.js"]
 }
