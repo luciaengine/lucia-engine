@@ -61,6 +61,8 @@ A web export puts `THIRD_PARTY_NOTICES.md` in the exported folder, beside `WebPl
 
 ## Export requirements
 
+A web game with C# systems under `Assets/` needs the .NET 11 SDK and its WebAssembly tools on the export machine. Install the workload with `dotnet workload install wasm-tools`. Build the `WebPlayer` template on that machine and keep its build tree available. Export compiles the game scripts ahead of time with Mono and links them with the Player. Deploy the entire export folder, including `_framework/`. A content-only game uses the prebuilt Player directly.
+
 Some exports need a tool on the build machine. A Mac export needs the Metal Toolchain. With it, the export compiles the shader stages that the game used in the editor into Metal libraries. It also compiles the pipelines that the game used into GPU code for every Apple GPU in a Mac, from the M1 on. The game loads the stages and the pipelines instead of compiling them while it runs. Install the toolchain once:
 
 ```sh title="Install the Metal Toolchain"

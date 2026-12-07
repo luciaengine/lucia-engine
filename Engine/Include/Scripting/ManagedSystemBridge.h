@@ -17,6 +17,10 @@ class ManagedSystemBridge : public ECS::ISystem
 {
 public:
     ManagedSystemBridge() = default;
+#ifdef __EMSCRIPTEN__
+    ManagedSystemBridge(int (*initialize)(uint64_t), int (*tick)(float), int (*shutdown)())
+        : m_Initialize(initialize), m_Tick(tick), m_Shutdown(shutdown) {}
+#endif
     ~ManagedSystemBridge() override;
 
     void Update(ECS::World& world, float32 deltaTime) override;
