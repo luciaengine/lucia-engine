@@ -56,7 +56,9 @@ std::string DayCycleScrub::BlockedNotice() const
                "; rotate the light, or turn on Sky drives sun light to scrub the time of day.";
     if (light.IsValid())
         return "The sun follows the scene's directional light " + EntityDisplayName(m_World, light) +
-               "; rotate the light, or link it as the sky's Sun Light to scrub the time of day.";
+               (sky->TimeOfDayDrivesSunLight
+                    ? "; rotate the light, or link it as the sky's Sun Light to scrub the time of day."
+                    : "; rotate the light, or link it as the sky's Sun Light and turn on Sky drives sun light to scrub the time of day.");
     if (!sky->AutoSunMoon)
         return "The sun is set by hand; turn on Auto Sun/Moon to scrub the time of day.";
     return {};

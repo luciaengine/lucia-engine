@@ -232,6 +232,13 @@ TEST_F(DayCycleEditorTests, TheScrubIsOffWithANoticeUnderAFollowedLightAndASunSe
             << scrub.BlockedNotice();
     }
 
+    unlinked.TimeOfDayDrivesSunLight = false;
+    SetSky(unlinked);
+    {
+        DayCycleScrub scrub(World, Services().Sky, &Undo, &Notifications, {});
+        EXPECT_NE(scrub.BlockedNotice().find("turn on Sky drives sun light"), std::string::npos);
+    }
+
     World.DestroyEntityImmediate(light);
     Components::SkyEnvironment byHand = SkyNow();
     byHand.AutoSunMoon = false;
