@@ -9,6 +9,12 @@ The **AI Assistant** panel sends what you type to a language model and shows its
 
 Open the panel from the **Panels** button at the right end of the top toolbar and choose **AI Assistant**. It opens as a tab beside the Scene View. In the desktop editor, choose a provider from the dropdown in the panel's top bar. The default **Claude (Subscription)** connection uses Claude Code installed and logged in on this machine. Type a request in the prompt field and press Enter.
 
+The chat switches sit in the panel's top bar, after the model button. They work with every provider, and all three start off.
+
+- **Goal** uses the first prompt you send after enabling it as the objective. Later prompts add instructions. Hover over the switch to read the objective, or turn it off to clear it. The assistant can take up to eight follow-up turns and waits when it needs your input.
+- **Auto Suggest** shows a possible next prompt in the empty input field, including while a reply is streaming. Press Tab to put the suggestion in your draft. Enter sends it.
+- **Auto Continue** saves the running request and its progress in your per-user project settings. When you reopen the project's chat after a restart, Lucia continues the interrupted reply with its model, effort, permission mode, and goal. A local session sends it in the session that reopens with the project. Pressing Stop cancels recovery.
+
 ![The AI Assistant panel before the first prompt](img/ai-assistant-panel.png)
 
 *The panel before the first prompt: the provider dropdown and the model button in the top bar, then the prompt field with the mode control, Session…, and the send button.*
@@ -33,7 +39,7 @@ To connect the AI Assistant, start Lucia with `LUCIA_LIGHTTABLE_INSTANCE_FILE` s
 | **Codex (Subscription)** | Codex installed on this machine and logged in (`codex login`). | Your own `codex` program, which talks to the service it is logged in to. |
 | **Claude (API key)** | A Claude API key, saved in Settings > AI Assistant or set in the `ANTHROPIC_API_KEY` environment variable. | `https://api.anthropic.com/v1/messages`, always. |
 | **Harness (Desktop app)** | DeepSeek Harness installed on this machine and set up with a model. | Your own `dsh` program (`dsh --profile headless --json`), which talks to the model Harness is set to use. |
-| **TensorFold (Local)** | A TensorFold server running a model on this machine: TensorFold Bar's, or one started without the Bar. No key. | `<URL>/chat/completions`, `http://127.0.0.1:8080/v1` unless you change the URL, asking for the first model the server lists (TensorFold Bar's `local-model`). |
+| **TensorFold (Local)** | A TensorFold server running a model on this machine: TensorFold Bar's, or one started without the Bar. No key. | `<URL>/chat/completions`, `http://127.0.0.1:8080/v1` unless you change the URL, asking for the model selected in the chat (initially the first model the server lists) (TensorFold Bar's `local-model`). |
 | **Custom (OpenAI-compatible)** | The URL and model of a server with an OpenAI-compatible chat API (Ollama, LM Studio, vLLM, llama.cpp, a hosted service); a key only when the server asks for one. | `<URL>/chat/completions` on the server you name. |
 
 Until you choose a provider, the editor picks one from what is installed: Claude (Subscription) when it finds `claude`, else Codex (Subscription) when it finds `codex`, else Harness (Desktop app) when it finds DeepSeek Harness, else Claude (API key) when `ANTHROPIC_API_KEY` is set, else Claude (Subscription), whose setup check then says what to install. **Check again** on the setup page looks again, so a program installed since is found. The Harness and Claude API key providers answer in the panel but cannot act in the editor. TensorFold and Custom act in the editor through the editor's tools when the model calls tools (see [Tools on a model API](#tools-on-a-model-api)).
@@ -71,7 +77,7 @@ The top bar shows what the next prompt talks to: the provider dropdown, then the
 | Claude (Subscription) | **Opus** (the first choice), **Fable**, **Sonnet**, **Haiku**: each the latest model of its family, so a new release needs no editor update. Once a reply has named the version, the button and the list show it. | **Low**, **Medium**, **High** (the first choice), **Extra high**, **Max**: how much the model reasons before it answers. Higher levels answer more carefully, take longer, and cost more. |
 | Claude (API key) | Opus 5.5, Sonnet 5.5, Haiku 4.5. | None. |
 | Codex (Subscription) | Set the model name in **Settings**, or leave it empty to use the Codex default. | Open the button beside the provider to choose **Default**, **Low**, **Medium**, **High**, **Extra high**, **Max**, or **Ultra**. Default lets Codex choose. Available reasoning levels depend on the model. |
-| TensorFold (Local), Custom (OpenAI-compatible) | The model the server serves, named by its model list. The model list has no choice to make, so the panel shows no **Model** row. | **Default** (the first choice), then the efforts the server's model list names under `reasoning.supported_efforts`, lowest first. **Default** sends no effort, so the server keeps its own setting. Another level is sent as `reasoning_effort`. The button shows when the server lists at least one effort. |
+| TensorFold (Local), Custom (OpenAI-compatible) | The **Model** dropdown lists the IDs reported by the endpoint. Select one to use it on the next prompt. | **Default** (the first choice), then the efforts the server's model list names under `reasoning.supported_efforts`, lowest first. **Default** sends no effort, so the server keeps its own setting. Another level is sent as `reasoning_effort`. When the selected model reports no effort levels, the slider stays at **Default**. |
 
 The choice is yours, not the project's: it is kept in your editor settings and applies to every project you open. A model your account cannot use fails the prompt with Claude Code's own message ("There's an issue with the selected model …"). Choose another and send again.
 
@@ -300,7 +306,7 @@ The page's three steps, **Which assistant?**, **How do you sign in?** and **Setu
 | Codex executable | Codex (Subscription) | `codex` on `PATH` by default, or a full path to `codex.exe` (Windows) or `codex` (macOS, Linux). |
 | Server | Custom (OpenAI-compatible), once the check finds one | The model servers running on this computer: the check asks `127.0.0.1` on ports 8080 (TensorFold, llama.cpp), 11434 (Ollama), 1234 (LM Studio) and 8000 (vLLM) for their model lists and names each server by its list (TensorFold Bar's reads "TensorFold (local-model)"). Choosing one fills in the URL and the model; with no URL set yet, the first server found is used. **Other** keeps the URL you typed. |
 | Harness executable | Harness (Desktop app) | `dsh` on `PATH` by default, else the `dsh` inside Harness.app; or a full path to it. |
-| Endpoint URL | TensorFold (Local) | The TensorFold server's API URL; empty is TensorFold Bar's `http://127.0.0.1:8080/v1`. TensorFold has no Model row: a turn asks for the first model the server lists. |
+| Endpoint URL | TensorFold (Local) | The TensorFold server's API URL; empty is TensorFold Bar's `http://127.0.0.1:8080/v1`. Choose a model in the chat’s **Model and effort** popover. |
 | Endpoint URL | Custom (OpenAI-compatible) | The server's API URL, the part before `/chat/completions`: Ollama `http://localhost:11434/v1`, LM Studio `http://localhost:1234/v1`. |
 | Model | Custom (OpenAI-compatible) | The model as the server names it. The setup check asks the server for its model list and warns when the model is not in it. |
 

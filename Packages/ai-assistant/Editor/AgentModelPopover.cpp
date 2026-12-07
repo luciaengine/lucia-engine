@@ -2,6 +2,7 @@
 
 #include "AiAssistantSettings.h"
 #include "ModelDisplayName.h"
+#include "Providers/TensorFoldConnection.h"
 
 #include "Logger/Logger.h"
 #include "UI/Controls/Button.h"
@@ -51,10 +52,16 @@ std::string EffortSuffix(std::string_view providerId, std::string_view effortId)
     return {};
 }
 
+bool UsesServerModelList(std::string_view providerId)
+{
+    return providerId == OpenAiCompatibleProvider::kId || providerId == TensorFoldConnection::kId;
+}
+
 // Whether `providerId` has a model or an effort to choose.
 bool HasChoices(std::string_view providerId)
 {
-    return !AiAssistantSettings::ModelChoices(providerId).empty() || !AiAssistantSettings::EffortChoices(providerId).empty();
+    return UsesServerModelList(providerId) || !AiAssistantSettings::ModelChoices(providerId).empty() ||
+           !AiAssistantSettings::EffortChoices(providerId).empty();
 }
 
 // The model a turn of `providerId` asks for: the stored one, else the one its server serves.
@@ -74,9 +81,10 @@ const AiAssistantSettings::Choice* FindChoice(std::span<const AiAssistantSetting
 }
 } // namespace
 
-AgentModelPopover::AgentModelPopover(Button& button)
+AgentModelPopover::AgentModelPopover(Button& button, std::function<void(std::string_view)> refreshModels)
     : DismissablePopup(this)
     , m_Button(button)
+    , m_RefreshModels(std::move(refreshModels))
 {
     // Above the panel's neighbours too, as a dropdown's list is. No z-index of its own:
     // hit testing compares z-indices across stacking contexts (issue #3541), so with
@@ -150,6 +158,8 @@ void AgentModelPopover::Open()
 {
     if (m_Open || !m_Panel || !HasChoices(m_ProviderId))
         return;
+    if (m_RefreshModels && UsesServerModelList(m_ProviderId))
+        m_RefreshModels(m_ProviderId);
     Refresh();
     m_Open = true;
     RemoveClass("hidden");
@@ -181,7 +191,10 @@ void AgentModelPopover::Refresh()
     const std::string modelLabel = AiAssistantSettings::ModelLabel(m_ProviderId, model);
     m_FullText = (modelLabel.empty() ? "Effort" : modelLabel) + effortSuffix;
     m_ModelText = ModelDisplayName(answered.empty() ? model : answered);
-    if (m_ModelText.empty())
+    // A server connection lists models to choose from; a session such as Codex runs its default.
+    if (model.empty() && UsesServerModelList(m_ProviderId))
+        m_ModelText = m_FullText = "Choose model";
+    else if (m_ModelText.empty())
         m_ModelText = "Effort";
     m_CompactText = m_ModelText + effortSuffix;
     m_Button.SetTooltip(m_FullText + "\n" + kButtonTooltip);
@@ -190,7 +203,7 @@ void AgentModelPopover::Refresh()
     if (!m_Panel)
         return;
     m_Refreshing = true;
-    if (AiAssistantSettings::ModelChoices(m_ProviderId).empty())
+    if (!UsesServerModelList(m_ProviderId) && AiAssistantSettings::ModelChoices(m_ProviderId).empty())
         m_ModelRow->AddClass("hidden");
     else
         m_ModelRow->RemoveClass("hidden");
@@ -199,13 +212,25 @@ void AgentModelPopover::Refresh()
     const std::vector<AiAssistantSettings::Choice> efforts = AiAssistantSettings::EffortChoices(m_ProviderId);
     if (efforts.empty())
     {
-        m_EffortRow->AddClass("hidden");
+        if (UsesServerModelList(m_ProviderId))
+        {
+            m_EffortRow->RemoveClass("hidden");
+            m_EffortSlider->SetEnabled(false);
+            m_EffortSlider->SetTickMarks({});
+            m_EffortSlider->SetValueWithoutNotify(0);
+            m_EffortValue->SetText("Default");
+            m_EffortRow->SetTooltip("This model uses the server's default effort.");
+        }
+        else
+            m_EffortRow->AddClass("hidden");
         m_EffortEnds->AddClass("hidden");
     }
     else
     {
         m_EffortRow->RemoveClass("hidden");
         m_EffortEnds->RemoveClass("hidden");
+        m_EffortSlider->SetEnabled(true);
+        m_EffortRow->SetTooltip(kEffortTooltip);
         m_EffortLowest->SetText(std::string(efforts.front().Label));
         m_EffortHighest->SetText(std::string(efforts.back().Label));
         std::vector<float> stops;
@@ -237,6 +262,7 @@ void AgentModelPopover::SizeButton()
     {
         const std::string label = AiAssistantSettings::ModelLabel(m_ProviderId, AskedModel(m_ProviderId));
         names.push_back(label.empty() ? "Effort" : label);
+        names.push_back(m_ModelText);
     }
     for (const std::string& name : names)
     {
@@ -277,6 +303,28 @@ void AgentModelPopover::FitButtonText()
 
 void AgentModelPopover::RefreshModelOptions()
 {
+    if (UsesServerModelList(m_ProviderId))
+    {
+        auto ids = AiAssistantSettings::ListedModelIds(m_ProviderId);
+        const auto current = AskedModel(m_ProviderId);
+        if (!current.empty() && std::find(ids.begin(), ids.end(), current) == ids.end())
+            ids.push_back(current);
+        // A dropdown always shows one option as chosen. Until the user chooses a model, that
+        // option is a placeholder, so every listed model stays a change the user can make.
+        std::vector<Dropdown::Option> options;
+        if (ids.empty())
+            options.push_back({"", "No models reported", ""});
+        else if (current.empty())
+            options.push_back({"", "Choose model", ""});
+        for (const auto& id : ids)
+            options.push_back({id, id, ""});
+        const auto found = std::find_if(options.begin(), options.end(),
+                                        [&current](const Dropdown::Option& option) { return option.value == current; });
+        m_ModelDropdown->SetOptions(options, static_cast<int>(found - options.begin()));
+        m_ModelDropdown->SetEnabled(!ids.empty());
+        return;
+    }
+    m_ModelDropdown->SetEnabled(true);
     const std::span<const AiAssistantSettings::Choice> models = AiAssistantSettings::ModelChoices(m_ProviderId);
     std::vector<std::string> labels;
     for (const AiAssistantSettings::Choice& choice : models)

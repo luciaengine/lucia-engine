@@ -304,6 +304,9 @@ TEST(OpenAiCompatibleProviderTests, TheServedModelsEffortsAreReadAndTheChosenOne
 
     const OpenAiCompatibleProvider::ServedModel served = provider.ReadServedModel(cancel);
     EXPECT_EQ(served.Name, "inkling-2-mini");
+    ASSERT_EQ(served.Models.size(), 1u);
+    EXPECT_EQ(served.Models.front().Id, served.Name);
+    EXPECT_EQ(served.Models.front().Efforts, served.Efforts);
     EXPECT_EQ(served.Efforts, (std::vector<std::string>{"high", "low"}));
 
     AgentTurnRequest request;

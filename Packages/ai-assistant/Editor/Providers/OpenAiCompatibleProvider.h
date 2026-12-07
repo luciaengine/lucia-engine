@@ -54,6 +54,14 @@ public:
         /// The reasoning efforts its entry lists (`reasoning.supported_efforts`), as the server spells them.
         std::vector<std::string> Efforts;
 
+        struct Entry
+        {
+            std::string Id;
+            std::vector<std::string> Efforts;
+            bool operator==(const Entry&) const = default;
+        };
+        std::vector<Entry> Models;
+
         bool operator==(const ServedModel&) const = default;
     };
 

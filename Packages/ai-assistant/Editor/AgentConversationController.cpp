@@ -11,6 +11,8 @@
 #include "Editor/EditorPaths.h"
 #include "Editor/Registries/DebugRequestGateRegistry.h"
 #include "Logger/Logger.h"
+#include "Types/PathUtils.h"
+#include "Types/StringUtils.h"
 
 #if defined(__EMSCRIPTEN__)
 #include "AiAssistantPanelService.h"
@@ -65,6 +67,16 @@ std::string ModeLine(AssistantMode mode)
         break;
     }
     return line + " A refused call says why; tell the user what to change instead of retrying it.";
+}
+
+constexpr unsigned kMaxGoalFollowups = 8;
+
+std::string_view GoalStatus(const TurnResult& result)
+{
+    if (result.Outcome != TurnOutcome::Succeeded)
+        return {};
+    const auto text = TrimWhitespaceView(result.Text);
+    return text.substr(text.rfind('\n') + 1);
 }
 
 // The editor's project root, where each local session's records are kept.
@@ -204,6 +216,9 @@ struct AgentConversationController::ThreadShared
 struct AgentConversationController::TurnInFlight
 {
     Conversation::TurnId Turn = 0;
+    bool ReadingSuggestion = false;
+    std::string FirstLine;
+    std::string SuggestionHeader;
     std::shared_ptr<IAgentProvider> Provider;
     std::vector<ConversationMessage> History;
     std::vector<PromptFile> Images;
@@ -225,6 +240,33 @@ AgentConversationController::AgentConversationController(ProviderLookup lookup)
 
 AgentConversationController::~AgentConversationController()
 {
+    if (m_Controls.AutoContinue && m_InFlight && !m_InFlight->Cancel.IsCancelled() &&
+        m_Conversation.Reply(m_InFlight->Turn))
+    {
+        // A reply may have finished between the last frame and shutdown.
+        for (auto& update : m_Shared->Mailbox->Take())
+        {
+            if (update.Turn != m_InFlight->Turn)
+                continue;
+            ReadSuggestion(update);
+            m_Conversation.AppendReply(update.Turn, update.Text, update.ToolActivities, update.FailedToolCalls);
+            if (update.Result)
+            {
+                const auto status = GoalStatus(*update.Result);
+                if (m_Controls.Objective.empty() || status != "[Continue goal]" ||
+                    m_Controls.GoalRounds >= kMaxGoalFollowups)
+                {
+                    if (status == "[Goal complete]")
+                        SetGoalEnabled(false);
+                    m_Controls.ClearCheckpoint();
+                    SaveChat();
+                    break;
+                }
+            }
+        }
+        if (!m_Controls.Prompt.empty())
+            CheckpointTurn();
+    }
     {
         std::lock_guard lock(m_Shared->HandoffMutex);
         m_Shared->ShuttingDown = true;
@@ -246,18 +288,21 @@ AgentConversationController::~AgentConversationController()
 
 void AgentConversationController::SetProvider(std::string providerId)
 {
-    if (providerId == m_ProviderId)
+    const auto project = ProjectRoot();
+    if (providerId == m_ProviderId && project == m_ChatProject)
         return;
-#if !defined(__EMSCRIPTEN__)
     const bool opening = m_ProviderId.empty();
-#endif
-    if (!m_Conversation.Messages().empty() || m_ContinuedSession)
+    if (!opening)
         NewConversation();
     m_ProviderId = std::move(providerId);
+    m_ChatProject = project;
+    m_Controls = ChatControls::Load(m_ChatProject, m_ProviderId);
     m_SessionList.reset();
     // The connection's own session, if it continues one, keeps the mode it ran in.
     m_Mode = ModeOfSession(AgentSessionState::Get().SessionId(m_ProviderId));
 #if !defined(__EMSCRIPTEN__)
+    // The conversation is empty on open, so the session resumes without NewConversation(),
+    // which would discard the restart checkpoint that RestoreChat() reads.
     if (opening && AiAssistantSettings::SessionProviderOnOpen(ProjectRoot(), m_ProviderId) == m_ProviderId)
     {
         const std::string id = AiAssistantSettings::LastSession(m_ProviderId, ProjectRoot());
@@ -265,16 +310,190 @@ void AgentConversationController::SetProvider(std::string providerId)
         {
             CliSessionSummary session;
             session.Id = id;
-            ContinueSession(std::move(session));
+            ResumeContinuedSession(std::move(session));
         }
     }
 #endif
+    if (opening)
+        RestoreChat();
     FollowActing();
+}
+
+void AgentConversationController::SaveChat() const
+{
+    m_Controls.Save(m_ChatProject, m_ProviderId);
+}
+
+void AgentConversationController::SetGoalEnabled(bool enabled)
+{
+    m_Controls.GoalEnabled = enabled;
+    m_Controls.Objective.clear();
+    m_Controls.GoalRounds = 0;
+    m_FirstGoalTurn = 0;
+    SaveChat();
+}
+
+void AgentConversationController::SetAutoSuggest(bool enabled)
+{
+    m_Controls.Suggest = enabled;
+    if (!enabled)
+        m_Suggestion.clear();
+    SaveChat();
+}
+
+void AgentConversationController::SetAutoContinue(bool enabled)
+{
+    m_Controls.AutoContinue = enabled;
+    if (enabled && m_InFlight)
+        BeginCheckpoint();
+    else
+    {
+        m_Controls.ClearCheckpoint();
+        SaveChat();
+    }
+}
+
+std::string_view AgentConversationController::SuggestedPrompt() const
+{
+    if (!m_Controls.Suggest || (m_Controls.GoalEnabled && m_Controls.Objective.empty()) ||
+        m_Conversation.Messages().empty())
+        return {};
+    if (!m_Suggestion.empty())
+        return m_Suggestion;
+    const auto& reply = m_Conversation.Messages().back();
+    if (reply.Status == MessageStatus::Failed)
+        return "What caused the failure, and how can we fix it?";
+    if (!reply.ToolCalls.empty())
+        return "Check the results of those actions and report what still needs attention.";
+    if (!m_Controls.Objective.empty())
+        return "How much of the goal is complete, and what remains?";
+    if (IsBusy())
+        return "When you finish, show me how to verify the result.";
+    return "What should I do next based on that result?";
+}
+
+void AgentConversationController::ReadSuggestion(TurnUpdate& update)
+{
+    if (!m_InFlight || m_InFlight->Turn != update.Turn || !m_Conversation.Reply(update.Turn))
+        return;
+    auto& turn = *m_InFlight;
+    if (turn.ReadingSuggestion)
+    {
+        constexpr std::string_view prefix = "Next prompt: ";
+        constexpr size_t kMaxSuggestionBytes = 256;
+        turn.FirstLine += update.Text;
+        const std::string_view input = update.Result ? update.Result->Text : turn.FirstLine;
+        const auto newline = input.find('\n');
+        if (input.starts_with(prefix) && newline != std::string_view::npos &&
+            newline > prefix.size() && newline <= kMaxSuggestionBytes)
+        {
+            m_Suggestion = input.substr(prefix.size(), newline - prefix.size());
+            turn.SuggestionHeader = input.substr(0, newline + 1);
+            update.Text = input.substr(newline + 1);
+        }
+        else if (!update.Result && newline == std::string_view::npos && input.size() <= kMaxSuggestionBytes &&
+                 (prefix.starts_with(input) || input.starts_with(prefix)))
+        {
+            update.Text.clear();
+            return;
+        }
+        else
+            update.Text = std::move(turn.FirstLine);
+        turn.ReadingSuggestion = false;
+        turn.FirstLine.clear();
+    }
+    if (update.Result && !turn.SuggestionHeader.empty() && update.Result->Text.starts_with(turn.SuggestionHeader))
+        update.Result->Text.erase(0, turn.SuggestionHeader.size());
+}
+
+void AgentConversationController::BeginCheckpoint()
+{
+    const auto* user = m_Conversation.UserMessage(m_InFlight->Turn);
+    if (!user || m_InFlight->Cancel.IsCancelled())
+        return;
+    m_Controls.Context = user->Markups.Blocks + PromptFiles::Blocks(user->Files);
+    if (!m_InFlight->Provider->Capabilities().OwnsTranscript)
+    {
+        for (const auto& message : m_InFlight->History)
+        {
+            m_Controls.Context += message.Role == MessageRole::User ? "\nUser: " : "\nAssistant: ";
+            m_Controls.Context += message.Text;
+        }
+    }
+    m_Controls.Images.clear();
+    for (const auto& image : m_InFlight->Images)
+        m_Controls.Images.push_back(PathUtf8(image.Path));
+    CheckpointTurn();
+}
+
+void AgentConversationController::CheckpointTurn()
+{
+    const auto* user = m_Conversation.UserMessage(m_InFlight->Turn);
+    if (!user || !m_Controls.AutoContinue || m_InFlight->Cancel.IsCancelled())
+        return;
+    m_Controls.Prompt = user->Text;
+    m_Controls.Model = m_InFlight->Request.Model;
+    m_Controls.Effort = m_InFlight->Request.Effort;
+    m_Controls.Mode = DescribeAssistantMode(m_Mode).Id;
+    if (const auto* reply = m_Conversation.Reply(m_InFlight->Turn))
+    {
+        m_Controls.Progress = reply->Text;
+        for (const auto& call : reply->ToolCalls)
+            m_Controls.Progress += "\nTool requested: " + call.Name + " " + call.InputJson;
+    }
+    m_LastCheckpoint = std::chrono::steady_clock::now();
+    SaveChat();
+}
+
+void AgentConversationController::RestoreChat()
+{
+    if (!m_Controls.AutoContinue || m_Controls.Prompt.empty())
+        return;
+    if (!m_Lookup(m_ProviderId))
+        return;
+    if (const auto mode = ParseAssistantMode(m_Controls.Mode))
+        m_Mode = *mode;
+    SentMarkups context;
+    context.Blocks = "The editor restarted during this request. Check existing results before repeating actions.";
+    context.Blocks += "\n" + m_Controls.Context;
+    if (!m_Controls.Progress.empty())
+        context.Blocks += "\nReply before restart:\n" + m_Controls.Progress;
+    std::vector<PromptFile> images;
+    for (const auto& path : m_Controls.Images)
+    {
+        auto loaded = PromptFiles::Load(PathFromUtf8(path));
+        if (loaded.File)
+            images.push_back(std::move(*loaded.File));
+        else
+            context.Blocks += "\nAttachment unavailable: " + loaded.Refusal;
+    }
+    m_Queue.push_back(m_Conversation.AddTurn(m_Controls.Prompt, std::move(context), m_ProviderId,
+                                             m_Controls.Model, m_Controls.Effort, std::chrono::system_clock::now(), std::move(images)));
+}
+
+void AgentConversationController::FinishGoal(const TurnUpdate& update)
+{
+    const auto& result = *update.Result;
+    if (m_Controls.Objective.empty() || update.Turn < m_FirstGoalTurn)
+        return;
+    const auto status = GoalStatus(result);
+    if (status == "[Goal complete]")
+    {
+        SetGoalEnabled(false);
+        return;
+    }
+    if (status == "[Continue goal]" && m_Queue.empty() && m_Controls.GoalRounds < kMaxGoalFollowups)
+    {
+        ++m_Controls.GoalRounds;
+        Send("Continue the current goal.", {}, m_InFlight->Request.Model, m_InFlight->Request.Effort);
+    }
 }
 
 void AgentConversationController::SetMode(AssistantMode mode)
 {
     m_Mode = mode;
+    if (m_Controls.AutoContinue && m_InFlight)
+        CheckpointTurn();
     AiAssistantSettings::SetLastMode(mode);
     if (m_GateSession != 0)
         AssistantGate::Get().SetMode(m_GateSession, mode);
@@ -495,9 +714,18 @@ bool AgentConversationController::Send(std::string text, SentMarkups markups, st
 #endif
     if (text.size() > Conversation::kMaxMessageBytes)
         return false;
+    const bool capture = m_Controls.GoalEnabled && m_Controls.Objective.empty() &&
+                         !TrimWhitespaceView(text).empty();
+    if (capture)
+        m_Controls.Objective = text;
     const Conversation::TurnId turn =
         m_Conversation.AddTurn(std::move(text), std::move(markups), m_ProviderId, std::move(model),
                                std::move(effort), std::chrono::system_clock::now(), std::move(files));
+    if (capture)
+    {
+        m_FirstGoalTurn = turn;
+        SaveChat();
+    }
     m_Queue.push_back(turn);
     return true;
 }
@@ -526,6 +754,11 @@ void AgentConversationController::Stop()
     for (const Conversation::TurnId turn : m_Queue)
         m_Conversation.CancelQueued(turn);
     m_Queue.clear();
+    if (!m_Controls.Prompt.empty())
+    {
+        m_Controls.ClearCheckpoint();
+        SaveChat();
+    }
     if (!m_InFlight)
         return;
     m_InFlight->Cancel.Cancel();
@@ -541,6 +774,8 @@ void AgentConversationController::NewConversation()
 {
     Stop();
     CloseActing();
+    SetGoalEnabled(false);
+    m_Suggestion.clear();
     m_Conversation.Clear();
 #if defined(__EMSCRIPTEN__)
     SaveBrowserConversation();
@@ -553,6 +788,11 @@ void AgentConversationController::NewConversation()
 void AgentConversationController::ContinueSession(CliSessionSummary session)
 {
     NewConversation();
+    ResumeContinuedSession(std::move(session));
+}
+
+void AgentConversationController::ResumeContinuedSession(CliSessionSummary session)
+{
     m_Mode = ModeOfSession(session.Id);
     AgentSessionState::Get().ResumeSession(m_ProviderId, session.Id);
     m_ContinuedSession = std::move(session);
@@ -617,9 +857,15 @@ bool AgentConversationController::Update()
     const uint64_t revision = m_Conversation.Revision();
     for (TurnUpdate& update : m_Shared->Mailbox->Take())
     {
+        ReadSuggestion(update);
         m_Conversation.AppendReply(update.Turn, update.Text, update.ToolActivities, update.FailedToolCalls);
         if (!update.Result)
+        {
+            if (m_InFlight && m_InFlight->Turn == update.Turn && m_Controls.AutoContinue &&
+                std::chrono::steady_clock::now() - m_LastCheckpoint >= std::chrono::seconds(2))
+                CheckpointTurn();
             continue;
+        }
         m_Conversation.Finish(update.Turn, *update.Result);
 #if defined(__EMSCRIPTEN__)
         if (update.Result->Outcome == TurnOutcome::Succeeded && m_Conversation.Reply(update.Turn))
@@ -638,6 +884,15 @@ bool AgentConversationController::Update()
         if (update.Result->Outcome == TurnOutcome::Failed && update.Result->SessionNotFound &&
             !m_InFlight->Request.SessionId.empty())
             ForgetLostSession(*m_InFlight->Provider);
+        if (m_Conversation.Reply(update.Turn) && !m_InFlight->Cancel.IsCancelled())
+        {
+            FinishGoal(update);
+            if (m_Controls.AutoContinue || m_Controls.GoalEnabled)
+            {
+                m_Controls.ClearCheckpoint();
+                SaveChat();
+            }
+        }
         m_InFlight.reset();
     }
 #if defined(__EMSCRIPTEN__)
@@ -687,6 +942,20 @@ void AgentConversationController::StartNextTurn()
     inFlight->Request.SystemPrompt = kSystemPrompt;
     inFlight->Request.History = inFlight->History;
     inFlight->Request.UserText = user->SentText();
+    m_Suggestion.clear();
+    if (m_Controls.Suggest)
+    {
+        inFlight->ReadingSuggestion = true;
+        inFlight->Request.UserText += "\n\nStart your answer with one short suggested follow-up that I could send, "
+                                     "on a line beginning with 'Next prompt: '. Then answer my request on the next line.";
+    }
+    if (!m_Controls.Objective.empty() && turn >= m_FirstGoalTurn)
+    {
+        if (user->Text != m_Controls.Objective)
+            inFlight->Request.UserText += "\n\nCurrent goal: " + m_Controls.Objective;
+        inFlight->Request.UserText += "\n\nWork toward the goal. End with [Goal complete] on its own line when done, "
+                                      "or [Continue goal] if you can take another step. If you need input, ask and wait.";
+    }
     for (const PromptFile& file : user->Files)
         if (file.Kind == PromptFileKind::Image)
             inFlight->Images.push_back(file);
@@ -703,6 +972,8 @@ void AgentConversationController::StartNextTurn()
     // settings replace mid-turn cannot record its session into the new connection
     // (AgentSessionState::SetSessionId matches by instance).
     m_InFlight = inFlight;
+    if (m_Controls.AutoContinue)
+        BeginCheckpoint();
 #if defined(__EMSCRIPTEN__)
     auto* requests = AiAssistantPanelService::BrowserRequests();
     if (requests)

@@ -19,6 +19,7 @@
 #include "MarkupContext.h"
 #include "MarkupTokenPicker.h"
 #include "PromptTextArea.h"
+#include "UI/Controls/Toggle.h"
 #include "PromptFileDropZone.h"
 #include "PromptFileTray.h"
 #include "ServedModelProbe.h"
@@ -205,6 +206,9 @@ void PromptPanel::OnLayoutBound()
 
     UIElement* providerSettings = findElement("PromptProviderSettings"_sid);
     m_ProviderDropdown = findDropdown("PromptProviderDropdown"_sid);
+    m_Goal = dynamic_cast<Toggle*>(findElement("PromptGoal"_sid));
+    m_AutoSuggest = dynamic_cast<Toggle*>(findElement("PromptAutoSuggest"_sid));
+    m_AutoContinue = dynamic_cast<Toggle*>(findElement("PromptAutoContinue"_sid));
     m_ModeDropdown = findDropdown("PromptModeDropdown"_sid);
 
     m_HistoryScroll = dynamic_cast<ScrollView*>(findElement("PromptHistoryScroll"_sid));
@@ -227,7 +231,7 @@ void PromptPanel::OnLayoutBound()
         m_HistoryList && m_HistoryEmpty && m_InputPane && m_InputRow && m_InputControls && m_PromptInputScroll &&
         m_PromptText &&
         m_ClearPromptButton && m_SendButton && m_StatusLabel && m_SessionButton && m_ContinuedRow &&
-        m_ModeDropdown && m_ModelButton;
+        m_ModeDropdown && m_ModelButton && m_Goal && m_AutoSuggest && m_AutoContinue;
     if (!hasRequiredControls)
     {
         Logger::Log::Error("AI Assistant panel layout is missing one or more required controls");
@@ -247,6 +251,11 @@ void PromptPanel::OnLayoutBound()
     ConfigurePromptScrollView(*m_HistoryScroll, false);
     ConfigurePromptScrollView(*m_PromptInputScroll, true);
 
+    m_Goal->SetOnValueChanged([this](bool on) { m_Controller->SetGoalEnabled(on); SyncChatControls(); });
+    m_AutoSuggest->SetOnValueChanged([this](bool on) { m_Controller->SetAutoSuggest(on); SyncChatControls(); });
+    m_AutoContinue->SetOnValueChanged([this](bool on) { m_Controller->SetAutoContinue(on); });
+    m_AutoSuggest->SetTooltip("Suggest a follow-up in the empty prompt field. Press Tab to use it.");
+    m_AutoContinue->SetTooltip("Resume an interrupted reply or goal when this project's chat reopens.");
     m_Connections = std::make_unique<AgentConnectionDropdown>(*m_ProviderDropdown);
 #if !defined(__EMSCRIPTEN__)
     const std::string connection = AiAssistantSettings::SessionProviderOnOpen(
@@ -257,7 +266,8 @@ void PromptPanel::OnLayoutBound()
     m_ProviderGeneration = AiAssistantSettings::ProviderGeneration();
     m_Connections->Show(AiAssistantSettings::Provider());
     m_ServedModelProbe = std::make_unique<ServedModelProbe>(EngineCore::GetInstance().GetJobSystem());
-    auto modelPopover = std::make_unique<AgentModelPopover>(*m_ModelButton);
+    auto modelPopover = std::make_unique<AgentModelPopover>(*m_ModelButton,
+        [this](std::string_view provider) { m_ServedModelProbe->Ask(provider); });
     m_ModelPopover = modelPopover.get();
     AddChild(std::move(modelPopover));
     if (UIManager* ui = GetOwnerManager())
@@ -402,6 +412,16 @@ void PromptPanel::OnLayoutBound()
         std::make_unique<MarkupTokenPicker>(*m_PromptText, [this](const std::string& text) { SetStatus(text); });
     m_PromptText->SetKeyFilter([this](UIEvent& event)
     {
+        if (event.Key == Input::kKeyCode_Tab && event.Mods == 0 && m_PromptText->GetValue().empty())
+        {
+            const std::string suggestion(m_Controller->SuggestedPrompt());
+            if (!suggestion.empty())
+            {
+                m_PromptText->SetValue(suggestion);
+                m_PromptText->SetSelection(static_cast<int>(suggestion.size()), static_cast<int>(suggestion.size()));
+                return true;
+            }
+        }
         if (event.Key == Input::kKeyCode_Escape)
         {
             if (!m_Controller->IsBusy())
@@ -622,6 +642,7 @@ void PromptPanel::UpdateConversation()
 
     TakePrefill();
     m_Controller->Update();
+    SyncChatControls();
     SyncModeControl();
     if (m_SessionPicker)
         m_SessionPicker->Update();
@@ -637,6 +658,29 @@ void PromptPanel::UpdateConversation()
     if (m_Controller->GetConversation().Revision() != m_RowsRevision ||
         m_Controller->ActionsRevision() != m_ActionsRevision)
         SyncRows();
+}
+
+void PromptPanel::SyncChatControls()
+{
+    if (!m_Goal || !m_AutoSuggest || !m_AutoContinue)
+        return;
+    const auto& controls = m_Controller->Controls();
+    m_Goal->SetValueWithoutNotify(controls.GoalEnabled);
+    m_AutoSuggest->SetValueWithoutNotify(controls.Suggest);
+    m_AutoContinue->SetValueWithoutNotify(controls.AutoContinue);
+    const std::string tooltip = controls.Objective.empty() ? "Use the next prompt as this chat's goal." : controls.Objective;
+    if (m_Goal->GetTooltip() != tooltip)
+        m_Goal->SetTooltip(tooltip);
+    if (!m_PromptPlaceholder)
+        return;
+    const auto suggestion = m_Controller->SuggestedPrompt();
+    std::string hint = "Type a prompt, Up for history";
+    if (controls.GoalEnabled && controls.Objective.empty())
+        hint = "Type the goal for this chat";
+    else if (!suggestion.empty())
+        hint = std::string(suggestion) + "  (Tab)";
+    if (m_PromptPlaceholder->GetText() != hint)
+        m_PromptPlaceholder->SetText(hint);
 }
 
 void PromptPanel::FollowProvider(const std::string& providerId)

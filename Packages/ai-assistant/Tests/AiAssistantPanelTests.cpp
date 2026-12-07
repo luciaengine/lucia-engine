@@ -18,6 +18,7 @@
 #include "AssistantAttachment.h"
 #include "AssistantMode.h"
 #include "Conversation.h"
+#include "Conversation/ChatControls.h"
 #include "AgentStatusMessages.h"
 #include "FakeApiKeyStore.h"
 #include "ScopedEnvironmentVariable.h"
@@ -140,8 +141,8 @@ public:
         TurnResult result;
         for (int delta = 0; delta < Deltas; ++delta)
         {
-            events.OnTextDelta("x");
-            result.Text += "x";
+            events.OnTextDelta(DeltaText);
+            result.Text += DeltaText;
             if (ThrowOnce.exchange(false))
                 throw std::runtime_error("scripted provider failure");
             while (delta == HoldAfterDelta && Hold && (IgnoreCancel || !cancel.IsCancelled()))
@@ -169,6 +170,7 @@ public:
         return m_Observed;
     }
 
+    std::string DeltaText = "x";
     int Deltas = 3;
     /// The model a turn reports as the one that answered; empty for none.
     std::string AnsweredModel;
@@ -420,6 +422,90 @@ TEST(AiAssistantPanelTests, ACompletionBehind200DeltasIsDeliveredWithEveryDelta)
     EXPECT_TRUE(controller.Update());
     EXPECT_EQ(controller.GetConversation().Messages()[1].Status, MessageStatus::Complete);
     EXPECT_FALSE(controller.IsBusy());
+}
+
+TEST(AiAssistantPanelTests, GoalCapturesOnePromptAndPresentsASuggestionWhileBusy)
+{
+    LocalClaudeSession project;
+    auto provider = std::make_shared<ScriptedProvider>("goal-test");
+    provider->Hold = true;
+    provider->Deltas = 1;
+    provider->DeltaText = "Next prompt: Test the selected mesh.\nWorking";
+    auto controller = MakeController({provider});
+    controller.SetProvider("goal-test");
+    controller.SetAutoSuggest(true);
+    controller.SetGoalEnabled(true);
+    EXPECT_TRUE(controller.SuggestedPrompt().empty());
+    ASSERT_TRUE(controller.Send("Inspect the mesh", {}, "", ""));
+    ASSERT_TRUE(PumpUntil(controller, [&] { return controller.SuggestedPrompt() == "Test the selected mesh."; }));
+    EXPECT_TRUE(controller.IsBusy());
+    EXPECT_EQ(controller.GetConversation().Messages()[1].Text, "Working");
+    controller.Send("Include normals", {}, "", "");
+    EXPECT_EQ(controller.Controls().Objective, "Inspect the mesh");
+    provider->Hold = false;
+    ASSERT_TRUE(PumpUntil(controller, [&] { return !controller.IsBusy(); }));
+    const auto turns = provider->Observed();
+    ASSERT_EQ(turns.size(), 2u);
+    EXPECT_NE(turns[1].UserText.find("Current goal: Inspect the mesh"), std::string::npos);
+    controller.SetAutoSuggest(false);
+    EXPECT_TRUE(controller.SuggestedPrompt().empty());
+    controller.NewConversation();
+    EXPECT_FALSE(controller.Controls().GoalEnabled);
+}
+
+TEST(AiAssistantPanelTests, GoalFollowsAnExplicitContinuationAndStopsAfterCompletion)
+{
+    LocalClaudeSession project;
+    auto provider = std::make_shared<ScriptedProvider>("goal-rounds");
+    provider->Deltas = 1;
+    provider->DeltaText = "[Continue goal]";
+    provider->Hold = true;
+    auto controller = MakeController({provider});
+    controller.SetProvider("goal-rounds");
+    controller.SetGoalEnabled(true);
+    controller.Send("Verify the materials", {}, "", "");
+    ASSERT_TRUE(PumpUntil(controller, [&] { return provider->Holding.load(); }));
+    provider->Hold = false;
+    ASSERT_TRUE(WaitFor([&] { return provider->Finished.load(); }));
+    provider->DeltaText = "[Goal complete]\n";
+    ASSERT_TRUE(PumpUntil(controller, [&] { return !controller.IsBusy(); }));
+    EXPECT_EQ(provider->Observed().size(), 2u);
+    EXPECT_FALSE(controller.Controls().GoalEnabled);
+}
+
+TEST(AiAssistantPanelTests, RestartResumesTheInterruptedGoalOnceAndStopDisarmsRecovery)
+{
+    LocalClaudeSession project;
+    auto provider = std::make_shared<ScriptedProvider>("restart-test");
+    provider->Hold = true;
+    {
+        auto controller = MakeController({provider});
+        controller.SetProvider("restart-test");
+        controller.SetAutoContinue(true);
+        controller.SetGoalEnabled(true);
+        controller.Send("Inspect the scene", {}, "chosen", "high");
+        ASSERT_TRUE(PumpUntil(controller, [&] { return provider->Holding.load(); }));
+    }
+    ASSERT_TRUE(WaitFor([&] { return provider->Finished.load(); }));
+    provider->Finished = false;
+    provider->Holding = false;
+    {
+        auto controller = MakeController({provider});
+        controller.SetProvider("restart-test");
+        EXPECT_TRUE(controller.Controls().GoalEnabled);
+        ASSERT_TRUE(PumpUntil(controller, [&] { return provider->Holding.load(); }));
+        const auto turns = provider->Observed();
+        ASSERT_EQ(turns.size(), 2u);
+        EXPECT_NE(turns[1].UserText.find("Inspect the scene"), std::string::npos);
+        EXPECT_NE(turns[1].UserText.find("before repeating actions"), std::string::npos);
+        EXPECT_EQ(turns[1].Model, "chosen");
+        EXPECT_EQ(turns[1].Effort, "high");
+        controller.Stop();
+        ASSERT_TRUE(PumpUntil(controller, [&] { return !controller.IsBusy(); }));
+    }
+    auto reopened = MakeController({provider});
+    reopened.SetProvider("restart-test");
+    EXPECT_FALSE(reopened.IsBusy());
 }
 
 TEST(AiAssistantPanelTests, TheMailboxCoalescesAFramesDeltasIntoOneUpdate)
@@ -1887,7 +1973,8 @@ TEST(AiAssistantPanelTests, AServerConnectionOffersTheEffortsItsServerLists)
     const std::string tensorFold(TensorFoldConnection::kId);
     AiAssistantSettings::SetServedModel(tensorFold, {});
     popover.SetProvider(tensorFold);
-    EXPECT_TRUE(button.HasClass("hidden")) << "nothing to choose before the server's list is read";
+    EXPECT_FALSE(button.HasClass("hidden"));
+    EXPECT_EQ(button.GetText(), "Choose model");
 
     AiAssistantSettings::SetServedModel(tensorFold, {.Name = "inkling-2-mini",
                                                      .Efforts = {"max", "xhigh", "high", "medium", "low", "minimal"}});
@@ -1899,7 +1986,7 @@ TEST(AiAssistantPanelTests, AServerConnectionOffersTheEffortsItsServerLists)
     auto* effort = dynamic_cast<Slider*>(popover.FindById("AgentEffortSlider"_sid));
     UIElement* modelRow = popover.FindById("AgentModelRow"_sid);
     ASSERT_TRUE(effort && modelRow);
-    EXPECT_TRUE(modelRow->HasClass("hidden")) << "the server serves one model";
+    EXPECT_FALSE(modelRow->HasClass("hidden"));
     std::vector<std::string> labels;
     for (const AiAssistantSettings::Choice& choice : AiAssistantSettings::EffortChoices(tensorFold))
         labels.emplace_back(choice.Label);
@@ -1912,8 +1999,26 @@ TEST(AiAssistantPanelTests, AServerConnectionOffersTheEffortsItsServerLists)
     EXPECT_EQ(AiAssistantSettings::Effort(tensorFold), "xhigh");
     EXPECT_EQ(button.GetText(), "inkling-2-mini · Extra high");
 
-    AiAssistantSettings::SetServedModel(tensorFold, {.Name = "local-model", .Efforts = {"low", "none"}});
+    AiAssistantSettings::SetServedModel(tensorFold, {.Name = "local-model", .Efforts = {"low", "none"},
+        .Models = {{"local-model", {"low", "none"}}, {"second-model", {}}}});
+    popover.Update();
+    auto* models = dynamic_cast<Dropdown*>(popover.FindById("AgentModelDropdown"_sid));
+    ASSERT_NE(models, nullptr);
+    models->SetSelectedValue("second-model");
+    EXPECT_EQ(AiAssistantSettings::Model(tensorFold), "second-model");
+    EXPECT_EQ(button.GetText(), "second-model");
+    EXPECT_FALSE(effort->IsEnabled());
+    AiAssistantSettings::SetModel(tensorFold, "");
     EXPECT_EQ(AiAssistantSettings::Effort(tensorFold), "") << "an effort the new model does not list is not sent";
+
+    AiAssistantSettings::SetServedModel(tensorFold, {.Models = {{"first-model", {}}, {"other-model", {}}}});
+    popover.Update();
+    EXPECT_EQ(button.GetText(), "Choose model");
+    EXPECT_EQ(models->GetSelectedValue(), "") << "no listed model shows as chosen before the user chooses one";
+    models->SetSelectedValue("first-model");
+    EXPECT_EQ(AiAssistantSettings::Model(tensorFold), "first-model") << "the first listed model can be chosen";
+    EXPECT_EQ(button.GetText(), "first-model");
+    AiAssistantSettings::SetModel(tensorFold, "");
     AiAssistantSettings::SetServedModel(tensorFold, {});
 }
 
@@ -2236,6 +2341,34 @@ TEST(AiAssistantPanelTests, ReopeningTheProjectContinuesTheLastSessionWithoutSen
     reopened.SetProvider(providerId);
     EXPECT_FALSE(reopened.ContinuedSession());
     EXPECT_EQ(local.StoredSession(), kFakeCliSession) << "Resume last stays available after an explicit New session";
+}
+
+// Reopening a project with an interrupted request and a stored local session resumes
+// both: the session continues, and the request is sent again in it with its goal kept.
+TEST(AiAssistantPanelTests, ReopeningContinuesTheSessionAndResendsTheInterruptedRequestInIt)
+{
+    LocalClaudeSession local;
+    ScopedEnvironmentVariable mode("FAKE_AGENT_CLI_MODE", "args");
+    const std::string providerId(ClaudeSessionProvider::kId);
+    AiAssistantSettings::SetLastSession(providerId, local.ProjectRoot(), "stored-session");
+    ChatControls checkpoint;
+    checkpoint.AutoContinue = true;
+    checkpoint.GoalEnabled = true;
+    checkpoint.Objective = "Inspect the scene";
+    checkpoint.Prompt = "Inspect the scene";
+    checkpoint.Save(local.ProjectRoot(), providerId);
+
+    AgentConversationController controller = local.MakeController();
+    controller.SetProvider(providerId);
+    ASSERT_TRUE(controller.ContinuedSession());
+    EXPECT_EQ(controller.ContinuedSession()->Id, "stored-session");
+    EXPECT_TRUE(controller.Controls().GoalEnabled);
+    EXPECT_EQ(controller.Controls().Objective, "Inspect the scene");
+    ASSERT_TRUE(PumpUntil(controller, [&] { return !controller.IsBusy(); }));
+    const auto& messages = controller.GetConversation().Messages();
+    ASSERT_EQ(messages.size(), 2u);
+    EXPECT_EQ(messages[0].Text, "Inspect the scene");
+    EXPECT_NE(messages[1].Text.find("--resume stored-session "), std::string::npos) << messages[1].Text;
 }
 
 // The mode control's memory: a new conversation starts in the mode last chosen (Auto

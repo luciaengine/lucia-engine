@@ -292,9 +292,23 @@ OpenAiCompatibleProvider::ServedModel OpenAiCompatibleProvider::ReadServedModel(
     ServedModel served;
     if (m_ModelSource == ModelSource::Given)
         served.Name = m_Model;
-    else if (const std::vector<std::string> models = ListedModels(list); !models.empty())
-        served.Name = models.front();
-    served.Efforts = EntryEfforts(ListedEntry(list, served.Name));
+    if (list.is_object())
+    {
+        for (const auto& entry : list.at("data"))
+        {
+            if (!entry.is_object())
+                continue;
+            const auto id = JsonFields::String(entry, "id");
+            if (id.empty())
+                continue;
+            if (served.Name.empty() && m_ModelSource == ModelSource::FirstListed)
+                served.Name = id;
+            auto efforts = EntryEfforts(&entry);
+            if (id == served.Name)
+                served.Efforts = efforts;
+            served.Models.push_back({id, std::move(efforts)});
+        }
+    }
     return served;
 }
 
