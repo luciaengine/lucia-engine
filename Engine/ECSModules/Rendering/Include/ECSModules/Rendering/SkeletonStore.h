@@ -90,9 +90,13 @@ public:
 
     void EnsureSizes(uint32 skeletonId, uint32 boneCount);
 
-    // Call after a write to the SkinJointCount of a skeleton that live runtimes can use.
-    // The next GetLivePaletteBoneCount sums the runtimes again.
-    void JointCountsWritten();
+    // Call after a write to the fields of a skeleton. Sets a new write stamp for the skeleton, and the next
+    // GetLivePaletteBoneCount sums the runtimes again.
+    void SkeletonWritten(uint32 skeletonId);
+
+    // Differs after each write of the skeleton: SkeletonWritten and an EnsureSizes that changes the bone count set it.
+    // A cache of a value made from the skeleton keeps the stamp it read before it read the skeleton. 0 for no skeleton.
+    uint64 GetSkeletonWriteStamp(uint32 skeletonId) const;
 
     // --- Per-instance runtime allocation ---
     // Each model instance gets its own runtime so that multiple instances of
@@ -157,7 +161,7 @@ public:
 
     // Sum of the skin joint counts of the live runtimes: the most palette bones
     // one frame's producers can write into the atlas. Sums again only after a
-    // CreateRuntime, a freeing ReleaseRuntime or a JointCountsWritten; call from one thread.
+    // CreateRuntime, a freeing ReleaseRuntime or a SkeletonWritten; call from one thread.
     size_t GetLivePaletteBoneCount();
 
     // Age this frame's palette offsets into the previous-frame fields. Call
@@ -180,7 +184,12 @@ private:
     // size counters and deque pointer stability.
     std::mutex m_WriteMutex;
 
-    std::deque<SkeletonData> m_Skeletons;                  // index = id-1; deque for pointer stability
+    struct SkeletonEntry {
+        explicit SkeletonEntry(SkeletonData data) : Data(std::move(data)) {}
+        SkeletonData Data;
+        std::atomic<uint64> WriteStamp{1}; // incremented with release order after each write of Data
+    };
+    std::deque<SkeletonEntry> m_Skeletons;                 // index = id-1; deque for pointer stability
     std::atomic<size_t> m_SkeletonCount{0};               // published after emplace_back
 
     // Per-entity runtime state, decoupled from SkeletonData.
@@ -211,7 +220,7 @@ private:
     std::atomic<size_t> m_RuntimeCount{0};                // published after emplace_back
     std::vector<uint32> m_FreeRuntimeIds;                 // recycled runtimeIds available for reuse
     std::atomic<uint64> m_RuntimeCreateEpoch{0};          // see GetRuntimeCreateEpoch()
-    std::atomic<uint64> m_PaletteBonesEpoch{1};           // bumped by create, freeing release and JointCountsWritten
+    std::atomic<uint64> m_PaletteBonesEpoch{1};           // bumped by create, freeing release and SkeletonWritten
     uint64 m_SummedPaletteBonesEpoch = 0;                 // epoch of m_SummedPaletteBones
     size_t m_SummedPaletteBones = 0;
 };

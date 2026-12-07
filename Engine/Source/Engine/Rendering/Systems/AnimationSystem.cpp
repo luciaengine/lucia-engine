@@ -22,6 +22,7 @@
 #include "Animation/PoseToSkinMatrices.h"
 #include "Animation/Compression/AnimationClipData.h"
 #include "Animation/BoneEvaluationPlan.h"
+#include "Animation/Skeleton/ClipChannelBones.h"
 #include "Engine/Rendering/GPUAnimationDataStore.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SkinPaletteAtlas.h"
@@ -830,9 +831,10 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
     // The GPU clip upload bakes `channel.boneIndex` (the clip's source-
     // skeleton index) directly into the GPU clip data, so the GPU compute
     // shader can only correctly drive a skeleton whose bone indexing
-    // matches the clip's source. The CPU sample path (`SampleAnimationPose`)
-    // resolves channels by hashed bone name (`SkeletonData::ResolveBoneIndex`)
-    // and drops mismatches, so it works across rigs.
+    // matches the clip's source. The CPU sample path binds each channel to
+    // a bone by hashed name once a pair (`ClipChannelBonesTable`,
+    // `BindClipChannels`) and skips the channels that find none, so it
+    // works across rigs.
     //
     // Per-work-item routing: pick CPU when the skeleton's joint closure is
     // over the kernel's bone or level limit, or when the clip-skeleton pair
@@ -878,10 +880,14 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
             auto prev = clipStore.Get(item.PrevClipIndex);
             auto* runtime = skStore.GetRuntime(item.RuntimeId);
             if (!prev || !runtime || !item.CachedSkeleton) continue;
-            SampleAnimationPose(*item.CachedSkeleton, prev.get(), item.PrevTime,
-                                nullptr, nullptr, m_BlendFrom, plan.get());
-            SampleAnimationPose(*item.CachedSkeleton, clipPtr.get(), item.Time,
-                                nullptr, nullptr, m_Workspace, plan.get());
+            const auto prevData = prev->GetRuntimeData();
+            SampleAnimationPose(*item.CachedSkeleton, prevData.get(),
+                                m_ChannelBones.GetOrBind(item.SkeletonId, item.PrevClipIndex, *item.CachedSkeleton, prevData.get()).Bones,
+                                item.PrevTime, nullptr, nullptr, m_BlendFrom, plan.get());
+            const auto clipPtrData = clipPtr->GetRuntimeData();
+            SampleAnimationPose(*item.CachedSkeleton, clipPtrData.get(),
+                                m_ChannelBones.GetOrBind(item.SkeletonId, item.ClipIndex, *item.CachedSkeleton, clipPtrData.get()).Bones,
+                                item.Time, nullptr, nullptr, m_Workspace, plan.get());
             Animation::BlendLocalPoses(*item.CachedSkeleton, m_Workspace, m_BlendFrom, item.BlendAlpha, plan.get());
             ::GameEngine::Animation::BuildPoseToSkinMatrices(
                 *item.CachedSkeleton, nullptr, &runtime->CompactSkinMatrices, m_Workspace, plan.get());
@@ -939,8 +945,10 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
         auto* runtime = skStore.GetRuntime(item.RuntimeId);
         if (!runtime || !item.CachedSkeleton)
             continue;
-        SampleAnimationPose(*item.CachedSkeleton, clipPtr.get(), item.Time,
-                            nullptr, &runtime->CompactSkinMatrices, m_Workspace, plan.get());
+        const auto clipPtrData = clipPtr->GetRuntimeData();
+        SampleAnimationPose(*item.CachedSkeleton, clipPtrData.get(),
+                            m_ChannelBones.GetOrBind(item.SkeletonId, item.ClipIndex, *item.CachedSkeleton, clipPtrData.get()).Bones,
+                            item.Time, nullptr, &runtime->CompactSkinMatrices, m_Workspace, plan.get());
     }
 }
 
@@ -1071,15 +1079,21 @@ void SampleByRefsForTest(Components::AnimatorRef& animRef, uint32 skeletonId, fl
         auto prev = clipStore.Get(animRef.PrevClipIndex);
         if (prev)
         {
-            SampleAnimationPose(*skel, prev.get(), animRef.PrevTime, nullptr, nullptr, blendFrom);
-            SampleAnimationPose(*skel, clip.get(), animRef.Time, nullptr, nullptr, workspace);
+            const auto prevData = prev->GetRuntimeData();
+            SampleAnimationPose(*skel, prevData.get(), Animation::BindClipChannels(*skel, prevData.get()).Bones, animRef.PrevTime,
+                                nullptr, nullptr, blendFrom);
+            const auto clipData = clip->GetRuntimeData();
+            SampleAnimationPose(*skel, clipData.get(), Animation::BindClipChannels(*skel, clipData.get()).Bones, animRef.Time,
+                                nullptr, nullptr, workspace);
             Animation::BlendLocalPoses(*skel, workspace, blendFrom, animRef.BlendAlpha());
             ::GameEngine::Animation::BuildPoseToSkinMatrices(
                 *skel, nullptr, &runtime->CompactSkinMatrices, workspace);
             return;
         }
     }
-    SampleAnimationPose(*skel, clip.get(), animRef.Time, nullptr, &runtime->CompactSkinMatrices, workspace);
+    const auto clipData = clip->GetRuntimeData();
+    SampleAnimationPose(*skel, clipData.get(), Animation::BindClipChannels(*skel, clipData.get()).Bones, animRef.Time, nullptr,
+                        &runtime->CompactSkinMatrices, workspace);
 }
 
 } // namespace TestHooks
