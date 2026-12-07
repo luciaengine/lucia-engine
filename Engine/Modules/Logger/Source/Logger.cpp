@@ -860,6 +860,18 @@ bool Log::FlushForCrash(std::chrono::milliseconds timeout)
     return fut.wait_until(deadline) == std::future_status::ready;
 }
 
+void Log::FlushBeforeExitFromCrash() noexcept
+{
+    try
+    {
+        if (FlushForCrash(kCrashFlushTimeout))
+            return;
+    }
+    catch (...) {}
+    std::fprintf(stderr, "[CRASH] log flush did not complete within %lldms; the end of the log file may be missing\n",
+                 static_cast<long long>(kCrashFlushTimeout.count()));
+}
+
 const char* Log::GetCachedThreadId()
 {
     thread_local char buffer[16] = {};

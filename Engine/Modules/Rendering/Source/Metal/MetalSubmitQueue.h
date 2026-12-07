@@ -72,6 +72,7 @@ class MetalSubmitQueue
     void Flush();
 
   private:
+    void StartWorker(MetalDevice& device);
     void Run();
     // Holds the worker until every CPU-side wait of `submit` is signaled. False when the device
     // failed or the queue shuts down first.

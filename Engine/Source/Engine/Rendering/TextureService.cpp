@@ -295,22 +295,28 @@ void TextureService::CreateBindlessResources()
     }
 }
 
-static Rendering::TextureHandle CreateSolidTextureLayers1x1(
-    Rendering::IDevice* dev, const char* name, uint32_t layerCount, Rendering::TextureCreateFlags flags,
-    uint32_t pixel)
+static Rendering::TextureHandle AllocateDefaultTexture(Rendering::IDevice* dev, const char* name,
+    uint32_t width, uint32_t height, uint32_t layers, Rendering::TextureCreateFlags flags = {})
 {
     Rendering::TextureDesc td{};
-    td.width = 1;
-    td.height = 1;
+    td.width = width;
+    td.height = height;
     td.mipLevels = 1;
-    td.arrayLayers = layerCount;
+    td.arrayLayers = layers;
     td.format = static_cast<uint32_t>(Rendering::TextureFormat::RGBA8_UNORM);
     td.usage = static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource) |
                static_cast<uint32_t>(Rendering::TextureUsage::TransferDst);
     td.flags = flags;
     td.persistent = true;
     td.debugName = name;
-    const Rendering::TextureHandle texture = dev->CreateTexture(td);
+    return dev->CreateTexture(td);
+}
+
+static Rendering::TextureHandle CreateSolidTextureLayers1x1(
+    Rendering::IDevice* dev, const char* name, uint32_t layerCount, Rendering::TextureCreateFlags flags,
+    uint32_t pixel)
+{
+    const auto texture = AllocateDefaultTexture(dev, name, 1, 1, layerCount, flags);
     if (!texture.IsValid())
     {
         Logger::Log::Error("TextureService: could not create {}", name);
@@ -352,30 +358,13 @@ static Rendering::TextureHandle CreateSolidTextureLayers1x1(
 void TextureService::CreateDefaultTexturesAndLuts(Rendering::IDevice* dev)
 {
     {
-        auto createDefaultTexture = [&](const char* name, uint32_t width, uint32_t height,
-                                        Rendering::TextureCreateFlags flags = {}) -> Rendering::TextureHandle
-        {
-            Rendering::TextureDesc td{};
-            td.width = width;
-            td.height = height;
-            td.mipLevels = 1;
-            td.arrayLayers = 1;
-            td.format = static_cast<uint32_t>(Rendering::TextureFormat::RGBA8_UNORM);
-            td.usage = static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource)
-                     | static_cast<uint32_t>(Rendering::TextureUsage::TransferDst);
-            td.flags = flags;
-            td.persistent = true;
-            td.debugName = name;
-            return dev->CreateTexture(td);
-        };
-
-        m_DefaultWhiteTexture = createDefaultTexture("DefaultWhite1x1", 1, 1);
-        m_DefaultBlackTexture = createDefaultTexture("DefaultBlack1x1", 1, 1);
-        m_DefaultFlatNormalTexture = createDefaultTexture("DefaultFlatNormal1x1", 1, 1);
-        m_DefaultLensFlareTexture = createDefaultTexture("DefaultLensFlare64", 64, 64);
+        m_DefaultWhiteTexture = AllocateDefaultTexture(dev, "DefaultWhite1x1", 1, 1, 1);
+        m_DefaultBlackTexture = AllocateDefaultTexture(dev, "DefaultBlack1x1", 1, 1, 1);
+        m_DefaultFlatNormalTexture = AllocateDefaultTexture(dev, "DefaultFlatNormal1x1", 1, 1, 1);
+        m_DefaultLensFlareTexture = AllocateDefaultTexture(dev, "DefaultLensFlare64", 64, 64, 1);
         // ForceArrayView: the one layer is sampled through a 2D-array view.
         m_DefaultWhiteArrayTexture =
-            createDefaultTexture("DefaultWhite1x1Array", 1, 1, Rendering::TextureCreateFlags::ForceArrayView);
+            AllocateDefaultTexture(dev, "DefaultWhite1x1Array", 1, 1, 1, Rendering::TextureCreateFlags::ForceArrayView);
         constexpr uint32_t kCubeFaces = 6;
         constexpr uint32_t kTransparentArrayLayers = 2;
         constexpr uint32_t kOpaqueBlack = 0xFF000000u;
@@ -645,17 +634,9 @@ void TextureService::Shutdown()
 
     if (m_Device)
     {
-        if (m_DefaultWhiteTexture.IsValid())
-            m_Device->DestroyTexture(m_DefaultWhiteTexture);
-        if (m_DefaultBlackTexture.IsValid())
-            m_Device->DestroyTexture(m_DefaultBlackTexture);
-        if (m_DefaultFlatNormalTexture.IsValid())
-            m_Device->DestroyTexture(m_DefaultFlatNormalTexture);
-        if (m_DefaultLensFlareTexture.IsValid())
-            m_Device->DestroyTexture(m_DefaultLensFlareTexture);
-        if (m_DefaultWhiteArrayTexture.IsValid())
-            m_Device->DestroyTexture(m_DefaultWhiteArrayTexture);
-        for (const Rendering::TextureHandle texture : {m_DefaultTransparentArrayTexture, m_DefaultBlackCubeTexture})
+        for (const auto texture : {m_DefaultWhiteTexture, m_DefaultBlackTexture, m_DefaultFlatNormalTexture,
+                                   m_DefaultLensFlareTexture, m_DefaultWhiteArrayTexture,
+                                   m_DefaultTransparentArrayTexture, m_DefaultBlackCubeTexture})
         {
             if (texture.IsValid())
                 m_Device->DestroyTexture(texture);

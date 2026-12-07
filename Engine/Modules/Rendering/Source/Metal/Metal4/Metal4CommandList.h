@@ -1,11 +1,13 @@
 #pragma once
 
+#include <span>
+
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/QueryPool.h"
 #include "Rendering/Geometry/VertexLayoutBuilder.h"
 
-#include "../MetalCommandEncoding.h"
+#include "../MetalCommand/MetalCommandEncoding.h"
 #include "../MetalIndirectCount/MetalIndirectCountEncoder.h"
 #include "../MetalQueryPool.h"
 #include "../MetalEncoderTimestamps.h"
@@ -163,7 +165,7 @@ class Metal4CommandList : public CommandList
     // encoder after it.
     void EndEncoderTimestamps();
     void LabelEncoder(MTL4::CommandEncoder* encoder) const;
-    void ClearColorImageSubresourceByCopy(const MetalTexture& texture, uint32_t mip, uint32_t layer, const float rgba[4]);
+    void ClearColorImageSubresourceByCopy(const MetalTexture& texture, uint32_t mip, uint32_t layer, std::span<const float, 4> rgba);
     // Keeps `allocation` resident and alive until the recording completes.
     void KeepUntilComplete(MTL::Buffer* allocation);
 

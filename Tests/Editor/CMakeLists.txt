@@ -658,8 +658,8 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Startup/EditorCommandLine.cpp
 	# Sole owner of the project settings "physics" block; stateless free
 	# functions over SettingsStore, same compile-the-source pattern.
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/PhysicsProjectSettings.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/PhysicsSettingsPage.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/Physics/PhysicsProjectSettings.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/Physics/PhysicsSettingsPage.cpp
 	# Session-provenance derivation for EditorSessionDescriptorTests — same
 	# stateless free-function pattern; it takes the exe directory as a parameter
 	# so tests can point it at synthetic trees.
@@ -1977,6 +1977,9 @@ set_target_properties(SceneViewportTests PROPERTIES
 ge_set_output_tests(SceneViewportTests)
 ge_stage_runtime_dependencies(SceneViewportTests)
 ge_stage_test_asset(SceneViewportTests
+    "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/SceneViewport/CollaborationCursor.uxml"
+    "Assets/UI/controls/SceneViewport/CollaborationCursor.uxml")
+ge_stage_test_asset(SceneViewportTests
 	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/SceneViewport/SceneViewport.uxml"
 	"Assets/UI/controls/SceneViewport/SceneViewport.uxml")
 add_test(NAME SceneViewportTests
@@ -2644,6 +2647,19 @@ if(TARGET EditorTests)
 	        "Assets/UI/controls/ScriptPackagesList/${_layout}.uxml")
 	endforeach()
 
+	foreach(_layout IN ITEMS
+	    controls/ComponentTagSettings/ComponentTagSettings
+	    controls/ComponentTagSettings/ComponentTagRow
+	    controls/HierarchyTags/HierarchyTags
+	    inspectors/EntityHeader/EntityTagPill
+	    controls/SceneViewport/CollaborationCursor
+	    panels/WebPanelTab
+	)
+	    ge_stage_test_asset(EditorTests
+	        "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/${_layout}.uxml"
+	        "Assets/UI/${_layout}.uxml")
+	endforeach()
+
 	# LoadControlLayoutTests reads the settings group break layout from the same root.
 	ge_stage_test_asset(EditorTests
 	    "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/SettingsSectionBreak/SettingsSectionBreak.uxml"
@@ -2927,7 +2943,7 @@ add_test(NAME AtlasRegionThumbnailTests COMMAND $<TARGET_FILE:AtlasRegionThumbna
 
 add_executable(RenderSortingEditorTests
     RenderSortingEditorTests.cpp
-    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/ComponentTagRename.cpp
+    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/ComponentTag/ComponentTagRename.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/Controls/CollapsibleInfoCard.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Rendering/Sorting/RenderSortingDiagnostic.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Rendering/Sorting/RenderSortingFields.cpp
@@ -2953,6 +2969,9 @@ set_target_properties(RenderSortingEditorTests PROPERTIES
 )
 ge_set_output_tests(RenderSortingEditorTests)
 ge_stage_runtime_dependencies(RenderSortingEditorTests)
+ge_stage_test_asset(RenderSortingEditorTests
+    "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/HierarchyTags/HierarchyTags.uxml"
+    "Assets/UI/controls/HierarchyTags/HierarchyTags.uxml")
 add_test(NAME RenderSortingEditorTests
     COMMAND "${CMAKE_COMMAND}"
         -DTEST_EXE=$<TARGET_FILE:RenderSortingEditorTests>

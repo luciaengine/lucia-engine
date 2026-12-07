@@ -2,7 +2,7 @@
 
 #include "Metal4/Metal4CommandList.h"
 #include "Metal4/Metal4Context.h"
-#include "MetalCommandList.h"
+#include "MetalCommand/MetalCommandList.h"
 
 #include "Logger/Logger.h"
 

@@ -14,6 +14,7 @@ class ConfirmActionModal final : public UIElement
 {
 public:
     ConfirmActionModal();
+    static ConfirmActionModal* FindOrCreate(UIElement& root, const char* id);
 
     void Show(const std::string& title, const std::string& message,
               const std::string& confirmLabel = "Continue");

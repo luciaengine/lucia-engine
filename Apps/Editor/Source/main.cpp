@@ -209,19 +209,6 @@ namespace {
     }
 #endif
 
-    // A crash handler must not block. Log::Flush waits for the drain thread, which cannot answer
-    // while a thread that faulted inside a sink holds the sink mutex. So the wait is bounded, and
-    // the process dies either way.
-    void FlushLogsBeforeDying() noexcept
-    {
-        if (!Logger::Log::FlushForCrash(Logger::Log::kCrashFlushTimeout))
-        {
-            std::fprintf(stderr,
-                         "[CRASH] log flush did not complete within %llims; "
-                         "the end of the log file may be missing\n",
-                         static_cast<long long>(Logger::Log::kCrashFlushTimeout.count()));
-        }
-    }
 
     void TerminateHandler() noexcept {
         // No symbolized backtraces from here on: dyld may be mid-teardown and
@@ -254,7 +241,7 @@ namespace {
         // can come back empty-handed; the dump and the stderr mirror are already
         // on disk by then.
         std::fflush(stderr);
-        FlushLogsBeforeDying();
+        Logger::Log::FlushBeforeExitFromCrash();
         std::abort();
     }
 
@@ -283,7 +270,7 @@ namespace {
         }
         WriteEditorCrashDump("seh", info);
         std::fflush(stderr);
-        FlushLogsBeforeDying();
+        Logger::Log::FlushBeforeExitFromCrash();
         // Swallowing the exception keeps the quiet-exit behavior (no WER UI),
         // which is safe now that the dump + backtrace above exist in all configs.
         return EXCEPTION_EXECUTE_HANDLER;
@@ -335,7 +322,7 @@ namespace {
             }
 #endif
             std::fflush(stderr);
-            FlushLogsBeforeDying();
+            Logger::Log::FlushBeforeExitFromCrash();
         }
 
         // Restore default handler and re-raise so the process terminates
@@ -725,7 +712,7 @@ static int EditorMainImpl(int argc, char** argv) {
         WriteEditorCrashDump("unhandled-cpp-exception", nullptr);
 #endif
         std::fflush(stderr);
-        FlushLogsBeforeDying();
+        Logger::Log::FlushBeforeExitFromCrash();
         // ~EditorApplication destroys the job system the watchdog reads.
         GameEngine::Editor::MainThreadHangWatchdog::Stop();
         return -2;
@@ -736,7 +723,7 @@ static int EditorMainImpl(int argc, char** argv) {
         WriteEditorCrashDump("unhandled-unknown-exception", nullptr);
 #endif
         std::fflush(stderr);
-        FlushLogsBeforeDying();
+        Logger::Log::FlushBeforeExitFromCrash();
         GameEngine::Editor::MainThreadHangWatchdog::Stop();
         return -3;
     }

@@ -46,14 +46,15 @@ bool Rewrite(std::string_view input, std::string_view from, std::string_view to,
 {
     bool entity = false;
     bool prefab = false;
-    while (!input.empty())
+    for (const auto line : Split(input, '\n'))
     {
-        const auto end = input.find('\n');
-        const auto line = input.substr(0, end);
+        if (line.data() != input.data())
+            output.push_back('\n');
         const auto trimmed = TrimWhitespaceView(line);
         if (trimmed.starts_with('[') && trimmed.ends_with(']'))
         {
-            const auto section = trimmed.substr(1, trimmed.find_first_of(" \t]") - 1);
+            const size_t sectionEnd = trimmed.find_first_of(" \t]");
+            const auto section = trimmed.substr(1, sectionEnd - 1);
             entity = section == "entity";
             prefab = section == "prefab";
         }
@@ -91,10 +92,7 @@ bool Rewrite(std::string_view input, std::string_view from, std::string_view to,
         }
         if (!changed)
             output.append(line);
-        if (end == input.npos)
-            break;
-        output.push_back('\n');
-        input.remove_prefix(end + 1);
+
     }
     return true;
 }

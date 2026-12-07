@@ -1,4 +1,5 @@
 #include "Inspectors/PostProcessEffects/RainSettingsEffectInspector.h"
+#include "Mathematics/Interpolation.h"
 #include "InspectorRegistry.h"
 #include "Components/Rendering/PostProcessEffects/RainSettingsEffect.h"
 #include "Editor/Entities/EditorECSHelpers.h"
@@ -23,7 +24,7 @@ void RegisterRainSettingsEffectInspector()
         auto* undo = ctx.Undo;
         AddComponentFloatRowWithDrag<Rain>(ctx.Parent, "Lens Rain", rain->LensRainIntensity, w, e, n, undo,
             "Change Lens Rain",
-            [](Rain& u, float v) { u.LensRainIntensity = std::clamp(v, 0.0f, 1.0f); },
+            [](Rain& u, float v) { u.LensRainIntensity = Math::Clamp01(v); },
             0.0f, "Coverage of rain droplets on the camera lens.", {}, 0.0f, 1.0f);
         AddComponentFloatRowWithDrag<Rain>(ctx.Parent, "Water Drop Size", rain->WaterDropSize, w, e, n, undo,
             "Change Water Drop Size",
