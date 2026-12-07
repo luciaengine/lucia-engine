@@ -367,13 +367,30 @@ test('page meshes and materials: the data and handles are checked first, then th
     assert.equal(abi.ge_mesh_create(floats, floats, 0, 0, 0, 3, 0, 0), 0);
     assert.match(lastError(), /^ge_mesh_create needs the renderer that ge_create brings up/);
 
-    const params = core._malloc(64);
-    const block = new DataView(core.HEAPU8.buffer, params, 64);
-    for (let i = 0; i < 64; i += 4) block.setUint32(i, 0, true);
+    const kMaterialParamsBytes = 160;
+    const params = core._malloc(kMaterialParamsBytes);
+    const block = new DataView(core.HEAPU8.buffer, params, kMaterialParamsBytes);
+    for (let i = 0; i < kMaterialParamsBytes; i += 4) block.setUint32(i, 0, true);
+    block.setUint32(40, 4, true);
+    assert.equal(abi.ge_material_create(params), 0);
+    assert.match(lastError(), /^ge_material_create: shading 4 is not 0 \(standard\), 1 \(unlit\), 2 \(layered\) or 3 \(transmissive\)\./);
+    block.setUint32(40, 0, true);
     block.setUint32(44, 5, true);
     assert.equal(abi.ge_material_create(params), 0);
     assert.match(lastError(), /^ge_material_create: alpha mode 5 is not 0 \(opaque\), 1 \(mask\) or 2 \(blend\)\./);
-    block.setUint32(44, 0, true);
+    block.setUint32(44, 2, true);
+    block.setUint8(65, 15);
+    assert.equal(abi.ge_material_create(params), 0);
+    assert.match(lastError(), /^ge_material_create: blend factor 15 is not a MaterialBlendFactor \(0 to 14\)\./);
+    block.setUint8(65, 0);
+    block.setUint8(69, 5);
+    assert.equal(abi.ge_material_create(params), 0);
+    assert.match(lastError(), /^ge_material_create: blend operation 5 is not a MaterialBlendOp \(0 to 4\)\./);
+    block.setUint8(69, 0);
+    block.setFloat32(156, NaN, true);
+    assert.equal(abi.ge_material_create(params), 0);
+    assert.match(lastError(), /^ge_material_create: a value is not finite\./);
+    block.setFloat32(156, 0, true);
     assert.equal(abi.ge_material_create(params), 0);
     assert.match(lastError(), /^ge_material_create needs the renderer that ge_create brings up/);
 

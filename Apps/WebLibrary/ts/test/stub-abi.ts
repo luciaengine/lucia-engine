@@ -72,7 +72,10 @@ export interface StubMesh {
 
 export interface StubMaterial {
     baseColor: number[]; emissive: number[]; metallic: number; roughness: number; alphaCutoff: number;
-    shading: number; alphaMode: number; doubleSided: number; vertexColors: number;
+    shading: number; alphaMode: number; doubleSided: number; vertexColors: number; depthWrite: number; depthTest: number;
+    blend: number[];
+    /** The 22 floats after the blend block: ior, specular, coat, sheen, iridescence, anisotropy, transmission. */
+    physical: number[];
 }
 
 export interface StubTexture {
@@ -372,10 +375,12 @@ export class StubAbi implements Abi {
 
     private materialParams(params: Ptr): StubMaterial {
         const f = new Float32Array(this.m_Buffer, params, 10);
-        const u = new Uint32Array(this.m_Buffer, params + 40, 4);
+        const u = new Uint32Array(this.m_Buffer, params + 40, 6);
         return {
             baseColor: Array.from(f.subarray(0, 4)), emissive: Array.from(f.subarray(4, 7)), metallic: f[7], roughness: f[8],
-            alphaCutoff: f[9], shading: u[0], alphaMode: u[1], doubleSided: u[2], vertexColors: u[3],
+            alphaCutoff: f[9], shading: u[0], alphaMode: u[1], doubleSided: u[2], vertexColors: u[3], depthWrite: u[4],
+            depthTest: u[5], blend: Array.from(new Uint8Array(this.m_Buffer, params + 64, 6)),
+            physical: Array.from(new Float32Array(this.m_Buffer, params + 72, 22)),
         };
     }
 
