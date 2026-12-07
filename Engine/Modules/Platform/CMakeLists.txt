@@ -28,6 +28,9 @@ list(APPEND PLATFORM_SOURCES Source/ContextMenu/ContextMenuBuilder.cpp)
 # The request-header rule both HttpClient backends apply.
 list(APPEND PLATFORM_SOURCES Source/HttpHeaderRules.cpp)
 
+# Frames a text/event-stream response body into events: pure string work, every platform.
+list(APPEND PLATFORM_SOURCES Source/SseParser.cpp)
+
 # A child process's environment, built from this process's: every platform.
 list(APPEND PLATFORM_SOURCES Source/Process.cpp)
 
@@ -466,6 +469,7 @@ if(BUILD_TESTING)
     # Drives HttpClient against a loopback listener the test itself runs.
     add_executable(PlatformHttpClientTests
         Tests/HttpClientTests.cpp
+        Tests/SseParserTests.cpp
     )
 
     target_link_libraries(PlatformHttpClientTests
