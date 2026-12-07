@@ -48,7 +48,9 @@ RenderPipelineNodeResourceFields FullscreenShaderResourceFields()
     return {.RefKeys = {"output"},
             .RefMapKeys = {"inputs", "buffers"},
             .InputKey = "passthroughInput",
-            .PublishKeys = {{"output", Names::View::Resolve}}};
+            .PublishKeys = {{"output", Names::View::Resolve}},
+            .WriteAccessKeys = {{.RefMapKey = "inputs", .AccessMapKeys = {"inputUsages"}},
+                                {.RefMapKey = "buffers", .AccessMapKeys = {"bufferUsages"}}}};
 }
 
 // An empty "buffer" ref still publishes ShadowData at runtime, so the default
@@ -63,13 +65,18 @@ RenderPipelineNodeResourceFields ShadowMapResourceFields()
 
 void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
 {
+    // The world pass draws into the reflection G-buffer slices and publishes the DDGI resolves,
+    // declared by the graph or not.
     (void)registry.Register(
         "WorldRender",
         []() -> std::unique_ptr<IRenderPipelineNode>
         { return std::make_unique<WorldRenderNode>(); },
         /*perView*/ true,
         RenderPipelineNodeResourceFields{
-            .StaticPublishNames = {Names::View::EffectiveColor},
+            .StaticPublishNames = {Names::View::EffectiveColor, Names::View::NormalRoughness,
+                                   Names::View::SSRSpecularWeight, Names::View::SSRSpecularRadiance,
+                                   Names::View::DDGIResolveLobes, Names::View::DDGIResolveIrradiance,
+                                   Names::View::DDGIResolveGatherNormal},
             .ReadsViewResources = {RenderPipelineViewResource::ViewParameters,
                                    RenderPipelineViewResource::PrepassDepth,
                                    RenderPipelineViewResource::Shadows}});
@@ -100,6 +107,7 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         RenderPipelineNodeResourceFields{
             .RefKeys = {{"output", RenderGraph::RGResourceKind::Texture}},
             .PublishKeys = {{"output", Names::View::DepthResolved}},
+            .StaticPublishNames = {Names::View::OccluderDepthResolved},
             .ReadsViewResources = {RenderPipelineViewResource::PrepassDepth}});
 
     (void)registry.Register(
@@ -181,7 +189,8 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         []() -> std::unique_ptr<IRenderPipelineNode>
         { return std::make_unique<LightUploadNode>(); },
         /*perView*/ true,
-        RenderPipelineNodeResourceFields{.RefKeys = {"buffer"}, .PublishKeys = {{"buffer", Names::Res::LightBuffer}}});
+        RenderPipelineNodeResourceFields{.RefKeys = {"buffer", "forwardBuffer"},
+                                         .PublishKeys = {{"buffer", Names::Res::LightBuffer}, {"forwardBuffer", ""}}});
 
     (void)registry.Register(
         "ViewParamsUpload",
@@ -249,7 +258,10 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"targetTexture", "targetBuffer"},
          .RefMapKeys = {"inputs", "buffers"},
-         .PublishKeys = {{"targetTexture", ""}, {"targetBuffer", ""}}});
+         .PublishKeys = {{"targetTexture", ""}, {"targetBuffer", ""}},
+         .WriteAccessKeys = {{.RefMapKey = "buffers", .AccessMapKeys = {"bufferUsages"}, .ReadWriteWrites = true},
+                             {.RefMapKey = "buffers", .AccessMapKeys = {"uniformWrites"}},
+                             {.RefMapKey = "inputs", .AccessMapKeys = {"inputUsages", "textureUsages"}}}});
 
     (void)registry.Register(
         "SkyRender",

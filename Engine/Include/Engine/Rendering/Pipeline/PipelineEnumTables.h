@@ -91,6 +91,18 @@ const EnumStringTable<::GameEngine::Rendering::BufferUsage>& BufferUsageTable();
 const EnumStringTable<::GameEngine::Rendering::BufferMemoryUsage>& BufferMemoryUsageTable();
 const EnumStringTable<BlendMode>& BlendModeTable();
 
+// How a pass touches a bound resource, from its "inputUsages" or "bufferUsages" entry.
+enum class PipelineBindingAccess : uint8_t
+{
+    Read,
+    Write,
+    ReadWrite
+};
+
+// "StorageWrite" and "UAV" write, "StorageReadWrite" reads and writes, any other usage reads; the
+// match ignores case. The compiler and the shader nodes read a usage only through this function.
+PipelineBindingAccess ParsePipelineBindingAccess(std::string_view usage);
+
 // Runtime lenient-default diagnostic: the validating compiler front-stops
 // invalid enum strings, so this only fires for in-code/direct blueprints that
 // bypass Compile. Warn-once per (category,value) keeps the per-frame
