@@ -1,0 +1,63 @@
+---
+title: Tripo Studio
+description: Sign the editor in to Tripo Studio so that the AI Assistant can make 3D models from text or images and put them in the project.
+---
+
+[Tripo Studio](https://studio.tripo3d.ai) makes 3D models from a text prompt or an image. The **Tripo Studio** package connects the editor to your Tripo Studio account. The [AI Assistant](ai-assistant.mdx) then uses Tripo's tools through the editor: it starts a generation, reads its progress, and imports the finished model into the project.
+
+Generation uses the credits of your Tripo Studio account.
+
+## Sign in
+
+:::steps
+
+1. Open **Settings > Tripo Studio** (under User Settings).
+2. Click **Sign in**. The editor opens Tripo's sign-in page in your browser.
+3. Sign in to Tripo and allow access for **Lucia Editor**. The browser shows "Signed in to Tripo Studio", and the page in the editor reads **Signed in**.
+
+:::
+
+**Cancel** stops a sign-in that waits for the browser. The editor waits 5 minutes at most.
+
+The editor keeps the sign-in in the system's credential store (Credential Manager on Windows, the keychain on macOS, the Secret Service on Linux), never in a file or in the project. The next editor start signs in again from it. When the credential store cannot keep the sign-in, the page says that the sign-in lasts until the editor closes.
+
+**Sign out** ends the sign-in at Tripo and deletes it from this computer. When Tripo ends the sign-in itself, the page reads "Tripo ended the sign-in" and shows **Sign in** again.
+
+## Make a model with the AI Assistant
+
+Ask the assistant for a model, for example "Make a low-poly wooden chair with Tripo and put it in the project." The assistant uses these editor tools:
+
+| Tool | What it does | Mode that runs it without asking |
+|---|---|---|
+| `tripo_list_tools` | Lists Tripo's tools and their arguments. | Every mode |
+| `tripo_query_tool` | Calls a Tripo tool that only reads: a task's progress, a model, your credit balance. | Every mode |
+| `tripo_run_tool` | Calls any Tripo tool: generate, texture, rig, export. These tools can spend credits. | **Edit freely** |
+| `tripo_import_model` | Downloads a finished model into the project. | **Edit freely** |
+
+In **Auto** and **Ask before every edit**, a `tripo_run_tool` or `tripo_import_model` call waits on its row for **Allow** or **Deny**, so no credits are spent without your answer. **Read only** refuses them. See [Acting in the editor](ai-assistant.mdx#acting-in-the-editor) for the modes.
+
+Generation runs at Tripo and takes from seconds to minutes. The assistant reads the task until it finishes, then imports the model.
+
+## Imported models
+
+`tripo_import_model` writes the model to the `Tripo` folder of the project's assets, for example `Assets/Tripo/Wooden Chair.glb`. A file that exists already is kept: the new file gets a number, as in `Wooden Chair (1).glb`. The editor imports the file as any model you add to the project.
+
+- Formats: glTF binary (`.glb`), FBX (`.fbx`) and OBJ (`.obj`). Tripo makes `.glb` by default. For another format, the assistant asks Tripo for an export first.
+- The editor checks that the file is the format its name says before it writes it.
+- The download link from Tripo stays in the editor. The assistant gets the path of the new file, not the link.
+
+## What leaves your computer
+
+- The editor sends your prompts, images and the assistant's tool calls to Tripo, with the sign-in.
+- Tripo's answers to the tools, other than the download link of an import, go to the AI Assistant's provider as part of the conversation.
+
+## When something fails
+
+| Message | Fix |
+|---|---|
+| The editor is not signed in to Tripo Studio | Sign in under **Settings > Tripo Studio**. |
+| The sign-in timed out | The browser did not come back within 5 minutes. Click **Sign in** again. |
+| Tripo's answer did not match this sign-in | The browser returned from another sign-in. Click **Sign in** again. |
+| Tripo gave no download link for this model | The model is still generating. Wait until its task is finished. |
+| The downloaded file is not a .glb model | Ask the assistant to export the model as glb and import the export. |
+| The model download failed with HTTP 403 | The download link expired. Import the model again: the editor gets a new link. |

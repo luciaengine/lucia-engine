@@ -464,3 +464,22 @@ set_property(TARGET AiAssistantPanelTests APPEND PROPERTY LINK_DEPENDS
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/AgentConversationRow.uxml
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/AgentModelPopover.uxml)
 add_test(NAME AiAssistantPanelTests COMMAND AiAssistantPanelTests)
+
+# The Tripo Studio package's connection, compiled from the package tree: OAuth sign-in with a
+# browser stand-in, the MCP session, token renewal, the tool requests and the import's checks,
+# against a fake Tripo on PlatformTestSupport's loopback server. No network or editor process.
+add_executable(TripoStudioTests
+    ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Tests/TripoStudioTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor/Connection/McpHttpSession.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor/Connection/TripoConnection.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor/Connection/TripoOAuth.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor/Import/TripoModelImport.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor/TripoToolRequests.cpp)
+target_include_directories(TripoStudioTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor)
+target_link_libraries(TripoStudioTests PRIVATE
+    Engine EditorSDK PlatformTestSupport nlohmann_json::nlohmann_json GTest::gtest_main)
+target_compile_features(TripoStudioTests PRIVATE cxx_std_20)
+ge_set_output_tests(TripoStudioTests)
+ge_stage_runtime_dependencies(TripoStudioTests)
+add_test(NAME TripoStudioTests COMMAND TripoStudioTests)

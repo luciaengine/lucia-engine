@@ -23,6 +23,8 @@ Model ──MCP── mcp/src/tools/tripo.ts ──IPC── TripoStudioPlugin �
 | `Platform::LoopbackRedirectListener` | Platform | Receives the authorization-code redirect on `127.0.0.1` (RFC 8252 §7.3). |
 | glTF `EXT_meshopt_compression` | Engine glTF importer | Tripo GLB exports can use it. |
 | Deferred plugin commands | `EditorPluginRegistry`, `EditorDebugServer` | A package method that waits on the network answers later, without blocking the main thread. |
+| `Platform::SseParser` | Platform | Reads an MCP answer sent as an event stream. Shared with the AI Assistant's providers. |
+| `DebugServer/DebugServerReply.h` | EditorSDK | Lets a package refuse a request in the debug server's format. |
 | `Packages/tripo-studio` | The package | OAuth sign-in, the MCP client, the settings page and the debug methods. |
 | `mcp/src/tools/tripo.ts`, `AssistantTools` | MCP server, assistant | The tools the model calls, and their classes. |
 
@@ -38,12 +40,16 @@ Sign-out revokes the refresh token and deletes the saved entry.
 
 ## Tools
 
-| Tool | Debug method | Class | Does |
-|---|---|---|---|
-| `tripo_tools` | `tripo_list_tools` | Read | Lists Tripo's tools with their input schemas, and the server's instructions. |
-| `tripo_query` | `tripo_query_tool` | Read | Runs one Tripo tool that Tripo marks read-only (`readOnlyHint`). Refuses other tools by name. |
-| `tripo_run` | `tripo_run_tool` | Gated | Runs any Tripo tool. It can spend credits, so Auto mode asks first. |
-| `tripo_import_model` | `tripo_import_model` | Gated | Reads a model asset, downloads its file into `Assets/Tripo/`, and returns the project path. The signed URL never reaches the model. |
+Each tool has the name of its debug method, as the lightmap package's tools do.
+
+| Tool | Class | Does |
+|---|---|---|
+| `tripo_list_tools` | Read | Lists Tripo's tools with their input schemas, and the server's instructions. |
+| `tripo_query_tool` | Read | Runs one Tripo tool that Tripo marks read-only (`readOnlyHint`). Refuses other tools by name. |
+| `tripo_run_tool` | Gated | Runs any Tripo tool. It can spend credits, so Auto mode asks first. |
+| `tripo_import_model` | Gated | Reads a model asset or an export, downloads its file into `Assets/Tripo/`, and returns the project path. The signed URL never reaches the model. Gated, because the package writes the file itself and the write is not an undo step. |
+
+The methods run on the connection's blocking job channel and answer through the deferred plugin poll. `proxyTool` takes a per-tool time limit: 150 s for a Tripo call (the editor's own limit is 120 s), 11 minutes for an import (the download limit is 10 minutes).
 
 The Tripo tool list is dynamic. The editor's tool table stays fixed, so a new Tripo tool needs no editor change.
 
@@ -54,4 +60,4 @@ The Tripo tool list is dynamic. The editor's tool table stays fixed, so a new Tr
 
 ## Verification
 
-Unit tests cover PKCE, the redirect listener, the OAuth and MCP exchanges against recorded answers, the deferred plugin command and the gate classes. The live check needs the owner's Tripo sign-in and spends credits: one text-to-model generation, imported and placed in a scene.
+Unit tests cover PKCE, the redirect listener, the deferred plugin command and, in `TripoStudioTests`, sign-in, token renewal, session reopening, sign-out and the tool requests against a fake Tripo on a loopback server. `Tests/Mcp/mcp-assistant-check.mjs` checks that the gate table and the MCP tools agree. The live check needs the owner's Tripo sign-in and spends credits: one text-to-model generation, imported and placed in a scene.

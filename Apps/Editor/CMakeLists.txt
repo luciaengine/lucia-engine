@@ -1947,6 +1947,12 @@ ge_add_engine_package_module(GePkgModule_AiAssistantEditor
 	SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor
 	KIND editor
 	PREBUILT_SUBDIR Binaries/Editor)
+ge_add_engine_package_module(GePkgModule_TripoStudioEditor
+	PACKAGE tripo-studio
+	MODULE_NAME TripoStudio.Editor
+	SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor
+	KIND editor
+	PREBUILT_SUBDIR Binaries/Editor)
 if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     target_sources(EditorSDK PRIVATE
         Source/MediaWorkspaces/MediaWorkspacePanel.cpp
