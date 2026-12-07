@@ -28,7 +28,7 @@
 #include "Types/StringId.h"
 
 #include "../Modules/Rendering/Tests/ScopedEnvVar.h"
-#include "ScopedCompatShaderProfile.h"
+#include "ScopedShaderProfile.h"
 #include "ScopedInterpolationFunctions.h"
 #include "StagedTestPaths.h"
 
@@ -301,7 +301,7 @@ TEST_F(ParallaxShadingComposition, TheCompatArmComposesBothLightingPaths)
 {
     // The compat arm's march takes no self-shadow steps (the host tests pin that the function
     // returns 1 there); what this pins is that both lighting paths still compose with the field.
-    TestSupport::ScopedCompatShaderProfile compat(true);
+    TestSupport::ScopedShaderProfile compat(TestSupport::ShaderProfile::Compat);
     ExpectEveryShadingKeyShadowsThePrimaryLight(kClusteredColour);
     ExpectEveryShadingKeyShadowsThePrimaryLight(kSingleLightColour);
 }
@@ -315,7 +315,7 @@ TEST_F(ParallaxShadingComposition, TheFootprintIsTakenAtThePixelCentreWhereSurfa
     // and the position at the pixel centre. Cutouts and the compat arm interpolate at the pixel
     // centre already and take no second interpolation, and nothing reaches a material that does
     // not march.
-    TestSupport::ScopedCompatShaderProfile fullProfile(false);
+    TestSupport::ScopedShaderProfile fullProfile(TestSupport::ShaderProfile::Full);
     TestSupport::ScopedInterpolationFunctions available(true);
     const MaterialDocument relief = StandardDocument(true);
     const VertexAttributeFlags mesh = VertexAttributeFlags::StandardMesh;
@@ -328,7 +328,7 @@ TEST_F(ParallaxShadingComposition, TheFootprintIsTakenAtThePixelCentreWhereSurfa
     EXPECT_EQ(CountGlslStd450Instructions(Fragment(StandardDocument(false), kClusteredColour, mesh),
                                           kGlslStd450InterpolateAtOffset),
               0u);
-    TestSupport::ScopedCompatShaderProfile compat(true);
+    TestSupport::ScopedShaderProfile compat(TestSupport::ShaderProfile::Compat);
     EXPECT_EQ(CountGlslStd450Instructions(Fragment(relief, kClusteredColour, mesh), kGlslStd450InterpolateAtOffset), 0u);
 }
 
@@ -584,7 +584,7 @@ TEST_F(ParallaxShadingComposition, TheStepsViewKeywordChangesNothingThatDoesNotM
 
 TEST_F(ParallaxShadingComposition, TheStepsViewComposesOnTheCompatArm)
 {
-    TestSupport::ScopedCompatShaderProfile compat(true);
+    TestSupport::ScopedShaderProfile compat(TestSupport::ShaderProfile::Compat);
     const MaterialDocument doc = StandardDocument(true);
     EXPECT_TRUE(Names(Fragment(doc, kClusteredColour | MaterialKeyword::ParallaxStepsView,
                                VertexAttributeFlags::StandardMesh),
