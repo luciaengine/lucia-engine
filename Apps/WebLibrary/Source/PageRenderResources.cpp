@@ -24,12 +24,12 @@ namespace
 {
 
 constexpr uint32_t kAlphaModeCount = 3;
-constexpr StringId kBaseColorName = HashkBaseColorName;
-constexpr StringId kAlphaCutoffName = HashkAlphaCutoffName;
-constexpr StringId kMetallicName = HashkMetallicName;
-constexpr StringId kRoughnessName = HashkRoughnessName;
-constexpr StringId kEmissiveName = HashkEmissiveName;
-constexpr StringId kEmissionLuminanceName = HashkEmissionLuminanceName;
+constexpr StringId kBaseColorName = HashStringId("baseColor");
+constexpr StringId kAlphaCutoffName = HashStringId("alphaCutoff");
+constexpr StringId kMetallicName = HashStringId("metallic");
+constexpr StringId kRoughnessName = HashStringId("roughness");
+constexpr StringId kEmissiveName = HashStringId("emissive");
+constexpr StringId kEmissionLuminanceName = HashStringId("emissionLuminance");
 
 GUID PageResourceGuid(uint32_t handle)
 {
@@ -139,7 +139,7 @@ uint32_t ShaderKey(const PageMaterialParams& params)
 }
 
 /// Writes the values of `params` to `material`, as BuildMaterialDocument writes them to a document.
-void ApplyMaterialValues(Material& material, const PageMaterialParams& params)
+void ApplyMaterialValues(Engine::Renderer::Material& material, const PageMaterialParams& params)
 {
     material.SetColor(kBaseColorName, params.BaseColor);
     material.SetFloat(kAlphaCutoffName, params.AlphaCutoff);
@@ -233,7 +233,7 @@ uint32_t PageRenderResources::CreateMaterial(Engine::Renderer::RenderServices* r
     if (spares && !spares->empty())
     {
         const GUID guid = spares->back();
-        if (Material* material = renderServices->Materials().Registry().Find(guid))
+        if (Engine::Renderer::Material* material = renderServices->Materials().Registry().Find(guid))
         {
             spares->pop_back();
             ApplyMaterialValues(*material, params);
@@ -274,7 +274,7 @@ bool PageRenderResources::UpdateMaterial(Engine::Renderer::RenderServices* rende
     }
     if (!HasRenderer(renderServices, call))
         return false;
-    Material* material = renderServices->Materials().Registry().Find(entry->Guid);
+    Engine::Renderer::Material* material = renderServices->Materials().Registry().Find(entry->Guid);
     if (!material)
     {
         SetLastError("{}: the renderer no longer holds material {}.", call, handle);
