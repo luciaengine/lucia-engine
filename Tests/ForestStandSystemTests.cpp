@@ -57,6 +57,7 @@ namespace
 {
 using Engine::Renderer::ForestPlacementFeature;
 using Engine::Renderer::ForestPlacementFeatureTestAccess;
+using Engine::Renderer::ForestPlacementSession;
 using Engine::Renderer::ForestStandSystem;
 
 // An overview mesh of `quads` quads.
@@ -669,72 +670,124 @@ protected:
         return registry.GetAssetGUID(file);
     }
 
+    // An opaque material file in the project.
+    GUID AddMaterial()
+    {
+        const auto file = m_Scratch.Path() / "Assets" / "Bark.material";
+        std::ofstream(file) << R"({"schemaVersion": 3, "materialName": "Bark", "lightingModel": "StandardPBR",
+            "alphaMode": "Opaque", "doubleSided": false, "surfaceShader": "Surfaces/standard_pbr.glsl",
+            "properties": {"baseColor": [0.3, 0.2, 0.1, 1.0]}, "textures": {}})";
+        auto& registry = m_Assets.GetRegistry();
+        EXPECT_TRUE(registry.RegisterAsset(file));
+        return registry.GetAssetGUID(file);
+    }
+
     // A stand that draws the trees of `tree`, with no scene instance of the tree model.
-    void CreateTreeStand(ECS::World& world, const GUID& tree)
+    void CreateTreeStand(ECS::World& world, const GUID& tree, const GUID& firstPartMaterial = {})
     {
         const auto entity = CreateStand(world);
         auto stand = *world.GetComponent<Components::ForestStand>(entity);
         stand.TreeModel = Components::ModelRef(tree);
         stand.NearMeshBudget = 8;
+        stand.PartMaterials[0] = Components::MaterialRef(firstPartMaterial);
         world.AddComponentImmediate(entity, stand);
+    }
+
+    // Attaches the world's one tree stand and runs frames until the MeshImpostor system gives its session
+    // a card. Null when the stand does not attach.
+    ForestPlacementSession* BakeStandCard(ECS::World& world)
+    {
+        Rendering::MaterialBuildContext context{};
+        context.AdapterShaderDir = TestPaths::StagedRenderingShadersDir();
+        context.IncludeDirs = {context.AdapterShaderDir};
+        context.CacheRoot = m_Scratch.Path() / "ShaderCache";
+        m_Services.Materials().SetMaterialBuildContext(context);
+        m_Stands = std::make_unique<ForestStandSystem>(&m_Services, &m_Assets);
+        m_Stands->Update(world, 0.0f);
+        const auto sessions =
+            ForestPlacementFeatureTestAccess::Sessions(*m_Services.GetFeature<ForestPlacementFeature>());
+        if (sessions.size() != 1)
+            return nullptr;
+        auto& session = *sessions.front();
+        // A view that sees the stand asks for the card in its detail plan.
+        session.WantsCard = true;
+
+        Rendering::RenderGraph::RGResourcePool persistent(m_Device.get());
+        Rendering::RenderGraph::RGTransientPool transient(m_Device.get());
+        Rendering::RenderGraph::RGUploadRing uploads(m_Device.get(), 2, 256 * 1024);
+        Rendering::RenderGraph::RGFrame graph(m_Device.get(), &persistent, &transient, &uploads);
+        Engine::Renderer::MeshImpostorSystem impostors(&m_Services, &m_Assets);
+        // The model and its materials load, compile and bake over a few frames.
+        constexpr uint32 kMaxFrames = 300;
+        for (uint32 frame = 1; frame <= kMaxFrames && !session.Card; ++frame)
+        {
+            EXPECT_TRUE(m_Device->BeginFrame());
+            graph.BeginFrame(frame);
+            m_Services.BeginWorldDrawFrame();
+            m_Services.GetPerFrameWritePool().BeginFrame(frame);
+            m_Services.Materials().FlushAsyncMaterialCompiles();
+            m_Services.Materials().FinalizeFrameBuffers();
+            if (m_Services.GetGPUScene()->IsDirty())
+                m_Services.GetGPUScene()->FlushGPUBuffers();
+            m_Services.BuildWorldBatchKeys();
+            impostors.Update(world, 0.0f);
+            auto* baker = m_Services.GetFeature<Engine::Renderer::ImpostorBaker>();
+            if (baker)
+                baker->DeclareFrameStage(graph, m_Services);
+            graph.Execute();
+            if (baker)
+                baker->OnFrameSubmittedRG(graph, graph.SubmissionToken());
+            m_Device->WaitForIdle();
+        }
+        return &session;
     }
 
     Rendering::Tests::ScopedEnvVar m_Headless{"GE_HEADLESS_TEST", "1"};
     std::unique_ptr<Rendering::IDevice> m_Device;
+    // Holds the stand's session while a test reads it.
+    std::unique_ptr<ForestStandSystem> m_Stands;
 };
 
 TEST_F(ForestStandSystemDeviceTest, AStandGetsTheCardOfItsTreeModelWithoutASceneInstanceOfTheModel)
 {
-    Rendering::MaterialBuildContext context{};
-    context.AdapterShaderDir = TestPaths::StagedRenderingShadersDir();
-    context.IncludeDirs = {context.AdapterShaderDir};
-    context.CacheRoot = m_Scratch.Path() / "ShaderCache";
-    m_Services.Materials().SetMaterialBuildContext(context);
     const GUID tree = AddTreeModel(true);
     ECS::World world;
     CreateTreeStand(world, tree);
-    ForestStandSystem stands(&m_Services, &m_Assets);
-    stands.Update(world, 0.0f);
-    const auto sessions = ForestPlacementFeatureTestAccess::Sessions(*m_Services.GetFeature<ForestPlacementFeature>());
-    ASSERT_EQ(sessions.size(), 1u);
-    auto& session = *sessions.front();
-    // A view that sees the stand asks for the card in its detail plan.
-    session.WantsCard = true;
-
-    Rendering::RenderGraph::RGResourcePool persistent(m_Device.get());
-    Rendering::RenderGraph::RGTransientPool transient(m_Device.get());
-    Rendering::RenderGraph::RGUploadRing uploads(m_Device.get(), 2, 256 * 1024);
-    Rendering::RenderGraph::RGFrame graph(m_Device.get(), &persistent, &transient, &uploads);
-    Engine::Renderer::MeshImpostorSystem impostors(&m_Services, &m_Assets);
-    // The model loads, its materials compile and its atlas bakes over a few frames.
-    constexpr uint32 kMaxFrames = 300;
-    for (uint32 frame = 1; frame <= kMaxFrames && !session.Card; ++frame)
-    {
-        ASSERT_TRUE(m_Device->BeginFrame());
-        graph.BeginFrame(frame);
-        m_Services.BeginWorldDrawFrame();
-        m_Services.GetPerFrameWritePool().BeginFrame(frame);
-        m_Services.Materials().FlushAsyncMaterialCompiles();
-        m_Services.Materials().FinalizeFrameBuffers();
-        if (m_Services.GetGPUScene()->IsDirty())
-            m_Services.GetGPUScene()->FlushGPUBuffers();
-        m_Services.BuildWorldBatchKeys();
-        impostors.Update(world, 0.0f);
-        auto* baker = m_Services.GetFeature<Engine::Renderer::ImpostorBaker>();
-        if (baker)
-            baker->DeclareFrameStage(graph, m_Services);
-        graph.Execute();
-        if (baker)
-            baker->OnFrameSubmittedRG(graph, graph.SubmissionToken());
-        m_Device->WaitForIdle();
-    }
-    ASSERT_TRUE(session.Card.has_value());
+    ForestPlacementSession* session = BakeStandCard(world);
+    ASSERT_NE(session, nullptr);
+    ASSERT_TRUE(session->Card.has_value());
     // The near meshes draw the parts of the model asset.
     const auto meshes = m_Services.GetMeshGPURegistry().GetModelHandles(tree);
     ASSERT_EQ(meshes.size(), 1u);
-    ASSERT_EQ(session.SourceParts.size(), 1u);
-    EXPECT_EQ(session.SourceParts.front().Mesh, meshes.front());
-    EXPECT_FALSE(session.SourceParts.front().Material.IsNull());
+    ASSERT_EQ(session->SourceParts.size(), 1u);
+    EXPECT_EQ(session->SourceParts.front().Mesh, meshes.front());
+    EXPECT_FALSE(session->SourceParts.front().Material.IsNull());
+}
+
+TEST_F(ForestStandSystemDeviceTest, AStandOnlyTreeModelDrawsItsPartsWithTheStandsPartMaterials)
+{
+    const GUID tree = AddTreeModel(true);
+    const GUID bark = AddMaterial();
+    ECS::World world;
+    CreateTreeStand(world, tree, bark);
+    ForestPlacementSession* session = BakeStandCard(world);
+    ASSERT_NE(session, nullptr);
+    ASSERT_TRUE(session->Card.has_value());
+    ASSERT_EQ(session->SourceParts.size(), 1u);
+    EXPECT_EQ(session->SourceParts.front().Material, bark);
+}
+
+TEST_F(ForestStandSystemDeviceTest, StandsOfOneTreeModelWithDifferentPartMaterialsAreReported)
+{
+    const GUID tree = AddTreeModel(true);
+    ECS::World world;
+    CreateTreeStand(world, tree, AddMaterial());
+    CreateTreeStand(world, tree);
+    ForestStandSystem stands(&m_Services, &m_Assets);
+    stands.Update(world, 0.0f);
+    const auto trees = m_Services.GetFeature<ForestPlacementFeature>()->TreeModels(world.GetWorldId());
+    ASSERT_EQ(trees.size(), 1u);
+    EXPECT_TRUE(trees.front().ConflictingPartMaterials);
 }
 
 TEST_F(ForestStandSystemDeviceTest, AStandWhoseTreeModelCannotTakeACardSaysHowToFixIt)

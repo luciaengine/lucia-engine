@@ -372,17 +372,37 @@ void MeshImpostorSystem::Scan(ECS::World& world)
 void MeshImpostorSystem::AddStandModels(uint64 worldId)
 {
     const auto* forest = m_RenderServices->GetFeature<ForestPlacementFeature>();
-    const std::vector<GUID> named = forest && m_Assets ? forest->TreeModels(worldId) : std::vector<GUID>{};
-    m_StandModels.EraseIf([&named](const GUID& model, const StandModel&)
-                          { return !std::binary_search(named.begin(), named.end(), model); });
-    m_Models.EraseIf([&named](const GUID& model, const ModelImpostor& impostor)
-                     { return impostor.FromStands && !std::binary_search(named.begin(), named.end(), model); });
-    for (const GUID& model : named)
+    const std::vector<ForestTreeSource> named =
+        forest && m_Assets ? forest->TreeModels(worldId) : std::vector<ForestTreeSource>{};
+    std::vector<GUID> models(named.size());
+    std::ranges::transform(named, models.begin(), &ForestTreeSource::Model);
+    m_StandModels.EraseIf([&models](const GUID& model, const StandModel&)
+                          { return !std::binary_search(models.begin(), models.end(), model); });
+    m_Models.EraseIf([&models](const GUID& model, const ModelImpostor& impostor)
+                     { return impostor.FromStands && !std::binary_search(models.begin(), models.end(), model); });
+    for (const ForestTreeSource& source : named)
     {
+        const GUID& model = source.Model;
+        if (source.ConflictingPartMaterials && m_PartMaterialConflictsLogged.Insert(model))
+            Logger::Log::Warning("MeshImpostorSystem: forest stands that draw tree model {} set different Part "
+                                 "Materials, and all of them use the Part Materials of one stand. Give these "
+                                 "stands the same Part Materials.", ModelName(model));
+        StandModel& stand = m_StandModels.GetOrInsert(model);
+        if (stand.Materials != source.PartMaterials)
+        {
+            // New materials give new parts: resolve them again and warn again.
+            stand = StandModel{};
+            stand.Materials = source.PartMaterials;
+            m_RefusalsLogged.Erase(model);
+            if (ModelImpostor* impostor = m_Models.Find(model); impostor && impostor->FromStands)
+            {
+                UnlinkModel(*impostor);
+                m_Models.Erase(model);
+            }
+        }
         // A scene instance of the model gives its parts, and its placements link to the generic card.
         if (m_Models.Contains(model))
             continue;
-        StandModel& stand = m_StandModels.GetOrInsert(model);
         const SharedPtr<Asset> asset = ResolveStandModel(model, stand);
         if (!asset)
             continue;
@@ -416,22 +436,38 @@ SharedPtr<Asset> MeshImpostorSystem::ResolveStandModel(const GUID& model, StandM
     }
     if (!stand.Parts.empty())
         return asset;
-    const auto& source = static_cast<const ModelAsset&>(*asset);
+    if (stand.EmbeddedParts.empty() && !RegisterEmbeddedParts(model, stand, *asset))
+        return nullptr;
+    bool materialsReady = true;
+    for (uint32 part = 0; part < stand.EmbeddedParts.size() && part < stand.Materials.size(); ++part)
+        if (!stand.Materials[part].IsNull() && !ResolvePartMaterial(model, stand, part))
+            materialsReady = false;
+    if (!materialsReady)
+        return nullptr;
+    stand.Parts = stand.EmbeddedParts;
+    for (uint32 part = 0; part < stand.Parts.size() && part < stand.Materials.size(); ++part)
+        if (!stand.Materials[part].IsNull())
+            stand.Parts[part].Material = stand.Materials[part];
+    return asset;
+}
 
+bool MeshImpostorSystem::RegisterEmbeddedParts(const GUID& model, StandModel& stand, Asset& asset)
+{
+    const auto& source = static_cast<const ModelAsset&>(asset);
     // The registration reads no shader file on this thread once the surfaces are parsed.
     if (!stand.SurfaceParseStarted)
     {
-        stand.SurfaceParse = ParseModelSurfacesOffThread(*m_RenderServices, *asset);
+        stand.SurfaceParse = ParseModelSurfacesOffThread(*m_RenderServices, asset);
         stand.SurfaceParseStarted = true;
     }
     if (stand.SurfaceParse.IsValid() && !stand.SurfaceParse.IsDone())
-        return nullptr;
+        return false;
     const std::optional<ModelRenderResources> resources =
-        RegisterLoadedModelRenderResources(*m_RenderServices, model, *asset);
+        RegisterLoadedModelRenderResources(*m_RenderServices, model, asset);
     if (!resources)
     {
         RefuseStandModel(model, stand, "the model did not load");
-        return nullptr;
+        return false;
     }
     std::vector<Part> parts(source.GetMeshCount());
     for (uint32 submesh = 0; submesh < parts.size(); ++submesh)
@@ -441,12 +477,53 @@ SharedPtr<Asset> MeshImpostorSystem::ResolveStandModel(const GUID& model, StandM
             !resources->materials || material >= resources->materials->size())
         {
             RefuseStandModel(model, stand, "a part has no mesh or no material");
-            return nullptr;
+            return false;
         }
         parts[submesh] = {resources->meshHandles[submesh], (*resources->materials)[material].derivedGuid};
     }
-    stand.Parts = std::move(parts);
-    return asset;
+    stand.EmbeddedParts = std::move(parts);
+    return true;
+}
+
+bool MeshImpostorSystem::ResolvePartMaterial(const GUID& model, StandModel& stand, uint32 part)
+{
+    const GUID& material = stand.Materials[part];
+    if (m_RenderServices->Materials().Registry().Find(material))
+        return true;
+    PartMaterialLoad& load = stand.MaterialLoads[part];
+    if (!load.Landed)
+        load.Landed = m_Assets->GetAsset(material);
+    if (!load.Landed)
+    {
+        if (!load.Load)
+            load.Load = std::make_unique<AssetFuture>(m_Assets->LoadAssetAsync(material));
+        if (load.Load->wait_for(std::chrono::milliseconds(0)) != std::future_status::ready)
+            return false;
+        load.Landed = load.Load->get();
+        load.Load.reset();
+        if (!load.Landed)
+        {
+            RefuseStandModel(model, stand, "a part material did not load");
+            return false;
+        }
+    }
+    if (!load.Landed->IsLoaded())
+        return false;
+    // The registration reads no shader file on this thread once the surface is parsed.
+    if (!load.SurfaceParseStarted)
+    {
+        load.SurfaceParse = ParseMaterialSurfacesOffThread(*m_RenderServices, *load.Landed);
+        load.SurfaceParseStarted = true;
+    }
+    if (load.SurfaceParse.IsValid() && !load.SurfaceParse.IsDone())
+        return false;
+    if (!RegisterLoadedStandaloneMaterial(*m_RenderServices, material, load.Landed.get()))
+    {
+        RefuseStandModel(model, stand, "a part material is not a material asset");
+        return false;
+    }
+    load = {};
+    return true;
 }
 
 void MeshImpostorSystem::RefuseStandModel(const GUID& model, StandModel& stand, std::string_view reason)
@@ -465,12 +542,18 @@ void MeshImpostorSystem::LogRefusal(const GUID& model, std::string_view reason, 
                              reason);
         return;
     }
-    AssetMetadata metadata;
-    const bool named = m_Assets && m_Assets->GetRegistry().TryGetAssetMetadata(model, metadata);
     Logger::Log::Warning("MeshImpostorSystem: the forest stands draw no trees of tree model {}: {}. Set Tree Model "
-                         "to a static model with its impostor setting on, and with opaque or masked part materials "
-                         "that share one foliage wind setting.",
-                         named ? metadata.Path.generic_string() : model.ToString(), reason);
+                         "to a static model with its impostor setting on, and set Part Materials to material assets "
+                         "that are opaque or masked and share one foliage wind setting.",
+                         ModelName(model), reason);
+}
+
+std::string MeshImpostorSystem::ModelName(const GUID& model) const
+{
+    AssetMetadata metadata;
+    if (m_Assets && m_Assets->GetRegistry().TryGetAssetMetadata(model, metadata))
+        return metadata.Path.generic_string();
+    return model.ToString();
 }
 
 const Material* MeshImpostorSystem::UpdateModel(const GUID& model, ModelImpostor& impostor, ImpostorBaker& baker,

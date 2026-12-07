@@ -128,8 +128,8 @@ private:
     bool ReleaseChangedArchives();
     // Reports a stand whose resident overview mesh does not match the pages of its archive.
     void CheckOverviews(ECS::World& world);
-    // Sets the session's distance and budget from the component, and its shadow casting and color draw
-    // from the overview MeshRenderer.
+    // Sets the session's distance, budget and part materials from the component, and its shadow casting and
+    // color draw from the overview MeshRenderer.
     void ApplyDetailSettings(Stand& stand, const Components::ForestStand& settings,
                              Components::ShadowCasting shadowCasting) const;
     // Registers the stand's draws and fills its registration, details and attach problem.

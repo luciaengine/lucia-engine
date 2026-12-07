@@ -62,14 +62,24 @@ Each view draws the overview. The trees near the camera draw in one view at a ti
 | Near Mesh Budget | 0 | The most trees near the camera that draw the tree mesh instead of the impostor card. 0 draws cards only. The Inspector accepts 0 to 256, and the compatibility tier caps it at 128. |
 | Far Representation | Cards | What the trees beyond the near meshes draw as: impostor cards, or animated splats. See [Draw far trees as splats](#draw-far-trees-as-splats). |
 | Splats | none | The `.geforestsplats` file that Splats draws. The Inspector shows it when Far Representation is Splats. |
+| Part Materials | none | The material of each part of the tree model, by mesh index, for the near meshes and the impostor card. An empty entry uses the material in the model file. The Inspector shows one row for each part, up to 8. See [Set the materials of the tree parts](#set-the-materials-of-the-tree-parts). |
 
 A change to Detail Distance or Near Mesh Budget applies to the attached stand, also while you drag the value in the Inspector. A change from 0 to another value, or back to 0, attaches the stand again.
 
 The stand draws at the archive's world positions. The engine ignores the transform of the overview entity, so move the trees by cooking the archive again. The stand draws on the Default render layer.
 
-The stand needs no instance of the tree model in the scene. The engine loads the tree model, bakes its impostor card from the model's own meshes and materials, and draws the near meshes from the same parts. When the scene also draws instances of the tree model, the card uses the materials of those instances.
+The stand needs no instance of the tree model in the scene. The engine loads the tree model, bakes its impostor card from the model's meshes and the stand's Part Materials, and draws the near meshes from the same parts. When the scene also draws instances of the tree model, the card and the near meshes use the materials of those instances, and the stand's Part Materials have no effect.
 
-If the tree model cannot give a card, the stand draws the overview only and the log shows one warning that names the tree model, the reason and the fix. For example, the model's impostor setting is off, the model is skinned, or a part material uses transmission.
+If the tree model cannot give a card, the stand draws the overview only and the log shows one warning that names the tree model, the reason and the fix. For example, the model's impostor setting is off, the model is skinned, a part material does not load, or a part material uses transmission.
+
+#### Set the materials of the tree parts
+
+A model file often holds plain materials, and the project holds the authored bark and leaf materials as `.material` files. Set each part to its project material:
+
+1. Select the stand entity. The Forest Stand component shows one Part row for each mesh of the tree model, with the name of the material in the model file, for example Part 0 (Bark) and Part 1 (Leaves).
+2. Set each row to the `.material` file of that part. Leave a row empty to keep the material in the model file.
+
+Use the same pairs that you give to `ForestPlacementCook --splats`, so the splats, the impostor card and the near meshes show the same materials. Stands that share a tree model use the Part Materials of one of those stands. When their Part Materials differ, the log shows a warning that names the tree model: give these stands the same Part Materials. A change to Part Materials bakes the card again and applies to the attached stand.
 
 If the stand cannot attach, the log shows one warning that names the entity and the fix, and the Inspector shows the same text on the component. The rest of the scene loads. For example, a MeshRenderer that still draws on a render layer, or an archive that is not in the project, stops the stand. A tree model that is not in the project, or a Detail Distance that is negative or not a number, draws the overview only.
 

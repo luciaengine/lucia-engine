@@ -141,14 +141,22 @@ bool ForestPlacementFeature::WantsPageOcclusion(uint64 world, ViewPurpose purpos
     });
 }
 
-std::vector<GUID> ForestPlacementFeature::TreeModels(uint64 world) const
+std::vector<ForestTreeSource> ForestPlacementFeature::TreeModels(uint64 world) const
 {
-    std::vector<GUID> models;
+    std::vector<ForestTreeSource> trees;
     for (const auto& entry : m_Sessions)
         if (const auto session = entry.lock(); session && session->World == world && !session->Refused)
-            models.push_back(session->Model);
-    std::sort(models.begin(), models.end());
-    models.erase(std::unique(models.begin(), models.end()), models.end());
+            trees.push_back({session->Model, session->PartMaterials});
+    std::stable_sort(trees.begin(), trees.end(),
+                     [](const ForestTreeSource& a, const ForestTreeSource& b) { return a.Model < b.Model; });
+    std::vector<ForestTreeSource> models;
+    for (const ForestTreeSource& tree : trees)
+    {
+        if (models.empty() || models.back().Model != tree.Model)
+            models.push_back(tree);
+        else if (models.back().PartMaterials != tree.PartMaterials)
+            models.back().ConflictingPartMaterials = true;
+    }
     return models;
 }
 

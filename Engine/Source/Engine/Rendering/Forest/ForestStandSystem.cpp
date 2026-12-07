@@ -225,6 +225,8 @@ void ForestStandSystem::ApplyDetailSettings(Stand& stand, const Components::Fore
     const auto& residency = ResidencyFor(m_RenderServices->GetProfile());
     stand.Details->NearBudget = std::min(settings.NearMeshBudget, residency.NearMeshCap);
     stand.Details->ShadowMeshBudget = std::min(settings.NearMeshBudget, residency.ShadowMeshCap);
+    for (uint32 part = 0; part < Components::kForestStandPartCapacity; ++part)
+        stand.Details->PartMaterials[part] = settings.PartMaterials[part].ToGuid();
     stand.Details->CastsShadows = shadowCasting != Components::ShadowCasting::Off;
     stand.Details->DrawsColor = shadowCasting != Components::ShadowCasting::ShadowsOnly;
 }

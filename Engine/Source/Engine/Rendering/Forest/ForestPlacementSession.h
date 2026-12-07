@@ -56,6 +56,8 @@ struct ForestPlacementSession
     std::shared_ptr<const ForestClusterBake> ClusterBake;
     uint64 World = 0;
     GUID Model;
+    // The stand's material of each part of Model; the stand system applies it without a new attach.
+    ForestPartMaterials PartMaterials{};
     std::optional<ForestImpostorCard> Card;
     // The stand's splat bake when its trees draw as splats, else null; with its GPU copy and draw reach.
     std::shared_ptr<const ForestSplatCells> Splats;
