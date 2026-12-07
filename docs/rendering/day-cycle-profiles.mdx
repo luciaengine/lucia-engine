@@ -17,6 +17,15 @@ saved time in place. If **Animate Time of Day** is on, releasing the playhead
 commits the hour as an undoable edit and lets the clock continue. The scrub is
 available in edit mode when the Sky Environment uses its clock to place the sun.
 
+The sky's hour places the sun only when the sky has no light to follow. A sky
+follows its linked **Sun Light** while **Sky drives sun light** is off. A sky
+with no linked light follows the scene's brightest directional light, the light
+that it also takes the sun's brightness from. A sky places its own sun from
+**Time of Day** only when it drives its linked light, or when no directional
+light in the scene casts light. While the sky follows a light, the scrub is off
+with a notice: rotate the light, or set **Sun Light** to the light and keep
+**Sky drives sun light** on to move the sun with **Time of Day**.
+
 Use **Save** to write a project profile. Use **Save a copy to the project** to
 copy a shipped profile into the project's `DayCycles` folder. The profiles
 are keyed to solar elevation. The built-in **Day and Night** camera exposure preset has its own curve.
