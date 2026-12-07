@@ -30,6 +30,7 @@
 #include "Rendering/Core/CullingStrategy.h"
 #include "Rendering/Core/GPUCulling.h"
 #include "Rendering/Core/HzbCullingStrategy.h"
+#include "Rendering/Core/RendererProfile.h"
 #include "Engine/Rendering/Pipeline/ForwardFogKeywords.h"
 #include "Engine/Rendering/Pipeline/Nodes/AONode.h"
 #include "Engine/Rendering/Pipeline/Nodes/AutoExposureNode.h"
@@ -2493,6 +2494,12 @@ TEST(RenderPipelineDeclareTests, OnlyTheSceneViewsColorCullDropsEditorHiddenInst
         GTEST_SKIP() << "No Vulkan device available";
     RenderServices rs;
     ASSERT_TRUE(rs.Initialize(device.get()));
+    if (rs.GetProfile().IsCompat())
+    {
+        rs.Shutdown();
+        GTEST_SKIP() << "the compatibility profile drops editor-hidden instances in its CPU draw stream, "
+                        "not through a culling strategy";
+    }
     const CameraId camera = rs.Views().AllocateCamera("EyeCullCamera");
     const ViewId sceneView = rs.Views().AllocateView("EyeCullSceneView", camera, Rendering::ViewPurpose::EditorScene);
     const ViewId gameView = rs.Views().AllocateView("EyeCullGameView", camera, Rendering::ViewPurpose::Game);
@@ -2516,6 +2523,45 @@ TEST(RenderPipelineDeclareTests, OnlyTheSceneViewsColorCullDropsEditorHiddenInst
     EXPECT_TRUE(sceneCull->DropEditorHidden);
     EXPECT_EQ(gameCull->Calls, 1);
     EXPECT_FALSE(gameCull->DropEditorHidden);
+
+    rs.Shutdown();
+    device->Shutdown();
+}
+
+// Counts the culling hooks a feature takes.
+class CullingHookCounter final : public IRenderFeature
+{
+  public:
+    void OnScheduleCulling(const FeatureCullingContext& /*ctx*/) override { ++Calls; }
+
+    int Calls = 0;
+};
+
+// Every feature takes the culling hook once per app frame on every profile: the image-based lighting
+// feature resets its local probe budget there. The compatibility profile has no GPU culling pipeline
+// and still runs the hook.
+TEST(RenderPipelineDeclareTests, EveryProfileRunsTheFeatureCullingHookOncePerAppFrame)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+    const auto& counter = rs.EnsureFeature<CullingHookCounter>();
+    {
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        for (uint64_t appFrame = 0; appFrame < 2; ++appFrame)
+        {
+            frame.BeginFrame(appFrame);
+            rs.BeginWorldDrawFrame();
+            rs.ScheduleViewCullingDispatches(frame, 1.0f / 60.0f);
+            rs.ScheduleViewCullingDispatches(frame, 1.0f / 60.0f);
+            frame.Execute();
+            device->WaitForIdle();
+        }
+    }
+    EXPECT_EQ(counter.Calls, 2) << (rs.GetProfile().IsCompat() ? "compatibility" : "full") << " profile";
 
     rs.Shutdown();
     device->Shutdown();
@@ -3388,6 +3434,11 @@ TEST(RenderPipelineDeclareTests, NonOccludingPrepassTakesNoEntityBatchEdges)
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device));
+        if (rs.GetProfile().IsCompat())
+        {
+            rs.Shutdown();
+            GTEST_SKIP() << "the compatibility profile publishes no draw-stream ordering for the edges to read";
+        }
         RenderPipelineBlueprint bp{};
         bp.schemaVersion = 2;
         bp.pipelineName = "NoOcclSpine";
@@ -5096,6 +5147,8 @@ TEST(RenderPipelineDeclareTests, CascadeCasterCullRunsOnTheFitTheCascadesRenderW
     auto* device = SharedHeadlessDevice();
     if (!device)
         GTEST_SKIP() << "No Vulkan device available";
+    if (Rendering::RendererProfile::FromCapabilities(device->GetCapabilities()).IsCompat())
+        GTEST_SKIP() << "the compatibility profile culls no shadow casters per cascade";
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device));
@@ -6427,6 +6480,8 @@ static void CheckTwoFrameStreamsShareGlobalStages(bool selectProducer, bool reti
     auto* device = SharedHeadlessDevice();
     if (!device)
         GTEST_SKIP() << "No Vulkan device available";
+    if (Rendering::RendererProfile::FromCapabilities(device->GetCapabilities()).IsCompat())
+        GTEST_SKIP() << "the compatibility profile has no GPU culling or world bucketer stage for a frame to own";
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device));
@@ -6620,6 +6675,8 @@ TEST(RenderPipelineDeclareTests, BuildFrameGraphNeverBumpsAppFrameEpoch)
     auto* device = SharedHeadlessDevice();
     if (!device)
         GTEST_SKIP() << "No Vulkan device available";
+    if (Rendering::RendererProfile::FromCapabilities(device->GetCapabilities()).IsCompat())
+        GTEST_SKIP() << "the compatibility profile has no GPU culling or world bucketer stage for a frame to own";
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device));
@@ -6712,6 +6769,8 @@ TEST(RenderPipelineDeclareTests, ReBegunFrameInvalidatesUntilRedeclareAndReapDro
     auto* device = SharedHeadlessDevice();
     if (!device)
         GTEST_SKIP() << "No Vulkan device available";
+    if (Rendering::RendererProfile::FromCapabilities(device->GetCapabilities()).IsCompat())
+        GTEST_SKIP() << "the compatibility profile has no GPU culling or world bucketer stage for a frame to own";
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device));
@@ -8049,6 +8108,8 @@ TEST(RenderPipelineDeclareTests, TheDeformationMotionProducerRunsOnlyOnAViewItCa
     auto* device = SharedHeadlessDevice();
     if (!device)
         GTEST_SKIP() << "No Vulkan device available";
+    if (Rendering::RendererProfile::FromCapabilities(device->GetCapabilities()).IsCompat())
+        GTEST_SKIP() << "the compatibility profile writes no exact motion for deforming meshes";
 
     Material wind = Material::TestFactory::Create(GUID::Generate(), "WindMat", 32u);
     Material::TestFactory::SetGraphicsPipelineId(wind, Rendering::GraphicsPipelineId{1u});
@@ -8138,6 +8199,8 @@ TEST(RenderPipelineDeclareTests, ADeformationMotionViewLogsItsStateOnceWhenItCha
     auto* device = SharedHeadlessDevice();
     if (!device)
         GTEST_SKIP() << "No Vulkan device available";
+    if (Rendering::RendererProfile::FromCapabilities(device->GetCapabilities()).IsCompat())
+        GTEST_SKIP() << "the compatibility profile writes no exact motion for deforming meshes";
 
     Material wind = Material::TestFactory::Create(GUID::Generate(), "WindMat", 32u);
     Material::TestFactory::SetGraphicsPipelineId(wind, Rendering::GraphicsPipelineId{1u});
@@ -12107,6 +12170,8 @@ struct PausedViewBuilds
     uint64_t FirstLiveFrame = 0;
     // The probed compute pipelines that are not built after the pause.
     std::vector<std::string> ColdAfterPause;
+    // The view's RenderServices runs the compatibility profile.
+    bool Compat = false;
 };
 
 // `grassActive` is the grass state of the terrain's one row. Empty without a Vulkan device.
@@ -12390,12 +12455,16 @@ struct PausedOcclusionScene
     }
 
     // The spine's visibility epilogue after the pipeline declare. The pyramid is a frame output, so
-    // the graph keeps its build passes.
+    // the graph keeps its build passes. Like the spine, it schedules no union where the profile has no
+    // GPU culling pipeline.
     static void ScheduleVisibilityEpilogue(RenderServices& rs, ViewId viewId, RenderGraph::RGFrame& frame,
                                            const RenderPipelineInstance& instance)
     {
-        rs.GetGPUCullingPipeline()->ScheduleVisibilityUnion(frame, rs.GetGPUScene());
-        rs.GetGPUCullingPipeline()->ScheduleRuntimeVisibilityAggregate(frame, rs.GetGPUScene());
+        if (auto* culling = rs.GetGPUCullingPipeline())
+        {
+            culling->ScheduleVisibilityUnion(frame, rs.GetGPUScene());
+            culling->ScheduleRuntimeVisibilityAggregate(frame, rs.GetGPUScene());
+        }
         const auto* resources = instance.FrameResourcesFor(&frame);
         if (!resources)
             return;
@@ -12416,6 +12485,7 @@ PausedViewBuilds DeclarePausedNodeView(IDevice* device, const PausedNodeViewSetu
         ADD_FAILURE() << "RenderServices did not initialize";
         return builds;
     }
+    builds.Compat = rs.GetProfile().IsCompat();
     const CameraId camId = rs.Views().AllocateCamera("PausedNodeCam");
     const ViewId viewId = rs.Views().AllocateView("PausedNodeView", camId);
     rs.Views().SetViewRenderLayerMask(viewId, GameEngine::Rendering::RenderLayerMask::Default());
@@ -12748,6 +12818,17 @@ std::optional<PausedViewBuilds> RunPausedOcclusionView(std::vector<std::string> 
     setup.Passes.push_back({"ScatterB", "ScatterB", R"({"id":"ScatterB","type":"ScatterB"})"});
     return RunPausedNodeView(setup);
 }
+
+// The full profile builds every probed occlusion pipeline in the pause. The compatibility profile
+// culls and draws on the CPU, so it builds none of them.
+void ExpectProbedOcclusionPipelinesBuiltInThePause(const PausedViewBuilds& builds, size_t probedCount)
+{
+    if (builds.Compat)
+        EXPECT_EQ(builds.ColdAfterPause.size(), probedCount)
+            << "the compatibility profile built an occlusion pipeline in the pause";
+    else
+        EXPECT_TRUE(builds.ColdAfterPause.empty()) << "not built in the pause: " << Joined(builds.ColdAfterPause);
+}
 } // namespace
 
 // A paused occlusion view asks for the pyramid build of its depth extent. At 64 pixels it is the two
@@ -12759,14 +12840,14 @@ TEST(RenderPipelineDeclareTests, APausedOcclusionViewRequestsTheHzbBuildOfItsFir
         RunPausedOcclusionView({"HZBBuild|HZBBuildSPD", "HZBBuild|HZBBuildSPDFinalize"});
     if (!builds)
         GTEST_SKIP() << "No Vulkan device available";
-    EXPECT_TRUE(builds->ColdAfterPause.empty()) << "not built in the pause: " << Joined(builds->ColdAfterPause);
+    ExpectProbedOcclusionPipelinesBuiltInThePause(*builds, 2u);
     EXPECT_EQ(builds->FirstLiveFrame, 0u);
 
     constexpr uint32_t kOverSpdCapWidth = 4352u;
     const std::optional<PausedViewBuilds> wide =
         RunPausedOcclusionView({"HZBBuild"}, /*frustumStrategy=*/false, kOverSpdCapWidth);
     ASSERT_TRUE(wide.has_value());
-    EXPECT_TRUE(wide->ColdAfterPause.empty()) << "the chain is not built in the pause";
+    ExpectProbedOcclusionPipelinesBuiltInThePause(*wide, 1u);
     EXPECT_EQ(wide->FirstLiveFrame, 0u);
 }
 
@@ -12778,7 +12859,7 @@ TEST(RenderPipelineDeclareTests, APausedOcclusionViewRequestsTheCullPipelinesOfI
         {"GPUCulling_HzbCulling", "GPUCulling_VisibilityUnion", "GPUCulling_RuntimeVisibility"});
     if (!builds)
         GTEST_SKIP() << "No Vulkan device available";
-    EXPECT_TRUE(builds->ColdAfterPause.empty()) << "not built in the pause: " << Joined(builds->ColdAfterPause);
+    ExpectProbedOcclusionPipelinesBuiltInThePause(*builds, 3u);
     EXPECT_EQ(builds->FirstLiveFrame, 0u);
 }
 
@@ -12789,10 +12870,11 @@ TEST(RenderPipelineDeclareTests, APausedOcclusionViewRequestsTheScatterPipelines
     std::vector<std::string> probed = {"GPUDrawStreamScatter"};
     if (Rendering::MeshPoolGroupPlan::ConsolidationEnabled())
         probed.push_back("GPUDrawStreamGroupCompact");
+    const size_t probedCount = probed.size();
     const std::optional<PausedViewBuilds> builds = RunPausedOcclusionView(std::move(probed));
     if (!builds)
         GTEST_SKIP() << "No Vulkan device available";
-    EXPECT_TRUE(builds->ColdAfterPause.empty()) << "not built in the pause: " << Joined(builds->ColdAfterPause);
+    ExpectProbedOcclusionPipelinesBuiltInThePause(*builds, probedCount);
     EXPECT_EQ(builds->FirstLiveFrame, 0u);
 }
 
@@ -14133,10 +14215,14 @@ void ExpectCompatHeadDeclaresOnlyVertexReads(TerrainFixture& f, const MaterialDo
 {
     PrepassHeadDeclaration compat;
     {
-        TestSupport::ScopedCompatShaderProfile compatProfile;
+        TestSupport::ScopedCompatShaderProfile compatProfile(true);
         compat = DeclarePrepassHead(f, doc, keywords, vertexFlags);
     }
-    const PrepassHeadDeclaration desktop = DeclarePrepassHead(f, doc, keywords, vertexFlags);
+    PrepassHeadDeclaration desktop;
+    {
+        TestSupport::ScopedCompatShaderProfile fullProfile(false);
+        desktop = DeclarePrepassHead(f, doc, keywords, vertexFlags);
+    }
     EXPECT_TRUE(compat.FragmentOnly.empty())
         << doc.materialName << ": the compat head declares " << compat.FragmentOnly.size()
         << " binding(s) only the fragment stage reads, first '"
@@ -14231,13 +14317,16 @@ TEST(RenderPipelineDeclareTests, CbtTerrainFragmentReadsThePlanetPagesOnTheFullP
     }
     PrepassHeadDeclaration compat;
     {
-        TestSupport::ScopedCompatShaderProfile compatProfile;
+        TestSupport::ScopedCompatShaderProfile compatProfile(true);
         compat = DeclarePrepassHead(f, CBTTerrainECS::BuildCBTTerrainMaterialDocument(),
                                     CBTTerrainECS::CBTTerrainMaterialKeywords(), Rendering::VertexAttributeFlags::None);
     }
-    const PrepassHeadDeclaration desktop =
-        DeclarePrepassHead(f, CBTTerrainECS::BuildCBTTerrainMaterialDocument(),
-                           CBTTerrainECS::CBTTerrainMaterialKeywords(), Rendering::VertexAttributeFlags::None);
+    PrepassHeadDeclaration desktop;
+    {
+        TestSupport::ScopedCompatShaderProfile fullProfile(false);
+        desktop = DeclarePrepassHead(f, CBTTerrainECS::BuildCBTTerrainMaterialDocument(),
+                                     CBTTerrainECS::CBTTerrainMaterialKeywords(), Rendering::VertexAttributeFlags::None);
+    }
     ASSERT_TRUE(desktop.Meta && compat.Meta);
     const Rendering::DescriptorBindingMeta* table = FindSetTwoBinding(*desktop.Meta, "gPageTable");
     const Rendering::DescriptorBindingMeta* cache = FindSetTwoBinding(*desktop.Meta, "gPageCache");
@@ -14269,13 +14358,16 @@ TEST(RenderPipelineDeclareTests, CbtTerrainFragmentReadsTheSurfacePlanesOnTheFul
     }
     PrepassHeadDeclaration compat;
     {
-        TestSupport::ScopedCompatShaderProfile compatProfile;
+        TestSupport::ScopedCompatShaderProfile compatProfile(true);
         compat = DeclarePrepassHead(f, CBTTerrainECS::BuildCBTTerrainMaterialDocument(),
                                     CBTTerrainECS::CBTTerrainMaterialKeywords(), Rendering::VertexAttributeFlags::None);
     }
-    const PrepassHeadDeclaration desktop =
-        DeclarePrepassHead(f, CBTTerrainECS::BuildCBTTerrainMaterialDocument(),
-                           CBTTerrainECS::CBTTerrainMaterialKeywords(), Rendering::VertexAttributeFlags::None);
+    PrepassHeadDeclaration desktop;
+    {
+        TestSupport::ScopedCompatShaderProfile fullProfile(false);
+        desktop = DeclarePrepassHead(f, CBTTerrainECS::BuildCBTTerrainMaterialDocument(),
+                                     CBTTerrainECS::CBTTerrainMaterialKeywords(), Rendering::VertexAttributeFlags::None);
+    }
     ASSERT_TRUE(desktop.Meta && compat.Meta);
     for (std::size_t plane = 0; plane < kPlanes.size(); ++plane)
     {
@@ -19000,7 +19092,8 @@ TEST(RenderPipelineDeclareTests, ThumbnailShapedViewChainsWorldTonemapEncode)
         {
             RenderGraph::RGFrame noSpine(device, &pools.Persistent, &pools.Transient, &pools.Ring);
             noSpine.BeginFrame(7);
-            EXPECT_FALSE(rs.ScheduleBucketerDispatchesForView(noSpine, thumbView))
+            // The compatibility profile draws from CPU instance lists, so it has no bucketer to refuse.
+            EXPECT_EQ(rs.ScheduleBucketerDispatchesForView(noSpine, thumbView), rs.GetProfile().IsCompat())
                 << "no spine stamp for this incarnation => refuse";
         }
 
@@ -22219,6 +22312,11 @@ TEST(RenderPipelineDeclareTests, HzbOnMetalBuildsInTwoDispatchesPerView)
     if (!device || !device->Initialize(desc) || device->GetAPI() != GraphicsAPI::Metal)
     {
         GTEST_SKIP() << "Metal device unavailable";
+    }
+    if (!device->GetCapabilities().supportsBindlessResources)
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "Metal without argument buffers builds the HZB through the mip chain, not SPD";
     }
     {
         HzbTwoViewRig rig;
