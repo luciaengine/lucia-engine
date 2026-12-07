@@ -149,7 +149,8 @@ class TextureService
     TextureHandle ResolveDefaultTexture(std::string_view bindingName) const;
 
     // Classic mode: the set-1 bind group `material` samples its textures
-    // through, built on first use and rebuilt after any slot rebind. Returns an
+    // through, built on first use and rebuilt after any slot rebind or sampler
+    // preset change. Each slot gets the sampler of its own preset. Returns an
     // invalid handle in Bindless mode — callers there bind BindlessTextureSet().
     DescriptorSetHandle MaterialTextureSet(const Material& material);
     // Classic mode: the all-defaults set, for draws with no material in hand.

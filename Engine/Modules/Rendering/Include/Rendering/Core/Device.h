@@ -1308,6 +1308,10 @@ enum class SamplerPreset
     // surface once (a terrain's Planar basemap or orthophoto). LinearClamp stays isotropic, because
     // heightmaps, atlases and LUTs read it as data.
     LinearClampAnisotropic,
+    BilinearClamp,                 // Linear min/mag with nearest mip, clamp-to-edge
+    LinearMirroredRepeat,          // LinearRepeat with mirrored repeat (trilinear, anisotropic)
+    BilinearMirroredRepeat,        // BilinearRepeat with mirrored repeat
+    PointMirroredRepeat,           // PointRepeat with mirrored repeat
     kCount           // Must be last — used to size the sampler cache array
 };
 
@@ -1319,8 +1323,9 @@ struct RendererProfile;
 /// and the per-material bind groups (compatibility profile) sample through the
 /// same descriptions.
 ///
-/// LinearRepeat, the material trilinear sampler, and LinearClampAnisotropic, its
-/// clamp-to-edge twin, request profile.MaterialSamplerAnisotropy (already clamped
+/// LinearRepeat, the material trilinear sampler, and its clamp-to-edge and
+/// mirrored twins (LinearClampAnisotropic, LinearMirroredRepeat) request
+/// profile.MaterialSamplerAnisotropy (already clamped
 /// to the device limit); every other preset filters isotropically, which also keeps the non-trilinear
 /// presets legal on WebGPU, where anisotropy requires linear min, mag and mip
 /// filtering.

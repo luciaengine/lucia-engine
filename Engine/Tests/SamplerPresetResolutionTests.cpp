@@ -128,8 +128,10 @@ TEST(SamplerPresetResolution, TheShaderSamplerIndicesAreTheEnumValues)
 
 TEST(SamplerPresetResolution, EveryOtherPresetStaysIsotropic)
 {
-    constexpr std::array kIsotropicPresets = {SamplerPreset::LinearClamp, SamplerPreset::BilinearRepeat,
-                                              SamplerPreset::PointClamp, SamplerPreset::PointRepeat};
+    constexpr std::array kIsotropicPresets = {SamplerPreset::LinearClamp,           SamplerPreset::BilinearRepeat,
+                                              SamplerPreset::PointClamp,            SamplerPreset::PointRepeat,
+                                              SamplerPreset::BilinearClamp,         SamplerPreset::BilinearMirroredRepeat,
+                                              SamplerPreset::PointMirroredRepeat};
     for (const RenderingDeviceCapabilities& caps : {FullProfileDevice(16.0f), CompatibilityProfileDevice(16.0f)})
     {
         for (const SamplerPreset preset : kIsotropicPresets)
@@ -138,6 +140,41 @@ TEST(SamplerPresetResolution, EveryOtherPresetStaysIsotropic)
                 << "preset " << static_cast<int>(preset) << ", bindless " << caps.supportsBindlessResources;
         }
     }
+}
+
+// Every wrap and filter pair a three.js texture can ask for has a preset: wrap {repeat, clamp,
+// mirrored repeat} by filter {nearest, linear without mips, trilinear}. Address mode 1 is
+// mirrored repeat and 2 is clamp-to-edge, in the VkSamplerAddressMode order.
+TEST(SamplerPresetResolution, TheMirroredAndBilinearClampPresetsHaveTheirAddressAndFilterModes)
+{
+    struct Expected
+    {
+        SamplerPreset Preset;
+        uint32_t AddressMode;
+        uint32_t MinMagFilter;
+        uint32_t MipFilter;
+    };
+    constexpr Expected kPresets[] = {
+        {SamplerPreset::BilinearClamp, 2u, 1u, 0u},
+        {SamplerPreset::LinearMirroredRepeat, 1u, 1u, 1u},
+        {SamplerPreset::BilinearMirroredRepeat, 1u, 1u, 0u},
+        {SamplerPreset::PointMirroredRepeat, 1u, 0u, 0u},
+    };
+    for (const Expected& expected : kPresets)
+    {
+        const SamplerDesc desc = ResolveOn(expected.Preset, CompatibilityProfileDevice(16.0f));
+        const int preset = static_cast<int>(expected.Preset);
+        EXPECT_EQ(desc.addressModeU, expected.AddressMode) << "preset " << preset;
+        EXPECT_EQ(desc.addressModeV, expected.AddressMode) << "preset " << preset;
+        EXPECT_EQ(desc.addressModeW, expected.AddressMode) << "preset " << preset;
+        EXPECT_EQ(desc.minFilter, expected.MinMagFilter) << "preset " << preset;
+        EXPECT_EQ(desc.magFilter, expected.MinMagFilter) << "preset " << preset;
+        EXPECT_EQ(desc.mipFilter, expected.MipFilter) << "preset " << preset;
+        EXPECT_FALSE(desc.compareEnable) << "preset " << preset;
+    }
+    // The mirrored trilinear preset is the material sampler mirrored: it keeps the anisotropy.
+    EXPECT_EQ(ResolveOn(SamplerPreset::LinearMirroredRepeat, FullProfileDevice(16.0f)).maxAnisotropy, 16.0f);
+    EXPECT_EQ(ResolveOn(SamplerPreset::LinearMirroredRepeat, CompatibilityProfileDevice(8.0f)).maxAnisotropy, 8.0f);
 }
 
 TEST(SamplerPresetResolution, PipelineDepthAndUnfilterableFloatUsePointSampling)
