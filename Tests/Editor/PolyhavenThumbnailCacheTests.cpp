@@ -2,6 +2,7 @@
 
 #include "Logger/CallbackSink.h"
 #include "Logger/Logger.h"
+#include "Platform/Process.h"
 
 #include <gtest/gtest.h>
 
@@ -26,7 +27,8 @@ constexpr std::string_view kSlug = "gameengine_thumbnail_cache_test";
 const std::string kPngBody("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16);
 const std::string kWebpBody("RIFF\x8a\x13\0\0WEBPVP8X", 16);
 
-// Counts the warning lines that name kSlug. The logger owns the sink; only the callback is unregistered.
+// Counts the warning lines that name kSlug and that are logged after construction. The logger owns the
+// sink; only the callback is unregistered.
 class SlugWarningCounter
 {
   public:
@@ -60,9 +62,10 @@ class SlugWarningCounter
     std::atomic<int> m_Count{0};
 };
 
+// The thumbnail cache is in the shared system temp folder. The process id keeps concurrent test runs apart.
 std::string TestSlug(int index)
 {
-    return std::string(kSlug) + "_" + std::to_string(index);
+    return std::string(kSlug) + "_" + std::to_string(Platform::GetCurrentProcessId()) + "_" + std::to_string(index);
 }
 
 PolyhavenManifestEntry Entry(int index)
