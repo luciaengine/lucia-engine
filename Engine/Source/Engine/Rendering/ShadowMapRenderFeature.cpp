@@ -1,4 +1,5 @@
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
+#include "Mathematics/Interpolation.h"
 #include "Engine/Rendering/CameraUtils.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -691,7 +692,7 @@ void ShadowMapRenderFeature::ComputeSplits(float nearPlane, float farPlane, floa
     {
         float p = static_cast<float>(i + 1) / static_cast<float>(n);
         float logSplit = effectiveNear * std::pow(effectiveFar / effectiveNear, p);
-        float uniformSplit = effectiveNear + (effectiveFar - effectiveNear) * p;
+        float uniformSplit = Math::Lerp(effectiveNear, effectiveFar, p);
         outSplits[i] = lambda * logSplit + (1.0f - lambda) * uniformSplit;
     }
 }
@@ -750,7 +751,7 @@ CascadeFrameData ShadowMapRenderFeature::ComputeCascades(
         for (uint32_t level = result.NumCascades; level > 0; --level)
         {
             result.SplitDistances[level - 1] = reach;
-            reach = nearPlane + (reach - nearPlane) * 0.25f;
+            reach = Math::Lerp(nearPlane, reach, 0.25f);
         }
         receivers = nullptr;
     }

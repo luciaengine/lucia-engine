@@ -1,6 +1,6 @@
 #include "MetalIndirectCountEncoder.h"
 
-#include "../MetalCommandEncoding.h"
+#include "../MetalCommand/MetalCommandEncoding.h"
 #include "../MetalCompletedHandler.h"
 #include "../MetalDevice.h"
 #include "../Metal4/Metal4EncoderFences.h"

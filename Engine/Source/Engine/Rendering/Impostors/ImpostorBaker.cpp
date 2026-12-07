@@ -40,6 +40,26 @@ constexpr uint32 kMaxMipAttemptsWithoutProgress = 8;
 constexpr uint32 kMaxSilhouetteAttempts = 3;
 constexpr auto kSilhouetteFormat = Rendering::TextureFormat::RGBA8_UNORM;
 
+Rendering::TextureHandle CreateAtlasTexture(Rendering::IDevice& device, uint32 width, uint32 height, uint32 mipCount,
+                                           Rendering::TextureFormat format, const char* name)
+{
+    Rendering::TextureDesc desc{};
+    desc.width = width;
+    desc.height = height;
+    desc.mipLevels = mipCount;
+    desc.format = static_cast<uint32_t>(format);
+    desc.usage = static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget | Rendering::TextureUsage::ShaderResource);
+    desc.initialState = Rendering::ResourceState::ShaderResource;
+    desc.debugName = name;
+    return device.CreateTexture(desc);
+}
+
+void ReleaseAtlasTexture(Rendering::IDevice& device, Rendering::TextureHandle& texture)
+{
+    if (texture.IsValid())
+        device.DestroyTexture(std::exchange(texture, {}));
+}
+
 struct SilhouetteBakeConstants
 {
     uint32 FramesPerSide;
@@ -195,11 +215,7 @@ void ImpostorBaker::DeclareFrameStage(RenderGraph::RGFrame& frame, RenderService
         else if (job.SilhouetteAttempts >= kMaxSilhouetteAttempts ||
                  !DeclareSilhouette(frame, services, textures, job.Request.Key, color))
         {
-            if (textures.Atlas.Silhouette.IsValid())
-            {
-                device->DestroyTexture(textures.Atlas.Silhouette);
-                textures.Atlas.Silhouette = {};
-            }
+            ReleaseAtlasTexture(*device, textures.Atlas.Silhouette);
             m_Cache.MarkReady(job.Request.Key, textures.MipCount);
             m_Jobs.pop_front();
         }
@@ -382,12 +398,6 @@ ImpostorBaker::AtlasTextures& ImpostorBaker::EnsureTextures(Rendering::IDevice& 
         return *existing;
 
     const uint32 side = AtlasSide(key);
-    Rendering::TextureDesc desc{};
-    desc.width = side;
-    desc.height = side;
-    desc.usage = static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget) |
-                 static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource);
-    desc.initialState = Rendering::ResourceState::ShaderResource;
     AtlasTextures textures{};
     textures.Atlas.HasPoleFrame = HasPoleFrame(key);
     textures.Atlas.FrameSize = key.FrameSize;
@@ -396,16 +406,11 @@ ImpostorBaker::AtlasTextures& ImpostorBaker::EnsureTextures(Rendering::IDevice& 
     const uint32 requestedMipCount = existing ? 1u : ImpostorAtlasMipCount(key);
     if (requestedMipCount > 1 && EnsureMipPipeline(device))
         textures.MipCount = requestedMipCount;
-    desc.mipLevels = textures.MipCount;
-    desc.format = static_cast<uint32_t>(Rendering::TextureFormat::RGBA8_UNORM);
-    desc.debugName = "Impostor.Color";
-    textures.Atlas.Color = device.CreateTexture(desc);
+    textures.Atlas.Color = CreateAtlasTexture(device, side, side, textures.MipCount,
+                                             Rendering::TextureFormat::RGBA8_UNORM, "Impostor.Color");
     if (textures.Atlas.Color.IsValid())
-    {
-        desc.format = static_cast<uint32_t>(Rendering::TextureFormat::R16G16B16A16_FLOAT);
-        desc.debugName = "Impostor.NormalDepth";
-        textures.Atlas.NormalDepth = device.CreateTexture(desc);
-    }
+        textures.Atlas.NormalDepth = CreateAtlasTexture(device, side, side, textures.MipCount,
+            Rendering::TextureFormat::R16G16B16A16_FLOAT, "Impostor.NormalDepth");
     if (!textures.Atlas.Color.IsValid() || !textures.Atlas.NormalDepth.IsValid())
     {
         DestroyAtlas(device, textures);
@@ -420,10 +425,9 @@ void ImpostorBaker::DestroyAtlas(Rendering::IDevice& device, AtlasTextures& text
         for (auto view : views)
             if (view.IsValid())
                 device.DestroyTextureView(view);
-    const auto& atlas = textures.Atlas;
-    for (auto texture : {atlas.Color, atlas.NormalDepth, atlas.Silhouette})
-        if (texture.IsValid())
-            device.DestroyTexture(texture);
+    ReleaseAtlasTexture(device, textures.Atlas.Color);
+    ReleaseAtlasTexture(device, textures.Atlas.NormalDepth);
+    ReleaseAtlasTexture(device, textures.Atlas.Silhouette);
 }
 
 void ImpostorBaker::FreeTextures(Rendering::IDevice* device, const ImpostorAtlasKey& key)
@@ -582,16 +586,8 @@ bool ImpostorBaker::DeclareSilhouette(RenderGraph::RGFrame& frame, RenderService
         return false;
     const uint32 viewCount = AtlasFrameCount(key);
     if (!textures.Atlas.Silhouette.IsValid())
-    {
-        TextureDesc desc{};
-        desc.width = kImpostorStripTexelsPerView;
-        desc.height = viewCount;
-        desc.format = static_cast<uint32_t>(kSilhouetteFormat);
-        desc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
-        desc.initialState = ResourceState::ShaderResource;
-        desc.debugName = "Impostor.Silhouette";
-        textures.Atlas.Silhouette = device->CreateTexture(desc);
-    }
+        textures.Atlas.Silhouette = CreateAtlasTexture(*device, kImpostorStripTexelsPerView, viewCount, 1,
+                                                     kSilhouetteFormat, "Impostor.Silhouette");
     if (!textures.Atlas.Silhouette.IsValid())
         return false;
 

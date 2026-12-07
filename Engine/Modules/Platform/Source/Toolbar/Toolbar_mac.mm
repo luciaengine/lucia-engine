@@ -1,6 +1,6 @@
 #include "Platform/Toolbar.h"
 #include "Platform/Window.h"
-#include "MenuIcon_mac.h"
+#include "MenuIcon/MenuIcon_mac.h"
 #include "Types/FlatMap.h"
 
 #if defined(__APPLE__)

@@ -1,0 +1,13 @@
+<UIElement>
+  <Label class="settings-section-header" text="Component Tags" />
+  <CollapsibleInfoCard text="Component tags are gameplay labels for entities, such as Team.Blue or State.Stunned. Assign them in the Inspector. Scripts can check these labels to decide how an entity behaves. Set a color or icon here to identify the tag throughout the project." />
+  <UIElement class="settings-row">
+    <Label class="settings-row-label" text="Icons Only" />
+    <Toggle id="component-tag-icons-only" class="settings-toggle" />
+  </UIElement>
+  <UIElement class="settings-row">
+    <Button id="add-component-tag" class="icon-button plus-icon settings-tag-add-button secondary" />
+    <TextField id="new-component-tag" class="settings-row-field settings-tag-name-field" />
+  </UIElement>
+  <Label id="component-tag-add-status" class="settings-row-refusal settings-tag-add-status hidden" />
+</UIElement>

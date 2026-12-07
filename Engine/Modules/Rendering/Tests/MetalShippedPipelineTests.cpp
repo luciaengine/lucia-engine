@@ -13,7 +13,7 @@
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include "../Source/Metal/MetalDevice.h"
-#include "../Source/Metal/MetalPipelineRecord.h"
+#include "../Source/Metal/MetalPipeline/MetalPipelineRecord.h"
 #include "../Source/Metal/MetalShaderTranslator.h"
 #include "MetalShippedTestSupport.h"
 #include "TestGlslCompile.h"

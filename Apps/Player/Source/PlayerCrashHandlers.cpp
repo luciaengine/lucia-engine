@@ -15,17 +15,6 @@ namespace GameEngine
 {
 namespace
 {
-void FlushLogsBeforeExit() noexcept
-{
-    try
-    {
-        if (Logger::Log::FlushForCrash(Logger::Log::kCrashFlushTimeout))
-            return;
-    }
-    catch (...) {}
-    std::fputs("Player crash log flush did not complete\n", stderr);
-}
-
 void TerminateHandler() noexcept
 {
     Logger::Log::SuppressBacktraceCapture();
@@ -44,7 +33,7 @@ void TerminateHandler() noexcept
     {
         Logger::Log::Error("Unhandled non-std exception at terminate");
     }
-    FlushLogsBeforeExit();
+    Logger::Log::FlushBeforeExitFromCrash();
     std::signal(SIGABRT, SIG_DFL);
     std::abort();
 }
@@ -55,7 +44,7 @@ LONG WINAPI UnhandledSEHFilter(EXCEPTION_POINTERS* info)
     Logger::Log::SuppressBacktraceCapture();
     const unsigned code = info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionCode : 0;
     Logger::Log::Error("Unhandled SEH exception: 0x{:08X}", code);
-    FlushLogsBeforeExit();
+    Logger::Log::FlushBeforeExitFromCrash();
     return EXCEPTION_EXECUTE_HANDLER;
 }
 #endif
@@ -69,7 +58,7 @@ void SignalHandler(int sig)
         s_HandlingSignal = 1;
         Logger::Log::SuppressBacktraceCapture();
         Logger::Log::Error("Caught signal: {}", sig);
-        FlushLogsBeforeExit();
+        Logger::Log::FlushBeforeExitFromCrash();
     }
     std::signal(sig, SIG_DFL);
     std::raise(sig);

@@ -472,11 +472,11 @@ bool IsSpineSeeded(const std::string& name)
 
 // Every string value in a pass's JSON other than its id and type: for a pass whose type is not
 // registered, every resource it may write.
-void CollectNamedResources(const nlohmann::json& value, bool topLevel, std::unordered_set<std::string>& out)
+void CollectNamedResources(const nlohmann::json& value, bool topLevel, FlatSet<std::string>& out)
 {
     if (value.is_string())
     {
-        out.insert(value.get<std::string>());
+        out.Insert(value.get<std::string>());
         return;
     }
     if (!value.is_object() && !value.is_array())
@@ -561,16 +561,16 @@ void ForEachWrite(const RenderPipelineNodeResourceFields& fields, const nlohmann
 }
 
 void CollectWrites(const RenderPipelineNodeResourceFields& fields, const nlohmann::json& pass,
-                   std::unordered_set<std::string>& out)
+                   FlatSet<std::string>& out)
 {
-    ForEachWrite(fields, pass, [&out](const std::string& name) { out.insert(name); });
+    ForEachWrite(fields, pass, [&out](const std::string& name) { out.Insert(name); });
 }
 
 // The resources a pass of `type` writes. A type that registers no resource fields, or is not
 // registered yet, may write any resource its JSON names (a name it only reads counts too);
 // ForEachWrite gives the writes of every other type.
 void CollectWrites(const RenderPipelineNodeRegistry& registry, const std::string& type, const nlohmann::json& pass,
-                   std::unordered_set<std::string>& out)
+                   FlatSet<std::string>& out)
 {
     const RenderPipelineNodeResourceFields& fields = ResourceFieldsForType(registry, type);
     if (RegistersNoResourceFields(fields))
@@ -759,15 +759,16 @@ void LowerAndOrderTextureVersions(RenderPipelineBlueprint& blueprint, const Rend
     for (const auto& pass : blueprint.passes)
         passes.push_back(nlohmann::json::parse(pass.passJson, nullptr, false));
 
-    std::unordered_set<std::string> authoredNames;
-    std::unordered_map<std::string, size_t> descriptions;
+    FlatSet<std::string> authoredNames;
+    FlatMap<std::string, size_t> descriptions;
     for (size_t index = 0; index < blueprint.resources.size(); ++index)
     {
-        descriptions.try_emplace(blueprint.resources[index].name, index);
-        authoredNames.insert(blueprint.resources[index].name);
+        if (!descriptions.Contains(blueprint.resources[index].name))
+            descriptions.InsertOrAssign(blueprint.resources[index].name, index);
+        authoredNames.Insert(blueprint.resources[index].name);
     }
     for (const auto& output : blueprint.outputs)
-        authoredNames.insert(output.resourceRef);
+        authoredNames.Insert(output.resourceRef);
     for (size_t index = 0; index < passes.size(); ++index)
     {
         CollectNamedResources(passes[index], false, authoredNames);
@@ -790,9 +791,9 @@ void LowerAndOrderTextureVersions(RenderPipelineBlueprint& blueprint, const Rend
         const auto& pass = blueprint.passes[index];
         std::string resource;
         const auto key = ReadVersionKey(*output, resource);
-        const auto description = descriptions.find(resource);
-        if (key.empty() || description == descriptions.end() ||
-            !CanVersionTexture(blueprint.resources[description->second].resourceJson))
+        const auto* description = descriptions.Find(resource);
+        if (key.empty() || !description ||
+            !CanVersionTexture(blueprint.resources[*description].resourceJson))
         {
             report("version output requires a declared single-mip, single-layer, single-sample PerView color texture",
                    pass.id);
@@ -822,7 +823,7 @@ void LowerAndOrderTextureVersions(RenderPipelineBlueprint& blueprint, const Rend
         if (fields.contains("depthOutput"))
             report("version writer cannot have a depth output", pass.id);
 
-        if (authoredNames.contains(key) || !writers.try_emplace(key, index).second)
+        if (authoredNames.Contains(key) || !writers.try_emplace(key, index).second)
         {
             report("texture version '" + key + "' has more than one writer or conflicts with an authored name", pass.id);
             continue;
@@ -832,7 +833,7 @@ void LowerAndOrderTextureVersions(RenderPipelineBlueprint& blueprint, const Rend
         roots[index] = inputs == fields.end() || !inputs->is_object() || inputs->empty() ||
             !std::all_of(inputs->begin(), inputs->end(), IsVersionReference) ||
             fields.contains("buffers") || fields.contains("serviceTextures");
-        auto version = blueprint.resources[description->second];
+        auto version = blueprint.resources[*description];
         version.name = key;
         version.VersionProducer = pass.id;
         blueprint.resources.push_back(std::move(version));
@@ -918,7 +919,7 @@ std::unordered_map<std::string, std::string> WaitingPassWrites(
     std::unordered_map<std::string, std::string> writer;
     for (const auto& [id, json] : waiting)
     {
-        std::unordered_set<std::string> names;
+        FlatSet<std::string> names;
         const auto type = json.value("type", std::string());
         if (registry.Find(type))
             CollectWrites(ResourceFieldsForType(registry, type), json, names);
@@ -932,11 +933,11 @@ std::unordered_map<std::string, std::string> WaitingPassWrites(
 }
 
 // The resources the kept passes before `end`, in pass order, write this frame.
-std::unordered_set<std::string> KeptWritesBefore(const RenderPipelineBlueprint& bp,
+FlatSet<std::string> KeptWritesBefore(const RenderPipelineBlueprint& bp,
                                                  const std::vector<nlohmann::json>& keptJson,
                                                  const RenderPipelineNodeRegistry& registry, size_t end)
 {
-    std::unordered_set<std::string> writes;
+    FlatSet<std::string> writes;
     for (size_t i = 0; i < end; ++i)
         CollectWrites(ResourceFieldsForType(registry, bp.passes[i].type), keptJson[i], writes);
     return writes;
@@ -965,7 +966,7 @@ std::unordered_map<std::string, std::string> LeaveOutPassesThatReadWaitingOnes(R
             for (const auto& read : CollectReads(ResourceFieldsForType(registry, bp.passes[i].type), keptJson[i]))
             {
                 const auto source = writer.find(read);
-                if (source == writer.end() || keptBefore.count(read) != 0)
+                if (source == writer.end() || keptBefore.Contains(read))
                     continue;
                 PipelineIssue iss{};
                 iss.severity = PipelineIssueSeverity::Info;
@@ -990,7 +991,7 @@ std::unordered_map<std::string, std::string> LeaveOutPassesThatReadWaitingOnes(R
     for (const auto& output : bp.outputs)
         if (output.name == Names::Output::FinalColor)
             finalColor = output.resourceRef;
-    if (const auto source = writer.find(finalColor); source != writer.end() && keptWrites.count(finalColor) == 0)
+    if (const auto source = writer.find(finalColor); source != writer.end() && !keptWrites.Contains(finalColor))
     {
         PipelineIssue iss{};
         iss.severity = PipelineIssueSeverity::Info;
@@ -1236,13 +1237,15 @@ void ValidateBlueprint(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegi
     // A declared resource is a pool import that only a pass writes, and pool memory is never zeroed.
     // A disabled pass counts as a writer; the names the engine seeds count as written.
     {
-        std::unordered_set<std::string> written = engineWritten;
+        FlatSet<std::string> written;
+        for (const auto& name : engineWritten)
+            written.Insert(name);
         for (size_t i = 0; i < bp.passes.size(); ++i)
             CollectWrites(registry, bp.passes[i].type, passJson[i], written);
         const FlatMap<std::string, bool> startUndefined = DeclaredWithUndefinedContents(bp);
         for (const auto& output : bp.outputs)
         {
-            if (startUndefined.Find(output.resourceRef) && !written.contains(output.resourceRef) &&
+            if (startUndefined.Find(output.resourceRef) && !written.Contains(output.resourceRef) &&
                 !waitingWriters.contains(output.resourceRef))
                 addIssue(PipelineIssueSeverity::Error, "output '" + output.name + "' reads '" + output.resourceRef +
                          "', which the pipeline declares but no pass writes. Add a writer or select a written output.");
@@ -1251,7 +1254,7 @@ void ValidateBlueprint(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegi
             for (const auto& read : CollectReads(ResourceFieldsForType(registry, bp.passes[i].type), passJson[i]))
             {
                 const bool* isBuffer = startUndefined.Find(read);
-                if (isBuffer == nullptr || written.count(read) != 0)
+                if (isBuffer == nullptr || written.Contains(read))
                     continue;
                 addIssue(PipelineIssueSeverity::Error,
                          "pass '" + bp.passes[i].id + "' reads '" + read +

@@ -7,7 +7,7 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3.h>
 #include <GLFW/glfw3native.h>
-#include "MenuIconBitmap_Win32.h"
+#include "MenuIcon/MenuIconBitmap_Win32.h"
 #include <algorithm>
 #include <functional>
 #include <memory>

@@ -1,3 +1,4 @@
+#include "UI/ControlLayoutLoader.h"
 #include "Panels/WebPanel.h"
 
 #include <nlohmann/json.hpp>
@@ -10,7 +11,9 @@
 #include "AssetCore/AssetTypes.h"
 #include "Core/Engine.h"
 #include "Engine/Rendering/RenderServices.h"
-#include "Rendering/Utils/TextureUploadHelpers.h"
+#include "Assets/TextureCook.h"
+#include "Engine/Rendering/TextureMipUpload.h"
+#include "Engine/Rendering/TextureService.h"
 #include "UI/ForegroundOverlayBounds.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/Assets/UILayoutAsset.h"
@@ -1133,24 +1136,16 @@ void WebPanel::BindWebViewBackdrop(const Platform::WebViewSnapshot& snapshot)
         return;
 
     ClearWebViewBackdrop();
-    Rendering::TextureDesc desc{};
-    desc.width = snapshot.Width;
-    desc.height = snapshot.Height;
-    desc.format = static_cast<uint32_t>(Rendering::TextureFormat::RGBA8_SRGB);
-    desc.usage = static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource) |
-                 static_cast<uint32_t>(Rendering::TextureUsage::TransferDst);
-    desc.debugName = "Web panel backdrop";
-    m_WebViewBackdrop = device->CreateTexture(desc);
+    const size_t rowBytes = static_cast<size_t>(snapshot.Width) * 4;
+    if (rowBytes == 0 || snapshot.Height == 0 || snapshot.Rgba.size() / rowBytes < snapshot.Height)
+        return;
+    TextureCookSettings settings{};
+    settings.MipsEnabled = false;
+    uint32_t levels = 0;
+    m_WebViewBackdrop = UploadRgba8WithMips(device, snapshot.Rgba.data(), snapshot.Width, snapshot.Height,
+        Rendering::TextureFormat::RGBA8_SRGB, settings, true, "Web panel backdrop", "Web panel snapshot upload", levels);
     if (!m_WebViewBackdrop.IsValid())
         return;
-
-    Rendering::TextureUploadEntry upload{m_WebViewBackdrop, snapshot.Rgba.data(),
-        snapshot.Width, snapshot.Height, 1, static_cast<size_t>(snapshot.Width) * 4, 0};
-    if (!Rendering::UploadTexturesBatched(device, &upload, 1, "Web panel snapshot upload"))
-    {
-        ClearWebViewBackdrop();
-        return;
-    }
 
     m_WebViewBackdropName = "web_panel_backdrop_" + std::to_string(GetInstanceId());
     manager->SetExternalTexture(m_WebViewBackdropName, m_WebViewBackdrop,
@@ -1171,8 +1166,8 @@ void WebPanel::ClearWebViewBackdrop()
     if (m_WebViewBackdrop.IsValid())
     {
         auto* services = EngineCore::GetInstance().GetRenderServices();
-        if (auto* device = services ? services->GetDevice() : nullptr)
-            device->DestroyTexture(m_WebViewBackdrop);
+        if (services && services->GetDevice())
+            services->Textures().DiscardTextureDeferred(m_WebViewBackdrop);
         m_WebViewBackdrop = {};
     }
 }
@@ -1295,33 +1290,21 @@ void WebPanel::RebuildTabBar()
     }
     m_TabBar->RemoveClass("hidden");
 
-    const bool showClose = m_Tabs.size() > 1;
     for (size_t i = 0; i < m_Tabs.size(); ++i)
     {
-        auto tabEl = std::make_unique<UIElement>();
-        tabEl->AddClass("web-tab");
+        auto* tab = Editor::ControlLayoutLoader::Mount(*m_TabBar, "UI/panels/WebPanelTab.uxml");
+        if (!tab)
+            continue;
+        auto* label = dynamic_cast<Button*>(tab->FindById("web-tab-label"_sid));
+        auto* close = dynamic_cast<Button*>(tab->FindById("web-tab-close"_sid));
+        if (!label || !close)
+            continue;
         if (i == m_ActiveTab)
-            tabEl->AddClass("active");
-
-        auto label = std::make_unique<Button>();
-        label->AddClass("web-tab-label");
+            tab->AddClass("active");
         label->SetText(m_Tabs[i].title.empty() ? "New Tab" : m_Tabs[i].title);
         label->RegisterEventHandler(kEventButtonClick, [this, i](UIEvent&) { ActivateTab(i); });
-        tabEl->AddChild(std::move(label));
-
-        if (showClose)
-        {
-            // Icon-based close (xclose-icon): background-image tint hovers repaint
-            // reliably, unlike text-color :hover, and need no baseline alignment.
-            auto close = std::make_unique<Button>();
-            close->AddClass("web-tab-close");
-            close->AddClass("xclose-icon");
-            close->SetTooltip("Close tab");
-            close->RegisterEventHandler(kEventButtonClick, [this, i](UIEvent&) { CloseTab(i); });
-            tabEl->AddChild(std::move(close));
-        }
-
-        m_TabBar->AddChild(std::move(tabEl));
+        close->SetTooltip("Close tab");
+        close->RegisterEventHandler(kEventButtonClick, [this, i](UIEvent&) { CloseTab(i); });
     }
 
     m_TabBar->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
