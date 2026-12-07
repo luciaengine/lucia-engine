@@ -67,7 +67,9 @@ A change to Detail Distance or Near Mesh Budget applies to the attached stand, a
 
 The stand draws at the archive's world positions. The engine ignores the transform of the overview entity, so move the trees by cooking the archive again. The stand draws on the Default render layer.
 
-To draw trees, put at least one instance of the tree model in the same scene. The engine bakes the model's impostor card from the instances that the scene draws.
+The stand needs no instance of the tree model in the scene. The engine loads the tree model, bakes its impostor card from the model's own meshes and materials, and draws the near meshes from the same parts. When the scene also draws instances of the tree model, the card uses the materials of those instances.
+
+If the tree model cannot give a card, the stand draws the overview only and the log shows one warning that names the tree model, the reason and the fix. For example, the model's impostor setting is off, the model is skinned, or a part material uses transmission.
 
 If the stand cannot attach, the log shows one warning that names the entity and the fix, and the Inspector shows the same text on the component. The rest of the scene loads. For example, a MeshRenderer that still draws on a render layer, or an archive that is not in the project, stops the stand. A tree model that is not in the project, or a Detail Distance that is negative or not a number, draws the overview only.
 

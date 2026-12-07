@@ -39,8 +39,8 @@ struct ForestImpostorCard
 float ForestCardReach(const ForestImpostorCard& card);
 
 /// Owns placement sessions through render graph submission and device recovery.
-/// Thread contract: Attach and the frame members run on the main thread. ClearCards, WantsCard and
-/// PublishCard run in the exclusive update of the MeshImpostor system, never while a frame declares.
+/// Thread contract: Attach and the frame members run on the main thread. ClearCards, TreeModels, WantsCard
+/// and PublishCard run in the exclusive update of the MeshImpostor system, never while a frame declares.
 class ForestPlacementFeature final : public IRenderFeature
 {
 public:
@@ -59,6 +59,9 @@ public:
     /// Meters past the detail distance over which splats fade into the overview.
     static constexpr float kSplatHandoffWidth = 64.0f;
 
+    /// The tree models of the world's sessions that are not refused, sorted, each once. Each is a card
+    /// source: the MeshImpostor system bakes its card from the model asset when no scene instance draws it.
+    std::vector<GUID> TreeModels(uint64 world) const;
     /// True when a session of the world draws the model's cards near the camera.
     bool WantsCard(uint64 world, const GUID& model) const;
     /// Merges the packed casters' world bounds, which GPUScene cannot see.

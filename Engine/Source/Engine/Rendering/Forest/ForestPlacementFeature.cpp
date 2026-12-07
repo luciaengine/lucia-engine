@@ -141,6 +141,17 @@ bool ForestPlacementFeature::WantsPageOcclusion(uint64 world, ViewPurpose purpos
     });
 }
 
+std::vector<GUID> ForestPlacementFeature::TreeModels(uint64 world) const
+{
+    std::vector<GUID> models;
+    for (const auto& entry : m_Sessions)
+        if (const auto session = entry.lock(); session && session->World == world && !session->Refused)
+            models.push_back(session->Model);
+    std::sort(models.begin(), models.end());
+    models.erase(std::unique(models.begin(), models.end()), models.end());
+    return models;
+}
+
 bool ForestPlacementFeature::WantsCard(uint64 world, const GUID& model) const
 {
     for (const auto& entry : m_Sessions)

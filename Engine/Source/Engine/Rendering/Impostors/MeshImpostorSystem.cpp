@@ -7,7 +7,6 @@
 #include "Components/Rendering/MeshGPUData.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Transform.h"
-#include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "../Forest/ForestPlacementFeature.h"
@@ -23,7 +22,10 @@
 #include "Types/Fnv1a.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <future>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -84,6 +86,22 @@ std::string_view ModelRefusal(const ModelAsset& model)
     return {};
 }
 
+// The reason the tree model of a forest stand can never take a card, or empty when it can. Null is a
+// model that did not load.
+std::string_view StandModelRefusal(const Asset* asset)
+{
+    if (!asset)
+        return "the model did not load";
+    const auto* model = dynamic_cast<const ModelAsset*>(asset);
+    if (!model)
+        return "the asset is not a model";
+    if (!model->IsImpostorEnabled())
+        return "its impostor setting is off";
+    if (model->GetMeshCount() == 0)
+        return "the model has no mesh";
+    return ModelRefusal(*model);
+}
+
 // The foliage_wind.glsl sway that every part shares. Parts without the modifier do not sway.
 std::optional<ImpostorFoliageSway> SharedFoliageSway(const std::vector<MeshImpostorSystem::Part>& parts,
                                                      const MaterialRegistry& materials)
@@ -133,12 +151,13 @@ bool IsMaterialReady(const Material& material)
 
 } // namespace
 
-MeshImpostorSystem::MeshImpostorSystem(RenderServices* renderServices)
+MeshImpostorSystem::MeshImpostorSystem(RenderServices* renderServices, AssetManager* assets)
     : m_RenderServices(renderServices)
+    , m_Assets(assets)
 {
-    if (auto* assets = EngineCore::GetInstance().TryGetAssetManager())
+    if (m_Assets)
         m_ModelReloadInvalidator = AssetReloadInvalidator(
-            assets->GetEventDispatcher(), AssetType::Model,
+            m_Assets->GetEventDispatcher(), AssetType::Model,
             [this](const GUID&) { m_ModelReloaded.store(true, std::memory_order_relaxed); },
             AssetReloadInvalidator::EventSet::ReloadedOnly);
 }
@@ -172,6 +191,7 @@ void MeshImpostorSystem::Update(ECS::World& world, float32 /*deltaTime*/)
         for (auto& [model, impostor] : m_Models)
             UnlinkModel(impostor);
         m_Models.Clear();
+        m_StandModels.Clear();
     }
 
     // Publication changes the visible mesh set every slice. The incoming scene can draw the
@@ -191,6 +211,9 @@ void MeshImpostorSystem::Update(ECS::World& world, float32 /*deltaTime*/)
     const uint64 probeVersion = world.GetGlobalSystemVersion();
     const std::size_t structuralVersion = world.GetStructuralChangeVersion();
     const bool modelReloaded = m_ModelReloaded.exchange(false, std::memory_order_relaxed);
+    // A reload can change a tree model's parts, bounds and impostor setting.
+    if (modelReloaded)
+        m_StandModels.Clear();
     const bool rescanDue = m_RescanPending && m_UpdatesUntilRescan == 0;
     if (m_UpdatesUntilRescan > 0)
         --m_UpdatesUntilRescan;
@@ -204,6 +227,7 @@ void MeshImpostorSystem::Update(ECS::World& world, float32 /*deltaTime*/)
     }
     if (changed)
         Scan(world);
+    AddStandModels(world.GetWorldId());
     if (m_Models.Empty())
         return;
 
@@ -221,6 +245,18 @@ void MeshImpostorSystem::Update(ECS::World& world, float32 /*deltaTime*/)
         forest->PrepareClusterMeshes(*m_RenderServices, world.GetWorldId());
 }
 
+MeshImpostorSystem::ModelImpostor MeshImpostorSystem::DescribeModel(const GUID& guid, const ModelAsset& model)
+{
+    const Mathematics::BoundingBox box = ComputeModelBounds(model).Box;
+    ModelImpostor impostor{};
+    impostor.Parts.resize(model.GetMeshCount());
+    impostor.Center = box.center;
+    impostor.Radius = box.Radius();
+    impostor.SwitchCoverage = model.GetImpostorSwitchCoverage();
+    impostor.MeshHash = Hashing::HashCombine(model.GetSourceContentHash(), std::hash<GUID>{}(guid));
+    return impostor;
+}
+
 void MeshImpostorSystem::AddRenderer(ScanState& scan, const Components::MeshRenderer& renderer,
                                      const Components::WorldTransform& transform, uint32 instanceIndex)
 {
@@ -233,16 +269,7 @@ void MeshImpostorSystem::AddRenderer(ScanState& scan, const Components::MeshRend
         SharedPtr<Asset> asset = scan.Assets->GetAsset(modelGuid);
         const auto* model = dynamic_cast<const ModelAsset*>(asset.get());
         if (model && model->IsImpostorEnabled() && model->GetMeshCount() > 0 && ModelRefusal(*model).empty())
-        {
-            const Mathematics::BoundingBox box = ComputeModelBounds(*model).Box;
-            ModelImpostor& impostor = scan.Models.InsertOrAssign(modelGuid, ModelImpostor{});
-            impostor.Parts.resize(model->GetMeshCount());
-            impostor.Center = box.center;
-            impostor.Radius = box.Radius();
-            impostor.SwitchCoverage = model->GetImpostorSwitchCoverage();
-            impostor.MeshHash = Hashing::HashCombine(model->GetSourceContentHash(),
-                                                     std::hash<GUID>{}(modelGuid));
-        }
+            scan.Models.InsertOrAssign(modelGuid, DescribeModel(modelGuid, *model));
         else
         {
             if (model && model->IsImpostorEnabled() && model->GetMeshCount() > 0)
@@ -309,7 +336,7 @@ void MeshImpostorSystem::Scan(ECS::World& world)
 {
     // A null entry records a model checked but ineligible for a static bake.
     ScanState scan;
-    scan.Assets = EngineCore::GetInstance().TryGetAssetManager();
+    scan.Assets = m_Assets;
     if (!scan.Assets)
         return;
     world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::WorldTransform>,
@@ -339,14 +366,111 @@ void MeshImpostorSystem::Scan(ECS::World& world)
     m_UpdatesUntilRescan = scan.MissingInstance ? kRescanInterval : 0;
     ApplyOwners();
     for (const auto& [model, reason] : scan.Refusals)
-        LogRefusal(model, reason);
+        LogRefusal(model, reason, false);
 }
 
-void MeshImpostorSystem::LogRefusal(const GUID& model, std::string_view reason)
+void MeshImpostorSystem::AddStandModels(uint64 worldId)
 {
-    if (m_RefusalsLogged.Insert(model))
+    const auto* forest = m_RenderServices->GetFeature<ForestPlacementFeature>();
+    const std::vector<GUID> named = forest && m_Assets ? forest->TreeModels(worldId) : std::vector<GUID>{};
+    const auto isUnnamed = [&named](const GUID& model) { return !std::binary_search(named.begin(), named.end(), model); };
+    m_StandModels.EraseIf([&isUnnamed](const GUID& model, const StandModel&) { return isUnnamed(model); });
+    m_Models.EraseIf([&isUnnamed](const GUID& model, const ModelImpostor& impostor)
+                     { return impostor.FromStands && isUnnamed(model); });
+    for (const GUID& model : named)
+    {
+        // A scene instance of the model gives its parts, and its placements link to the generic card.
+        if (m_Models.Contains(model))
+            continue;
+        StandModel& stand = m_StandModels.GetOrInsert(model);
+        const SharedPtr<Asset> asset = ResolveStandModel(model, stand);
+        if (!asset)
+            continue;
+        ModelImpostor& impostor =
+            m_Models.InsertOrAssign(model, DescribeModel(model, static_cast<const ModelAsset&>(*asset)));
+        impostor.Parts = stand.Parts;
+        impostor.FromStands = true;
+    }
+}
+
+SharedPtr<Asset> MeshImpostorSystem::ResolveStandModel(const GUID& model, StandModel& stand)
+{
+    if (stand.Refused)
+        return nullptr;
+    SharedPtr<Asset> asset = m_Assets->GetAsset(model);
+    if (!asset)
+    {
+        if (!stand.Load)
+            stand.Load = std::make_unique<AssetFuture>(m_Assets->LoadAssetAsync(model));
+        if (stand.Load->wait_for(std::chrono::milliseconds(0)) != std::future_status::ready)
+            return nullptr;
+        asset = stand.Load->get();
+        stand.Load.reset();
+    }
+    if (asset && !asset->IsLoaded())
+        return nullptr;
+    if (const std::string_view refusal = StandModelRefusal(asset.get()); !refusal.empty())
+    {
+        RefuseStandModel(model, stand, refusal);
+        return nullptr;
+    }
+    if (!stand.Parts.empty())
+        return asset;
+    const auto& source = static_cast<const ModelAsset&>(*asset);
+
+    // The registration reads no shader file on this thread once the surfaces are parsed.
+    if (!stand.SurfaceParseStarted)
+    {
+        stand.SurfaceParse = ParseModelSurfacesOffThread(*m_RenderServices, *asset);
+        stand.SurfaceParseStarted = true;
+    }
+    if (stand.SurfaceParse.IsValid() && !stand.SurfaceParse.IsDone())
+        return nullptr;
+    const std::optional<ModelRenderResources> resources =
+        RegisterLoadedModelRenderResources(*m_RenderServices, model, *asset);
+    if (!resources)
+    {
+        RefuseStandModel(model, stand, "the model did not load");
+        return nullptr;
+    }
+    std::vector<Part> parts(source.GetMeshCount());
+    for (uint32 submesh = 0; submesh < parts.size(); ++submesh)
+    {
+        const uint32 material = source.GetMesh(submesh).MaterialIndex;
+        if (submesh >= resources->meshHandles.size() || !resources->meshHandles[submesh].IsValid() ||
+            !resources->materials || material >= resources->materials->size())
+        {
+            RefuseStandModel(model, stand, "a part has no mesh or no material");
+            return nullptr;
+        }
+        parts[submesh] = {resources->meshHandles[submesh], (*resources->materials)[material].derivedGuid};
+    }
+    stand.Parts = std::move(parts);
+    return asset;
+}
+
+void MeshImpostorSystem::RefuseStandModel(const GUID& model, StandModel& stand, std::string_view reason)
+{
+    stand.Refused = true;
+    LogRefusal(model, reason, true);
+}
+
+void MeshImpostorSystem::LogRefusal(const GUID& model, std::string_view reason, bool forStands)
+{
+    if (!m_RefusalsLogged.Insert(model))
+        return;
+    if (!forStands)
+    {
         Logger::Log::Warning("MeshImpostorSystem: model {} keeps its meshes at every distance: {}", model.ToString(),
                              reason);
+        return;
+    }
+    AssetMetadata metadata;
+    const bool named = m_Assets && m_Assets->GetRegistry().TryGetAssetMetadata(model, metadata);
+    Logger::Log::Warning("MeshImpostorSystem: the forest stands draw no trees of tree model {}: {}. Set Tree Model "
+                         "to a static model with its impostor setting on, and with opaque or masked part materials "
+                         "that share one foliage wind setting.",
+                         named ? metadata.Path.generic_string() : model.ToString(), reason);
 }
 
 const Material* MeshImpostorSystem::UpdateModel(const GUID& model, ModelImpostor& impostor, ImpostorBaker& baker,
@@ -355,7 +479,7 @@ const Material* MeshImpostorSystem::UpdateModel(const GUID& model, ModelImpostor
     if (impostor.HasConflictingParts)
     {
         UnlinkModel(impostor);
-        LogRefusal(model, "instances of one part use different meshes or materials");
+        LogRefusal(model, "instances of one part use different meshes or materials", false);
         return nullptr;
     }
 
@@ -373,7 +497,7 @@ const Material* MeshImpostorSystem::UpdateModel(const GUID& model, ModelImpostor
         const Material* material = part.Mesh.IsValid() && !part.Material.IsNull() ? materials.Find(part.Material) : nullptr;
         const std::string_view refusal = material ? MaterialRefusal(*material) : std::string_view{};
         if (!refusal.empty())
-            LogRefusal(model, refusal);
+            LogRefusal(model, refusal, impostor.FromStands);
         if (!material || !refusal.empty() || !IsMaterialReady(*material))
         {
             UnlinkModel(impostor);
@@ -390,6 +514,12 @@ const Material* MeshImpostorSystem::UpdateModel(const GUID& model, ModelImpostor
     // in the atlas loses some of that direct light before the crown shadow is applied.
     const float normalCoherenceWeight = hasTwoSidedCutout ? 0.65f : 1.0f;
     PublishForestCard(model, impostor, atlas, request, worldId, normalCoherenceWeight);
+    // A model that no scene instance draws has no placement to link to the generic card.
+    if (impostor.Placements.Empty())
+    {
+        UnlinkModel(impostor);
+        return nullptr;
+    }
     const GUID cardGuid = GUID::Derive(model, "impostor-card-" + std::to_string(materialIdentity));
     const Material* card = ImpostorStage::RegisterCardMaterial(*m_RenderServices, cardGuid, "Impostor", atlas,
                                                                impostor.Center, impostor.Radius,
@@ -432,7 +562,7 @@ void MeshImpostorSystem::PublishForestCard(const GUID& model, const ModelImposto
     const auto sway = SharedFoliageSway(impostor.Parts, m_RenderServices->Materials().Registry());
     if (!sway)
     {
-        LogRefusal(model, "its parts use different foliage wind settings, so a packed forest draws it as a stand");
+        LogRefusal(model, "its parts use different foliage wind settings", true);
         return;
     }
     const GUID cardGuid = GUID::Derive(model, "forest-impostor-" + std::to_string(request.Key.MaterialHash));
@@ -444,6 +574,7 @@ void MeshImpostorSystem::PublishForestCard(const GUID& model, const ModelImposto
                                   {impostor.Center.x, impostor.Center.y, impostor.Center.z, impostor.Radius},
                                   *sway, impostor.SwitchCoverage};
     forest->PublishCard(worldId, model, card, request.Parts);
+    m_RefusalsLogged.Erase(model);
 }
 
 void MeshImpostorSystem::UnlinkModel(ModelImpostor& impostor)

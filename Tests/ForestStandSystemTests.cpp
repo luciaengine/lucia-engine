@@ -5,19 +5,26 @@
 
 #include "Assets/AssetManager.h"
 #include "Assets/ModelAsset.h"
+#include "Assets/ModelAssetSettings.h"
 #include "Components/Rendering/ForestStand.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Systems.h"
 #include "ECS/World.h"
 #include "Engine/Rendering/Forest/ForestSplatCells.h"
+#include "Engine/Rendering/Impostors/ImpostorBaker.h"
+#include "Engine/Rendering/Impostors/MeshImpostorSystem.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "EngineLogCapture.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "PackedPlacementTestArchive.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/GPUScene.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Materials/MaterialBuildContext.h"
 #include "Scene/SceneIO.h"
+#include "StagedTestPaths.h"
 #include "Tests/ScopedEnvVar.h"
 
 #include <gtest/gtest.h>
@@ -651,9 +658,104 @@ protected:
         ForestStandSystemTest::TearDown();
     }
 
+    // A one-triangle tree model in the project, with its impostor setting `impostor`.
+    GUID AddTreeModel(bool impostor)
+    {
+        const auto file = m_Scratch.Path() / "Assets" / "Tree.obj";
+        std::ofstream(file) << "v -0.5 0 0\nv 0.5 0 0\nv 0 1 0\nf 1 2 3\n";
+        auto& registry = m_Assets.GetRegistry();
+        EXPECT_TRUE(registry.RegisterAsset(file));
+        EXPECT_TRUE(registry.SetMetaValue(file, ModelAssetSettings::kImpostorKey, impostor ? "true" : "false"));
+        return registry.GetAssetGUID(file);
+    }
+
+    // A stand that draws the trees of `tree`, with no scene instance of the tree model.
+    void CreateTreeStand(ECS::World& world, const GUID& tree)
+    {
+        const auto entity = CreateStand(world);
+        auto stand = *world.GetComponent<Components::ForestStand>(entity);
+        stand.TreeModel = Components::ModelRef(tree);
+        stand.NearMeshBudget = 8;
+        world.AddComponentImmediate(entity, stand);
+    }
+
     Rendering::Tests::ScopedEnvVar m_Headless{"GE_HEADLESS_TEST", "1"};
     std::unique_ptr<Rendering::IDevice> m_Device;
 };
+
+TEST_F(ForestStandSystemDeviceTest, AStandGetsTheCardOfItsTreeModelWithoutASceneInstanceOfTheModel)
+{
+    Rendering::MaterialBuildContext context{};
+    context.AdapterShaderDir = TestPaths::StagedRenderingShadersDir();
+    context.IncludeDirs = {context.AdapterShaderDir};
+    context.CacheRoot = m_Scratch.Path() / "ShaderCache";
+    m_Services.Materials().SetMaterialBuildContext(context);
+    const GUID tree = AddTreeModel(true);
+    ECS::World world;
+    CreateTreeStand(world, tree);
+    ForestStandSystem stands(&m_Services, &m_Assets);
+    stands.Update(world, 0.0f);
+    const auto sessions = ForestPlacementFeatureTestAccess::Sessions(*m_Services.GetFeature<ForestPlacementFeature>());
+    ASSERT_EQ(sessions.size(), 1u);
+    auto& session = *sessions.front();
+    // A view that sees the stand asks for the card in its detail plan.
+    session.WantsCard = true;
+
+    Rendering::RenderGraph::RGResourcePool persistent(m_Device.get());
+    Rendering::RenderGraph::RGTransientPool transient(m_Device.get());
+    Rendering::RenderGraph::RGUploadRing uploads(m_Device.get(), 2, 256 * 1024);
+    Rendering::RenderGraph::RGFrame graph(m_Device.get(), &persistent, &transient, &uploads);
+    Engine::Renderer::MeshImpostorSystem impostors(&m_Services, &m_Assets);
+    // The model loads, its materials compile and its atlas bakes over a few frames.
+    constexpr uint32 kMaxFrames = 300;
+    for (uint32 frame = 1; frame <= kMaxFrames && !session.Card; ++frame)
+    {
+        ASSERT_TRUE(m_Device->BeginFrame());
+        graph.BeginFrame(frame);
+        m_Services.BeginWorldDrawFrame();
+        m_Services.GetPerFrameWritePool().BeginFrame(frame);
+        m_Services.Materials().FlushAsyncMaterialCompiles();
+        m_Services.Materials().FinalizeFrameBuffers();
+        if (m_Services.GetGPUScene()->IsDirty())
+            m_Services.GetGPUScene()->FlushGPUBuffers();
+        m_Services.BuildWorldBatchKeys();
+        impostors.Update(world, 0.0f);
+        auto* baker = m_Services.GetFeature<Engine::Renderer::ImpostorBaker>();
+        if (baker)
+            baker->DeclareFrameStage(graph, m_Services);
+        graph.Execute();
+        if (baker)
+            baker->OnFrameSubmittedRG(graph, graph.SubmissionToken());
+        m_Device->WaitForIdle();
+    }
+    ASSERT_TRUE(session.Card.has_value());
+    // The near meshes draw the parts of the model asset.
+    const auto meshes = m_Services.GetMeshGPURegistry().GetModelHandles(tree);
+    ASSERT_EQ(meshes.size(), 1u);
+    ASSERT_EQ(session.SourceParts.size(), 1u);
+    EXPECT_EQ(session.SourceParts.front().Mesh, meshes.front());
+    EXPECT_FALSE(session.SourceParts.front().Material.IsNull());
+}
+
+TEST_F(ForestStandSystemDeviceTest, AStandWhoseTreeModelCannotTakeACardSaysHowToFixIt)
+{
+    const GUID tree = AddTreeModel(false);
+    ASSERT_NE(m_Assets.LoadAssetAsync(tree).get(), nullptr);
+    ECS::World world;
+    CreateTreeStand(world, tree);
+    ForestStandSystem stands(&m_Services, &m_Assets);
+    stands.Update(world, 0.0f);
+    Engine::Renderer::MeshImpostorSystem impostors(&m_Services, &m_Assets);
+    std::vector<std::string> lines;
+    {
+        TestLog::ScopedEngineLogCapture capture(&lines);
+        impostors.Update(world, 0.0f);
+        impostors.Update(world, 0.0f);
+        Logger::Log::Flush();
+    }
+    EXPECT_EQ(CountLines(lines, "draw no trees of tree model"), 1u);
+    EXPECT_EQ(CountLines(lines, "its impostor setting is off. Set Tree Model to"), 1u);
+}
 
 TEST_F(ForestStandSystemDeviceTest, AnOverviewThatDoesNotMatchItsArchiveWarnsUntilItMatches)
 {
