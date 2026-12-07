@@ -2010,6 +2010,15 @@ TEST(AiAssistantPanelTests, AServerConnectionOffersTheEffortsItsServerLists)
     EXPECT_FALSE(effort->IsEnabled());
     AiAssistantSettings::SetModel(tensorFold, "");
     EXPECT_EQ(AiAssistantSettings::Effort(tensorFold), "") << "an effort the new model does not list is not sent";
+
+    AiAssistantSettings::SetServedModel(tensorFold, {.Models = {{"first-model", {}}, {"other-model", {}}}});
+    popover.Update();
+    EXPECT_EQ(button.GetText(), "Choose model");
+    EXPECT_EQ(models->GetSelectedValue(), "") << "no listed model shows as chosen before the user chooses one";
+    models->SetSelectedValue("first-model");
+    EXPECT_EQ(AiAssistantSettings::Model(tensorFold), "first-model") << "the first listed model can be chosen";
+    EXPECT_EQ(button.GetText(), "first-model");
+    AiAssistantSettings::SetModel(tensorFold, "");
     AiAssistantSettings::SetServedModel(tensorFold, {});
 }
 

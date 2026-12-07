@@ -309,18 +309,18 @@ void AgentModelPopover::RefreshModelOptions()
         const auto current = AskedModel(m_ProviderId);
         if (!current.empty() && std::find(ids.begin(), ids.end(), current) == ids.end())
             ids.push_back(current);
-        const auto found = std::find(ids.begin(), ids.end(), current);
-        const int selected = found == ids.end() ? -1 : static_cast<int>(found - ids.begin());
+        // A dropdown always shows one option as chosen. Until the user chooses a model, that
+        // option is a placeholder, so every listed model stays a change the user can make.
         std::vector<Dropdown::Option> options;
+        if (ids.empty())
+            options.push_back({"", "No models reported", ""});
+        else if (current.empty())
+            options.push_back({"", "Choose model", ""});
         for (const auto& id : ids)
             options.push_back({id, id, ""});
-        if (options.empty())
-        {
-            options.push_back({"", "No models reported", ""});
-            m_ModelDropdown->SetOptions(options, 0);
-        }
-        else
-            m_ModelDropdown->SetOptions(options, selected);
+        const auto found = std::find_if(options.begin(), options.end(),
+                                        [&current](const Dropdown::Option& option) { return option.value == current; });
+        m_ModelDropdown->SetOptions(options, static_cast<int>(found - options.begin()));
         m_ModelDropdown->SetEnabled(!ids.empty());
         return;
     }
