@@ -11,11 +11,28 @@
 #include "ECSModules/Rendering/Systems/SkyEnvironmentSystem.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
+#include "Mathematics/Quaternion.h"
+#include "Mathematics/Vector3.h"
+#include "Mathematics/VectorOps.h"
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 namespace GameEngine
 {
+
+// The rotation that turns +Z onto the unit `to`: a light posed with it shines along `to`.
+inline Mathematics::Quaternion RotationFromPlusZ(const Mathematics::Vector3& to)
+{
+    const Mathematics::Vector3 plusZ(0.0f, 0.0f, 1.0f);
+    const float cosine = Mathematics::Vector3::Dot(plusZ, to);
+    if (cosine < -0.999999f)
+        return Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3(0.0f, 1.0f, 0.0f), Mathematics::Pi);
+    if (cosine > 0.999999f)
+        return Mathematics::Quaternion::Identity();
+    return Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3::Cross(plusZ, to).Normalize(), std::acos(cosine));
+}
 
 // One tick, then read SkySettings.
 struct SkySunAnchorHarness

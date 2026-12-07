@@ -105,6 +105,7 @@ OceanGPUQueryToken OceanGPUQuery::Enqueue(const OceanSurfaceQueryPoint* points, 
     request.Points.assign(points, points + count);
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_Pending.push_back(std::move(request));
+    m_Awaited.try_emplace(token);
     return token;
 }
 
@@ -242,27 +243,47 @@ void OceanGPUQuery::PollCompleted(IDevice* device)
             sample.Height = sample.PositionWS[1];
         }
         m_Readback.Unmap(device);
-        std::lock_guard<std::mutex> lock(m_Mutex);
-        m_Completed[metadata.Token] = std::move(samples);
+        StoreResult(metadata.Token, std::move(samples));
     }
+}
+
+void OceanGPUQuery::StoreResult(OceanGPUQueryToken token, std::vector<OceanSurfaceSample> samples)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const auto awaited = m_Awaited.find(token);
+    if (awaited == m_Awaited.end())
+        return;
+    awaited->second.Samples = std::move(samples);
+    awaited->second.Returned = true;
 }
 
 bool OceanGPUQuery::TryTake(OceanGPUQueryToken token, std::vector<OceanSurfaceSample>& out)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const auto found = m_Completed.find(token);
-    if (found == m_Completed.end())
+    const auto awaited = m_Awaited.find(token);
+    if (awaited == m_Awaited.end() || !awaited->second.Returned)
         return false;
-    out = std::move(found->second);
-    m_Completed.erase(found);
+    out = std::move(awaited->second.Samples);
+    m_Awaited.erase(awaited);
     return true;
+}
+
+void OceanGPUQuery::Cancel(OceanGPUQueryToken token)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_Awaited.erase(token) == 0u)
+        return;
+    const auto waiting = std::find_if(m_Pending.begin(), m_Pending.end(),
+                                      [token](const Request& request) { return request.Token == token; });
+    if (waiting != m_Pending.end())
+        m_Pending.erase(waiting);
 }
 
 void OceanGPUQuery::Clear()
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_Pending.clear();
-    m_Completed.clear();
+    m_Awaited.clear();
     m_Active = {};
     m_Readback.DropPendings();
 }

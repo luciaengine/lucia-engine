@@ -1308,6 +1308,9 @@ enum class SamplerPreset
     // surface once (a terrain's Planar basemap or orthophoto). LinearClamp stays isotropic, because
     // heightmaps, atlases and LUTs read it as data.
     LinearClampAnisotropic,
+    // Trilinear repeat with no anisotropy: an atlas whose surface keeps each read inside one tile,
+    // where an anisotropic footprint reaches past the tile's edge.
+    LinearRepeatIsotropic,
     BilinearClamp,                 // Linear min/mag with nearest mip, clamp-to-edge
     LinearMirroredRepeat,          // LinearRepeat with mirrored repeat (trilinear, anisotropic)
     BilinearMirroredRepeat,        // BilinearRepeat with mirrored repeat

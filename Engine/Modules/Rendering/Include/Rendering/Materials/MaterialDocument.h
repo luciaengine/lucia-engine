@@ -43,7 +43,10 @@ enum class MaterialTextureFilter : uint8_t
 {
     Trilinear = 0, // linear min/mag + linear mip, 16x anisotropic where the device allows (default)
     Bilinear  = 1, // linear min/mag + nearest mip (no mip interpolation)
-    Point     = 2  // nearest min/mag (pixel-art / debug)
+    Point     = 2, // nearest min/mag (pixel-art / debug)
+    // Linear min/mag + linear mip with no anisotropy: an atlas whose surface keeps each read inside one
+    // tile, where an anisotropic footprint would reach the next tile.
+    TrilinearIsotropic = 3
 };
 
 const char* MaterialTextureFilterToString(MaterialTextureFilter f);

@@ -18,7 +18,7 @@
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "Rendering/Materials/Shader/ShaderProfileDefines.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
-#include "ScopedCompatShaderProfile.h"
+#include "ScopedShaderProfile.h"
 #include "StagedTestPaths.h"
 
 #include <algorithm>
@@ -35,7 +35,8 @@ namespace
 {
 namespace fs = std::filesystem;
 
-using TestSupport::ScopedCompatShaderProfile;
+using TestSupport::ScopedShaderProfile;
+using TestSupport::ShaderProfile;
 
 class OceanSurfaceCompose : public ::testing::Test
 {
@@ -86,7 +87,7 @@ TEST_F(OceanSurfaceCompose, NativeProfileVariantCompiles)
 
 TEST_F(OceanSurfaceCompose, CompatProfileVariantCompiles)
 {
-    ScopedCompatShaderProfile compat(true);
+    ScopedShaderProfile compat(ShaderProfile::Compat);
     const MaterialBuildResult built = BuildOceanSurface(true);
     ASSERT_TRUE(built.success) << (built.errors.empty() ? std::string{} : built.errors.front());
     EXPECT_FALSE(built.composedVertexSource.empty());
