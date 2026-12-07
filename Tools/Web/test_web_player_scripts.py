@@ -38,6 +38,7 @@ def main():
         subprocess.run([sys.executable, tools / "browser_gate.py", "--root", dist,
                         "--port", str(args.port), "--cdp-port", str(args.cdp_port),
                         "--chrome-flag=--mute-audio",
+                        "--expect", "TerrainGrass: placement compute pipeline ready",
                         "--expect", "CBTRenderFeature: initialized (kernels",
                         "--expect", "First GameSystemRunner tick completed (mode=Mono WebAssembly AOT)",
                         "--expect", "WebPlayer C# tick 3 created entity"], check=True)

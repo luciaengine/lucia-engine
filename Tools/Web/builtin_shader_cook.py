@@ -319,14 +319,6 @@ kEditorStageShaders: dict[str, tuple[str, list[str]]] = {
     "selection_mask_alpha.vert": ("selection_mask_alpha.vert", []),
     "selection_mask_alpha.frag": ("selection_mask_alpha.frag", []),
     "selection_outline.frag": ("selection_outline.frag", []),
-    # Grass plan + placement. The desktop build compiles these at runtime through
-    # ShaderCompileService; a browser ships no compiler, so they have to be cooked here and
-    # loaded by name (EnsureComputePipeline dispatches both stages on web). The placement's
-    # terrain/atlas taps resolve against named set-0 maps (see grassMapTap) rather than the
-    # bindless array WebGPU does not expose; the plan samples no texture at all.
-    "TerrainGrass/terrain_grass_classify.comp": ("TerrainGrass/terrain_grass_classify.comp", []),
-    "TerrainGrass/terrain_grass_plan.comp": ("TerrainGrass/terrain_grass_plan.comp", []),
-    "TerrainGrass/terrain_grass_place.comp": ("TerrainGrass/terrain_grass_place.comp", []),
 }
 
 # CBT terrain's compute kernels. Two things make these unlike every other entry above.
@@ -358,6 +350,11 @@ kPlayerStageShaders = {
     f"CBT/cbt_kernels_{i}.comp": ("CBT/cbt_kernels.comp", ["GE_CBT_HEAP32", f"KERNEL={i}u"])
     for i in range(CBTKernelValue("Count"))
 }
+kPlayerStageShaders.update({
+    "TerrainGrass/terrain_grass_classify.comp": ("TerrainGrass/terrain_grass_classify.comp", []),
+    "TerrainGrass/terrain_grass_plan.comp": ("TerrainGrass/terrain_grass_plan.comp", []),
+    "TerrainGrass/terrain_grass_place.comp": ("TerrainGrass/terrain_grass_place.comp", []),
+})
 kEditorStageShaders.update(kPlayerStageShaders)
 
 # Naga rejects the optimized grass planner's expression scope and the CBT allocator's atomic operand.
