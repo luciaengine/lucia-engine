@@ -194,7 +194,6 @@ void SampleBothPlacements(uint32 boneCount)
                                   byIndexPose);
     GERender::ClipChannelBonesTable table;
     GERender::PoseSampleWorkspace boundPose;
-    const auto byNameData = byName->GetRuntimeData();
     GERender::SampleAnimationPose(rig, byNameData.get(), table.GetOrBind(kBenchSkeletonId, kBenchClipIndex, rig, byNameData.get()).Bones,
                                   0.5f, nullptr, nullptr, boundPose);
     ASSERT_EQ(boundPose.Pose.size(), boneCount);
