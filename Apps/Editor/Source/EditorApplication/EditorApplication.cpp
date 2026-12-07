@@ -2461,10 +2461,12 @@ bool EditorApplication::Initialize()
     mainInput.getPlaySurface = [this, mainWindow = mainCtx->window.get()]()
     { return GetPlaySurface(mainWindow); };
     mainCtxRaw->inputConfig = mainInput;
-    WindowInputRouter::BindBasicHandlers(mainCtxRaw->inputConfig);
+    WindowInputRouter::QueuePointerEvent enqueue = nullptr;
 #if defined(__EMSCRIPTEN__)
-    Editor::BindWebEditorPointerInput(mainCtxRaw->inputConfig);
+    if (Editor::DeferWebEditorPointerInput())
+        enqueue = Editor::QueueWebEditorFrameAction;
 #endif
+    WindowInputRouter::BindBasicHandlers(mainCtxRaw->inputConfig, enqueue);
     mainCtx->window->SetRefreshHandler([this]
     {
 #if defined(__APPLE__)

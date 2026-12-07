@@ -24,6 +24,7 @@
 
 #include "Components/Hierarchy.h"
 #include "Components/Transform.h"
+#include "Mathematics/Matrix3x3.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
@@ -299,6 +300,9 @@ public:
     }
 
 private:
+    // The transform values of one entity at the start of an edit.
+    struct EntityTransformBaseline;
+
     // A row with a label and a Vector3 field. `overrideField` is the Inspector field of the row, as
     // InspectorFieldForSceneKey names it: the reflected field ("Position") or the scene key ("rotation");
     // empty for a derived row, which has the row menu and no override marks.
@@ -668,7 +672,9 @@ private:
             Vector3 newPos(v.x, v.y, v.z);
             Quaternion r = t->GetRotation();
             Vector3 s = t->GetScale();
-            Transform updated = Transform::FromTRS(Mathematics::WorldPosition::FromVector3(newPos), r, s);
+            // A position edit writes only the position, so a sheared or mirrored basis stays.
+            Transform updated = *t;
+            updated.Position = Mathematics::WorldPosition::FromVector3(newPos);
             m_World->AddComponentImmediate(entity, updated);
 
             Vector3 parentPos;
@@ -738,19 +744,19 @@ private:
         }
     }
 
-    void ApplyLocalScaleToEntity(ECS::EntityHandle entity, const Rendering::Vector3& v)
+    // A scale edit scales each column of the start basis to the typed scale (Editor::BasisWithScale), so a shear or a
+    // mirror stays.
+    void ApplyLocalScaleToEntity(const EntityTransformBaseline& start, const Rendering::Vector3& scale)
     {
-        ECS::Entity e(m_World, entity);
-        if (!e.IsValid())
+        ECS::Entity entityView(m_World, start.entity);
+        if (!entityView.IsValid())
             return;
 
-        if (const Transform* t = e.Get<Transform>())
+        if (const Transform* transform = entityView.Get<Transform>())
         {
-            Mathematics::WorldPosition p = t->GetPosition();
-            Quaternion r = t->GetRotation();
-            Vector3 newScale(v.x, v.y, v.z);
-            Transform updated = Transform::FromTRS(p, r, newScale);
-            m_World->AddComponentImmediate(entity, updated);
+            Transform updated = *transform;
+            updated.Basis = Editor::BasisWithScale(start.localBasis, Vector3(scale.x, scale.y, scale.z));
+            m_World->AddComponentImmediate(start.entity, updated);
         }
     }
 
@@ -763,7 +769,7 @@ private:
             (primaryBase.x != 0.0f) ? (primaryTarget.x / primaryBase.x) : 1.0f,
             (primaryBase.y != 0.0f) ? (primaryTarget.y / primaryBase.y) : 1.0f,
             (primaryBase.z != 0.0f) ? (primaryTarget.z / primaryBase.z) : 1.0f);
-        ApplyLocalScaleToEntity(m_Entity, v);
+        ApplyLocalScaleToEntity(m_MultiEditBaseline.primary, v);
         for (const auto& ent : m_AdditionalEntities)
         {
             if (const EntityTransformBaseline* base = FindMultiEditBaseline(ent))
@@ -772,7 +778,7 @@ private:
                     base->localScale.x * ratio.x,
                     base->localScale.y * ratio.y,
                     base->localScale.z * ratio.z);
-                ApplyLocalScaleToEntity(ent, Rendering::Vector3(s.x, s.y, s.z));
+                ApplyLocalScaleToEntity(*base, Rendering::Vector3(s.x, s.y, s.z));
             }
         }
     }
@@ -793,9 +799,9 @@ private:
             Vector3 newWorldPos(v.x, v.y, v.z);
             Vector3 newLocalPos = ComputeLocalPositionFromWorld(newWorldPos, parentPos, parentRot, parentScale);
 
-            Quaternion r = t->GetRotation();
-            Vector3 s = t->GetScale();
-            Transform updated = Transform::FromTRS(Mathematics::WorldPosition::FromVector3(newLocalPos), r, s);
+            // Like the local position edit, it writes only the position.
+            Transform updated = *t;
+            updated.Position = Mathematics::WorldPosition::FromVector3(newLocalPos);
             m_World->AddComponentImmediate(entity, updated);
 
             TRS worldTrs = ComputeWorldTRSForEntity(m_World, entity);
@@ -1052,7 +1058,7 @@ private:
             else if (field == m_LocalRot)
                 ApplyLocalRotationToEntity(entity, v);
             else if (field == m_LocalScale)
-                ApplyLocalScaleToEntity(entity, v);
+                ApplyLocalScaleToEntity(CaptureTransformBaseline(entity), v);
             else if (field == m_WorldPos)
                 ApplyWorldPositionToEntity(entity, v);
         };
@@ -1241,6 +1247,7 @@ private:
         Vector3 localPos{};
         Quaternion localRot{};
         Vector3 localScale{1.0f, 1.0f, 1.0f};
+        Mathematics::Matrix3x3 localBasis{};
         Vector3 worldPos{};
     };
 
@@ -1289,6 +1296,7 @@ private:
             out.localPos = t->GetPosition() - Mathematics::WorldPosition{};
             out.localRot = t->GetRotation();
             out.localScale = t->GetScale();
+            out.localBasis = t->Basis;
         }
         out.worldPos = ComputeWorldTRSForEntity(m_World, entity).position;
         return out;

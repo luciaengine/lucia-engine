@@ -131,7 +131,8 @@ TEST(RenderServicesDeviceRecovery, ReprovisionsRenderServicesOwnedSystems)
     const TextureHandle whiteBefore = rs.Textures().GetDefaultWhiteTexture();
     ASSERT_TRUE(whiteBefore.IsValid());
     const uint32_t whiteIdxBefore = rs.Textures().DefaultWhiteBindlessIndex();
-    ASSERT_NE(whiteIdxBefore, 0u);
+    const bool bindless = rs.Textures().IsBindlessEnabled();
+    EXPECT_EQ(whiteIdxBefore != 0u, bindless);
 
     const GUID matGuid = GUID::Generate();
     Material* mat = rs.Materials().Registry().Register(matGuid, MakeTestPBRDocument());
@@ -189,7 +190,8 @@ TEST(RenderServicesDeviceRecovery, ReprovisionsRenderServicesOwnedSystems)
     // live, and a fresh texture registers to a non-zero slot (a dead set / stale
     // cache would return the sentinel 0).
     const uint32_t whiteIdxAfter = rs.Textures().DefaultWhiteBindlessIndex();
-    EXPECT_NE(whiteIdxAfter, 0u);
+    EXPECT_EQ(rs.Textures().IsBindlessEnabled(), bindless);
+    EXPECT_EQ(whiteIdxAfter != 0u, bindless);
     {
         TextureDesc td{};
         td.width = 1;
@@ -199,7 +201,14 @@ TEST(RenderServicesDeviceRecovery, ReprovisionsRenderServicesOwnedSystems)
         td.debugName = "PostRebuildBindlessProbe";
         TextureHandle probe = device->CreateTexture(td);
         ASSERT_TRUE(probe.IsValid());
-        EXPECT_NE(rs.Textures().GetBindlessIndex(probe), 0u);
+        EXPECT_EQ(rs.Textures().GetBindlessIndex(probe) != 0u, bindless);
+        if (!bindless)
+        {
+            rs.Textures().BindMaterialTexture(mat, HashStringId("albedoMap"), probe);
+            EXPECT_EQ(mat->GetTexture(HashStringId("albedoMap")), probe);
+            rs.Textures().BindMaterialTexture(mat, HashStringId("albedoMap"), whiteAfter);
+            EXPECT_EQ(mat->GetTexture(HashStringId("albedoMap")), whiteAfter);
+        }
         device->DestroyTexture(probe);
     }
 

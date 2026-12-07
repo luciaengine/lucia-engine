@@ -144,6 +144,8 @@ std::unique_ptr<CommandList> IDevice::CreateSecondaryCommandList(QueueType /*que
             d.maxAnisotropy = profile.MaterialSamplerAnisotropy;
             return d;
         }
+        case SamplerPreset::LinearRepeatIsotropic:
+            return SamplerDesc::MaterialLinearRepeat("SamplerPreset.LinearRepeatIsotropic");
         case SamplerPreset::kCount:         break;
         }
         assert(false && "ResolveSamplerPreset: kCount is not a preset");

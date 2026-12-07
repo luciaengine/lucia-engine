@@ -1442,12 +1442,14 @@ void BuildMaterialInspectorUI(UIElement* root, MaterialAsset* mat, OpenColorPick
                              openPicker, undo, inlineEmbed, openAsset);
 
         // Texture filter dropdown — controls how bound textures are sampled.
-        int filterIdx = 0;
-        if (doc.textureFilter == MaterialTextureFilter::Bilinear) filterIdx = 1;
-        else if (doc.textureFilter == MaterialTextureFilter::Point) filterIdx = 2;
+        int filterIndex = 0;
+        if (doc.textureFilter == MaterialTextureFilter::Bilinear) filterIndex = 1;
+        else if (doc.textureFilter == MaterialTextureFilter::Point) filterIndex = 2;
+        else if (doc.textureFilter == MaterialTextureFilter::TrilinearIsotropic) filterIndex = 3;
 
         Dropdown* filterDD = InspectorUI::AddDropdownRow(content, "Texture Filter",
-            {{"Trilinear", "Trilinear"}, {"Bilinear", "Bilinear"}, {"Point", "Point"}}, filterIdx);
+            {{"Trilinear", "Trilinear"}, {"Bilinear", "Bilinear"}, {"Point", "Point"},
+             {"TrilinearIsotropic", "Trilinear, No Anisotropy"}}, filterIndex);
 
         filterDD->SetOnValueChanged([root, mat, openPicker, undo, inlineEmbed, openAsset](const std::string& value) {
             MaterialDocument d = mat->GetDocument();

@@ -50,6 +50,7 @@ struct OceanFeatureCollisionProvider::Impl
     explicit Impl(OceanRenderFeature& inFeature) : Feature(inFeature) {}
 
     OceanRenderFeature& Feature;
+    // When a call holds Mutex and the GPU query's lock, it takes Mutex first.
     mutable std::mutex Mutex;
     std::unordered_map<OceanCollisionQueryHandle, Batch> Batches;
     std::unordered_map<OceanCollisionOwnerId, OceanCollisionQueryHandle> OwnerHandles;
@@ -268,17 +269,21 @@ void OceanFeatureCollisionProvider::Update(uint32 maxBatches)
         std::vector<OceanCurrentSample> flow;
         OceanQueryStatus status = OceanQueryStatus::Success;
         OceanGPUQueryToken nextGPURequest = item.GPURequest;
-        bool consumedGPURequest = false;
         std::vector<OceanSurfaceSample> completedGPU;
-        const bool haveCompletedGPU =
-            item.GPURequest != 0u && m_Impl->Feature.IsGPUQueryReady() &&
-            m_Impl->Feature.GetGPUQuery().TryTake(item.GPURequest, completedGPU) &&
-            completedGPU.size() == item.Points.size();
-        if (haveCompletedGPU)
+        const bool tookGPURequest = item.GPURequest != 0u && m_Impl->Feature.IsGPUQueryReady() &&
+                                    m_Impl->Feature.GetGPUQuery().TryTake(item.GPURequest, completedGPU);
+        const bool haveCompletedGPU = tookGPURequest && completedGPU.size() == item.Points.size();
+        if (tookGPURequest)
+            nextGPURequest = 0u;
+
+        const bool wantsGPU = allowGPU && m_Impl->Feature.IsGPUQueryReady() &&
+            (mode == OceanCollisionProviderMode::GPUQueries || mode == OceanCollisionProviderMode::Auto);
+        if (!wantsGPU && nextGPURequest != 0u)
         {
-            consumedGPURequest = true;
+            m_Impl->Feature.GetGPUQuery().Cancel(nextGPURequest);
             nextGPURequest = 0u;
         }
+        const bool deferLatest = item.HasNewRequest && nextGPURequest != 0u;
 
         if (mode == OceanCollisionProviderMode::None)
         {
@@ -341,7 +346,7 @@ void OceanFeatureCollisionProvider::Update(uint32 maxBatches)
             {
                 status = OceanQueryStatus::NotReady;
             }
-            if (item.HasNewRequest && allowGPU && m_Impl->Feature.IsGPUQueryReady() &&
+            if (item.HasNewRequest && !deferLatest && wantsGPU &&
                 item.Points.size() <= kMaxOceanGPUQueryPointsPerDispatch)
                 nextGPURequest = m_Impl->Feature.GetGPUQuery().Enqueue(
                     item.Points.data(), static_cast<uint32>(item.Points.size()),
@@ -386,7 +391,7 @@ void OceanFeatureCollisionProvider::Update(uint32 maxBatches)
                 if (!surface[i].Valid)
                     status = OceanQueryStatus::ProviderUnavailable;
             }
-            if (item.HasNewRequest && allowGPU && m_Impl->Feature.IsGPUQueryReady() &&
+            if (item.HasNewRequest && !deferLatest && wantsGPU &&
                 item.Points.size() <= kMaxOceanGPUQueryPointsPerDispatch)
                 nextGPURequest = m_Impl->Feature.GetGPUQuery().Enqueue(
                     item.Points.data(), static_cast<uint32>(item.Points.size()),
@@ -420,10 +425,17 @@ void OceanFeatureCollisionProvider::Update(uint32 maxBatches)
         std::lock_guard<std::mutex> lock(m_Impl->Mutex);
         const auto found = m_Impl->Batches.find(item.Handle);
         if (found == m_Impl->Batches.end())
+        {
+            // The batch was removed: no batch waits for its request.
+            if (nextGPURequest != 0u)
+                m_Impl->Feature.GetGPUQuery().Cancel(nextGPURequest);
             continue;
+        }
         Impl::Batch& batch = found->second;
-        if (consumedGPURequest || nextGPURequest != item.GPURequest)
+        if (nextGPURequest != item.GPURequest)
             batch.GPURequest = nextGPURequest;
+        // Submit replaces the points of the next dispatch while the current token finishes.
+        batch.Pending |= deferLatest;
         batch.Status = status;
         if (OceanQuerySucceeded(status))
         {
@@ -444,6 +456,8 @@ bool OceanFeatureCollisionProvider::Cancel(OceanCollisionQueryHandle handle)
     const auto found = m_Impl->Batches.find(handle);
     if (found == m_Impl->Batches.end())
         return false;
+    if (found->second.GPURequest != 0u)
+        m_Impl->Feature.GetGPUQuery().Cancel(found->second.GPURequest);
     m_Impl->OwnerHandles.erase(found->second.Owner);
     m_Impl->Batches.erase(found);
     return true;
@@ -452,6 +466,11 @@ bool OceanFeatureCollisionProvider::Cancel(OceanCollisionQueryHandle handle)
 void OceanFeatureCollisionProvider::Clear()
 {
     std::lock_guard<std::mutex> lock(m_Impl->Mutex);
+    for (const auto& [handle, batch] : m_Impl->Batches)
+    {
+        if (batch.GPURequest != 0u)
+            m_Impl->Feature.GetGPUQuery().Cancel(batch.GPURequest);
+    }
     m_Impl->Batches.clear();
     m_Impl->OwnerHandles.clear();
 }

@@ -2,6 +2,7 @@
 
 #include "UndoRedo/IEditorCommand.h"
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <utility>
@@ -68,6 +69,13 @@ public:
             m_Commands.push_back(std::move(command));
     }
     bool Empty() const { return m_Commands.empty(); }
+    std::size_t EstimateMemoryBytes() const override
+    {
+        std::size_t totalBytes = 0;
+        for (const auto& command : m_Commands)
+            totalBytes += command->EstimateMemoryBytes();
+        return totalBytes;
+    }
 
 private:
     std::string m_Name;

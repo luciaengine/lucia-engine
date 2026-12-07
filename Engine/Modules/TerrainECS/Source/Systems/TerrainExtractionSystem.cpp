@@ -1036,9 +1036,8 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                 if (!m_StreamingManager)
                 {
                     // Before EngineCore::Initialize there is no pool, and the manager dispatches no tile load.
-                    EngineCore& engine = EngineCore::GetInstance();
-                    m_StreamingManager = std::make_unique<TileStreamingManager>(
-                        engine.IsInitialized() ? &engine.GetJobSystem() : nullptr);
+                    m_StreamingManager =
+                        std::make_unique<TileStreamingManager>(EngineCore::GetInstance().FindJobSystem());
                 }
 
                 const std::vector<TileCoord>* integratedTilesThisFrame = nullptr;

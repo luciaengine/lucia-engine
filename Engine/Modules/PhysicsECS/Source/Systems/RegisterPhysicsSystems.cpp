@@ -49,8 +49,12 @@ void AddPhysicsSystemsToSchedule(ECS::SystemScheduleBuilder& schedule)
     // frame reports zero length, and the platform holds still for a frame.
     schedule.Add<MovingPlatformSystem>(kMovingPlatform, SystemPhase::Extraction, 5,
                                 {kPhysicsInit, ECS::OptionalDependency("SplineExtraction")});
+    // A system that adds forces for a step runs before it, in the same block of
+    // simulation systems: the backend clears the forces after each step. Ocean is
+    // an optional module, so the edge is optional, as the TerrainPhysics one is.
     schedule.Add<PhysicsStepSystem>(kPhysicsStep, SystemPhase::Extraction, 6,
-                             {kPhysicsInit, kPhysicsEvents, kCharacterController, kMovingPlatform, ECS::OptionalDependency("TileMapCollision")});
+                             {kPhysicsInit, kPhysicsEvents, kCharacterController, kMovingPlatform, ECS::OptionalDependency("TileMapCollision"),
+                              ECS::OptionalDependency("OceanBuoyancy")});
     schedule.Add<CharacterControllerWritebackSystem>(kCharacterWriteback, SystemPhase::Extraction, 7, {kPhysicsStep});
     schedule.Add<PhysicsWritebackSystem>(kPhysicsWriteback, SystemPhase::Extraction, 8, {kPhysicsStep});
 }

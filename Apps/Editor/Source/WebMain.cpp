@@ -18,8 +18,6 @@
 #include "Core/Application.h"
 #include "Core/Engine.h"
 #include "Core/DeferredActionQueue.h"
-#include "Core/WindowInputRouter.h"
-#include "Platform/Window.h"
 #include "Editor/WebEditorFrame.h"
 #include "Engine/Build/GameConfig.h"
 #include "FileSystem/FileSystem.h"
@@ -343,44 +341,12 @@ bool CanSuspendEditorWait()
 
 } // namespace
 
-#if defined(GE_WEB_MANAGED_EDITOR)
-namespace
-{
-template <typename Handler>
-auto DuringBrowserFrame(Handler handler)
-{
-    return [handler](auto... values) {
-        g_FrameActions.Enqueue([handler, values...] { handler(values...); });
-    };
-}
-}
-#endif
-
-void GameEngine::Editor::BindWebEditorPointerInput(const WindowInputRouterConfig& input)
+bool GameEngine::Editor::DeferWebEditorPointerInput()
 {
 #if defined(GE_WEB_MANAGED_EDITOR)
-    if (!s_UsesWebKit)
-        return;
-
-    // Hit testing, selection and inspector construction can read project storage.
-    // Preserve event coordinates and order before leaving the browser callback.
-    input.window->SetMouseMoveHandler(DuringBrowserFrame([&input](float x, float y) {
-        WindowInputRouter::RouteMouseMove(input, input.window, x, y);
-    }));
-    input.window->SetMouseButtonHandler(DuringBrowserFrame([&input](int button, bool pressed, int mods) {
-        WindowInputRouter::RouteMouseButton(input, button, pressed, mods);
-    }));
-    input.window->SetCursorEnterHandler(DuringBrowserFrame([&input](bool entered) {
-        WindowInputRouter::RouteCursorEnter(input, entered);
-    }));
-    input.window->SetScrollHandler(DuringBrowserFrame([&input](float x, float y, int mods) {
-        WindowInputRouter::RouteScroll(input, x, y, mods);
-    }));
-    input.window->SetFocusHandler(DuringBrowserFrame([&input](bool focused) {
-        WindowInputRouter::RouteFocusChange(input, focused);
-    }));
+    return s_UsesWebKit;
 #else
-    (void)input;
+    return false;
 #endif
 }
 
