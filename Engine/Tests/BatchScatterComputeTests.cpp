@@ -1319,11 +1319,15 @@ void BatchScatterComputeTest::ExpectLateShadowListsDrawEachPageRowFromItsOwnCast
 
 TEST_P(BatchScatterComputeTest, LateShadowListsDrawEachPageRowFromItsOwnCasters)
 {
+    if (!m_Device->GetCapabilities().supportsBufferDeviceAddress)
+        GTEST_SKIP() << "the late shadow lists are read through a device address";
     ExpectLateShadowListsDrawEachPageRowFromItsOwnCasters(false);
 }
 
 TEST_P(BatchScatterComputeTest, LateShadowListsPackAConsolidatedRunIntoOneRange)
 {
+    if (!m_Device->GetCapabilities().supportsBufferDeviceAddress)
+        GTEST_SKIP() << "the late shadow lists are read through a device address";
     ExpectLateShadowListsDrawEachPageRowFromItsOwnCasters(true);
 }
 
