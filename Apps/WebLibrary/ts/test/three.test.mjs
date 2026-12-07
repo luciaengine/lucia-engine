@@ -126,6 +126,29 @@ test('geometry groups draw with their own materials', async () => {
     assert.ok([...abi.materials.values()].every((m) => m.shading === 1), 'MeshBasicMaterial is unlit');
 });
 
+test('one material draws the whole draw range; a material array draws each group within it', async () => {
+    const { abi, renderer } = await startRenderer();
+    const scene = new THREE.Scene();
+    const geometry = new THREE.CylinderGeometry(1, 1, 1, 6);
+    const corners = geometry.index.count;
+    assert.equal(geometry.groups.length, 3, 'side, top and bottom groups');
+    scene.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial()));
+    const camera = new THREE.PerspectiveCamera();
+    renderer.render(scene, camera);
+    assert.equal(abi.meshes.size, 1, 'one mesh for one material, groups ignored');
+    assert.equal([...abi.meshes.values()][0].indices.length, corners, 'every corner draws');
+
+    geometry.setDrawRange(0, geometry.groups[0].count + 3);
+    renderer.render(scene, camera);
+    assert.equal([...abi.meshes.values()][0].indices.length, geometry.groups[0].count + 3, 'the draw range limits the mesh');
+
+    scene.add(new THREE.Mesh(geometry, [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial()]));
+    renderer.render(scene, camera);
+    const counts = [...abi.meshes.values()].map((m) => m.indices.length).sort((a, b) => a - b);
+    assert.deepEqual(counts, [3, geometry.groups[0].count, geometry.groups[0].count + 3],
+        'the array draws the side and the part of the top inside the draw range; the bottom is outside it');
+});
+
 test('removing, hiding and disposing frees what the engine held', async () => {
     const { abi, renderer } = await startRenderer();
     const scene = new THREE.Scene();

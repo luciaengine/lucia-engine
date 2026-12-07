@@ -10,7 +10,7 @@ import type { EntityImpl } from '../entity.js';
 import type { FieldInfo } from '../reflection.js';
 import type { SceneImpl } from '../scene.js';
 import { engineBasisLookingAlong, engineCameraTransformOf, engineTransformOf, kReferenceWhiteNits } from './convert.js';
-import { GeometryCache } from './geometry-cache.js';
+import { GeometryCache, GeometryLayout } from './geometry-cache.js';
 import { MaterialCache } from './material-cache.js';
 import type { ThreeCamera, ThreeColor, ThreeLight, ThreeMaterial, ThreeObject3D, ThreeScene } from './three-types.js';
 
@@ -136,7 +136,8 @@ export class SceneSync {
 
     private syncMesh(object: ThreeObject3D, stamp: number): void {
         const entry = this.entry(object, stamp);
-        const geometryParts = object.geometry ? this.m_Geometries.parts(object.geometry) : [];
+        const layout = Array.isArray(object.material) ? GeometryLayout.Groups : GeometryLayout.Whole;
+        const geometryParts = object.geometry ? this.m_Geometries.parts(object.geometry, layout) : [];
         const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
         const bindings: Array<{ mesh: number; material: number }> = [];
         for (const part of geometryParts) {

@@ -1,5 +1,6 @@
-// BufferGeometry to engine meshes: one engine mesh per draw group of a geometry, shared by every
-// object that draws the geometry. A geometry uploads again when an attribute's or the index's
+// BufferGeometry to engine meshes, shared by every object that draws the geometry. As in three.js,
+// an object with one material draws the geometry's draw range as one mesh, and an object with a
+// material array draws one mesh per group, clipped to the draw range. A geometry uploads again when an attribute's or the index's
 // version changes, and its meshes go when three.js disposes it.
 
 import type { Bridge } from '../bridge.js';
@@ -13,9 +14,16 @@ export interface GeometryPart {
     materialIndex: number;
 }
 
+/** How an object draws a geometry: `Whole` for one material, `Groups` for a material array. */
+export enum GeometryLayout {
+    Whole = 0,
+    Groups = 1,
+}
+
 interface Entry {
     signature: string;
-    parts: GeometryPart[];
+    /** The parts of each layout drawn so far, by GeometryLayout. */
+    layouts: Array<GeometryPart[] | undefined>;
     onDispose: () => void;
 }
 
@@ -29,7 +37,7 @@ function signatureOf(geometry: ThreeBufferGeometry): string {
     const a = geometry.attributes;
     const groups = geometry.groups.map((g) => `${g.start}:${g.count}:${g.materialIndex ?? 0}`).join(',');
     return [a.position, a.normal, a.uv, a.tangent, a.color].map(attributeVersion).join('/') +
-        `|${attributeVersion(geometry.index)}|${groups}`;
+        `|${attributeVersion(geometry.index)}|${groups}|${geometry.drawRange.start}:${geometry.drawRange.count}`;
 }
 
 /** The attribute as `width` floats per vertex, read through three.js accessors when it is not a plain float array. */
@@ -54,20 +62,25 @@ export class GeometryCache {
         this.m_Bridge = bridge;
     }
 
-    /** The geometry's engine meshes, uploaded or uploaded again as needed; empty when it has no triangles. */
-    parts(geometry: ThreeBufferGeometry): GeometryPart[] {
+    /** The geometry's engine meshes in `layout`, uploaded or uploaded again as needed; empty when it has no triangles. */
+    parts(geometry: ThreeBufferGeometry, layout: GeometryLayout): GeometryPart[] {
         const signature = signatureOf(geometry);
         const existing = this.m_Entries.get(geometry);
-        if (existing && existing.signature === signature) return existing.parts;
-        if (existing) this.releaseMeshes(existing);
-        const parts = this.upload(geometry);
-        if (existing) {
+        const cached = existing?.signature === signature ? existing.layouts[layout] : undefined;
+        if (cached) return cached;
+        if (existing && existing.signature !== signature) {
+            this.releaseMeshes(existing);
             existing.signature = signature;
-            existing.parts = parts;
+        }
+        const parts = this.upload(geometry, layout);
+        if (existing) {
+            existing.layouts[layout] = parts;
         } else {
             const onDispose = () => this.release(geometry);
             geometry.addEventListener('dispose', onDispose);
-            this.m_Entries.set(geometry, { signature, parts, onDispose });
+            const layouts: Entry['layouts'] = [];
+            layouts[layout] = parts;
+            this.m_Entries.set(geometry, { signature, layouts, onDispose });
         }
         return parts;
     }
@@ -87,11 +100,13 @@ export class GeometryCache {
     }
 
     private releaseMeshes(entry: Entry): void {
-        for (const part of entry.parts) this.m_Bridge.check(this.m_Bridge.abi.ge_mesh_destroy(part.mesh), 'geometry.dispose');
-        entry.parts = [];
+        for (const parts of entry.layouts) {
+            for (const part of parts ?? []) this.m_Bridge.check(this.m_Bridge.abi.ge_mesh_destroy(part.mesh), 'geometry.dispose');
+        }
+        entry.layouts = [];
     }
 
-    private upload(geometry: ThreeBufferGeometry): GeometryPart[] {
+    private upload(geometry: ThreeBufferGeometry, layout: GeometryLayout): GeometryPart[] {
         const position = geometry.attributes.position;
         if (!position) {
             if (!this.m_ReportedNoPosition.has(geometry)) {
@@ -115,14 +130,14 @@ export class GeometryCache {
 
         const index = geometry.index ? geometry.index.array : null;
         const cornerCount = geometry.index ? geometry.index.count : vertexCount;
-        const groups = geometry.groups.length > 0
-            ? geometry.groups
-            : [{ start: 0, count: cornerCount, materialIndex: 0 }];
+        const rangeStart = Math.max(0, geometry.drawRange.start);
+        const rangeEnd = Math.min(cornerCount, rangeStart + geometry.drawRange.count);
+        const groups = layout === GeometryLayout.Groups ? geometry.groups : [{ start: 0, count: cornerCount, materialIndex: 0 }];
         const parts: GeometryPart[] = [];
         for (const group of groups) {
-            const start = Math.max(0, group.start);
-            const count = Math.min(group.count, cornerCount - start);
-            const corners = mirrorTriangles(index, start, count);
+            const start = Math.max(rangeStart, group.start);
+            const end = Math.min(rangeEnd, group.start + group.count);
+            const corners = mirrorTriangles(index, start, Math.max(0, end - start));
             if (corners.length === 0) continue;
             const mesh = this.createMesh(positions, normals, uvs, tangents, colors, vertexCount, corners);
             parts.push({ mesh, materialIndex: group.materialIndex ?? 0 });
