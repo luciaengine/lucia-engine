@@ -13,10 +13,8 @@ class BuildPipeline;
 /// Build the Web target (BuildPlatform::Web): run Tools/Web/export_web_player.py over the open
 /// project and leave a browser-servable dist in `settings.outputDirectory`.
 ///
-/// The Web platform does not go through BuildPipeline's native compile phases —
-/// nothing is compiled here. The wasm Player is an export template built ahead
-/// of time; the export stages the project's content, cooks its shaders to WGSL
-/// and packs the result beside a verbatim copy of that template.
+/// The export stages content, cooks shaders, and packages the Player. Games with C# sources
+/// link the template's native inputs with the Mono AOT game assembly.
 ///
 /// `pipeline` supplies the cancellation signal and the child-process host.
 /// `onLine` receives each line of exporter output.

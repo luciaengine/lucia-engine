@@ -1,6 +1,7 @@
 #include "WebDistLoader.h"
 
 #include "WebPackReader.h"
+#include "WebScriptCallbacks.h"
 
 #include "Logger/Logger.h"
 #include "Types/Fnv1a.h"
@@ -149,15 +150,12 @@ bool LoadWebDist(const std::filesystem::path& root, WebDistInfo& outInfo, std::s
             return false;
     }
 
-    // C# on wasm is Phase 5 of the web platform plan and is toolchain-blocked;
-    // the exporter always writes this empty. Saying so beats loading nothing
-    // silently if a future dist populates it before this runtime can host it.
     const auto assemblies = manifest.find("managedAssemblies");
-    if (assemblies != manifest.end() && assemblies->is_array() && !assemblies->empty())
+    if (assemblies != manifest.end() && (!assemblies->is_array() ||
+        assemblies->empty() != (Scripts.Initialize == nullptr)))
     {
-        Logger::Log::Warning("WebDist: manifest lists {} managed assembly(ies); this player has "
-                             "no scripting runtime and ignores them",
-                             assemblies->size());
+        outError = "The game scripts and the Web Player come from different exports.";
+        return false;
     }
 
     return true;
