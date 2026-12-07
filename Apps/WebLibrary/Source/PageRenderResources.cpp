@@ -131,10 +131,11 @@ MaterialDocument BuildMaterialDocument(const GUID& guid, const PageMaterialParam
     return Engine::Renderer::ModelMaterialBridge::Convert(guid, 0, material).document;
 }
 
-bool SameShader(const PageMaterialParams& a, const PageMaterialParams& b)
+/// The fields that choose a page material's shader, packed: two materials with the same key share one.
+uint32_t ShaderKey(const PageMaterialParams& params)
 {
-    return a.Shading == b.Shading && a.AlphaMode == b.AlphaMode && a.DoubleSided == b.DoubleSided &&
-           a.VertexColors == b.VertexColors;
+    return params.Shading | (params.AlphaMode << 4) | ((params.DoubleSided != 0 ? 1u : 0u) << 8) |
+           ((params.VertexColors != 0 ? 1u : 0u) << 9);
 }
 
 /// Writes the values of `params` to `material`, as BuildMaterialDocument writes them to a document.
@@ -228,6 +229,18 @@ uint32_t PageRenderResources::CreateMaterial(Engine::Renderer::RenderServices* r
     if (!HasRenderer(renderServices, call))
         return 0;
     const uint32_t handle = m_NextHandle++;
+    std::vector<GUID>* spares = m_FreeMaterials.Find(ShaderKey(params));
+    if (spares && !spares->empty())
+    {
+        const GUID guid = spares->back();
+        if (Material* material = renderServices->Materials().Registry().Find(guid))
+        {
+            spares->pop_back();
+            ApplyMaterialValues(*material, params);
+            m_Materials.InsertOrAssign(handle, MaterialEntry{guid, params});
+            return handle;
+        }
+    }
     const GUID guid = PageResourceGuid(handle);
     if (!renderServices->RegisterAndPrewarmMaterial(guid, BuildMaterialDocument(guid, params)))
     {
@@ -252,7 +265,7 @@ bool PageRenderResources::UpdateMaterial(Engine::Renderer::RenderServices* rende
         SetLastError("{}: {}.", call, reason);
         return false;
     }
-    if (!SameShader(entry->Params, params))
+    if (ShaderKey(entry->Params) != ShaderKey(params))
     {
         SetLastError("{}: shading, alpha mode, double-sided and vertex colors are fixed when a material is "
                      "made; create a new material to change them.",
@@ -275,10 +288,15 @@ bool PageRenderResources::UpdateMaterial(Engine::Renderer::RenderServices* rende
 bool PageRenderResources::DestroyMaterial(Engine::Renderer::RenderServices* renderServices, uint32_t handle,
                                           std::string_view call)
 {
-    const GUID guid = MaterialGuid(handle, call);
-    if (guid.IsNull() || !HasRenderer(renderServices, call))
+    const MaterialEntry* entry = m_Materials.Find(handle);
+    if (!entry)
+    {
+        SetLastError("{}: {} is not a live material handle.", call, handle);
         return false;
-    renderServices->Materials().Registry().Unregister(guid);
+    }
+    if (!HasRenderer(renderServices, call))
+        return false;
+    m_FreeMaterials.GetOrInsert(ShaderKey(entry->Params)).push_back(entry->Guid);
     m_Materials.Erase(handle);
     return true;
 }
@@ -295,6 +313,7 @@ void PageRenderResources::Clear()
 {
     m_Meshes.Clear();
     m_Materials.Clear();
+    m_FreeMaterials.Clear();
     m_NextHandle = 1;
 }
 

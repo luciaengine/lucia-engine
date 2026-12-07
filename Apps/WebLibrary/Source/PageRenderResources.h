@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 namespace GameEngine::Engine::Renderer
 {
@@ -80,6 +81,8 @@ public:
     /// shader (Shading, AlphaMode, DoubleSided or VertexColors differ): make a new material then.
     bool UpdateMaterial(Engine::Renderer::RenderServices* renderServices, uint32_t handle,
                         const PageMaterialParams& params, std::string_view call);
+    /// Ends the handle. The engine material stays registered and serves the next material created with
+    /// the same shader: a registered material is never freed while a frame may still draw it.
     bool DestroyMaterial(Engine::Renderer::RenderServices* renderServices, uint32_t handle, std::string_view call);
     /// The GUID of a live material handle; the null GUID, with the last error naming `call`, otherwise.
     GUID MaterialGuid(uint32_t handle, std::string_view call) const;
@@ -96,6 +99,8 @@ private:
 
     FlatMap<uint32_t, GUID> m_Meshes;
     FlatMap<uint32_t, MaterialEntry> m_Materials;
+    /// Registered materials no handle names, by shader key (PageMaterialShaderKey), for reuse.
+    FlatMap<uint32_t, std::vector<GUID>> m_FreeMaterials;
     uint32_t m_NextHandle = 1;
 };
 

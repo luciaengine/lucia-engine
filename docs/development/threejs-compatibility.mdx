@@ -46,7 +46,7 @@ three.js is right-handed. The engine is left-handed with +Y up and +Z forward. T
 - A `BufferGeometry` maps to one engine mesh per geometry, shared by every object that uses it. The bridge uploads again when an attribute `version` changes. Slice 1 registers the mesh again on every change. Same-shape position and normal updates move to the in-place rewrite path (`MeshGPURegistry::RewriteSubmeshVertices`) in a later slice.
 - A `Material` maps to one engine material per material. The bridge pushes parameters again when `material.version` changes or a tracked parameter changes.
 - A `Texture` maps to one engine texture asset, keyed by its `source` (slice 2). The bridge uploads again when `source.version` changes.
-- Disposal follows three.js: `geometry.dispose()`, `material.dispose()` and `texture.dispose()` free the engine resource. An object removed from the scene loses its entity on the next `render`.
+- Disposal follows three.js: `geometry.dispose()` and `texture.dispose()` free the engine resource. `material.dispose()` ends the engine material's handle, and the engine keeps the registered material for the next material with the same shader. The engine frees no registered material while a frame can still draw it. An object removed from the scene loses its entity on the next `render`.
 
 ## Feature coverage, in delivery order
 
