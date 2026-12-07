@@ -1,5 +1,6 @@
 # GameEngine AssetDatabase.assetdb (authoritative)
 # Format: JSON Lines (one JSON object per line).
 {"format":"assetdb","version":2}
+{"guid":"fe4d8646-4e34-4fe5-b0fd-c276836c2fa6","path":"editor/ui/tripostudiochrome.css","type":"UIStyle"}
 {"guid":"ac11b972-bbd2-43f2-8f74-927511516cb4","path":"editor/ui/controls/tripostudiosettings/tripostudiosettingspage.css","type":"UIStyle"}
 {"guid":"749406c7-144d-4abe-94ed-dbfe04e55d78","path":"editor/ui/controls/tripostudiosettings/tripostudiosettingspage.uxml","type":"UILayout"}

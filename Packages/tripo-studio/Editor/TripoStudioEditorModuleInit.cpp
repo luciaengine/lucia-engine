@@ -1,6 +1,7 @@
 #include "Settings/TripoStudioSettingsPage.h"
 #include "TripoStudioPlugin.h"
 
+#include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Settings/EditorSettingsRegistry.h"
 
 #include <memory>
@@ -15,6 +16,7 @@ GameEngine::Editor::SettingsCategoryDescriptor SettingsCategory()
     category.CategoryId = "TripoStudio";
     category.Title = "Tripo Studio";
     category.Group = GameEngine::Editor::SettingsCategoryGroup::UserSettings;
+    category.TreeRowClass = "tripo-studio-row";
     // The page's own rows are not registry fields, so their names are search words here.
     category.SearchKeywords = "tripo studio 3d model generation text to 3d image to 3d sign in sign out account "
                               "credits ai assistant mcp";
@@ -28,6 +30,8 @@ struct TripoStudioEditorModuleRegistrar
 {
     TripoStudioEditorModuleRegistrar()
     {
+        GameEngine::Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
+            {"tripo-studio", "Editor/UI/TripoStudioChrome.css"});
         GameEngine::Editor::EditorPluginRegistry::Get().RegisterPlugin(s_Plugin);
         GameEngine::Editor::EditorSettingsRegistry::Get().RegisterCategory(SettingsCategory());
     }

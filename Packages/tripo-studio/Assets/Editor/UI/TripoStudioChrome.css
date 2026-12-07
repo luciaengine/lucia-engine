@@ -1,0 +1,5 @@
+/* Editor-wide rules of the Tripo Studio package: its row in the Settings tree. */
+
+.settings-tree-pane .tripo-studio-row .tree-title {
+	background-image: url("editor:Icons/Cube.svg");
+}
