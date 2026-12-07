@@ -417,20 +417,24 @@ class WaterReflectionSlices
 };
 } // namespace
 
+// The water keeps writing the reflection slices the world pass started. Compatibility water writes
+// none: its surface has no cooked reflection variant, so the world pass's slices stay under it.
 TEST(RenderPipelineDeclareTests, WaterSurfaceKeepsWritingTheReflectionSlices)
 {
     auto* device = SharedHeadlessDevice();
     if (!device)
         GTEST_SKIP() << "No Vulkan device available";
-    if (Rendering::RendererProfile::FromCapabilities(device->GetCapabilities()).IsCompat())
-        GTEST_SKIP() << "the compatibility profile's water keeps the world pass's reflection slices as they are";
-
     WaterReflectionSlices withReflections;
     ASSERT_TRUE(withReflections.Up(device, true));
     const WaterSliceDecl on = withReflections.Declare();
     withReflections.Down();
     ASSERT_TRUE(on.SurfaceDrawn) << "positive control: the water surface must draw";
     ASSERT_TRUE(on.SlicesWritten) << "positive control: the world pass must write the slices";
+    if (Rendering::RendererProfile::FromCapabilities(device->GetCapabilities()).IsCompat())
+    {
+        EXPECT_EQ(on.SlicesAttached, 0u) << "compatibility water writes no reflection slice: the world pass's stay";
+        return;
+    }
     EXPECT_EQ(on.SlicesAttached, 3u) << "the water must attach the normal, weight and radiance slices";
     EXPECT_TRUE(on.LoadedAndStored) << "the slices hold what the world pass wrote: load and store them";
     EXPECT_TRUE(on.AtTheWorldLocations) << "the water writes the slices at the world pass's locations";
@@ -446,20 +450,24 @@ TEST(RenderPipelineDeclareTests, WaterSurfaceKeepsWritingTheReflectionSlices)
 // The pass attaches the slices only when the surface draws with the program that writes them: the
 // surface's registration for its pass keywords carries the slices keyword, and its fragment stage
 // writes locations 1 to 3. A surface that drew the color-only program would leave the slices'
-// clear values under the water, and the reflections would skip it.
+// clear values under the water, and the reflections would skip it. Compatibility water draws the
+// color-only program.
 TEST(RenderPipelineDeclareTests, WaterSurfaceDrawsTheProgramThatWritesTheSlices)
 {
     auto* device = SharedHeadlessDevice();
     if (!device)
         GTEST_SKIP() << "No Vulkan device available";
-    if (Rendering::RendererProfile::FromCapabilities(device->GetCapabilities()).IsCompat())
-        GTEST_SKIP() << "the compatibility profile's water keeps the world pass's reflection slices as they are";
-
     WaterReflectionSlices withReflections;
     ASSERT_TRUE(withReflections.Up(device, true));
     const WaterSliceDecl on = withReflections.Declare();
     withReflections.Down();
     ASSERT_TRUE(on.SurfaceDrawn) << "positive control: the water surface must draw";
+    if (Rendering::RendererProfile::FromCapabilities(device->GetCapabilities()).IsCompat())
+    {
+        EXPECT_TRUE(on.ColorOnlyProgramRegistered) << "compatibility water draws the color-only program";
+        EXPECT_FALSE(on.SlicesProgramRegistered) << "compatibility water has no cooked slices program";
+        return;
+    }
     ASSERT_EQ(on.SlicesAttached, 3u) << "positive control: the pass must attach the slices";
     EXPECT_TRUE(on.SlicesProgramRegistered) << "the surface must register the program with the slices keyword";
     EXPECT_FALSE(on.ColorOnlyProgramRegistered) << "with the slices attached the surface must not draw the color-only program";

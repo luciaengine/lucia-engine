@@ -109,7 +109,8 @@
 #include "CBTTerrainECS/CBTRenderFeature.h"
 #include "CBTTerrainECS/CBTTerrainMaterial.h"
 #include "Rendering/Materials/MaterialBuilder.h"
-#include "ScopedCompatShaderProfile.h"
+#include "ScopedEnvVar.h"
+#include "ScopedShaderProfile.h"
 #include "Mathematics/VectorOps.h"
 #include "Mathematics/HalfFloat.h"
 #include "CBTTerrain/TerrainShadowGrid.h"
@@ -2537,31 +2538,63 @@ class CullingHookCounter final : public IRenderFeature
     int Calls = 0;
 };
 
-// Every feature takes the culling hook once per app frame on every profile: the image-based lighting
-// feature resets its local probe budget there. The compatibility profile has no GPU culling pipeline
-// and still runs the hook.
-TEST(RenderPipelineDeclareTests, EveryProfileRunsTheFeatureCullingHookOncePerAppFrame)
+// A compatibility device has no GPU culling pipeline and still runs the features' culling hook once
+// per app frame. The image-based lighting feature resets its local probe budget there, so a local
+// probe bake continues on the second frame.
+TEST(RenderPipelineDeclareTests, ACompatibilityDeviceRunsTheCullingHookSoALocalProbeBakesOnItsSecondFrame)
 {
+    const TestSupport::ScopedEnvVar forceCompat("GE_FORCE_COMPAT", "1");
+    // RenderServices::Initialize sets the process-wide shader profile from its device.
+    const TestSupport::ScopedShaderProfile restoreProfile(TestSupport::ShaderProfile::Compat);
     auto device = CreateVulkanDeviceFast();
     if (!device)
         GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_TRUE(RendererProfile::FromCapabilities(device->GetCapabilities()).IsCompat())
+        << "GE_FORCE_COMPAT=1 did not clamp the device to the compatibility profile";
     RenderServices rs;
     ASSERT_TRUE(rs.Initialize(device.get()));
+    ASSERT_EQ(rs.GetGPUCullingPipeline(), nullptr);
     const auto& counter = rs.EnsureFeature<CullingHookCounter>();
+    // The bake step after each frame: a bake draws one capture face per frame.
+    std::vector<uint32_t> bakeStepPerFrame;
     {
+        auto& feature = rs.EnsureFeature<ImageBasedLightingFeature>();
+        Engine::Renderer::SceneReflectionProbeEnvironmentDesc probe{};
+        probe.WorldId = 1;
+        probe.SourceKey = 1;
+        probe.CaptureResolution = ImageBasedLightingFeature::kMinEnvCaptureSize;
+        probe.UpdateMode = Engine::Renderer::SceneReflectionProbeUpdateMode::Once;
+
+        RenderPipelineNodeRegistry registry;
+        RenderPipelineInstance instance(rs, registry);
+        Nodes::IBLGenNode node;
+        std::string error;
+        ASSERT_TRUE(node.Initialize("ibl", "{}", &error)) << error;
+
         FramePools pools(device.get());
         RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        constexpr float kDeltaSeconds = 1.0f / 60.0f;
         for (uint64_t appFrame = 0; appFrame < 2; ++appFrame)
         {
             frame.BeginFrame(appFrame);
+            feature.UpdateLocalProbes(rs, probe.WorldId, std::span(&probe, 1));
             rs.BeginWorldDrawFrame();
-            rs.ScheduleViewCullingDispatches(frame, 1.0f / 60.0f);
-            rs.ScheduleViewCullingDispatches(frame, 1.0f / 60.0f);
+            // Two views schedule culling in one app frame; the hook runs once.
+            rs.ScheduleViewCullingDispatches(frame, kDeltaSeconds);
+            rs.ScheduleViewCullingDispatches(frame, kDeltaSeconds);
+            const PipelineDeclareContext ctx{rs, frame, {}, kDeltaSeconds};
+            node.Declare(instance, ctx);
+            const auto* capture = feature.GetLocalProbeCapture(probe.WorldId, 0);
+            ASSERT_NE(capture, nullptr);
+            bakeStepPerFrame.push_back(static_cast<const Engine::Renderer::SceneReflectionProbeEnvironmentSource*>(
+                                           capture->GetEnvironmentSource())->GetDiagnostics().Step);
             frame.Execute();
             device->WaitForIdle();
         }
     }
-    EXPECT_EQ(counter.Calls, 2) << (rs.GetProfile().IsCompat() ? "compatibility" : "full") << " profile";
+    EXPECT_EQ(counter.Calls, 2);
+    ASSERT_EQ(bakeStepPerFrame.size(), 2u);
+    EXPECT_EQ(bakeStepPerFrame[1], bakeStepPerFrame[0] + 1u) << "the local probe bake stopped after its first frame";
 
     rs.Shutdown();
     device->Shutdown();
@@ -14215,12 +14248,12 @@ void ExpectCompatHeadDeclaresOnlyVertexReads(TerrainFixture& f, const MaterialDo
 {
     PrepassHeadDeclaration compat;
     {
-        TestSupport::ScopedCompatShaderProfile compatProfile(true);
+        TestSupport::ScopedShaderProfile compatProfile(TestSupport::ShaderProfile::Compat);
         compat = DeclarePrepassHead(f, doc, keywords, vertexFlags);
     }
     PrepassHeadDeclaration desktop;
     {
-        TestSupport::ScopedCompatShaderProfile fullProfile(false);
+        TestSupport::ScopedShaderProfile fullProfile(TestSupport::ShaderProfile::Full);
         desktop = DeclarePrepassHead(f, doc, keywords, vertexFlags);
     }
     EXPECT_TRUE(compat.FragmentOnly.empty())
@@ -14317,13 +14350,13 @@ TEST(RenderPipelineDeclareTests, CbtTerrainFragmentReadsThePlanetPagesOnTheFullP
     }
     PrepassHeadDeclaration compat;
     {
-        TestSupport::ScopedCompatShaderProfile compatProfile(true);
+        TestSupport::ScopedShaderProfile compatProfile(TestSupport::ShaderProfile::Compat);
         compat = DeclarePrepassHead(f, CBTTerrainECS::BuildCBTTerrainMaterialDocument(),
                                     CBTTerrainECS::CBTTerrainMaterialKeywords(), Rendering::VertexAttributeFlags::None);
     }
     PrepassHeadDeclaration desktop;
     {
-        TestSupport::ScopedCompatShaderProfile fullProfile(false);
+        TestSupport::ScopedShaderProfile fullProfile(TestSupport::ShaderProfile::Full);
         desktop = DeclarePrepassHead(f, CBTTerrainECS::BuildCBTTerrainMaterialDocument(),
                                      CBTTerrainECS::CBTTerrainMaterialKeywords(), Rendering::VertexAttributeFlags::None);
     }
@@ -14358,13 +14391,13 @@ TEST(RenderPipelineDeclareTests, CbtTerrainFragmentReadsTheSurfacePlanesOnTheFul
     }
     PrepassHeadDeclaration compat;
     {
-        TestSupport::ScopedCompatShaderProfile compatProfile(true);
+        TestSupport::ScopedShaderProfile compatProfile(TestSupport::ShaderProfile::Compat);
         compat = DeclarePrepassHead(f, CBTTerrainECS::BuildCBTTerrainMaterialDocument(),
                                     CBTTerrainECS::CBTTerrainMaterialKeywords(), Rendering::VertexAttributeFlags::None);
     }
     PrepassHeadDeclaration desktop;
     {
-        TestSupport::ScopedCompatShaderProfile fullProfile(false);
+        TestSupport::ScopedShaderProfile fullProfile(TestSupport::ShaderProfile::Full);
         desktop = DeclarePrepassHead(f, CBTTerrainECS::BuildCBTTerrainMaterialDocument(),
                                      CBTTerrainECS::CBTTerrainMaterialKeywords(), Rendering::VertexAttributeFlags::None);
     }

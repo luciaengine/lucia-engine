@@ -89,9 +89,12 @@ struct RasterCaptureProbe
         for (RenderGraph::RGPassId pass = 0; pass < Frame.Graph().PassCount(); ++pass)
             converter |= std::strcmp(Frame.Graph().PassName(pass), "Ocean.RasterDepth.Convert") == 0;
         EXPECT_EQ(converter, expectConverter) << "frame " << index;
-        // A camera submits a frame even while its ocean capture is idle. On the
-        // CPU draw path there may be no culling dispatch to anchor that frame.
-        Frame.AddPass("RasterCapture.Frame", PassPhase::kFinalize,
+        // A frame submits only when its graph keeps a live pass. The GPU culling dispatches keep one
+        // on the full profile; the compatibility profile has none, so the probe adds one there. An
+        // aborted frame adds one whose prepare step refuses the submission.
+        if (Services.GetGPUCullingPipeline() != nullptr && !abort)
+            return;
+        Frame.AddPass(abort ? "RasterCapture.Abort" : "RasterCapture.Frame", PassPhase::kFinalize,
             [this](RenderGraph::RGPassBuilder& pass)
             {
                 pass.PreventCulling();
