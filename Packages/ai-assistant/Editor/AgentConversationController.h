@@ -181,7 +181,15 @@ private:
     void CheckpointTurn();
     void ReadSuggestion(TurnUpdate& update);
     std::string m_Suggestion;
-    void FinishGoal(const TurnUpdate& update);
+    /// The goal marker the model ends a reply with, on its own line.
+    enum class GoalMarker
+    {
+        None,
+        Complete,
+        Continue,
+    };
+    static GoalMarker TakeGoalMarker(TurnResult& result);
+    void FinishGoal(Conversation::TurnId turn, GoalMarker marker);
     ChatControls m_Controls;
     std::filesystem::path m_ChatProject;
     Conversation::TurnId m_FirstGoalTurn = 0;

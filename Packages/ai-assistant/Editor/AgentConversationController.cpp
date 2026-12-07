@@ -71,13 +71,9 @@ std::string ModeLine(AssistantMode mode)
 
 constexpr unsigned kMaxGoalFollowups = 8;
 
-std::string_view GoalStatus(const TurnResult& result)
-{
-    if (result.Outcome != TurnOutcome::Succeeded)
-        return {};
-    const auto text = TrimWhitespaceView(result.Text);
-    return text.substr(text.rfind('\n') + 1);
-}
+constexpr std::string_view kGoalCompleteMarker = "[Goal complete]";
+constexpr std::string_view kContinueGoalMarker = "[Continue goal]";
+
 
 // The editor's project root, where each local session's records are kept.
 std::filesystem::path ProjectRoot()
@@ -252,11 +248,11 @@ AgentConversationController::~AgentConversationController()
             m_Conversation.AppendReply(update.Turn, update.Text, update.ToolActivities, update.FailedToolCalls);
             if (update.Result)
             {
-                const auto status = GoalStatus(*update.Result);
-                if (m_Controls.Objective.empty() || status != "[Continue goal]" ||
+                const GoalMarker marker = TakeGoalMarker(*update.Result);
+                if (m_Controls.Objective.empty() || marker != GoalMarker::Continue ||
                     m_Controls.GoalRounds >= kMaxGoalFollowups)
                 {
-                    if (status == "[Goal complete]")
+                    if (marker == GoalMarker::Complete)
                         SetGoalEnabled(false);
                     m_Controls.ClearCheckpoint();
                     SaveChat();
@@ -471,18 +467,35 @@ void AgentConversationController::RestoreChat()
                                              m_Controls.Model, m_Controls.Effort, std::chrono::system_clock::now(), std::move(images)));
 }
 
-void AgentConversationController::FinishGoal(const TurnUpdate& update)
+// Removes the goal marker that ends a succeeded reply on its own line, so the user never
+// reads it, and returns which marker it was.
+AgentConversationController::GoalMarker AgentConversationController::TakeGoalMarker(TurnResult& result)
 {
-    const auto& result = *update.Result;
-    if (m_Controls.Objective.empty() || update.Turn < m_FirstGoalTurn)
+    if (result.Outcome != TurnOutcome::Succeeded)
+        return GoalMarker::None;
+    const std::string_view text = TrimWhitespaceView(result.Text);
+    const size_t lineStart = text.rfind('\n') + 1;
+    const std::string_view line = text.substr(lineStart);
+    const GoalMarker marker = line == kGoalCompleteMarker   ? GoalMarker::Complete
+                              : line == kContinueGoalMarker ? GoalMarker::Continue
+                                                            : GoalMarker::None;
+    if (marker == GoalMarker::None)
+        return marker;
+    const std::string_view before = text.substr(0, lineStart);
+    result.Text = std::string(TrimWhitespaceView(before));
+    return marker;
+}
+
+void AgentConversationController::FinishGoal(Conversation::TurnId turn, GoalMarker marker)
+{
+    if (m_Controls.Objective.empty() || turn < m_FirstGoalTurn)
         return;
-    const auto status = GoalStatus(result);
-    if (status == "[Goal complete]")
+    if (marker == GoalMarker::Complete)
     {
         SetGoalEnabled(false);
         return;
     }
-    if (status == "[Continue goal]" && m_Queue.empty() && m_Controls.GoalRounds < kMaxGoalFollowups)
+    if (marker == GoalMarker::Continue && m_Queue.empty() && m_Controls.GoalRounds < kMaxGoalFollowups)
     {
         ++m_Controls.GoalRounds;
         Send("Continue the current goal.", {}, m_InFlight->Request.Model, m_InFlight->Request.Effort);
@@ -866,6 +879,7 @@ bool AgentConversationController::Update()
                 CheckpointTurn();
             continue;
         }
+        const GoalMarker marker = TakeGoalMarker(*update.Result);
         m_Conversation.Finish(update.Turn, *update.Result);
 #if defined(__EMSCRIPTEN__)
         if (update.Result->Outcome == TurnOutcome::Succeeded && m_Conversation.Reply(update.Turn))
@@ -886,7 +900,7 @@ bool AgentConversationController::Update()
             ForgetLostSession(*m_InFlight->Provider);
         if (m_Conversation.Reply(update.Turn) && !m_InFlight->Cancel.IsCancelled())
         {
-            FinishGoal(update);
+            FinishGoal(update.Turn, marker);
             if (m_Controls.AutoContinue || m_Controls.GoalEnabled)
             {
                 m_Controls.ClearCheckpoint();

@@ -471,6 +471,11 @@ TEST(AiAssistantPanelTests, GoalFollowsAnExplicitContinuationAndStopsAfterComple
     ASSERT_TRUE(PumpUntil(controller, [&] { return !controller.IsBusy(); }));
     EXPECT_EQ(provider->Observed().size(), 2u);
     EXPECT_FALSE(controller.Controls().GoalEnabled);
+    for (const ConversationMessage& message : controller.GetConversation().Messages())
+    {
+        EXPECT_EQ(message.Text.find("[Continue goal]"), std::string::npos) << "the user never reads a goal marker";
+        EXPECT_EQ(message.Text.find("[Goal complete]"), std::string::npos) << "the user never reads a goal marker";
+    }
 }
 
 TEST(AiAssistantPanelTests, RestartResumesTheInterruptedGoalOnceAndStopDisarmsRecovery)
