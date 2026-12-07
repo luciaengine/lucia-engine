@@ -319,14 +319,6 @@ kEditorStageShaders: dict[str, tuple[str, list[str]]] = {
     "selection_mask_alpha.vert": ("selection_mask_alpha.vert", []),
     "selection_mask_alpha.frag": ("selection_mask_alpha.frag", []),
     "selection_outline.frag": ("selection_outline.frag", []),
-    # Grass plan + placement. The desktop build compiles these at runtime through
-    # ShaderCompileService; a browser ships no compiler, so they have to be cooked here and
-    # loaded by name (EnsureComputePipeline dispatches both stages on web). The placement's
-    # terrain/atlas taps resolve against named set-0 maps (see grassMapTap) rather than the
-    # bindless array WebGPU does not expose; the plan samples no texture at all.
-    "TerrainGrass/terrain_grass_classify.comp": ("TerrainGrass/terrain_grass_classify.comp", []),
-    "TerrainGrass/terrain_grass_plan.comp": ("TerrainGrass/terrain_grass_plan.comp", []),
-    "TerrainGrass/terrain_grass_place.comp": ("TerrainGrass/terrain_grass_place.comp", []),
 }
 
 # CBT terrain's compute kernels. Two things make these unlike every other entry above.
@@ -354,10 +346,16 @@ def CBTKernelValue(name: str) -> int:
     return int(match.group(1))
 
 
-kEditorStageShaders.update({
+kPlayerStageShaders = {
     f"CBT/cbt_kernels_{i}.comp": ("CBT/cbt_kernels.comp", ["GE_CBT_HEAP32", f"KERNEL={i}u"])
     for i in range(CBTKernelValue("Count"))
+}
+kPlayerStageShaders.update({
+    "TerrainGrass/terrain_grass_classify.comp": ("TerrainGrass/terrain_grass_classify.comp", []),
+    "TerrainGrass/terrain_grass_plan.comp": ("TerrainGrass/terrain_grass_plan.comp", []),
+    "TerrainGrass/terrain_grass_place.comp": ("TerrainGrass/terrain_grass_place.comp", []),
 })
+kEditorStageShaders.update(kPlayerStageShaders)
 
 # Naga rejects the optimized grass planner's expression scope and the CBT allocator's atomic operand.
 kUnoptimizedStageShaders = {
@@ -616,8 +614,8 @@ def main() -> int:
         failures = CookBuiltinPackages(args.shaderpkg_dir, args.engine_shaders,
                                        args.out, packages=packages,
                                        shaderReflect=args.shader_reflect)
-        if args.editor:
-            failures += CookStageShaders(args.engine_shaders, args.out)
+        stages = kEditorStageShaders if args.editor else kPlayerStageShaders
+        failures += CookStageShaders(args.engine_shaders, args.out, stages=stages)
     except RuntimeError as error:
         print(f"builtin_shader_cook: {error}", file=sys.stderr)
         return 2
@@ -628,7 +626,7 @@ def main() -> int:
         print(f"builtin_shader_cook: {len(failures)} shader(s) failed to cook", file=sys.stderr)
         return 1
 
-    cooked = len(packages) + (len(kEditorStageShaders) if args.editor else 0)
+    cooked = len(packages) + len(stages)
     print(f"builtin_shader_cook: {cooked} artifacts -> {args.out}")
     return 0
 

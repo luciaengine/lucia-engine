@@ -1,5 +1,8 @@
 #include "Engine/Build/WebExportRunner.h"
 #include "Core/ApplicationPaths.h"
+#include "Core/Engine.h"
+#include "WebExportContent.h"
+#include "AssetCore/GUID.h"
 
 #include "Core/Application.h"
 #include "Types/PathUtils.h"
@@ -235,8 +238,33 @@ bool RunWebExport(const BuildSettings& settings,
 
     // The project directory holds no game.config; the export needs one, and the
     // Editor's build settings are what a desktop package would be built from.
-    const auto generatedConfig = settings.outputDirectory.parent_path() / ".web-export-game.config";
-    std::filesystem::create_directories(generatedConfig.parent_path(), ec);
+    const auto tempRoot = std::filesystem::temp_directory_path(ec);
+    const auto scratch = tempRoot / ("lucia-web-" + GUID::Generate().ToString());
+    if (ec || !std::filesystem::create_directory(scratch, ec))
+    {
+        outError = "Cannot create a temporary directory for the Web export: " + scratch.generic_string();
+        return false;
+    }
+    struct ScratchCleanup
+    {
+        std::filesystem::path Path;
+        ~ScratchCleanup()
+        {
+            std::error_code error;
+            std::filesystem::remove_all(Path, error);
+        }
+    } cleanup{scratch};
+    auto& engine = EngineCore::GetInstance();
+    std::vector<std::string> warnings;
+    if (!StageWebExportContent(engine.GetAssetManager(), settings, engine.GetResolvedAssetRoot(),
+                               scratch, warnings, outError))
+        return false;
+    if (onLine)
+    {
+        for (const auto& warning : warnings)
+            onLine(warning);
+    }
+    const auto generatedConfig = scratch / "game.config";
     GameConfig config = settings.playerConfig;
     config.physics = LoadProjectPhysicsSettings(settings.projectRoot);
     config.uiScale = UIScaleProjectSettings::Load(settings.projectRoot);
@@ -256,6 +284,7 @@ bool RunWebExport(const BuildSettings& settings,
     command += Quote(python) + " " + Quote(exportScript) +
                " --project " + Quote(settings.projectRoot) +
                " --game-config " + Quote(generatedConfig) +
+               " --content-list " + Quote(scratch / kWebExportContentListName) +
                " --out " + Quote(settings.outputDirectory) +
                " --template " + Quote(playerTemplate) +
                " --shaderpkg-dir " + Quote(shaderPackages) +
@@ -270,7 +299,6 @@ bool RunWebExport(const BuildSettings& settings,
             onLine(line);
     });
 
-    std::filesystem::remove(generatedConfig, ec);
 
     if (result.cancelled || pipeline.IsCancelled())
     {
