@@ -61,24 +61,26 @@ struct PageMaterialParams
 };
 static_assert(sizeof(PageMaterialParams) == 64, "PageMaterialParams is the ABI's 64-byte block");
 
+/// Every call checks its arguments and handles first, then that `renderServices` is not null (the
+/// renderer ge_create brings up), and fails with the last error naming `call`.
 class PageRenderResources
 {
 public:
     /// Registers a GPU mesh from `data`; 0, with the last error naming `call`, on bad data.
-    uint32_t CreateMesh(Engine::Renderer::RenderServices& renderServices, const PageMeshData& data,
+    uint32_t CreateMesh(Engine::Renderer::RenderServices* renderServices, const PageMeshData& data,
                         std::string_view call);
-    bool DestroyMesh(Engine::Renderer::RenderServices& renderServices, uint32_t handle, std::string_view call);
+    bool DestroyMesh(Engine::Renderer::RenderServices* renderServices, uint32_t handle, std::string_view call);
     /// The GUID of a live mesh handle; the null GUID, with the last error naming `call`, otherwise.
     GUID MeshGuid(uint32_t handle, std::string_view call) const;
 
     /// Registers a material from `params`; 0, with the last error naming `call`, on failure.
-    uint32_t CreateMaterial(Engine::Renderer::RenderServices& renderServices, const PageMaterialParams& params,
+    uint32_t CreateMaterial(Engine::Renderer::RenderServices* renderServices, const PageMaterialParams& params,
                             std::string_view call);
     /// Writes the values of `params` to a live material. Fails when `params` asks for another
     /// shader (Shading, AlphaMode, DoubleSided or VertexColors differ): make a new material then.
-    bool UpdateMaterial(Engine::Renderer::RenderServices& renderServices, uint32_t handle,
+    bool UpdateMaterial(Engine::Renderer::RenderServices* renderServices, uint32_t handle,
                         const PageMaterialParams& params, std::string_view call);
-    bool DestroyMaterial(Engine::Renderer::RenderServices& renderServices, uint32_t handle, std::string_view call);
+    bool DestroyMaterial(Engine::Renderer::RenderServices* renderServices, uint32_t handle, std::string_view call);
     /// The GUID of a live material handle; the null GUID, with the last error naming `call`, otherwise.
     GUID MaterialGuid(uint32_t handle, std::string_view call) const;
 

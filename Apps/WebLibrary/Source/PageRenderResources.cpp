@@ -154,6 +154,13 @@ void ApplyMaterialValues(Material& material, const PageMaterialParams& params)
     material.SetFloat(kEmissionLuminanceName, Components::kReferenceWhiteNits * peak);
 }
 
+bool HasRenderer(const Engine::Renderer::RenderServices* renderServices, std::string_view call)
+{
+    if (!renderServices)
+        SetLastError("{} needs the renderer that ge_create brings up.", call);
+    return renderServices != nullptr;
+}
+
 std::string RejectMaterialParams(const PageMaterialParams& params)
 {
     if (params.Shading > static_cast<uint32_t>(PageShading::Unlit))
@@ -168,7 +175,7 @@ std::string RejectMaterialParams(const PageMaterialParams& params)
 
 } // namespace
 
-uint32_t PageRenderResources::CreateMesh(Engine::Renderer::RenderServices& renderServices, const PageMeshData& data,
+uint32_t PageRenderResources::CreateMesh(Engine::Renderer::RenderServices* renderServices, const PageMeshData& data,
                                          std::string_view call)
 {
     if (const std::string reason = RejectMeshData(data); !reason.empty())
@@ -176,9 +183,11 @@ uint32_t PageRenderResources::CreateMesh(Engine::Renderer::RenderServices& rende
         SetLastError("{}: {}.", call, reason);
         return 0;
     }
+    if (!HasRenderer(renderServices, call))
+        return 0;
     const uint32_t handle = m_NextHandle++;
     const GUID guid = PageResourceGuid(handle);
-    const Rendering::MeshGPUHandle gpu = renderServices.GetMeshGPURegistry().RegisterSubmesh(
+    const Rendering::MeshGPUHandle gpu = renderServices->GetMeshGPURegistry().RegisterSubmesh(
         Rendering::MeshGPUKey{guid, 0}, BuildMesh(data), /*retainCpuMesh=*/true);
     if (!gpu.IsValid())
     {
@@ -189,13 +198,13 @@ uint32_t PageRenderResources::CreateMesh(Engine::Renderer::RenderServices& rende
     return handle;
 }
 
-bool PageRenderResources::DestroyMesh(Engine::Renderer::RenderServices& renderServices, uint32_t handle,
+bool PageRenderResources::DestroyMesh(Engine::Renderer::RenderServices* renderServices, uint32_t handle,
                                       std::string_view call)
 {
     const GUID guid = MeshGuid(handle, call);
-    if (guid.IsNull())
+    if (guid.IsNull() || !HasRenderer(renderServices, call))
         return false;
-    renderServices.GetMeshGPURegistry().UnregisterSubmesh(Rendering::MeshGPUKey{guid, 0});
+    renderServices->GetMeshGPURegistry().UnregisterSubmesh(Rendering::MeshGPUKey{guid, 0});
     m_Meshes.Erase(handle);
     return true;
 }
@@ -208,7 +217,7 @@ GUID PageRenderResources::MeshGuid(uint32_t handle, std::string_view call) const
     return GUID::Null();
 }
 
-uint32_t PageRenderResources::CreateMaterial(Engine::Renderer::RenderServices& renderServices,
+uint32_t PageRenderResources::CreateMaterial(Engine::Renderer::RenderServices* renderServices,
                                              const PageMaterialParams& params, std::string_view call)
 {
     if (const std::string reason = RejectMaterialParams(params); !reason.empty())
@@ -216,9 +225,11 @@ uint32_t PageRenderResources::CreateMaterial(Engine::Renderer::RenderServices& r
         SetLastError("{}: {}.", call, reason);
         return 0;
     }
+    if (!HasRenderer(renderServices, call))
+        return 0;
     const uint32_t handle = m_NextHandle++;
     const GUID guid = PageResourceGuid(handle);
-    if (!renderServices.RegisterAndPrewarmMaterial(guid, BuildMaterialDocument(guid, params)))
+    if (!renderServices->RegisterAndPrewarmMaterial(guid, BuildMaterialDocument(guid, params)))
     {
         SetLastError("{}: the renderer could not register the material; the browser console has its log.", call);
         return 0;
@@ -227,7 +238,7 @@ uint32_t PageRenderResources::CreateMaterial(Engine::Renderer::RenderServices& r
     return handle;
 }
 
-bool PageRenderResources::UpdateMaterial(Engine::Renderer::RenderServices& renderServices, uint32_t handle,
+bool PageRenderResources::UpdateMaterial(Engine::Renderer::RenderServices* renderServices, uint32_t handle,
                                          const PageMaterialParams& params, std::string_view call)
 {
     MaterialEntry* entry = m_Materials.Find(handle);
@@ -248,7 +259,9 @@ bool PageRenderResources::UpdateMaterial(Engine::Renderer::RenderServices& rende
                      call);
         return false;
     }
-    Material* material = renderServices.Materials().Registry().Find(entry->Guid);
+    if (!HasRenderer(renderServices, call))
+        return false;
+    Material* material = renderServices->Materials().Registry().Find(entry->Guid);
     if (!material)
     {
         SetLastError("{}: the renderer no longer holds material {}.", call, handle);
@@ -259,13 +272,13 @@ bool PageRenderResources::UpdateMaterial(Engine::Renderer::RenderServices& rende
     return true;
 }
 
-bool PageRenderResources::DestroyMaterial(Engine::Renderer::RenderServices& renderServices, uint32_t handle,
+bool PageRenderResources::DestroyMaterial(Engine::Renderer::RenderServices* renderServices, uint32_t handle,
                                           std::string_view call)
 {
     const GUID guid = MaterialGuid(handle, call);
-    if (guid.IsNull())
+    if (guid.IsNull() || !HasRenderer(renderServices, call))
         return false;
-    renderServices.Materials().Registry().Unregister(guid);
+    renderServices->Materials().Registry().Unregister(guid);
     m_Materials.Erase(handle);
     return true;
 }

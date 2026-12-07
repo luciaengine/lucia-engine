@@ -187,7 +187,8 @@ test('lights, the camera and the background reach the engine in its units', asyn
     assert.equal(cameraValues.exposure, 2);
     const sky = engine.scene.sky.entity.get(SkyEnvironment);
     assert.equal(sky.mode, 'Gradient');
-    nearAll(sky.gradientSkyTopColor, [0.25, 0.5, 0.75], 'the background color is the sky');
+    const top = sky.gradientSkyTopColor;
+    nearAll([top.r, top.g, top.b, top.a], [0.25, 0.5, 0.75, 1], 'the background color is the sky');
     assert.equal(sky.iblIntensity, 0, 'the background lights nothing');
 });
 

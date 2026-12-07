@@ -7,6 +7,7 @@ import type { Light as LightValues } from '../../components.js';
 import type { ComponentType } from '../../opengine.js';
 import { Camera, Light, MeshRenderer, SkyEnvironment, Transform } from '../components.js';
 import type { EntityImpl } from '../entity.js';
+import type { FieldInfo } from '../reflection.js';
 import type { SceneImpl } from '../scene.js';
 import { engineBasisLookingAlong, engineCameraTransformOf, engineTransformOf, kReferenceWhiteNits } from './convert.js';
 import { GeometryCache } from './geometry-cache.js';
@@ -56,6 +57,12 @@ function sameMatrix(a: Float64Array, b: ArrayLike<number>): boolean {
 
 function colorOf(color: ThreeColor, scale = 1): [number, number, number] {
     return [color.r * scale, color.g * scale, color.b * scale];
+}
+
+/** An RGB color as `field` takes it: a ColorLinear field takes { r, g, b, a }, a float array its components. */
+function colorValue(field: FieldInfo, rgb: [number, number, number]): unknown {
+    if (field.kind === 'Color') return { r: rgb[0], g: rgb[1], b: rgb[2], a: 1 };
+    return field.count === 4 ? [...rgb, 1] : rgb;
 }
 
 export class SceneSync {
@@ -252,8 +259,11 @@ export class SceneSync {
         const key = color.join(',');
         if (key === this.m_BackgroundKey) return;
         this.m_BackgroundKey = key;
+        const sky = this.m_Scene.bridge.reflection.component('SkyEnvironment');
+        const colorField = (name: string) => colorValue(this.m_Scene.bridge.reflection.field(sky, name), color);
         this.m_Scene.sky.entity.set(SkyEnvironment, {
-            mode: 'Gradient', gradientSkyTopColor: color, gradientSkyHorizonColor: color, gradientSkyBottomColor: color,
+            mode: 'Gradient', gradientSkyTopColor: colorField('gradientSkyTopColor'),
+            gradientSkyHorizonColor: colorField('gradientSkyHorizonColor'), gradientSkyBottomColor: colorField('gradientSkyBottomColor'),
             gradientSkyIntensity: kReferenceWhiteNits, iblIntensity: 0, sunLight: null,
         } as never);
     }

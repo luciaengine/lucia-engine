@@ -30,13 +30,11 @@ namespace
 
 PageRenderResources g_Resources;
 
-Engine::Renderer::RenderServices* RenderServicesForCall(std::string_view call)
+/// The renderer ge_create brings up; null before it and in a headless module.
+Engine::Renderer::RenderServices* RunningRenderServices()
 {
     WebLibraryApplication* application = GetRunningApplication();
-    Engine::Renderer::RenderServices* renderServices = application ? application->GetRenderServices() : nullptr;
-    if (!renderServices)
-        SetLastError("{} needs the renderer that ge_create brings up.", call);
-    return renderServices;
+    return application ? application->GetRenderServices() : nullptr;
 }
 
 } // namespace
@@ -64,11 +62,8 @@ EMSCRIPTEN_KEEPALIVE uint32_t ge_mesh_create(const float* positions, const float
     const AbiCallScope scope(kCall);
     if (scope.Refused())
         return 0;
-    Engine::Renderer::RenderServices* renderServices = RenderServicesForCall(kCall);
-    if (!renderServices)
-        return 0;
     const PageMeshData data{positions, normals, texCoords, tangents, colors, indices, vertexCount, indexCount};
-    return g_Resources.CreateMesh(*renderServices, data, kCall);
+    return g_Resources.CreateMesh(RunningRenderServices(), data, kCall);
 }
 
 /// Releases a mesh. Entities still bound to it stop drawing.
@@ -78,8 +73,7 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_mesh_destroy(uint32_t mesh)
     const AbiCallScope scope(kCall);
     if (scope.Refused())
         return kFailed;
-    Engine::Renderer::RenderServices* renderServices = RenderServicesForCall(kCall);
-    return renderServices && g_Resources.DestroyMesh(*renderServices, mesh, kCall) ? kOk : kFailed;
+    return g_Resources.DestroyMesh(RunningRenderServices(), mesh, kCall) ? kOk : kFailed;
 }
 
 /// Registers a material from a 64-byte PageMaterialParams block; returns its handle, or 0.
@@ -89,15 +83,12 @@ EMSCRIPTEN_KEEPALIVE uint32_t ge_material_create(const PageMaterialParams* param
     const AbiCallScope scope(kCall);
     if (scope.Refused())
         return 0;
-    Engine::Renderer::RenderServices* renderServices = RenderServicesForCall(kCall);
-    if (!renderServices)
-        return 0;
     if (!params)
     {
         SetLastError("{} needs a parameter block.", kCall);
         return 0;
     }
-    return g_Resources.CreateMaterial(*renderServices, *params, kCall);
+    return g_Resources.CreateMaterial(RunningRenderServices(), *params, kCall);
 }
 
 /// Writes new values to a material; its shading, alpha mode, sidedness and vertex-color use stay.
@@ -107,15 +98,12 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_material_update(uint32_t material, const PageMat
     const AbiCallScope scope(kCall);
     if (scope.Refused())
         return kFailed;
-    Engine::Renderer::RenderServices* renderServices = RenderServicesForCall(kCall);
-    if (!renderServices)
-        return kFailed;
     if (!params)
     {
         SetLastError("{} needs a parameter block.", kCall);
         return kFailed;
     }
-    return g_Resources.UpdateMaterial(*renderServices, material, *params, kCall) ? kOk : kFailed;
+    return g_Resources.UpdateMaterial(RunningRenderServices(), material, *params, kCall) ? kOk : kFailed;
 }
 
 /// Releases a material. Unbind it from every entity first.
@@ -125,8 +113,7 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_material_destroy(uint32_t material)
     const AbiCallScope scope(kCall);
     if (scope.Refused())
         return kFailed;
-    Engine::Renderer::RenderServices* renderServices = RenderServicesForCall(kCall);
-    return renderServices && g_Resources.DestroyMaterial(*renderServices, material, kCall) ? kOk : kFailed;
+    return g_Resources.DestroyMaterial(RunningRenderServices(), material, kCall) ? kOk : kFailed;
 }
 
 /// Makes the entity draw `mesh` with `material`: a MeshRenderer bound to the mesh and the mesh's
@@ -144,13 +131,16 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_entity_set_renderer(uint32_t entityId, uint32_t 
     ECS::EntityHandle entity;
     if (!world || !ResolveEntity(*world, entityId, kCall, entity))
         return kFailed;
-    Engine::Renderer::RenderServices* renderServices = RenderServicesForCall(kCall);
-    if (!renderServices)
-        return kFailed;
     const GUID meshGuid = g_Resources.MeshGuid(mesh, kCall);
     const GUID materialGuid = meshGuid.IsNull() ? GUID::Null() : g_Resources.MaterialGuid(material, kCall);
     if (materialGuid.IsNull())
         return kFailed;
+    Engine::Renderer::RenderServices* renderServices = RunningRenderServices();
+    if (!renderServices)
+    {
+        SetLastError("{} needs the renderer that ge_create brings up.", kCall);
+        return kFailed;
+    }
     const Rendering::MeshGPUKey key{meshGuid, 0};
     const Rendering::MeshGPURegistry& meshes = renderServices->GetMeshGPURegistry();
     const auto* gpuEntry = meshes.FindByKey(key);
