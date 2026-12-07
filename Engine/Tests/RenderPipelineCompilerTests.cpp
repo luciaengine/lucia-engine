@@ -216,6 +216,18 @@ TEST(RenderPipelineCompiler, AReadOfADeclaredResourceThatNoPassWritesIsRefusedWi
         << IssuesToString(bp);
 }
 
+TEST(RenderPipelineCompiler, AnExplicitOutputNeedsAWriter)
+{
+    const auto bp = CompileText(R"json({
+      "schemaVersion": 2, "pipelineName": "UnwrittenOutput",
+      "resources": { "Unlit": { "kind": "Texture", "format": "R16G16B16A16_FLOAT", "scope": "PerView" } },
+      "passes": [ { "id": "World", "type": "WorldRender", "colorResolveTarget": "View.Resolve" } ],
+      "outputs": { "FinalColor": "Unlit" }
+    })json");
+    EXPECT_TRUE(HasIssue(bp, PipelineIssueSeverity::Error, "output 'FinalColor' reads 'Unlit'"))
+        << IssuesToString(bp);
+}
+
 // A writer that is present but disabled keeps the read accepted: enabling the pass is a setting, not
 // an authoring defect.
 TEST(RenderPipelineCompiler, ADisabledWriterKeepsTheReadOfItsResourceAccepted)

@@ -947,7 +947,7 @@ std::unordered_set<std::string> KeptWritesBefore(const RenderPipelineBlueprint& 
 // frame. Moves such passes out of the blueprint, transitively, as PendingScriptReader issues naming
 // the pass they wait on, and adds a PendingScriptOutput issue when the pipeline's output itself
 // comes from a waiting pass. `waiting` holds each waiting pass's id and JSON.
-void LeaveOutPassesThatReadWaitingOnes(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegistry& registry,
+std::unordered_map<std::string, std::string> LeaveOutPassesThatReadWaitingOnes(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegistry& registry,
                                        std::vector<std::pair<std::string, nlohmann::json>> waiting)
 {
     std::vector<nlohmann::json> keptJson;
@@ -984,7 +984,7 @@ void LeaveOutPassesThatReadWaitingOnes(RenderPipelineBlueprint& bp, const Render
         }
     }
 
-    const auto writer = WaitingPassWrites(waiting, registry);
+    auto writer = WaitingPassWrites(waiting, registry);
     const auto keptWrites = KeptWritesBefore(bp, keptJson, registry, bp.passes.size());
     std::string finalColor = Names::View::Resolve;
     for (const auto& output : bp.outputs)
@@ -1000,6 +1000,7 @@ void LeaveOutPassesThatReadWaitingOnes(RenderPipelineBlueprint& bp, const Render
                       source->second + "', so nothing of it draws until the project's scripts are built.";
         bp.issues.push_back(std::move(iss));
     }
+    return writer;
 }
 
 // One "inputGates" entry: the key must name one of the pass's inputs and the
@@ -1083,7 +1084,8 @@ const char* ShaderSourceKey(ShaderSourceKind sourceKind)
 }
 
 void ValidateBlueprint(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegistry& registry,
-                       const ShaderMetaLookup& preloadedMeta)
+                       const ShaderMetaLookup& preloadedMeta,
+                       const std::unordered_map<std::string, std::string>& waitingWriters)
 {
     auto addIssue = [&](PipelineIssueSeverity sev, std::string msg, std::string nodeId = std::string())
     {
@@ -1238,6 +1240,13 @@ void ValidateBlueprint(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegi
         for (size_t i = 0; i < bp.passes.size(); ++i)
             CollectWrites(registry, bp.passes[i].type, passJson[i], written);
         const FlatMap<std::string, bool> startUndefined = DeclaredWithUndefinedContents(bp);
+        for (const auto& output : bp.outputs)
+        {
+            if (startUndefined.Find(output.resourceRef) && !written.contains(output.resourceRef) &&
+                !waitingWriters.contains(output.resourceRef))
+                addIssue(PipelineIssueSeverity::Error, "output '" + output.name + "' reads '" + output.resourceRef +
+                         "', which the pipeline declares but no pass writes. Add a writer or select a written output.");
+        }
         for (size_t i = 0; i < bp.passes.size(); ++i)
             for (const auto& read : CollectReads(ResourceFieldsForType(registry, bp.passes[i].type), passJson[i]))
             {
@@ -1870,10 +1879,11 @@ RenderPipelineBlueprint RenderPipelineCompiler::Compile(const GameEngine::Render
     // Semantic validation: resource refs, resource-blob enums, shaderpkg
     // reflection, skipWhen fields. Errors reject the blueprint wholesale at the
     // FrameOrchestrator enforcement point (last-good pipeline kept).
+    std::unordered_map<std::string, std::string> waitingWriters;
     if (!waitingPasses.empty())
-        LeaveOutPassesThatReadWaitingOnes(bp, registry, std::move(waitingPasses));
+        waitingWriters = LeaveOutPassesThatReadWaitingOnes(bp, registry, std::move(waitingPasses));
 
-    ValidateBlueprint(bp, registry, preloadedMeta);
+    ValidateBlueprint(bp, registry, preloadedMeta, waitingWriters);
 
     // Default outputs if not specified
     if (bp.outputs.empty())
