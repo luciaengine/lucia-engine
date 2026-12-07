@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <UseMonoRuntime>true</UseMonoRuntime>
+    <OutputType>Exe</OutputType>
+    <WasmMainJSPath>main.mjs</WasmMainJSPath>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RunAOTCompilation>true</RunAOTCompilation>
+    <PublishTrimmed>true</PublishTrimmed>
+    <WasmEnableExceptionHandling>false</WasmEnableExceptionHandling>
+    <WasmInitialHeapSize>536870912</WasmInitialHeapSize>
+    <CompressionEnabled>false</CompressionEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <TrimmerRootAssembly Include="$(AssemblyName)" />
+    <WasmOptConfigurationFlags Include="--strip-debug" />
+    <EmccExportedRuntimeMethod Include="ccall" />
+    <ProjectReference Include="../Scripting.Runtime/GameEngine.Scripting.Runtime.csproj" />
+    <ProjectReference Include="../SourceGenerators/EntitySystemGenerator/EntitySystemGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <Import Project="$(LuciaPlayerInputs)" />
+  <Target Name="StageMonoNotices" AfterTargets="Publish" DependsOnTargets="ResolveFrameworkReferences">
+    <Copy SourceFiles="%(ResolvedRuntimePack.PackageDirectory)/LICENSE.TXT;%(ResolvedRuntimePack.PackageDirectory)/THIRD-PARTY-NOTICES.TXT"
+          DestinationFolder="$(PublishDir)/MonoNotices" />
+  </Target>
+</Project>

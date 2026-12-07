@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Export a project as a self-contained web build.
 
-One command produces everything a static host needs. Nothing is baked into the
-wasm Player: the same binary is copied verbatim into every dist and discovers
-its content at runtime from player-manifest.json, so a template built once
-serves any project.
+Projects with C# sources link their scripts and the Player into one Mono AOT browser
+module. Content-only projects reuse the standalone Player template.
 
     python3 Tools/Web/export_web_player.py \\
         --project Tools/Web/smoke-project \\
@@ -64,9 +62,7 @@ dist's identity without unpacking it. Packs unpack relative to the MEMFS root
 and are listed in load order. `fnv1a64` is FNV-1a 64 over the whole pack file —
 a check against a truncated or stale download, not a security boundary.
 
-`managedAssemblies` is always empty today: C# on wasm is Phase 5 of the web
-platform plan and is toolchain-blocked. The slot is declared so the runtime's
-manifest parse and this schema do not change when it is populated.
+`managedAssemblies` names the AOT game assembly for a scripted export.
 """
 
 from __future__ import annotations
@@ -81,6 +77,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import builtin_shader_cook  # noqa: E402
 import gepak  # noqa: E402
+import web_player_aot  # noqa: E402
 
 kRepoRoot = Path(__file__).resolve().parents[2]
 
@@ -310,17 +307,24 @@ def Export(args: argparse.Namespace) -> None:
         WritePack(staging, outDir, kShaderPackName, "shaders", shaderFiles),
     ]
 
+    sources = web_player_aot.game_sources(args.project)
+    if sources:
+        assemblies = web_player_aot.publish(args.template, outDir, sources)
+        shutil.copy2(kRepoRoot / "Tools/Web/serve.py", outDir)
+    else:
+        CopyTemplate(args.template, outDir)
+        assemblies = []
+
     gameConfig = json.loads((staging / "game.config").read_text())
     manifest = {
         "schemaVersion": kManifestSchemaVersion,
         "project": gameConfig.get("gameName", args.project.name),
         "entryScene": gameConfig.get("startupScene", ""),
         "packs": manifestPacks,
-        "managedAssemblies": [],
+        "managedAssemblies": assemblies,
     }
     (outDir / kManifestName).write_text(json.dumps(manifest, indent=2) + "\n")
 
-    CopyTemplate(args.template, outDir)
     shutil.rmtree(staging)
 
     total = sum(pack["bytes"] for pack in manifestPacks)
@@ -363,7 +367,7 @@ def main() -> int:
 
     try:
         Export(args)
-    except (ExportError, RuntimeError) as error:
+    except (ExportError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"export: {error}", file=sys.stderr)
         return 1
     return 0
