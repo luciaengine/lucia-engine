@@ -1,16 +1,9 @@
-// Web Player entry (web platform plan, Phase 6): the same PlayerApplication as
-// the desktop Player, driven by the browser instead of a blocking main loop.
-// Nothing is baked in at link time — the export dist this page was served
-// with is fetched into MEMFS before the engine boots, so one built binary is a
-// reusable template for any exported project. The WebGPU device binds to the
-// shell page's #canvas through the engine's window path. The browser owns the
-// frame cadence: main() initializes and registers a rAF callback that runs
-// Application::Tick once per frame — main returns with the runtime kept alive,
-// and the tab owns shutdown.
+// Shared browser startup and frame entry points for the standalone and Mono hosts.
 
 #include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "PlayerApplication.h"
 #include "WebDistLoader.h"
+#include "WebScriptCallbacks.h"
 
 #include "Audio/AudioTypes.h"
 #include "Core/EngineLoggerBridge.h"
@@ -38,7 +31,9 @@ int g_Frame = 0;
 double g_LastHeartbeatMs = 0.0;
 constexpr int kHeartbeatFrames = 300;
 
-void Frame(void*)
+} // namespace
+
+extern "C" EMSCRIPTEN_KEEPALIVE int GeTickWebPlayer()
 {
     ++g_Frame;
     if (g_Frame % kHeartbeatFrames == 0)
@@ -54,13 +49,12 @@ void Frame(void*)
         // Exit was requested (device loss, script quit). The page stays up;
         // stop ticking and leave the final log state visible on the console.
         Logger::Log::Info("WebPlayer: main loop ended (exit code {})", 0);
-        emscripten_cancel_main_loop();
+        return 0;
     }
+    return 1;
 }
 
-} // namespace
-
-int main()
+extern "C" EMSCRIPTEN_KEEPALIVE int GeStartWebPlayer()
 {
     // Diagnostic switches first: the query string is this host's environment,
     // and engine subsystems read theirs as they initialize.
@@ -106,13 +100,13 @@ int main()
     // MEMFS is writable; keep runtime caches inside the content mount.
     appConfig.WorkspaceDirectory = (contentRoot / ".workspace").string();
 
-    // No C# on this target yet (Phase 5 owns the wasm scripting story).
+    // The browser host owns the Mono runtime.
     GameEngine::ScriptsConfig scriptsConfig;
     scriptsConfig.disableClr = true;
     GameEngine::EngineCore::GetInstance().SetScriptsConfig(scriptsConfig);
 
     static GameEngine::PlayerApplication app(appConfig, gameConfig,
-                                             /*tickManagedSystems*/ false);
+                                             GameEngine::WebPlayer::Scripts.Initialize != nullptr);
     g_App = &app;
     if (!app.Initialize())
     {
@@ -122,8 +116,5 @@ int main()
     std::printf("WEBPLAYER: initialized (%ux%u, scene '%s')\n", appConfig.WindowWidth,
                 appConfig.WindowHeight, gameConfig.startupScene.c_str());
 
-    // fps=0: follow the display's rAF rate. simulate_infinite_loop=0: return
-    // from main and keep the runtime alive (no EXIT_RUNTIME on this target).
-    emscripten_set_main_loop_arg(&Frame, nullptr, 0, 0);
     return 0;
 }

@@ -95,6 +95,18 @@ class PostEffectPipelineTests(unittest.TestCase):
                     self.assertEqual(actual.get("enabled"), row.get("enabled"), row["id"])
 
 
+class GameScriptTests(unittest.TestCase):
+    def testOnlyRuntimeSourcesUnderProjectAssetsEnterTheAotCompilation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            paths = ["Assets/Gameplay/Hero.cs", "Assets/UI/Hud.cs", "Assets/Gameplay/Editor/Panel.cs",
+                     "Assets/Gameplay/obj/Generated.cs", "Assets/Scripts/bin/Old.cs", "Editor/Menu.cs"]
+            for path in paths:
+                WriteFile(project / path, "// script")
+            scripts = export_web_player.web_player_aot.game_sources(project)
+            self.assertEqual([path.relative_to(project.resolve()).as_posix() for path in scripts], paths[:2])
+
+
 class TemplateTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="ge_web_export_template_"))
