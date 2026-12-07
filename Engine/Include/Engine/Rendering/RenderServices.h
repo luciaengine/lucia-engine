@@ -2591,6 +2591,9 @@ class RenderServices
     // Refresh m_IdleElision once per app frame (owner spine, before the
     // culling schedule) and push the module-side gate contexts.
     void UpdateIdleElisionFrameState();
+    // Runs every feature's OnScheduleCulling once per app frame. The compatibility profile has no GPU
+    // culling pipeline, so its context carries none.
+    void ScheduleFeatureCulling(Rendering::RenderGraph::RGFrame& frame, Rendering::GPUScene& scene, float deltaTime);
     // Re-inject the scatter gate context immediately before EACH
     // ScheduleUnifiedScatter call site so the visibility-write epoch it keys
     // on is current (phase-B P2 dispatches advance it mid-pipeline).

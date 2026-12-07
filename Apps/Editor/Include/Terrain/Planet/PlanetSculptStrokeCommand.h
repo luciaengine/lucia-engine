@@ -5,6 +5,7 @@
 #include "PageStreaming/Height/HeightPageLayer.h"
 #include "TerrainECS/TerrainService.h"
 
+#include <cstddef>
 #include <utility>
 #include <vector>
 
@@ -39,7 +40,19 @@ public:
             m_Service->RestorePlanetSculptPages(m_Planet, m_Before);
     }
 
+    std::size_t EstimateMemoryBytes() const override
+    {
+        return PagesBytes(m_Before) + PagesBytes(m_After);
+    }
+
 private:
+    static std::size_t PagesBytes(const std::vector<PageStreaming::HeightPageLayerPage>& pages)
+    {
+        std::size_t totalBytes = 0;
+        for (const PageStreaming::HeightPageLayerPage& page : pages)
+            totalBytes += page.Deltas.size() * sizeof(float32);
+        return totalBytes;
+    }
     TerrainECS::TerrainService* m_Service = nullptr; // not owned
     uint32 m_Planet = 0;                             // the planet's terrain entity id
     std::vector<PageStreaming::HeightPageLayerPage> m_Before;

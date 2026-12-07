@@ -239,7 +239,7 @@ void RenderServices::BuildWorldBatchKeys()
     {
         m_CpuDrawStream.Build(m_WorldDrawBuilder, GetMeshGPURegistry(), *m_GpuScene, m_ViewRegistry,
                               m_MaterialSystem.MaterialDeformationMarginSpan(),
-                              &GameEngine::EngineCore::GetInstance().GetJobSystem());
+                              GameEngine::EngineCore::GetInstance().FindJobSystem());
     }
 
     const uint64_t frameIdx = m_GpuScene ? static_cast<uint64_t>(m_GpuScene->GetFrameIndex()) : 0ull;
@@ -1269,13 +1269,21 @@ void RenderServices::ScheduleViewCullingDispatches(Rendering::RenderGraph::RGFra
     }
 
     auto* scene = GetGPUScene();
-    if (scene == nullptr || m_GpuCullingPipeline == nullptr)
+    if (scene == nullptr)
         return;
-
-    static Rendering::FrustumCullingStrategy s_DefaultFrustum;
 
     m_CullingScheduledThisFrame = true;
     ++m_CullingFrameIndex;
+
+    // The compatibility profile culls on the CPU (CpuDrawStreamBuilder), but its features still take
+    // the once-per-app-frame culling hook: the hook also runs their per-frame bookkeeping.
+    if (m_GpuCullingPipeline == nullptr)
+    {
+        ScheduleFeatureCulling(frame, *scene, deltaTime);
+        return;
+    }
+
+    static Rendering::FrustumCullingStrategy s_DefaultFrustum;
 
     // Once per app frame (this function is the owner-spine culling entry):
     // refresh the elision epochs + kill-switches and push the gate contexts.
@@ -1404,17 +1412,7 @@ void RenderServices::ScheduleViewCullingDispatches(Rendering::RenderGraph::RGFra
         }
     }
 
-    FeatureCullingContext featCtx{};
-    featCtx.Frame = &frame;
-    featCtx.CullingPipeline = m_GpuCullingPipeline.get();
-    featCtx.Scene = scene;
-    featCtx.Services = this;
-    featCtx.Views = &m_ViewRegistry.GetViews();
-    featCtx.Cameras = &cameras;
-    featCtx.InstanceCount = instanceCount;
-    featCtx.FrameIndex = thisFrame;
-    featCtx.DeltaTime = deltaTime;
-    ForEachFeature([&](IRenderFeature& feature) { feature.OnScheduleCulling(featCtx); });
+    ScheduleFeatureCulling(frame, *scene, deltaTime);
 
     m_GpuCullingPipeline->EndFrame();
 
@@ -1426,6 +1424,22 @@ void RenderServices::ScheduleViewCullingDispatches(Rendering::RenderGraph::RGFra
     m_FrameRG.SceneImpostorOwners = sceneRG.ImpostorOwners;
     m_FrameRG.SceneMeshes = sceneRG.Meshes;
     m_FrameRG.Visibility = m_GpuCullingPipeline->GetVisibilityRG();
+}
+
+void RenderServices::ScheduleFeatureCulling(Rendering::RenderGraph::RGFrame& frame, Rendering::GPUScene& scene,
+                                            float deltaTime)
+{
+    FeatureCullingContext featCtx{};
+    featCtx.Frame = &frame;
+    featCtx.CullingPipeline = m_GpuCullingPipeline.get();
+    featCtx.Scene = &scene;
+    featCtx.Services = this;
+    featCtx.Views = &m_ViewRegistry.GetViews();
+    featCtx.Cameras = &m_ViewRegistry.GetCameras();
+    featCtx.InstanceCount = scene.GetInstanceCount();
+    featCtx.FrameIndex = m_CullingFrameIndex;
+    featCtx.DeltaTime = deltaTime;
+    ForEachFeature([&](IRenderFeature& feature) { feature.OnScheduleCulling(featCtx); });
 }
 
 void RenderServices::BuildWorldBatchKeysForView(Rendering::ViewId viewId)
@@ -1447,7 +1461,7 @@ void RenderServices::BuildWorldBatchKeysForView(Rendering::ViewId viewId)
     {
         m_CpuDrawStream.BuildForView(viewId, m_WorldDrawBuilder, GetMeshGPURegistry(), *m_GpuScene,
                                      m_ViewRegistry, m_MaterialSystem.MaterialDeformationMarginSpan(),
-                                     &GameEngine::EngineCore::GetInstance().GetJobSystem());
+                                     GameEngine::EngineCore::GetInstance().FindJobSystem());
     }
 
     const uint64_t frameIdx = m_GpuScene ? static_cast<uint64_t>(m_GpuScene->GetFrameIndex()) : 0ull;

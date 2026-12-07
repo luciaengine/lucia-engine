@@ -298,7 +298,8 @@ void MaterialSystem::Initialize(Rendering::IDevice* device, PerFrameWritePool& f
     // with a fixed worker count (none in a test without the engine). The dispatch reaches the pool
     // through the engine singleton, only while the pool is up (SubmitTrackedPrewarm checks it).
     GameEngine::EngineCore& engineCore = GameEngine::EngineCore::GetInstance();
-    const size_t workerCount = engineCore.IsInitialized() ? engineCore.GetJobSystem().GetWorkerCount() : 0;
+    const JobSystem::WorkStealingThreadPool* jobSystem = engineCore.FindJobSystem();
+    const size_t workerCount = jobSystem ? jobSystem->GetWorkerCount() : 0;
     const uint32_t compileCap = ComputeShaderCompileConcurrencyCap(workerCount);
     m_CompileGate = std::make_unique<CompileConcurrencyGate>(
         compileCap,
@@ -2849,9 +2850,8 @@ void MaterialSystem::DispatchPipelineBuild(std::function<void()> build, Renderin
 
 bool MaterialSystem::CallerMayWaitForPipelineBuild()
 {
-    GameEngine::EngineCore& engineCore = GameEngine::EngineCore::GetInstance();
-    return engineCore.IsInitialized()
-        && !JobSystem::WorkStealingThreadPool::IsComputeWorkerOf(&engineCore.GetJobSystem());
+    const JobSystem::WorkStealingThreadPool* jobSystem = GameEngine::EngineCore::GetInstance().FindJobSystem();
+    return jobSystem && !JobSystem::WorkStealingThreadPool::IsComputeWorkerOf(jobSystem);
 }
 
 void MaterialSystem::DrainPrewarmJobs()
