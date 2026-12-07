@@ -54,6 +54,9 @@
 #include "Rendering/ShaderCache/ShaderProgramIndex.h"
 #include "Scene/SceneSchemaRegistry.h"
 #include "Scripting/ManagedSystemBridge.h"
+#ifdef __EMSCRIPTEN__
+#include "WebScriptCallbacks.h"
+#endif
 #include "SplineRecipes/SplineRecipesScriptApi.h"
 #include "TerrainECS/Scene/TerrainSceneSchemas.h"
 #include "TerrainGrass/Scene/TerrainGrassSceneSchemas.h"
@@ -564,7 +567,12 @@ void PlayerApplication::RegisterManagedSystemBridge()
         return;
     }
 
+#ifdef __EMSCRIPTEN__
+    const auto& callbacks = WebPlayer::Scripts;
+    sm->AddSystem<ManagedSystemBridge>(callbacks.Initialize, callbacks.Tick, callbacks.Shutdown);
+#else
     sm->AddSystem<ManagedSystemBridge>();
+#endif
     Logger::Log::Info("Player: Registered ManagedSystemBridge (C# GameSystems tick each frame)");
 }
 
