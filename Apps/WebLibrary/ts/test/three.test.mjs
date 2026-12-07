@@ -89,6 +89,25 @@ test('a mesh uploads mirrored geometry once and draws through an engine entity',
     assert.equal(abi.calls.filter((c) => c === 'ge_tick').length, 2, 'each render runs one engine frame');
 });
 
+test('replacing position or index attributes at the same version refreshes the mesh', async () => {
+    const { abi, renderer } = await startRenderer();
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera();
+    const geometry = new THREE.PlaneGeometry();
+    scene.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial()));
+    renderer.render(scene, camera);
+    const position = geometry.attributes.position.clone();
+    position.setX(0, 42);
+    geometry.setAttribute('position', position);
+    renderer.render(scene, camera);
+    assert.equal([...abi.meshes.values()][0].positions[0], -42);
+    const previousMesh = [...abi.meshes.keys()][0];
+    geometry.setIndex(geometry.index.clone());
+    renderer.render(scene, camera);
+    assert.equal(abi.meshes.size, 1);
+    assert.notEqual([...abi.meshes.keys()][0], previousMesh);
+});
+
 test('a changed material value updates the engine material; a transparent one makes a new material', async () => {
     const { abi, renderer } = await startRenderer();
     const scene = new THREE.Scene();

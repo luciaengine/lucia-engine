@@ -22,6 +22,7 @@ export enum GeometryLayout {
 
 interface Entry {
     signature: string;
+    attributes: Array<ThreeBufferAttribute | null | undefined>;
     /** The parts of each layout drawn so far, by GeometryLayout. */
     layouts: Array<GeometryPart[] | undefined>;
     onDispose: () => void;
@@ -66,9 +67,13 @@ export class GeometryCache {
     parts(geometry: ThreeBufferGeometry, layout: GeometryLayout): GeometryPart[] {
         const signature = signatureOf(geometry);
         const existing = this.m_Entries.get(geometry);
-        const cached = existing?.signature === signature ? existing.layouts[layout] : undefined;
-        if (cached) return cached;
-        if (existing && existing.signature !== signature) {
+        const a = geometry.attributes;
+        const attributes = [a.position, a.normal, a.uv, a.tangent, a.color, geometry.index];
+        const unchanged = existing && existing.signature === signature &&
+            attributes.every((attribute, index) => attribute === existing.attributes[index]);
+        if (unchanged && existing.layouts[layout]) return existing.layouts[layout]!;
+        if (existing && !unchanged) {
+            existing.attributes = attributes;
             this.releaseMeshes(existing);
             existing.signature = signature;
         }
@@ -80,7 +85,7 @@ export class GeometryCache {
             geometry.addEventListener('dispose', onDispose);
             const layouts: Entry['layouts'] = [];
             layouts[layout] = parts;
-            this.m_Entries.set(geometry, { signature, layouts, onDispose });
+            this.m_Entries.set(geometry, { signature, attributes, layouts, onDispose });
         }
         return parts;
     }
