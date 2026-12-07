@@ -91,10 +91,13 @@ constexpr float kMinimumHueLuminance = 1e-12f;
 //      to an unparented one.
 //   2. the scene's brightest emitting directional light.
 //   3. the sentinel: nothing in the scene is a sun.
-// Steps 1 and 2 are SkySunIlluminance::ResolvedSunLight, which the sky inspector reads too.
-float ResolveSkySunUnitlessIntensity(ECS::World& world, const Components::SkyEnvironment& comp)
+// Steps 1 and 2 are SkySunIlluminance::ResolvedSunLight, which the sky inspector reads too. With no
+// linked directional light it equals `followedSun` (FollowedSunLight), so the frame scans the lights once.
+float ResolveSkySunUnitlessIntensity(ECS::World& world, const Components::SkyEnvironment& comp,
+                                     ECS::EntityHandle followedSun)
 {
-    const ECS::EntityHandle sun = Components::SkySunIlluminance::ResolvedSunLight(world, comp);
+    const ECS::EntityHandle sun =
+        Components::SkySunIlluminance::EditableSunLight(world, comp).IsValid() ? comp.SunLight : followedSun;
     const Components::Light* light =
         sun.IsValid() ? world.GetComponent<Components::Light>(sun) : nullptr;
     if (!light)
@@ -447,10 +450,10 @@ void SkyEnvironmentSystem::Update(ECS::World& world, float32 deltaTime)
     const Rendering::SolarFrame solarFrame =
         Rendering::MakeSolarFrame(Components::SkySunPath::PathAngles(comp));
 
-    // When the sky follows (not drives) a linked directional light, adopt the
-    // light's world direction as the sun before building the settings (flips the
-    // local comp.AutoSunMoon / SunDirOverride / TimeOfDayHours).
-    SyncSunLight(world, comp, solarFrame);
+    // When the sky follows (not drives) a directional light, adopt the light's world direction as the sun
+    // before building the settings (sets the local comp.AutoSunMoon / SunDirOverride / TimeOfDayHours).
+    const ECS::EntityHandle followedSun = Components::SkySunIlluminance::FollowedSunLight(world, comp);
+    SyncSunLight(world, comp, followedSun, solarFrame);
 
     Rendering::SkySettings settings{};
     settings.planet = FindSkyPlanet(world);
@@ -603,7 +606,7 @@ void SkyEnvironmentSystem::Update(ECS::World& world, float32 deltaTime)
     const float sunUnitless =
         curveDrives ? Components::LightIntensityToUnitless(
                           Components::SkySunDrive::SkySourceLux(comp, comp.TimeOfDayHours), Components::LightUnit::Lux)
-                    : ResolveSkySunUnitlessIntensity(world, comp);
+                    : ResolveSkySunUnitlessIntensity(world, comp, followedSun);
     if (curveDrives)
         m_DrivenNoonReferenceLux = Components::SkySunDrive::NoonReferenceLux(comp);
     if (sunUnitless > 0.0f)
@@ -915,40 +918,31 @@ std::optional<float32> SkyEnvironmentSystem::GetPreviewHour(uint64 worldId) cons
 }
 
 void SkyEnvironmentSystem::SyncSunLight(ECS::World& world, Components::SkyEnvironment& comp,
-                                        const Rendering::SolarFrame& solarFrame)
+                                        ECS::EntityHandle followedLight, const Rendering::SolarFrame& solarFrame)
 {
-    const ECS::EntityHandle lightEntity = comp.SunLight;
-    if (!world.IsValid(lightEntity))
-        return;
-
-    // TimeOfDayDrivesSunLight is the DRIVING path: the sky owns the sun and
-    // WriteLinkedSunDirection writes the light's LOCAL transform every frame, so it
-    // keeps requiring an unparented directional light (enforced there). Nothing
-    // for this read-only follow path to do in that mode.
-    if (comp.TimeOfDayDrivesSunLight)
-        return;
-
-    // FOLLOW path: the linked directional light is authoritative for the sun. We
-    // read its WORLD direction (parent-composition-aware via WorldTransform) and
-    // render the sky sun there, never writing the light — so a parented light is
-    // fully supported; only the driving path needs an unparented light.
-    const Components::Light* light = world.GetComponent<Components::Light>(lightEntity);
-    if (!light || light->Type != Components::LightType::Directional)
+    const Components::Light* linked =
+        world.IsValid(comp.SunLight) ? world.GetComponent<Components::Light>(comp.SunLight) : nullptr;
+    if (world.IsValid(comp.SunLight) && (!linked || linked->Type != Components::LightType::Directional))
     {
         static bool warnedUnsupportedSunLink = false;
         if (!warnedUnsupportedSunLink)
         {
-            LOG_WARNING("SkyEnvironment.SunLight must reference a Directional light; ignoring the link.");
+            LOG_WARNING("SkyEnvironment.SunLight must reference a Directional light; the sky follows the scene's "
+                        "brightest directional light instead. Link a directional light, or clear Sun Light.");
             warnedUnsupportedSunLink = true;
         }
-        return;
     }
 
+    // The sky reads the followed light's WORLD direction, so a parented light is supported, and never
+    // writes it. No light: the sky's own sun.
+    if (!followedLight.IsValid())
+        return;
+
     const Components::WorldTransform* worldXf =
-        world.GetComponent<Components::WorldTransform>(lightEntity);
+        world.GetComponent<Components::WorldTransform>(followedLight);
     // Resolved by TransformHierarchySystem (runs earlier); a light created after
     // it this tick (Version 0 beside its Transform) is picked up next frame.
-    if (!worldXf || (worldXf->Version == 0u && world.HasComponent<Components::Transform>(lightEntity)))
+    if (!worldXf || (worldXf->Version == 0u && world.HasComponent<Components::Transform>(followedLight)))
         return;
 
     Mathematics::Vector3 lightSunDir;

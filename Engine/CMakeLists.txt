@@ -2549,6 +2549,7 @@ endif()
                 Tests/SkySunIlluminanceTests.cpp
                 Tests/SkySunPathTests.cpp
                 Tests/SkySunStateTests.cpp
+                Tests/SkySunFollowTests.cpp
                 Tests/SkyPreviewHourTests.cpp
                 Tests/SkySunDriveTests.cpp
                 Tests/SkyMoonlightTests.cpp

@@ -219,8 +219,21 @@ TEST_F(DayCycleEditorTests, TheScrubIsOffWithANoticeUnderAFollowedLightAndASunSe
         EXPECT_FALSE(Sky.GetPreviewHour(World.GetWorldId()).has_value());
     }
 
+    // With no link the sun follows the scene's directional light, and linking it is the way to scrub.
+    Components::SkyEnvironment unlinked = SkyNow();
+    unlinked.SunLight = {};
+    unlinked.TimeOfDayDrivesSunLight = true;
+    SetSky(unlinked);
+    {
+        DayCycleScrub scrub(World, Services().Sky, &Undo, &Notifications, {});
+        EXPECT_NE(scrub.BlockedNotice().find("The sun follows the scene's directional light Sun; rotate the light, "
+                                             "or link it as the sky's Sun Light"),
+                  std::string::npos)
+            << scrub.BlockedNotice();
+    }
+
+    World.DestroyEntityImmediate(light);
     Components::SkyEnvironment byHand = SkyNow();
-    byHand.SunLight = {};
     byHand.AutoSunMoon = false;
     SetSky(byHand);
     DayCycleScrub scrub(World, Services().Sky, &Undo, &Notifications, {});

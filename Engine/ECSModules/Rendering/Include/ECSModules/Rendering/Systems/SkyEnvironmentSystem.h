@@ -39,13 +39,13 @@ public:
     std::optional<float32> GetPreviewHour(uint64 worldId) const;
 
 private:
-    // When TimeOfDayDrivesSunLight is false, the linked directional light is the
-    // authoritative sun: this reads its world direction (parent-composition-aware)
-    // and adopts it as a manual sun override on the local `comp`, never writing
-    // the light. The driving mode (TimeOfDayDrivesSunLight) is handled separately
-    // by WriteLinkedSunDirection, which still requires an unparented light. The hour
-    // shown for the light's direction is read on the sky's own solar path.
-    void SyncSunLight(ECS::World& world, Components::SkyEnvironment& comp,
+    // `followedLight` (SkySunIlluminance::FollowedSunLight: a linked light the sky does not drive, else
+    // the scene's brightest directional light) is the authoritative sun: this reads its world direction
+    // (parent-composition-aware) and adopts it as a manual sun override on the local `comp`, never
+    // writing the light. Invalid: the sky keeps its own sun. The driving mode (TimeOfDayDrivesSunLight)
+    // is WriteLinkedSunDirection's, which requires an unparented light. The hour shown for the light's
+    // direction is read on the sky's own solar path.
+    void SyncSunLight(ECS::World& world, Components::SkyEnvironment& comp, ECS::EntityHandle followedLight,
                       const Rendering::SolarFrame& solarFrame);
 
     // Follows which light the sky drives and which of its fields, frame to frame
