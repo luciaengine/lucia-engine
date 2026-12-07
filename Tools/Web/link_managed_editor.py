@@ -251,22 +251,26 @@ var getCFunc = ident => {""")
 """)
 
 
+def preserve_mono_exports(source, start, tick):
+    # Leave Mono exports as actual Wasm functions because Mono puts them into its table.
+    return replace_once(
+        source,
+        'for (let [x, original] of Object.entries(exports)) {\n'
+        '      if (typeof original == "function") {\n        var wrapper = Asyncify.instrumentFunction(original);',
+        'for (let [x, original] of Object.entries(exports)) {\n'
+        f'      if (x === "{start}" || x === "{tick}" || '
+        'x === "_emscripten_check_mailbox" || x === "emscripten_proxy_execute_queue") {\n'
+        '        var wrapper = Asyncify.instrumentFunction(original);',
+    )
+
+
 def patch_glue(framework, archive):
     loader = framework / "dotnet.js"
     boot = loader.read_text()
     native, = (path for path in framework.glob("dotnet.native.*.js") if path.name in boot)
     source = native.read_text()
     patched = split_editor_data(source, archive, framework)
-    # Leave Mono exports as actual Wasm functions because Mono puts them into its table.
-    patched = replace_once(
-        patched,
-        'for (let [x, original] of Object.entries(exports)) {\n'
-        '      if (typeof original == "function") {\n        var wrapper = Asyncify.instrumentFunction(original);',
-        'for (let [x, original] of Object.entries(exports)) {\n'
-        '      if (x === "GeStartEditor" || x === "GeTickEditor" || '
-        'x === "_emscripten_check_mailbox" || x === "emscripten_proxy_execute_queue") {\n'
-        '        var wrapper = Asyncify.instrumentFunction(original);',
-    )
+    patched = preserve_mono_exports(patched, "GeStartEditor", "GeTickEditor")
     # The SDK replaces Module fields during runtime setup. Resolve against the native module
     # URL and retain the download locally until Emscripten installs it into WasmFS.
     start = patched.index("    async function fetchRemotePackage(")
