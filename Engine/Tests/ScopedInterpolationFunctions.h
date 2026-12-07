@@ -1,7 +1,7 @@
 #pragma once
 
 // Sets whether the interpolation functions are available (ShaderProfileDefines.h) for a scope and
-// restores the previous value, as ScopedCompatShaderProfile does for the compat profile: a device
+// restores the previous value, as ScopedShaderProfile does for the shader profile: a device
 // test earlier in the process may have set it from a real device.
 
 #include "Rendering/Materials/Shader/ShaderProfileDefines.h"
