@@ -306,6 +306,17 @@ TEST_F(TransformInspectorBasisTest, ATypedScaleThatStartsWithZeroKeepsTheRotatio
     EXPECT_NEAR(Stored(entity).GetScale().x, 0.5f, kTolerance);
 }
 
+TEST_F(TransformInspectorBasisTest, EditingAFlattenedTransformKeepsItsSurvivingColumns)
+{
+    auto flattened = TurnedBasis();
+    flattened[1] = glm::vec3(0.0f);
+    ASSERT_NO_FATAL_FAILURE(Inspect(flattened));
+    ASSERT_NO_FATAL_FAILURE(TypeOverSelection("Transform.LocalScale.X", "3"));
+    ExpectDirectionKept(Stored(entity).Basis, 0);
+    ExpectColumnEq(Stored(entity).Basis, flattened, 2);
+    EXPECT_NEAR(Stored(entity).GetScale().x, 3.0f, kTolerance);
+}
+
 // A start basis that is a rotation times a scale.
 struct ComposedStart
 {
@@ -367,15 +378,15 @@ TEST_F(TransformInspectorBasisTest, AScaleTypedForTwoSelectedEntitiesKeepsEachTu
     ExpectColumnEq(peerBasis, sheared, 2);
 }
 
-// A start column of length 0 has no direction, and GetRotation shows the identity. A typed scale composes with that
-// shown rotation.
-TEST_F(TransformInspectorBasisTest, ATypedScaleOverAZeroStartScaleComposesWithTheShownRotation)
+// A collapsed column regains length along its local axis while the surviving columns keep their directions.
+TEST_F(TransformInspectorBasisTest, ATypedScaleRestoresOnlyTheCollapsedColumnAlongItsLocalAxis)
 {
     ASSERT_NO_FATAL_FAILURE(Inspect(TurnedBasis(Vector3(0.0f, 1.0f, 1.0f))));
     ExpectRotationNear(start, Vector3(0.0f, 0.0f, 0.0f));
     ASSERT_NO_FATAL_FAILURE(TypeOverSelection("Transform.LocalScale.X", "2"));
-    ExpectBasisNear(Stored(entity).Basis,
-                    Components::Transform::FromTRS(kStartPosition, Quaternion(), Vector3(2.0f, 1.0f, 1.0f)).Basis);
+    auto expected = start.Basis;
+    expected[0] = glm::vec3(2.0f, 0.0f, 0.0f);
+    ExpectBasisNear(Stored(entity).Basis, expected);
 }
 
 // A negative scale over the start scale turns the start column over: the basis is the turn times the typed scale,
