@@ -291,10 +291,12 @@ def Export(args: argparse.Namespace) -> None:
     print("export: cooking built-in shader packages to WGSL")
     failures = builtin_shader_cook.CookBuiltinPackages(
         args.shaderpkg_dir, args.engine_shaders, staging / kShaderAssetDir)
+    failures += builtin_shader_cook.CookStageShaders(
+        args.engine_shaders, staging / kShaderAssetDir, stages=builtin_shader_cook.kPlayerStageShaders)
     for packageName, error in failures:
         print(f"  FAILED {packageName}: {error.splitlines()[0] if error else ''}", file=sys.stderr)
     if failures:
-        raise ExportError(f"{len(failures)} built-in shader package(s) failed to cook")
+        raise ExportError(f"{len(failures)} built-in shader(s) failed to cook")
 
     CookMaterialVariants(args.material_cook, args.project, args.engine_shaders,
                          args.shadercook, staging)
