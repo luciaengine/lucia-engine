@@ -13,4 +13,5 @@ export const conformance: {
     MeshRenderer: typeof Api.MeshRenderer;
     Camera: typeof Api.Camera;
     SkyEnvironment: typeof Api.SkyEnvironment;
+    LuciaRenderer: typeof Api.LuciaRenderer;
 } = Impl;

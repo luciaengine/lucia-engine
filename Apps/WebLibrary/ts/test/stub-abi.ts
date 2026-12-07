@@ -12,6 +12,11 @@ interface StubComponent { name: string; typeId: bigint; fields: StubField[]; off
 
 const kLightTypes = ['Directional', 'Point', 'Spot', 'Ambient', 'Area', 'Volume'].map((name, value) => ({ name, value }));
 const kLightUnits = ['Unitless', 'Lux', 'Lumen', 'Candela'].map((name, value) => ({ name, value }));
+const kLightFalloffs = ['PhysicalInverseSquare', 'Linear', 'SmoothRange', 'Custom'].map((name, value) => ({ name, value }));
+const kExposureModes = ['Fixed', 'Manual', 'Physical', 'Auto'].map((name, value) => ({ name, value }));
+const kSkyModes = ['Physical', 'Gradient'].map((name, value) => ({ name, value }));
+const kAmbientModes = ['Flat', 'Gradient'].map((name, value) => ({ name, value }));
+const kShadowCasting = ['Off', 'On', 'ShadowsOnly'].map((name, value) => ({ name, value }));
 
 /** The page's name for a field: the leading capitals lowered, but not the last of a run that a lower-case letter follows. */
 function tsName(name: string): string {
@@ -29,12 +34,19 @@ const kSchema: Array<[string, StubField[]]> = [
     ['Parent', [field('Entity', 'EntityHandle', 4)]],
     ['Transform', [field('Position', 'Double', 24, 3), field('Basis', 'Float', 36, 9)]],
     ['Light', [field('Type', 'UInt32', 4, 1, kLightTypes), field('Color', 'Float', 12, 3), field('Intensity', 'Float', 4),
-        field('CastsShadows', 'Bool', 1), field('IntensityUnit', 'UInt32', 4, 1, kLightUnits)]],
-    ['Camera', [field('Perspective', 'Bool', 1), field('FovY', 'Float', 4)]],
+        field('CastsShadows', 'Bool', 1), field('IntensityUnit', 'UInt32', 4, 1, kLightUnits), field('Range', 'Float', 4),
+        field('InnerAngle', 'Float', 4), field('OuterAngle', 'Float', 4), field('Falloff', 'UInt32', 4, 1, kLightFalloffs)]],
+    ['Camera', [field('Perspective', 'Bool', 1), field('FovY', 'Float', 4), field('NearZ', 'Float', 4), field('FarZ', 'Float', 4),
+        field('ExposureControl', 'UInt32', 4, 1, kExposureModes), field('Exposure', 'Float', 4)]],
     ['SkyEnvironment', [field('TimeOfDayHours', 'Float', 4), field('Latitude', 'Float', 4), field('DayOfYear', 'Int32', 4),
-        field('NorthHeading', 'Float', 4), field('SunLight', 'EntityHandle', 4)]],
+        field('NorthHeading', 'Float', 4), field('SunLight', 'EntityHandle', 4), field('Mode', 'UInt32', 4, 1, kSkyModes),
+        field('GradientSkyTopColor', 'Float', 12, 3), field('GradientSkyHorizonColor', 'Float', 12, 3),
+        field('GradientSkyBottomColor', 'Float', 12, 3), field('GradientSkyIntensity', 'Float', 4), field('IblIntensity', 'Float', 4)]],
+    ['AmbientLight', [field('Mode', 'UInt8', 1, 1, kAmbientModes), field('SkyColor', 'Float', 12, 3),
+        field('EquatorColor', 'Float', 12, 3), field('GroundColor', 'Float', 12, 3), field('Intensity', 'Float', 4)]],
     ['LocalBounds', [field('DynamicObject', 'Bool', 1), field('CastShadows', 'Bool', 1)]],
-    ['MeshRenderer', [field('meshId', 'UInt32', 4), field('modelAssetGuid', 'AssetGuid', 16)]],
+    ['MeshRenderer', [field('meshId', 'UInt32', 4), field('modelAssetGuid', 'AssetGuid', 16), field('RenderLayers', 'UInt32', 4),
+        field('shadowCasting', 'UInt8', 1, 1, kShadowCasting), field('receiveShadows', 'Bool', 1)]],
     ['DDGIVolume', [field('Fit', 'Int32', 4, 1, ['Manual', 'FollowCamera'].map((name, value) => ({ name, value }))),
         field('Intensity', 'Float', 4)]],
 ];
@@ -51,6 +63,16 @@ export function deferred<T>(): Deferred<T> {
     let resolve!: (value: T) => void;
     const promise = new Promise<T>((r) => { resolve = r; });
     return { promise, resolve };
+}
+
+export interface StubMesh {
+    positions: number[]; normals: number[]; uvs: number[] | null; tangents: number[] | null; colors: number[] | null;
+    indices: number[] | null;
+}
+
+export interface StubMaterial {
+    baseColor: number[]; emissive: number[]; metallic: number; roughness: number; alphaCutoff: number;
+    shading: number; alphaMode: number; doubleSided: number; vertexColors: number;
 }
 
 export class StubAbi implements Abi {
@@ -70,12 +92,19 @@ export class StubAbi implements Abi {
     /** Called inside ge_tick: the engine's own writes. */
     onTick: (() => void) | null = null;
     lastResize: [number, number, number] | null = null;
+    /** The meshes ge_mesh_create registered, by handle, as copied arrays. */
+    readonly meshes = new Map<number, StubMesh>();
+    /** The materials ge_material_create registered, by handle, as their last parameter block. */
+    readonly materials = new Map<number, StubMaterial>();
+    /** The mesh and material ge_entity_set_renderer bound, by entity. */
+    readonly renderers = new Map<EntityId, { mesh: number; material: number }>();
 
     private m_Buffer = new ArrayBuffer(1 << 20);
     private m_Next = 16;
     private m_LastError = '';
     private m_NextEntity = 1;
     private m_NextAsset = 1;
+    private m_NextResource = 1;
     private readonly m_AssetStatus = new Map<number, number>();
     /** Statuses the next asset update applies: loads finish only inside ge_tick or ge_update_assets. */
     private readonly m_Completions = new Map<number, number>();
@@ -241,6 +270,63 @@ export class StubAbi implements Abi {
         }
         this.m_Bounds.set(entity, box);
         return 0;
+    }
+
+    ge_mesh_create(positions: Ptr, normals: Ptr, uvs: Ptr, tangents: Ptr, colors: Ptr, vertexCount: number,
+        indices: Ptr, indexCount: number): number {
+        this.calls.push(`ge_mesh_create(${vertexCount}, ${indexCount})`);
+        if (positions === 0 || normals === 0) return this.fail('ge_mesh_create: positions and normals are required');
+        const floats = (ptr: Ptr, width: number) => ptr === 0 ? null : Array.from(new Float32Array(this.m_Buffer, ptr, vertexCount * width));
+        const handle = this.m_NextResource++;
+        this.meshes.set(handle, {
+            positions: floats(positions, 3)!, normals: floats(normals, 3)!, uvs: floats(uvs, 2), tangents: floats(tangents, 4),
+            colors: floats(colors, 4), indices: indices === 0 ? null : Array.from(new Uint32Array(this.m_Buffer, indices, indexCount)),
+        });
+        return handle;
+    }
+
+    ge_mesh_destroy(mesh: number): number {
+        this.calls.push(`ge_mesh_destroy(${mesh})`);
+        return this.meshes.delete(mesh) ? 0 : this.fail(`ge_mesh_destroy: ${mesh} is not a live mesh handle.`);
+    }
+
+    ge_material_create(params: Ptr): number {
+        this.calls.push('ge_material_create');
+        const handle = this.m_NextResource++;
+        this.materials.set(handle, this.materialParams(params));
+        return handle;
+    }
+
+    ge_material_update(material: number, params: Ptr): number {
+        this.calls.push(`ge_material_update(${material})`);
+        if (!this.materials.has(material)) return this.fail(`ge_material_update: ${material} is not a live material handle.`);
+        this.materials.set(material, this.materialParams(params));
+        return 0;
+    }
+
+    ge_material_destroy(material: number): number {
+        this.calls.push(`ge_material_destroy(${material})`);
+        return this.materials.delete(material) ? 0 : this.fail(`ge_material_destroy: ${material} is not a live material handle.`);
+    }
+
+    ge_entity_set_renderer(entity: EntityId, mesh: number, material: number): number {
+        this.calls.push(`ge_entity_set_renderer(${entity}, ${mesh}, ${material})`);
+        if (!this.m_World.has(entity)) return this.fail(`ge_entity_set_renderer: entity ${entity} does not exist`);
+        if (!this.meshes.has(mesh) || !this.materials.has(material)) return this.fail('ge_entity_set_renderer: dead handle');
+        for (const component of ['MeshRenderer', 'LocalBounds']) {
+            if (!this.hasComponent(entity, component)) this.ge_component_add(entity, this.component(component).typeId);
+        }
+        this.renderers.set(entity, { mesh, material });
+        return 0;
+    }
+
+    private materialParams(params: Ptr): StubMaterial {
+        const f = new Float32Array(this.m_Buffer, params, 10);
+        const u = new Uint32Array(this.m_Buffer, params + 40, 4);
+        return {
+            baseColor: Array.from(f.subarray(0, 4)), emissive: Array.from(f.subarray(4, 7)), metallic: f[7], roughness: f[8],
+            alphaCutoff: f[9], shading: u[0], alphaMode: u[1], doubleSided: u[2], vertexColors: u[3],
+        };
     }
 
     ge_entity_parent(entity: EntityId, parent: EntityId): number {

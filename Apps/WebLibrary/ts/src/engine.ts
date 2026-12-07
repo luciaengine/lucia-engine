@@ -77,6 +77,11 @@ export class EngineImpl implements EngineApi, SceneHost {
         this.scene = new SceneImpl(this);
     }
 
+    /** The canvas the engine draws into. */
+    get canvas(): HTMLCanvasElement {
+        return this.m_Canvas;
+    }
+
     resolveUrl(url: string): string {
         return this.m_Host.resolveUrl(url);
     }
@@ -178,7 +183,12 @@ export class EngineImpl implements EngineApi, SceneHost {
             }
             if (!this.m_Running) return;
         }
-        this.bridge.check(this.bridge.abi.ge_tick(), 'ge_tick');
+        this.tick('ge_tick');
+    }
+
+    /** Runs the engine for one frame and moves the running load on; `call` names the caller in an error. */
+    tick(call: string): void {
+        this.bridge.check(this.bridge.abi.ge_tick(), call);
         this.scene.pollLoads();
     }
 
