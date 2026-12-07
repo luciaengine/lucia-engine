@@ -857,6 +857,8 @@ public:
     ::GameEngine::Rendering::SamplerHandle GetRepeatSampler() const { return m_RepeatSampler; }
 
 private:
+    friend struct OceanGPUQueryTestAccess;
+
     void CreateGridMesh(::GameEngine::Rendering::IDevice* device, uint32 cellsPerTile);
     // Free the current clipmap VB/IB and rebuild at a new vertex density.
     void RebuildGridMesh(::GameEngine::Rendering::IDevice* device, uint32 cellsPerTile);
