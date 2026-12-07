@@ -5,6 +5,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/Pipeline/ExpressionEvaluator.h"
+#include "Engine/Rendering/Pipeline/PipelineEnumTables.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Types/StringUtils.h"
 
@@ -30,25 +31,6 @@ namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 using namespace ::GameEngine::Rendering;
 namespace
 {
-// How the dispatch touches a bound graph buffer (blueprint "bufferUsages"). ReadWrite is a
-// read-modify-write: the pass declares the read too, so the previous writer's contents are made
-// visible to it, not merely ordered before it (write->write alone carries no read visibility).
-enum class BufferAccess : uint8_t
-{
-    Read,
-    Write,
-    ReadWrite
-};
-
-BufferAccess ParseBufferAccess(const std::string& usage)
-{
-    if (usage == "StorageReadWrite")
-        return BufferAccess::ReadWrite;
-    if (usage == "StorageWrite" || usage == "storageWrite" || usage == "UAV" || usage == "uav")
-        return BufferAccess::Write;
-    return BufferAccess::Read;
-}
-
 static std::string BindingLeafName(const std::string& ref)
 {
     if (ref.empty())
@@ -675,8 +657,7 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
         bool isWrite = false;
         if (auto itU = m_InputUsageStrings.find(kv.first); itU != m_InputUsageStrings.end())
         {
-            const std::string u = itU->second;
-            isWrite = (u == "StorageWrite" || u == "storageWrite" || u == "UAV" || u == "uav");
+            isWrite = ParsePipelineBindingAccess(itU->second) == PipelineBindingAccess::Write;
         }
         texEdges.push_back({t, isWrite});
         texBinds.push_back({kv.first, d.Frame.PhysicalTexture(t)});
@@ -685,7 +666,7 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
     std::vector<BufBind> bufBinds;
     bufBinds.reserve(m_BufferBindings.size() + m_UniformWritesU32x4.size() +
                      m_PostProcessUniformBuffers.size());
-    std::vector<std::pair<RenderGraph::RGBuffer, BufferAccess>> bufEdges;
+    std::vector<std::pair<RenderGraph::RGBuffer, PipelineBindingAccess>> bufEdges;
     for (const auto& bindingName : m_PostProcessUniformBuffers)
     {
         const auto* bindingMeta = m_ShaderMeta ? FindSet0Binding(*m_ShaderMeta, bindingName) : nullptr;
@@ -760,9 +741,9 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
         }
         if (b.Graph.IsValid())
         {
-            BufferAccess access = BufferAccess::Read;
+            PipelineBindingAccess access = PipelineBindingAccess::Read;
             if (auto itU = m_BufferUsageStrings.find(kv.first); itU != m_BufferUsageStrings.end())
-                access = ParseBufferAccess(itU->second);
+                access = ParsePipelineBindingAccess(itU->second);
             bufEdges.push_back({b.Graph, access});
         }
         bufBinds.push_back({kv.first, b.Buffer, b.Offset, b.Size});
@@ -949,9 +930,9 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
             }
             for (const auto& [b, access] : bufEdges)
             {
-                if (access != BufferAccess::Write)
+                if (access != PipelineBindingAccess::Write)
                     p.Read(b, RenderGraph::RGBufferRead::Storage);
-                if (access != BufferAccess::Read)
+                if (access != PipelineBindingAccess::Read)
                     p.Write(b, RenderGraph::RGBufferWrite::Storage);
             }
             if (targetTexRG.IsValid())

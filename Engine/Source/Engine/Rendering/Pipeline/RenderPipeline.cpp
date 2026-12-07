@@ -16,6 +16,7 @@
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "Types/Fnv1a.h"
 #include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
 #include "Types/NearestName.h"
 #include "Types/StringUtils.h"
 
@@ -488,11 +489,63 @@ void CollectNamedResources(const nlohmann::json& value, bool topLevel, std::unor
     }
 }
 
+// True when a node type registers no resource fields: what its passes read and write is unknown.
+bool RegistersNoResourceFields(const RenderPipelineNodeResourceFields& fields)
+{
+    return fields.RefKeys.empty() && fields.RefMapKeys.empty() && fields.InputKey.empty() &&
+           fields.PublishKeys.empty() && fields.StaticPublishNames.empty() && fields.WriteAccessKeys.empty();
+}
+
+// How the node declares binding `binding` of the reference map that `keys` names. The node reads only
+// the first access map the pass holds; a usage string goes through ParsePipelineBindingAccess, and an
+// object (a fill) writes. A ReadWrite that the node declares as a read is Read.
+PipelineBindingAccess DeclaredAccess(const RenderPipelineWriteAccessKeys& keys, const nlohmann::json& pass,
+                                     const std::string& binding)
+{
+    for (const auto& accessKey : keys.AccessMapKeys)
+    {
+        const auto access = pass.find(accessKey);
+        if (access == pass.end() || !access->is_object())
+            continue;
+        const auto mark = access->find(binding);
+        if (mark == access->end())
+            return PipelineBindingAccess::Read;
+        if (mark->is_object())
+            return PipelineBindingAccess::Write;
+        if (!mark->is_string())
+            return PipelineBindingAccess::Read;
+        const PipelineBindingAccess parsed = ParsePipelineBindingAccess(mark->get_ref<const std::string&>());
+        return parsed == PipelineBindingAccess::ReadWrite && !keys.ReadWriteWrites ? PipelineBindingAccess::Read
+                                                                                   : parsed;
+    }
+    return PipelineBindingAccess::Read;
+}
+
+// True when the node writes binding `binding` of reference map `mapKey` and does not read it.
+bool WritesWithoutReading(const RenderPipelineNodeResourceFields& fields, const nlohmann::json& pass,
+                          const std::string& mapKey, const std::string& binding)
+{
+    for (const auto& keys : fields.WriteAccessKeys)
+        if (keys.RefMapKey == mapKey && DeclaredAccess(keys, pass, binding) == PipelineBindingAccess::Write)
+            return true;
+    return false;
+}
+
 // Calls `write` with each resource a registered pass writes: its publish keys (or their defaults),
-// its static publishes and the scene color it resolves into.
+// its static publishes, the reference-map entries its access maps mark as written and the scene
+// color it resolves into.
 template <typename WriteFn>
 void ForEachWrite(const RenderPipelineNodeResourceFields& fields, const nlohmann::json& pass, WriteFn&& write)
 {
+    for (const auto& keys : fields.WriteAccessKeys)
+    {
+        const auto map = pass.find(keys.RefMapKey);
+        if (map == pass.end() || !map->is_object())
+            continue;
+        for (auto entry = map->begin(); entry != map->end(); ++entry)
+            if (entry.value().is_string() && DeclaredAccess(keys, pass, entry.key()) != PipelineBindingAccess::Read)
+                write(entry.value().get<std::string>());
+    }
     for (const auto& [key, defaultName] : fields.PublishKeys)
     {
         std::string value;
@@ -513,8 +566,21 @@ void CollectWrites(const RenderPipelineNodeResourceFields& fields, const nlohman
     ForEachWrite(fields, pass, [&out](const std::string& name) { out.insert(name); });
 }
 
+// The resources a pass of `type` writes. A type that registers no resource fields, or is not
+// registered yet, may write any resource its JSON names (a name it only reads counts too);
+// ForEachWrite gives the writes of every other type.
+void CollectWrites(const RenderPipelineNodeRegistry& registry, const std::string& type, const nlohmann::json& pass,
+                   std::unordered_set<std::string>& out)
+{
+    const RenderPipelineNodeResourceFields& fields = ResourceFieldsForType(registry, type);
+    if (RegistersNoResourceFields(fields))
+        CollectNamedResources(pass, true, out);
+    else
+        CollectWrites(fields, pass, out);
+}
+
 // The resources a registered pass reads: its reference keys that it does not publish, and the
-// values of its reference maps.
+// values of its reference maps that it does not only write.
 std::vector<std::string> CollectReads(const RenderPipelineNodeResourceFields& fields, const nlohmann::json& pass)
 {
     std::vector<std::string> reads;
@@ -532,10 +598,32 @@ std::vector<std::string> CollectReads(const RenderPipelineNodeResourceFields& fi
         if (it == pass.end() || !it->is_object())
             continue;
         for (auto entry = it->begin(); entry != it->end(); ++entry)
-            if (entry.value().is_string())
+            if (entry.value().is_string() && !WritesWithoutReading(fields, pass, key, entry.key()))
                 reads.push_back(entry.value().get<std::string>());
     }
     return reads;
+}
+
+// The declared resources whose contents are undefined until a pass writes them, each mapped to true
+// for a buffer: every declared name but a buffer that starts at zero (zeroOnCreate, perFrameCopies), a
+// history whose zeros read as "not written yet". Only buffer materialization zeroes memory.
+FlatMap<std::string, bool> DeclaredWithUndefinedContents(const RenderPipelineBlueprint& bp)
+{
+    FlatMap<std::string, bool> names;
+    for (const auto& resource : bp.resources)
+    {
+        const nlohmann::json json = nlohmann::json::parse(resource.resourceJson, nullptr, false);
+        std::string kind;
+        bool zeroOnCreate = false;
+        bool perFrameCopies = false;
+        (void)JsonTryGetString(json, "kind", kind);
+        (void)JsonTryGetBool(json, "zeroOnCreate", zeroOnCreate);
+        (void)JsonTryGetBool(json, "perFrameCopies", perFrameCopies);
+        const bool isBuffer = EqualsIgnoreCase(kind, "Buffer");
+        if (!isBuffer || (!zeroOnCreate && !perFrameCopies))
+            names.InsertOrAssign(resource.name, isBuffer);
+    }
+    return names;
 }
 
 bool IsVersionReference(const nlohmann::json& value)
@@ -859,7 +947,7 @@ std::unordered_set<std::string> KeptWritesBefore(const RenderPipelineBlueprint& 
 // frame. Moves such passes out of the blueprint, transitively, as PendingScriptReader issues naming
 // the pass they wait on, and adds a PendingScriptOutput issue when the pipeline's output itself
 // comes from a waiting pass. `waiting` holds each waiting pass's id and JSON.
-void LeaveOutPassesThatReadWaitingOnes(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegistry& registry,
+std::unordered_map<std::string, std::string> LeaveOutPassesThatReadWaitingOnes(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegistry& registry,
                                        std::vector<std::pair<std::string, nlohmann::json>> waiting)
 {
     std::vector<nlohmann::json> keptJson;
@@ -896,7 +984,7 @@ void LeaveOutPassesThatReadWaitingOnes(RenderPipelineBlueprint& bp, const Render
         }
     }
 
-    const auto writer = WaitingPassWrites(waiting, registry);
+    auto writer = WaitingPassWrites(waiting, registry);
     const auto keptWrites = KeptWritesBefore(bp, keptJson, registry, bp.passes.size());
     std::string finalColor = Names::View::Resolve;
     for (const auto& output : bp.outputs)
@@ -912,6 +1000,7 @@ void LeaveOutPassesThatReadWaitingOnes(RenderPipelineBlueprint& bp, const Render
                       source->second + "', so nothing of it draws until the project's scripts are built.";
         bp.issues.push_back(std::move(iss));
     }
+    return writer;
 }
 
 // One "inputGates" entry: the key must name one of the pass's inputs and the
@@ -995,7 +1084,8 @@ const char* ShaderSourceKey(ShaderSourceKind sourceKind)
 }
 
 void ValidateBlueprint(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegistry& registry,
-                       const ShaderMetaLookup& preloadedMeta)
+                       const ShaderMetaLookup& preloadedMeta,
+                       const std::unordered_map<std::string, std::string>& waitingWriters)
 {
     auto addIssue = [&](PipelineIssueSeverity sev, std::string msg, std::string nodeId = std::string())
     {
@@ -1023,9 +1113,12 @@ void ValidateBlueprint(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegi
     // ── Valid-target set: builtins ∪ declared resources ∪ scan-derived publishes ──
     // NormalRoughness is engine-published (ReflectionsProvider creates it when a
     // blueprint predates the SSR targets), so it is valid without a declaration.
-    std::unordered_set<std::string> validSet = {Names::View::Color, Names::View::Depth,
-                                                Names::View::Resolve, Names::View::DepthResolved,
-                                                Names::View::NormalRoughness, Names::View::BloomSampleDelta};
+    // The builtins exist without a writer pass, so they count as written.
+    const std::unordered_set<std::string> engineWritten = {Names::View::Color, Names::View::Depth,
+                                                           Names::View::Resolve, Names::View::DepthResolved,
+                                                           Names::View::NormalRoughness,
+                                                           Names::View::BloomSampleDelta};
+    std::unordered_set<std::string> validSet = engineWritten;
     std::unordered_map<std::string, RenderGraph::RGResourceKind> resourceKinds;
     for (const auto& name : validSet)
         resourceKinds.emplace(name, RenderGraph::RGResourceKind::Texture);
@@ -1138,6 +1231,38 @@ void ValidateBlueprint(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegi
     // Explicit pipeline outputs (the FinalColor default lands later and is a builtin).
     for (const auto& o : bp.outputs)
         checkRef(o.resourceRef, "outputs." + o.name, std::string());
+
+    // ── Reads of a declared resource that no pass writes (Error) ──
+    // A declared resource is a pool import that only a pass writes, and pool memory is never zeroed.
+    // A disabled pass counts as a writer; the names the engine seeds count as written.
+    {
+        std::unordered_set<std::string> written = engineWritten;
+        for (size_t i = 0; i < bp.passes.size(); ++i)
+            CollectWrites(registry, bp.passes[i].type, passJson[i], written);
+        const FlatMap<std::string, bool> startUndefined = DeclaredWithUndefinedContents(bp);
+        for (const auto& output : bp.outputs)
+        {
+            if (startUndefined.Find(output.resourceRef) && !written.contains(output.resourceRef) &&
+                !waitingWriters.contains(output.resourceRef))
+                addIssue(PipelineIssueSeverity::Error, "output '" + output.name + "' reads '" + output.resourceRef +
+                         "', which the pipeline declares but no pass writes. Add a writer or select a written output.");
+        }
+        for (size_t i = 0; i < bp.passes.size(); ++i)
+            for (const auto& read : CollectReads(ResourceFieldsForType(registry, bp.passes[i].type), passJson[i]))
+            {
+                const bool* isBuffer = startUndefined.Find(read);
+                if (isBuffer == nullptr || written.count(read) != 0)
+                    continue;
+                addIssue(PipelineIssueSeverity::Error,
+                         "pass '" + bp.passes[i].id + "' reads '" + read +
+                             "', which the pipeline declares but no pass writes. Add the pass that writes '" + read +
+                             "' or correct the name it writes, or remove the read" +
+                             (*isBuffer ? ". For a history buffer that starts empty, add \"zeroOnCreate\": true to "
+                                          "its declaration"
+                                        : ""),
+                         bp.passes[i].id);
+            }
+    }
 
     // ── Resource blob schema (Error): kind/scope/format/usage/memoryUsage/size ──
     for (size_t i = 0; i < bp.resources.size(); ++i)
@@ -1375,7 +1500,9 @@ void ValidateBlueprint(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegi
         return s;
     }();
 
+    // A static publish counts once per node type: the passes of one type publish the same names.
     std::unordered_map<std::string, int> pubCounts;
+    FlatSet<std::pair<std::string, std::string>> staticPublishes; // (name, node type)
     for (size_t i = 0; i < bp.passes.size(); ++i)
     {
         if (!bp.passes[i].enabled)
@@ -1388,9 +1515,11 @@ void ValidateBlueprint(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegi
             if (JsonTryGetString(pj, key.c_str(), val) && !val.empty())
                 pubCounts[val]++;
         }
-        for (const auto& s : fields.StaticPublishNames)
-            pubCounts[s]++;
+        for (const auto& name : fields.StaticPublishNames)
+            staticPublishes.Insert({name, bp.passes[i].type});
     }
+    for (const auto& nameAndType : staticPublishes)
+        pubCounts[nameAndType.first]++;
     for (const auto& kv : pubCounts)
         if (kv.second > 1 && !sanctionedTargets.count(kv.first))
             addIssue(PipelineIssueSeverity::Warning,
@@ -1750,10 +1879,11 @@ RenderPipelineBlueprint RenderPipelineCompiler::Compile(const GameEngine::Render
     // Semantic validation: resource refs, resource-blob enums, shaderpkg
     // reflection, skipWhen fields. Errors reject the blueprint wholesale at the
     // FrameOrchestrator enforcement point (last-good pipeline kept).
+    std::unordered_map<std::string, std::string> waitingWriters;
     if (!waitingPasses.empty())
-        LeaveOutPassesThatReadWaitingOnes(bp, registry, std::move(waitingPasses));
+        waitingWriters = LeaveOutPassesThatReadWaitingOnes(bp, registry, std::move(waitingPasses));
 
-    ValidateBlueprint(bp, registry, preloadedMeta);
+    ValidateBlueprint(bp, registry, preloadedMeta, waitingWriters);
 
     // Default outputs if not specified
     if (bp.outputs.empty())
