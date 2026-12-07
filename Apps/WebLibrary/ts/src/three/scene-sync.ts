@@ -20,9 +20,6 @@ const AmbientLight = { name: 'AmbientLight' } as ComponentType<Record<string, un
 /** The illuminance below which a light with no `distance` stops, in three.js units (a 1/200 of reference white). */
 const kLightCutoff = 0.005;
 
-/** Every render layer: three.js layers are not mapped yet, so a visible object draws in every view. */
-const kAllRenderLayers = 0xffffffff;
-
 /** The renderer settings a sync applies. */
 export interface ViewSettings {
     /** three.js `toneMappingExposure`: the engine camera's linear exposure. */
@@ -173,7 +170,7 @@ export class SceneSync {
         if (entry.castShadow !== object.castShadow || entry.receiveShadow !== object.receiveShadow) {
             for (const part of entry.parts) {
                 part.entity.set(MeshRenderer, {
-                    shadowCasting: object.castShadow ? 'On' : 'Off', receiveShadows: object.receiveShadow, renderLayers: kAllRenderLayers,
+                    shadowCasting: object.castShadow ? 'On' : 'Off', receiveShadows: object.receiveShadow,
                 });
             }
             entry.castShadow = object.castShadow;

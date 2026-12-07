@@ -45,7 +45,7 @@ const kSchema: Array<[string, StubField[]]> = [
     ['AmbientLight', [field('Mode', 'UInt8', 1, 1, kAmbientModes), field('SkyColor', 'Float', 12, 3),
         field('EquatorColor', 'Float', 12, 3), field('GroundColor', 'Float', 12, 3), field('Intensity', 'Float', 4)]],
     ['LocalBounds', [field('DynamicObject', 'Bool', 1), field('CastShadows', 'Bool', 1)]],
-    ['MeshRenderer', [field('meshId', 'UInt32', 4), field('modelAssetGuid', 'AssetGuid', 16), field('RenderLayers', 'UInt32', 4),
+    ['MeshRenderer', [field('meshId', 'UInt32', 4), field('modelAssetGuid', 'AssetGuid', 16), field('RenderLayers', 'Unknown', 4),
         field('shadowCasting', 'UInt8', 1, 1, kShadowCasting), field('receiveShadows', 'Bool', 1)]],
     ['DDGIVolume', [field('Fit', 'Int32', 4, 1, ['Manual', 'FollowCamera'].map((name, value) => ({ name, value }))),
         field('Intensity', 'Float', 4)]],
