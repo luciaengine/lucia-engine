@@ -177,13 +177,13 @@ void ApplyMaterialValues(Engine::Renderer::Material& material, const PageMateria
 Rendering::SamplerPreset SamplerPresetFor(const PageTextureSampling& sampling)
 {
     using Rendering::SamplerPreset;
-    const bool clamp = sampling.Wrap == 1;
-    switch (sampling.Filter)
-    {
-    case 0: return clamp ? SamplerPreset::PointClamp : SamplerPreset::PointRepeat;
-    case 1: return clamp ? SamplerPreset::LinearClampAnisotropic : SamplerPreset::BilinearRepeat;
-    default: return clamp ? SamplerPreset::LinearClampAnisotropic : SamplerPreset::LinearRepeat;
-    }
+    // Rows: filter (nearest, linear, linear between mips). Columns: wrap (repeat, clamp, mirrored repeat).
+    constexpr SamplerPreset kPresets[kFilterCount][kWrapCount] = {
+        {SamplerPreset::PointRepeat, SamplerPreset::PointClamp, SamplerPreset::PointMirroredRepeat},
+        {SamplerPreset::BilinearRepeat, SamplerPreset::BilinearClamp, SamplerPreset::BilinearMirroredRepeat},
+        {SamplerPreset::LinearRepeat, SamplerPreset::LinearClampAnisotropic, SamplerPreset::LinearMirroredRepeat},
+    };
+    return kPresets[sampling.Filter][sampling.Wrap];
 }
 
 std::string RejectSampling(const PageTextureSampling& sampling)
