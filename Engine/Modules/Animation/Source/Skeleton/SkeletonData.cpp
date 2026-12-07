@@ -7,6 +7,17 @@
 
 namespace GameEngine { namespace Animation {
 
+#if GE_DEBUG_INSTRUMENTATION
+namespace {
+thread_local uint64 t_NameLookups = 0;
+}
+
+uint64 SkeletonData::NameLookupsOnThisThread()
+{
+    return t_NameLookups;
+}
+#endif
+
 void SkeletonData::BuildBoneNameLookup()
 {
     BoneNameIds.assign(BoneCount, 0u);
@@ -28,10 +39,24 @@ void SkeletonData::BuildBoneNameLookup()
 
 uint32 SkeletonData::ResolveBoneIndex(StringId nameId, uint32 fallbackIndex) const
 {
-    if (nameId == 0 || BoneNameLookup.empty())
+    if (nameId == 0)
         return fallbackIndex;
-    const auto it = BoneNameLookup.find(nameId);
-    return (it != BoneNameLookup.end()) ? it->second : fallbackIndex;
+#if GE_DEBUG_INSTRUMENTATION
+    ++t_NameLookups;
+#endif
+    const auto bone = BoneNameLookup.find(nameId);
+    return bone != BoneNameLookup.end() ? bone->second : fallbackIndex;
+}
+
+uint32 SkeletonData::BoneOfChannel(uint32 channelBone, StringId channelNameId) const
+{
+    const bool storedIsBone = channelBone < BoneCount;
+    if (channelNameId == 0 || BoneNameLookup.empty())
+        return storedIsBone ? channelBone : UINT32_MAX;
+    // The stored bone wins when it has the channel's name, so a name that two bones share drives the clip's own bone.
+    if (storedIsBone && channelBone < BoneNameIds.size() && BoneNameIds[channelBone] == channelNameId)
+        return channelBone;
+    return ResolveBoneIndex(channelNameId, UINT32_MAX);
 }
 
 uint32 SkeletonData::JointClosureLevelCount() const

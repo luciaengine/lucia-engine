@@ -8,6 +8,7 @@
 #include "Assets/AnimationClip.h"
 #include "Components/Animation/AnimatorRef.h"
 #include "Engine/Rendering/AnimationSampling.h"
+#include "Engine/Rendering/ClipChannelBonesTable.h"
 #include "Engine/Rendering/BoneLOD/BoneLODPolicy.h"
 
 #include "AssetCore/AssetReloadInvalidator.h"
@@ -104,6 +105,9 @@ private:
         bool Safe;
     };
     FlatMap<uint64_t, ClipSafety> m_GPUSafeCache;
+
+    // The bone of each channel of each pair that this system samples on the CPU, bound once a pair.
+    ClipChannelBonesTable m_ChannelBones;
 
     // Cross-rig humanoid retargeting lives in HumanoidRetargetSystem (Phase
     // 6). It runs immediately after this system in the Animation wave and

@@ -254,11 +254,38 @@ TEST_F(SkeletonStoreRuntimeTest, LivePaletteBoneCount_SumsAgainOnlyAfterAStoreCh
     store.Get(m_SkelId)->SkinJointCount = 6;
     EXPECT_EQ(store.GetLivePaletteBoneCount(), before + 4u);
 
-    store.JointCountsWritten();
+    store.SkeletonWritten(m_SkelId);
     EXPECT_EQ(store.GetLivePaletteBoneCount(), before + 6u);
 
     store.ReleaseRuntime(rtId);
     EXPECT_EQ(store.GetLivePaletteBoneCount(), before);
+}
+
+TEST_F(SkeletonStoreRuntimeTest, SkeletonWrittenSetsANewWriteStampOfThatSkeletonOnly)
+{
+    auto& store = SkeletonStore::Instance();
+    const uint32_t other = store.CreateSkeleton(2);
+    const uint64_t before = store.GetSkeletonWriteStamp(m_SkelId);
+    const uint64_t otherBefore = store.GetSkeletonWriteStamp(other);
+    EXPECT_NE(before, 0u);
+
+    store.SkeletonWritten(m_SkelId);
+    EXPECT_NE(store.GetSkeletonWriteStamp(m_SkelId), before);
+    EXPECT_EQ(store.GetSkeletonWriteStamp(other), otherBefore);
+    EXPECT_EQ(store.GetSkeletonWriteStamp(0), 0u) << "id 0 names no skeleton";
+}
+
+TEST_F(SkeletonStoreRuntimeTest, EnsureSizesSetsANewWriteStampOnlyWhenTheBoneCountChanges)
+{
+    auto& store = SkeletonStore::Instance();
+    const uint32_t boneCount = store.Get(m_SkelId)->BoneCount;
+    const uint64_t before = store.GetSkeletonWriteStamp(m_SkelId);
+
+    store.EnsureSizes(m_SkelId, boneCount);
+    EXPECT_EQ(store.GetSkeletonWriteStamp(m_SkelId), before) << "the same count writes nothing";
+
+    store.EnsureSizes(m_SkelId, boneCount + 1);
+    EXPECT_NE(store.GetSkeletonWriteStamp(m_SkelId), before);
 }
 
 // --- Topological sort tests ---
