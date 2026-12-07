@@ -334,7 +334,7 @@ SurfaceDraw DrawTheSurface(IDevice* device, const std::vector<ExtractedLight>& l
         probe.SetProbe(probeDesc);
         FramePools pools(device);
         RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
-        for (int frameIndex = 0; frameIndex < kMaxFrames && !draw.Texel; ++frameIndex)
+        for (int frameIndex = 0; frameIndex < kMaxFrames; ++frameIndex)
         {
             frame.BeginFrame(static_cast<uint64_t>(frameIndex));
             rs.Materials().Variants().SubmitPendingVariantCompiles();
@@ -389,9 +389,16 @@ SurfaceDraw DrawTheSurface(IDevice* device, const std::vector<ExtractedLight>& l
             std::memcpy(halves.data(), result.pixels.data(), sizeof(halves));
             if (Mathematics::HalfToFloat(halves[3]) == 1.0f)
             {
+                // A once probe retains the face until its input digest changes. A
+                // color draw can be ready a frame before its point-shadow caster.
+                const uint64_t digest = probe.InputDigest();
+                if (draw.Texel && digest == draw.ProbeDigestAtTheFrameThatDrew)
+                    break;
                 draw.Texel = ColorLinear(Mathematics::HalfToFloat(halves[0]), Mathematics::HalfToFloat(halves[1]),
                                          Mathematics::HalfToFloat(halves[2]), 1.0f);
-                draw.ProbeDigestAtTheFrameThatDrew = probe.InputDigest();
+                draw.ProbeDigestAtTheFrameThatDrew = digest;
+                if (!occluder)
+                    break;
             }
             else
             {

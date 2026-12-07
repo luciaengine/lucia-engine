@@ -1,6 +1,7 @@
 #include "Engine/Rendering/Pipeline/PipelineEnumTables.h"
 
 #include "Logger/Logger.h"
+#include "Types/StringUtils.h"
 
 #include <mutex>
 #include <string>
@@ -142,6 +143,15 @@ const EnumStringTable<BlendMode>& BlendModeTable()
 {
     static const EnumStringTable<BlendMode> kTable{kBlendModeEntries};
     return kTable;
+}
+
+PipelineBindingAccess ParsePipelineBindingAccess(std::string_view usage)
+{
+    if (EqualsIgnoreCase(usage, "StorageReadWrite"))
+        return PipelineBindingAccess::ReadWrite;
+    if (EqualsIgnoreCase(usage, "StorageWrite") || EqualsIgnoreCase(usage, "UAV"))
+        return PipelineBindingAccess::Write;
+    return PipelineBindingAccess::Read;
 }
 
 void WarnUnknownEnumOnce(std::string_view category, std::string_view value,

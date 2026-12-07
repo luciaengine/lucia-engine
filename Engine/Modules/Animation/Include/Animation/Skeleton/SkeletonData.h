@@ -65,11 +65,25 @@ struct SkeletonData {
     // call this once after BoneNames + BoneCount are filled. Idempotent.
     void BuildBoneNameLookup();
 
-    // Resolve a clip-channel target by hashed bone name to a destination
-    // bone index. Returns `fallbackIndex` if the id is the null sentinel
-    // (0), the lookup is empty, or no match exists. Hot-path contract:
-    // one hashmap probe, no allocation, no string compare.
+    // The bone index of a hashed bone name: one hash probe, no allocation, no string
+    // compare. Returns `fallbackIndex` when the id is 0 (no name), the lookup is
+    // empty, or no bone has the name.
     uint32 ResolveBoneIndex(StringId nameId, uint32 fallbackIndex) const;
+
+    /// The bone that a clip channel writes on this skeleton, or UINT32_MAX when the channel finds no bone.
+    /// `channelBone` is the channel's stored bone index and `channelNameId` its hashed target name.
+    /// When the channel and the skeleton both have names: the stored bone if it has the channel's name, else the first
+    /// bone of that name. Else the stored index.
+    uint32 BoneOfChannel(uint32 channelBone, StringId channelNameId) const;
+
+#if GE_DEBUG_INSTRUMENTATION
+private:
+    friend struct SkeletonDataTestAccess;
+    /// The lookups of a bone name in BoneNameLookup that ResolveBoneIndex made on the calling thread so far.
+    static uint64 NameLookupsOnThisThread();
+
+public:
+#endif
 
     // Spec-accurate (skin-order) metadata
     // JointNodes[j] = node index of skin.joints[j]

@@ -432,6 +432,53 @@ export interface OrbitControlsStatic {
 }
 export declare const OrbitControls: OrbitControlsStatic;
 
+export interface LuciaRendererOptions {
+    /** The canvas to draw into; a new one when left out (append `renderer.domElement` to the page). */
+    canvas?: HTMLCanvasElement;
+    /** An engine the page already made: the renderer draws through it and takes its canvas. Do not call its `run`. */
+    engine?: Engine;
+    /** Where the engine module is served (EngineOptions.coreUrl). */
+    coreUrl?: string;
+    threads?: ThreadsOption;
+}
+
+/**
+ * Draws a three.js scene with the engine, in the place of three.js's WebGLRenderer. The
+ * application keeps its three.js objects; each `render` writes what changed to the engine and
+ * draws one frame. Supported: meshes with BufferGeometry (groups, vertex colors), standard,
+ * physical, Lambert, Phong and basic materials without textures, perspective cameras, and
+ * directional, point, spot, ambient and hemisphere lights.
+ */
+export declare class LuciaRenderer {
+    constructor(options?: LuciaRendererOptions);
+    readonly domElement: HTMLCanvasElement;
+    /** The linear exposure of the picture (three.js toneMappingExposure). */
+    toneMappingExposure: number;
+    /** `enabled` false turns every light's shadows off; the engine picks the shadow technique. */
+    readonly shadowMap: { enabled: boolean; autoUpdate: boolean; needsUpdate: boolean; type: number };
+    /** Kept for three.js code that sets them; the engine's own color pipeline applies. */
+    outputColorSpace: string;
+    toneMapping: number;
+    readonly info: { render: { frame: number } };
+    /** The engine behind the renderer, for engine features three.js has no API for; null before init resolves. */
+    readonly lucia: Engine | null;
+    /** Starts the engine on `domElement`, which must be in the page and have a size. render and setAnimationLoop call it. */
+    init(): Promise<this>;
+    /** Writes the scene to the engine and draws one frame. Before init resolves, starts it and draws nothing. */
+    render(scene: object, camera: object): void;
+    /** Calls `loop` once per animation frame with the time in milliseconds; null stops it. */
+    setAnimationLoop(loop: ((time: number) => void) | null): void;
+    /** Sets the canvas's CSS size; the engine sizes the drawing buffer from it. */
+    setSize(width: number, height: number, updateStyle?: boolean): void;
+    /** Kept for three.js code; the engine draws at the device's pixel ratio within its pixel cap. */
+    setPixelRatio(ratio: number): void;
+    getPixelRatio(): number;
+    /** The background when the scene has none: a three.js Color, or an sRGB hex number. */
+    setClearColor(color: { r: number; g: number; b: number } | number): void;
+    /** Stops the animation loop and the engine; resolves when the engine is gone. */
+    dispose(): Promise<void>;
+}
+
 /**
  * What went wrong, so a page can branch on it. `'NoWebGPU'`: the browser has no WebGPU.
  * `'VersionMismatch'`: the library and the engine module are from different releases.

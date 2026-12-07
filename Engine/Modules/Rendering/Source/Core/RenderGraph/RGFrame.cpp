@@ -128,6 +128,24 @@ bool ValidColorSlot(uint32_t slot, const char* what)
     return false;
 }
 
+// Always-on, like ValidColorSlot: the creator states an image's usage, and the graph cannot add an
+// attachment bit to an image that exists. An outside import has no usage the graph knows, and passes.
+bool HasAttachmentUsage(const RGGraph& graph, RGPassId pass, RGResourceId texture, TextureUsage required)
+{
+    const RGResourceDesc& desc = graph.ResourceDesc(texture);
+    if (desc.UsageNotStated || (desc.Usage & static_cast<uint32_t>(required)) != 0u)
+        return true;
+    const bool color = required == TextureUsage::RenderTarget;
+    const char* name = graph.ResourceName(texture);
+    Logger::Log::Error("[RenderGraph] pass '{}' attaches '{}' as a {} target, but '{}' has no {} usage. Create or "
+                       "import '{}' with TextureUsage::{} (\"{}\" in a render pipeline's usage list), or attach an "
+                       "image that states it. The pass is not declared",
+                       graph.PassName(pass), name, color ? "color" : "depth", name,
+                       color ? "render-target" : "depth-stencil", name, color ? "RenderTarget" : "DepthStencil",
+                       color ? "RenderTarget" : "DepthStencil");
+    return false;
+}
+
 // RGStoreOp::None is "preserve, write nothing" — the recorded op for a
 // read-only attach, never a caller's choice on an attachment the pass WRITES.
 // Asked for on a written attachment it is a content-destroying lie: the backend
@@ -155,7 +173,8 @@ void RGPassBuilder::AttachColor(uint32_t slot, RGTexture t, const RGAttachmentOp
 {
     assert(t.IsValid());
     assert(ops.Store != RGStoreOp::None && kStoreNoneOnWrittenAttachment);
-    if (!ValidColorSlot(slot, "AttachColor"))
+    if (!ValidColorSlot(slot, "AttachColor") ||
+        !AcceptsAttachment(t.Id, TextureUsage::RenderTarget))
         return;
     // LoadOp::Load CONSUMES prior contents (blend source / partial overwrite):
     // derive the read so the producer survives cull and the consumer scope
@@ -176,7 +195,9 @@ void RGPassBuilder::AttachColorResolve(uint32_t slot, RGTexture msaa, RGTexture 
 {
     assert(msaa.IsValid() && resolve.IsValid());
     assert(ops.Store != RGStoreOp::None && kStoreNoneOnWrittenAttachment);
-    if (!ValidColorSlot(slot, "AttachColorResolve"))
+    if (!ValidColorSlot(slot, "AttachColorResolve") ||
+        !AcceptsAttachment(msaa.Id, TextureUsage::RenderTarget) ||
+        !AcceptsAttachment(resolve.Id, TextureUsage::RenderTarget))
         return;
     if (ops.Load == RGLoadOp::Load)
         m_Frame->m_Graph.Read(m_Pass, msaa.Id, RGAccess::ColorLoad); // load applies to the MSAA target
@@ -191,6 +212,8 @@ void RGPassBuilder::AttachDepth(RGTexture t, const RGAttachmentOps& ops, RGDepth
                                 RGRange range)
 {
     assert(t.IsValid());
+    if (!AcceptsAttachment(t.Id, TextureUsage::DepthStencil))
+        return;
     const bool readOnly = access == RGDepthAccess::ReadOnly;
     RGAttachmentOps recorded = ops;
     if (readOnly)
@@ -225,6 +248,9 @@ void RGPassBuilder::AttachDepthResolve(RGTexture msaa, RGTexture resolve, const 
 {
     assert(msaa.IsValid() && resolve.IsValid());
     assert(ops.Store != RGStoreOp::None && kStoreNoneOnWrittenAttachment);
+    if (!AcceptsAttachment(msaa.Id, TextureUsage::DepthStencil) ||
+        !AcceptsAttachment(resolve.Id, TextureUsage::DepthStencil))
+        return;
     if (ops.Load == RGLoadOp::Load)
         m_Frame->m_Graph.Read(m_Pass, msaa.Id, RGAccess::DepthRead);
     m_Frame->m_Graph.Write(m_Pass, msaa.Id, RGAccess::DepthWrite);
@@ -242,6 +268,20 @@ void RGPassBuilder::PreventCulling()
 void RGPassBuilder::RecordInSecondary()
 {
     m_Frame->MarkRecordSecondary(m_Pass);
+}
+
+bool RGPassBuilder::AcceptsAttachment(RGResourceId texture, TextureUsage required)
+{
+    if (HasAttachmentUsage(m_Frame->m_Graph, m_Pass, texture, required))
+        return true;
+    m_Frame->m_DeclaringPassRefused = true;
+    return false;
+}
+
+void RGFrame::DiscardRefusedPass(RGPassId pass)
+{
+    m_Graph.DiscardPassDeclarations(pass);
+    std::erase_if(m_Attachments, [pass](const RGAttachmentRec& a) { return a.Pass == pass; });
 }
 
 // ── RGContext ───────────────────────────────────────────────────────────────
@@ -656,6 +696,7 @@ RGTexture RGFrame::CreateTexture(const char* name, const TextureDesc& desc)
     rd.ArrayLayers = desc.arrayLayers;
     rd.Format = desc.format;
     rd.SampleCount = desc.sampleCount;
+    rd.Usage = desc.usage;
     // Mirror the descriptor claim exactly as ImportPersistentTexture does: the
     // transient pool realizes the physical FROM this desc, so its sampled
     // descriptors will claim GENERAL — without the mirror the graph would
@@ -709,6 +750,7 @@ RGTexture RGFrame::ImportPersistentTexture(const char* name, const TextureDesc& 
     rd.ArrayLayers = desc.arrayLayers;
     rd.Format = desc.format;
     rd.SampleCount = desc.sampleCount;
+    rd.Usage = desc.usage;
     rd.SampledInGeneralLayout = desc.sampledInGeneralLayout;
     rd.Name = name;
     const RGResourceId id = m_Graph.CreateResource(rd);
@@ -853,6 +895,7 @@ RGTexture RGFrame::ImportExternalTexture(const char* name, TextureHandle handle,
     // whose sampled descriptors claim GENERAL must not have its sampled reads
     // transitioned to ShaderReadOnly (VUID-...-00344).
     rd.SampledInGeneralLayout = m_Device && m_Device->GetTextureSampledInGeneralLayout(handle);
+    rd.UsageNotStated = true;
     rd.Name = name;
     const RGResourceId id = m_Graph.CreateResource(rd);
     m_Graph.MarkImported(id, ToImageLayout(currentState));

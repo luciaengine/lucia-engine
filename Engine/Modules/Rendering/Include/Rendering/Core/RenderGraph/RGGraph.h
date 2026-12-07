@@ -80,6 +80,12 @@ struct RGResourceDesc
     uint32_t MipLevels = 1;   // textures: drives subresource state granularity
     uint32_t ArrayLayers = 1; // textures: drives subresource state granularity
     uint32_t SampleCount = 1; // textures: MSAA (drives the pipeline format key)
+    // Textures: the TextureUsage bits that the creator's TextureDesc states, without the transfer
+    // bits that the graph derives from copies. Meaningful only when UsageNotStated is false.
+    uint32_t Usage = 0;
+    // Textures: true for an outside import, whose usage the graph does not know. A consumer that
+    // needs a usage treats such a texture as having it.
+    bool UsageNotStated = false;
     // Descriptor-claim constraint, mirrored from TextureDesc::
     // sampledInGeneralLayout at import: the physical sampled descriptors claim
     // GENERAL (storage co-use), so every SAMPLED read must observe GENERAL — a
@@ -195,6 +201,9 @@ class RGGraph
     // Force a pass to survive cull even with no consumed output (side effects,
     // queries, debug). Equivalent intent to RDG's PreventCulling.
     void PreventCulling(RGPassId pass);
+    // Removes every access of the pass and its PreventCulling, so Compile culls it (NoConsumer).
+    // For a pass whose declaration was refused.
+    void DiscardPassDeclarations(RGPassId pass);
     // Explicit execution-order edge: `after` schedules after `before`. Emits NO
     // barrier (memory visibility stays with declared accesses / the caller's
     // manual barriers) and does NOT keep either pass alive — pair with

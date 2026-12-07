@@ -38,6 +38,7 @@ set(ANIMATION_SOURCES
     Source/RetargetMap.cpp
     Source/RootMotion.cpp
     Source/RootMotionExtractor.cpp
+    Source/Skeleton/ClipChannelBones.cpp
     Source/Skeleton/SkeletonData.cpp
     Source/Skeleton/SkeletonModifierStack.cpp
     Source/Skeleton/SkeletonProfile.cpp

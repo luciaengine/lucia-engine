@@ -26,13 +26,12 @@ endif()
 # request), and WebDistLoader fetches the export dist synchronously before the
 # engine boots.
 #
-# This target carries NO content. It is the export template: one binary that
-# Tools/Web/export_web_player.py copies verbatim into every dist, which is why
-# there is nothing here that reads a project directory.
+# Content-only exports copy this template. Scripted exports link its native inputs with Mono.
 if(EMSCRIPTEN)
     find_package(nlohmann_json CONFIG REQUIRED)
     set(GE_WEB_SHELL ${CMAKE_SOURCE_DIR}/Tools/Web/shell.html)
     add_executable(WebPlayer
+        Source/WebEntry.cpp
         Source/WebMain.cpp
         Source/WebDistLoader.cpp
         Source/WebDistLoader.h
@@ -69,6 +68,18 @@ if(EMSCRIPTEN)
     # The template carries the notices of the third-party code in the player and its
     # shaders, and the export copies them into every game.
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_library(WebPlayerScripts STATIC Source/WebScriptCallbacks.cpp)
+    set_target_properties(WebPlayerScripts PROPERTIES PREFIX "" OUTPUT_NAME "Lucia.Web.Player.Native")
+    add_library(WebPlayerEcsAbi STATIC "${CMAKE_SOURCE_DIR}/Engine/Source/Scripting/ECSABI.cpp")
+    target_link_libraries(WebPlayerEcsAbi PRIVATE Engine)
+    target_compile_definitions(WebPlayerEcsAbi PRIVATE GE_SCRIPTING_BUILD)
+    set_target_properties(WebPlayerEcsAbi PROPERTIES PREFIX "" OUTPUT_NAME "GameEngine.ECS.ABI"
+                          ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(WebPlayer PRIVATE WebPlayerScripts WebPlayerEcsAbi)
+    set(_ge_player_linker "${CMAKE_SOURCE_DIR}/Tools/Web/web_player_aot.py")
+    set_property(TARGET WebPlayer PROPERTY CXX_LINKER_LAUNCHER
+        "${Python3_EXECUTABLE};${_ge_player_linker};--record-link")
+    set_property(TARGET WebPlayer APPEND PROPERTY LINK_DEPENDS ${_ge_player_linker})
     set_property(TARGET WebPlayer APPEND PROPERTY LINK_DEPENDS
         ${CMAKE_SOURCE_DIR}/Tools/Web/build_web_package.py)
     add_custom_command(TARGET WebPlayer POST_BUILD

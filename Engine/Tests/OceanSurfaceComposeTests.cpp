@@ -86,7 +86,7 @@ TEST_F(OceanSurfaceCompose, NativeProfileVariantCompiles)
 
 TEST_F(OceanSurfaceCompose, CompatProfileVariantCompiles)
 {
-    ScopedCompatShaderProfile compat;
+    ScopedCompatShaderProfile compat(true);
     const MaterialBuildResult built = BuildOceanSurface(true);
     ASSERT_TRUE(built.success) << (built.errors.empty() ? std::string{} : built.errors.front());
     EXPECT_FALSE(built.composedVertexSource.empty());

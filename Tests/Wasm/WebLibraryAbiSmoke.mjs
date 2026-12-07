@@ -348,6 +348,50 @@ test('entities: create, parent, refuse a cycle, destroy with descendants, and th
     assert.match(lastError(), /^ge_entity_children: entity \d+ does not exist/);
 });
 
+// ---- page meshes and materials ----------------------------------------------------------
+
+test('page meshes and materials: the data and handles are checked first, then the renderer, which the headless boot has none of', () => {
+    boot();
+    const entity = abi.ge_entity_create();
+    const floats = core._malloc(4 * 9);
+    new Float32Array(core.HEAPU8.buffer, floats, 9).set([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+
+    assert.equal(abi.ge_mesh_create(0, 0, 0, 0, 0, 3, 0, 0), 0);
+    assert.match(lastError(), /^ge_mesh_create: positions and normals are required\./);
+    assert.equal(abi.ge_mesh_create(floats, floats, 0, 0, 0, 2, 0, 0), 0);
+    assert.match(lastError(), /^ge_mesh_create: a triangle list needs a multiple of 3 corners \(got 2\)\./);
+    const indices = core._malloc(4 * 3);
+    new Uint32Array(core.HEAPU8.buffer, indices, 3).set([0, 1, 7]);
+    assert.equal(abi.ge_mesh_create(floats, floats, 0, 0, 0, 3, indices, 3), 0);
+    assert.match(lastError(), /^ge_mesh_create: index 2 names vertex 7 of 3\./);
+    assert.equal(abi.ge_mesh_create(floats, floats, 0, 0, 0, 3, 0, 0), 0);
+    assert.match(lastError(), /^ge_mesh_create needs the renderer that ge_create brings up/);
+
+    const params = core._malloc(64);
+    const block = new DataView(core.HEAPU8.buffer, params, 64);
+    for (let i = 0; i < 64; i += 4) block.setUint32(i, 0, true);
+    block.setUint32(44, 5, true);
+    assert.equal(abi.ge_material_create(params), 0);
+    assert.match(lastError(), /^ge_material_create: alpha mode 5 is not 0 \(opaque\), 1 \(mask\) or 2 \(blend\)\./);
+    block.setUint32(44, 0, true);
+    assert.equal(abi.ge_material_create(params), 0);
+    assert.match(lastError(), /^ge_material_create needs the renderer that ge_create brings up/);
+
+    assert.equal(abi.ge_material_update(42, params), kFailed);
+    assert.match(lastError(), /^ge_material_update: 42 is not a live material handle\./);
+    assert.equal(abi.ge_material_destroy(42), kFailed);
+    assert.match(lastError(), /^ge_material_destroy: 42 is not a live material handle\./);
+    assert.equal(abi.ge_mesh_destroy(42), kFailed);
+    assert.match(lastError(), /^ge_mesh_destroy: 42 is not a live mesh handle\./);
+    assert.equal(abi.ge_entity_set_renderer(entity, 42, 43), kFailed);
+    assert.match(lastError(), /^ge_entity_set_renderer: 42 is not a live mesh handle\./);
+    assert.equal(abi.ge_entity_set_renderer(kInvalidEntity - 1, 42, 43), kFailed);
+    assert.match(lastError(), /^ge_entity_set_renderer: entity \d+ does not exist/);
+
+    for (const pointer of [floats, indices, params]) core._free(pointer);
+    assert.equal(abi.ge_entity_destroy(entity), kOk);
+});
+
 // ---- components -------------------------------------------------------------------------
 
 test('components: add with defaults, has, remove, and the errors', () => {

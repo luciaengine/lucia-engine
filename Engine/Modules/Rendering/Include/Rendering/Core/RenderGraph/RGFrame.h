@@ -228,6 +228,9 @@ class RGPassBuilder
 
   private:
     friend class RGFrame;
+    // False when `texture` lacks `required` usage: logs the error once and marks the pass refused.
+    bool AcceptsAttachment(RGResourceId texture, TextureUsage required);
+
     RGFrame* m_Frame = nullptr;
     RGPassId m_Pass = kInvalidId;
 };
@@ -918,7 +921,10 @@ class RGFrame
         b.m_Frame = this;
         b.m_Pass = id;
         m_Prepare.emplace_back();
+        m_DeclaringPassRefused = false;
         setup(b);
+        if (m_DeclaringPassRefused)
+            DiscardRefusedPass(id);
         // Decision (b): templated placement-new into the frame arena — the
         // concrete closure type, never std::function (no per-pass heap).
         using F = std::decay_t<ExecFn>;
@@ -932,6 +938,11 @@ class RGFrame
     {
         (*static_cast<F*>(fn))(ctx);
     }
+
+    // Removes what a refused pass declared, so Compile culls it and its execute step never runs.
+    void DiscardRefusedPass(RGPassId pass);
+    // Set by RGPassBuilder when an attach of the pass in setup is refused.
+    bool m_DeclaringPassRefused = false;
 
     template <class PrepareFn>
     void SetPrepare(RGPassId pass, PrepareFn&& prepare)
