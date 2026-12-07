@@ -1,6 +1,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/FullscreenShaderNode.h"
 
 #include "Core/Engine.h"
+#include "Engine/Rendering/Pipeline/PipelineEnumTables.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/ViewExposureCompensation.h"
@@ -1213,7 +1214,7 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
         }
         bool isWrite = false;
         if (auto itU = node.m_InputUsages.find(name); itU != node.m_InputUsages.end())
-            isWrite = (itU->second == "StorageWrite" || itU->second == "storageWrite");
+            isWrite = ParsePipelineBindingAccess(itU->second) == PipelineBindingAccess::Write;
         // A multisampled Sampled input cannot bind to the stage's sampler2D —
         // declaring would sample MSAA memory through a non-MS descriptor
         // (undefined). Decline + stitch keeps the chain alive and diagnosable;
@@ -1272,7 +1273,7 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
         {
             bool isWrite = false;
             if (auto itU = node.m_BufferUsages.find(name); itU != node.m_BufferUsages.end())
-                isWrite = (itU->second == "StorageWrite" || itU->second == "storageWrite");
+                isWrite = ParsePipelineBindingAccess(itU->second) == PipelineBindingAccess::Write;
             bufEdges.push_back({b.Graph, isWrite});
         }
         bufBinds.push_back({name, b.Buffer, b.Offset, b.Size});

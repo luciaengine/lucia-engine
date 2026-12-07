@@ -6,6 +6,7 @@
 #include "AbiAssets.h"
 #include "AbiErrors.h"
 #include "AbiQuery.h"
+#include "AbiRenderResources.h"
 #include "WebLibraryApplication.h"
 #include "WebPackReader.h"
 
@@ -319,6 +320,7 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_shutdown()
     if (RefuseUnlessRunning("ge_shutdown"))
         return kFailed;
     DropAssetLoads();
+    DropPageRenderResources();
     ReleaseQueries();
     g_Application->Shutdown();
     g_Application.reset();

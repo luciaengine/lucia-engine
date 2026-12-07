@@ -135,6 +135,25 @@ export interface Abi {
      * UTF-8 string) with the default material: a MeshRenderer and the mesh's LocalBounds.
      */
     ge_entity_set_mesh(entity: EntityId, meshName: Ptr): number;
+    /**
+     * Registers a mesh from engine-space float32 arrays of `vertexCount` vertices: positions and
+     * normals (3 each, required), uvs (2), tangents (4, handedness in w) and linear RGBA colors
+     * (4), each optional (0). `indices` (uint32, optional) lists triangle corners in the engine's
+     * winding; without it the vertices are a triangle list in order. The data is copied. Returns
+     * the mesh handle, or 0 on failure.
+     */
+    ge_mesh_create(positions: Ptr, normals: Ptr, uvs: Ptr, tangents: Ptr, colors: Ptr, vertexCount: number,
+        indices: Ptr, indexCount: number): number;
+    /** Releases a mesh; entities bound to it stop drawing. */
+    ge_mesh_destroy(mesh: number): number;
+    /** Registers a material from a 64-byte parameter block (kMaterialParamsBytes); its handle, or 0. */
+    ge_material_create(params: Ptr): number;
+    /** Writes new values to a material; the block's shading, alpha mode, sides and vertex-color use must not change. */
+    ge_material_update(material: number, params: Ptr): number;
+    /** Releases a material; unbind it from every entity first. */
+    ge_material_destroy(material: number): number;
+    /** Makes the entity draw `mesh` with `material`: a MeshRenderer and the mesh's LocalBounds. */
+    ge_entity_set_renderer(entity: EntityId, mesh: number, material: number): number;
 
     /** Adds the component with its defaults. */
     ge_component_add(entity: EntityId, typeId: TypeId): number;

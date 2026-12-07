@@ -7,6 +7,7 @@
 #include "Animation/RetargetAssetWatcher.h"
 #include "Components/Animation/HumanoidRetargeterComponent.h"
 #include "Engine/Rendering/AnimationSampling.h"
+#include "Engine/Rendering/ClipChannelBonesTable.h"
 
 #include <atomic>
 #include <memory>
@@ -213,6 +214,8 @@ private:
     // for v1 (GPU primer is the heavy lift; the CPU side is microseconds).
     PoseSampleWorkspace m_SourceSampleWorkspace;
     PoseSampleWorkspace m_BlendFromWorkspace;
+    // The bone of each channel of each source pair sampled on the CPU, bound once a pair.
+    ClipChannelBonesTable m_ChannelBones;
     PoseSampleWorkspace m_TargetPoseWorkspace;
 
     // Palette input records of the characters that produced a pose this
