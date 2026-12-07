@@ -159,6 +159,7 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/Systems/SkinningUploadSystem.cpp
 	Source/Engine/Rendering/Systems/MorphTargetSystem.cpp
 	Source/Engine/Rendering/AnimationSampling.cpp
+	Source/Engine/Rendering/ClipChannelBonesTable.cpp
 	Source/Engine/Rendering/AnimationEventDispatch.cpp
 	Source/Engine/Rendering/GPUAnimationDataStore.cpp
 	Source/Engine/Rendering/AnimationComputePass.cpp
@@ -341,6 +342,7 @@ set(ENGINE_HEADERS
 	Include/Engine/Rendering/StagingView.h
 	Include/Engine/Rendering/StagingViewPool.h
     Include/Engine/Rendering/AnimationSampling.h
+    Include/Engine/Rendering/ClipChannelBonesTable.h
     Include/Engine/Rendering/ProjectMaterialPrewarmService.h
 
     # Engine-level UI integration helpers
@@ -3486,9 +3488,11 @@ endif()
 	    # retargeted characters through the CPU fallback. Its timing gate runs in
 	    # Release against the baseline file GE_RETARGET_BASELINE names. CPU-only by
 	    # design; GPU integration adds GPU-time columns when wired.
+	    # AnimationSamplingBench.cpp: the same-rig CPU sampler's crowd bench, a DISABLED_ case run by name.
 	    add_executable(HumanoidRetargetCrowdBench
 	        Tests/HumanoidRetargetCrowdBench.cpp
 	        Tests/RetargetSafetyTests.cpp
+	        Tests/AnimationSamplingBench.cpp
 	        )
 	    target_compile_definitions(HumanoidRetargetCrowdBench PRIVATE GE_RETARGET_RELEASE_BUILD=$<CONFIG:Release>)
 	    target_link_libraries(HumanoidRetargetCrowdBench PRIVATE
