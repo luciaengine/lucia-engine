@@ -1,6 +1,7 @@
-// Meshes and materials a page makes from its own data: ge_mesh_create, ge_mesh_destroy,
-// ge_material_create, ge_material_update, ge_material_destroy and ge_entity_set_renderer
-// (Apps/WebLibrary/ts/src/abi.ts).
+// Meshes, materials and textures a page makes from its own data: ge_mesh_create,
+// ge_mesh_destroy, ge_material_create, ge_material_update, ge_material_destroy,
+// ge_texture_create, ge_texture_update, ge_texture_destroy, ge_material_set_texture and
+// ge_entity_set_renderer (Apps/WebLibrary/ts/src/abi.ts).
 
 #include "AbiRenderResources.h"
 
@@ -9,6 +10,7 @@
 #include "AbiLifecycle.h"
 #include "AbiQuery.h"
 #include "PageRenderResources.h"
+#include "PageTextures.h"
 #include "WebLibraryApplication.h"
 
 #include "Components/Rendering/LocalBounds.h"
@@ -29,6 +31,7 @@ namespace
 {
 
 PageRenderResources g_Resources;
+PageTextures g_Textures;
 
 /// The renderer ge_create brings up; null before it and in a headless module.
 Engine::Renderer::RenderServices* RunningRenderServices()
@@ -42,6 +45,7 @@ Engine::Renderer::RenderServices* RunningRenderServices()
 void DropPageRenderResources()
 {
     g_Resources.Clear();
+    g_Textures.Clear();
 }
 
 } // namespace GameEngine::WebLibrary
@@ -104,6 +108,79 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_material_update(uint32_t material, const PageMat
         return kFailed;
     }
     return g_Resources.UpdateMaterial(RunningRenderServices(), material, *params, kCall) ? kOk : kFailed;
+}
+
+/// Uploads a texture from a 32-byte PageTextureDesc and its RGBA8 pixels; returns its handle, or 0.
+/// The pixels are copied: the page may free them when the call returns.
+EMSCRIPTEN_KEEPALIVE uint32_t ge_texture_create(const PageTextureDesc* desc, const uint8_t* pixels, uint32_t byteCount)
+{
+    constexpr std::string_view kCall = "ge_texture_create";
+    const AbiCallScope scope(kCall);
+    if (scope.Refused())
+        return 0;
+    if (!desc)
+    {
+        SetLastError("{} needs a texture description.", kCall);
+        return 0;
+    }
+    return g_Textures.Create(RunningRenderServices(), *desc, pixels, byteCount, kCall);
+}
+
+/// Writes new pixels of the texture's size; the material slots that bind it sample them.
+EMSCRIPTEN_KEEPALIVE int32_t ge_texture_update(uint32_t texture, const uint8_t* pixels, uint32_t byteCount)
+{
+    constexpr std::string_view kCall = "ge_texture_update";
+    const AbiCallScope scope(kCall);
+    if (scope.Refused())
+        return kFailed;
+    Engine::Renderer::RenderServices* renderServices = RunningRenderServices();
+    bool replaced = false;
+    if (!g_Textures.Update(renderServices, texture, pixels, byteCount, kCall, replaced))
+        return kFailed;
+    if (replaced)
+        g_Resources.RebindTexture(*renderServices, texture, g_Textures.GpuTexture(texture, kCall));
+    return kOk;
+}
+
+/// Releases a texture. The material slots that bind it return to their defaults.
+EMSCRIPTEN_KEEPALIVE int32_t ge_texture_destroy(uint32_t texture)
+{
+    constexpr std::string_view kCall = "ge_texture_destroy";
+    const AbiCallScope scope(kCall);
+    if (scope.Refused())
+        return kFailed;
+    Engine::Renderer::RenderServices* renderServices = RunningRenderServices();
+    if (!g_Textures.GpuTexture(texture, kCall).IsValid() || !RequireRenderer(renderServices, kCall))
+        return kFailed;
+    g_Resources.UnbindTexture(*renderServices, texture);
+    return g_Textures.Destroy(renderServices, texture, kCall) ? kOk : kFailed;
+}
+
+/// Binds a texture to a material slot (PageTextureSlot), sampled as a 48-byte PageTextureSampling
+/// block says; texture 0 clears the slot and ignores the block's values.
+EMSCRIPTEN_KEEPALIVE int32_t ge_material_set_texture(uint32_t material, uint32_t slot, uint32_t texture,
+                                                     const PageTextureSampling* sampling)
+{
+    constexpr std::string_view kCall = "ge_material_set_texture";
+    const AbiCallScope scope(kCall);
+    if (scope.Refused())
+        return kFailed;
+    if (!sampling)
+    {
+        SetLastError("{} needs a sampling block.", kCall);
+        return kFailed;
+    }
+    Rendering::TextureHandle gpuTexture;
+    if (texture != 0)
+    {
+        gpuTexture = g_Textures.GpuTexture(texture, kCall);
+        if (!gpuTexture.IsValid())
+            return kFailed;
+    }
+    return g_Resources.SetMaterialTexture(RunningRenderServices(), material, slot, texture, gpuTexture,
+                                          *sampling, kCall)
+               ? kOk
+               : kFailed;
 }
 
 /// Releases a material. Unbind it from every entity first.

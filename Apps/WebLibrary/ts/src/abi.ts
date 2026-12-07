@@ -152,6 +152,14 @@ export interface Abi {
     ge_material_update(material: number, params: Ptr): number;
     /** Releases a material; unbind it from every entity first. */
     ge_material_destroy(material: number): number;
+    /** Uploads a texture from a 32-byte description and `byteCount` bytes of RGBA8 pixels; its handle, or 0. */
+    ge_texture_create(desc: Ptr, pixels: Ptr, byteCount: number): number;
+    /** Writes new pixels of the texture's size; the slots that bind it sample them. */
+    ge_texture_update(texture: number, pixels: Ptr, byteCount: number): number;
+    /** Releases a texture; the slots that bind it return to their defaults. */
+    ge_texture_destroy(texture: number): number;
+    /** Binds `texture` to a material slot, sampled as a 48-byte block says; texture 0 clears the slot. */
+    ge_material_set_texture(material: number, slot: number, texture: number, sampling: Ptr): number;
     /** Makes the entity draw `mesh` with `material`: a MeshRenderer and the mesh's LocalBounds. */
     ge_entity_set_renderer(entity: EntityId, mesh: number, material: number): number;
 

@@ -1,9 +1,12 @@
 // three.js materials to engine materials: one engine material per three.js material. Values
 // (colors, metalness, roughness, opacity) go to the engine as an update; a change of what the
-// shader is (shading, transparency, sides, vertex colors) makes a new engine material.
+// shader is (shading, transparency, sides, vertex colors) makes a new engine material. A slot's
+// texture or sampling goes to the engine when it changes.
 
 import type { Bridge } from '../bridge.js';
 import { roughnessFromShininess } from './convert.js';
+import { bindingKey, kTextureSamplingBytes, kTextureSlotCount, slotBindingsOf, type SlotBinding } from './material-textures.js';
+import { TextureCache } from './texture-cache.js';
 import { kThreeDoubleSide, type ThreeMaterial } from './three-types.js';
 
 /** Bytes of the parameter block ge_material_create reads (PageMaterialParams, PageRenderResources.h). */
@@ -65,11 +68,14 @@ interface Entry {
     handle: number;
     shaderKey: string;
     floats: Float32Array;
+    /** The binding key each slot of the engine material holds, by TextureSlot. */
+    slots: string[];
     onDispose: () => void;
 }
 
 export class MaterialCache {
     private readonly m_Bridge: Bridge;
+    private readonly m_Textures: TextureCache;
     private readonly m_Entries = new Map<ThreeMaterial, Entry>();
     private readonly m_Warned = new Set<string>();
     /** Engine materials no three.js material uses any more, released by releaseRetired. */
@@ -77,6 +83,7 @@ export class MaterialCache {
 
     constructor(bridge: Bridge) {
         this.m_Bridge = bridge;
+        this.m_Textures = new TextureCache(bridge);
     }
 
     /** The engine material of `material`, made, updated or made again as its values ask. */
@@ -90,6 +97,7 @@ export class MaterialCache {
                 this.m_Bridge.check(this.m_Bridge.abi.ge_material_update(entry.handle, this.write(params)), 'LuciaRenderer.render');
                 entry.floats = params.floats;
             }
+            this.bindTextures(material, params, entry);
             return entry.handle;
         }
         const handle = this.m_Bridge.abi.ge_material_create(this.write(params));
@@ -100,10 +108,14 @@ export class MaterialCache {
             entry.handle = handle;
             entry.shaderKey = shaderKey;
             entry.floats = params.floats;
+            entry.slots = [];
+            this.bindTextures(material, params, entry);
         } else {
             const onDispose = () => this.release(material);
             material.addEventListener('dispose', onDispose);
-            this.m_Entries.set(material, { handle, shaderKey, floats: params.floats, onDispose });
+            const created: Entry = { handle, shaderKey, floats: params.floats, slots: [], onDispose };
+            this.m_Entries.set(material, created);
+            this.bindTextures(material, params, created);
         }
         return handle;
     }
@@ -128,6 +140,33 @@ export class MaterialCache {
         for (const [material, entry] of this.m_Entries) material.removeEventListener('dispose', entry.onDispose);
         this.m_Entries.clear();
         this.m_Retired.length = 0;
+        this.m_Textures.clear();
+    }
+
+    /** Sends each slot whose texture or sampling changed since the engine material last took it. */
+    private bindTextures(material: ThreeMaterial, params: EngineMaterialParams, entry: Entry): void {
+        const bindings = slotBindingsOf(material, params.shading === kShadingUnlit, this.m_Textures, (message) => this.warnOnce(message));
+        for (let slot = 0; slot < kTextureSlotCount; ++slot) {
+            const key = bindingKey(bindings[slot]);
+            if (entry.slots[slot] === key || (entry.slots[slot] === undefined && bindings[slot].texture === 0)) continue;
+            this.m_Bridge.check(this.m_Bridge.abi.ge_material_set_texture(entry.handle, slot, bindings[slot].texture,
+                this.writeSampling(bindings[slot])), 'LuciaRenderer.render');
+            entry.slots[slot] = key;
+        }
+    }
+
+    private writeSampling(binding: SlotBinding): number {
+        const pointer = this.m_Bridge.scratch(kTextureSamplingBytes);
+        const buffer = this.m_Bridge.abi.HEAPU8.buffer;
+        new Float32Array(buffer, pointer, 8).set(binding.sampling.transform);
+        new Uint32Array(buffer, pointer + 32, 4).set([binding.sampling.wrap, binding.sampling.filter, 0, 0]);
+        return pointer;
+    }
+
+    private warnOnce(message: string): void {
+        if (this.m_Warned.has(message)) return;
+        this.m_Warned.add(message);
+        console.warn(`LuciaRenderer: ${message}.`);
     }
 
     private write(params: EngineMaterialParams): number {
@@ -139,8 +178,7 @@ export class MaterialCache {
     }
 
     private warnUnsupported(material: ThreeMaterial): void {
-        if (kStandardTypes.has(material.type) || kUnlitTypes.has(material.type) || this.m_Warned.has(material.type)) return;
-        this.m_Warned.add(material.type);
-        console.warn(`LuciaRenderer: ${material.type} is not supported yet; it draws as a MeshStandardMaterial of its color.`);
+        if (kStandardTypes.has(material.type) || kUnlitTypes.has(material.type)) return;
+        this.warnOnce(`${material.type} is not supported yet; it draws as a MeshStandardMaterial of its color`);
     }
 }
