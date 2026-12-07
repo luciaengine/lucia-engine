@@ -32,10 +32,10 @@ export function engineTransformOf(m: Matrix4Elements): EngineTransform {
  * local -Z and an engine camera down its local +Z, so the mirrored basis also turns 180 degrees
  * about the camera's local Y: the X and Z columns change sign.
  */
-export function engineCameraTransformOf(m: Matrix4Elements): EngineTransform {
-    const transform = engineTransformOf(m);
-    const b = transform.basis;
-    for (const i of [0, 1, 2, 6, 7, 8]) b[i] = -b[i];
+export function engineCameraTransformOf(elements: Matrix4Elements): EngineTransform {
+    const transform = engineTransformOf(elements);
+    const basis = transform.basis;
+    for (const i of [0, 1, 2, 6, 7, 8]) basis[i] = -basis[i];
     return transform;
 }
 

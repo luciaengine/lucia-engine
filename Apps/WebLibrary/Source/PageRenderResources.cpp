@@ -9,6 +9,7 @@
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/ModelMaterialBridge.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Mathematics/Vector3.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Types/StringId.h"
 
@@ -95,7 +96,7 @@ std::string RejectMeshData(const PageMeshData& data)
     if (data.Indices)
     {
         const uint32_t* end = data.Indices + data.IndexCount;
-        const uint32_t* bad = std::find_if(data.Indices, end, [&](uint32_t i) { return i >= data.VertexCount; });
+        const uint32_t* bad = std::find_if(data.Indices, end, [vertexCount = data.VertexCount](uint32_t index) { return index >= vertexCount; });
         if (bad != end)
             return std::format("index {} names vertex {} of {}", bad - data.Indices, *bad, data.VertexCount);
     }
@@ -148,10 +149,9 @@ void ApplyMaterialValues(Engine::Renderer::Material& material, const PageMateria
     material.SetFloat(kMetallicName, params.Metallic);
     material.SetFloat(kRoughnessName, params.Roughness);
     const float peak = std::max({params.Emissive[0], params.Emissive[1], params.Emissive[2], 0.0f});
-    const float emissive[3] = {peak > 0.0f ? params.Emissive[0] / peak : 0.0f,
-                               peak > 0.0f ? params.Emissive[1] / peak : 0.0f,
-                               peak > 0.0f ? params.Emissive[2] / peak : 0.0f};
-    material.SetVector(kEmissiveName, emissive, 3);
+    const Mathematics::Vector3 emission(params.Emissive[0], params.Emissive[1], params.Emissive[2]);
+    const Mathematics::Vector3 emissive = peak > 0.0f ? emission / peak : Mathematics::Vector3(0.0f, 0.0f, 0.0f);
+    material.SetVector(kEmissiveName, emissive.v, 3);
     material.SetFloat(kEmissionLuminanceName, Components::kReferenceWhiteNits * peak);
 }
 

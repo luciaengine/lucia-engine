@@ -190,15 +190,16 @@ export class SceneSync {
         const entry = this.entry(light, stamp);
         if (entry.parts.length === 0) entry.parts.push({ entity: this.m_Scene.create(), mesh: 0, material: 0 });
         const entity = entry.parts[0].entity;
-        const m = light.matrixWorld.elements;
+        const lightMatrix = light.matrixWorld.elements;
         let basis: number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         if (light.target) {
             if (light.target.parent === null) light.target.updateMatrixWorld();
-            const t = light.target.matrixWorld.elements;
-            const direction: [number, number, number] = [-(t[12] - m[12]), t[13] - m[13], t[14] - m[14]];
+            const targetMatrix = light.target.matrixWorld.elements;
+            const direction: [number, number, number] = [-(targetMatrix[12] - lightMatrix[12]), targetMatrix[13] - lightMatrix[13],
+                targetMatrix[14] - lightMatrix[14]];
             if (direction.some((v) => v !== 0)) basis = engineBasisLookingAlong(direction);
         }
-        const position: [number, number, number] = [-m[12], m[13], m[14]];
+        const position: [number, number, number] = [-lightMatrix[12], lightMatrix[13], lightMatrix[14]];
         const values = this.lightValues(light);
         const key = JSON.stringify([position, basis, values]);
         if (key === entry.lightKey) return;
@@ -268,10 +269,10 @@ export class SceneSync {
 
     private writeCamera(camera: ThreeCamera, exposure: number): void {
         const entity = this.m_Scene.camera;
-        const m = camera.matrixWorld.elements;
-        if (!sameMatrix(this.m_CameraMatrix, m)) {
-            this.m_CameraMatrix.set(Array.from(m));
-            const { position, basis } = engineCameraTransformOf(m);
+        const cameraMatrix = camera.matrixWorld.elements;
+        if (!sameMatrix(this.m_CameraMatrix, cameraMatrix)) {
+            this.m_CameraMatrix.set(Array.from(cameraMatrix));
+            const { position, basis } = engineCameraTransformOf(cameraMatrix);
             entity.set(Transform, { position, basis: basis as never });
         }
         const key = `${camera.fov}|${camera.near}|${camera.far}|${exposure}`;

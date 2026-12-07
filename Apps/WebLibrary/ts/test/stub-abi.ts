@@ -276,7 +276,7 @@ export class StubAbi implements Abi {
         indices: Ptr, indexCount: number): number {
         this.calls.push(`ge_mesh_create(${vertexCount}, ${indexCount})`);
         if (positions === 0 || normals === 0) return this.fail('ge_mesh_create: positions and normals are required');
-        const floats = (ptr: Ptr, width: number) => ptr === 0 ? null : Array.from(new Float32Array(this.m_Buffer, ptr, vertexCount * width));
+        const floats = (pointer: Ptr, width: number) => pointer === 0 ? null : Array.from(new Float32Array(this.m_Buffer, pointer, vertexCount * width));
         const handle = this.m_NextResource++;
         this.meshes.set(handle, {
             positions: floats(positions, 3)!, normals: floats(normals, 3)!, uvs: floats(uvs, 2), tangents: floats(tangents, 4),
