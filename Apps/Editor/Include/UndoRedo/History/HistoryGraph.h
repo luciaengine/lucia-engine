@@ -58,11 +58,9 @@ private:
     NodeId PreferredChild(NodeId id) const;
     void SetPreferredChild(NodeId id, NodeId child);
     void RestoreUndone(const std::vector<NodeId>& backwards, std::size_t count);
-    bool ExceedsBudget(std::size_t maxCount, std::size_t maxBytes) const;
     // Removes the oldest revisions off the current path first, then the root end of the path, until
     // both `maxCount` and `maxBytes` are met (keeping at least the newest revision on the current path).
     void Trim(std::size_t maxCount, std::size_t maxBytes);
-    NodeId NewestChild(NodeId parent) const;
 
     std::vector<Node> m_Nodes;
     NodeId m_Current = 0;

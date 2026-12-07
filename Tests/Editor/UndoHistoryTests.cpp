@@ -732,6 +732,21 @@ TEST(UndoHistory, ByteBudgetEvictsOldestStepsAndKeepsAtLeastTheNewestStep)
     EXPECT_EQ(history.GetUndoEntryIdAt(0), afterGiantId);
 }
 
+TEST(UndoHistory, OneLargeEditCanEvictAnEntireHistory)
+{
+    constexpr int kRevisions = 1024;
+    UndoRedoService history({kRevisions, kRevisions});
+    int value = 0;
+    for (int step = 0; step < kRevisions; ++step)
+        history.Execute(std::make_unique<SizedValueCommand>(&value, step, step + 1, 1));
+    history.Execute(std::make_unique<SizedValueCommand>(&value, kRevisions, kRevisions + 1, kRevisions));
+    ASSERT_EQ(history.GetHistoryNodes().size(), 1u);
+    history.Undo();
+    EXPECT_EQ(value, kRevisions);
+    history.Redo();
+    EXPECT_EQ(value, kRevisions + 1);
+}
+
 TEST(UndoHistory, ByteBudgetEvictsOffPathBranchesBeforeActiveUndoSteps)
 {
     constexpr std::size_t kStepBytes = 1000u;
