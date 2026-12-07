@@ -88,6 +88,15 @@ Material MakeMaterial()
 {
     return Material::TestFactory::Create(GUID::Generate(), "ClassicIndexingTest", 64);
 }
+
+MaterialBindingCache::SlotDefaults DefaultsOf(TextureService& textures)
+{
+    MaterialBindingCache::SlotDefaults defaults{};
+    defaults.White = textures.GetDefaultWhiteTexture();
+    defaults.Black = textures.GetDefaultBlackTexture();
+    defaults.FlatNormal = textures.GetDefaultFlatNormalTexture();
+    return defaults;
+}
 } // namespace
 
 TEST(TextureServiceClassicIndexing, NoBindlessDeviceInitializesIntoClassicMode)
@@ -207,12 +216,9 @@ TEST(MaterialBindingCacheTest, SubstitutesThePerSlotDefaultForEveryUnboundSlot)
         GTEST_SKIP() << fx.SkipReason;
 
     MaterialBindingCache cache;
-    MaterialBindingCache::SlotDefaults defaults{};
-    defaults.White = fx.Textures.GetDefaultWhiteTexture();
-    defaults.Black = fx.Textures.GetDefaultBlackTexture();
-    defaults.FlatNormal = fx.Textures.GetDefaultFlatNormalTexture();
-    const auto sampler = fx.Textures.GetSampler(SamplerPreset::LinearRepeat);
-    cache.Initialize(fx.Device.get(), defaults, sampler);
+    const MaterialBindingCache::SlotDefaults defaults = DefaultsOf(fx.Textures);
+    cache.Initialize(fx.Device.get(), defaults, fx.Textures.GetSampler(SamplerPreset::LinearRepeat));
+    const auto resolveSampler = [&fx](SamplerPreset preset) { return fx.Textures.GetSampler(preset); };
 
     // The fallback ladder must mirror Material::InitBindlessDefaults, or the two
     // profiles render an unassigned slot differently.
@@ -228,7 +234,7 @@ TEST(MaterialBindingCacheTest, SubstitutesThePerSlotDefaultForEveryUnboundSlot)
     // A material with no textures at all still yields a fully-written set: the
     // layout is not partially-bound, so every slot must carry a default.
     Material bare = MakeMaterial();
-    EXPECT_TRUE(cache.GetOrBuild(bare, sampler).IsValid());
+    EXPECT_TRUE(cache.GetOrBuild(bare, resolveSampler).IsValid());
 
     // A material with one slot bound resolves that slot and defaults the rest.
     Material albedoOnly = MakeMaterial();
@@ -236,7 +242,7 @@ TEST(MaterialBindingCacheTest, SubstitutesThePerSlotDefaultForEveryUnboundSlot)
     EXPECT_EQ(albedoOnly.GetTextureForSlot(static_cast<uint32_t>(TextureSlot::kAlbedo)),
               fx.Textures.GetDefaultBlackTexture());
     EXPECT_FALSE(albedoOnly.GetTextureForSlot(static_cast<uint32_t>(TextureSlot::kNormal)).IsValid());
-    EXPECT_TRUE(cache.GetOrBuild(albedoOnly, sampler).IsValid());
+    EXPECT_TRUE(cache.GetOrBuild(albedoOnly, resolveSampler).IsValid());
 
     cache.Shutdown();
 }
@@ -248,32 +254,82 @@ TEST(MaterialBindingCacheTest, InvalidateDropsTheCachedEntry)
         GTEST_SKIP() << fx.SkipReason;
 
     MaterialBindingCache cache;
-    MaterialBindingCache::SlotDefaults defaults{};
-    defaults.White = fx.Textures.GetDefaultWhiteTexture();
-    defaults.Black = fx.Textures.GetDefaultBlackTexture();
-    defaults.FlatNormal = fx.Textures.GetDefaultFlatNormalTexture();
-    const auto sampler = fx.Textures.GetSampler(SamplerPreset::LinearRepeat);
-    cache.Initialize(fx.Device.get(), defaults, sampler);
+    cache.Initialize(fx.Device.get(), DefaultsOf(fx.Textures), fx.Textures.GetSampler(SamplerPreset::LinearRepeat));
+    const auto resolveSampler = [&fx](SamplerPreset preset) { return fx.Textures.GetSampler(preset); };
 
     Material mat = MakeMaterial();
-    const auto first = cache.GetOrBuild(mat, sampler);
+    const auto first = cache.GetOrBuild(mat, resolveSampler);
     ASSERT_TRUE(first.IsValid());
-    ASSERT_EQ(cache.GetOrBuild(mat, sampler), first);
+    ASSERT_EQ(cache.GetOrBuild(mat, resolveSampler), first);
 
     cache.Invalidate(mat.GetGuid());
-    const auto rebuilt = cache.GetOrBuild(mat, sampler);
+    const auto rebuilt = cache.GetOrBuild(mat, resolveSampler);
     ASSERT_TRUE(rebuilt.IsValid());
     // Persistent-pool sets are not recycled by DestroyDescriptorSet, so a
     // rebuilt entry is observably a different set — which is what proves the
     // dropped entry was rebuilt rather than served from the cache.
     EXPECT_NE(rebuilt, first);
 
-    // A sampler change rebuilds without an explicit invalidation.
-    const auto clamped = fx.Textures.GetSampler(SamplerPreset::LinearClamp);
-    if (clamped.IsValid() && clamped != sampler)
-        EXPECT_NE(cache.GetOrBuild(mat, clamped), rebuilt);
+    cache.Shutdown();
+}
+
+// Classic mode has no shader-side sampler index: the bind group carries each slot's sampler. So
+// the cache must resolve every slot from its own packed preset, and rebuild when one changes.
+TEST(MaterialBindingCacheTest, EachSlotSamplesThroughItsPackedPreset)
+{
+    ClassicFixture fx;
+    if (!fx.Ready)
+        GTEST_SKIP() << fx.SkipReason;
+
+    MaterialBindingCache cache;
+    cache.Initialize(fx.Device.get(), DefaultsOf(fx.Textures), fx.Textures.GetSampler(SamplerPreset::LinearRepeat));
+    std::vector<SamplerPreset> resolved;
+    const auto recordSampler = [&fx, &resolved](SamplerPreset preset) {
+        resolved.push_back(preset);
+        return fx.Textures.GetSampler(preset);
+    };
+
+    Material mat = MakeMaterial();
+    mat.SetSlotSamplerOverride("albedoMap"_sid, SamplerPreset::PointRepeat);
+    const auto pointAlbedo = cache.GetOrBuild(mat, recordSampler);
+    ASSERT_TRUE(pointAlbedo.IsValid());
+    ASSERT_EQ(resolved.size(), kTextureSlotArraySize);
+    for (uint32_t slot = 0; slot < kTextureSlotArraySize; ++slot)
+    {
+        const SamplerPreset expected = slot == static_cast<uint32_t>(TextureSlot::kAlbedo)
+                                           ? SamplerPreset::PointRepeat
+                                           : SamplerPreset::LinearRepeat;
+        EXPECT_EQ(resolved[slot], expected) << "slot " << slot;
+    }
+
+    resolved.clear();
+    EXPECT_EQ(cache.GetOrBuild(mat, recordSampler), pointAlbedo);
+    EXPECT_TRUE(resolved.empty()) << "an unchanged preset set must be served from the cache";
+
+    mat.SetSlotSamplerOverride("albedoMap"_sid, SamplerPreset::PointMirroredRepeat);
+    EXPECT_NE(cache.GetOrBuild(mat, recordSampler), pointAlbedo) << "a per-slot override change did not rebuild";
+    ASSERT_EQ(resolved.size(), kTextureSlotArraySize);
+    EXPECT_EQ(resolved[static_cast<uint32_t>(TextureSlot::kAlbedo)], SamplerPreset::PointMirroredRepeat);
 
     cache.Shutdown();
+}
+
+// A texture whose filter metadata picks Point reaches its material as a per-slot override. The
+// material's own preset does not change, so the Classic set must still be rebuilt.
+TEST(TextureServiceClassicIndexing, APerSlotSamplerOverrideRebuildsTheMaterialSet)
+{
+    ClassicFixture fx;
+    if (!fx.Ready)
+        GTEST_SKIP() << fx.SkipReason;
+
+    Material mat = MakeMaterial();
+    const auto trilinear = fx.Textures.MaterialTextureSet(mat);
+    ASSERT_TRUE(trilinear.IsValid());
+
+    mat.SetSlotSamplerOverride("albedoMap"_sid, SamplerPreset::PointRepeat);
+    const auto point = fx.Textures.MaterialTextureSet(mat);
+    EXPECT_TRUE(point.IsValid());
+    EXPECT_NE(point, trilinear) << "the Classic set still samples the albedo slot through the material's sampler";
 }
 
 namespace

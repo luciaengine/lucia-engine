@@ -5,6 +5,7 @@
 
 #include "AssetCore/GUID.h"
 #include "Rendering/Core/Device.h"
+#include "Types/FunctionRef.h"
 #include "Types/Types.h"
 
 #include <cstdint>
@@ -20,7 +21,7 @@ enum class SlotDefaultTexture : uint8_t;
 
 // Builds and caches the set-1 bind group the compatibility profile samples
 // material textures through: one texture per slot ordinal at bindings 0..7 and
-// the matching pre-selected sampler at bindings 64..71. The layout must stay in
+// the sampler of that slot's SamplerPreset at bindings 64..71. The layout must stay in
 // lockstep with the GE_COMPAT_PROFILE block of
 // Engine/Modules/Rendering/Shaders/Includes/bindless_textures.glsl.
 //
@@ -60,11 +61,15 @@ class MaterialBindingCache
     // Releases every cached set through the (still live) device.
     void Shutdown();
 
-    // Descriptor set for `material`, built on first use. `sampler` is the
-    // material's resolved preset sampler; a change to it rebuilds the entry,
-    // so the caller needs no separate invalidation for sampler edits.
-    Rendering::DescriptorSetHandle GetOrBuild(const Material& material,
-                                              Rendering::SamplerHandle sampler);
+    using SamplerResolver = FunctionRef<Rendering::SamplerHandle(Rendering::SamplerPreset)>;
+
+    // Descriptor set for `material`, built on first use. Each slot samples
+    // through the preset that Material::GetPackedSamplerIndices gives it, and
+    // a change to that packed value rebuilds the entry, so preset and per-slot
+    // override edits need no separate invalidation. `resolveSampler` runs only
+    // on a build, with m_Mutex held; an invalid result falls back to the
+    // default sampler.
+    Rendering::DescriptorSetHandle GetOrBuild(const Material& material, SamplerResolver resolveSampler);
 
     // All-defaults set, for draws that bind the material texture set without a
     // material in hand. Always valid once Initialize has run.
@@ -85,13 +90,13 @@ class MaterialBindingCache
     struct Entry
     {
         Rendering::DescriptorSetHandle Set{};
-        Rendering::SamplerHandle Sampler{};
+        uint32_t PackedSamplerPresets = 0;
     };
 
-    // Caller must hold m_Mutex.
-    Rendering::DescriptorSetHandle CreateSetLocked(const Material* material,
-                                                   Rendering::SamplerHandle sampler,
-                                                   const char* debugName);
+    // Caller must hold m_Mutex. Slot i samples through the sampler that
+    // `resolveSampler` gives for nibble i of `packedSamplerPresets`.
+    Rendering::DescriptorSetHandle CreateSetLocked(const Material* material, uint32_t packedSamplerPresets,
+                                                   SamplerResolver resolveSampler, const char* debugName);
     void ReleaseLocked(Rendering::DescriptorSetHandle set);
 
     mutable std::mutex m_Mutex;
