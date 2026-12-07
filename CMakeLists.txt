@@ -505,9 +505,7 @@ endif()
 # Toggle scripting/native hosting related builds (default ON for normal developer builds)
 option(ENABLE_SCRIPTING "Build scripting/native shim and managed integration targets" ON)
 if(EMSCRIPTEN)
-    # C# on wasm is Phase 5 of the web platform plan (browser-wasm Mono);
-    # CoreCLR/nethost hosting does not exist on this target. The web Player
-    # builds the engine with the managed integration compiled out.
+    # Browser exports host Mono separately. CoreCLR/nethost is desktop-only.
     set(ENABLE_SCRIPTING OFF CACHE BOOL "" FORCE)
 endif()
 # Use mimalloc for the host process (Editor + native modules). Prefer mimalloc's

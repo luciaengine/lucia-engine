@@ -218,8 +218,12 @@ void ManagedSystemBridge::Update(ECS::World& world, float32 deltaTime)
         // actually ticking in a standalone/packaged run (assembly-load logs
         // alone proved insufficient for E2E verification).
         m_LoggedFirstTick = true;
-        Logger::Log::Info("[ManagedSystemBridge] First GameSystemRunner tick completed (mode={})",
-                          m_UsingNativeAOT ? "NativeAOT" : "CoreCLR");
+#ifdef __EMSCRIPTEN__
+        const char* mode = "Mono WebAssembly AOT";
+#else
+        const char* mode = m_UsingNativeAOT ? "NativeAOT" : "CoreCLR";
+#endif
+        Logger::Log::Info("[ManagedSystemBridge] First GameSystemRunner tick completed (mode={})", mode);
     }
 }
 

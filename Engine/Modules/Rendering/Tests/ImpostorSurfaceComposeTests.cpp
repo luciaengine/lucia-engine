@@ -87,6 +87,18 @@ TEST(ImpostorSurfaceCompose, TheCardComposesInTheDepthPrepass)
     ExpectCompiles(ImpostorDocument(), MaterialKeyword::Instanced | MaterialKeyword::DepthOnlyFragment, "depth prepass");
 }
 
+// The mesh/card crossfade draws the card from the tail with the dither variant in both passes.
+TEST(ImpostorSurfaceCompose, TheCardComposesWithTheMeshCrossfadeInColorAndPrepass)
+{
+    ExpectCompiles(ImpostorDocument(),
+                   MaterialKeyword::Instanced | MaterialKeyword::ForwardPlus | MaterialKeyword::Shadows |
+                       MaterialKeyword::LodCrossfade,
+                   "crossfade world pass");
+    ExpectCompiles(ImpostorDocument(),
+                   MaterialKeyword::Instanced | MaterialKeyword::DepthOnlyFragment | MaterialKeyword::LodCrossfade,
+                   "crossfade depth prepass");
+}
+
 TEST(ImpostorSurfaceCompose, ThePackedForestCardComposesForColorAndDepth)
 {
     struct RestoreProfile
