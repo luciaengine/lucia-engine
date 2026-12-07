@@ -373,10 +373,10 @@ void MeshImpostorSystem::AddStandModels(uint64 worldId)
 {
     const auto* forest = m_RenderServices->GetFeature<ForestPlacementFeature>();
     const std::vector<GUID> named = forest && m_Assets ? forest->TreeModels(worldId) : std::vector<GUID>{};
-    const auto isUnnamed = [&named](const GUID& model) { return !std::binary_search(named.begin(), named.end(), model); };
-    m_StandModels.EraseIf([&isUnnamed](const GUID& model, const StandModel&) { return isUnnamed(model); });
-    m_Models.EraseIf([&isUnnamed](const GUID& model, const ModelImpostor& impostor)
-                     { return impostor.FromStands && isUnnamed(model); });
+    m_StandModels.EraseIf([&named](const GUID& model, const StandModel&)
+                          { return !std::binary_search(named.begin(), named.end(), model); });
+    m_Models.EraseIf([&named](const GUID& model, const ModelImpostor& impostor)
+                     { return impostor.FromStands && !std::binary_search(named.begin(), named.end(), model); });
     for (const GUID& model : named)
     {
         // A scene instance of the model gives its parts, and its placements link to the generic card.
