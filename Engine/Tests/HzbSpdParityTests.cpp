@@ -141,6 +141,10 @@ class HzbSpdParityTest : public ::testing::TestWithParam<HzbParityCase>
         m_Device = CreateParityDevice(GetParam().Api);
         if (!m_Device)
             GTEST_SKIP() << "Requested graphics device unavailable";
+        // HZBBuildNode::LoadSpdShader builds the mip chain here: Metal's direct bindings hold eight
+        // read-write textures, and the finalize shader's twelve mip views need argument buffers.
+        if (GetParam().Api == GraphicsAPI::Metal && !m_Device->GetCapabilities().supportsBindlessResources)
+            GTEST_SKIP() << "Metal without argument buffers builds the HZB through the mip chain, not SPD";
 
         // Per-mip chain pipeline (the parity reference).
         {

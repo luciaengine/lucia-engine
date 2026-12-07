@@ -50,6 +50,7 @@
 #include "Rendering/Core/RenderGraph/RGResourcePool.h"
 #include "Rendering/Core/RenderGraph/RGTransientPool.h"
 #include "Rendering/Core/RenderGraph/RGUploadRing.h"
+#include "Rendering/Core/RendererProfile.h"
 #include "Rendering/Materials/MaterialBuildContext.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
@@ -379,6 +380,11 @@ float DepthAt(const ViewReadbackResult& result, uint32_t x, uint32_t y)
     if (offset + sizeof(float) <= result.pixels.size())
         std::memcpy(&depth, result.pixels.data() + offset, sizeof(float));
     return depth;
+}
+
+bool IsCompatibilityProfile(const IDevice& device)
+{
+    return Rendering::RendererProfile::FromCapabilities(device.GetCapabilities()).IsCompat();
 }
 
 void SkinWithIdentityPalette(Mesh& mesh)
@@ -1360,6 +1366,11 @@ TEST(MaskVertexAlphaDepth, ComposedMaskedCardsKeepNearCoverageInTheMipTail)
     auto device = CreateVulkanDeviceFast();
     if (!device)
         GTEST_SKIP() << "No graphics device available";
+    if (IsCompatibilityProfile(*device))
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "the compatibility profile composes no far-mask coverage";
+    }
     auto document = StandardDocument("MipTailMask", MaterialAlphaMode::Mask);
     document.textures["albedoMap"] = {};
     float nearCoverage = 0.0f;
@@ -1430,6 +1441,11 @@ TEST(MaskVertexAlphaDepth, SkinnedBatchBeforeMissingRigidGroupCannotCertifyRigid
     auto device = CreateVulkanDeviceFast();
     if (!device)
         GTEST_SKIP() << "No graphics device available";
+    if (IsCompatibilityProfile(*device))
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "the compatibility profile draws without mesh-pool groups";
+    }
     const auto document = StandardDocument("MissingRigidGroupMask", MaterialAlphaMode::Mask);
     float depth = -1.0f;
     ASSERT_NO_FATAL_FAILURE(DrawTheCardOverTheFloor(device.get(), document, depth, RestoreMode::MissingRigidGroup));
@@ -1442,6 +1458,11 @@ TEST(MaskVertexAlphaDepth, RigidBatchBeforeMissingSkinnedGroupPreservesRigidComp
     auto device = CreateVulkanDeviceFast();
     if (!device)
         GTEST_SKIP() << "No graphics device available";
+    if (IsCompatibilityProfile(*device))
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "the compatibility profile draws without mesh-pool groups";
+    }
     const auto document = StandardDocument("MissingSkinnedGroupMask", MaterialAlphaMode::Mask);
     float depth = -1.0f;
     ASSERT_NO_FATAL_FAILURE(DrawTheCardOverTheFloor(device.get(), document, depth, RestoreMode::MissingSkinnedGroup));
