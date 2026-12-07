@@ -172,3 +172,34 @@ TEST_F(PlanetSculptStrokeCommandTests, AStrokeWithNoStrengthRecordsNothing)
     EXPECT_FALSE(Stroke(undo, {{0.0f, 1.0f, 0.0f}}, kSmallBrush, 0.0f));
     EXPECT_EQ(undo.GetUndoCount(), 0u);
 }
+
+TEST_F(PlanetSculptStrokeCommandTests, EstimateMemoryBytesTracksCapturedPagesAndRespectsBudget)
+{
+    TerrainService& svc = TerrainService::Get();
+    auto captureStroke = [&](float32 amplitude)
+    {
+        svc.BeginPlanetSculptStroke(kPlanet, m_FaceSamples);
+        svc.ApplyPlanetSculptDab(kPlanet, m_FaceSamples, PlanetSculptDab({0.0f, 1.0f, 0.0f}, kSmallBrush, amplitude));
+        std::vector<HeightPageLayerPage> before = svc.TakePlanetSculptStroke(kPlanet);
+        std::vector<HeightPageLayerPage> after = svc.CopyPlanetSculptPages(kPlanet, before);
+        return PlanetSculptStrokeCommand(&svc, kPlanet, std::move(before), std::move(after));
+    };
+
+    const PlanetSculptStrokeCommand firstStroke = captureStroke(2.0f);
+    const std::size_t firstStrokeBytes = firstStroke.EstimateMemoryBytes();
+    ASSERT_GT(firstStrokeBytes, 0u);
+
+    const PlanetSculptStrokeCommand secondStroke = captureStroke(1.0f);
+    const std::size_t secondStrokeBytes = secondStroke.EstimateMemoryBytes();
+    ASSERT_GT(secondStrokeBytes, firstStrokeBytes);
+
+    UndoRedoService budgetedUndo({1024u, secondStrokeBytes});
+    ASSERT_TRUE(Stroke(budgetedUndo, {{0.0f, 1.0f, 0.0f}}, kSmallBrush, 1.0f));
+    ASSERT_TRUE(Stroke(budgetedUndo, {{0.0f, 1.0f, 0.0f}}, kSmallBrush, 1.0f));
+    ASSERT_TRUE(Stroke(budgetedUndo, {{0.0f, 1.0f, 0.0f}}, kSmallBrush, 1.0f));
+    const UndoRedoService::NodeId thirdId = budgetedUndo.GetCurrentNodeId();
+
+    ASSERT_EQ(budgetedUndo.GetUndoCount(), 1u);
+    EXPECT_EQ(budgetedUndo.GetUndoEntryIdAt(0), thirdId);
+    EXPECT_EQ(budgetedUndo.GetHistoryNodes().size(), 1u);
+}

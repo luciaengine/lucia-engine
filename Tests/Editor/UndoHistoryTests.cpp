@@ -6,8 +6,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <memory>
+#include <vector>
 
 using GameEngine::Editor::UndoRedoService;
 
@@ -299,6 +302,28 @@ TEST(UndoHistory, RetentionKeepsEveryRemainingRevisionReachable)
     while (history.CanRedo())
         history.Redo();
     EXPECT_EQ(value, 5);
+}
+
+// The trim removes the branch that redo follows; redo then follows the remaining branch.
+TEST(UndoHistory, RetentionMovesRedoToTheRemainingBranch)
+{
+    UndoRedoService history({4});
+    int value = 0;
+    SetValue(history, value, 1, "A");
+    const auto start = history.GetCurrentNodeId();
+    SetValue(history, value, 2, "Fork");
+    const auto fork = history.GetCurrentNodeId();
+    SetValue(history, value, 3, "Old");
+    const auto old = history.GetCurrentNodeId();
+    history.Undo();
+    SetValue(history, value, 4, "Kept");
+    ASSERT_TRUE(history.Checkout(old));
+    ASSERT_TRUE(history.Checkout(start));
+    SetValue(history, value, 5, "New");
+    ASSERT_TRUE(history.Checkout(fork));
+    ASSERT_TRUE(history.CanRedo());
+    history.Redo();
+    EXPECT_EQ(value, 4);
 }
 
 TEST(UndoHistory, ExactAuthoredValuesSurviveUndoAndRedo)
@@ -614,4 +639,205 @@ TEST(UndoHistory, ChangeDescriptionsKeepTheirCommittedValues)
     history.Redo();
     EXPECT_EQ(value, 3);
     EXPECT_EQ(history.GetHistoryNodes().front().GetDescription(), "1 -> 3");
+}
+
+namespace
+{
+class SizedValueCommand final : public GameEngine::Editor::IEditorCommand
+{
+public:
+    SizedValueCommand(int* target, int beforeValue, int afterValue, std::size_t memoryBytes)
+        : m_Target(target), m_BeforeValue(beforeValue), m_AfterValue(afterValue), m_MemoryBytes(memoryBytes)
+    {
+    }
+
+    const char* GetName() const override { return "Sized Value"; }
+    void Do() override { *m_Target = m_AfterValue; }
+    void Undo() override { *m_Target = m_BeforeValue; }
+    std::size_t EstimateMemoryBytes() const override { return m_MemoryBytes; }
+
+private:
+    int* m_Target = nullptr;
+    int m_BeforeValue = 0;
+    int m_AfterValue = 0;
+    std::size_t m_MemoryBytes = 0;
+};
+
+bool IsInHistory(const UndoRedoService& history, UndoRedoService::NodeId id)
+{
+    const auto& nodes = history.GetHistoryNodes();
+    return std::any_of(nodes.begin(), nodes.end(), [id](const auto& node) { return node.Id == id; });
+}
+} // namespace
+
+TEST(UndoHistory, ByteBudgetEvictsOldestStepsAndKeepsAtLeastTheNewestStep)
+{
+    constexpr std::size_t kStepBytes = 1024u;
+    constexpr std::size_t kBudgetBytes = 3u * kStepBytes;
+    constexpr std::size_t kGiantBytes = 5u * kStepBytes;
+    UndoRedoService::Config config{};
+    config.maxUndo = 1024u;
+    config.maxUndoBytes = kBudgetBytes;
+    UndoRedoService history(config);
+
+    int value = 0;
+    std::vector<UndoRedoService::NodeId> stepIds;
+    for (int step = 1; step <= 6; ++step)
+    {
+        history.Execute(std::make_unique<SizedValueCommand>(&value, step - 1, step, kStepBytes));
+        stepIds.push_back(history.GetCurrentNodeId());
+    }
+
+    ASSERT_EQ(history.GetUndoCount(), 3u);
+    EXPECT_EQ(history.GetRedoCount(), 0u);
+    EXPECT_EQ(history.GetUndoEntryIdAt(0), stepIds[3]);
+    EXPECT_EQ(history.GetUndoEntryIdAt(1), stepIds[4]);
+    EXPECT_EQ(history.GetUndoEntryIdAt(2), stepIds[5]);
+
+    while (history.CanUndo())
+        history.Undo();
+    EXPECT_EQ(value, 3);
+    EXPECT_EQ(history.GetUndoCount(), 0u);
+    EXPECT_EQ(history.GetRedoCount(), 3u);
+    EXPECT_EQ(history.GetRedoEntryIdAt(0), stepIds[3]);
+    EXPECT_EQ(history.GetRedoEntryIdAt(2), stepIds[5]);
+
+    while (history.CanRedo())
+        history.Redo();
+    EXPECT_EQ(value, 6);
+    EXPECT_EQ(history.GetUndoCount(), 3u);
+    EXPECT_EQ(history.GetRedoCount(), 0u);
+
+    // One step larger than the budget evicts older steps and survives alone.
+    history.Execute(std::make_unique<SizedValueCommand>(&value, 6, 7, kGiantBytes));
+    const UndoRedoService::NodeId giantId = history.GetCurrentNodeId();
+    EXPECT_TRUE(history.CanUndo());
+    ASSERT_EQ(history.GetUndoCount(), 1u);
+    EXPECT_EQ(history.GetUndoEntryIdAt(0), giantId);
+
+    history.Undo();
+    EXPECT_EQ(value, 6);
+    history.Redo();
+    EXPECT_EQ(value, 7);
+
+    // The next normal step evicts the oversized step and brings the total back within budget.
+    history.Execute(std::make_unique<SizedValueCommand>(&value, 7, 8, kStepBytes));
+    const UndoRedoService::NodeId afterGiantId = history.GetCurrentNodeId();
+    ASSERT_EQ(history.GetUndoCount(), 1u);
+    EXPECT_EQ(history.GetUndoEntryIdAt(0), afterGiantId);
+
+    // A second normal step fits beside it now that the oversized step is gone.
+    history.Execute(std::make_unique<SizedValueCommand>(&value, 8, 9, kStepBytes));
+    ASSERT_EQ(history.GetUndoCount(), 2u);
+    EXPECT_EQ(history.GetUndoEntryIdAt(0), afterGiantId);
+}
+
+TEST(UndoHistory, ByteBudgetEvictsOffPathBranchesBeforeActiveUndoSteps)
+{
+    constexpr std::size_t kStepBytes = 1000u;
+    constexpr std::size_t kBudgetBytes = 2u * kStepBytes;
+    UndoRedoService history({1024u, kBudgetBytes});
+
+    int value = 0;
+    history.Execute(std::make_unique<SizedValueCommand>(&value, 0, 1, kStepBytes));
+    const UndoRedoService::NodeId firstId = history.GetCurrentNodeId();
+    history.Execute(std::make_unique<SizedValueCommand>(&value, 1, 2, kStepBytes));
+    const UndoRedoService::NodeId branchAId = history.GetCurrentNodeId();
+    history.Undo();
+    EXPECT_EQ(history.GetUndoCount(), 1u);
+    EXPECT_EQ(history.GetRedoCount(), 1u);
+    EXPECT_EQ(history.GetRedoEntryIdAt(0), branchAId);
+
+    history.Execute(std::make_unique<SizedValueCommand>(&value, 1, 3, kStepBytes));
+    const UndoRedoService::NodeId branchBId = history.GetCurrentNodeId();
+    EXPECT_EQ(history.GetHistoryNodes().size(), 2u);
+    ASSERT_EQ(history.GetUndoCount(), 2u);
+    EXPECT_EQ(history.GetRedoCount(), 0u);
+    EXPECT_EQ(history.GetUndoEntryIdAt(0), firstId);
+    EXPECT_EQ(history.GetUndoEntryIdAt(1), branchBId);
+    EXPECT_FALSE(IsInHistory(history, branchAId));
+
+    history.Undo();
+    EXPECT_EQ(value, 1);
+    history.Undo();
+    EXPECT_EQ(value, 0);
+}
+
+TEST(UndoHistory, CompoundAndMergedCommandsKeepTrackedBytesExact)
+{
+    constexpr std::size_t kPartABytes = 200u;
+    constexpr std::size_t kPartBBytes = 300u;
+    constexpr std::size_t kBudgetBytes = 1000u;
+    UndoRedoService history({1024u, kBudgetBytes});
+
+    int first = 0;
+    int second = 0;
+    history.BeginCompound("Group");
+    history.Execute(std::make_unique<SizedValueCommand>(&first, 0, 1, kPartABytes));
+    history.BeginCompound("Inner");
+    history.Execute(std::make_unique<SizedValueCommand>(&second, 0, 2, kPartBBytes));
+    history.EndCompound();
+    history.EndCompound();
+    const UndoRedoService::NodeId compoundId = history.GetCurrentNodeId();
+    ASSERT_EQ(history.GetUndoCount(), 1u);
+
+    // 500 + 500 == kBudgetBytes fits exactly.
+    history.Execute(std::make_unique<SizedValueCommand>(&first, 1, 2, 500u));
+    const UndoRedoService::NodeId edgeId = history.GetCurrentNodeId();
+    ASSERT_EQ(history.GetUndoCount(), 2u);
+    EXPECT_EQ(history.GetUndoEntryIdAt(0), compoundId);
+    EXPECT_EQ(history.GetUndoEntryIdAt(1), edgeId);
+
+    // Detach and re-attach keep the tracked sum: one more byte pushes the total past kBudgetBytes.
+    auto detached = history.DetachHistory();
+    EXPECT_EQ(history.GetUndoCount(), 0u);
+    history.AttachHistory(std::move(detached));
+    ASSERT_EQ(history.GetUndoCount(), 2u);
+
+    history.Execute(std::make_unique<SizedValueCommand>(&first, 2, 3, 1u));
+    const UndoRedoService::NodeId overflowId = history.GetCurrentNodeId();
+    ASSERT_EQ(history.GetUndoCount(), 2u);
+    EXPECT_EQ(history.GetUndoEntryIdAt(0), edgeId);
+    EXPECT_EQ(history.GetUndoEntryIdAt(1), overflowId);
+
+    // Clear resets the tracked sum so a fresh pair of 500-byte steps fits cleanly.
+    history.Clear();
+    history.Execute(std::make_unique<SizedValueCommand>(&first, 3, 4, 500u));
+    history.Execute(std::make_unique<SizedValueCommand>(&second, 3, 4, 500u));
+    EXPECT_EQ(history.GetUndoCount(), 2u);
+
+    // Merging a continuous command updates its committed size so the merged bytes enforce the budget.
+    history.Clear();
+    history.Execute(std::make_unique<SizedValueCommand>(&first, 4, 5, 980u));
+    const UndoRedoService::NodeId baseId = history.GetCurrentNodeId();
+    auto scriptDocument = GameEngine::Editor::ScriptHistoryDocument::Open("history-bytes-merge.cs", "init");
+    scriptDocument->SetText("init_one");
+    history.CommitAlreadyApplied(
+        std::make_unique<GameEngine::Editor::ScriptTextEditCommand>(scriptDocument, "init", "init_one"));
+    scriptDocument->SetText("init_one_two_three");
+    history.CommitAlreadyApplied(
+        std::make_unique<GameEngine::Editor::ScriptTextEditCommand>(scriptDocument, "init_one", "init_one_two_three"));
+    history.CommitPendingEdit();
+    const UndoRedoService::NodeId scriptId = history.GetCurrentNodeId();
+    ASSERT_EQ(history.GetUndoCount(), 1u);
+    EXPECT_EQ(history.GetUndoEntryIdAt(0), scriptId);
+    EXPECT_FALSE(IsInHistory(history, baseId));
+}
+
+TEST(UndoHistory, ZeroByteBudgetDisablesByteEviction)
+{
+    constexpr std::size_t kStepBytes = 1024u * 1024u;
+    UndoRedoService history({1024u, 0u});
+
+    int value = 0;
+    std::vector<UndoRedoService::NodeId> stepIds;
+    for (int step = 1; step <= 5; ++step)
+    {
+        history.Execute(std::make_unique<SizedValueCommand>(&value, step - 1, step, kStepBytes));
+        stepIds.push_back(history.GetCurrentNodeId());
+    }
+
+    ASSERT_EQ(history.GetUndoCount(), 5u);
+    EXPECT_EQ(history.GetUndoEntryIdAt(0), stepIds[0]);
+    EXPECT_EQ(history.GetUndoEntryIdAt(4), stepIds[4]);
 }
