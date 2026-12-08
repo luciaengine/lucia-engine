@@ -79,11 +79,11 @@ function colorValue(field: FieldInfo, rgb: [number, number, number]): unknown {
  * plane moves its frustum the same distance, so the view is the same.
  */
 function centeredFrustumMatrix(camera: ThreeCamera): Float64Array {
-    const m = camera.matrixWorld.elements;
+    const world = camera.matrixWorld.elements;
     const x = (camera.left! + camera.right!) / (2 * camera.zoom);
     const y = (camera.top! + camera.bottom!) / (2 * camera.zoom);
-    const out = Float64Array.from(Array.from(m));
-    for (let row = 0; row < 3; ++row) out[12 + row] = m[12 + row] + m[row] * x + m[4 + row] * y;
+    const out = Float64Array.from(Array.from(world));
+    for (let row = 0; row < 3; ++row) out[12 + row] = world[12 + row] + world[row] * x + world[4 + row] * y;
     return out;
 }
 
