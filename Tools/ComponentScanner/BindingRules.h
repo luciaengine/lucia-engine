@@ -54,7 +54,7 @@ namespace GameEngine::ComponentScanner
 // capacity, a negative capacity and a null count slot are refused; a capacity of 0 asks the count.
 //
 // An event crosses as two table entries after the functions, in the description's order:
-//   Subscribe<Name>(std::uint32_t scope, const ScriptCallback<Payload>* callback, std::uint64_t* outSubscription)
+//   Subscribe<Name>(ECS::EntityId scope, const ScriptCallback<Payload>* callback, std::uint64_t* outSubscription)
 //   Unsubscribe<Name>(std::uint64_t subscription)
 // The scope is an entity; an invalid one is refused with GE_Result_InvalidArg. The callback's
 // Invoke runs on the event's delivery thread, and its Ended once, when the subscription ends.

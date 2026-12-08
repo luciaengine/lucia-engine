@@ -1173,6 +1173,32 @@ TEST(SceneIO, SaveThenLoad_NavigationAgentSurfaceIsAnEntityReference)
     EXPECT_FLOAT_EQ(loaded->Speed, 5.0f);
 }
 
+// The committed scene loads and saves to the same bytes in a 32-bit and a 64-bit entity handle build:
+// scene references are tags, and a generated `e_<n>` tag is kept as text.
+TEST(SceneIO, LoadThenSave_SceneBytesAreTheSameInEveryEntityHandleWidth)
+{
+    const std::filesystem::path golden =
+        std::filesystem::path(GE_REPO_SOURCE_DIR) / "Engine/Tests/Fixtures/EntityHandleWidth.scene";
+    std::string expected;
+    ASSERT_TRUE(ReadFile(golden, expected)) << golden;
+
+    ECS::World world;
+    ASSERT_TRUE(Scene::ReadSceneInto(world, golden, Scene::SceneReadOptions{}));
+    const ECS::EntityHandle ground = FindByTag(world, "ground");
+    const ECS::EntityHandle unit = FindByTag(world, "unit");
+    ASSERT_TRUE(ground.IsValid());
+    ASSERT_TRUE(unit.IsValid());
+    const auto* agent = world.GetComponent<Components::NavigationAgent>(unit);
+    ASSERT_NE(agent, nullptr);
+    EXPECT_EQ(agent->Surface, ground);
+
+    const auto savedPath = MakeTempPath("EntityHandleWidth.scene");
+    ASSERT_TRUE(Scene::WriteSceneFile(world, savedPath, Scene::SceneWriteOptions{}));
+    std::string saved;
+    ASSERT_TRUE(ReadFile(savedPath, saved));
+    EXPECT_EQ(saved, expected);
+}
+
 namespace
 {
 // A Transform stores a float basis: a save decomposes it and a load composes it again. A float

@@ -319,7 +319,7 @@ void EmitThunk(std::string& out, const ApiModule& module, const ApiFunction& fun
 
 std::string SubscribeParameters(const ApiEvent& event, const BindingRules::Index& index, bool names)
 {
-    return "std::uint32_t" + std::string(names ? " scope" : "") + ", " + BindingRules::NativeCallbackType(event, index) +
+    return "::GameEngine::ECS::EntityId" + std::string(names ? " scope" : "") + ", " + BindingRules::NativeCallbackType(event, index) +
            (names ? " callback" : "") + ", std::uint64_t*" + (names ? " outResult" : "");
 }
 

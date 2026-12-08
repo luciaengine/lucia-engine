@@ -117,7 +117,7 @@ std::string PointerType(const ApiFunction& function, const Index& index)
     return text + "int>";
 }
 
-constexpr std::string_view kSubscribePointer = "delegate* unmanaged[Cdecl]<uint, ScriptCallbackData*, ulong*, int>";
+constexpr std::string_view kSubscribePointer = "delegate* unmanaged[Cdecl]<EntityId, ScriptCallbackData*, ulong*, int>";
 constexpr std::string_view kUnsubscribePointer = "delegate* unmanaged[Cdecl]<ulong, int>";
 
 // The parameters a C# method declares: every parameter of the function, less the first one of an

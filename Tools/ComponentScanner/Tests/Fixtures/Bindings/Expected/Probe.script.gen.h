@@ -18,18 +18,18 @@ struct GE_Probe_Table_v1
     GE_Result(GE_CDECL* Echo)(const char*, std::int32_t, char*, std::int32_t, std::int32_t*);
     GE_Result(GE_CDECL* GetLastOptions)(GameEngine::Probe::SoundOptions*);
     GE_Result(GE_CDECL* GetPose)(GameEngine::Mathematics::Matrix4x4*);
-    GE_Result(GE_CDECL* GetSpeed)(std::uint32_t, float*);
+    GE_Result(GE_CDECL* GetSpeed)(::GameEngine::ECS::EntityId, float*);
     GE_Result(GE_CDECL* ListHits)(const GameEngine::Mathematics::Vector3*, GameEngine::Probe::Hit*, std::int32_t, std::int32_t*);
     GE_Result(GE_CDECL* Play)(std::uint64_t, const GameEngine::Probe::SoundOptions*, float, GameEngine::Probe::Loudness, std::uint32_t, std::uint8_t*);
-    GE_Result(GE_CDECL* Push)(std::uint32_t, const GameEngine::Mathematics::Vector3*);
+    GE_Result(GE_CDECL* Push)(::GameEngine::ECS::EntityId, const GameEngine::Mathematics::Vector3*);
     GE_Result(GE_CDECL* SetFlag)(std::uint8_t, std::int8_t, double);
-    GE_Result(GE_CDECL* SetSpeed)(std::uint32_t, float);
+    GE_Result(GE_CDECL* SetSpeed)(::GameEngine::ECS::EntityId, float);
     GE_Result(GE_CDECL* SwapLayers)(std::uint32_t, std::uint32_t*);
     GE_Result(GE_CDECL* SwapTint)(const GameEngine::ColorLinear*, GameEngine::ColorLinear*);
     GE_Result(GE_CDECL* Throw)();
     GE_Result(GE_CDECL* TryCast)(const GameEngine::Mathematics::Vector3*, const GameEngine::Mathematics::Vector3*, GameEngine::Probe::Hit*, float, std::uint8_t*);
-    GE_Result(GE_CDECL* TryNearest)(const GameEngine::Mathematics::WorldPosition*, std::uint32_t*, std::uint8_t*);
-    GE_Result(GE_CDECL* SubscribeTouched)(std::uint32_t, const GameEngine::ScriptCallback<GameEngine::Probe::Touch>*, std::uint64_t*);
+    GE_Result(GE_CDECL* TryNearest)(const GameEngine::Mathematics::WorldPosition*, ::GameEngine::ECS::EntityId*, std::uint8_t*);
+    GE_Result(GE_CDECL* SubscribeTouched)(::GameEngine::ECS::EntityId, const GameEngine::ScriptCallback<GameEngine::Probe::Touch>*, std::uint64_t*);
     GE_Result(GE_CDECL* UnsubscribeTouched)(std::uint64_t);
 };
 

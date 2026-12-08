@@ -121,18 +121,18 @@ namespace GameEngine.Scripting
         private static readonly delegate* unmanaged[Cdecl]<byte*, int, byte*, int, int*, int> s_Echo = (delegate* unmanaged[Cdecl]<byte*, int, byte*, int, int*, int>)s_Table[1];
         private static readonly delegate* unmanaged[Cdecl]<SoundOptions*, int> s_GetLastOptions = (delegate* unmanaged[Cdecl]<SoundOptions*, int>)s_Table[2];
         private static readonly delegate* unmanaged[Cdecl]<Matrix4x4*, int> s_GetPose = (delegate* unmanaged[Cdecl]<Matrix4x4*, int>)s_Table[3];
-        private static readonly delegate* unmanaged[Cdecl]<uint, float*, int> s_GetSpeed = (delegate* unmanaged[Cdecl]<uint, float*, int>)s_Table[4];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, float*, int> s_GetSpeed = (delegate* unmanaged[Cdecl]<EntityId, float*, int>)s_Table[4];
         private static readonly delegate* unmanaged[Cdecl]<Vector3*, Hit*, int, int*, int> s_ListHits = (delegate* unmanaged[Cdecl]<Vector3*, Hit*, int, int*, int>)s_Table[5];
         private static readonly delegate* unmanaged[Cdecl]<ulong, SoundOptions*, float, Loudness, uint, byte*, int> s_Play = (delegate* unmanaged[Cdecl]<ulong, SoundOptions*, float, Loudness, uint, byte*, int>)s_Table[6];
-        private static readonly delegate* unmanaged[Cdecl]<uint, Vector3*, int> s_Push = (delegate* unmanaged[Cdecl]<uint, Vector3*, int>)s_Table[7];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, Vector3*, int> s_Push = (delegate* unmanaged[Cdecl]<EntityId, Vector3*, int>)s_Table[7];
         private static readonly delegate* unmanaged[Cdecl]<byte, sbyte, double, int> s_SetFlag = (delegate* unmanaged[Cdecl]<byte, sbyte, double, int>)s_Table[8];
-        private static readonly delegate* unmanaged[Cdecl]<uint, float, int> s_SetSpeed = (delegate* unmanaged[Cdecl]<uint, float, int>)s_Table[9];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, float, int> s_SetSpeed = (delegate* unmanaged[Cdecl]<EntityId, float, int>)s_Table[9];
         private static readonly delegate* unmanaged[Cdecl]<uint, uint*, int> s_SwapLayers = (delegate* unmanaged[Cdecl]<uint, uint*, int>)s_Table[10];
         private static readonly delegate* unmanaged[Cdecl]<ColorLinear*, ColorLinear*, int> s_SwapTint = (delegate* unmanaged[Cdecl]<ColorLinear*, ColorLinear*, int>)s_Table[11];
         private static readonly delegate* unmanaged[Cdecl]<int> s_Throw = (delegate* unmanaged[Cdecl]<int>)s_Table[12];
         private static readonly delegate* unmanaged[Cdecl]<Vector3*, Vector3*, Hit*, float, byte*, int> s_TryCast = (delegate* unmanaged[Cdecl]<Vector3*, Vector3*, Hit*, float, byte*, int>)s_Table[13];
-        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, uint*, byte*, int> s_TryNearest = (delegate* unmanaged[Cdecl]<WorldPosition*, uint*, byte*, int>)s_Table[14];
-        private static readonly delegate* unmanaged[Cdecl]<uint, ScriptCallbackData*, ulong*, int> s_SubscribeTouched = (delegate* unmanaged[Cdecl]<uint, ScriptCallbackData*, ulong*, int>)s_Table[15];
+        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, EntityId*, byte*, int> s_TryNearest = (delegate* unmanaged[Cdecl]<WorldPosition*, EntityId*, byte*, int>)s_Table[14];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, ScriptCallbackData*, ulong*, int> s_SubscribeTouched = (delegate* unmanaged[Cdecl]<EntityId, ScriptCallbackData*, ulong*, int>)s_Table[15];
         private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeTouched = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[16];
 
         /// <summary>
@@ -304,7 +304,7 @@ namespace GameEngine.Scripting
         /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
         public static bool TryNearest(WorldPosition point, out Entity outEntity)
         {
-            uint outEntityValue = 0xFFFFFFFFu;
+            EntityId outEntityValue = EntityId.MaxValue;
             byte result = default;
             int code = s_TryNearest(&point, &outEntityValue, &result);
             if (code != 0 && code != BindingErrors.NotInitialized)

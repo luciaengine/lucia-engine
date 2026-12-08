@@ -173,7 +173,7 @@ GE_Result GE_CDECL GetPoseThunk(GameEngine::Mathematics::Matrix4x4* outResult)
     }
 }
 
-GE_Result GE_CDECL GetSpeedThunk(std::uint32_t entity, float* outResult)
+GE_Result GE_CDECL GetSpeedThunk(::GameEngine::ECS::EntityId entity, float* outResult)
 {
     constexpr const char* kFunction = "Probe.GetSpeed";
     if (outResult == nullptr)
@@ -189,7 +189,7 @@ GE_Result GE_CDECL GetSpeedThunk(std::uint32_t entity, float* outResult)
         ProbeSystem* scriptContext = ::GameEngine::ScriptingAbi::ScriptContext<ProbeSystem>(scriptEngine);
         if (scriptContext == nullptr)
             return ::GameEngine::ScriptingAbi::ContextMissing();
-        *outResult = ::GameEngine::Probe::Script::GetSpeed(*scriptContext, ::GameEngine::ECS::EntityHandle(entity));
+        *outResult = ::GameEngine::Probe::Script::GetSpeed(*scriptContext, ::GameEngine::ECS::EntityHandle::FromBits(entity));
         return GE_Result_Ok;
     }
     catch (const std::exception& error)
@@ -270,7 +270,7 @@ GE_Result GE_CDECL PlayThunk(std::uint64_t sound, const GameEngine::Probe::Sound
     }
 }
 
-GE_Result GE_CDECL PushThunk(std::uint32_t entity, const GameEngine::Mathematics::Vector3* force)
+GE_Result GE_CDECL PushThunk(::GameEngine::ECS::EntityId entity, const GameEngine::Mathematics::Vector3* force)
 {
     constexpr const char* kFunction = "Probe.Push";
     if (force == nullptr)
@@ -285,7 +285,7 @@ GE_Result GE_CDECL PushThunk(std::uint32_t entity, const GameEngine::Mathematics
         ProbeSystem* scriptContext = ::GameEngine::ScriptingAbi::ScriptContext<ProbeSystem>(scriptEngine);
         if (scriptContext == nullptr)
             return ::GameEngine::ScriptingAbi::ContextMissing();
-        ::GameEngine::Probe::Script::Push(*scriptContext, ::GameEngine::ECS::EntityHandle(entity), *force);
+        ::GameEngine::Probe::Script::Push(*scriptContext, ::GameEngine::ECS::EntityHandle::FromBits(entity), *force);
         return GE_Result_Ok;
     }
     catch (const std::exception& error)
@@ -324,7 +324,7 @@ GE_Result GE_CDECL SetFlagThunk(std::uint8_t on, std::int8_t level, double weigh
     }
 }
 
-GE_Result GE_CDECL SetSpeedThunk(std::uint32_t entity, float speed)
+GE_Result GE_CDECL SetSpeedThunk(::GameEngine::ECS::EntityId entity, float speed)
 {
     constexpr const char* kFunction = "Probe.SetSpeed";
     try
@@ -337,7 +337,7 @@ GE_Result GE_CDECL SetSpeedThunk(std::uint32_t entity, float speed)
         ProbeSystem* scriptContext = ::GameEngine::ScriptingAbi::ScriptContext<ProbeSystem>(scriptEngine);
         if (scriptContext == nullptr)
             return ::GameEngine::ScriptingAbi::ContextMissing();
-        ::GameEngine::Probe::Script::SetSpeed(*scriptContext, ::GameEngine::ECS::EntityHandle(entity), speed);
+        ::GameEngine::Probe::Script::SetSpeed(*scriptContext, ::GameEngine::ECS::EntityHandle::FromBits(entity), speed);
         return GE_Result_Ok;
     }
     catch (const std::exception& error)
@@ -469,7 +469,7 @@ GE_Result GE_CDECL TryCastThunk(const GameEngine::Mathematics::Vector3* origin, 
     }
 }
 
-GE_Result GE_CDECL TryNearestThunk(const GameEngine::Mathematics::WorldPosition* point, std::uint32_t* outEntity, std::uint8_t* outResult)
+GE_Result GE_CDECL TryNearestThunk(const GameEngine::Mathematics::WorldPosition* point, ::GameEngine::ECS::EntityId* outEntity, std::uint8_t* outResult)
 {
     constexpr const char* kFunction = "Probe.TryNearest";
     if (point == nullptr)
@@ -492,7 +492,7 @@ GE_Result GE_CDECL TryNearestThunk(const GameEngine::Mathematics::WorldPosition*
             return ::GameEngine::ScriptingAbi::ContextMissing();
         GameEngine::ECS::EntityHandle outEntityValue{};
         *outResult = ::GameEngine::Probe::Script::TryNearest(*scriptContext, *point, outEntityValue) ? 1u : 0u;
-        *outEntity = outEntityValue.id;
+        *outEntity = outEntityValue.Bits();
         return GE_Result_Ok;
     }
     catch (const std::exception& error)
@@ -505,7 +505,7 @@ GE_Result GE_CDECL TryNearestThunk(const GameEngine::Mathematics::WorldPosition*
     }
 }
 
-GE_Result GE_CDECL SubscribeTouchedThunk(std::uint32_t scope, const GameEngine::ScriptCallback<GameEngine::Probe::Touch>* callback, std::uint64_t* outResult)
+GE_Result GE_CDECL SubscribeTouchedThunk(::GameEngine::ECS::EntityId scope, const GameEngine::ScriptCallback<GameEngine::Probe::Touch>* callback, std::uint64_t* outResult)
 {
     constexpr const char* kFunction = "Probe.SubscribeTouched";
     if (callback == nullptr || callback->Invoke == nullptr)
@@ -513,7 +513,7 @@ GE_Result GE_CDECL SubscribeTouchedThunk(std::uint32_t scope, const GameEngine::
     if (outResult == nullptr)
         return ::GameEngine::ScriptingAbi::RefuseNull(kFunction, "outResult");
     *outResult = 0;
-    if (!::GameEngine::ECS::EntityHandle(scope).IsValid())
+    if (!::GameEngine::ECS::EntityHandle::FromBits(scope).IsValid())
         return ::GameEngine::ScriptingAbi::RefuseNoEntity(kFunction, "scope");
     try
     {
@@ -522,7 +522,7 @@ GE_Result GE_CDECL SubscribeTouchedThunk(std::uint32_t scope, const GameEngine::
             return ::GameEngine::ScriptingAbi::EngineNotRunning();
         if (!::GameEngine::ScriptingAbi::OnEngineMainThreadFor(scriptEngine))
             return ::GameEngine::ScriptingAbi::RefuseThread(kFunction, ::GameEngine::ScriptingAbi::ThreadRule::Main);
-        *outResult = ::GameEngine::Probe::Script::SubscribeTouched(::GameEngine::ECS::EntityHandle(scope), *callback);
+        *outResult = ::GameEngine::Probe::Script::SubscribeTouched(::GameEngine::ECS::EntityHandle::FromBits(scope), *callback);
         return GE_Result_Ok;
     }
     catch (const std::exception& error)
@@ -613,7 +613,7 @@ EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_get_pose(GameEngine::Mathematics::Matrix
 {
     return GameEngine::Probe::Script::GetPoseThunk(outResult);
 }
-EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_get_speed(std::uint32_t entity, float* outResult)
+EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_get_speed(::GameEngine::ECS::EntityId entity, float* outResult)
 {
     return GameEngine::Probe::Script::GetSpeedThunk(entity, outResult);
 }
@@ -625,7 +625,7 @@ EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_play(std::uint64_t sound, const GameEngi
 {
     return GameEngine::Probe::Script::PlayThunk(sound, options, gain, loudness, layers, outResult);
 }
-EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_push(std::uint32_t entity, const GameEngine::Mathematics::Vector3* force)
+EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_push(::GameEngine::ECS::EntityId entity, const GameEngine::Mathematics::Vector3* force)
 {
     return GameEngine::Probe::Script::PushThunk(entity, force);
 }
@@ -633,7 +633,7 @@ EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_set_flag(std::uint8_t on, std::int8_t le
 {
     return GameEngine::Probe::Script::SetFlagThunk(on, level, weight);
 }
-EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_set_speed(std::uint32_t entity, float speed)
+EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_set_speed(::GameEngine::ECS::EntityId entity, float speed)
 {
     return GameEngine::Probe::Script::SetSpeedThunk(entity, speed);
 }
@@ -653,11 +653,11 @@ EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_try_cast(const GameEngine::Mathematics::
 {
     return GameEngine::Probe::Script::TryCastThunk(origin, direction, outHit, maxDistance, outResult);
 }
-EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_try_nearest(const GameEngine::Mathematics::WorldPosition* point, std::uint32_t* outEntity, std::uint8_t* outResult)
+EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_try_nearest(const GameEngine::Mathematics::WorldPosition* point, ::GameEngine::ECS::EntityId* outEntity, std::uint8_t* outResult)
 {
     return GameEngine::Probe::Script::TryNearestThunk(point, outEntity, outResult);
 }
-EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_subscribe_touched(std::uint32_t scope, const GameEngine::ScriptCallback<GameEngine::Probe::Touch>* callback, std::uint64_t* outResult)
+EMSCRIPTEN_KEEPALIVE GE_Result ge_probe_subscribe_touched(::GameEngine::ECS::EntityId scope, const GameEngine::ScriptCallback<GameEngine::Probe::Touch>* callback, std::uint64_t* outResult)
 {
     return GameEngine::Probe::Script::SubscribeTouchedThunk(scope, callback, outResult);
 }

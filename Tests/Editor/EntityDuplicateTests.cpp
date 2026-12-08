@@ -500,7 +500,7 @@ TEST_F(EntityDuplicateTests, ParentedSubtreeCloneParentLinksSurviveUndoRedo)
     {
         const auto* p = world->GetComponent<Parent>(cloneChild);
         ASSERT_NE(p, nullptr);
-        EXPECT_EQ(p->Entity.id, dup.CloneRoot.Bits());
+        EXPECT_EQ(p->Entity.Bits(), dup.CloneRoot.Bits());
     }
 
     UndoRedoService svc;
@@ -515,8 +515,8 @@ TEST_F(EntityDuplicateTests, ParentedSubtreeCloneParentLinksSurviveUndoRedo)
     ASSERT_TRUE(world->IsValid(dup.CloneRoot));
     const auto* p = world->GetComponent<Parent>(cloneChild);
     ASSERT_NE(p, nullptr);
-    EXPECT_EQ(p->Entity.id, dup.CloneRoot.Bits());
-    EXPECT_NE(p->Entity.id, dup.OriginalRoot.Bits());
+    EXPECT_EQ(p->Entity.Bits(), dup.CloneRoot.Bits());
+    EXPECT_NE(p->Entity.Bits(), dup.OriginalRoot.Bits());
 }
 
 namespace

@@ -139,7 +139,9 @@ SceneReflectionProbeEnvironmentDesc BuildProbeDesc(ECS::World& world, ECS::Entit
     desc.MaxDistance = std::max(0.0f, probe.MaxDistance);
     desc.CapturedLayers = probe.CapturedLayers;
     desc.WorldId = world.GetWorldId();
-    desc.SourceKey = Hashing::HashCombine(world.GetWorldId(), entity.Bits());
+    // The low word is the low 32 bits of the handle: the packed id in a 32-bit build, the index in a
+    // 64-bit build. The debug server reads the entity back from it.
+    desc.SourceKey = (static_cast<uint64_t>(world.GetWorldId()) << 32u) ^ static_cast<uint32_t>(entity.Bits());
     if (desc.SourceKey == 0)
         desc.SourceKey = 1;
     desc.Intensity = std::max(0.0f, probe.Intensity);
