@@ -25,7 +25,10 @@ public:
     void Shutdown();
     void Update(float dt);
 
-    void SetListener(AudioWorldId world, std::uint32_t listenerIndex, const ListenerState& state);
+    /// Hands listener `listenerIndex` to the mixer at `offsetFromOrigin`, its offset from the audio origin.
+    void SetListener(std::uint32_t listenerIndex,
+                     const Mathematics::Vector3& offsetFromOrigin,
+                     const ListenerState& state);
 
     // Engine world is LH +Z. miniaudio defaults to RH; flip the derived right
     // axis so world +X pans to the right ear. Call after engine/sound init.

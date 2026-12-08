@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Mathematics/Vector3.h"
+#include "Mathematics/WorldPosition.h"
 #include "Types/FlatMap.h"
 #include "Types/Types.h"
 
@@ -21,7 +21,7 @@ public:
         uint32 Subject = 0;
         uint32 Owner = 0;
         uint16 Kind = 0;
-        Mathematics::Vector3 Position;
+        Mathematics::WorldPosition Position;
         float32 Strength = 0.0f;
         float32 Value0 = 0.0f;
         float32 Value1 = 0.0f;
@@ -48,7 +48,7 @@ public:
     void Observe(const Sighting& sighting, uint32 tick);
     /// Removes the records with LastSeen before `tick` whose position is within `radius` of
     /// `center`: the sensor sees the place and the subject is not there. Call it after Observe.
-    void ClearSeenArea(const Mathematics::Vector3& center, float32 radius, uint32 tick);
+    void ClearSeenArea(const Mathematics::WorldPosition& center, float32 radius, uint32 tick);
     /// Replaces all records with `records`, in their order, and keeps their FirstSeen and LastSeen.
     /// For a load: a scene load calls it with the records a save wrote. A second record of a subject
     /// is ignored. Restore does not apply Capacity: pass at most Capacity records.
@@ -65,7 +65,7 @@ public:
     std::span<const uint32> GetSubjects() const { return m_Subjects; }
     std::span<const uint32> GetOwners() const { return m_Owners; }
     std::span<const uint16> GetKinds() const { return m_Kinds; }
-    std::span<const Mathematics::Vector3> GetPositions() const { return m_Positions; }
+    std::span<const Mathematics::WorldPosition> GetPositions() const { return m_Positions; }
     std::span<const float32> GetStrengths() const { return m_Strengths; }
     std::span<const float32> GetValues0() const { return m_Values0; }
     std::span<const float32> GetValues1() const { return m_Values1; }
@@ -85,7 +85,7 @@ private:
     std::vector<uint32> m_Subjects;
     std::vector<uint32> m_Owners;
     std::vector<uint16> m_Kinds;
-    std::vector<Mathematics::Vector3> m_Positions;
+    std::vector<Mathematics::WorldPosition> m_Positions;
     std::vector<float32> m_Strengths;
     std::vector<float32> m_Values0;
     std::vector<float32> m_Values1;

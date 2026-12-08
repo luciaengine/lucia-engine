@@ -15025,3 +15025,35 @@ TEST(SceneIO, PreparedScene_MissingSourceRefusesBeforeClearingTheDestination)
     EXPECT_TRUE(world.IsValid(existing));
     EXPECT_EQ(world.GetEntityCount(), 1u);
 }
+
+// 300 km + 17/1024 m has no 32-bit value: the read keeps the double.
+TEST(SceneValueWorldPosition, ReadsATupleOfThreeNumbersInDouble)
+{
+    Scene::SceneValue tuple;
+    std::string error;
+    ASSERT_TRUE(Scene::ParseValue("(300000.0166015625, 2, -1.5)", tuple, &error)) << error;
+    Mathematics::WorldPosition read;
+    ASSERT_TRUE(Scene::ReadWorldPosition(tuple, read));
+    EXPECT_EQ(read, (Mathematics::WorldPosition{300000.0 + 17.0 / 1024.0, 2.0, -1.5}));
+}
+
+TEST(SceneValueWorldPosition, RefusesAnotherShapeOrANonFiniteAxisAndLeavesTheOutput)
+{
+    const Mathematics::WorldPosition kUntouched{7.0, 8.0, 9.0};
+    for (const char* text : {"(1, 2)", "(1, 2, 3, 4)", "[1, 2, 3]", "(1, \"a\", 3)", "4"})
+    {
+        Scene::SceneValue value;
+        ASSERT_TRUE(Scene::ParseValue(text, value)) << text;
+        Mathematics::WorldPosition read = kUntouched;
+        EXPECT_FALSE(Scene::ReadWorldPosition(value, read)) << text;
+        EXPECT_EQ(read, kUntouched) << text;
+    }
+
+    Scene::SceneValue infinite;
+    ASSERT_TRUE(Scene::ParseValue("(1, 2, 3)", infinite));
+    infinite.Items[1].Kind = Scene::SceneValueKind::Float;
+    infinite.Items[1].FloatValue = std::numeric_limits<double>::infinity();
+    Mathematics::WorldPosition read = kUntouched;
+    EXPECT_FALSE(Scene::ReadWorldPosition(infinite, read));
+    EXPECT_EQ(read, kUntouched);
+}

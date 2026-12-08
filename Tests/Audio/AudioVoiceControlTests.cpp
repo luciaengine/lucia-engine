@@ -182,7 +182,7 @@ TEST_F(AudioVoiceControlTest, NonFiniteValuesAreRefusedAndTheMixStaysFinite)
 TEST_F(AudioVoiceControlTest, SetPanLeavesSpatializedVoiceUntouched)
 {
     const Audio::AudioEmitterHandle voice =
-        m_Audio->Play3D(m_Clip, 0, GameEngine::Mathematics::Vector3{1.0f, 0.0f, 0.0f},
+        m_Audio->Play3D(m_Clip, 0, GameEngine::Mathematics::WorldPosition{1.0, 0.0, 0.0},
                         GameEngine::Mathematics::Vector3{}, LoopingOptions());
     ASSERT_TRUE(m_Audio->IsPlaying(voice));
 

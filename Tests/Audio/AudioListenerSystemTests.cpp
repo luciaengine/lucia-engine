@@ -34,12 +34,12 @@ WorldTransform WorldFromLocal(const Transform& local)
 TEST(AudioListener, DefaultForwardIsPlusZ)
 {
     const ListenerState s{};
-    EXPECT_FLOAT_EQ(s.forward[0], 0.0f);
-    EXPECT_FLOAT_EQ(s.forward[1], 0.0f);
-    EXPECT_FLOAT_EQ(s.forward[2], 1.0f);
-    EXPECT_FLOAT_EQ(s.up[0], 0.0f);
-    EXPECT_FLOAT_EQ(s.up[1], 1.0f);
-    EXPECT_FLOAT_EQ(s.up[2], 0.0f);
+    EXPECT_FLOAT_EQ(s.Forward.x, 0.0f);
+    EXPECT_FLOAT_EQ(s.Forward.y, 0.0f);
+    EXPECT_FLOAT_EQ(s.Forward.z, 1.0f);
+    EXPECT_FLOAT_EQ(s.Up.x, 0.0f);
+    EXPECT_FLOAT_EQ(s.Up.y, 1.0f);
+    EXPECT_FLOAT_EQ(s.Up.z, 0.0f);
 }
 
 TEST(AudioListener, IdentityWorldTransformLooksAlongPlusZ)
@@ -48,15 +48,15 @@ TEST(AudioListener, IdentityWorldTransformLooksAlongPlusZ)
     ListenerState s{};
     FillListenerStateFromWorldTransform(wt, s);
 
-    EXPECT_NEAR(s.position[0], 0.0f, 1e-6f);
-    EXPECT_NEAR(s.position[1], 0.0f, 1e-6f);
-    EXPECT_NEAR(s.position[2], 0.0f, 1e-6f);
-    EXPECT_NEAR(s.forward[0], 0.0f, 1e-5f);
-    EXPECT_NEAR(s.forward[1], 0.0f, 1e-5f);
-    EXPECT_NEAR(s.forward[2], 1.0f, 1e-5f);
-    EXPECT_NEAR(s.up[0], 0.0f, 1e-5f);
-    EXPECT_NEAR(s.up[1], 1.0f, 1e-5f);
-    EXPECT_NEAR(s.up[2], 0.0f, 1e-5f);
+    EXPECT_NEAR(s.Position.X, 0.0f, 1e-6f);
+    EXPECT_NEAR(s.Position.Y, 0.0f, 1e-6f);
+    EXPECT_NEAR(s.Position.Z, 0.0f, 1e-6f);
+    EXPECT_NEAR(s.Forward.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(s.Forward.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(s.Forward.z, 1.0f, 1e-5f);
+    EXPECT_NEAR(s.Up.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(s.Up.y, 1.0f, 1e-5f);
+    EXPECT_NEAR(s.Up.z, 0.0f, 1e-5f);
 }
 
 TEST(AudioListener, TranslatedIdentityKeepsPlusZAndCopiesPosition)
@@ -67,12 +67,12 @@ TEST(AudioListener, TranslatedIdentityKeepsPlusZAndCopiesPosition)
     ListenerState s{};
     FillListenerStateFromWorldTransform(wt, s);
 
-    EXPECT_NEAR(s.position[0], 3.0f, 1e-6f);
-    EXPECT_NEAR(s.position[1], 4.0f, 1e-6f);
-    EXPECT_NEAR(s.position[2], 5.0f, 1e-6f);
-    EXPECT_NEAR(s.forward[0], 0.0f, 1e-5f);
-    EXPECT_NEAR(s.forward[1], 0.0f, 1e-5f);
-    EXPECT_NEAR(s.forward[2], 1.0f, 1e-5f);
+    EXPECT_NEAR(s.Position.X, 3.0f, 1e-6f);
+    EXPECT_NEAR(s.Position.Y, 4.0f, 1e-6f);
+    EXPECT_NEAR(s.Position.Z, 5.0f, 1e-6f);
+    EXPECT_NEAR(s.Forward.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(s.Forward.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(s.Forward.z, 1.0f, 1e-5f);
 }
 
 // Same pin as TransformMathTests.FromTRS_YawPositiveSendsZTowardX: +Y yaw
@@ -88,15 +88,15 @@ TEST(AudioListener, YawPositiveSendsForwardTowardPlusX)
     ListenerState s{};
     FillListenerStateFromWorldTransform(wt, s);
 
-    EXPECT_NEAR(s.position[0], 1.0f, 1e-4f);
-    EXPECT_NEAR(s.position[1], 2.0f, 1e-4f);
-    EXPECT_NEAR(s.position[2], 3.0f, 1e-4f);
-    EXPECT_NEAR(s.forward[0], 1.0f, 1e-4f);
-    EXPECT_NEAR(s.forward[1], 0.0f, 1e-4f);
-    EXPECT_NEAR(s.forward[2], 0.0f, 1e-4f);
-    EXPECT_NEAR(s.up[0], 0.0f, 1e-4f);
-    EXPECT_NEAR(s.up[1], 1.0f, 1e-4f);
-    EXPECT_NEAR(s.up[2], 0.0f, 1e-4f);
+    EXPECT_NEAR(s.Position.X, 1.0f, 1e-4f);
+    EXPECT_NEAR(s.Position.Y, 2.0f, 1e-4f);
+    EXPECT_NEAR(s.Position.Z, 3.0f, 1e-4f);
+    EXPECT_NEAR(s.Forward.x, 1.0f, 1e-4f);
+    EXPECT_NEAR(s.Forward.y, 0.0f, 1e-4f);
+    EXPECT_NEAR(s.Forward.z, 0.0f, 1e-4f);
+    EXPECT_NEAR(s.Up.x, 0.0f, 1e-4f);
+    EXPECT_NEAR(s.Up.y, 1.0f, 1e-4f);
+    EXPECT_NEAR(s.Up.z, 0.0f, 1e-4f);
 }
 
 // miniaudio look-at: axisX = cross(look, up), then negate if left-handed.

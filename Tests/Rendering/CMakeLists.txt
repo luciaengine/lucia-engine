@@ -95,6 +95,7 @@ if(TARGET StageTestAssets)
     add_dependencies(AnimationSystemTests StageTestAssets)
 endif()
 
+target_include_directories(TimelinePlaybackTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests)  # Audio/AudioOutputProbe.h
 target_link_libraries(TimelinePlaybackTests
     PRIVATE
     Engine

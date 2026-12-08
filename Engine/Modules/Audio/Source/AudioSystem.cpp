@@ -228,8 +228,8 @@ struct AudioSystem::Impl
         PlayOptions opts{};
         bool is3D = false;
         AudioWorldId world = 0;
-        Mathematics::Vector3 pos{};
-        Mathematics::Vector3 vel{};
+        Mathematics::WorldPosition position;
+        Mathematics::Vector3 velocity;
 
         SourceType sourceType = SourceType::None;
 
@@ -260,6 +260,22 @@ struct AudioSystem::Impl
 
     // Matches the MA_SOUND_FLAG_NO_SPATIALIZATION choice made when the sound starts.
     static bool IsSpatialized(const VoiceSlot& v) { return v.is3D || v.opts.spatialized; }
+
+    // Hands a voice's place to the mixer: its offset from the audio origin, subtracted in 64-bit
+    // and rounded once. The voice's sound must be initialized.
+    void HandVoicePosition(VoiceSlot& voice)
+    {
+        const Mathematics::Vector3 offset = voice.position - audioOrigin;
+        ma_sound_set_position(&voice.sound, offset.x, offset.y, offset.z);
+    }
+
+    // The listener whose position is the audio origin. The mixer hears every sound from it.
+    static constexpr std::uint32_t kAudioOriginListener = 0;
+    // The mixer's space is the world moved by this point, so the values it gets stay small near
+    // the listener. Equal to the position of listener kAudioOriginListener.
+    Mathematics::WorldPosition audioOrigin;
+    // The last state of each listener, so that each can be handed again when the origin moves.
+    std::vector<ListenerState> listeners;
 
     // Asset hot-reload integration (queue-only callback)
     std::mutex assetEventMutex;
@@ -312,6 +328,8 @@ bool AudioSystem::Initialize(const AudioSystemConfig& config)
         m_Impl->clips.reserve(256);
         m_Impl->voices.reserve(config.maxVoices);
         m_Impl->freeVoices.reserve(config.maxVoices);
+        m_Impl->audioOrigin = Mathematics::WorldPosition{};
+        m_Impl->listeners.assign(ma_engine_get_listener_count(m_Backend->GetEngine()), ListenerState{});
     }
 
     // Install asset event callback (queue-only; may be called from non-main threads).
@@ -396,6 +414,7 @@ void AudioSystem::Shutdown()
         m_Impl->freeClips.clear();
         m_Impl->voices.clear();
         m_Impl->freeVoices.clear();
+        m_Impl->listeners.clear();
     }
 
     m_Initialized = false;
@@ -715,8 +734,8 @@ void AudioSystem::Update(float dt)
 
         if (v.is3D || v.opts.spatialized)
         {
-            ma_sound_set_position(&v.sound, v.pos.x, v.pos.y, v.pos.z);
-            ma_sound_set_velocity(&v.sound, v.vel.x, v.vel.y, v.vel.z);
+            m_Impl->HandVoicePosition(v);
+            ma_sound_set_velocity(&v.sound, v.velocity.x, v.velocity.y, v.velocity.z);
             ApplyFalloff(v.sound, v.opts.falloff);
         }
 
@@ -1072,8 +1091,8 @@ AudioEmitterHandle AudioSystem::Play2D(AudioClipHandle clip, const PlayOptions& 
     v.opts = SanitizePlayOptions(opts, opts.spatialized, idx);
     v.is3D = false;
     v.world = 0;
-    v.pos = Mathematics::Vector3{};
-    v.vel = Mathematics::Vector3{};
+    v.position = Mathematics::WorldPosition{};
+    v.velocity = Mathematics::Vector3{};
     v.sourceType = Impl::SourceType::None;
     v.soundInit = false;
     v.bufferRefInit = false;
@@ -1089,28 +1108,28 @@ AudioEmitterHandle AudioSystem::Play2D(AudioClipHandle clip, const PlayOptions& 
 
 AudioEmitterHandle AudioSystem::Play3D(const GameEngine::AudioAsset& asset,
                                        AudioWorldId world,
-                                       const Mathematics::Vector3& pos,
-                                       const Mathematics::Vector3& vel,
+                                       const Mathematics::WorldPosition& position,
+                                       const Mathematics::Vector3& velocity,
                                        const PlayOptions& opts)
 {
-    return Play3D(asset.GetGUID(), world, pos, vel, opts);
+    return Play3D(asset.GetGUID(), world, position, velocity, opts);
 }
 
 AudioEmitterHandle AudioSystem::Play3D(const GUID& guid,
                                        AudioWorldId world,
-                                       const Mathematics::Vector3& pos,
-                                       const Mathematics::Vector3& vel,
+                                       const Mathematics::WorldPosition& position,
+                                       const Mathematics::Vector3& velocity,
                                        const PlayOptions& opts)
 {
     if (!m_Initialized || !m_Backend || !m_Impl)
         return INVALID_AUDIO_EMITTER_HANDLE;
-    return Play3D(ResolveClip(guid), world, pos, vel, opts);
+    return Play3D(ResolveClip(guid), world, position, velocity, opts);
 }
 
 AudioEmitterHandle AudioSystem::Play3D(AudioClipHandle clip,
                                        AudioWorldId world,
-                                       const Mathematics::Vector3& pos,
-                                       const Mathematics::Vector3& vel,
+                                       const Mathematics::WorldPosition& position,
+                                       const Mathematics::Vector3& velocity,
                                        const PlayOptions& opts)
 {
     if (!m_Initialized || !m_Backend || !m_Impl)
@@ -1193,8 +1212,8 @@ AudioEmitterHandle AudioSystem::Play3D(AudioClipHandle clip,
     v.opts = SanitizePlayOptions(opts, /*spatialized*/ true, idx);
     v.is3D = true;
     v.world = world;
-    v.pos = pos;
-    v.vel = vel;
+    v.position = position;
+    v.velocity = velocity;
     v.sourceType = Impl::SourceType::None;
     v.soundInit = false;
     v.bufferRefInit = false;
@@ -1206,17 +1225,39 @@ AudioEmitterHandle AudioSystem::Play3D(AudioClipHandle clip,
     return handle;
 }
 
-void AudioSystem::SetListener(AudioWorldId world, std::uint32_t listenerIndex, const ListenerState& state)
+void AudioSystem::SetListener(AudioWorldId /*world*/, std::uint32_t listenerIndex, const ListenerState& state)
 {
-    if (!m_Initialized || !m_Backend)
+    if (!m_Initialized || !m_Backend || listenerIndex >= m_Impl->listeners.size())
         return;
-    m_Backend->SetListener(world, listenerIndex, state);
+
+    m_Impl->listeners[listenerIndex] = state;
+    if (listenerIndex == Impl::kAudioOriginListener && state.Position != m_Impl->audioOrigin)
+    {
+        MoveAudioOrigin(state.Position);
+        return;
+    }
+    m_Backend->SetListener(listenerIndex, state.Position - m_Impl->audioOrigin, state);
+}
+
+void AudioSystem::MoveAudioOrigin(const Mathematics::WorldPosition& origin)
+{
+    m_Impl->audioOrigin = origin;
+    for (std::uint32_t listener = 0; listener < m_Impl->listeners.size(); ++listener)
+    {
+        const ListenerState& state = m_Impl->listeners[listener];
+        m_Backend->SetListener(listener, state.Position - origin, state);
+    }
+    for (Impl::VoiceSlot& voice : m_Impl->voices)
+    {
+        if (voice.alive && voice.soundInit && Impl::IsSpatialized(voice))
+            m_Impl->HandVoicePosition(voice);
+    }
 }
 
 void AudioSystem::SetEmitter3D(AudioEmitterHandle emitter,
                                AudioWorldId world,
-                               const Mathematics::Vector3& pos,
-                               const Mathematics::Vector3& vel)
+                               const Mathematics::WorldPosition& position,
+                               const Mathematics::Vector3& velocity)
 {
     if (!m_Initialized || !m_Impl)
         return;
@@ -1233,13 +1274,13 @@ void AudioSystem::SetEmitter3D(AudioEmitterHandle emitter,
 
     v.is3D = true;
     v.world = world;
-    v.pos = pos;
-    v.vel = vel;
+    v.position = position;
+    v.velocity = velocity;
 
     if (v.soundInit)
     {
-        ma_sound_set_position(&v.sound, v.pos.x, v.pos.y, v.pos.z);
-        ma_sound_set_velocity(&v.sound, v.vel.x, v.vel.y, v.vel.z);
+        m_Impl->HandVoicePosition(v);
+        ma_sound_set_velocity(&v.sound, v.velocity.x, v.velocity.y, v.velocity.z);
     }
 }
 

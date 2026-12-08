@@ -105,6 +105,10 @@ bool ParseFloat3(std::string_view s, Float3& out); // "(x, y, z)"
 bool ParseFloat4(std::string_view s, Float4& out); // "(x, y, z, w)"
 // "(x, y, z)" read in double: a position keeps every digit the scene text holds.
 bool ParseWorldPosition(std::string_view s, Mathematics::WorldPosition& out);
+/// Reads a parsed tuple of exactly three numbers, each an Int or a Float item, as a world position in double.
+/// Returns false and leaves `out` unchanged for a value that is not a tuple, another item count, an item that
+/// is not a number, or an axis that is not finite.
+bool ReadWorldPosition(const SceneValue& tuple, Mathematics::WorldPosition& out);
 
 // Parse a generic value of the scene schema:
 // bool/number/string/tuple/array and references: @"path", #id, $id, &{guid}

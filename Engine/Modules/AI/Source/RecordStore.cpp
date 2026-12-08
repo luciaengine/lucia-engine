@@ -1,7 +1,5 @@
 #include "AI/RecordStore.h"
 
-#include "Mathematics/Vector3F64.h"
-
 namespace GameEngine::AI
 {
 
@@ -28,16 +26,15 @@ void RecordStore::Observe(const Sighting& sighting, uint32 tick)
     m_IndexBySubject.InsertOrAssign(sighting.Subject, index);
 }
 
-void RecordStore::ClearSeenArea(const Mathematics::Vector3& center, float32 radius, uint32 tick)
+void RecordStore::ClearSeenArea(const Mathematics::WorldPosition& center, float32 radius, uint32 tick)
 {
     if (!ClearOnSight || !(radius >= 0.0f))
         return;
     const double radiusSquared = static_cast<double>(radius) * radius;
-    const Mathematics::Vector3F64 origin(center);
     for (uint32 index = GetCount(); index-- > 0;)
     {
         if (static_cast<int32>(tick - m_LastSeen[index]) > 0 &&
-            (Mathematics::Vector3F64(m_Positions[index]) - origin).LengthSquared() <= radiusSquared)
+            m_Positions[index].ExactOffsetFrom(center).LengthSquared() <= radiusSquared)
             Remove(index);
     }
 }

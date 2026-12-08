@@ -391,6 +391,7 @@ TEST_F(AudioEmitterSystemTest, VolumeAndPitchEditsReachLiveVoice)
 namespace
 {
 const GameEngine::Mathematics::Vector3 kZero{0.0f, 0.0f, 0.0f};
+const GameEngine::Mathematics::WorldPosition kOrigin{};
 
 Audio::PlayOptions SilentLoopOptions()
 {
@@ -412,7 +413,7 @@ void ExpectFalloff(const Audio::AudioFalloff& actual, Audio::AudioAttenuationMod
 
 TEST_F(AudioEmitterSystemTest, DefaultFalloffIsInverseFromOneUnitTo10000)
 {
-    const auto voice = m_Audio->Play3D(m_ClipGuid, 0, kZero, kZero, SilentLoopOptions());
+    const auto voice = m_Audio->Play3D(m_ClipGuid, 0, kOrigin, kZero, SilentLoopOptions());
     ASSERT_TRUE(voice.IsValid());
 
     ExpectFalloff(m_Audio->GetFalloff(voice), Audio::AudioAttenuationModel::Inverse, 1.0f, 10000.0f, 1.0f);
@@ -425,7 +426,7 @@ TEST_F(AudioEmitterSystemTest, Play3DFalloffReachesTheSound)
     opts.falloff.minDistance = 50.0f;
     opts.falloff.maxDistance = 2000.0f;
     opts.falloff.rolloff = 0.5f;
-    const auto voice = m_Audio->Play3D(m_ClipGuid, 0, kZero, kZero, opts);
+    const auto voice = m_Audio->Play3D(m_ClipGuid, 0, kOrigin, kZero, opts);
     ASSERT_TRUE(voice.IsValid());
 
     ExpectFalloff(m_Audio->GetFalloff(voice), Audio::AudioAttenuationModel::Linear, 50.0f, 2000.0f, 0.5f);
@@ -433,7 +434,7 @@ TEST_F(AudioEmitterSystemTest, Play3DFalloffReachesTheSound)
 
 TEST_F(AudioEmitterSystemTest, SetFalloffReachesAPlayingSpatializedVoiceOnly)
 {
-    const auto voice3D = m_Audio->Play3D(m_ClipGuid, 0, kZero, kZero, SilentLoopOptions());
+    const auto voice3D = m_Audio->Play3D(m_ClipGuid, 0, kOrigin, kZero, SilentLoopOptions());
     const auto voice2D = m_Audio->Play2D(m_ClipGuid, SilentLoopOptions());
     ASSERT_TRUE(voice3D.IsValid());
     ASSERT_TRUE(voice2D.IsValid());
@@ -472,20 +473,20 @@ TEST_F(AudioEmitterSystemTest, OutOfRangeFalloffIsSanitized)
     negative.falloff.minDistance = -5.0f;
     negative.falloff.maxDistance = -10.0f;
     negative.falloff.rolloff = -2.0f;
-    const auto negativeVoice = m_Audio->Play3D(m_ClipGuid, 0, kZero, kZero, negative);
+    const auto negativeVoice = m_Audio->Play3D(m_ClipGuid, 0, kOrigin, kZero, negative);
     ASSERT_TRUE(negativeVoice.IsValid());
 
     Audio::PlayOptions nonFinite = SilentLoopOptions();
     nonFinite.falloff.minDistance = std::numeric_limits<float>::quiet_NaN();
     nonFinite.falloff.maxDistance = std::numeric_limits<float>::infinity();
     nonFinite.falloff.rolloff = std::numeric_limits<float>::quiet_NaN();
-    const auto nonFiniteVoice = m_Audio->Play3D(m_ClipGuid, 0, kZero, kZero, nonFinite);
+    const auto nonFiniteVoice = m_Audio->Play3D(m_ClipGuid, 0, kOrigin, kZero, nonFinite);
     ASSERT_TRUE(nonFiniteVoice.IsValid());
 
     Audio::PlayOptions inverted = SilentLoopOptions();
     inverted.falloff.minDistance = 100.0f;
     inverted.falloff.maxDistance = 10.0f;
-    const auto invertedVoice = m_Audio->Play3D(m_ClipGuid, 0, kZero, kZero, inverted);
+    const auto invertedVoice = m_Audio->Play3D(m_ClipGuid, 0, kOrigin, kZero, inverted);
     ASSERT_TRUE(invertedVoice.IsValid());
 
     // A negative or NaN minimum distance takes the default (1); the rest is sanitized.
@@ -502,7 +503,7 @@ TEST_F(AudioEmitterSystemTest, AZeroMinimumDistanceIsRefused)
 {
     Audio::PlayOptions opts = SilentLoopOptions();
     opts.falloff.minDistance = 0.0f;
-    const auto voice = m_Audio->Play3D(m_ClipGuid, 0, kZero, kZero, opts);
+    const auto voice = m_Audio->Play3D(m_ClipGuid, 0, kOrigin, kZero, opts);
     ASSERT_TRUE(voice.IsValid());
     EXPECT_EQ(m_Audio->GetFalloff(voice).minDistance, 1.0f);
 

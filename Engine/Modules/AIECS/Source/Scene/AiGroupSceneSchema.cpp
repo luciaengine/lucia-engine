@@ -18,8 +18,9 @@ namespace GameEngine::AIECS
 namespace
 {
 
-// A record is (subject, owner, kind, x, y, z, strength, value0, value1, firstSeen, lastSeen).
-constexpr size_t kRecordFields = 11;
+// A record is (subject, owner, kind, (x, y, z), strength, value0, value1, firstSeen, lastSeen). The
+// position is a world position in doubles, in the form of Transform.position.
+constexpr size_t kRecordFields = 9;
 
 const AiGroupStore::Group* FindKnowledge(const ECS::World& world, ECS::EntityHandle entity, const Components::AiGroup& group)
 {
@@ -45,10 +46,9 @@ AiGroupStore::Group& FindOrMakeKnowledge(ECS::World& world, ECS::EntityHandle en
 std::string FormatRecord(const Scene::SceneWriteContext& ctx, const AI::RecordStore& records, uint32 index,
                          const std::string& subject, bool idsAreEntities)
 {
-    const Mathematics::Vector3& position = records.GetPositions()[index];
     return "(" + subject + ", " + FormatAiValue(ctx, records.GetOwners()[index], idsAreEntities) + ", " +
-           std::to_string(records.GetKinds()[index]) + ", " + Scene::FormatFloat(position.x) + ", " +
-           Scene::FormatFloat(position.y) + ", " + Scene::FormatFloat(position.z) + ", " +
+           std::to_string(records.GetKinds()[index]) + ", " +
+           Scene::FormatWorldPosition(records.GetPositions()[index]) + ", " +
            Scene::FormatFloat(records.GetStrengths()[index]) + ", " + Scene::FormatFloat(records.GetValues0()[index]) +
            ", " + Scene::FormatFloat(records.GetValues1()[index]) + ", " +
            std::to_string(records.GetFirstSeen()[index]) + ", " + std::to_string(records.GetLastSeen()[index]) + ")";
@@ -75,11 +75,10 @@ bool ReadRecord(const Scene::SceneReadContext& ctx, const Scene::SceneValue& tup
     uint32 kind = 0;
     const bool read = ReadAiValue(ctx, items[0], out.Last.Subject) && ReadAiValue(ctx, items[1], out.Last.Owner) &&
                       ReadAiValue(ctx, items[2], kind) && kind <= std::numeric_limits<uint16>::max() &&
-                      ReadNumber(items[3], out.Last.Position.x) &&
-                      ReadNumber(items[4], out.Last.Position.y) && ReadNumber(items[5], out.Last.Position.z) &&
-                      ReadNumber(items[6], out.Last.Strength) && ReadNumber(items[7], out.Last.Value0) &&
-                      ReadNumber(items[8], out.Last.Value1) && ReadAiValue(ctx, items[9], out.FirstSeen) &&
-                      ReadAiValue(ctx, items[10], out.LastSeen);
+                      Scene::ReadWorldPosition(items[3], out.Last.Position) &&
+                      ReadNumber(items[4], out.Last.Strength) && ReadNumber(items[5], out.Last.Value0) &&
+                      ReadNumber(items[6], out.Last.Value1) && ReadAiValue(ctx, items[7], out.FirstSeen) &&
+                      ReadAiValue(ctx, items[8], out.LastSeen);
     out.Last.Kind = static_cast<uint16>(kind);
     outKeep = items[0].Kind != Scene::SceneValueKind::String || ECS::EntityHandle(out.Last.Subject).IsValid();
     return read;
@@ -105,7 +104,8 @@ bool ReadRecords(const Scene::SceneReadContext& ctx, std::string_view value, std
         {
             if (outError)
                 *outError = "record " + std::to_string(index) +
-                            " is not (subject, owner, kind, x, y, z, strength, value0, value1, firstSeen, lastSeen)";
+                            " is not (subject, owner, kind, (x, y, z), strength, value0, value1, firstSeen, lastSeen)"
+                            " with finite x, y and z";
             return false;
         }
         if (keep)
