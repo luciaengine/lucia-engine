@@ -1011,6 +1011,8 @@ private:
         if (it == m_EventHandlers.end())
             return;
         auto& vec = it->second;
+        // Declared before every other local, so it ends last: its end can free this element.
+        HandlerWalkScope walk(*this);
         // THE WALK IS BY KEY, and that choice is what makes it allocate nothing at any
         // subscriber count. Two invariants of the per-id deque carry it:
         //
@@ -1911,6 +1913,46 @@ protected:
     // dropping.
     bool m_SweepingHandlers = false;
 
+    // Set on every element of a subtree that RemoveChild took off the tree while handler
+    // code was running on it. RemoveChild parks such a subtree instead of freeing it; see
+    // RetireOrDestroy. The last handler walk or frame on it to end frees it.
+    bool m_InRetiredSubtree = false;
+
+    // DispatchToHandlers walks running on THIS element, nested ones included. A walk
+    // reads the element between two handler calls, where no frame is published, so a
+    // frame alone does not say that handler code stands on the element.
+    std::uint16_t m_HandlerWalkDepth = 0;
+
+    bool IsRunningHandlers() const { return m_ExecutingHandlers || m_HandlerWalkDepth != 0; }
+
+    // Frees each parked subtree on which no handler walk or frame runs. UI thread only.
+    // The caller can be freed by this call: it must not touch an element after it.
+    static void ReleaseIdleRetiredSubtrees();
+
+    // Frees a subtree that RemoveChild took off the tree, or parks it while handler code
+    // runs on any element in it. A handler can so remove its own element or an ancestor
+    // of it: the tree changes at once, and the memory stays valid until the handler returns.
+    static void RetireOrDestroy(std::unique_ptr<UIElement> removed);
+
+    // True if a handler walk or frame runs on any element under `root`. With markRetired,
+    // also sets m_InRetiredSubtree on every element and visits the whole subtree.
+    static bool SubtreeRunsHandlers(UIElement& root, bool markRetired);
+
+    // Covers one DispatchToHandlers walk. Its destructor is the last thing the walk does,
+    // because it can free the element when the walk was the last code running on a
+    // retired subtree.
+    struct HandlerWalkScope {
+        explicit HandlerWalkScope(UIElement& owner) : m_Owner(owner) { ++m_Owner.m_HandlerWalkDepth; }
+        ~HandlerWalkScope() {
+            --m_Owner.m_HandlerWalkDepth;
+            if (m_Owner.m_InRetiredSubtree && !m_Owner.IsRunningHandlers())
+                ReleaseIdleRetiredSubtrees();
+        }
+        HandlerWalkScope(const HandlerWalkScope&) = delete;
+        HandlerWalkScope& operator=(const HandlerWalkScope&) = delete;
+        UIElement& m_Owner;
+    };
+
     // Deactivating is the ONLY way an entry becomes erasable, so it is the only
     // place the pending count moves. Idempotent: revocation deactivates entries an
     // unregister may already have.
@@ -2040,9 +2082,14 @@ protected:
         // itself a dispatch, so no DispatchToHandlers tail runs after it. Without
         // this, an id whose every dispatch is nested never reaches a drain and
         // accumulates one dead entry per register/unregister cycle.
+        //
+        // A frame outside any walk (a member-slot callback) is the last code on a retired
+        // element, so its close frees the element. Inside a walk, the walk end does it.
         ~ExecutingHandlerScope() {
             m_Owner.m_ExecutingHandlers = m_Frame.Prev;
             if (!m_Frame.Prev) m_Owner.DrainInactiveHandlers();
+            if (m_Owner.m_InRetiredSubtree && !m_Owner.IsRunningHandlers())
+                ReleaseIdleRetiredSubtrees();
         }
         ExecutingHandlerScope(const ExecutingHandlerScope&) = delete;
         ExecutingHandlerScope& operator=(const ExecutingHandlerScope&) = delete;
