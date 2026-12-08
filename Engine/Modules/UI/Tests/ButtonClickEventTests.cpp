@@ -20,6 +20,7 @@
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -316,4 +317,66 @@ TEST(ButtonClickEventTests, NestedClickDispatchInsideMouseUpDispatchIsSafe)
     EXPECT_EQ(outerTail, 1) << "the outer dispatch loop did not survive the nested dispatch";
     EXPECT_EQ(UIEventHandlerAccess::HandlerCount(btn, kEventButtonClick), 1u);
     EXPECT_EQ(UIEventHandlerAccess::HandlerCount(btn, kEventMouseUp), 2u);
+}
+
+// A click handler may remove its own button. TriggerClick runs outside UIManager routing,
+// so RemoveChild does not defer: the button leaves the tree at once. The memory must stay
+// valid until the handler walk ends, because the walk and the handler frame still stand on
+// the button. Under ASan the free-at-removal form is a heap-use-after-free in the frame close.
+TEST(ButtonClickEventTests, AClickHandlerMayRemoveItsOwnButton)
+{
+    UIElement parent;
+    auto owned = std::make_unique<Button>();
+    Button* btn = owned.get();
+    parent.AddChild(std::move(owned));
+    const UIElement::WeakRef<Button> weak = UIElement::MakeWeakRef(btn);
+
+    bool removedAtOnce = false;
+    const std::string capture = "still alive";
+    std::string readAfterRemoval;
+    btn->RegisterEventHandler(kEventButtonClick,
+                              [&parent, btn, &removedAtOnce, capture, &readAfterRemoval](UIEvent&)
+                              {
+                                  parent.RemoveChild(btn);
+                                  removedAtOnce = parent.GetChildren().empty();
+                                  readAfterRemoval = capture;
+                              });
+    // A later subscriber of the same dispatch reads its own captures after the removal.
+    int later = 0;
+    btn->RegisterEventHandler(kEventButtonClick, [&later](UIEvent&) { ++later; });
+
+    btn->TriggerClick();
+
+    EXPECT_TRUE(removedAtOnce) << "the removal did not change the tree synchronously";
+    EXPECT_EQ(readAfterRemoval, "still alive") << "the handler's captures were freed by its own removal";
+    EXPECT_EQ(later, 1);
+    EXPECT_EQ(weak.Get(), nullptr) << "the removed button outlived the dispatch that removed it";
+}
+
+// The same for an ancestor: the handler removes the row that holds its button, so the
+// whole subtree must stay valid until the walk on the button ends.
+TEST(ButtonClickEventTests, AClickHandlerMayRemoveAnAncestorOfItsButton)
+{
+    UIElement list;
+    auto ownedRow = std::make_unique<UIElement>();
+    UIElement* row = ownedRow.get();
+    auto ownedButton = std::make_unique<Button>();
+    Button* btn = ownedButton.get();
+    row->AddChild(std::move(ownedButton));
+    list.AddChild(std::move(ownedRow));
+    const UIElement::WeakRef<UIElement> weakRow = UIElement::MakeWeakRef(row);
+
+    int clicks = 0;
+    btn->RegisterEventHandler(kEventButtonClick,
+                              [&list, &clicks](UIEvent&)
+                              {
+                                  list.RemoveAllChildren();
+                                  ++clicks;
+                              });
+
+    btn->TriggerClick();
+
+    EXPECT_EQ(clicks, 1);
+    EXPECT_TRUE(list.GetChildren().empty());
+    EXPECT_EQ(weakRow.Get(), nullptr) << "the removed row outlived the dispatch that removed it";
 }

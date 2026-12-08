@@ -3677,6 +3677,7 @@ endif()
 
 	    add_executable(FbxAxisConversionTests
 	        Tests/FbxAxisConversionTests.cpp
+	        Tests/FbxEmbeddedClipTests.cpp
 	        Tests/FbxEmissionTests.cpp
 	        Tests/FbxMeshInstanceTests.cpp
 	        )
