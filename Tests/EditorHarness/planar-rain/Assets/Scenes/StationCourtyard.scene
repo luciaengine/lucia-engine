@@ -1,0 +1,555 @@
+[scene name="StationCourtyard" version=1]
+
+[entity id="camera"]
+Camera.perspective = true
+Camera.fovY = 55
+Camera.orthographicSize = 10
+Camera.nearZ = 0.05
+Camera.farZ = 150
+Camera.visibleLayers = all
+Camera.postProcessProfileId = 0
+Camera.msaaSamples = 0
+Camera.antiAliasing = 0
+Camera.renderScale = 0
+Camera.volumeLayers = all
+Camera.includeUIInPostProcessing = true
+Camera.aspectPreset = 0
+Camera.customAspectWidth = 16
+Camera.customAspectHeight = 9
+Camera.pixelPerfect = false
+Camera.pixelPerfectPixelsPerUnit = 32
+Camera.pixelPerfectReferenceWidth = 320
+Camera.pixelPerfectReferenceHeight = 180
+Camera.pixelPerfectPixelSnap = true
+Camera.pixelPerfectExpand = false
+Camera.exposureControl = 0
+Camera.exposure = 0.002
+Camera.manualExposureEV = 15.4
+Camera.exposureCompensation = 0
+Camera.aperture = 16
+Camera.focusDistance = 10
+Camera.focusDebugMode = 0
+Camera.focusDebugAlpha = 0.5
+Camera.apertureBladeCount = 7
+Camera.apertureRoundness = 1
+Camera.apertureRotation = 0
+Camera.anamorphicSqueeze = 1
+Camera.sensorPreset = 13
+Camera.sensorHeightMm = 24
+Camera.shutterTime = 0.01
+Camera.iso = 100
+Camera.autoExposureMinEv = 4
+Camera.autoExposureMaxEv = 18
+Camera.autoExposureSpeedUp = 1
+Camera.autoExposureSpeedDown = 3
+HierarchyOrder.order = 0
+Name.value = "Main Camera"
+Transform.position = (0, 1.65, -7)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+
+
+[entity id="sky"]
+HierarchyOrder.order = 10
+Name.value = "Overcast Sky"
+WeatherReceiver.Particles = Rain
+SkyEnvironment.TimeOfDayHours = 12
+SkyEnvironment.Latitude = 0
+SkyEnvironment.DayOfYear = 80
+SkyEnvironment.NorthHeading = 0
+SkyEnvironment.SunPath = Earth
+SkyEnvironment.CustomAxisHeading = 0
+SkyEnvironment.CustomAxisAltitude = 0
+SkyEnvironment.CustomNoonHeight = 90
+SkyEnvironment.DayKeyTimeMidnight = 0
+SkyEnvironment.DayKeyTimeDawn = 6
+SkyEnvironment.DayKeyTimeMidday = 12
+SkyEnvironment.DayKeyTimeSunset = 18
+SkyEnvironment.AnimateTimeOfDay = false
+SkyEnvironment.TimeOfDayCycleSeconds = 120
+SkyEnvironment.SkyExposureTrim = 0
+SkyEnvironment.IblIntensity = 1
+SkyEnvironment.IblLowerHemisphereDarkness = 0
+SkyEnvironment.AmbientTintSky = (1, 1, 1)
+SkyEnvironment.AmbientTintEquator = (1, 1, 1)
+SkyEnvironment.AmbientTintGround = (1, 1, 1)
+SkyEnvironment.Mode = 0
+SkyEnvironment.GradientSkyTopColor = (0.32, 0.4, 0.48)
+SkyEnvironment.GradientSkyHorizonColor = (0.65, 0.65, 0.61)
+SkyEnvironment.GradientSkyBottomColor = (0.14, 0.13, 0.12)
+SkyEnvironment.GradientSkyIntensity = 2000
+SkyEnvironment.BelowHorizonMode = 0
+SkyEnvironment.GroundHazeStrength = 1
+SkyEnvironment.SunLight = "sun"
+SkyEnvironment.TimeOfDayDrivesSunLight = false
+SkyEnvironment.DriveSunColor = true
+SkyEnvironment.SunIlluminanceSource = Light
+SkyEnvironment.SunIlluminanceCurve = 0,0.001,0,0,0,0;5.45,0.0146,0,0,0,0;5.6,0.697,0,0,0,0;5.733333,22.1,0,0,0,0;5.866667,778,0,0,0,0;5.9333334,4860,0,0,0,0;6,4860,0,0,0,0;6.0666666,11300,0,0,0,0;6.133333,18900,0,0,0,0;6.3333335,40300,0,0,1,0;6.6666665,62600,0,0,1,0;7.3333335,81800,0,0,1,0;8.333333,92400,0,0,1,0;9.666667,97700,0,0,1,0;12,1e+05,0,0,1,0;14.333333,97700,0,0,1,0;15.666667,92400,0,0,1,0;16.666666,81800,0,0,1,0;17.333334,62600,0,0,1,0;17.666666,40300,0,0,0,0;17.866667,18900,0,0,0,0;17.933332,11300,0,0,0,0;18,4860,0,0,0,0;18.066668,4860,0,0,0,0;18.133333,778,0,0,0,0;18.266666,22.1,0,0,0,0;18.4,0.697,0,0,0,0;18.55,0.0146,0,0,0,0
+SkyEnvironment.MoonlightIlluminance = 5.158127
+SkyEnvironment.AutoSunMoon = false
+SkyEnvironment.ShowSun = true
+SkyEnvironment.ShowMoon = true
+SkyEnvironment.SunSize = 1
+SkyEnvironment.SunSize2D = 1
+SkyEnvironment.SkyPan2D = 0
+SkyEnvironment.MoonArcPosition = 0.5
+SkyEnvironment.MoonArcPosition = 0.5
+SkyEnvironment.AutoMoonArc = true
+SkyEnvironment.MoonCycleDays = 29.5
+SkyEnvironment.MoonSize = 2.39
+SkyEnvironment.MoonSize2D = 0.334
+SkyEnvironment.MoonExposureEV = 4
+SkyEnvironment.FallingStarsEnabled = true
+SkyEnvironment.SunDirOverride = (0, 1, 0)
+SkyEnvironment.SunTintMidnight = (1, 1, 1)
+SkyEnvironment.SunTintDawn = (1, 1, 1)
+SkyEnvironment.SunTintMidday = (1, 1, 1)
+SkyEnvironment.SunTintSunset = (1, 1, 1)
+SkyEnvironment.GroundAlbedoMidnight = (0.59, 0.59, 0.59)
+SkyEnvironment.GroundAlbedoDawn = (0.59, 0.59, 0.59)
+SkyEnvironment.GroundAlbedoMidday = (0.59, 0.59, 0.59)
+SkyEnvironment.GroundAlbedoSunset = (0.59, 0.59, 0.59)
+SkyEnvironment.GroundNightColorMidnight = (0.03, 0.032, 0.045)
+SkyEnvironment.GroundNightColorDawn = (0.022, 0.022, 0.03)
+SkyEnvironment.GroundNightColorMidday = (0.008, 0.008, 0.012)
+SkyEnvironment.GroundNightColorSunset = (0.02, 0.018, 0.028)
+SkyEnvironment.GroundBrightnessCurve = 0,0.9;6,0.9;12,0.9;18,0.9
+SkyEnvironment.GroundBrightnessCurveMode = keyCurve
+SkyEnvironment.GroundBrightnessBezier = 0.25,0.9,0.75,0.9,0.9,0.9
+SkyEnvironment.BelowHorizonBlendSharpnessCurve = 0,2.3;6,1.4;12,1.8;18,2.1
+SkyEnvironment.BelowHorizonBlendSharpnessCurveMode = keyCurve
+SkyEnvironment.BelowHorizonBlendSharpnessBezier = 0.25,1.4,0.75,1.8,2.3,2.3
+SkyEnvironment.BelowHorizonDarknessCurve = 0,1;6,0.8;12,0.35;18,0.75
+SkyEnvironment.BelowHorizonDarknessCurveMode = keyCurve
+SkyEnvironment.BelowHorizonDarknessBezier = 0.25,0.8,0.75,0.35,1,1
+SkyEnvironment.BelowHorizonDarkColorMidnight = (0.012, 0.014, 0.022)
+SkyEnvironment.BelowHorizonDarkColorDawn = (0.018, 0.017, 0.02)
+SkyEnvironment.BelowHorizonDarkColorMidday = (0.03, 0.031, 0.034)
+SkyEnvironment.BelowHorizonDarkColorSunset = (0.024, 0.018, 0.02)
+SkyEnvironment.GroundHorizonColorMidnight = (0.01, 0.015, 0.03)
+SkyEnvironment.GroundHorizonColorDawn = (0.08, 0.065, 0.055)
+SkyEnvironment.GroundHorizonColorMidday = (0.07843137, 0.12156863, 0.21960784)
+SkyEnvironment.GroundHorizonColorSunset = (0.13, 0.08, 0.09)
+SkyEnvironment.GroundHorizonNightColorMidnight = (0.000607054, 0.000910581, 0.001517635)
+SkyEnvironment.GroundHorizonNightColorDawn = (0.003, 0.0025, 0.0035)
+SkyEnvironment.GroundHorizonNightColorMidday = (0.000607054, 0.000910581, 0.001517635)
+SkyEnvironment.GroundHorizonNightColorSunset = (0.002, 0.0016, 0.0026)
+SkyEnvironment.NightSkyHorizonColorMidnight = (0.0012, 0.00035, 0.0019)
+SkyEnvironment.NightSkyHorizonColorDawn = (9e-04, 5e-04, 0.0011)
+SkyEnvironment.NightSkyHorizonColorMidday = (2e-04, 2e-04, 3e-04)
+SkyEnvironment.NightSkyHorizonColorSunset = (0.0018, 7e-04, 0.0016)
+SkyEnvironment.GroundHorizonCosWidthCurve = 0,0.02;6,0.03;12,0.03;18,0.055
+SkyEnvironment.GroundHorizonCosWidthCurveMode = keyCurve
+SkyEnvironment.GroundHorizonCosWidthBezier = 0.25,0.03,0.75,0.03,0.02,0.02
+SkyEnvironment.GroundHorizonNightCosWidthCurve = 0,0.06;6,0.03;12,0.02;18,0.05
+SkyEnvironment.GroundHorizonNightCosWidthCurveMode = keyCurve
+SkyEnvironment.GroundHorizonNightCosWidthBezier = 0.25,0.03,0.75,0.02,0.06,0.06
+SkyEnvironment.StarTwinkleAmount = 0.3
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+
+
+[entity id="sun"]
+HierarchyOrder.order = 20
+Light.type = 0
+Light.color = (1, 0.94, 0.82)
+Light.intensity = 1800
+Light.range = 10
+Light.innerAngle = 0.5
+Light.outerAngle = 0.8
+Light.areaShape = 0
+Light.areaWidth = 1
+Light.areaHeight = 1
+Light.areaRadius = 0.5
+Light.falloff = 0
+Light.decay = 2
+Light.fogContribution = 1
+Light.fogDensityBoost = 0
+Light.fogAnisotropy = 0.25
+Light.fogOriginFade = 0.2
+Light.castsLight = true
+Light.castsShadows = true
+Light.cascadeCount = 4
+Light.shadowResolutionTier = 0
+Light.shadowAngularDiameter = 0.53
+Light.intensityUnit = Unitless
+Light.useColorTemperature = false
+Light.colorTemperature = 6500
+Name.value = "Soft Afternoon Sun"
+Transform.position = (0, 10, -4)
+Transform.rotation = (0.35971233, -0.15987214, 2.9405605e-09, 0.91926485)
+Transform.scale = (1, 1, 1)
+
+
+
+[entity id="post"]
+HierarchyOrder.order = 30
+Name.value = "Post Process"
+WeatherReceiver.Particles = Rain
+PostProcessVolume.weight = 1
+PostProcessVolume.priority = 0
+PostProcessVolume.volumeLayers = all
+PostProcessVolume.look = Filmic
+PostProcessVolume.isGlobal = true
+PostProcessVolume.shape = 0
+PostProcessVolume.blendDistance = 1
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+RainSettingsEffect.enabled = true
+RainSettingsEffect.waterDropSize = 1
+RainSettingsEffect.fallingRainSizeOffset = 0
+RainSettingsEffect.waterRippleSpeed = 1
+HeightFogEffect.enabled = true
+AtmosphericCloudLayer.enabled = true
+ScreenSpaceReflectionsEffect.enabled = false
+ScreenSpaceReflectionsEffect.intensity = 0.75
+ScreenSpaceReflectionsEffect.maxDistance = 100
+ScreenSpaceReflectionsEffect.thickness = 0.2
+ScreenSpaceReflectionsEffect.edgeFade = 0.08
+ScreenSpaceReflectionsEffect.maxSteps = 48
+ScreenSpaceReflectionsEffect.sampleQuality = 1
+ScreenSpaceReflectionsEffect.multiBounce = false
+
+
+
+[entity id="puddles"]
+HierarchyOrder.order = 40
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Materials/PuddleGround.material" guid="2e8257f0-6c43-4755-8be3-791ea693702f"]
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = On
+MeshRenderer.receiveShadows = true
+MeshRenderer.motionVectors = true
+Name.value = "Masked Puddle Ground"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (22, 1, 22)
+PlanarReflection.ResolutionScale = 0.5
+PlanarReflection.MaxRoughness = 1
+PlanarReflection.Priority = 0
+PlanarReflection.CullMask = 4294967295
+
+
+
+[entity id="rain_wind"]
+HierarchyOrder.order = 5390
+Name.value = "Weather Manager"
+WeatherManager.Condition = Rain
+WeatherManager.TimeOfDayHours = 12
+WeatherManager.TransitionSeconds = 2
+WeatherManager.DryingSeconds = 6
+WeatherReceiver.Particles = Rain
+Transform.position = (0, 2, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (12, 8, 9)
+WindVolume.isGlobal = true
+WindVolume.shape = 0
+WindVolume.blendMode = 1
+WindVolume.blendDistance = 2
+WindVolume.weight = 1
+WindVolume.priority = 0
+WindVolume.layerMask = 4294967295
+WindVolume.direction = (1, 0, 0.35)
+WindVolume.speed = 1.5
+WindVolume.rainAmount = 1
+WindVolume.turbulence = 0.35
+WindVolume.gustFrequency = 0.5
+WindVolume.gustScale = 70
+
+
+[entity id="weather_rain"]
+Name.value = "Falling rain"
+Transform.position = (-0.5, 5.3, -1.5)
+ParticleEmitter3D.Stack = [path="Particles/Rain.particlestack"]
+ParticleEmitter3D.Emitting = false
+ParticleEmitter3D.Amount = 900
+ParticleRenderer.Billboard = FaceCameraYAlongVelocity
+ParticleRenderer.VelocityStretch = 0.024
+ParticleRenderer.EmissionIntensity = 1
+WeatherReceiver.Particles = Rain
+
+
+[entity id="Exposed Gate"]
+Name.value = "Exposed Gate"
+Transform.position = (-1.6, 1.2, 0)
+MeshRenderer.meshAsset = [path="Models/IronGate.gltf" guid="c60b3d39-0929-4372-94c5-107f70ec1493"]
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+SurfaceWeathering.SecondsToRust = 20
+
+[entity id="Sheltered Gate"]
+Name.value = "Sheltered Gate"
+Transform.position = (1.6, 1.2, 0)
+MeshRenderer.meshAsset = [path="Models/IronGate.gltf" guid="c60b3d39-0929-4372-94c5-107f70ec1493"]
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+SurfaceWeathering.SecondsToRust = 20
+
+[entity id="Canopy"]
+Name.value = "Canopy"
+Transform.position = (1.6, 2.75, 0)
+Transform.scale = (2.9, 0.18, 2.5)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Concrete.material" guid="9a3c51c8-43a2-47ed-854a-f1e539ad3b27"]
+
+[entity id="canopy_post_left"]
+Name.value = "Canopy Post"
+Transform.position = (0.35, 1.34, 1.10)
+Transform.scale = (0.13, 2.68, 0.13)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Concrete.material" guid="9a3c51c8-43a2-47ed-854a-f1e539ad3b27"]
+
+[entity id="canopy_post_right"]
+Name.value = "Canopy Post"
+Transform.position = (2.85, 1.34, 1.10)
+Transform.scale = (0.13, 2.68, 0.13)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Concrete.material" guid="9a3c51c8-43a2-47ed-854a-f1e539ad3b27"]
+[entity id="weather_snow"]
+Name.value = "Snow"
+Transform.position = (0, 5.3, -1.5)
+ParticleEmitter3D.Stack = [path="Particles/Snow.particlestack"]
+ParticleEmitter3D.Emitting = false
+ParticleEmitter3D.Amount = 1600
+ParticleRenderer.EmissionIntensity = 2
+WeatherReceiver.Particles = Snow
+
+[entity id="weather_hail"]
+Name.value = "Hail"
+Transform.position = (0, 6, 0)
+ParticleEmitter3D.Stack = [path="Particles/Hail.particlestack"]
+ParticleEmitter3D.Emitting = false
+ParticleEmitter3D.Amount = 512
+WeatherReceiver.Particles = Hail
+
+
+[entity id="Station facade"]
+Name.value = "Station facade"
+Transform.position = (0, 2.1, 5.25)
+Transform.scale = (13, 4.2, 0.5)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/WarmBrick.material" guid="b927638f-d3fc-4cfa-9643-09628012542a"]
+
+[entity id="Cornice"]
+Name.value = "Cornice"
+Transform.position = (0, 4.2, 5.1)
+Transform.scale = (13.3, 0.22, 0.85)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Concrete.material" guid="9a3c51c8-43a2-47ed-854a-f1e539ad3b27"]
+
+[entity id="Platform"]
+Name.value = "Platform"
+Transform.position = (0, 0.12, 3.8)
+Transform.scale = (13, 0.24, 2.5)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Concrete.material" guid="9a3c51c8-43a2-47ed-854a-f1e539ad3b27"]
+
+[entity id="Window surround 1"]
+Name.value = "Window surround 1"
+Transform.position = (-5.1, 2.2, 4.91)
+Transform.scale = (1.2, 1.7, 0.12)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b4c-42a8-9f9a-c3a760da88cc"]
+
+[entity id="Station window 1"]
+Name.value = "Station window 1"
+Transform.position = (-5.1, 2.2, 4.82)
+Transform.scale = (0.98, 1.47, 0.08)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/WarmLight.material" guid="660c9c17-192f-44b0-925c-5da8c893c56b"]
+
+[entity id="Window mullion 1"]
+Name.value = "Window mullion 1"
+Transform.position = (-5.1, 2.2, 4.76)
+Transform.scale = (0.055, 1.5, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[entity id="Window rail 1"]
+Name.value = "Window rail 1"
+Transform.position = (-5.1, 2.3, 4.76)
+Transform.scale = (1, 0.06, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[entity id="Window surround 2"]
+Name.value = "Window surround 2"
+Transform.position = (-3.4, 2.2, 4.91)
+Transform.scale = (1.2, 1.7, 0.12)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b4c-42a8-9f9a-c3a760da88cc"]
+
+[entity id="Station window 2"]
+Name.value = "Station window 2"
+Transform.position = (-3.4, 2.2, 4.82)
+Transform.scale = (0.98, 1.47, 0.08)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/WarmLight.material" guid="660c9c17-192f-44b0-925c-5da8c893c56b"]
+
+[entity id="Window mullion 2"]
+Name.value = "Window mullion 2"
+Transform.position = (-3.4, 2.2, 4.76)
+Transform.scale = (0.055, 1.5, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[entity id="Window rail 2"]
+Name.value = "Window rail 2"
+Transform.position = (-3.4, 2.3, 4.76)
+Transform.scale = (1, 0.06, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[entity id="Window surround 3"]
+Name.value = "Window surround 3"
+Transform.position = (-1.7, 2.2, 4.91)
+Transform.scale = (1.2, 1.7, 0.12)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b4c-42a8-9f9a-c3a760da88cc"]
+
+[entity id="Station window 3"]
+Name.value = "Station window 3"
+Transform.position = (-1.7, 2.2, 4.82)
+Transform.scale = (0.98, 1.47, 0.08)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/CoolGlass.material" guid="f6eeb378-4c9c-42ef-b9ba-d95a9c54fd98"]
+
+[entity id="Window mullion 3"]
+Name.value = "Window mullion 3"
+Transform.position = (-1.7, 2.2, 4.76)
+Transform.scale = (0.055, 1.5, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[entity id="Window rail 3"]
+Name.value = "Window rail 3"
+Transform.position = (-1.7, 2.3, 4.76)
+Transform.scale = (1, 0.06, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[entity id="Window surround 4"]
+Name.value = "Window surround 4"
+Transform.position = (0, 2.2, 4.91)
+Transform.scale = (1.2, 1.7, 0.12)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b4c-42a8-9f9a-c3a760da88cc"]
+
+[entity id="Station window 4"]
+Name.value = "Station window 4"
+Transform.position = (0, 2.2, 4.82)
+Transform.scale = (0.98, 1.47, 0.08)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/WarmLight.material" guid="660c9c17-192f-44b0-925c-5da8c893c56b"]
+
+[entity id="Window mullion 4"]
+Name.value = "Window mullion 4"
+Transform.position = (0, 2.2, 4.76)
+Transform.scale = (0.055, 1.5, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[entity id="Window rail 4"]
+Name.value = "Window rail 4"
+Transform.position = (0, 2.3, 4.76)
+Transform.scale = (1, 0.06, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[entity id="Window surround 5"]
+Name.value = "Window surround 5"
+Transform.position = (1.7, 2.2, 4.91)
+Transform.scale = (1.2, 1.7, 0.12)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b4c-42a8-9f9a-c3a760da88cc"]
+
+[entity id="Station window 5"]
+Name.value = "Station window 5"
+Transform.position = (1.7, 2.2, 4.82)
+Transform.scale = (0.98, 1.47, 0.08)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/WarmLight.material" guid="660c9c17-192f-44b0-925c-5da8c893c56b"]
+
+[entity id="Window mullion 5"]
+Name.value = "Window mullion 5"
+Transform.position = (1.7, 2.2, 4.76)
+Transform.scale = (0.055, 1.5, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[entity id="Window rail 5"]
+Name.value = "Window rail 5"
+Transform.position = (1.7, 2.3, 4.76)
+Transform.scale = (1, 0.06, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[entity id="Window surround 6"]
+Name.value = "Window surround 6"
+Transform.position = (3.4, 2.2, 4.91)
+Transform.scale = (1.2, 1.7, 0.12)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b4c-42a8-9f9a-c3a760da88cc"]
+
+[entity id="Station window 6"]
+Name.value = "Station window 6"
+Transform.position = (3.4, 2.2, 4.82)
+Transform.scale = (0.98, 1.47, 0.08)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/CoolGlass.material" guid="f6eeb378-4c9c-42ef-b9ba-d95a9c54fd98"]
+
+[entity id="Window mullion 6"]
+Name.value = "Window mullion 6"
+Transform.position = (3.4, 2.2, 4.76)
+Transform.scale = (0.055, 1.5, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[entity id="Window rail 6"]
+Name.value = "Window rail 6"
+Transform.position = (3.4, 2.3, 4.76)
+Transform.scale = (1, 0.06, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[entity id="Window surround 7"]
+Name.value = "Window surround 7"
+Transform.position = (5.1, 2.2, 4.91)
+Transform.scale = (1.2, 1.7, 0.12)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b4c-42a8-9f9a-c3a760da88cc"]
+
+[entity id="Station window 7"]
+Name.value = "Station window 7"
+Transform.position = (5.1, 2.2, 4.82)
+Transform.scale = (0.98, 1.47, 0.08)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/WarmLight.material" guid="660c9c17-192f-44b0-925c-5da8c893c56b"]
+
+[entity id="Window mullion 7"]
+Name.value = "Window mullion 7"
+Transform.position = (5.1, 2.2, 4.76)
+Transform.scale = (0.055, 1.5, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[entity id="Window rail 7"]
+Name.value = "Window rail 7"
+Transform.position = (5.1, 2.3, 4.76)
+Transform.scale = (1, 0.06, 0.05)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/DarkMetal.material" guid="0618a157-f1a6-4a05-85f0-27661acb5006"]
+
+[hierarchy_ui]
+selection = "rain_wind"
+
+[editor_camera]
+pos_x = 0
+pos_y = 1.65
+pos_z = -7
+yaw_deg = 90
+pitch_deg = -2.86
+distance = 7
+is_2d = false

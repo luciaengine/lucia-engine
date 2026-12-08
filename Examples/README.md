@@ -13,3 +13,7 @@ cmake --build --preset vs2026-x64-local --config DebugFast --target PhysicsFalli
 ```
 
 Engine API usage that a test already covers belongs in that test, not here.
+
+## Editor scenes
+
+[Station courtyard weather demo](../Tests/EditorHarness/planar-rain/README.md#station-courtyard-weather-demo) shows rain, snow, hail, mist and puddle reflections. Two iron gates show how overhead shelter affects wetness and long-term rust.
