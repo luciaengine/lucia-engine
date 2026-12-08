@@ -389,8 +389,9 @@ SurfaceDraw DrawTheSurface(IDevice* device, const std::vector<ExtractedLight>& l
             std::memcpy(halves.data(), result.pixels.data(), sizeof(halves));
             if (Mathematics::HalfToFloat(halves[3]) == 1.0f)
             {
-                // A once probe retains the face until its input digest changes. A
-                // color draw can be ready a frame before its point-shadow caster.
+                // A once probe keeps the first face it draws under one input digest. A shadow
+                // caster whose pipeline is ready after the color draw's moves the digest
+                // (SceneProbeWorldEpochs::Pipelines), and the probe draws the face again.
                 const uint64_t digest = probe.InputDigest();
                 if (draw.Texel && digest == draw.ProbeDigestAtTheFrameThatDrew)
                     break;

@@ -2,8 +2,9 @@
 
 #include "AssetCore/GUID.h"
 
+#include "Types/FlatMap.h"
+
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <string>
 
@@ -25,7 +26,7 @@ struct GameplayTagAppearance
 // Editor-only presentation, shared by every use of a tag in the current project.
 namespace GameplayTagStyles
 {
-const std::map<std::string, GameplayTagAppearance>& All();
+const FlatMap<std::string, GameplayTagAppearance>& All();
 uint64_t Revision();
 bool IconsOnly();
 bool SaveIconsOnly(bool enabled);

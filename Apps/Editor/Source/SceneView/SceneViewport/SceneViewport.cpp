@@ -297,11 +297,10 @@ void SceneViewport::SetCollaborationCursors(std::span<const CollaborationCursor>
             [&](const CursorLabel& label) { return label.Id == cursor.Id; });
         if (marker == m_CollaborationCursors.end())
         {
-            auto label = std::make_unique<Label>();
-            label->AddClass("scene-viewport-collaboration-cursor");
-            label->SetText(cursor.Name);
-            auto* widget = label.get();
-            AddChild(std::move(label));
+            auto* widget = dynamic_cast<Label*>(Editor::ControlLayoutLoader::Mount(*this, "UI/controls/SceneViewport/CollaborationCursor.uxml"));
+            if (!widget)
+                continue;
+            widget->SetText(cursor.Name);
             m_CollaborationCursors.push_back({cursor.Id, widget});
             marker = std::prev(m_CollaborationCursors.end());
         }

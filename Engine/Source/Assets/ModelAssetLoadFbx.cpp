@@ -2318,12 +2318,13 @@ bool ModelAsset::LoadFBX(std::span<const uint8> data,
     }
 
     // ---------------------------------------------------------------
-    // Animation metadata — names + presence flag. Curve data is loaded
-    // separately by AnimationClip when the user selects a clip.
+    // Animations — names, presence flag, and one embedded clip for each
+    // stack that animates a property, loaded with the model.
     // ---------------------------------------------------------------
     m_HasAnimations = scene->anim_stacks.count > 0;
     m_AnimationNames.reserve(scene->anim_stacks.count);
     m_EmbeddedClipGuids.reserve(scene->anim_stacks.count);
+    std::vector<std::shared_ptr<AnimationClip>> clips;
     for (size_t ai = 0; ai < scene->anim_stacks.count; ++ai)
     {
         const ufbx_anim_stack* stack = scene->anim_stacks.data[ai];
@@ -2348,9 +2349,16 @@ bool ModelAsset::LoadFBX(std::span<const uint8> data,
         // bone fallback when target + source rigs share bone indices
         // (e.g., Synty BusinessMale + A_Walk_F_Masc).
         clip->SetSourceInfo(modelPathForExternalTextures, static_cast<uint32>(ai));
-        // Parse from the bytes this load already holds: Load() would read the
-        // file again and keep a copy of it for the clip's lifetime.
-        if (!clip->LoadFromData(data))
+        clips.push_back(std::move(clip));
+    }
+
+    // One parse of the bytes this load holds serves every clip; Load() would
+    // read the file again for each clip and keep a copy of it.
+    AnimationClip::LoadFbxClipsFromData(data, clips);
+    for (std::shared_ptr<AnimationClip>& clip : clips)
+    {
+        const uint32 ai = clip->GetSelectedAnimationIndex();
+        if (clip->GetState() != AssetState::Loaded)
         {
             Logger::Log::Warning("ModelAsset: failed to load embedded clip {} of '{}'",
                                  ai, GetName());
@@ -2359,10 +2367,11 @@ bool ModelAsset::LoadFBX(std::span<const uint8> data,
         {
             Logger::Log::Warning("ModelAsset: animation '{}' of '{}' has no length and no key, so it "
                                  "cannot play. Add a key to it in the source file, or delete it there.",
-                                 m_AnimationNames.back(), GetName());
+                                 m_AnimationNames[ai], GetName());
         }
         else
         {
+            const GUID clipGuid = clip->GetGUID();
             StageOrPublishRuntimeClip(clipGuid, std::move(clip));
         }
     }

@@ -56,6 +56,7 @@
 #include <format>
 #include <iterator>
 #include <string>
+#include <utility>
 
 // macOS bundle helpers (MoltenVK ICD discovery)
 #if defined(PLATFORM_MACOS)
@@ -9235,6 +9236,10 @@ bool VulkanDevice::WaitForSubmittedQueueWork(QueueType queue)
         ? vkWaitForFences(m_Device, 1, &fence, VK_TRUE, UINT64_MAX)
         : submitted;
     vkDestroyFence(m_Device, fence, nullptr);
+    // Every caller runs on the render thread (render-graph pool upkeep, readback
+    // stamps, terrain source readers), so the loss is observed here directly.
+    if (completed == VK_ERROR_DEVICE_LOST && m_RecoveryEnabled)
+        OnDeviceLostObserved("queue work fence wait", completed, /*deviceActuallyLost=*/true);
     return completed == VK_SUCCESS;
 }
 
@@ -15963,11 +15968,12 @@ void VulkanDevice::CleanupVulkan()
 
     // Cleanup any remaining texture views created via CreateTextureView.
     // First pass: destroy everything we know about via m_LiveTextureViews.
-    for (auto h : m_LiveTextureViews)
+    // Moved out first: during a rebuild each destroy erases its own entry from m_LiveTextureViews.
+    const std::vector<TextureViewHandle> liveTextureViews = std::exchange(m_LiveTextureViews, {});
+    for (TextureViewHandle h : liveTextureViews)
     {
         DestroyTextureViewImmediate(h);
     }
-    m_LiveTextureViews.clear();
 
     // Second pass: authoritative sweep over m_TextureViews itself. Any view
     // still alive here escaped m_LiveTextureViews tracking — typically a

@@ -58,9 +58,9 @@ bool TrySaveFirstTag(ECS::World& world, const std::vector<ECS::EntityHandle>& en
 
     const auto& styles = GameplayTagStyles::All();
     const auto& names = GameplayTagMessages::ForWorld(world).Registry().Names();
-    if (styles.contains(name) || names.Find(HashStringId(name)))
+    if (styles.Contains(name) || names.Find(HashStringId(name)))
         return true;
-    if (!styles.empty() || !names.Empty())
+    if (!styles.Empty() || !names.Empty())
     {
         Logger::Log::Warning("The tag list changed. Reopen the tag picker.");
         return false;

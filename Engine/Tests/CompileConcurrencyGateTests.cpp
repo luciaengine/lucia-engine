@@ -289,12 +289,14 @@ TEST(CompileConcurrencyGate, DestroyWithPendingDoesNotCrash)
 // waits only for the running ones. cap 2, 10 submitted: 2 running, 8 canceled.
 TEST(CompileConcurrencyGate, CloseCancelsQueuedTasksUnrun)
 {
+    // The executor keeps the two admitted closures unrun until it is destroyed, so the counters
+    // their guards touch are declared first and outlive it.
+    std::atomic<int> destroyed{0};
+    std::atomic<int> ran{0};
     ManualExecutor executor;
     CompileConcurrencyGate gate(2, [&executor](std::function<void()> work, JobPriority priority)
                                 { executor.Dispatch(std::move(work), priority); });
 
-    std::atomic<int> destroyed{0};
-    std::atomic<int> ran{0};
     for (int i = 0; i < 10; ++i)
         gate.Submit([&ran, guard = MakeDestroyGuard(destroyed)]() { ran.fetch_add(1); },
                     i % 2 == 0 ? JobPriority::Normal : JobPriority::Background);

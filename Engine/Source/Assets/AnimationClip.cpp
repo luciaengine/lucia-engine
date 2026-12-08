@@ -6,8 +6,10 @@
 #include "AssetCore/SharedFileRead.h"
 #include "Assets/AssetDecodeInputFiles.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Angle.h"
 #include "Mathematics/Interpolation.h"
 #include "Serialization/JsonRead.h"
+#include "Types/FlatMap.h"
 #include "Types/PathUtils.h"
 
 #include <algorithm>
@@ -21,7 +23,6 @@
 #include <limits>
 #include <optional>
 #include <string>
-#include <unordered_map>
 
 #include <nlohmann/json.hpp>
 
@@ -86,6 +87,30 @@ void MakeQuaternionSignContinuous(const AnimKeyframe& prev, AnimKeyframe& curren
         current.rotation[2] = -current.rotation[2];
         current.rotation[3] = -current.rotation[3];
     }
+}
+
+// Parses the bytes raw and without geometry. The clip converts axes and units on its keys itself: ufbx's target
+// axes put part of the conversion on the root node, and the keys then do not match the skeleton that
+// ModelAssetLoadFbx.cpp builds. Returns no scene when the bytes do not parse.
+ufbx_unique_ptr<ufbx_scene> ParseFbxForClips(std::span<const uint8> data, const std::string& sourceName)
+{
+    Logger::Log::Info("AnimationClip: loading FBX '{}' ({} bytes)", sourceName, data.size());
+    ufbx_load_opts opts{};
+    opts.ignore_geometry = true;
+    opts.ignore_embedded = true;
+    opts.load_external_files = false;
+    opts.ignore_missing_external_files = true;
+
+    ufbx_error parseError{};
+    ufbx_unique_ptr<ufbx_scene> scene(ufbx_load_memory(data.data(), data.size(), &opts, &parseError));
+    if (!scene)
+    {
+        Logger::Log::Warning("AnimationClip: ufbx FBX parse of '{}' failed: {}", sourceName,
+                             parseError.description.length > 0
+                                 ? std::string(parseError.description.data, parseError.description.length)
+                                 : "");
+    }
+    return scene;
 }
 } // namespace UfbxAnim
 #endif
@@ -490,15 +515,20 @@ bool AnimationClip::Load()
 bool AnimationClip::LoadFromData(std::span<const uint8> data)
 {
     AnimationClip loaded(GetGUID(), GetPath());
+    PrepareLoad(loaded);
+    const bool success = loaded.LoadSourceData(data);
+    return AdoptLoad(loaded, success);
+}
+
+void AnimationClip::PrepareLoad(AnimationClip& loaded) const
+{
     loaded.m_SelectedAnimation = m_SelectedAnimation;
     loaded.SetSourceInfo(m_SourcePath, m_SourceAnimationIndex);
-    if (!loaded.LoadSourceData(data))
-    {
-        if (GetState() != AssetState::Loaded)
-            SetState(AssetState::Failed);
-        return false;
-    }
-    auto runtime = AnimationClipData::Build(loaded.m_Channels);
+}
+
+bool AnimationClip::AdoptLoad(AnimationClip& loaded, bool success)
+{
+    auto runtime = success ? AnimationClipData::Build(loaded.m_Channels) : nullptr;
     if (!runtime)
     {
         if (GetState() != AssetState::Loaded)
@@ -514,11 +544,7 @@ bool AnimationClip::LoadSourceData(std::span<const uint8> input)
     if (GetState() == AssetState::Loaded)
         return true;
 
-    SetState(AssetState::Loading);
-    m_Channels.clear();
-    m_Duration = 0.0f;
-    m_Settings = {};
-    m_EventTrack = {};
+    BeginLoad();
 
     std::vector<uint8> decoded;
     const bool cooked = AnimationClipArchive::IsArchive(input);
@@ -717,310 +743,8 @@ bool AnimationClip::LoadSourceData(std::span<const uint8> input)
     else if (extension == ".fbx")
     {
 #if defined(GE_HAVE_UFBX)
-        Logger::Log::Info("AnimationClip: loading FBX '{}' ({} bytes)", GetName(), data.size());
-        // Load raw — we apply axis + cm→m conversion ourselves on
-        // the way out so animation keys land in the same engine target space
-        // as the mesh / skeleton produced by ModelAssetLoadFbx.cpp. Letting
-        // ufbx convert via target_axes/target_unit_meters splits the
-        // transformation across the root node and would mismatch the
-        // engine-space bone matrices at sampling time.
-        ufbx_load_opts opts{};
-        opts.ignore_geometry = true;     // we only need transforms + curves here
-        opts.ignore_embedded = true;
-        opts.load_external_files = false;
-        opts.ignore_missing_external_files = true;
-
-        ufbx_error err{};
-        ufbx_scene* scene = ufbx_load_memory(data.data(), data.size(), &opts, &err);
-        if (!scene)
-        {
-            Logger::Log::Warning("AnimationClip: ufbx FBX parse failed: {}",
-                                 err.description.length > 0 ? std::string(err.description.data, err.description.length) : "");
-        }
-        else if (scene->anim_stacks.count == 0)
-        {
-            Logger::Log::Warning("AnimationClip: FBX contains no animations");
-            ufbx_free_scene(scene);
-        }
-        else
-        {
-            size_t animationIndex = static_cast<size_t>(m_SelectedAnimation);
-            if (animationIndex >= scene->anim_stacks.count)
-                animationIndex = 0;
-            m_SelectedAnimation = static_cast<uint32>(animationIndex);
-
-            const ufbx_anim_stack* stack = scene->anim_stacks.data[animationIndex];
-            const ufbx_anim* anim = stack->anim;
-
-            // Same source FBX axes -> engine axes conversion that
-            // ModelAssetLoadFbx applies, so animation keys stay in the same
-            // space as the imported skeleton rest pose.
-            const float unitScale = scene->settings.unit_meters > 0.0
-                ? static_cast<float>(scene->settings.unit_meters)
-                : 1.0f;
-            const FbxLoaderOptions clipOpts = ResolveFbxLoaderOptions(GetPath());
-            ModelImport::AxisConversion axisConversion =
-                FbxImport::MakeEngineConversion(scene->settings.axes, clipOpts);
-
-            // Map ufbx node pointer → engine bone index. The skeleton in
-            // ModelAssetLoadFbx is built from `scene->nodes[]` in order,
-            // so the linear walk here yields identical indices.
-            std::unordered_map<const ufbx_node*, uint32> nodeIndexByPtr;
-            std::unordered_map<std::string, uint32> nodeIndexByName;
-            struct BlendChannelBinding
-            {
-                uint32 nodeIndex = UINT32_MAX;
-                std::string name;
-            };
-            std::unordered_map<uint32_t, BlendChannelBinding> blendChannelBindingsByElementId;
-            nodeIndexByPtr.reserve(scene->nodes.count * 2u);
-            nodeIndexByName.reserve(scene->nodes.count * 2u);
-            for (size_t ni = 0; ni < scene->nodes.count; ++ni)
-            {
-                const ufbx_node* node = scene->nodes.data[ni];
-                nodeIndexByPtr.emplace(node, static_cast<uint32>(ni));
-                if (node->name.length > 0)
-                    nodeIndexByName.emplace(std::string(node->name.data, node->name.length),
-                                            static_cast<uint32>(ni));
-            }
-            for (size_t mi = 0; mi < scene->meshes.count; ++mi)
-            {
-                const ufbx_mesh* mesh = scene->meshes.data[mi];
-                if (!mesh || mesh->instances.count == 0)
-                    continue;
-                const ufbx_node* node = mesh->instances.data[0];
-                const uint32 nodeIndex = node ? node->typed_id : UINT32_MAX;
-                for (const ufbx_blend_deformer* blend : mesh->blend_deformers)
-                {
-                    if (!blend)
-                        continue;
-                    for (const ufbx_blend_channel* channel : blend->channels)
-                    {
-                        if (!channel)
-                            continue;
-                        BlendChannelBinding binding{};
-                        binding.nodeIndex = nodeIndex;
-                        if (channel->name.length > 0)
-                            binding.name.assign(channel->name.data, channel->name.length);
-                        else if (channel->target_shape && channel->target_shape->name.length > 0)
-                            binding.name.assign(channel->target_shape->name.data, channel->target_shape->name.length);
-                        else
-                            binding.name = "morph_" + std::to_string(blendChannelBindingsByElementId.size());
-                        blendChannelBindingsByElementId[channel->element_id] = std::move(binding);
-                    }
-                }
-            }
-
-            // Bake FBX curves/layers through ufbx first. This matches Godot's
-            // importer approach and captures non-linear FBX rotation curves,
-            // layer weights, and stepped keys more faithfully than direct
-            // fixed-rate transform sampling.
-            const double fileFps = scene->settings.frames_per_second > 0.0
-                ? scene->settings.frames_per_second
-                : 30.0;
-            const double sampleHz = std::max(fileFps, UfbxAnim::kMinSampleHz);
-            ufbx_bake_opts bakeOpts{};
-            bakeOpts.trim_start_time = true;
-            bakeOpts.resample_rate = sampleHz;
-            bakeOpts.minimum_sample_rate = sampleHz;
-            bakeOpts.step_handling = UFBX_BAKE_STEP_HANDLING_DEFAULT;
-            bakeOpts.key_reduction_enabled = true;
-            bakeOpts.key_reduction_rotation = true;
-
-            ufbx_error bakeErr{};
-            ufbx_baked_anim* baked = ufbx_bake_anim(scene, anim, &bakeOpts, &bakeErr);
-            size_t bakedNodeCount = 0;
-            if (!baked)
-            {
-                Logger::Log::Warning("AnimationClip: ufbx FBX bake failed: {}",
-                                     bakeErr.description.length > 0 ? std::string(bakeErr.description.data, bakeErr.description.length) : "");
-            }
-            else
-            {
-                bakedNodeCount = baked->nodes.count;
-                m_Duration = static_cast<float32>(std::max(0.0, baked->playback_duration));
-
-                for (const ufbx_baked_node& bakedNode : baked->nodes)
-                {
-                    if (bakedNode.typed_id >= scene->nodes.count)
-                        continue;
-                    const ufbx_node* node = scene->nodes.data[bakedNode.typed_id];
-                    const uint32 boneIndex = bakedNode.typed_id;
-                    const std::string targetName = node && node->name.length > 0
-                        ? std::string(node->name.data, node->name.length)
-                        : std::string{};
-
-                    const StringId nameId = targetName.empty() ? 0u : HashStringId(targetName);
-
-                    AnimChannel translationChannel{}, rotationChannel{}, scaleChannel{};
-                    translationChannel.boneIndex = rotationChannel.boneIndex = scaleChannel.boneIndex = boneIndex;
-                    translationChannel.targetName = rotationChannel.targetName = scaleChannel.targetName = targetName;
-                    translationChannel.targetNameId = rotationChannel.targetNameId = scaleChannel.targetNameId = nameId;
-                    translationChannel.path = AnimPath::Translation;
-                    rotationChannel.path   = AnimPath::Rotation;
-                    scaleChannel.path = AnimPath::Scale;
-                    translationChannel.interp = rotationChannel.interp = scaleChannel.interp = AnimInterp::Linear;
-
-                    translationChannel.keys.reserve(bakedNode.translation_keys.count);
-                    rotationChannel.keys.reserve(bakedNode.rotation_keys.count);
-                    scaleChannel.keys.reserve(bakedNode.scale_keys.count);
-
-                    for (const ufbx_baked_vec3& translationKey : bakedNode.translation_keys)
-                    {
-                        AnimKeyframe keyframe{};
-                        InitializeDefaultKeyframe(keyframe);
-                        keyframe.time = static_cast<float32>(translationKey.time);
-                        const ufbx_vec3 convertedTranslation =
-                            FbxImport::ConvertVec3(translationKey.value, axisConversion, unitScale);
-                        keyframe.translation[0] = static_cast<float32>(convertedTranslation.x);
-                        keyframe.translation[1] = static_cast<float32>(convertedTranslation.y);
-                        keyframe.translation[2] = static_cast<float32>(convertedTranslation.z);
-                        translationChannel.keys.push_back(keyframe);
-                    }
-                    for (const ufbx_baked_quat& rotationKey : bakedNode.rotation_keys)
-                    {
-                        AnimKeyframe keyframe{};
-                        InitializeDefaultKeyframe(keyframe);
-                        keyframe.time = static_cast<float32>(rotationKey.time);
-                        const ufbx_quat convertedRotation =
-                            FbxImport::ConvertQuat(rotationKey.value, axisConversion);
-                        keyframe.rotation[0] = static_cast<float32>(convertedRotation.x);
-                        keyframe.rotation[1] = static_cast<float32>(convertedRotation.y);
-                        keyframe.rotation[2] = static_cast<float32>(convertedRotation.z);
-                        keyframe.rotation[3] = static_cast<float32>(convertedRotation.w);
-                        UfbxAnim::NormalizeQuaternionInPlace(keyframe.rotation);
-                        if (!rotationChannel.keys.empty())
-                            UfbxAnim::MakeQuaternionSignContinuous(rotationChannel.keys.back(), keyframe);
-                        rotationChannel.keys.push_back(keyframe);
-                    }
-                    for (const ufbx_baked_vec3& scaleKey : bakedNode.scale_keys)
-                    {
-                        AnimKeyframe keyframe{};
-                        InitializeDefaultKeyframe(keyframe);
-                        keyframe.time = static_cast<float32>(scaleKey.time);
-                        const ufbx_vec3 convertedScale =
-                            FbxImport::ConvertScale(scaleKey.value, axisConversion);
-                        keyframe.scale[0] = static_cast<float32>(convertedScale.x);
-                        keyframe.scale[1] = static_cast<float32>(convertedScale.y);
-                        keyframe.scale[2] = static_cast<float32>(convertedScale.z);
-                        scaleChannel.keys.push_back(keyframe);
-                    }
-
-                    if (!translationChannel.keys.empty()) m_Channels.push_back(std::move(translationChannel));
-                    if (!rotationChannel.keys.empty())   m_Channels.push_back(std::move(rotationChannel));
-                    if (!scaleChannel.keys.empty()) m_Channels.push_back(std::move(scaleChannel));
-                }
-                for (const ufbx_baked_element& bakedElement : baked->elements)
-                {
-                    if (bakedElement.element_id >= scene->elements.count)
-                        continue;
-                    const ufbx_element* element = scene->elements.data[bakedElement.element_id];
-                    if (!element || element->type != UFBX_ELEMENT_BLEND_CHANNEL)
-                        continue;
-
-                    const auto bindingIt = blendChannelBindingsByElementId.find(element->element_id);
-                    if (bindingIt == blendChannelBindingsByElementId.end())
-                        continue;
-
-                    for (const ufbx_baked_prop& bakedProp : bakedElement.props)
-                    {
-                        const std::string propName = bakedProp.name.length > 0
-                            ? std::string(bakedProp.name.data, bakedProp.name.length)
-                            : std::string{};
-                        if (propName != UFBX_DeformPercent || bakedProp.keys.count == 0)
-                            continue;
-
-                        AnimChannel morphChannel{};
-                        morphChannel.boneIndex = bindingIt->second.nodeIndex;
-                        morphChannel.targetName = bindingIt->second.name;
-                        morphChannel.targetNameId = morphChannel.targetName.empty() ? 0u : HashStringId(morphChannel.targetName);
-                        morphChannel.path = AnimPath::MorphWeight;
-                        morphChannel.interp = AnimInterp::Linear;
-                        morphChannel.keys.reserve(bakedProp.keys.count);
-                        for (const ufbx_baked_vec3& key : bakedProp.keys)
-                        {
-                            AnimKeyframe outKey{};
-                            InitializeDefaultKeyframe(outKey);
-                            outKey.time = static_cast<float32>(key.time);
-                            outKey.translation[0] = static_cast<float32>(key.value.x / 100.0);
-                            morphChannel.keys.push_back(outKey);
-                        }
-                        if (!morphChannel.keys.empty())
-                            m_Channels.push_back(std::move(morphChannel));
-                    }
-                }
-                ufbx_free_baked_anim(baked);
-            }
-
-            // Diagnostic: log the maximum rotation amplitude per bone (max angle
-            // between any two keyframes). Tells us whether the import captured
-            // meaningful animation or whether channels are stuck near rest.
-            // Also scan consecutive-key dot products: if any pair has dot<0,
-            // the storage is sign-discontinuous and slerp will pick the wrong
-            // arc, collapsing apparent motion at sample time.
-            uint32 totalNegPairs = 0;
-            uint32 channelsWithNegPairs = 0;
-            for (const AnimChannel& channel : m_Channels)
-            {
-                if (channel.path != AnimPath::Rotation || channel.keys.size() < 2) continue;
-                float maxAngle = 0.0f;
-                const auto& k0 = channel.keys.front();
-                const float w0_ = k0.rotation[3];
-                const float x0_ = k0.rotation[0];
-                const float y0_ = k0.rotation[1];
-                const float z0_ = k0.rotation[2];
-                float minConsecDot = 1.0f;
-                uint32 negPairs = 0;
-                for (size_t keyIndex = 0; keyIndex < channel.keys.size(); ++keyIndex)
-                {
-                    const auto& keyframe = channel.keys[keyIndex];
-                    // q = inv(k0) * k. Quaternion conjugate inv: (-x,-y,-z,w)
-                    const float w_ = w0_*keyframe.rotation[3] + x0_*keyframe.rotation[0] + y0_*keyframe.rotation[1] + z0_*keyframe.rotation[2];
-                    const float w_clamped = Math::Clamp01(std::abs(w_));
-                    const float ang = 2.0f * std::acos(w_clamped) * 57.29577951f;
-                    if (ang > maxAngle) maxAngle = ang;
-
-                    if (keyIndex > 0)
-                    {
-                        const auto& kp = channel.keys[keyIndex - 1];
-                        const float d = kp.rotation[0]*keyframe.rotation[0] + kp.rotation[1]*keyframe.rotation[1]
-                                      + kp.rotation[2]*keyframe.rotation[2] + kp.rotation[3]*keyframe.rotation[3];
-                        if (d < minConsecDot) minConsecDot = d;
-                        if (d < 0.0f) ++negPairs;
-                    }
-                }
-                if (maxAngle > 1.0f)
-                {
-                    Logger::Log::Info("  ImportRange '{}' rot maxAngle={:.1f}deg over {} keys | "
-                                      "minConsecDot={:.4f} negPairs={}{}",
-                                      channel.targetName, maxAngle, channel.keys.size(),
-                                      minConsecDot, negPairs,
-                                      negPairs > 0 ? "  <<< SIGN DISCONTINUITY >>>" : "");
-                }
-                if (negPairs > 0)
-                {
-                    totalNegPairs += negPairs;
-                    ++channelsWithNegPairs;
-                }
-            }
-            if (totalNegPairs > 0)
-            {
-                Logger::Log::Warning("AnimationClip: '{}' has {} sign-discontinuous key pairs across "
-                                     "{} rotation channels — slerp will collapse motion. Apply sign-"
-                                     "continuity fix at import.",
-                                     GetName(), totalNegPairs, channelsWithNegPairs);
-            }
-            success = !m_Channels.empty();
-            Logger::Log::Info("AnimationClip: FBX '{}' → {} stack(s), selected={}, duration={:.3f}s, animatedNodes={}, channels={}, success={}",
-                              GetName(),
-                              scene->anim_stacks.count,
-                              animationIndex,
-                              m_Duration,
-                              bakedNodeCount,
-                              m_Channels.size(),
-                              success);
-            ufbx_free_scene(scene);
-        }
+        const ufbx_unique_ptr<ufbx_scene> scene = UfbxAnim::ParseFbxForClips(data, GetName());
+        success = scene && LoadFbxStack(*scene);
 #else
         Logger::Log::Warning("AnimationClip: FBX import requires ufbx (GE_HAVE_UFBX)");
 #endif
@@ -1046,6 +770,311 @@ bool AnimationClip::LoadSourceData(std::span<const uint8> input)
     SetState(success ? AssetState::Loaded : AssetState::Failed);
     return success;
 }
+
+void AnimationClip::LoadFbxClipsFromData([[maybe_unused]] std::span<const uint8> data,
+                                         std::span<const SharedPtr<AnimationClip>> clips)
+{
+    if (clips.empty())
+        return;
+    if (std::ranges::find(clips, nullptr) != clips.end())
+    {
+        Logger::Log::Error("AnimationClip::LoadFbxClipsFromData: an entry is null, so no clip loads. "
+                           "Pass only constructed clips.");
+        return;
+    }
+
+#if defined(GE_HAVE_UFBX)
+    const ufbx_unique_ptr<ufbx_scene> scene = UfbxAnim::ParseFbxForClips(data, clips.front()->GetName());
+    for (const SharedPtr<AnimationClip>& clip : clips)
+    {
+        AnimationClip loaded(clip->GetGUID(), clip->GetPath());
+        clip->PrepareLoad(loaded);
+        loaded.BeginLoad();
+        const bool success = scene && loaded.LoadFbxStack(*scene);
+        clip->AdoptLoad(loaded, success);
+    }
+#else
+    Logger::Log::Warning("AnimationClip: FBX import requires ufbx (GE_HAVE_UFBX)");
+    for (const SharedPtr<AnimationClip>& clip : clips)
+        clip->SetState(AssetState::Failed);
+#endif
+}
+
+void AnimationClip::BeginLoad()
+{
+    SetState(AssetState::Loading);
+    m_Channels.clear();
+    m_Duration = 0.0f;
+    m_Settings = {};
+    m_EventTrack = {};
+}
+
+#if defined(GE_HAVE_UFBX)
+bool AnimationClip::LoadFbxStack(const ufbx_scene& scene)
+{
+    if (scene.anim_stacks.count == 0)
+    {
+        Logger::Log::Warning("AnimationClip: FBX contains no animations");
+        return false;
+    }
+
+    size_t animationIndex = static_cast<size_t>(m_SelectedAnimation);
+    if (animationIndex >= scene.anim_stacks.count)
+        animationIndex = 0;
+    m_SelectedAnimation = static_cast<uint32>(animationIndex);
+
+    const ufbx_anim_stack* stack = scene.anim_stacks.data[animationIndex];
+    const ufbx_anim* anim = stack->anim;
+
+    // Same source FBX axes -> engine axes conversion that
+    // ModelAssetLoadFbx applies, so animation keys stay in the same
+    // space as the imported skeleton rest pose.
+    const float unitScale = scene.settings.unit_meters > 0.0
+        ? static_cast<float>(scene.settings.unit_meters)
+        : 1.0f;
+    const FbxLoaderOptions clipOpts = ResolveFbxLoaderOptions(GetPath());
+    ModelImport::AxisConversion axisConversion =
+        FbxImport::MakeEngineConversion(scene.settings.axes, clipOpts);
+
+    struct BlendChannelBinding
+    {
+        uint32 nodeIndex = UINT32_MAX;
+        std::string name;
+    };
+    FlatMap<uint32, BlendChannelBinding> blendChannelBindingsByElementId;
+    for (size_t mi = 0; mi < scene.meshes.count; ++mi)
+    {
+        const ufbx_mesh* mesh = scene.meshes.data[mi];
+        if (!mesh || mesh->instances.count == 0)
+            continue;
+        const ufbx_node* node = mesh->instances.data[0];
+        const uint32 nodeIndex = node ? node->typed_id : UINT32_MAX;
+        for (const ufbx_blend_deformer* blend : mesh->blend_deformers)
+        {
+            if (!blend)
+                continue;
+            for (const ufbx_blend_channel* channel : blend->channels)
+            {
+                if (!channel)
+                    continue;
+                BlendChannelBinding binding{};
+                binding.nodeIndex = nodeIndex;
+                if (channel->name.length > 0)
+                    binding.name.assign(channel->name.data, channel->name.length);
+                else if (channel->target_shape && channel->target_shape->name.length > 0)
+                    binding.name.assign(channel->target_shape->name.data, channel->target_shape->name.length);
+                else
+                    binding.name = "morph_" + std::to_string(blendChannelBindingsByElementId.Size());
+                blendChannelBindingsByElementId.InsertOrAssign(channel->element_id, std::move(binding));
+            }
+        }
+    }
+
+    // ufbx bakes the curves and layers: this keeps non-linear rotation curves, layer weights and stepped keys.
+    const double fileFps = scene.settings.frames_per_second > 0.0
+        ? scene.settings.frames_per_second
+        : 30.0;
+    const double sampleHz = std::max(fileFps, UfbxAnim::kMinSampleHz);
+    ufbx_bake_opts bakeOpts{};
+    bakeOpts.trim_start_time = true;
+    bakeOpts.resample_rate = sampleHz;
+    bakeOpts.minimum_sample_rate = sampleHz;
+    bakeOpts.step_handling = UFBX_BAKE_STEP_HANDLING_DEFAULT;
+    bakeOpts.key_reduction_enabled = true;
+    bakeOpts.key_reduction_rotation = true;
+
+    ufbx_error bakeErr{};
+    ufbx_baked_anim* baked = ufbx_bake_anim(&scene, anim, &bakeOpts, &bakeErr);
+    size_t bakedNodeCount = 0;
+    if (!baked)
+    {
+        Logger::Log::Warning("AnimationClip: ufbx FBX bake failed: {}",
+                             bakeErr.description.length > 0 ? std::string(bakeErr.description.data, bakeErr.description.length) : "");
+    }
+    else
+    {
+        bakedNodeCount = baked->nodes.count;
+        m_Duration = static_cast<float32>(std::max(0.0, baked->playback_duration));
+
+        for (const ufbx_baked_node& bakedNode : baked->nodes)
+        {
+            if (bakedNode.typed_id >= scene.nodes.count)
+                continue;
+            const ufbx_node* node = scene.nodes.data[bakedNode.typed_id];
+            // ModelAssetLoadFbx.cpp builds the skeleton from scene->nodes[] in order, so typed_id is the bone index.
+            const uint32 boneIndex = bakedNode.typed_id;
+            const std::string targetName = node && node->name.length > 0
+                ? std::string(node->name.data, node->name.length)
+                : std::string{};
+
+            const StringId nameId = targetName.empty() ? 0u : HashStringId(targetName);
+
+            AnimChannel translationChannel{}, rotationChannel{}, scaleChannel{};
+            translationChannel.boneIndex = rotationChannel.boneIndex = scaleChannel.boneIndex = boneIndex;
+            translationChannel.targetName = rotationChannel.targetName = scaleChannel.targetName = targetName;
+            translationChannel.targetNameId = rotationChannel.targetNameId = scaleChannel.targetNameId = nameId;
+            translationChannel.path = AnimPath::Translation;
+            rotationChannel.path   = AnimPath::Rotation;
+            scaleChannel.path = AnimPath::Scale;
+            translationChannel.interp = rotationChannel.interp = scaleChannel.interp = AnimInterp::Linear;
+
+            translationChannel.keys.reserve(bakedNode.translation_keys.count);
+            rotationChannel.keys.reserve(bakedNode.rotation_keys.count);
+            scaleChannel.keys.reserve(bakedNode.scale_keys.count);
+
+            for (const ufbx_baked_vec3& translationKey : bakedNode.translation_keys)
+            {
+                AnimKeyframe keyframe{};
+                InitializeDefaultKeyframe(keyframe);
+                keyframe.time = static_cast<float32>(translationKey.time);
+                const ufbx_vec3 convertedTranslation =
+                    FbxImport::ConvertVec3(translationKey.value, axisConversion, unitScale);
+                keyframe.translation[0] = static_cast<float32>(convertedTranslation.x);
+                keyframe.translation[1] = static_cast<float32>(convertedTranslation.y);
+                keyframe.translation[2] = static_cast<float32>(convertedTranslation.z);
+                translationChannel.keys.push_back(keyframe);
+            }
+            for (const ufbx_baked_quat& rotationKey : bakedNode.rotation_keys)
+            {
+                AnimKeyframe keyframe{};
+                InitializeDefaultKeyframe(keyframe);
+                keyframe.time = static_cast<float32>(rotationKey.time);
+                const ufbx_quat convertedRotation =
+                    FbxImport::ConvertQuat(rotationKey.value, axisConversion);
+                keyframe.rotation[0] = static_cast<float32>(convertedRotation.x);
+                keyframe.rotation[1] = static_cast<float32>(convertedRotation.y);
+                keyframe.rotation[2] = static_cast<float32>(convertedRotation.z);
+                keyframe.rotation[3] = static_cast<float32>(convertedRotation.w);
+                UfbxAnim::NormalizeQuaternionInPlace(keyframe.rotation);
+                if (!rotationChannel.keys.empty())
+                    UfbxAnim::MakeQuaternionSignContinuous(rotationChannel.keys.back(), keyframe);
+                rotationChannel.keys.push_back(keyframe);
+            }
+            for (const ufbx_baked_vec3& scaleKey : bakedNode.scale_keys)
+            {
+                AnimKeyframe keyframe{};
+                InitializeDefaultKeyframe(keyframe);
+                keyframe.time = static_cast<float32>(scaleKey.time);
+                const ufbx_vec3 convertedScale =
+                    FbxImport::ConvertScale(scaleKey.value, axisConversion);
+                keyframe.scale[0] = static_cast<float32>(convertedScale.x);
+                keyframe.scale[1] = static_cast<float32>(convertedScale.y);
+                keyframe.scale[2] = static_cast<float32>(convertedScale.z);
+                scaleChannel.keys.push_back(keyframe);
+            }
+
+            if (!translationChannel.keys.empty()) m_Channels.push_back(std::move(translationChannel));
+            if (!rotationChannel.keys.empty())   m_Channels.push_back(std::move(rotationChannel));
+            if (!scaleChannel.keys.empty()) m_Channels.push_back(std::move(scaleChannel));
+        }
+        for (const ufbx_baked_element& bakedElement : baked->elements)
+        {
+            if (bakedElement.element_id >= scene.elements.count)
+                continue;
+            const ufbx_element* element = scene.elements.data[bakedElement.element_id];
+            if (!element || element->type != UFBX_ELEMENT_BLEND_CHANNEL)
+                continue;
+
+            const BlendChannelBinding* binding = blendChannelBindingsByElementId.Find(element->element_id);
+            if (!binding)
+                continue;
+
+            for (const ufbx_baked_prop& bakedProp : bakedElement.props)
+            {
+                const std::string propName = bakedProp.name.length > 0
+                    ? std::string(bakedProp.name.data, bakedProp.name.length)
+                    : std::string{};
+                if (propName != UFBX_DeformPercent || bakedProp.keys.count == 0)
+                    continue;
+
+                AnimChannel morphChannel{};
+                morphChannel.boneIndex = binding->nodeIndex;
+                morphChannel.targetName = binding->name;
+                morphChannel.targetNameId = morphChannel.targetName.empty() ? 0u : HashStringId(morphChannel.targetName);
+                morphChannel.path = AnimPath::MorphWeight;
+                morphChannel.interp = AnimInterp::Linear;
+                morphChannel.keys.reserve(bakedProp.keys.count);
+                for (const ufbx_baked_vec3& key : bakedProp.keys)
+                {
+                    AnimKeyframe outKey{};
+                    InitializeDefaultKeyframe(outKey);
+                    outKey.time = static_cast<float32>(key.time);
+                    outKey.translation[0] = static_cast<float32>(key.value.x / 100.0);
+                    morphChannel.keys.push_back(outKey);
+                }
+                if (!morphChannel.keys.empty())
+                    m_Channels.push_back(std::move(morphChannel));
+            }
+        }
+        ufbx_free_baked_anim(baked);
+    }
+
+    // Logs the largest rotation of each moving channel from its first key.
+    // Warns when two adjacent keys have opposite signs: slerp then takes the long arc.
+    uint32 totalNegPairs = 0;
+    uint32 channelsWithNegPairs = 0;
+    for (const AnimChannel& channel : m_Channels)
+    {
+        if (channel.path != AnimPath::Rotation || channel.keys.size() < 2) continue;
+        float maxAngle = 0.0f;
+        const auto& k0 = channel.keys.front();
+        const float w0_ = k0.rotation[3];
+        const float x0_ = k0.rotation[0];
+        const float y0_ = k0.rotation[1];
+        const float z0_ = k0.rotation[2];
+        float minConsecDot = 1.0f;
+        uint32 negPairs = 0;
+        for (size_t keyIndex = 0; keyIndex < channel.keys.size(); ++keyIndex)
+        {
+            const auto& keyframe = channel.keys[keyIndex];
+            // q = inv(k0) * k. Quaternion conjugate inv: (-x,-y,-z,w)
+            const float w_ = w0_*keyframe.rotation[3] + x0_*keyframe.rotation[0] + y0_*keyframe.rotation[1] + z0_*keyframe.rotation[2];
+            const float w_clamped = Math::Clamp01(std::abs(w_));
+            const float ang = Mathematics::ToDegrees(2.0f * std::acos(w_clamped));
+            if (ang > maxAngle) maxAngle = ang;
+
+            if (keyIndex > 0)
+            {
+                const auto& kp = channel.keys[keyIndex - 1];
+                const float d = kp.rotation[0]*keyframe.rotation[0] + kp.rotation[1]*keyframe.rotation[1]
+                              + kp.rotation[2]*keyframe.rotation[2] + kp.rotation[3]*keyframe.rotation[3];
+                if (d < minConsecDot) minConsecDot = d;
+                if (d < 0.0f) ++negPairs;
+            }
+        }
+        if (maxAngle > 1.0f)
+        {
+            Logger::Log::Info("  ImportRange '{}' rot maxAngle={:.1f}deg over {} keys | "
+                              "minConsecDot={:.4f} negPairs={}{}",
+                              channel.targetName, maxAngle, channel.keys.size(),
+                              minConsecDot, negPairs,
+                              negPairs > 0 ? "  <<< SIGN DISCONTINUITY >>>" : "");
+        }
+        if (negPairs > 0)
+        {
+            totalNegPairs += negPairs;
+            ++channelsWithNegPairs;
+        }
+    }
+    if (totalNegPairs > 0)
+    {
+        Logger::Log::Warning("AnimationClip: '{}' has {} sign-discontinuous key pairs across "
+                             "{} rotation channels — slerp will collapse motion. Apply sign-"
+                             "continuity fix at import.",
+                             GetName(), totalNegPairs, channelsWithNegPairs);
+    }
+    const bool success = !m_Channels.empty();
+    Logger::Log::Info("AnimationClip: FBX '{}' → {} stack(s), selected={}, duration={:.3f}s, animatedNodes={}, channels={}, success={}",
+                      GetName(),
+                      scene.anim_stacks.count,
+                      animationIndex,
+                      m_Duration,
+                      bakedNodeCount,
+                      m_Channels.size(),
+                      success);
+    return success;
+}
+#endif
 
 bool AnimationClip::LoadEditableData(std::span<const uint8> data)
 {

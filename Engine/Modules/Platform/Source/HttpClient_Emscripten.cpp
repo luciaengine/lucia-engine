@@ -1,3 +1,4 @@
+#include "Types/StringUtils.h"
 #include "Platform/HttpClient.h"
 #include "HttpHeaderRules.h"
 
@@ -99,16 +100,14 @@ EM_JS(void, InstallSharedRequestBodyCopy, (), {
 void ParseResponseHeaders(const std::string& text,
                           std::unordered_map<std::string, std::string>& outHeaders)
 {
-    std::istringstream stream(text);
-    std::string line;
-    while (std::getline(stream, line))
+    for (const auto line : Split(text, '\n'))
     {
         const size_t colonPos = line.find(':');
         if (colonPos == std::string::npos)
             continue;
 
-        std::string key = line.substr(0, colonPos);
-        std::string value = line.substr(colonPos + 1);
+        std::string key(line.substr(0, colonPos));
+        std::string value(line.substr(colonPos + 1));
 
         const auto trim = [](std::string& s) {
             while (!s.empty() && (s.front() == ' ' || s.front() == '\t'))

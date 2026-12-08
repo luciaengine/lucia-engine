@@ -100,7 +100,7 @@ elseif (WIN32)
 		Source/Toolbar/Toolbar_Win32.cpp
 		Source/Toolbar/WindowFrame_Win32.cpp
 		Source/ContextMenu/ContextMenu_Win32.cpp
-		Source/MenuIconBitmap_Win32.cpp
+		Source/MenuIcon/MenuIconBitmap_Win32.cpp
 		Source/Theme_Win32.cpp
         Source/SystemFonts/SystemFonts_Win32.cpp
         Source/SystemMetrics/SystemMetrics_Win32.cpp

@@ -23,6 +23,8 @@ enum class WorldStructureChange : std::uint8_t
 {
     General,
     EntityEnableState,
+    PlayBegan, // Play began: the game's start hooks can have made entities; the scene's own entities are unchanged
+    PlayEnded, // Play ended: the scene is restored as it was before Play, and the entities that Play made are gone
 };
 
 // Lightweight publish/subscribe channel for editor-side state changes.

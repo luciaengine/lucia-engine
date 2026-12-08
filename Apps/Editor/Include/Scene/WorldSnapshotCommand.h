@@ -39,6 +39,7 @@ class WorldSnapshotCommand final : public IEditorCommand
     void Redo() override { if (TryRedo()) NotifyReplay(); }
     bool TryUndo() override { return Apply(m_Before); }
     bool TryRedo() override { return Apply(m_After); }
+    std::size_t EstimateMemoryBytes() const override { return m_Before.size() + m_After.size(); }
 
     void NotifyReplay() override
     {

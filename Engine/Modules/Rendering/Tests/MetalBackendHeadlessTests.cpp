@@ -24,7 +24,7 @@
 #include "../Source/Metal/Metal4/Metal4CommandList.h"
 #include "../Source/Metal/MetalArgumentBufferLayout.h"
 #include "../Source/Metal/MetalDirectBindings.h"
-#include "../Source/Metal/MetalCommandList.h"
+#include "../Source/Metal/MetalCommand/MetalCommandList.h"
 #include "../Source/Metal/MetalCompletedHandler.h"
 #include "../Source/Metal/MetalDevice.h"
 #include "../Source/Metal/MetalIndirectCount/MetalIndirectCountResources.h"

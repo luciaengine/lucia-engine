@@ -375,6 +375,9 @@ class RGGraph
     int32_t PassPhase(RGPassId p) const { return m_Passes[p].Desc.Phase; }
 
     Memory::Arena& Arena() { return m_Arena; }
+    // Copy a caller string into the frame arena. The copy lives until BeginFrame,
+    // so a declaration does not dangle when the caller builds its names on the stack.
+    const char* CopyName(const char* name);
 
   private:
     struct RGPassRec
@@ -555,10 +558,6 @@ class RGGraph
     // can consult the already-generated barrier IR to classify read-transitions.
     std::vector<uint32_t> m_ScratchPassBatchOf;
     std::vector<std::vector<uint32_t>> m_SubReadersSince; // capacity retained
-
-    // Copy a caller string into the frame arena (declarations must not dangle
-    // when callers build names dynamically).
-    const char* CopyName(const char* name);
 
     Memory::Arena m_Arena;
 };

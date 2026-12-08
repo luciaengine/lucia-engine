@@ -1317,6 +1317,9 @@ void SceneDocumentManager::Subscribe()
                 return;
             if (event.kind == EditorChangeNotifications::ChangeKind::InspectorRebuild)
                 return;
+            // Play and Stop are no edit of the scene: Stop restores the scene as it was before Play.
+            if (event.change == WorldStructureChange::PlayBegan || event.change == WorldStructureChange::PlayEnded)
+                return;
             if (event.kind == EditorChangeNotifications::ChangeKind::UndoRedo &&
                 HistoryMutationScope::IsRestoringFor(m_History))
                 RefreshDirtyState();

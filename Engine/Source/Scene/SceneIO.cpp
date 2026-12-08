@@ -3522,7 +3522,7 @@ struct StagedSceneActivation::Impl
     }
 };
 
-StagedSceneActivation::StagedSceneActivation(std::unique_ptr<Impl> impl) : m_Impl(std::move(impl)) {}
+StagedSceneActivation::StagedSceneActivation(FactoryKey, std::unique_ptr<Impl> impl) : m_Impl(std::move(impl)) {}
 StagedSceneActivation::~StagedSceneActivation()
 {
     if (m_Impl->Phase == SceneActivationPhase::Complete ||
@@ -3610,9 +3610,9 @@ std::unique_ptr<StagedSceneActivation> BeginStagedSceneActivation(
     EnsureBuiltInSchemasRegistered();
     const SceneReadOptions readOptions{.AssetResolver = options.assetResolver,
                                        .AssetRootOverride = options.assetRootOverride};
-    return std::unique_ptr<StagedSceneActivation>(new StagedSceneActivation(
+    return std::make_unique<StagedSceneActivation>(StagedSceneActivation::FactoryKey{},
         std::make_unique<StagedSceneActivation::Impl>(world, std::shared_ptr<const SceneDoc>(prepared, &doc),
-                                                      prepared->Source, readOptions, false)));
+                                                      prepared->Source, readOptions, false));
 }
 
 std::unique_ptr<StagedSceneActivation> BeginStagedSceneReplacement(ECS::World& world, const SceneDocument& document)
@@ -3631,9 +3631,9 @@ std::unique_ptr<StagedSceneActivation> BeginStagedSceneReplacement(ECS::World& w
     world.Clear();
     if (doc.simulationTick)
         world.GetSimulationClock().Restore(*doc.simulationTick);
-    auto activation = std::unique_ptr<StagedSceneActivation>(new StagedSceneActivation(
+    auto activation = std::make_unique<StagedSceneActivation>(StagedSceneActivation::FactoryKey{},
         std::make_unique<StagedSceneActivation::Impl>(world, std::shared_ptr<const SceneDoc>(document.Files, &doc),
-                                                      document.Path, document.Files->ReadOptions, true)));
+                                                      document.Path, document.Files->ReadOptions, true));
     world.SetSingleton(StagedSceneReplacementInProgress{});
     return activation;
 }

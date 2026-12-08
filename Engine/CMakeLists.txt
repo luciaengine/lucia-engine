@@ -1910,6 +1910,8 @@ endif()
 if(GTest_FOUND OR TARGET GTest::gtest)
     add_executable(OceanQueryTests
         Tests/OceanQueryTests.cpp
+        Tests/OceanQueryStorageTests.cpp
+        Tests/OceanBuoyancyTests.cpp
         Tests/OceanAuthorMapLoadTests.cpp
         Tests/OceanCpuTextureCacheTests.cpp
         Tests/OceanPresetOverrideTests.cpp
@@ -2551,6 +2553,7 @@ endif()
                 Tests/SkySunIlluminanceTests.cpp
                 Tests/SkySunPathTests.cpp
                 Tests/SkySunStateTests.cpp
+                Tests/SkySunFollowTests.cpp
                 Tests/SkyPreviewHourTests.cpp
                 Tests/SkySunDriveTests.cpp
                 Tests/SkyMoonlightTests.cpp
@@ -3671,6 +3674,7 @@ endif()
 
 	    add_executable(FbxAxisConversionTests
 	        Tests/FbxAxisConversionTests.cpp
+	        Tests/FbxEmbeddedClipTests.cpp
 	        Tests/FbxEmissionTests.cpp
 	        Tests/FbxMeshInstanceTests.cpp
 	        )
