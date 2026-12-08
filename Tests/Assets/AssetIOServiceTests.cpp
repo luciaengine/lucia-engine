@@ -693,9 +693,9 @@ TEST_F(AssetIOServiceTest, CancelDuringTheLastInputReadWithdrawsTheDecode)
 
 // A decode input that exists but cannot be read fails its request once, with an error that names the file:
 // ProcessData never runs, the slot is given back, and the reader goes on to serve the next
-// request. The input is a sparse file of 1 PiB, more than the process's address space holds, so
-// no buffer for it can be allocated and the read fails.
-TEST_F(AssetIOServiceTest, DecodeInputWhoseReadThrowsFailsTheRequestAndTheReaderGoesOn)
+// request. The input is a sparse file of 1 PiB, more than the machine's physical memory, so the
+// read fails before it allocates a buffer for the file.
+TEST_F(AssetIOServiceTest, DecodeInputThatCannotBeReadFailsTheRequestAndTheReaderGoesOn)
 {
 #if defined(_WIN32)
     GTEST_SKIP() << "Needs a sparse file, which an NTFS file is only when it is marked so";
@@ -720,7 +720,7 @@ TEST_F(AssetIOServiceTest, DecodeInputWhoseReadThrowsFailsTheRequestAndTheReader
     const String error = capture.Failure.get();
     EXPECT_NE(error.find(huge.string()), String::npos) << error;
     EXPECT_EQ(capture.Bytes.wait_for(std::chrono::milliseconds(0)), std::future_status::timeout)
-        << "a request whose input read threw submitted its decode";
+        << "a request whose input read failed submitted its decode";
     ASSERT_NE(service->GetDecodeGate(), nullptr);
     EXPECT_EQ(AwaitFreeDecodeSlots(), service->GetDecodeGate()->MaxWorkers())
         << "the failed read kept its decode-gate slot";
