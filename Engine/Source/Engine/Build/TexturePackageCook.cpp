@@ -11,6 +11,7 @@
 #include "Logger/Logger.h"
 #include "TerrainECS/Scene/TerrainSceneSchemas.h"
 #include "Types/FlatSet.h"
+#include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
@@ -153,12 +154,20 @@ TextureCookUsage WidenBoundUsages(unsigned boundUsages)
             usage = WidenTextureCookUsage(*usage, candidate);
     return usage.value_or(TextureCookUsage::Auto);
 }
+
+// The slots that bind one texture: one bit per usage, and the lowest cutoff of the Mask materials
+// that read it as opacity, so the result does not depend on the manifest order.
+struct BoundTexture
+{
+    unsigned Usages = 0;
+    std::optional<float> MaskCutoff;
+};
 }
 
-std::unordered_map<GUID, TextureCookUsage> CollectPackagedTextureUsages(
+FlatMap<GUID, PackagedTextureBinding> CollectPackagedTextureBindings(
     const fs::path& contentRoot, const AssetManifest& manifest, const AssetManager& manager)
 {
-    std::unordered_map<GUID, unsigned> bindings;
+    FlatMap<GUID, BoundTexture> bindings;
     std::unordered_map<GUID, const AssetManifestEntry*> textures;
     for (const auto& entry : manifest.entries)
         if (entry.type == AssetType::Texture && !entry.guid.IsNull()) textures.emplace(entry.guid, &entry);
@@ -185,6 +194,7 @@ std::unordered_map<GUID, TextureCookUsage> CollectPackagedTextureUsages(
             Logger::Log::Warning("Build: Cannot classify texture bindings from material '{}'", entry.outputPath.string());
             continue;
         }
+        const std::optional<float> maskCutoff = material.GetDocument().MaskCutoff();
         for (const auto& [slot, reference] : material.GetDocument().textures)
         {
             if (reference.empty() || reference.starts_with("__embedded:")) continue;
@@ -209,18 +219,62 @@ std::unordered_map<GUID, TextureCookUsage> CollectPackagedTextureUsages(
                                      entry.outputPath.string(), slot);
                 continue;
             }
-            bindings[guid] |= 1u << static_cast<unsigned>(TextureCookUsageForMaterialSlot(HashStringId(slot)));
+            const StringId slotName = HashStringId(slot);
+            BoundTexture& bound = bindings.GetOrInsert(guid);
+            bound.Usages |= 1u << static_cast<unsigned>(TextureCookUsageForMaterialSlot(slotName));
+            if (maskCutoff && IsOpacityTextureSlot(slotName))
+                bound.MaskCutoff = std::min(bound.MaskCutoff.value_or(*maskCutoff), *maskCutoff);
         }
     }
-    std::unordered_map<GUID, TextureCookUsage> usages;
-    for (const auto& [guid, mask] : bindings)
-        usages[guid] = WidenBoundUsages(mask);
-    return usages;
+    FlatMap<GUID, PackagedTextureBinding> result;
+    result.Reserve(bindings.Size());
+    for (const auto& [guid, bound] : bindings)
+        result.InsertOrAssign(guid, {WidenBoundUsages(bound.Usages), bound.MaskCutoff});
+    return result;
 }
 
-void StageTextureImportMetadata(const AssetRegistry& registry, const AssetManifestEntry& entry,
-                                TextureCookUsage materialUsage, AssetDatabase::AssetRecord& record)
+namespace
 {
+// Reads one staged metadata value, as ResolveTextureCookInputs's reader does.
+bool ReadStagedMetadata(const AssetDatabase::AssetRecord& record, const char* key, std::string& value)
+{
+    const auto found = record.kv.find(key);
+    if (found == record.kv.end())
+        return false;
+    value = found->second;
+    return true;
+}
+
+// Stores the Mask coverage default with the lowest cutoff of the stored default and the exported
+// Mask materials; drops a stored default that no exported Mask material reads.
+void StageMaskedTextureCoverage(const AssetManifestEntry& entry, const PackagedTextureBinding& binding,
+                                AssetDatabase::AssetRecord& record)
+{
+    if (!binding.MaskCutoff)
+    {
+        const auto stored = record.kv.find(kTextureAlphaCoverageMetaKey);
+        if (stored != record.kv.end() && stored->second == kTextureAlphaCoverageDefault)
+        {
+            record.kv.erase(stored);
+            record.kv.erase(kTextureAlphaCutoffMetaKey);
+        }
+        return;
+    }
+    const std::optional<float> cutoff = MaskedTextureCoverageCutoff(
+        LowerCaseExtension(entry.outputPath),
+        [&record](const char* key, std::string& value) { return ReadStagedMetadata(record, key, value); },
+        *binding.MaskCutoff);
+    if (!cutoff)
+        return;
+    record.kv[kTextureAlphaCoverageMetaKey] = kTextureAlphaCoverageDefault;
+    record.kv[kTextureAlphaCutoffMetaKey] = TextureAlphaCutoffMetaValue(*cutoff);
+}
+} // namespace
+
+void StageTextureImportMetadata(const AssetRegistry& registry, const AssetManifestEntry& entry,
+                                const PackagedTextureBinding& binding, AssetDatabase::AssetRecord& record)
+{
+    TextureCookUsage materialUsage = binding.Usage;
     std::string value;
     for (const auto& key : kRuntimeAssetMetadataKeys)
         if (key.Type == AssetType::Texture && registry.TryGetMetaValue(entry.sourcePath, key.Name, value))
@@ -239,6 +293,9 @@ void StageTextureImportMetadata(const AssetRegistry& registry, const AssetManife
     const bool explicitColor = color != record.kv.end() && ParseTextureColorSpaceMeta(color->second, authoredColor);
     if (!explicitColor && IsLinearTextureUsage(materialUsage))
         record.kv[kTextureColorSpaceMetaKey] = TextureColorSpaceMetaValue(TextureColorSpace::Linear);
+    // The coverage default follows the editor's rule: only where the source infers import settings.
+    if (registry.GetDerivedArtifactPolicy(entry.guid).InfersTextureImportSettings)
+        StageMaskedTextureCoverage(entry, binding, record);
 }
 
 bool StagePackagedTextureCooks(const fs::path& contentRoot,

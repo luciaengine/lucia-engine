@@ -41,7 +41,7 @@ enum class TextureCookCompression : uint8 {
 // Texture usage category driving the Auto compression choice. Resolved from the
 // slots that bind the texture, at material bind time in the editor (TextureService
 // widens the stored usage to serve each slot, WidenTextureCookUsage) and at export
-// time for packaged content (CollectPackagedTextureUsages), because a packaged
+// time for packaged content (CollectPackagedTextureBindings), because a packaged
 // mount derives no import data at runtime. The texture inspector sets it per
 // asset; a later bind whose slot needs a wider usage widens that choice, and a bind
 // no one cook serves together with it keeps it.
@@ -68,6 +68,10 @@ TextureCookUsage TextureCookUsageForMaterialSlot(StringId slotName);
 // report a usage conflict; empty for any other slot (those map to Auto, which never
 // conflicts).
 std::string_view TextureCookUsageSlotName(StringId slotName);
+
+// True for a slot whose alpha the surface shaders use as opacity, the value a Mask material
+// cuts at its alphaCutoff: albedoMap and the three triplanar albedo layers.
+bool IsOpacityTextureSlot(StringId slotName);
 
 // The usage whose cook serves a texture tagged `current` that a slot needing `required` also
 // binds. The data usages form a chain, Auto < Mask < Packed: a Packed cook (BC7) keeps the
@@ -113,14 +117,18 @@ struct TextureCookSettings {
     TextureCookCompression Compression = TextureCookCompression::Auto;
     TextureCookUsage Usage = TextureCookUsage::Auto;
     bool MipsEnabled = true;
-    uint32 MipLimit = 0; // 0 = full chain to 1x1; otherwise max level count
+    uint32 MipLimit = 0; // 0 = the whole chain (ComputeTextureCookMipCount); otherwise max level count
     bool PreserveAlphaCoverage = false;
-    float AlphaCoverageCutoff = 0.5f; // explicit reference; never inferred from a material
+    float AlphaCoverageCutoff = 0.5f; // a Mask material's bind records it (MaskedTextureCoverageCutoff)
 };
 
-// Coverage metadata is strict: absent/"0" disables it and ignores the cutoff;
-// "1" enables a finite [0,1] cutoff (absent = 0.5). Failure leaves settings
-// unchanged. Use the same parser for worker cooks, raw uploads and the inspector.
+// The kTextureAlphaCoverageMetaKey value that a Mask material's bind or the export records: on, at
+// the lowest cutoff of the Mask materials seen. "1" and "0" are a person's choice.
+inline constexpr const char* kTextureAlphaCoverageDefault = "auto";
+
+// Coverage metadata is strict: absent/"0" disables it and ignores the cutoff; "1" and
+// kTextureAlphaCoverageDefault enable a finite [0,1] cutoff (absent = 0.5). Failure leaves
+// settings unchanged. The inspector reads the stored value with it.
 bool ParseTextureAlphaCoverageMeta(const std::string& enabled, const std::string& cutoff,
                                    TextureCookSettings& settings, std::string& error);
 std::string TextureAlphaCutoffMetaValue(float cutoff);
@@ -128,6 +136,17 @@ std::string TextureAlphaCutoffMetaValue(float cutoff);
 // that preserves alpha, even if a particular device would fall back to RGBA8.
 bool ValidateTextureAlphaCoverageSettings(const TextureCookSettings& settings,
                                           bool isFloat, std::string& error);
+// Parse, then validate, for worker cooks and raw uploads. A person's "1" that the settings
+// cannot carry fails; the default turns itself off instead, so it never refuses a texture.
+bool ResolveTextureAlphaCoverage(const std::string& enabled, const std::string& cutoff, bool isFloat,
+                                 TextureCookSettings& settings, std::string& error);
+
+// The cutoff to record with kTextureAlphaCoverageDefault on a texture that a Mask material with
+// `materialCutoff` reads as opacity; nullopt when a person's choice is stored, the stored default
+// is already at or below it, or coverage cannot apply. `readMetadata` is ResolveTextureCookInputs's.
+std::optional<float> MaskedTextureCoverageCutoff(
+    const std::string& extensionLower, const std::function<bool(const char*, std::string&)>& readMetadata,
+    float materialCutoff);
 
 // Concrete output format the cook encodes to.
 enum class TextureCookOutput : uint8 {
@@ -232,8 +251,9 @@ uint64 ComputeTextureCookConfigHash(const TextureCookInputs& inputs, TextureCook
 // Normal mip 0 has zero variance, so shading fades the read by saturate(lod).
 bool HasNormalVarianceCompanion(const TextureCookInputs& inputs, TextureCookOutput output);
 
-// Mip level count for a base extent under the cook settings (full chain to
-// 1x1, clamped by MipLimit; 1 when mips are disabled).
+// Mip level count for a base extent under the cook settings: the chain to 1x1, or, when the
+// texture keeps its alpha coverage, to its last level of 16 texels or more (the smallest level
+// the coverage rule corrects); clamped by MipLimit; 1 when mips are disabled.
 uint32 ComputeTextureCookMipCount(uint32 width, uint32 height, const TextureCookSettings& settings);
 
 // One mip level, tightly packed RGBA (uint8 x4, or float x4 for HDR sources).
@@ -251,13 +271,12 @@ struct TextureCookMipLevel {
 // with alpha-weighted RGBA; linear data filters straight per-channel; float (HDR)
 // filters linear per-channel. Normal usage re-unit-lengths XYZ after each
 // downsample (ignored for float payloads).
-// Opt-in coverage requires exactly one RGBA8 base level. Build the ordinary full
-// chain first, then scale only nonbase alpha: >= cutoff texel coverage is the
-// nearest attainable to the post-swizzle base under uniform UNORM8 alpha scale.
-// Ties prefer scale closest to 1, then the smaller scale. Zero alpha stays zero;
-// tied/1x1 levels cannot always match the base. RGB and level 0 remain identical
-// to the ordinary chain. This is a precompression texel guarantee, not a promise
-// about BC7 error or bilinear/trilinear sampled coverage. Invalid active settings
+// Coverage requires one RGBA8 base level and a `mipCount` of at most the kept chain's levels
+// (ComputeTextureCookMipCount with MipLimit 0); a larger count fails.
+// The ordinary chain is built first; then each level's alpha takes one uniform scale: the
+// bilinear-sampled coverage nearest level 0's, the scale nearest 1 among equals. A level of
+// one BC7 block (4 x 4) takes, among those scales, one whose decoded BC7 block keeps it.
+// RGB, level 0 and zero alpha stay as the ordinary chain has them. Invalid active settings
 // fail visibly; callers must not silently substitute uncorrected mips.
 // Returns false when a downsample fails.
 // Only callers with coverage disabled may degrade to the existing partial chain.

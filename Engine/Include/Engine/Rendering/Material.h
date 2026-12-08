@@ -328,6 +328,17 @@ class Material
     void SetNormalVarianceIndex(uint32_t descriptorIndex);
     uint32_t GetNormalVarianceIndex() const { return m_NormalVarianceIndex; }
 
+    // True when `name` resolves to the albedo slot (TextureSlot::kAlbedo) on this material.
+    bool IsAlbedoSlot(StringId name) const
+    {
+        return ResolveTextureSlotOrdinal(name) == static_cast<uint32_t>(TextureSlot::kAlbedo);
+    }
+    // True when the albedo slot's texture keeps its alpha coverage in each mip (TextureCook). The
+    // far-mask tests of the surfaces then use the plain cutoff test. Any change of the albedo
+    // slot's index resets it to false.
+    void SetAlbedoCoverageKept(bool kept);
+    bool IsAlbedoCoverageKept() const { return m_AlbedoCoverageKept; }
+
     // Per-texture UV transform. Legacy scale/offset setter stores:
     // {scaleX, 0, offsetX, 0, 0, scaleY, offsetY, 0} per slot.
     void SetTextureTransform(TextureSlot slot, float scaleX, float scaleY, float offsetX, float offsetY);
@@ -673,6 +684,8 @@ class Material
 
     // The variance companion of the normal slot's texture; black (sigma 0) when it has none.
     uint32_t m_NormalVarianceIndex = 0;
+    // The albedo slot's texture keeps its alpha coverage in each mip.
+    bool m_AlbedoCoverageKept = false;
     bool m_HasBindlessDefaults = false;
 
     // Per-texture UV affine transform rows:
