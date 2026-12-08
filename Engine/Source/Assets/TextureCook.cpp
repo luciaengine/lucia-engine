@@ -1955,9 +1955,9 @@ bool CookTexture(const uint8* srcBytes, size_t srcSize, std::string_view sourceN
     const bool portable = output == TextureCookOutput::UASTC;
     if (portable)
     {
-        if (extLower == ".hdr" || inputs.Settings.PreserveAlphaCoverage)
+        if (extLower == ".hdr")
         {
-            outError = "portable color compression requires ordinary LDR texels";
+            outError = "portable color compression requires LDR texels";
             return false;
         }
         output = TextureCookOutput::Uncompressed;

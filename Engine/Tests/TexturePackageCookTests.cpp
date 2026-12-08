@@ -54,6 +54,15 @@ Vector<uint8> SmallTga(uint8 red = 80, bool cutout = false, uint16 extent = 0)
     return bytes;
 }
 
+// The share of the RGBA8 texels of `level` whose alpha reaches `cutoff`.
+double TexelCoverage(const TextureAsset& texture, const TextureMipDesc& level, float cutoff)
+{
+    size_t passing = 0;
+    for (size_t texel = 0; texel < level.Size / 4; ++texel)
+        passing += texture.GetPixelData()[level.Offset + texel * 4 + 3] >= cutoff * 255.0f ? 1 : 0;
+    return static_cast<double>(passing) / static_cast<double>(level.Size / 4);
+}
+
 // Names the derived cache actually holds, so a missing artifact reports what
 // landed instead of only that nothing matched.
 std::string ListDirectory(const fs::path& directory)
@@ -301,6 +310,23 @@ protected:
         const DerivedArtifactPolicy policy = Manager.GetRegistry().GetDerivedArtifactPolicy(Id);
         EXPECT_EQ(policy.InfersTextureImportSettings, InfersImportSettings);
         EXPECT_FALSE(policy.CooksOnMiss);
+    }
+    // Mounts the staged "eztree" source as an engine package, whose textures cook on a cache miss
+    // into `Temp/host-cache`.
+    ResolvedPackage MountCookingEnginePackage()
+    {
+        ResolvedPackage package;
+        // Alias as the fixture's other mounts do: metadata lookups resolve through
+        // the project source, which the registry only names from this alias, and
+        // the policy under test belongs to the descriptor rather than the alias.
+        package.Alias = "project";
+        package.Priority = 25;
+        package.SourceKind = PackageSourceKind::Engine;
+        package.RootDir = MountRoot;
+        package.AssetsDir = MountRoot / "Assets";
+        package.AuthoringRootDir = MountRoot;
+        EXPECT_TRUE(Manager.RegisterSource(MakeEnginePackageMount(package, Temp.Path() / "host-cache")));
+        return package;
     }
     std::unique_ptr<TextureAsset> LoadInWorkerContext()
     {
@@ -959,18 +985,7 @@ TEST_F(TexturePackageCookTest, EnginePackageMountCooksAMissingArtifactAndLeavesI
     if (!IsTextureCookEncoderAvailable()) GTEST_SKIP() << "BC encoder unavailable";
     Meta[kTextureCompressionMetaKey] = "bc7";
     StageSource("eztree");
-
-    ResolvedPackage package;
-    // Alias as the fixture's other mounts do: metadata lookups resolve through
-    // the project source, which the registry only names from this alias, and
-    // the policy under test belongs to the descriptor rather than the alias.
-    package.Alias = "project";
-    package.Priority = 25;
-    package.SourceKind = PackageSourceKind::Engine;
-    package.RootDir = MountRoot;
-    package.AssetsDir = MountRoot / "Assets";
-    package.AuthoringRootDir = MountRoot;
-    ASSERT_TRUE(Manager.RegisterSource(MakeEnginePackageMount(package, Temp.Path() / "host-cache")));
+    const ResolvedPackage package = MountCookingEnginePackage();
     const DerivedArtifactPolicy policy = Manager.GetRegistry().GetDerivedArtifactPolicy(Id);
     EXPECT_FALSE(policy.InfersTextureImportSettings);
     // Not fatal: the assertions below are what this test is for, and a revoked
@@ -1110,6 +1125,44 @@ TEST_F(TexturePackageCookTest, PortableCookServesMultipleCompressedDeviceFamilie
         EXPECT_EQ(asset.IsBlockCompressed(), target != TextureGpuTranscodeTarget::RGBA32);
         EXPECT_EQ(asset.GetMipmapLevels(), 5u);
         EXPECT_EQ(asset.GetColorSpace(), TextureColorSpace::SRGB);
+    }
+}
+
+// A mobile device cooks a texture that keeps its alpha coverage to the portable compressed format, as
+// it cooks every other color texture. The decoded levels keep the coverage of the RGBA8 cook.
+TEST_F(TexturePackageCookTest, AMobileCookKeepsTheAlphaCoverageInThePortableFormat)
+{
+    constexpr float kCutoff = .538f;
+    Cutout = true;
+    SourceExtent = 32;
+    Meta.erase(kTextureCompressionMetaKey);
+    Meta[kTextureAlphaCoverageMetaKey] = "1";
+    Meta[kTextureAlphaCutoffMetaKey] = TextureAlphaCutoffMetaValue(kCutoff);
+    StageSource("eztree");
+    MountCookingEnginePackage();
+    TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget::ASTC4x4);
+    EXPECT_EQ(LoadInWorkerContext()->GetFormat(), TextureFormat::ASTC4x4);
+
+    const auto source = SmallTga(80, Cutout, SourceExtent);
+    std::vector<uint8> portableBytes, rgbaBytes;
+    ASSERT_TRUE(CookTexture(source.data(), source.size(), "Leaves.tga", ".tga", Inputs(Meta),
+                            TextureCookOutput::UASTC, portableBytes, Error)) << Error;
+    ASSERT_TRUE(CookTexture(source.data(), source.size(), "Leaves.tga", ".tga", Inputs(Meta),
+                            TextureCookOutput::Uncompressed, rgbaBytes, Error)) << Error;
+    TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget::RGBA32);
+    TextureAsset portable(GUID::Null(), "portable.ktx2");
+    TextureAsset rgba(GUID::Null(), "rgba.ktx2");
+    ASSERT_TRUE(portable.LoadFromData(Vector<uint8>(portableBytes.begin(), portableBytes.end())));
+    ASSERT_TRUE(rgba.LoadFromData(Vector<uint8>(rgbaBytes.begin(), rgbaBytes.end())));
+    // 32 x 32 with coverage kept ends at 4 x 4, its last level of 16 texels or more.
+    ASSERT_EQ(portable.GetMipmapLevels(), 4u);
+    ASSERT_EQ(rgba.GetMipmapLevels(), 4u);
+    for (size_t level = 1; level < 4; ++level)
+    {
+        const double expected = TexelCoverage(rgba, rgba.GetMipChain()[level], kCutoff);
+        const double decoded = TexelCoverage(portable, portable.GetMipChain()[level], kCutoff);
+        RecordProperty("Level" + std::to_string(level), std::to_string(expected) + " " + std::to_string(decoded));
+        EXPECT_NEAR(decoded, expected, 0.05) << "level " << level;
     }
 }
 
