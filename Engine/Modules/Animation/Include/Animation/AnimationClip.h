@@ -140,9 +140,9 @@ class AnimationClip : public ::GameEngine::Asset
     bool LoadFromData(std::span<const uint8> data) override;
     void Unload() override;
 
-    /// Loads every clip from one parse of the FBX bytes, on the caller's thread, without a lock: the caller
-    /// owns the clips until the call returns. Each clip reads the stack at its selected index with the import options
-    /// of its own path; its state tells if it loaded. A null entry refuses the call with an error, and no clip loads.
+    /// Loads every clip from one parse of the FBX bytes, on the caller's thread. Does not synchronize the list or the
+    /// clips: the caller owns the clips until the call returns. Each clip reads the stack at its selected index with
+    /// the import options of its own path; its state tells if it loaded. A null entry refuses the call, and no clip loads.
     static void LoadFbxClipsFromData(std::span<const uint8> data, std::span<const SharedPtr<AnimationClip>> clips);
 
     float32 GetDuration() const

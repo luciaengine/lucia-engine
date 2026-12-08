@@ -6646,7 +6646,7 @@
    "Engine/Modules/VCSIntegration/Include/VCSIntegration/VCSPathKey.h": 1,
    "Engine/Modules/VCSIntegration/Include/VCSIntegration/VCSStatusPoller.h": 1,
    "Engine/Modules/VolumetricFog/Source/VolumetricFogRenderer.cpp": 3,
-   "Engine/Source/Assets/AnimationClip.cpp": 2,
+   "Engine/Source/Assets/AnimationClip.cpp": 1,
    "Engine/Source/Assets/AnimationClipSchema.h": 1,
    "Engine/Source/Assets/AssetIOService.cpp": 2,
    "Engine/Source/Assets/AssetManager.cpp": 17,

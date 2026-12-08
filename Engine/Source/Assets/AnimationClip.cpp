@@ -6,6 +6,7 @@
 #include "AssetCore/SharedFileRead.h"
 #include "Assets/AssetDecodeInputFiles.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Angle.h"
 #include "Mathematics/Interpolation.h"
 #include "Serialization/JsonRead.h"
 #include "Types/FlatMap.h"
@@ -840,7 +841,7 @@ bool AnimationClip::LoadFbxStack(const ufbx_scene& scene)
         uint32 nodeIndex = UINT32_MAX;
         std::string name;
     };
-    FlatMap<uint32_t, BlendChannelBinding> blendChannelBindingsByElementId;
+    FlatMap<uint32, BlendChannelBinding> blendChannelBindingsByElementId;
     for (size_t mi = 0; mi < scene.meshes.count; ++mi)
     {
         const ufbx_mesh* mesh = scene.meshes.data[mi];
@@ -869,10 +870,7 @@ bool AnimationClip::LoadFbxStack(const ufbx_scene& scene)
         }
     }
 
-    // Bake FBX curves/layers through ufbx first. This matches Godot's
-    // importer approach and captures non-linear FBX rotation curves,
-    // layer weights, and stepped keys more faithfully than direct
-    // fixed-rate transform sampling.
+    // ufbx bakes the curves and layers: this keeps non-linear rotation curves, layer weights and stepped keys.
     const double fileFps = scene.settings.frames_per_second > 0.0
         ? scene.settings.frames_per_second
         : 30.0;
@@ -903,6 +901,7 @@ bool AnimationClip::LoadFbxStack(const ufbx_scene& scene)
             if (bakedNode.typed_id >= scene.nodes.count)
                 continue;
             const ufbx_node* node = scene.nodes.data[bakedNode.typed_id];
+            // ModelAssetLoadFbx.cpp builds the skeleton from scene->nodes[] in order, so typed_id is the bone index.
             const uint32 boneIndex = bakedNode.typed_id;
             const std::string targetName = node && node->name.length > 0
                 ? std::string(node->name.data, node->name.length)
@@ -1010,12 +1009,8 @@ bool AnimationClip::LoadFbxStack(const ufbx_scene& scene)
         ufbx_free_baked_anim(baked);
     }
 
-    // Diagnostic: log the maximum rotation amplitude per bone (max angle
-    // between any two keyframes). Tells us whether the import captured
-    // meaningful animation or whether channels are stuck near rest.
-    // Also scan consecutive-key dot products: if any pair has dot<0,
-    // the storage is sign-discontinuous and slerp will pick the wrong
-    // arc, collapsing apparent motion at sample time.
+    // Logs the largest rotation of each moving channel from its first key.
+    // Warns when two adjacent keys have opposite signs: slerp then takes the long arc.
     uint32 totalNegPairs = 0;
     uint32 channelsWithNegPairs = 0;
     for (const AnimChannel& channel : m_Channels)
@@ -1035,7 +1030,7 @@ bool AnimationClip::LoadFbxStack(const ufbx_scene& scene)
             // q = inv(k0) * k. Quaternion conjugate inv: (-x,-y,-z,w)
             const float w_ = w0_*keyframe.rotation[3] + x0_*keyframe.rotation[0] + y0_*keyframe.rotation[1] + z0_*keyframe.rotation[2];
             const float w_clamped = Math::Clamp01(std::abs(w_));
-            const float ang = 2.0f * std::acos(w_clamped) * 57.29577951f;
+            const float ang = Mathematics::ToDegrees(2.0f * std::acos(w_clamped));
             if (ang > maxAngle) maxAngle = ang;
 
             if (keyIndex > 0)

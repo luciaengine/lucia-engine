@@ -24,10 +24,9 @@ using GameEngine::Animation::AnimChannel;
 using GameEngine::Animation::AnimPath;
 using GameEngine::Engine::Renderer::ClipStore;
 
-// Centimeters, Y up, Z front, three animation stacks. Stack k (1 to 3) lasts k seconds. In stack k the Null
-// "Mover" moves along +X to 10 * k, the bone "Hip" along +Y to 5 * k and its child bone "Knee" along +Y
-// to 2 * k. The blend channel "Smile" of the mesh "Face" goes to 50 percent in stack 1 and to 80 percent in
-// stack 2; stack 3 does not key it.
+// Centimeters, Y up, Z front. Stack k (1 to 3) lasts k seconds and moves "Mover" +X to 10 * k, "Hip" +Y to 5 * k
+// and "Knee" +Y to 2 * k. The blend channel "Smile" goes to 50 percent in stack 1 and to 80 percent in stack 2;
+// stack 3 does not key it.
 constexpr std::string_view kThreeStacks = R"(; FBX 7.5.0 project file
 FBXHeaderExtension:  {
 	FBXHeaderVersion: 1003
@@ -411,14 +410,26 @@ TEST_F(FbxEmbeddedClip, ANullEntryRefusesTheCallWithAnError)
     EXPECT_EQ(GameEngine::TestLog::CountLinesContaining(lines, "an entry is null"), 1u);
 }
 
-// The quad "Face" splits into two triangles that share two corners: the vertex dedup keeps four vertices.
-TEST_F(FbxEmbeddedClip, TheQuadKeepsOneVertexForEachCorner)
+// Bytes that do not parse load no clip: a new clip fails, and a clip with an earlier load keeps it.
+TEST_F(FbxEmbeddedClip, BytesThatDoNotParseKeepAnEarlierLoadAndFailANewClip)
 {
-    GameEngine::ModelAsset asset(GameEngine::GUID::Generate(), "three_clips.fbx");
-    ASSERT_TRUE(GameEngine::ModelAssetFbxTestAccess::Load(asset, m_Bytes, GameEngine::FbxLoaderOptions{}));
-    ASSERT_EQ(asset.GetMeshCount(), 1u);
-    EXPECT_EQ(asset.GetMesh(0).Vertices.size(), 4u);
-    EXPECT_EQ(asset.GetMesh(0).Indices.size(), 6u);
+    using GameEngine::Animation::AnimationClip;
+    const auto loaded = std::make_shared<AnimationClip>(GameEngine::GUID::Generate(), "three_clips.fbx");
+    loaded->SetSelectedAnimationIndex(1);
+    ASSERT_TRUE(loaded->LoadFromData(m_Bytes));
+    const float duration = loaded->GetDuration();
+    const size_t channelCount = loaded->GetChannels().size();
+    const auto fresh = std::make_shared<AnimationClip>(GameEngine::GUID::Generate(), "three_clips.fbx");
+
+    const GameEngine::Vector<GameEngine::uint8> truncated(m_Bytes.begin(), m_Bytes.begin() + m_Bytes.size() / 2);
+    const std::vector<std::shared_ptr<AnimationClip>> clips = {loaded, fresh};
+    AnimationClip::LoadFbxClipsFromData(truncated, clips);
+
+    EXPECT_EQ(loaded->GetState(), GameEngine::AssetState::Loaded);
+    EXPECT_EQ(loaded->GetDuration(), duration);
+    EXPECT_EQ(loaded->GetChannels().size(), channelCount);
+    EXPECT_EQ(fresh->GetState(), GameEngine::AssetState::Failed);
+    EXPECT_TRUE(fresh->IsEmpty());
 }
 
 // Stack k: duration k seconds, last key 10 * k centimeters along +X, which the default X mirror
