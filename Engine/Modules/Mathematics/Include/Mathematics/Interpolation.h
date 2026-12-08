@@ -53,9 +53,14 @@ inline float Fract(float x)
     const float fraction = x - std::floor(x);
     return fraction == 1.0f ? std::nextafter(1.0f, 0.0f) : fraction;
 }
+inline double Fract(double x)
+{
+    const double fraction = x - std::floor(x);
+    return fraction == 1.0 ? std::nextafter(1.0, 0.0) : fraction;
+}
 
 // Wrap into [0, period). If a negative remainder rounds up to the finite period,
-// use the closest float below that endpoint.
+// use the closest value below that endpoint.
 // A period of zero or less returns value unchanged.
 inline float Wrap(float value, float period)
 {
@@ -67,6 +72,19 @@ inline float Wrap(float value, float period)
         wrapped += period;
         if (wrapped == period && std::isfinite(period))
             return std::nextafter(period, 0.0f);
+    }
+    return wrapped;
+}
+inline double Wrap(double value, double period)
+{
+    if (period <= 0.0)
+        return value;
+    double wrapped = std::fmod(value, period);
+    if (wrapped < 0.0)
+    {
+        wrapped += period;
+        if (wrapped == period && std::isfinite(period))
+            return std::nextafter(period, 0.0);
     }
     return wrapped;
 }
