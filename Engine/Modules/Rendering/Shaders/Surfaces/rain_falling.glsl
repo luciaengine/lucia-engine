@@ -31,8 +31,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     }
     vec2 id = floor(cardCenter / GE_RAIN_CELL_SIZE);
     GE_RainImpact impact = GE_SampleRainImpact(id, Light.uTimeParams.x, Props.rainSpeed);
-    vec2 landing = Props.dripMode ? cardCenter : impact.center;
-    vec4 weather = GE_WaterWeather(vec3(landing.x, Props.groundHeight, landing.y), Light.uTimeParams.x);
+    vec4 weather = GE_WaterWeather(sIn.positionWS, Light.uTimeParams.x);
     float age = impact.phase;
     float impactEnabled = GE_RainActive(id, impact.cycle + 1.0, Props.rainIntensity * weather.w);
     float landingEnabled = GE_RainActive(id, impact.cycle, Props.rainIntensity * weather.w);

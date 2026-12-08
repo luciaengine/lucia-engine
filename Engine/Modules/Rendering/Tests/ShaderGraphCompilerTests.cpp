@@ -237,6 +237,19 @@ TEST(ShaderGraphCompilerTests, SceneWeatherExposesPrecipitationAndSurfaceWetness
     EXPECT_EQ(outputs[2].Name, "snow");
 }
 
+TEST(ShaderGraphCompilerTests, ObjectWeatheringReadsTheCurrentInstance)
+{
+    SgGraphDocument doc;
+    doc.GraphName = "WeatheredMetal";
+    doc.Nodes.push_back({"state", "ObjectWeathering", 0.f, 0.f, {}});
+    doc.Nodes.push_back({"out", "SurfaceOutput", 200.f, 0.f, {}});
+    doc.Edges.push_back({"state", "rust", "out", "Roughness"});
+    const auto library = SgNodeReflector::BuildIndex(GetEngineGraphNodesRoot(), {});
+    const auto result = SgGraphCompiler::Compile(doc, library);
+    ASSERT_TRUE(result.Success) << (result.Errors.empty() ? "" : result.Errors.front().Message);
+    EXPECT_NE(result.Body.find("sIn.custom0"), std::string::npos) << result.Body;
+}
+
 TEST(ShaderGraphCompilerTests, ParsesNodePosWithCommaInsideValue)
 {
     const auto attrs =

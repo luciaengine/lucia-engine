@@ -1,4 +1,9 @@
 #include "Components/Weather/WeatherManager.h"
+#include "Components/Weather/SurfaceWeathering.h"
+#include "Components/Rendering/MeshRenderer.h"
+#include "Components/Transform.h"
+#include "Engine/Weather/RainShelter.h"
+#include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
 #include "Components/Weather/WeatherReceiver.h"
 #include "Components/Rendering/Particles.h"
 #include "Components/Rendering/PostProcessEffects/VolumetricFogEffect.h"
@@ -104,4 +109,74 @@ TEST(WeatherManager, CalendarUsesMeteorologicalSeasonsInBothHemispheres)
         system.Update(world, 0);
         EXPECT_EQ(static_cast<int>(weather->Season), (static_cast<int>(season) + 2) % 4);
     }
+}
+
+TEST(WeatherManager, ExposedAndShelteredGatesShareMetalAndKeepRustThroughDryingAndReload)
+{
+    ECS::World world;
+    const auto scene = std::filesystem::path(GE_REPO_SOURCE_DIR) / "Tests/EditorHarness/planar-rain/Assets/Scenes/WeatheringGates.scene";
+    ASSERT_TRUE(Scene::ReadSceneInto(world, scene, {}));
+    Engine::Renderer::TransformHierarchySystem transforms;
+    transforms.Update(world, 0);
+    const auto shelters = Engine::CollectRainShelters(world);
+    ASSERT_EQ(shelters.Count, 1u);
+    EXPECT_TRUE(shelters.Covers({1.6f, 1.2f, 0}));
+    EXPECT_FALSE(shelters.Covers({1.6f, 3.0f, 0}));
+    EXPECT_FALSE(shelters.Covers({-1.6f, 1.2f, 0}));
+    const auto check = [](ECS::World& state, float wet, float rust)
+    {
+        int outsideCount = 0;
+        int shelteredCount = 0;
+        const GUID metal("0618a157-f1a6-4a05-85f0-27661acb5006");
+        state.Query<ECS::Read<Components::SurfaceWeathering>, ECS::Read<Components::WorldTransform>,
+                    ECS::Read<Components::MeshRenderer>>().Each(
+            [&](const Components::SurfaceWeathering& surface, const Components::WorldTransform& pose,
+                const Components::MeshRenderer& mesh)
+            {
+                EXPECT_EQ(mesh.materialAssetGuid.Guid, metal);
+                const bool outside = pose.Position.X < 0;
+                EXPECT_FLOAT_EQ(surface.Wetness, outside ? wet : 0);
+                EXPECT_FLOAT_EQ(surface.Rust, outside ? rust : 0);
+                if (outside) ++outsideCount;
+                else ++shelteredCount;
+            });
+        EXPECT_EQ(outsideCount, 1);
+        EXPECT_EQ(shelteredCount, 1);
+    };
+    Engine::WeatherSystem weather;
+    weather.Update(world, 8);
+    check(world, 1.0f, 0.4f);
+    world.GetComponentForWrite<Components::WeatherManager>(weather.FindManager(world))->Condition =
+        Components::WeatherCondition::Clear;
+    weather.Update(world, 8);
+    check(world, 0, 0.5f);
+    const TestUtils::ScopedTempDir directory(TestUtils::MakeUniqueTempDirectory("gate_weathering"));
+    const auto save = directory.Path() / "Gates.scene";
+    ASSERT_TRUE(Scene::WriteSceneFile(world, save));
+    ECS::World loaded;
+    ASSERT_TRUE(Scene::ReadSceneInto(loaded, save, {}));
+    Engine::Renderer::TransformHierarchySystem loadedTransforms;
+    loadedTransforms.Update(loaded, 0);
+    weather.Update(loaded, 60);
+    check(loaded, 0, 0.5f);
+    loaded.GetComponentForWrite<Components::WeatherManager>(weather.FindManager(loaded))->Condition =
+        Components::WeatherCondition::Rain;
+    weather.Update(loaded, 2);
+    check(loaded, 1, 0.6f);
+}
+
+TEST(WeatherManager, SlowOxidationAdvancesEvenOnShortTicks)
+{
+    ECS::World world;
+    Components::WeatherManager manager{};
+    manager.Condition = Components::WeatherCondition::Rain;
+    manager.TransitionSeconds = 0;
+    world.Create(manager);
+    Components::SurfaceWeathering surface{};
+    surface.SecondsToRust = 31536000;
+    surface.Rust = 0.5;
+    auto gate = world.Create(Components::WorldTransform{}, surface);
+    Engine::WeatherSystem weather;
+    weather.Update(world, 1.0f / 60.0f);
+    EXPECT_GT(gate.Get<Components::SurfaceWeathering>()->Rust, 0.5);
 }

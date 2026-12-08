@@ -291,7 +291,7 @@ struct alignas(16) ForwardLightUBO
     WeatherWindGPU WeatherWind{};
     Rendering::MaterialCollectionUniforms CollectionOverrides{};
 };
-static_assert(sizeof(ForwardLightUBO) == 3856 + sizeof(Rendering::MaterialCollectionUniforms), "LightUBO layout drifted from the GLSL block");
+static_assert(sizeof(ForwardLightUBO) == 240 + sizeof(WeatherWindGPU) + sizeof(Rendering::MaterialCollectionUniforms), "LightUBO layout drifted from the GLSL block");
 static_assert(offsetof(ForwardLightUBO, uLightDirWorld) == 64);
 static_assert(offsetof(ForwardLightUBO, uLightColorWorld) == 80);
 static_assert(offsetof(ForwardLightUBO, uAmbient) == 96);

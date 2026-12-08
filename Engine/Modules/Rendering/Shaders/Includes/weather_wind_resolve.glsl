@@ -10,6 +10,29 @@
 #define GE_WEATHER_LIGHT Light
 #endif
 
+bool GE_RainSheltered(vec3 world)
+{
+    for (int box = 0; box < int(GE_WEATHER_LIGHT.uWeatherWindCount.w); ++box)
+    {
+        float enter = 0.0, leave = 3.4e38;
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            vec4 row = GE_WEATHER_LIGHT.uRainShelterRows[3 * box + axis];
+            float local = dot(row, vec4(world, 1.0));
+            if (row.y == 0.0)
+            {
+                if (abs(local) > 0.5) { leave = -1.0; break; }
+                continue;
+            }
+            float a = (-0.5 - local) / row.y, b = (0.5 - local) / row.y;
+            enter = max(enter, min(a, b));
+            leave = min(leave, max(a, b));
+        }
+        if (leave > enter) return true;
+    }
+    return false;
+}
+
 struct GE_ResolvedWind
 {
     vec3 velocity;   // m/s, world space

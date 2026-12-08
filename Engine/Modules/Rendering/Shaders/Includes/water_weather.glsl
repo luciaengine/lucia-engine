@@ -15,7 +15,7 @@ vec4 GE_WaterWeather(vec3 world, float seconds)
     float phase = seconds * wind.frequency * 6.2831853 + dot(world, vec3(0.73, 0.19, 0.51)) / wind.gustScale;
     float gust = sin(phase) * 0.65 + sin(phase * 1.73 + 2.1) * 0.35;
     vec3 velocity = wind.velocity * max(0.0, 1.0 + min(wind.turbulence, 2.0) * gust * 0.45);
-    return vec4(velocity * min(1.0, 25.0 / max(length(velocity), 0.001)), wind.rainAmount * mix(1.0, GE_WEATHER_LIGHT.uClimate.x, GE_WEATHER_LIGHT.uClimate.w));
+    return vec4(velocity * min(1.0, 25.0 / max(length(velocity), 0.001)), (GE_RainSheltered(world) ? 0.0 : wind.rainAmount) * mix(1.0, GE_WEATHER_LIGHT.uClimate.x, GE_WEATHER_LIGHT.uClimate.w));
 }
 
 #ifndef GE_WATER_WEATHER_VERTEX

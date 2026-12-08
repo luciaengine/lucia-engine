@@ -286,6 +286,9 @@ WeatherWindGPU WindVolumeResolver::ExtractForGpu(ECS::World& world, uint32 layer
         return (!v.Volume.IsGlobal && !v.ValidSpatial) || v.Volume.Weight <= 0.0f;
     });
     WeatherWindGPU result{};
+    const auto shelters = CollectRainShelters(world);
+    result.Count[3] = static_cast<float>(shelters.Count);
+    std::copy_n(shelters.Boxes, shelters.Count, result.Shelters);
     const size_t first = volumes.size() > kMaxWeatherWindVolumes ? volumes.size() - kMaxWeatherWindVolumes : 0;
     for (size_t i = first; i < volumes.size(); ++i)
     {

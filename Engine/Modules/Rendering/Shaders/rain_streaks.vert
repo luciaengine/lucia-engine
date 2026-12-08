@@ -30,9 +30,6 @@ void main()
     vec2 id = vec2(pc.cellMinX + gl_InstanceIndex % columns,
                    pc.cellMinZ + gl_InstanceIndex / columns);
     GE_RainImpact impact = GE_SampleRainImpact(id, pc.shaderAnimationTime, pc.rainSpeed);
-    vec4 weather = GE_WaterWeather(vec3(impact.center.x, pc.groundHeight, impact.center.y), pc.shaderAnimationTime);
-    if (GE_RainActive(id, impact.cycle + 1.0, pc.rainIntensity * weather.w) == 0.0)
-        return;
     float height = max(pc.fallHeight, 0.01);
     float rate = max((0.65 + GE_RainHash(id + 73.1) * 0.45) * pc.rainSpeed, 0.001);
     float exposure = clamp(pc.shutterSeconds, 0.0, 0.05);
@@ -46,6 +43,8 @@ void main()
     float remaining = (1.0 - impact.phase) / rate;
     tip.xz -= wind.xz * remaining * 0.18;
     tail.xz -= wind.xz * (remaining + (tail.y - tip.y) / (height * rate)) * 0.18;
+    if (GE_RainActive(id, impact.cycle + 1.0, pc.rainIntensity * GE_WaterWeather(tip, pc.shaderAnimationTime).w) == 0.0)
+        return;
     vec4 tipClip = Project(tip);
     vec4 tailClip = Project(tail);
     if (min(tipClip.w, tailClip.w) <= max(ViewParams.ge_viewRanges.x, 0.025))

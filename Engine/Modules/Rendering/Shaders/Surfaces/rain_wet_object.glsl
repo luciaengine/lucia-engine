@@ -18,10 +18,14 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float dropSize = GE_WaterDropScale(Light.uWeatherWindCount.y, Props.waterDropSizeOffset);
     float waterTime = Light.uTimeParams.x * Light.uWeatherWindCount.z;
     vec4 weather = GE_WaterWeather(sIn.positionWS, waterTime);
-    o.baseColor = Props.surfaceColor;
-    o.baseColor *= mix(1.0, 0.8, Light.uClimate.y);
-    o.roughness = mix(Props.surfaceRoughness, min(0.24, Props.surfaceRoughness), Light.uClimate.y);
-    o.metallic = Props.surfaceMetallic;
+    // A weathered mesh supplies dampness and rust in custom0.xy, with w=-2.
+    bool weathered = sIn.custom0.w == -2.0;
+    float rust = weathered ? sIn.custom0.y : 0.0;
+    float damp = weathered ? sIn.custom0.x : Light.uClimate.y * float(!GE_RainSheltered(sIn.positionWS));
+    o.baseColor = mix(Props.surfaceColor, vec3(0.32, 0.083, 0.026), rust);
+    o.baseColor *= mix(1.0, 0.8, damp);
+    o.roughness = mix(mix(Props.surfaceRoughness, 0.91, rust), min(0.24, Props.surfaceRoughness), damp);
+    o.metallic = Props.surfaceMetallic * (1.0 - rust);
     o.normalWS = normalize(sIn.normalWS);
     vec3 n = normalize(sIn.normalWS), p = sIn.positionWS;
     vec2 worldSurface = GE_RainSurfaceCoordinates(p, n);

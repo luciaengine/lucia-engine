@@ -110,6 +110,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         field = texture(GE_USER_TEXTURE(puddleMask), maskUv).r;
     }
     float coverage = clamp(Props.puddleCoverage, 0.0, 1.0) * mix(1.0, Light.uClimate.y, Light.uClimate.w);
+    if (GE_RainSheltered(sIn.positionWS)) coverage = 0.0;
     float threshold = 1.0 - coverage;
     float width = max(Props.edgeSoftness, 0.01);
     float puddle = smoothstep(threshold - width, threshold + width, field);
