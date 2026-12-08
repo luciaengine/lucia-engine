@@ -309,8 +309,10 @@ endif()
 
 # Ensure _DEBUG is defined for Debug configuration on non-MSVC compilers
 # (MSVC defines _DEBUG automatically for Debug builds)
+set(GE_NON_MSVC_DEBUG_DEFINITION "")
 if(NOT MSVC)
-    add_compile_definitions($<$<CONFIG:Debug>:_DEBUG>)
+    set(GE_NON_MSVC_DEBUG_DEFINITION "$<$<CONFIG:Debug>:_DEBUG>")
+    add_compile_definitions(${GE_NON_MSVC_DEBUG_DEFINITION})
 endif()
 
 # GE_DEV_DIAG: opt-in developer diagnostics (extra logging, phase timings).
@@ -337,6 +339,12 @@ add_compile_definitions($<$<OR:$<CONFIG:Debug>,$<CONFIG:DebugFast>,$<CONFIG:RelW
 # GE_DEBUG_INSTRUMENTATION_VALUE instead of restating it.
 set(GE_DEBUG_INSTRUMENTATION_VALUE "$<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:DebugFast>>,1,0>")
 add_compile_definitions(GE_DEBUG_INSTRUMENTATION=${GE_DEBUG_INSTRUMENTATION_VALUE})
+
+# The global definitions a module built out of process needs to compile engine headers as the
+# engine did, for the "globaldefs" line of every NativeScripting SDK manifest. _DEBUG is part of
+# it: the module's toolchain fingerprint (CrtId) must match the host's.
+set(GE_SDK_GLOBAL_DEFINITIONS
+    "GLM_FORCE_DEPTH_ZERO_TO_ONE;NOMINMAX;WIN32_LEAN_AND_MEAN;GE_DEBUG_INSTRUMENTATION=${GE_DEBUG_INSTRUMENTATION_VALUE};${GE_NON_MSVC_DEBUG_DEFINITION}")
 
 # Standard-library precondition checks apply in Debug and DebugFast and keep the ABI.
 # libc++ uses its debug checks in Debug and its fast checks in DebugFast.
