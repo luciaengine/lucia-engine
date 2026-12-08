@@ -19,6 +19,19 @@ vec4 GE_WaterWeather(vec3 world, float seconds)
 }
 
 #ifndef GE_WATER_WEATHER_VERTEX
+// Filter exposure on a world-space lattice so wet films feather across roof edges.
+float GE_SurfaceRainExposure(vec3 world, float spacing)
+{
+    vec2 grid = world.xz / spacing;
+    vec2 base = floor(grid) * spacing;
+    vec2 f = smoothstep(vec2(0.0), vec2(1.0), fract(grid));
+    float a = float(!GE_RainSheltered(vec3(base.x, world.y, base.y)));
+    float b = float(!GE_RainSheltered(vec3(base.x + spacing, world.y, base.y)));
+    float c = float(!GE_RainSheltered(vec3(base.x, world.y, base.y + spacing)));
+    float d = float(!GE_RainSheltered(vec3(base.x + spacing, world.y, base.y + spacing)));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 // Travelling waves perturb only the water normal. Pixel filtering prevents
 // distant, narrow water films from sparkling as the phase moves.
 vec2 GE_WaterRippleNormal(vec2 surface, vec2 wind, float seconds, float wavelength)

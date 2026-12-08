@@ -43,6 +43,8 @@ struct ParticleCollisionWorld
     bool (*Sweep)(const void* context, const Mathematics::Vector3& from, const Mathematics::Vector3& to, float radius,
                   uint32 layerMask, CollisionHit& hit) = nullptr;
     const void* Context = nullptr;
+    bool (*SweepRain)(const void* context, const Mathematics::Vector3& from, const Mathematics::Vector3& to,
+                      float radius, CollisionHit& hit) = nullptr;
 };
 
 /// A first contact of a particle this tick, in world space, for gameplay listeners.

@@ -12,22 +12,24 @@
 // @property float runoffStrength "Runoff Strength" default=0.65 range=0,1
 #include "Includes/water_weather.glsl"
 #include "Includes/rain_runoff.glsl"
+#include "Includes/surface_rain_beads.glsl"
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
     SurfaceOutput o = DefaultSurfaceOutput();
     float dropSize = GE_WaterDropScale(Light.uWeatherWindCount.y, Props.waterDropSizeOffset);
     float waterTime = Light.uTimeParams.x * Light.uWeatherWindCount.z;
-    vec4 weather = GE_WaterWeather(sIn.positionWS, waterTime);
+    vec3 n = normalize(sIn.normalWS), p = sIn.positionWS;
+    vec3 outside = p + n * 0.025;
+    vec4 weather = GE_WaterWeather(outside, waterTime);
     // A weathered mesh supplies dampness and rust in custom0.xy, with w=-2.
     bool weathered = sIn.custom0.w == -2.0;
     float rust = weathered ? sIn.custom0.y : 0.0;
-    float damp = weathered ? sIn.custom0.x : Light.uClimate.y * float(!GE_RainSheltered(sIn.positionWS));
+    float damp = weathered ? sIn.custom0.x : Light.uClimate.y * float(!GE_RainSheltered(outside));
     o.baseColor = mix(Props.surfaceColor, vec3(0.32, 0.083, 0.026), rust);
     o.baseColor *= mix(1.0, 0.8, damp);
     o.roughness = mix(mix(Props.surfaceRoughness, 0.91, rust), min(0.24, Props.surfaceRoughness), damp);
     o.metallic = Props.surfaceMetallic * (1.0 - rust);
     o.normalWS = normalize(sIn.normalWS);
-    vec3 n = normalize(sIn.normalWS), p = sIn.positionWS;
     vec2 worldSurface = GE_RainSurfaceCoordinates(p, n);
     float side = 1.0 - smoothstep(0.1, 0.65, abs(n.y));
     float horizontal = worldSurface.x;
@@ -88,7 +90,13 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec2 ripple = GE_WaterRippleNormal(worldSurface, windOnWall, waterTime,
                                       Props.waterRippleSize * dropSize) * Props.waterRippleStrength * film;
     vec2 slope = waterSlope * moisture * 3.0 + ripple;
-    vec3 waterNormal = normalize(n + tangent * slope.x + vec3(0, slope.y, 0));
+    bool top = abs(n.y) > 0.65;
+    vec2 beadUV = top ? p.xz : worldSurface;
+    float beadWetness = mix(weather.w, damp, Light.uClimate.w) * smoothstep(-0.2, 0.0, n.y + 0.1);
+    vec3 beads = GE_SurfaceRainBeads(beadUV, vec2(28.0), 19.0, Props.rainIntensity * beadWetness, dropSize);
+    film = max(film, beads.z);
+    slope += beads.xy;
+    vec3 waterNormal = normalize(n + (top ? vec3(slope.x, 0, slope.y) : tangent * slope.x + vec3(0, slope.y, 0)));
     // Water reflects the sky and local lights as a separate dielectric layer;
     // the rough wall underneath retains its own normal and material response.
     o.clearCoat = film;

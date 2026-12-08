@@ -209,6 +209,54 @@ bool RainShelterField::Covers(const Mathematics::Vector3& point, uint32 ignoreEn
     return code && Map.Elevation.x + (code - 1) * Map.Elevation.y > point.y + 0.001f;
 }
 
+bool RainShelterField::IntersectDrop(const Vector3& from, const Vector3& to, float radius, Vector3& hit) const
+{
+    const auto delta = to - from;
+    if (delta.y >= 0 || Map.Footprint.z <= Map.Footprint.x)
+        return false;
+    int x = CellAt(Map.Columns, from.x), z = CellAt(Map.Rows, from.z);
+    const auto nextEdge = [](const RainAxis& axis, int index, float start, float travel)
+    {
+        if (travel > 0 && index + 1 < static_cast<int>(kRainMapSize))
+            return (axis[index + 1] - start) / travel;
+        if (travel < 0 && index > 0)
+            return (axis[index] - start) / travel;
+        return std::numeric_limits<float>::infinity();
+    };
+    float enter = 0;
+    while (enter <= 1)
+    {
+        const float tx = nextEdge(Map.Columns, x, from.x, delta.x);
+        const float tz = nextEdge(Map.Rows, z, from.z, delta.z);
+        const float leave = std::min(tx, tz);
+        const uint32 cell = z * kRainMapSize + x;
+        const uint32 code = (Map.Heights[cell / 2] >> (16 * (cell % 2))) & 65535u;
+        if (code)
+        {
+            const float top = Map.Elevation.x + (code - 1) * Map.Elevation.y;
+            const float t = (top + radius - from.y) / delta.y;
+            if (t >= enter && t <= std::min(leave, 1.0f))
+            {
+                const auto point = from + delta * t;
+                if (point.x >= Map.Footprint.x && point.x < Map.Footprint.z &&
+                    point.z >= Map.Footprint.y && point.z < Map.Footprint.w)
+                {
+                    hit = {point.x, top, point.z};
+                    return true;
+                }
+            }
+        }
+        if (leave >= 1)
+            break;
+        if (tx <= tz)
+            x += delta.x > 0 ? 1 : -1;
+        if (tz <= tx)
+            z += delta.z > 0 ? 1 : -1;
+        enter = leave;
+    }
+    return false;
+}
+
 const RainShelterField& CollectRainShelters(ECS::World& world)
 {
     // Physics-free hosts can always resolve primitives. Imported models enter the

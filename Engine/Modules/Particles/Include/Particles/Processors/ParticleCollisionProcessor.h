@@ -12,7 +12,8 @@ enum class ParticleCollisionSource : uint8
     /// An infinite plane in world space.
     Plane,
     /// A swept query against the physics world.
-    Physics
+    Physics,
+    RainSurface
 };
 
 /// Bounces particles off a plane or the physics world and raises Collision event rules.

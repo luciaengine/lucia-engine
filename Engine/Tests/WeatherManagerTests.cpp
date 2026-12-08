@@ -207,6 +207,12 @@ TEST(WeatherManager, OrdinaryRoofFollowsItsMeshAndLeavesTheOpeningExposed)
     world.Create(plane, ground);
 
     const auto& field = Engine::CollectRainShelters(world);
+    Mathematics::Vector3 hit{};
+    ASSERT_TRUE(field.IntersectDrop({2, 5, 0}, {2, -3, 0}, 0, hit));
+    EXPECT_GT(hit.y, 3);
+    ASSERT_TRUE(field.IntersectDrop({0, 5, 0}, {0, -3, 0}, 0, hit));
+    EXPECT_NEAR(hit.y, -2, 0.001f);
+    EXPECT_FALSE(field.IntersectDrop({2, 5, 0}, {2, 4, 0}, 0, hit));
     EXPECT_TRUE(field.Covers({-2, 1, 0}));
     EXPECT_TRUE(field.Covers({2, 1, 0}));
     EXPECT_FALSE(field.Covers({0, 1, 0}));

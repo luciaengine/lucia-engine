@@ -889,7 +889,7 @@
       "blendMode": "Additive",
       "ppOverrides": true,
       "proceduralDraw": {
-        "vertexCount": 6,
+        "vertexCount": 12,
         "instanceCount": 234
       },
       "pushConstants": {

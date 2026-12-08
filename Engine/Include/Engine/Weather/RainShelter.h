@@ -30,6 +30,7 @@ struct RainShelterField
     // discarding a roof sharing the same map cell.
     std::array<uint32, kRainMapCells> Owners{};
     std::array<float32, kRainMapCells> Below{};
+    bool IntersectDrop(const Mathematics::Vector3& from, const Mathematics::Vector3& to, float radius, Mathematics::Vector3& hit) const;
     bool Covers(const Mathematics::Vector3& point, uint32 ignoreEntity = 0) const;
 };
 

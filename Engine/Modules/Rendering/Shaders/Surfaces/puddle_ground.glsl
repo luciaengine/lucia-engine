@@ -110,13 +110,16 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         field = texture(GE_USER_TEXTURE(puddleMask), maskUv).r;
     }
     float coverage = clamp(Props.puddleCoverage, 0.0, 1.0) * mix(1.0, Light.uClimate.y, Light.uClimate.w);
-    if (GE_RainSheltered(sIn.positionWS)) coverage = 0.0;
     float threshold = 1.0 - coverage;
     float width = max(Props.edgeSoftness, 0.01);
     float puddle = smoothstep(threshold - width, threshold + width, field);
     float damp = smoothstep(threshold - width * 3.0, threshold + width, field);
     if (coverage <= 0.0) { puddle = 0.0; damp = 0.0; }
     if (coverage >= 1.0) { puddle = 1.0; damp = 1.0; }
+
+    float exposure = GE_SurfaceRainExposure(sIn.positionWS, 0.55);
+    puddle *= exposure;
+    damp *= exposure;
 
     // Fine aggregate stays in the ground's albedo. Water levels the normal and
     // roughness; it is a dielectric (IOR 1.333), not a metallic mirror.

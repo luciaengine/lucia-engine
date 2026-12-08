@@ -261,7 +261,16 @@ WindVolume.gustFrequency = 0.5
 WindVolume.gustScale = 70
 
 
+[entity id="rain_splashes"]
+Name.value = "Rain impact droplets"
+Transform.position = (0, 0, 0)
+ParticleEmitter3D.Stack = [path="Particles/RainSplash.particlestack"]
+ParticleEmitter3D.Amount = 512
+ParticleEmitter3D.Emitting = false
+ParticleRenderer.EmissionIntensity = 1
+
 [entity id="weather_rain"]
+ParticleEmitter3D.SubEmitters0.Emitter = "rain_splashes"
 Name.value = "Falling rain"
 Transform.position = (-0.5, 5.3, -1.5)
 ParticleEmitter3D.Stack = [path="Particles/Rain.particlestack"]
@@ -335,7 +344,7 @@ MeshRenderer.material = [path="Materials/WarmBrick.material" guid="b927638f-d3fc
 [entity id="Cornice"]
 Name.value = "Cornice"
 Transform.position = (0, 4.2, 5.1)
-Transform.scale = (13.3, 0.22, 0.85)
+Transform.scale = (13.3, 0.22, 0.4)
 MeshRenderer.meshPrimitive = Cube
 MeshRenderer.material = [path="Materials/Concrete.material" guid="9a3c51c8-43a2-47ed-854a-f1e539ad3b27"]
 
@@ -355,8 +364,16 @@ MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b
 
 [entity id="Station window 1"]
 Name.value = "Station window 1"
+Transform.position = (-5.1, 2.2, 4.77)
+Transform.rotation = (-0.70710677, 0, 0, 0.70710677)
+Transform.scale = (0.98, 1, 1.47)
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Materials/WarmGlass.material" guid="1af7cb08-f393-436d-9050-4b621cd9a008"]
+
+[entity id="Window light 1"]
+Name.value = "Window light 1"
 Transform.position = (-5.1, 2.2, 4.82)
-Transform.scale = (0.98, 1.47, 0.08)
+Transform.scale = (0.98, 1.47, 0.04)
 MeshRenderer.meshPrimitive = Cube
 MeshRenderer.material = [path="Materials/WarmLight.material" guid="660c9c17-192f-44b0-925c-5da8c893c56b"]
 
@@ -383,8 +400,16 @@ MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b
 
 [entity id="Station window 2"]
 Name.value = "Station window 2"
+Transform.position = (-3.4, 2.2, 4.77)
+Transform.rotation = (-0.70710677, 0, 0, 0.70710677)
+Transform.scale = (0.98, 1, 1.47)
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Materials/WarmGlass.material" guid="1af7cb08-f393-436d-9050-4b621cd9a008"]
+
+[entity id="Window light 2"]
+Name.value = "Window light 2"
 Transform.position = (-3.4, 2.2, 4.82)
-Transform.scale = (0.98, 1.47, 0.08)
+Transform.scale = (0.98, 1.47, 0.04)
 MeshRenderer.meshPrimitive = Cube
 MeshRenderer.material = [path="Materials/WarmLight.material" guid="660c9c17-192f-44b0-925c-5da8c893c56b"]
 
@@ -411,10 +436,18 @@ MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b
 
 [entity id="Station window 3"]
 Name.value = "Station window 3"
-Transform.position = (-1.7, 2.2, 4.82)
-Transform.scale = (0.98, 1.47, 0.08)
-MeshRenderer.meshPrimitive = Cube
+Transform.position = (-1.7, 2.2, 4.77)
+Transform.rotation = (-0.70710677, 0, 0, 0.70710677)
+Transform.scale = (0.98, 1, 1.47)
+MeshRenderer.meshPrimitive = Plane
 MeshRenderer.material = [path="Materials/CoolGlass.material" guid="f6eeb378-4c9c-42ef-b9ba-d95a9c54fd98"]
+
+[entity id="Window light 3"]
+Name.value = "Window light 3"
+Transform.position = (-1.7, 2.2, 4.82)
+Transform.scale = (0.98, 1.47, 0.04)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/CoolLightInterior.material" guid="82c39917-20f9-4ddc-bd94-e901d7bd02f3"]
 
 [entity id="Window mullion 3"]
 Name.value = "Window mullion 3"
@@ -439,8 +472,16 @@ MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b
 
 [entity id="Station window 4"]
 Name.value = "Station window 4"
+Transform.position = (0, 2.2, 4.77)
+Transform.rotation = (-0.70710677, 0, 0, 0.70710677)
+Transform.scale = (0.98, 1, 1.47)
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Materials/WarmGlass.material" guid="1af7cb08-f393-436d-9050-4b621cd9a008"]
+
+[entity id="Window light 4"]
+Name.value = "Window light 4"
 Transform.position = (0, 2.2, 4.82)
-Transform.scale = (0.98, 1.47, 0.08)
+Transform.scale = (0.98, 1.47, 0.04)
 MeshRenderer.meshPrimitive = Cube
 MeshRenderer.material = [path="Materials/WarmLight.material" guid="660c9c17-192f-44b0-925c-5da8c893c56b"]
 
@@ -467,8 +508,16 @@ MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b
 
 [entity id="Station window 5"]
 Name.value = "Station window 5"
+Transform.position = (1.7, 2.2, 4.77)
+Transform.rotation = (-0.70710677, 0, 0, 0.70710677)
+Transform.scale = (0.98, 1, 1.47)
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Materials/WarmGlass.material" guid="1af7cb08-f393-436d-9050-4b621cd9a008"]
+
+[entity id="Window light 5"]
+Name.value = "Window light 5"
 Transform.position = (1.7, 2.2, 4.82)
-Transform.scale = (0.98, 1.47, 0.08)
+Transform.scale = (0.98, 1.47, 0.04)
 MeshRenderer.meshPrimitive = Cube
 MeshRenderer.material = [path="Materials/WarmLight.material" guid="660c9c17-192f-44b0-925c-5da8c893c56b"]
 
@@ -495,10 +544,18 @@ MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b
 
 [entity id="Station window 6"]
 Name.value = "Station window 6"
-Transform.position = (3.4, 2.2, 4.82)
-Transform.scale = (0.98, 1.47, 0.08)
-MeshRenderer.meshPrimitive = Cube
+Transform.position = (3.4, 2.2, 4.77)
+Transform.rotation = (-0.70710677, 0, 0, 0.70710677)
+Transform.scale = (0.98, 1, 1.47)
+MeshRenderer.meshPrimitive = Plane
 MeshRenderer.material = [path="Materials/CoolGlass.material" guid="f6eeb378-4c9c-42ef-b9ba-d95a9c54fd98"]
+
+[entity id="Window light 6"]
+Name.value = "Window light 6"
+Transform.position = (3.4, 2.2, 4.82)
+Transform.scale = (0.98, 1.47, 0.04)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/CoolLightInterior.material" guid="82c39917-20f9-4ddc-bd94-e901d7bd02f3"]
 
 [entity id="Window mullion 6"]
 Name.value = "Window mullion 6"
@@ -523,8 +580,16 @@ MeshRenderer.material = [path="Materials/CoolPlaster.material" guid="1361e89e-1b
 
 [entity id="Station window 7"]
 Name.value = "Station window 7"
+Transform.position = (5.1, 2.2, 4.77)
+Transform.rotation = (-0.70710677, 0, 0, 0.70710677)
+Transform.scale = (0.98, 1, 1.47)
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Materials/WarmGlass.material" guid="1af7cb08-f393-436d-9050-4b621cd9a008"]
+
+[entity id="Window light 7"]
+Name.value = "Window light 7"
 Transform.position = (5.1, 2.2, 4.82)
-Transform.scale = (0.98, 1.47, 0.08)
+Transform.scale = (0.98, 1.47, 0.04)
 MeshRenderer.meshPrimitive = Cube
 MeshRenderer.material = [path="Materials/WarmLight.material" guid="660c9c17-192f-44b0-925c-5da8c893c56b"]
 

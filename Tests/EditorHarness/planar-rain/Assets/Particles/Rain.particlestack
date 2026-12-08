@@ -76,6 +76,31 @@
               }
             ]
           }
+        },
+        {
+          "type": "collision",
+          "id": 6,
+          "label": "Strike exposed mesh",
+          "stage": "update",
+          "parameters": {
+            "source": "rainSurface",
+            "radius": 0,
+            "killOnContact": true
+          }
+        },
+        {
+          "type": "event",
+          "id": 7,
+          "label": "Splash on contact",
+          "stage": "event",
+          "parameters": {
+            "trigger": "collision",
+            "action": "emit",
+            "subEmitter": "subEmitter1",
+            "count": 1,
+            "inherit": [],
+            "killSource": false
+          }
         }
       ]
     }

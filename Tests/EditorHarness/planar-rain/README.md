@@ -12,6 +12,6 @@ To check directional shadows on Metal 4, open a copy of the courtyard fixture in
 
 ## Station courtyard weather demo
 
-Open `Assets/Scenes/StationCourtyard.scene`. Rain falls in front of the station windows and the puddles reflect their light. Both iron gates share a material. Watch the exposed gate on the left for about 20 seconds, then compare it with the gate under the canopy.
+Open `Assets/Scenes/StationCourtyard.scene`. Each rain streak lands on the courtyard or an exposed mesh and throws up a short-lived splash droplet. The puddles reflect the station windows. Both iron gates share a material. Watch the exposed gate on the left for about 20 seconds, then compare it with the gate under the canopy.
 
 Select **Weather Manager** and change **Condition** to **Snow** or **Hail** to switch precipitation, or **Mist** for fog. Choose **Clear** and give the courtyard a few seconds to dry. The orange rust stays on the exposed gate. Save a copy and reopen it to see the same wear.
