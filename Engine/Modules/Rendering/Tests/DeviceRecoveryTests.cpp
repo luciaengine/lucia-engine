@@ -2627,6 +2627,9 @@ TEST(DeviceLossRouting, TheKnownObservationSitesAreAllStillRouted)
         "graphics queue submit",
         "hung escalation cap",
         "present",
+        // The fence-only fallback of WaitForSubmittedQueueWork on adapters without
+        // timeline semaphores: one routed result covers its submit and its wait.
+        "queue work fence wait",
         "render-graph queue submit",
         "swapchain acquire",
         // Observed on a job thread (SubmitTextureUploads) and performed on the
@@ -2717,7 +2720,7 @@ TEST(DeviceLossRouting, EveryLossCapableCallSiteIsAccountedFor)
     const fs::path backendDir{GE_VULKAN_BACKEND_SOURCE_DIR};
     ASSERT_TRUE(fs::is_directory(backendDir)) << "Vulkan backend source not found";
 
-    constexpr size_t kKnownLossCapableCallSites = 21;
+    constexpr size_t kKnownLossCapableCallSites = 23;
 
     const DeviceLostScan scan = ScanForDeviceLostRouting(backendDir);
     ASSERT_GT(scan.FilesScanned, 0u) << "scanned no source files";

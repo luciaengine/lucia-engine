@@ -9236,6 +9236,10 @@ bool VulkanDevice::WaitForSubmittedQueueWork(QueueType queue)
         ? vkWaitForFences(m_Device, 1, &fence, VK_TRUE, UINT64_MAX)
         : submitted;
     vkDestroyFence(m_Device, fence, nullptr);
+    // Every caller runs on the render thread (render-graph pool upkeep, readback
+    // stamps, terrain source readers), so the loss is observed here directly.
+    if (completed == VK_ERROR_DEVICE_LOST && m_RecoveryEnabled)
+        OnDeviceLostObserved("queue work fence wait", completed, /*deviceActuallyLost=*/true);
     return completed == VK_SUCCESS;
 }
 
