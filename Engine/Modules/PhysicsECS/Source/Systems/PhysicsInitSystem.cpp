@@ -89,7 +89,7 @@ ECS::EntityHandle ResolveBodyEntity(ECS::EntityHandle colliderEntity,
 
 bool EntityIdLess(ECS::EntityHandle a, ECS::EntityHandle b)
 {
-    return a.id < b.id;
+    return a.Bits() < b.Bits();
 }
 
 using ColliderOwnerQuery = ECS::Query<ECS::Read<GameEngine::Components::PhysicsColliderOwner>>;
@@ -143,7 +143,7 @@ bool GatherMeshCollider(const Physics::PhysicsWorld& pw, ECS::EntityHandle entit
     if (body.motionType != Physics::MotionType::Static)
     {
         if (changed)
-            Logger::Log::Warning("[PhysicsECS] Mesh collider entity {} needs a Static physics body", entity.id);
+            Logger::Log::Warning("[PhysicsECS] Mesh collider entity {} needs a Static physics body", entity.Bits());
         shapeRow.BuiltMesh = shape.Mesh;
         return false;
     }
@@ -481,7 +481,7 @@ void PhysicsInitSystem::Update(ECS::World& world, float32 deltaTime)
                 {
                     // A new body builds its shape on the job pool and is created the update the
                     // build lands. Without a pool the build runs here, in this update.
-                    std::shared_ptr<PendingHeightFieldBuild>& build = m_PendingHeightFields[e.id];
+                    std::shared_ptr<PendingHeightFieldBuild>& build = m_PendingHeightFields[e.Bits()];
                     if (!build || build->DataHandle != shape.dataHandle ||
                         build->DataGeneration != shape.dataGeneration || build->Version != hfData.version ||
                         build->SampleCount != N ||
@@ -511,7 +511,7 @@ void PhysicsInitSystem::Update(ECS::World& world, float32 deltaTime)
                     const std::shared_ptr<const Physics::PreparedHeightFieldShape> prepared = build->Shape;
                     fullMin = build->MinHeight;
                     fullMax = build->MaxHeight;
-                    m_PendingHeightFields.erase(e.id);
+                    m_PendingHeightFields.erase(e.Bits());
                     if (!prepared)
                         return; // the build failed and logged why; the next update retries
                     heightFieldColliders.push_back(MakeBuiltCollider(
@@ -742,7 +742,7 @@ void PhysicsInitSystem::Update(ECS::World& world, float32 deltaTime)
                 {
                     Logger::Log::Warning(
                         "[PhysicsECS] Body entity {} has colliders with mismatched layers ({} vs {}); using first",
-                        e.id,
+                        e.Bits(),
                         (int)effectiveLayer,
                         (int)c.Collider.layer);
                 }
@@ -750,7 +750,7 @@ void PhysicsInitSystem::Update(ECS::World& world, float32 deltaTime)
                 {
                     Logger::Log::Warning(
                         "[PhysicsECS] Body entity {} has colliders with mismatched collision groups; using first",
-                        e.id);
+                        e.Bits());
                 }
 
                 anyTrigger = anyTrigger || c.Collider.isTrigger;
@@ -770,7 +770,7 @@ void PhysicsInitSystem::Update(ECS::World& world, float32 deltaTime)
                         Logger::Log::Warning(
                             "[PhysicsECS] Body entity {} has colliders with different physics "
                             "materials; using first",
-                            e.id);
+                            e.Bits());
                     }
                 }
 
@@ -787,7 +787,7 @@ void PhysicsInitSystem::Update(ECS::World& world, float32 deltaTime)
             {
                 Logger::Log::Warning(
                     "[PhysicsECS] Body entity {} mixes trigger and solid colliders; treating body as solid (Jolt is body-level for sensors).",
-                    e.id);
+                    e.Bits());
             }
 
             Physics::ShapeHandle rootShape{};
@@ -871,7 +871,7 @@ void PhysicsInitSystem::Update(ECS::World& world, float32 deltaTime)
             bs.continuousCollision = body.continuousCollision;
             // PhysicsECS reserves backend userData for ECS entity mapping.
             // If game code needs custom IDs/tags, keep them in ECS components and resolve during event handling.
-            bs.userData = static_cast<uint64>(e.id);
+            bs.userData = static_cast<uint64>(e.Bits());
 
             body.body = pw->CreateBody(bs);
             body.initialized = body.body.IsValid();

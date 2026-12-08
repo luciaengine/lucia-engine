@@ -67,7 +67,7 @@ bool ConformGroundWatch::ReadTerrainSteps(ECS::World& world, const Mathematics::
         [&](ECS::EntityHandle entity, const Components::Terrain& terrain, const Components::WorldTransform& worldXf)
         {
             if (terrain.Domain == Components::TerrainDomain::Planar)
-                stepped |= ReadTerrainStep(terrainService->SurfaceQuery(terrain, worldXf), entity.id, reachXZ);
+                stepped |= ReadTerrainStep(terrainService->SurfaceQuery(terrain, worldXf), entity.Bits(), reachXZ);
         });
     std::erase_if(m_Terrains, [](const TerrainCursor& cursor) { return !cursor.Seen; });
     return stepped;

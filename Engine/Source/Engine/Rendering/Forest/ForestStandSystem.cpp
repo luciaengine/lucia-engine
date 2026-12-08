@@ -60,7 +60,7 @@ std::string DescribeEntity(const ECS::World& world, ECS::EntityHandle entity)
 {
     if (const auto* name = world.GetComponent<Components::Name>(entity); name && !name->View().empty())
         return "'" + std::string(name->View()) + "'";
-    return "entity " + std::to_string(entity.index);
+    return "entity " + std::to_string(entity.Index);
 }
 
 // The overview mesh problem of a MeshRenderer, or empty when the stand can draw it.

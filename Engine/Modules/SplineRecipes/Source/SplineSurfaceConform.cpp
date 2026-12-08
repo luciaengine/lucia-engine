@@ -52,7 +52,7 @@ uint64 SceneConformLeafHash(ECS::World& world, const Mathematics::AABB& runBound
     if (renderer)
         renderer->modelAssetGuid.ToGuid().WriteBytes(model);
     const uint32 version = transform ? transform->Version : 0u;
-    uint64 hash = Hashing::Fnv1a64(&leaf.Entity.id, sizeof(leaf.Entity.id));
+    uint64 hash = Hashing::Fnv1a64(&leaf.Entity.Bits(), sizeof(leaf.Entity.Bits()));
     hash = Hashing::Fnv1a64(model, sizeof(model), hash);
     hash = Hashing::Fnv1a64(&version, sizeof(version), hash);
     return Hashing::Fnv1a64(&bounds, sizeof(bounds), hash);
@@ -126,7 +126,7 @@ void FoldTerrainRevision(uint64& revision, TerrainECS::TerrainService& terrainSe
     FoldRevision(revision, static_cast<uint64>(terrain.Domain));
 
     // The identity too: a terrain made again starts its version at 0.
-    FoldRevision(revision, entity.id);
+    FoldRevision(revision, entity.Bits());
     FoldRevision(revision, (static_cast<uint64>(terrain.TerrainDataGeneration) << 32) | terrain.TerrainDataHandle);
     FoldRevision(revision, (static_cast<uint64>(terrain.TiledTerrainGeneration) << 32) | terrain.TiledTerrainHandle);
 

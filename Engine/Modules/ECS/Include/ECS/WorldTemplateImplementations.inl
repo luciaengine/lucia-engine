@@ -73,7 +73,7 @@ T* World::GetComponentLookup(EntityHandle entity) {
         return nullptr;
     }
 
-    auto& metadata = entityMetadata[entity.index];
+    auto& metadata = entityMetadata[entity.Index];
     if (!metadata.archetype) {
         return nullptr;
     }
@@ -142,7 +142,7 @@ void World::GetComponentsBatch(std::span<const EntityHandle> entities,
             out[i] = {};
             continue;
         }
-        const auto& metadata = entityMetadata[entity.index];
+        const auto& metadata = entityMetadata[entity.Index];
         const Archetype* archetype = metadata.archetype;
         if (!archetype) {
             out[i] = {};
@@ -219,7 +219,7 @@ void World::SetBulkComponents(const std::vector<EntityHandle>& entities,
             continue;
         }
 
-        auto& metadata = entityMetadata[entity.index];
+        auto& metadata = entityMetadata[entity.Index];
         Archetype* current = metadata.archetype;
 
         static const ComponentSignature kNoComponents;
@@ -362,7 +362,7 @@ EntityHandle World::CreateHandle(const Components&... components) {
     EntityHandle entity = CreateEntityUnsafe();
     if (!entity.IsValid())
         return {};
-    auto& metadata = entityMetadata[entity.index];
+    auto& metadata = entityMetadata[entity.Index];
     metadata.archetype = archetype;
     EntityLocation loc = archetype->AddEntityUnsafe(entity);
     metadata.SetLocation(loc);
@@ -408,7 +408,7 @@ EntityHandle World::CreateInArchetypeHandle() {
     EntityHandle entity = CreateEntityUnsafe();
     if (!entity.IsValid())
         return {};
-    auto& metadata = entityMetadata[entity.index];
+    auto& metadata = entityMetadata[entity.Index];
     metadata.archetype = archetype;
     EntityLocation loc = archetype->AddEntityUnsafe(entity);
     metadata.SetLocation(loc);
@@ -476,7 +476,7 @@ std::vector<EntityHandle> World::CreateBatchHandle(size_t count, const Component
     // component writes.
     for (size_t i = 0; i < count; ++i) {
         EntityHandle entity = CreateEntityUnsafe();
-        auto& metadata = entityMetadata[entity.index];
+        auto& metadata = entityMetadata[entity.Index];
         metadata.archetype = archetype;
         EntityLocation loc = archetype->AddEntityUnsafe(entity);
         metadata.SetLocation(loc);
@@ -552,7 +552,7 @@ std::vector<EntityHandle> World::CreateBatchWithInit(size_t count, InitFn&& init
     try {
         for (size_t i = 0; i < count; ++i) {
             EntityHandle entity = CreateEntityUnsafe();
-            auto& metadata = entityMetadata[entity.index];
+            auto& metadata = entityMetadata[entity.Index];
             metadata.archetype = archetype;
             EntityLocation loc = archetype->AddEntityUnsafe(entity);
             metadata.SetLocation(loc);
@@ -573,13 +573,13 @@ std::vector<EntityHandle> World::CreateBatchWithInit(size_t count, InitFn&& init
     } catch (...) {
         for (auto it = entities.rbegin(); it != entities.rend(); ++it) {
             EntityHandle handle = *it;
-            auto& m = entityMetadata[handle.index];
+            auto& m = entityMetadata[handle.Index];
             if (m.archetype) {
                 m.archetype->RemoveEntityUnsafe(m.GetLocation());
             }
             m.alive = false;
             m.archetype = nullptr;
-            freeIndices.push_back(handle.index);
+            freeIndices.push_back(handle.Index);
         }
         entityCount.fetch_sub(entities.size(), std::memory_order_relaxed);
         throw;

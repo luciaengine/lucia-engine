@@ -155,7 +155,7 @@ void CBTUpdateSystem::Update(ECS::World& world, float32 /*deltaTime*/)
         if (auto* service = TerrainECS::TerrainService::TryGet())
         {
             const float32 texel = tuning.SamplesPerMeter > 0.0f ? 1.0f / tuning.SamplesPerMeter : 0.0f;
-            service->EnsurePlanetHeightLayerLoaded(currentPlanet.id,
+            service->EnsurePlanetHeightLayerLoaded(currentPlanet.Bits(),
                                                    TerrainECS::PlanetFaceSamples(tuning.PlanetRadius, texel),
                                                    tuning.HeightLayerGuid.ToGuid());
         }
@@ -221,7 +221,7 @@ void CBTUpdateSystem::Update(ECS::World& world, float32 /*deltaTime*/)
     }
     domain.DomainMode = spherical ? CBTTerrain::kDomainSpherical : CBTTerrain::kDomainPlanar;
     domain.PlanetRadius = tuning.PlanetRadius;
-    domain.PlanetEntity = currentPlanet.id;
+    domain.PlanetEntity = currentPlanet.Bits();
     domain.ReliefAmplitude = relief.Amplitude;
     domain.ReliefFrequency = relief.Frequency;
     // Clamp octaves like MaxDepth: the count drives an unbounded per-vertex/per-pixel GPU loop,

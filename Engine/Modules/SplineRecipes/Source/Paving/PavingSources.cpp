@@ -63,7 +63,7 @@ PavingRank RankOf(const ECS::World& world, ECS::EntityHandle entity, const Pavin
     rank.FirstPoint = Vector2(curve.Points.front().x, curve.Points.front().z);
     if (const auto* tag = world.GetComponent<Components::SceneEntityTag>(entity))
         rank.SceneId = std::string(tag->View());
-    rank.Entity = entity.id;
+    rank.Entity = entity.Bits();
     return rank;
 }
 
@@ -77,7 +77,7 @@ public:
     void RecordRank(ECS::EntityHandle entity, const PavingRoadCurve& curve)
     {
         const bool known = std::any_of(m_Out.RoadRanks.begin(), m_Out.RoadRanks.end(),
-                                       [entity](const PavingRank& rank) { return rank.Entity == entity.id; });
+                                       [entity](const PavingRank& rank) { return rank.Entity == entity.Bits(); });
         if (!known)
             m_Out.RoadRanks.push_back(RankOf(m_World, entity, curve));
     }
@@ -85,7 +85,7 @@ public:
     std::optional<SplineRead> Read(ECS::EntityHandle entity)
     {
         const auto found = std::find_if(m_Read.begin(), m_Read.end(),
-                                        [entity](const auto& entry) { return entry.first == entity.id; });
+                                        [entity](const auto& entry) { return entry.first == entity.Bits(); });
         if (found != m_Read.end())
             return found->second.Data ? std::optional<SplineRead>(found->second) : std::nullopt;
         SplineRead read;
@@ -111,8 +111,8 @@ public:
             m_Out.Bounds.Expand(
                 RunWorldBounds(*service, spline->SplineDataIndex, spline->SplineDataGeneration, read.WorldMatrix));
         }
-        m_Out.Splines.push_back({entity.id, read.Observed, read.Strip});
-        m_Read.emplace_back(entity.id, read);
+        m_Out.Splines.push_back({entity.Bits(), read.Observed, read.Strip});
+        m_Read.emplace_back(entity.Bits(), read);
         return read.Data ? std::optional<SplineRead>(read) : std::nullopt;
     }
 
@@ -319,7 +319,7 @@ PavingWorld GatherPavings(ECS::World& world, PavingGatherDepth depth)
             const Components::SplinePavingMember& entry = recipe.Members[m];
             if (entry.Mode == Components::SplinePavingMemberMode::Ignore)
             {
-                source.UnpavedRoads.push_back(entry.Entity.id);
+                source.UnpavedRoads.push_back(entry.Entity.Bits());
                 continue;
             }
             const std::optional<SplineRead> read =
@@ -335,7 +335,7 @@ PavingWorld GatherPavings(ECS::World& world, PavingGatherDepth depth)
                 continue;
             }
             source.Excludes.push_back(ClosedRing(*read, SampleCurve(entry.Entity, *read)));
-            source.UnpavedRoads.push_back(entry.Entity.id);
+            source.UnpavedRoads.push_back(entry.Entity.Bits());
         }
 
         if (network && member)
@@ -370,7 +370,7 @@ PavingWorld GatherPavings(ECS::World& world, PavingGatherDepth depth)
                     // The outline is cut under the road, so the road keeps its own height and shares no surface.
                     if (source.Outline.empty())
                         continue;
-                    source.UnpavedRoads.push_back(other.id);
+                    source.UnpavedRoads.push_back(other.Bits());
                 }
                 else if (IsExcluded(recipe, other))
                 {

@@ -14,7 +14,7 @@ const MarkupRegionDisplayCache::Entry& MarkupRegionDisplayCache::Resolve(ECS::En
 {
     for (uint32 i = 0; i < key.MemberCount; ++i)
         RefreshMember(key.Members[i].Entity, readMember);
-    std::unique_ptr<Entry>& slot = m_Entries.GetOrInsert(region.id);
+    std::unique_ptr<Entry>& slot = m_Entries.GetOrInsert(region.Bits());
     const bool fresh = !slot;
     if (fresh)
         slot = std::make_unique<Entry>();
@@ -23,8 +23,8 @@ const MarkupRegionDisplayCache::Entry& MarkupRegionDisplayCache::Resolve(ECS::En
     if (groundChanged)
     {
         if (!fresh)
-            UnlistMembers(region.id, entry.GroundKey);
-        ListMembers(region.id, key, readMember);
+            UnlistMembers(region.Bits(), entry.GroundKey);
+        ListMembers(region.Bits(), key, readMember);
         entry.GroundKey = key;
         entry.MemberChanged = false;
         entry.Ground = buildGround();
@@ -44,7 +44,7 @@ const MarkupRegionDisplayCache::Entry& MarkupRegionDisplayCache::Resolve(ECS::En
 
 const MarkupRegionDisplayCache::Entry* MarkupRegionDisplayCache::Find(ECS::EntityHandle region) const
 {
-    const std::unique_ptr<Entry>* slot = m_Entries.Find(region.id);
+    const std::unique_ptr<Entry>* slot = m_Entries.Find(region.Bits());
     return slot ? slot->get() : nullptr;
 }
 
@@ -66,7 +66,7 @@ void MarkupRegionDisplayCache::Clear()
 
 void MarkupRegionDisplayCache::RefreshMember(ECS::EntityHandle member, const MemberKeyReader& readMember)
 {
-    MemberState* state = m_Members.Find(member.id);
+    MemberState* state = m_Members.Find(member.Bits());
     if (!state)
         return; // listed by no built region yet: the region that lists it builds with it
     const MarkupFootprintKey key = readMember(member);
@@ -86,10 +86,10 @@ void MarkupRegionDisplayCache::ListMembers(uint32 region, const MarkupRegionGrou
     for (uint32 i = 0; i < key.MemberCount; ++i)
     {
         const ECS::EntityHandle member = key.Members[i].Entity;
-        MemberState* state = m_Members.Find(member.id);
+        MemberState* state = m_Members.Find(member.Bits());
         if (!state)
         {
-            state = &m_Members.GetOrInsert(member.id);
+            state = &m_Members.GetOrInsert(member.Bits());
             state->Key = readMember(member);
         }
         if (std::find(state->Regions.begin(), state->Regions.end(), region) == state->Regions.end())
@@ -101,7 +101,7 @@ void MarkupRegionDisplayCache::UnlistMembers(uint32 region, const MarkupRegionGr
 {
     for (uint32 i = 0; i < key.MemberCount; ++i)
     {
-        const uint32 member = key.Members[i].Entity.id;
+        const uint32 member = key.Members[i].Entity.Bits();
         MemberState* state = m_Members.Find(member);
         if (!state)
             continue;

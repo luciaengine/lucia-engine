@@ -31,7 +31,7 @@ void ClampAnimatorPlaybackInputs(ECS::EntityHandle entity, Components::Animator&
 
     Logger::Log::Error("Animator playback values must be finite for entity={}: speedScale={}, seekTimeSeconds={}, "
                        "sectionStartSeconds={}, sectionEndSeconds={}. Non-finite speed is reset to 1 "
-                       "and non-finite times to 0.", entity.id,
+                       "and non-finite times to 0.", entity.Bits(),
                        animator.speedScale, animator.seekTimeSeconds,
                        animator.sectionStartSeconds, animator.sectionEndSeconds);
     if (!std::isfinite(animator.speedScale))

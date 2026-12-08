@@ -195,12 +195,12 @@ void AiDecideSystem::CollectAgent(uint32 tick, const AiDueAgent& candidate)
     m_MaxCadence = std::max(m_MaxCadence, cadence);
     if (!agent.Scheduled)
     {
-        agent.NextTick = tick + entity.index % cadence;
+        agent.NextTick = tick + entity.Index % cadence;
         agent.Scheduled = true;
     }
     // Odd, so that 0 stays the value of an agent with no seed. Wake does not touch the seed.
     if (agent.DrawSeed == 0)
-        agent.DrawSeed = static_cast<uint32>(Hashing::SplitMix64(Hashing::HashCombine(entity.id, tick))) | 1u;
+        agent.DrawSeed = static_cast<uint32>(Hashing::SplitMix64(Hashing::HashCombine(entity.Bits(), tick))) | 1u;
     if (KeepTicksAtOrBefore(tick, cadence, agent))
     {
         // The cells hold the cooldowns of the program that the path belongs to until ExitPath runs.

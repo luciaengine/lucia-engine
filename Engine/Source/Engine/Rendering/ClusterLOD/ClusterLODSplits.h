@@ -70,7 +70,7 @@ class ClusterLODSplits
     void Clear();
 
     /// True while the owner has a pending or active split.
-    bool Contains(ECS::EntityHandle owner) const { return m_Owners.contains(owner.id); }
+    bool Contains(ECS::EntityHandle owner) const { return m_Owners.contains(owner.Bits()); }
     std::vector<Instance>& Instances() { return m_Instances; }
     size_t Count() const { return m_Instances.size(); }
 

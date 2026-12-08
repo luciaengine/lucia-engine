@@ -54,8 +54,8 @@ constexpr float32 kOneVectorToleranceMetres = 0.01f;
 
 uint64 PairKey(ECS::EntityHandle a, ECS::EntityHandle b)
 {
-    const uint32 low = std::min(a.id, b.id);
-    const uint32 high = std::max(a.id, b.id);
+    const uint32 low = std::min(a.Bits(), b.Bits());
+    const uint32 high = std::max(a.Bits(), b.Bits());
     return (static_cast<uint64>(low) << 32) | high;
 }
 
@@ -369,7 +369,7 @@ bool SplineNetwork::State::RefreshCurve(const SplineService& service, ECS::Entit
         service.GetSplineData(SplineHandle(component.SplineDataIndex, component.SplineDataGeneration));
     if (!data || !data->IsValid() || data->Dirty || data->ArcLengthTable.empty())
         return false;
-    CachedCurve& cached = Curves.GetOrInsert(entity.id);
+    CachedCurve& cached = Curves.GetOrInsert(entity.Bits());
     cached.Seen = true;
     cached.Curve.Spline = data;
     const Mathematics::Matrix4x4 worldMatrix =
@@ -431,7 +431,7 @@ bool SplineNetwork::State::OverridesChanged(const ECS::World& world) const
     for (const MemberCurve* curve : Members)
     {
         const auto* overrides = world.GetComponent<SplineNetworkOverrides>(curve->Entity);
-        const Holder* holder = Holders.Find(curve->Entity.id);
+        const Holder* holder = Holders.Find(curve->Entity.Bits());
         if (!overrides ? holder != nullptr
                        : !holder || std::memcmp(&holder->Written, overrides, sizeof(*overrides)) != 0)
             return true;
@@ -475,8 +475,8 @@ void SplineNetwork::State::MatchPairNodes(const ECS::World& world, const MemberC
         return ArcAlong(left, ordering) < ArcAlong(right, ordering);
     });
 
-    const MemberCurve& low = first.Entity.id < second.Entity.id ? first : second;
-    const MemberCurve& high = first.Entity.id < second.Entity.id ? second : first;
+    const MemberCurve& low = first.Entity.Bits() < second.Entity.Bits() ? first : second;
+    const MemberCurve& high = first.Entity.Bits() < second.Entity.Bits() ? second : first;
     const size_t count = pairNodes.size();
     std::vector<Vector3> positions;
     positions.reserve(count);
@@ -531,15 +531,15 @@ void SplineNetwork::State::MatchRecords(ECS::World& world, const std::vector<Att
         const auto* overrides = world.GetComponent<SplineNetworkOverrides>(curve->Entity);
         if (!overrides)
         {
-            Holders.Erase(curve->Entity.id);
+            Holders.Erase(curve->Entity.Bits());
             continue;
         }
-        Holder& holder = Holders.GetOrInsert(curve->Entity.id);
+        Holder& holder = Holders.GetOrInsert(curve->Entity.Bits());
         // Every write that is not the service's own is a load for this entity's records.
         if (std::memcmp(&holder.Written, overrides, sizeof(*overrides)) != 0)
             for (Binding& binding : holder.Bindings)
                 binding = {};
-        const uint32 holderCurve = *MemberByEntity.Find(curve->Entity.id);
+        const uint32 holderCurve = *MemberByEntity.Find(curve->Entity.Bits());
         for (uint32 slot = 0; slot < Components::kMaxSplineNetworkOverrides; ++slot)
         {
             const SplineNetworkOverride& record = overrides->Records[slot];
@@ -553,7 +553,7 @@ void SplineNetwork::State::MatchRecords(ECS::World& world, const std::vector<Att
             claim.Holder = curve->Entity;
             claim.Slot = slot;
             claim.HolderCurve = holderCurve;
-            const uint32* otherCurve = MemberByEntity.Find(record.Other.id);
+            const uint32* otherCurve = MemberByEntity.Find(record.Other.Bits());
             if (!otherCurve || record.Other == curve->Entity)
             {
                 claims.push_back(std::move(claim));
@@ -622,10 +622,10 @@ void SplineNetwork::State::MatchRecords(ECS::World& world, const std::vector<Att
     FlatMap<uint32, SplineNetworkOverrides> written;
     for (const Claim& claim : claims)
     {
-        if (!written.Find(claim.Holder.id))
-            written.InsertOrAssign(claim.Holder.id, *world.GetComponent<SplineNetworkOverrides>(claim.Holder));
-        SplineNetworkOverride& record = written.Find(claim.Holder.id)->Records[claim.Slot];
-        Binding& binding = Holders.Find(claim.Holder.id)->Bindings[claim.Slot];
+        if (!written.Find(claim.Holder.Bits()))
+            written.InsertOrAssign(claim.Holder.Bits(), *world.GetComponent<SplineNetworkOverrides>(claim.Holder));
+        SplineNetworkOverride& record = written.Find(claim.Holder.Bits())->Records[claim.Slot];
+        Binding& binding = Holders.Find(claim.Holder.Bits())->Bindings[claim.Slot];
         bool takes = false;
         if (claim.Candidates.size() == 1)
         {
@@ -668,7 +668,7 @@ void SplineNetwork::State::MatchRecords(ECS::World& world, const std::vector<Att
         Holders.Find(id)->Written = overrides;
     }
     for (const MemberCurve* curve : Members)
-        if (Holder* holder = Holders.Find(curve->Entity.id); holder && !written.Find(curve->Entity.id))
+        if (Holder* holder = Holders.Find(curve->Entity.Bits()); holder && !written.Find(curve->Entity.Bits()))
             holder->Written = *world.GetComponent<SplineNetworkOverrides>(curve->Entity);
 }
 
@@ -685,17 +685,17 @@ std::vector<std::pair<uint64, RawNode>> SplineNetwork::State::AttachMeetings(con
         const auto* overrides = world.GetComponent<SplineNetworkOverrides>(holder.Entity);
         if (!overrides || holder.Closed || holder.Kind != SplineNetworkMemberKind::Road)
             continue;
-        const Holder* known = Holders.Find(holder.Entity.id);
+        const Holder* known = Holders.Find(holder.Entity.Bits());
         const bool loaded = !known || std::memcmp(&known->Written, overrides, sizeof(*overrides)) != 0;
         for (uint32 slot = 0; slot < Components::kMaxSplineNetworkOverrides; ++slot)
         {
             const SplineNetworkOverride& record = overrides->Records[slot];
-            const uint32* otherIndex = MemberByEntity.Find(record.Other.id);
+            const uint32* otherIndex = MemberByEntity.Find(record.Other.Bits());
             if (record.Rule != SplineNodeRule::Attach || !otherIndex || *otherIndex == holderIndex)
                 continue;
             const MemberCurve& other = *Members[*otherIndex];
             float32 otherArc = record.OtherArcLengthMetres;
-            const bool otherMoved = Curves.Find(other.Entity.id)->Generation != LastGeneration(other.Entity.id);
+            const bool otherMoved = Curves.Find(other.Entity.Bits())->Generation != LastGeneration(other.Entity.Bits());
             if (!loaded && otherMoved && known->Bindings[slot].HasPosition)
                 otherArc = Network::NearestPointXZ(other, known->Bindings[slot].LastPosition).ArcLength;
             RawNode node;
@@ -723,8 +723,8 @@ RawNode SplineNetwork::State::ToIndices(RawNode node) const
 
 RawNode SplineNetwork::State::ToEntityIds(RawNode node) const
 {
-    node.Members[0] = Members[node.Members[0]]->Entity.id;
-    node.Members[1] = Members[node.Members[1]]->Entity.id;
+    node.Members[0] = Members[node.Members[0]]->Entity.Bits();
+    node.Members[1] = Members[node.Members[1]]->Entity.Bits();
     return node;
 }
 
@@ -756,8 +756,8 @@ std::vector<SplineNodeChange> SplineNetwork::State::Derive(ECS::World& world, ui
     for (const auto [i, j] : visited)
     {
         const uint64 key = PairKey(Members[i]->Entity, Members[j]->Entity);
-        const uint64 generations[2] = {Curves.Find(Members[i]->Entity.id)->Generation,
-                                       Curves.Find(Members[j]->Entity.id)->Generation};
+        const uint64 generations[2] = {Curves.Find(Members[i]->Entity.Bits())->Generation,
+                                       Curves.Find(Members[j]->Entity.Bits())->Generation};
         pairAttaches.clear();
         for (auto attach = std::lower_bound(attaches.begin(), attaches.end(), key,
                                             [](const auto& entry, uint64 wanted) { return entry.first < wanted; });
@@ -783,8 +783,8 @@ std::vector<SplineNodeChange> SplineNetwork::State::Derive(ECS::World& world, ui
             for (const RawNode& found : cached->Found)
                 raw.push_back(ToIndices(found));
         }
-        else if (hasCache || generations[0] != LastGeneration(Members[i]->Entity.id) ||
-                 generations[1] != LastGeneration(Members[j]->Entity.id))
+        else if (hasCache || generations[0] != LastGeneration(Members[i]->Entity.Bits()) ||
+                 generations[1] != LastGeneration(Members[j]->Entity.Bits()))
         {
             // One scope call per pair searched: the profiler shows how many pairs an edit derives again.
             GE_CPU_PROFILE_SCOPE("SplineNetwork.SearchPair");
@@ -830,7 +830,7 @@ void SplineNetwork::State::BuildPair(const ECS::World& world, const MemberCurve&
                                      uint32& nextNodeId)
 {
     const MemberCurve* curves[2] = {&first, &second};
-    const uint32 firstIndex = *MemberByEntity.Find(first.Entity.id);
+    const uint32 firstIndex = *MemberByEntity.Find(first.Entity.Bits());
     for (const RawNode& found : raw)
     {
         const MemberCurve& a = *curves[found.Members[0] == firstIndex ? 0 : 1];
@@ -1056,7 +1056,7 @@ bool SplineNetwork::KeepRecord(ECS::World& world, ECS::EntityHandle holder, uint
         return false;
     const SplineNode* node = state.FindNode(nodeId);
     auto* overrides = world.GetComponentForWrite<SplineNetworkOverrides>(holder);
-    State::Holder* holderState = state.Holders.Find(holder.id);
+    State::Holder* holderState = state.Holders.Find(holder.Bits());
     if (!node || !overrides || !holderState)
         return false;
     const uint32 self = node->Members[0] == holder ? 0 : 1;
@@ -1085,14 +1085,14 @@ void SplineNetwork::SetRecord(ECS::World& world, ECS::EntityHandle holder, uint3
         overrides = *existing;
     overrides.Records[slot] = record;
     std::unique_ptr<State>* found = m_States.Find(world.GetWorldId());
-    const State::Holder* known = found ? (*found)->Holders.Find(holder.id) : nullptr;
+    const State::Holder* known = found ? (*found)->Holders.Find(holder.Bits()) : nullptr;
     // Compared before the write below, which may move the component `existing` points at.
     const bool seen = known && existing && std::memcmp(&known->Written, existing, sizeof(*existing)) == 0;
     world.AddComponentImmediate(holder, overrides);
     if (!found)
         return;
     State& state = **found;
-    State::Holder& holderState = state.Holders.GetOrInsert(holder.id);
+    State::Holder& holderState = state.Holders.GetOrInsert(holder.Bits());
     // A write the service has not seen yet is still a load for the other records.
     if (!seen)
         for (State::Binding& binding : holderState.Bindings)

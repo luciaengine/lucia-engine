@@ -505,19 +505,19 @@ void RecordHeightBakeDecision(TiledTerrainData& tiled, ECS::EntityHandle terrain
     ++report.Revision;
     if (path == TerrainHeightBakePath::Gpu)
     {
-        Logger::Log::Info("Terrain.HeightBakePath terrain={} path=gpu", terrainEntity.id);
+        Logger::Log::Info("Terrain.HeightBakePath terrain={} path=gpu", terrainEntity.Bits());
         return;
     }
     if (terrainRefusal != GpuHeightBakeRefusalReason::None)
     {
         // A reason on the terrain itself names no volume; get_terrain_stats names the modifier one.
         Logger::Log::Info("Terrain.HeightBakePath terrain={} path=cpu refusal=\"{}\" modifierRefusal=\"{}\"",
-                          terrainEntity.id, GpuHeightBakeRefusalName(terrainRefusal),
+                          terrainEntity.Bits(), GpuHeightBakeRefusalName(terrainRefusal),
                           GpuHeightBakeRefusalName(modifierRefusal.Reason));
         return;
     }
     Logger::Log::Info("Terrain.HeightBakePath terrain={} path=cpu refusal=\"{}\" entity={} otherRefusals={}",
-                      terrainEntity.id, GpuHeightBakeRefusalName(modifierRefusal.Reason), modifierRefusal.Entity.id,
+                      terrainEntity.Bits(), GpuHeightBakeRefusalName(modifierRefusal.Reason), modifierRefusal.Entity.Bits(),
                       otherModifierRefusals);
 }
 
@@ -2249,7 +2249,7 @@ bool BakesBefore(const ResolvedModifier& a, const ResolvedModifier& b)
         return a.HasSceneId;
     if (a.SceneIdHash != b.SceneIdHash)
         return a.SceneIdHash < b.SceneIdHash;
-    return a.Entity.id < b.Entity.id;
+    return a.Entity.Bits() < b.Entity.Bits();
 }
 
 } // namespace
@@ -2317,11 +2317,11 @@ void TerrainModifierSystem::ClampRuleCountsToCaps(Components::TerrainSurfaceRule
 
     if (block.RuleCount > Components::kMaxTerrainSurfaceRules)
     {
-        if (m_RuleCapOverflowWarned.insert(entity.id).second)
+        if (m_RuleCapOverflowWarned.insert(entity.Bits()).second)
             Logger::Log::Error(
                 "Terrain.SurfaceRules entity {} declares {} rules; the cap is {}. The extra rows "
                 "are NOT baked. Split the rule set across a second rules modifier.",
-                entity.id, block.RuleCount, Components::kMaxTerrainSurfaceRules);
+                entity.Bits(), block.RuleCount, Components::kMaxTerrainSurfaceRules);
         block.RuleCount = Components::kMaxTerrainSurfaceRules;
         overflowed = true;
     }
@@ -2330,11 +2330,11 @@ void TerrainModifierSystem::ClampRuleCountsToCaps(Components::TerrainSurfaceRule
     {
         if (block.Rules[i].ConditionCount <= Components::kMaxTerrainRuleConditions)
             continue;
-        if (!overflowed && m_RuleCapOverflowWarned.insert(entity.id).second)
+        if (!overflowed && m_RuleCapOverflowWarned.insert(entity.Bits()).second)
             Logger::Log::Error(
                 "Terrain.SurfaceRules entity {} rule {} declares {} conditions; the cap is {}. The "
                 "extra conditions are NOT evaluated, so the rule covers MORE ground than authored.",
-                entity.id, i, block.Rules[i].ConditionCount, Components::kMaxTerrainRuleConditions);
+                entity.Bits(), i, block.Rules[i].ConditionCount, Components::kMaxTerrainRuleConditions);
         block.Rules[i].ConditionCount = static_cast<uint8>(Components::kMaxTerrainRuleConditions);
         overflowed = true;
     }
@@ -2343,7 +2343,7 @@ void TerrainModifierSystem::ClampRuleCountsToCaps(Components::TerrainSurfaceRule
     // counts are legal again: dedupe that never resets reports the SECOND
     // breakage as clean, and that is the bake the author is looking at.
     if (!overflowed)
-        m_RuleCapOverflowWarned.erase(entity.id);
+        m_RuleCapOverflowWarned.erase(entity.Bits());
 }
 
 // Reading a new component type here means adding it to the canonical lists in
@@ -2383,13 +2383,13 @@ void TerrainModifierSystem::GatherModifiers(ECS::World& world,
             return false;
         if (!splineComp)
         {
-            if (m_SplineShapeUnresolvedWarned.insert(mod.Entity.id).second)
+            if (m_SplineShapeUnresolvedWarned.insert(mod.Entity.Bits()).second)
             {
                 Logger::Log::Warning(
                     "TerrainModifierSystem: entity {} has a modifier with Shape=Spline but no "
                     "Spline component to define the path — add a Spline component to the entity, "
                     "or pick a Circle/Rectangle shape. The modifier is ignored.",
-                    mod.Entity.id);
+                    mod.Entity.Bits());
             }
             return false;
         }
@@ -2618,14 +2618,14 @@ void TerrainModifierSystem::GatherModifiers(ECS::World& world,
                 if (stamp != mod.Effects.end())
                 {
                     mod.Effects.erase(stamp, mod.Effects.end());
-                    if (m_GlobalStampRefusedWarned.insert(e.id).second)
+                    if (m_GlobalStampRefusedWarned.insert(e.Bits()).second)
                         Logger::Log::Warning(
                             "TerrainModifierSystem: entity {} has a Stamp effect on a "
                             "Shape=Global volume. A stamp projects its mask over a footprint and "
                             "a global volume has none, so the stamp is ignored. Give the volume a "
                             "Circle or Rectangle shape, or use a Height Offset / Noise effect for "
                             "a world-wide change.",
-                            e.id);
+                            e.Bits());
                 }
             }
 
@@ -2818,7 +2818,7 @@ void TerrainModifierSystem::GatherModifiers(ECS::World& world,
     std::stable_sort(m_ColorZones.begin(), m_ColorZones.end(), BakesBefore);
     m_ColorZonesStamp = 0;
     for (const ResolvedModifier& zone : m_ColorZones)
-        m_ColorZonesStamp = HashCombine(HashCombine(m_ColorZonesStamp, zone.Entity.id), HashModifierState(zone));
+        m_ColorZonesStamp = HashCombine(HashCombine(m_ColorZonesStamp, zone.Entity.Bits()), HashModifierState(zone));
     std::erase_if(outModifiers, [](const ResolvedModifier& mod) {
         return mod.ModType == ResolvedModifier::Type::Volume && mod.Effects.empty();
     });
@@ -3140,7 +3140,7 @@ void TerrainModifierSystem::WarnOnClaimsThatCannotMask(
         const ResolvedEffect* const ownClaim =
             FindEffectOfKind(mod, ResolvedEffect::Kind::GroundClaim);
         if (ownClaim && ownClaim->StackOrder < respecting->StackOrder
-            && m_EffectSelfClaimWarned.insert(mod.Entity.id).second)
+            && m_EffectSelfClaimWarned.insert(mod.Entity.Bits()).second)
         {
             Logger::Log::Warning(
                 "TerrainModifierSystem: entity {} carries a Ground Claim below a {} that stops "
@@ -3148,7 +3148,7 @@ void TerrainModifierSystem::WarnOnClaimsThatCannotMask(
                 "that owns the ground it shapes or paints must not defer to a claim: turn Stops "
                 "at Claimed Ground off on it, drag the claim above the effect, or move the claim "
                 "to a separate volume.",
-                mod.Entity.id, kindName);
+                mod.Entity.Bits(), kindName);
         }
 
         for (std::size_t claimIndex = i + 1; claimIndex < modifiers.size(); ++claimIndex)
@@ -3159,14 +3159,14 @@ void TerrainModifierSystem::WarnOnClaimsThatCannotMask(
             if (!ModifiersOverlapXZ(mod, claim))
                 continue;
 
-            if (m_ClaimAboveEffectWarned.insert(mod.Entity.id).second)
+            if (m_ClaimAboveEffectWarned.insert(mod.Entity.Bits()).second)
                 Logger::Log::Warning(
                     "TerrainModifierSystem: the {} on entity {} stops at claimed "
                     "ground, but the Ground Claim on entity {} it overlaps has priority {} "
                     "against the priority {} the effect applies at. A claim is only in place for "
                     "effects that apply AFTER it, so this one holds no ground back. Give the claim "
                     "a lower priority than every region that must stop at it.",
-                    kindName, mod.Entity.id, claim.Entity.id, claim.Priority, mod.Priority);
+                    kindName, mod.Entity.Bits(), claim.Entity.Bits(), claim.Priority, mod.Priority);
             break; // One report per effect; the fix is the same for all of them.
         }
     }
@@ -3216,7 +3216,7 @@ void TerrainModifierSystem::WarnOnClaimedGroundWithNoPaint(
             if (!ModifiersOverlapXZ(claimant, deferring))
                 continue;
 
-            if (m_ClaimWithoutPaintWarned.insert(claimant.Entity.id).second)
+            if (m_ClaimWithoutPaintWarned.insert(claimant.Entity.Bits()).second)
                 Logger::Log::Warning(
                     "TerrainModifierSystem: entity {} claims ground that a splat effect on "
                     "entity {} stops at, but entity {} paints nothing. The splatmap starts EMPTY "
@@ -3225,8 +3225,8 @@ void TerrainModifierSystem::WarnOnClaimedGroundWithNoPaint(
                     "region's. Add a Paint Layer or Surface Rules effect to entity {} that paints "
                     "the material this ground should keep, or turn Stops at Claimed Ground off on "
                     "entity {}.",
-                    claimant.Entity.id, deferring.Entity.id, claimant.Entity.id,
-                    claimant.Entity.id, deferring.Entity.id);
+                    claimant.Entity.Bits(), deferring.Entity.Bits(), claimant.Entity.Bits(),
+                    claimant.Entity.Bits(), deferring.Entity.Bits());
             break; // One report per claimant; the fix is the same for all of them.
         }
     }
@@ -5105,7 +5105,7 @@ void TerrainModifierSystem::BakeSphereModifiers(TerrainService& terrainService, 
         // bakes cube-face rects with no such region. Named here because this is
         // the one place that has the entity, and because an author who reaches
         // for Average on a planet needs to be told which operator to use instead.
-        if (HasPooledEffect(mod) && m_SpherePooledEffectWarned.insert(mod.Entity.id).second)
+        if (HasPooledEffect(mod) && m_SpherePooledEffectWarned.insert(mod.Entity.Bits()).second)
         {
             const char* kindName = "effect";
             for (const auto& fx : mod.Effects)
@@ -5119,7 +5119,7 @@ void TerrainModifierSystem::BakeSphereModifiers(TerrainService& terrainService, 
                 "spherical terrain. Pooled averaging is planar-only — a planet has no bake region "
                 "for a pool to accumulate into — so the effect is ignored there. Use Set, Min or "
                 "Max on a planet (Add for a height offset, noise or stamp).",
-                mod.Entity.id, kindName);
+                mod.Entity.Bits(), kindName);
         }
 
         if (!IsSphereSupportedModifier(mod))
@@ -5590,7 +5590,7 @@ void TerrainModifierSystem::UpdateBakes(ECS::World& world)
                 const uint32 faceSamples = PlanetFaceSamples(terrain.PlanetRadius, texel);
                 if (faceSamples == 0u)
                     return; // the planet streams no height pages (TerrainHeightPageDriver logs why)
-                BakeSphereModifiers(*terrainService, entity.id, faceSamples, terrain.PlanetRadius, relief, modifiers,
+                BakeSphereModifiers(*terrainService, entity.Bits(), faceSamples, terrain.PlanetRadius, relief, modifiers,
                                     modifierGeometryHashes, fullBake);
                 return;
             }

@@ -403,9 +403,9 @@ struct ParticleExtraction::Impl
         const auto recordBudget = frame.RecordBudget;
         const auto worldId = frame.WorldId;
         auto& particleLights = frame.ParticleLights;
-        auto& cache = runtimes[entity.id];
+        auto& cache = runtimes[entity.Bits()];
         cache.LastSeenFrame = frameId;
-        auto found = m_ParticleState->Emitters.find(entity.id);
+        auto found = m_ParticleState->Emitters.find(entity.Bits());
         if (found == m_ParticleState->Emitters.end())
             return;
         const Particles::ParticleRuntime* simulation = &found->second.Simulation;
@@ -482,7 +482,7 @@ struct ParticleExtraction::Impl
             meshes[meshCount++] = meshHandle;
         DrawItem item;
         item.MaterialPtr = material;
-        item.Emitter = entity.id;
+        item.Emitter = entity.Bits();
         item.Moving = moving;
         item.Order = renderer.DrawOrder;
         item.Layers = renderer.RenderLayers;
@@ -530,7 +530,7 @@ struct ParticleExtraction::Impl
                 for (int channel = 0; channel < 3; ++channel)
                     light.color[channel] = std::max(0.f, colors[index][channel]);
                 light.castsShadows = 0;
-                light.SortId = entity.id * 16777619u ^ spawns[index];
+                light.SortId = entity.Bits() * 16777619u ^ spawns[index];
                 rs->SubmitLight(worldId, light);
                 ++particleLights;
             }

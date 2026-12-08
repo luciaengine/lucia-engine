@@ -190,7 +190,7 @@ std::string Argument(const ApiParam& param, const BindingRules::Index& index)
     if (param.Type.Kind == ApiKind::Bool)
         return param.Name + " != 0";
     if (param.Type.Kind == ApiKind::Entity)
-        return "::GameEngine::ECS::EntityHandle(" + param.Name + ")";
+        return "::GameEngine::ECS::EntityHandle::FromBits(" + param.Name + ")";
     if (param.Type.Kind == ApiKind::RenderLayerMask)
         return "::GameEngine::Rendering::RenderLayerMask{" + param.Name + "}";
     if (param.Type.Kind == ApiKind::String)
@@ -338,10 +338,10 @@ void EmitEventThunks(std::string& out, const ApiModule& module, const ApiEvent& 
     out += "    if (callback == nullptr || callback->Invoke == nullptr)\n        return ::GameEngine::ScriptingAbi::RefuseNull(kFunction, \"callback\");\n";
     out += "    if (outResult == nullptr)\n        return ::GameEngine::ScriptingAbi::RefuseNull(kFunction, \"outResult\");\n";
     out += "    *outResult = 0;\n";
-    out += "    if (!::GameEngine::ECS::EntityHandle(scope).IsValid())\n        return ::GameEngine::ScriptingAbi::RefuseNoEntity(kFunction, \"scope\");\n";
+    out += "    if (!::GameEngine::ECS::EntityHandle::FromBits(scope).IsValid())\n        return ::GameEngine::ScriptingAbi::RefuseNoEntity(kFunction, \"scope\");\n";
     out += "    try\n    {\n";
     EmitEngineEntry(out, ApiThread::Main);
-    out += "        *outResult = ::" + event.SubscribeCpp + "(::GameEngine::ECS::EntityHandle(scope), *callback);\n";
+    out += "        *outResult = ::" + event.SubscribeCpp + "(::GameEngine::ECS::EntityHandle::FromBits(scope), *callback);\n";
     out += "        return GE_Result_Ok;\n    }\n";
     EmitCatch(out);
     out += "}\n\n";

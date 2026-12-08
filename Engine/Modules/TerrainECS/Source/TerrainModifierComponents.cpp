@@ -164,7 +164,7 @@ ECS::EntityHandle FindGeneratedNoiseVolume(ECS::World& world)
                 noise.Mode != Components::TerrainNoiseMode::Generated)
                 return;
             const bool better = !best.IsValid() || volume.Priority > bestPriority ||
-                                (volume.Priority == bestPriority && entity.index < best.index);
+                                (volume.Priority == bestPriority && entity.Index < best.Index);
             if (!better)
                 return;
             best = entity;

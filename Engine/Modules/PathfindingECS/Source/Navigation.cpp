@@ -243,7 +243,7 @@ bool ListBakeSources(ECS::World& world, ECS::EntityHandle surface, std::vector<B
     {
         if (!item.Bounds.OverlapsXZ(bounds.Min[0], bounds.Min[2], bounds.Max[0], bounds.Max[2]))
             continue;
-        const uint64 key = (static_cast<uint64>(item.Source.Entity.id) << 8) | static_cast<uint64>(item.Source.Kind);
+        const uint64 key = (static_cast<uint64>(item.Source.Entity.Bits()) << 8) | static_cast<uint64>(item.Source.Kind);
         if (listed.insert(key).second)
             out.push_back(item.Source);
     }

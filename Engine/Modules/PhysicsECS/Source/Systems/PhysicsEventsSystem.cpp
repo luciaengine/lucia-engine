@@ -20,7 +20,7 @@ static Physics::PhysicsWorld::ListenerId g_bufferTriggerListenerId = 0;
 static ECS::EntityHandle BufferEntityFromUserData(uint64 ud)
 {
     // Convention: if userData is an ECS entity id, it fits in uint32.
-    return ECS::EntityHandle(static_cast<uint32>(ud));
+    return ECS::EntityHandle::FromBits(static_cast<uint32>(ud));
 }
 } // namespace
 

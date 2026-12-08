@@ -65,7 +65,7 @@ void RecipeBuildStates::BeginUpdate(const ECS::World& world)
 
 void RecipeBuildStates::Set(ECS::EntityHandle recipe, BuildState state, std::string_view reason)
 {
-    Entry& entry = m_Entries.GetOrInsert(recipe.id);
+    Entry& entry = m_Entries.GetOrInsert(recipe.Bits());
     entry.State = state;
     entry.Reason.assign(reason);
     entry.VisitStamp = m_VisitStamp;
@@ -85,7 +85,7 @@ void RecipeBuildStates::EndUpdate(ECS::World& world)
         if (entry.State != BuildState::Failed)
             continue;
         ECS::EntityHandle recipe;
-        recipe.id = id;
+        recipe.Bits() = id;
         m_Failures.push_back({recipe, BuildState::Failed});
     }
     m_SettledAtLastUpdate = IsSceneSettled(world);
@@ -96,7 +96,7 @@ const RecipeBuildStates::Entry* RecipeBuildStates::Find(const ECS::World& world,
 {
     if (m_World != &world || m_WorldResetGeneration != world.GetLifecycleResetGeneration())
         return nullptr;
-    return m_Entries.Find(recipe.id);
+    return m_Entries.Find(recipe.Bits());
 }
 
 RecipeStatus RecipeBuildStates::StateOf(ECS::World& world, ECS::EntityHandle recipe) const

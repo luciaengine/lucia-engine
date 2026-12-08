@@ -33,7 +33,7 @@ std::string FormatAiValue(const Scene::SceneWriteContext& ctx, uint32 value, boo
 {
     if (!isEntity)
         return std::to_string(value);
-    std::string reference = Scene::FormatEntityReferenceForSave(ctx, ECS::EntityHandle(value));
+    std::string reference = Scene::FormatEntityReferenceForSave(ctx, ECS::EntityHandle::FromBits(value));
     return reference.empty() ? Scene::FormatQuoted({}) : reference;
 }
 
@@ -64,7 +64,7 @@ bool ReadAiValue(const Scene::SceneReadContext& ctx, const Scene::SceneValue& it
     ECS::EntityHandle entity;
     if (!Scene::TryResolveEntityReference(ctx, Scene::FormatQuoted(item.StringValue), entity))
         return false;
-    out = entity.id;
+    out = entity.Bits();
     return true;
 }
 

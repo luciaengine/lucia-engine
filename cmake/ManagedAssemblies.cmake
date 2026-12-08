@@ -128,7 +128,9 @@ function(ge_add_managed_assembly target_name)
   # the standalone CompileServerHost launches with. Depend on the root files explicitly.
   foreach(_shared
       "${CMAKE_SOURCE_DIR}/Managed/Directory.Build.props"
-      "${CMAKE_SOURCE_DIR}/Managed/Directory.Build.targets")
+      "${CMAKE_SOURCE_DIR}/Managed/Directory.Build.targets"
+      "${CMAKE_SOURCE_DIR}/Managed/EntityHandleWidth.g.props"
+      "${CMAKE_SOURCE_DIR}/Managed/Common/EntityId.cs")
     if(EXISTS "${_shared}")
       list(APPEND _sources "${_shared}")
     endif()

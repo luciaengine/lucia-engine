@@ -443,7 +443,7 @@ SurfaceHeightTerrain FindSurfaceHeightTerrain(ECS::World& world, const Mathemati
             const float32 distance = DistanceToSurface(*service, terrain, transform, point);
             if (distance < 0.0f || (found.Terrain && distance >= nearest))
                 return;
-            found = {&terrain, &transform, static_cast<uint32>(entity.id)};
+            found = {&terrain, &transform, static_cast<uint32>(entity.Bits())};
             foundEntity = entity;
             nearest = distance;
         });

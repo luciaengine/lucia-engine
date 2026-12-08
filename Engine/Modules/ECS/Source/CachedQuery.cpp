@@ -144,7 +144,7 @@ std::pair<uint32_t*, std::size_t> CachedQuery::GetChunkEntityIds(std::size_t arc
     const EntityHandle* handles = chunk.GetEntityHandles();
     m_EntityIdScratch.resize(count);
     for (uint32_t i = 0; i < count; ++i)
-        m_EntityIdScratch[i] = handles[i].id;
+        m_EntityIdScratch[i] = handles[i].Bits();
 
     return {m_EntityIdScratch.data(), count};
 }
@@ -176,7 +176,7 @@ std::pair<uint32_t*, std::size_t> CachedQuery::GetEntityIdSlice(std::size_t arch
 
         const EntityHandle* handles = chunk.GetEntityHandles();
         for (std::size_t i = toSkip; i < count && m_EntityIdScratch.size() < maxCount; ++i)
-            m_EntityIdScratch.push_back(handles[i].id);
+            m_EntityIdScratch.push_back(handles[i].Bits());
         toSkip = 0;
 
         if (m_EntityIdScratch.size() == maxCount)

@@ -227,12 +227,12 @@ std::optional<std::string> CheckRegionMembers(const ECS::World& world, ECS::Enti
         if (entity == region)
             return std::string("A region cannot list itself as a member");
         if (!IsMarkupWithShape(world, entity))
-            return "Member " + std::to_string(entity.id) +
+            return "Member " + std::to_string(entity.Bits()) +
                    " is not a mark-up with a shape; members are boxes, spheres and regions from markup_list";
         for (std::size_t j = 0; j < i; ++j)
         {
             if (members[j].Entity == entity)
-                return "Member " + std::to_string(entity.id) + " is listed twice; list each mark-up once";
+                return "Member " + std::to_string(entity.Bits()) + " is listed twice; list each mark-up once";
         }
     }
     return std::nullopt;

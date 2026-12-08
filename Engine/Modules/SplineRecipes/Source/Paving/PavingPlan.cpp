@@ -161,7 +161,7 @@ SG::PavedArm CutArm(const SG::PavedArm& arm, std::span<const SG::AreaRing> bound
 SG::PavedArm BuildPavedArm(const PavingRoadCurve& road, float32 nodeArcLength, int8 direction, const Vector2& node)
 {
     SG::PavedArm arm;
-    arm.Road = road.Road.id;
+    arm.Road = road.Road.Bits();
     arm.Node = node;
     if (road.Points.size() < 2u || road.Length <= 0.0f)
         return arm;

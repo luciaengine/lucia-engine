@@ -56,10 +56,10 @@ bool IgnoresScriptVelocity(const ECS::World& world, ECS::EntityHandle entity)
         s_Warned.Clear();
         s_WarnedGeneration = generation;
     }
-    if (s_Warned.Insert(entity.id))
+    if (s_Warned.Insert(entity.Bits()))
         Logger::Log::Warning("[PhysicsECS] Entity {} has a kinematic body, which follows its Transform, so the "
                              "script velocity is ignored. Move the Transform instead.",
-                             entity.id);
+                             entity.Bits());
     return true;
 }
 
@@ -83,7 +83,7 @@ RayHit ToScript(const Physics::RayCastResult& result)
 {
     RayHit hit;
     // PhysicsECS stores the body's entity id as its user data.
-    hit.entity = ECS::EntityHandle(static_cast<std::uint32_t>(result.userData));
+    hit.entity = ECS::EntityHandle::FromBits(static_cast<std::uint32_t>(result.userData));
     hit.point = result.hitPoint;
     hit.normal = result.hitNormal;
     hit.distance = result.distance;
@@ -194,7 +194,7 @@ std::int32_t BoxOverlap(Physics::PhysicsWorld& physics, Mathematics::WorldPositi
     const std::size_t written = std::min(results.size(), bodies.size());
     // PhysicsECS stores the body's entity id as its user data.
     for (std::size_t i = 0; i < written; ++i)
-        bodies[i] = ECS::EntityHandle(static_cast<std::uint32_t>(results[i].userData));
+        bodies[i] = ECS::EntityHandle::FromBits(static_cast<std::uint32_t>(results[i].userData));
     return ResultCount(results.size());
 }
 

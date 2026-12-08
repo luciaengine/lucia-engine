@@ -67,7 +67,7 @@ FlatMap<uint32, SplineGroundAuthority> RoadAuthorities(ECS::World& world)
     FlatMap<uint32, SplineGroundAuthority> roads;
     world.Query<ECS::Read<Components::SplineExtrude>>().Each(
         [&roads](ECS::EntityHandle entity, const Components::SplineExtrude& recipe)
-        { roads.InsertOrAssign(entity.id, Components::ResolveGroundAuthority(recipe)); });
+        { roads.InsertOrAssign(entity.Bits(), Components::ResolveGroundAuthority(recipe)); });
     return roads;
 }
 

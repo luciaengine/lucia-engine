@@ -87,7 +87,7 @@ inline bool LeafPassesFilter(const TlasLeaf& leaf, Rendering::RenderLayerMask la
 {
     if (!leaf.LayerMask.Intersects(layerMask)) return false;
     for (const auto& e : ignore)
-        if (e.id == leaf.Entity.id) return false;
+        if (e.Bits() == leaf.Entity.Bits()) return false;
     return true;
 }
 
@@ -438,7 +438,7 @@ uint32 TraverseRayAcrossSectors(const SceneTlasImpl& impl,
     uint32 visited = 0u;
     for (const auto& h : hits)
     {
-        if (!dedup.insert(h.Inst.Entity.id).second)
+        if (!dedup.insert(h.Inst.Entity.Bits()).second)
             continue;  // replicated entity already reported
         ++visited;
         if (!visit(h.Inst, h.TEnter, h.TExit))
@@ -497,7 +497,7 @@ uint32 TraverseSphereAcrossSectors(const SceneTlasImpl& impl,
     {
         TraverseSphere(sector, center, radius, options,
             [&](const TlasInstance& inst) {
-                if (!dedup.insert(inst.Entity.id).second)
+                if (!dedup.insert(inst.Entity.Bits()).second)
                     return;
                 ++visited;
                 visit(inst);
@@ -533,7 +533,7 @@ uint32 TraverseFrustumAcrossSectors(const SceneTlasImpl& impl,
     {
         TraverseFrustum(sector, planes, options,
             [&](const TlasInstance& inst) {
-                if (!dedup.insert(inst.Entity.id).second)
+                if (!dedup.insert(inst.Entity.Bits()).second)
                     return;
                 ++visited;
                 visit(inst);

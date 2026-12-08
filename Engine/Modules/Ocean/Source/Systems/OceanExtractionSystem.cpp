@@ -1536,7 +1536,7 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                   const Components::WorldTransform &wt) {
             if (body.ExtentX <= 0 || body.ExtentZ <= 0)
                 return;
-            auto *m = materialFor(body.MaterialOverride, body.MaterialPriority, entity.id);
+            auto *m = materialFor(body.MaterialOverride, body.MaterialPriority, entity.Bits());
             if (!m)
                 return;
             const Mathematics::Vector3 position = wt.GetPosition() - Mathematics::WorldPosition{};
@@ -1558,7 +1558,7 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                   const Components::WorldTransform &wt) {
             if (body.PointCount < 3)
                 return;
-            auto *m = materialFor(body.MaterialOverride, body.MaterialPriority, entity.id);
+            auto *m = materialFor(body.MaterialOverride, body.MaterialPriority, entity.Bits());
             if (!m)
                 return;
             const uint32 count = std::min(body.PointCount, 8u);
@@ -1598,7 +1598,7 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
         packet.Blend = static_cast<OceanInputBlendMode>(blend);
         packet.Geometry = static_cast<OceanInputGeometry>(geometry);
         packet.Priority = priority;
-        packet.EntityId = entity.id;
+        packet.EntityId = entity.Bits();
         const Mathematics::Vector3 center = wt.GetPosition() - Mathematics::WorldPosition{};
         packet.CenterX = center.x;
         packet.CenterZ = center.z;
@@ -2509,12 +2509,12 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                         const float32 wz = m[14];
                         // Read the previous position BEFORE the update: an insert can
                         // move the entries and make the pointer invalid.
-                        const Mathematics::Vector3* prev = m_PrevInteractionXYZ.Find(entity.id);
+                        const Mathematics::Vector3* prev = m_PrevInteractionXYZ.Find(entity.Bits());
                         const bool havePrev = prev != nullptr;
                         const float32 px = havePrev ? prev->x : wx;
                         const float32 py = havePrev ? prev->y : wy;
                         const float32 pz = havePrev ? prev->z : wz;
-                        m_PrevInteractionXYZ.InsertOrAssign(entity.id, Mathematics::Vector3(wx, wy, wz));
+                        m_PrevInteractionXYZ.InsertOrAssign(entity.Bits(), Mathematics::Vector3(wx, wy, wz));
 
                         if (inter.Radius <= 0.0f || !havePrev)
                             return;

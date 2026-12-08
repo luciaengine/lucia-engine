@@ -177,7 +177,7 @@ void ReportForeignPath(ECS::EntityHandle agent, uint16 programId, const AI::Stat
     }
     Logger::Log::Error("AiDecideSystem: the path of agent {} holds state {}, which state-tree program {:#x} does not "
                        "have ({} states), so no task of the path exits. Only the engine writes AiStateTree::State.",
-                       agent.id, foreign, programId, stateCount);
+                       agent.Bits(), foreign, programId, stateCount);
 }
 
 } // namespace

@@ -228,13 +228,13 @@ void AppendMeshBounds(std::vector<FenceMeshBounds>& out, const FencePool& pool,
 
 std::span<const FenceMeshBounds> SplineFenceController::PartBounds(ECS::EntityHandle entity) const
 {
-    const FenceState* state = m_States.Find(entity.id);
+    const FenceState* state = m_States.Find(entity.Bits());
     return state ? std::span<const FenceMeshBounds>(state->PartBounds) : std::span<const FenceMeshBounds>();
 }
 
 std::span<const uint32> SplineFenceController::RunSpanCounts(ECS::EntityHandle entity) const
 {
-    const FenceState* state = m_States.Find(entity.id);
+    const FenceState* state = m_States.Find(entity.Bits());
     return state ? std::span<const uint32>(state->RunSpanCounts) : std::span<const uint32>();
 }
 
@@ -316,7 +316,7 @@ void SplineFenceController::Update(ECS::World& world,
 
     for (const Candidate& candidate : candidates)
     {
-        FenceState& state = m_States.GetOrInsert(candidate.Entity.id);
+        FenceState& state = m_States.GetOrInsert(candidate.Entity.Bits());
         state.VisitStamp = m_VisitStamp;
 
         ObservedState current;
@@ -367,7 +367,7 @@ void SplineFenceController::Update(ECS::World& world,
                                                        current.SurfaceRevision);
         }
         if (!state.Gate.ShouldRebuild(current, piecesAlive, surfaceReadiness, conforms, deltaSeconds,
-                                      candidate.Entity.id))
+                                      candidate.Entity.Bits()))
         {
             const BuildState waiting = StateWhileGateWaits(state.Gate, current);
             states.Set(candidate.Entity, waiting,
@@ -484,19 +484,19 @@ bool SplineFenceController::Rebuild(ECS::World& world,
     const Components::MaterialRef boundOverride =
         overrideRenderable ? recipe.OverrideMaterial : Components::MaterialRef{};
     if (!ResolvePool(renderServices, m_ModelCache, postPool.Meshes, activePosts, "post",
-                     candidate.Entity.id, boundOverride, state.LoadFailureLogged,
+                     candidate.Entity.Bits(), boundOverride, state.LoadFailureLogged,
                      postPieces) ||
         !ResolvePool(renderServices, m_ModelCache, spanPool.Meshes, activeSpans, "span",
-                     candidate.Entity.id, boundOverride, state.LoadFailureLogged,
+                     candidate.Entity.Bits(), boundOverride, state.LoadFailureLogged,
                      spanPieces) ||
         !ResolvePool(renderServices, m_ModelCache, crestPool.Meshes, activeCrests, "crest",
-                     candidate.Entity.id, boundOverride, state.LoadFailureLogged,
+                     candidate.Entity.Bits(), boundOverride, state.LoadFailureLogged,
                      crestPieces) ||
         !ResolvePool(renderServices, m_ModelCache, capPool.Meshes, activeCaps, "cap",
-                     candidate.Entity.id, boundOverride, state.LoadFailureLogged,
+                     candidate.Entity.Bits(), boundOverride, state.LoadFailureLogged,
                      capPieces) ||
         !ResolvePool(renderServices, m_ModelCache, gatePool.Meshes, activeGates, "gate",
-                     candidate.Entity.id, boundOverride, state.LoadFailureLogged,
+                     candidate.Entity.Bits(), boundOverride, state.LoadFailureLogged,
                      gatePieces))
     {
         return RetireAll(world, &renderServices, state);
@@ -526,7 +526,7 @@ bool SplineFenceController::Rebuild(ECS::World& world,
             "SplineFence: entity {} has a {:.0f} m centerline, past the {:.0f} m drape budget — "
             "the {:.2f} m sampling step coarsens beyond it, so the drape measures short and "
             "station spacing there is approximate",
-            candidate.Entity.id, worldArcLength, SplineLayout::kMaxCenterlineLengthMetres, SplineLayout::kCenterlineStepMetres);
+            candidate.Entity.Bits(), worldArcLength, SplineLayout::kMaxCenterlineLengthMetres, SplineLayout::kCenterlineStepMetres);
     }
     state.CenterlineBudgetLogged = overCenterlineBudget;
 
@@ -633,12 +633,12 @@ bool SplineFenceController::Rebuild(ECS::World& world,
     const SplineLayout::FenceLayoutResult built = SplineLayout::BuildFenceLayout(center, layout);
     // Every conform ray for this rebuild has now been cast (the centerline drape plus
     // BuildFenceLayout's per-station probes), so the tally is complete.
-    if (HoldForPendingBvh(conformMisses, candidate.Entity.id, state.Hold))
+    if (HoldForPendingBvh(conformMisses, candidate.Entity.Bits(), state.Hold))
         return false;
     state.RunSpanCounts = built.RunSpanCounts;
-    ReportConformMisses(conformMisses, candidate.Entity.id, state.LoggedConformMisses);
-    ReportTiltClamp(tiltClamp, candidate.Entity.id, layout.MaxTiltDegrees, state.LoggedTiltClamps);
-    ReportSpanRollBorrowed(built.RollBorrowedSpans, candidate.Entity.id,
+    ReportConformMisses(conformMisses, candidate.Entity.Bits(), state.LoggedConformMisses);
+    ReportTiltClamp(tiltClamp, candidate.Entity.Bits(), layout.MaxTiltDegrees, state.LoggedTiltClamps);
+    ReportSpanRollBorrowed(built.RollBorrowedSpans, candidate.Entity.Bits(),
                            state.LoggedRollBorrowedSpans);
     // One report per rebuild, so the latch compares like with like: the layout's
     // lines, and on a fence that builds, the miter variants' lines after them.
@@ -647,7 +647,7 @@ bool SplineFenceController::Rebuild(ECS::World& world,
         entityName ? entityName->View() : std::string_view();
     if (built.Stations.empty() && built.Spans.empty())
     {
-        ReportRecipeValidation(built.Validation, name, candidate.Entity.id, state.LoggedValidation);
+        ReportRecipeValidation(built.Validation, name, candidate.Entity.Bits(), state.LoggedValidation);
         return RetireAll(world, &renderServices, state);
     }
 
@@ -662,7 +662,7 @@ bool SplineFenceController::Rebuild(ECS::World& world,
         MiterSources(meshRegistry, gatePool.Meshes, gatePieces, gateBounds);
     const FenceMiterVariants variants = CommitFenceMiterVariants(
         renderServices.GetMeshGPURegistry(), state.MiterVariants, state.MiterCuts,
-        candidate.Entity.id, plan, {spanSources, crestSources, gateSources});
+        candidate.Entity.Bits(), plan, {spanSources, crestSources, gateSources});
     std::vector<FencePoolPiece> variantPieces(variants.Meshes.size());
     for (size_t v = 0; v < variants.Meshes.size(); ++v)
         variantPieces[v] = MiterVariantPiece(
@@ -673,7 +673,7 @@ bool SplineFenceController::Rebuild(ECS::World& world,
 
     std::vector<std::string> report = built.Validation;
     report.insert(report.end(), variants.Report.begin(), variants.Report.end());
-    ReportRecipeValidation(report, name, candidate.Entity.id, state.LoggedValidation);
+    ReportRecipeValidation(report, name, candidate.Entity.Bits(), state.LoggedValidation);
 
     FenceEmissionPools pools;
     pools.Posts = postPieces;

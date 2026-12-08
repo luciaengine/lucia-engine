@@ -662,14 +662,14 @@ void TerrainExtractionSystem::PublishInDrawnTerrainOrder(const ECS::World& world
     params = std::move(orderedParams);
 
     const ECS::EntityHandle drawn = entities.empty() ? ECS::EntityHandle{} : entities.front();
-    const bool changed = drawn.id != m_LoggedDrawnTerrain.id || entities.size() != m_LoggedActiveTerrainCount;
+    const bool changed = drawn.Bits() != m_LoggedDrawnTerrain.Bits() || entities.size() != m_LoggedActiveTerrainCount;
     m_LoggedDrawnTerrain = drawn;
     m_LoggedActiveTerrainCount = entities.size();
     if (!changed || entities.size() < 2)
         return;
     const auto* name = world.GetComponent<Components::Name>(drawn);
     Logger::Log::Info("Terrain: {} active terrains; only one draws: '{}' (entity {}). The others are not drawn",
-                      entities.size(), name ? name->View() : std::string_view{}, drawn.index);
+                      entities.size(), name ? name->View() : std::string_view{}, drawn.Index);
 }
 
 static uint32 FindFullAtlasNeighborSlot(const AtlasIndirectionTable& table, bool needsNeighbor, int32 x, int32 z)
@@ -813,7 +813,7 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                 GE_CPU_PROFILE_SCOPE("Terrain.PlanetHeightPages");
                 const auto* name = world.GetComponent<Components::Name>(entity);
                 const auto* relief = world.GetComponent<Components::TerrainPlanetRelief>(entity);
-                RequestPlanetHeightPages(*terrainService, *device, entity.id,
+                RequestPlanetHeightPages(*terrainService, *device, entity.Bits(),
                                          worldXf.GetPosition() - Mathematics::WorldPosition{},
                                          PlanetRenderTerrain(*terrainService, terrain),
                                          name ? name->View() : std::string_view{}, terrain,
