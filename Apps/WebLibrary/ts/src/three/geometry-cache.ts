@@ -2,12 +2,13 @@
 // an object with one material draws the geometry's draw range as one mesh, and an object with a
 // material array draws one mesh per group, clipped to the draw range. A BackSide material draws
 // the back faces: a copy with the other winding and the normal, tangent and bitangent turned over,
-// as three.js turns them for a back face. A geometry uploads again when an attribute's or the
+// as three.js turns them for a back face. A BatchedMesh draws each of its geometries as a mesh of
+// that geometry's vertex and index range. A geometry uploads again when an attribute's or the
 // index's version changes, and its meshes go when three.js disposes it.
 
 import type { Bridge } from '../bridge.js';
 import { mirrorTangents, mirrorTriangles, mirrorVectors } from './convert.js';
-import type { ThreeBufferAttribute, ThreeBufferGeometry } from './three-types.js';
+import type { ThreeBufferAttribute, ThreeBufferGeometry, ThreeGeometryRange, ThreeGroup } from './three-types.js';
 
 /** One drawable part of a geometry: an engine mesh and the material slot it draws with. */
 export interface GeometryPart {
@@ -31,13 +32,16 @@ export enum GeometryFaces {
 interface Entry {
     signature: string;
     attributes: Array<ThreeBufferAttribute | null | undefined>;
-    /** The parts of each layout and faces drawn so far, by layoutSlot. */
-    layouts: Array<GeometryPart[] | undefined>;
+    /** The parts drawn so far, by a key of the layout or geometry range and the faces. */
+    layouts: Map<string, GeometryPart[]>;
     onDispose: () => void;
 }
 
-function layoutSlot(layout: GeometryLayout, faces: GeometryFaces): number {
-    return layout * 2 + faces;
+/** The vertices an upload takes, and its corner spans: index positions, or vertex positions without an index. */
+interface UploadWindow {
+    vertexStart: number;
+    vertexCount: number;
+    spans: ThreeGroup[];
 }
 
 /** Turns the faces of a mesh over: the normals and tangents negate, and the bitangent sign with them. */
@@ -63,6 +67,12 @@ function signatureOf(geometry: ThreeBufferGeometry): string {
     const groups = geometry.groups.map((g) => `${g.start}:${g.count}:${g.materialIndex ?? 0}`).join(',');
     return [a.position, a.normal, a.uv, a.tangent, a.color].map(attributeVersion).join('/') +
         `|${attributeVersion(geometry.index)}|${groups}|${geometry.drawRange.start}:${geometry.drawRange.count}`;
+}
+
+/** The `count` vertices from `start` of `width` floats each. */
+function windowOf(values: ArrayLike<number>, width: number, start: number, count: number): ArrayLike<number> {
+    if (values instanceof Float32Array) return values.subarray(start * width, (start + count) * width);
+    return Array.prototype.slice.call(values, start * width, (start + count) * width) as number[];
 }
 
 /** The attribute as `width` floats per vertex, read through three.js accessors when it is not a plain float array. */
@@ -92,28 +102,42 @@ export class GeometryCache {
      * when it has no triangles. Both faces list the same parts in the same order.
      */
     parts(geometry: ThreeBufferGeometry, layout: GeometryLayout, faces: GeometryFaces): GeometryPart[] {
-        const slot = layoutSlot(layout, faces);
+        return this.cached(geometry, `${layout}/${faces}`, () => this.upload(geometry, faces, this.layoutWindow(geometry, layout)));
+    }
+
+    /** The engine mesh of BatchedMesh geometry `geometryId` showing `faces`; null when it has no triangles. */
+    rangePart(geometry: ThreeBufferGeometry, geometryId: number, range: ThreeGeometryRange, faces: GeometryFaces): GeometryPart | null {
+        const indexed = range.indexStart >= 0;
+        const window: UploadWindow = {
+            vertexStart: range.vertexStart,
+            vertexCount: range.vertexCount,
+            spans: [{ start: indexed ? range.indexStart : range.vertexStart, count: indexed ? range.indexCount : range.vertexCount }],
+        };
+        const key = `${range.vertexStart}:${range.vertexCount}:${range.indexStart}:${range.indexCount}`;
+        return this.cached(geometry, `range ${geometryId} ${key}/${faces}`, () => this.upload(geometry, faces, window))[0] ?? null;
+    }
+
+    private cached(geometry: ThreeBufferGeometry, slot: string, upload: () => GeometryPart[]): GeometryPart[] {
         const signature = signatureOf(geometry);
         const existing = this.m_Entries.get(geometry);
         const a = geometry.attributes;
         const attributes = [a.position, a.normal, a.uv, a.tangent, a.color, geometry.index];
         const unchanged = existing && existing.signature === signature &&
             attributes.every((attribute, index) => attribute === existing.attributes[index]);
-        if (unchanged && existing.layouts[slot]) return existing.layouts[slot]!;
+        const known = unchanged ? existing.layouts.get(slot) : undefined;
+        if (known) return known;
         if (existing && !unchanged) {
             existing.attributes = attributes;
             this.releaseMeshes(existing);
             existing.signature = signature;
         }
-        const parts = this.upload(geometry, layout, faces);
+        const parts = upload();
         if (existing) {
-            existing.layouts[slot] = parts;
+            existing.layouts.set(slot, parts);
         } else {
             const onDispose = () => this.release(geometry);
             geometry.addEventListener('dispose', onDispose);
-            const layouts: Entry['layouts'] = [];
-            layouts[slot] = parts;
-            this.m_Entries.set(geometry, { signature, attributes, layouts, onDispose });
+            this.m_Entries.set(geometry, { signature, attributes, layouts: new Map([[slot, parts]]), onDispose });
         }
         return parts;
     }
@@ -133,13 +157,27 @@ export class GeometryCache {
     }
 
     private releaseMeshes(entry: Entry): void {
-        for (const parts of entry.layouts) {
-            for (const part of parts ?? []) this.m_Bridge.check(this.m_Bridge.abi.ge_mesh_destroy(part.mesh), 'geometry.dispose');
+        for (const parts of entry.layouts.values()) {
+            for (const part of parts) this.m_Bridge.check(this.m_Bridge.abi.ge_mesh_destroy(part.mesh), 'geometry.dispose');
         }
-        entry.layouts = [];
+        entry.layouts.clear();
     }
 
-    private upload(geometry: ThreeBufferGeometry, layout: GeometryLayout, faces: GeometryFaces): GeometryPart[] {
+    /** The whole geometry's vertices, and its draw range as one span or one span per group, clipped to the draw range. */
+    private layoutWindow(geometry: ThreeBufferGeometry, layout: GeometryLayout): UploadWindow {
+        const vertexCount = geometry.attributes.position?.count ?? 0;
+        const cornerCount = geometry.index ? geometry.index.count : vertexCount;
+        const rangeStart = Math.max(0, geometry.drawRange.start);
+        const rangeEnd = Math.min(cornerCount, rangeStart + geometry.drawRange.count);
+        const groups = layout === GeometryLayout.Groups ? geometry.groups : [{ start: 0, count: cornerCount, materialIndex: 0 }];
+        const spans = groups.map((group) => {
+            const start = Math.max(rangeStart, group.start);
+            return { start, count: Math.max(0, Math.min(rangeEnd, group.start + group.count) - start), materialIndex: group.materialIndex };
+        });
+        return { vertexStart: 0, vertexCount, spans };
+    }
+
+    private upload(geometry: ThreeBufferGeometry, faces: GeometryFaces, window: UploadWindow): GeometryPart[] {
         const position = geometry.attributes.position;
         if (!position) {
             if (!this.m_ReportedNoPosition.has(geometry)) {
@@ -154,28 +192,24 @@ export class GeometryCache {
             source.computeVertexNormals();
         }
         const a = source.attributes;
-        const vertexCount = position.count;
-        const positions = mirrorVectors(floatsOf(a.position!, 3), new Float32Array(vertexCount * 3));
-        const normals = mirrorVectors(floatsOf(a.normal!, 3), new Float32Array(vertexCount * 3));
-        const uvs = a.uv ? Float32Array.from(floatsOf(a.uv, 2)) : null;
-        const tangents = a.tangent ? mirrorTangents(floatsOf(a.tangent, 4), new Float32Array(vertexCount * 4)) : null;
-        const colors = a.color ? Float32Array.from(floatsOf(a.color, 4)) : null;
+        const { vertexStart, vertexCount } = window;
+        const read = (attribute: ThreeBufferAttribute, width: number) => windowOf(floatsOf(attribute, width), width, vertexStart, vertexCount);
+        const positions = mirrorVectors(read(a.position!, 3), new Float32Array(vertexCount * 3));
+        const normals = mirrorVectors(read(a.normal!, 3), new Float32Array(vertexCount * 3));
+        const uvs = a.uv ? Float32Array.from(read(a.uv, 2)) : null;
+        const tangents = a.tangent ? mirrorTangents(read(a.tangent, 4), new Float32Array(vertexCount * 4)) : null;
+        const colors = a.color ? Float32Array.from(read(a.color, 4)) : null;
         if (faces === GeometryFaces.Back) turnOver(normals, tangents);
 
         const index = geometry.index ? geometry.index.array : null;
-        const cornerCount = geometry.index ? geometry.index.count : vertexCount;
-        const rangeStart = Math.max(0, geometry.drawRange.start);
-        const rangeEnd = Math.min(cornerCount, rangeStart + geometry.drawRange.count);
-        const groups = layout === GeometryLayout.Groups ? geometry.groups : [{ start: 0, count: cornerCount, materialIndex: 0 }];
         const parts: GeometryPart[] = [];
-        for (const group of groups) {
-            const start = Math.max(rangeStart, group.start);
-            const end = Math.min(rangeEnd, group.start + group.count);
-            const mirrored = mirrorTriangles(index, start, Math.max(0, end - start));
+        for (const span of window.spans) {
+            const mirrored = mirrorTriangles(index, span.start, span.count);
+            for (let i = 0; i < mirrored.length; ++i) mirrored[i] -= vertexStart;
             const corners = faces === GeometryFaces.Back ? reverseWinding(mirrored) : mirrored;
             if (corners.length === 0) continue;
             const mesh = this.createMesh(positions, normals, uvs, tangents, colors, vertexCount, corners);
-            parts.push({ mesh, materialIndex: group.materialIndex ?? 0 });
+            parts.push({ mesh, materialIndex: span.materialIndex ?? 0 });
         }
         return parts;
     }

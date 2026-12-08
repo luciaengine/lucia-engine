@@ -519,3 +519,105 @@ test('unsupported physical parts warn once with what draws instead', async () =>
         assert.ok(warnings.some((message) => message.includes(part)), `warns: ${part}`);
     }
 });
+
+/** The mesh entities of `abi` and their mirrored engine positions, by entity id. */
+function enginePositions(abi) {
+    return new Map([...abi.renderers.keys()].map((entity) => [entity, abi.transformPosition(entity)]));
+}
+
+test('every moved mesh transform reaches the engine in one call per render', async () => {
+    const { abi, renderer } = await startRenderer();
+    const scene = new THREE.Scene();
+    const geometry = new THREE.BoxGeometry();
+    const material = new THREE.MeshStandardMaterial();
+    const meshes = [0, 1, 2].map((i) => { const mesh = new THREE.Mesh(geometry, material); mesh.position.x = i; scene.add(mesh); return mesh; });
+    const camera = new THREE.PerspectiveCamera();
+    renderer.render(scene, camera);
+    assert.deepEqual(abi.calls.filter((c) => c.startsWith('ge_transforms_set')), ['ge_transforms_set(3)']);
+    abi.calls.length = 0;
+    renderer.render(scene, camera);
+    assert.equal(abi.calls.filter((c) => c.startsWith('ge_transforms_set')).length, 0, 'nothing moved: no call');
+    meshes[1].position.y = 4;
+    renderer.render(scene, camera);
+    assert.deepEqual(abi.calls.filter((c) => c.startsWith('ge_transforms_set')), ['ge_transforms_set(1)']);
+    assert.ok([...enginePositions(abi).values()].some(([x, y]) => x === -1 && y === 4), 'the moved mesh is at (-1, 4, 0)');
+});
+
+test('an InstancedMesh draws one entity per instance with its matrix and color, sharing one mesh and material', async () => {
+    const { abi, renderer } = await startRenderer();
+    const scene = new THREE.Scene();
+    const instanced = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 3);
+    instanced.position.set(0, 1, 0);
+    for (let i = 0; i < 3; ++i) {
+        instanced.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i + 1, 0, 0));
+        instanced.setColorAt(i, new THREE.Color(i / 2, 1, 0));
+    }
+    scene.add(instanced);
+    const camera = new THREE.PerspectiveCamera();
+    renderer.render(scene, camera);
+
+    const bindings = [...abi.renderers.values()];
+    assert.equal(bindings.length, 3, 'one entity per instance');
+    assert.equal(new Set(bindings.map((b) => b.mesh)).size, 1, 'one engine mesh');
+    assert.equal(new Set(bindings.map((b) => b.material)).size, 1, 'one engine material');
+    const positions = [...enginePositions(abi).values()].map((p) => p.join(',')).sort();
+    assert.deepEqual(positions, ['-1,1,0', '-2,1,0', '-3,1,0'], 'object matrix times instance matrix, mirrored');
+    const colors = [...abi.renderers.keys()].map((entity) => abi.floats(entity, 'InstanceColor', 'Color').slice(0, 3).join(',')).sort();
+    assert.deepEqual(colors, ['0,1,0', '0.5,1,0', '1,1,0']);
+
+    abi.calls.length = 0;
+    instanced.setMatrixAt(2, new THREE.Matrix4().makeTranslation(9, 0, 0));
+    instanced.instanceMatrix.needsUpdate = true;
+    renderer.render(scene, camera);
+    assert.deepEqual(abi.calls.filter((c) => c.startsWith('ge_transforms_set')), ['ge_transforms_set(1)'], 'only the changed instance');
+    assert.equal(abi.calls.filter((c) => c === 'ge_field_set(Color)').length, 0, 'unchanged colors are not written');
+
+    instanced.count = 1;
+    renderer.render(scene, camera);
+    assert.equal(abi.renderers.size, 1, 'instances past count lose their entities');
+});
+
+test('a BatchedMesh draws each visible instance with the mesh of its geometry range', async () => {
+    const { abi, renderer } = await startRenderer();
+    const scene = new THREE.Scene();
+    const batched = new THREE.BatchedMesh(4, 1000, 2000, new THREE.MeshStandardMaterial());
+    const box = batched.addGeometry(new THREE.BoxGeometry());
+    const plane = batched.addGeometry(new THREE.PlaneGeometry());
+    const ids = [box, plane, box].map((geometry, i) => {
+        const id = batched.addInstance(geometry);
+        batched.setMatrixAt(id, new THREE.Matrix4().makeTranslation(i, 0, 0));
+        return id;
+    });
+    batched.setColorAt(ids[1], new THREE.Color(1, 0, 0));
+    scene.add(batched);
+    const camera = new THREE.PerspectiveCamera();
+    renderer.render(scene, camera);
+
+    assert.equal(abi.renderers.size, 3);
+    assert.equal(abi.meshes.size, 2, 'one engine mesh per geometry');
+    const vertexCounts = [...abi.meshes.values()].map((mesh) => mesh.positions.length / 3).sort((a, b) => a - b);
+    assert.deepEqual(vertexCounts, [4, 24], 'each mesh holds only its own range');
+    for (const mesh of abi.meshes.values()) {
+        assert.ok(Math.max(...mesh.indices) < mesh.positions.length / 3, 'indices start at the range');
+    }
+    const red = [...abi.renderers.keys()].filter((entity) => abi.floats(entity, 'InstanceColor', 'Color')[1] === 0);
+    assert.equal(red.length, 1, 'one instance is red');
+    nearAll(abi.transformPosition(red[0]), [-1, 0, 0], 'the red instance sits at its matrix, mirrored');
+
+    batched.setVisibleAt(ids[0], false);
+    renderer.render(scene, camera);
+    assert.equal(abi.renderers.size, 2, 'a hidden instance loses its entity');
+});
+
+test('an orthographic camera takes its frustum height and its frustum center', async () => {
+    const { engine, renderer } = await startRenderer();
+    const camera = new THREE.OrthographicCamera(-2, 6, 3, -1, 0.1, 50);
+    camera.zoom = 2;
+    camera.updateProjectionMatrix();
+    renderer.render(new THREE.Scene(), camera);
+    const values = engine.scene.camera.get(Camera);
+    assert.equal(values.perspective, false);
+    assert.equal(values.orthographicSize, 2, '(top - bottom) / zoom');
+    // The frustum center is (2, 1) / zoom = (1, 0.5) in the camera's plane; X mirrors.
+    nearAll(engine.scene.camera.get(Transform).position, [-1, 0.5, 0], 'the camera moves to the frustum center');
+});
