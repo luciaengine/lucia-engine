@@ -705,7 +705,8 @@ RGTexture RGFrame::CreateTexture(const char* name, const TextureDesc& desc)
     rd.SampledInGeneralLayout = desc.sampledInGeneralLayout;
     rd.Name = name;
     const RGResourceId id = m_Graph.CreateResource(rd);
-    m_PendingTex.push_back(PendingTex{id, desc}); // realized after cull
+    PendingTex& pending = m_PendingTex.emplace_back(PendingTex{id, desc}); // realized after cull
+    pending.Desc.debugName = m_Graph.CopyName(desc.debugName);
     return RGTexture{id};
 }
 
@@ -716,7 +717,8 @@ RGBuffer RGFrame::CreateBuffer(const char* name, const BufferDesc& desc)
     rd.SizeBytes = desc.size;
     rd.Name = name;
     const RGResourceId id = m_Graph.CreateResource(rd);
-    m_PendingBuf.push_back(PendingBuf{id, desc});
+    PendingBuf& pending = m_PendingBuf.emplace_back(PendingBuf{id, desc});
+    pending.Desc.debugName = m_Graph.CopyName(desc.debugName);
     return RGBuffer{id};
 }
 

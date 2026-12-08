@@ -434,7 +434,8 @@ class RGFrame
     }
 
     // Transient (this frame only; realized from the transient pool AFTER cull —
-    // a culled pass's resources are never allocated).
+    // a culled pass's resources are never allocated). The frame keeps its own copy
+    // of desc.debugName: the desc is used at Execute, after the caller's strings can be gone.
     RGTexture CreateTexture(const char* name, const TextureDesc& desc);
     RGBuffer CreateBuffer(const char* name, const BufferDesc& desc);
 
