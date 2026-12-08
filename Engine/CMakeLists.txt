@@ -2357,6 +2357,9 @@ endif()
                 Tests/MeshReloadBoundsRefreshTests.cpp
                 Tests/RenderOriginTests.cpp
                 Tests/RenderOriginDecodeComputeTests.cpp
+                Tests/RelativeEyeReaderContractTests.cpp
+                Tests/TemporalHistoryFrameContractTests.cpp
+                Tests/FullWorldViewFieldContractTests.cpp
                 Tests/LodCrossfadeShaderContractTests.cpp
                 Tests/ForestSplatDiskShaderTests.cpp)
             # Engine/Source: the private headers the world-draw tests reach (ECS/SceneViewHiddenInHierarchySystem.h,
