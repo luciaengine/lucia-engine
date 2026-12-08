@@ -5,7 +5,9 @@
 // runtime compiles no shader, so the cook makes one target for each shape. The variant key of a
 // shape comes from its surface, its lobes, its alpha mode and its blend composite, not from its
 // values or textures. The opaque and mask standard shapes are the imported mesh targets
-// (kImportedMeshMaterialTargets), and the opaque unlit shape is the unlit placeholder target.
+// (kImportedMeshMaterialTargets). The opaque unlit shape composes as the unlit placeholder target,
+// but cooks here too, because a page's unlit lines and points carry vertex colours: every page shape
+// cooks the vertex-colour rows, and the placeholder cooks none.
 
 #include "MeshVariantTable.h"
 
@@ -94,6 +96,8 @@ inline const PageBlendComposite kPageBlendComposites[] = {
 // A transmissive material that blends draws opaque (DeriveRenderedAlphaMode), so it has no blend shape.
 inline const PageMaterialShape kPageMaterialShapes[] = {
     {"page-pbr-blend", PageSurface::StandardPbr, Engine::Renderer::PhysicalLobes::None, MaterialAlphaMode::Blend,
+     kPageMeshVariants},
+    {"page-unlit", PageSurface::Unlit, Engine::Renderer::PhysicalLobes::None, MaterialAlphaMode::Opaque,
      kPageMeshVariants},
     {"page-unlit-mask", PageSurface::Unlit, Engine::Renderer::PhysicalLobes::None, MaterialAlphaMode::Mask,
      kPageMeshVariants},
