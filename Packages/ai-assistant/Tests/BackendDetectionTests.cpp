@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace GameEngine
 {
@@ -73,6 +74,24 @@ TEST(BackendDetectionTests, AProgramOffPathIsFoundInItsInstallFolder)
     ASSERT_TRUE(found.has_value());
     EXPECT_EQ(found->Program, installed);
     EXPECT_FALSE(found->OnPath);
+}
+
+// Find it lists every copy: PATH folders first, then the install folders, and a file that two
+// folders reach once.
+TEST(BackendDetectionTests, EveryCopyIsListedOnceWithPathFirst)
+{
+    const TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("BackendDetectionEvery")};
+    const std::filesystem::path installed = MakeProgram(temp.Path() / "home" / ".local" / "bin", "claude");
+    const std::filesystem::path onPath = MakeProgram(temp.Path() / "bin", "claude");
+    const std::string path = (temp.Path() / "bin").string() + kSeparator + (temp.Path() / "home" / ".local" / "bin").string();
+
+    const std::vector<BackendDetection::Found> found =
+        BackendDetection::FindPrograms("claude", {.Path = path, .Home = temp.Path() / "home", .SystemFolders = false});
+
+    ASSERT_EQ(found.size(), 2u);
+    EXPECT_EQ(found[0].Program, onPath);
+    EXPECT_EQ(found[1].Program, installed);
+    EXPECT_TRUE(found[1].OnPath);
 }
 
 #if !defined(_WIN32)

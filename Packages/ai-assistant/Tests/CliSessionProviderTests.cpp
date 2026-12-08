@@ -471,7 +471,7 @@ TEST(CliSessionProviderTests, TheCodexFixNamesTheProgramToPickAndWhereToGetIt)
     ASSERT_FALSE(page.Steps.empty());
     ASSERT_FALSE(panel.Steps.empty());
     EXPECT_EQ(page.Steps[0].Fix,
-              "Click Browse to pick " + kCodexToPick + ", or install the Codex CLI from github.com/openai/codex.");
+              "Click Find it or Browse to pick " + kCodexToPick + ", or install the Codex CLI from github.com/openai/codex.");
     EXPECT_EQ(panel.Steps[0].Fix, "The Codex executable field is in Settings > AI Assistant: pick " + kCodexToPick +
                                       " there, or install the Codex CLI from github.com/openai/codex.");
 }
@@ -532,7 +532,7 @@ TEST(CliSessionProviderTests, CheckSetupFailsAProgramThatPrintsNothingAndLeavesT
     EXPECT_EQ(program.Found,
               "This program is not Claude Code: " + FakeCli() + " answered nothing when asked for its version.");
     EXPECT_EQ(program.ExitCode, 0);
-    EXPECT_EQ(program.Fix.rfind("Click Browse", 0), 0u) << program.Fix;
+    EXPECT_EQ(program.Fix.rfind("Click Find it or Browse", 0), 0u) << program.Fix;
     EXPECT_NE(program.Fix.find("The Claude desktop app is a different program"), std::string::npos) << program.Fix;
     EXPECT_EQ(status.Steps[1].State, SetupStepState::Waiting);
     EXPECT_FALSE(status.Ready());
@@ -622,7 +622,7 @@ TEST(CliSessionProviderTests, CheckSetupNamesTheInstallForAMissingExecutableAndN
     const SetupStep& program = status.Steps[0];
     EXPECT_EQ(program.State, SetupStepState::Failed);
     EXPECT_EQ(program.Found, "Could not start Claude Code at " + missing + ".");
-    EXPECT_EQ(program.Fix, "Click Browse to pick " + kClaudeToPick + ", or install it from claude.com/claude-code.");
+    EXPECT_EQ(program.Fix, "Click Find it or Browse to pick " + kClaudeToPick + ", or install it from claude.com/claude-code.");
     EXPECT_EQ(program.Found.find("Settings"), std::string::npos);
     EXPECT_EQ(status.Steps[1].State, SetupStepState::Waiting);
 }
@@ -659,7 +659,7 @@ TEST(CliSessionProviderTests, AMissingProgramUnderTheDesktopAppFolderGetsTheDesk
     const SetupStep& program = status.Steps[0];
     EXPECT_EQ(program.State, SetupStepState::Failed);
     EXPECT_EQ(program.Found, "Could not start Claude Code at " + missing + ".");
-    EXPECT_EQ(program.Fix, "Click Browse to pick " + kClaudeToPick +
+    EXPECT_EQ(program.Fix, "Click Find it or Browse to pick " + kClaudeToPick +
                                ", or install it from claude.com/claude-code. The Claude desktop app is a different "
                                "program: it cannot run the editor's AI Assistant.");
 }

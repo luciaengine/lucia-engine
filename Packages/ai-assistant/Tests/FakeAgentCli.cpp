@@ -1,6 +1,9 @@
 // Stands in for the `claude` and `codex` executables in the CLI session provider
 // tests. The test picks the behavior through FAKE_AGENT_CLI_MODE, which the provider
-// passes through (it removes only the key variables):
+// passes through (it removes only the key variables), or through a file named
+// fake-agent-cli.mode beside the program, which wins: Find it's tests copy the program into
+// folders of their own, one mode each. With FAKE_AGENT_CLI_MARKER set, each start adds a line
+// to that file, so a test can show that nothing started the program.
 //
 //   any command        in mode silent: prints nothing and exits 0
 //   `--version`        "2.1.290 (Claude Code)", or "<x> (Claude Code)" in mode `version <x>`;
@@ -33,6 +36,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -53,8 +57,14 @@ constexpr std::size_t kOverlongLineBytes = 1024u * 1024u + 1u;
 constexpr const char* kInit =
     R"({"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000002"})";
 
+// The program's own path, from argv[0].
+std::filesystem::path s_ProgramPath;
+
 std::string Mode()
 {
+    std::ifstream file(s_ProgramPath.parent_path() / "fake-agent-cli.mode", std::ios::binary);
+    if (std::string mode; file && std::getline(file, mode))
+        return mode;
     const char* mode = std::getenv("FAKE_AGENT_CLI_MODE");
     return mode ? mode : "";
 }
@@ -201,6 +211,9 @@ int main(int argc, char** argv)
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
+    s_ProgramPath = argc > 0 ? std::filesystem::path(argv[0]) : std::filesystem::path();
+    if (const char* marker = std::getenv("FAKE_AGENT_CLI_MARKER"))
+        std::ofstream(marker, std::ios::app) << (argc > 1 ? argv[1] : "") << '\n';
     const std::string first = argc > 1 ? argv[1] : "";
     const std::string second = argc > 2 ? argv[2] : "";
     const bool loggedOut = Mode() == "logged-out";

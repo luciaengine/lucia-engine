@@ -6,8 +6,11 @@
 #include "Engine/Build/CancellableShellProcess.h"
 #include "Logger/Logger.h"
 #include "Platform/Process.h"
+#include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <string>
@@ -70,6 +73,17 @@ std::string NoAnswerText(const std::string& executable, std::string_view command
 std::string NotTheCliVerdict(std::string_view cli)
 {
     return "This program is not " + std::string(cli) + ": ";
+}
+
+// `text` without its control characters, so a version line shows as one line of plain text.
+std::string WithoutControlCharacters(std::string_view text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (const char c : text)
+        if (static_cast<unsigned char>(c) >= 0x20 && c != 0x7F)
+            out += c;
+    return out;
 }
 
 // The oldest Node.js the MCP server supports (mcp/package.json "engines").
@@ -408,7 +422,7 @@ std::string CliSessionProvider::ProgramFix(SetupSurface surface) const
     if (surface == SetupSurface::Panel)
         return "The " + std::string(DisplayName()) + " executable field is in Settings > AI Assistant: pick " +
                ProgramToPick() + " there, or " + InstallSource() + ".";
-    return "Click Browse to pick " + ProgramToPick() + ", or " + InstallSource() + ".";
+    return "Click Find it or Browse to pick " + ProgramToPick() + ", or " + InstallSource() + ".";
 }
 
 std::string CliSessionProvider::LoginFix(std::string_view command, SetupSurface surface)
@@ -478,6 +492,84 @@ std::filesystem::path CliSessionProvider::DataDirectory(const char* variable, co
         return named;
     const std::filesystem::path home = EnvironmentPath(kHomeVariable);
     return home.empty() ? std::filesystem::path() : home / folder;
+}
+
+std::vector<ProgramCandidate> CliSessionProvider::FindCandidates(const BackendDetection::Inputs& inputs,
+                                                                 const CancelToken& cancel) const
+{
+    std::vector<ProgramCandidate> candidates;
+    for (const BackendDetection::Found& found : BackendDetection::FindPrograms(ProgramName(), inputs))
+    {
+        if (cancel.IsCancelled())
+            break;
+        candidates.push_back(CheckCandidate(found.Program, cancel));
+    }
+    std::stable_partition(candidates.begin(), candidates.end(),
+                          [](const ProgramCandidate& candidate) { return candidate.Usable; });
+    return candidates;
+}
+
+ProgramCandidate CliSessionProvider::CheckCandidate(const std::filesystem::path& program,
+                                                    const CancelToken& cancel) const
+{
+    ProgramCandidate candidate{.Path = PathToUtf8(std::filesystem::path(program).make_preferred())};
+    const std::string name(DisplayName());
+    const std::string useInstead = " Use " + ProgramToPick() + " instead.";
+    if (std::string other = OtherAppAt(candidate.Path); !other.empty())
+    {
+        candidate.Reason = std::move(other) + useInstead;
+        return candidate;
+    }
+
+    const std::string command = std::string(ProgramName()) + " --version";
+    const CommandOutput output = RunProgram(candidate.Path, name, {"--version"}, cancel);
+    if (output.TimedOut)
+        candidate.Reason = "Did not answer \"" + command + "\" within " + std::to_string(kCheckTimeout.count()) +
+                           " s. Run \"" + command + "\" in a terminal to see what it waits for.";
+    else if (output.ExitCode == -1 && !cancel.IsCancelled())
+        candidate.Reason = "Could not start this program." + useInstead;
+    else if (!output.Failure.empty())
+        candidate.Reason = output.Failure + ".";
+    else if (output.FirstOutput.empty())
+        candidate.Reason = "Printed nothing for \"" + command + "\": this is not " + name + "." + useInstead;
+    else
+    {
+        candidate.Version = WithoutControlCharacters(output.FirstOutput);
+        candidate.Reason = VersionRefusal(output);
+        candidate.Usable = candidate.Reason.empty();
+    }
+    return candidate;
+}
+
+std::string CliSessionProvider::NoCandidateText() const
+{
+    return std::string(DisplayName()) + " was not found on PATH or in its install folders. " + InstallText();
+}
+
+std::string CliSessionProvider::NoOtherCandidateText() const
+{
+    return "No other copy of " + std::string(DisplayName()) + " was found on PATH or in its install folders.";
+}
+
+std::string CliSessionProvider::InstallText() const
+{
+    std::string source = InstallSource();
+    if (!source.empty())
+        source[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(source[0])));
+    return source + ", then click Find it again.";
+}
+
+std::string CliSessionProvider::VersionRefusal(const CommandOutput& output) const
+{
+    if (output.ExitCode == 0)
+        return {};
+    return "Exited with code " + std::to_string(output.ExitCode) + " for \"" + std::string(ProgramName()) +
+           " --version\": this is not " + std::string(DisplayName()) + ". Use " + ProgramToPick() + " instead.";
+}
+
+std::string CliSessionProvider::OtherAppAt(std::string_view) const
+{
+    return {};
 }
 
 std::string CliSessionProvider::NotStartedMessage() const

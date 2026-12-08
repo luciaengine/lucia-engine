@@ -2837,6 +2837,8 @@
    "Engine/Modules/PhysicsECS/Source/Systems/RegisterPhysicsSystems.cpp": 1,
    "Engine/Modules/Platform/Include/Platform/WebEnvironment.h": 1,
    "Engine/Modules/Platform/Include/Platform/WebFileDownload.h": 1,
+    "Engine/Modules/Platform/Source/Clipboard/ClipboardImage_Stub.cpp": 1,
+    "Engine/Modules/Platform/Source/Clipboard/PasteboardImage_mac.h": 1,
    "Engine/Modules/Platform/Source/Clipboard_Mobile.cpp": 1,
    "Engine/Modules/Platform/Source/Display_Mobile.cpp": 1,
    "Engine/Modules/Platform/Source/LinuxDialogPaths.h": 1,
