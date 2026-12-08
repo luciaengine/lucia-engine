@@ -389,7 +389,7 @@ const json* MarkupContext::Resolve(const MarkupToken& token, const json& rows)
 
 ECS::EntityHandle MarkupContext::EntityOf(const json& row)
 {
-    return ECS::EntityHandle(row.value("entityId", 0u));
+    return ECS::EntityHandle::FromBits(row.value("entityId", 0u));
 }
 
 std::string MarkupContext::Block(const json& markup)

@@ -77,8 +77,8 @@ TEST(RenderSorting, MeshOnlyDepthTiesUseEntityThenInputOrder)
     constexpr std::array depths{2.0, -1.0, -0.0, 0.0, 2.0, 2.0};
     for (size_t index = 0; index < keys.size(); ++index)
         keys[index].Depth = depths[index];
-    const std::array entities{ECS::EntityHandle(5), ECS::EntityHandle(3), ECS::EntityHandle(2),
-                              ECS::EntityHandle(9), ECS::EntityHandle(1), ECS::EntityHandle(1)};
+    const std::array entities{ECS::EntityHandle::FromBits(5), ECS::EntityHandle::FromBits(3), ECS::EntityHandle::FromBits(2),
+                              ECS::EntityHandle::FromBits(9), ECS::EntityHandle::FromBits(1), ECS::EntityHandle::FromBits(1)};
 
     SortedTransparentRunPartition partition;
     std::pmr::monotonic_buffer_resource scratch;
@@ -96,7 +96,7 @@ TEST(RenderSorting, MeshOnlyFallbackKeepsWideDepthAndGroupOrdering)
     std::array<RenderSortKey, 2> keys{};
     keys[0].Depth = 1.0;
     keys[1].Depth = 1.0 + std::numeric_limits<float64>::epsilon();
-    const std::array entities{ECS::EntityHandle(1), ECS::EntityHandle(2)};
+    const std::array entities{ECS::EntityHandle::FromBits(1), ECS::EntityHandle::FromBits(2)};
     SortedTransparentRunPartition partition;
     std::pmr::monotonic_buffer_resource scratch;
     std::vector<uint32> order;
@@ -202,13 +202,13 @@ TEST(RenderSorting, ContributorBetweenSameMaterialMeshesSplitsTheirIndirectRun)
     keys[0].Order = 0;
     keys[1].Order = 3;
     std::vector<ECS::EntityHandle> entities(2);
-    entities[0].id = 1;
-    entities[1].id = 4;
+    entities[0].Bits() = 1;
+    entities[1].Bits() = 4;
     std::vector<SortedTransparentCommand> contributors(2);
     contributors[0].Sorting.Order = 2; // tile
-    contributors[0].Entity.id = 3;
+    contributors[0].Entity.Bits() = 3;
     contributors[1].Sorting.Order = 1; // sprite
-    contributors[1].Entity.id = 2;
+    contributors[1].Entity.Bits() = 2;
     SortedTransparentRunPartition partition;
     std::vector<uint32> meshOrder;
     std::vector<TransparentCompositionSlot> slots;
@@ -232,11 +232,11 @@ TEST(RenderSorting, ContributorOnlyViewUsesDepthAndStableEntityTies)
 {
     std::vector<SortedTransparentCommand> contributors(3);
     contributors[0].Sorting.Depth = 2;
-    contributors[0].Entity.id = 8;
+    contributors[0].Entity.Bits() = 8;
     contributors[1].Sorting.Depth = 10;
-    contributors[1].Entity.id = 20;
+    contributors[1].Entity.Bits() = 20;
     contributors[2].Sorting.Depth = 2;
-    contributors[2].Entity.id = 3;
+    contributors[2].Entity.Bits() = 3;
     SortedTransparentRunPartition partition;
     std::vector<uint32> meshOrder;
     std::vector<TransparentCompositionSlot> slots;
@@ -257,8 +257,8 @@ TEST(RenderSorting, DirectCompatibilityDrawsSplitDifferentIndexRanges)
     records[1].FirstIndex = 6;
     std::vector<RenderSortKey> keys(2);
     std::vector<ECS::EntityHandle> entities(2);
-    entities[0].id = 1;
-    entities[1].id = 2;
+    entities[0].Bits() = 1;
+    entities[1].Bits() = 2;
     SortedTransparentRunPartition partition;
     std::vector<uint32> meshOrder;
     std::vector<TransparentCompositionSlot> slots;

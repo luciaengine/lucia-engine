@@ -37,7 +37,7 @@ std::unique_ptr<UIElement> MakeEntity(uint32_t id)
     if (!world)
         return MakeWords(missing.Text, "agent-call-muted");
     std::unique_ptr<UIElement> link =
-        EditorUI::MakeEntityLink(ECS::EntityHandle(id), *world, EditorUI::EditorEntityLinkActions(), missing);
+        EditorUI::MakeEntityLink(ECS::EntityHandle::FromBits(id), *world, EditorUI::EditorEntityLinkActions(), missing);
     // The summary's face: the row reads its action first.
     link->AddClass("agent-call-link");
     return link;

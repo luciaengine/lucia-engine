@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
+using GameEngine;
 using GameEngine.ECS;
 using GameEngine.Scripting;
 
@@ -41,7 +42,7 @@ namespace WASDDemo
     /// </summary>
     public static class WASDDemoSetup
     {
-        private static uint s_PlayerEntity;
+        private static Entity s_PlayerEntity = Entity.None;
         private static ulong s_PosTypeId;
         private static ulong s_VelTypeId;
 
@@ -55,12 +56,12 @@ namespace WASDDemo
                 s_VelTypeId = ComponentType<Velocity>.CachedId;
 
                 // Create a cube as the player.
-                s_PlayerEntity = world.CreatePrimitive(PrimitiveType.Cube, "Player");
+                s_PlayerEntity = new Entity(world.CreatePrimitive(PrimitiveType.Cube, "Player"));
 
                 // Set initial Transform position.
-                var matrix = world.GetTransformMatrix(s_PlayerEntity);
+                var matrix = world.GetTransformMatrix(s_PlayerEntity.Id);
                 matrix[12] = 0f; matrix[13] = 1f; matrix[14] = 0f;
-                world.SetTransformMatrix(s_PlayerEntity, matrix);
+                world.SetTransformMatrix(s_PlayerEntity.Id, matrix);
 
                 // Add Position component (used by WASDMovementSystem for chunk iteration).
                 SetComponent(world, s_PlayerEntity, s_PosTypeId, new Position(0f, 1f, 0f));
@@ -80,21 +81,21 @@ namespace WASDDemo
         [PlayModeTick]
         public static int OnTick(float deltaTime)
         {
-            if (s_PlayerEntity == 0) return 0;
+            if (!s_PlayerEntity.IsValid) return 0;
 
             try
             {
                 // Sync Position → Transform so the renderer sees movement.
                 var world = Ecs.PrimaryWorld;
                 Span<byte> buf = stackalloc byte[Unsafe.SizeOf<Position>()];
-                if (world.TryGetComponentBytesInto(s_PlayerEntity, s_PosTypeId, buf, out _))
+                if (world.TryGetComponentBytesInto(s_PlayerEntity.Id, s_PosTypeId, buf, out _))
                 {
                     var pos = Unsafe.ReadUnaligned<Position>(ref buf[0]);
-                    var m = world.GetTransformMatrix(s_PlayerEntity);
+                    var m = world.GetTransformMatrix(s_PlayerEntity.Id);
                     m[12] = pos.X;
                     m[13] = pos.Y;
                     m[14] = pos.Z;
-                    world.SetTransformMatrix(s_PlayerEntity, m);
+                    world.SetTransformMatrix(s_PlayerEntity.Id, m);
                 }
             }
             catch { }
@@ -104,16 +105,16 @@ namespace WASDDemo
         [PlayModeExit]
         public static int OnExit()
         {
-            s_PlayerEntity = 0;
+            s_PlayerEntity = Entity.None;
             return 0;
         }
 
-        private static void SetComponent<T>(WorldHandle world, uint entityId, ulong typeId, T value)
+        private static void SetComponent<T>(WorldHandle world, Entity entity, ulong typeId, T value)
             where T : unmanaged
         {
             var bytes = new byte[Unsafe.SizeOf<T>()];
             Unsafe.As<byte, T>(ref bytes[0]) = value;
-            world.SetComponentBytes(entityId, typeId, bytes);
+            world.SetComponentBytes(entity.Id, typeId, bytes);
         }
     }
 }

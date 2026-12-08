@@ -1,4 +1,4 @@
-// Pins the entity handle layout and limits of the build's width: one 32-bit word by default, two
+// Pins the entity handle layout and limits of the build width: one 32-bit word by default, two
 // 32-bit words with GE_ENTITY_HANDLE_64. Each test runs in both widths and states the numbers of the
 // width it runs in.
 
@@ -44,29 +44,28 @@ std::vector<uint8_t> DeadSlotsSnapshot(uint32_t slotCount, EntityVersion version
 
 } // namespace
 
-#if GE_ENTITY_HANDLE_64
-TEST(EntityHandleWidth, SixtyFourBitHandleIsAnIndexWordAndAVersionWord)
+// GE_ENTITY_HANDLE_64: an index word and a version word. Default: 20 index bits and 12 version bits.
+TEST(EntityHandleWidth, LayoutAndLimitsMatchTheBuildWidth)
 {
-    EXPECT_EQ(sizeof(EntityHandle), 8u);
-    EXPECT_EQ(sizeof(EntityId), 8u);
-    EXPECT_EQ(kMaxEntities, 4'294'967'295u);
-    EXPECT_EQ(kMaxEntityVersion, 2'147'483'647u);
-    const EntityHandle handle(0x89ABCDEFu, 0x01234567u);
-    EXPECT_EQ(handle.Bits(), 0x01234567'89ABCDEFull);
-    EXPECT_EQ(std::bit_cast<uint64_t>(handle), handle.Bits()) << "the index word is the low word in memory";
+    if constexpr (sizeof(EntityId) == 8)
+    {
+        EXPECT_EQ(sizeof(EntityHandle), 8u);
+        EXPECT_EQ(kMaxEntities, 4'294'967'295u);
+        EXPECT_EQ(kMaxEntityVersion, 2'147'483'647u);
+        const EntityHandle handle(0x89ABCDEFu, static_cast<EntityVersion>(0x01234567u));
+        EXPECT_EQ(static_cast<uint64_t>(handle.Bits()), 0x01234567'89ABCDEFull);
+    }
+    else
+    {
+        EXPECT_EQ(sizeof(EntityHandle), 4u);
+        EXPECT_EQ(kMaxEntities, 1'048'576u);
+        EXPECT_EQ(kMaxEntityVersion, 4'095u);
+        const EntityHandle handle(0xABCDEu, static_cast<EntityVersion>(0x123u));
+        EXPECT_EQ(static_cast<uint64_t>(handle.Bits()), 0x123ABCDEull);
+    }
+    const EntityHandle handle(5u, static_cast<EntityVersion>(3u));
+    EXPECT_EQ(std::bit_cast<EntityId>(handle), handle.Bits()) << "Bits() is the handle's memory";
 }
-#else
-TEST(EntityHandleWidth, ThirtyTwoBitHandleIsTwentyIndexBitsAndTwelveVersionBits)
-{
-    EXPECT_EQ(sizeof(EntityHandle), 4u);
-    EXPECT_EQ(sizeof(EntityId), 4u);
-    EXPECT_EQ(kMaxEntities, 1'048'576u);
-    EXPECT_EQ(kMaxEntityVersion, 4'095u);
-    const EntityHandle handle(0xABCDEu, 0x123u);
-    EXPECT_EQ(handle.Bits(), 0x123ABCDEu);
-    EXPECT_EQ(std::bit_cast<uint32_t>(handle), handle.Bits()) << "the index is the low 20 bits in memory";
-}
-#endif
 
 TEST(EntityHandleWidth, NullHandleIsAllBitsSetAndRoundTrips)
 {
@@ -97,11 +96,12 @@ TEST(EntityHandleWidth, ASlotRetiresAfterItsLastVersion)
     EXPECT_FALSE(world.IsValid(last));
 }
 
-#if GE_ENTITY_HANDLE_64
 // The 32-bit limit is 1,048,576 live entities; a 64-bit world goes past it.
 TEST(EntityHandleWidth, SixtyFourBitWorldHoldsMoreEntitiesThanThirtyTwoBitLimit)
 {
     constexpr std::size_t kThirtyTwoBitLimit = std::size_t{1} << 20;
+    if (kMaxEntities <= kThirtyTwoBitLimit)
+        GTEST_SKIP() << "A 32-bit build holds " << kMaxEntities << " entities; CapacityRefusesCreatesWithoutAliasingLiveEntities pins it";
     World world(nullptr);
     const std::vector<EntityHandle> entities = world.CreateBatchHandle(kThirtyTwoBitLimit + 1u);
     ASSERT_EQ(entities.size(), kThirtyTwoBitLimit + 1u);
@@ -109,4 +109,3 @@ TEST(EntityHandleWidth, SixtyFourBitWorldHoldsMoreEntitiesThanThirtyTwoBitLimit)
     EXPECT_TRUE(world.IsValid(entities.back()));
     EXPECT_EQ(entities.back().Index, kThirtyTwoBitLimit);
 }
-#endif

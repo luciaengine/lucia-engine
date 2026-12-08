@@ -661,7 +661,7 @@ void SplineNetwork::State::MatchRecords(ECS::World& world, const std::vector<Att
 
     for (auto& [id, overrides] : written)
     {
-        const ECS::EntityHandle entity(id);
+        const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(id);
         if (auto* current = world.GetComponentForWrite<SplineNetworkOverrides>(entity))
             if (std::memcmp(current, &overrides, sizeof(overrides)) != 0)
                 *current = overrides;

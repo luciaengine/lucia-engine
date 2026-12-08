@@ -17,13 +17,13 @@ namespace GameEngine.ManagedBindingTests
         private const string kScene = "BindingTestScene";
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
-        private static extern int GE_TestScene_AddNavigationSurface(int kind, out uint entity);
+        private static extern int GE_TestScene_AddNavigationSurface(int kind, out EntityId entity);
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
-        private static extern int GE_TestScene_NavigationBakeRequested(uint entity);
+        private static extern int GE_TestScene_NavigationBakeRequested(EntityId entity);
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
-        private static extern int GE_TestScene_TakeNavigationDirtyBoxes(uint entity, float[] box);
+        private static extern int GE_TestScene_TakeNavigationDirtyBoxes(EntityId entity, float[] box);
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
         private static extern int GE_TestScene_AddBakedNavigationGrid(out uint surface);

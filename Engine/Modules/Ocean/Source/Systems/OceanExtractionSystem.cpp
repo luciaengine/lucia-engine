@@ -1506,7 +1506,7 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
     // cascade representation, so overlap behavior is deterministic.
     std::vector<OceanWaterMaterialGPU> waterMaterials;
     auto materialFor = [&](const Components::OceanPresetRef &ref, int32 priority,
-                           uint32 entity) -> OceanWaterMaterialGPU * {
+                           ECS::EntityIndex entity) -> OceanWaterMaterialGPU * {
         const auto preset = m_Presets.Find(ref.ToGuid());
         if (!preset)
             return nullptr;
@@ -1514,7 +1514,7 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
         preset->Apply("Surface", ECS::GetComponentTypeId<Components::OceanSurface>(), &surface,
                              sizeof(surface), {});
         auto material = BuildOceanWaterMaterial(surface);
-        material.EntityId = entity;
+        material.EntityIndex = entity;
         material.Priority = priority;
         const GUID textureGuids[] = {surface.FoamTexture.ToGuid(), surface.NormalTexture.ToGuid()};
         for (uint32 i = 0; i < 2; ++i)
@@ -1536,7 +1536,7 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                   const Components::WorldTransform &wt) {
             if (body.ExtentX <= 0 || body.ExtentZ <= 0)
                 return;
-            auto *m = materialFor(body.MaterialOverride, body.MaterialPriority, entity.Bits());
+            auto *m = materialFor(body.MaterialOverride, body.MaterialPriority, entity.Index);
             if (!m)
                 return;
             const Mathematics::Vector3 position = wt.GetPosition() - Mathematics::WorldPosition{};
@@ -1558,7 +1558,7 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                   const Components::WorldTransform &wt) {
             if (body.PointCount < 3)
                 return;
-            auto *m = materialFor(body.MaterialOverride, body.MaterialPriority, entity.Bits());
+            auto *m = materialFor(body.MaterialOverride, body.MaterialPriority, entity.Index);
             if (!m)
                 return;
             const uint32 count = std::min(body.PointCount, 8u);
@@ -1580,7 +1580,7 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             }
         });
     std::sort(waterMaterials.begin(), waterMaterials.end(), [](const auto &a, const auto &b) {
-        return a.Priority == b.Priority ? a.EntityId < b.EntityId : a.Priority < b.Priority;
+        return a.Priority == b.Priority ? a.EntityIndex < b.EntityIndex : a.Priority < b.Priority;
     });
     feature.SetWaterMaterials(std::move(waterMaterials));
 
@@ -1598,7 +1598,7 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
         packet.Blend = static_cast<OceanInputBlendMode>(blend);
         packet.Geometry = static_cast<OceanInputGeometry>(geometry);
         packet.Priority = priority;
-        packet.EntityId = entity.Bits();
+        packet.EntityIndex = entity.Index;
         const Mathematics::Vector3 center = wt.GetPosition() - Mathematics::WorldPosition{};
         packet.CenterX = center.x;
         packet.CenterZ = center.z;

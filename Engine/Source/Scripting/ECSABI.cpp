@@ -209,7 +209,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_CreateEmptyEntity(GE_Handle world,
             w->AddComponentImmediate(created, p);
         }
 
-        *outEntity = static_cast<GE_ECS_Entity>(created.id);
+        *outEntity = static_cast<GE_ECS_Entity>(created.Bits());
         return GE_Result_Ok;
     }
     GE_ECSABI_CATCH_ALL_FAIL
@@ -303,7 +303,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_CreatePrimitive(GE_Handle world,
         w->AddComponentImmediate(created,
             GameEngine::Engine::Renderer::PrimitiveGenerator::MakePrimitiveLocalBounds(rs, meshGuid));
 
-        *outEntity = static_cast<GE_ECS_Entity>(created.id);
+        *outEntity = static_cast<GE_ECS_Entity>(created.Bits());
         return GE_Result_Ok;
     }
     GE_ECSABI_CATCH_ALL_FAIL
@@ -1364,12 +1364,14 @@ GE_API GE_Result GE_CDECL GE_ECSABI_CreateEntityRaw(GE_Handle world, GE_ECS_Enti
         if (!h.IsValid())
             return GE_Result_Fail;
 
-        *outEntity = static_cast<GE_ECS_Entity>(h.id);
+        *outEntity = static_cast<GE_ECS_Entity>(h.Bits());
         return GE_Result_Ok;
     }
     GE_ECSABI_CATCH_ALL_FAIL
 }
 
+static_assert(sizeof(GE_ECS_Entity) == sizeof(GameEngine::ECS::EntityId),
+              "GE_ECS_Entity carries EntityHandle::Bits()");
 static_assert(GE_ECS_ASSET_CATEGORY_PREFAB == static_cast<uint16_t>(GameEngine::AssetType::Prefab),
               "GE_ECS_ASSET_CATEGORY_PREFAB and the generator's kAssetCategoryPrefab name AssetType::Prefab");
 
@@ -1408,7 +1410,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_SpawnPrefab(GE_Handle world, const uint8_t* 
             *w, GameEngine::ScriptingAbi::GuidFromAbiBytes(prefabGuid), transform, parentHandle);
         if (!root.IsValid())
             return GE_Result_NotFound;
-        *outRoot = static_cast<GE_ECS_Entity>(root.id);
+        *outRoot = static_cast<GE_ECS_Entity>(root.Bits());
         return GE_Result_Ok;
     }
     GE_ECSABI_CATCH_ALL_FAIL
@@ -1687,6 +1689,7 @@ GE_API GE_Result GE_CDECL GE_ECS_GetInterface(uint32_t abiVersion, const void** 
         // v2.5: an instance of a resident prefab, and its removal
         s_Iface.SpawnPrefab = reinterpret_cast<GE_ECSABI_SpawnPrefab_Fn>(&GE_ECSABI_SpawnPrefab);
         s_Iface.DespawnPrefab = reinterpret_cast<GE_ECSABI_DespawnPrefab_Fn>(&GE_ECSABI_DespawnPrefab);
+        s_Iface.entityIdBytes = sizeof(GE_ECS_Entity);
 
         *outTable = &s_Iface;
         *outSizeBytes = sizeof(GE_ECS_Interface_v2);

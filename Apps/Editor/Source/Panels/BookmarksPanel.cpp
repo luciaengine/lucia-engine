@@ -40,6 +40,7 @@
 #include "ECS/ECS.h"
 #include "Editor/Hierarchy/HierarchyEntity/HierarchyEntityIcon.h"
 #include "Types/StringUtils.h"
+#include "Editor/Hierarchy/HierarchyEntity/HierarchyEntityDecode.h"
 
 #include <algorithm>
 #include <nlohmann/json.hpp>
@@ -2415,11 +2416,7 @@ void BookmarksPanel::HandleEntityPayloadDrop(const std::vector<std::uint64_t>& t
 
     for (size_t i = 0; i < treeIds.size(); ++i)
     {
-        // Decode packed TreeId: same encoding as HierarchyDataProvider::Encode
-        uint32_t raw = static_cast<uint32_t>(treeIds[i]);
-        ECS::EntityIndex idx = static_cast<ECS::EntityIndex>(raw & ECS::kEntityIndexMask);
-        ECS::EntityVersion ver = static_cast<ECS::EntityVersion>((raw >> ECS::kEntityIndexBits) & ECS::kEntityVersionMask);
-        ECS::EntityHandle handle(idx, ver);
+        const ECS::EntityHandle handle = Editor::DecodeHierarchyTreeId(treeIds[i]);
 
         std::string entityName = "Entity";
         if (world && world->IsValid(handle))

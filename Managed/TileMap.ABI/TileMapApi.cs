@@ -27,7 +27,7 @@ namespace GameEngine.TileMap
         public static uint CellTileId(uint cell) => cell & 0x1FFFFFFFu;
 
         /// <summary>Packed cell at (x, y) of the entity's tilemap layer; 0 = empty.</summary>
-        public static uint GetCell(uint entity, int x, int y)
+        public static uint GetCell(EntityId entity, int x, int y)
         {
             int rc = Native.GetCell(entity, x, y, out uint cell);
             if (rc != 0) throw new InvalidOperationException($"TileMap GetCell failed rc={rc}");
@@ -35,14 +35,14 @@ namespace GameEngine.TileMap
         }
 
         /// <summary>Writes a packed cell; the render and collision systems rebuild the touched chunk.</summary>
-        public static void SetCell(uint entity, int x, int y, uint cell)
+        public static void SetCell(EntityId entity, int x, int y, uint cell)
         {
             int rc = Native.SetCell(entity, x, y, cell);
             if (rc != 0) throw new InvalidOperationException($"TileMap SetCell failed rc={rc}");
         }
 
         /// <summary>World position of the cell's center, through the entity's transform.</summary>
-        public static (float X, float Y, float Z) CellToWorld(uint entity, int x, int y)
+        public static (float X, float Y, float Z) CellToWorld(EntityId entity, int x, int y)
         {
             int rc = Native.CellToWorld(entity, x, y, out float wx, out float wy, out float wz);
             if (rc != 0) throw new InvalidOperationException($"TileMap CellToWorld failed rc={rc}");
@@ -50,7 +50,7 @@ namespace GameEngine.TileMap
         }
 
         /// <summary>Cell containing the world-space point, through the entity's transform.</summary>
-        public static (int X, int Y) WorldToCell(uint entity, float worldX, float worldY, float worldZ = 0.0f)
+        public static (int X, int Y) WorldToCell(EntityId entity, float worldX, float worldY, float worldZ = 0.0f)
         {
             int rc = Native.WorldToCell(entity, worldX, worldY, worldZ, out int cx, out int cy);
             if (rc != 0) throw new InvalidOperationException($"TileMap WorldToCell failed rc={rc}");
@@ -79,16 +79,16 @@ namespace GameEngine.TileMap
         private delegate int GE_TileMap_GetInterface_Delegate(uint abiVersion, out nint table, out uint sizeBytes);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int GetCell_Delegate(uint entity, int cellX, int cellY, out uint cell);
+        private delegate int GetCell_Delegate(EntityId entity, int cellX, int cellY, out uint cell);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int SetCell_Delegate(uint entity, int cellX, int cellY, uint cell);
+        private delegate int SetCell_Delegate(EntityId entity, int cellX, int cellY, uint cell);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int CellToWorld_Delegate(uint entity, int cellX, int cellY, out float worldX, out float worldY, out float worldZ);
+        private delegate int CellToWorld_Delegate(EntityId entity, int cellX, int cellY, out float worldX, out float worldY, out float worldZ);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int WorldToCell_Delegate(uint entity, float worldX, float worldY, float worldZ, out int cellX, out int cellY);
+        private delegate int WorldToCell_Delegate(EntityId entity, float worldX, float worldY, float worldZ, out int cellX, out int cellY);
 
         private static readonly object s_lock = new object();
         private static bool s_loaded;
@@ -164,28 +164,28 @@ namespace GameEngine.TileMap
             return NativeLibrary.Load("GameEngine.Native");
         }
 
-        public static int GetCell(uint entity, int x, int y, out uint cell)
+        public static int GetCell(EntityId entity, int x, int y, out uint cell)
         {
             EnsureLoaded();
             if (s_getCell == null) { cell = 0; return -1; }
             return s_getCell(entity, x, y, out cell);
         }
 
-        public static int SetCell(uint entity, int x, int y, uint cell)
+        public static int SetCell(EntityId entity, int x, int y, uint cell)
         {
             EnsureLoaded();
             if (s_setCell == null) return -1;
             return s_setCell(entity, x, y, cell);
         }
 
-        public static int CellToWorld(uint entity, int x, int y, out float wx, out float wy, out float wz)
+        public static int CellToWorld(EntityId entity, int x, int y, out float wx, out float wy, out float wz)
         {
             EnsureLoaded();
             if (s_cellToWorld == null) { wx = wy = wz = 0.0f; return -1; }
             return s_cellToWorld(entity, x, y, out wx, out wy, out wz);
         }
 
-        public static int WorldToCell(uint entity, float wx, float wy, float wz, out int cx, out int cy)
+        public static int WorldToCell(EntityId entity, float wx, float wy, float wz, out int cx, out int cy)
         {
             EnsureLoaded();
             if (s_worldToCell == null) { cx = cy = 0; return -1; }

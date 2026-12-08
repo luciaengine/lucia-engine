@@ -140,7 +140,7 @@ AIECS::AiTaskStatus TickReport(AIECS::AiTaskContext& context)
 
 void ApplyReport(ECS::World&, ECS::EntityHandle agent, const AIECS::AiCommand&)
 {
-    g_Reports.push_back(agent.id);
+    g_Reports.push_back(agent.Bits());
 }
 
 void ReadAlarm(const ECS::World& world, std::span<const ECS::EntityHandle> agents, std::span<uint8> out)
@@ -435,7 +435,7 @@ TEST(AiStateTreeBinding, AnAgentThatCannotRunItsTreeDoesNotDecide)
     EXPECT_EQ(TestLog::CountLinesContaining(lines, "Give them a larger cell class"), 1u);
     EXPECT_EQ(TestLog::CountLinesContaining(lines, "Load the module that registers it"), 1u);
     for (const ECS::EntityHandle entity : {noTree, noCells, removed})
-        EXPECT_TRUE(PathOf(world, entity).empty()) << "entity " << entity.id;
+        EXPECT_TRUE(PathOf(world, entity).empty()) << "entity " << entity.Bits();
 }
 
 // Equal agents and seeds give the same paths on one thread and on a pool of workers.
@@ -482,7 +482,7 @@ TEST(AiStateTreeBinding, TaskOrdersRunInEntityOrderAcrossPrograms)
     AIECS::AiTestWorld test(registry, 7);
     std::vector<uint32> created;
     for (uint32 index = 0; index < 6; ++index)
-        created.push_back(AddAgent(test.GetWorld(), index % 2 == 0 ? copy : watch).id);
+        created.push_back(AddAgent(test.GetWorld(), index % 2 == 0 ? copy : watch).Bits());
     g_Reports.clear();
 
     test.Step();

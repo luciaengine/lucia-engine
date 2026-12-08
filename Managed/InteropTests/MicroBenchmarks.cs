@@ -135,7 +135,7 @@ namespace GameEngine.ManagedInteropTests
         }
 
         // Nanoseconds per ComponentType<Transform>.Get of one entity, and per Get and Set pair.
-        private static (double get, double pair) TimeTransformGetSet(in GameEngine.ECS.WorldHandle world, uint entity)
+        private static (double get, double pair) TimeTransformGetSet(in GameEngine.ECS.WorldHandle world, EntityId entity)
         {
             double sum = 0.0;
             var sw = Stopwatch.StartNew();
@@ -164,7 +164,7 @@ namespace GameEngine.ManagedInteropTests
         public void Bench_TransformGetSet()
         {
             GameEngine.ECS.WorldHandle world = GameEngine.ECS.Ecs.PrimaryWorld;
-            uint entity = world.CreateEmptyEntity("Bench.TransformGetSet");
+            EntityId entity = world.CreateEmptyEntity("Bench.TransformGetSet");
             try
             {
                 TimeTransformGetSet(in world, entity);
@@ -237,7 +237,7 @@ namespace GameEngine.ManagedInteropTests
             finally
             {
                 GameEngine.ECS.Internal.ChunkQueryNative.DestroyCachedQuery(query);
-                foreach (uint entity in entities)
+                foreach (EntityId entity in entities)
                     world.DestroyEntity(entity);
             }
         }

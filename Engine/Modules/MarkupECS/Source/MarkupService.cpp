@@ -246,7 +246,7 @@ std::vector<ECS::EntityHandle> MarkupService::GetMarkups(const ECS::World& world
         return markups;
     for (const auto& entry : state->State.Notes)
     {
-        const ECS::EntityHandle entity(entry.first);
+        const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(entry.first);
         if (world.IsValid(entity) && world.GetComponent<Components::Markup>(entity))
             markups.push_back(entity);
     }

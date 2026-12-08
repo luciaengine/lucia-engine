@@ -130,7 +130,7 @@ std::vector<ExtractedWindVolume>& ExtractVolumes(ECS::World& world, uint32 layer
 
                   ExtractedWindVolume extracted{};
                   extracted.Volume = volume;
-                  extracted.EntityId = entity.id;
+                  extracted.EntityId = entity.Bits();
                   const Mathematics::Vector3 center = xf.GetPosition() - Mathematics::WorldPosition{};
                   extracted.Center[0] = center.x;
                   extracted.Center[1] = center.y;

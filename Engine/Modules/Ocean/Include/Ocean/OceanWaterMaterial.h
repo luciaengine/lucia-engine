@@ -23,7 +23,7 @@ struct alignas(16) OceanWaterMaterialGPU
     Mathematics::Vector4 Optics;           // reflection strength, IOR air, IOR water, subsurface strength
     uint32 FoamTexture = ~0u;   // bindless foam texture index; ~0 = procedural foam
     uint32 NormalTexture = ~0u; // bindless detail normal index; ~0 = none
-    uint32 EntityId = 0u;       // owning entity, the stable tiebreak between equal priorities
+    uint32 EntityIndex = 0u;    // owning entity's EntityHandle::Index, the stable tiebreak between equal priorities
     int32 Priority = 0;         // higher applies later, over lower priorities
 };
 static_assert(sizeof(OceanWaterMaterialGPU) == 368);

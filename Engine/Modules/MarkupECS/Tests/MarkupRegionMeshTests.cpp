@@ -184,7 +184,7 @@ TEST(MarkupRegionMesh, TheCacheRebuildsOnlyWhatAChangedKeyNeedsAndEvictsUnseenRe
         return MarkupECS::MarkupFootprintKey{};
     };
     MarkupRegionDisplayCache cache;
-    const ECS::EntityHandle region(7u);
+    const ECS::EntityHandle region = ECS::EntityHandle::FromBits(7u);
     MarkupRegionGroundKey key;
     key.SplineVersion = 1;
 
@@ -261,13 +261,13 @@ TEST(MarkupRegionMesh, TheCacheFollowsTheMemberListAndForgetsADroppedMember)
     for (MarkupECS::MarkupFootprintKey& footprint : footprints)
         footprint.Shape = MarkupECS::MarkupFootprintKey::Kind::Box;
     const MarkupRegionDisplayCache::MemberKeyReader readMember = [&](ECS::EntityHandle member) {
-        return footprints[member.id - 1u];
+        return footprints[member.Bits() - 1u];
     };
-    const ECS::EntityHandle pond(1u);
-    const ECS::EntityHandle yard(2u);
+    const ECS::EntityHandle pond = ECS::EntityHandle::FromBits(1u);
+    const ECS::EntityHandle yard = ECS::EntityHandle::FromBits(2u);
     MarkupRegionDisplayCache cache;
-    const ECS::EntityHandle forest(7u);
-    const ECS::EntityHandle village(8u);
+    const ECS::EntityHandle forest = ECS::EntityHandle::FromBits(7u);
+    const ECS::EntityHandle village = ECS::EntityHandle::FromBits(8u);
     MarkupRegionGroundKey forestKey;
     forestKey.MemberCount = 1;
     forestKey.Members[0] = {pond, Components::MarkupMemberMode::Exclude};
@@ -295,7 +295,7 @@ TEST(MarkupRegionMesh, TheCacheFollowsTheMemberListAndForgetsADroppedMember)
     const uint64 villageRevision = revisionOf(village, villageKey);
 
     ++frame;
-    footprints[pond.id - 1u].Matrix[12] += 5.0f;
+    footprints[pond.Bits() - 1u].Matrix[12] += 5.0f;
     EXPECT_NE(revisionOf(village, villageKey), villageRevision) << "the region still listing the pond kept its ground";
     EXPECT_EQ(revisionOf(forest, forestKey), forestRevision) << "the region that dropped the pond was rebuilt";
 }

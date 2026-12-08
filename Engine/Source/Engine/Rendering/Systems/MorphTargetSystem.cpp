@@ -250,10 +250,10 @@ void MorphTargetSystem::Update(ECS::World& world, float32 /*deltaTime*/)
             return;
         }
 
-        m_SeenEntities.push_back(entity.id);
+        m_SeenEntities.push_back(entity.Bits());
 
         Rendering::MeshGPUHandle runtimeHandle(morph.runtimeMeshGpuHandleId);
-        const GUID runtimeGuid = RuntimeMorphGuid(modelGuid, worldId, entity.id, meshRenderer.meshId);
+        const GUID runtimeGuid = RuntimeMorphGuid(modelGuid, worldId, entity.Bits(), meshRenderer.meshId);
         const GUID previousRuntimeGuid = GUID::FromBytes(morph.runtimeModelGuid);
         const bool runtimeMissing = !runtimeHandle.IsValid() || !meshRegistry.Find(runtimeHandle);
         const bool runtimeGuidChanged = previousRuntimeGuid != runtimeGuid;
@@ -268,7 +268,7 @@ void MorphTargetSystem::Update(ECS::World& world, float32 /*deltaTime*/)
         // refuses a mesh that it cannot rewrite, and that mesh uploads again below.
         const Rendering::MeshGPUEntry* sourceEntry = sourceHandle.IsValid() ? meshRegistry.Find(sourceHandle) : nullptr;
         const uint64 sourceContentHash = sourceEntry ? sourceEntry->contentHash : 0u;
-        const auto record = m_RuntimeMeshes.find(entity.id);
+        const auto record = m_RuntimeMeshes.find(entity.Bits());
         const bool sourceUnchanged =
             record != m_RuntimeMeshes.end() && record->second.sourceContentHash == sourceContentHash;
         if (!runtimeMissing && !runtimeGuidChanged && sourceUnchanged)
@@ -290,7 +290,7 @@ void MorphTargetSystem::Update(ECS::World& world, float32 /*deltaTime*/)
         runtimeHandle = meshRegistry.RegisterSubmesh({runtimeGuid, 0}, morphedMesh);
         if (!runtimeHandle.IsValid())
         {
-            Logger::Log::Warning("MorphTargetSystem: failed to upload morphed mesh for entity {}", entity.id);
+            Logger::Log::Warning("MorphTargetSystem: failed to upload morphed mesh for entity {}", entity.Bits());
             if (sourceHandle.IsValid())
                 AssignMeshGpuHandle(world, entity, meshRenderer, static_cast<uint64>(sourceHandle));
             ClearGuid(morph.runtimeModelGuid);
@@ -303,7 +303,7 @@ void MorphTargetSystem::Update(ECS::World& world, float32 /*deltaTime*/)
         AssignMeshGpuHandle(world, entity, meshRenderer, morph.runtimeMeshGpuHandleId);
         MarkWeightsApplied(morph, targetCount);
         WriteBounds(world, entity, localBounds, meshRegistry.Find(runtimeHandle));
-        m_RuntimeMeshes[entity.id] = {runtimeGuid, sourceContentHash};
+        m_RuntimeMeshes[entity.Bits()] = {runtimeGuid, sourceContentHash};
     });
 
     if (m_RuntimeMeshes.empty())

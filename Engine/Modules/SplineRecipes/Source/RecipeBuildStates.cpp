@@ -78,15 +78,13 @@ void RecipeBuildStates::FailEveryRecipe(ECS::World& world, std::string_view reas
 
 void RecipeBuildStates::EndUpdate(ECS::World& world)
 {
-    m_Entries.EraseIf([this](uint32, const Entry& entry) { return entry.VisitStamp != m_VisitStamp; });
+    m_Entries.EraseIf([this](ECS::EntityId, const Entry& entry) { return entry.VisitStamp != m_VisitStamp; });
     m_Failures.clear();
     for (const auto& [id, entry] : m_Entries)
     {
         if (entry.State != BuildState::Failed)
             continue;
-        ECS::EntityHandle recipe;
-        recipe.Bits() = id;
-        m_Failures.push_back({recipe, BuildState::Failed});
+        m_Failures.push_back({ECS::EntityHandle::FromBits(id), BuildState::Failed});
     }
     m_SettledAtLastUpdate = IsSceneSettled(world);
 }

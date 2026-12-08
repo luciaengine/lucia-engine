@@ -21,6 +21,7 @@
 #include "UndoRedo/UndoRedoService.h"
 #include "VersionControl/EditorVersionControlService.h"
 #include "VersionControl/SceneDiff/SceneDiffLiveOverlay.h"
+#include "Editor/Hierarchy/HierarchyEntity/HierarchyEntityDecode.h"
 
 #include <algorithm>
 #include <cstring>
@@ -148,12 +149,7 @@ ECS::EntityHandle EffectiveParent(ECS::World& world, ECS::EntityHandle entity)
 
 ECS::EntityHandle DecodeTreeId(TreeId id)
 {
-    const uint32 raw = static_cast<uint32>(id);
-    const ECS::EntityIndex index =
-        static_cast<ECS::EntityIndex>(raw & ECS::kEntityIndexMask);
-    const ECS::EntityVersion version = static_cast<ECS::EntityVersion>(
-        (raw >> ECS::kEntityIndexBits) & ECS::kEntityVersionMask);
-    return {index, version};
+    return Editor::DecodeHierarchyTreeId(id);
 }
 
 ECS::EntityHandle FindEntityBySceneId(ECS::World& world, std::string_view sceneId)

@@ -60,7 +60,7 @@ extern "C" GE_API GE_Result GE_CDECL GE_GameplayTags_Publish(const char* name, u
     const auto status = CurrentWorld(world);
     if (status != GE_Result_Ok)
         return status;
-    const ECS::EntityHandle entity = sender ? ECS::EntityHandle(sender) : ECS::EntityHandle{};
+    const ECS::EntityHandle entity = sender ? ECS::EntityHandle::FromBits(sender) : ECS::EntityHandle{};
     if (!name || (sender && !world->IsValid(entity)))
         return GE_Result_InvalidArg;
     return GameplayTagMessages::ForWorld(*world).Publish({name, length}, entity)
@@ -84,7 +84,7 @@ extern "C" GE_API GE_Result GE_CDECL GE_GameplayTags_Subscribe(const char* name,
         return GE_Result_InvalidArg;
     auto subscription = messages.Subscribe(
         {name, length}, exact != 0, [fn = *callback](std::string_view tag, ECS::EntityHandle sender) {
-            TagMessage payload{tag.data(), static_cast<uint32>(tag.size()), sender.IsValid() ? sender.id : 0u};
+            TagMessage payload{tag.data(), static_cast<uint32>(tag.size()), sender.IsValid() ? sender.Bits() : 0u};
             fn.Invoke(&payload, fn.User);
         });
     auto& entry = listeners.Entries.GetOrInsert(token);

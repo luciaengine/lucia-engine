@@ -41,7 +41,13 @@ namespace Editor
 // keeps the two from drifting.
 inline constexpr TreeId kHierarchyRootTreeId = ~TreeId{0};
 
-inline constexpr TreeId kGhostTreeIdFlag = TreeId{1} << 62;
+// Bit 63: no entity tree id sets it, because an entity version has at most 31 bits.
+inline constexpr TreeId kGhostTreeIdFlag = TreeId{1} << 63;
+static_assert((static_cast<TreeId>(ECS::EntityHandle(static_cast<ECS::EntityIndex>(ECS::kMaxEntities - 1u),
+                                                     ECS::kMaxEntityVersion)
+                                       .Bits())
+               & kGhostTreeIdFlag) == 0,
+              "an entity tree id must not set the ghost flag");
 inline constexpr TreeId kGhostTreeIdEntityBits = 0xFFFFFFFFull;
 
 // kHierarchyRootTreeId (all bits set) also matches this flag; every consumer

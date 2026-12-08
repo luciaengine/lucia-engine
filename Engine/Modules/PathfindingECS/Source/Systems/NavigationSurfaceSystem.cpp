@@ -178,7 +178,7 @@ void GatherCarves(ECS::World& world, Carves& carves)
             carves.push_back({entity, {position.x, position.z, obstacle.Radius, position.y - obstacle.Height,
                                        position.y + obstacle.Height}});
         });
-    std::sort(carves.begin(), carves.end(), [](const auto& a, const auto& b) { return a.first.Bits() < b.first.id; });
+    std::sort(carves.begin(), carves.end(), [](const auto& a, const auto& b) { return a.first.Bits() < b.first.Bits(); });
 }
 
 std::shared_ptr<const std::vector<NavigationCarve>> CarveCylinders(const Carves& carves)

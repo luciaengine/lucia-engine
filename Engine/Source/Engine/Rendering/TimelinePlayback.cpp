@@ -463,7 +463,7 @@ void DispatchTimelineMethodEvents(ECS::World& world,
     {
         if (const auto listener = g_ManagedMethodListener.load(std::memory_order_acquire))
         {
-            listener(static_cast<uint64_t>(rootEntity.id),
+            listener(static_cast<uint64_t>(rootEntity.Bits()),
                                     event.MethodName.c_str(),
                                     event.Arguments.c_str());
         }

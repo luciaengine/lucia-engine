@@ -2112,12 +2112,12 @@ static void EnsureTags(ECS::World& world, const std::vector<ECS::EntityHandle>& 
         const std::string s = tag ? GetTagString(*tag) : std::string();
         if (!s.empty() && used.insert(s).second)
             continue;
-        needsId.insert(h.index);
+        needsId.insert(h.Index);
     }
 
     for (auto h : entities)
     {
-        if (needsId.find(h.index) == needsId.end())
+        if (needsId.find(h.Index) == needsId.end())
             continue;
 
         std::string newId;
@@ -2132,7 +2132,7 @@ static void EnsureTags(ECS::World& world, const std::vector<ECS::EntityHandle>& 
         }
         if (newId.empty())
         {
-            newId = "e_" + std::to_string(h.id);
+            newId = "e_" + std::to_string(h.Bits());
             if (used.count(newId))
                 newId = AllocateUniqueSceneEntityId(newId, used);
             else
@@ -2155,7 +2155,7 @@ static void NormalizeHierarchySiblingOrderForSave(ECS::World& world, const std::
     std::unordered_set<uint32_t> alive;
     alive.reserve(entities.size() * 2u);
     for (auto h : entities)
-        alive.insert(h.index);
+        alive.insert(h.Index);
 
     std::unordered_map<uint32_t, std::vector<ECS::EntityHandle>> childrenByParent;
     childrenByParent.reserve(entities.size());
@@ -2172,9 +2172,9 @@ static void NormalizeHierarchySiblingOrderForSave(ECS::World& world, const std::
             continue;
         if (const auto* par = world.GetComponent<Components::Parent>(h))
         {
-            if (par->Entity.IsValid() && world.IsValid(par->Entity) && alive.count(par->Entity.index) != 0)
+            if (par->Entity.IsValid() && world.IsValid(par->Entity) && alive.count(par->Entity.Index) != 0)
             {
-                childrenByParent[par->Entity.index].push_back(h);
+                childrenByParent[par->Entity.Index].push_back(h);
                 continue;
             }
         }
@@ -2190,7 +2190,7 @@ static void NormalizeHierarchySiblingOrderForSave(ECS::World& world, const std::
             ob = o->order;
         if (oa != ob)
             return oa < ob;
-        return a.id < b.id;
+        return a.Bits() < b.Bits();
     };
 
     auto sortGroup = [&](std::vector<ECS::EntityHandle>& v) { std::stable_sort(v.begin(), v.end(), orderLess); };
@@ -2222,7 +2222,7 @@ static void DepthFirstPreorderAppend(
     std::vector<ECS::EntityHandle>& out)
 {
     out.push_back(h);
-    auto it = childrenByParent.find(h.index);
+    auto it = childrenByParent.find(h.Index);
     if (it == childrenByParent.end())
         return;
     for (ECS::EntityHandle child : it->second)
@@ -2237,7 +2237,7 @@ static void SortEntitiesDepthFirstForSave(ECS::World& world, std::vector<ECS::En
     std::unordered_set<uint32_t> alive;
     alive.reserve(entities.size() * 2u);
     for (auto h : entities)
-        alive.insert(h.index);
+        alive.insert(h.Index);
 
     std::unordered_map<uint32_t, std::vector<ECS::EntityHandle>> childrenByParent;
     childrenByParent.reserve(entities.size());
@@ -2248,9 +2248,9 @@ static void SortEntitiesDepthFirstForSave(ECS::World& world, std::vector<ECS::En
     {
         if (const auto* par = world.GetComponent<Components::Parent>(h))
         {
-            if (par->Entity.IsValid() && world.IsValid(par->Entity) && alive.count(par->Entity.index) != 0)
+            if (par->Entity.IsValid() && world.IsValid(par->Entity) && alive.count(par->Entity.Index) != 0)
             {
-                childrenByParent[par->Entity.index].push_back(h);
+                childrenByParent[par->Entity.Index].push_back(h);
                 continue;
             }
         }
@@ -2266,7 +2266,7 @@ static void SortEntitiesDepthFirstForSave(ECS::World& world, std::vector<ECS::En
             ob = o->order;
         if (oa != ob)
             return oa < ob;
-        return a.id < b.id;
+        return a.Bits() < b.Bits();
     };
     auto sortGroup = [&](std::vector<ECS::EntityHandle>& v) {
         std::stable_sort(v.begin(), v.end(), orderLess);
@@ -2287,16 +2287,16 @@ static void SortEntitiesDepthFirstForSave(ECS::World& world, std::vector<ECS::En
         std::unordered_set<uint32_t> seenIdx;
         seenIdx.reserve(out.size());
         for (auto h : out)
-            seenIdx.insert(h.index);
+            seenIdx.insert(h.Index);
 
         std::vector<ECS::EntityHandle> missing;
         missing.reserve(entities.size() - out.size());
         for (auto h : entities)
-            if (!seenIdx.count(h.index))
+            if (!seenIdx.count(h.Index))
                 missing.push_back(h);
         std::stable_sort(missing.begin(), missing.end(),
                            [](ECS::EntityHandle a, ECS::EntityHandle b) {
-                               return a.id < b.id;
+                               return a.Bits() < b.Bits();
                            });
         out.insert(out.end(), missing.begin(), missing.end());
     }
@@ -3029,12 +3029,12 @@ static void ApplyOffsetToRoots(ECS::World& world, const Instantiated& inst, cons
     std::unordered_set<ECS::EntityId> createdIds;
     createdIds.reserve(inst.created.size());
     for (auto h : inst.created)
-        createdIds.insert(h.id);
+        createdIds.insert(h.Bits());
 
     for (auto h : inst.created)
     {
         auto* parent = world.GetComponent<Components::Parent>(h);
-        const bool hasLocalParent = parent && parent->Entity.IsValid() && createdIds.count(parent->Entity.id) > 0;
+        const bool hasLocalParent = parent && parent->Entity.IsValid() && createdIds.count(parent->Entity.Bits()) > 0;
         if (hasLocalParent)
             continue;
         auto* t = world.GetComponentForWrite<Components::Transform>(h);
@@ -3049,12 +3049,12 @@ static void ParentRootsTo(ECS::World& world, const Instantiated& inst, ECS::Enti
     std::unordered_set<ECS::EntityId> createdIds;
     createdIds.reserve(inst.created.size());
     for (auto h : inst.created)
-        createdIds.insert(h.id);
+        createdIds.insert(h.Bits());
 
     for (auto h : inst.created)
     {
         auto* parent = world.GetComponent<Components::Parent>(h);
-        const bool hasLocalParent = parent && parent->Entity.IsValid() && createdIds.count(parent->Entity.id) > 0;
+        const bool hasLocalParent = parent && parent->Entity.IsValid() && createdIds.count(parent->Entity.Bits()) > 0;
         if (hasLocalParent)
             continue;
 
@@ -3601,8 +3601,7 @@ std::unique_ptr<StagedSceneActivation> BeginStagedSceneActivation(
         SetError(prepared->Source, 0, "Staged activation requires a flat scene without prefab, subscene or embed work");
         return nullptr;
     }
-    constexpr std::size_t kMaxEntities = ECS::kEntityIndexMask + std::size_t{1};
-    if (doc.entities.size() > kMaxEntities - world.GetEntityCount())
+    if (doc.entities.size() > ECS::kMaxEntities - world.GetEntityCount())
     {
         SetError(prepared->Source, 0, "The scene exceeds the world's remaining entity capacity");
         return nullptr;
@@ -3619,7 +3618,7 @@ std::unique_ptr<StagedSceneActivation> BeginStagedSceneReplacement(ECS::World& w
 {
     s_PreparedSceneError = {};
     const auto count = document.FlatEntityCount();
-    if (!count || *count > ECS::kEntityIndexMask + std::size_t{1})
+    if (!count || *count > ECS::kMaxEntities)
     {
         SetError(document.Path, 0, count ? "The scene exceeds the world's entity capacity"
                                         : "Staged replacement requires a flat scene document");
@@ -4228,7 +4227,7 @@ std::string FormatEntityReferenceForSave(const SceneWriteContext& ctx, ECS::Enti
 {
     if (!handle.IsValid() || !ctx.EntityTagById)
         return {};
-    auto it = ctx.EntityTagById->find(handle.id);
+    auto it = ctx.EntityTagById->find(handle.Bits());
     if (it == ctx.EntityTagById->end())
         return {}; // referenced entity is not part of this save -> drop the link
     return FormatQuoted(it->second);
@@ -4299,7 +4298,7 @@ SceneIOResult WriteSceneFile(ECS::World& world,
     for (auto h : entities)
     {
         if (auto* tag = world.GetComponent<Components::SceneEntityTag>(h))
-            tagByEntity[h.id] = GetTagString(*tag);
+            tagByEntity[h.Bits()] = GetTagString(*tag);
     }
     // Let EntityHandle fields serialize a stable reference to any of these entities.
     saveCtx.EntityTagById = &tagByEntity;
@@ -4548,7 +4547,7 @@ SceneIOResult WriteSceneFile(ECS::World& world,
     for (auto h : entities)
     {
         if (world.HasComponent<Components::RuntimeOnlyEntity>(h))
-            excluded.insert(h.id);
+            excluded.insert(h.Bits());
     }
 
     // An entity parented to a runtime-only one would emit a parent= naming no block
@@ -4571,7 +4570,7 @@ SceneIOResult WriteSceneFile(ECS::World& world,
     {
         if (const auto* name = world.GetComponent<Components::Name>(h); name && name->value[0] != '\0')
             return std::string(name->View());
-        return "entity " + std::to_string(h.id);
+        return "entity " + std::to_string(h.Bits());
     };
 
     if (options.preservePrefabInstances || options.preserveSubscenes)
@@ -4583,7 +4582,7 @@ SceneIOResult WriteSceneFile(ECS::World& world,
                 const auto* ss = world.GetComponent<Components::SceneSubsceneInstance>(h);
                 if (!ss)
                     continue;
-                const std::string id = tagByEntity.count(h.id) ? tagByEntity[h.id] : ("e_" + std::to_string(h.id));
+                const std::string id = tagByEntity.count(h.Bits()) ? tagByEntity[h.Bits()] : ("e_" + std::to_string(h.Bits()));
                 SubsceneRoot r{};
                 r.h = h;
                 r.id = id;
@@ -4601,15 +4600,15 @@ SceneIOResult WriteSceneFile(ECS::World& world,
         // Exclude subscene roots and their prefixed children from normal [entity] blocks.
         for (const auto& sr : subsceneRoots)
         {
-            excluded.insert(sr.h.id);
+            excluded.insert(sr.h.Bits());
             const std::string prefix = sr.id + ".";
             for (auto h : entities)
             {
-                auto it = tagByEntity.find(h.id);
+                auto it = tagByEntity.find(h.Bits());
                 if (it == tagByEntity.end())
                     continue;
                 if (it->second.starts_with(prefix))
-                    excluded.insert(h.id);
+                    excluded.insert(h.Bits());
             }
         }
 
@@ -4830,10 +4829,10 @@ SceneIOResult WriteSceneFile(ECS::World& world,
         for (auto h : entities)
         {
             lines.clear();
-            if (excluded.count(h.id) > 0)
+            if (excluded.count(h.Bits()) > 0)
                 continue;
 
-            const std::string id = tagByEntity.count(h.id) ? tagByEntity[h.id] : ("e_" + std::to_string(h.id));
+            const std::string id = tagByEntity.count(h.Bits()) ? tagByEntity[h.Bits()] : ("e_" + std::to_string(h.Bits()));
 
             if (const ECS::EntityHandle generatedParent = RuntimeOnlyParentOf(h); generatedParent.IsValid())
             {
@@ -4848,7 +4847,7 @@ SceneIOResult WriteSceneFile(ECS::World& world,
             std::string parentStr;
             if (auto* p = world.GetComponent<Components::Parent>(h))
             {
-                auto it = tagByEntity.find(p->Entity.id);
+                auto it = tagByEntity.find(p->Entity.Bits());
                 if (p->Entity.IsValid() && it != tagByEntity.end())
                     parentStr = it->second;
             }
@@ -4947,7 +4946,7 @@ SceneIOResult WriteSceneFile(ECS::World& world,
             usedTags.insert(tag);
         for (auto h : entities)
         {
-            if (excluded.count(h.id) == 0)
+            if (excluded.count(h.Bits()) == 0)
                 AssignSceneLevelIdIfNeeded(world, h, tagByEntity, usedTags);
         }
 
@@ -4955,10 +4954,10 @@ SceneIOResult WriteSceneFile(ECS::World& world,
         for (auto h : entities)
         {
             lines.clear();
-            if (excluded.count(h.id) > 0)
+            if (excluded.count(h.Bits()) > 0)
                 continue;
 
-            const std::string id = tagByEntity.count(h.id) ? tagByEntity[h.id] : ("e_" + std::to_string(h.id));
+            const std::string id = tagByEntity.count(h.Bits()) ? tagByEntity[h.Bits()] : ("e_" + std::to_string(h.Bits()));
 
             if (const ECS::EntityHandle generatedParent = RuntimeOnlyParentOf(h); generatedParent.IsValid())
             {
@@ -4973,7 +4972,7 @@ SceneIOResult WriteSceneFile(ECS::World& world,
             std::string parentStr;
             if (auto* p = world.GetComponent<Components::Parent>(h))
             {
-                auto it = tagByEntity.find(p->Entity.id);
+                auto it = tagByEntity.find(p->Entity.Bits());
                 if (p->Entity.IsValid() && it != tagByEntity.end())
                     parentStr = it->second;
             }

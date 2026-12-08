@@ -37,7 +37,7 @@ public:
         m_WorldId = world->GetWorldId();
         m_Identity = {m_WorldId, typeId};
         for (const auto entity : m_Entities)
-            m_Identity.push_back(entity.id);
+            m_Identity.push_back(entity.Bits());
     }
     const std::vector<std::uint64_t>& GetIdentity() const { return m_Identity; }
     std::string Describe(const Snapshot& before, const Snapshot& after) const;

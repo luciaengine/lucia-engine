@@ -1,0 +1,35 @@
+---
+title: Entity handles
+description: What an entity handle holds, how many entities a world holds, and how to build the engine with 64-bit handles.
+---
+
+An entity handle names one entity of a world: the index of the entity's slot, and the version of that slot. When an entity is destroyed, its slot can take a new entity with a higher version, so a handle kept from the destroyed entity names no entity. `World::IsValid` tells whether a handle names a live entity.
+
+## Limits
+
+The engine build decides the handle width. The default is one 32-bit word. Build with `-DGE_ENTITY_HANDLE_64=ON` to use two 32-bit words.
+
+| | Default (32-bit) | `GE_ENTITY_HANDLE_64=ON` (64-bit) |
+|---|---|---|
+| Handle size | 4 bytes: 20 bits of index, 12 bits of version | 8 bytes: a 32-bit index and a 32-bit version |
+| Live entities in one world | 1,048,576 | 4,294,967,295 |
+| Versions of one slot | 4,095 | 2,147,483,647 |
+| C# `Entity.Id` and the C ABI `GE_ECS_Entity` | `uint` / `uint32_t` | `ulong` / `uint64_t` |
+
+A create past the limit returns the null handle. A slot that issued its last version takes no more entities.
+
+Keep the default unless one world must hold more than about a million entities at once. A 64-bit handle makes every entity reference 4 bytes larger, so a chunk holds fewer rows of an archetype that stores handles.
+
+## The null handle
+
+`EntityHandle{}` names no entity. All its bits are set in both widths: the packed value is `ECS::kInvalidEntity` in C++ and `Entity.None` in C#. A `default(Entity)` in C#, and zeroed memory in C++, are not the null handle. Use `Entity.None` and `EntityHandle{}`.
+
+## Handles across an interface
+
+A handle crosses an interface as its packed value: `EntityHandle::Bits()` gives it and `EntityHandle::FromBits()` reads it back. The type of the packed value is `ECS::EntityId` in C++. Code that stores a packed value uses `ECS::EntityId`, never a fixed-width integer, so the same code builds in both widths. Script code stores an `Entity`, or uses `var` for the value of `Entity.Id`.
+
+## Saved data
+
+Scenes and prefabs save entity references as entity names, never as handles. A scene saved by an engine of one width loads in an engine of the other width.
+
+A 64-bit build and a 32-bit build need their own checkout: the managed assemblies build inside the checkout, so two build directories of the same checkout with different widths share one set of managed assemblies. The managed scripting runtime refuses an engine of the other width with a message that names `GE_ENTITY_HANDLE_64`.

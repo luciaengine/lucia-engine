@@ -26,7 +26,7 @@ std::string EntityDisplayName(const ECS::World& world, ECS::EntityHandle entity)
 
 std::string EntityIdLabel(ECS::EntityHandle entity)
 {
-    return "Entity " + std::to_string(entity.id);
+    return "Entity " + std::to_string(entity.Bits());
 }
 
 std::string ComponentTypeNameAsWords(std::string_view registeredTypeName)

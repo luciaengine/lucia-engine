@@ -48,11 +48,17 @@ extern "C" {
 // Scene::SpawnPrefab (EntityCommands.Spawn); DespawnPrefab — the root of an instance and its tree
 // through Scene::DespawnPrefab (EntityCommands.Despawn); GE_ECS_FieldDesc.assetCategory, the asset
 // category of an AssetGuid field (a C# PrefabRef names a prefab).
-static const uint32_t GE_ECS_ABI_VERSION_CURRENT = GE_ECS_ABI_VERSION_ENCODE(2u, 5u);
+// v3.0 (major): GE_ECS_Entity is the engine's packed EntityHandle (ECS::EntityId): uint32_t, or uint64_t
+// in an engine built with GE_ENTITY_HANDLE_64. entityIdBytes, at the end of the table, states its size.
+static const uint32_t GE_ECS_ABI_VERSION_CURRENT = GE_ECS_ABI_VERSION_ENCODE(3u, 0u);
 
-// Opaque entity identifier (packed index+version in engine ECS).
-// 0 is reserved to mean "none/invalid" at the ABI boundary.
+// Opaque entity identifier: the packed index and version of an engine EntityHandle (EntityHandle::Bits).
+// All bits set is the null entity. A parent argument of 0 means no parent: no slot issues version 0.
+#if GE_ENTITY_HANDLE_64
+typedef uint64_t GE_ECS_Entity;
+#else
 typedef uint32_t GE_ECS_Entity;
+#endif
 
 // Component type identity: the engine's 64-bit ComponentTypeId (FNV-1a Hash64
 // of the normalized type name). 0 is reserved to mean "none/invalid".
@@ -352,6 +358,9 @@ typedef struct GE_ECS_Interface_v2
     // v2.5: an instance of a resident prefab (Scene::SpawnPrefab), and its removal (Scene::DespawnPrefab)
     GE_ECSABI_SpawnPrefab_Fn   SpawnPrefab;
     GE_ECSABI_DespawnPrefab_Fn DespawnPrefab;
+
+    // v3.0: sizeof(GE_ECS_Entity). A managed assembly built for the other width refuses the table.
+    uint32_t entityIdBytes;
 } GE_ECS_Interface_v2;
 
 // Bootstrap entry: returns a pointer to the requested ECS interface version.

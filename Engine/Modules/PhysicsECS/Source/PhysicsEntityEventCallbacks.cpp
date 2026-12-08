@@ -61,7 +61,7 @@ static std::vector<SubscriptionId> g_endedDuringDelivery;
 static ECS::EntityHandle EntityRouterEntityFromUserData(uint64 ud)
 {
     // Convention: PhysicsECS stores ECS entity id in userData.
-    return ECS::EntityHandle::FromBits(static_cast<uint32>(ud));
+    return ECS::EntityHandle::FromBits(static_cast<ECS::EntityId>(ud));
 }
 
 static std::vector<SubscriptionId>& ListOf(PerEntityLists& lists, EntryKind kind)

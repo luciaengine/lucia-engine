@@ -52,7 +52,8 @@ uint64 SceneConformLeafHash(ECS::World& world, const Mathematics::AABB& runBound
     if (renderer)
         renderer->modelAssetGuid.ToGuid().WriteBytes(model);
     const uint32 version = transform ? transform->Version : 0u;
-    uint64 hash = Hashing::Fnv1a64(&leaf.Entity.Bits(), sizeof(leaf.Entity.Bits()));
+    const ECS::EntityId entity = leaf.Entity.Bits();
+    uint64 hash = Hashing::Fnv1a64(&entity, sizeof(entity));
     hash = Hashing::Fnv1a64(model, sizeof(model), hash);
     hash = Hashing::Fnv1a64(&version, sizeof(version), hash);
     return Hashing::Fnv1a64(&bounds, sizeof(bounds), hash);

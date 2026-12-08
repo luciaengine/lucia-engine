@@ -474,20 +474,12 @@ bool HierarchyDataProvider::IsExpandable(TreeId id) const
 
 TreeId HierarchyDataProvider::Encode(const EntityHandle& e)
 {
-    // Pack [version (upper kEntityVersionBits) | index (lower kEntityIndexBits)] explicitly.
-    // This avoids relying on EntityHandle's union layout when round-tripping through TreeId.
-    uint32 idx = static_cast<uint32>(e.index) & ECS::kEntityIndexMask;
-    uint32 ver = static_cast<uint32>(e.version) & ECS::kEntityVersionMask;
-    uint32 raw = idx | (ver << ECS::kEntityIndexBits);
-    return static_cast<TreeId>(raw);
+    return static_cast<TreeId>(e.Bits());
 }
 
 HierarchyDataProvider::EntityHandle HierarchyDataProvider::Decode(TreeId id)
 {
-    uint32 raw = static_cast<uint32>(id);
-    ECS::EntityIndex idx = static_cast<ECS::EntityIndex>(raw & ECS::kEntityIndexMask);
-    ECS::EntityVersion ver = static_cast<ECS::EntityVersion>((raw >> ECS::kEntityIndexBits) & ECS::kEntityVersionMask);
-    return EntityHandle(idx, ver);
+    return EntityHandle::FromBits(static_cast<ECS::EntityId>(id));
 }
 
 std::int32_t HierarchyDataProvider::OrderOf(const EntityHandle& h) const

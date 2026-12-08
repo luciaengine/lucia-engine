@@ -40,7 +40,7 @@ uint16 g_AlarmType = 0;
 void EnterListen(AIECS::AiTaskContext& context)
 {
     for (const AIECS::AiEvent& event : context.GetEvents())
-        g_Heard.emplace_back(context.GetAgent().id, event.Payload[0]);
+        g_Heard.emplace_back(context.GetAgent().Bits(), event.Payload[0]);
 }
 
 AIECS::AiTaskStatus TickListen(AIECS::AiTaskContext& context)
@@ -51,7 +51,7 @@ AIECS::AiTaskStatus TickListen(AIECS::AiTaskContext& context)
 
 AIECS::AiTaskStatus TickShout(AIECS::AiTaskContext& context)
 {
-    context.PostEvent({.Type = g_AlarmType, .Target = g_ShoutTarget, .Payload = {context.GetAgent().id, 0}});
+    context.PostEvent({.Type = g_AlarmType, .Target = g_ShoutTarget, .Payload = {context.GetAgent().Bits(), 0}});
     return AIECS::AiTaskStatus::Running;
 }
 
@@ -135,7 +135,7 @@ TEST(AiEvents, AnEventFiresOnTheAgentsNextStepWhateverItsCadence)
     }
     EXPECT_EQ(LeafOf(world, slow), kAlert);
     test.Step(2 * kSlowCadence);
-    EXPECT_EQ(std::count(g_Heard.begin(), g_Heard.end(), std::pair<uint32, uint32>(slow.id, 9)), 1);
+    EXPECT_EQ(std::count(g_Heard.begin(), g_Heard.end(), std::pair<uint32, uint32>(slow.Bits(), 9)), 1);
 }
 
 TEST(AiEvents, AnEventToAGroupReachesEveryMemberInEntityOrder)
@@ -154,7 +154,7 @@ TEST(AiEvents, AnEventToAGroupReachesEveryMemberInEntityOrder)
     EXPECT_EQ(LeafOf(world, first), kAlert);
     EXPECT_EQ(LeafOf(world, second), kAlert);
     EXPECT_EQ(LeafOf(world, outsider), kIdle);
-    EXPECT_EQ(g_Heard, (std::vector<std::pair<uint32, uint32>>{{first.id, 7}, {second.id, 7}}));
+    EXPECT_EQ(g_Heard, (std::vector<std::pair<uint32, uint32>>{{first.Bits(), 7}, {second.Bits(), 7}}));
 }
 
 TEST(AiEvents, EventsOfOneTickArriveInSourceOrderWhateverThePostOrder)
@@ -170,7 +170,7 @@ TEST(AiEvents, EventsOfOneTickArriveInSourceOrderWhateverThePostOrder)
     AIECS::PostAiEvent(world, {.Type = g_AlarmType, .Source = low, .Target = listener, .Payload = {1, 0}});
     g_Heard.clear();
     test.Step();
-    EXPECT_EQ(g_Heard, (std::vector<std::pair<uint32, uint32>>{{listener.id, 1}, {listener.id, 2}}));
+    EXPECT_EQ(g_Heard, (std::vector<std::pair<uint32, uint32>>{{listener.Bits(), 1}, {listener.Bits(), 2}}));
 }
 
 TEST(AiEvents, TaskPostsOnJobsArriveInEntityOrderAtTheNextTick)
@@ -190,7 +190,7 @@ TEST(AiEvents, TaskPostsOnJobsArriveInEntityOrderAtTheNextTick)
     test.Step();
     ASSERT_EQ(g_Heard.size(), shouters.size());
     for (size_t index = 0; index < shouters.size(); ++index)
-        EXPECT_EQ(g_Heard[index].second, shouters[index].id) << index;
+        EXPECT_EQ(g_Heard[index].second, shouters[index].Bits()) << index;
 }
 
 TEST(AiEvents, AnEventAgesOutAfterTheLargestCadenceWhenItsAddresseeDoesNotStep)
@@ -266,7 +266,7 @@ TEST(AiEvents, TwoSchedulesOnOneWorldDeliverAnEventOnceAndTheQueueOutlivesEither
         tick = AiTestWorld::StepSchedule(*extra, world, tick);
     }
     EXPECT_EQ(LeafOf(world, agent), kAlert);
-    EXPECT_EQ(std::count(g_Heard.begin(), g_Heard.end(), std::pair<uint32, uint32>(agent.id, 7)), 1);
+    EXPECT_EQ(std::count(g_Heard.begin(), g_Heard.end(), std::pair<uint32, uint32>(agent.Bits(), 7)), 1);
 
     extra.reset();
     AiTestWorld::StepSchedule(systems, world, tick);

@@ -83,7 +83,7 @@ RayHit ToScript(const Physics::RayCastResult& result)
 {
     RayHit hit;
     // PhysicsECS stores the body's entity id as its user data.
-    hit.entity = ECS::EntityHandle::FromBits(static_cast<std::uint32_t>(result.userData));
+    hit.entity = ECS::EntityHandle::FromBits(static_cast<ECS::EntityId>(result.userData));
     hit.point = result.hitPoint;
     hit.normal = result.hitNormal;
     hit.distance = result.distance;
@@ -194,7 +194,7 @@ std::int32_t BoxOverlap(Physics::PhysicsWorld& physics, Mathematics::WorldPositi
     const std::size_t written = std::min(results.size(), bodies.size());
     // PhysicsECS stores the body's entity id as its user data.
     for (std::size_t i = 0; i < written; ++i)
-        bodies[i] = ECS::EntityHandle::FromBits(static_cast<std::uint32_t>(results[i].userData));
+        bodies[i] = ECS::EntityHandle::FromBits(static_cast<ECS::EntityId>(results[i].userData));
     return ResultCount(results.size());
 }
 

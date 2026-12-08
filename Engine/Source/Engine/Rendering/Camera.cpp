@@ -82,11 +82,11 @@ Rendering::CameraRanges Camera::ToCameraRanges() const
     // The game camera calls this every frame: report each entity once, not once per frame.
     static std::atomic<uint32> s_LastReportedEntity{ECS::kInvalidEntity};
     const Components::Camera defaults{};
-    if (s_LastReportedEntity.exchange(entity.id) != entity.id)
+    if (s_LastReportedEntity.exchange(entity.Bits()) != entity.Bits())
     {
         Logger::Log::Error("Camera on entity={} has NearZ {} and FarZ {}: NearZ must be above 0 and FarZ above "
                            "NearZ. Set them in the Camera component; until then it draws with NearZ {} and FarZ {}.",
-                           entity.id, params.NearZ, params.FarZ, defaults.NearZ, defaults.FarZ);
+                           entity.Bits(), params.NearZ, params.FarZ, defaults.NearZ, defaults.FarZ);
     }
     return {defaults.NearZ, defaults.FarZ};
 }

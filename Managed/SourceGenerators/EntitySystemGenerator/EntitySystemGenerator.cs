@@ -254,7 +254,9 @@ namespace GameEngine.SourceGenerators
                     {
                         ep.Role = ParameterRole.DeltaTime;
                     }
-                    else if (param.Type.SpecialType == SpecialType.System_UInt32
+                    // The engine's packed entity id: uint, or ulong in an engine built with GE_ENTITY_HANDLE_64.
+                    else if ((param.Type.SpecialType == SpecialType.System_UInt32
+                              || param.Type.SpecialType == SpecialType.System_UInt64)
                         && param.Name == "entityId")
                     {
                         ep.Role = ParameterRole.EntityId;

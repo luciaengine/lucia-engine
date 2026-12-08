@@ -242,7 +242,7 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
     std::sort(m_ViewDraws.begin(), m_ViewDraws.end(), [](const ViewDraw& a, const ViewDraw& b)
     {
         if (a.Sort != b.Sort) return RenderSortBefore(a.Sort, b.Sort);
-        return a.Draw->Entity.id < b.Draw->Entity.id;
+        return a.Draw->Entity.Bits() < b.Draw->Entity.Bits();
     });
     for (const ViewDraw& viewDraw : m_ViewDraws)
     {

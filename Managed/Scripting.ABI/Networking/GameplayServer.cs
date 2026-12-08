@@ -119,7 +119,7 @@ public sealed class GameplayServer
         ++entity.Epoch;
     }
 
-    public bool TryRewind(uint entity, double tick, out Vector3 position)
+    public bool TryRewind(EntityId entity, double tick, out Vector3 position)
     {
         position = default;
         return m_Entities.TryGetValue(entity, out var state) && state.History.TrySample(tick, out position);
@@ -195,7 +195,7 @@ public sealed class GameplayServer
         Send?.Invoke(source, GameplayProtocol.Finish(challenge));
     }
 
-    public bool TryRewindTransform(uint entity, double tick, out Transform transform)
+    public bool TryRewindTransform(EntityId entity, double tick, out Transform transform)
     {
         transform = default;
         return m_Entities.TryGetValue(entity, out var state) && state.History.TryTransform(tick, out transform);

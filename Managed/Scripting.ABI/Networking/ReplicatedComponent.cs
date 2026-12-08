@@ -24,7 +24,7 @@ public sealed class ReplicatedComponent<T> where T : unmanaged, IComponent
     }
 
     /// <summary>Publish only the selected fields from the authoritative component.</summary>
-    public void Capture(GameplayServer server, uint entity, in T component)
+    public void Capture(GameplayServer server, EntityId entity, in T component)
     {
         var bytes = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(in component, 1));
         for (int i = 0; i < m_Offsets.Length; ++i)

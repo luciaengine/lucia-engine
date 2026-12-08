@@ -93,12 +93,12 @@ void CollectTags(const ECS::World& world, const std::vector<PrefabInstanceEntity
     {
         if (const auto* tag = world.GetComponent<Components::SceneEntityTag>(entry.Entity))
         {
-            instanceTags[entry.Entity.id] = std::string(tag->View());
+            instanceTags[entry.Entity.Bits()] = std::string(tag->View());
             entityByTag[std::string(tag->View())] = entry.Entity;
         }
     }
     for (std::size_t index = 0; index < prefab.Addresses.size(); ++index)
-        templateTags[prefab.Entities[index].id] = SceneTagForPath(JoinPath(instanceId, prefab.Addresses[index]));
+        templateTags[prefab.Entities[index].Bits()] = SceneTagForPath(JoinPath(instanceId, prefab.Addresses[index]));
 }
 
 // Finds the prefab entity `entity` derives from in the newest generation of its prefab. False, with
@@ -557,7 +557,7 @@ std::unordered_map<ECS::EntityId, std::string> CollectFileIds(ECS::World& world,
             continue;
         const PrefabTemplate::Origin& origin = prefab.Origins[index];
         if (origin.File == fileIndex && origin.Line >= 1 && static_cast<std::size_t>(origin.Line) <= fileLines.size())
-            ids[entry.Entity.id] = std::string(HeaderId(fileLines[origin.Line - 1]));
+            ids[entry.Entity.Bits()] = std::string(HeaderId(fileLines[origin.Line - 1]));
     }
     return ids;
 }

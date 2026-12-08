@@ -278,7 +278,7 @@ namespace GameEngine.ManagedInteropTests
             }
         }
 
-        private static List<uint> CollectEntities(ulong query)
+        private static List<EntityId> CollectEntities(ulong query)
         {
             var result = new List<uint>();
             ChunkQueryNative.ResetQuery(query, out int archetypeCount);
@@ -519,7 +519,7 @@ namespace GameEngine.ManagedInteropTests
 
         private static uint CreateWithVelocity(WorldHandle world)
         {
-            uint entity = world.CreateEmptyEntity("EnableState.Mover");
+            EntityId entity = world.CreateEmptyEntity("EnableState.Mover");
             ComponentType<VerifyVelocity>.Set(world, entity, new VerifyVelocity { X = 1f });
             return entity;
         }
@@ -536,7 +536,7 @@ namespace GameEngine.ManagedInteropTests
             ulong w = world.Handle;
             ChunkQueryNative.FlushDeferredCommands(w); // an earlier test's queued destroy is not this count's
             ulong velocityId = ComponentType<VerifyVelocity>.CachedId;
-            uint entity = CreateWithVelocity(world);
+            EntityId entity = CreateWithVelocity(world);
             int before = CountEntitiesWith(w, velocityId);
             var commands = new EntityCommands { WorldHandle = w };
 
@@ -584,7 +584,7 @@ namespace GameEngine.ManagedInteropTests
             var world = RequireWorld();
             ulong w = world.Handle;
             ChunkQueryNative.FlushDeferredCommands(w);
-            uint entity = CreateWithVelocity(world);
+            EntityId entity = CreateWithVelocity(world);
             var commands = new EntityCommands { WorldHandle = w };
 
             Assert.That(ComponentType<Transform>.DisabledTypeId, Is.EqualTo(0UL));
@@ -607,7 +607,7 @@ namespace GameEngine.ManagedInteropTests
             ulong w = world.Handle;
             ChunkQueryNative.FlushDeferredCommands(w); // an earlier test's queued destroy is not this count's
             ulong velocityId = ComponentType<VerifyVelocity>.CachedId;
-            uint entity = CreateWithVelocity(world);
+            EntityId entity = CreateWithVelocity(world);
             int before = CountEntitiesWith(w, velocityId);
             var commands = new EntityCommands { WorldHandle = w };
 

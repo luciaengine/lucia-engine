@@ -44,7 +44,7 @@ std::string HistoryComponentTargets::Describe(const Snapshot& before, const Snap
             continue;
         if (!result.empty())
             result += '\n';
-        result += m_Entities.size() > 1 ? std::format("Entity #{}: {}", entity.id, description) : description;
+        result += m_Entities.size() > 1 ? std::format("Entity #{}: {}", entity.Bits(), description) : description;
     }
     return oldBytes.empty() && newBytes.empty() ? result : std::string{};
 }

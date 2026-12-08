@@ -11,7 +11,7 @@ namespace GameEngine.ManagedInteropTests
     /// </summary>
     public class EcsAbiBlobComponentQueryTests
     {
-        private static bool CachedQueryContainsEntity(ulong worldHandle, ulong typeId, uint entityId)
+        private static bool CachedQueryContainsEntity(ulong worldHandle, ulong typeId, EntityId entityId)
         {
             ulong query = ChunkQueryNative.CreateCachedQuery(worldHandle, new[] { typeId }, ReadOnlySpan<ulong>.Empty);
             try

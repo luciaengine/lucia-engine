@@ -45,7 +45,7 @@ uint64 GuidFold(uint64 hash, const GUID& guid) {
 GUID MemberStableId(const Components::SceneEntityTag* tag, GameEngine::ECS::EntityHandle e) {
     if (tag != nullptr && tag->value[0] != '\0')
         return GUID::Derive(GUID::Null(), std::string("hlod-member:") + std::string(tag->View()));
-    return GUID::Derive(GUID::Null(), "hlod-member-runtime:" + std::to_string(e.id));
+    return GUID::Derive(GUID::Null(), "hlod-member-runtime:" + std::to_string(e.Bits()));
 }
 
 } // namespace

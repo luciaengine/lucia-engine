@@ -332,33 +332,39 @@ TEST(WorldSnapshotIdentity, RejectsTruncatedAndInvalidEnvelopesWithoutClearingTh
         expectUnchanged();
     };
     corrupt(4, uint32_t{99}); // Unsupported format version.
-    corrupt(8, uint32_t{kEntityIndexMask + 2}); // Unrepresentable slot count.
-    corrupt(24, EntityVersion{kEntityVersionMask + 1}); // Invalid generation bits.
-    corrupt(26, uint32_t{0xFFFFFFFF}); // Invalid entity record length.
+    corrupt(8, uint32_t{0xFFFFFFFF}); // Slot count past the limit or past the data.
+    corrupt(24, static_cast<EntityVersion>(kMaxEntityVersion + 1u)); // A version no slot issues.
+    corrupt(24 + sizeof(EntityVersion), uint32_t{0xFFFFFFFF}); // Invalid entity record length.
     corrupt(snapshot.size() - 4, EntityIndex{firstFree.index}); // Duplicate free index.
     corrupt(snapshot.size() - 4, EntityIndex{live.index}); // Live/free overlap.
-    corrupt(snapshot.size() - 4, EntityIndex{kEntityIndexMask}); // Free index out of range.
+    corrupt(snapshot.size() - 4, static_cast<EntityIndex>(kMaxEntities - 1u)); // Free index out of range.
     auto trailing = snapshot;
     trailing.push_back(0);
     world.DeserializeWorld(trailing);
     expectUnchanged();
 }
 
-// An EntityHandle holds kEntityVersionMask versions of one slot. A slot that issued all of them
+// The loop tests below issue every version of one slot or fill every index; only the 32-bit limits are short.
+constexpr uint32_t kLoopableVersions = 4'095;
+constexpr std::size_t kFillableEntities = std::size_t{1} << 20;
+
+// An EntityHandle holds kMaxEntityVersion versions of one slot. A slot that issued all of them
 // takes no more entities: the next create gets a valid handle in another slot, and no handle of
 // the run is issued twice.
 TEST(WorldSnapshotIdentity, ASlotThatIssuedEveryVersionTakesNoMoreEntities)
 {
+    if (kMaxEntityVersion > kLoopableVersions)
+        GTEST_SKIP() << "The slot issues " << kMaxEntityVersion << " versions; EntityHandleWidth.ASlotRetiresAfterItsLastVersion covers it";
     World world(nullptr);
     EntityHandle last;
-    for (uint32_t i = 0; i < kEntityVersionMask; ++i)
+    for (uint32_t i = 0; i < kMaxEntityVersion; ++i)
     {
         last = world.CreateHandle(SnapshotValue{static_cast<int>(i)});
         ASSERT_TRUE(world.IsValid(last)) << "create " << i << " returned a handle the world refuses";
         ASSERT_EQ(last.index, 0u);
         world.DestroyEntityImmediate(last);
     }
-    ASSERT_EQ(last.version, kEntityVersionMask);
+    ASSERT_EQ(last.version, kMaxEntityVersion);
 
     const auto single = world.CreateHandle(SnapshotValue{7});
     const auto batch = world.CreateBatchHandle(2);
@@ -380,9 +386,11 @@ TEST(WorldSnapshotIdentity, ASlotThatIssuedEveryVersionTakesNoMoreEntities)
 // snapshot keeps the slot out of use and keeps the entities around it.
 TEST(WorldSnapshotIdentity, ARestoreKeepsASlotWithNoVersionLeftOutOfUse)
 {
+    if (kMaxEntityVersion > kLoopableVersions)
+        GTEST_SKIP() << "The slot issues " << kMaxEntityVersion << " versions; EntityHandleWidth.ASlotRetiresAfterItsLastVersion covers it";
     World world(nullptr);
     EntityHandle worn;
-    for (uint32_t i = 0; i < kEntityVersionMask; ++i)
+    for (uint32_t i = 0; i < kMaxEntityVersion; ++i)
     {
         worn = world.CreateEntity();
         world.DestroyEntityImmediate(worn);
@@ -402,28 +410,30 @@ TEST(WorldSnapshotIdentity, ARestoreKeepsASlotWithNoVersionLeftOutOfUse)
 }
 TEST(WorldSnapshotIdentity, CapacityRefusesCreatesWithoutAliasingLiveEntities)
 {
+    if (kMaxEntities > kFillableEntities)
+        GTEST_SKIP() << "The world holds " << kMaxEntities << " entities; filling it does not fit in a test";
     World world(nullptr);
     const auto first = world.CreateHandle(SnapshotValue{17});
-    const auto remaining = world.CreateBatchHandle(kEntityIndexMask - 1u);
-    ASSERT_EQ(remaining.size(), kEntityIndexMask - 1u);
+    const auto remaining = world.CreateBatchHandle(kMaxEntities - 2u);
+    ASSERT_EQ(remaining.size(), kMaxEntities - 2u);
 
     EXPECT_TRUE(world.CreateBatchHandle(2).empty());
     EXPECT_TRUE(world.CreateBatchHandle(2, SnapshotValue{1}).empty());
     EXPECT_TRUE(world.CreateBatchWithInit<SnapshotValue>(2, [](std::size_t, SnapshotValue&) {
         ADD_FAILURE() << "A rejected batch must not call its initializer";
     }).empty());
-    ASSERT_EQ(world.GetEntityCount(), kEntityIndexMask);
+    ASSERT_EQ(world.GetEntityCount(), kMaxEntities - 1u);
 
     auto final = world.CreateEntity();
-    ASSERT_EQ(final.index, kEntityIndexMask);
+    ASSERT_EQ(final.index, kMaxEntities - 1u);
     EXPECT_FALSE(world.CreateEntity().IsValid());
     EXPECT_FALSE(world.CreateHandle(SnapshotValue{2}).IsValid());
     EXPECT_FALSE(world.CloneEntity(first).IsValid());
-    ASSERT_EQ(world.GetEntityCount(), kEntityIndexMask + 1u);
+    ASSERT_EQ(world.GetEntityCount(), kMaxEntities);
     ASSERT_NE(world.GetComponent<SnapshotValue>(first), nullptr);
     EXPECT_EQ(world.GetComponent<SnapshotValue>(first)->Value, 17);
 
-    while (final.version < kEntityVersionMask - 1u)
+    while (final.version < kMaxEntityVersion - 1u)
     {
         const auto previous = final;
         world.DestroyEntityImmediate(previous);
@@ -436,7 +446,7 @@ TEST(WorldSnapshotIdentity, CapacityRefusesCreatesWithoutAliasingLiveEntities)
     world.DestroyEntityImmediate(final);
     EXPECT_TRUE(world.CreateBatchHandle(1).empty());
     EXPECT_FALSE(world.CreateEntity().IsValid());
-    EXPECT_EQ(world.GetEntityCount(), kEntityIndexMask);
+    EXPECT_EQ(world.GetEntityCount(), kMaxEntities - 1u);
     world.DestroyEntityImmediate(first);
     const auto reused = world.CreateEntity();
     EXPECT_TRUE(world.IsValid(reused));

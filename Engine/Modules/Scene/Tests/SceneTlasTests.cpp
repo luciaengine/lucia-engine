@@ -61,7 +61,7 @@ RenderExtractionSystem::WorldRenderableRecord MakeRecord(
 ECS::EntityHandle MakeHandle(uint32 id)
 {
     ECS::EntityHandle e;
-    e.id = id;
+    e.Bits() = id;
     return e;
 }
 
@@ -217,7 +217,7 @@ TEST_F(SceneTlasFixture, TraverseRayHitsBoxOnAxis)
     auto cb = [&](const TlasInstance& inst, float32 tEnter, float32) {
         ++hits;
         capturedTEnter = tEnter;
-        EXPECT_EQ(inst.Entity.id, eh.id);
+        EXPECT_EQ(inst.Entity.Bits(), eh.Bits());
         return true;
     };
     tlas.TraverseRay(ray, {}, cb);
@@ -262,15 +262,15 @@ TEST_F(SceneTlasFixture, TraverseRayDispatchesInTEnterOrder)
 
     std::vector<uint32> visitOrder;
     auto cb = [&](const TlasInstance& inst, float32, float32) {
-        visitOrder.push_back(inst.Entity.id);
+        visitOrder.push_back(inst.Entity.Bits());
         return true;
     };
     tlas.TraverseRay(ray, {}, cb);
     ASSERT_EQ(visitOrder.size(), 3u);
     // e2 (z=5) first, then e1 (z=10), then e3 (z=15).
-    EXPECT_EQ(visitOrder[0], e2.id);
-    EXPECT_EQ(visitOrder[1], e1.id);
-    EXPECT_EQ(visitOrder[2], e3.id);
+    EXPECT_EQ(visitOrder[0], e2.Bits());
+    EXPECT_EQ(visitOrder[1], e1.Bits());
+    EXPECT_EQ(visitOrder[2], e3.Bits());
 }
 
 TEST_F(SceneTlasFixture, TraverseRayLayerMaskFilters)
@@ -294,12 +294,12 @@ TEST_F(SceneTlasFixture, TraverseRayLayerMaskFilters)
 
     std::vector<uint32> hits;
     auto cb = [&](const TlasInstance& inst, float32, float32) {
-        hits.push_back(inst.Entity.id);
+        hits.push_back(inst.Entity.Bits());
         return true;
     };
     tlas.TraverseRay(ray, opts, cb);
     ASSERT_EQ(hits.size(), 1u);
-    EXPECT_EQ(hits[0], e2.id);
+    EXPECT_EQ(hits[0], e2.Bits());
 }
 
 TEST_F(SceneTlasFixture, TraverseRayIgnoreEntitiesFilters)
@@ -323,12 +323,12 @@ TEST_F(SceneTlasFixture, TraverseRayIgnoreEntitiesFilters)
 
     std::vector<uint32> hits;
     auto cb = [&](const TlasInstance& inst, float32, float32) {
-        hits.push_back(inst.Entity.id);
+        hits.push_back(inst.Entity.Bits());
         return true;
     };
     tlas.TraverseRay(ray, opts, cb);
     ASSERT_EQ(hits.size(), 1u);
-    EXPECT_EQ(hits[0], e2.id);
+    EXPECT_EQ(hits[0], e2.Bits());
 }
 
 TEST_F(SceneTlasFixture, TraverseRayMaxDistanceClipsFar)
@@ -351,12 +351,12 @@ TEST_F(SceneTlasFixture, TraverseRayMaxDistanceClipsFar)
 
     std::vector<uint32> hits;
     auto cb = [&](const TlasInstance& inst, float32, float32) {
-        hits.push_back(inst.Entity.id);
+        hits.push_back(inst.Entity.Bits());
         return true;
     };
     tlas.TraverseRay(ray, opts, cb);
     ASSERT_EQ(hits.size(), 1u);
-    EXPECT_EQ(hits[0], e1.id);
+    EXPECT_EQ(hits[0], e1.Bits());
 }
 
 // ---- TraverseRay parity vs brute force ---------------------------------
@@ -415,7 +415,7 @@ TEST_F(SceneTlasFixture, TraverseRayParityVsBruteForce)
         // Collect TLAS hits.
         std::vector<uint32> tlasHits;
         auto cb = [&](const TlasInstance& inst, float32, float32) {
-            tlasHits.push_back(inst.Entity.id);
+            tlasHits.push_back(inst.Entity.Bits());
             return true;
         };
         tlas.TraverseRay(ray, {}, cb);
@@ -453,10 +453,10 @@ TEST_F(SceneTlasFixture, TraverseSphereSelectsByRadius)
     });
 
     std::vector<uint32> hits;
-    auto cb = [&](const TlasInstance& inst) { hits.push_back(inst.Entity.id); };
+    auto cb = [&](const TlasInstance& inst) { hits.push_back(inst.Entity.Bits()); };
     tlas.TraverseSphere({0,0,0}, 5.0f, {}, cb);
     ASSERT_EQ(hits.size(), 1u);
-    EXPECT_EQ(hits[0], eNear.id);
+    EXPECT_EQ(hits[0], eNear.Bits());
 }
 
 TEST_F(SceneTlasFixture, TraverseSphereLayerMaskFilters)
@@ -474,10 +474,10 @@ TEST_F(SceneTlasFixture, TraverseSphereLayerMaskFilters)
     opts.LayerMask = GameEngine::Rendering::RenderLayerMask::FromLayer(1);
 
     std::vector<uint32> hits;
-    auto cb = [&](const TlasInstance& inst) { hits.push_back(inst.Entity.id); };
+    auto cb = [&](const TlasInstance& inst) { hits.push_back(inst.Entity.Bits()); };
     tlas.TraverseSphere({0,0,0}, 100.0f, opts, cb);
     ASSERT_EQ(hits.size(), 1u);
-    EXPECT_EQ(hits[0], e2.id);
+    EXPECT_EQ(hits[0], e2.Bits());
 }
 
 // ---- TraverseFrustum correctness ---------------------------------------
@@ -507,10 +507,10 @@ TEST_F(SceneTlasFixture, TraverseFrustumSelectsInside)
     };
 
     std::vector<uint32> hits;
-    auto cb = [&](const TlasInstance& inst) { hits.push_back(inst.Entity.id); };
+    auto cb = [&](const TlasInstance& inst) { hits.push_back(inst.Entity.Bits()); };
     tlas.TraverseFrustum(planes, {}, cb);
     ASSERT_EQ(hits.size(), 1u);
-    EXPECT_EQ(hits[0], eIn.id);
+    EXPECT_EQ(hits[0], eIn.Bits());
 }
 
 // ---- Concurrent traversal smoke ----------------------------------------
@@ -594,11 +594,11 @@ TEST_F(SceneTlasFixture, BoundarySpanningEntityReplicatesIntoOverlappingSectors)
     uint32 hitEntity = 0u;
     tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
         ++hits;
-        hitEntity = inst.Entity.id;
+        hitEntity = inst.Entity.Bits();
         return true;
     });
     EXPECT_EQ(hits, 1);
-    EXPECT_EQ(hitEntity, bridge.id);
+    EXPECT_EQ(hitEntity, bridge.Bits());
 }
 
 TEST_F(SceneTlasFixture, RayDedupReportsReplicatedEntityOnce)
@@ -620,7 +620,7 @@ TEST_F(SceneTlasFixture, RayDedupReportsReplicatedEntityOnce)
     ray.direction = { 1.0f,  0.0f, 0.0f};
     int hits = 0;
     tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
-        EXPECT_EQ(inst.Entity.id, bridge.id);
+        EXPECT_EQ(inst.Entity.Bits(), bridge.Bits());
         ++hits;
         return true;
     });
@@ -653,7 +653,7 @@ TEST_F(SceneTlasFixture, RayDedupReplicatesAcross8SectorsReportsOnce)
     ray.direction = {d.x / len, d.y / len, d.z / len};
     int hits = 0;
     tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
-        EXPECT_EQ(inst.Entity.id, cube.id);
+        EXPECT_EQ(inst.Entity.Bits(), cube.Bits());
         ++hits;
         return true;
     });
@@ -674,7 +674,7 @@ TEST_F(SceneTlasFixture, SphereDedupReportsReplicatedEntityOnce)
     int hits = 0;
     tlas.TraverseSphere({50.0f, 0.0f, 0.0f}, 100.0f, {},
         [&](const TlasInstance& inst) {
-            EXPECT_EQ(inst.Entity.id, bridge.id);
+            EXPECT_EQ(inst.Entity.Bits(), bridge.Bits());
             ++hits;
         });
     EXPECT_EQ(hits, 1);
@@ -705,14 +705,14 @@ TEST_F(SceneTlasFixture, MultipleEntitiesAcrossSectorsAllSelectableByRay)
     std::vector<uint32> hits;
     std::vector<float32> tEntries;
     tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32 te, float32) {
-        hits.push_back(inst.Entity.id);
+        hits.push_back(inst.Entity.Bits());
         tEntries.push_back(te);
         return true;
     });
     ASSERT_EQ(hits.size(), 3u);
-    EXPECT_EQ(hits[0], a.id);
-    EXPECT_EQ(hits[1], b.id);
-    EXPECT_EQ(hits[2], c.id);
+    EXPECT_EQ(hits[0], a.Bits());
+    EXPECT_EQ(hits[1], b.Bits());
+    EXPECT_EQ(hits[2], c.Bits());
     EXPECT_LT(tEntries[0], tEntries[1]);
     EXPECT_LT(tEntries[1], tEntries[2]);
 }
@@ -925,12 +925,12 @@ TEST_F(SceneTlasFixture, RayDdaSkipsEmptySectorsBetweenPopulated)
     ray.direction = {1.0f, 0.0f, 0.0f};
     std::vector<uint32> hits;
     tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
-        hits.push_back(inst.Entity.id);
+        hits.push_back(inst.Entity.Bits());
         return true;
     });
     ASSERT_EQ(hits.size(), 2u);
-    EXPECT_EQ(hits[0], a.id);
-    EXPECT_EQ(hits[1], b.id);
+    EXPECT_EQ(hits[0], a.Bits());
+    EXPECT_EQ(hits[1], b.Bits());
 }
 
 TEST_F(SceneTlasFixture, RayDdaAxisAlignedZeroDirComponent)
@@ -1002,9 +1002,9 @@ TEST_F(SceneTlasFixture, SphereAabbPreCullSkipsNonOverlappingSectors)
 
     std::vector<uint32> hits;
     tlas.TraverseSphere({0.0f, 0.0f, 0.0f}, 30.0f, {},
-        [&](const TlasInstance& inst) { hits.push_back(inst.Entity.id); });
+        [&](const TlasInstance& inst) { hits.push_back(inst.Entity.Bits()); });
     ASSERT_EQ(hits.size(), 1u);
-    EXPECT_EQ(hits[0], near.id);
+    EXPECT_EQ(hits[0], near.Bits());
 }
 
 TEST_F(SceneTlasFixture, BackCompatDefaultSectorSizeKeepsAllInPrimary)
@@ -1057,11 +1057,11 @@ TEST_F(SceneTlasFixture, RayDdaNegativeDirectionFindsEntityInNegativeSector)
     uint32 hitId = 0;
     tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
         ++hits;
-        hitId = inst.Entity.id;
+        hitId = inst.Entity.Bits();
         return false;
     });
     EXPECT_EQ(hits, 1);
-    EXPECT_EQ(hitId, e.id);
+    EXPECT_EQ(hitId, e.Bits());
 }
 
 // Audit follow-up: hysteresis × replication on a boundary-spanning entity.
@@ -1123,7 +1123,7 @@ TEST_F(SceneTlasFixture, HysteresisXReplicationOnBoundarySpanningEntity)
         ray.direction = { 0.0f,  1.0f, 0.0f};
         bool hit = false;
         tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
-            if (inst.Entity.id == e.id) hit = true;
+            if (inst.Entity.Bits() == e.Bits()) hit = true;
             return false;
         });
         return hit;
@@ -1250,11 +1250,11 @@ TEST_F(MeshPickingIntegrationFixture, DropPlacementHitsFlatGround)
     tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32 te, float32) {
         hit   = true;
         hitT  = te;
-        hitId = inst.Entity.id;
+        hitId = inst.Entity.Bits();
         return false;  // first hit wins for drop placement
     });
     EXPECT_TRUE(hit);
-    EXPECT_EQ(hitId, ground.id);
+    EXPECT_EQ(hitId, ground.Bits());
     // Origin y=50, hit at top of slab (y=0.05). Ray dir.y=-1, so tEnter ≈ 49.95.
     EXPECT_NEAR(hitT, 49.95f, 0.01f);
 }
@@ -1289,7 +1289,7 @@ TEST_F(MeshPickingIntegrationFixture, MarqueeFrustumSelectsExpectedSubset)
 
     std::vector<uint32> ids;
     tlas.TraverseFrustum(planes, {}, [&](const TlasInstance& inst) {
-        ids.push_back(inst.Entity.id);
+        ids.push_back(inst.Entity.Bits());
     });
     std::sort(ids.begin(), ids.end());
 
@@ -1319,7 +1319,7 @@ TEST_F(MeshPickingIntegrationFixture, PickerFollowsEntityAcrossSectorMigrations)
         ray.direction = { 0.0f,  1.0f, 0.0f};
         bool hit = false;
         tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
-            if (inst.Entity.id == e.id) hit = true;
+            if (inst.Entity.Bits() == e.Bits()) hit = true;
             return false;
         });
         return hit;
@@ -1358,16 +1358,16 @@ TEST_F(MeshPickingIntegrationFixture, PerWorldTlasIsolation)
 
     std::vector<uint32> idsA, idsB;
     tlasA.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
-        idsA.push_back(inst.Entity.id); return true;
+        idsA.push_back(inst.Entity.Bits()); return true;
     });
     tlasB.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
-        idsB.push_back(inst.Entity.id); return true;
+        idsB.push_back(inst.Entity.Bits()); return true;
     });
 
     ASSERT_EQ(idsA.size(), 1u);
     ASSERT_EQ(idsB.size(), 1u);
-    EXPECT_EQ(idsA[0], eA.id);
-    EXPECT_EQ(idsB[0], eB.id);
+    EXPECT_EQ(idsA[0], eA.Bits());
+    EXPECT_EQ(idsB[0], eB.Bits());
 }
 
 // A World constructed at a destroyed World's address gets its own empty TLAS:
@@ -1406,7 +1406,7 @@ TEST_F(MeshPickingIntegrationFixture, BoundlessEntityPickableViaDefaultBox)
     ray.direction = {0.0f,   1.0f, 0.0f};
     bool hit = false;
     tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
-        hit = (inst.Entity.id == e.id);
+        hit = (inst.Entity.Bits() == e.Bits());
         return false;
     });
     EXPECT_TRUE(hit);
@@ -1486,7 +1486,7 @@ TEST_F(MeshPickingIntegrationFixture, ContinuousMotionTracksWithoutLosingEntity)
         ray.direction = {0.0f, 1.0f, 0.0f};
         bool hit = false;
         tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
-            if (inst.Entity.id == e.id) hit = true;
+            if (inst.Entity.Bits() == e.Bits()) hit = true;
             return false;
         });
         ASSERT_TRUE(hit) << "lost entity at frame " << frame << " x=" << x;
@@ -1522,12 +1522,12 @@ TEST_F(MeshPickingIntegrationFixture, LayerMaskFiltersAcrossSectors)
 
     std::vector<uint32> ids;
     tlas.TraverseRay(ray, opts, [&](const TlasInstance& inst, float32, float32) {
-        ids.push_back(inst.Entity.id);
+        ids.push_back(inst.Entity.Bits());
         return true;
     });
     ASSERT_EQ(ids.size(), 2u);
-    EXPECT_EQ(ids[0], a.id);
-    EXPECT_EQ(ids[1], c.id);
+    EXPECT_EQ(ids[0], a.Bits());
+    EXPECT_EQ(ids[1], c.Bits());
 }
 
 // 10. Despawn while picking: entity removed, picker no longer finds it.
@@ -1629,7 +1629,7 @@ int SphereHitCount(const SceneTlas& tlas, const Mathematics::Vector3& center,
 {
     int hits = 0;
     tlas.TraverseSphere(center, radius, {}, [&](const TlasInstance& inst) {
-        if (inst.Entity.id == e.id) ++hits;
+        if (inst.Entity.Bits() == e.Bits()) ++hits;
     });
     return hits;
 }
@@ -1695,7 +1695,7 @@ void WaitUntilNoWorkInFlight(const SceneTlas& tlas)
 std::vector<uint32> EntitiesNear(const SceneTlas& tlas, const Mathematics::Vector3& center, float32 radius)
 {
     std::vector<uint32> ids;
-    tlas.TraverseSphere(center, radius, {}, [&ids](const TlasInstance& inst) { ids.push_back(inst.Entity.id); });
+    tlas.TraverseSphere(center, radius, {}, [&ids](const TlasInstance& inst) { ids.push_back(inst.Entity.Bits()); });
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
     return ids;
@@ -2073,7 +2073,7 @@ TEST_F(SceneTlasRequestFixture, OnDemandAnswersMatchAReferenceReconciledEveryFra
             const Mathematics::Vector3 at =
                 world.GetComponent<Components::WorldTransform>(e)->GetPosition() - Mathematics::WorldPosition{};
             ASSERT_EQ(SphereHitCount(onDemand, at, 0.25f, e) > 0, SphereHitCount(reference, at, 0.25f, e) > 0)
-                << "frame " << frame << " entity " << e.id << " at its current position";
+                << "frame " << frame << " entity " << e.Bits() << " at its current position";
         }
         for (float32 x = 0.0f; x <= 300.0f; x += 25.0f)
             for (float32 z = 0.0f; z <= 300.0f; z += 25.0f)
@@ -2191,7 +2191,7 @@ std::vector<ECS::EntityHandle> FeedSnapshot(ECS::World& world)
 bool SnapshotContains(const std::vector<ECS::EntityHandle>& entries, ECS::EntityHandle e)
 {
     return std::any_of(entries.begin(), entries.end(),
-                       [&](ECS::EntityHandle h) { return h.id == e.id; });
+                       [&](ECS::EntityHandle h) { return h.Bits() == e.Bits(); });
 }
 
 }  // anon
@@ -2223,7 +2223,7 @@ TEST_F(SceneTlasFeedFixture, SyncEntitiesToleratesDupsAndDeadEntries)
     // Hand-built candidate list: dups, a dead handle, and a never-in-TLAS id.
     std::vector<ECS::EntityHandle> candidates{e, e, dead, e};
     ECS::EntityHandle bogus;
-    bogus.id = 0xFFFFF0u;
+    bogus.Bits() = 0xFFFFF0u;
     candidates.push_back(bogus);
 
     tlas.SyncEntities(world, candidates);
@@ -2247,9 +2247,9 @@ TEST_F(SceneTlasFeedFixture, SyncEntitiesDedupProcessesRecycledIndex)
 
     world.DestroyEntityImmediate(doomed);
     auto recycled = MakeRealEntity(world, {40.0f, 0.0f, 0.0f});
-    ASSERT_EQ(recycled.index, doomed.index)
+    ASSERT_EQ(recycled.Index, doomed.Index)
         << "freeIndices is LIFO; destroy+create should recycle the index";
-    ASSERT_NE(recycled.id, doomed.id);
+    ASSERT_NE(recycled.Bits(), doomed.Bits());
 
     // Reconcile so the recycled entity owns a leaf, then move both movers.
     tlas.SyncFromRecords(GatherRecords(world));

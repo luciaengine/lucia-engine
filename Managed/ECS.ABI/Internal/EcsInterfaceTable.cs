@@ -79,6 +79,9 @@ namespace GameEngine.ECS.Internal
         // removal (Scene::DespawnPrefab)
         public nint SpawnPrefab;
         public nint DespawnPrefab;
+
+        // v3.0: sizeof(GE_ECS_Entity), the engine's packed entity handle
+        public EntityId entityIdBytes;
     }
 
     /// <summary>
@@ -87,8 +90,8 @@ namespace GameEngine.ECS.Internal
     /// </summary>
     internal static class EcsInterfaceTable
     {
-        private const uint kAbiMajor = 2;
-        private const uint kAbiMinor = 5;
+        private const uint kAbiMajor = 3;
+        private const uint kAbiMinor = 0;
         private static readonly uint kAbi = (kAbiMajor << 16) | kAbiMinor;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -128,6 +131,10 @@ namespace GameEngine.ECS.Internal
                 throw new InvalidOperationException(
                     $"ECS ABI struct size mismatch (native={iface.sizeBytes}, managed={csSize}). " +
                     "Native engine is older than the managed ECS.ABI assembly.");
+            if (iface.entityIdBytes != sizeof(EntityId))
+                throw new InvalidOperationException(
+                    $"The engine uses {iface.entityIdBytes}-byte entity handles and the managed ECS.ABI assembly " +
+                    $"{sizeof(EntityId)}-byte handles. Build both with the same GE_ENTITY_HANDLE_64 setting.");
             return iface;
         }
     }

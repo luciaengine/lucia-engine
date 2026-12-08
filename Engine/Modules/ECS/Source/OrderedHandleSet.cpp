@@ -68,7 +68,7 @@ void OrderedHandleSet::OrderUnique(std::vector<EntityHandle>& handles, std::size
         {
             const std::size_t index = word * 64u + static_cast<std::size_t>(std::countr_zero(bits));
             bits &= bits - 1ull;
-            const EntityHandle handle{m_SeenId[index]};
+            const EntityHandle handle = EntityHandle::FromBits(m_SeenId[index]);
             while (extra < m_Extra.size() && IndexThenId(m_Extra[extra], handle))
                 handles.push_back(m_Extra[extra++]);
             handles.push_back(handle);

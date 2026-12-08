@@ -221,7 +221,7 @@ struct BakeSession
 Snapshot SnapshotMesh(ECS::World& world, uint32_t id, bool receiver, AssetManager& assets, bool inspectOnly=false)
 {
     Snapshot result;
-    result.Entity = ECS::EntityHandle(id); result.Receiver = receiver;
+    result.Entity = ECS::EntityHandle::FromBits(id); result.Receiver = receiver;
     if (!world.IsValid(result.Entity)) throw std::runtime_error("Invalid mesh entity " + std::to_string(id));
     const auto* name=world.GetComponent<Components::Name>(result.Entity);
     result.Name=name && name->value[0]?name->value:"Unnamed mesh";
@@ -345,7 +345,7 @@ json RunBake(const std::shared_ptr<BakeJob>& job, ShadowLightmapBakeOptions opti
             std::string error;
             if (!BakeShadowLightmap(mesh.BakeMesh,occluders,options,result,error)) throw std::runtime_error(mesh.Name+": "+error);
             if (job->Cancel) throw std::runtime_error("Lightmap bake cancelled.");
-            const auto name = std::to_string(mesh.Entity.id);
+            const auto name = std::to_string(mesh.Entity.Bits());
             const auto shadow = job->Root/(name+"_shadow.png");
             const auto indirect = job->Root/(name+"_indirect.hdr");
             const auto material = job->Root/(name+".material");
@@ -383,7 +383,7 @@ json RunBake(const std::shared_ptr<BakeJob>& job, ShadowLightmapBakeOptions opti
             if (!out) throw std::runtime_error("Could not write baked material.");
             fs::rename(material.string()+".tmp",material);
             totalGpuRays+=result.GpuTracedRays; totalRays+=result.TracedRays;
-            rows.push_back({{"entityId",mesh.Entity.id},{"material",material.string()},{"shadow",shadow.string()},
+            rows.push_back({{"entityId",mesh.Entity.Bits()},{"material",material.string()},{"shadow",shadow.string()},
                 {"indirect",result.IndirectRGB.empty()?"":indirect.string()},{"coveredTexels",result.CoveredTexels},{"tracedRays",result.TracedRays},{"gpuTracedRays",result.GpuTracedRays}});
             ++job->Completed;
             job->Progress=float(job->Completed.load())/job->ReceiverCount;
@@ -416,7 +416,7 @@ std::vector<uint32_t> CollectSceneLightmapReceivers(std::vector<std::string>& sk
     auto& assets=EngineCore::GetInstance().GetAssetManager();
     world->Query<ECS::Read<Components::MeshRenderer>>().Each([&](ECS::EntityHandle entity,const Components::MeshRenderer& mesh) {
         if (!world->HasComponent<ECS::ComponentDisabled<Components::MeshRenderer>>(entity) && CastsShadows(mesh) && !world->GetComponent<ECS::Disabled>(entity))
-            candidates.push_back(entity.id);
+            candidates.push_back(entity.Bits());
     });
     std::sort(candidates.begin(),candidates.end());
     for (const auto id:candidates)
@@ -428,7 +428,7 @@ std::vector<uint32_t> CollectSceneLightmapReceivers(std::vector<std::string>& sk
         }
         catch (const std::exception& e)
         {
-            const auto* name=world->GetComponent<Components::Name>(ECS::EntityHandle(id));
+            const auto* name=world->GetComponent<Components::Name>(ECS::EntityHandle::FromBits(id));
             skipped.push_back(std::string(name && name->value[0]?name->value:"Unnamed mesh")+": "+e.what());
         }
     }
@@ -477,7 +477,7 @@ json LightmapBakeService::Start(const json& p)
             }
             catch (const std::exception& e)
             {
-                const auto* name=world->GetComponent<Components::Name>(ECS::EntityHandle(id));
+                const auto* name=world->GetComponent<Components::Name>(ECS::EntityHandle::FromBits(id));
                 throw std::runtime_error(std::string(name && name->value[0]?name->value:"Selected mesh")+": "+e.what());
             }
         }
@@ -512,12 +512,12 @@ json LightmapBakeService::Start(const json& p)
                 return image->Sample(uv)*strength;
             };
         }
-        const ECS::EntityHandle sun(p.at("lightEntity").get<uint32_t>());
+        const ECS::EntityHandle sun = ECS::EntityHandle::FromBits(p.at("lightEntity").get<uint32_t>());
         if (!world->IsValid(sun)) return {{"error","Invalid directional light entity."}};
         if (auto* services=EngineCore::GetInstance().GetRenderServices())
         {
             const auto* primary=SelectPrimaryDirectional(services->GetWorldLights(world->GetWorldId()));
-            if (!primary || primary->SortId!=sun.id)
+            if (!primary || primary->SortId!=sun.Bits())
                 return {{"error","Choose the scene's primary directional light for the shadowmap."}};
         }
         auto* light = world->GetComponent<Components::Light>(sun);
@@ -635,7 +635,7 @@ json LightmapBakeService::Poll()
     {
         for (auto& row : job->Result["receivers"])
         {
-            ECS::EntityHandle entity(row["entityId"].get<uint32_t>());
+            ECS::EntityHandle entity = ECS::EntityHandle::FromBits(row["entityId"].get<uint32_t>());
             auto mr=*world->GetComponent<Components::MeshRenderer>(entity);
             const auto guid=assets.GetRegistry().GetAssetGUID(row["material"].get<std::string>());
             mr.materialAssetGuid.Set(guid);
