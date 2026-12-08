@@ -3048,10 +3048,19 @@ Mathematics::Vector3F64 NdcOf(const float matrix[16], const Mathematics::Vector3
                     matrix[3 * 4 + row];
     return Mathematics::Vector3F64{clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3]};
 }
+
+// The point an NDC position unprojects to through a column-major fp32 inverse view-projection, in double.
+Mathematics::Vector3F64 PointFromNdc(const float inverse[16], const Mathematics::Vector3F64& ndc)
+{
+    double point[4];
+    for (int row = 0; row < 4; ++row)
+        point[row] = inverse[0 * 4 + row] * ndc.X + inverse[1 * 4 + row] * ndc.Y + inverse[2 * 4 + row] * ndc.Z +
+                     inverse[3 * 4 + row];
+    return Mathematics::Vector3F64{point[0] / point[3], point[1] / point[3], point[2] / point[3]};
+}
 } // namespace
 
-// In sector (0,0,0) the relative frame holds the bits of the camera's full-world matrices and eye, so a
-// reader of the relative fields draws the same pixels near the origin as a full-world reader did.
+// In sector (0,0,0) the relative fields hold the bits of the camera's full-world matrices and eye.
 TEST(RenderPipelineDeclareTests, ViewParamsRelativeFrameEqualsTheAbsoluteFrameInSectorZero)
 {
     auto* device = SharedHeadlessDevice();
@@ -3150,6 +3159,33 @@ TEST(RenderPipelineDeclareTests, ViewParamsPreviousViewProjectionFollowsASectorC
     EXPECT_NEAR(reprojected.X, drawn.X, 1e-5);
     EXPECT_NEAR(reprojected.Y, drawn.Y, 1e-5);
     EXPECT_NEAR(reprojected.Z, drawn.Z, 1e-5);
+}
+
+// The camera crosses a sector edge between two frames. The SSR reproject pass rebuilds a previous-frame
+// point through prevInvViewProj and projects it through ge_prevViewProjRel, so the rebuilt point is
+// relative to the current render origin.
+TEST(RenderPipelineDeclareTests, SssrPreviousInverseViewProjectionFollowsASectorChange)
+{
+    const double size = Mathematics::kWorldSectorSize;
+    const double edge = 97.0 * size - 0.5 * size;
+    const CameraData previous = RelativeFrameTestCamera(Mathematics::WorldPosition{edge - 0.1, 2.0, 97.0 * size});
+    const CameraData current = RelativeFrameTestCamera(Mathematics::WorldPosition{edge + 0.1, 2.0, 97.0 * size});
+    ASSERT_EQ(previous.renderOriginSector[0], 96);
+    ASSERT_EQ(current.renderOriginSector[0], 97);
+
+    // A static point 12 m ahead of both eyes, where the previous frame drew it.
+    const Mathematics::WorldPosition point{edge + 4.0, 1.5, 97.0 * size + 12.0};
+    const Mathematics::Vector3F64 drawn = NdcOf(previous.viewProjRel.Data(), OffsetFromSector(point, 96, 0, 97));
+    ASSERT_LT(std::abs(drawn.X), 1.0) << "the previous frame drew the point on screen";
+    ASSERT_LT(std::abs(drawn.Y), 1.0) << "the previous frame drew the point on screen";
+
+    const Mathematics::Matrix4x4 inverse =
+        Nodes::ScreenSpaceReflectionsNode::PreviousInverseViewProjection(current, previous);
+    const Mathematics::Vector3F64 rebuilt = PointFromNdc(inverse.Data(), drawn);
+    const Mathematics::Vector3F64 delta = rebuilt - OffsetFromSector(point, 97, 0, 97);
+    const double error = std::max({std::abs(delta.X), std::abs(delta.Y), std::abs(delta.Z)});
+    RecordProperty("rebuiltPointErrorMeters", std::to_string(error));
+    EXPECT_LT(error, 1e-2) << "the rebuilt point is within 1 cm of the point relative to the current origin";
 }
 
 TEST(RenderPipelineDeclareTests, RealNodesShareOneDepthAndSuppressTheWorldClear)

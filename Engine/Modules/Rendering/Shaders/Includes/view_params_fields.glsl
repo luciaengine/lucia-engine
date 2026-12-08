@@ -18,10 +18,8 @@
 //                                 taaJitter, exposureParams, renderOrigin and pixelationBand)
 //                                 — canonical block + C++ mirror
 //
-// The block holds no full-world field. The view, its inverse, the eye and the previous view-projection
-// are relative to the origin of the render origin sector (RenderOrigin.h). In sector (0,0,0) they hold
-// the bits of their full-world partners. A pass that needs a world position adds GE_ViewOrigin()
-// (view_origin.glsl) to a relative one.
+// Every position field is relative to the render origin (RenderOrigin.h); in sector (0,0,0) it holds
+// the full-world bits. For a world position, add GE_ViewOrigin() (view_origin.glsl).
 //
 // Order and offsets are shared with every consumer: change them only together with
 // ViewParamsLayout.h and the packaged copies of the block.

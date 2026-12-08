@@ -155,14 +155,9 @@ void ViewParamsUploadNode::DeclareForView(ViewDeclare& d)
         d.View.id, d.Frame.FrameIndex(), currentSample, d.Frame.SubmittedFrameCount(),
         &previousValid);
     const Rendering::CameraData& prevCamera = (previousValid && previous) ? previous->Camera : *stored;
-    // The previous relative view-projection takes positions relative to the previous frame's
-    // origin: move it into this frame's sector, so a static point reprojects across an origin shift.
-    std::memcpy(ubo.ge_prevViewProjRel, prevCamera.viewProjRel.Data(), sizeof(ubo.ge_prevViewProjRel));
-    if (!std::equal(prevCamera.renderOriginSector, prevCamera.renderOriginSector + 3, stored->renderOriginSector))
-    {
-        RebaseTranslationColumnBySectorDelta(prevCamera.viewProjRel.Data(), prevCamera.renderOriginSector,
-                                             stored->renderOriginSector, ubo.ge_prevViewProjRel);
-    }
+    // In this frame's sector, so a static point reprojects across an origin shift.
+    const Matrix4x4 previousViewProjRel = PreviousViewProjectionInCurrentSector(*stored, prevCamera);
+    std::memcpy(ubo.ge_prevViewProjRel, previousViewProjRel.Data(), sizeof(ubo.ge_prevViewProjRel));
 
     // Sub-pixel NDC jitter, current (xy) and previous (zw) frame. A consumer
     // reprojecting through the UNJITTERED ge_prevViewProjRel adds zw to land on the

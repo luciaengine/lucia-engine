@@ -88,7 +88,7 @@ namespace
 
 // The packaged Forward+/post-FX shaders declare inline prefixes of the shared
 // per-view block (block `ViewParamsBlock`, instance `ViewParams`) — the full
-// block at binding 5 (clustered_light_cull), 256 B at binding 2
+// block at binding 5 (clustered_light_cull), 192 B at binding 2
 // (heat_distortion). Both derive from view_params_fields.glsl, so the rows below
 // diff the reflected interior offsets straight against the shared C++ mirror
 // Rendering::ViewParamsUBO (ViewParamsLayout.h, std140 offsets static_asserted).
