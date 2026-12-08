@@ -317,7 +317,7 @@ void AnimationGraphSystem::Update(ECS::World& world, float32 deltaTime)
         if (skStore.GetRuntimeGeneration(previous.RuntimeId) != previous.RuntimeGeneration)
             continue;
         if (auto* runtime = skStore.GetRuntime(previous.RuntimeId))
-            runtime->GraphPoseActive = false;
+            runtime->ExternalPoseActive = false;
     }
 
     world.Query<ECS::Write<Animator>>().Each([&](ECS::EntityHandle rootEntity, Animator& animator) {
@@ -413,7 +413,7 @@ void AnimationGraphSystem::Update(ECS::World& world, float32 deltaTime)
                 continue;
 
             Animation::EmitSkinMatricesFromAnimationPose(*skel, m_Pose, runtime->CompactSkinMatrices, m_Workspace);
-            runtime->GraphPoseActive = true;
+            runtime->ExternalPoseActive = true;
             m_FramePaletteInputs.push_back(PaletteInputs{sref->runtimeId, sref->skeletonId, m_FramePoseCount,
                                                         skStore.GetRuntimeGeneration(sref->runtimeId)});
         }

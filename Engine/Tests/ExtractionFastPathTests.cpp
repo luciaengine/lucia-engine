@@ -916,7 +916,7 @@ TEST_F(ExtractionFastPathTest, MovingSkinnedCasterPreservesRigidShadowContent)
                                     0.0f, 1.0f, 0.0f, 0.0f,
                                     0.0f, 0.0f, 1.0f, 0.0f};
     runtime->AtlasPaletteOffsetBones = 64u;
-    runtime->GraphPoseActive = true;
+    runtime->ExternalPoseActive = true;
 
     ECS::Entity skinned = h.SpawnRenderable(0.0f, 0.0f, 0.0f);
     SkinnedMeshRenderer renderer{};
@@ -981,7 +981,7 @@ TEST_F(ExtractionFastPathTest, SubsetRefreshesSkinnedStateAndMorphEditsEscalate)
     ASSERT_NE(runtime, nullptr);
     runtime->CompactSkinMatrices.resize(12, 0.0f); // non-empty => palette offset consumed
     runtime->AtlasPaletteOffsetBones = 64u;
-    runtime->GraphPoseActive = true;
+    runtime->ExternalPoseActive = true;
 
     // Graph playback uses the palette without an AnimatorRef clip.
     ECS::Entity skinned = h.SpawnRenderable(0.0f, 0.0f, 0.0f);
@@ -1026,7 +1026,7 @@ TEST_F(ExtractionFastPathTest, SubsetRefreshesSkinnedStateAndMorphEditsEscalate)
               128u);
 
     // A stopped graph returns the instance to the bind pose.
-    runtime->GraphPoseActive = false;
+    runtime->ExternalPoseActive = false;
     h.StepFrame();
     EXPECT_EQ(h.Stats().FastFrame, 1u) << "graph pose changes must not escalate";
     EXPECT_EQ(h.rs.GetGPUScene()->GetInstances()[mgSkinned->instanceIndex].skinPaletteOffset,
