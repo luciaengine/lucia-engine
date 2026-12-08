@@ -1,0 +1,16 @@
+{
+  "rendering": {
+    "aaMode": "msaa",
+    "activeRenderPipeline": "RenderPipelines/ForwardPlus.rendergraph",
+    "drsMode": "off",
+    "drsTargetFps": 60.0,
+    "fxaaQuality": "quality",
+    "msaa": "4",
+    "taaRenderScale": 1.0
+  },
+  "schemaVersion": 1,
+  "build.gameName": "TinyNeDO Cloth",
+  "build.globalScenes": "Scenes/Cloth.scene",
+  "build.platform.Mac.buildConfig": "Release",
+  "build.platform.Mac.outputDir": "Build"
+}
