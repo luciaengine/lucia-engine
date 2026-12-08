@@ -12,8 +12,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float mip = 0.5 * log2(max(1.0, max(dot(dx, dx), dot(dy, dy))));
     vec4 canopy = textureLod(albedoMap, sIn.uv0, min(mip, 3.0));
     float alpha = canopy.a * Mat.uBaseColor.a;
-    // Use the same screen-space threshold for every pass at this pixel and pose.
-    o.opacity = GE_MaskCoverageTestOpacity(alpha, clamp(Props.alphaCutoff, 0.001, 1.0), smoothstep(0.5, 2.0, mip),
+    // Use the same screen-space threshold for every pass at this pixel and pose. An atlas that keeps
+    // its alpha coverage in each mip (TextureCook) takes the cutoff test at every level.
+    float coarseWeight = Mat.AlbedoCoverageKept != 0u ? 0.0 : smoothstep(0.5, 2.0, mip);
+    o.opacity = GE_MaskCoverageTestOpacity(alpha, clamp(Props.alphaCutoff, 0.001, 1.0), coarseWeight,
                                           GE_MaskCoverageScreenThreshold(gl_FragCoord.xy));
 #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
     o.normalWS = normalize(sIn.normalWS);

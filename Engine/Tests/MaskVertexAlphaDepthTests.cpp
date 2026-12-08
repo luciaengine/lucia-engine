@@ -22,6 +22,7 @@
 #include "../Source/Engine/Rendering/IndexedDepthDraw.h"
 #include "AssetCore/GUID.h"
 #include "Assets/ModelAsset.h"
+#include "Assets/TextureCook.h"
 #include "Core/Application.h"
 #include "Core/Engine.h"
 #include "ECSModules/Rendering/SkeletonStore.h"
@@ -191,7 +192,7 @@ struct FramePools
     explicit FramePools(IDevice* device) : Persistent(device), Transient(device), Ring(device, 2, 65536) {}
 };
 
-TextureDesc TargetDesc(TextureFormat format, uint32_t usage)
+TextureDesc TargetDesc(Rendering::TextureFormat format, uint32_t usage)
 {
     TextureDesc desc{};
     desc.width = kTargetSize;
@@ -266,6 +267,14 @@ enum class MaskProjection
     MipTailTexture
 };
 
+// The mips of the card's mask texture: the base average in every tail level, or the levels of a cook
+// that keeps the alpha coverage (TextureCookSettings::PreserveAlphaCoverage).
+enum class MaskTextureMips
+{
+    TailAverage,
+    CoverageKept
+};
+
 Mesh MakeTexturedCards(MaskProjection projection)
 {
     Mesh mesh{};
@@ -298,7 +307,7 @@ TextureHandle UploadMaskTexture(IDevice& device)
     // so a cutoff would reject the entire card once it samples those levels.
     constexpr uint32 levels = 6;
     constexpr uint32 size = 1u << (levels - 1u);
-    TextureDesc desc = TargetDesc(TextureFormat::RGBA8_UNORM,
+    TextureDesc desc = TargetDesc(Rendering::TextureFormat::RGBA8_UNORM,
         static_cast<uint32>(TextureUsage::ShaderResource | TextureUsage::TransferDst));
     desc.width = size;
     desc.height = size;
@@ -320,8 +329,42 @@ TextureHandle UploadMaskTexture(IDevice& device)
                     ? ((x % 8 < 4 && y % 8 < 4) ? 255u : 0u) : 64u;
         entries[level] = {bytes.data(), bytes.size(), side, side};
     }
-    UploadTextureMips(&device, texture, entries.data(), levels, TextureFormat::RGBA8_UNORM,
+    UploadTextureMips(&device, texture, entries.data(), levels, Rendering::TextureFormat::RGBA8_UNORM,
                       "MaskVertexAlpha.TextureCoverage");
+    return texture;
+}
+
+// A 64 x 64 scatter of opaque texels, about one in six, on alpha 0, with the mips of a cook that
+// keeps the alpha coverage at cutoff 0.5.
+TextureHandle UploadCoverageKeptMaskTexture(IDevice& device)
+{
+    constexpr uint32 size = 64;
+    TextureCookMipLevel base;
+    base.Width = size;
+    base.Height = size;
+    base.Bytes.assign(size_t{size} * size * 4u, 255u);
+    for (uint32 texel = 0; texel < size * size; ++texel)
+        base.Bytes[texel * 4u + 3u] = ((texel * 2654435761u) >> 24) % 6u == 0u ? 255u : 0u;
+    TextureCookSettings settings;
+    settings.PreserveAlphaCoverage = true;
+    settings.AlphaCoverageCutoff = 0.5f;
+    std::vector<TextureCookMipLevel> chain{std::move(base)};
+    if (!BuildTextureCookMipChain(chain, ComputeTextureCookMipCount(size, size, settings), false, false, settings))
+        return {};
+
+    TextureDesc desc = TargetDesc(Rendering::TextureFormat::RGBA8_UNORM,
+        static_cast<uint32>(TextureUsage::ShaderResource | TextureUsage::TransferDst));
+    desc.width = size;
+    desc.height = size;
+    desc.mipLevels = static_cast<uint32>(chain.size());
+    const auto texture = device.CreateTexture(desc);
+    if (!texture.IsValid())
+        return {};
+    std::vector<TextureMipUploadEntry> entries;
+    for (const TextureCookMipLevel& level : chain)
+        entries.push_back({level.Bytes.data(), level.Bytes.size(), level.Width, level.Height});
+    UploadTextureMips(&device, texture, entries.data(), desc.mipLevels, Rendering::TextureFormat::RGBA8_UNORM,
+                      "MaskVertexAlpha.CoverageKept");
     return texture;
 }
 
@@ -422,7 +465,7 @@ RenderGraph::RGTexture DeclareDepthComposition(RenderGraph::RGFrame& frame, Rend
 {
     const auto target = frame.ImportPersistentTexture(
         "MaskVertexAlpha.Composed",
-        TargetDesc(TextureFormat::D32_FLOAT,
+        TargetDesc(Rendering::TextureFormat::D32_FLOAT,
                    static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource |
                                          TextureUsage::TransferSrc)));
     auto camera = frame.AllocUpload<CameraData>();
@@ -547,7 +590,8 @@ RenderGraph::RGTexture DeclarePublisherCascade(RenderGraph::RGFrame& frame, Rend
 // cannot pass for a cut-out.
 void DrawTheCardOverTheFloor(IDevice* device, const MaterialDocument& cardDocument, float& cutOutDepth,
                              RestoreMode restore = RestoreMode::None,
-                             MaskProjection projection = MaskProjection::VertexAlpha)
+                             MaskProjection projection = MaskProjection::VertexAlpha,
+                             MaskTextureMips mips = MaskTextureMips::TailAverage)
 {
     const std::filesystem::path shaderDir = TestPaths::StagedRenderingShadersDir();
     ASSERT_TRUE(std::filesystem::exists(shaderDir)) << "staged shader tree not found: " << shaderDir.string();
@@ -658,7 +702,7 @@ void DrawTheCardOverTheFloor(IDevice* device, const MaterialDocument& cardDocume
     TextureHandle completedAlphaUpload{};
     if (pendingTexture)
     {
-        TextureDesc desc = TargetDesc(TextureFormat::RGBA8_UNORM,
+        TextureDesc desc = TargetDesc(Rendering::TextureFormat::RGBA8_UNORM,
             static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst));
         desc.width = 2;
         desc.height = 1;
@@ -666,7 +710,7 @@ void DrawTheCardOverTheFloor(IDevice* device, const MaterialDocument& cardDocume
         ASSERT_TRUE(completedAlphaUpload.IsValid());
         const std::array<uint8_t, 8> pixels{255, 255, 255, 0, 255, 255, 255, 255};
         const TextureMipUploadEntry mip{pixels.data(), pixels.size(), 2u, 1u};
-        UploadTextureMips(device, completedAlphaUpload, &mip, 1u, TextureFormat::RGBA8_UNORM,
+        UploadTextureMips(device, completedAlphaUpload, &mip, 1u, Rendering::TextureFormat::RGBA8_UNORM,
                           "MaskVertexAlpha.DelayedAlphaUpload");
         device->WaitForIdle();
         rs.Textures().BindAwaitedTexture(card, "albedoMap"_sid);
@@ -677,11 +721,13 @@ void DrawTheCardOverTheFloor(IDevice* device, const MaterialDocument& cardDocume
     TextureHandle maskTexture;
     if (measuresTextureCoverage)
     {
-        maskTexture = UploadMaskTexture(*device);
+        const bool coverageKept = mips == MaskTextureMips::CoverageKept;
+        maskTexture = coverageKept ? UploadCoverageKeptMaskTexture(*device) : UploadMaskTexture(*device);
         ASSERT_TRUE(maskTexture.IsValid());
         device->WaitForIdle();
         card->SetTexture("albedoMap"_sid, maskTexture);
         card->SetBindlessTextureIndex("albedoMap"_sid, rs.Textures().GetBindlessIndex(maskTexture));
+        card->SetAlbedoCoverageKept(coverageKept);
     }
 
     FramePools pools(device);
@@ -759,7 +805,7 @@ void DrawTheCardOverTheFloor(IDevice* device, const MaterialDocument& cardDocume
 
         const RenderGraph::RGTexture depth = frame.ImportPersistentTexture(
             "MaskVertexAlpha.Depth",
-            TargetDesc(TextureFormat::D32_FLOAT,
+            TargetDesc(Rendering::TextureFormat::D32_FLOAT,
                        static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource)));
 
         rs.ScheduleGpuSkinningAndRetarget(frame);
@@ -1211,7 +1257,7 @@ TEST(IndexedDepthReuse, CanUseTheSameUnresolvedMultisampledDepthAttachment)
     RG::RGResourceDesc desc;
     desc.Kind = RG::RGResourceKind::Texture;
     desc.Name = "MultisampledCameraDepth";
-    desc.Format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+    desc.Format = static_cast<uint32_t>(Rendering::TextureFormat::D32_FLOAT);
     desc.SampleCount = 4;
     const auto depth = graph.CreateResource(desc);
     const auto prepass = graph.AddPass({"CameraPrepass"});
@@ -1243,7 +1289,7 @@ TEST(IndexedDepthReuse, AnInterveningDepthWriterInvalidatesThePrepass)
         RG::RGResourceDesc desc;
         desc.Kind = RG::RGResourceKind::Texture;
         desc.Name = "CameraDepth";
-        desc.Format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+        desc.Format = static_cast<uint32_t>(Rendering::TextureFormat::D32_FLOAT);
         const auto depth = graph.CreateResource(desc);
         const auto prepass = graph.AddPass({"CameraPrepass"});
         const auto inBetween = graph.AddPass({"InterveningPass"});
@@ -1288,7 +1334,7 @@ TEST(IndexedDepthReuse, BothDepthContinuationsMustBeDeclaredInOrder)
     RG::RGResourceDesc desc;
     desc.Kind = RG::RGResourceKind::Texture;
     desc.Name = "CameraDepth";
-    desc.Format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+    desc.Format = static_cast<uint32_t>(Rendering::TextureFormat::D32_FLOAT);
     const auto depth = graph.CreateResource(desc);
     const auto prefix = graph.AddPass({"CameraPrepass"});
     const auto owner = graph.AddPass({"Owner"});
@@ -1384,6 +1430,30 @@ TEST(MaskVertexAlphaDepth, ComposedMaskedCardsKeepNearCoverageInTheMipTail)
                         "cards vanish in the mip tail (issue #912); mip-tail coverage "
                      << farCoverage;
     EXPECT_NEAR(farCoverage, nearCoverage, 0.09f);
+}
+
+// Mips that keep the alpha coverage take the cutoff test in the mip tail. The far-mask term would
+// count their scaled alpha as coverage a second time.
+TEST(MaskVertexAlphaDepth, CoverageKeptMipsKeepNearCoverageInTheMipTail)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No graphics device available";
+    auto document = StandardDocument("CoverageKeptMask", MaterialAlphaMode::Mask);
+    document.textures["albedoMap"] = {};
+    float nearCoverage = 0.0f;
+    float farCoverage = 0.0f;
+    ASSERT_NO_FATAL_FAILURE(DrawTheCardOverTheFloor(device.get(), document, nearCoverage, RestoreMode::None,
+                                                   MaskProjection::NearTexture, MaskTextureMips::CoverageKept));
+    ASSERT_NO_FATAL_FAILURE(DrawTheCardOverTheFloor(device.get(), document, farCoverage, RestoreMode::None,
+                                                   MaskProjection::MipTailTexture, MaskTextureMips::CoverageKept));
+    device->Shutdown();
+    RecordProperty("NearCoverage", std::to_string(nearCoverage));
+    RecordProperty("MipTailCoverage", std::to_string(farCoverage));
+    ASSERT_GT(nearCoverage, 0.05f);
+    // Trilinear filtering between two kept levels moves the coverage by a few percent. The far-mask
+    // term on top of the kept levels doubles it.
+    EXPECT_NEAR(farCoverage, nearCoverage, 0.07f);
 }
 
 TEST(MaskVertexAlphaDepth, FailedRigidRestoreReplaysPreparedRigidGeometry)

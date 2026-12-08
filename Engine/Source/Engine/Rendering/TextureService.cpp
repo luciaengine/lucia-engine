@@ -1810,6 +1810,9 @@ struct TextureService::PreparedTextureUpload
     // The asset's color space with the per-asset override applied. Carried here rather than
     // written back to the asset, which may be the AssetManager's shared instance.
     TextureColorSpace ColorSpace = TextureColorSpace::Unknown;
+    // The cook settings keep the alpha coverage in each mip: the cooked container and the raw
+    // levels use the same settings.
+    bool AlphaCoverageKept = false;
     uint32_t Width = 0;
     uint32_t Height = 0;
     double LoadMs = 0.0;
@@ -2183,7 +2186,10 @@ void TextureService::FinishMaterialMipStep()
             failure = kNoCommandListRefusal;
         }
         if (replacement.Texture.IsValid())
+        {
+            replacement.AlphaCoverageKept = candidate.Resident.AlphaCoverageKept;
             index = GetBindlessIndex(replacement.Texture);
+        }
         if (replacement.Texture.IsValid() && m_IndexingMode != MaterialIndexingMode::Classic && index == 0u)
         {
             RetireCacheEntry(replacement);
@@ -2333,6 +2339,7 @@ std::shared_ptr<const TextureService::PreparedTextureUpload> TextureService::Pre
     TextureCookSettings cookSettings;
     if (haveMeta && !ResolveTextureCookSettings(meta.Path, cookSettings, prepared->Failure))
         return prepared; // Failed
+    prepared->AlphaCoverageKept = cookSettings.PreserveAlphaCoverage;
 
     const auto tLoad = Clock::now();
     SharedPtr<TextureAsset> texAsset = std::move(resident);
@@ -2467,9 +2474,10 @@ TextureGPUCache::Entry TextureService::SubmitPreparedUpload(const GUID& textureG
     const auto tUpload = Clock::now();
     std::vector<Rendering::StagedTextureUpload> batch;
     const char* refusal = kDeviceRefusal;
-    const TextureGPUCache::Entry uploaded = StagePreparedUpload(prepared, batch, refusal);
+    TextureGPUCache::Entry uploaded = StagePreparedUpload(prepared, batch, refusal);
     if (!uploaded.Texture.IsValid())
         return PublishFailedUpload(textureGuid, prepared.Path, refusal);
+    uploaded.AlphaCoverageKept = prepared.AlphaCoverageKept;
     if (!SubmitOrDiscardStagedUploads(*m_Device, batch))
         return PublishFailedUpload(textureGuid, prepared.Path, kNoCommandListRefusal);
     LogUploadTiming(prepared, "upload", std::chrono::duration<double, std::milli>(Clock::now() - tUpload).count());
@@ -2996,6 +3004,7 @@ void TextureService::FlushPendingUploads()
             PublishFailedUpload(upload.TextureGuid, prepared->Path, refusal);
             continue;
         }
+        uploaded.AlphaCoverageKept = prepared->AlphaCoverageKept;
         if (streamSource)
             stagedStreamBytes += streamSource->SuffixBytes()[streamFirstMip];
         staged.push_back({upload.TextureGuid, uploaded, std::move(prepared),
@@ -3972,6 +3981,10 @@ void TextureService::ApplyMaterialSlotBinding(Material* mat, StringId slotName,
         const uint32_t varianceIndex = companion.IsValid() ? GetBindlessIndex(companion) : 0u;
         mat->SetNormalVarianceIndex(varianceIndex != 0u ? varianceIndex : m_DefaultBlackBindlessIndex);
     }
+    // The far-mask tests of the surfaces read the albedo alpha. They skip their coverage term when
+    // the cook already keeps the coverage in each mip.
+    if (mat->IsAlbedoSlot(slotName))
+        mat->SetAlbedoCoverageKept(entry.AlphaCoverageKept);
     // Classic mode reads the slot's TextureHandle when it builds the material's
     // bind group, so the cached set is now stale. Bindless mode needs nothing:
     // the index it just took is live in the global set.

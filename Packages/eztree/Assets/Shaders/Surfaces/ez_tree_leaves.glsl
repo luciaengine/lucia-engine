@@ -49,12 +49,14 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // coverage test compares the alpha with the leaf's seed (UV1.x). The alpha of that test keeps at
     // least 32 texels across, so a passing leaf keeps a leaf shape. The color keeps the sampler's
     // own level, because a finer color level makes far leaves grainy. Depth-only variants read no
-    // color, so they make one sample.
+    // color, so they make one sample. An albedo map that keeps its alpha coverage in each mip
+    // (TextureCook) needs neither: the cutoff test at the sampler's own level keeps the coverage.
     vec2 uvDx = dFdx(uvAlbedo);
     vec2 uvDy = dFdy(uvAlbedo);
+    bool coverageKept = Mat.AlbedoCoverageKept != 0u;
     float footprint = GE_MaskCoverageMajorFootprint(uvDx, uvDy, GE_MATERIAL_MIP_BIAS);
-    float tailWeight = GE_MaskCoverageTailWeight(footprint);
-    bool boundShape = footprint > kFoliageShapeFootprint;
+    float tailWeight = coverageKept ? 0.0 : GE_MaskCoverageTailWeight(footprint);
+    bool boundShape = !coverageKept && footprint > kFoliageShapeFootprint;
     float shapeGradient = kFoliageShapeFootprint * exp2(-GE_MATERIAL_MIP_BIAS);
     vec2 shapeDx = boundShape ? vec2(shapeGradient, 0.0) : uvDx;
     vec2 shapeDy = boundShape ? vec2(0.0, shapeGradient) : uvDy;

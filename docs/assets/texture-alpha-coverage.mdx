@@ -67,16 +67,20 @@ cannot stand in for successful correction.
 
 ## Masked surfaces at long range
 
-A masked `standard_pbr` material also keeps its coverage at long range in the
-shader. Where the albedo map covers fewer than 32 pixels across the screen, the
-alpha test changes from the cutoff to a coverage test: the alpha is read from the
-mip level that is 32 texels across and compared with a threshold per triangle, so
-a far surface keeps the coverage of its texture alpha on average. The average is
-exact for a 0/1 mask; a soft or uniform texture alpha keeps its mean alpha at
-range, not its near coverage. The tint and vertex alpha still act as a cutoff: a
-surface they hide near stays hidden at range. Preserve Alpha Coverage corrects
-the levels a near surface reads, and the coverage test takes over in the last
-levels.
+When the albedo map keeps its coverage (correction on), a masked surface uses
+the cutoff test at every distance: the corrected levels already hold the near
+coverage, so the surface needs nothing more.
+
+A masked `standard_pbr` material whose albedo map has correction off keeps its
+coverage at long range in the shader. Where the albedo map covers fewer than 32
+pixels across the screen, the alpha test changes from the cutoff to a coverage
+test: the alpha is read from the mip level that is 32 texels across and compared
+with a threshold per triangle, so a far surface keeps the coverage of its texture
+alpha on average. The average is exact for a 0/1 mask; a soft or uniform texture
+alpha keeps its mean alpha at range, not its near coverage. The tint and vertex
+alpha still act as a cutoff: a surface they hide near stays hidden at range. The
+EZTree leaf and forest canopy surfaces use the same rule: their coverage tests
+run only for an albedo map with correction off.
 
 ## What correction guarantees
 
@@ -135,7 +139,9 @@ oracle, the Mask default rules, cache invalidation, and corrupt-source tests.
 workspace and exercises raw/cooked uploads, queued failure recovery, masked
 cards past the last level of the chain, and the Mask default: it binds a sparse
 leaf texture to a Mask material and to a Blend material and checks that only the
-Mask texture keeps its coverage at coarse mips. Cook-dependent cases require KTX.
+Mask texture keeps its coverage at coarse mips. `EngineWorldDrawTests` draws masked
+`standard_pbr` cards with corrected mips far away and checks that they keep their
+near coverage. Cook-dependent cases require KTX.
 GPU cases can skip on an unavailable Vulkan device or BC7 encoder. An acceptance
 run must check its actual skip count before claiming that coverage.
 

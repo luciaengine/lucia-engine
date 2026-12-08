@@ -149,6 +149,13 @@ float GE_StandardMaskFootprint(SurfaceInput sIn)
     return GE_AnisotropicMaskFootprint(uvDx, uvDy, GE_MATERIAL_MIP_BIAS);
 }
 
+// The weight of the far test. It is 0 when the albedo map keeps its alpha coverage in each mip
+// (TextureCook): the cutoff test then keeps the coverage.
+float GE_StandardMaskTail(SurfaceInput sIn)
+{
+    return Mat.AlbedoCoverageKept != 0u ? 0.0 : GE_MaskCoverageTailWeight(GE_StandardMaskFootprint(sIn));
+}
+
 // The alpha of `map` at `uv` through its tiling, read at the 32-texel bound. The bound is the same
 // along both axes, so the hex rotation does not change it.
 float GE_StandardMaskShapeAlpha(GE_MaterialTexture map, vec2 uv, vec4 st, vec4 st2)
@@ -212,7 +219,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #if defined(GE_MASK_COVERAGE_SEED) && defined(GE_DEPTH_ONLY_FRAGMENT) && \
     !defined(GE_PARALLAX_MARCH) && !defined(GE_STANDARD_UV1_CROSSFADE)
     // Depth passes need only coverage. In the mip tail the bounded sample already provides it.
-    float maskTail = GE_MaskCoverageTailWeight(GE_StandardMaskFootprint(sIn));
+    float maskTail = GE_StandardMaskTail(sIn);
     if (maskTail > 0.0)
     {
         float alpha = GE_StandardMaskShapeAlpha(albedoMap, sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
@@ -262,7 +269,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #endif
 #if defined(GE_MASK_COVERAGE_SEED) && !defined(GE_STANDARD_DEPTH_MASK_TESTED)
     // In the mip tail the far test keeps the coverage of the texture alpha on average (mask_coverage.glsl).
-    float maskTail = GE_MaskCoverageTailWeight(GE_StandardMaskFootprint(sIn));
+    float maskTail = GE_StandardMaskTail(sIn);
     if (maskTail > 0.0)
     {
         float maskAlpha = GE_StandardMaskShapeAlpha(albedoMap, sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);

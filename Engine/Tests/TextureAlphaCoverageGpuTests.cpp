@@ -418,8 +418,8 @@ class TextureCoverageGPU : public testing::Test
         return value;
     }
     // Binds `texture` to the albedo slot of a new material with `alphaMode` and `cutoff`, as the
-    // editor binds a material document.
-    void AssignAlbedo(const GUID& texture, MaterialAlphaMode alphaMode, float cutoff)
+    // editor binds a material document, and returns the material.
+    GUID AssignAlbedo(const GUID& texture, MaterialAlphaMode alphaMode, float cutoff)
     {
         MaterialDocument doc{};
         doc.schemaVersion = 3;
@@ -432,6 +432,7 @@ class TextureCoverageGPU : public testing::Test
         EXPECT_NE(m_Materials.Register(material, doc), nullptr);
         doc.textures["albedoMap"] = texture.ToString();
         m_Textures.UpdateMaterialTextures(material, doc);
+        return material;
     }
     // Pumps the asset manager and the upload drain until GetOrUpload's load of the texture has
     // an outcome (an upload, or a refusal cached as no texture), and returns it.
@@ -678,12 +679,21 @@ TEST_F(TextureCoverageGPU, AMaskMaterialsAlbedoTextureKeepsItsCoverageAtCoarseMi
     const auto [blendedPath, blendedGuid] = RegisteredSparseLeaves();
     ASSERT_FALSE(maskedGuid.IsNull());
     ASSERT_FALSE(blendedGuid.IsNull());
-    AssignAlbedo(maskedGuid, MaterialAlphaMode::Mask, kProbeCutoff);
-    AssignAlbedo(blendedGuid, MaterialAlphaMode::Blend, kProbeCutoff);
+    const GUID maskedMaterial = AssignAlbedo(maskedGuid, MaterialAlphaMode::Mask, kProbeCutoff);
+    const GUID blendedMaterial = AssignAlbedo(blendedGuid, MaterialAlphaMode::Blend, kProbeCutoff);
     const auto masked = WaitForUpload(maskedGuid);
     const auto blended = WaitForUpload(blendedGuid);
     ASSERT_TRUE(masked.IsValid());
     ASSERT_TRUE(blended.IsValid());
+    // The bind tells the surface that the mips keep the coverage, so its far-mask term stays off.
+    const auto* maskedBind = m_Materials.Find(maskedMaterial);
+    const auto* blendedBind = m_Materials.Find(blendedMaterial);
+    ASSERT_NE(maskedBind, nullptr);
+    ASSERT_NE(blendedBind, nullptr);
+    ASSERT_EQ(WaitForBoundTexture(*maskedBind, HashStringId("albedoMap")), masked);
+    ASSERT_EQ(WaitForBoundTexture(*blendedBind, HashStringId("albedoMap")), blended);
+    EXPECT_TRUE(maskedBind->IsAlbedoCoverageKept());
+    EXPECT_FALSE(blendedBind->IsAlbedoCoverageKept());
     EXPECT_EQ(Stored(maskedPath, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
     EXPECT_EQ(Stored(maskedPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(kProbeCutoff));
     EXPECT_EQ(Stored(blendedPath, kTextureAlphaCoverageMetaKey), "");
