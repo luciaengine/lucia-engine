@@ -28,8 +28,21 @@ void AllocateOnce()
 }
 
 /// Forks before the measurement so the pool's first-use costs (the counter's tagged queue, the
-/// workers' stubs) are outside the window.
+/// workers' stubs, the worker's producer on the task freelist) are outside the window.
 constexpr int kWarmupForks = 64;
+
+/// Runs one unit on the pool's only worker and waits for it. The forking thread spins until the
+/// unit ran before it calls Wait, because a waiting thread may run the unit itself and then the
+/// worker's first-use costs stay ahead.
+void ForkOntoTheWorker(JobSystem::WorkStealingThreadPool& pool)
+{
+    std::atomic<bool> ran{false};
+    JobSystem::JobCounter counter;
+    pool.Run([&ran] { ran.store(true, std::memory_order_release); }, counter);
+    while (!ran.load(std::memory_order_acquire))
+        std::this_thread::yield();
+    pool.Wait(counter);
+}
 } // namespace
 
 // Thread B allocates while thread A's ThisThread window is open: A's count moves only for A's
@@ -70,11 +83,7 @@ TEST(AllocationCountScopeTests, AnAllocationInAWorkerUnitIsCountedByTheProcessWi
 {
     JobSystem::WorkStealingThreadPool pool(1);
     for (int i = 0; i < kWarmupForks; ++i)
-    {
-        JobSystem::JobCounter counter;
-        pool.Run([] {}, counter);
-        pool.Wait(counter);
-    }
+        ForkOntoTheWorker(pool);
 
     const std::thread::id forkingThread = std::this_thread::get_id();
     std::atomic<bool> ran{false};
