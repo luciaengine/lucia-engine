@@ -143,14 +143,18 @@ export interface Abi {
      */
     ge_transforms_set(entities: Ptr, count: number, positions: Ptr, bases: Ptr): number;
     /**
-     * Registers a mesh from engine-space float32 arrays of `vertexCount` vertices: positions and
-     * normals (3 each, required), uvs (2), tangents (4, handedness in w) and linear RGBA colors
-     * (4), each optional (0). `indices` (uint32, optional) lists triangle corners in the engine's
-     * winding; without it the vertices are a triangle list in order. The data is copied. Returns
-     * the mesh handle, or 0 on failure.
+     * Registers a mesh from a 52-byte block of ten uint32 addresses and three uint32 counts:
+     * positions, normals, uvs, tangents, colors, joints, weights, morph positions, morph normals,
+     * indices, then vertexCount, indexCount and morphCount. Every array holds engine-space values
+     * for `vertexCount` vertices: positions and normals float32 x3 (required), uvs float32 x2,
+     * tangents float32 x4 (handedness in w), linear RGBA colors float32 x4, joints uint16 x4 and
+     * weights float32 x4 (both or neither). Morph positions hold `morphCount` targets (up to 64)
+     * of position offsets, float32 x3 per vertex, target by target; morph normals, optional, their
+     * normal offsets. `indices` (uint32, optional) lists triangle corners in the engine's winding;
+     * without it the vertices are a triangle list in order. An absent array is address 0. The
+     * data is copied. Returns the mesh handle, or 0 on failure.
      */
-    ge_mesh_create(positions: Ptr, normals: Ptr, uvs: Ptr, tangents: Ptr, colors: Ptr, vertexCount: number,
-        indices: Ptr, indexCount: number): number;
+    ge_mesh_create(block: Ptr): number;
     /** Releases a mesh; entities bound to it stop drawing. */
     ge_mesh_destroy(mesh: number): number;
     /** Registers a material from a 160-byte parameter block (kMaterialParamsBytes); its handle, or 0. */
@@ -169,6 +173,24 @@ export interface Abi {
     ge_material_set_texture(material: number, slot: number, texture: number, sampling: Ptr): number;
     /** Makes the entity draw `mesh` with `material`: a MeshRenderer and the mesh's LocalBounds. */
     ge_entity_set_renderer(entity: EntityId, mesh: number, material: number): number;
+    /** A skin of `jointCount` joints (1 to 65536) that the page poses; its handle, or 0. */
+    ge_skin_create(jointCount: number): number;
+    /** Ends a skin handle; entities bound to it keep its last pose until they lose it. */
+    ge_skin_destroy(skin: number): number;
+    /**
+     * Writes a skin's pose: `jointCount` (the skin's count) column-major float32 4x4 skin matrices
+     * in the mesh's own engine space, each the joint's world matrix times its inverse bind matrix,
+     * made relative to the mesh. Entities bound to the skin draw it from the next frame.
+     */
+    ge_skin_set_pose(skin: number, matrices: Ptr, jointCount: number): number;
+    /**
+     * Makes the skinned mesh of an entity follow `skin`; skin 0 returns it to its bind pose. The
+     * entity must draw a mesh with joints and weights whose joint indices are below the skin's
+     * joint count.
+     */
+    ge_entity_set_skin(entity: EntityId, skin: number): number;
+    /** Writes `count` (up to 64) float32 morph target weights of an entity's mesh; the rest are 0. */
+    ge_entity_set_morph_weights(entity: EntityId, weights: Ptr, count: number): number;
 
     /** Adds the component with its defaults. */
     ge_component_add(entity: EntityId, typeId: TypeId): number;

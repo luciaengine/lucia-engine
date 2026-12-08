@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>three.js skinning and morph targets on the engine</title>
+<script>window.coi = { coepCredentialless: () => false };</script>
+<script src="../../coi-serviceworker.js"></script>
+<!-- Where the library and three.js are served from; the package build sets the library's. -->
+<script type="importmap">{ "imports": {
+    "@openengine/web": "../../ts/dist/src/index.js",
+    "three": "../../ts/node_modules/three/build/three.module.js",
+    "three/addons/": "../../ts/node_modules/three/examples/jsm/"
+} }</script>
+<style>
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+canvas { display: block; }
+#credit { position: fixed; left: 8px; bottom: 8px; font: 12px sans-serif; color: #fff; text-shadow: 0 1px 2px #000; }
+#credit a { color: inherit; }
+</style>
+</head>
+<body>
+<p id="credit"><a href="https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox">Fox</a>: model © 2014 PixelMannen (CC0); rigging and animation © 2014 tomkranis, glTF conversion © 2017 @AsoboStudio and @scurest (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</p>
+<script type="module" src="main.js"></script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 // One three.js scene and camera written to the engine's world: an engine entity per draw of each
 // visible mesh (draw-lists.ts) and per light, the camera, the ambient light and the background.
+// A skinned or morphed mesh's draws follow its pose and weights (deformation.ts).
 // Each sync writes only what changed since the last one, and destroys the entities of objects
 // that left the scene or were hidden. Mesh transforms go to the engine in one call per sync.
 
@@ -10,11 +11,13 @@ import type { EntityImpl } from '../entity.js';
 import type { FieldInfo } from '../reflection.js';
 import type { SceneImpl } from '../scene.js';
 import { engineBasisLookingAlong, engineCameraTransformOf, engineTransformOf, kReferenceWhiteNits } from './convert.js';
+import { Deformation } from './deformation.js';
 import { BatchedDraws, InstancedDraws, MeshDraws, type DrawBinding, type DrawList } from './draw-lists.js';
 import { GeometryCache, GeometryFaces, GeometryLayout } from './geometry-cache.js';
 import { MaterialCache } from './material-cache.js';
 import { kThreeBackSide, type ThreeBatchedMesh, type ThreeBufferGeometry, type ThreeCamera, type ThreeColor,
-    type ThreeInstancedMesh, type ThreeLight, type ThreeMaterial, type ThreeObject3D, type ThreeScene } from './three-types.js';
+    type ThreeInstancedMesh, type ThreeLight, type ThreeMaterial, type ThreeObject3D, type ThreeScene,
+    type ThreeSkeleton } from './three-types.js';
 import { TransformBatch } from './transform-batch.js';
 
 /** The engine's ambient floor (Components/Rendering/AmbientLight.h); not one of the package's typed components. */
@@ -56,6 +59,8 @@ interface ObjectEntry {
     receiveShadow: boolean | null;
     /** A light's last written values, as a key. */
     lightKey: string;
+    /** The pose and morph weights of a skinned or morphed mesh; null for any other object. */
+    deformation: Deformation | null;
 }
 
 function sameMatrix(a: Float64Array, b: ArrayLike<number>): boolean {
@@ -102,6 +107,8 @@ export class SceneSync {
     private readonly m_Transforms = new TransformBatch();
     private readonly m_DrawMatrix = new Float64Array(16);
     private readonly m_DrawColor = [1, 1, 1];
+    /** The render at which each skeleton last computed its bone matrices (Deformation). */
+    private readonly m_SkeletonStamps = new WeakMap<ThreeSkeleton, number>();
 
     constructor(scene: SceneImpl) {
         this.m_Scene = scene;
@@ -121,6 +128,7 @@ export class SceneSync {
         for (const [object, entry] of this.m_Objects) {
             if (entry.stamp === stamp) continue;
             for (const part of entry.parts) part.entity.destroy();
+            entry.deformation?.release();
             this.m_Objects.delete(object);
         }
         this.m_Materials.releaseRetired();
@@ -131,7 +139,10 @@ export class SceneSync {
 
     /** Destroys every entity the bridge made. The engine stays. */
     clear(): void {
-        for (const entry of this.m_Objects.values()) for (const part of entry.parts) part.entity.destroy();
+        for (const entry of this.m_Objects.values()) {
+            for (const part of entry.parts) part.entity.destroy();
+            entry.deformation?.release();
+        }
         this.m_Objects.clear();
         this.m_Ambient?.destroy();
         this.m_Ambient = null;
@@ -158,7 +169,7 @@ export class SceneSync {
         if (!entry) {
             entry = {
                 stamp, matrix: new Float64Array(16).fill(Number.NaN), drawKey: null, parts: [], castShadow: null,
-                receiveShadow: null, lightKey: '',
+                receiveShadow: null, lightKey: '', deformation: null,
             };
             this.m_Objects.set(object, entry);
         }
@@ -197,6 +208,10 @@ export class SceneSync {
         const entry = this.entry(object, stamp);
         const draws = this.drawsOf(object);
         const created = this.bindDraws(entry, draws);
+        if (object.isSkinnedMesh || object.morphTargetInfluences) {
+            entry.deformation ??= new Deformation(this.m_Scene.bridge, this.m_SkeletonStamps);
+            entry.deformation.sync(object, entry.parts.map((part) => part.entity.id), created, stamp);
+        }
         const world = object.matrixWorld.elements;
         const moved = !sameMatrix(entry.matrix, world);
         if (created || moved || draws.key === null || draws.key !== entry.drawKey) {
