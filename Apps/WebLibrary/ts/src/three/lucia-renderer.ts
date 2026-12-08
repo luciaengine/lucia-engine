@@ -78,6 +78,7 @@ export class LuciaRenderer {
         }
         this.m_Sync.sync(scene, camera, {
             exposure: this.toneMappingExposure, shadows: this.shadowMap.enabled, clearColor: this.m_ClearColor,
+            height: this.domElement.clientHeight, pixelRatio: this.domElement.height / Math.max(1, this.domElement.clientHeight),
         });
         this.m_Engine.tick('LuciaRenderer.render');
         this.info.render.frame++;

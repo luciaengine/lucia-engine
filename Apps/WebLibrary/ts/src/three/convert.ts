@@ -51,6 +51,17 @@ export function multiplyMatrices(a: Matrix4Elements, b: ArrayLike<number>, bOffs
     return out;
 }
 
+/** The length of column `column` (0 to 2) of a column-major 4x4 matrix's 3x3 part. */
+export function columnLength(m: Matrix4Elements, column: number): number {
+    return Math.hypot(m[4 * column], m[4 * column + 1], m[4 * column + 2]);
+}
+
+/** Column `column` (0 to 2) of a column-major 4x4 matrix's 3x3 part at unit length. */
+export function unitColumn(m: Matrix4Elements, column: number): [number, number, number] {
+    const length = columnLength(m, column) || 1;
+    return [m[4 * column] / length, m[4 * column + 1] / length, m[4 * column + 2] / length];
+}
+
 /** Positions or normals, 3 per vertex: X changes sign. Writes into `out`. */
 export function mirrorVectors(source: ArrayLike<number>, out: Float32Array): Float32Array {
     for (let i = 0; i < out.length; i += 3) {

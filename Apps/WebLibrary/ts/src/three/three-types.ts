@@ -145,6 +145,12 @@ export interface ThreeMaterial {
     thicknessMap?: ThreeTexture | null;
     specularIntensityMap?: ThreeTexture | null;
     specularColorMap?: ThreeTexture | null;
+    /** PointsMaterial: the point size in pixels. */
+    size?: number;
+    /** PointsMaterial and SpriteMaterial: false keeps the size in pixels at every depth. */
+    sizeAttenuation?: boolean;
+    /** SpriteMaterial: the sprite's turn about the view direction, in radians. */
+    rotation?: number;
     addEventListener(type: 'dispose', listener: () => void): void;
     removeEventListener(type: 'dispose', listener: () => void): void;
 }
@@ -174,6 +180,11 @@ export interface ThreeObject3D {
     readonly isSpotLight?: boolean;
     readonly isAmbientLight?: boolean;
     readonly isHemisphereLight?: boolean;
+    readonly isLine?: boolean;
+    readonly isLineSegments?: boolean;
+    readonly isLineLoop?: boolean;
+    readonly isPoints?: boolean;
+    readonly isSprite?: boolean;
     geometry?: ThreeBufferGeometry;
     material?: ThreeMaterial | ThreeMaterial[];
     /** A mesh's morph target weights, one per morph target of its geometry. */
@@ -201,6 +212,12 @@ export interface ThreeCamera extends ThreeObject3D {
     top?: number;
     bottom?: number;
     zoom: number;
+}
+
+export interface ThreeSprite extends ThreeObject3D {
+    readonly isSprite: true;
+    /** The point of the sprite that sits at its position: 0 to 1 across, (0.5, 0.5) the middle. */
+    center: { x: number; y: number };
 }
 
 export interface ThreeInstancedMesh extends ThreeObject3D {

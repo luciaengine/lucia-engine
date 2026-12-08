@@ -392,12 +392,12 @@ test('page meshes and materials: the data and handles are checked first, then th
     const floats = core._malloc(4 * 9);
     new Float32Array(core.HEAPU8.buffer, floats, 9).set([0, 0, 0, 1, 0, 0, 0, 1, 0]);
 
-    const kMeshBlockBytes = 52;
+    const kMeshBlockBytes = 56;
     const mesh = core._malloc(kMeshBlockBytes);
     const meshBlock = (fields) => {
         const view = new DataView(core.HEAPU8.buffer, mesh, kMeshBlockBytes);
         const order = ['positions', 'normals', 'texCoords', 'tangents', 'colors', 'joints', 'weights', 'morphPositions',
-            'morphNormals', 'indices', 'vertexCount', 'indexCount', 'morphCount'];
+            'morphNormals', 'indices', 'vertexCount', 'indexCount', 'morphCount', 'topology'];
         order.forEach((name, i) => view.setUint32(i * 4, fields[name] ?? 0, true));
         return mesh;
     };
@@ -409,6 +409,10 @@ test('page meshes and materials: the data and handles are checked first, then th
     assert.match(lastError(), /^ge_mesh_create: positions and normals are required\./);
     assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, vertexCount: 2 })), 0);
     assert.match(lastError(), /^ge_mesh_create: a triangle list needs a multiple of 3 corners \(got 2\)\./);
+    assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, topology: 1 })), 0);
+    assert.match(lastError(), /^ge_mesh_create: a line list needs a multiple of 2 corners \(got 3\)\./);
+    assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, topology: 3 })), 0);
+    assert.match(lastError(), /^ge_mesh_create: topology 3 is not 0 \(triangles\), 1 \(lines\) or 2 \(points\)\./);
     const indices = core._malloc(4 * 3);
     new Uint32Array(core.HEAPU8.buffer, indices, 3).set([0, 1, 7]);
     assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, indices, indexCount: 3 })), 0);

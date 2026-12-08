@@ -105,6 +105,7 @@ Mesh BuildMesh(const PageMeshData& data)
 {
     Mesh mesh;
     mesh.Name = "PageMesh";
+    mesh.PrimitiveTopology = data.Topology;
     mesh.Vertices.resize(data.VertexCount);
     for (uint32_t i = 0; i < data.VertexCount; ++i)
     {
@@ -138,7 +139,7 @@ Mesh BuildMesh(const PageMeshData& data)
     for (uint32_t target = 0; target < data.MorphCount; ++target)
         mesh.MorphTargets.push_back(BuildMorphTarget(data, target));
     // A normal map reads the tangent frame, so a textured mesh without tangents gets generated ones.
-    if (data.TexCoords && !data.Tangents)
+    if (data.TexCoords && !data.Tangents && data.Topology == MeshPrimitiveTopology::Triangles)
         GenerateMeshTangents(mesh);
 
     std::fill_n(mesh.MinBounds, 3, std::numeric_limits<float>::max());
@@ -159,9 +160,25 @@ std::string RejectMeshData(const PageMeshData& data)
         return "positions and normals are required";
     if (data.VertexCount == 0)
         return "the mesh has no vertices";
-    const uint32_t triangleCorners = data.Indices ? data.IndexCount : data.VertexCount;
-    if (triangleCorners == 0 || triangleCorners % 3 != 0)
-        return std::format("a triangle list needs a multiple of 3 corners (got {})", triangleCorners);
+    const uint32_t corners = data.Indices ? data.IndexCount : data.VertexCount;
+    switch (data.Topology)
+    {
+    case MeshPrimitiveTopology::Triangles:
+        if (corners == 0 || corners % 3 != 0)
+            return std::format("a triangle list needs a multiple of 3 corners (got {})", corners);
+        break;
+    case MeshPrimitiveTopology::Lines:
+        if (corners == 0 || corners % 2 != 0)
+            return std::format("a line list needs a multiple of 2 corners (got {})", corners);
+        break;
+    case MeshPrimitiveTopology::Points:
+        if (corners == 0)
+            return "a point list needs a point";
+        break;
+    default:
+        return std::format("topology {} is not 0 (triangles), 1 (lines) or 2 (points)",
+                           static_cast<uint32_t>(data.Topology));
+    }
     const size_t vertexCount = data.VertexCount;
     if (!AllFinite(data.Positions, vertexCount * 3u))
         return "a position is not finite";
