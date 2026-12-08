@@ -244,6 +244,9 @@ UIElement* UIElement::GetTooltipAnchor() const
 
 UIElement::~UIElement()
 {
+    // RemoveChild parks an element that handler code runs on (RetireOrDestroy). Any other
+    // owner that frees one frees the callable and the frame the handler runs out of.
+    assert(!IsRunningHandlers() && "UIElement freed while one of its handlers runs; remove it with RemoveChild");
     // Expire every WeakRef before anything below runs a callback that might Get() one.
     m_WeakRefBlock.reset();
 
@@ -895,7 +898,9 @@ void UIElement::RemoveChildImpl(UIElement* child) {
         // Idempotent against the existing GC reap.
         UIElementDetachYogaChild(this, it->get());
         const bool removedSubtreeHadOverlay = it->get() && it->get()->m_HasOverlayInSubtree;
+        std::unique_ptr<UIElement> removedOwner = std::move(*it);
         m_Children.erase(it);
+        RetireOrDestroy(std::move(removedOwner));
         if (removedSubtreeHadOverlay)
             RefreshOverlaySubtreeBitAndPropagate();
         RestyleAfterChildListChange(removedIndex, /*inserted=*/false, removedType);
@@ -904,6 +909,59 @@ void UIElement::RemoveChildImpl(UIElement* child) {
         if (m_OwnerManager)
             UIManagerNotifyTreeStructureChanged(m_OwnerManager);
     }
+}
+
+namespace
+{
+// Subtrees that RemoveChild took off the tree while handler code ran on them. UI thread only.
+// Defined here so that every module reads one list.
+std::vector<std::unique_ptr<UIElement>>& RetiredSubtrees()
+{
+    static std::vector<std::unique_ptr<UIElement>> retired;
+    return retired;
+}
+} // namespace
+
+bool UIElement::SubtreeRunsHandlers(UIElement& root, bool markRetired)
+{
+    bool running = false;
+    std::vector<UIElement*> pending{&root};
+    while (!pending.empty())
+    {
+        UIElement* element = pending.back();
+        pending.pop_back();
+        if (markRetired)
+            element->m_InRetiredSubtree = true;
+        if (element->IsRunningHandlers())
+        {
+            if (!markRetired)
+                return true;
+            running = true;
+        }
+        for (const std::unique_ptr<UIElement>& child : element->m_Children)
+            pending.push_back(child.get());
+    }
+    return running;
+}
+
+void UIElement::RetireOrDestroy(std::unique_ptr<UIElement> removed)
+{
+    if (SubtreeRunsHandlers(*removed, /*markRetired=*/true))
+        RetiredSubtrees().push_back(std::move(removed));
+}
+
+void UIElement::ReleaseIdleRetiredSubtrees()
+{
+    // Move the idle subtrees out before any is freed: a destructor runs user code, and
+    // that code can retire another subtree or come back here.
+    std::vector<std::unique_ptr<UIElement>>& retired = RetiredSubtrees();
+    std::vector<std::unique_ptr<UIElement>> idle;
+    for (std::unique_ptr<UIElement>& root : retired)
+    {
+        if (!SubtreeRunsHandlers(*root, /*markRetired=*/false))
+            idle.push_back(std::move(root));
+    }
+    std::erase(retired, nullptr);
 }
 
 void UIElement::RestyleForStructuralChange()
