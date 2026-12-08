@@ -439,7 +439,7 @@ SkippedReliefVolume FindSkippedReliefVolume(ECS::World& world)
             if (volume.Shape != Components::TerrainVolumeShape::Global ||
                 noise.Mode != Components::TerrainNoiseMode::Generated)
                 return;
-            if (skipped.Entity.IsValid() && skipped.Entity.index < entity.index)
+            if (skipped.Entity.IsValid() && skipped.Entity.Index < entity.Index)
                 return;
             skipped = {entity, SkippedReliefReason(world, entity, noise)};
         });

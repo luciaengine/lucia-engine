@@ -202,13 +202,13 @@ TEST(RenderSorting, ContributorBetweenSameMaterialMeshesSplitsTheirIndirectRun)
     keys[0].Order = 0;
     keys[1].Order = 3;
     std::vector<ECS::EntityHandle> entities(2);
-    entities[0].Bits() = 1;
-    entities[1].Bits() = 4;
+    entities[0] = ECS::EntityHandle::FromBits(1);
+    entities[1] = ECS::EntityHandle::FromBits(4);
     std::vector<SortedTransparentCommand> contributors(2);
     contributors[0].Sorting.Order = 2; // tile
-    contributors[0].Entity.Bits() = 3;
+    contributors[0].Entity = ECS::EntityHandle::FromBits(3);
     contributors[1].Sorting.Order = 1; // sprite
-    contributors[1].Entity.Bits() = 2;
+    contributors[1].Entity = ECS::EntityHandle::FromBits(2);
     SortedTransparentRunPartition partition;
     std::vector<uint32> meshOrder;
     std::vector<TransparentCompositionSlot> slots;
@@ -232,11 +232,11 @@ TEST(RenderSorting, ContributorOnlyViewUsesDepthAndStableEntityTies)
 {
     std::vector<SortedTransparentCommand> contributors(3);
     contributors[0].Sorting.Depth = 2;
-    contributors[0].Entity.Bits() = 8;
+    contributors[0].Entity = ECS::EntityHandle::FromBits(8);
     contributors[1].Sorting.Depth = 10;
-    contributors[1].Entity.Bits() = 20;
+    contributors[1].Entity = ECS::EntityHandle::FromBits(20);
     contributors[2].Sorting.Depth = 2;
-    contributors[2].Entity.Bits() = 3;
+    contributors[2].Entity = ECS::EntityHandle::FromBits(3);
     SortedTransparentRunPartition partition;
     std::vector<uint32> meshOrder;
     std::vector<TransparentCompositionSlot> slots;
@@ -257,8 +257,8 @@ TEST(RenderSorting, DirectCompatibilityDrawsSplitDifferentIndexRanges)
     records[1].FirstIndex = 6;
     std::vector<RenderSortKey> keys(2);
     std::vector<ECS::EntityHandle> entities(2);
-    entities[0].Bits() = 1;
-    entities[1].Bits() = 2;
+    entities[0] = ECS::EntityHandle::FromBits(1);
+    entities[1] = ECS::EntityHandle::FromBits(2);
     SortedTransparentRunPartition partition;
     std::vector<uint32> meshOrder;
     std::vector<TransparentCompositionSlot> slots;

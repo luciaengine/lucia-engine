@@ -1901,9 +1901,9 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
                 fec.Label = std::string(FieldDisplayName(field));
                 const std::size_t offset = field.Offset;
                 EntityField* entityField = InspectorUI::AddEntityFieldRow(
-                    parent, fec.Label, ECS::EntityHandle(id), ctx.World,
+                    parent, fec.Label, ECS::EntityHandle::FromBits(id), ctx.World,
                     [fec, offset](ECS::EntityHandle h) {
-                        const std::uint32_t newId = h.id;
+                        const std::uint32_t newId = h.Bits();
                         CommitFieldPatch(fec, [offset, newId](Snapshot& b) {
                             if (offset + sizeof(newId) <= b.size())
                                 std::memcpy(b.data() + offset, &newId, sizeof(newId));

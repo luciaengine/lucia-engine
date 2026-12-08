@@ -16,20 +16,20 @@ namespace GameEngine::Editor
 namespace
 {
 using json = nlohmann::json;
-using ChildrenByParent = std::unordered_map<std::uint32_t, std::vector<ECS::EntityHandle>>;
+using ChildrenByParent = std::unordered_map<ECS::EntityId, std::vector<ECS::EntityHandle>>;
 
 json DescribeEntity(ECS::World& world, ECS::EntityHandle entity, const ChildrenByParent& childrenByParent)
 {
     const ECS::Entity handle(&world, entity);
     json node;
-    node["id"] = entity.id;
+    node["id"] = entity.Bits();
     const auto* name = world.GetComponent<Components::Name>(entity);
     node["name"] = name ? std::string(name->View()) : std::string();
     node["enabled"] = handle.IsEnabled();
     node["enabledInHierarchy"] = handle.IsEnabledInHierarchy();
 
     json children = json::array();
-    if (const auto it = childrenByParent.find(entity.id); it != childrenByParent.end())
+    if (const auto it = childrenByParent.find(entity.Bits()); it != childrenByParent.end())
     {
         for (const ECS::EntityHandle child : it->second)
             children.push_back(DescribeEntity(world, child, childrenByParent));
@@ -47,7 +47,7 @@ json DescribeSceneHierarchy(ECS::World& world)
     {
         const auto* parent = world.GetComponent<Components::Parent>(entity);
         if (parent && parent->Entity.IsValid() && world.IsValid(parent->Entity))
-            childrenByParent[parent->Entity.id].push_back(entity);
+            childrenByParent[parent->Entity.Bits()].push_back(entity);
         else
             roots.push_back(entity);
     }

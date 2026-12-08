@@ -775,14 +775,14 @@ HierarchyPanel::HierarchyPanel()
 	        if (!entity.IsValid())
 	            return;
 
-	        if (m_LockedEntityIds.count(handle.id) ||
+	        if (m_LockedEntityIds.count(handle.Bits()) ||
                 (m_VcsController && m_VcsController->IsSceneLocked()))
 	            row->AddClass("entity-locked");
 	        else
 	            row->RemoveClass("entity-locked");
 
 	        // Distinguish runtime-created entities during play mode.
-	        if (m_Context && m_Context->PlayMode && m_Context->PlayMode->IsRuntimeEntity(handle.id))
+	        if (m_Context && m_Context->PlayMode && m_Context->PlayMode->IsRuntimeEntity(handle.Bits()))
 	            row->AddClass("entity-runtime");
 	        else
 	            row->RemoveClass("entity-runtime");
@@ -1135,7 +1135,7 @@ HierarchyPanel::HierarchyPanel()
             if (!moved.IsValid() || !m_World->IsValid(moved))
                 continue;
 
-            if (destParent.IsValid() && destParent.id == moved.id)
+            if (destParent.IsValid() && destParent.Bits() == moved.Bits())
                 return {false, "Cannot parent under self"};
             if (destParent.IsValid() && Editor::IsDescendantOf(*m_World, destParent, moved))
                 return {false, "Cycle"};
@@ -1199,7 +1199,7 @@ HierarchyPanel::HierarchyPanel()
         ECS::EntityHandle handle = HierarchyDataProvider::Decode(id);
         if (!handle.IsValid() || !m_World->IsValid(handle)) return;
 
-        const std::uint32_t entityId = handle.id;
+        const std::uint32_t entityId = handle.Bits();
         if (m_LockedEntityIds.count(entityId))
             m_LockedEntityIds.erase(entityId);
         else
@@ -1223,7 +1223,7 @@ HierarchyPanel::HierarchyPanel()
         ECS::EntityHandle handle = HierarchyDataProvider::Decode(id);
         if (!handle.IsValid() || !m_World->IsValid(handle)) return false;
 
-        return m_LockedEntityIds.count(handle.id) != 0 ||
+        return m_LockedEntityIds.count(handle.Bits()) != 0 ||
                (m_VcsController && m_VcsController->IsSceneLocked()); });
 
     // Lock state set: applied during drag-to-lock
@@ -1235,7 +1235,7 @@ HierarchyPanel::HierarchyPanel()
         ECS::EntityHandle handle = HierarchyDataProvider::Decode(id);
         if (!handle.IsValid() || !m_World->IsValid(handle)) return;
 
-        const std::uint32_t entityId = handle.id;
+        const std::uint32_t entityId = handle.Bits();
         if (locked)
             m_LockedEntityIds.insert(entityId);
         else
@@ -2030,7 +2030,7 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
             // Remove created entities from their current position in the list.
             dstList.erase(std::remove_if(dstList.begin(), dstList.end(), [&](const ECS::EntityHandle& e) {
                 for (auto& c : createdEntities)
-                    if (c.id == e.id) return true;
+                    if (c.Bits() == e.Bits()) return true;
                 return false;
             }), dstList.end());
 
@@ -2043,7 +2043,7 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
                 {
                     for (std::size_t i = 0; i < dstList.size(); ++i)
                     {
-                        if (dstList[i].id == target.id)
+                        if (dstList[i].Bits() == target.Bits())
                         {
                             insertIndex = (req.hit.Location == UI::Interaction::DropLocation::AfterItem) ? (i + 1) : i;
                             break;
@@ -2116,7 +2116,7 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
     // Cycle guard (commit-time, too).
     for (auto& m : moved)
     {
-        if (destParent.IsValid() && destParent.id == m.id)
+        if (destParent.IsValid() && destParent.Bits() == m.Bits())
             return;
         if (destParent.IsValid() && Editor::IsDescendantOf(*m_World, destParent, m))
             return;
@@ -2133,11 +2133,11 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
     {
         std::vector<ECS::EntityHandle> siblings = Editor::ChildrenInHierarchyOrder(*m_World, destParent);
         std::erase_if(siblings, [&moved](const ECS::EntityHandle& e) {
-            return std::any_of(moved.begin(), moved.end(), [&e](const ECS::EntityHandle& m) { return m.id == e.id; });
+            return std::any_of(moved.begin(), moved.end(), [&e](const ECS::EntityHandle& m) { return m.Bits() == e.Bits(); });
         });
         for (std::size_t i = 0; i < siblings.size(); ++i)
         {
-            if (siblings[i].id == target.id)
+            if (siblings[i].Bits() == target.Bits())
             {
                 insertIndex = (req.hit.Location == UI::Interaction::DropLocation::AfterItem) ? (i + 1) : i;
                 break;
@@ -3502,7 +3502,7 @@ std::vector<ECS::EntityHandle> HierarchyPanel::ResolveRowActionTargets(
         const ECS::EntityHandle entity = HierarchyDataProvider::Decode(treeId);
         if (!entity.IsValid() || !m_World->IsValid(entity))
             continue;
-        if (seen.insert(entity.id).second)
+        if (seen.insert(entity.Bits()).second)
             roots.push_back(entity);
     }
     if (roots.empty())
@@ -4025,9 +4025,9 @@ std::optional<HierarchyPanel::PlayModeSelectionStash> HierarchyPanel::CaptureSel
         seenTags.insert(anchorTag);
     }
 
-    std::unordered_set<std::uint32_t> seenEntityIds;
+    std::unordered_set<ECS::EntityId> seenEntityIds;
     if (anchorHandle.IsValid())
-        seenEntityIds.insert(anchorHandle.id);
+        seenEntityIds.insert(anchorHandle.Bits());
 
     for (auto itemId : sel)
     {
@@ -4039,7 +4039,7 @@ std::optional<HierarchyPanel::PlayModeSelectionStash> HierarchyPanel::CaptureSel
         if (!h.IsValid() || !m_World->IsValid(h))
             continue;
 
-        if (seenEntityIds.insert(h.id).second)
+        if (seenEntityIds.insert(h.Bits()).second)
             stash.EntitiesOrdered.push_back(h);
 
         std::string tag = GetEntitySceneTagString(*m_World, h);
@@ -4076,7 +4076,7 @@ void HierarchyPanel::ApplySelectionFromPlayModeStash(const PlayModeSelectionStas
         ECS::EntityHandle h = FindEntityBySceneTag(*m_World, tag);
         if (!h.IsValid() || !m_World->IsValid(h))
             continue;
-        if (seen.insert(h.id).second)
+        if (seen.insert(h.Bits()).second)
             resolved.push_back(h);
     }
 
@@ -4086,7 +4086,7 @@ void HierarchyPanel::ApplySelectionFromPlayModeStash(const PlayModeSelectionStas
         {
             if (!h.IsValid() || !m_World->IsValid(h))
                 continue;
-            if (seen.insert(h.id).second)
+            if (seen.insert(h.Bits()).second)
                 resolved.push_back(h);
         }
     }

@@ -3132,7 +3132,7 @@ TEST(RenderServicesRGPassTests, SortedArtworkWithoutMeshSubmissionsKeepsItsDrain
         const auto depth = frame.ImportPersistentTexture("Artwork.Depth", DepthTargetDesc());
         SortedTransparentCommand sprite{};
         sprite.Sorting.Order = 3;
-        sprite.Entity.Bits() = 1;
+        sprite.Entity = ECS::EntityHandle::FromBits(1);
         uint32 calls = 0;
         const auto ordinaryProducer = f.Rs.RegisterForwardEmit(
             [&](ForwardEmitContext& context)

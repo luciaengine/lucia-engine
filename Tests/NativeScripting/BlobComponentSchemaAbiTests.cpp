@@ -184,7 +184,7 @@ TEST_F(BlobComponentSchemaAbiTests, SceneRoundTripThroughAbiSchema)
         v.Position[0] = 1.5f;
         v.Position[1] = -2.25f;
         v.Position[2] = 3.0f;
-        ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(&world), e.GetHandle().id, id,
+        ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(&world), e.GetHandle().Bits(), id,
                                               reinterpret_cast<const uint8_t*>(&v),
                                               sizeof(v)),
                   GE_Result_Ok);
@@ -211,7 +211,7 @@ TEST_F(BlobComponentSchemaAbiTests, SceneRoundTripThroughAbiSchema)
 
         StatsBlob loaded{};
         uint32_t written = 0;
-        ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(&world), handle.id, id,
+        ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(&world), handle.Bits(), id,
                                               reinterpret_cast<uint8_t*>(&loaded),
                                               sizeof(loaded), &written),
                   GE_Result_Ok);
@@ -244,7 +244,7 @@ TEST_F(BlobComponentSchemaAbiTests, SameSizeRelayoutMigratesByFieldName)
     const auto e = world->CreateEntity();
     ASSERT_TRUE(e.IsValid());
     const float v1[2] = {1.5f, 2.5f}; // A=1.5, B=2.5
-    ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(world), e.id, id,
+    ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(world), e.Bits(), id,
                                           reinterpret_cast<const uint8_t*>(v1), sizeof(v1)),
               GE_Result_Ok);
 
@@ -254,14 +254,14 @@ TEST_F(BlobComponentSchemaAbiTests, SameSizeRelayoutMigratesByFieldName)
 
     float v2[2] = {-1.0f, -1.0f};
     uint32_t written = 0;
-    ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(world), e.id, id,
+    ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(world), e.Bits(), id,
                                           reinterpret_cast<uint8_t*>(v2), sizeof(v2), &written),
               GE_Result_Ok);
     ASSERT_EQ(written, 8u);
     EXPECT_FLOAT_EQ(v2[0], 2.5f) << "B must carry its value to its new offset";
     EXPECT_FLOAT_EQ(v2[1], 0.0f) << "C is a new field and must default to zero (A is dropped)";
 
-    GE_ECSABI_DestroyEntity(HandleOf(world), e.id);
+    GE_ECSABI_DestroyEntity(HandleOf(world), e.Bits());
 }
 
 // v1 {float A; float B} (8) -> v2 {float B; float C; float D} (12): the size change that
@@ -279,7 +279,7 @@ TEST_F(BlobComponentSchemaAbiTests, SizeChangeRelayoutMigratesAndResizes)
 
     const auto e = world->CreateEntity();
     const float v1[2] = {7.0f, 9.0f};
-    ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(world), e.id, id,
+    ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(world), e.Bits(), id,
                                           reinterpret_cast<const uint8_t*>(v1), sizeof(v1)),
               GE_Result_Ok);
 
@@ -294,7 +294,7 @@ TEST_F(BlobComponentSchemaAbiTests, SizeChangeRelayoutMigratesAndResizes)
 
     float v2[3] = {-1.0f, -1.0f, -1.0f};
     uint32_t written = 0;
-    ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(world), e.id, id,
+    ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(world), e.Bits(), id,
                                           reinterpret_cast<uint8_t*>(v2), sizeof(v2), &written),
               GE_Result_Ok);
     ASSERT_EQ(written, 12u);
@@ -308,7 +308,7 @@ TEST_F(BlobComponentSchemaAbiTests, SizeChangeRelayoutMigratesAndResizes)
               GE_Result_Ok);
     EXPECT_EQ(legacyId, id);
 
-    GE_ECSABI_DestroyEntity(HandleOf(world), e.id);
+    GE_ECSABI_DestroyEntity(HandleOf(world), e.Bits());
 }
 
 // A schema attaching to a blob that was registered name+size only (and already has live
@@ -327,7 +327,7 @@ TEST_F(BlobComponentSchemaAbiTests, SchemaAttachToExistingBlobKeepsBytes)
 
     const auto e = world->CreateEntity();
     const float v1[2] = {4.5f, 5.5f};
-    ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(world), e.id, id,
+    ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(world), e.Bits(), id,
                                           reinterpret_cast<const uint8_t*>(v1), sizeof(v1)),
               GE_Result_Ok);
 
@@ -338,13 +338,13 @@ TEST_F(BlobComponentSchemaAbiTests, SchemaAttachToExistingBlobKeepsBytes)
 
     float v2[2] = {0.0f, 0.0f};
     uint32_t written = 0;
-    ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(world), e.id, id,
+    ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(world), e.Bits(), id,
                                           reinterpret_cast<uint8_t*>(v2), sizeof(v2), &written),
               GE_Result_Ok);
     EXPECT_FLOAT_EQ(v2[0], 4.5f);
     EXPECT_FLOAT_EQ(v2[1], 5.5f);
 
-    GE_ECSABI_DestroyEntity(HandleOf(world), e.id);
+    GE_ECSABI_DestroyEntity(HandleOf(world), e.Bits());
 }
 
 // Re-registering the identical schema (every assembly load does this) must not disturb
@@ -362,7 +362,7 @@ TEST_F(BlobComponentSchemaAbiTests, IdempotentReRegistrationKeepsValues)
 
     const auto e = world->CreateEntity();
     const float v1[2] = {3.25f, -8.5f};
-    ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(world), e.id, id,
+    ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(world), e.Bits(), id,
                                           reinterpret_cast<const uint8_t*>(v1), sizeof(v1)),
               GE_Result_Ok);
 
@@ -370,13 +370,13 @@ TEST_F(BlobComponentSchemaAbiTests, IdempotentReRegistrationKeepsValues)
 
     float v2[2] = {0.0f, 0.0f};
     uint32_t written = 0;
-    ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(world), e.id, id,
+    ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(world), e.Bits(), id,
                                           reinterpret_cast<uint8_t*>(v2), sizeof(v2), &written),
               GE_Result_Ok);
     EXPECT_FLOAT_EQ(v2[0], 3.25f);
     EXPECT_FLOAT_EQ(v2[1], -8.5f);
 
-    GE_ECSABI_DestroyEntity(HandleOf(world), e.id);
+    GE_ECSABI_DestroyEntity(HandleOf(world), e.Bits());
 }
 
 // The binary play-mode snapshot (World::SerializeWorld/DeserializeWorld — the restore loop
@@ -392,7 +392,7 @@ TEST_F(BlobComponentSchemaAbiTests, BinarySnapshotRoundTripsBlobComponent)
     World world;
     const auto e = world.CreateEntity();
     const float v1[2] = {11.0f, 22.0f};
-    ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(&world), e.id, id,
+    ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(&world), e.Bits(), id,
                                           reinterpret_cast<const uint8_t*>(v1), sizeof(v1)),
               GE_Result_Ok);
 
@@ -414,7 +414,7 @@ TEST_F(BlobComponentSchemaAbiTests, BinarySnapshotRoundTripsBlobComponent)
                 continue;
             float v2[2] = {0.0f, 0.0f};
             uint32_t written = 0;
-            if (GE_ECSABI_GetComponentBytes(HandleOf(&restoredWorld), entity.id, id,
+            if (GE_ECSABI_GetComponentBytes(HandleOf(&restoredWorld), entity.Bits(), id,
                                             reinterpret_cast<uint8_t*>(v2), sizeof(v2),
                                             &written) == GE_Result_Ok &&
                 written == sizeof(v2))
@@ -484,7 +484,7 @@ TEST_F(BlobComponentSchemaAbiTests, UnregisteredBlobRoundTripsAndRevivesOnReRegi
         e.Set(name);
         world.ProcessCommands();
         LocalTagBlob v{7.5f};
-        ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(&world), e.GetHandle().id, id,
+        ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(&world), e.GetHandle().Bits(), id,
                                               reinterpret_cast<const uint8_t*>(&v), sizeof(v)),
                   GE_Result_Ok);
         ASSERT_TRUE(GameEngine::Scene::WriteSceneFile(world, pathA));
@@ -538,7 +538,7 @@ TEST_F(BlobComponentSchemaAbiTests, UnregisteredBlobRoundTripsAndRevivesOnReRegi
         ASSERT_TRUE(h.IsValid());
         LocalTagBlob loaded{};
         uint32_t written = 0;
-        ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(&world), h.id, id,
+        ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(&world), h.Bits(), id,
                                               reinterpret_cast<uint8_t*>(&loaded), sizeof(loaded),
                                               &written),
                   GE_Result_Ok)
@@ -615,7 +615,7 @@ TEST_F(BlobComponentSchemaAbiTests, QualifiedNameBlobLinesRegroupOnReRegister)
         ASSERT_TRUE(h.IsValid());
         QTagBlob loaded{};
         uint32_t written = 0;
-        ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(&world), h.id, id,
+        ASSERT_EQ(GE_ECSABI_GetComponentBytes(HandleOf(&world), h.Bits(), id,
                                               reinterpret_cast<uint8_t*>(&loaded), sizeof(loaded),
                                               &written),
                   GE_Result_Ok)

@@ -343,7 +343,7 @@ float32 BakeSphereMaxAbsOffset(const std::function<void(ECS::World&, SplineECS::
             const float32 ax = kHalfAngle * (2.0f * static_cast<float32>(ix) / (kFan - 1) - 1.0f);
             const float32 az = kHalfAngle * (2.0f * static_cast<float32>(iz) / (kFan - 1) - 1.0f);
             const float32 len = std::sqrt(ax * ax + 1.0f + az * az);
-            const float32 h = PlanetLayerHeight(terrainSvc, planet.id, Mathematics::Vector3(ax / len, 1.0f / len, az / len));
+            const float32 h = PlanetLayerHeight(terrainSvc, planet.Bits(), Mathematics::Vector3(ax / len, 1.0f / len, az / len));
             maxAbs = std::max(maxAbs, std::abs(h));
         }
     return maxAbs;

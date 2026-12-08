@@ -54,7 +54,7 @@ LiveMemberState LiveMember(GameEngine::ECS::EntityHandle e, const BakedMemberRef
 
 GameEngine::ECS::EntityHandle Handle(uint32 id) {
     GameEngine::ECS::EntityHandle h{};
-    h.Bits() = id;
+    h = ECS::EntityHandle::FromBits(id);
     return h;
 }
 

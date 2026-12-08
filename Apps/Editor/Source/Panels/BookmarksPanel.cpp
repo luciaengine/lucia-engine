@@ -2426,7 +2426,7 @@ void BookmarksPanel::HandleEntityPayloadDrop(const std::vector<std::uint64_t>& t
                     entityName = std::string(n->View());
         }
 
-        std::string entityId = std::to_string(idx) + ":" + std::to_string(ver);
+        std::string entityId = std::to_string(handle.Index) + ":" + std::to_string(handle.Version);
 
         Bookmark bookmark;
         bookmark.Type = BookmarkType::Entity;

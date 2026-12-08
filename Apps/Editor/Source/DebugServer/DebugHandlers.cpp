@@ -428,13 +428,13 @@ static bool WriteFieldFromJson(ECS::World& world, std::vector<uint8_t>& bytes,
         if (!value.is_number())
             return false;
         const auto rawId = value.get<std::int64_t>();
-        if (rawId < 0 || rawId > std::numeric_limits<std::uint32_t>::max())
+        if (rawId < 0 || static_cast<std::uint64_t>(rawId) > std::numeric_limits<ECS::EntityId>::max())
             return false;
         // EntityHandle::IsValid only tests the kInvalidEntity sentinel, so a ZEROED id
         // passes it while naming no entity — versions are minted from 1, so (0,0) never
         // exists. Liveness lives in the World; ask it, or a raw byte round-trip would
         // store a handle that every reader then silently ignores.
-        const ECS::EntityHandle handle{static_cast<std::uint32_t>(rawId)};
+        const ECS::EntityHandle handle = ECS::EntityHandle::FromBits(static_cast<ECS::EntityId>(rawId));
         if (!world.IsValid(handle))
             return false;
         return ECS::WriteFieldElement(field, component, 0, handle);
@@ -664,9 +664,9 @@ static ComponentApplyResult ApplyComponentFields(ECS::World* world, ECS::EntityH
         // reparent (the ECS data-only set fast path), which the Hierarchy panel picks up
         // via its Changed<Parent> scan, not the editor command layer. parent=0 un-parents
         // (stored as the invalid-handle sentinel, matching ReparentCommand's Parent{}).
-        const uint32_t parentId = fields.Value("parent", 0u);
+        const ECS::EntityId parentId = fields.Value<ECS::EntityId>("parent", 0);
         const ECS::EntityHandle parentHandle =
-            parentId != 0 ? ECS::EntityHandle(parentId) : ECS::EntityHandle::Invalid();
+            parentId != 0 ? ECS::EntityHandle::FromBits(parentId) : ECS::EntityHandle::Invalid();
         if (parentId != 0 && !world->IsValid(parentHandle))
             return Editor::RefuseRequest("Invalid parent entity");
         if (parentHandle == entity)
@@ -1610,7 +1610,7 @@ static json SerializeEntityComponents(ECS::World* world, ECS::EntityHandle entit
     if (world->HasComponent<Components::Parent>(entity))
     {
         auto* c = world->GetComponent<Components::Parent>(entity);
-        components["Parent"] = {{"parentId", c->Entity.id}};
+        components["Parent"] = {{"parentId", c->Entity.Bits()}};
         serialized.insert(ECS::GetComponentTypeId<Components::Parent>());
     }
 
@@ -1674,7 +1674,7 @@ static json SerializeEntityComponents(ECS::World* world, ECS::EntityHandle entit
         for (uint32_t i = 0; i < c->Count && i < Components::ParticleCollisionEventsBuffer::kMaxEvents; ++i)
         {
             const auto& e = c->Events[i];
-            events.push_back({{"Emitter", e.Emitter.id},
+            events.push_back({{"Emitter", e.Emitter.Bits()},
                               {"ParticleId", e.ParticleId},
                               {"KilledParticle", e.KilledParticle},
                               {"Position", {e.Position[0], e.Position[1], e.Position[2]}},
@@ -2912,7 +2912,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         {
             auto* world = EngineCore::GetInstance().GetPrimaryWorld();
             result["selectedEntity"] = {
-                {"id", selectedEntity.id},
+                {"id", selectedEntity.Bits()},
                 {"name", EntityNameFromWorld(world, selectedEntity)}
             };
         }
@@ -3294,8 +3294,8 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         if (!ctx.params.contains("entityId"))
             return Editor::RefuseRequest("Missing entityId parameter");
 
-        uint32_t entityId = ctx.params["entityId"].get<uint32_t>();
-        ECS::EntityHandle entity(entityId);
+        ECS::EntityId entityId = ctx.params["entityId"].get<ECS::EntityId>();
+        ECS::EntityHandle entity = ECS::EntityHandle::FromBits(entityId);
 
         auto* world = EngineCore::GetInstance().GetPrimaryWorld();
         if (!world || !world->IsValid(entity))
@@ -3442,7 +3442,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
             if (has)
             {
                 json entry;
-                entry["id"] = entity.id;
+                entry["id"] = entity.Bits();
                 entry["name"] = EntityNameFromWorld(world, entity);
                 results.push_back(std::move(entry));
                 ++count;
@@ -5097,8 +5097,8 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         ECS::EntityHandle parentHandle = ECS::EntityHandle::Invalid();
         if (ctx.params.contains("parentId"))
         {
-            const uint32_t parentId = ctx.params.value("parentId", 0u);
-            parentHandle = ECS::EntityHandle(parentId);
+            const ECS::EntityId parentId = ctx.params.value<ECS::EntityId>("parentId", 0);
+            parentHandle = ECS::EntityHandle::FromBits(parentId);
             if (parentId == 0 || !world->IsValid(parentHandle))
                 return Editor::RefuseRequest("Invalid parentId");
         }
@@ -5136,7 +5136,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
             app.m_ChangeNotifications->NotifyWorldStructureChanged(e);
         }
 
-        return json{{"entityId", entity.id}}; });
+        return json{{"entityId", entity.Bits()}}; });
 
     // 8b. spawn_model — instantiate a ModelAsset (FBX/glTF) into the scene
     // and optionally attach an AnimationClip to its skinned entities. Wraps
@@ -5282,9 +5282,9 @@ void RegisterDebugHandlers(EditorDebugServer& server,
 
                 json submeshIds = json::array();
                 for (auto e : created.submeshEntities)
-                    submeshIds.push_back(e.id);
+                    submeshIds.push_back(e.Bits());
                 outResult = json{
-                    {"rootEntityId", created.rootEntity.id},
+                    {"rootEntityId", created.rootEntity.Bits()},
                     {"submeshEntityIds", std::move(submeshIds)},
                     {"skinned", created.skinned},
                     {"clipIndex", clipIndex},
@@ -5449,10 +5449,10 @@ void RegisterDebugHandlers(EditorDebugServer& server,
 
         json submeshIds = json::array();
         for (auto e : created.submeshEntities)
-            submeshIds.push_back(e.id);
+            submeshIds.push_back(e.Bits());
 
         return json{
-            {"rootEntityId", created.rootEntity.id},
+            {"rootEntityId", created.rootEntity.Bits()},
             {"submeshEntityIds", std::move(submeshIds)},
             {"skinned", created.skinned},
             {"clipIndex", clipIndex},
@@ -5493,8 +5493,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
             {
                 if (e.is_number_unsigned())
                 {
-                    ECS::EntityHandle h;
-                    h.id = e.get<uint32_t>();
+                    const ECS::EntityHandle h = ECS::EntityHandle::FromBits(e.get<ECS::EntityId>());
                     entities.push_back(h);
                 }
             }
@@ -5544,7 +5543,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         if (!ctx.params.contains("entityId") || !ctx.params.contains("component"))
             return Editor::RefuseRequest("Missing entityId or component parameter");
 
-        uint32_t entityId = ctx.params["entityId"].get<uint32_t>();
+        ECS::EntityId entityId = ctx.params["entityId"].get<ECS::EntityId>();
         std::string componentName = ctx.params["component"].get<std::string>();
 
         // Accept values as an object or default to empty object (add component with defaults).
@@ -5568,7 +5567,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         if (!world)
             return Editor::RefuseRequest("No world available");
 
-        ECS::EntityHandle entity(entityId);
+        ECS::EntityHandle entity = ECS::EntityHandle::FromBits(entityId);
         if (!world->IsValid(entity))
             return Editor::RefuseRequest("Invalid entity");
 
@@ -5606,14 +5605,14 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         if (!ctx.params.contains("entityId"))
             return Editor::RefuseRequest("Missing entityId parameter");
 
-        const uint32_t entityId = ctx.params["entityId"].get<uint32_t>();
+        const ECS::EntityId entityId = ctx.params["entityId"].get<ECS::EntityId>();
         const bool enabled = ctx.params.value("enabled", true);
 
         auto* world = EngineCore::GetInstance().GetPrimaryWorld();
         if (!world)
             return Editor::RefuseRequest("No world available");
 
-        const ECS::EntityHandle entity(entityId);
+        const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(entityId);
         if (!world->IsValid(entity))
             return Editor::RefuseRequest("Invalid entity");
 
@@ -5632,8 +5631,8 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         if (!ctx.params.contains("entityId"))
             return Editor::RefuseRequest("Missing entityId parameter");
 
-        uint32_t entityId = ctx.params["entityId"].get<uint32_t>();
-        ECS::EntityHandle entity(entityId);
+        ECS::EntityId entityId = ctx.params["entityId"].get<ECS::EntityId>();
+        ECS::EntityHandle entity = ECS::EntityHandle::FromBits(entityId);
 
         auto* world = EngineCore::GetInstance().GetPrimaryWorld();
         if (!world)
@@ -5770,8 +5769,8 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         if (!ctx.params.contains("entityId"))
             return Editor::RefuseRequest("Missing entityId parameter");
 
-        uint32_t entityId = ctx.params["entityId"].get<uint32_t>();
-        ECS::EntityHandle entity(entityId);
+        ECS::EntityId entityId = ctx.params["entityId"].get<ECS::EntityId>();
+        ECS::EntityHandle entity = ECS::EntityHandle::FromBits(entityId);
 
         auto* world = EngineCore::GetInstance().GetPrimaryWorld();
         if (!world || !world->IsValid(entity))
@@ -8625,12 +8624,12 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         // Target can be explicit coordinates or derived from an entity.
         if (ctx.params.contains("entityId"))
         {
-            uint32_t entityId = ctx.params["entityId"].get<uint32_t>();
+            ECS::EntityId entityId = ctx.params["entityId"].get<ECS::EntityId>();
             auto* world = EngineCore::GetInstance().GetPrimaryWorld();
             if (!world)
                 return Editor::RefuseRequest("No world available");
 
-            ECS::EntityHandle entity(entityId);
+            ECS::EntityHandle entity = ECS::EntityHandle::FromBits(entityId);
             if (!world->IsValid(entity))
                 return Editor::RefuseRequest("Invalid entity");
 

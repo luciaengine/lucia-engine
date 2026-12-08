@@ -128,7 +128,7 @@ std::unique_ptr<UIElement> MakeEntityLink(uint32 id, MarkupEditorBridge& bridge,
     actions.Hover = [&bridge](ECS::EntityHandle entity) { bridge.HoverMarkup(entity); };
     const EditorUI::EntityLinkMissing missing{
         "deleted entity", "The entity this link named (id " + std::to_string(id) + ") is no longer in the scene"};
-    return EditorUI::MakeEntityLink(ECS::EntityHandle(id), world, actions, missing);
+    return EditorUI::MakeEntityLink(ECS::EntityHandle::FromBits(id), world, actions, missing);
 }
 
 } // namespace

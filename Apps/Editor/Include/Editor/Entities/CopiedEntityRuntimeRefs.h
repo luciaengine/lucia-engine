@@ -86,7 +86,7 @@ class CopiedEntityRuntimeRefs
     // cloned earlier in the same payload resolves.
     void RecordClone(ECS::EntityHandle source, ECS::EntityHandle copy)
     {
-        m_CloneBySource.emplace(source.id, copy);
+        m_CloneBySource.emplace(source.Bits(), copy);
     }
 
     // Repair one freshly materialized copy. Use ONE instance across a whole
@@ -301,7 +301,7 @@ class CopiedEntityRuntimeRefs
 
     ECS::EntityHandle CloneOf(ECS::EntityHandle source, ECS::EntityHandle fallback) const
     {
-        const auto it = m_CloneBySource.find(source.id);
+        const auto it = m_CloneBySource.find(source.Bits());
         return it != m_CloneBySource.end() ? it->second : fallback;
     }
 
@@ -519,6 +519,6 @@ class CopiedEntityRuntimeRefs
 
     // Source runtime id -> the one runtime the copies of that instance share.
     std::unordered_map<std::uint32_t, std::uint32_t> m_SkeletonRuntimeBySource;
-    std::unordered_map<std::uint32_t, ECS::EntityHandle> m_CloneBySource;
+    std::unordered_map<ECS::EntityId, ECS::EntityHandle> m_CloneBySource;
 };
 } // namespace GameEngine::Editor

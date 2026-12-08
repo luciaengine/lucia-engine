@@ -24,7 +24,7 @@ static constexpr const char* kKeepOverridesLabel = "Keep prefab overrides";
 
 const Scene::PrefabInstanceEntity* DescribedPrefabInstance::Find(ECS::EntityHandle entity) const
 {
-    const uint32* index = m_IndexOf.Find(entity.id);
+    const uint32* index = m_IndexOf.Find(entity.Bits());
     if (!index || Entities[*index].Entity != entity)
         return nullptr;
     return &Entities[*index];
@@ -58,10 +58,10 @@ const DescribedPrefabInstance* PrefabInstanceDescriptions::FindInstance(ECS::Wor
     const ECS::EntityHandle root = FindOutermostInstanceRoot(world, entity);
     if (!root.IsValid())
         return nullptr;
-    Entry* entry = m_Instances.Find(root.id);
+    Entry* entry = m_Instances.Find(root.Bits());
     if (!entry || entry->Root != root)
     {
-        entry = &m_Instances.InsertOrAssign(root.id, Entry{root, nullptr});
+        entry = &m_Instances.InsertOrAssign(root.Bits(), Entry{root, nullptr});
         if (Scene::DescribePrefabInstance(world, root, m_Scratch))
         {
             auto description = std::make_unique<DescribedPrefabInstance>();
@@ -69,7 +69,7 @@ const DescribedPrefabInstance* PrefabInstanceDescriptions::FindInstance(ECS::Wor
             description->Entities = std::move(m_Scratch);
             description->m_IndexOf.Reserve(description->Entities.size());
             for (uint32 index = 0; index < description->Entities.size(); ++index)
-                description->m_IndexOf.InsertOrAssign(description->Entities[index].Entity.id, index);
+                description->m_IndexOf.InsertOrAssign(description->Entities[index].Entity.Bits(), index);
             entry->Description = std::move(description);
         }
         m_Scratch.clear();
@@ -88,7 +88,7 @@ void PrefabInstanceDescriptions::Forget(ECS::World& world, ECS::EntityHandle ent
     ResetForWorld(world);
     const ECS::EntityHandle root = FindOutermostInstanceRoot(world, entity);
     if (root.IsValid())
-        m_Instances.Erase(root.id);
+        m_Instances.Erase(root.Bits());
 }
 
 void PrefabInstanceDescriptions::ResetForWorld(const ECS::World& world)
@@ -114,7 +114,7 @@ void PrefabInstanceDescriptions::OnComponentChanged(EditorChangeNotifications& n
     const bool inPlay = m_IsInPlayMode && m_IsInPlayMode();
     if (change.kind == EditorChangeNotifications::ChangeKind::Commit && !inPlay)
         RecordOverridesBeforeEdit(notifications, change, root);
-    m_Instances.Erase(root.id);
+    m_Instances.Erase(root.Bits());
 }
 
 void PrefabInstanceDescriptions::RecordOverridesBeforeEdit(EditorChangeNotifications& notifications,
@@ -132,7 +132,7 @@ void PrefabInstanceDescriptions::RecordOverridesBeforeEdit(EditorChangeNotificat
     const bool inCompound = !ownsMutation && m_Undo && m_Undo->HasOpenCompound();
     if (m_Epoch != change.world->GetEntityHandleEpoch())
         return;
-    const Entry* entry = m_Instances.Find(root.id);
+    const Entry* entry = m_Instances.Find(root.Bits());
     if (!entry || entry->Root != root || !entry->Description)
         return;
     const Scene::PrefabInstanceEntity* described = entry->Description->Find(change.entity);

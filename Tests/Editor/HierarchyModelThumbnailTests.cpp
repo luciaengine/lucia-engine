@@ -33,11 +33,11 @@ using GameEngine::Editor::FindModelGuidForEntityOrChildren;
 class ChildLists
 {
 public:
-    void Add(EntityHandle parent, EntityHandle child) { m_Children.GetOrInsert(parent.id).push_back(child); }
+    void Add(EntityHandle parent, EntityHandle child) { m_Children.GetOrInsert(parent.Bits()).push_back(child); }
 
     std::span<const EntityHandle> operator()(EntityHandle parent) const
     {
-        const std::vector<EntityHandle>* children = m_Children.Find(parent.id);
+        const std::vector<EntityHandle>* children = m_Children.Find(parent.Bits());
         if (!children)
             return {};
         return *children;

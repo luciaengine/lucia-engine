@@ -102,7 +102,7 @@ TEST_F(TerrainZoneStrokeCommandTests, CreatedStrokePreservesHandleAcrossUndoRedo
     TerrainZoneStrokeCommand cmd(&m_World, &m_Notifications, &svc, e, guid, /*created*/ true,
                                  ZoneStrokeState{}, after);
 
-    const std::uint32_t originalId = e.id;
+    const std::uint32_t originalId = e.Bits();
     ASSERT_TRUE(m_World.IsValid(e));
 
     cmd.Undo();
@@ -111,7 +111,7 @@ TEST_F(TerrainZoneStrokeCommandTests, CreatedStrokePreservesHandleAcrossUndoRedo
 
     cmd.Redo();
     EXPECT_TRUE(m_World.IsValid(e)) << "redo must revive the SAME handle";
-    EXPECT_EQ(e.id, originalId) << "handle id must be preserved across undo/redo";
+    EXPECT_EQ(e.Bits(), originalId) << "handle id must be preserved across undo/redo";
     ASSERT_NE(m_World.GetComponent<Components::TerrainSculptZone>(e), nullptr);
     EXPECT_FLOAT_EQ(m_World.GetComponent<Components::TerrainSculptZone>(e)->ExtentX, 16.0f);
     ASSERT_NE(svc.GetZonePayload(guid), nullptr);
@@ -137,7 +137,7 @@ TEST_F(TerrainZoneStrokeCommandTests, StackedHandleSurvivesCreateUndoRedo)
     cmd.Redo();
 
     EXPECT_TRUE(m_World.IsValid(captured));
-    EXPECT_EQ(captured.id, e.id);
+    EXPECT_EQ(captured.Bits(), e.Bits());
 }
 
 // C1(2) + M3: a stroke on an EXISTING zone that auto-grew must revert the

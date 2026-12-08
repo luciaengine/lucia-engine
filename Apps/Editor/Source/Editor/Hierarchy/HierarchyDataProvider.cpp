@@ -341,7 +341,7 @@ void HierarchyDataProvider::FlushPendingResorts()
 void HierarchyDataProvider::DebugVerifyAgainstRebuild()
 {
     std::vector<EntityHandle> incRoots = m_Roots;
-    std::unordered_map<uint32_t, std::vector<EntityHandle>> incChildren = m_Children;
+    std::unordered_map<ECS::EntityId, std::vector<EntityHandle>> incChildren = m_Children;
     std::unordered_map<TreeId, std::string> incLabels = m_Labels;
     auto incParentKey = m_EntityParentKey;
 
@@ -495,7 +495,7 @@ std::string HierarchyDataProvider::LowerNameOf(const EntityHandle& h) const
     if (auto* n = m_World->GetComponent<Components::Name>(h); n && n->value[0])
         name = n->View();
     else
-        name = std::string("Entity ") + std::to_string(h.id);
+        name = std::string("Entity ") + std::to_string(h.Bits());
     name = ToLowerAscii(name);
     return name;
 }
@@ -522,7 +522,7 @@ int HierarchyDataProvider::TypeRankOf(const EntityHandle& h) const
 HierarchyDataProvider::SortKey HierarchyDataProvider::KeyOf(const EntityHandle& e) const
 {
     SortKey k;
-    k.Id = e.id;
+    k.Id = e.Bits();
     switch (m_SortMode)
     {
     case HierarchySortMode::Alphabetical:
@@ -575,7 +575,7 @@ void HierarchyDataProvider::SortGroup(std::vector<EntityHandle>& group, bool sor
     {
         const auto lessId = [this](const EntityHandle left, const EntityHandle right)
         {
-            return m_SortDirection == HierarchySortDirection::Descending ? right.id < left.id : left.id < right.id;
+            return m_SortDirection == HierarchySortDirection::Descending ? right.Bits() < left.Bits() : left.Bits() < right.Bits();
         };
         if (!std::is_sorted(group.begin(), group.end(), lessId))
             std::sort(group.begin(), group.end(), lessId);
@@ -644,7 +644,7 @@ void HierarchyDataProvider::ComputeLabel(const EntityHandle& e, std::string& out
     else
     {
         out.assign("Entity ");
-        out += std::to_string(e.id);
+        out += std::to_string(e.Bits());
     }
 }
 

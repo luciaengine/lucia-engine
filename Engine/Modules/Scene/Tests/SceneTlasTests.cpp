@@ -61,7 +61,7 @@ RenderExtractionSystem::WorldRenderableRecord MakeRecord(
 ECS::EntityHandle MakeHandle(uint32 id)
 {
     ECS::EntityHandle e;
-    e.Bits() = id;
+    e = ECS::EntityHandle::FromBits(id);
     return e;
 }
 
@@ -2223,7 +2223,7 @@ TEST_F(SceneTlasFeedFixture, SyncEntitiesToleratesDupsAndDeadEntries)
     // Hand-built candidate list: dups, a dead handle, and a never-in-TLAS id.
     std::vector<ECS::EntityHandle> candidates{e, e, dead, e};
     ECS::EntityHandle bogus;
-    bogus.Bits() = 0xFFFFF0u;
+    bogus = ECS::EntityHandle::FromBits(0xFFFFF0u);
     candidates.push_back(bogus);
 
     tlas.SyncEntities(world, candidates);

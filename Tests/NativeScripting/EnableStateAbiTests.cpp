@@ -145,7 +145,7 @@ TEST(EnableStateAbi, AQueuedTagSwitchesABlobComponentOutOfQueriesAndBack)
     ASSERT_EQ(GE_ECSABI_SetComponentBytes(handle, entity, probeId, reinterpret_cast<const uint8_t*>(&value),
                                           sizeof(value)),
               GE_Result_Ok);
-    const GameEngine::ECS::EntityHandle entityHandle(static_cast<uint32_t>(entity));
+    const GameEngine::ECS::EntityHandle entityHandle = GameEngine::ECS::EntityHandle::FromBits(static_cast<GameEngine::ECS::EntityId>(entity));
     ASSERT_EQ(CountMatching(world, probeId), 1u);
 
     QueueTag(world, entity, tag, true);
@@ -182,7 +182,7 @@ TEST(EnableStateAbi, AnEntitySwitchedBackOnAfterAnEarlyPassReturnsToQueries)
     ASSERT_EQ(GE_ECSABI_SetComponentBytes(handle, entity, probeId, reinterpret_cast<const uint8_t*>(&value),
                                           sizeof(value)),
               GE_Result_Ok);
-    const GameEngine::ECS::EntityHandle entityHandle(static_cast<uint32_t>(entity));
+    const GameEngine::ECS::EntityHandle entityHandle = GameEngine::ECS::EntityHandle::FromBits(static_cast<GameEngine::ECS::EntityId>(entity));
     GameEngine::ECS::DisabledInHierarchySystem earlyPass;
 
     SwitchEntity(world, entity, false);

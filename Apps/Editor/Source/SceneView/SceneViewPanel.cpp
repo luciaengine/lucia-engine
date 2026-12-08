@@ -2944,7 +2944,7 @@ void SceneViewPanel::PerformDrop(const UI::Interaction::DropRequest& request)
                     if (assignedCount > 0)
                     {
                         Logger::Log::Info("SceneViewPanel: assigned {} PBR texture maps for '{}' to mesh entity {}",
-                            assignedCount, item.slug, static_cast<uint32_t>(hitEntity.index));
+                            assignedCount, item.slug, static_cast<uint32_t>(hitEntity.Index));
 
                         if (binding.OnDirty)
                             binding.OnDirty();

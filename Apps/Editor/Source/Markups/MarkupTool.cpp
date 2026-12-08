@@ -244,7 +244,7 @@ void MarkupTool::PlaceAt(const Vector3& ground)
         Logger::Log::Warning("Mark-up tool: {}", result.dump());
         return;
     }
-    const ECS::EntityHandle entity(result.value("entityId", 0u));
+    const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(result.value<ECS::EntityId>("entityId", 0));
     m_Owner.OnEntityPicked(entity);
     m_Owner.SetActiveTool(SceneViewController::ToolKind::Transform);
 }
@@ -327,7 +327,7 @@ void MarkupTool::FinishRegion(const std::vector<Vector2>& knots)
         return;
     }
     // The new region is selected and its knots show for editing.
-    m_Owner.OnEntityPicked(ECS::EntityHandle(result.value("entityId", 0u)));
+    m_Owner.OnEntityPicked(ECS::EntityHandle::FromBits(result.value<ECS::EntityId>("entityId", 0)));
     m_Owner.SetActiveRegisteredTool("spline");
 }
 

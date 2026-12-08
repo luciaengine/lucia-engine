@@ -107,7 +107,7 @@ class SceneViewDropUndoCommand final : public IEditorCommand
                 {
                     continue;
                 }
-                if (seen.insert(e.id).second)
+                if (seen.insert(e.Bits()).second)
                 {
                     out.push_back(e);
                 }
@@ -115,7 +115,7 @@ class SceneViewDropUndoCommand final : public IEditorCommand
         }
 
         std::sort(out.begin(), out.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b)
-                  { return a.id < b.id; });
+                  { return a.Bits() < b.Bits(); });
         return out;
     }
 

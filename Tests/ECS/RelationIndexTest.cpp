@@ -227,10 +227,10 @@ TEST(RelationIndex, MatchesScanAcrossRandomMutations) {
             });
             const auto* got = idx.GetSources(w, r);
             const size_t gotSize = got ? got->size() : 0;
-            ASSERT_EQ(gotSize, expected.size()) << "step=" << step << " root=" << r.index;
+            ASSERT_EQ(gotSize, expected.size()) << "step=" << step << " root=" << r.Index;
             for (auto e : expected) {
                 ASSERT_TRUE(got && Contains(*got, e))
-                    << "step=" << step << " missing entity=" << e.index;
+                    << "step=" << step << " missing entity=" << e.Index;
             }
         }
     }

@@ -65,7 +65,7 @@ TEST(AiTraceReportTests, ReportsTheNewestDecisionsOfATracedAgent)
     EXPECT_EQ(newer["commandCount"], 1);
     ASSERT_EQ(newer["commands"].size(), 1u);
     EXPECT_EQ(newer["commands"][0]["type"], g_MarkCommand);
-    EXPECT_EQ(newer["commands"][0]["targetEntityId"], entity.id);
+    EXPECT_EQ(newer["commands"][0]["targetEntityId"], entity.Bits());
     EXPECT_EQ(newer["commands"][0]["argument"], kMarkArgument);
 }
 

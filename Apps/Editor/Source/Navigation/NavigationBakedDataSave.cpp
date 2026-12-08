@@ -85,7 +85,7 @@ uint32_t WriteNavigationBakedDataForSave(ECS::World& world, const std::filesyste
         [&](ECS::EntityHandle entity, const Components::NavigationSurface&) { surfaces.push_back(entity); });
 
     // Entity order, so the first of two surfaces that name one file keeps it.
-    std::sort(surfaces.begin(), surfaces.end(), [](ECS::EntityHandle a, ECS::EntityHandle b) { return a.id < b.id; });
+    std::sort(surfaces.begin(), surfaces.end(), [](ECS::EntityHandle a, ECS::EntityHandle b) { return a.Bits() < b.Bits(); });
     std::unordered_set<std::string> claimed;
     uint32_t written = 0;
     for (const ECS::EntityHandle entity : surfaces)
@@ -102,7 +102,7 @@ uint32_t WriteNavigationBakedDataForSave(ECS::World& world, const std::filesyste
             {
                 Logger::Log::Warning("Navigation surface on entity {}: could not write its baked data to '{}'; the "
                                      "scene bakes it when it opens",
-                                     entity.id, target.string());
+                                     entity.Bits(), target.string());
                 continue;
             }
             write.Report(target);

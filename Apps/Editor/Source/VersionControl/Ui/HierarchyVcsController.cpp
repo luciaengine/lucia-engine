@@ -372,7 +372,7 @@ void HierarchyVcsController::DecorateRow(ECS::EntityHandle entity, UIElement& ro
         if (child && child->HasClass("tree-row-lock"))
         {
             const bool locallyLocked =
-                m_Panel.m_LockedEntityIds.count(entity.id) != 0;
+                m_Panel.m_LockedEntityIds.count(entity.Bits()) != 0;
             child->SetTooltip(LockTooltip(locallyLocked));
             break;
         }
@@ -412,7 +412,7 @@ void HierarchyVcsController::DecorateRow(ECS::EntityHandle entity, UIElement& ro
         (diffIt != m_SceneDiffByStableKey.end() &&
          diffIt->second.State != SceneDiffState::Unchanged &&
          diffIt->second.State != SceneDiffState::Removed);
-    const auto descendantIt = m_DescendantDiffCounts.find(entity.id);
+    const auto descendantIt = m_DescendantDiffCounts.find(entity.Bits());
     const bool hasDescendantDiff =
         descendantIt != m_DescendantDiffCounts.end() &&
         descendantIt->second[0] + descendantIt->second[1] + descendantIt->second[2] > 0;
@@ -502,7 +502,7 @@ void HierarchyVcsController::ShowLockContextMenu(TreeId id, float x, float y)
         return;
     m_LockContextMenu->Clear();
 
-    const bool locallyLocked = m_Panel.m_LockedEntityIds.count(handle.id) != 0;
+    const bool locallyLocked = m_Panel.m_LockedEntityIds.count(handle.Bits()) != 0;
     // The cached diff describes the scene file, which lags the world by every
     // unsaved edit. Revert claims to restore the entity, not the last save, so
     // it works from the live-overlaid diff.
@@ -566,10 +566,10 @@ void HierarchyVcsController::ShowLockContextMenu(TreeId id, float x, float y)
         }
         if (command == kCmdLockEntity)
         {
-            if (m_Panel.m_LockedEntityIds.count(handle.id))
-                m_Panel.m_LockedEntityIds.erase(handle.id);
+            if (m_Panel.m_LockedEntityIds.count(handle.Bits()))
+                m_Panel.m_LockedEntityIds.erase(handle.Bits());
             else
-                m_Panel.m_LockedEntityIds.insert(handle.id);
+                m_Panel.m_LockedEntityIds.insert(handle.Bits());
         }
         else if (m_SceneLockPath)
         {
@@ -1107,9 +1107,9 @@ void HierarchyVcsController::RebuildDescendantDiffCounts()
         ECS::EntityHandle parent = EffectiveParent(*m_Panel.m_World, entity);
         std::unordered_set<uint32_t> visited;
         while (parent.IsValid() && m_Panel.m_World->IsValid(parent) &&
-               visited.insert(parent.id).second)
+               visited.insert(parent.Bits()).second)
         {
-            ++m_DescendantDiffCounts[parent.id][DiffCountIndex(state)];
+            ++m_DescendantDiffCounts[parent.Bits()][DiffCountIndex(state)];
             parent = EffectiveParent(*m_Panel.m_World, parent);
         }
     }

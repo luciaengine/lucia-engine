@@ -4221,7 +4221,7 @@ bool EditorApplication::Initialize()
                                     if (auto* n = world->GetComponent<Components::Name>(handle))
                                         if (!n->View().empty())
                                             entityName = std::string(n->View());
-                                    std::string entityId = std::to_string(handle.index) + ":" + std::to_string(handle.version);
+                                    std::string entityId = std::to_string(handle.Index) + ":" + std::to_string(handle.Version);
                                     Bookmark bm;
                                     bm.Type = BookmarkType::Entity;
                                     bm.Reference = scenePath + "|" + entityId;
@@ -4933,7 +4933,7 @@ bool EditorApplication::Initialize()
                         if (auto* n = world->GetComponent<Components::Name>(handle))
                             if (!n->View().empty())
                                 entityName = std::string(n->View());
-                        std::string entityId = std::to_string(handle.index) + ":" + std::to_string(handle.version);
+                        std::string entityId = std::to_string(handle.Index) + ":" + std::to_string(handle.Version);
                         Bookmark bm;
                         bm.Type = BookmarkType::Entity;
                         bm.Reference = scenePath + "|" + entityId;

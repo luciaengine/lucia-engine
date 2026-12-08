@@ -52,7 +52,7 @@ TEST(WorldClearStateTest, RecycledHandleDoesNotInheritPreservedComponents)
     // Entity indices and versions restart after Clear, so the first entity
     // created afterwards recycles the exact same packed handle.
     EntityHandle recycled = world.CreateEntity();
-    ASSERT_EQ(recycled.id, before.id)
+    ASSERT_EQ(recycled.Bits(), before.Bits())
         << "precondition: handle must actually be recycled for this test to bite";
 
     const UnresolvedComponentStore* store = world.TryGetUnresolvedComponents();

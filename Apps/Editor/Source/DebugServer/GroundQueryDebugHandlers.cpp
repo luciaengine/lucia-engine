@@ -290,7 +290,7 @@ void RegisterGroundQueryDebugHandlers(EditorDebugServer& server)
         if (!world)
             return Editor::RefuseRequest("No world available");
 
-        const ECS::EntityHandle route(ctx.params["entityId"].get<uint32_t>());
+        const ECS::EntityHandle route = ECS::EntityHandle::FromBits(ctx.params["entityId"].get<ECS::EntityId>());
         if (!world->IsValid(route))
             return Editor::RefuseRequest("Invalid entity");
 
@@ -312,7 +312,7 @@ void RegisterGroundQueryDebugHandlers(EditorDebugServer& server)
         for (const SplineRecipes::PieceGroundGap& gap : gaps)
         {
             json piece{
-                {"entityId", gap.Piece.id},
+                {"entityId", gap.Piece.Bits()},
                 {"status", DescribeGapStatus(gap.Status)},
                 {"undersideCenterY", gap.UndersideCenterY},
                 {"probesSampled", gap.ProbesSampled},
@@ -354,12 +354,12 @@ void RegisterGroundQueryDebugHandlers(EditorDebugServer& server)
                 if (gap.MaxGap > worstFloating)
                 {
                     worstFloating = gap.MaxGap;
-                    worstFloatingPiece = gap.Piece.id;
+                    worstFloatingPiece = gap.Piece.Bits();
                 }
                 if (gap.MinGap < worstBuried)
                 {
                     worstBuried = gap.MinGap;
-                    worstBuriedPiece = gap.Piece.id;
+                    worstBuriedPiece = gap.Piece.Bits();
                 }
                 ++measured;
             }

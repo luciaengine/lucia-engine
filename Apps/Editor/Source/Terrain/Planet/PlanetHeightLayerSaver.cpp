@@ -60,7 +60,7 @@ uint32_t FlushPlanetHeightLayer(ECS::World& world, const std::filesystem::path& 
     if (!entity.IsValid() || !CBTTerrainECS::FindActiveTerrain(world, terrain) ||
         terrain.Domain != Components::TerrainDomain::Spherical)
         return 0;
-    const uint32 planet = entity.id;
+    const uint32 planet = entity.Bits();
     if (!service.PlanetHeightLayerNeedsSave(planet))
         return 0;
     const TerrainECS::TerrainService::PlanetPageOverlay* overlay = service.FindPlanetPageOverlay(planet);

@@ -139,7 +139,7 @@ class MarkupRenderFeature final : public Engine::Renderer::IRenderFeature
             std::uint64_t Frame = 0;
         };
 
-        FlatMap<std::uint32_t, Owned> m_Owned; // by the region's handle id
+        FlatMap<ECS::EntityId, Owned> m_Owned; // by the region's handle id
         std::vector<Retired> m_Retired;
         std::uint64_t m_WorldKey = 0;
     };

@@ -320,7 +320,7 @@ public:
 
     bool IsEntityLocked(ECS::EntityHandle handle) const
     {
-        return handle.IsValid() && m_LockedEntityIds.count(handle.id) != 0;
+        return handle.IsValid() && m_LockedEntityIds.count(handle.Bits()) != 0;
     }
 
 private:
@@ -368,7 +368,7 @@ private:
     void BeginRenameOfSelectedEntity();
 
     /** Entity IDs currently locked in the hierarchy (editor-only, not serialized). */
-    std::unordered_set<std::uint32_t> m_LockedEntityIds;
+    std::unordered_set<ECS::EntityId> m_LockedEntityIds;
 
     std::function<std::optional<Editor::SceneHierarchyUiFromFile>()> m_PendingHierarchyUiProvider;
 

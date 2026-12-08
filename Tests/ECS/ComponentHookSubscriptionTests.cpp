@@ -80,7 +80,7 @@ TEST_F(ComponentHookSubscription, SameCallbackReplacementInvalidatesOldTokenForA
             EXPECT_EQ(released, 3);
             if (entityAware)
             {
-                EXPECT_EQ(observed.id, entity.id);
+                EXPECT_EQ(observed.Bits(), entity.Bits());
             }
             EXPECT_TRUE(world.UnregisterComponentHook(current));
             CreateAndDestroy(world, 7);
@@ -102,7 +102,7 @@ TEST_F(ComponentHookSubscription, ScopesDetachAllSixOverloads)
                 EXPECT_EQ(released, 3);
                 if (entityAware)
                 {
-                    EXPECT_EQ(observed.id, entity.id);
+                    EXPECT_EQ(observed.Bits(), entity.Bits());
                 }
             }
             CreateAndDestroy(world, 7);

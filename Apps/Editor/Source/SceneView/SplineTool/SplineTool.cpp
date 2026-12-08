@@ -513,7 +513,7 @@ bool SplineTool::RaycastScene(const GizmoRay& ray, Vector3& outHit, uint32* hitE
             const bool canStickToHit =
                 (pick.Best.Kind == Scene::PickableKind::Mesh || pick.Best.Kind == Scene::PickableKind::Primitive) &&
                 pick.Best.Entity.IsValid();
-            *hitEntityId = canStickToHit ? pick.Best.Entity.id : 0u;
+            *hitEntityId = canStickToHit ? pick.Best.Entity.Bits() : 0u;
         }
         return true;
     }
@@ -535,7 +535,7 @@ bool SplineTool::RaycastEntityMesh(const GizmoRay& ray, uint32 entityId, Vector3
     mathRay.direction = {ray.direction.x, ray.direction.y, ray.direction.z};
 
     Scene::PickOptions options;
-    options.RestrictToEntity = ECS::EntityHandle(entityId);
+    options.RestrictToEntity = ECS::EntityHandle::FromBits(entityId);
     options.IncludeBoundsFallback = true;
 
     const auto pick = Editor::Picking::PickScene(mathRay, *world, options);

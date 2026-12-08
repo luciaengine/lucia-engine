@@ -182,7 +182,7 @@ TEST_F(ScriptingAbiPrefabSpawnTest, SpawnReturnsARootWhoseTreeMatchesThePrefab)
     ASSERT_EQ(EcsTable().SpawnPrefab(HandleOf(world), squad.GetData().data(), &at, 0, &rootId), GE_Result_Ok) << Log();
     ASSERT_NE(rootId, 0u);
 
-    const ECS::EntityHandle root(rootId);
+    const ECS::EntityHandle root = ECS::EntityHandle::FromBits(rootId);
     EXPECT_EQ(world.GetEntityCount(), before + 3u);
     const auto* marker = world.GetComponent<Components::PrefabInstance>(root);
     ASSERT_NE(marker, nullptr);
@@ -213,7 +213,7 @@ TEST_F(ScriptingAbiPrefabSpawnTest, SpawnWhileChangesAreDeferredCreatesAtOnceAnd
     const GE_ECS_Transform at = AbiTransform(Components::Transform{});
     GE_ECS_Entity firstId = 0;
     ASSERT_EQ(EcsTable().SpawnPrefab(HandleOf(world), squad.GetData().data(), &at, 0, &firstId), GE_Result_Ok);
-    const ECS::EntityHandle first(firstId);
+    const ECS::EntityHandle first = ECS::EntityHandle::FromBits(firstId);
     const Components::Transform* firstTransform = world.GetComponent<Components::Transform>(first);
     ASSERT_NE(firstTransform, nullptr);
 
@@ -223,7 +223,7 @@ TEST_F(ScriptingAbiPrefabSpawnTest, SpawnWhileChangesAreDeferredCreatesAtOnceAnd
     EXPECT_EQ(EcsTable().SpawnPrefab(HandleOf(world), squad.GetData().data(), &at, firstId, &secondId), GE_Result_Ok);
     EXPECT_EQ(world.GetEntityCount(), before + 3u);
     EXPECT_EQ(world.GetComponent<Components::Transform>(first), firstTransform);
-    const auto* parent = world.GetComponent<Components::Parent>(ECS::EntityHandle(secondId));
+    const auto* parent = world.GetComponent<Components::Parent>(ECS::EntityHandle::FromBits(secondId));
     ASSERT_NE(parent, nullptr);
     EXPECT_EQ(parent->Entity, first);
     world.SetDeferStructuralChanges(false);
@@ -240,7 +240,7 @@ TEST_F(ScriptingAbiPrefabSpawnTest, DespawnOfTheRootDestroysTheRootAndItsTree)
     const GE_ECS_Transform at = AbiTransform(Components::Transform{});
     GE_ECS_Entity rootId = 0;
     ASSERT_EQ(EcsTable().SpawnPrefab(HandleOf(world), squad.GetData().data(), &at, 0, &rootId), GE_Result_Ok);
-    const ECS::EntityHandle root(rootId);
+    const ECS::EntityHandle root = ECS::EntityHandle::FromBits(rootId);
     const std::vector<ECS::EntityHandle> children = Components::ChildrenOf(world, root);
     ASSERT_EQ(children.size(), 2u);
 
@@ -265,7 +265,7 @@ TEST_F(ScriptingAbiPrefabSpawnTest, DespawnLeavesAChildThatWasMovedOutOfTheTree)
     const GE_ECS_Transform at = AbiTransform(Components::Transform{});
     GE_ECS_Entity rootId = 0;
     ASSERT_EQ(EcsTable().SpawnPrefab(HandleOf(world), squad.GetData().data(), &at, 0, &rootId), GE_Result_Ok);
-    const ECS::EntityHandle root(rootId);
+    const ECS::EntityHandle root = ECS::EntityHandle::FromBits(rootId);
     const std::vector<ECS::EntityHandle> children = Components::ChildrenOf(world, root);
     ASSERT_EQ(children.size(), 2u);
     const ECS::EntityHandle moved = children[0];

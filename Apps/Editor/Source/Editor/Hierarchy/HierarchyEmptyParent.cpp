@@ -28,7 +28,7 @@ std::vector<ECS::EntityHandle> TopmostInTreeOrder(ECS::World& world, std::span<c
     std::unordered_set<std::uint32_t> seen;
     for (const ECS::EntityHandle e : entities)
     {
-        if (e.IsValid() && world.IsValid(e) && seen.insert(e.id).second)
+        if (e.IsValid() && world.IsValid(e) && seen.insert(e.Bits()).second)
             live.push_back(e);
     }
 
@@ -36,7 +36,7 @@ std::vector<ECS::EntityHandle> TopmostInTreeOrder(ECS::World& world, std::span<c
     for (const ECS::EntityHandle e : live)
     {
         const bool belowAnother = std::any_of(live.begin(), live.end(), [&](const ECS::EntityHandle& other) {
-            return other.id != e.id && IsDescendantOf(world, e, other);
+            return other.Bits() != e.Bits() && IsDescendantOf(world, e, other);
         });
         if (!belowAnother)
             topmost.push_back(e);
@@ -64,7 +64,7 @@ ECS::EntityHandle LowestCommonAncestor(ECS::World& world, std::span<const ECS::E
 ECS::EntityHandle BranchUnder(ECS::World& world, ECS::EntityHandle ancestor, ECS::EntityHandle entity)
 {
     ECS::EntityHandle branch = entity;
-    while (GetEffectiveParent(world, branch).id != ancestor.id)
+    while (GetEffectiveParent(world, branch).Bits() != ancestor.Bits())
         branch = GetEffectiveParent(world, branch);
     return branch;
 }
@@ -97,7 +97,7 @@ void AppendNewStates(std::vector<HierarchyEntityState>& into,
 {
     for (const auto& s : from)
     {
-        const bool held = std::any_of(into.begin(), into.end(), [&s](const auto& h) { return h.entity.id == s.entity.id; });
+        const bool held = std::any_of(into.begin(), into.end(), [&s](const auto& h) { return h.entity.Bits() == s.entity.Bits(); });
         if (!held)
             into.push_back(s);
     }
@@ -121,7 +121,7 @@ EmptyParentResult CreateEmptyParent(ECS::World& world,
     // Siblings of the new parent, found before it exists so it cannot be among them.
     const std::vector<ECS::EntityHandle> siblings = ChildrenInHierarchyOrder(world, destParent);
     const ECS::EntityHandle anchor = BranchUnder(world, destParent, grouped.front());
-    const auto anchorAt = std::find_if(siblings.begin(), siblings.end(), [anchor](const ECS::EntityHandle& e) { return e.id == anchor.id; });
+    const auto anchorAt = std::find_if(siblings.begin(), siblings.end(), [anchor](const ECS::EntityHandle& e) { return e.Bits() == anchor.Bits(); });
     const std::size_t insertIndex = static_cast<std::size_t>(anchorAt - siblings.begin());
 
     const ECS::EntityHandle newParent = world.CreateEntity();

@@ -58,7 +58,7 @@ void RegisterPhysicsDebugHandlers(EditorDebugServer& server)
 
         // PhysicsECS stores the owning ECS entity id in the backend body's userData.
         const auto entityId = static_cast<uint32_t>(result.userData);
-        const ECS::EntityHandle entity(entityId);
+        const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(entityId);
         std::string name;
         if (auto* world = EngineCore::GetInstance().GetPrimaryWorld(); world && world->IsValid(entity))
         {

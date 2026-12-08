@@ -207,13 +207,13 @@ class HierarchyDataProvider final : public TreeChangeTrackingProvider
 
     World* m_World = nullptr; // not owned
     std::vector<EntityHandle> m_Roots;
-    std::unordered_map<uint32_t, std::vector<EntityHandle>> m_Children; // key = parent id
+    std::unordered_map<ECS::EntityId, std::vector<EntityHandle>> m_Children; // key = parent id
     mutable std::unordered_map<TreeId, std::string> m_Labels;
 
     // Child key (Encode as uint32) → its sibling list key: kRootId for a root, else the parent's
     // TreeId. Doubles as the tracked-entity membership set for the identity diff and the O(1)
     // position lookup the reparent/destroy ops need. Kept in lockstep with m_Roots/m_Children.
-    FastHashMap<uint32_t, TreeId> m_EntityParentKey;
+    FastHashMap<ECS::EntityId, TreeId> m_EntityParentKey;
 
     std::vector<EntityHandle> m_SnapshotScratch; // reused alive-snapshot buffer (Rebuild + diff)
     std::vector<EntityHandle> m_DiffCreated;     // reused identity-diff delta buffers

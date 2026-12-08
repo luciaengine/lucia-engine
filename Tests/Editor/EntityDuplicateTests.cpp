@@ -449,7 +449,7 @@ TEST_F(EntityDuplicateTests, DuplicateUndoRemovesClonesAndKeepsOriginalsIntact)
     EXPECT_EQ(CaptureTransformBytes(*world, dup.OriginalChild), childBytesBefore);
     const auto* childParent = world->GetComponent<Parent>(dup.OriginalChild);
     ASSERT_NE(childParent, nullptr);
-    EXPECT_EQ(childParent->Entity.id, dup.OriginalRoot.id);
+    EXPECT_EQ(childParent->Entity.Bits(), dup.OriginalRoot.Bits());
 }
 
 TEST_F(EntityDuplicateTests, DuplicateUndoRedoRevivesSameHandlesWithSameBytes)
@@ -495,12 +495,12 @@ TEST_F(EntityDuplicateTests, ParentedSubtreeCloneParentLinksSurviveUndoRedo)
     ASSERT_TRUE(dup.CloneRoot.IsValid());
 
     ASSERT_EQ(dup.Clones.size(), 2u);
-    const EntityHandle cloneChild = (dup.Clones[0].id == dup.CloneRoot.id) ? dup.Clones[1] : dup.Clones[0];
+    const EntityHandle cloneChild = (dup.Clones[0].Bits() == dup.CloneRoot.Bits()) ? dup.Clones[1] : dup.Clones[0];
 
     {
         const auto* p = world->GetComponent<Parent>(cloneChild);
         ASSERT_NE(p, nullptr);
-        EXPECT_EQ(p->Entity.id, dup.CloneRoot.id);
+        EXPECT_EQ(p->Entity.id, dup.CloneRoot.Bits());
     }
 
     UndoRedoService svc;
@@ -515,8 +515,8 @@ TEST_F(EntityDuplicateTests, ParentedSubtreeCloneParentLinksSurviveUndoRedo)
     ASSERT_TRUE(world->IsValid(dup.CloneRoot));
     const auto* p = world->GetComponent<Parent>(cloneChild);
     ASSERT_NE(p, nullptr);
-    EXPECT_EQ(p->Entity.id, dup.CloneRoot.id);
-    EXPECT_NE(p->Entity.id, dup.OriginalRoot.id);
+    EXPECT_EQ(p->Entity.id, dup.CloneRoot.Bits());
+    EXPECT_NE(p->Entity.id, dup.OriginalRoot.Bits());
 }
 
 namespace
@@ -560,13 +560,13 @@ TEST_F(EntityDuplicateTests, DeleteSubtreeSkipsGeneratedChildren)
 
     const auto subtree = DeleteEntitiesCommand::CollectSubtree(*world, built.Placer);
     ASSERT_EQ(subtree.size(), 1u);
-    EXPECT_EQ(subtree[0].id, built.Placer.id);
+    EXPECT_EQ(subtree[0].Bits(), built.Placer.Bits());
 
     // Selecting a generated piece directly still deletes that piece: only the
     // descent past a placer is filtered, never the requested root itself.
     const auto pieceSubtree = DeleteEntitiesCommand::CollectSubtree(*world, built.Pieces[0]);
     ASSERT_EQ(pieceSubtree.size(), 1u);
-    EXPECT_EQ(pieceSubtree[0].id, built.Pieces[0].id);
+    EXPECT_EQ(pieceSubtree[0].Bits(), built.Pieces[0].Bits());
 }
 
 // Duplicating a placer must produce a bare placer: its controller regenerates
@@ -582,13 +582,13 @@ TEST_F(EntityDuplicateTests, DuplicateSkipsGeneratedChildren)
     ASSERT_EQ(result.NewRoots.size(), 1u);
     const EntityHandle clone = result.NewRoots[0];
     ASSERT_TRUE(world->IsValid(clone));
-    EXPECT_NE(clone.id, built.Placer.id);
+    EXPECT_NE(clone.Bits(), built.Placer.Bits());
 
     int clonedChildren = 0;
     world->Query<GameEngine::ECS::Read<Parent>>().Each(
         [&](EntityHandle, const Parent& p)
         {
-            if (p.Entity.id == clone.id)
+            if (p.Entity.Bits() == clone.Bits())
                 ++clonedChildren;
         });
     EXPECT_EQ(clonedChildren, 0);
@@ -2412,7 +2412,7 @@ TEST_F(ModelBackedSkinnedDuplicateTests, DuplicateOwnsItsOwnGroupThroughTheShare
         const auto* ref = m_World.GetComponent<SkeletonRef>(e);
         EXPECT_EQ(ref->instanceOwner, m_CloneRoot)
             << "a copied part still names the ORIGINAL owner; the resolver will regroup it there"
-            << " (owner=" << ref->instanceOwner.id << " original=" << m_Root.id << " clone=" << m_CloneRoot.id << ")";
+            << " (owner=" << ref->instanceOwner.Bits() << " original=" << m_Root.Bits() << " clone=" << m_CloneRoot.Bits() << ")";
         EXPECT_EQ(ref->runtimeGeneration, store.GetRuntimeGeneration(repaired))
             << "the copied generation names the original's allocation, not the repaired one";
     }

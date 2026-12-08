@@ -161,14 +161,14 @@ void MarkExcludeMembers(ECS::World& world, const MarkupEditorBridge& bridge, std
             for (uint32 i = 0; i < std::min(component.MemberCount, Components::kMaxRegionMembers); ++i)
             {
                 if (component.Members[i].Mode == Components::MarkupMemberMode::Exclude)
-                    excluded.push_back(component.Members[i].Entity.id);
+                    excluded.push_back(component.Members[i].Entity.Bits());
             }
         });
     if (excluded.empty())
         return;
     std::sort(excluded.begin(), excluded.end());
     for (MarkupDrawItem& item : items)
-        item.ExcludeMember = std::binary_search(excluded.begin(), excluded.end(), item.Entity.id);
+        item.ExcludeMember = std::binary_search(excluded.begin(), excluded.end(), item.Entity.Bits());
 }
 
 // The body cap's order: selected and hovered mark-ups first, then the nearest; the ones that

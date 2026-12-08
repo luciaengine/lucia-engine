@@ -152,7 +152,7 @@ struct HudFixture
         Components::UIDocument doc;
         doc.Layout.Set(LayoutGuid);
         doc.Style.Set(StyleGuid);
-        Entity = World->Create<Components::UIDocument>(doc).GetHandle().id;
+        Entity = World->Create<Components::UIDocument>(doc).GetHandle().Bits();
         World->ProcessCommands();
         Sync();
         Ok = true;
@@ -1042,7 +1042,7 @@ TEST(GameUIElementHandleTests, InstanceIdStaysValidWhileOverlayIsSuppressed)
     const uint64_t instanceId = leaf->GetInstanceId();
     ASSERT_TRUE(GameUIHostTestAccess::AnyReadyFullscreenSubtree(host))
         << "fixture precondition: the Fullscreen document must be ready";
-    UIElement* hudRoot = host.FindDocumentRoot(hudE.GetHandle().id);
+    UIElement* hudRoot = host.FindDocumentRoot(hudE.GetHandle().Bits());
     ASSERT_NE(hudRoot, nullptr);
     ASSERT_EQ(hudRoot->Style().Get(Style::Display), std::optional<DisplayMode>(DisplayMode::None))
         << "fixture precondition: the Overlay must actually be suppressed";
@@ -1290,7 +1290,7 @@ TEST(GameUIElementHandleTests, FindElementWithAnEntitySearchesOnlyThatDocument)
     hud.Assets.LoadAssetAsync(secondGuid, AssetLoadPriority::Normal).get();
     Components::UIDocument secondDoc;
     secondDoc.Layout.Set(secondGuid);
-    const uint64_t second = hud.World->Create<Components::UIDocument>(secondDoc).GetHandle().id;
+    const uint64_t second = hud.World->Create<Components::UIDocument>(secondDoc).GetHandle().Bits();
     hud.World->ProcessCommands();
     hud.Sync();
 

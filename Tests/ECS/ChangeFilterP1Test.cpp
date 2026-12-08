@@ -699,7 +699,7 @@ TEST(ChangeFilterP1, StampBatchStampsEachChunkRunOnce) {
     world.StampComponentWriteBatch(interleaved.data(), interleaved.size(), posId);
     EXPECT_EQ(world.GetColumnStampCount() - stampsBefore, interleaved.size());
     for (EntityHandle handle : interleaved)
-        EXPECT_GT(world.GetEntityColumnVersion(handle, posId), gate) << "entity " << handle.index;
+        EXPECT_GT(world.GetEntityColumnVersion(handle, posId), gate) << "entity " << handle.Index;
     EXPECT_EQ(VisitedSince(world, gate), interleaved.size());
 
     // One table spanning two chunks: a run ends at the chunk boundary, so the

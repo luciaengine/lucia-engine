@@ -10162,7 +10162,7 @@ TEST(TerrainRegionBake, PlanetRadiusChangeTriggersFullSphereRebake)
     system.Update(world, 1.0f / 60.0f);
     EXPECT_GT(svc.PlanetLayerVersion(), settled)
         << "a planet radius change must trigger the full sphere modifier re-bake";
-    const TerrainService::PlanetPageOverlay* overlay = svc.FindPlanetPageOverlay(planet.id);
+    const TerrainService::PlanetPageOverlay* overlay = svc.FindPlanetPageOverlay(planet.Bits());
     ASSERT_TRUE(overlay && overlay->Modifiers);
     const uint32 faceSamples = PlanetFaceSamples(6000.0, 0.5f);
     EXPECT_TRUE(overlay->Modifiers->FitsLevels(PageStreaming::BuildPageStoreLevels(faceSamples, faceSamples)))
@@ -10207,9 +10207,9 @@ TEST(TerrainRegionBake, UneditedPlanetOpenedAfterAnotherSceneRecordsNoLayerChang
         secondScene.SwapLifecycleEvents();
     }
 
-    EXPECT_FALSE(svc.PlanetHeightLayerNeedsSave(planet.id));
+    EXPECT_FALSE(svc.PlanetHeightLayerNeedsSave(planet.Bits()));
     EXPECT_EQ(svc.PlanetLayerVersion(), 0u) << "an empty full bake must not record a layer change";
-    EXPECT_EQ(PlanetLayerHeight(svc, planet.id, Mathematics::Vector3(0.0f, 1.0f, 0.0f)), 0.0f);
+    EXPECT_EQ(PlanetLayerHeight(svc, planet.Bits(), Mathematics::Vector3(0.0f, 1.0f, 0.0f)), 0.0f);
 }
 
 // A saved sculpt made for another Planet Radius is kept: a dab neither replaces it nor marks it for a
@@ -10272,7 +10272,7 @@ Dir3 DirAtAngularOffset(Dir3 n, float32 angle, float32 phi)
 // The height, in meters, the layers of planet `planet` add in direction `d`.
 float32 LayerHeight(const TerrainService& svc, ECS::EntityHandle planet, Dir3 d)
 {
-    return PlanetLayerHeight(svc, planet.id, Mathematics::Vector3(d.x, d.y, d.z));
+    return PlanetLayerHeight(svc, planet.Bits(), Mathematics::Vector3(d.x, d.y, d.z));
 }
 
 // The level-0 samples a side of the height pages of the test planet (CreatePlanetEntity: radius
@@ -10567,7 +10567,7 @@ TEST(TerrainRegionBake, ModifierFlattenLevelsThePadOnTheModifierLayer)
     system.Update(world, 1.0f / 60.0f);
 
     EXPECT_GT(svc.PlanetLayerVersion(), 0u) << "the bake must record a layer change";
-    const TerrainService::PlanetPageOverlay* overlay = svc.FindPlanetPageOverlay(planetE.id);
+    const TerrainService::PlanetPageOverlay* overlay = svc.FindPlanetPageOverlay(planetE.Bits());
     ASSERT_TRUE(overlay && overlay->Modifiers) << "the flatten must bake into the modifier layer";
     EXPECT_EQ(overlay->Layer, nullptr) << "a modifier bake must not write the sculpt layer";
 
@@ -10803,9 +10803,9 @@ TEST(TerrainRegionBake, SculptDabAddsToAModifierFlattenAndItsUndoKeepsTheModifie
 
     const uint32 faceSamples = TestPlanetFaceSamples();
     const PlanetSculptDab dab(Mathematics::Vector3(dirN.x, dirN.y, dirN.z), 50.0f / 2000.0f, 5.0f);
-    svc.BeginPlanetSculptStroke(planetE.id, faceSamples);
-    svc.ApplyPlanetSculptDab(planetE.id, faceSamples, dab);
-    const std::vector<PageStreaming::HeightPageLayerPage> before = svc.TakePlanetSculptStroke(planetE.id);
+    svc.BeginPlanetSculptStroke(planetE.Bits(), faceSamples);
+    svc.ApplyPlanetSculptDab(planetE.Bits(), faceSamples, dab);
+    const std::vector<PageStreaming::HeightPageLayerPage> before = svc.TakePlanetSculptStroke(planetE.Bits());
     ASSERT_FALSE(before.empty());
     EXPECT_NEAR(LayerHeight(svc, planetE, dirN), flatten + 5.0f, 1e-2f) << "the dab must add to the flatten";
 
@@ -10815,7 +10815,7 @@ TEST(TerrainRegionBake, SculptDabAddsToAModifierFlattenAndItsUndoKeepsTheModifie
     system.Update(world, 1.0f / 60.0f);
     EXPECT_NEAR(LayerHeight(svc, planetE, dirN), flatten + 25.0f, 1e-2f);
 
-    svc.RestorePlanetSculptPages(planetE.id, before);
+    svc.RestorePlanetSculptPages(planetE.Bits(), before);
     EXPECT_NEAR(LayerHeight(svc, planetE, dirN), flatten + 20.0f, 1e-3f)
         << "the undo must remove the dab and keep the flatten's new values";
 }
@@ -11460,7 +11460,7 @@ TEST(TerrainRegionBake, TheGeneratedNoiseOfTheHighestPriorityThenTheLowestEntity
         CreateGeneratedNoiseVolume(world, Components::TerrainVolumeShape::Global, Components::TerrainNoisePreset::Smooth);
     const ECS::EntityHandle second =
         CreateGeneratedNoiseVolume(world, Components::TerrainVolumeShape::Global, Components::TerrainNoisePreset::Rugged);
-    ASSERT_LT(first.index, second.index);
+    ASSERT_LT(first.Index, second.Index);
     EXPECT_EQ(FindGeneratedNoiseVolume(world), first) << "a tie goes to the lowest entity index";
     EXPECT_EQ(ResolveGeneratedNoiseRelief(world), GeneratedNoiseRelief{Components::TerrainNoisePreset::Smooth});
 

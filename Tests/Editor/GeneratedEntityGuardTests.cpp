@@ -198,7 +198,7 @@ TEST(GeneratedEntityGuard, NoticeSelectsTheOwner)
     EXPECT_NE(action->GetTooltip().find("Garden Path"), std::string::npos) << action->GetTooltip();
 
     Click(*action);
-    EXPECT_EQ(selected.id, placer.GetHandle().id) << "the action selected something other than the owner";
+    EXPECT_EQ(selected.Bits(), placer.GetHandle().Bits()) << "the action selected something other than the owner";
 }
 
 // An authored entity must get no notice at all — a banner on ordinary content

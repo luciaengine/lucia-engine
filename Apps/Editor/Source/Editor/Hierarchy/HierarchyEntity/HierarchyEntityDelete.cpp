@@ -26,12 +26,12 @@ std::vector<ECS::EntityHandle> CollectHierarchyDeletion(ECS::World& world,
             continue;
         for (const ECS::EntityHandle entity : DeleteEntitiesCommand::CollectSubtree(world, root))
         {
-            if (entity.IsValid() && world.IsValid(entity) && seen.insert(static_cast<std::uint64_t>(entity.id)).second)
+            if (entity.IsValid() && world.IsValid(entity) && seen.insert(static_cast<std::uint64_t>(entity.Bits())).second)
                 entities.push_back(entity);
         }
     }
     std::sort(entities.begin(), entities.end(),
-              [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.id < b.id; });
+              [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.Bits() < b.Bits(); });
     return entities;
 }
 

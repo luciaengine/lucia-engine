@@ -56,7 +56,7 @@ json RecordJson(const AIECS::AiTraceRecord& record)
     for (uint32 index = 0; index < kept; ++index)
     {
         commands.push_back({{"type", record.CommandTypes[index]},
-                            {"targetEntityId", record.CommandTargets[index].id},
+                            {"targetEntityId", record.CommandTargets[index].Bits()},
                             {"argument", record.CommandArguments[index]}});
     }
     return {{"tick", record.Tick},

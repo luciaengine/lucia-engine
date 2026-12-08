@@ -351,7 +351,7 @@ bool TerrainBrushTool::ResolvePlanetLayer(uint32& outPlanet, uint32& outFaceSamp
         return false;
     const Components::Terrain& terrain = *world.GetComponent<Components::Terrain>(entity);
     outTexel = terrain.SamplesPerMeter > 0.0f ? 1.0f / terrain.SamplesPerMeter : 0.0f;
-    outPlanet = entity.id;
+    outPlanet = entity.Bits();
     outFaceSamples = TerrainECS::PlanetFaceSamples(terrain.PlanetRadius, outTexel);
     return outFaceSamples > 0u;
 }

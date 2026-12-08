@@ -40,7 +40,7 @@ Editor::HistorySnapshotTarget MakeEntityNameTarget(const InspectorContext& conte
     const auto typeId = ECS::GetComponentTypeId<Components::Name>();
     Editor::HistorySnapshotTarget target;
     target.debugLabel = kRenameEntityLabel;
-    target.Identity = {worldId, typeId, entity.id};
+    target.Identity = {worldId, typeId, entity.Bits()};
     target.Describe = [typeId](const auto& before, const auto& after)
     {
         return Editor::HistoryValueFormatter::DescribeComponent(typeId, before, after);

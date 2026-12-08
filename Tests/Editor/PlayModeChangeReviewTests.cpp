@@ -223,8 +223,8 @@ TEST_F(PlayModeChangeReviewTests, AppliedSubtreeDeletionPreservesIdentityAndUndo
     const auto parked = world->CreateHandle(Name{"Undo before Play"});
     world->DestroyEntityImmediate(recycled);
     const auto root = world->CreateHandle(Name{"Root"});
-    ASSERT_EQ(root.index, recycled.index);
-    ASSERT_NE(root.version, recycled.version);
+    ASSERT_EQ(root.Index, recycled.Index);
+    ASSERT_NE(root.Version, recycled.Version);
     const auto child = world->CreateHandle(Name{"Child"}, Parent{root});
     world->DestroyEntityImmediate(gap);
     undo.Execute(std::make_unique<DeleteEntitiesCommand>("Delete before Play", world, nullptr,

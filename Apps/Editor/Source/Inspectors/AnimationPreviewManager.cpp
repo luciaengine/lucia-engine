@@ -25,7 +25,7 @@ namespace
 using PreviewMap = std::unordered_map<uint32_t, AnimationPreviewManager::PreviewState>;
 
 // entity-id -> originally-requested clip GUID (may be null = "use embedded default").
-using PendingMap = std::unordered_map<uint32_t, GUID>;
+using PendingMap = std::unordered_map<ECS::EntityId, GUID>;
 
 PreviewMap& GetActivePreviews()
 {
@@ -39,7 +39,7 @@ PendingMap& GetPendingPreviews()
     return s_Pending;
 }
 
-uint32_t PackEntity(ECS::EntityHandle e) { return e.id; }
+uint32_t PackEntity(ECS::EntityHandle e) { return e.Bits(); }
 
 // The model GUID backing this entity's subtree, or null if none is referenced.
 GUID SubtreeModelGuid(ECS::World& world, ECS::EntityHandle rootEntity)
@@ -91,7 +91,7 @@ AnimationPreviewManager::EnableResult AnimationPreviewManager::TryResolveAndEnab
             UpdateAnimationSystemEnabled();
             Logger::Log::Info(
                 "AnimationPreview: enabled for entity {} clipIdx={} duration={:.2f}s subtree={}",
-                rootEntity.id, clipIndex, durationCopy, subtreeSize);
+                rootEntity.Bits(), clipIndex, durationCopy, subtreeSize);
             return EnableResult::Enabled;
         }
     }
@@ -106,10 +106,10 @@ AnimationPreviewManager::EnableResult AnimationPreviewManager::TryResolveAndEnab
     if (logOnFailure)
     {
         if (clipGuid.IsNull())
-            Logger::Log::Warning("AnimationPreview: no clip assigned for entity {}", rootEntity.id);
+            Logger::Log::Warning("AnimationPreview: no clip assigned for entity {}", rootEntity.Bits());
         else
             Logger::Log::Warning("AnimationPreview: could not resolve clip {} (entity {})",
-                                 clipGuid.ToCompactString(), rootEntity.id);
+                                 clipGuid.ToCompactString(), rootEntity.Bits());
     }
     return EnableResult::Failed;
 }
@@ -152,7 +152,7 @@ void AnimationPreviewManager::TickPending(ECS::World& world)
 
     for (auto it = pending.begin(); it != pending.end();)
     {
-        const ECS::EntityHandle root{it->first};
+        const ECS::EntityHandle root = ECS::EntityHandle::FromBits(it->first);
         const GUID clipGuid = it->second;
 
         if (!world.IsValid(root))

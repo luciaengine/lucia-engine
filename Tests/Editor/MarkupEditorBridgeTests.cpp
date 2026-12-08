@@ -1169,7 +1169,7 @@ TEST_F(MarkupEditorBridgeTest, AnEntityLinkShowsTheEntitysNameNowOrThatItIsGone)
     Components::Name name{};
     std::strncpy(name.value, "Cathedral", sizeof(name.value) - 1);
     World.AddComponentImmediate(cathedral, name);
-    const std::string text = "Next to [[entity:" + std::to_string(cathedral.id) + "]] please";
+    const std::string text = "Next to [[entity:" + std::to_string(cathedral.Bits()) + "]] please";
     const std::unique_ptr<UIElement> body = Editor::BuildMarkupCommentText(text, "body", *m_Bridge, World, {});
     std::vector<std::string> chips;
     for (Label* label : FindAll<Label>(*body))
@@ -1269,7 +1269,7 @@ TEST_F(MarkupEditorBridgeTest, ALinkedCommentsWordsDoNotTakeTheRowsTextClass)
 TEST_F(MarkupEditorBridgeTest, HoveringAnEntityLinkHighlightsTheEntity)
 {
     const ECS::EntityHandle cathedral = CreateMarkup();
-    const std::string text = "See [[entity:" + std::to_string(cathedral.id) + "]]";
+    const std::string text = "See [[entity:" + std::to_string(cathedral.Bits()) + "]]";
     const std::unique_ptr<UIElement> body = Editor::BuildMarkupCommentText(text, "body", *m_Bridge, World, {});
     UIElement* chip = nullptr;
     for (UIElement* element : FindAll<UIElement>(*body))
@@ -1290,7 +1290,7 @@ TEST_F(MarkupEditorBridgeTest, HoveringAnEntityLinkHighlightsTheEntity)
 TEST_F(MarkupEditorBridgeTest, AnEntityChipSelectsFromItsNameAndFramesFromItsGlyph)
 {
     const ECS::EntityHandle cathedral = CreateMarkup();
-    const std::string text = "See [[entity:" + std::to_string(cathedral.id) + "]]";
+    const std::string text = "See [[entity:" + std::to_string(cathedral.Bits()) + "]]";
     std::vector<std::pair<ECS::EntityHandle, bool>> selects;
     const std::unique_ptr<UIElement> body = Editor::BuildMarkupCommentText(
         text, "body", *m_Bridge, World,

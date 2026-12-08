@@ -1018,8 +1018,8 @@ TEST(GameUIHostTests, ReadyFullscreenSuppressesOverlayDocuments)
     world.ProcessCommands();
 
     GameUIHostTestAccess::SyncFromWorld(host, world);
-    UIElement* hudRoot = host.FindDocumentRoot(hudE.GetHandle().id);
-    UIElement* menuRoot = host.FindDocumentRoot(menuE.GetHandle().id);
+    UIElement* hudRoot = host.FindDocumentRoot(hudE.GetHandle().Bits());
+    UIElement* menuRoot = host.FindDocumentRoot(menuE.GetHandle().Bits());
     ASSERT_NE(hudRoot, nullptr);
     ASSERT_NE(menuRoot, nullptr);
     ASSERT_TRUE(GameUIHostTestAccess::AnyReadyFullscreenSubtree(host))
@@ -1032,7 +1032,7 @@ TEST(GameUIHostTests, ReadyFullscreenSuppressesOverlayDocuments)
     // The menu goes away (disable -> its subtree is removed): the HUD comes back.
     menuE.SetEnabled<Components::UIDocument>(false);
     GameUIHostTestAccess::SyncFromWorld(host, world);
-    EXPECT_EQ(host.FindDocumentRoot(menuE.GetHandle().id), nullptr)
+    EXPECT_EQ(host.FindDocumentRoot(menuE.GetHandle().Bits()), nullptr)
         << "fixture precondition: the disabled menu's subtree must be gone";
     EXPECT_FALSE(hudRoot->Style().Get(Style::Display).has_value())
         << "the Overlay HUD must be restored once no Fullscreen document is ready";
@@ -1149,7 +1149,7 @@ TEST(GameUIHostTests, NotReadyFullscreenDoesNotSuppressOverlay)
     world.ProcessCommands();
 
     GameUIHostTestAccess::SyncFromWorld(host, world);
-    UIElement* hudRoot = host.FindDocumentRoot(hudE.GetHandle().id);
+    UIElement* hudRoot = host.FindDocumentRoot(hudE.GetHandle().Bits());
     ASSERT_NE(hudRoot, nullptr);
     EXPECT_FALSE(hudRoot->Style().Get(Style::Display).has_value())
         << "an Overlay HUD must stay visible while the Fullscreen menu cannot draw";
@@ -1341,12 +1341,12 @@ TEST(GameUIHostTests, BindGenerationBumpsOnLayoutBindAndReset)
     GameUIHostTestAccess::SyncFromWorld(host, world);
     const uint64_t afterBind = GameUI::GetBindGeneration();
     EXPECT_GT(afterBind, 0u);
-    EXPECT_NE(GameUI::FindDocumentRoot(entity.GetHandle().id), nullptr);
+    EXPECT_NE(GameUI::FindDocumentRoot(entity.GetHandle().Bits()), nullptr);
     EXPECT_NE(host.GetUIManager()->GetRootElement()->FindById("leafA"_sid), nullptr);
 
     host.ResetBoundDocuments();
     EXPECT_GT(GameUI::GetBindGeneration(), afterBind);
-    EXPECT_EQ(GameUI::FindDocumentRoot(entity.GetHandle().id), nullptr);
+    EXPECT_EQ(GameUI::FindDocumentRoot(entity.GetHandle().Bits()), nullptr);
     EXPECT_EQ(host.GetUIManager()->GetRootElement()->FindById("leafA"_sid), nullptr);
 
     GameUIHostTestAccess::SyncFromWorld(host, world);
@@ -1381,8 +1381,8 @@ TEST(GameUIHostTests, DocumentRootScopesLookupToItsDocument)
     world.ProcessCommands();
 
     GameUIHostTestAccess::SyncFromWorld(host, world);
-    UIElement* docRootA = GameUI::FindDocumentRoot(entityA.GetHandle().id);
-    UIElement* docRootB = GameUI::FindDocumentRoot(entityB.GetHandle().id);
+    UIElement* docRootA = GameUI::FindDocumentRoot(entityA.GetHandle().Bits());
+    UIElement* docRootB = GameUI::FindDocumentRoot(entityB.GetHandle().Bits());
     ASSERT_NE(docRootA, nullptr);
     ASSERT_NE(docRootB, nullptr);
     EXPECT_NE(docRootA->FindById("leafA"_sid), nullptr);
@@ -1605,9 +1605,9 @@ TEST(GameUIHostTests, FindElementByIdResolvesSharedIdDeterministically)
 
     GameUIHostTestAccess::SyncFromWorld(host, world);
 
-    const uint64_t idA = eA.GetHandle().id;
-    const uint64_t idB = eB.GetHandle().id;
-    const uint64_t idC = eC.GetHandle().id;
+    const uint64_t idA = eA.GetHandle().Bits();
+    const uint64_t idB = eB.GetHandle().Bits();
+    const uint64_t idC = eC.GetHandle().Bits();
 
     // Unique id -> its owning document, reported through the out-param.
     uint64_t owner = 0;
@@ -1693,7 +1693,7 @@ TEST(GameUIHostTests, SessionEventGoesInertAfterPlayStops)
     UIElement* btn = GameUI::FindElementById("take-damage", &owner);
     ASSERT_NE(btn, nullptr);
     ASSERT_GT(btn->GetLayoutWidth(), 0.0f) << "button has no layout — the pointer could never hit it";
-    EXPECT_EQ(owner, entity.GetHandle().id) << "owner out-param must name the document that matched";
+    EXPECT_EQ(owner, entity.GetHandle().Bits()) << "owner out-param must name the document that matched";
 
     int clicks = 0;
     const uint64_t token =

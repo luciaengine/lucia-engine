@@ -52,7 +52,7 @@ json SurfaceTileCounts()
     world->Query<ECS::Read<Components::NavigationSurface>>().Each(
         [&](ECS::EntityHandle entity, const Components::NavigationSurface& surface) {
             const auto* mesh = PathfindingECS::ResolveNavigationSurfaceMesh(*world, surface);
-            surfaces.push_back({{"entityId", entity.id},
+            surfaces.push_back({{"entityId", entity.Bits()},
                                 {"bakeStatus", Navigation::FormatBakeStatus(surface)},
                                 {"version", surface.BakeVersion},
                                 {"tiles",
@@ -184,10 +184,10 @@ std::optional<ECS::EntityHandle> ResolveSurfaceEntity(ECS::World& world, const j
 {
     if (params.contains("entityId"))
     {
-        const ECS::EntityHandle named(params["entityId"].get<uint32_t>());
+        const ECS::EntityHandle named = ECS::EntityHandle::FromBits(params["entityId"].get<ECS::EntityId>());
         if (!world.IsValid(named) || !world.HasComponent<Components::NavigationSurface>(named))
         {
-            outRefusal = Editor::RefuseRequest("Entity " + std::to_string(named.id) + " has no NavigationSurface");
+            outRefusal = Editor::RefuseRequest("Entity " + std::to_string(named.Bits()) + " has no NavigationSurface");
             return std::nullopt;
         }
         return named;
@@ -230,7 +230,7 @@ json HandleFindPath(const EditorDebugServer::RequestContext& ctx)
     const std::string bakeStatus = Navigation::FormatBakeStatus(surface);
     const Pathfinding::NavMapHandle map = PathfindingECS::ResolveNavigationSurfaceMap(*world, surface);
     if (surface.BakePhase != Components::NavigationBakePhase::Baked || !map.IsValid())
-        return Editor::RefuseRequest("The surface on entity " + std::to_string(surfaceEntity.id) +
+        return Editor::RefuseRequest("The surface on entity " + std::to_string(surfaceEntity.Bits()) +
                                      " is not baked: " + bakeStatus);
 
     Pathfinding::PathRequest request;
@@ -266,7 +266,7 @@ json HandleFindPath(const EditorDebugServer::RequestContext& ctx)
         buffer.FreePath(path);
     }
     return json{{"status", PathStatusName(status)},
-                {"surfaceEntityId", surfaceEntity.id},
+                {"surfaceEntityId", surfaceEntity.Bits()},
                 {"bakeStatus", bakeStatus},
                 {"pointCount", points.size()},
                 {"lengthMeters", length},
@@ -321,14 +321,14 @@ json HandleNavigationSources(const EditorDebugServer::RequestContext& ctx)
     json list = json::array();
     for (const Navigation::BakeSource& source : sources)
     {
-        json entry{{"entityId", source.Entity.id}, {"kind", BakeSourceKindName(source.Kind)}};
+        json entry{{"entityId", source.Entity.Bits()}, {"kind", BakeSourceKindName(source.Kind)}};
         if (source.Kind == Navigation::BakeSourceKind::Mesh)
             entry["policy"] = SourcePolicyName(source.Policy);
         if (const std::optional<std::string> name = SourceDisplayName(*world, source))
             entry["name"] = *name;
         list.push_back(std::move(entry));
     }
-    return json{{"surfaceEntityId", surface->id}, {"count", list.size()}, {"sources", std::move(list)}};
+    return json{{"surfaceEntityId", surface->Bits()}, {"count", list.size()}, {"sources", std::move(list)}};
 }
 
 json HandleMarkNavigationDirty(const EditorDebugServer::RequestContext& ctx)
@@ -345,9 +345,9 @@ json HandleMarkNavigationDirty(const EditorDebugServer::RequestContext& ctx)
     if (!surface)
         return refusal;
     if (!Navigation::MarkDirty(*world, *surface, {(*min)[0], (*min)[1], (*min)[2]}, {(*max)[0], (*max)[1], (*max)[2]}))
-        return Editor::RefuseRequest("The surface on entity " + std::to_string(surface->id) +
+        return Editor::RefuseRequest("The surface on entity " + std::to_string(surface->Bits()) +
                                      " is a grid: a grid rebakes through RequestBake only");
-    return json{{"surfaceEntityId", surface->id}};
+    return json{{"surfaceEntityId", surface->Bits()}};
 }
 
 json HandleSetDestination(const EditorDebugServer::RequestContext& ctx)
@@ -358,11 +358,11 @@ json HandleSetDestination(const EditorDebugServer::RequestContext& ctx)
     auto* world = EngineCore::GetInstance().GetPrimaryWorld();
     if (!world)
         return Editor::RefuseRequest("No world is running");
-    const ECS::EntityHandle agent(ctx.params["entityId"].get<uint32_t>());
+    const ECS::EntityHandle agent = ECS::EntityHandle::FromBits(ctx.params["entityId"].get<ECS::EntityId>());
     if (!world->IsValid(agent) || !world->HasComponent<Components::NavigationAgent>(agent))
-        return Editor::RefuseRequest("Entity " + std::to_string(agent.id) + " has no NavigationAgent");
+        return Editor::RefuseRequest("Entity " + std::to_string(agent.Bits()) + " has no NavigationAgent");
     Navigation::SetDestination(*world, agent, {(*point)[0], (*point)[1], (*point)[2]});
-    return json{{"agentEntityId", agent.id},
+    return json{{"agentEntityId", agent.Bits()},
                 {"status", Navigation::FormatAgentStatus(Navigation::GetStatus(*world, agent))}};
 }
 

@@ -59,7 +59,7 @@ void RefreshDiagnostic(DiagnosticState& state)
         return;
     const auto* name = world->GetComponent<Components::Name>(sorting.Group);
     const std::string group = name && !name->View().empty() ? std::string(name->View()) :
-        "Entity " + std::to_string(sorting.Group.id);
+        "Entity " + std::to_string(sorting.Group.Bits());
     const std::string text = "Parent sorting group: " + group + ". Effective layer: " + layerName +
         ". Order in layer: " + std::to_string(sorting.Order) +
         ". Your Order in Layer controls this entity's order within the group.";

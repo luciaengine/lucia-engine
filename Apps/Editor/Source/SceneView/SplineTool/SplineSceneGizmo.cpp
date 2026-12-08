@@ -215,7 +215,7 @@ const SplineSceneGizmo::DrapeCache& SplineSceneGizmo::RefreshDrapeCache(ECS::Wor
                                                                        const Mathematics::Matrix4x4& worldM,
                                                                        bool wantEdges)
 {
-    DrapeCache& cache = m_DrapeCache.GetOrInsert(e.id);
+    DrapeCache& cache = m_DrapeCache.GetOrInsert(e.Bits());
     if (!pass.SceneTlas.has_value())
     {
         Scene::SceneTlas& tlas = Scene::GetSceneTlas(world);
@@ -401,7 +401,7 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                     }
                     // Zero-length spline: fall through to the analytic line.
                 }
-                PassiveLineCache& cache = m_PassiveLineCache.GetOrInsert(e.id);
+                PassiveLineCache& cache = m_PassiveLineCache.GetOrInsert(e.Bits());
                 const Mathematics::Matrix4x4 worldM = xf.ToMatrix4x4(xf.GetPosition() - Mathematics::WorldPosition{});
                 const bool cacheDirty =
                     cache.DataIndex != comp.SplineDataIndex ||

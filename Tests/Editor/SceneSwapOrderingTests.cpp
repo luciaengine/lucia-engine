@@ -439,7 +439,7 @@ TEST(SceneSwapOrdering, ScopedEntityDropsAHandleTheWorldResetInvalidated)
     // The hazard: the stale handle is indistinguishable from the live one.
     ASSERT_TRUE(world.IsValid(recorded.Entity))
         << "if this ever fails the ABA is gone and the guard can be revisited";
-    ASSERT_EQ(recorded.Entity.index, incoming.index)
+    ASSERT_EQ(recorded.Entity.Index, incoming.Index)
         << "expected the incoming entity to land on the recycled index";
 
     // The guard: recorded, but no longer spendable.
