@@ -1,4 +1,5 @@
 #include "ForestPlacementRuntime.h"
+#include "Mathematics/Interpolation.h"
 
 #include "PageStreaming/PageLoader.h"
 #include "Rendering/Common/Frustum.h"
@@ -398,9 +399,9 @@ void ForestPlacementRuntime::FadeShadowPages(const Mathematics::WorldPosition& e
     {
         const auto& box = m_Leaves[draw.Ticket.Page];
         const double distance = std::sqrt(DistanceSquared(box.Min, box.Max, eye));
-        const double t = std::clamp((1.0 - distance / detailDistance) / kShadowBlendFraction, 0.0, 1.0);
+        const float proximity = static_cast<float>(1.0 - distance / detailDistance);
         // Batch nearby weights together to bound the number of overview draw heads.
-        const auto weight = static_cast<float>(t * t * (3.0 - 2.0 * t));
+        const auto weight = Math::SmoothStep(0.0f, kShadowBlendFraction, proximity);
         draw.DetailWeight = std::round(weight * kFadeSteps) / kFadeSteps;
     }
     std::erase_if(draws, [](const ForestDetailDraw& draw) { return draw.DetailWeight <= 0.0f; });

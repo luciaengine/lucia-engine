@@ -10,7 +10,7 @@
 
 #if defined(_WIN32)
 
-#include "MenuIconBitmap_Win32.h"
+#include "MenuIcon/MenuIconBitmap_Win32.h"
 
 #include <gtest/gtest.h>
 

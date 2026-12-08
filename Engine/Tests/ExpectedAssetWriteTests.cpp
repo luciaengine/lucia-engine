@@ -70,18 +70,28 @@ void SafeSave(const std::filesystem::path& target, std::string_view payload)
     ASSERT_FALSE(ec) << "safe-save rename failed: " << ec.message();
 }
 
-bool WaitFor(const std::function<bool()>& pred,
+// Watcher reports reach the pipeline only through AssetManager::Update, so every wait pumps it,
+// as the update thread does.
+bool WaitFor(AssetManager& assets, const std::function<bool()>& pred,
              std::chrono::milliseconds timeout = kWatcherDeadline,
              std::chrono::milliseconds step = std::chrono::milliseconds(20))
 {
     const auto start = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - start < timeout)
     {
+        assets.Update();
         if (pred())
             return true;
         std::this_thread::sleep_for(step);
     }
+    assets.Update();
     return pred();
+}
+
+// Pumps Update for the whole duration, so a late report that would drive does drive.
+void PumpFor(AssetManager& assets, std::chrono::milliseconds duration)
+{
+    WaitFor(assets, [] { return false; }, duration);
 }
 
 // BinaryAsset (.bin) is the simplest device-free registered asset type, so this
@@ -213,12 +223,12 @@ TEST(ExpectedAssetWrite, ASaveOnAWatchedHostDrivesOnce)
 
     ASSERT_EQ(drives.Count(), 1) << "the writer's report did not drive";
 
-    ASSERT_TRUE(WaitFor([&witness] { return witness.Count() > 0; }))
+    ASSERT_TRUE(WaitFor(*fixture.Assets, [&witness] { return witness.Count() > 0; }))
         << "the watcher never reported this save, so this run cannot say whether its "
            "report would have driven the pipeline a second time";
 
     // Past the watcher's own report, and past the debounce behind it.
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    PumpFor(*fixture.Assets, std::chrono::milliseconds(500));
     EXPECT_EQ(drives.Count(), 1)
         << "the watcher's report of a save already delivered drove the pipeline again";
     EXPECT_FALSE(fixture.Assets->GetRegistry().GetAssetGUID(assetPath).IsNull());
@@ -245,7 +255,7 @@ TEST(ExpectedAssetWrite, AnExternalEditInsideTheEchoWindowStillDrives)
     // Not a safe save: an outside editor writing the file in place, immediately.
     WriteFile(assetPath, "somebody else's, and a different length");
 
-    EXPECT_TRUE(WaitFor([&drives] { return drives.Count() >= 2; }))
+    EXPECT_TRUE(WaitFor(*fixture.Assets, [&drives] { return drives.Count() >= 2; }))
         << "an external edit made inside the echo window was swallowed as our own write";
     EXPECT_EQ(drives.Count(), 2);
 }
@@ -267,7 +277,7 @@ TEST(ExpectedAssetWrite, AWriteThatNeverLandedDoesNotSwallowTheNextChange)
 
     WriteFile(assetPath, "written by something else entirely");
 
-    EXPECT_TRUE(WaitFor([&drives] { return drives.Count() >= 1; }))
+    EXPECT_TRUE(WaitFor(*fixture.Assets, [&drives] { return drives.Count() >= 1; }))
         << "an abandoned announcement swallowed a change it never made";
 }
 

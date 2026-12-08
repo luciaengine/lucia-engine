@@ -6,10 +6,10 @@
 #include "Rendering/Geometry/VertexLayoutBuilder.h"
 #include "Types/Types.h"
 
-#include "MetalIndirectCount/MetalIndirectCountEncoder.h"
+#include "../MetalIndirectCount/MetalIndirectCountEncoder.h"
 #include "MetalCommandEncoding.h"
-#include "MetalQueryPool.h"
-#include "MetalEncoderTimestamps.h"
+#include "../MetalQueryPool.h"
+#include "../MetalEncoderTimestamps.h"
 
 #include <Metal/Metal.hpp>
 

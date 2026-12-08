@@ -44,7 +44,13 @@ void PrintTo(const ControlLayout& control, std::ostream* stream)
     *stream << control.Name;
 }
 
-const std::array<ControlLayout, 51> kControlLayouts = {{
+const std::array<ControlLayout, 57> kControlLayouts = {{
+    {"ComponentTagSettings", "UI/controls/ComponentTagSettings/ComponentTagSettings.uxml", {"component-tag-icons-only", "add-component-tag", "new-component-tag", "component-tag-add-status"}},
+    {"ComponentTagRow", "UI/controls/ComponentTagSettings/ComponentTagRow.uxml", {"swatch", "caption", "icon", "reset", "remove"}},
+    {"HierarchyTags", "UI/controls/HierarchyTags/HierarchyTags.uxml", {}},
+    {"EntityTagPill", "UI/inspectors/EntityHeader/EntityTagPill.uxml", {}},
+    {"CollaborationCursor", "UI/controls/SceneViewport/CollaborationCursor.uxml", {}},
+    {"WebPanelTab", "UI/panels/WebPanelTab.uxml", {"web-tab-label", "web-tab-close"}},
     {"ConfirmActionModal",
      "UI/controls/ConfirmActionModal/ConfirmActionModal.uxml",
      {"confirm-action-title", "confirm-action-message", "confirm-action-detail", "confirm-action-closing",

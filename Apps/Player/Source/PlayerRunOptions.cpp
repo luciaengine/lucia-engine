@@ -3,6 +3,7 @@
 #include "Logger/Logger.h"
 
 #include "Types/ParseNumber.h"
+#include "Types/StringUtils.h"
 
 #include <cctype>
 #include <limits>
@@ -119,7 +120,7 @@ bool TryParsePlayerDouble(const char* text, double& out)
     if (!text)
         return false;
     const std::string_view token(text);
-    return !token.empty() && !std::isspace(static_cast<unsigned char>(token.back())) &&
+    return !token.empty() && !TrimWhitespaceView(token.substr(token.size() - 1)).empty() &&
            ParseStrictDecimal(token, out);
 }
 

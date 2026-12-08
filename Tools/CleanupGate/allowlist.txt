@@ -44,10 +44,9 @@ Apps/Editor/Source/UI/Controls/SetupStepList.cpp:add_child_calls:2              
 Apps/Editor/Source/UI/Controls/SetupStepList.cpp:control_creations:1                           # a fix notice only for a failed or warning step, its kind from the step; the .uxml holds the row
 Apps/Editor/Source/UI/Controls/SetupStepList.cpp:files_assembling_ui:1                         # a fix notice only for a failed or warning step, its kind from the step; the .uxml holds the row
 Apps/Editor/Source/main.cpp:debug_output:1                                                   # crash handler: writes to the debugger after the logger may be gone
-Apps/Editor/Source/main.cpp:printf_output:14                                                 # crash handler: writes to stderr after the logger may be gone
+Apps/Editor/Source/main.cpp:printf_output:13                                                 # crash handler: writes to stderr after the logger may be gone
 Engine/Include/Engine/Build/ExportRequirements.h:named_for_a_function:1                      # the struct ExportRequirement; the rule ignores the classes a file defines (#5208)
 Engine/Include/Engine/Rendering/WorldDrawBuilder.h:std_thread_id_info:1                      # a thread-affinity check: the one off-pool submitter
-Engine/Modules/Platform/Include/Platform/Thread.h:sleep_poll:1                                                # Platform::SleepPrecise, the engine's one sleep
 Engine/Include/Scripting/ScriptingABI.h:float_ptr:1                                          # C ABI out-parameter: a scalar, the bar's max, as every GE_UIElement getter returns one
 Engine/Modules/CBTTerrain/Source/CBTInstance.cpp:manual_barrier:20                           # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:create_buffer:6                            # the CBT shadow chain's resources and passes move into the render graph (#4809)
@@ -107,8 +106,8 @@ Engine/Modules/Rendering/Source/Core/GPUScene.cpp:destroy_resource:10           
 Engine/Modules/Rendering/Source/DirectX12/D3D12CommandList.cpp:raw_array:2                   # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
 Engine/Modules/Rendering/Source/DirectX12/D3D12CommandList.h:raw_array:1                     # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
 Engine/Modules/Rendering/Source/Metal/MetalClearTexel.h:raw_array:5                          # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
-Engine/Modules/Rendering/Source/Metal/MetalCommandList.cpp:raw_array:4                       # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
-Engine/Modules/Rendering/Source/Metal/MetalCommandList.h:raw_array:2                         # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
+Engine/Modules/Rendering/Source/Metal/MetalCommand/MetalCommandList.cpp:raw_array:4                       # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
+Engine/Modules/Rendering/Source/Metal/MetalCommand/MetalCommandList.h:raw_array:2                         # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
 Engine/Modules/Rendering/Source/Vulkan/VulkanCommandList.cpp:raw_array:1                     # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
 Engine/Modules/Rendering/Source/Vulkan/VulkanCommandList.h:raw_array:1                       # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
 Engine/Modules/Rendering/Source/Vulkan/VulkanDevice/VulkanDevice.cpp:raw_array:1                          # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
@@ -136,8 +135,8 @@ Engine/Source/Engine/Build/ExportRequirements.cpp:named_for_a_function:1        
 Engine/Source/Engine/Rendering/DepthDrawRecorder.cpp:manual_barrier:2                       # compute dispatches share scratch within the owner pass; cascade clear reopens one depth layer within its pass
 Engine/Source/Engine/Rendering/Forest/ForestPlacementSession.cpp:create_buffer:2                  # the forest session owns its placement, index and splat cell buffers across graph frames; resident pages outlive the graph's idle eviction
 Engine/Source/Engine/Rendering/Forest/ForestPlacementSession.cpp:destroy_resource:1               # the forest session owns its placement, index and splat cell buffers across graph frames; resident pages outlive the graph's idle eviction
-Engine/Source/Engine/Rendering/Impostors/ImpostorBaker.cpp:create_texture:3                   # the atlas cache owns textures and source mip views across render graph frames
-Engine/Source/Engine/Rendering/Impostors/ImpostorBaker.cpp:destroy_resource:2                 # atlas eviction releases its source mip views and textures together
+Engine/Source/Engine/Rendering/Impostors/ImpostorBaker.cpp:create_texture:2                   # the atlas cache owns textures and source mip views across render graph frames
+Engine/Source/Engine/Rendering/Impostors/ImpostorBaker.cpp:destroy_resource:2                 # the baker releases failed silhouette textures and evicts atlas textures and mip views
 Engine/Include/Engine/Rendering/MaterialCollectionValues.h:free_functions_beside_hub:1       # per-world gameplay writes and extraction are callable before a MaterialSystem exists
 Engine/Source/Engine/Rendering/MaterialSystemTesting.h:free_functions_beside_hub:1           # test seams of MaterialSystem; the game-facing MaterialSystem.h holds no test-only symbol
 Engine/Source/Engine/Rendering/Pipeline/Nodes/RenderScaleUpscaleNode.cpp:raw_array:1         # GPU upload struct: the shader's layout
@@ -146,7 +145,7 @@ Engine/Source/Engine/Rendering/StagingViewPool.cpp:create_texture:1             
 Engine/Source/Engine/Rendering/StagingViewPool.cpp:destroy_resource:1                        # a staging view output outlives every frame: the UI samples it between on-demand renders
 Engine/Source/Engine/Rendering/TextureService.cpp:create_command_list:1                      # TextureService owns texture creation and upload
 Engine/Source/Engine/Rendering/TextureService.cpp:create_texture:4                           # TextureService owns texture creation and upload
-Engine/Source/Engine/Rendering/TextureService.cpp:destroy_resource:28                        # TextureService owns texture creation and upload
+Engine/Source/Engine/Rendering/TextureService.cpp:destroy_resource:24                        # TextureService owns texture creation and upload
 Engine/Source/Engine/Rendering/TextureService.cpp:manual_barrier:2                           # TextureService owns texture creation and upload
 Engine/Source/Engine/Video/AsyncVideoRecorder.cpp:condition_variable:1                       # a codec / capture thread (decoder blocks)
 Engine/Source/Engine/Video/AsyncVideoRecorder.cpp:std_thread:3                               # a codec / capture thread (decoder blocks)
@@ -178,8 +177,8 @@ Apps/Editor/Source/Editor/Hierarchy/HierarchyGameplayTags.cpp:add_child_calls:1 
 Apps/Editor/Source/Editor/Hierarchy/HierarchyGameplayTags.cpp:control_creations:1  # transient picker mounted on the window root for the selected entities
 Apps/Editor/Source/Editor/Hierarchy/HierarchyGameplayTags.cpp:files_assembling_ui:1  # transient picker mounted on the window root for the selected entities
 Apps/Editor/Source/Editor/Hierarchy/HierarchyGameplayTags.cpp:imperative_no_asset:1  # transient picker mounted on the window root for the selected entities
-Apps/Editor/Source/Editor/Hierarchy/HierarchyLayerControls.cpp:add_child_calls:3  # pooled hierarchy rows create the two layer pickers and tag label when a bound entity needs them
-Apps/Editor/Source/Editor/Hierarchy/HierarchyLayerControls.cpp:control_creations:1  # pooled hierarchy rows create the two layer pickers and tag label when a bound entity needs them
+Apps/Editor/Source/Editor/Hierarchy/HierarchyLayerControls.cpp:add_child_calls:3  # pooled hierarchy rows create the two layer pickers and tag labels when a bound entity needs them
+Apps/Editor/Source/Editor/Hierarchy/HierarchyLayerControls.cpp:control_creations:1  # pooled hierarchy rows create the two layer pickers and tag labels when a bound entity needs them
 Apps/Editor/Source/Inspectors/MaterialInheritance/MaterialInheritanceInspector.cpp:files_assembling_ui:1    # the authored overrides determine the reset rows mounted in the shared inspector foldout
 Apps/Editor/Source/Inspectors/MaterialInheritance/MaterialInheritanceInspector.cpp:add_child_calls:3    # mount the layout and shared foldout, and one reset button per authored override
 Apps/Editor/Source/Inspectors/MaterialInheritance/MaterialInheritanceInspector.cpp:control_creations:1    # one reset button per authored override in the open material

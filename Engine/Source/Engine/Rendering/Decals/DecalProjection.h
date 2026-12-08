@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Mathematics/Matrix4x4.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Rect.h"
 #include "Types/Types.h"
 
@@ -12,7 +13,7 @@ inline float32 DecalDistanceFade(float32 distance, float32 limit, float32 fadeSt
         return 1.0f;
     if (distance >= limit)
         return 0.0f;
-    const float32 start = glm::clamp(fadeStart, 0.0f, 1.0f) * limit;
+    const float32 start = Math::Clamp01(fadeStart) * limit;
     return distance <= start ? 1.0f : (limit - distance) / (limit - start);
 }
 

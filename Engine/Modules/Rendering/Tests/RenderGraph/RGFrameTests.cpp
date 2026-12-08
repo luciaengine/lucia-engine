@@ -206,6 +206,46 @@ TEST(RGFrame, AllCulledRunsNothingSafely)
     EXPECT_EQ(pools.Transient.TexturePoolSize(), 0u);
 }
 
+// A transient is realized at Execute, after the declaring scope has returned.
+// The caller's debug name storage is gone by then; AddressSanitizer reports a
+// read of it as a use after free.
+TEST(RGFrame, TransientDebugNamesOutliveTheDeclaringScope)
+{
+    RG_REQUIRE_DEVICE(dev);
+    FramePools pools(dev.get());
+    RGFrame frame(dev.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+    frame.BeginFrame(0);
+
+    RGTexture color;
+    RGBuffer data;
+    {
+        // Longer than the small-string buffer, so the storage is on the heap.
+        const std::string textureName = "TransientDebugName.Texture.DeclaredInAnInnerScope";
+        const std::string bufferName = "TransientDebugName.Buffer.DeclaredInAnInnerScope";
+        TextureDesc textureDesc = ColorDesc();
+        textureDesc.debugName = textureName.c_str();
+        BufferDesc bufferDesc;
+        bufferDesc.size = 256;
+        bufferDesc.usage = static_cast<uint32_t>(BufferUsage::Storage);
+        bufferDesc.debugName = bufferName.c_str();
+        color = frame.CreateTexture(textureName.c_str(), textureDesc);
+        data = frame.CreateBuffer(bufferName.c_str(), bufferDesc);
+    }
+    frame.AddPass("Write", 0,
+                  [&](RGPassBuilder& p)
+                  {
+                      p.AttachColor(0, color, {.Load = RGLoadOp::Clear});
+                      p.Write(data);
+                  },
+                  [](RGContext&) {});
+    frame.MarkOutput(color);
+    frame.MarkOutput(data);
+    frame.Execute();
+
+    EXPECT_TRUE(frame.PhysicalTexture(color).IsValid());
+    EXPECT_TRUE(frame.PhysicalBuffer(data).IsValid());
+}
+
 // Declare-side history (the per-view temporal sample) may only promote a frame's
 // state to "previous" once that frame was submitted, and this count is its
 // evidence: it moves exactly once per Execute that recorded a live pass, and not

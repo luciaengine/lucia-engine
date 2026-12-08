@@ -8,19 +8,28 @@
 namespace GameEngine::Platform::Script
 {
 
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+namespace
+{
+std::string ReadDmiValue(const char* path)
+{
+    std::ifstream file(path);
+    std::string value;
+    if (!std::getline(file, value))
+        return {};
+    return value;
+}
+}
+#endif
+
 DeviceModel GetModel()
 {
 #if defined(__linux__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
     static const DeviceModel model = []() {
-        std::string vendor;
-        std::ifstream vendorFile("/sys/class/dmi/id/sys_vendor");
-        if (!std::getline(vendorFile, vendor) || vendor != "Valve")
+        if (ReadDmiValue("/sys/class/dmi/id/sys_vendor") != "Valve")
             return DeviceModel::Unknown;
 
-        std::string product;
-        std::ifstream productFile("/sys/class/dmi/id/product_name");
-        if (!std::getline(productFile, product))
-            return DeviceModel::Unknown;
+        const auto product = ReadDmiValue("/sys/class/dmi/id/product_name");
 
         if (product == "Jupiter" || product == "Galileo")
             return DeviceModel::SteamDeck;

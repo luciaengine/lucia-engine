@@ -1,6 +1,6 @@
 #include "MetalTemporalUpscaler.h"
 
-#include "MetalCommandList.h"
+#include "MetalCommand/MetalCommandList.h"
 #include "MetalDevice.h"
 #include "MetalMappings.h"
 

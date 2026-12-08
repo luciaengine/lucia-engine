@@ -43,7 +43,7 @@ class EditorTopToolbar final : public UIElement
         std::string iconPath; ///< Resolved image file, or empty for no icon.
         std::string iconClass; ///< The panel's tab icon class, or empty for none.
         bool showOnTopToolbarByDefault = false;
-        std::string iconUrl; ///< Theme asset URL used to resolve menu colors.
+        std::string iconUrl; ///< Theme asset URL for menu colors.
     };
 
     /// Callbacks invoked when toolbar buttons are clicked. Each is optional.

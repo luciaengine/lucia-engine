@@ -39,7 +39,8 @@ TextureHandle RGTransientPool::AcquireTexture(const TextureDesc& desc, uint64_t 
         if (!h.IsValid())
             return h;
     }
-    m_Textures.push_back(TexEntry{h, desc, EstimateBytes(desc), frameIndex, true});
+    TexEntry& entry = m_Textures.emplace_back(TexEntry{h, desc, EstimateBytes(desc), frameIndex, true});
+    entry.Desc.debugName = nullptr; // the name lives only for the acquiring frame
     ++m_Allocs;
     return h;
 }
@@ -59,7 +60,8 @@ BufferHandle RGTransientPool::AcquireBuffer(const BufferDesc& desc, uint64_t fra
     const BufferHandle h = m_Device->CreateBuffer(desc);
     if (!h.IsValid())
         return h;
-    m_Buffers.push_back(BufEntry{h, desc, EstimateBytes(desc), frameIndex, true});
+    BufEntry& entry = m_Buffers.emplace_back(BufEntry{h, desc, EstimateBytes(desc), frameIndex, true});
+    entry.Desc.debugName = nullptr; // the name lives only for the acquiring frame
     ++m_Allocs;
     return h;
 }

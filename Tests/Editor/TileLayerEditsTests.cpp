@@ -29,9 +29,11 @@ std::filesystem::path WriteFixture(const std::string& name)
         std::filesystem::temp_directory_path() / ("TileLayerEditsTests_" + name + ".tilemap");
     TileMap::TileMapAsset asset(guid, path);
     TileMap::TileMapData& data = asset.Data();
+    const GUID tileSetGuid("11111111-1111-1111-1111-111111111111");
+    // AddLayer can move the layer storage: a layer reference is not used after the next AddLayer.
     const uint32 groundId = data.AddLayer("Ground", TileMap::TileMapLayerType::Tiles);
     TileMap::TileMapLayerData& ground = *data.FindLayer(groundId);
-    ground.TileSetGuid = GUID("11111111-1111-1111-1111-111111111111");
+    ground.TileSetGuid = tileSetGuid;
     ground.SetCell(0, 0, MakeCell(7));
     ground.SetCell(1, 0, MakeCell(7, /*flipH*/ true));
     ground.SetCell(2, 0, MakeCell(8));
@@ -39,7 +41,7 @@ std::filesystem::path WriteFixture(const std::string& name)
     ground.SetCell(40, 40, MakeCell(7, false, /*flipV*/ true));
     const uint32 decorId = data.AddLayer("Decor", TileMap::TileMapLayerType::Tiles);
     TileMap::TileMapLayerData& decor = *data.FindLayer(decorId);
-    decor.TileSetGuid = ground.TileSetGuid;
+    decor.TileSetGuid = tileSetGuid;
     decor.SetCell(0, 0, MakeCell(7));
     data.AddLayer("Semantics", TileMap::TileMapLayerType::IntGrid);
     Vector<uint8> bytes;

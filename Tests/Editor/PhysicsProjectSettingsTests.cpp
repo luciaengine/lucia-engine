@@ -3,7 +3,7 @@
 #include "Editor/Settings/PhysicsProjectSettings.h"
 #include "Engine/Build/GameConfig.h"
 #include "Editor/Settings/EditorSettingsRegistry.h"
-#include "Editor/Settings/PhysicsSettingsPage.h"
+#include "Editor/Settings/Physics/PhysicsSettingsPage.h"
 
 #include "../TestTempDir.h"
 
