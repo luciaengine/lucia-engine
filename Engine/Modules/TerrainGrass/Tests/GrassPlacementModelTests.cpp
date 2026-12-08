@@ -1465,10 +1465,9 @@ TEST(GrassContactIdentity, TheGroundedEndTakesTheTerrainColourAndOcclusionUnscal
         << "the vertex stage no longer hands the surface the coverage its site was placed with";
     EXPECT_NE(stripped.find("o.baseColor=col;o.lightVisibility=canopyOcclusion;"), std::string::npos)
         << "the blade no longer hands its canopy shade to the lighting as the light that reaches it";
-    // Wetness glosses the blade only above its reflection handover: the root reflects as the ground,
-    // and the terrain surface takes no wetness term.
-    EXPECT_NE(stripped.find("o.roughness*=mix(1.0,0.65,Light.uClimate.y*GrassBladeGroundedRise(reflectionRise,"
-                            "groundingStrength));"),
+    // Wetness glosses only the leaf's share of the reflection: the root and the far-settled blade
+    // reflect as the ground, and the terrain surface takes no wetness term.
+    EXPECT_NE(stripped.find("o.roughness*=mix(1.0,0.65,Light.uClimate.y*(1.0-o.specularWeight));"),
               std::string::npos)
         << "the wet gloss reaches the root, which reflects as the ground the terrain does not wet";
     std::ifstream groundFile(std::string(CBT_SHADER_SOURCE_DIR) + "/cbt_surface.glsl");

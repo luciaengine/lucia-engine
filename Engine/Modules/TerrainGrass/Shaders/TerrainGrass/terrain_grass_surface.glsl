@@ -835,9 +835,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.roughness = mix(kGrassCanopyRoughness, kGrassBladeRoughness, bladeWeight);
     float reflectionRise = GrassBladeReflectionRise(tp.GrassRootFadeStart, tp.GrassRootFadeEnd, t);
     o.specularWeight = GrassBladeSpecularWeight(GrassBladeGroundedRise(reflectionRise, groundingStrength), farSettle);
-    // A wet blade is glossier above its reflection handover. The root reflects as the ground, and
-    // the terrain surface takes no wetness term.
-    o.roughness *= mix(1.0, 0.65, Light.uClimate.y * GrassBladeGroundedRise(reflectionRise, groundingStrength));
+    // Wetness glosses only the leaf's share of the reflection (1 - specularWeight). The root and the
+    // far-settled blade reflect as the ground, and the terrain surface takes no wetness term.
+    o.roughness *= mix(1.0, 0.65, Light.uClimate.y * (1.0 - o.specularWeight));
     vec3 grassNormal = normalize(mix(terrainNormal, bladeNormal, bladeWeight));
     // No brightness is handed back for the blade normal's departure from the terrain normal: the
     // fold and the arched upper blade face the sky, and a noon field measured at 1.00x its ground
