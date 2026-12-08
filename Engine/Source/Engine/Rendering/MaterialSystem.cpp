@@ -1463,6 +1463,7 @@ Material* MaterialSystem::RegisterMaterialFromDocument(
         // same-session relapse reports again (empty-warned early-out keeps
         // the per-frame emitter re-registration free).
         mat->PruneTextureKeyWarnings(resolved.textures);
+        const std::optional<float> maskCutoff = resolved.MaskCutoff();
         for (const auto& [texName, texGuidStr] : resolved.textures)
         {
             // Where the document meets the slot tables: a key that names no
@@ -1486,7 +1487,7 @@ Material* MaterialSystem::RegisterMaterialFromDocument(
                 continue;
             }
 
-            m_Textures->BindMaterialTextureRef(mat, guid, nameId, texGuid);
+            m_Textures->BindMaterialTextureRef(mat, guid, nameId, texGuid, maskCutoff);
         }
         texResolveMs = msElapsed(tTex);
 

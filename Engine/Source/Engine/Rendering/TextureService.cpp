@@ -83,6 +83,7 @@
 #include "Rendering/Utils/CubeLut/CubeLutFileParser.h"
 #include "Rendering/Utils/CubeLut/CubeLutGpuUpload.h"
 #include "Rendering/Core/NamedPushConstantWriter.h"
+#include "Types/PathUtils.h"
 #include "Types/StringId.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/MatrixOps.h"
@@ -567,7 +568,7 @@ void TextureService::ReprovisionAfterDeviceRebuild()
     for (const auto& ref : refSnapshot)
     {
         if (Material* mat = m_Materials->Find(ref.Mat))
-            BindMaterialTextureRef(mat, ref.Mat, ref.Slot, ref.Tex);
+            BindMaterialTextureRef(mat, ref.Mat, ref.Slot, ref.Tex, std::nullopt);
     }
 
     Logger::Log::Info(
@@ -851,6 +852,38 @@ bool TextureService::EnsureTextureCookUsageTagged(const GUID& texGuid, TextureCo
     return true;
 }
 
+// A Mask material that reads a texture as opacity records the default, or lowers its cutoff to
+// its own; a person's "1" or "0" from the texture inspector stays.
+bool TextureService::EnsureMaskedTextureCoverageTagged(const GUID& texGuid, StringId slotName,
+                                                       std::optional<float> maskCutoff, const GUID& materialGuid)
+{
+    if (!maskCutoff || texGuid.IsNull() || !IsOpacityTextureSlot(slotName))
+        return false;
+    auto& registry = GameEngine::EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    if (!registry.GetDerivedArtifactPolicy(texGuid).InfersTextureImportSettings)
+        return false;
+    AssetMetadata texMeta{};
+    if (!registry.TryGetAssetMetadata(texGuid, texMeta) || texMeta.Path.empty())
+        return false;
+    const std::optional<float> cutoff = MaskedTextureCoverageCutoff(
+        LowerCaseExtension(texMeta.Path),
+        [&registry, &texMeta](const char* key, std::string& value) {
+            return registry.TryGetMetaValue(texMeta.Path, key, value);
+        },
+        *maskCutoff);
+    if (!cutoff)
+        return false;
+    // The cutoff goes first: a reader between the two writes sees the policy still off. A refused
+    // write is not a new value, or the caller re-cooks on every bind.
+    if (!registry.SetMetaValue(texMeta.Path, kTextureAlphaCutoffMetaKey, TextureAlphaCutoffMetaValue(*cutoff)) ||
+        !registry.SetMetaValue(texMeta.Path, kTextureAlphaCoverageMetaKey, kTextureAlphaCoverageDefault))
+        return false;
+    Logger::Log::Info("Texture '{}' keeps its alpha coverage at cutoff {} in its mips by default: {} reads it as "
+                      "Mask opacity",
+                      texMeta.Path.string(), *cutoff, DescribeUsageBinding(materialGuid, slotName));
+    return true;
+}
+
 void TextureService::DeclareTextureClassification(const GUID& texGuid,
                                                   TextureColorSpace colorSpace,
                                                   TextureCookUsage usage)
@@ -910,13 +943,15 @@ static void ApplyTextureFilterMeta(Material* mat, StringId slotName, const GUID&
 }
 
 void TextureService::BindMaterialTextureRef(Material* mat, const GUID& matGuid,
-                                            StringId slotName, const GUID& texGuid)
+                                            StringId slotName, const GUID& texGuid,
+                                            std::optional<float> maskCutoff)
 {
-    BindMaterialTextureSlot(mat, matGuid, slotName, texGuid, TextureLoadRoute::AssetManagerLoad);
+    BindMaterialTextureSlot(mat, matGuid, slotName, texGuid, maskCutoff, TextureLoadRoute::AssetManagerLoad);
 }
 
 void TextureService::BindMaterialTextureSlot(Material* mat, const GUID& matGuid, StringId slotName,
-                                             const GUID& texGuid, TextureLoadRoute route)
+                                             const GUID& texGuid, std::optional<float> maskCutoff,
+                                             TextureLoadRoute route)
 {
     // This bind supersedes any earlier one for the slot that is still waiting on its load:
     // left queued, that load would land later and overwrite the slot with the old texture.
@@ -931,14 +966,17 @@ void TextureService::BindMaterialTextureSlot(Material* mat, const GUID& matGuid,
     // Auto-classify on material bind (before the upload reads meta):
     // non-color data textures tag linear color space; every known slot widens
     // the cook usage to one that serves it, so the import cook's Auto path can
-    // block-compress. A newly written tag evicts any stale upload; a new or
-    // widened usage additionally re-cooks the already-decoded payload (the
-    // cook key folds the usage).
+    // block-compress; a Mask material's opacity slot turns on the coverage
+    // default, whose check reads the usage, so it tags last. A newly written
+    // tag evicts any stale upload; a new usage or coverage policy also re-cooks
+    // the payload (the cook key folds both).
     const bool newColorTag = EnsureDataTextureColorSpaceTagged(texGuid, slotName);
     const bool newUsageTag =
         EnsureTextureCookUsageTagged(texGuid, TextureCookUsageForMaterialSlot(slotName), matGuid, slotName);
+    const bool newCoverageTag = EnsureMaskedTextureCoverageTagged(texGuid, slotName, maskCutoff, matGuid);
+    const bool newCookTag = newUsageTag || newCoverageTag;
     bool hasCachedTexture = false;
-    if (newColorTag || newUsageTag)
+    if (newColorTag || newCookTag)
     {
         std::lock_guard lock(m_PendingTexturesMutex);
         TextureGPUCache::Entry cached;
@@ -949,8 +987,8 @@ void TextureService::BindMaterialTextureSlot(Material* mat, const GUID& matGuid,
         Evict(texGuid);
     }
     // The re-key cooks behind the open scene's loads: the slot already shows the texture's
-    // current cook, and this one only narrows its format.
-    if (newUsageTag)
+    // current cook, and this one only changes its format or its mips.
+    if (newCookTag)
     {
         RequestRecook(texGuid, AssetLoadPriority::Low);
     }
@@ -1432,8 +1470,7 @@ static bool ResolveTextureCookSettings(const std::filesystem::path& path, Textur
     std::string extension = path.extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (!ParseTextureAlphaCoverageMeta(enabled, cutoff, settings, error) ||
-        !ValidateTextureAlphaCoverageSettings(settings, extension == ".hdr", error))
+    if (!ResolveTextureAlphaCoverage(enabled, cutoff, extension == ".hdr", settings, error))
     {
         failure = "invalid alpha coverage policy: " + error;
         return false;
@@ -1441,6 +1478,11 @@ static bool ResolveTextureCookSettings(const std::filesystem::path& path, Textur
     if (settings.PreserveAlphaCoverage &&
         (extension == ".ktx" || extension == ".ktx2" || extension == ".dds" || extension == ".svg"))
     {
+        if (enabled == kTextureAlphaCoverageDefault)
+        {
+            settings.PreserveAlphaCoverage = false;
+            return true;
+        }
         failure = "alpha coverage applies to decoded LDR source images, not authored containers or SVG";
         return false;
     }
@@ -4213,6 +4255,7 @@ void TextureService::UpdateMaterialTextures(const GUID& materialGuid, const Mate
     // keys the edited document no longer contains, so a repaired-then-relapsed
     // key reports again.
     mat->PruneTextureKeyWarnings(doc.textures);
+    const std::optional<float> maskCutoff = doc.MaskCutoff();
     for (const auto& [texName, texGuidStr] : doc.textures)
     {
         // A key that names no slot is skipped whole — clearing it would plant
@@ -4243,7 +4286,7 @@ void TextureService::UpdateMaterialTextures(const GUID& materialGuid, const Mate
         // source, which cooks on a miss, an upload job for the rest) and FlushPendingUploads
         // submits it. The editor's texture assign comes through here, so it never decodes on
         // the calling thread.
-        BindMaterialTextureSlot(mat, materialGuid, nameId, texGuid, TextureLoadRoute::UploadJob);
+        BindMaterialTextureSlot(mat, materialGuid, nameId, texGuid, maskCutoff, TextureLoadRoute::UploadJob);
     }
 }
 

@@ -206,6 +206,7 @@ protected:
                   {kTextureUsageMetaKey, "color"}, {kTextureFilterMetaKey, "point"}};
     fs::path MountRoot;
     bool Cutout = false;
+    bool InfersImportSettings = false; // the mount's InfersTextureImportSettings
     uint16 SourceExtent = 0; // SmallTga: 0 is the small default image
     JobSystem::WorkStealingThreadPool* ManifestParsePool = nullptr;
 
@@ -241,26 +242,32 @@ protected:
         Manifest.entries = {{Id, AssetType::Texture, source,
             source.lexically_relative(Temp.Path()), 0, alias}};
     }
-    void StageMaterialBindings(const std::vector<std::pair<std::string, std::string>>& bindings)
+    // Stages one material per alpha mode in `materials` (the material JSON's "alphaMode" and
+    // "properties" members, empty for an Opaque material) that binds `bindings`.
+    void StageMaterialBindings(const std::vector<std::pair<std::string, std::string>>& bindings,
+                               const std::vector<std::string>& materials = {""})
     {
-        const auto materialPath = MountRoot / "Assets" / "Cold.material";
-        std::string json = R"({"schemaVersion":3,"textures":{)";
+        std::string textures;
         for (const auto& [slot, reference] : bindings)
         {
-            if (json.back() != '{') json += ',';
-            json += "\"" + slot + "\":\"" + reference + "\"";
+            if (!textures.empty()) textures += ',';
+            textures += "\"" + slot + "\":\"" + reference + "\"";
         }
-        json += "}}";
-        WriteBytes(materialPath, Vector<uint8>(json.begin(), json.end()));
-        Manifest.entries.push_back({GUID::Derive(Id, "material"), AssetType::Material, materialPath,
-                                    materialPath.lexically_relative(Temp.Path()), 0, "project"});
+        for (size_t index = 0; index < materials.size(); ++index)
+        {
+            const auto materialPath = MountRoot / "Assets" / ("Cold" + std::to_string(index) + ".material");
+            const std::string json = R"({"schemaVersion":3,)" + materials[index] + R"("textures":{)" + textures + "}}";
+            WriteBytes(materialPath, Vector<uint8>(json.begin(), json.end()));
+            Manifest.entries.push_back({GUID::Derive(Id, "material" + std::to_string(index)), AssetType::Material,
+                                        materialPath, materialPath.lexically_relative(Temp.Path()), 0, "project"});
+        }
         Mount();
-        const auto usages = CollectPackagedTextureUsages(Temp.Path(), Manifest, Manager);
+        const auto bindingsByTexture = CollectPackagedTextureBindings(Temp.Path(), Manifest, Manager);
         AssetDatabase::AssetRecord record;
         record.guid = Id; record.type = AssetType::Texture; record.path = "Leaves.tga";
-        const auto usage = usages.find(Id);
+        const PackagedTextureBinding* binding = bindingsByTexture.Find(Id);
         StageTextureImportMetadata(Manager.GetRegistry(), Manifest.entries[0],
-            usage == usages.end() ? TextureCookUsage::Auto : usage->second, record);
+            binding ? *binding : PackagedTextureBinding{}, record);
         AssetDatabase::AssetStore_TextJsonl store(nullptr);
         ASSERT_TRUE(store.UpsertAsset(record, &Error)) << Error;
         ASSERT_TRUE(store.SaveToFile(MountRoot / "Assets" / ".assetmanifest", &Error)) << Error;
@@ -288,9 +295,11 @@ protected:
     }
     void Mount()
     {
-        ASSERT_TRUE(Manager.RegisterSource(MakePackageMount("project", MountRoot / "Assets")));
+        AssetSourceDesc source = MakePackageMount("project", MountRoot / "Assets");
+        source.InfersTextureImportSettings = InfersImportSettings;
+        ASSERT_TRUE(Manager.RegisterSource(source));
         const DerivedArtifactPolicy policy = Manager.GetRegistry().GetDerivedArtifactPolicy(Id);
-        EXPECT_FALSE(policy.InfersTextureImportSettings);
+        EXPECT_EQ(policy.InfersTextureImportSettings, InfersImportSettings);
         EXPECT_FALSE(policy.CooksOnMiss);
     }
     std::unique_ptr<TextureAsset> LoadInWorkerContext()
@@ -418,9 +427,10 @@ TEST_F(TexturePackageCookTest, MaterialXUsesStagedBytesWithSourcePathAndNoRegist
     Manifest.entries.push_back({GUID::Derive(Id, "mtlx"), AssetType::Material, authoringMaterial,
                                 stagedPath, 0, "project"});
     AssetManager::ScopedThreadAssetManager callerContext(&Manager);
-    const auto usages = CollectPackagedTextureUsages(Temp.Path(), Manifest, Manager);
-    ASSERT_TRUE(usages.contains(Id));
-    EXPECT_EQ(usages.at(Id), TextureCookUsage::Color);
+    const auto bindings = CollectPackagedTextureBindings(Temp.Path(), Manifest, Manager);
+    const PackagedTextureBinding* binding = bindings.Find(Id);
+    ASSERT_NE(binding, nullptr);
+    EXPECT_EQ(binding->Usage, TextureCookUsage::Color);
     EXPECT_EQ(AssetManager::GetThreadCurrent(), &Manager);
     EXPECT_TRUE(Manager.GetRegistry().GetAssetGUID(MountRoot / "Assets" / "NeverRegistered.tga").IsNull());
     EXPECT_FALSE(fs::exists(authoringMaterial)); // Only the staged bytes were read.
@@ -435,10 +445,127 @@ TEST_F(TexturePackageCookTest, StaleGuidUsesSourceAwarePathCompanion)
     WriteBytes(material, Vector<uint8>(json.begin(), json.end()));
     Manifest.entries.push_back({GUID::Derive(Id, "material"), AssetType::Material, material,
                                 material.lexically_relative(Temp.Path()), 0, "project"});
-    const auto usages = CollectPackagedTextureUsages(Temp.Path(), Manifest, Manager);
-    ASSERT_TRUE(usages.contains(Id));
-    EXPECT_EQ(usages.at(Id), TextureCookUsage::Normal);
+    const auto bindings = CollectPackagedTextureBindings(Temp.Path(), Manifest, Manager);
+    const PackagedTextureBinding* binding = bindings.Find(Id);
+    ASSERT_NE(binding, nullptr);
+    EXPECT_EQ(binding->Usage, TextureCookUsage::Normal);
 }
+
+constexpr const char* kMaskAt04 = R"("alphaMode":"Mask","properties":{"alphaCutoff":0.4},)";
+constexpr const char* kMaskAt06 = R"("alphaMode":"Mask","properties":{"alphaCutoff":0.6},)";
+constexpr const char* kBlend = R"("alphaMode":"Blend",)";
+
+class TexturePackageMaskOrderTest : public TexturePackageCookTest,
+                                    public testing::WithParamInterface<std::vector<std::string>> {};
+
+// A texture with no stored choice ships with the coverage default of the Mask materials that read
+// it as opacity, at the lowest of their cutoffs in either manifest order; a Blend material beside
+// them changes nothing.
+TEST_P(TexturePackageMaskOrderTest, AnExportStoresTheCoverageDefaultAtTheLowestCutoff)
+{
+    Cutout = true;
+    InfersImportSettings = true;
+    Meta.clear(); StageSource();
+    StageMaterialBindings({{"albedoMap", Id.ToString()}}, GetParam());
+    EXPECT_EQ(Meta.at(kTextureUsageMetaKey), "color");
+    ASSERT_TRUE(Meta.contains(kTextureAlphaCoverageMetaKey));
+    EXPECT_EQ(Meta.at(kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
+    EXPECT_EQ(Meta.at(kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(0.4f));
+    ASSERT_TRUE(Bake()) << Error;
+    EXPECT_EQ(Stats.Artifacts, 1u);
+}
+
+INSTANTIATE_TEST_SUITE_P(Orders, TexturePackageMaskOrderTest,
+                         testing::Values(std::vector<std::string>{kMaskAt06, kBlend, kMaskAt04},
+                                         std::vector<std::string>{kMaskAt04, kBlend, kMaskAt06}));
+
+// A stored default keeps the lower of its cutoff and the exported Mask materials'; with no
+// exported Mask material left, the default goes.
+TEST_F(TexturePackageCookTest, AnExportKeepsAStoredDefaultAtTheLowestCutoff)
+{
+    Cutout = true;
+    InfersImportSettings = true;
+    Meta = {{kTextureAlphaCoverageMetaKey, kTextureAlphaCoverageDefault}, {kTextureAlphaCutoffMetaKey, "0.3"}};
+    StageSource();
+    StageMaterialBindings({{"albedoMap", Id.ToString()}}, {kMaskAt04});
+    EXPECT_EQ(Meta.at(kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
+    EXPECT_EQ(Meta.at(kTextureAlphaCutoffMetaKey), "0.3");
+}
+
+TEST_F(TexturePackageCookTest, AnExportDropsAStoredDefaultThatNoMaskMaterialReads)
+{
+    Cutout = true;
+    InfersImportSettings = true;
+    Meta = {{kTextureAlphaCoverageMetaKey, kTextureAlphaCoverageDefault}, {kTextureAlphaCutoffMetaKey, "0.3"}};
+    StageSource();
+    StageMaterialBindings({{"albedoMap", Id.ToString()}}, {kBlend});
+    EXPECT_FALSE(Meta.contains(kTextureAlphaCoverageMetaKey));
+    EXPECT_FALSE(Meta.contains(kTextureAlphaCutoffMetaKey));
+}
+
+// A package source never infers import settings, in the editor or in an export: its texture
+// cooks the same in both.
+TEST_F(TexturePackageCookTest, AnExportLeavesAPackageTextureWithoutTheCoverageDefault)
+{
+    Cutout = true;
+    Meta.clear(); StageSource();
+    StageMaterialBindings({{"albedoMap", Id.ToString()}}, {kMaskAt04});
+    EXPECT_FALSE(Meta.contains(kTextureAlphaCoverageMetaKey));
+    EXPECT_FALSE(Meta.contains(kTextureAlphaCutoffMetaKey));
+}
+
+// A texture the Mask default leaves alone at export, and the coverage policy it ships with
+// (nullptr: no policy key).
+struct UncoveredExportCase
+{
+    const char* Name;
+    Metadata Authored;
+    const char* Slot;
+    const char* Material;
+    const char* ExpectedPolicy;
+};
+
+void PrintTo(const UncoveredExportCase& test, std::ostream* stream)
+{
+    *stream << test.Name;
+}
+
+const UncoveredExportCase kUncoveredExportCases[] = {
+    {"AuthoredOff", {{kTextureAlphaCoverageMetaKey, "0"}}, "albedoMap", kMaskAt04, "0"},
+    {"BlendOnly", {}, "albedoMap", kBlend, nullptr},
+    {"OpaqueOnly", {}, "albedoMap", "", nullptr},
+    {"EmissiveSlot", {}, "emissiveMap", kMaskAt04, nullptr},
+    {"ExplicitBc1", {{kTextureCompressionMetaKey, "bc1"}}, "albedoMap", kMaskAt04, nullptr},
+};
+
+class TexturePackageUncoveredTest : public TexturePackageCookTest,
+                                    public testing::WithParamInterface<UncoveredExportCase> {};
+
+// The export leaves the coverage policy alone where the default does not apply: an authored
+// choice, a texture no Mask material reads as opacity, and a requested compression that drops
+// alpha (enabling coverage there would refuse the texture).
+TEST_P(TexturePackageUncoveredTest, AnExportLeavesTheTexturesTheMaskDefaultDoesNotCover)
+{
+    const UncoveredExportCase& test = GetParam();
+    Cutout = true;
+    InfersImportSettings = true;
+    Meta = test.Authored;
+    StageSource();
+    StageMaterialBindings({{test.Slot, Id.ToString()}}, {test.Material});
+    if (test.ExpectedPolicy)
+    {
+        ASSERT_TRUE(Meta.contains(kTextureAlphaCoverageMetaKey));
+        EXPECT_EQ(Meta.at(kTextureAlphaCoverageMetaKey), test.ExpectedPolicy);
+    }
+    else
+    {
+        EXPECT_FALSE(Meta.contains(kTextureAlphaCoverageMetaKey));
+    }
+    EXPECT_FALSE(Meta.contains(kTextureAlphaCutoffMetaKey));
+}
+
+INSTANTIATE_TEST_SUITE_P(Classes, TexturePackageUncoveredTest, testing::ValuesIn(kUncoveredExportCases),
+                         [](const testing::TestParamInfo<UncoveredExportCase>& info) { return info.param.Name; });
 
 // An exported normal map ships its variance companion beside the BC5 payload, and the packaged
 // Player loads the pair; a payload whose companion is missing is refused, as a corrupt one is.
@@ -939,7 +1066,8 @@ TEST_P(TexturePackageCoverageTest, StagedCoverageKeepsExactCutoffAndLoadsBakedMi
     const auto modified = fs::last_write_time(artifact);
     Mount();
     auto loaded = LoadInWorkerContext();
-    ASSERT_EQ(loaded->GetMipmapLevels(), 5u);
+    // 19 x 13 with coverage kept ends at 9 x 6, its last level of 16 texels or more.
+    ASSERT_EQ(loaded->GetMipmapLevels(), 2u);
     TextureAsset expected(GUID::Null(), "expected.ktx2");
     ASSERT_TRUE(expected.LoadFromData(baked));
     ASSERT_EQ(loaded->GetDataSize(), expected.GetDataSize());
@@ -948,14 +1076,19 @@ TEST_P(TexturePackageCoverageTest, StagedCoverageKeepsExactCutoffAndLoadsBakedMi
     EXPECT_FALSE(fs::exists(MountRoot / "Tex" / ordinaryName));
 
     // The uncompressed bake really applied coverage: compare against an ordinary
-    // mip chain of the same pixels, independently loaded from its container.
+    // mip chain of the same pixels, independently loaded from its container. The
+    // ordinary chain goes on to 1 x 1; level 1 is the one level coverage corrects.
     std::vector<uint8> ordinaryBytes;
     ASSERT_TRUE(CookTexture(source.data(), source.size(), "fixture.tga", ".tga", ordinaryInputs,
                            TextureCookOutput::Uncompressed, ordinaryBytes, Error));
     TextureAsset ordinary(GUID::Null(), "ordinary.ktx2");
     ASSERT_TRUE(ordinary.LoadFromData(Vector<uint8>(ordinaryBytes.begin(), ordinaryBytes.end())));
-    ASSERT_EQ(loaded->GetDataSize(), ordinary.GetDataSize());
-    EXPECT_NE(std::memcmp(loaded->GetPixelData(), ordinary.GetPixelData(), ordinary.GetDataSize()), 0);
+    ASSERT_EQ(ordinary.GetMipmapLevels(), 5u);
+    const auto& keptLevel = loaded->GetMipChain()[1];
+    const auto& ordinaryLevel = ordinary.GetMipChain()[1];
+    ASSERT_EQ(keptLevel.Size, ordinaryLevel.Size);
+    EXPECT_NE(std::memcmp(loaded->GetPixelData() + keptLevel.Offset, ordinary.GetPixelData() + ordinaryLevel.Offset,
+                          ordinaryLevel.Size), 0);
 }
 
 INSTANTIATE_TEST_SUITE_P(ProjectAndPackage, TexturePackageCoverageTest,
@@ -994,7 +1127,8 @@ TEST_F(TexturePackageCookTest, CoveredBc7KeepsEveryMipOnDevicesWithoutBc)
     TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget::BC7);
     auto texture = LoadInWorkerContext();
     EXPECT_EQ(texture->GetFormat(), TextureFormat::BC7);
-    EXPECT_EQ(texture->GetMipmapLevels(), 5u);
+    // 19 x 13 with coverage kept ends at 9 x 6, its last level of 16 texels or more.
+    EXPECT_EQ(texture->GetMipmapLevels(), 2u);
 
     for (auto target : {TextureGpuTranscodeTarget::ASTC4x4, TextureGpuTranscodeTarget::ETC2RGBA8,
                         TextureGpuTranscodeTarget::RGBA32})
