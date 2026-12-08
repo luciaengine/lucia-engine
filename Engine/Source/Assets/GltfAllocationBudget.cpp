@@ -226,6 +226,21 @@ std::string GltfAllocationBudget::Charge(const cgltf_accessor& accessor, size_t 
            " bytes. No import setting changes this budget. " + fix;
 }
 
+std::string GltfAllocationBudget::ChargeDecodedBytes(size_t bytes)
+{
+    const size_t bytesLeft = m_Budget - m_Charged;
+    if (bytes <= bytesLeft)
+    {
+        m_Charged += bytes;
+        return {};
+    }
+    return "decodes to " + std::to_string(bytes) + " bytes, more than the " + std::to_string(bytesLeft) +
+           " bytes left of the file's budget of " + std::to_string(m_Budget) + " (" +
+           std::to_string(kDerivedBytesPerFileByte) + " times its " + std::to_string(m_FileBytes) +
+           " bytes of JSON and buffers, plus " + std::to_string(kDerivedBytesAllowance) +
+           "). No import setting changes this budget";
+}
+
 } // namespace GameEngine
 
 #endif // GE_HAVE_CGLTF

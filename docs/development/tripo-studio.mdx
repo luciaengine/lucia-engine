@@ -1,0 +1,65 @@
+---
+title: Tripo Studio integration
+description: Design of the editor's Tripo Studio connection, which lets the AI Assistant create 3D models with Tripo and import them into the project.
+---
+
+## Problem
+
+Tripo Studio offers its 3D tools (text and image to model, texturing, rigging, export) as a remote MCP server, `https://msapi.tripo3d.ai/mcp`. The server uses OAuth 2.0 with dynamic client registration (an Ory Hydra server at `https://oauth.tripo3d.ai`) and charges the user's Studio credits. The AI Assistant panel starts Claude Code with `--strict-mcp-config` and only the editor's tools, so a Tripo server that the user adds to their own Claude Code does not reach the panel. The editor also has no tool that brings a generated model into the project.
+
+## Shape
+
+The editor is the Tripo client. The access token stays in the editor process and the refresh token in the system credential store. Every Tripo call from the assistant goes through the editor's debug server, so the assistant gate decides each call as it decides the editor's own tools.
+
+```
+Model ──MCP── mcp/src/tools/tripo.ts ──IPC── TripoStudioPlugin ──HTTPS── msapi.tripo3d.ai/mcp
+                                     (gate)        │
+                                                   └── Settings > Tripo Studio (sign in, sign out)
+```
+
+| Piece | Owner | Job |
+|---|---|---|
+| `Types/Sha256.h`, `Base64UrlEncode` | Types | PKCE S256 challenge (RFC 7636). |
+| `Platform::LoopbackRedirectListener` | Platform | Receives the authorization-code redirect on `127.0.0.1` (RFC 8252 §7.3). |
+| glTF `EXT_meshopt_compression` | Engine glTF importer | Tripo GLB exports can use it. |
+| Deferred plugin commands | `EditorPluginRegistry`, `EditorDebugServer` | A package method that waits on the network answers later, without blocking the main thread. |
+| `Platform::SseParser` | Platform | Reads an MCP answer sent as an event stream. Shared with the AI Assistant's providers. |
+| `DebugServer/DebugServerReply.h` | EditorSDK | Lets a package refuse a request in the debug server's format. |
+| `Packages/tripo-studio` | The package | OAuth sign-in, the MCP client, the settings page and the debug methods. |
+| `mcp/src/tools/tripo.ts`, `AssistantTools` | MCP server, assistant | The tools the model calls, and their classes. |
+
+## Sign-in
+
+1. Read the protected-resource metadata (`/.well-known/oauth-protected-resource/mcp`) and the authorization-server metadata.
+2. Open a `LoopbackRedirectListener` and register a public client (`token_endpoint_auth_method: none`) with the redirect `http://127.0.0.1:<port>/callback`. Registration happens at each sign-in, because the port changes.
+3. Open the authorization URL in the browser with PKCE S256, a random `state`, the resource indicator and the scopes the resource lists plus `offline_access`.
+4. Exchange the code. Save `{client_id, refresh_token}` in the credential store under `GameEngine/Editor/tripo-studio/oauth`. Hold the access token in memory.
+5. A call that gets 401 refreshes once and retries. A refresh that fails signs out and says so.
+
+Sign-out revokes the refresh token and deletes the saved entry.
+
+## Tools
+
+Each tool has the name of its debug method, as the lightmap package's tools do.
+
+| Tool | Class | Does |
+|---|---|---|
+| `tripo_list_tools` | Read | Lists Tripo's tools with their input schemas, and the server's instructions. |
+| `tripo_query_tool` | Read | Runs one Tripo tool that Tripo marks read-only (`readOnlyHint`). Refuses other tools by name. |
+| `tripo_run_tool` | Gated | Runs any Tripo tool. It can spend credits, so Auto mode asks first. |
+| `tripo_import_model` | Gated | Reads a model asset or an export, downloads its file into `Assets/Tripo/`, and returns the project path. The signed URL never reaches the model. Gated, because the package writes the file itself and the write is not an undo step. |
+
+Every reply of `tripo_query_tool` and `tripo_run_tool` passes through the editor first: an https link with a query (a signed link) is replaced, because the query alone authorizes the download. Only `tripo_import_model` uses the link, inside the editor. The import accepts `.glb` and `.fbx`, the formats that hold a whole model in one file. It registers the file with the asset registry on the main thread, in the deferred poll.
+
+The methods run on the connection's blocking job channel and answer through the deferred plugin poll. `proxyTool` takes a per-tool time limit: 150 s for a Tripo call (the editor's own limit is 120 s), 11 minutes for an import (the download limit is 10 minutes).
+
+The Tripo tool list is dynamic. The editor's tool table stays fixed, so a new Tripo tool needs no editor change.
+
+## Not in the first step
+
+- Uploading a project image for image-to-3D. The upload grant flow needs a PUT of project file bytes and comes in its own step.
+- Codex and Harness. They cannot act in the editor today.
+
+## Verification
+
+Unit tests cover PKCE, the redirect listener, the deferred plugin command and, in `TripoStudioTests`, sign-in, token renewal, session reopening, sign-out and the tool requests against a fake Tripo on a loopback server. `Tests/Mcp/mcp-assistant-check.mjs` checks that the gate table and the MCP tools agree. The live check needs the owner's Tripo sign-in and spends credits: one text-to-model generation, imported and placed in a scene.

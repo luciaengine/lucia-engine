@@ -255,6 +255,8 @@ A Claude (Subscription) conversation can read and change the editor through the 
 
 The tools that write files (C# components and systems, game graphs and their generated C++) work inside the open project only: a relative path is relative to the project's folder, and a path outside it is refused in every mode. Generated C++ that exists already is replaced only when the call asks for it explicitly.
 
+When the editor is signed in to Tripo Studio, the assistant can also make 3D models and import them into the project. See [Tripo Studio](tripo-studio.mdx).
+
 - A new conversation starts in the mode you chose last (Auto until you first choose). A session you resume keeps the mode it last ran in. **Mode for new conversations** in the settings shows and sets the remembered mode.
 - A change applies from the assistant's next call, also while a reply runs.
 - Screenshots and render-graph captures the assistant reads are sent to the provider, in every mode.

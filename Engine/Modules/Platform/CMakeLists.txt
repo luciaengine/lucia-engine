@@ -10,7 +10,7 @@ set(PLATFORM_SOURCES
 
 # Desktop-only implementations: GLFW clipboard, OS shell
 # integration, curl HTTP. The wasm list below carries a web-shaped counterpart
-# for each.
+# for each. The loopback OAuth redirect listener has none: a page cannot listen.
 if(NOT EMSCRIPTEN AND NOT GE_MOBILE)
 	list(APPEND PLATFORM_SOURCES
 		Source/Window.cpp
@@ -19,6 +19,7 @@ if(NOT EMSCRIPTEN AND NOT GE_MOBILE)
 		Source/ControllerFeedback.cpp
 		Source/Shell.cpp
 		Source/HttpClient.cpp
+		Source/LoopbackRedirectListener.cpp
 	)
 endif()
 
@@ -27,6 +28,9 @@ list(APPEND PLATFORM_SOURCES Source/ContextMenu/ContextMenuBuilder.cpp)
 
 # The request-header rule both HttpClient backends apply.
 list(APPEND PLATFORM_SOURCES Source/HttpHeaderRules.cpp)
+
+# Frames a text/event-stream response body into events: pure string work, every platform.
+list(APPEND PLATFORM_SOURCES Source/SseParser.cpp)
 
 # A child process's environment, built from this process's: every platform.
 list(APPEND PLATFORM_SOURCES Source/Process.cpp)
@@ -181,8 +185,8 @@ endif()
 	    # Required for AssocQueryStringW and related shell helpers used in
 	    # OpenScriptWithProject, and for DwmSetWindowAttribute used by
 	    # the theme helpers. dxgi: per-monitor HDR luminance via IDXGIOutput6::GetDesc1.
-	    # Advapi32: the Credential Manager calls of the secret store.
-	    target_link_libraries(Platform PRIVATE Shlwapi Dwmapi dwrite ole32 uuid User32 dxgi Advapi32)
+	    # Advapi32: the Credential Manager calls of the secret store. Ws2_32: the loopback redirect listener.
+	    target_link_libraries(Platform PRIVATE Shlwapi Dwmapi dwrite ole32 uuid User32 dxgi Advapi32 Ws2_32)
 
 	    # WebView2: the loader's import library and <WebView2.h>, from the webview2 port vcpkg.json
 	    # declares for Windows. The Windows web view has no build without them.
@@ -497,6 +501,7 @@ if(BUILD_TESTING)
     # Drives HttpClient against a loopback listener the test itself runs.
     add_executable(PlatformHttpClientTests
         Tests/HttpClientTests.cpp
+        Tests/SseParserTests.cpp
     )
 
     target_link_libraries(PlatformHttpClientTests
@@ -513,6 +518,15 @@ if(BUILD_TESTING)
     ge_set_output_tests(PlatformHttpClientTests)
     ge_stage_runtime_dependencies(PlatformHttpClientTests)
     add_test(NAME PlatformHttpClientTests COMMAND PlatformHttpClientTests)
+
+    # Drives LoopbackRedirectListener with HttpClient requests. Desktop only, as the listener.
+    if(NOT EMSCRIPTEN AND NOT GE_MOBILE)
+        add_executable(PlatformLoopbackRedirectTests Tests/LoopbackRedirectListenerTests.cpp)
+        target_link_libraries(PlatformLoopbackRedirectTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+        ge_set_output_tests(PlatformLoopbackRedirectTests)
+        ge_stage_runtime_dependencies(PlatformLoopbackRedirectTests)
+        add_test(NAME PlatformLoopbackRedirectTests COMMAND PlatformLoopbackRedirectTests)
+    endif()
 
     add_executable(PlatformEnvironmentTests
         Tests/EnvironmentTests.cpp

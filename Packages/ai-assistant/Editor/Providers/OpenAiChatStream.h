@@ -1,9 +1,9 @@
 #pragma once
 
 #include "IAgentProvider.h"
-#include "SseParser.h"
 
 #include "Platform/HttpClient.h"
+#include "Platform/SseParser.h"
 
 #include <cstddef>
 #include <string>

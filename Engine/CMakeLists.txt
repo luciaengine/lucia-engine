@@ -3706,6 +3706,11 @@ endif()
 	    target_include_directories(GltfImportTests PRIVATE
 	        ${CMAKE_SOURCE_DIR}/Engine/Source/Assets
 	        ${CGLTF_INCLUDE_DIRS})
+	    # The EXT_meshopt_compression tests encode their streams with meshoptimizer.
+	    if(TARGET meshoptimizer::meshoptimizer)
+	        target_link_libraries(GltfImportTests PRIVATE meshoptimizer::meshoptimizer)
+	        target_compile_definitions(GltfImportTests PRIVATE GE_HAVE_MESHOPTIMIZER)
+	    endif()
 	    set_target_properties(GltfImportTests PROPERTIES
 	        CXX_STANDARD 20
 	        CXX_STANDARD_REQUIRED ON

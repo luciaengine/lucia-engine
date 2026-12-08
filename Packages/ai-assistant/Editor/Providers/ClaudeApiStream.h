@@ -3,9 +3,9 @@
 #include "ClaudeApiProvider.h"
 #include "IAgentProvider.h"
 #include "ReplyTextBlocks.h"
-#include "SseParser.h"
 
 #include "Platform/HttpClient.h"
+#include "Platform/SseParser.h"
 
 #include <cstddef>
 #include <string>

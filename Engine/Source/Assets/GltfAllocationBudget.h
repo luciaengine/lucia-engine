@@ -22,7 +22,8 @@ namespace GameEngine
  * The budget is kDerivedBytesPerFileByte (64) times the bytes of the file's JSON and of the buffers
  * that hold data, each buffer file once, plus kDerivedBytesAllowance (256 MiB). A loader charges every
  * array it sizes from an accessor before it sizes any, and refuses the file at the first charge that
- * does not fit. Sizes are size_t and saturate, so where size_t is 32 bits (wasm32) no budget passes
+ * does not fit. OpenGltfDocument charges a budget of its own with the bytes that EXT_meshopt_compression
+ * buffer views decode to. Sizes are size_t and saturate, so where size_t is 32 bits (wasm32) no budget passes
  * about 4 GiB. The decoded bytes of a data URI are three quarters of base64 text the budget already
  * counts once in the file's JSON bytes, and the budget is 64 times the file's bytes plus 256 MiB, so a
  * decode cannot approach it.
@@ -49,6 +50,14 @@ public:
      *         charges nothing.
      */
     std::string Charge(const cgltf_accessor& accessor, size_t elementCount, size_t bytesPerElement);
+
+    /**
+     * @brief Charges the `bytes` that one EXT_meshopt_compression buffer view decodes to.
+     *
+     * @return Empty when the charge fits the bytes left; otherwise the reason, worded to follow
+     *         "buffer view N ". A charge that does not fit charges nothing.
+     */
+    std::string ChargeDecodedBytes(size_t bytes);
 
 private:
     const cgltf_data& m_Document;

@@ -25,6 +25,9 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <nlohmann/json.hpp>
+#if defined(GE_HAVE_MESHOPTIMIZER)
+#include <meshoptimizer.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -480,15 +483,19 @@ void CgltfReleaseSharedFile(const cgltf_memory_options*, const cgltf_file_option
 
 // Extensions the engine implements: a file may list them in extensionsRequired
 // and still load as authored, and an import does not report them as ignored.
+// EXT_meshopt_compression: OpenGltfDocument decodes each compressed buffer view.
 // KHR_materials_emissive_strength: LoadGLTF multiplies the emission by it.
 // KHR_mesh_quantization: every accessor is read through cgltf's typed readers,
 // which convert each component type the extension allows. MSFT_lod: LoadGLTF
 // assembles the authored LOD chains.
-constexpr std::array<std::string_view, 3> kImplementedGltfExtensions = {
+constexpr auto kImplementedGltfExtensions = std::to_array<std::string_view>({
+#if defined(GE_HAVE_MESHOPTIMIZER)
+    "EXT_meshopt_compression",
+#endif
     "KHR_materials_emissive_strength",
     "KHR_mesh_quantization",
     "MSFT_lod",
-};
+});
 
 std::string_view CgltfResultName(cgltf_result result)
 {
@@ -591,6 +598,141 @@ std::string StrideOrExtentOutOfRange(const cgltf_data& document)
     }
     return {};
 }
+
+#if defined(GE_HAVE_MESHOPTIMIZER)
+// EXT_meshopt_compression bounds an ATTRIBUTES element to 4 to 256 bytes in steps of 4, and a
+// TRIANGLES or INDICES element to 2 or 4 bytes.
+constexpr cgltf_size kMaximumMeshoptAttributeStride = 256;
+constexpr cgltf_size kMeshoptAttributeStrideStep = 4;
+constexpr cgltf_size kMeshoptShortIndexStride = 2;
+constexpr cgltf_size kMeshoptLongIndexStride = 4;
+constexpr cgltf_size kTriangleCorners = 3;
+// OCTAHEDRAL decodes 8-bit or 16-bit components, four to an element; QUATERNION only 16-bit ones.
+constexpr cgltf_size kMeshoptNarrowFilterStride = 4;
+constexpr cgltf_size kMeshoptWideFilterStride = 8;
+
+// Why the EXT_meshopt_compression block of `view` cannot decode into the view: a stride, count or
+// filter its mode does not allow, a size other than the view's, or compressed bytes the file does not
+// hold. Worded to follow "buffer view N "; empty when the block can decode.
+std::string MeshoptBlockProblem(const cgltf_data& document, const cgltf_buffer_view& view)
+{
+    const cgltf_meshopt_compression& block = view.meshopt_compression;
+    const std::string stride = std::to_string(block.stride);
+    switch (block.mode) {
+        case cgltf_meshopt_compression_mode_attributes:
+            if (block.stride == 0 || block.stride > kMaximumMeshoptAttributeStride ||
+                block.stride % kMeshoptAttributeStrideStep != 0)
+                return "has an EXT_meshopt_compression byteStride of " + stride +
+                       "; ATTRIBUTES allows 4 to 256 in steps of 4";
+            break;
+        case cgltf_meshopt_compression_mode_triangles:
+        case cgltf_meshopt_compression_mode_indices:
+            if (block.stride != kMeshoptShortIndexStride && block.stride != kMeshoptLongIndexStride)
+                return "has an EXT_meshopt_compression byteStride of " + stride +
+                       "; TRIANGLES and INDICES allow 2 or 4";
+            if (block.mode == cgltf_meshopt_compression_mode_triangles && block.count % kTriangleCorners != 0)
+                return "has an EXT_meshopt_compression count of " + std::to_string(block.count) +
+                       "; TRIANGLES needs a multiple of 3";
+            if (block.filter != cgltf_meshopt_compression_filter_none)
+                return "has an EXT_meshopt_compression filter in TRIANGLES or INDICES mode; only ATTRIBUTES "
+                       "takes a filter";
+            break;
+        case cgltf_meshopt_compression_mode_invalid:
+        case cgltf_meshopt_compression_mode_max_enum:
+            return "has an EXT_meshopt_compression mode this engine does not know; the extension defines "
+                   "ATTRIBUTES, TRIANGLES and INDICES";
+    }
+    if (block.filter == cgltf_meshopt_compression_filter_octahedral && block.stride != kMeshoptNarrowFilterStride &&
+        block.stride != kMeshoptWideFilterStride)
+        return "has an EXT_meshopt_compression byteStride of " + stride + "; OCTAHEDRAL allows 4 or 8";
+    if (block.filter == cgltf_meshopt_compression_filter_quaternion && block.stride != kMeshoptWideFilterStride)
+        return "has an EXT_meshopt_compression byteStride of " + stride + "; QUATERNION allows 8";
+    if (view.stride != 0 && view.stride != block.stride)
+        return "has byteStride " + std::to_string(view.stride) + ", but its EXT_meshopt_compression byteStride is " +
+               stride;
+    if (view.size % block.stride != 0 || view.size / block.stride != block.count)
+        return "declares byteLength " + std::to_string(view.size) + ", but its EXT_meshopt_compression data decodes " +
+               std::to_string(block.count) + " elements of " + stride + " bytes";
+    const cgltf_buffer& source = *block.buffer;
+    const std::string sourceName = "buffer " + std::to_string(&source - document.buffers);
+    if (!source.data)
+        return "reads its EXT_meshopt_compression data from " + sourceName + ", which holds no data";
+    if (block.size > source.size || block.offset > source.size - block.size)
+        return "reads " + std::to_string(block.size) + " EXT_meshopt_compression bytes from byte " +
+               std::to_string(block.offset) + " of " + sourceName + ", past its " + std::to_string(source.size) +
+               " bytes";
+    return {};
+}
+
+// Decodes the EXT_meshopt_compression block of `view`, which MeshoptBlockProblem accepts, into
+// view.data. cgltf reads view.data in place of the view's buffer, and cgltf_free releases it. Empty
+// when decoded; otherwise the reason, worded to follow "buffer view N ".
+std::string DecodeMeshoptBlock(const cgltf_data& document, cgltf_buffer_view& view)
+{
+    if (view.size == 0)
+        return {};
+    const cgltf_meshopt_compression& block = view.meshopt_compression;
+    view.data = document.memory.alloc_func(document.memory.user_data, view.size);
+    if (!view.data)
+        return "decodes to " + std::to_string(view.size) + " bytes, more than the memory can hold";
+    const auto* source = static_cast<const unsigned char*>(block.buffer->data) + block.offset;
+    int result = -1;
+    switch (block.mode) {
+        case cgltf_meshopt_compression_mode_attributes:
+            result = meshopt_decodeVertexBuffer(view.data, block.count, block.stride, source, block.size);
+            break;
+        case cgltf_meshopt_compression_mode_triangles:
+            result = meshopt_decodeIndexBuffer(view.data, block.count, block.stride, source, block.size);
+            break;
+        case cgltf_meshopt_compression_mode_indices:
+            result = meshopt_decodeIndexSequence(view.data, block.count, block.stride, source, block.size);
+            break;
+        case cgltf_meshopt_compression_mode_invalid:
+        case cgltf_meshopt_compression_mode_max_enum:
+            break;
+    }
+    if (result != 0)
+        return "does not decode its EXT_meshopt_compression data (meshoptimizer result " + std::to_string(result) +
+               "): the compressed bytes are damaged or short";
+    switch (block.filter) {
+        case cgltf_meshopt_compression_filter_octahedral:
+            meshopt_decodeFilterOct(view.data, block.count, block.stride);
+            break;
+        case cgltf_meshopt_compression_filter_quaternion:
+            meshopt_decodeFilterQuat(view.data, block.count, block.stride);
+            break;
+        case cgltf_meshopt_compression_filter_exponential:
+            meshopt_decodeFilterExp(view.data, block.count, block.stride);
+            break;
+        case cgltf_meshopt_compression_filter_none:
+        case cgltf_meshopt_compression_filter_max_enum:
+            break;
+    }
+    return {};
+}
+
+// Decodes every EXT_meshopt_compression buffer view of `document`, loaded from `path`. A fallback
+// buffer may declare a byteLength it holds no data for, so the decoded bytes take a
+// GltfAllocationBudget of their own. The first view that does not decode, described for a refusal;
+// empty when every one decodes.
+std::string MeshoptBufferViewThatDoesNotDecode(cgltf_data& document, const std::filesystem::path& path)
+{
+    GltfAllocationBudget budget(document, path);
+    for (cgltf_size i = 0; i < document.buffer_views_count; ++i) {
+        cgltf_buffer_view& view = document.buffer_views[i];
+        if (!view.has_meshopt_compression)
+            continue;
+        std::string problem = MeshoptBlockProblem(document, view);
+        if (problem.empty())
+            problem = budget.ChargeDecodedBytes(view.size);
+        if (problem.empty())
+            problem = DecodeMeshoptBlock(document, view);
+        if (!problem.empty())
+            return "buffer view " + std::to_string(i) + " " + problem;
+    }
+    return {};
+}
+#endif
 
 // A buffer view bounds its accessor's count by the bytes the file holds. An accessor without one reads
 // zeros, or a sparse block's values over zeros, for whatever count it declares, and LoadGLTF and the
@@ -1245,6 +1387,14 @@ GltfDocument OpenGltfDocument(std::span<const uint8> bytes, const std::filesyste
         RefuseGltfFile(path, outOfRange + "; re-export it.");
         return {};
     }
+
+#if defined(GE_HAVE_MESHOPTIMIZER)
+    const std::string notDecoded = MeshoptBufferViewThatDoesNotDecode(*document, path);
+    if (!notDecoded.empty()) {
+        RefuseGltfFile(path, notDecoded + "; re-export it.");
+        return {};
+    }
+#endif
 
     const std::string pastItsLimit = AccessorWithoutABufferViewPastItsLimit(*document);
     if (!pastItsLimit.empty()) {
@@ -1919,12 +2069,12 @@ bool ModelAsset::LoadGLTF(std::span<const uint8> data, const FbxLoaderOptions& l
                 skeleton->SkinJointCount = jointCount;
                 skeleton->JointNodes.resize(jointCount);
                 // The inverse bind matrices are read per element through cgltf_accessor_read_float from
-                // a buffer view whose buffer holds data; without one every joint keeps the identity. A
+                // a buffer view whose data is loaded or decoded; without one every joint keeps the identity. A
                 // sparse block is not applied: the reader reads nothing from a sparse accessor and
                 // leaves the matrix zero.
                 const cgltf_buffer_view* inverseBindView =
                     skin.inverse_bind_matrices ? skin.inverse_bind_matrices->buffer_view : nullptr;
-                if (inverseBindView && inverseBindView->buffer && inverseBindView->buffer->data) {
+                if (inverseBindView && cgltf_buffer_view_data(inverseBindView)) {
                     for (uint32 jointIndex = 0; jointIndex < jointCount; ++jointIndex) {
                         const cgltf_node* jointNode = skin.joints[jointIndex];
                         const int nodeIdx = nodeIndexOf(jointNode);

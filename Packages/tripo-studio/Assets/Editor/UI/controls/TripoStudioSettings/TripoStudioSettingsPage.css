@@ -1,0 +1,31 @@
+/* Settings > Tripo Studio (TripoStudioSettingsPage.uxml). The row takes the settings panel's
+   classes; the intro and the note read as the AI Assistant page's notes do. */
+
+.tripo-settings-page {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.tripo-settings-intro {
+	padding: var(--ui_spacing_xs) var(--ui_spacing_md);
+	color: var(--ui_color_text_dim);
+	white-space: normal;
+}
+
+.tripo-settings-state {
+	white-space: normal;
+}
+
+.tripo-settings-note {
+	padding-left: var(--ui_spacing_md);
+	padding-right: var(--ui_spacing_md);
+	padding-bottom: var(--ui_spacing_xs);
+	font-size: var(--ui_font_size_small);
+	color: var(--ui_color_text_dim);
+	white-space: normal;
+}
+
+.tripo-settings-note-error {
+	color: var(--ui_color_error_text);
+}
