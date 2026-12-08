@@ -39,9 +39,6 @@ struct RainMesh
 SharedPtr<const Mesh> FindRainMesh(const Components::MeshRenderer& renderer, Renderer::RenderServices* services)
 {
     const GUID model = renderer.modelAssetGuid.ToGuid();
-    // A flat subdivision grid and a single quad have the same overhead silhouette.
-    if (model == PrimitiveGenerator::PlaneGuid() || model == PrimitiveGenerator::GroundGuid())
-        return SharedPtr<const Mesh>({}, PrimitiveGenerator::CachedMeshByGuid(PrimitiveGenerator::PlaneSpriteUvGuid()));
     if (services)
     {
         const auto& registry = services->GetMeshGPURegistry();
@@ -50,8 +47,10 @@ SharedPtr<const Mesh> FindRainMesh(const Components::MeshRenderer& renderer, Ren
         if (entry && entry->cpuMesh)
             return entry->cpuMesh;
     }
-    if (const auto* primitive = PrimitiveGenerator::CachedMeshByGuid(model))
-        return SharedPtr<const Mesh>({}, primitive);
+    // Without a registry, the default subdivided plane and single quad have the same silhouette.
+    const bool flat = model == PrimitiveGenerator::PlaneGuid() || model == PrimitiveGenerator::GroundGuid();
+    if (const auto* primitive = PrimitiveGenerator::CachedMeshByGuid(flat ? PrimitiveGenerator::PlaneSpriteUvGuid() : model))
+        return SharedPtr<const Mesh>(SharedPtr<const Mesh>{}, primitive);
     auto* assets = EngineCore::GetInstance().TryGetAssetManager();
     const auto asset = assets ? assets->GetAsset(model) : nullptr;
     const auto* imported = dynamic_cast<const ModelAsset*>(asset.get());
@@ -159,22 +158,9 @@ void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes)
         const auto& mesh = *source.Geometry;
         const auto& lo = mesh.MinBounds;
         const auto& hi = mesh.MaxBounds;
-        auto local = Mathematics::AABB::Empty();
-        for (uint32 corner = 0; corner < 8; ++corner)
-        {
-            const Vector3 p = source.Transform.TransformPoint({corner & 1 ? hi[0] : lo[0],
-                corner & 2 ? hi[1] : lo[1], corner & 4 ? hi[2] : lo[2]});
-            for (int axis = 0; axis < 3; ++axis)
-            {
-                local.min[axis] = std::min(local.min[axis], p[axis]);
-                local.max[axis] = std::max(local.max[axis], p[axis]);
-            }
-        }
-        for (int axis = 0; axis < 3; ++axis)
-        {
-            bounds.min[axis] = std::min(bounds.min[axis], local.min[axis]);
-            bounds.max[axis] = std::max(bounds.max[axis], local.max[axis]);
-        }
+        const auto local = Mathematics::BoundingBox::FromMinMax({lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]})
+                               .TransformToAABB(source.Transform.Data());
+        bounds.Expand(local);
         for (int sample = 0; sample <= 8; ++sample)
         {
             columns.push_back(std::lerp(local.min.x, local.max.x, sample / 8.0f));
@@ -199,8 +185,8 @@ void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes)
         const auto count = source.Geometry->Vertices.size();
         for (size_t i = 0; i + 2 < indices.size(); i += 3)
             if (indices[i] < count && indices[i + 1] < count && indices[i + 2] < count)
-                raster.Triangle(source.Owner, VertexPosition(source, indices[i]), VertexPosition(source, indices[i+1]),
-                                VertexPosition(source, indices[i+2]));
+                raster.Triangle(source.Owner, VertexPosition(source, indices[i]), VertexPosition(source, indices[i + 1]),
+                                VertexPosition(source, indices[i + 2]));
     }
     for (uint32 i = 0; i < kRainMapCells; ++i)
     {
@@ -229,7 +215,7 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
     // map when their resident mesh arrives, including reimports and generated meshes.
     struct Cache
     {
-        uint64 World = 0, MeshRevision = 0;
+        uint64 World = 0, Epoch = 0, MeshRevision = 0;
         size_t Structure = 0;
         ECS::ChangeGate Gate;
         bool PendingMesh = false;
@@ -241,7 +227,7 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
     const uint64 revision = services ? services->GetMeshGPURegistry().GetContentRevision() : 0;
     const auto structure = world.GetStructuralChangeVersion();
     const auto version = world.GetGlobalSystemVersion();
-    if (cache.World == world.GetWorldId() && cache.Structure == structure && cache.MeshRevision == revision &&
+    if (cache.World == world.GetWorldId() && cache.Epoch == world.GetEntityHandleEpoch() && cache.Structure == structure && cache.MeshRevision == revision &&
         !cache.PendingMesh && ECS::ChangeFilter::Enabled())
     {
         bool changed = false;
@@ -267,11 +253,12 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
             else if (!renderer.modelAssetGuid.IsNull())
                 cache.PendingMesh = true;
         });
-    if (cache.World != world.GetWorldId() || cache.MeshRevision != revision || sources != cache.Previous)
+    if (cache.World != world.GetWorldId() || cache.Epoch != world.GetEntityHandleEpoch() || cache.MeshRevision != revision || sources != cache.Previous)
     {
         BuildMap(cache.Field, sources);
         cache.Previous.swap(sources);
         cache.World = world.GetWorldId();
+        cache.Epoch = world.GetEntityHandleEpoch();
         cache.MeshRevision = revision;
     }
     sources.clear();

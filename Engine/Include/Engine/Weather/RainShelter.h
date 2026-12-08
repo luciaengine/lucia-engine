@@ -21,6 +21,8 @@ struct RainShelterGPU
     std::array<uint32, kRainMapCells / 2> Heights{};
 };
 
+static_assert(sizeof(RainShelterGPU) == 32 + 2 * kRainMapSize * sizeof(float32) + 2 * kRainMapCells);
+
 struct RainShelterField
 {
     RainShelterGPU Map;
