@@ -10,7 +10,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
     SurfaceOutput o = DefaultSurfaceOutput();
     vec4 albedo = texture(albedoMap, sIn.uv0);
-    o.baseColor = albedo.rgb * Mat.uBaseColor.rgb;
+    // custom0.rgb is the InstanceColor of a MeshRenderer instance: white unless one is set.
+    o.baseColor = albedo.rgb * Mat.uBaseColor.rgb * sIn.custom0.rgb;
     o.opacity = albedo.a * Mat.uBaseColor.a;
     o.normalWS = normalize(sIn.normalWS);
     return o;

@@ -249,7 +249,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     albedo = mix(albedo, GE_StandardSampleHex(albedoMap, sIn.uv1, sIn.textureST[0], sIn.textureST2[0]), uv1Weight);
   #endif
 #endif
-    o.baseColor = albedo.rgb * Mat.uBaseColor.rgb * sIn.vertexColor.rgb;
+    // custom0.rgb is the InstanceColor of a MeshRenderer instance: white unless one is set.
+    o.baseColor = albedo.rgb * Mat.uBaseColor.rgb * sIn.vertexColor.rgb * sIn.custom0.rgb;
 #if defined(GE_PARALLAX_MARCH) && defined(ALPHA_TEST)
     // Coverage stays on the polygon in every pass (see GE_PARALLAX_MARCH): the cutout is read at
     // the undisplaced UV, exactly where the depth prepass and the cascades read it.
