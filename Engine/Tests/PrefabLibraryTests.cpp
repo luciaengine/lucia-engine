@@ -328,7 +328,7 @@ Scene::PrefabInstanceEntity FindDescribed(const std::vector<Scene::PrefabInstanc
 {
     const auto it = std::find_if(entities.begin(), entities.end(),
                                  [entity](const Scene::PrefabInstanceEntity& e) { return e.Entity == entity; });
-    EXPECT_NE(it, entities.end()) << "entity " << entity.id << " is not described";
+    EXPECT_NE(it, entities.end()) << "entity " << entity.Bits() << " is not described";
     return it == entities.end() ? Scene::PrefabInstanceEntity{} : *it;
 }
 

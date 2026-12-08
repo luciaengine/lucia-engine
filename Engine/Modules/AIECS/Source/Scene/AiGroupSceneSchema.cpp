@@ -81,7 +81,7 @@ bool ReadRecord(const Scene::SceneReadContext& ctx, const Scene::SceneValue& tup
                       ReadNumber(items[8], out.Last.Value1) && ReadAiValue(ctx, items[9], out.FirstSeen) &&
                       ReadAiValue(ctx, items[10], out.LastSeen);
     out.Last.Kind = static_cast<uint16>(kind);
-    outKeep = items[0].Kind != Scene::SceneValueKind::String || ECS::EntityHandle::FromBits(out.Last.Subject).IsValid();
+    outKeep = items[0].Kind != Scene::SceneValueKind::String || out.Last.Subject != kNoEntityCell;
     return read;
 }
 

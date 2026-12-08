@@ -34,7 +34,7 @@ TEST(SpriteAnimationEventsAbi, PollConsumesTheSnapshotOnceAndEmptyPollsDoNotWrit
     auto entity = world.Create(sprite);
     world.ProcessCommands();
     GE_SpriteAnimationEvents events{};
-    ASSERT_EQ(GE_SpriteAnimation_PollEvents(WorldHandle(world), entity.GetHandle().id, &events), GE_Result_Ok);
+    ASSERT_EQ(GE_SpriteAnimation_PollEvents(WorldHandle(world), entity.GetHandle().Bits(), &events), GE_Result_Ok);
     EXPECT_EQ(events.flags, 3u);
     EXPECT_EQ(events.frameIndex, 7u);
     EXPECT_EQ(events.loopCount, -2);
@@ -42,7 +42,7 @@ TEST(SpriteAnimationEventsAbi, PollConsumesTheSnapshotOnceAndEmptyPollsDoNotWrit
     EXPECT_EQ(entity.Get<Components::AnimatedSprite2D>()->PendingPlaybackEvents, 0u);
     ECS::ChangeGate gate;
     gate.LastRunVersion = world.GetGlobalSystemVersion();
-    ASSERT_EQ(GE_SpriteAnimation_PollEvents(WorldHandle(world), entity.GetHandle().id, &events), GE_Result_Ok);
+    ASSERT_EQ(GE_SpriteAnimation_PollEvents(WorldHandle(world), entity.GetHandle().Bits(), &events), GE_Result_Ok);
     EXPECT_EQ(events.flags, 0u);
     size_t changed = 0;
     world.Query<ECS::Read<Components::AnimatedSprite2D>>().Changed<Components::AnimatedSprite2D>(gate)
@@ -56,7 +56,7 @@ TEST(SpriteAnimationEventsAbi, InvalidArgumentsAndDeadEntitiesHaveNoPayload)
     auto entity = world.Create(Components::AnimatedSprite2D{});
     world.ProcessCommands();
     const auto handle = WorldHandle(world);
-    const auto id = entity.GetHandle().id;
+    const auto id = entity.GetHandle().Bits();
     GE_SpriteAnimationEvents events{7, 7, 7, 7};
     EXPECT_EQ(GE_SpriteAnimation_PollEvents(handle, id, nullptr), GE_Result_InvalidArg);
     EXPECT_EQ(GE_SpriteAnimation_PollEvents(0, id, &events), GE_Result_InvalidArg);
@@ -67,7 +67,7 @@ TEST(SpriteAnimationEventsAbi, InvalidArgumentsAndDeadEntitiesHaveNoPayload)
     EXPECT_EQ(events.flags, 0u);
     auto empty = world.Create();
     world.ProcessCommands();
-    EXPECT_EQ(GE_SpriteAnimation_PollEvents(handle, empty.GetHandle().id, &events), GE_Result_NotFound);
+    EXPECT_EQ(GE_SpriteAnimation_PollEvents(handle, empty.GetHandle().Bits(), &events), GE_Result_NotFound);
 }
 
 TEST(SpriteAnimationEventsAbi, SeekingBeforePollingPreservesThePublishedEventTime)
@@ -81,7 +81,7 @@ TEST(SpriteAnimationEventsAbi, SeekingBeforePollingPreservesThePublishedEventTim
     world.ProcessCommands();
     entity.GetForWrite<Components::AnimatedSprite2D>()->TimeSeconds = 0;
     GE_SpriteAnimationEvents events{};
-    ASSERT_EQ(GE_SpriteAnimation_PollEvents(WorldHandle(world), entity.GetHandle().id, &events), GE_Result_Ok);
+    ASSERT_EQ(GE_SpriteAnimation_PollEvents(WorldHandle(world), entity.GetHandle().Bits(), &events), GE_Result_Ok);
     EXPECT_EQ(events.frameIndex, 1u);
     EXPECT_FLOAT_EQ(events.timeSeconds, 0.75f);
 }
@@ -95,7 +95,7 @@ TEST(SpriteAnimationEventsAbi, WorkerPollIsRefusedAndLeavesEventsForTheMainThrea
     auto entity = world.Create(sprite);
     world.ProcessCommands();
     const auto handle = WorldHandle(world);
-    const auto id = entity.GetHandle().id;
+    const auto id = entity.GetHandle().Bits();
     JobSystem::WorkStealingThreadPool pool(1);
     JobSystem::JobCounter counter;
     auto completed = std::make_shared<std::promise<GE_Result>>();

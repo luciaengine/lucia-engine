@@ -178,7 +178,7 @@ TEST(TerrainPickingRay, PlanarTerrainWithHeightfieldIsPickable)
     const Ray3D ray = MakeRay(Vector3(0.0f, 100.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f));
     TerrainPickHit hit{};
     ASSERT_TRUE(RaycastTerrain(ray, world, 1000.0f, hit));
-    EXPECT_EQ(hit.Entity.id, entity.id);
+    EXPECT_EQ(hit.Entity.Bits(), entity.Bits());
     EXPECT_NEAR(hit.Point.y, 0.0f, 0.1f); // flat zero-filled heightfield
 }
 
@@ -233,7 +233,7 @@ TEST(TerrainPickingRay, PlanarPickFindsGroundLoweredBelowTheEntityOrigin)
     TerrainPickHit hit{};
     ASSERT_TRUE(RaycastTerrain(ray, world, 1000.0f, hit))
         << "ground lowered below the entity origin reported a silent miss";
-    EXPECT_EQ(hit.Entity.id, entity.id);
+    EXPECT_EQ(hit.Entity.Bits(), entity.Bits());
     EXPECT_NEAR(hit.Point.y, surfaceY, 0.1f);
 }
 
@@ -253,7 +253,7 @@ TEST(TerrainPickingRay, PlanarPickFindsGroundRaisedAboveTheHeightScaleCeiling)
     const Ray3D ray = MakeRay(Vector3(0.0f, 100.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f));
     TerrainPickHit hit{};
     ASSERT_TRUE(RaycastTerrain(ray, world, 1000.0f, hit));
-    EXPECT_EQ(hit.Entity.id, entity.id);
+    EXPECT_EQ(hit.Entity.Bits(), entity.Bits());
     EXPECT_NEAR(hit.Point.y, surfaceY, 0.1f)
         << "the cast answered with the slab lid, not the ground the renderer draws";
 }
@@ -302,7 +302,7 @@ TEST(TerrainPickingRay, PlanarPickFindsGroundUnderAHeightOffsetVolumeAtSceneScal
     TerrainPickHit hit{};
     ASSERT_TRUE(RaycastTerrain(ray, world, 1000.0f, hit))
         << "the conform ray found no ground under a lowered volume — the reported miss";
-    EXPECT_EQ(hit.Entity.id, entity.id);
+    EXPECT_EQ(hit.Entity.Bits(), entity.Bits());
     EXPECT_NEAR(hit.Point.y, surfaceY, 0.1f);
 }
 

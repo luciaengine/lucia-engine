@@ -218,7 +218,7 @@ struct BakeSession
     }
 };
 
-Snapshot SnapshotMesh(ECS::World& world, uint32_t id, bool receiver, AssetManager& assets, bool inspectOnly=false)
+Snapshot SnapshotMesh(ECS::World& world, ECS::EntityId id, bool receiver, AssetManager& assets, bool inspectOnly=false)
 {
     Snapshot result;
     result.Entity = ECS::EntityHandle::FromBits(id); result.Receiver = receiver;
@@ -407,10 +407,10 @@ json RunBake(const std::shared_ptr<BakeJob>& job, ShadowLightmapBakeOptions opti
 }
 }
 
-std::vector<uint32_t> CollectSceneLightmapReceivers(std::vector<std::string>& skipped)
+std::vector<ECS::EntityId> CollectSceneLightmapReceivers(std::vector<std::string>& skipped)
 {
     skipped.clear();
-    std::vector<uint32_t> candidates, receivers;
+    std::vector<ECS::EntityId> candidates, receivers;
     auto* world=EngineCore::GetInstance().GetPrimaryWorld();
     if (!world) return receivers;
     auto& assets=EngineCore::GetInstance().GetAssetManager();
@@ -450,8 +450,8 @@ json LightmapBakeService::Start(const json& p)
         auto* world = EngineCore::GetInstance().GetPrimaryWorld();
         if (!world) return {{"error","No scene is open."}};
         auto& assets = EngineCore::GetInstance().GetAssetManager();
-        const auto receivers = p.at("receivers").get<std::vector<uint32_t>>();
-        const auto occluders = p.at("occluders").get<std::vector<uint32_t>>();
+        const auto receivers = p.at("receivers").get<std::vector<ECS::EntityId>>();
+        const auto occluders = p.at("occluders").get<std::vector<ECS::EntityId>>();
         if (receivers.empty() || receivers.size()>4096 || occluders.size()>4096) return {{"error","Select 1..4096 receivers and at most 4096 static occluders."}};
         auto job = std::make_shared<BakeJob>();
         job->SceneVersion = m_SceneVersion;
@@ -465,7 +465,7 @@ json LightmapBakeService::Start(const json& p)
         if (relative.empty() || *relative.begin()==".." || fs::exists(job->Root))
             return {{"error","Bake output must be a new directory inside project assets."}};
         job->Apply = p.value("apply",true);
-        std::set<uint32_t> receiverSet(receivers.begin(),receivers.end()), all(occluders.begin(),occluders.end());
+        std::set<ECS::EntityId> receiverSet(receivers.begin(),receivers.end()), all(occluders.begin(),occluders.end());
         all.insert(receivers.begin(),receivers.end()); job->Meshes.reserve(all.size());
         for (auto id : all)
         {
@@ -512,7 +512,7 @@ json LightmapBakeService::Start(const json& p)
                 return image->Sample(uv)*strength;
             };
         }
-        const ECS::EntityHandle sun = ECS::EntityHandle::FromBits(p.at("lightEntity").get<uint32_t>());
+        const ECS::EntityHandle sun = ECS::EntityHandle::FromBits(p.at("lightEntity").get<ECS::EntityId>());
         if (!world->IsValid(sun)) return {{"error","Invalid directional light entity."}};
         if (auto* services=EngineCore::GetInstance().GetRenderServices())
         {
@@ -635,7 +635,7 @@ json LightmapBakeService::Poll()
     {
         for (auto& row : job->Result["receivers"])
         {
-            ECS::EntityHandle entity = ECS::EntityHandle::FromBits(row["entityId"].get<uint32_t>());
+            ECS::EntityHandle entity = ECS::EntityHandle::FromBits(row["entityId"].get<ECS::EntityId>());
             auto mr=*world->GetComponent<Components::MeshRenderer>(entity);
             const auto guid=assets.GetRegistry().GetAssetGUID(row["material"].get<std::string>());
             mr.materialAssetGuid.Set(guid);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ECS/ECS.h"
 #include "UI/Controls/DockPanel.h"
 #include <chrono>
 #include <cstdint>
@@ -26,7 +27,7 @@ public:
     ~LightmapBakingPanel() override;
     std::function<void()> OnDestroyed;
     void SetServices(std::shared_ptr<Editor::LightmapBakeService> service,
-                     std::function<std::vector<uint32_t>()> selection,
+                     std::function<std::vector<ECS::EntityId>()> selection,
                      std::function<bool()> canBake);
     void Update();
 
@@ -35,13 +36,13 @@ private:
     void RefreshMeshLabels();
     void StartBake();
     void ShowMessage(const std::string& text, bool error = false);
-    std::vector<uint32_t> SceneOccluders() const;
-    std::string MeshNames(const std::vector<uint32_t>& ids) const;
+    std::vector<ECS::EntityId> SceneOccluders() const;
+    std::string MeshNames(const std::vector<ECS::EntityId>& ids) const;
 
     std::shared_ptr<Editor::LightmapBakeService> m_Service;
-    std::function<std::vector<uint32_t>()> m_GetSelection;
+    std::function<std::vector<ECS::EntityId>()> m_GetSelection;
     std::function<bool()> m_CanBake;
-    std::vector<uint32_t> m_Receivers, m_Occluders;
+    std::vector<ECS::EntityId> m_Receivers, m_Occluders;
     uint64_t m_SceneVersion = 0;
     bool m_ControlsEnabled = true;
     std::string m_ProjectRoot, m_LastResult, m_ActiveJob;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ECS/ECS.h"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -31,7 +33,7 @@ struct AgentCallPiece
     /// Text and Muted: the words.
     std::string Text;
     /// Entity: the entity's id, as the editor's tools name it.
-    uint32_t EntityId = 0;
+    ECS::EntityId EntityId = 0;
     /// Vector: x, y, z and, for a quaternion, w.
     std::vector<double> Components;
 
@@ -39,7 +41,7 @@ struct AgentCallPiece
 
     static AgentCallPiece Words(std::string text);
     static AgentCallPiece MutedWords(std::string text);
-    static AgentCallPiece Entity(uint32_t id);
+    static AgentCallPiece Entity(ECS::EntityId id);
     static AgentCallPiece VectorOf(std::vector<double> components);
 };
 

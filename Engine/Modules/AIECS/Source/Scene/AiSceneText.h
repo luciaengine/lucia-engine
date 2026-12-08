@@ -2,6 +2,7 @@
 
 #include "Types/Types.h"
 
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -21,6 +22,10 @@ struct SceneWriteContext;
 
 namespace GameEngine::AIECS
 {
+
+// An AI cell is 32 bits. An entity cell holds EntityHandle::Bits() when it fits, and all bits set for no entity.
+inline constexpr uint32 kNoEntityCell = std::numeric_limits<uint32>::max();
+
 class AiRegistry;
 
 /// The newest program whose AiProgram::StableId is `stableId`, or AiAgent::kNoProgram. A null id

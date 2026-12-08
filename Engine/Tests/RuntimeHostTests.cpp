@@ -524,8 +524,8 @@ void SeeSubjects(ECS::World&, ECS::EntityHandle, AI::RecordStore& records, uint3
     for (const ECS::EntityHandle subject : g_Subjects)
     {
         AI::RecordStore::Sighting sighting;
-        sighting.Subject = subject.id;
-        sighting.Owner = g_Owner.id;
+        sighting.Subject = subject.Bits();
+        sighting.Owner = g_Owner.Bits();
         sighting.Strength = 0.5f;
         records.Observe(sighting, tick);
     }
@@ -537,7 +537,7 @@ void ReadTarget(const ECS::World& world, std::span<const ECS::EntityHandle> agen
     for (size_t index = 0; index < agents.size(); ++index)
     {
         const Components::AiCellsSmall* cells = world.GetComponent<Components::AiCellsSmall>(agents[index]);
-        const ECS::EntityHandle target(cells->Values[kTargetCell]);
+        const ECS::EntityHandle target = ECS::EntityHandle::FromBits(cells->Values[kTargetCell]);
         const Components::Name* name = target.IsValid() ? world.GetComponent<Components::Name>(target) : nullptr;
         out[index] = name != nullptr && name->View() == "Target" ? kHuntScore : 0.0f;
     }
@@ -697,7 +697,7 @@ TEST_F(HeadlessRuntimeHostSave, AGameSaveInASlotKeepsTheAiAndItContinuesAfterThe
         agents[index] = CreateNamed(world, kAgentNames[index]);
         world.AddComponentImmediate(agents[index], Components::AiAgent{.Program = program});
         Components::AiCellsSmall cells;
-        cells.Values[kTargetCell] = cellTargets[index].id;
+        cells.Values[kTargetCell] = cellTargets[index].Bits();
         world.AddComponentImmediate(agents[index], cells);
     }
     const ECS::EntityHandle group = CreateNamed(world, "Group");
@@ -748,7 +748,7 @@ TEST_F(HeadlessRuntimeHostSave, AGameSaveInASlotKeepsTheAiAndItContinuesAfterThe
     const ECS::EntityHandle loadedOther = FindNamed(world, "Other");
     const ECS::EntityHandle loadedGroup = FindNamed(world, "Group");
     ASSERT_TRUE(loadedTarget.IsValid() && loadedOther.IsValid() && loadedGroup.IsValid());
-    ASSERT_NE(loadedTarget.id, target.id) << "the fixture needs ids that change in the load";
+    ASSERT_NE(loadedTarget.Bits(), target.Bits()) << "the fixture needs ids that change in the load";
     const std::array<ECS::EntityHandle, 2> loadedCellTargets{loadedTarget, loadedOther};
     std::array<ECS::EntityHandle, 2> loadedAgents{};
     for (size_t index = 0; index < loadedAgents.size(); ++index)
@@ -761,7 +761,7 @@ TEST_F(HeadlessRuntimeHostSave, AGameSaveInASlotKeepsTheAiAndItContinuesAfterThe
         EXPECT_EQ(agent.EnteredTick, savedAgents[index].EnteredTick) << kAgentNames[index];
         EXPECT_EQ(agent.ActivePath[0], savedAgents[index].ActivePath[0]) << kAgentNames[index];
         const Components::AiCellsSmall& cells = *world.GetComponent<Components::AiCellsSmall>(loadedAgents[index]);
-        EXPECT_EQ(cells.Values[kTargetCell], loadedCellTargets[index].id) << kAgentNames[index];
+        EXPECT_EQ(cells.Values[kTargetCell], loadedCellTargets[index].Bits()) << kAgentNames[index];
         for (uint32 cell = kCooldownCell; cell < Components::AiCellsSmall::kCount; ++cell)
             EXPECT_EQ(cells.Values[cell], savedCells[index].Values[cell]) << kAgentNames[index] << " cooldown cell " << cell;
     }
@@ -770,8 +770,8 @@ TEST_F(HeadlessRuntimeHostSave, AGameSaveInASlotKeepsTheAiAndItContinuesAfterThe
     ASSERT_NE(loadedRecords, nullptr);
     ASSERT_EQ(loadedRecords->GetCount(), 2u);
     const SavedRecords loaded = CopyRecords(*loadedRecords);
-    EXPECT_EQ(loaded.Subjects, (std::vector<uint32>{loadedOther.id, loadedTarget.id}));
-    EXPECT_EQ(loaded.Owners, (std::vector<uint32>{loadedTarget.id, loadedTarget.id}));
+    EXPECT_EQ(loaded.Subjects, (std::vector<uint32>{loadedOther.Bits(), loadedTarget.Bits()}));
+    EXPECT_EQ(loaded.Owners, (std::vector<uint32>{loadedTarget.Bits(), loadedTarget.Bits()}));
     EXPECT_EQ(loaded.FirstSeen, savedRecords.FirstSeen);
     EXPECT_EQ(loaded.LastSeen, savedRecords.LastSeen);
 

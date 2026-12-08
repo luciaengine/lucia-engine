@@ -2363,7 +2363,7 @@ bool RenderExtractionSystem::GatherStructuralDeltaRecords(ECS::World& world,
     auto lods = RenderableQuery<Components::LODGroup>(world);
     lods.Changed<Components::LODGroup>(m_ProbeSince);
     AppendRenderableRecords<Components::LODGroup>(lods, out, hlodSkipped, pendingUnresolved, world, m_SortingLayers);
-    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.entity.Bits() < b.entity.id; });
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.entity.Bits() < b.entity.Bits(); });
     out.erase(std::unique(out.begin(), out.end(),
                           [](const auto& a, const auto& b) { return a.entity == b.entity; }), out.end());
     // An unresolved pose waits for the full lane's pending count (E8).

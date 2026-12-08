@@ -51,7 +51,7 @@ void MarkupSearchProvider::BeginSearch(const std::string& query, ResultSink sink
             ToLowerAscii(tag).find(needle) == std::string::npos)
             continue;
         SearchResultItem item;
-        const uint32_t entityId = row.value("entityId", 0u);
+        const ECS::EntityId entityId = row.value<ECS::EntityId>("entityId", 0);
         item.Id = entityId;
         item.Label = !title.empty() ? title : !tag.empty() ? tag : std::string("Untitled mark-up");
         item.Detail = row.value("status", "") + kSeparator + row.value("kind", "");
