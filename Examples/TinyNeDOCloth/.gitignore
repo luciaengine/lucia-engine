@@ -1,0 +1,11 @@
+/.Build/
+/Build/
+/ScriptAssemblies/
+/AssetDatabase.assetdb
+/GameEngine.Scripts.*
+/Assets/CMakeLists.txt
+/Assets/Scripts/tinynedo_metal.h
+/Assets/TinyNeDO/*
+!/Assets/TinyNeDO/.assetfolder
+/.Editor/*
+!/.Editor/ProjectSettings.json

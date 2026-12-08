@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>tinyNeDO cloth simulation</title>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="#192B3B"/>
+  <circle cx="41" cy="40" r="13" fill="#F39B58"/>
+  <path d="M7 25q9 2 17-8 7-8 16-2 7 6 16 6l-6 23q-9 1-17-6-6-5-13 3-5 5-12 5z" fill="#60C6CE" stroke="#BAF4EC" stroke-width="2" stroke-linejoin="round"/>
+  <g fill="none" stroke="#297786" stroke-width="1.7" stroke-linecap="round">
+    <path d="M8 32q8 1 16-8 6-7 15-1 6 5 15 5M9 39q6 0 14-8 6-6 14 0 7 5 15 5"/>
+    <path d="M18 23q2 8-2 19M30 14q3 10-3 22M43 18q3 10-3 23"/>
+  </g>
+</svg>
