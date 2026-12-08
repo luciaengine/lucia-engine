@@ -1217,13 +1217,13 @@ TEST(PostProcessVolumetricClouds, PortsLagueMarchWithTemporalHistoryAndBakedNois
     EXPECT_NE(marchSource.find("min(sceneDst - dstToVolume, dstInsideVolume)"), std::string::npos);
     // The volume is a viewer-centered disc, not a box: no corners, no edge to reach.
     EXPECT_NE(marchSource.find("RayCloudVolumeDst"), std::string::npos);
-    EXPECT_NE(marchSource.find("ge_cameraPosWS.xz"), std::string::npos);
+    EXPECT_NE(marchSource.find("ge_cameraPosRel.xz"), std::string::npos);
 
     // Temporal additions live in the resolve pass: reprojection through the
     // previous view-proj at the march's mean cloud distance, and neighborhood
     // variance clamping of the history.
     const std::string resolveSource = readText(resolveShader);
-    EXPECT_NE(resolveSource.find("ge_prevViewProj"), std::string::npos);
+    EXPECT_NE(resolveSource.find("ge_prevViewProjRel"), std::string::npos);
     EXPECT_NE(resolveSource.find("cloudsHistoryValid"), std::string::npos);
     EXPECT_NE(resolveSource.find("SampleCatmullRom"), std::string::npos);
     EXPECT_NE(resolveSource.find("minLumT"), std::string::npos);

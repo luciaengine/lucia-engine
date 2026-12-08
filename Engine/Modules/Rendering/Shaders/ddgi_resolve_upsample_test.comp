@@ -43,9 +43,9 @@ void main()
         imageStore(uIrradianceOut, pixel, vec4(0.0));
         return;
     }
-    vec3 posWS = GE_DDGIWorldPositionAt(uv, rawDepth, ge_invProj, ge_invView);
-    vec3 pixelN = GE_DDGINormalFromDepth(uViewDepth, uv, rawDepth, posWS, ge_invView[3].xyz - posWS,
-                                         ge_invProj, ge_invView);
+    vec3 posRel = GE_DDGIPositionAt(uv, rawDepth, ge_invProj, ge_invViewRel);
+    vec3 pixelN = GE_DDGINormalFromDepth(uViewDepth, uv, rawDepth, posRel, ge_cameraPosRel.xyz - posRel,
+                                         ge_invProj, ge_invViewRel);
 
     imageStore(uIrradianceOut, pixel, vec4(GE_DDGIUpsampleIrradiance(uv, rawDepth, pixelN), rawDepth));
 }

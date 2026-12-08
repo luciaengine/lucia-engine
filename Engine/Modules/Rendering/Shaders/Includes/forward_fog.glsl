@@ -16,6 +16,7 @@
 #define GE_FORWARD_FOG_GLSL
 
 #include "frame_samplers.glsl"
+#include "view_origin.glsl"
 
 #ifdef GE_HEIGHT_FOG
 layout(set = 0, binding = 52, std140) uniform HeightFogParamsBlock
@@ -46,7 +47,7 @@ layout(set = 0, binding = 57) uniform texture2D ge_volumetricCloudsTex;
 void GE_ApplyCloudsInFront(vec3 positionWS, vec2 uv, inout vec3 color, inout float alpha)
 {
     vec4 clouds = textureLod(ge_volumetricClouds, uv, 0.0);
-    if (length(positionWS - ge_cameraPosWS.xyz) <= clouds.b)
+    if (length(positionWS - GE_ViewAbsolutePoint(ge_cameraPosRel.xyz)) <= clouds.b)
         return;
     float cloudTransmittance = clamp(clouds.g, 0.0, 1.0);
   #if defined(GE_BLEND_UNFOGGED)
@@ -84,13 +85,14 @@ GE_ForwardFog GE_EvaluateForwardFog(vec3 positionWS, vec2 uv)
     fog.Transmittance = volumetric.a;
 #endif
 #ifdef GE_HEIGHT_FOG
-    vec3 toSurface = positionWS - ge_cameraPosWS.xyz;
+    vec3 eyeWS = GE_ViewAbsolutePoint(ge_cameraPosRel.xyz);
+    vec3 toSurface = positionWS - eyeWS;
     float surfaceDistance = length(toSurface);
     if (surfaceDistance > 0.0)
     {
         vec3 heightScattering;
         float heightTransmittance;
-        GE_HeightFogSurface(ge_cameraPosWS.xyz, toSurface / surfaceDistance, surfaceDistance, uv,
+        GE_HeightFogSurface(eyeWS, toSurface / surfaceDistance, surfaceDistance, uv,
                             heightScattering, heightTransmittance);
         fog.Scattering = fog.Scattering * heightTransmittance + heightScattering;
         fog.Transmittance *= heightTransmittance;

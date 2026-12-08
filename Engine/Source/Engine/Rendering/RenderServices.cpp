@@ -475,8 +475,6 @@ void RenderServices::CreateFallbackBuffers()
         Rendering::ViewParamsUBO vp{};
         ForwardLightUBO lightUbo{};
         std::memcpy(vp.ge_invProj, kIdentity4x4.Data(), 64);
-        std::memcpy(vp.ge_view, kIdentity4x4.Data(), 64);
-        std::memcpy(vp.ge_viewProj, kIdentity4x4.Data(), 64);
         std::memcpy(vp.ge_proj, kIdentity4x4.Data(), 64);
         // The relative frame of an eye at the world origin: sector (0,0,0).
         std::memcpy(vp.ge_viewRel, kIdentity4x4.Data(), 64);
@@ -488,10 +486,6 @@ void RenderServices::CreateFallbackBuffers()
         vp.ge_depthTerms[3] = 1.0f;
         vp.ge_viewRanges[0] = 0.1f;
         vp.ge_viewRanges[1] = 1000.0f;
-        vp.ge_cameraPosWS[0] = 0.0f;
-        vp.ge_cameraPosWS[1] = 0.0f;
-        vp.ge_cameraPosWS[2] = 0.0f;
-        vp.ge_cameraPosWS[3] = 0.0f;
         vp.ge_screenSize[0] = 1.0f;
         vp.ge_screenSize[1] = 1.0f;
         vp.ge_screenSize[2] = 1.0f;

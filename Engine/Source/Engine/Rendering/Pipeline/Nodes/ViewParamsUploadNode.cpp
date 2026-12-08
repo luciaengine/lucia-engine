@@ -40,7 +40,6 @@ void ViewParamsUploadNode::PackCameraFields(const Rendering::CameraData& camera,
     const Matrix4x4 invProjM = Mathematics::Inverse(camera.proj);
 
     std::memcpy(ubo.ge_invProj, invProjM.Data(), sizeof(ubo.ge_invProj));
-    std::memcpy(ubo.ge_view, camera.view.Data(), sizeof(ubo.ge_view));
     const ProjectionDepthTerms depthTerms = ProjectionDepthTerms::Of(camera.proj);
     ubo.ge_depthTerms[0] = depthTerms.M22;
     ubo.ge_depthTerms[1] = depthTerms.M32;
@@ -53,18 +52,9 @@ void ViewParamsUploadNode::PackCameraFields(const Rendering::CameraData& camera,
     ubo.ge_viewRanges[1] = cullingRange;
     ubo.ge_viewRanges[2] = (logRatio > 1e-6f) ? (1.0f / logRatio) : 0.0f;
 
-    const Matrix4x4 invViewM = Mathematics::Inverse(camera.view);
-    const float* iv = invViewM.Data();
-    ubo.ge_cameraPosWS[0] = iv[12];
-    ubo.ge_cameraPosWS[1] = iv[13];
-    ubo.ge_cameraPosWS[2] = iv[14];
-    ubo.ge_cameraPosWS[3] = 0.0f;
-    // view->world, so consumers reconstruct a world position from a view-space
-    // point without a per-pixel matrix inverse (SSR reprojection).
-    std::memcpy(ubo.ge_invView, invViewM.Data(), sizeof(ubo.ge_invView));
-
-    // The relative frame takes the same arithmetic on the origin-relative view, so in sector
-    // (0,0,0), where viewRel is a copy of view, each field holds its absolute partner's bits.
+    // The view, its inverse and the eye relative to the render origin. In sector (0,0,0) viewRel is a
+    // copy of view, so each field holds the bits of its full-world partner. The inverse lets a pass
+    // rebuild a position from a view-space point without a per-pixel matrix inverse.
     const Matrix4x4 invViewRelM = Mathematics::Inverse(camera.viewRel);
     std::memcpy(ubo.ge_viewRel, camera.viewRel.Data(), sizeof(ubo.ge_viewRel));
     std::memcpy(ubo.ge_invViewRel, invViewRelM.Data(), sizeof(ubo.ge_invViewRel));
@@ -83,7 +73,6 @@ void ViewParamsUploadNode::PackCameraFields(const Rendering::CameraData& camera,
     ubo.ge_screenSize[1] = sh;
     ubo.ge_screenSize[2] = 1.0f / sw;
     ubo.ge_screenSize[3] = 1.0f / sh;
-    std::memcpy(ubo.ge_viewProj, camera.viewProj.Data(), sizeof(ubo.ge_viewProj));
     std::memcpy(ubo.ge_proj, camera.proj.Data(), sizeof(ubo.ge_proj)); // ge_proj == the projection ge_invProj inverts
 }
 
@@ -131,7 +120,7 @@ void ViewParamsUploadNode::DeclareForView(ViewDeclare& d)
 
     // Raster domain: ViewParams describes the raster that produced the depth
     // its consumers (GTAO, fog apply, clouds, DoF) reconstruct against, so a
-    // TAA view uploads the jittered proj/viewProj here (no-op when TAA is
+    // TAA view uploads the jittered proj here (no-op when TAA is
     // off). The registry's stored CameraData stays unjittered (logic domain).
     const auto* tempAA = d.Services.Views().FindViewAntiAliasing(d.View.id);
     Rendering::CameraData jittered = *stored;
@@ -153,8 +142,8 @@ void ViewParamsUploadNode::DeclareForView(ViewDeclare& d)
     // byte-neutrality gate.
     ubo.ge_mipBiasParams[0] = ComputeTaauMipBias(d.RenderWidth, d.OutputWidth);
 
-    // Previous frame's UNJITTERED world->clip. This history is independent of
-    // the active AA mode, so SSSR's temporal lane also works with AA off/MSAA.
+    // The previous frame's UNJITTERED view-projection, relative to this frame's render origin: the
+    // matrix every history pass reprojects through. It is independent of the AA mode.
     bool previousValid = false;
     const ViewDeformationClock clock =
         d.Services.TemporalHistory().ResolveDeformationClock(Time::GetCumulativeSeconds());
@@ -166,9 +155,8 @@ void ViewParamsUploadNode::DeclareForView(ViewDeclare& d)
         d.View.id, d.Frame.FrameIndex(), currentSample, d.Frame.SubmittedFrameCount(),
         &previousValid);
     const Rendering::CameraData& prevCamera = (previousValid && previous) ? previous->Camera : *stored;
-    std::memcpy(ubo.ge_prevViewProj, prevCamera.viewProj.Data(), sizeof(ubo.ge_prevViewProj));
     // The previous relative view-projection takes positions relative to the previous frame's
-    // origin: move it into this frame's sector.
+    // origin: move it into this frame's sector, so a static point reprojects across an origin shift.
     std::memcpy(ubo.ge_prevViewProjRel, prevCamera.viewProjRel.Data(), sizeof(ubo.ge_prevViewProjRel));
     if (!std::equal(prevCamera.renderOriginSector, prevCamera.renderOriginSector + 3, stored->renderOriginSector))
     {
@@ -177,7 +165,7 @@ void ViewParamsUploadNode::DeclareForView(ViewDeclare& d)
     }
 
     // Sub-pixel NDC jitter, current (xy) and previous (zw) frame. A consumer
-    // reprojecting through the UNJITTERED ge_prevViewProj adds zw to land on the
+    // reprojecting through the UNJITTERED ge_prevViewProjRel adds zw to land on the
     // previous frame's actual raster grid (ApplyNdcJitter is additive in NDC).
     // Left zero when no jittered AA drives this view.
     if (tempAA != nullptr && tempAA->Enabled)

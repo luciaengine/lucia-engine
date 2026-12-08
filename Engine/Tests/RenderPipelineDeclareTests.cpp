@@ -3050,8 +3050,8 @@ Mathematics::Vector3F64 NdcOf(const float matrix[16], const Mathematics::Vector3
 }
 } // namespace
 
-// In sector (0,0,0) the relative frame is the absolute frame bit for bit, so a reader that moves to it
-// draws the same pixels near the origin.
+// In sector (0,0,0) the relative frame holds the bits of the camera's full-world matrices and eye, so a
+// reader of the relative fields draws the same pixels near the origin as a full-world reader did.
 TEST(RenderPipelineDeclareTests, ViewParamsRelativeFrameEqualsTheAbsoluteFrameInSectorZero)
 {
     auto* device = SharedHeadlessDevice();
@@ -3061,13 +3061,15 @@ TEST(RenderPipelineDeclareTests, ViewParamsRelativeFrameEqualsTheAbsoluteFrameIn
     const CameraData current = RelativeFrameTestCamera(Mathematics::WorldPosition{200.0, 2.0, 200.0});
     ViewParamsUBO p{};
     ASSERT_TRUE(UploadRelativeFrame(device, previous, current, p));
-    ASSERT_EQ(std::memcmp(p.ge_prevViewProj, previous.viewProj.Data(), sizeof(p.ge_prevViewProj)), 0)
+    ASSERT_EQ(std::memcmp(p.ge_prevViewProjRel, previous.viewProj.Data(), sizeof(p.ge_prevViewProjRel)), 0)
         << "the seeded frame is the previous frame";
 
-    EXPECT_EQ(std::memcmp(p.ge_viewRel, p.ge_view, sizeof(p.ge_view)), 0);
-    EXPECT_EQ(std::memcmp(p.ge_invViewRel, p.ge_invView, sizeof(p.ge_invView)), 0);
-    EXPECT_EQ(std::memcmp(p.ge_cameraPosRel, p.ge_cameraPosWS, sizeof(p.ge_cameraPosWS)), 0);
-    EXPECT_EQ(std::memcmp(p.ge_prevViewProjRel, p.ge_prevViewProj, sizeof(p.ge_prevViewProj)), 0);
+    const Mathematics::Matrix4x4 invView = Mathematics::Inverse(current.view);
+    EXPECT_EQ(std::memcmp(p.ge_viewRel, current.view.Data(), sizeof(p.ge_viewRel)), 0);
+    EXPECT_EQ(std::memcmp(p.ge_invViewRel, invView.Data(), sizeof(p.ge_invViewRel)), 0);
+    EXPECT_EQ(p.ge_cameraPosRel[0], invView[3][0]);
+    EXPECT_EQ(p.ge_cameraPosRel[1], invView[3][1]);
+    EXPECT_EQ(p.ge_cameraPosRel[2], invView[3][2]);
     EXPECT_EQ(p.ge_renderOrigin[0], 0.0f);
     EXPECT_EQ(p.ge_renderOrigin[1], 0.0f);
     EXPECT_EQ(p.ge_renderOrigin[2], 0.0f);
@@ -3075,7 +3077,7 @@ TEST(RenderPipelineDeclareTests, ViewParamsRelativeFrameEqualsTheAbsoluteFrameIn
 }
 
 // At sector (97, 0, 97), 0.3 m past the sector's edge, the relative eye keeps sub-millimeter precision.
-// The absolute eye minus the origin carries the fp32 step of a 98.8 km coordinate; the test records both errors.
+// The fp32 full-world eye minus the origin carries the fp32 step of a 98.8 km coordinate; the test records both errors.
 TEST(RenderPipelineDeclareTests, ViewParamsRelativeEyeIsPreciseFarFromTheOrigin)
 {
     auto* device = SharedHeadlessDevice();
@@ -3095,8 +3097,9 @@ TEST(RenderPipelineDeclareTests, ViewParamsRelativeEyeIsPreciseFarFromTheOrigin)
     EXPECT_EQ(std::memcmp(p.ge_viewRel, current.viewRel.Data(), sizeof(p.ge_viewRel)), 0);
     const Mathematics::Vector3F64 exact = OffsetFromSector(eye, 97, 0, 97);
     const Mathematics::Vector3F64 relative{p.ge_cameraPosRel[0], p.ge_cameraPosRel[1], p.ge_cameraPosRel[2]};
-    const Mathematics::Vector3F64 absoluteMinusOrigin = OffsetFromSector(
-        Mathematics::WorldPosition{p.ge_cameraPosWS[0], p.ge_cameraPosWS[1], p.ge_cameraPosWS[2]}, 97, 0, 97);
+    const Mathematics::Matrix4x4 invView = Mathematics::Inverse(current.view);
+    const Mathematics::Vector3F64 absoluteMinusOrigin =
+        OffsetFromSector(Mathematics::WorldPosition{invView[3][0], invView[3][1], invView[3][2]}, 97, 0, 97);
     const Mathematics::Vector3F64 relativeDelta = relative - exact;
     const Mathematics::Vector3F64 absoluteDelta = absoluteMinusOrigin - exact;
     const double relativeError =
@@ -3106,7 +3109,7 @@ TEST(RenderPipelineDeclareTests, ViewParamsRelativeEyeIsPreciseFarFromTheOrigin)
     EXPECT_EQ(p.ge_cameraPosRel[3], 0.0f);
     EXPECT_LT(relativeError, 1e-4) << "ge_cameraPosRel is within 0.1 mm of the exact eye minus the origin";
     RecordProperty("cameraPosRelErrorMeters", std::to_string(relativeError));
-    RecordProperty("cameraPosWSMinusOriginErrorMeters", std::to_string(absoluteError));
+    RecordProperty("fullWorldEyeMinusOriginErrorMeters", std::to_string(absoluteError));
 
     // ge_invViewRel inverts ge_viewRel: the rotation to 1e-5, the translation column (meters) to 0.1 mm.
     for (int column = 0; column < 4; ++column)
@@ -23611,7 +23614,7 @@ TEST(RenderPipelineDeclareTests, DdgiResolveFirstFrameNeverBlendsUndefinedHistor
             auto params = frame.AllocUpload<ViewParamsUBO>();
             ASSERT_TRUE(params.Valid());
             *params.Ptr = {};
-            for (float* m : {params.Ptr->ge_invProj, params.Ptr->ge_invView, params.Ptr->ge_prevViewProj})
+            for (float* m : {params.Ptr->ge_invProj, params.Ptr->ge_invViewRel, params.Ptr->ge_prevViewProjRel})
                 for (int i = 0; i < 4; ++i)
                     m[i * 5] = 1.0f;
             RenderGraph::RGTexture lobes, irradiance, gatherNormal, normal;

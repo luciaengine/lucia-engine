@@ -125,7 +125,6 @@ ViewParamsUBO FaceViewParams(RenderServices& services, ViewId viewId, const Came
                                            height, params);
     params.ge_viewRanges[3] = services.GetShaderAnimationTimeSeconds();
     params.ge_exposureParams[0] = 1.0f;
-    std::memcpy(params.ge_prevViewProj, params.ge_viewProj, sizeof(params.ge_prevViewProj));
     std::memcpy(params.ge_prevViewProjRel, camera.viewProjRel.Data(), sizeof(params.ge_prevViewProjRel));
     return params;
 }

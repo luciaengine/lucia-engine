@@ -291,10 +291,10 @@ TEST(MaterialShaders, MaterialV2_RendersLitCube)
     Upload(*dev, lightBuf, &light, sizeof(light));
 
     ViewParamsUBO viewParams{};
-    std::memcpy(viewParams.ge_view, V.Data(), sizeof(viewParams.ge_view));
+    // The render origin is sector (0,0,0): the relative frame is the world frame.
+    std::memcpy(viewParams.ge_viewRel, V.Data(), sizeof(viewParams.ge_viewRel));
     std::memcpy(viewParams.ge_proj, P.Data(), sizeof(viewParams.ge_proj));
-    std::memcpy(viewParams.ge_viewProj, VP.Data(), sizeof(viewParams.ge_viewProj));
-    std::memcpy(viewParams.ge_prevViewProj, VP.Data(), sizeof(viewParams.ge_prevViewProj));
+    std::memcpy(viewParams.ge_prevViewProjRel, VP.Data(), sizeof(viewParams.ge_prevViewProjRel));
     const auto depthTerms = GameEngine::Engine::Renderer::ProjectionDepthTerms::Of(P);
     viewParams.ge_depthTerms[0] = depthTerms.M22;
     viewParams.ge_depthTerms[1] = depthTerms.M32;
@@ -303,9 +303,9 @@ TEST(MaterialShaders, MaterialV2_RendersLitCube)
     viewParams.ge_viewRanges[0] = kNear;
     viewParams.ge_viewRanges[1] = kFar;
     viewParams.ge_viewRanges[2] = 1.0f / std::log(kFar / kNear);
-    viewParams.ge_cameraPosWS[0] = eye.x;
-    viewParams.ge_cameraPosWS[1] = eye.y;
-    viewParams.ge_cameraPosWS[2] = eye.z;
+    viewParams.ge_cameraPosRel[0] = eye.x;
+    viewParams.ge_cameraPosRel[1] = eye.y;
+    viewParams.ge_cameraPosRel[2] = eye.z;
     viewParams.ge_screenSize[0] = static_cast<float>(kW);
     viewParams.ge_screenSize[1] = static_cast<float>(kH);
     viewParams.ge_screenSize[2] = 1.0f / static_cast<float>(kW);

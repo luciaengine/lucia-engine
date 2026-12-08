@@ -799,10 +799,7 @@ void GraphPreviewAtlas::TickRG(uint64_t windowId, UIManager* ui, RG::RGFrame& fr
             return;
         Rendering::ViewParamsUBO vp{};
         const Rendering::CameraData cam = BuildCameraData();
-        std::memcpy(vp.ge_view, cam.view.Data(), sizeof(vp.ge_view));
-        std::memcpy(vp.ge_viewProj, cam.viewProj.Data(), sizeof(vp.ge_viewProj));
         std::memcpy(vp.ge_proj, cam.proj.Data(), sizeof(vp.ge_proj));
-        std::memcpy(vp.ge_prevViewProj, cam.viewProj.Data(), sizeof(vp.ge_prevViewProj));
         const auto depthTerms = Engine::Renderer::ProjectionDepthTerms::Of(cam.proj);
         vp.ge_depthTerms[0] = depthTerms.M22;
         vp.ge_depthTerms[1] = depthTerms.M32;
@@ -810,9 +807,6 @@ void GraphPreviewAtlas::TickRG(uint64_t windowId, UIManager* ui, RG::RGFrame& fr
         vp.ge_depthTerms[3] = depthTerms.M33;
         vp.ge_viewRanges[0] = kNearZ;
         vp.ge_viewRanges[1] = kFarZ;
-        vp.ge_cameraPosWS[0] = kEyeX;
-        vp.ge_cameraPosWS[1] = kEyeY;
-        vp.ge_cameraPosWS[2] = kEyeZ;
         // The relative frame, filled as ViewParamsUploadNode fills it. The preview has no previous frame.
         const GameEngine::Mathematics::Matrix4x4 invViewRel = GameEngine::Mathematics::Inverse(cam.viewRel);
         std::memcpy(vp.ge_viewRel, cam.viewRel.Data(), sizeof(vp.ge_viewRel));

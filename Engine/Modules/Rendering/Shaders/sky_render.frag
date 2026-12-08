@@ -60,9 +60,7 @@ layout(set = 0, binding = 6, std140) uniform ViewParamsBlock
 {
 #define GE_VP_MAT4(name) mat4 name;
 #define GE_VP_VEC4(name) vec4 name;
-#define GE_VIEWPARAMS_CORE_ONLY 1
 #include "Includes/view_params_fields.glsl"
-#undef GE_VIEWPARAMS_CORE_ONLY
 #undef GE_VP_VEC4
 #undef GE_VP_MAT4
 } ViewParams;
@@ -75,6 +73,7 @@ layout(set = 0, binding = 7, std140) uniform HeightFogParamsBlock
 layout(set = 0, binding = 8) uniform sampler2D uHeightFogBackdrop;
 #define GE_HEIGHT_FOG_BACKDROP uHeightFogBackdrop
 #include "Includes/height_fog_term.glsl"
+#include "Includes/view_origin.glsl"
 #endif
 
 // The sky pass's output: `stored`, the sky's radiance already at the store scale, with the height
@@ -86,10 +85,11 @@ vec4 SkyOutput(vec3 stored)
     vec2 ndc = vec2(vUV.x * 2.0 - 1.0, (1.0 - vUV.y) * 2.0 - 1.0);
     vec4 farPoint = ViewParams.ge_invProj * vec4(ndc, 0.0, 1.0);
     farPoint.xyz /= max(farPoint.w, 1e-6);
-    vec3 viewDirWS = normalize(transpose(mat3(ViewParams.ge_view)) * normalize(farPoint.xyz));
+    vec3 viewDirWS = normalize(transpose(mat3(ViewParams.ge_viewRel)) * normalize(farPoint.xyz));
     vec3 fogScattering;
     float fogTransmittance;
-    GE_HeightFogSky(ViewParams.ge_cameraPosWS.xyz, viewDirWS, ViewParams.ge_viewRanges.y, vUV, fogScattering,
+    vec3 eyeWS = ViewParams.ge_cameraPosRel.xyz + GE_ViewOriginOf(ViewParams.ge_renderOrigin);
+    GE_HeightFogSky(eyeWS, viewDirWS, ViewParams.ge_viewRanges.y, vUV, fogScattering,
                     fogTransmittance);
     return vec4(stored * fogTransmittance + fogScattering * GE_PreExposure(), 1.0);
 }

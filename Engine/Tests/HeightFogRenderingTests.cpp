@@ -141,8 +141,8 @@ protected:
         std::memcpy(view.ge_proj, proj.Data(), sizeof(view.ge_proj));
         for (int i = 0; i < 4; ++i)
         {
-            view.ge_view[i * 5] = 1.0f;
-            view.ge_invView[i * 5] = 1.0f;
+            view.ge_viewRel[i * 5] = 1.0f;
+            view.ge_invViewRel[i * 5] = 1.0f;
         }
         const auto depthTerms = GameEngine::Engine::Renderer::ProjectionDepthTerms::Of(proj);
         view.ge_depthTerms[0] = depthTerms.M22;
@@ -151,7 +151,6 @@ protected:
         view.ge_depthTerms[3] = depthTerms.M33;
         view.ge_viewRanges[0] = kNear;
         view.ge_viewRanges[1] = kFar;
-        view.ge_cameraPosWS[3] = 1.0f;
         for (float& f : view.ge_screenSize)
             f = 1.0f;
         view.ge_exposureParams[0] = 1.0f;
