@@ -759,6 +759,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // blade changes width along its length, so brightness tracking width would read as a rule.
     col *= max(0.0, 1.0 + (grassHash11(tint + 53.0) * 2.0 - 1.0) * tp.GrassRandomBrightness);
     col *= brightness;
+    // Surface wetness darkens the canopy end only, for the same reason: the grounded end is the
+    // terrain's colour, and the terrain surface takes no wetness term.
+    col *= mix(1.0, 0.79, Light.uClimate.y);
 
     // THE GROUNDED END. A blade's root belongs to the ground it stands in, not to the canopy, so
     // the two ends of the handover are the terrain's own resolved colour and the fully modulated
@@ -832,6 +835,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.roughness = mix(kGrassCanopyRoughness, kGrassBladeRoughness, bladeWeight);
     float reflectionRise = GrassBladeReflectionRise(tp.GrassRootFadeStart, tp.GrassRootFadeEnd, t);
     o.specularWeight = GrassBladeSpecularWeight(GrassBladeGroundedRise(reflectionRise, groundingStrength), farSettle);
+    // Wetness glosses only the leaf's share of the reflection (1 - specularWeight). The root and the
+    // far-settled blade reflect as the ground, and the terrain surface takes no wetness term.
+    o.roughness *= mix(1.0, 0.65, Light.uClimate.y * (1.0 - o.specularWeight));
     vec3 grassNormal = normalize(mix(terrainNormal, bladeNormal, bladeWeight));
     // No brightness is handed back for the blade normal's departure from the terrain normal: the
     // fold and the arched upper blade face the sky, and a noon field measured at 1.00x its ground
@@ -843,8 +849,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // blade and its ground are shaded alike and the base stays the ground's colour. A blade-side
     // shade alone dims the base while nothing dims the ground beside it, which lands as a step at the
     // contact line rather than as shadow.
-    o.baseColor = col * mix(1.0, 0.79, Light.uClimate.y);
-    o.roughness *= mix(1.0, 0.65, Light.uClimate.y);
+    o.baseColor = col;
     o.lightVisibility = canopyOcclusion;
 #if defined(GE_DIFFUSE_TRANSMISSION_ENABLED)
     GrassLeafLight leaf = GrassBladeLeafLight(o.baseColor, backlightColor, tp.GrassTranslucency, t);
