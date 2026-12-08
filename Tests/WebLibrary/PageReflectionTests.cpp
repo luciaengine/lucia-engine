@@ -44,6 +44,7 @@ constexpr const char* kLightPage =
     R"({"name":"ShadowResolutionTier","tsName":"shadowResolutionTier","kind":"UInt32","offset":80,"size":4,"count":1,"enum":[{"name":"Inherit","value":0},{"name":"Low","value":1},{"name":"Medium","value":2},{"name":"High","value":3}]},)"
     R"({"name":"ShadowAngularDiameter","tsName":"shadowAngularDiameter","kind":"Float","offset":84,"size":4,"count":1},)"
     R"({"name":"UseColorTemperature","tsName":"useColorTemperature","kind":"Bool","offset":88,"size":1,"count":1},)"
+    R"({"name":"LightFunctionId","tsName":"lightFunctionId","kind":"UInt16","offset":90,"size":2,"count":1},)"
     R"({"name":"ColorTemperature","tsName":"colorTemperature","kind":"Float","offset":92,"size":4,"count":1},)"
     R"({"name":"IntensityUnit","tsName":"intensityUnit","kind":"UInt32","offset":96,"size":4,"count":1,"enum":[{"name":"Unitless","value":0},{"name":"Lux","value":1},{"name":"Lumen","value":2},{"name":"Candela","value":3}]})"
     R"(]})";
