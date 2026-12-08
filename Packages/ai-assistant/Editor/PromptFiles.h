@@ -68,6 +68,11 @@ public:
     static constexpr std::size_t kMaxTurnTextBytes = 256 * 1024;
     /// The most files one prompt carries.
     static constexpr std::size_t kMaxFiles = 20;
+    /// The most image data a paste reads from the clipboard: room for a bitmap of
+    /// kMaxSourceImagePixels at 4 bytes a pixel, with its headers and color table.
+    static constexpr std::size_t kMaxClipboardImageBytes = 256 * 1024 * 1024;
+    static_assert(kMaxClipboardImageBytes >= kMaxSourceImagePixels * 4 + 4 * 1024,
+                  "the largest bitmap a prompt takes fits");
 
     /// Reads `path` as an image (by its first bytes) or as UTF-8 text. An image file over
     /// kMaxImageBytes is scaled down to kMaxImageLongEdge and kept as a PNG, or as a JPEG when
@@ -76,6 +81,13 @@ public:
     /// kMaxSourceImagePixels when it needs decoding, an image that cannot be decoded or still does
     /// not fit, and anything that is neither an image nor text.
     static PromptFileLoad Load(const std::filesystem::path& path);
+
+    /// Writes `file`, an image file read from the clipboard, to `path` as a PNG file (a PNG as it
+    /// is, any other image the Image module decodes converted), then reads it as Load does. Refuses
+    /// with the fix: an image that does not decode, a bitmap that declares more than
+    /// kMaxSourceImagePixels (read from its header, before it is decoded), and a file that cannot
+    /// be written. Call it off the UI thread.
+    static PromptFileLoad FromClipboard(const std::filesystem::path& path, std::span<const uint8_t> file);
 
     /// What the turn sends after the prompt for its text files: one `<file name="…">` block each,
     /// in order, within kMaxTurnTextBytes; empty when there is no text file. A `</file` in file

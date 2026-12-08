@@ -411,6 +411,8 @@ void Material::SetTextureSlotMap(std::vector<std::pair<std::string, uint8_t>> sl
         m_BindlessTextureIndices[ordinal] = m_DefaultWhiteIndex;
         if (ordinal == static_cast<uint8_t>(TextureSlot::kNormal))
             m_NormalVarianceIndex = m_DefaultBlackIndex;
+        if (ordinal == static_cast<uint8_t>(TextureSlot::kAlbedo))
+            m_AlbedoCoverageKept = false;
         MarkDirty();
     }
 }
@@ -503,6 +505,8 @@ void Material::SetBindlessTextureIndex(StringId name, uint32_t descriptorIndex)
     m_BindlessTextureIndices[slot] = descriptorIndex;
     if (slot == static_cast<uint32_t>(TextureSlot::kNormal))
         m_NormalVarianceIndex = m_DefaultBlackIndex;
+    if (slot == static_cast<uint32_t>(TextureSlot::kAlbedo))
+        m_AlbedoCoverageKept = false;
     MarkDirty();
 }
 
@@ -522,6 +526,8 @@ void Material::SetBindlessTextureIndex(TextureSlot slot, uint32_t descriptorInde
     m_BindlessTextureIndices[static_cast<size_t>(slot)] = descriptorIndex;
     if (slot == TextureSlot::kNormal)
         m_NormalVarianceIndex = m_DefaultBlackIndex;
+    if (slot == TextureSlot::kAlbedo)
+        m_AlbedoCoverageKept = false;
     MarkDirty();
 }
 
@@ -541,6 +547,14 @@ void Material::SetNormalVarianceIndex(uint32_t descriptorIndex)
     if (m_NormalVarianceIndex == descriptorIndex)
         return;
     m_NormalVarianceIndex = descriptorIndex;
+    MarkDirty();
+}
+
+void Material::SetAlbedoCoverageKept(bool kept)
+{
+    if (m_AlbedoCoverageKept == kept)
+        return;
+    m_AlbedoCoverageKept = kept;
     MarkDirty();
 }
 
@@ -614,6 +628,7 @@ void Material::InitBindlessDefaults(uint32_t whiteIdx, uint32_t flatNormalIdx, u
     m_DefaultWhiteIndex = whiteIdx;
     m_DefaultBlackIndex = blackIdx;
     m_NormalVarianceIndex = blackIdx;
+    m_AlbedoCoverageKept = false;
     m_HasBindlessDefaults = true;
 
     // The ladder above is keyed by what a slot MEANS, and a user @texture name

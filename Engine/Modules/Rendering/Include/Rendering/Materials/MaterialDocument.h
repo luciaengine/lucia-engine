@@ -92,6 +92,11 @@ struct MaterialDocument
     // when baseColor is absent or carries no alpha channel.
     float DefaultOpacity() const;
 
+    // The cutoff of a Mask document's alpha test: the authored `alphaCutoff`, not clamped, or
+    // kDefaultAlphaCutoff when absent. Nullopt for any other alpha mode, or when the property is
+    // not a float.
+    std::optional<float> MaskCutoff() const;
+
     // Fill every StandardPBR property this document does not already author, so a
     // partially-authored material still exposes the full control set. `opacity` is
     // filled from DefaultOpacity() rather than the factory constant, so seeding can

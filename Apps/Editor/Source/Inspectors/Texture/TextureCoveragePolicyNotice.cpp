@@ -19,6 +19,12 @@ namespace
 // sentence an author needs before they leave the panel.
 constexpr const char* kUnsatisfiedConsequence = " Until that is changed this texture will not load.";
 
+// The consequence for the default that a Mask material records: the cook turns it off instead
+// of refusing the texture.
+constexpr const char* kDefaultHeldOffConsequence =
+    " A Mask material turned it on by default, so until that is changed it stays off and distant "
+    "cut-outs thin out.";
+
 // Which compression choices can carry alpha through to the mip chain. Auto is admitted here
 // and refused per-usage below, because Auto resolves a mask to a single-channel format.
 bool CompressionKeepsAlpha(TextureCookCompression compression)
@@ -62,6 +68,8 @@ TextureCoveragePolicyState ReadTextureCoveragePolicy(const TextureCoveragePolicy
 
     state.Enabled = settings.PreserveAlphaCoverage;
     state.Cutoff = settings.AlphaCoverageCutoff;
+    const bool isDefault = inputs.Enabled == kTextureAlphaCoverageDefault;
+    const char* consequence = isDefault ? kDefaultHeldOffConsequence : kUnsatisfiedConsequence;
 
     // The cutoff row shows the stored number even while the policy is off, so an author can set
     // it before switching the policy on.
@@ -76,39 +84,43 @@ TextureCoveragePolicyState ReadTextureCoveragePolicy(const TextureCoveragePolicy
 
     if (inputs.SourceIsHighDynamicRange)
     {
+        state.Enabled = !isDefault;
         state.Satisfied = false;
         state.Notice = std::string(
             "Preserve Alpha Coverage corrects low dynamic range alpha, and this source is high "
-            "dynamic range.") + kUnsatisfiedConsequence;
+            "dynamic range.") + consequence;
         return state;
     }
 
     if (TextureCoverageRefusesUsage(inputs.Usage))
     {
+        state.Enabled = !isDefault;
         state.Satisfied = false;
         state.Notice = std::string(
             "Preserve Alpha Coverage cannot correct a normal map. Set Usage to Color, Packed or "
-            "Auto.") + kUnsatisfiedConsequence;
+            "Auto.") + consequence;
         return state;
     }
 
     if (TextureCoverageRefusesCompression(inputs.Compression))
     {
+        state.Enabled = !isDefault;
         state.Satisfied = false;
         state.Notice = std::string(
             "Preserve Alpha Coverage needs a format that keeps alpha, and this compression "
-            "discards it. Set Compression to Auto, BC7 or Uncompressed.") + kUnsatisfiedConsequence;
+            "discards it. Set Compression to Auto, BC7 or Uncompressed.") + consequence;
         return state;
     }
 
     if (inputs.Compression == TextureCookCompression::Auto &&
         inputs.Usage == TextureCookUsage::Mask)
     {
+        state.Enabled = !isDefault;
         state.Satisfied = false;
         state.Notice = std::string(
             "Preserve Alpha Coverage cannot use Auto compression with Mask usage, because Auto "
             "resolves a mask to a single-channel format. Set Compression to BC7 or Uncompressed, "
-            "or change Usage.") + kUnsatisfiedConsequence;
+            "or change Usage.") + consequence;
         return state;
     }
 
@@ -150,8 +162,10 @@ TextureCoveragePolicyRows AddTextureCoveragePolicyRows(
         "Scale mip alpha so distant levels keep the source's alpha-tested texel coverage. "
         "Ordinary mips drift from it in either direction: thinner where the material's cutoff "
         "sits above the local alpha density, fatter where it sits below and the gaps inside a "
-        "cluster fill in as the filter coarsens. Opt-in, for low dynamic range source images "
-        "cooked to BC7 or uncompressed. Coarse mips and filtering can still change coverage.");
+        "cluster fill in as the filter coarsens. A Mask material that uses this texture's alpha as "
+        "a cut-out turns it on by default, at its Alpha Cutoff. Turning it on or off here makes it "
+        "your choice, which the materials do not change. For low dynamic range source images cooked "
+        "to BC7 or uncompressed.");
 
     // The policy owns whether the cutoff means anything: the cook ignores a stored cutoff while
     // the policy is off, so a write there would spend a recook on nothing.
@@ -164,8 +178,8 @@ TextureCoveragePolicyRows AddTextureCoveragePolicyRows(
             if (*refresh)
                 (*refresh)();
         },
-        0.5f, "Reference alpha cutoff for this texture. Alpha equal to the cutoff passes. "
-        "Match the material's authored cutoff; the texture never infers it from bindings.",
+        0.5f, "Reference alpha cutoff for this texture. Alpha equal to the cutoff passes. Under the "
+        "default it follows the lowest Alpha Cutoff of the Mask materials that use this texture.",
         0.0f, 1.0f);
 
     Label* noticeLabel = rows.Notice;

@@ -1761,8 +1761,10 @@ std::vector<SteadyCook> SteadyCooks()
     return {
         {"albedo BC7", albedo, ".png", MakeInputs(TextureCookUsage::Color, TextureColorSpace::SRGB),
          TextureCookOutput::BC7, 4},
+        // The coverage check of the 4 x 4 level decodes each BC7 try through DirectXTex, which takes
+        // two allocations a try. This fixture's first try keeps the level's coverage.
         {"cutout BC7 with alpha coverage", ReadFixture("bc7_cutout_256.png"), ".png", coverage,
-         TextureCookOutput::BC7, 4},
+         TextureCookOutput::BC7, 6},
         {"albedo uncompressed", albedo, ".png", MakeInputs(TextureCookUsage::Auto, TextureColorSpace::SRGB),
          TextureCookOutput::Uncompressed, 2},
         {"radiance uncompressed", GameEngine::Tests::MakeGradientHdr(256, 256), ".hdr",

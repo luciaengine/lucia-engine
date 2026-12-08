@@ -2491,7 +2491,7 @@ bool BuildPipeline::StageAssetManifest(const fs::path& contentRoot, const AssetM
     // Copy runtime settings from the same catalog the asset readers use.
     const auto& assetManager = EngineCore::GetInstance().GetAssetManager();
     const AssetRegistry& registry = assetManager.GetRegistry();
-    const auto textureUsages = CollectPackagedTextureUsages(contentRoot, manifest, assetManager);
+    const auto textureBindings = CollectPackagedTextureBindings(contentRoot, manifest, assetManager);
     uint32_t metadataAssets = 0;
     uint32_t fbxKvAssets = 0;
 
@@ -2546,9 +2546,8 @@ bool BuildPipeline::StageAssetManifest(const fs::path& contentRoot, const AssetM
         // cook below and the Player resolve their inputs from these same bytes.
         if (entry.type == AssetType::Texture)
         {
-            const auto usage = textureUsages.find(entry.guid);
-            StageTextureImportMetadata(registry, entry,
-                usage == textureUsages.end() ? TextureCookUsage::Auto : usage->second, record);
+            const PackagedTextureBinding* binding = textureBindings.Find(entry.guid);
+            StageTextureImportMetadata(registry, entry, binding ? *binding : PackagedTextureBinding{}, record);
         }
 
         // Model geometry depends on loader options resolved from

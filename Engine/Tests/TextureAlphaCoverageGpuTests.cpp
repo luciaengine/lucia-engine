@@ -383,6 +383,57 @@ class TextureCoverageGPU : public testing::Test
             count += entry.path().filename().string().rfind(texture.ToString(), 0) == 0 ? 1 : 0;
         return count;
     }
+    // A 256 x 256 leaf atlas with sparse cut-out alpha, registered in the workspace with no coverage
+    // choice: in each 32 x 32 cell one leaf, 18 by 9 texels at alpha 255, on alpha 0.
+    std::pair<fs::path, GUID> RegisteredSparseLeaves()
+    {
+        constexpr int kSize = 256, kCell = 32;
+        const auto path = s_Workspace / "Assets" / (GUID::Generate().ToString() + ".tga");
+        std::vector<uint8> bytes(18, 0);
+        bytes[2] = 2;
+        bytes[12] = uint8(kSize & 0xff);
+        bytes[13] = uint8(kSize >> 8);
+        bytes[14] = uint8(kSize & 0xff);
+        bytes[15] = uint8(kSize >> 8);
+        bytes[16] = 32;
+        bytes[17] = 0x28;
+        for (int y = 0; y < kSize; ++y)
+            for (int x = 0; x < kSize; ++x)
+            {
+                const float dx = float(x % kCell - kCell / 2) / 9.0f, dy = float(y % kCell - kCell / 2) / 4.5f;
+                bytes.insert(bytes.end(), {uint8(40), uint8(120), uint8(60), uint8(dx * dx + dy * dy <= 1.0f ? 255 : 0)});
+            }
+        {
+            std::ofstream stream(path, std::ios::binary);
+            stream.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        }
+        const auto id = EngineCore::GetInstance().GetAssetManager().GetRegistry().RegisterAssetByPath(path);
+        EXPECT_TRUE(id.IsOk());
+        return {path, id.IsOk() ? id.Value() : GUID::Null()};
+    }
+    static std::string Stored(const fs::path& path, const char* key)
+    {
+        std::string value;
+        EngineCore::GetInstance().GetAssetManager().GetRegistry().TryGetMetaValue(path, key, value);
+        return value;
+    }
+    // Binds `texture` to the albedo slot of a new material with `alphaMode` and `cutoff`, as the
+    // editor binds a material document, and returns the material.
+    GUID AssignAlbedo(const GUID& texture, MaterialAlphaMode alphaMode, float cutoff)
+    {
+        MaterialDocument doc{};
+        doc.schemaVersion = 3;
+        doc.materialName = "Leaves";
+        doc.lightingModel = "StandardPBR";
+        doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        doc.alphaMode = alphaMode;
+        doc.properties["alphaCutoff"] = cutoff;
+        const GUID material = GUID::Generate();
+        EXPECT_NE(m_Materials.Register(material, doc), nullptr);
+        doc.textures["albedoMap"] = texture.ToString();
+        m_Textures.UpdateMaterialTextures(material, doc);
+        return material;
+    }
     // Pumps the asset manager and the upload drain until GetOrUpload's load of the texture has
     // an outcome (an upload, or a refusal cached as no texture), and returns it.
     TextureHandle WaitForUpload(const GUID& texture)
@@ -560,8 +611,10 @@ class TextureCoverageGPU : public testing::Test
 } // namespace
 
 #if defined(GE_HAVE_KTX)
-TEST_F(TextureCoverageGPU, RawUploadAndWorkerCookMatchEveryTexelThroughOneByOne)
+TEST_F(TextureCoverageGPU, RawUploadAndWorkerCookMatchEveryTexelThroughTheirLastLevel)
 {
+    // A 64 x 64 texture that keeps its coverage ends at 4 x 4, its last level of 16 texels or more.
+    constexpr uint32 kKeptLevels = 5;
     for (bool grayAlpha : {false, true})
     {
         SCOPED_TRACE(grayAlpha);
@@ -576,15 +629,15 @@ TEST_F(TextureCoverageGPU, RawUploadAndWorkerCookMatchEveryTexelThroughOneByOne)
         const auto raw = m_Textures.GetOrUpload(guid);
         ASSERT_TRUE(raw.IsValid());
         std::vector<std::vector<float>> rawLevels;
-        for (uint32 level = 0, extent = 64; level < 7; ++level, extent = std::max(extent / 2, 1u))
+        for (uint32 level = 0, extent = 64; level < kKeptLevels; ++level, extent = std::max(extent / 2, 1u))
             rawLevels.push_back(Render(raw, extent, extent, float(level)));
         auto& assets = EngineCore::GetInstance().GetAssetManager();
         {
             AssetManager::ScopedThreadAssetManager context(&assets);
             TextureAsset cooked(guid, path);
             ASSERT_TRUE(cooked.Load());
-            ASSERT_EQ(cooked.GetMipChain().size(), 7u);
-            for (uint32 level = 0; level < 7; ++level)
+            ASSERT_EQ(cooked.GetMipChain().size(), kKeptLevels);
+            for (uint32 level = 0; level < kKeptLevels; ++level)
             {
                 const auto& mip = cooked.GetMipChain()[level];
                 ASSERT_EQ(rawLevels[level].size(), size_t(mip.Width) * mip.Height * 4);
@@ -609,12 +662,85 @@ TEST_F(TextureCoverageGPU, RawUploadAndWorkerCookMatchEveryTexelThroughOneByOne)
         m_Textures.Evict(guid);
         const auto adopted = WaitForUpload(guid);
         ASSERT_TRUE(adopted.IsValid());
-        for (uint32 level = 0, extent = 64; level < 7; ++level, extent = std::max(extent / 2, 1u))
+        for (uint32 level = 0, extent = 64; level < kKeptLevels; ++level, extent = std::max(extent / 2, 1u))
             EXPECT_EQ(Render(adopted, extent, extent, float(level)), rawLevels[level]);
     }
 }
 
 #endif
+
+// A Mask material's albedo texture keeps its cut-out coverage at coarse mips without a setting; a
+// Blend material's keeps the ordinary mips. Sample set and bound as in
+// MaskedCardsMeasureIntegerFractionalAndPhaseCoverage.
+TEST_F(TextureCoverageGPU, AMaskMaterialsAlbedoTextureKeepsItsCoverageAtCoarseMipsByDefault)
+{
+    constexpr float kProbeCutoff = .538f;
+    const auto [maskedPath, maskedGuid] = RegisteredSparseLeaves();
+    const auto [blendedPath, blendedGuid] = RegisteredSparseLeaves();
+    ASSERT_FALSE(maskedGuid.IsNull());
+    ASSERT_FALSE(blendedGuid.IsNull());
+    const GUID maskedMaterial = AssignAlbedo(maskedGuid, MaterialAlphaMode::Mask, kProbeCutoff);
+    const GUID blendedMaterial = AssignAlbedo(blendedGuid, MaterialAlphaMode::Blend, kProbeCutoff);
+    const auto masked = WaitForUpload(maskedGuid);
+    const auto blended = WaitForUpload(blendedGuid);
+    ASSERT_TRUE(masked.IsValid());
+    ASSERT_TRUE(blended.IsValid());
+    // The bind tells the surface that the mips keep the coverage, so its far-mask term stays off.
+    const auto* maskedBind = m_Materials.Find(maskedMaterial);
+    const auto* blendedBind = m_Materials.Find(blendedMaterial);
+    ASSERT_NE(maskedBind, nullptr);
+    ASSERT_NE(blendedBind, nullptr);
+    ASSERT_EQ(WaitForBoundTexture(*maskedBind, HashStringId("albedoMap")), masked);
+    ASSERT_EQ(WaitForBoundTexture(*blendedBind, HashStringId("albedoMap")), blended);
+    EXPECT_TRUE(maskedBind->IsAlbedoCoverageKept());
+    EXPECT_FALSE(blendedBind->IsAlbedoCoverageKept());
+    EXPECT_EQ(Stored(maskedPath, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
+    EXPECT_EQ(Stored(maskedPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(kProbeCutoff));
+    EXPECT_EQ(Stored(blendedPath, kTextureAlphaCoverageMetaKey), "");
+
+    const double reference = Coverage(Render(blended, 256, 256, 0, 1));
+    ASSERT_GT(reference, 0.1);
+    double ordinaryError = 0, maskedError = 0;
+    for (float lod = 0; lod <= 6; lod += .5f)
+        for (float phase : {0.0f, .31f / 64.0f, .73f / 64.0f})
+        {
+            const double before = Coverage(Render(blended, 256, 256, lod, 1, phase));
+            const double after = Coverage(Render(masked, 256, 256, lod, 1, phase));
+            ordinaryError += std::abs(before - reference);
+            maskedError += std::abs(after - reference);
+            std::cout << "mask-default-sample lod=" << lod << " phase=" << phase << " base=" << reference
+                      << " blend=" << before << " mask=" << after << '\n';
+        }
+    EXPECT_LT(maskedError, ordinaryError);
+}
+
+// A Mask bind never changes a person's "1" or "0"; it records the default once and afterwards only
+// lowers its cutoff, so the order in which materials bind cannot change the result.
+TEST_F(TextureCoverageGPU, AMaskBindKeepsAPersonsChoiceAndOnlyLowersItsDefault)
+{
+    const auto [offPath, offGuid] = RegisteredSparseLeaves();
+    Set(offPath, kTextureAlphaCoverageMetaKey, "0");
+    AssignAlbedo(offGuid, MaterialAlphaMode::Mask, .4f);
+    EXPECT_EQ(Stored(offPath, kTextureAlphaCoverageMetaKey), "0");
+    EXPECT_EQ(Stored(offPath, kTextureAlphaCutoffMetaKey), "");
+
+    const auto [onPath, onGuid] = RegisteredSparseLeaves();
+    Set(onPath, kTextureAlphaCoverageMetaKey, "1");
+    Set(onPath, kTextureAlphaCutoffMetaKey, "0.7");
+    AssignAlbedo(onGuid, MaterialAlphaMode::Mask, .4f);
+    EXPECT_EQ(Stored(onPath, kTextureAlphaCoverageMetaKey), "1");
+    EXPECT_EQ(Stored(onPath, kTextureAlphaCutoffMetaKey), "0.7");
+
+    const auto [defaultPath, defaultGuid] = RegisteredSparseLeaves();
+    AssignAlbedo(defaultGuid, MaterialAlphaMode::Mask, .6f);
+    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
+    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.6f));
+    AssignAlbedo(defaultGuid, MaterialAlphaMode::Mask, .7f);
+    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.6f));
+    AssignAlbedo(defaultGuid, MaterialAlphaMode::Mask, .4f);
+    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.4f));
+    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
+}
 
 TEST_F(TextureCoverageGPU, ANewTextureServiceStreamsMaterialMipsUnderThePlatformBudget)
 {
@@ -1943,7 +2069,7 @@ TEST_F(TextureCoverageGPU, MaskedCardSeenEdgeOnKeepsItsCutoffTest)
     EXPECT_EQ(differing, 0u);
 }
 
-TEST_F(TextureCoverageGPU, FullChainMaskedCardsMeasureIntegerFractionalAndPhaseCoverage)
+TEST_F(TextureCoverageGPU, MaskedCardsMeasureIntegerFractionalAndPhaseCoverage)
 {
 #if defined(GE_HAVE_KTX)
     const auto compressionCases = {false, true};
@@ -1967,7 +2093,8 @@ TEST_F(TextureCoverageGPU, FullChainMaskedCardsMeasureIntegerFractionalAndPhaseC
                 TextureAsset cooked(pair.second, pair.first);
                 ASSERT_TRUE(cooked.Load());
                 ASSERT_EQ(cooked.GetFormat(), GameEngine::TextureFormat::BC7);
-                ASSERT_EQ(cooked.GetMipChain().size(), 7u);
+                // The covered chain ends at 4 x 4; the ordinary one goes on to 1 x 1.
+                ASSERT_EQ(cooked.GetMipChain().size(), pair.second == coveredGuid ? 5u : 7u);
             }
         }
         const auto ordinary = WaitForUpload(ordinaryGuid);
@@ -1996,7 +2123,7 @@ TEST_F(TextureCoverageGPU, FullChainMaskedCardsMeasureIntegerFractionalAndPhaseC
             AssetManager::ScopedThreadAssetManager context(&EngineCore::GetInstance().GetAssetManager());
             TextureAsset cooked(coveredGuid, coveredPath);
             ASSERT_TRUE(cooked.Load());
-            for (uint32 level = 0; level < 7; ++level)
+            for (uint32 level = 0; level < cooked.GetMipChain().size(); ++level)
             {
                 const auto& mip = cooked.GetMipChain()[level];
                 std::vector<uint8> decoded;

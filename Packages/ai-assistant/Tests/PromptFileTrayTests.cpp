@@ -1,5 +1,6 @@
 #include "PromptFileDropZone.h"
 #include "PromptFileTray.h"
+#include "PromptTextArea.h"
 
 #include "Editor/DragDropPayloads.h"
 #include "Assets/AssetManager.h"
@@ -9,6 +10,8 @@
 #include "UI/Parsers/CSSParser.h"
 #include "UI/Registration/ElementRegistration.h"
 #include "Image/Encode.h"
+#include "Input/InputSystem.h"
+#include "Platform/Clipboard.h"
 
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "UI/Controls/Label.h"
@@ -68,6 +71,9 @@ struct TrayHost
     UIElement* Strip = nullptr;
     UIElement* Items = nullptr;
     std::string Status;
+    // What the tray's clipboard holds, and the limit its last read asked for.
+    Platform::ClipboardImage Clipboard;
+    std::size_t ClipboardLimit = 0;
     std::unique_ptr<PromptFileTray> Tray;
 
     TrayHost()
@@ -91,10 +97,27 @@ struct TrayHost
         Items = items.get();
         Strip->AddChild(std::move(items));
         Ui->GetRootElement()->AddChild(std::move(strip));
-        Tray = std::make_unique<PromptFileTray>(*Strip, *Items, Pool, [this](const std::string& text) { Status = text; });
+        Tray = std::make_unique<PromptFileTray>(*Strip, *Items, Pool, PasteFolder(), [this](std::size_t limit)
+                                                { ClipboardLimit = limit; return Clipboard; },
+                                                [this](const std::string& text) { Status = text; });
     }
 
     bool Ready() const { return Tray != nullptr; }
+
+    std::filesystem::path PasteFolder() const { return Temp.Path() / "Pasted"; }
+
+    // The number of files under the paste folder.
+    std::size_t PastedFiles() const
+    {
+        std::error_code error;
+        std::size_t count = 0;
+        for (auto it = std::filesystem::recursive_directory_iterator(PasteFolder(), error);
+             !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
+            count += it->is_regular_file() ? 1 : 0;
+        return count;
+    }
+
+    void CopyPng(const std::vector<uint8_t>& png) { Clipboard = {Platform::ClipboardImageStatus::Image, png}; }
 
     // Runs UI frames, 5 ms apart, until no file is loading, for up to 2 s; false when one still is.
     bool Settle()
@@ -148,6 +171,21 @@ void CaptureSettledTray(TrayHost& host)
     std::ofstream capture(std::filesystem::path(directory) / "settled-text-tray.png", std::ios::binary);
     capture.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
     ASSERT_TRUE(capture);
+}
+
+// A PNG file of `width` x `height` opaque pixels.
+std::vector<uint8_t> CopiedPng(uint32_t width = 4, uint32_t height = 2)
+{
+    return Image::EncodePng(std::vector<uint8_t>(std::size_t{width} * height * 4, 0xFF), width, height);
+}
+
+// The remove button of the first item.
+Button* FirstRemoveButton(const UIElement& items)
+{
+    for (const auto& child : items.GetChildren().front()->GetChildren())
+        if (auto* button = dynamic_cast<Button*>(child.get()))
+            return button;
+    return nullptr;
 }
 
 // The file name each item of the strip shows.
@@ -289,4 +327,141 @@ TEST_F(PromptFileTrayTests, RemovingAnAuthoredChipIsDeferredAndKeepsTheOtherFile
     ASSERT_EQ(host.Tray->Files().size(), 1u);
     EXPECT_EQ(host.Tray->Files().front().Name, "b.txt");
     EXPECT_EQ(ItemNames(*host.Items), std::vector<std::string>{"b.txt"});
+}
+
+// An image pasted from the clipboard joins the tray as a picked image does: named for the paste and
+// read from the PNG file the paste saves.
+TEST_F(PromptFileTrayTests, APastedImageJoinsTheTrayWithItsNameAndItsFile)
+{
+    TrayHost host;
+    if (!host.Device) GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(host.Ready()) << "staged package must initialize";
+    const std::vector<uint8_t> png = CopiedPng();
+    host.CopyPng(png);
+
+    ASSERT_TRUE(host.Tray->PasteImage());
+    EXPECT_EQ(host.ClipboardLimit, PromptFiles::kMaxClipboardImageBytes);
+    EXPECT_EQ(ItemNames(*host.Items), std::vector<std::string>{"Pasted image 1.png"});
+    ASSERT_TRUE(host.Settle());
+
+    const std::vector<PromptFile> files = host.Tray->Files();
+    ASSERT_EQ(files.size(), 1u);
+    EXPECT_EQ(files[0].Name, "Pasted image 1.png");
+    EXPECT_EQ(files[0].Kind, PromptFileKind::Image);
+    EXPECT_EQ(files[0].MediaType, "image/png");
+    EXPECT_EQ(files[0].Bytes, std::string(png.begin(), png.end())) << "a PNG is sent as it was copied";
+    EXPECT_TRUE(std::filesystem::exists(files[0].Path));
+    EXPECT_EQ(files[0].Path.parent_path().parent_path(), host.PasteFolder());
+    EXPECT_TRUE(host.Status.empty()) << host.Status;
+
+    ASSERT_TRUE(host.Tray->PasteImage());
+    ASSERT_TRUE(host.Settle());
+    ASSERT_EQ(host.Tray->Files().size(), 2u);
+    EXPECT_EQ(host.Tray->Files()[1].Name, "Pasted image 2.png") << "each paste is a new image";
+}
+
+// With no image on the clipboard a paste adds nothing and gives the key back to the text area. A
+// clipboard image that cannot join the prompt adds nothing and says why, with the fix.
+TEST_F(PromptFileTrayTests, APasteWithNoImageAddsNothingAndARefusedImageSaysWhy)
+{
+    TrayHost host;
+    if (!host.Device) GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(host.Ready()) << "staged package must initialize";
+    EXPECT_FALSE(host.Tray->PasteImage()) << "the paste stays the text area's";
+    EXPECT_TRUE(host.Items->GetChildren().empty());
+    EXPECT_TRUE(host.Status.empty()) << host.Status;
+
+    host.Clipboard = {Platform::ClipboardImageStatus::NotSupported, {}};
+    EXPECT_TRUE(host.Tray->PasteImage());
+    EXPECT_NE(host.Status.find("pastes images only on Windows and macOS. Save the image as a file"), std::string::npos)
+        << host.Status;
+
+    host.Clipboard = {Platform::ClipboardImageStatus::TooLarge, {}};
+    EXPECT_TRUE(host.Tray->PasteImage());
+    EXPECT_NE(host.Status.find("larger than 256 MB, the most a paste reads. Copy a smaller image"), std::string::npos)
+        << host.Status;
+
+    host.Clipboard = {Platform::ClipboardImageStatus::Unreadable, {}};
+    EXPECT_TRUE(host.Tray->PasteImage());
+    EXPECT_NE(host.Status.find("in a form the editor does not read"), std::string::npos) << host.Status;
+    EXPECT_TRUE(host.Items->GetChildren().empty());
+
+    host.CopyPng({0x89, 'P', 'N', 'G'});
+    ASSERT_TRUE(host.Tray->PasteImage());
+    ASSERT_TRUE(host.Settle());
+    EXPECT_TRUE(host.Items->GetChildren().empty()) << "an image that does not read leaves the tray";
+    EXPECT_NE(host.Status.find("The image on the clipboard could not be read"), std::string::npos) << host.Status;
+    EXPECT_EQ(host.PastedFiles(), 0u) << "a refused paste leaves no file";
+}
+
+TEST_F(PromptFileTrayTests, APasteIntoAFullPromptIsRefusedByTheFileLimit)
+{
+    TrayHost host;
+    if (!host.Device) GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(host.Ready()) << "staged package must initialize";
+    std::vector<std::filesystem::path> paths;
+    for (size_t i = 0; i < PromptFiles::kMaxFiles; ++i)
+        paths.push_back(Write("f" + std::to_string(i) + ".txt", "text"));
+    host.Tray->Add(paths);
+    ASSERT_TRUE(host.Settle());
+    host.CopyPng(CopiedPng());
+
+    EXPECT_TRUE(host.Tray->PasteImage());
+    EXPECT_EQ(host.Items->GetChildren().size(), PromptFiles::kMaxFiles);
+    EXPECT_EQ(host.Status, "Pasted image 1.png was not added: a prompt carries at most 20 files");
+    EXPECT_EQ(host.PastedFiles(), 0u);
+}
+
+// The file of a pasted image is the tray's own: it goes when its item goes or the tray goes. A sent
+// prompt keeps it, because Codex reads the image from that path after the send.
+TEST_F(PromptFileTrayTests, RemovingAPastedImageDeletesItsFileAndSendingKeepsIt)
+{
+    TrayHost host;
+    if (!host.Device) GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(host.Ready()) << "staged package must initialize";
+    host.CopyPng(CopiedPng());
+    ASSERT_TRUE(host.Tray->PasteImage());
+    ASSERT_TRUE(host.Tray->PasteImage());
+    ASSERT_TRUE(host.Settle());
+    ASSERT_EQ(host.PastedFiles(), 2u);
+
+    Button* remove = FirstRemoveButton(*host.Items);
+    ASSERT_NE(remove, nullptr);
+    UIEvent click{kEventButtonClick};
+    remove->DispatchEvent(click);
+    host.Ui->DrainDeferredActionsOnce();
+    ASSERT_EQ(host.Tray->Files().size(), 1u);
+    EXPECT_EQ(host.Tray->Files()[0].Name, "Pasted image 2.png");
+    EXPECT_EQ(host.PastedFiles(), 1u);
+
+    host.Tray->Clear();
+    EXPECT_EQ(host.PastedFiles(), 1u) << "a sent image stays for Codex to read";
+    host.Tray.reset();
+    EXPECT_EQ(host.PastedFiles(), 0u);
+}
+
+// The prompt's paste shortcut pastes text as any text area does; only a paste while the clipboard
+// holds no text reaches the hook that adds the clipboard's image.
+TEST_F(PromptFileTrayTests, APasteOfTextStaysTextAndAPasteWithoutTextGoesToTheHook)
+{
+    TrayHost host;
+    if (!host.Device) GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(host.Ready()) << "staged package must initialize";
+    auto area = std::make_unique<PromptTextArea>();
+    PromptTextArea* input = area.get();
+    host.Ui->GetRootElement()->AddChild(std::move(area));
+    int hooked = 0;
+    input->SetOnPasteWithoutText([&hooked]() { return ++hooked > 0; });
+    host.Ui->Update(0.0f, /*interactive=*/false);
+    host.Ui->FocusElement(input);
+
+    host.HeadlessPlatform.SetClipboardText("north road");
+    host.Ui->OnKey(Input::kKeyCode_V, 1, Input::kModControl);
+    EXPECT_EQ(input->GetValue(), "north road");
+    EXPECT_EQ(hooked, 0) << "a paste of text is the text area's";
+
+    host.HeadlessPlatform.SetClipboardText("");
+    host.Ui->OnKey(Input::kKeyCode_V, 1, Input::kModControl);
+    EXPECT_EQ(hooked, 1);
+    EXPECT_EQ(input->GetValue(), "north road");
 }

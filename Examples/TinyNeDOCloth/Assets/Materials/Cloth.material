@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Cloth",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "doubleSided": true,
+  "surfaceShader": "Surfaces/standard_pbr.glsl",
+  "properties": {
+    "baseColor": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "metallic": 0,
+    "roughness": 0.85
+  },
+  "textures": {}
+}

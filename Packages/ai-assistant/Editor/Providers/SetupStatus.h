@@ -51,6 +51,20 @@ struct SetupStep
     static constexpr std::size_t kMaxFirstOutputBytes = 200;
 };
 
+/// One program that Find it found for a CLI (CliSessionProvider::FindCandidates).
+struct ProgramCandidate
+{
+    /// The program's full path, UTF-8, with this platform's separators.
+    std::string Path;
+    /// It answered as the CLI, at a version a turn can use: Use sets it as the executable.
+    bool Usable = false;
+    /// The first line it printed for its version, without control characters; empty when it
+    /// printed none or was not started.
+    std::string Version;
+    /// Empty when Usable; otherwise why it does not fit, with the fix when there is one.
+    std::string Reason;
+};
+
 /// Gets each step of a setup check when the step ends, in check order, on the check's thread.
 /// May be empty.
 using SetupStepSink = std::function<void(const SetupStep&)>;

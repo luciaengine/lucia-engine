@@ -41,6 +41,7 @@ public:
 
 private:
     std::string_view DisplayName() const override { return "Codex"; }
+    std::string_view ProgramName() const override { return kDefaultExecutable; }
     void ReadLine(std::string_view line, TurnState& turn) const override;
     /// `codex --version` printed a line. Codex has no version floor: every flag a turn
     /// passes is in 0.162.

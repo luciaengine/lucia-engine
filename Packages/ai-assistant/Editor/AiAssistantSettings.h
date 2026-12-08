@@ -155,6 +155,9 @@ public:
     /// Stores the TensorFold URL; empty returns to the default. A change moves SetupGeneration().
     static void SetTensorFoldUrl(const std::string& url);
 
+    /// Where detection and Find it look for the programs: this process's PATH and home, or the
+    /// inputs a test set.
+    static BackendDetection::Inputs DetectionInputs();
     /// Makes detection search `inputs` instead of this process's PATH and home, and forgets what
     /// it found; nullopt returns to the process's own. For tests.
     static void UseDetectionInputsForTesting(std::optional<BackendDetection::Inputs> inputs);

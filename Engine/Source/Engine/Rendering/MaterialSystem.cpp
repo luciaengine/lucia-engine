@@ -186,6 +186,8 @@ void WriteMaterialRow(uint8_t* rowPtr, const Material* mat, const UnassignedRowI
     std::memcpy(rowPtr + kSamplerIndicesOffset, &packedSamplers, sizeof(uint32_t));
     const uint32_t normalVarianceIndex = mat->GetNormalVarianceIndex();
     std::memcpy(rowPtr + kNormalVarianceIndexOffset, &normalVarianceIndex, sizeof(uint32_t));
+    const uint32_t albedoCoverageKept = mat->IsAlbedoCoverageKept() ? 1u : 0u;
+    std::memcpy(rowPtr + kAlbedoCoverageKeptOffset, &albedoCoverageKept, sizeof(uint32_t));
 }
 
 // Material recompiles a single shader-source drain runs before carrying the
@@ -1463,6 +1465,7 @@ Material* MaterialSystem::RegisterMaterialFromDocument(
         // same-session relapse reports again (empty-warned early-out keeps
         // the per-frame emitter re-registration free).
         mat->PruneTextureKeyWarnings(resolved.textures);
+        const std::optional<float> maskCutoff = resolved.MaskCutoff();
         for (const auto& [texName, texGuidStr] : resolved.textures)
         {
             // Where the document meets the slot tables: a key that names no
@@ -1486,7 +1489,7 @@ Material* MaterialSystem::RegisterMaterialFromDocument(
                 continue;
             }
 
-            m_Textures->BindMaterialTextureRef(mat, guid, nameId, texGuid);
+            m_Textures->BindMaterialTextureRef(mat, guid, nameId, texGuid, maskCutoff);
         }
         texResolveMs = msElapsed(tTex);
 
