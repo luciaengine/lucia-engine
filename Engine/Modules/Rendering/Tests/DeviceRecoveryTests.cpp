@@ -21,6 +21,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <istream>
 #include <map>
@@ -702,32 +703,108 @@ TEST(DeviceRecoveryDevice, InjectedLossRebuildsToFunctionalDevice)
     dev->Shutdown();
 }
 
-// GE_DEVICE_RECOVERY_THREAD_SANITIZER is defined when this file is compiled with ThreadSanitizer
-// (clang's __has_feature, or GCC's __SANITIZE_THREAD__).
-#if defined(__SANITIZE_THREAD__)
-#define GE_DEVICE_RECOVERY_THREAD_SANITIZER 1
-#elif defined(__has_feature)
-#if __has_feature(thread_sanitizer)
-#define GE_DEVICE_RECOVERY_THREAD_SANITIZER 1
-#endif
-#endif
+namespace
+{
+// Each stress worker does at most this many buffer cycles per frame. A real
+// producer issues a bounded number of destroys per frame; with no bound, the
+// workers queue millions of deferred destroys while one frame runs, and the
+// BeginFrame retire of that backlog does not finish. The budget is large enough
+// that the workers are still inside it when the frame's rebuild starts.
+constexpr uint32_t kStressCyclesPerWorkerPerFrame = 256;
+constexpr size_t kStressPatternWords = 64;
+// Knuth's multiplicative hash constant: gives each worker a distinct pattern.
+constexpr uint32_t kStressPatternHashMultiplier = 2654435761u;
+
+// State that the test thread shares with the allocator stress workers.
+struct AllocatorStressState
+{
+    std::atomic<bool> Stop{false};
+    // The test thread increments the epoch before each frame. A worker does one
+    // budget of cycles for each epoch it observes.
+    std::atomic<uint32_t> FrameEpoch{0};
+    // The number of workers that started a budget in the current epoch.
+    std::atomic<uint32_t> StartedWorkers{0};
+    std::atomic<uint64_t> WorkerIterations{0};
+    std::atomic<uint64_t> ContentMismatches{0};
+};
+
+// One create, update, map, read back and destroy cycle on an upload buffer.
+// A create during a rebuild can fail, and a handle from before a rebuild goes
+// stale: both outcomes are safe. A crash or torn content on a resolved mapping
+// is a failure.
+void RunAllocatorStressCycle(VulkanDevice& device, const uint32_t (&pattern)[kStressPatternWords],
+                             AllocatorStressState& state)
+{
+    BufferHandle buffer = device.CreateUploadBuffer(sizeof(pattern), "RebuildStressWorker");
+    if (buffer.IsValid())
+    {
+        device.UpdateBuffer(buffer, 0, sizeof(pattern), pattern);
+        {
+            // The scoped map holds the rebuild guard from the map to the end of the
+            // read, so a rebuild cannot free the allocation under the memcmp. Readers
+            // off the render thread must use the scoped form (see IDevice::MapBuffer).
+            VulkanDevice::ScopedBufferMap mapped(device, buffer);
+            if (mapped && std::memcmp(mapped.Get(), pattern, sizeof(pattern)) != 0)
+                state.ContentMismatches.fetch_add(1, std::memory_order_relaxed);
+        }
+        device.DestroyBuffer(buffer);
+    }
+    state.WorkerIterations.fetch_add(1, std::memory_order_relaxed);
+}
+
+void RunAllocatorStressWorker(VulkanDevice& device, uint32_t workerIndex, AllocatorStressState& state)
+{
+    uint32_t pattern[kStressPatternWords];
+    for (uint32_t i = 0; i < kStressPatternWords; ++i)
+        pattern[i] = (workerIndex << 24) ^ (i * kStressPatternHashMultiplier);
+
+    uint32_t observedEpoch = 0;
+    while (true)
+    {
+        state.FrameEpoch.wait(observedEpoch, std::memory_order_acquire);
+        if (state.Stop.load(std::memory_order_acquire))
+            return;
+        observedEpoch = state.FrameEpoch.load(std::memory_order_acquire);
+        state.StartedWorkers.fetch_add(1, std::memory_order_acq_rel);
+        for (uint32_t cycle = 0; cycle < kStressCyclesPerWorkerPerFrame; ++cycle)
+            RunAllocatorStressCycle(device, pattern, state);
+    }
+}
+
+// Starts the next worker budget and returns when every worker has started it, so
+// the frame that follows (and the rebuild it can run) overlaps worker traffic.
+void StartAllocatorStressFrame(AllocatorStressState& state, uint32_t workerCount)
+{
+    state.StartedWorkers.store(0, std::memory_order_release);
+    state.FrameEpoch.fetch_add(1, std::memory_order_acq_rel);
+    state.FrameEpoch.notify_all();
+    while (state.StartedWorkers.load(std::memory_order_acquire) < workerCount)
+        std::this_thread::yield();
+}
+
+void StopAllocatorStressWorkers(AllocatorStressState& state, std::vector<std::thread>& workers)
+{
+    state.Stop.store(true, std::memory_order_release);
+    state.FrameEpoch.fetch_add(1, std::memory_order_acq_rel);
+    state.FrameEpoch.notify_all();
+    for (std::thread& worker : workers)
+        worker.join();
+}
+} // namespace
 
 // The allocator/rebuild exclusion, exercised with GENUINE concurrency. The frame
 // loop in the hosts serializes the synchronous job waves against the recovery
 // tick by structure; this test deliberately breaks that serialization — worker
 // threads hammer the allocator-touching entries (CreateBuffer / UpdateBuffer /
-// MapBuffer / DestroyBuffer) with no frame coupling while the test thread drives
-// injected losses through full in-place rebuild cycles. Every worker entry must
-// serialize against RebuildDevice's exclusive teardown+bringup window
-// (m_DeviceRebuildMutex via DeviceRebuildSharedGuard); without that exclusion a
-// worker resumes into vmaCreateBuffer/vmaMapMemory on an allocator ShutdownVMA
-// is destroying, or routes a destroy into the immediate helpers mid-teardown.
+// MapBuffer / DestroyBuffer) while the test thread drives injected losses through
+// full in-place rebuild cycles. Every worker has started its per-frame budget
+// when the frame (and its rebuild) starts. Every worker entry must serialize against
+// RebuildDevice's exclusive teardown+bringup window (m_DeviceRebuildMutex via
+// DeviceRebuildSharedGuard); without that exclusion a worker resumes into
+// vmaCreateBuffer/vmaMapMemory on an allocator ShutdownVMA is destroying, or
+// routes a destroy into the immediate helpers mid-teardown.
 TEST(DeviceRecoveryDevice, ConcurrentAllocatorTrafficSurvivesRebuildCycles)
 {
-#if defined(GE_DEVICE_RECOVERY_THREAD_SANITIZER)
-    GTEST_SKIP() << "issue #5952: the workers create buffers with no bound, and under ThreadSanitizer "
-                    "the deferred destroys fall behind them, so the test does not finish";
-#endif
     // Three injected losses -> three rebuild cycles. Three is the ceiling inside
     // the recover-relose stick window: the cycle counter reads 0, 1, 2 at the
     // three rebuilds and kMaxRecoveryCycles(3) would turn a fourth into Failed.
@@ -738,64 +815,11 @@ TEST(DeviceRecoveryDevice, ConcurrentAllocatorTrafficSurvivesRebuildCycles)
     auto* vk = static_cast<VulkanDevice*>(dev.get());
 
     constexpr uint32_t kWorkers = 8;
-    constexpr size_t kPatternWords = 64;
-    std::atomic<bool> start{false};
-    std::atomic<bool> stop{false};
-    std::atomic<uint32_t> readyCount{0};
-    std::atomic<uint64_t> workerIterations{0};
-    std::atomic<uint64_t> contentMismatches{0};
-
+    AllocatorStressState state;
     std::vector<std::thread> workers;
     workers.reserve(kWorkers);
-    for (uint32_t t = 0; t < kWorkers; ++t)
-    {
-        workers.emplace_back(
-            [&, t]()
-            {
-                readyCount.fetch_add(1, std::memory_order_release);
-                while (!start.load(std::memory_order_acquire))
-                    std::this_thread::yield();
-
-                uint32_t pattern[kPatternWords];
-                for (uint32_t i = 0; i < kPatternWords; ++i)
-                    pattern[i] = (t << 24) ^ (i * 2654435761u);
-
-                while (!stop.load(std::memory_order_acquire))
-                {
-                    // A create that lands while the device is mid-rebuild may
-                    // fail, and a handle that predates the rebuild goes stale
-                    // (generation mismatch): both are safe outcomes. What must
-                    // never happen is a crash or torn content on a mapping that
-                    // did resolve.
-                    BufferHandle buf = dev->CreateUploadBuffer(sizeof(pattern), "RebuildStressWorker");
-                    if (buf.IsValid())
-                    {
-                        dev->UpdateBuffer(buf, 0, sizeof(pattern), pattern);
-                        {
-                            // The scoped map holds the rebuild guard across
-                            // map..read, so a rebuild cannot free the allocation
-                            // between the map and the memcmp — a resolved mapping
-                            // is readable for the whole scope, and the mismatch
-                            // counter can only report genuine torn content. (A
-                            // bare MapBuffer would leave the read window
-                            // unguarded; off-render-thread readers must use the
-                            // scoped form — see IDevice::MapBuffer.)
-                            VulkanDevice::ScopedBufferMap mapped(*vk, buf);
-                            if (mapped)
-                            {
-                                if (std::memcmp(mapped.Get(), pattern, sizeof(pattern)) != 0)
-                                    contentMismatches.fetch_add(1, std::memory_order_relaxed);
-                            }
-                        }
-                        dev->DestroyBuffer(buf);
-                    }
-                    workerIterations.fetch_add(1, std::memory_order_relaxed);
-                }
-            });
-    }
-    while (readyCount.load(std::memory_order_acquire) < kWorkers)
-        std::this_thread::yield();
-    start.store(true, std::memory_order_release);
+    for (uint32_t workerIndex = 0; workerIndex < kWorkers; ++workerIndex)
+        workers.emplace_back(RunAllocatorStressWorker, std::ref(*vk), workerIndex, std::ref(state));
 
     // Drive frames with the workers live. Each AwaitingReprovision observation is
     // one completed in-place rebuild; re-provision immediately so the next
@@ -803,6 +827,7 @@ TEST(DeviceRecoveryDevice, ConcurrentAllocatorTrafficSurvivesRebuildCycles)
     uint32_t completedRebuilds = 0;
     for (int frame = 0; frame < 400 && completedRebuilds < 3; ++frame)
     {
+        StartAllocatorStressFrame(state, kWorkers);
         RunOneFrame(*dev);
         if (dev->GetDeviceHealth() == DeviceHealth::AwaitingReprovision)
         {
@@ -811,15 +836,13 @@ TEST(DeviceRecoveryDevice, ConcurrentAllocatorTrafficSurvivesRebuildCycles)
         }
     }
 
-    stop.store(true, std::memory_order_release);
-    for (std::thread& worker : workers)
-        worker.join();
+    StopAllocatorStressWorkers(state, workers);
 
     EXPECT_EQ(completedRebuilds, 3u)
         << "all three injected losses should complete an in-place rebuild under worker load";
-    EXPECT_EQ(contentMismatches.load(std::memory_order_relaxed), 0u)
+    EXPECT_EQ(state.ContentMismatches.load(std::memory_order_relaxed), 0u)
         << "a resolved mapping must never expose torn content";
-    EXPECT_GT(workerIterations.load(std::memory_order_relaxed), 0u)
+    EXPECT_GT(state.WorkerIterations.load(std::memory_order_relaxed), 0u)
         << "workers must have actually exercised the allocator entries";
 
     // The surviving device is functional: create + upload + readback on the
