@@ -120,7 +120,7 @@ void UpdateSurface(ECS::World& world, ECS::EntityHandle target, const WorldTrans
     const float ramp = std::min(seconds, std::abs(targetWet - previous) * std::max(duration, 0.0f));
     const float wet = duration > 0 ? previous + std::clamp(targetWet - previous, -seconds / duration, seconds / duration) : targetWet;
     const float dose = ramp * (previous + wet) * 0.5f + (seconds - ramp) * wet;
-    const float64 rust = std::clamp(surface.Rust + dose / std::max(1.0, static_cast<double>(surface.SecondsToRust)), 0.0, 1.0);
+    const float64 rust = std::min(1.0, surface.Rust + dose / std::max(1.0f, surface.SecondsToRust));
     if (previous != wet || surface.Rust != rust)
     {
         auto* state = world.GetComponentForWrite<SurfaceWeathering>(target);
