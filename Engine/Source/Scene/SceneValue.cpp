@@ -241,6 +241,30 @@ bool ParseWorldPosition(std::string_view s, Mathematics::WorldPosition& out)
     return ParseDouble(parts[0], out.X) && ParseDouble(parts[1], out.Y) && ParseDouble(parts[2], out.Z);
 }
 
+// The value of an Int or a Float item; false for another kind or a value that is not finite.
+static bool ReadFiniteNumber(const SceneValue& item, double& out)
+{
+    if (item.Kind == SceneValueKind::Int)
+        out = static_cast<double>(item.IntValue);
+    else if (item.Kind == SceneValueKind::Float)
+        out = item.FloatValue;
+    else
+        return false;
+    return std::isfinite(out);
+}
+
+bool ReadWorldPosition(const SceneValue& tuple, Mathematics::WorldPosition& out)
+{
+    if (tuple.Kind != SceneValueKind::Tuple || tuple.Items.size() != 3)
+        return false;
+    Mathematics::WorldPosition read;
+    if (!ReadFiniteNumber(tuple.Items[0], read.X) || !ReadFiniteNumber(tuple.Items[1], read.Y) ||
+        !ReadFiniteNumber(tuple.Items[2], read.Z))
+        return false;
+    out = read;
+    return true;
+}
+
 bool ParseValue(std::string_view s, SceneValue& out, std::string* outError)
 {
     s = Trim(s);

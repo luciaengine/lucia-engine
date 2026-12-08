@@ -1,4 +1,5 @@
 #include "AI/RecordStore.h"
+#include "Mathematics/WorldPosition.h"
 
 #include <gtest/gtest.h>
 
@@ -7,12 +8,21 @@ using namespace GameEngine;
 namespace
 {
 
-AI::RecordStore::Sighting At(uint32 subject, float32 x)
+// 17/1024 m lies between two 32-bit values 300 km out, where a 32-bit value steps by 31.25 mm.
+constexpr float64 kFarFromOrigin = 300000.0;
+constexpr float64 kBetweenValues = 17.0 / 1024.0;
+
+AI::RecordStore::Sighting SeenAt(uint32 subject, const Mathematics::WorldPosition& position)
 {
     AI::RecordStore::Sighting sighting;
     sighting.Subject = subject;
-    sighting.Position = Mathematics::Vector3(x, 0.0f, 0.0f);
+    sighting.Position = position;
     return sighting;
+}
+
+AI::RecordStore::Sighting At(uint32 subject, float32 x)
+{
+    return SeenAt(subject, Mathematics::WorldPosition{x, 0.0, 0.0});
 }
 
 } // namespace
@@ -28,7 +38,7 @@ TEST(RecordStoreTests, ObserveUpdatesTheSubjectAndKeepsFirstSeen)
     ASSERT_NE(index, AI::RecordStore::kNoRecord);
     EXPECT_EQ(store.GetFirstSeen()[index], 3u);
     EXPECT_EQ(store.GetLastSeen()[index], 9u);
-    EXPECT_FLOAT_EQ(store.GetPositions()[index].x, 5.0f);
+    EXPECT_EQ(store.GetPositions()[index].X, 5.0);
 }
 
 // At capacity 2, subject 3 replaces the record seen longest ago; between two records seen on one
@@ -76,7 +86,7 @@ TEST(RecordStoreTests, ClearSeenAreaRemovesUnrenewedRecordsInTheArea)
     store.Observe(At(2, 5.0f), 4);
     store.Observe(At(3, 20.0f), 4);
     store.Observe(At(1, 3.0f), 8);
-    store.ClearSeenArea(Mathematics::Vector3(0.0f, 0.0f, 0.0f), 10.0f, 8);
+    store.ClearSeenArea(Mathematics::WorldPosition{0.0, 0.0, 0.0}, 10.0f, 8);
 
     EXPECT_EQ(store.GetCount(), 2u);
     EXPECT_NE(store.Find(1), AI::RecordStore::kNoRecord);
@@ -84,7 +94,7 @@ TEST(RecordStoreTests, ClearSeenAreaRemovesUnrenewedRecordsInTheArea)
     EXPECT_NE(store.Find(3), AI::RecordStore::kNoRecord);
 
     store.ClearOnSight = false;
-    store.ClearSeenArea(Mathematics::Vector3(20.0f, 0.0f, 0.0f), 10.0f, 9);
+    store.ClearSeenArea(Mathematics::WorldPosition{20.0, 0.0, 0.0}, 10.0f, 9);
     EXPECT_EQ(store.GetCount(), 2u);
 }
 
@@ -161,4 +171,34 @@ TEST(RecordStoreTests, EmptyRestoreClearsTheIndexAndEveryColumn)
     EXPECT_TRUE(store.GetFirstSeen().empty());
     EXPECT_TRUE(store.GetLastSeen().empty());
     EXPECT_EQ(store.Find(1), AI::RecordStore::kNoRecord);
+}
+
+// A sighting between two 32-bit values keeps its position to the bit: 300 km out, a 32-bit value
+// steps by 31.25 mm.
+TEST(RecordStoreTests, ASightingKeepsItsExactPositionAtTheOriginAnd300KilometersOut)
+{
+    for (const float64 base : {0.0, kFarFromOrigin})
+    {
+        const Mathematics::WorldPosition seen{base + kBetweenValues, base + 2.0 * kBetweenValues, base - kBetweenValues};
+        AI::RecordStore store;
+        store.Observe(SeenAt(1, seen), 1);
+        ASSERT_EQ(store.GetCount(), 1u);
+        EXPECT_EQ(store.GetPositions()[0], seen) << "base " << base;
+    }
+}
+
+// The sensor sees 5 m around a center between two 32-bit values: the record 5.00 m from the center
+// goes and the record 5.02 m from it stays, at the origin and 300 km out.
+TEST(RecordStoreTests, ClearSeenAreaKeepsItsEdgeAtTheOriginAnd300KilometersOut)
+{
+    for (const float64 base : {0.0, kFarFromOrigin})
+    {
+        const Mathematics::WorldPosition center{base + kBetweenValues, base, base};
+        AI::RecordStore store;
+        store.Observe(SeenAt(1, center + Mathematics::Vector3(5.0f, 0.0f, 0.0f)), 4);
+        store.Observe(SeenAt(2, center + Mathematics::Vector3(5.02f, 0.0f, 0.0f)), 4);
+        store.ClearSeenArea(center, 5.0f, 8);
+        EXPECT_EQ(store.Find(1), AI::RecordStore::kNoRecord) << "base " << base;
+        EXPECT_NE(store.Find(2), AI::RecordStore::kNoRecord) << "base " << base;
+    }
 }

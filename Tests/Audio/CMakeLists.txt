@@ -12,6 +12,7 @@ add_executable(AudioECSTests
     AudioOggVorbisTests.cpp
     AudioOutputTests.cpp
     AudioVoiceControlTests.cpp
+    AudioWorldPositionTests.cpp
 )
 
 # Modules are OBJECT libs aggregated into Engine.dll; link Engine alone and

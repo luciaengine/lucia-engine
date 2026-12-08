@@ -11,19 +11,18 @@
 namespace AudioTestSupport
 {
 
-// A tiny valid 16-bit PCM WAV (0.5 s, 440 Hz, mono, 8 kHz) so the clip
+// A valid 16-bit PCM WAV of frameCount frames (0.5 s by default; 440 Hz, mono, 8 kHz), so the clip
 // decodes through the same miniaudio path production WAVs take.
-inline GameEngine::Vector<GameEngine::uint8> MakeTestToneWav()
+inline GameEngine::Vector<GameEngine::uint8> MakeTestToneWav(std::uint32_t frameCount = 4000)
 {
     constexpr std::uint32_t kSampleRate = 8000;
-    constexpr std::uint32_t kFrameCount = 4000;
     constexpr std::uint16_t kChannels = 1;
     constexpr std::uint16_t kBitsPerSample = 16;
     constexpr std::uint32_t kBytesPerFrame = kChannels * (kBitsPerSample / 8);
-    constexpr std::uint32_t kDataBytes = kFrameCount * kBytesPerFrame;
+    const std::uint32_t dataBytes = frameCount * kBytesPerFrame;
 
     GameEngine::Vector<GameEngine::uint8> wav;
-    wav.reserve(44 + kDataBytes);
+    wav.reserve(44 + dataBytes);
 
     auto putU16 = [&](std::uint16_t v)
     {
@@ -38,7 +37,7 @@ inline GameEngine::Vector<GameEngine::uint8> MakeTestToneWav()
     auto putTag = [&](const char* tag) { wav.insert(wav.end(), tag, tag + 4); };
 
     putTag("RIFF");
-    putU32(36 + kDataBytes);
+    putU32(36 + dataBytes);
     putTag("WAVE");
     putTag("fmt ");
     putU32(16);
@@ -49,13 +48,13 @@ inline GameEngine::Vector<GameEngine::uint8> MakeTestToneWav()
     putU16(kBytesPerFrame);               // block align
     putU16(kBitsPerSample);
     putTag("data");
-    putU32(kDataBytes);
+    putU32(dataBytes);
 
-    for (std::uint32_t i = 0; i < kFrameCount; ++i)
+    for (std::uint32_t frameIndex = 0; frameIndex < frameCount; ++frameIndex)
     {
-        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
-        const float s = std::sin(2.0f * 3.14159265f * 440.0f * t);
-        putU16(static_cast<std::uint16_t>(static_cast<std::int16_t>(s * 0.25f * 32767.0f)));
+        const float seconds = static_cast<float>(frameIndex) / static_cast<float>(kSampleRate);
+        const float wave = std::sin(2.0f * 3.14159265f * 440.0f * seconds);
+        putU16(static_cast<std::uint16_t>(static_cast<std::int16_t>(wave * 0.25f * 32767.0f)));
     }
     return wav;
 }

@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Mathematics/Vector3.h"
+#include "Mathematics/WorldPosition.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -64,12 +67,14 @@ struct AudioSystemConfig
     AudioOutput output = AudioOutput::Silent;
 };
 
+/// Where a listener is and how it faces, in world space. The engine is left-handed: +Z is forward
+/// and +Y is up.
 struct ListenerState
 {
-    float position[3] = {0, 0, 0};
-    float forward[3] = {0, 0, 1}; // local +Z; matches WorldTransform column 2
-    float up[3] = {0, 1, 0};
-    float velocity[3] = {0, 0, 0};
+    Mathematics::WorldPosition Position;
+    Mathematics::Vector3 Forward{0.0f, 0.0f, 1.0f}; ///< The Z column of a WorldTransform.
+    Mathematics::Vector3 Up{0.0f, 1.0f, 0.0f};
+    Mathematics::Vector3 Velocity; ///< World units per second, for the pitch shift of a moving listener.
 };
 
 // Distance attenuation curve of a spatialized voice; each maps to the miniaudio

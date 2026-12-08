@@ -245,15 +245,9 @@ void PlayTimelineAudioEvent(Audio::AudioSystem& audio,
 
     Audio::AudioEmitterHandle voice = Audio::INVALID_AUDIO_EMITTER_HANDLE;
     if (const auto* worldXf = world.GetComponent<WorldTransform>(rootEntity))
-    {
-        const Vector3 pos = worldXf->GetPosition() - Mathematics::WorldPosition{};
-        voice = audio.Play3D(event.AudioGuid, 0, pos, Vector3{}, options);
-    }
+        voice = audio.Play3D(event.AudioGuid, 0, worldXf->GetPosition(), Vector3{}, options);
     else if (const auto* localXf = world.GetComponent<Transform>(rootEntity))
-    {
-        const Vector3 pos = localXf->GetPosition() - Mathematics::WorldPosition{};
-        voice = audio.Play3D(event.AudioGuid, 0, pos, Vector3{}, options);
-    }
+        voice = audio.Play3D(event.AudioGuid, 0, localXf->GetPosition(), Vector3{}, options);
     else
     {
         voice = audio.Play2D(event.AudioGuid, options);
