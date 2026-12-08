@@ -12,25 +12,21 @@
 
 bool GE_RainSheltered(vec3 world)
 {
-    for (int box = 0; box < int(GE_WEATHER_LIGHT.uWeatherWindCount.w); ++box)
+    vec4 domain = GE_WEATHER_LIGHT.uRainFootprint;
+    if (any(lessThan(world.xz, domain.xy)) || any(greaterThanEqual(world.xz, domain.zw)))
+        return false;
+    uint x = 0u, z = 0u;
+    for (uint stride = 32u; stride > 0u; stride >>= 1u)
     {
-        float enter = 0.0, leave = 3.4e38;
-        for (int axis = 0; axis < 3; ++axis)
-        {
-            vec4 row = GE_WEATHER_LIGHT.uRainShelterRows[3 * box + axis];
-            float local = dot(row, vec4(world, 1.0));
-            if (row.y == 0.0)
-            {
-                if (abs(local) > 0.5) { leave = -1.0; break; }
-                continue;
-            }
-            float a = (-0.5 - local) / row.y, b = (0.5 - local) / row.y;
-            enter = max(enter, min(a, b));
-            leave = min(leave, max(a, b));
-        }
-        if (leave > enter) return true;
+        uint nextX = min(x + stride, 55u), nextZ = min(z + stride, 55u);
+        if (GE_WEATHER_LIGHT.uRainColumns[nextX / 4u][nextX % 4u] <= world.x) x = nextX;
+        if (GE_WEATHER_LIGHT.uRainRows[nextZ / 4u][nextZ % 4u] <= world.z) z = nextZ;
     }
-    return false;
+    uint cell = z * 56u + x;
+    uint packed = GE_WEATHER_LIGHT.uRainHeights[cell / 8u][(cell / 2u) % 4u];
+    uint height = (packed >> (16u * (cell % 2u))) & 65535u;
+    vec2 elevation = GE_WEATHER_LIGHT.uRainElevation.xy;
+    return height != 0u && elevation.x + float(height - 1u) * elevation.y > world.y + 0.001;
 }
 
 struct GE_ResolvedWind

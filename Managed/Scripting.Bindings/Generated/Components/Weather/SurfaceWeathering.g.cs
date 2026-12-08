@@ -12,7 +12,7 @@ using System.Runtime.InteropServices;
 namespace GameEngine.Scripting
 {
     /// <summary>
-    /// Per-object moisture and oxidation. State is serialized with the entity.
+    /// Per-object moisture and oxidation from automatic overhead mesh exposure. Saved with the entity.
     /// </summary>
     [StructLayout(LayoutKind.Explicit, Size = 16)]
     [BuiltInComponent("GameEngine::Components::SurfaceWeathering")]

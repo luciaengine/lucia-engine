@@ -291,7 +291,6 @@ Transform.position = (1.6, 2.75, 0)
 Transform.scale = (2.9, 0.18, 2.5)
 MeshRenderer.meshPrimitive = Cube
 MeshRenderer.material = [path="Materials/Concrete.material" guid="9a3c51c8-43a2-47ed-854a-f1e539ad3b27"]
-RainBlocker.Width = 1
 
 [entity id="canopy_post_left"]
 Name.value = "Canopy Post"

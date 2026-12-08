@@ -100,7 +100,6 @@ PlanarReflection: game data, a full mirror
 PolyhavenPlaceholder: editor-only, no mirror (@ge-editor-only)
 PostProcessVolume: game data, a full mirror
 PrefabInstance: engine-internal, no mirror (@ge-engine-internal)
-RainBlocker: game data, a full mirror
 RainSettingsEffect: game data, a full mirror
 ReflectionProbe: game data, a full mirror
 RenderLayer: game data, a full mirror

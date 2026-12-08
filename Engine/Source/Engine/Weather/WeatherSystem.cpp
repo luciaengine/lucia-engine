@@ -113,7 +113,7 @@ void UpdateSurface(ECS::World& world, ECS::EntityHandle target, const WorldTrans
                    const SurfaceWeathering& surface, const RainShelterField& shelters,
                    const WeatherManager& weather, float seconds)
 {
-    const bool sheltered = shelters.Covers(transform.GetPosition() - Mathematics::WorldPosition{});
+    const bool sheltered = shelters.Covers(transform.GetPosition() - Mathematics::WorldPosition{}, target.id);
     const float targetWet = sheltered ? 0.0f : weather.Rain;
     const float previous = surface.Wetness;
     const float duration = targetWet < previous ? weather.DryingSeconds : weather.TransitionSeconds;
@@ -149,7 +149,7 @@ void WeatherSystem::Update(ECS::World& world, float32 deltaTime)
     auto& weather = *world.GetComponentForWrite<Components::WeatherManager>(entity);
     const float seconds = std::isfinite(deltaTime) ? std::max(0.0f, deltaTime) : 0.0f;
     Advance(weather, seconds);
-    const auto shelters = CollectRainShelters(world);
+    const auto& shelters = CollectRainShelters(world);
     world.Query<ECS::Read<WorldTransform>, ECS::Read<SurfaceWeathering>>().Each(
         [&](ECS::EntityHandle target, const WorldTransform& transform, const SurfaceWeathering& surface)
         {

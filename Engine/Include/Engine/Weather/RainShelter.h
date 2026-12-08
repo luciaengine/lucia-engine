@@ -2,24 +2,34 @@
 
 #include "Mathematics/Vector4.h"
 #include "Types/Types.h"
+#include <array>
 
 namespace GameEngine::ECS { class World; }
 
 namespace GameEngine::Engine
 {
-// World-to-box rows, packed identically for CPU exposure and GPU precipitation.
-struct RainShelter
+inline constexpr uint32 kRainMapSize = 56;
+inline constexpr uint32 kRainMapCells = kRainMapSize * kRainMapSize;
+
+// A top-down render of the enabled meshes. Two 16-bit heights share a word
+// to keep the forward light block within the portable uniform buffer limit.
+struct RainShelterGPU
 {
-    Mathematics::Vector4 Rows[3];
-    bool Covers(const Mathematics::Vector3& point) const;
+    Mathematics::Vector4 Footprint{}; // min XZ, max XZ
+    Mathematics::Vector4 Elevation{}; // minimum height, height per integer step
+    std::array<float32, kRainMapSize> Columns{}, Rows{}; // lower edges of nonuniform cells
+    std::array<uint32, kRainMapCells / 2> Heights{};
 };
 
-inline constexpr uint32 kMaxRainShelters = 64;
 struct RainShelterField
 {
-    RainShelter Boxes[kMaxRainShelters]{};
-    uint32 Count = 0;
-    bool Covers(const Mathematics::Vector3& point) const;
+    RainShelterGPU Map;
+    // Tracking the runner-up lets a surface reject its own geometry without
+    // discarding a roof sharing the same map cell.
+    std::array<uint32, kRainMapCells> Owners{};
+    std::array<float32, kRainMapCells> Below{};
+    bool Covers(const Mathematics::Vector3& point, uint32 ignoreEntity = 0) const;
 };
-RainShelterField CollectRainShelters(ECS::World& world);
+
+const RainShelterField& CollectRainShelters(ECS::World& world);
 }

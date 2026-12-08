@@ -44,10 +44,10 @@ struct alignas(16) WeatherWindGPU
     float32 Count[4]{0.0f, 1.0f, 1.0f, 0.0f};
     Mathematics::Vector4 Climate{}; // rain, surface wetness, snow, manager present
     WeatherWindVolumeGPU Volumes[kMaxWeatherWindVolumes]{};
-    RainShelter Shelters[kMaxRainShelters]{};
+    RainShelterGPU Shelter{};
 };
 static_assert(sizeof(WeatherWindVolumeGPU) == 112);
-static_assert(sizeof(WeatherWindGPU) == 3616 + 48 * kMaxRainShelters);
+static_assert(sizeof(WeatherWindGPU) == 3616 + sizeof(RainShelterGPU));
 
 class WindVolumeResolver
 {

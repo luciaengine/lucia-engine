@@ -3,6 +3,7 @@
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Transform.h"
 #include "Engine/Weather/RainShelter.h"
+#include "Engine/Rendering/PrimitiveGenerator.h"
 #include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
 #include "Components/Weather/WeatherReceiver.h"
 #include "Components/Rendering/Particles.h"
@@ -118,8 +119,7 @@ TEST(WeatherManager, ExposedAndShelteredGatesShareMetalAndKeepRustThroughDryingA
     ASSERT_TRUE(Scene::ReadSceneInto(world, scene, {}));
     Engine::Renderer::TransformHierarchySystem transforms;
     transforms.Update(world, 0);
-    const auto shelters = Engine::CollectRainShelters(world);
-    ASSERT_EQ(shelters.Count, 1u);
+    const auto& shelters = Engine::CollectRainShelters(world);
     EXPECT_TRUE(shelters.Covers({1.6f, 1.2f, 0}));
     EXPECT_FALSE(shelters.Covers({1.6f, 3.0f, 0}));
     EXPECT_FALSE(shelters.Covers({-1.6f, 1.2f, 0}));
@@ -179,4 +179,44 @@ TEST(WeatherManager, SlowOxidationAdvancesEvenOnShortTicks)
     Engine::WeatherSystem weather;
     weather.Update(world, 1.0f / 60.0f);
     EXPECT_GT(gate.Get<Components::SurfaceWeathering>()->Rust, 0.5);
+}
+
+
+TEST(WeatherManager, OrdinaryRoofFollowsItsMeshAndLeavesTheOpeningExposed)
+{
+    ECS::World world;
+    Components::MeshRenderer mesh{};
+    mesh.modelAssetGuid.Set(Engine::Renderer::PrimitiveGenerator::CubeGuid());
+    mesh.shadowCasting = Components::ShadowCasting::Off;
+    Components::WorldTransform pose{};
+    pose.Basis[0].x = 2;
+    pose.Basis[1].y = 0.1f;
+    pose.Basis[2].z = 3;
+    pose.Position.Y = 3;
+    pose.Position.X = -2;
+    auto left = world.Create(mesh, pose);
+    pose.Position.X = 2;
+    auto right = world.Create(mesh, pose);
+    // A broad ground mesh shares the same map without consuming the roof's resolution.
+    Components::WorldTransform ground{};
+    ground.Basis[0].x = 20000;
+    ground.Basis[2].z = 20000;
+    ground.Position.Y = -2;
+    Components::MeshRenderer plane{};
+    plane.modelAssetGuid.Set(Engine::Renderer::PrimitiveGenerator::PlaneGuid());
+    world.Create(plane, ground);
+
+    const auto& field = Engine::CollectRainShelters(world);
+    EXPECT_TRUE(field.Covers({-2, 1, 0}));
+    EXPECT_TRUE(field.Covers({2, 1, 0}));
+    EXPECT_FALSE(field.Covers({0, 1, 0}));
+    EXPECT_FALSE(field.Covers({2, 4, 0}));
+    EXPECT_FALSE(field.Covers({2, 3, 0}, right.GetHandle().id));
+    left.GetForWrite<Components::WorldTransform>()->Position.X = 0;
+    EXPECT_TRUE(Engine::CollectRainShelters(world).Covers({0, 1, 0}));
+    EXPECT_FALSE(Engine::CollectRainShelters(world).Covers({-2, 1, 0}));
+    right.SetEnabled<Components::MeshRenderer>(false);
+    EXPECT_FALSE(Engine::CollectRainShelters(world).Covers({2, 1, 0}));
+    right.SetEnabled<Components::MeshRenderer>(true);
+    EXPECT_TRUE(Engine::CollectRainShelters(world).Covers({2, 1, 0}));
 }

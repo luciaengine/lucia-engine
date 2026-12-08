@@ -1583,7 +1583,7 @@ void ExtractNightTint(const Components::PostProcessVolume& volume, PostProcessSe
 void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64 worldId, RenderServices* rs)
 {
     m_Volumes.clear();
-    const auto shelters = CollectRainShelters(world);
+    const auto& shelters = CollectRainShelters(world);
 
     // Snapshot the effect registrations once per extraction (descriptor storage
     // is process-lifetime stable; ForEach allocates, the volume loop must not).

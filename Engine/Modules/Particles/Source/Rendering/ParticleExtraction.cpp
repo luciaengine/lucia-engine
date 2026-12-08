@@ -758,7 +758,7 @@ void ParticleExtraction::Extract(ECS::World& world, uint64 worldId, RenderServic
     for (const auto& [id, entry] : m_Impl->m_ParticleState->Emitters)
         m_Impl->m_EmitterOrder.push_back(id);
     std::sort(m_Impl->m_EmitterOrder.begin(), m_Impl->m_EmitterOrder.end());
-    const auto shelters = Engine::CollectRainShelters(world);
+    const auto& shelters = Engine::CollectRainShelters(world);
     for (const auto id : m_Impl->m_EmitterOrder)
     {
         const auto& entry = m_Impl->m_ParticleState->Emitters.at(id);
