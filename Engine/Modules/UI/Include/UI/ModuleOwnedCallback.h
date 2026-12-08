@@ -115,13 +115,13 @@ public:
     // keeps its callable AND its stamp, so the quiesce ledger counts it, refuses
     // the unmap, and the frame returns into a still-mapped image.
     //
-    // CONTRACT: a slot callback must not synchronously destroy the control that
-    // owns the slot. Closing the scope touches *m_Owner after the callable
-    // returns, so a self-destroying callback is a use-after-free. This is the
-    // same rule DispatchEvent already imposes on every handler-table callable,
-    // and what the editor's own callbacks already obey — the destructive ones
-    // defer (SettingsPanel::RebuildLayout goes through PostAction) rather than
-    // tearing down their control from inside its own callback.
+    // CONTRACT: a slot callback removes the control that owns the slot only with
+    // RemoveChild (on its parent or an ancestor). RemoveChild parks a subtree that
+    // a frame runs on, and the close of the last frame frees it, so the callable
+    // and *m_Owner stay valid until this operator() returns. Any other way to free
+    // the control frees the callable while it runs. The control code that invoked
+    // the slot must not touch the control after the call when the callback can
+    // remove it.
     //
     // THE SCOPE CLOSE DOES MORE THAN RESTORE A POINTER, so the contract is wider
     // than "do not delete the control here". If this is the LAST executing frame
