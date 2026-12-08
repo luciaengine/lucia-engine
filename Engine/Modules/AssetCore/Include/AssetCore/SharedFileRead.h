@@ -68,7 +68,8 @@ private:
 /// output; so does a buffer that cannot be allocated for the file. Otherwise they return
 /// true and the bytes the read got: none for an empty file, and fewer for a file that shrinks
 /// during the read.
-/// A file larger than `maximumBytes` fails before the buffer is allocated.
+/// A file larger than `maximumBytes` or than the machine's physical memory fails before the
+/// buffer is allocated.
 bool ReadFileBytesShared(const std::filesystem::path& path, ByteBuffer& outBytes,
                          uint64 maximumBytes = std::numeric_limits<uint64>::max());
 bool ReadFileTextShared(const std::filesystem::path& path, String& outText);

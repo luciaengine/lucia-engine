@@ -80,6 +80,8 @@ export interface Light {
     /** Degrees: the light's disc seen from the receiver (directional only); 0.53 is the sun. */
     shadowAngularDiameter: number;
     useColorTemperature: boolean;
+    /** Project light-function selector; 0 leaves the direct light unmodulated. */
+    lightFunctionId: number;
     /** Kelvin; 6500 is neutral. */
     colorTemperature: number;
     intensityUnit: LightUnit;

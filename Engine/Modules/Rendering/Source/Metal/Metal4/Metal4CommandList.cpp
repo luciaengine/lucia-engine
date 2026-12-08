@@ -6,7 +6,7 @@
 
 #include "../MetalArgumentBufferLayout.h"
 #include "../MetalClearTexel.h"
-#include "../MetalCommandEncoding.h"
+#include "../MetalCommand/MetalCommandEncoding.h"
 #include "../MetalDevice.h"
 #include "../MetalIndirectCommandArena.h"
 #include "../MetalIndirectCount/MetalIndirectCountResources.h"
@@ -917,7 +917,7 @@ void Metal4CommandList::ClearColorImageSubresource(TextureHandle texture, uint32
     // A render-pass clear needs RenderTarget usage; any other texture is cleared by a copy.
     if ((metalTexture->texture->usage() & MTL::TextureUsageRenderTarget) == 0)
     {
-        ClearColorImageSubresourceByCopy(*metalTexture, mip, layer, rgba);
+        ClearColorImageSubresourceByCopy(*metalTexture, mip, layer, std::span<const float, 4>(rgba, 4));
         m_EncoderFences.RecordWrite(texture);
         return;
     }
@@ -942,10 +942,10 @@ void Metal4CommandList::ClearColorImageSubresource(TextureHandle texture, uint32
 }
 
 void Metal4CommandList::ClearColorImageSubresourceByCopy(const MetalTexture& metalTexture, uint32_t mip, uint32_t layer,
-                                                         const float rgba[4])
+                                                         std::span<const float, 4> rgba)
 {
     ClearTexel texel{};
-    const uint32_t texelBytes = EncodeClearTexel(metalTexture.format, rgba, texel);
+    const uint32_t texelBytes = EncodeClearTexel(metalTexture.format, rgba.data(), texel);
     if (texelBytes == 0)
     {
         Logger::Log::Error("Metal4CommandList::ClearColorImageSubresource: '{}' has no render-target usage and its "

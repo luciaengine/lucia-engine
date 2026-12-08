@@ -69,7 +69,7 @@ set(EDITOR_SOURCES
     Source/Editor/Settings/ControlAppearanceSettings.cpp
     Source/Editor/Settings/AudioEnabledSettings.cpp
     Source/Editor/Settings/LodProjectSettingsWriter.cpp
-    Source/Editor/Settings/PhysicsSettingsPage.cpp
+    Source/Editor/Settings/Physics/PhysicsSettingsPage.cpp
     Source/Editor/Settings/GameUIScaleSettingsPage.cpp
     Source/Editor/Settings/SceneViewExposureSettingsPage.cpp
     Source/Editor/Settings/GraphSettingsPage.cpp
@@ -79,7 +79,7 @@ set(EDITOR_SOURCES
     Source/Editor/Settings/ScriptPackages/ScriptPackagesList.cpp
     Source/Editor/Settings/SettingsSectionBreak.cpp
     Source/Editor/Settings/SettingsTextFieldRow.cpp
-    Source/Editor/Settings/PhysicsProjectSettings.cpp
+    Source/Editor/Settings/Physics/PhysicsProjectSettings.cpp
     Source/Editor/Settings/ProjectUIScaleBinding.cpp
     Source/Editor/Settings/Render/RenderProjectSettings.cpp
     Source/Editor/Settings/AutoLodImportSettings.cpp
@@ -292,8 +292,8 @@ set(EDITOR_SOURCES
 	Source/Docking/WindowDockingController.cpp
 	Source/UI/EditorTags.cpp
 	Source/UI/GameplayTagAppearance.cpp
-	Source/Editor/Settings/ComponentTagSettingsSection.cpp
-	Source/Editor/Settings/ComponentTagRename.cpp
+	Source/Editor/Settings/ComponentTag/ComponentTagSettingsSection.cpp
+	Source/Editor/Settings/ComponentTag/ComponentTagRename.cpp
 	Source/UI/ToolbarDragDrop.cpp
 	Source/UI/UIAccentStyleHelper.cpp
 	Source/UI/UICursorHelper.cpp

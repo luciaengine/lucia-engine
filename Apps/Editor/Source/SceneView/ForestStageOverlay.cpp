@@ -241,8 +241,8 @@ void ForestStageOverlay::Present(ViewOverlayView view, UIElement& layer, const V
 {
     if (view != ViewOverlayView::Scene)
         return;
-    auto panel = ControlLayoutLoader::Load(kLayout, kFields);
-    auto* stagesPanel = dynamic_cast<RenderStagesPanel*>(panel.get());
+    auto* panel = ControlLayoutLoader::Mount(layer, kLayout, kFields);
+    auto* stagesPanel = dynamic_cast<RenderStagesPanel*>(panel);
     if (!stagesPanel)
         return;
     stagesPanel->BindTitle();
@@ -351,7 +351,7 @@ void ForestStageOverlay::Present(ViewOverlayView view, UIElement& layer, const V
     if (auto* bake = dynamic_cast<Button*>(panel->FindById(HashStringId("forest-hlod-bake"))))
     {
         bake->SetTooltip("Bake HLOD proxies for eligible static meshes in the saved scene. Add an HLOD Volume first.");
-        bake->SetOnClick([bake, panelRef = UIElement::MakeWeakRef(panel.get())](UIEvent&)
+        bake->SetOnClick([bake, panelRef = UIElement::MakeWeakRef(panel)](UIEvent&)
         {
             bake->PostAction([panelRef]()
             {
@@ -369,8 +369,7 @@ void ForestStageOverlay::Present(ViewOverlayView view, UIElement& layer, const V
             });
         });
     }
-    m_Views.push_back({UIElement::MakeWeakRef(panel.get()), camera});
-    layer.AddChild(std::move(panel));
+    m_Views.push_back({UIElement::MakeWeakRef(panel), camera});
 }
 
 void ForestStageOverlay::Update()

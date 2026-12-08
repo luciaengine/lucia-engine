@@ -1,4 +1,5 @@
 #include "BoxPhysicsBackend.h"
+#include "Mathematics/Interpolation.h"
 #include "BoxPhysicsFactory.h"
 #include <box3d/box3d.h>
 #include <box3d/constants.h>
@@ -93,7 +94,7 @@ struct Box3D
     {
         def.baseMaterial.userMaterialId = settings.materialIndex;
         def.baseMaterial.friction = std::max(0.f, settings.friction);
-        def.baseMaterial.restitution = std::clamp(settings.restitution, 0.f, 1.f);
+        def.baseMaterial.restitution = Math::Clamp01(settings.restitution);
     }
     static void SetMass(BodyId id, const BodySettings& settings)
     {

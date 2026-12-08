@@ -17,13 +17,13 @@ constexpr std::string_view kIconsOnlyKey = "componentTags.iconsOnly";
 bool iconsOnly = false;
 constexpr std::string_view kSettingsPrefix = "componentTagAppearance.";
 std::filesystem::path loadedProject;
-std::map<std::string, GameplayTagAppearance> styles;
+FlatMap<std::string, GameplayTagAppearance> styles;
 uint64_t revision = 0;
-std::map<std::string, uint32_t> previewColors;
+FlatMap<std::string, uint32_t> previewColors;
 
 void ReadStyles(const Editor::SettingsStore& store)
 {
-    styles.clear();
+    styles.Clear();
     for (const auto& [key, data] : store.Json().items())
     {
         if (!key.starts_with(kSettingsPrefix))
@@ -31,7 +31,7 @@ void ReadStyles(const Editor::SettingsStore& store)
         const auto name = key.substr(kSettingsPrefix.size());
         if (!Components::GameplayTags::IsValidName(name) || !data.is_object())
             continue;
-        auto& style = styles[name];
+        auto& style = styles.GetOrInsert(name);
         style.IsDefined = data.contains("defined") && data["defined"] == true;
         if (auto color = data.find("color"); color != data.end() && color->is_number_unsigned())
             style.Color = color->get<uint32_t>();
@@ -41,15 +41,15 @@ void ReadStyles(const Editor::SettingsStore& store)
 }
 }
 
-const std::map<std::string, GameplayTagAppearance>& GameplayTagStyles::All()
+const FlatMap<std::string, GameplayTagAppearance>& GameplayTagStyles::All()
 {
     const auto& project = EngineCore::GetInstance().GetWorkspaceRoot();
     if (loadedProject != project)
     {
         loadedProject = project;
-        previewColors.clear();
+        previewColors.Clear();
         iconsOnly = false;
-        styles.clear();
+        styles.Clear();
         if (!project.empty())
         {
             auto store = Editor::OpenProjectSettings(project);
@@ -108,15 +108,15 @@ void GameplayTagStyles::ApplyIconOnly(Label& pill, const std::string& name, size
 std::optional<GameplayTagAppearance> GameplayTagStyles::Find(const std::string& name)
 {
     const auto& saved = All();
-    auto style = saved.find(name);
-    if (auto preview = previewColors.find(name); preview != previewColors.end())
+    const auto* style = saved.Find(name);
+    if (const auto* preview = previewColors.Find(name))
     {
-        auto appearance = style == saved.end() ? GameplayTagAppearance{} : style->second;
-        appearance.Color = preview->second;
+        auto appearance = style ? *style : GameplayTagAppearance{};
+        appearance.Color = *preview;
         return appearance;
     }
-    if (style != saved.end())
-        return style->second;
+    if (style)
+        return *style;
     return std::nullopt;
 }
 
@@ -125,13 +125,12 @@ void GameplayTagStyles::PreviewColor(const std::string& name, std::optional<uint
     All();
     if (color)
     {
-        auto [it, inserted] = previewColors.try_emplace(name, *color);
-        if (!inserted && it->second == *color)
+        if (const auto* previous = previewColors.Find(name); previous && *previous == *color)
             return;
-        it->second = *color;
+        previewColors.InsertOrAssign(name, *color);
         ++revision;
     }
-    else if (previewColors.erase(name))
+    else if (previewColors.Erase(name))
         ++revision;
 }
 

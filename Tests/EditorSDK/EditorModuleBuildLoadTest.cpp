@@ -236,7 +236,7 @@ TEST(EditorModuleBuildLoad, AiAssistantEditorModuleBuildsAndRegistersPanel)
 
     ns::NativeScriptManager manager;
     ASSERT_TRUE(manager.Initialize());
-    RunAndExpectSuccess(manager, config);
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(manager, config));
 
     ed::EditorPanelDescriptor panel;
     ASSERT_TRUE(ed::EditorPanelRegistry::Get().TryGetPanel("AIAssistant", panel))
@@ -281,7 +281,7 @@ TEST(EditorModuleBuildLoad, EditorKindModuleBuildsAgainstEditorSdkAndRegisters)
     ns::NativeScriptManager manager;
     ASSERT_TRUE(manager.Initialize());
     ns::NativeBuildResult buildResult;
-    RunAndExpectSuccess(manager, config, &buildResult);
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(manager, config, &buildResult));
 
     EXPECT_EQ(buildResult.ModuleId, config.ModuleName);
     EXPECT_TRUE(buildResult.RegistrationsChanged)
@@ -358,7 +358,7 @@ TEST(EditorModuleBuildLoad, EztreeEditorModuleBuildsAndRegistersRealPlugin)
 
     ns::NativeScriptManager manager;
     ASSERT_TRUE(manager.Initialize());
-    RunAndExpectSuccess(manager, config);
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(manager, config));
 
     EXPECT_TRUE(PluginRegisteredWithId("ezTree"))
         << "the migrated Tree Generator plugin must register from the package module";
@@ -432,7 +432,7 @@ TEST(EditorModuleBuildLoad, UnityImportEditorModuleBuildsAndRegistersMenuAndOver
 
     ns::NativeScriptManager manager;
     ASSERT_TRUE(manager.Initialize());
-    RunAndExpectSuccess(manager, config);
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(manager, config));
 
     auto& menus = ed::EditorMenuRegistry::Get();
     const auto importItem = [](const auto& item) { return item.Path == "Import Unity Package..."; };
@@ -498,7 +498,7 @@ TEST(EditorModuleBuildLoad, GitVcsEditorModuleBuildsAndRegistersProvider)
 
     ns::NativeScriptManager manager;
     ASSERT_TRUE(manager.Initialize());
-    RunAndExpectSuccess(manager, config);
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(manager, config));
 
     ASSERT_TRUE(ed::EditorVcsProviderRegistry::Get().TryGet("git", provider));
     EXPECT_EQ(provider.DisplayName, "Git");
@@ -587,7 +587,7 @@ TEST(EditorModuleBuildLoad, SvnVcsEditorModuleBuildsAndRegistersProvider)
 
     ns::NativeScriptManager manager;
     ASSERT_TRUE(manager.Initialize());
-    RunAndExpectSuccess(manager, config);
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(manager, config));
 
     // The provider descriptor registered into the process-wide registry with
     // the legacy precedence slot intact (mixed workspaces: git > svn > ...).
@@ -661,7 +661,7 @@ TEST(EditorModuleBuildLoad, DiversionVcsEditorModuleBuildsAndRegistersProvider)
 
     ns::NativeScriptManager manager;
     ASSERT_TRUE(manager.Initialize());
-    RunAndExpectSuccess(manager, config);
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(manager, config));
 
     // The provider descriptor registered into the process-wide registry with
     // the legacy precedence slot intact (git > svn > diversion > lore).
@@ -737,7 +737,7 @@ TEST(EditorModuleBuildLoad, LoreVcsEditorModuleBuildsAndRegistersProvider)
 
     ns::NativeScriptManager manager;
     ASSERT_TRUE(manager.Initialize());
-    RunAndExpectSuccess(manager, config);
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(manager, config));
 
     // The provider descriptor registered into the process-wide registry.
     ASSERT_TRUE(ed::EditorVcsProviderRegistry::Get().TryGet("lore", provider));

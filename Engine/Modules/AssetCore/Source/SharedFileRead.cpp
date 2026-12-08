@@ -15,6 +15,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <cerrno>
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
 #endif
 
 #include <algorithm>
@@ -25,13 +28,44 @@
 namespace GameEngine
 {
 
-#ifdef _WIN32
 namespace
 {
+#ifdef _WIN32
 constexpr int kOpenAttempts = 5;
 constexpr std::chrono::milliseconds kOpenRetryDelay{2};
-} // namespace
 #endif
+
+// Bytes of physical memory in the machine; the uint64 maximum when the system does not say.
+uint64 QueryPhysicalMemoryBytes()
+{
+#if defined(_WIN32)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status))
+        return status.ullTotalPhys;
+#elif defined(__APPLE__)
+    uint64 bytes = 0;
+    size_t length = sizeof(bytes);
+    if (sysctlbyname("hw.memsize", &bytes, &length, nullptr, 0) == 0 && bytes > 0)
+        return bytes;
+#else
+    const long pages = sysconf(_SC_PHYS_PAGES);
+    const long pageBytes = sysconf(_SC_PAGESIZE);
+    if (pages > 0 && pageBytes > 0)
+        return static_cast<uint64>(pages) * static_cast<uint64>(pageBytes);
+#endif
+    return std::numeric_limits<uint64>::max();
+}
+
+// A whole-file read holds the file in one buffer, so a file larger than physical memory fails
+// before the allocation. An allocator can grant such a request as address space and fail later,
+// or abort the process instead of throwing std::bad_alloc, as AddressSanitizer does.
+bool FitsInMemory(uint64 fileBytes)
+{
+    static const uint64 kPhysicalMemoryBytes = QueryPhysicalMemoryBytes();
+    return fileBytes <= kPhysicalMemoryBytes && fileBytes <= std::numeric_limits<size_t>::max();
+}
+} // namespace
 
 SharedFileReader::SharedFileReader(const std::filesystem::path& path)
 {
@@ -272,7 +306,7 @@ bool ReadFileBytesShared(const std::filesystem::path& path, ByteBuffer& outBytes
     {
         return size == 0;
     }
-    if (static_cast<uint64>(size) > maximumBytes || static_cast<uint64>(size) > std::numeric_limits<size_t>::max())
+    if (static_cast<uint64>(size) > maximumBytes || !FitsInMemory(static_cast<uint64>(size)))
     {
         return false;
     }
@@ -305,6 +339,10 @@ bool ReadFileTextShared(const std::filesystem::path& path, String& outText)
     if (size <= 0)
     {
         return size == 0;
+    }
+    if (!FitsInMemory(static_cast<uint64>(size)))
+    {
+        return false;
     }
 
     try

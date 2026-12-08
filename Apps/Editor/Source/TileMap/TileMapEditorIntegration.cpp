@@ -140,14 +140,7 @@ ConfirmActionModal* TileMapEditorIntegration::EnsureModal(const char* id)
     UIElement* root = m_UI ? m_UI->GetRootElement() : nullptr;
     if (!root)
         return nullptr;
-    // Resolve through the current root so a layout replacement cannot leave a stale pointer.
-    if (UIElement* existing = root->FindById(HashStringId(id)))
-        return dynamic_cast<ConfirmActionModal*>(existing);
-    auto created = std::make_unique<ConfirmActionModal>();
-    auto* modal = created.get();
-    modal->SetId(id);
-    root->AddChild(std::move(created));
-    return modal;
+    return ConfirmActionModal::FindOrCreate(*root, id);
 }
 
 void TileMapEditorIntegration::ImportSource(const std::filesystem::path& source, bool overwrite)
