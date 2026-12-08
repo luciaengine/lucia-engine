@@ -1,5 +1,6 @@
 // Tests for ReadFileBytesShared and ReadFileTextShared: a whole-file read reports every failure
-// as false and empty output, including a buffer it cannot allocate for the file.
+// as false and empty output, including a buffer it cannot allocate for the file and a file larger
+// than physical memory.
 
 #include "AssetCore/SharedFileRead.h"
 #include "Memory/Testing/ScopedAllocationFault.h"
@@ -93,6 +94,38 @@ TEST_F(SharedFileReadTests, TextReadReturnsFalseWhenTheFileBufferCannotBeAllocat
 
     ASSERT_TRUE(ReadFileTextShared(m_File, text));
     EXPECT_EQ(text.size(), kFileBytes);
+}
+
+TEST_F(SharedFileReadTests, FileLargerThanPhysicalMemoryFailsWithoutAllocatingItsBuffer)
+{
+#if defined(_WIN32)
+    GTEST_SKIP() << "Needs a sparse file, which an NTFS file is only when it is marked so";
+#else
+    constexpr std::uintmax_t kSparseFileBytes = std::uintmax_t{1} << 50;
+    const auto huge = m_Dir / "huge.bin";
+    std::ofstream(huge).close();
+    std::error_code sizeError;
+    std::filesystem::resize_file(huge, kSparseFileBytes, sizeError);
+    if (sizeError)
+        GTEST_SKIP() << "The temporary directory's file system holds no 1 PiB sparse file: " << sizeError.message();
+
+    ByteBuffer bytes = ByteBuffer::CopyOf(std::vector<std::uint8_t>{1, 2, 3});
+    std::string text = "stale";
+    bool bytesRead = true;
+    bool textRead = true;
+    bool fired = false;
+    {
+        Testing::ScopedAllocationFault fault{static_cast<std::size_t>(kSparseFileBytes), 1, Testing::FaultRepeat::Once};
+        bytesRead = ReadFileBytesShared(huge, bytes);
+        textRead = ReadFileTextShared(huge, text);
+        fired = fault.Fired();
+    }
+    EXPECT_FALSE(fired) << "the read asked the allocator for a buffer the size of the file";
+    EXPECT_FALSE(bytesRead);
+    EXPECT_EQ(bytes.Size(), 0u);
+    EXPECT_FALSE(textRead);
+    EXPECT_TRUE(text.empty());
+#endif
 }
 
 } // namespace

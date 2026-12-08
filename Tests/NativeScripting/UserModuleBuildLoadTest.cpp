@@ -225,7 +225,7 @@ TEST(NativeUserModuleBuildLoad, CompilesAndRegistersAComponentViaMacro)
 #if !defined(_WIN32)
     setenv("CMAKE_EXPORT_COMPILE_COMMANDS", "ON", 1);
 #endif
-    RunAndExpectSuccess(mgr, config, &buildResult);
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(mgr, config, &buildResult));
 #if !defined(_WIN32)
     unsetenv("CMAKE_EXPORT_COMPILE_COMMANDS");
 #endif
@@ -311,7 +311,7 @@ TEST(NativeUserModuleBuildLoad, ScansAndRegistersInheritedComponent)
 
     ns::NativeScriptManager mgr;
     ASSERT_TRUE(mgr.Initialize(nullptr));
-    RunAndExpectSuccess(mgr, config);
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(mgr, config));
 
     const ge::ComponentTypeId id = ge::ComponentFieldRegistry::FindByName("ScannedEnergy");
     EXPECT_NE(id, 0u) << "scanned (macro-free) component not visible after load";
@@ -520,8 +520,8 @@ TEST(NativeUserModuleBuildLoad, PackageModuleLoadsAlongsideProjectAndClearsPerMo
     ns::ClearUserSystems();
     ns::NativeScriptManager mgr;
     ASSERT_TRUE(mgr.Initialize(nullptr));
-    RunAndExpectSuccess(mgr, projectCfg);
-    RunAndExpectSuccess(mgr, packageCfg);
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(mgr, projectCfg));
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(mgr, packageCfg));
 
     // Both modules' components and systems are visible, each under its own id.
     EXPECT_NE(ge::ComponentFieldRegistry::FindByName("ProjectPing"), 0u);
@@ -533,7 +533,7 @@ TEST(NativeUserModuleBuildLoad, PackageModuleLoadsAlongsideProjectAndClearsPerMo
     // OceanPack's old registration is cleared, and the project module's system
     // survives untouched.
     writePackageSource("OceanPongSystemV2");
-    RunAndExpectSuccess(mgr, packageCfg);
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(mgr, packageCfg));
     EXPECT_EQ(countByModule("OceanPack"), 1u) << "reload must clear the module's previous registration";
     EXPECT_EQ(countByModule("UserScripts"), 1u) << "project module systems must survive a package reload";
     bool foundV2 = false;
@@ -573,7 +573,7 @@ TEST(NativeUserModuleBuildLoad, PrebuiltPackageBinaryLoadsWithoutBuild)
     ns::NativeScriptManager author;
     ASSERT_TRUE(author.Initialize(nullptr));
     ns::NativeBuildResult built;
-    RunAndExpectSuccess(author, authorCfg, &built);
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(author, authorCfg, &built));
     ASSERT_FALSE(built.LoadedModulePath.empty());
 
     // Stage the built DLL as the package's shipped prebuilt: the exact layout

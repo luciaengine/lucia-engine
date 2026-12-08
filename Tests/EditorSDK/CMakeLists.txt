@@ -177,7 +177,7 @@ workdir=${CMAKE_BINARY_DIR}/Tests/EditorSDK/editorsdk_work
 includes=$<TARGET_PROPERTY:Engine,INTERFACE_INCLUDE_DIRECTORIES>
 editorincludes=$<TARGET_PROPERTY:EditorSDK,INTERFACE_INCLUDE_DIRECTORIES>${_ge_editorsdk_vcpkg_include}
 defs=$<TARGET_PROPERTY:Engine,INTERFACE_COMPILE_DEFINITIONS>
-globaldefs=GLM_FORCE_DEPTH_ZERO_TO_ONE;NOMINMAX;WIN32_LEAN_AND_MEAN;GE_DEBUG_INSTRUMENTATION=${GE_DEBUG_INSTRUMENTATION_VALUE}
+globaldefs=${GE_SDK_GLOBAL_DEFINITIONS}
 ")
 
 # The real customer: the eztree package's Editor/ module builds and loads in
