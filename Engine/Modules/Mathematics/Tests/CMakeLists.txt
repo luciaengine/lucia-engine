@@ -28,6 +28,7 @@ add_executable(MathematicsTests
     Vector3Tests.cpp
     Vector3F64Tests.cpp
     VectorComponentTests.cpp
+    WorldBoundsTests.cpp
     WorldPositionTests.cpp
 )
 

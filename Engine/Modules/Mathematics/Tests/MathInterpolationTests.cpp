@@ -86,11 +86,34 @@ TEST(MathInterpolation, FractWrapsNegativeInputsUpward)
     EXPECT_FLOAT_EQ(Fract(-0.25f), 0.75f);
 }
 
+// The double form keeps the fraction of a large value, which fp32 holds only to about 3e-5 at 390.
+TEST(MathInterpolation, FractOfADoubleKeepsItsFractionPastTheFloatPrecision)
+{
+    EXPECT_NEAR(Fract(300032.0 * 0.0013), 0.0416, 1e-9);
+    EXPECT_DOUBLE_EQ(Fract(-0.25), 0.75);
+}
+
 TEST(MathInterpolation, WrapFoldsIntoThePeriodAndPassesANonPositivePeriod)
 {
     EXPECT_FLOAT_EQ(Wrap(7.0f, 3.0f), 1.0f);
     EXPECT_FLOAT_EQ(Wrap(-1.0f, 3.0f), 2.0f);
     EXPECT_FLOAT_EQ(Wrap(5.0f, 0.0f), 5.0f);
+}
+
+// The double form keeps a remainder that a float loses: 300,032.015625 m has no float, and fmod does not round.
+TEST(MathInterpolation, WrapOfADoubleKeepsTheExactRemainderFarOut)
+{
+    EXPECT_EQ(Wrap(300032.0, 0.234375), 0.125);
+    EXPECT_EQ(Wrap(-300032.0, 0.234375), 0.109375);
+    EXPECT_EQ(Wrap(300032.015625, 0.25), 0.015625);
+    EXPECT_EQ(Wrap(-300032.015625, 0.25), 0.234375);
+    EXPECT_EQ(Wrap(5.0, 0.0), 5.0);
+}
+
+TEST(MathInterpolation, TheDoubleFormsKeepNegativeRemaindersBelowTheEndpoint)
+{
+    EXPECT_EQ(Fract(-0x1p-60), std::nextafter(1.0, 0.0));
+    EXPECT_EQ(Wrap(-0x1p-60, 0.25), std::nextafter(0.25, 0.0));
 }
 
 TEST(MathInterpolation, FractionJustBelowZeroStaysInTheLastUnitIntervalCell)
