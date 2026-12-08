@@ -19,9 +19,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float dropSize = GE_WaterDropScale(Light.uWeatherWindCount.y, Props.waterDropSizeOffset);
     float waterTime = Light.uTimeParams.x * Light.uWeatherWindCount.z;
     vec3 n = normalize(sIn.normalWS);
-    vec3 outside = sIn.positionWS + n * 0.025;
-    vec4 weather = GE_WaterWeather(outside, waterTime);
-    float moisture = mix(weather.w, Light.uClimate.y * float(!GE_RainSheltered(outside)), Light.uClimate.w);
+    vec3 outside = sIn.positionWS + n * 0.065;
+    float exposure = GE_SurfaceRainExposure(outside, 0.16);
+    vec4 weather = GE_WaterWeather(outside, waterTime, exposure);
+    float moisture = mix(weather.w, Light.uClimate.y * exposure, Light.uClimate.w);
     vec2 worldSurface = GE_RainSurfaceCoordinates(sIn.positionWS, n);
     float horizontal = worldSurface.x;
     float lane = floor(horizontal * 13.0);
