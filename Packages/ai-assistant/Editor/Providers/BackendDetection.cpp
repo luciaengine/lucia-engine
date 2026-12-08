@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <system_error>
+#include <utility>
 
 namespace GameEngine::BackendDetection
 {
@@ -43,6 +44,20 @@ std::optional<std::filesystem::path> FindIn(const std::filesystem::path& folder,
     if (IsProgram(candidate))
         return candidate;
     return std::nullopt;
+}
+
+// Adds `program` found in `folder` unless `found` holds the same file: two folders, or a link and
+// its target, can reach one file.
+void AddOnce(std::vector<Found>& found, const std::filesystem::path& folder, std::string_view program, bool onPath)
+{
+    const std::optional<std::filesystem::path> file = FindIn(folder, program);
+    if (!file)
+        return;
+    std::error_code error;
+    for (const Found& known : found)
+        if (std::filesystem::equivalent(known.Program, *file, error))
+            return;
+    found.push_back(Found{.Program = *file, .OnPath = onPath});
 }
 } // namespace
 
@@ -89,23 +104,29 @@ std::vector<std::filesystem::path> InstallFolders(std::string_view program, cons
     return folders;
 }
 
-std::optional<Found> FindProgram(std::string_view program, const Inputs& inputs)
+std::vector<Found> FindPrograms(std::string_view program, const Inputs& inputs)
 {
+    std::vector<Found> found;
     size_t start = 0;
     while (start <= inputs.Path.size())
     {
         const size_t end = inputs.Path.find(kPathSeparator, start);
-        const std::string folder =
-            inputs.Path.substr(start, end == std::string::npos ? std::string::npos : end - start);
-        if (const std::optional<std::filesystem::path> found = FindIn(folder, program))
-            return Found{.Program = *found, .OnPath = true};
+        AddOnce(found, inputs.Path.substr(start, end == std::string::npos ? std::string::npos : end - start), program,
+                /*onPath=*/true);
         if (end == std::string::npos)
             break;
         start = end + 1;
     }
     for (const std::filesystem::path& folder : InstallFolders(program, inputs))
-        if (const std::optional<std::filesystem::path> found = FindIn(folder, program))
-            return Found{.Program = *found, .OnPath = false};
-    return std::nullopt;
+        AddOnce(found, folder, program, /*onPath=*/false);
+    return found;
+}
+
+std::optional<Found> FindProgram(std::string_view program, const Inputs& inputs)
+{
+    std::vector<Found> found = FindPrograms(program, inputs);
+    if (found.empty())
+        return std::nullopt;
+    return std::move(found.front());
 }
 } // namespace GameEngine::BackendDetection

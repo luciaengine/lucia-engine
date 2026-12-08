@@ -46,6 +46,16 @@ else()
     list(APPEND PLATFORM_SOURCES Source/SpeechInput_Stub.cpp)
 endif()
 
+# Images on the clipboard (Platform/Clipboard.h, ReadClipboardImage): read on Windows and macOS, a stub
+# that reports them not supported everywhere else.
+if(WIN32)
+	list(APPEND PLATFORM_SOURCES Source/Clipboard/ClipboardImage_Win32.cpp Source/Clipboard/ClipboardBitmap.cpp)
+elseif(APPLE AND NOT GE_MOBILE)
+	list(APPEND PLATFORM_SOURCES Source/Clipboard/ClipboardImage_mac.mm)
+else()
+	list(APPEND PLATFORM_SOURCES Source/Clipboard/ClipboardImage_Stub.cpp)
+endif()
+
 if(NOT GE_MOBILE AND NOT EMSCRIPTEN)
     if(WIN32)
         list(APPEND PLATFORM_SOURCES Source/Display/DisplayChangeListener_Win32.cpp)
@@ -416,6 +426,27 @@ if(BUILD_TESTING)
         ge_stage_runtime_dependencies(PlatformDisplayTests)
         add_test(NAME PlatformDisplayTests COMMAND PlatformDisplayTests)
         set_tests_properties(PlatformDisplayTests PROPERTIES RUN_SERIAL TRUE)
+    endif()
+
+    # The clipboard's bitmap made a BMP file (Source/Clipboard/ClipboardBitmap.h) and decoded by the Image
+    # module, from bytes the test builds; on macOS, a pasteboard of the test's own. The system clipboard is
+    # never read or written. Engine compiles ClipboardBitmap.cpp on Windows only, so the suite compiles it
+    # elsewhere.
+    if(NOT GE_MOBILE AND NOT EMSCRIPTEN)
+        add_executable(PlatformClipboardTests Tests/ClipboardBitmapTests.cpp)
+        if(NOT WIN32)
+            target_sources(PlatformClipboardTests PRIVATE Source/Clipboard/ClipboardBitmap.cpp)
+        endif()
+        if(APPLE)
+            target_sources(PlatformClipboardTests PRIVATE Tests/PasteboardImageTests_mac.mm)
+            set_target_properties(PlatformClipboardTests PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
+            target_link_libraries(PlatformClipboardTests PRIVATE "-framework AppKit")
+        endif()
+        target_include_directories(PlatformClipboardTests PRIVATE Source)
+        target_link_libraries(PlatformClipboardTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+        ge_set_output_tests(PlatformClipboardTests)
+        ge_stage_runtime_dependencies(PlatformClipboardTests)
+        add_test(NAME PlatformClipboardTests COMMAND PlatformClipboardTests)
     endif()
 
     ge_set_output_tests(PlatformContextMenuTests)

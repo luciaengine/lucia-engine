@@ -57,6 +57,7 @@ A reply shows the Markdown the model writes: headings, bold and italic, inline c
 | You do | What happens |
 |---|---|
 | Enter (or the send button) | Sends the prompt. Shift+Enter starts a new line. Up and Down recall earlier prompts. |
+| Ctrl+V (Command+V on macOS) in the prompt while the clipboard holds an image and no text | Adds the image to the prompt as **Pasted image 1.png**, **Pasted image 2.png** and so on, as a file added with **+** is added: an image over 5 MB is sent as a smaller copy. The editor saves the image as a PNG file in its temporary folder and deletes the file when you remove it from the prompt or close the panel. A clipboard that holds text pastes the text. Paste of an image works on Windows and macOS. |
 | Send while a reply is being written | The prompt waits in its row as **Queued** and is sent when the replies before it end. Prompts are answered one at a time, in order. |
 | Stop on the reply's row, or Esc in the prompt field | Ends the reply being written (it keeps the text so far, ends it with an ellipsis and reads **Stopped by you**) and cancels every queued prompt (its reply reads **Cancelled before it started**). |
 | Copy on a finished or stopped reply | Copies the reply's text (without the ellipsis). The status line reads **Reply copied**. |
@@ -193,15 +194,17 @@ The pill beside **Check again** sums up the steps. The page shows the login meth
 
 For a subscription, the program's path is the **Claude Code executable** or **Codex executable** row above the pill. A path typed there or picked with **Browse...** is checked at once.
 
+**Find it** searches the folders on PATH, then the folders the program's installers use (for example `.local/bin` in your home folder), and lists each copy it finds once. It runs each copy with `--version` and shows the version it printed. Copies that the editor can use come first, each with **Use**; a copy that it cannot use says why, for example "Older than 2.1.259. Run "claude update" in a terminal, then click Find it again." **Use** writes the path into the executable row and checks it. The Claude desktop app is listed but never started. When Find it finds nothing, it says where the program comes from.
+
 A failed step names the program that ran and what it printed. Some examples:
 
 | The step says | Meaning |
 |---|---|
-| This program is not Claude Code: *path* answered nothing when asked for its version. | The executable is another program, for example the Claude desktop app. Click **Browse** and pick Claude Code's `claude.exe`. |
-| The program at *path* did not answer "claude --version" within 20 s. | If it is Claude Code, run `claude --version` in a terminal to see what it waits for, for example a first-run prompt or an update. If not, click **Browse** and pick Claude Code's `claude.exe`. |
+| This program is not Claude Code: *path* answered nothing when asked for its version. | The executable is another program, for example the Claude desktop app. Click **Find it** or **Browse** and pick Claude Code's `claude.exe`. |
+| The program at *path* did not answer "claude --version" within 20 s. | If it is Claude Code, run `claude --version` in a terminal to see what it waits for, for example a first-run prompt or an update. If not, click **Find it** or **Browse** and pick Claude Code's `claude.exe`. |
 | Claude Code 2.1.200 at *path*. Claude Code 2.1.259 or later is required: run "claude update". | Update Claude Code, then check again. |
 | Not logged in. Run "claude auth login" in a terminal, then click Check again. | Log in from a terminal, then click **Check again**: a login does not start a check by itself. |
-| Could not start Claude Code at *path*. | The program was not found: click **Browse**, or install Claude Code. |
+| Could not start Claude Code at *path*. | The program was not found: click **Find it** or **Browse**, or install Claude Code. |
 | *path* is a command script, which the editor does not run. | Windows only: pick the native `claude.exe` instead of the npm `claude.cmd`. |
 | Conversation only: the assistant answers without the editor's tools. | A warning, not a failure: prompts work, and the notice says what the editor's tools need. |
 

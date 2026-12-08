@@ -1261,6 +1261,7 @@ if(TARGET AiAssistantPanelTests)
 		${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFileItem.cpp
 		${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFileThumbnail.cpp
 		${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFileDropZone.cpp
+		${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptTextArea.cpp
 	)
 	target_include_directories(AiAssistantPanelTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests)
 	ge_stage_test_asset(AiAssistantPanelTests
