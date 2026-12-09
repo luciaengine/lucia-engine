@@ -1895,6 +1895,7 @@ const char* RgAccessName(RG::RGAccess a)
     case RG::RGAccess::Sampled:         return "Sampled";
     case RG::RGAccess::SampledCompute:  return "SampledCompute";
     case RG::RGAccess::SampledVertex:   return "SampledVertex";
+    case RG::RGAccess::SampledMesh:     return "SampledMesh";
     case RG::RGAccess::UniformRead:     return "Uniform";
     case RG::RGAccess::MeshStorageRead: return "MeshStorageRead";
     case RG::RGAccess::StorageRead:     return "StorageRead";
@@ -1908,6 +1909,7 @@ const char* RgAccessName(RG::RGAccess a)
     case RG::RGAccess::ColorAttachment: return "ColorAttachment";
     case RG::RGAccess::DepthWrite:      return "DepthWrite";
     case RG::RGAccess::StorageWrite:    return "StorageWrite";
+    case RG::RGAccess::MeshStorageWrite: return "MeshStorageWrite";
     case RG::RGAccess::CopyDst:         return "CopyDst";
     case RG::RGAccess::AccelerationStructureBuild: return "AccelerationStructureBuild";
     }
