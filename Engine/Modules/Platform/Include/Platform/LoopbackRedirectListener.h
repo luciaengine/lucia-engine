@@ -54,12 +54,9 @@ public:
     /// The port Open bound, or 0 when the listener is not open.
     uint16_t Port() const { return m_Port; }
 
-    /// Blocks until a GET request for `path` (no query, for example "/callback") comes in, and
-    /// returns its query parameters. That request gets `responseHtml` as a 200 page; a request
-    /// for another path (the browser asks for /favicon.ico) gets 404 and the wait continues.
-    /// A request head over 8 KiB gets 431, and a connection that sends no full head in 5 s is
-    /// closed. The wait reads `cancellation` at least every 250 ms. On every return the listener
-    /// is closed, so a second wait gives Failed.
+    /// Blocks until a GET request for `path` (no query, for example "/callback") comes in, sends it `responseHtml` as a 200 page and returns its query parameters.
+    /// A request for another path gets 404 and the wait continues. A head over 8 KiB gets 431. A connection that sends no full head in 5 s is closed.
+    /// The wait reads `cancellation` at least every 250 ms. Every return closes the listener, so a second wait gives Failed.
     LoopbackRedirectResult WaitForRedirect(std::string_view path, std::string_view responseHtml,
                                            std::chrono::steady_clock::time_point deadline,
                                            const std::atomic<bool>& cancellation);
