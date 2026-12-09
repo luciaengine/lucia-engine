@@ -666,7 +666,7 @@ uint64_t SceneViewMeasureOverlay::ComputeEmitKey() const
         return kFnvOffsetBasis;
 
     const SceneViewCameraPose pose = m_Controller->GetCameraPose();
-    mix(&pose.Pos[0], sizeof(float) * 3);
+    mix(&pose.Position, sizeof(pose.Position));
     mix(&pose.YawDeg, sizeof(float));
     mix(&pose.PitchDeg, sizeof(float));
     mix(&pose.Distance, sizeof(float));

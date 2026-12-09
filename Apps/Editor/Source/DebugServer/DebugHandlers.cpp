@@ -1341,7 +1341,7 @@ static json CaptureRecordContext(EditorApplication& app,
         (!captureWindow || captureWindow == app.m_Windows[0].get()))
     {
         const auto camera = app.m_Windows[0]->scene->GetCameraPose();
-        pose = json{{"position", {camera.Pos[0], camera.Pos[1], camera.Pos[2]}},
+        pose = json{{"position", {camera.Position.X, camera.Position.Y, camera.Position.Z}},
                     {"yawDeg", camera.YawDeg},
                     {"pitchDeg", camera.PitchDeg}};
     }
@@ -8520,14 +8520,9 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         // which also makes the view ignore the 3D pose reported here, and a 3D
         // orthographic view, which does not. The projection type alone conflates
         // them, and the difference decides whether the pose above means anything.
-        return json{
-            {"position", {pose.Pos[0], pose.Pos[1], pose.Pos[2]}},
-            {"yawDeg", pose.YawDeg},
-            {"pitchDeg", pose.PitchDeg},
-            {"distance", pose.Distance},
-            {"is2D", pose.Is2D},
-            {"projection", std::move(projection)}
-        }; });
+        json result = Editor::DescribeSceneViewPose(pose);
+        result["projection"] = std::move(projection);
+        return result; });
 
     // 23. set_camera — set the editor scene view camera pose.
     // Accepts any combination of: position [x,y,z], yawDeg, pitchDeg, distance.
@@ -8566,16 +8561,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         auto* scene = app.m_Windows[0]->scene.get();
         auto pose = scene->GetCameraPose();
 
-        if (ctx.params.contains("position"))
-        {
-            auto& p = ctx.params["position"];
-            pose.Pos[0] = p[0].get<float>();
-            pose.Pos[1] = p[1].get<float>();
-            pose.Pos[2] = p[2].get<float>();
-        }
-        if (ctx.params.contains("yawDeg"))   pose.YawDeg   = ctx.params["yawDeg"].get<float>();
-        if (ctx.params.contains("pitchDeg")) pose.PitchDeg = ctx.params["pitchDeg"].get<float>();
-        if (ctx.params.contains("distance")) pose.Distance = ctx.params["distance"].get<float>();
+        Editor::ReadSceneViewPoseParams(ctx.params, pose);
 
         scene->SetCameraPose(pose);
 
@@ -8590,7 +8576,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
 
         json response{
             {"ok", true},
-            {"position", {pose.Pos[0], pose.Pos[1], pose.Pos[2]}},
+            {"position", {pose.Position.X, pose.Position.Y, pose.Position.Z}},
             {"yawDeg", pose.YawDeg},
             {"pitchDeg", pose.PitchDeg},
             {"distance", pose.Distance}
@@ -8618,7 +8604,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
             !error.is_null())
             return error;
 
-        Mathematics::Vector3 target(0.0f, 0.0f, 0.0f);
+        Mathematics::WorldPosition target;
         bool framedBounds = false;
         float autoDistance = 0.0f; // subtree-derived; used when the caller omits distance
 
@@ -8640,19 +8626,20 @@ void RegisterDebugHandlers(EditorDebugServer& server,
             Editor::SubtreeWorldBounds subtree;
             if (Editor::ComputeSubtreeWorldBounds(*world, entity, subtree) && subtree.HasBounds)
             {
-                target = subtree.Center();
-                autoDistance = std::max(subtree.Radius() * 1.8f, 0.5f);
+                const Editor::FramingTarget framing = Editor::ComputeFramingTarget(subtree);
+                target = framing.Target;
+                autoDistance = framing.Distance;
                 framedBounds = true;
             }
             else if (auto* xf = world->GetComponent<Components::Transform>(entity))
             {
-                target = xf->GetPosition() - Mathematics::WorldPosition{};
+                target = xf->GetPosition();
             }
         }
         else if (ctx.params.contains("target"))
         {
             auto& t = ctx.params["target"];
-            target = Mathematics::Vector3(t[0].get<float>(), t[1].get<float>(), t[2].get<float>());
+            target = Mathematics::WorldPosition{t[0].get<double>(), t[1].get<double>(), t[2].get<double>()};
         }
         else
         {
@@ -8677,20 +8664,14 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         if (!Editor::ComputeLookAtPose(target,
                                        Mathematics::Vector3(dirX, dirY, dirZ), distance, pose))
             return Editor::RefuseRequest("Direction vector is zero");
-        const float camX = pose.Pos[0];
-        const float camY = pose.Pos[1];
-        const float camZ = pose.Pos[2];
-        const float yawDeg = pose.YawDeg;
-        const float pitchDeg = pose.PitchDeg;
-
         ApplyMainSceneViewPose(app, pose);
 
         json response{
             {"ok", true},
-            {"position", {camX, camY, camZ}},
-            {"target", {target.x, target.y, target.z}},
-            {"yawDeg", yawDeg},
-            {"pitchDeg", pitchDeg},
+            {"position", {pose.Position.X, pose.Position.Y, pose.Position.Z}},
+            {"target", {target.X, target.Y, target.Z}},
+            {"yawDeg", pose.YawDeg},
+            {"pitchDeg", pose.PitchDeg},
             {"distance", distance},
             {"framedBounds", framedBounds}
         };
@@ -8708,19 +8689,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         auto* scene = app.m_Windows[0]->scene.get();
         auto pose = scene->GetCameraPose();
 
-        if (ctx.params.contains("position") && ctx.params["position"].is_array())
-        {
-            auto& p = ctx.params["position"];
-            if (p.size() >= 3)
-            {
-                pose.Pos[0] = p[0].get<float>();
-                pose.Pos[1] = p[1].get<float>();
-                pose.Pos[2] = p[2].get<float>();
-            }
-        }
-        if (ctx.params.contains("yawDeg"))   pose.YawDeg   = ctx.params["yawDeg"].get<float>();
-        if (ctx.params.contains("pitchDeg")) pose.PitchDeg = ctx.params["pitchDeg"].get<float>();
-        if (ctx.params.contains("distance")) pose.Distance = ctx.params["distance"].get<float>();
+        Editor::ReadSceneViewPoseParams(ctx.params, pose);
 
         float duration = ctx.params.value("durationSec", 0.7f);
         scene->StartCameraTween(pose, duration);
@@ -8728,7 +8697,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         return json{
             {"ok", true},
             {"tweening", true},
-            {"targetPosition", {pose.Pos[0], pose.Pos[1], pose.Pos[2]}},
+            {"targetPosition", {pose.Position.X, pose.Position.Y, pose.Position.Z}},
             {"yawDeg", pose.YawDeg},
             {"pitchDeg", pose.PitchDeg},
             {"distance", pose.Distance},

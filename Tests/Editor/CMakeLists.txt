@@ -47,6 +47,7 @@ set(EDITOR_TEST_SOURCES
 	SelectionOutlineContributorsTests.cpp
 	SceneViewFarPlaneTests.cpp
 	SceneViewCameraRigTests.cpp
+	SceneViewCameraPoseFarFromOriginTests.cpp
 	ScenePickPendingBvhTests.cpp
 	# The extrude controller's hold over a mesh still preparing its picking data,
 	# driven on RenderServices with no device. It stays here for its one case over an
@@ -711,6 +712,7 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Prefabs/ApplyRevert/PrefabOverrideMenu.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Prefabs/PrefabThumbnailHandler.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Picking/PickRootResolver.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewCameraPoseForms.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewFraming.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewProjection.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Markups/ConvertMarkupShapeCommand.cpp

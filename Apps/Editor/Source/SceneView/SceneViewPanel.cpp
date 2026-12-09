@@ -2975,7 +2975,7 @@ void SceneViewPanel::PerformDrop(const UI::Interaction::DropRequest& request)
 
             // Not downloaded or model load failed — create a placeholder billboard entity.
             auto camPose = m_Controller->GetCameraPose();
-            Mathematics::Vector3 camPos{camPose.Pos[0], camPose.Pos[1], camPose.Pos[2]};
+            Mathematics::Vector3 camPos = camPose.Position - Mathematics::WorldPosition{};
             std::filesystem::path thumbPath = PolyhavenService::GetThumbnailPath(item.slug);
             auto placeholderResult = PolyhavenPlaceholderFactory::Create(
                 *world, *rs, m_Context->Assets, item.slug, onlinePayload->type,
@@ -3749,7 +3749,7 @@ void SceneViewPanel::SetDropPreview(const UI::Interaction::DropPreviewState& sta
             ClearDropPreviewModel();
 
             auto camPose = m_Controller->GetCameraPose();
-            Mathematics::Vector3 camPos{camPose.Pos[0], camPose.Pos[1], camPose.Pos[2]};
+            Mathematics::Vector3 camPos = camPose.Position - Mathematics::WorldPosition{};
             std::filesystem::path thumbPath = PolyhavenService::GetThumbnailPath(onlinePl->slug);
             auto previewResult = PolyhavenPlaceholderFactory::Create(
                 *world, *rs, m_Context->Assets, onlinePl->slug, "models",
@@ -3839,7 +3839,7 @@ void SceneViewPanel::SetDropPreview(const UI::Interaction::DropPreviewState& sta
         {
             ClearDropPreviewModel();
             auto camPose = m_Controller->GetCameraPose();
-            Mathematics::Vector3 camPos{camPose.Pos[0], camPose.Pos[1], camPose.Pos[2]};
+            Mathematics::Vector3 camPos = camPose.Position - Mathematics::WorldPosition{};
             std::filesystem::path thumbPath = PolyhavenService::GetThumbnailPath(bookmarkOnlineSlug);
             auto previewResult = PolyhavenPlaceholderFactory::Create(
                 *world, *rs, m_Context->Assets, bookmarkOnlineSlug, "models",

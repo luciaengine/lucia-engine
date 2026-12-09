@@ -22,9 +22,29 @@ namespace GameEngine::Editor
 namespace
 {
 
-Mathematics::Vector3 ToVector3(const CameraRig::Vec3d& value)
+// The origin of the sector of `position`: the frame framing works in.
+Mathematics::WorldPosition SectorOriginOf(const Mathematics::WorldPosition& position)
 {
-    return {static_cast<float>(value.X), static_cast<float>(value.Y), static_cast<float>(value.Z)};
+    Mathematics::Vector3Int sector;
+    Mathematics::Vector3 local;
+    position.ToSector(sector, local);
+    return Mathematics::WorldPosition::FromSector(sector, Mathematics::Vector3{});
+}
+
+// The box of what `entity` draws, as offsets from `anchor`: its LocalBounds.
+bool EntityWorldBounds(ECS::World& world, ECS::EntityHandle entity, const Mathematics::WorldPosition& anchor,
+                       Mathematics::AABB& out)
+{
+    const auto* bounds = world.GetComponent<Components::LocalBounds>(entity);
+    if (!bounds || bounds->Box.RadiusSquared() <= 0.0f)
+        return false;
+
+    const auto* worldXf = world.GetComponent<Components::WorldTransform>(entity);
+    if (!worldXf)
+        return false;
+
+    out = bounds->Box.TransformToAABB(worldXf->ToMatrix4x4(worldXf->GetPosition() - anchor).Data());
+    return true;
 }
 
 void AccumulateWorldBounds(ECS::World& world, ECS::EntityHandle entity, SubtreeWorldBounds& out)
@@ -32,16 +52,9 @@ void AccumulateWorldBounds(ECS::World& world, ECS::EntityHandle entity, SubtreeW
     if (!entity.IsValid() || !world.IsValid(entity))
         return;
 
-    const auto* bounds = world.GetComponent<Components::LocalBounds>(entity);
-    if (!bounds || bounds->Box.RadiusSquared() <= 0.0f)
+    Mathematics::AABB aabb;
+    if (!EntityWorldBounds(world, entity, out.Anchor, aabb))
         return;
-
-    const auto* worldXf = world.GetComponent<Components::WorldTransform>(entity);
-    if (!worldXf)
-        return;
-
-    const Mathematics::AABB aabb = bounds->Box.TransformToAABB(
-        worldXf->ToMatrix4x4(worldXf->GetPosition() - Mathematics::WorldPosition{}).Data());
     if (!out.HasBounds)
     {
         out.Box = aabb;
@@ -68,14 +81,13 @@ bool ComputeSubtreeWorldBounds(ECS::World& world, ECS::EntityHandle root, Subtre
     // Fallback target for the no-bounds case. WorldTransform is the rendered
     // truth; the local Transform position covers entities the hierarchy
     // system has not visited yet.
+    Mathematics::WorldPosition rootPosition{};
     if (const auto* worldXf = world.GetComponent<Components::WorldTransform>(root))
-    {
-        out.FallbackPosition = worldXf->GetPosition() - Mathematics::WorldPosition{};
-    }
+        rootPosition = worldXf->GetPosition();
     else if (const auto* xf = world.GetComponent<Components::Transform>(root))
-    {
-        out.FallbackPosition = xf->GetPosition() - Mathematics::WorldPosition{};
-    }
+        rootPosition = xf->GetPosition();
+    out.Anchor = SectorOriginOf(rootPosition);
+    out.FallbackPosition = out.Anchor + (rootPosition - out.Anchor);
 
     AccumulateWorldBounds(world, root, out);
 
@@ -87,24 +99,53 @@ bool ComputeSubtreeWorldBounds(ECS::World& world, ECS::EntityHandle root, Subtre
     return true;
 }
 
-bool ComputeLookAtPose(const Mathematics::Vector3& target, const Mathematics::Vector3& direction, float distance,
-                       SceneViewCameraPose& out)
+SubtreeWorldBounds ComputeSceneWorldBounds(ECS::World& world)
+{
+    SubtreeWorldBounds out;
+    for (auto* archetype : world.GetAllArchetypes())
+    {
+        if (!archetype)
+            continue;
+        for (const auto& entity : archetype->CollectEntities())
+        {
+            const auto* bounds = world.GetComponent<Components::LocalBounds>(entity);
+            const auto* worldXf = world.GetComponent<Components::WorldTransform>(entity);
+            if (!bounds || bounds->Box.RadiusSquared() <= 0.0f || !worldXf)
+                continue;
+            if (!out.HasBounds)
+                out.Anchor = SectorOriginOf(worldXf->GetPosition());
+            AccumulateWorldBounds(world, entity, out);
+        }
+    }
+    return out;
+}
+
+FramingTarget ComputeFramingTarget(const SubtreeWorldBounds& bounds)
+{
+    constexpr float kRadiusScale = 1.8f;
+    constexpr float kMinimumDistance = 0.5f;
+    constexpr float kNoBoundsDistance = 3.0f;
+    if (!bounds.HasBounds)
+        return {bounds.FallbackPosition, kNoBoundsDistance};
+    return {bounds.Center(), std::max(bounds.Radius() * kRadiusScale, kMinimumDistance)};
+}
+
+bool ComputeLookAtPose(const Mathematics::WorldPosition& target, const Mathematics::Vector3& direction,
+                       float distance, SceneViewCameraPose& out)
 {
     const float length = std::sqrt(Mathematics::Vector3::Dot(direction, direction));
     if (length < 1.0e-6f)
         return false;
     const Mathematics::Vector3 look(direction.x / length, direction.y / length, direction.z / length);
     constexpr float kDegreesPerRadian = 180.0f / Mathematics::Pi;
-    out.Pos[0] = target.x - look.x * distance;
-    out.Pos[1] = target.y - look.y * distance;
-    out.Pos[2] = target.z - look.z * distance;
+    out.Position = target + look * -distance;
     out.YawDeg = std::atan2(look.z, look.x) * kDegreesPerRadian;
     out.PitchDeg = std::asin(look.y) * kDegreesPerRadian;
     out.Distance = distance;
     return true;
 }
 
-SceneViewCameraPose ComputePerspectiveFramingPose(const Mathematics::AABB& bounds,
+SceneViewCameraPose ComputePerspectiveFramingPose(const Mathematics::WorldPosition& anchor, const Mathematics::AABB& bounds,
                                                   const SceneViewCameraPose& currentPose,
                                                   float fieldOfViewDeg, float aspect, float nearClip)
 {
@@ -112,7 +153,10 @@ SceneViewCameraPose ComputePerspectiveFramingPose(const Mathematics::AABB& bound
     const auto box = Mathematics::BoundingBox::FromMinMax(bounds.min, bounds.max);
     const Vector3 center = box.center;
     const Vector3 halfExtents = box.halfExtents;
-    Vector3 look = ToVector3(CameraRig::LookDirection(currentPose.YawDeg, currentPose.PitchDeg));
+    const Mathematics::WorldPosition pivot = anchor + center;
+    // The camera's offset from the box's low corner, so a far camera compares sides in a small frame.
+    const Vector3 fromLowCorner = currentPose.Position - (anchor + bounds.min);
+    Vector3 look = Vector3(CameraRig::LookDirection(currentPose.YawDeg, currentPose.PitchDeg));
 
     // A box whose thin side is under a tenth of its largest is flat: seen level, it fills a strip of
     // the view. A floor counts as flat with everything that stands on it below that share of its size.
@@ -132,21 +176,21 @@ SceneViewCameraPose ComputePerspectiveFramingPose(const Mathematics::AABB& bound
         look = look.NormalizeOrZero() * std::sqrt(1.0f - kMinimumPlaneViewSine * kMinimumPlaneViewSine);
         // Only a camera past the low face views from that side, so a camera standing among the
         // objects on a floor views the floor from above.
-        look[axis] = currentPose.Pos[axis] < bounds.min[axis] ? kMinimumPlaneViewSine : -kMinimumPlaneViewSine;
+        look[axis] = fromLowCorner[axis] < 0.0f ? kMinimumPlaneViewSine : -kMinimumPlaneViewSine;
         break;
     }
 
     SceneViewCameraPose result = currentPose;
     // look is a unit vector here, so the pose is always set.
-    ComputeLookAtPose(center, look, nearClip, result);
+    ComputeLookAtPose(pivot, look, nearClip, result);
     // The fit reads only the size of each corner's offset along right and up, so the sign of the
     // pan basis does not matter.
-    CameraRig::Vec3d rigRight;
-    CameraRig::Vec3d rigUp;
+    Mathematics::Vector3F64 rigRight;
+    Mathematics::Vector3F64 rigUp;
     CameraRig::PanBasis(result.YawDeg, result.PitchDeg, rigRight, rigUp);
-    const Vector3 right = ToVector3(rigRight);
-    const Vector3 up = ToVector3(rigUp);
-    look = ToVector3(CameraRig::LookDirection(result.YawDeg, result.PitchDeg));
+    const Vector3 right = Vector3(rigRight);
+    const Vector3 up = Vector3(rigUp);
+    look = Vector3(CameraRig::LookDirection(result.YawDeg, result.PitchDeg));
 
     constexpr float kFramingPadding = 1.1f;
     const float tanHalfVertical = std::tan(Mathematics::ToRadians(fieldOfViewDeg) * 0.5f);
@@ -161,11 +205,7 @@ SceneViewCameraPose ComputePerspectiveFramingPose(const Mathematics::AABB& bound
                              kFramingPadding * std::abs(Vector3::Dot(offset, up)) / tanHalfVertical - depth});
     }
 
-    const auto position = CameraRig::OrbitCameraPosition({center.x, center.y, center.z},
-                                                         result.YawDeg, result.PitchDeg, distance);
-    result.Pos[0] = static_cast<float>(position.X);
-    result.Pos[1] = static_cast<float>(position.Y);
-    result.Pos[2] = static_cast<float>(position.Z);
+    result.Position = CameraRig::OrbitCameraPosition(pivot, result.YawDeg, result.PitchDeg, distance);
     result.Distance = distance;
     return result;
 }

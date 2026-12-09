@@ -2,8 +2,10 @@
 
 #include "Engine/Rendering/CameraUtils.h"
 #include "Engine/Rendering/Exposure.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Mathematics/Angle.h"
 #include "Mathematics/MatrixOps.h"
+#include "SceneView/SceneViewCameraPose.h"
 
 #include <cmath>
 
@@ -32,6 +34,31 @@ float FullAngleDegFromCotHalf(float cotHalfAngle)
 }
 
 } // namespace
+
+nlohmann::json DescribeSceneViewPose(const SceneViewCameraPose& pose)
+{
+    return {{"position", {pose.Position.X, pose.Position.Y, pose.Position.Z}},
+            {"yawDeg", pose.YawDeg},
+            {"pitchDeg", pose.PitchDeg},
+            {"distance", pose.Distance},
+            {"is2D", pose.Is2D}};
+}
+
+void ReadSceneViewPoseParams(const nlohmann::json& params, SceneViewCameraPose& pose)
+{
+    if (params.contains("position") && params["position"].is_array() && params["position"].size() >= 3)
+    {
+        const nlohmann::json& position = params["position"];
+        pose.Position = Mathematics::WorldPosition{position[0].get<double>(), position[1].get<double>(),
+                                                   position[2].get<double>()};
+    }
+    if (params.contains("yawDeg"))
+        pose.YawDeg = params["yawDeg"].get<float>();
+    if (params.contains("pitchDeg"))
+        pose.PitchDeg = params["pitchDeg"].get<float>();
+    if (params.contains("distance"))
+        pose.Distance = params["distance"].get<float>();
+}
 
 nlohmann::json DescribeCameraProjection(const Mathematics::Matrix4x4& proj,
                                         std::uint32_t viewportWidthPx,
@@ -73,10 +100,17 @@ nlohmann::json DescribeGameViewCamera(const Rendering::CameraData& camera,
                                       std::uint32_t viewportWidthPx,
                                       std::uint32_t viewportHeightPx)
 {
-    const auto world = Mathematics::Inverse(camera.view);
+    // The rotation comes from the relative view and the translation from the exact eye: the full-world view
+    // holds the eye in 32 bits, which far from the origin is centimeters off.
+    const Mathematics::WorldPosition eye = Engine::Renderer::CameraEye(camera);
+    const auto world = Mathematics::Inverse(camera.viewRel);
     auto transform = nlohmann::json::array();
-    for (int index = 0; index < 16; ++index)
+    for (int index = 0; index < 12; ++index)
         transform.push_back(world.Data()[index]);
+    transform.push_back(eye.X);
+    transform.push_back(eye.Y);
+    transform.push_back(eye.Z);
+    transform.push_back(world.Data()[15]);
     const char* modeName = "unknown";
     switch (mode)
     {
@@ -88,7 +122,7 @@ nlohmann::json DescribeGameViewCamera(const Rendering::CameraData& camera,
     nlohmann::json meterName = nullptr;
     if (mode == Components::ExposureMode::Auto)
         meterName = meter == Components::ExposureMeter::Lights ? "lights" : "picture";
-    return {{"position", {camera.cameraPos.x, camera.cameraPos.y, camera.cameraPos.z}},
+    return {{"position", {eye.X, eye.Y, eye.Z}},
             {"worldTransform", std::move(transform)},
             {"projection", DescribeCameraProjection(camera.proj, viewportWidthPx, viewportHeightPx)},
             {"exposure", {{"mode", modeName}, {"meter", std::move(meterName)}, {"metered", nullptr}}}};

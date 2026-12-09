@@ -591,14 +591,14 @@ TEST_F(MarkupSceneViewTest, FrameTargetsTheVolumeBounds)
 
     // Looking down +Z, as a Scene View yaw of 90 degrees does.
     SceneViewCameraPose framed{};
-    ASSERT_TRUE(Editor::ComputeLookAtPose(volume->Center, Vector3(0.0f, 0.0f, 1.0f),
+    ASSERT_TRUE(Editor::ComputeLookAtPose(Mathematics::WorldPosition::FromVector3(volume->Center), Vector3(0.0f, 0.0f, 1.0f),
                                           Editor::MarkupFrameDistance(*volume, Editor::kMarkupDefaultTanHalfFov), framed));
     // sin 30 degrees = 0.5: two bounding radii, with the 15 % margin.
     const float distance = std::sqrt(10.0f * 10.0f + 4.0f * 4.0f + 10.0f * 10.0f) * 2.0f * 1.15f;
     EXPECT_NEAR(framed.Distance, distance, 1e-3f);
-    EXPECT_NEAR(framed.Pos[0], 100.0f, 1e-3f);
-    EXPECT_NEAR(framed.Pos[1], 5.0f, 1e-3f);
-    EXPECT_NEAR(framed.Pos[2], 50.0f - distance, 1e-3f);
+    EXPECT_NEAR(framed.Position.X, 100.0, 1e-3);
+    EXPECT_NEAR(framed.Position.Y, 5.0, 1e-3);
+    EXPECT_NEAR(framed.Position.Z, 50.0 - distance, 1e-3);
     EXPECT_NEAR(framed.YawDeg, 90.0f, 1e-3f);
     EXPECT_NEAR(framed.PitchDeg, 0.0f, 1e-3f);
 }

@@ -4,6 +4,8 @@
 #include <cstring>
 
 #include "SceneView/SceneViewFraming.h"
+#include "SceneView/SceneViewCameraRig.h"
+#include "SceneView/SceneViewCameraPose.h"
 
 #include "Components/Hierarchy.h"
 #include "Components/Rendering/LocalBounds.h"
@@ -85,7 +87,7 @@ TEST_F(SceneViewFramingTests, SingleEntityWithBoundsUsesWorldSpaceBox)
     EXPECT_NEAR(result.Box.max.y, 5.0f, kEpsilon);
     EXPECT_NEAR(result.Box.max.z, 7.0f, kEpsilon);
 
-    const Vector3 center = result.Center();
+    const Vector3 center = result.Center() - GameEngine::Mathematics::WorldPosition{};
     EXPECT_NEAR(center.x, 11.0f, kEpsilon);
     EXPECT_NEAR(center.y, 2.0f, kEpsilon);
     EXPECT_NEAR(center.z, 3.0f, kEpsilon);
@@ -124,7 +126,7 @@ TEST_F(SceneViewFramingTests, SubtreeUnionCoversChildrenWhenRootHasNoBounds)
     EXPECT_NEAR(result.Box.min.z, -1.0f, kEpsilon);
     EXPECT_NEAR(result.Box.max.z, 1.0f, kEpsilon);
 
-    const Vector3 center = result.Center();
+    const Vector3 center = result.Center() - GameEngine::Mathematics::WorldPosition{};
     EXPECT_NEAR(center.x, 5.0f, kEpsilon);
     EXPECT_NEAR(center.y, 0.0f, kEpsilon);
     EXPECT_NEAR(center.z, 0.0f, kEpsilon);
@@ -147,9 +149,9 @@ TEST_F(SceneViewFramingTests, NoBoundsAnywhereFallsBackToRootPosition)
     SubtreeWorldBounds result{};
     ASSERT_TRUE(ComputeSubtreeWorldBounds(*world, root.GetHandle(), result));
     EXPECT_FALSE(result.HasBounds);
-    EXPECT_NEAR(result.FallbackPosition.x, 7.0f, kEpsilon);
-    EXPECT_NEAR(result.FallbackPosition.y, 8.0f, kEpsilon);
-    EXPECT_NEAR(result.FallbackPosition.z, 9.0f, kEpsilon);
+    EXPECT_NEAR(result.FallbackPosition.X, 7.0f, kEpsilon);
+    EXPECT_NEAR(result.FallbackPosition.Y, 8.0f, kEpsilon);
+    EXPECT_NEAR(result.FallbackPosition.Z, 9.0f, kEpsilon);
 
     // An invalid root is the only hard failure.
     SubtreeWorldBounds invalidResult{};
@@ -191,6 +193,60 @@ TEST_F(SceneViewFramingTests, RotatedScaledChildSwapsExtents)
     EXPECT_NEAR(result.Box.max.y, 2.0f, kEpsilon);
     EXPECT_NEAR(result.Box.min.z, -4.0f, kEpsilon);
     EXPECT_NEAR(result.Box.max.z, 4.0f, kEpsilon);
+}
+
+// A 0.1 m box 300 km out on x: framing it from an eye at the origin works in the sector of the box, so the box
+// center and the framed pivot are within 1 mm of the exact center.
+TEST_F(SceneViewFramingTests, AFarBoxFramedFromTheOriginIsCentered)
+{
+    using namespace GameEngine;
+    World* world = GetWorld();
+    const Mathematics::WorldPosition boxCenter{300000.007, 0.0, 0.0};
+    Entity entity = world->Create();
+    WorldTransform xf{};
+    xf.Position = boxCenter;
+    entity.Set(xf);
+    entity.Set(MakeBounds(Vector3(0.0f, 0.0f, 0.0f), Vector3(0.05f, 0.05f, 0.05f)));
+    world->ProcessCommands();
+
+    SubtreeWorldBounds result{};
+    ASSERT_TRUE(ComputeSubtreeWorldBounds(*world, entity.GetHandle(), result));
+    ASSERT_TRUE(result.HasBounds);
+    const Mathematics::WorldPosition center = result.Center();
+    EXPECT_NEAR(center.X, boxCenter.X, 1.0e-3);
+    EXPECT_NEAR(center.Y, boxCenter.Y, 1.0e-3);
+    EXPECT_NEAR(center.Z, boxCenter.Z, 1.0e-3);
+
+    const SceneViewCameraPose fromOrigin{{0.0, 2.0, 0.0}, 0.0f, 0.0f, 6.0f};
+    const SceneViewCameraPose pose =
+        Editor::ComputePerspectiveFramingPose(result.Anchor, result.Box, fromOrigin, 60.0f, 16.0f / 9.0f, 0.1f);
+    const Mathematics::WorldPosition pivot =
+        Editor::CameraRig::OrbitCameraPosition(pose.Position, pose.YawDeg, pose.PitchDeg, -pose.Distance);
+    EXPECT_NEAR(pivot.X, boxCenter.X, 1.0e-3);
+    EXPECT_NEAR(pivot.Y, boxCenter.Y, 1.0e-3);
+    EXPECT_NEAR(pivot.Z, boxCenter.Z, 1.0e-3);
+}
+
+// Frame All's box of a scene whose one bounded entity is 300 km out holds that entity's sector origin, so its
+// center is the entity's exact center.
+TEST_F(SceneViewFramingTests, AFarSceneIsFramedFromTheSectorOfItsFirstBoundedEntity)
+{
+    using namespace GameEngine;
+    World* world = GetWorld();
+    const Mathematics::WorldPosition boxCenter{300000.007, 0.0, 0.0};
+    Entity entity = world->Create();
+    WorldTransform xf{};
+    xf.Position = boxCenter;
+    entity.Set(xf);
+    entity.Set(MakeBounds(Vector3(0.0f, 0.0f, 0.0f), Vector3(0.05f, 0.05f, 0.05f)));
+    world->ProcessCommands();
+
+    const SubtreeWorldBounds scene = Editor::ComputeSceneWorldBounds(*world);
+    ASSERT_TRUE(scene.HasBounds);
+    const Mathematics::WorldPosition center = scene.Center();
+    EXPECT_NEAR(center.X, boxCenter.X, 1.0e-3);
+    EXPECT_NEAR(center.Y, boxCenter.Y, 1.0e-3);
+    EXPECT_NEAR(center.Z, boxCenter.Z, 1.0e-3);
 }
 
 } // namespace

@@ -4157,9 +4157,10 @@ bool EditorApplication::Initialize()
                             if (!sceneController)
                                 return out;
                             const SceneViewCameraPose pose = sceneController->GetCameraPose();
-                            out.PosX = pose.Pos[0];
-                            out.PosY = pose.Pos[1];
-                            out.PosZ = pose.Pos[2];
+                            const Mathematics::Vector3 position = pose.Position - Mathematics::WorldPosition{};
+                            out.PosX = position.x;
+                            out.PosY = position.y;
+                            out.PosZ = position.z;
                             out.YawDeg = pose.YawDeg;
                             out.PitchDeg = pose.PitchDeg;
                             out.Distance = pose.Distance;
@@ -6617,9 +6618,7 @@ void EditorApplication::Update(float64 deltaTime)
                 {
                     const Scene::SceneEditorCamera& camera = *stored->Camera;
                     SceneViewCameraPose pose{};
-                    pose.Pos[0] = camera.PosX;
-                    pose.Pos[1] = camera.PosY;
-                    pose.Pos[2] = camera.PosZ;
+                    pose.Position = Mathematics::WorldPosition{camera.PosX, camera.PosY, camera.PosZ};
                     pose.YawDeg = camera.YawDeg;
                     pose.PitchDeg = camera.PitchDeg;
                     pose.Distance = camera.Distance;
