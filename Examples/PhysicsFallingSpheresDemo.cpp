@@ -118,7 +118,7 @@ static void LogLowestSphere(const char* tag,
 
     if (minE.IsValid() && std::isfinite(minLocalY))
     {
-        Logger::Log::Info("[Demo] {} lowest sphere entity={} localMinY={} physMinY={}", tag, minE.id, minLocalY, minPhysY);
+        Logger::Log::Info("[Demo] {} lowest sphere entity={} localMinY={} physMinY={}", tag, minE.Bits(), minLocalY, minPhysY);
     }
 }
 
@@ -626,7 +626,7 @@ int main()
                 const auto* mg = world.GetComponent<GameEngine::Components::MeshGPUData>(groundEnts.post);
                 const uint32 inst = mg ? mg->instanceIndex : 0xFFFFFFFFu;
                 Logger::Log::Info("[Demo] Post entity={} worldPos=({}, {}, {}) instanceIndex={}",
-                                  groundEnts.post.id,
+                                  groundEnts.post.Bits(),
                                   wx,
                                   wy,
                                   wz,
@@ -634,7 +634,7 @@ int main()
             }
             else
             {
-                Logger::Log::Warning("[Demo] Post entity={} missing WorldTransform", groundEnts.post.id);
+                Logger::Log::Warning("[Demo] Post entity={} missing WorldTransform", groundEnts.post.Bits());
             }
         }
 

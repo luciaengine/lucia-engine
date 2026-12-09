@@ -497,7 +497,7 @@ TEST_F(MarkupRegionSceneViewTest, GetGivesTheGroundRangeOfARegionNoViewDrew)
     context.Bridge = m_Bridge.get();
     context.Undo = &undo;
     context.Notifications = &m_Notifications;
-    const nlohmann::json shape = Editor::GetMarkup(context, {{"entityId", region.id}})["markup"]["shape"];
+    const nlohmann::json shape = Editor::GetMarkup(context, {{"entityId", region.Bits()}})["markup"]["shape"];
     ASSERT_TRUE(shape.contains("groundRange")) << shape.dump();
 
     const auto* display = Display(region);

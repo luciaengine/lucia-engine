@@ -155,7 +155,7 @@ void AddReflectionProbeInspectorTools(const InspectorContext& ctx)
     auto state = std::make_shared<ProbeToolsState>();
     state->Host = host.get();
     state->WorldId = ctx.World->GetWorldId();
-    state->SourceKey = (state->WorldId << 32u) ^ static_cast<uint64_t>(ctx.Entity.id);
+    state->SourceKey = (state->WorldId << 32u) ^ static_cast<uint64_t>(static_cast<uint32>(ctx.Entity.Bits()));
     if (state->SourceKey == 0) state->SourceKey = 1;
     host->State = state;
     if (auto* ibl = FindIbl())
@@ -163,7 +163,7 @@ void AddReflectionProbeInspectorTools(const InspectorContext& ctx)
             if (const auto* desc = ibl->GetLocalProbeDesc(state->WorldId, i); desc && desc->SourceKey == state->SourceKey)
                 for (int a = 0; a < 3; ++a) state->Sample[a] = desc->Position[a];
     std::vector<uint64_t> selected;
-    for (auto entity : ctx.Entities) selected.push_back((state->WorldId << 32u) ^ static_cast<uint64_t>(entity.id));
+    for (auto entity : ctx.Entities) selected.push_back((state->WorldId << 32u) ^ static_cast<uint64_t>(static_cast<uint32>(entity.Bits())));
     if (selected.empty()) selected.push_back(state->SourceKey);
     AddAction(host.get(), "Rebake Selected Probes", [state, selected] {
         if (auto* ibl = FindIbl()) for (auto key : selected) ibl->RequestLocalProbeRebake(state->WorldId, key);

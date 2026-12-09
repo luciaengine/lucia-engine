@@ -173,7 +173,7 @@ std::string EntityLabel(World& world, EntityHandle e)
 {
     if (const auto* name = world.GetComponent<Components::Name>(e))
         return std::string(name->View());
-    return "entity " + std::to_string(e.id);
+    return "entity " + std::to_string(e.Bits());
 }
 
 Vector3 NormalizedOr(const Vector3& v, const Vector3& fallback)

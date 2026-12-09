@@ -346,6 +346,9 @@ add_compile_definitions(GE_DEBUG_INSTRUMENTATION=${GE_DEBUG_INSTRUMENTATION_VALU
 # entities and 2,147,483,647 versions per slot. The managed projects read the same width from
 # Managed/EntityHandleWidth.g.props, written here. Saved scenes and prefabs load in both widths.
 option(GE_ENTITY_HANDLE_64 "Use 64-bit entity handles (two 32-bit words) instead of one 32-bit word" OFF)
+if(GE_ENTITY_HANDLE_64 AND EMSCRIPTEN)
+    message(FATAL_ERROR "GE_ENTITY_HANDLE_64 is not available in a web build: the web library passes entity ids to JavaScript as 32-bit numbers. Configure the web build with -DGE_ENTITY_HANDLE_64=OFF.")
+endif()
 # The committed C# bindings are the 32-bit layout. A 64-bit build compiles the copy its own scan
 # writes under generated/csharp (Engine/CMakeLists.txt) instead.
 if(GE_ENTITY_HANDLE_64)
