@@ -106,7 +106,7 @@ void BoneLODPolicy::Accumulate(ECS::World& world, const AssetManager& assets, co
         state.SeenEpoch = m_Epoch;
         state.Demand = 0.0f;
         state.HasDemand = false;
-        if (runtime->GraphPoseActive || RequiresFullPose(world, runtime->Source.InstanceOwner))
+        if (runtime->ExternalPoseActive || RequiresFullPose(world, runtime->Source.InstanceOwner))
             m_ForceFull.insert(reference.runtimeId);
         const auto ownerSettings = m_Settings.find(runtime->Source.InstanceOwner);
         if (ownerSettings != m_Settings.end() && ownerSettings->second.FullDetailOverride)

@@ -25,8 +25,8 @@ enum class PageSurface : uint8_t
     Unlit,
 };
 
-// The variants a material on a static page mesh is asked for: the base variant, the colour pass
-// with and without IBL, and depth, with and without tangents.
+// The variants a material on a page mesh is asked for: the base variant, the colour pass
+// with and without IBL, and depth, each with and without tangents and skinning.
 inline const VariantRequest kPageMeshVariants[] = {
     {"base", MaterialKeyword::None, VertexAttributeFlags::StandardMesh},
     {"forward-color", kForwardColor, VertexAttributeFlags::StandardMesh},
@@ -35,6 +35,12 @@ inline const VariantRequest kPageMeshVariants[] = {
     {"forward-color-ibl+tangent", kForwardColorIbl, VertexAttributeFlags::StandardMeshWithTangent},
     {"depth", kDepth, VertexAttributeFlags::StandardMesh},
     {"depth+tangent", kDepth, VertexAttributeFlags::StandardMeshWithTangent},
+    {"forward-color+skin", kForwardColor, VertexAttributeFlags::SkinnedMesh},
+    {"forward-color+skin+tangent", kForwardColor, VertexAttributeFlags::SkinnedMeshWithTangent},
+    {"forward-color-ibl+skin", kForwardColorIbl, VertexAttributeFlags::SkinnedMesh},
+    {"forward-color-ibl+skin+tangent", kForwardColorIbl, VertexAttributeFlags::SkinnedMeshWithTangent},
+    {"depth+skin", kDepth, VertexAttributeFlags::SkinnedMesh},
+    {"depth+skin+tangent", kDepth, VertexAttributeFlags::SkinnedMeshWithTangent},
 };
 
 // A transmissive material also casts its tinted shadow: the transmittance cascade draws it with
@@ -50,6 +56,14 @@ inline const VariantRequest kPageTransmissiveMeshVariants[] = {
     {"depth+tangent", kDepth, VertexAttributeFlags::StandardMeshWithTangent},
     {"depth-tint", kDepthTint, VertexAttributeFlags::StandardMesh},
     {"depth-tint+tangent", kDepthTint, VertexAttributeFlags::StandardMeshWithTangent},
+    {"forward-color+skin", kForwardColor, VertexAttributeFlags::SkinnedMesh},
+    {"forward-color+skin+tangent", kForwardColor, VertexAttributeFlags::SkinnedMeshWithTangent},
+    {"forward-color-ibl+skin", kForwardColorIbl, VertexAttributeFlags::SkinnedMesh},
+    {"forward-color-ibl+skin+tangent", kForwardColorIbl, VertexAttributeFlags::SkinnedMeshWithTangent},
+    {"depth+skin", kDepth, VertexAttributeFlags::SkinnedMesh},
+    {"depth+skin+tangent", kDepth, VertexAttributeFlags::SkinnedMeshWithTangent},
+    {"depth-tint+skin", kDepthTint, VertexAttributeFlags::SkinnedMesh},
+    {"depth-tint+skin+tangent", kDepthTint, VertexAttributeFlags::SkinnedMeshWithTangent},
 };
 
 struct PageMaterialShape

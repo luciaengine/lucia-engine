@@ -17,6 +17,8 @@ add_library(WebLibraryAbi OBJECT
     Source/AbiAssets.cpp
     Source/AbiAssets.h
     Source/AbiComponents.cpp
+    Source/AbiDeformation.cpp
+    Source/AbiDeformation.h
     Source/AbiEntities.cpp
     Source/AbiEntities.h
     Source/AbiErrors.cpp
@@ -36,6 +38,8 @@ add_library(WebLibraryAbi OBJECT
     Source/PageReflection.h
     Source/PageRenderResources.cpp
     Source/PageRenderResources.h
+    Source/PageSkins.cpp
+    Source/PageSkins.h
     Source/PageTextures.cpp
     Source/PageTextures.h
     Source/UrlAssetLoads.cpp
@@ -56,6 +60,7 @@ set(GE_WEB_LIBRARY_EXPORTS
     _ge_entity_create _ge_entity_bounds _ge_entity_destroy _ge_entity_parent _ge_entity_children _ge_entity_set_mesh _ge_transforms_set
     _ge_mesh_create _ge_mesh_destroy _ge_material_create _ge_material_update _ge_material_destroy _ge_material_set_texture _ge_texture_create _ge_texture_update _ge_texture_destroy
     _ge_entity_set_renderer
+    _ge_skin_create _ge_skin_destroy _ge_skin_set_pose _ge_entity_set_skin _ge_entity_set_morph_weights
     _ge_component_add _ge_component_remove _ge_component_has
     _ge_field_get _ge_field_set
     _ge_query_begin _ge_query_next_chunk _ge_query_end

@@ -22,11 +22,14 @@ class RenderServices;
 namespace GameEngine::WebLibrary
 {
 
-/// The engine-space vertex data of one page mesh. Every array holds `VertexCount` entries of its
-/// width: Positions and Normals 3, TexCoords 2, Tangents 4 (handedness in w), Colors 4 (linear
-/// RGBA). TexCoords, Tangents and Colors are optional (null). Indices is optional: null draws
-/// the vertices as a triangle list in order. The winding is the engine's (clockwise seen from
-/// the front, after the page's conversion from a right-handed source).
+/// The engine-space vertex data of one page mesh, as ge_mesh_create reads it from module memory.
+/// Every array holds `VertexCount` entries of its width: Positions and Normals 3, TexCoords 2,
+/// Tangents 4 (handedness in w), Colors 4 (linear RGBA), Joints 4 and Weights 4. TexCoords,
+/// Tangents, Colors, Joints and Weights are optional (null); Joints and Weights come together.
+/// MorphPositions holds `MorphCount` targets of `VertexCount` position deltas (3 each), target by
+/// target; MorphNormals, optional, holds their normal deltas in the same layout. Indices is
+/// optional: null draws the vertices as a triangle list in order. The winding is the engine's
+/// (clockwise seen from the front, after the page's conversion from a right-handed source).
 struct PageMeshData
 {
     const float* Positions = nullptr;
@@ -34,10 +37,16 @@ struct PageMeshData
     const float* TexCoords = nullptr;
     const float* Tangents = nullptr;
     const float* Colors = nullptr;
+    const uint16_t* Joints = nullptr;
+    const float* Weights = nullptr;
+    const float* MorphPositions = nullptr;
+    const float* MorphNormals = nullptr;
     const uint32_t* Indices = nullptr;
     uint32_t VertexCount = 0;
     uint32_t IndexCount = 0;
+    uint32_t MorphCount = 0;
 };
+static_assert(sizeof(void*) != 4 || sizeof(PageMeshData) == 52, "PageMeshData is the ABI's 52-byte block");
 
 /// How a page material shades. The values are the ABI's.
 enum class PageShading : uint32_t

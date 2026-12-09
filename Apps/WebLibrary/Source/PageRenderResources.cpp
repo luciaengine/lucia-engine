@@ -4,6 +4,7 @@
 
 #include "Assets/ModelAsset.h"
 #include "Components/Rendering/LightPhotometry.h"
+#include "Components/Rendering/MorphTargetWeights.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
@@ -74,6 +75,32 @@ bool AllFinite(const float* values, size_t count)
     return std::all_of(values, values + count, [](float v) { return std::isfinite(v); });
 }
 
+bool IsZeroDelta(const float* delta)
+{
+    return delta[0] == 0.0f && delta[1] == 0.0f && delta[2] == 0.0f;
+}
+
+/// Morph target `target` of `data`: the vertices whose position or normal delta is not zero.
+MorphTarget BuildMorphTarget(const PageMeshData& data, uint32_t target)
+{
+    MorphTarget morph;
+    const size_t first = static_cast<size_t>(target) * data.VertexCount * 3u;
+    const float* positions = data.MorphPositions + first;
+    const float* normals = data.MorphNormals ? data.MorphNormals + first : nullptr;
+    for (uint32_t vertex = 0; vertex < data.VertexCount; ++vertex)
+    {
+        const float* position = positions + vertex * 3u;
+        const float* normal = normals ? normals + vertex * 3u : nullptr;
+        if (IsZeroDelta(position) && (!normal || IsZeroDelta(normal)))
+            continue;
+        morph.VertexIndices.push_back(vertex);
+        morph.PositionDeltas.insert(morph.PositionDeltas.end(), position, position + 3);
+        if (normal)
+            morph.NormalDeltas.insert(morph.NormalDeltas.end(), normal, normal + 3);
+    }
+    return morph;
+}
+
 Mesh BuildMesh(const PageMeshData& data)
 {
     Mesh mesh;
@@ -99,8 +126,17 @@ Mesh BuildMesh(const PageMeshData& data)
         for (uint32_t i = 0; i < data.VertexCount; ++i)
             mesh.Indices[i] = i;
     }
+    const size_t fourPerVertex = static_cast<size_t>(data.VertexCount) * 4u;
     if (data.Colors)
-        mesh.Color0.assign(data.Colors, data.Colors + static_cast<size_t>(data.VertexCount) * 4u);
+        mesh.Color0.assign(data.Colors, data.Colors + fourPerVertex);
+    if (data.Joints)
+    {
+        mesh.Skinned = true;
+        mesh.Joints0.assign(data.Joints, data.Joints + fourPerVertex);
+        mesh.Weights0.assign(data.Weights, data.Weights + fourPerVertex);
+    }
+    for (uint32_t target = 0; target < data.MorphCount; ++target)
+        mesh.MorphTargets.push_back(BuildMorphTarget(data, target));
     // A normal map reads the tangent frame, so a textured mesh without tangents gets generated ones.
     if (data.TexCoords && !data.Tangents)
         GenerateMeshTangents(mesh);
@@ -126,8 +162,24 @@ std::string RejectMeshData(const PageMeshData& data)
     const uint32_t triangleCorners = data.Indices ? data.IndexCount : data.VertexCount;
     if (triangleCorners == 0 || triangleCorners % 3 != 0)
         return std::format("a triangle list needs a multiple of 3 corners (got {})", triangleCorners);
-    if (!AllFinite(data.Positions, static_cast<size_t>(data.VertexCount) * 3u))
+    const size_t vertexCount = data.VertexCount;
+    if (!AllFinite(data.Positions, vertexCount * 3u))
         return "a position is not finite";
+    if ((data.Joints == nullptr) != (data.Weights == nullptr))
+        return "joints and weights come together: pass both or neither";
+    if (data.Weights && !AllFinite(data.Weights, vertexCount * 4u))
+        return "a skin weight is not finite";
+    if (data.MorphCount > Components::MorphTargetWeights::kMaxWeights)
+        return std::format("{} morph targets is more than the {} a mesh can have", data.MorphCount,
+                           Components::MorphTargetWeights::kMaxWeights);
+    if (data.MorphCount > 0 && !data.MorphPositions)
+        return "morph targets need their position deltas";
+    if (data.MorphCount == 0 && (data.MorphPositions || data.MorphNormals))
+        return "morph deltas need a morph target count";
+    const size_t morphValues = vertexCount * 3u * data.MorphCount;
+    if ((data.MorphPositions && !AllFinite(data.MorphPositions, morphValues)) ||
+        (data.MorphNormals && !AllFinite(data.MorphNormals, morphValues)))
+        return "a morph delta is not finite";
     if (data.Indices)
     {
         const uint32_t* end = data.Indices + data.IndexCount;

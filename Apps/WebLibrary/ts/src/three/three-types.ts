@@ -30,6 +30,10 @@ export interface ThreeBufferGeometry {
     attributes: Record<string, ThreeBufferAttribute | undefined>;
     groups: ThreeGroup[];
     drawRange: { start: number; count: number };
+    /** Morph targets by attribute name (position, normal), one attribute per target. */
+    morphAttributes: Record<string, ThreeBufferAttribute[] | undefined>;
+    /** True when a morph target holds offsets from the base; false when it holds the target values. */
+    morphTargetsRelative: boolean;
     clone(): ThreeBufferGeometry;
     computeVertexNormals(): void;
     addEventListener(type: 'dispose', listener: () => void): void;
@@ -164,6 +168,7 @@ export interface ThreeObject3D {
     readonly isOrthographicCamera?: boolean;
     readonly isInstancedMesh?: boolean;
     readonly isBatchedMesh?: boolean;
+    readonly isSkinnedMesh?: boolean;
     readonly isDirectionalLight?: boolean;
     readonly isPointLight?: boolean;
     readonly isSpotLight?: boolean;
@@ -171,6 +176,8 @@ export interface ThreeObject3D {
     readonly isHemisphereLight?: boolean;
     geometry?: ThreeBufferGeometry;
     material?: ThreeMaterial | ThreeMaterial[];
+    /** A mesh's morph target weights, one per morph target of its geometry. */
+    morphTargetInfluences?: number[];
 }
 
 export interface ThreeLight extends ThreeObject3D {
@@ -221,6 +228,22 @@ export interface ThreeBatchedMesh extends ThreeObject3D {
     getMatrixAt(instanceId: number, target: ThreeArrayTarget): unknown;
     getColorAt(instanceId: number, target: ThreeArrayTarget): unknown;
     getGeometryRangeAt(geometryId: number, target?: object): ThreeGeometryRange | null;
+}
+
+export interface ThreeSkeleton {
+    bones: ThreeObject3D[];
+    /** 16 floats per bone, column-major: the bone's world matrix times its inverse bind matrix. */
+    boneMatrices: Float32Array | null;
+    /** Computes boneMatrices from the bones' world matrices. */
+    update(): void;
+}
+
+export interface ThreeSkinnedMesh extends ThreeObject3D {
+    readonly isSkinnedMesh: true;
+    skeleton: ThreeSkeleton | undefined;
+    /** The mesh's matrix when it was bound to the skeleton, and its inverse. */
+    bindMatrix: ThreeMatrix4;
+    bindMatrixInverse: ThreeMatrix4;
 }
 
 export interface ThreeScene extends ThreeObject3D {

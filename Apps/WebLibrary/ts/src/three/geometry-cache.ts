@@ -3,8 +3,10 @@
 // material array draws one mesh per group, clipped to the draw range. A BackSide material draws
 // the back faces: a copy with the other winding and the normal, tangent and bitangent turned over,
 // as three.js turns them for a back face. A BatchedMesh draws each of its geometries as a mesh of
-// that geometry's vertex and index range. A geometry uploads again when an attribute's or the
-// index's version changes, and its meshes go when three.js disposes it.
+// that geometry's vertex and index range. Skin indices and weights upload as the mesh's joints and
+// weights, and morph targets as position and normal offsets (an absolute target minus the base).
+// A geometry uploads again when an attribute's or the index's version changes, and its meshes go
+// when three.js disposes it.
 
 import type { Bridge } from '../bridge.js';
 import { mirrorTangents, mirrorTriangles, mirrorVectors } from './convert.js';
@@ -56,6 +58,40 @@ function reverseWinding(corners: Uint32Array): Uint32Array {
     return corners;
 }
 
+/** The morph targets a mesh can have (MorphTargetWeights::kMaxWeights). */
+export const kMaxMorphTargets = 64;
+/** The size of the mesh block ge_mesh_create reads (PageMeshData): ten pointers and three counts. */
+const kMeshBlockBytes = 52;
+
+/** The engine-space arrays of one mesh upload; null for an array the mesh does not have. */
+interface MeshArrays {
+    positions: Float32Array;
+    normals: Float32Array;
+    uvs: Float32Array | null;
+    tangents: Float32Array | null;
+    colors: Float32Array | null;
+    joints: Uint16Array | null;
+    weights: Float32Array | null;
+    morphPositions: Float32Array | null;
+    morphNormals: Float32Array | null;
+    vertexCount: number;
+    morphCount: number;
+}
+
+/** The attributes an upload reads, in a fixed order, to tell a replaced attribute apart. */
+function uploadAttributes(geometry: ThreeBufferGeometry): Array<ThreeBufferAttribute | null | undefined> {
+    const a = geometry.attributes;
+    const morph = geometry.morphAttributes;
+    return [a.position, a.normal, a.uv, a.tangent, a.color, a.skinIndex, a.skinWeight, geometry.index,
+        ...(morph.position ?? []), ...(morph.normal ?? [])];
+}
+
+/** A morph target's engine-space offsets into `out`: mirrored, less the mirrored `base` for an absolute target. */
+function writeMorphOffsets(out: Float32Array, values: ArrayLike<number>, base: Float32Array, relative: boolean): void {
+    mirrorVectors(values, out);
+    if (!relative) for (let i = 0; i < out.length; ++i) out[i] -= base[i];
+}
+
 function attributeVersion(attribute: ThreeBufferAttribute | null | undefined): number {
     if (!attribute) return -1;
     return attribute.isInterleavedBufferAttribute ? attribute.data!.version : attribute.version ?? 0;
@@ -63,10 +99,9 @@ function attributeVersion(attribute: ThreeBufferAttribute | null | undefined): n
 
 /** What a geometry's upload depends on. */
 function signatureOf(geometry: ThreeBufferGeometry): string {
-    const a = geometry.attributes;
     const groups = geometry.groups.map((g) => `${g.start}:${g.count}:${g.materialIndex ?? 0}`).join(',');
-    return [a.position, a.normal, a.uv, a.tangent, a.color].map(attributeVersion).join('/') +
-        `|${attributeVersion(geometry.index)}|${groups}|${geometry.drawRange.start}:${geometry.drawRange.count}`;
+    return uploadAttributes(geometry).map(attributeVersion).join('/') +
+        `|${geometry.morphTargetsRelative}|${groups}|${geometry.drawRange.start}:${geometry.drawRange.count}`;
 }
 
 /** The `count` vertices from `start` of `width` floats each. */
@@ -92,6 +127,7 @@ export class GeometryCache {
     private readonly m_Bridge: Bridge;
     private readonly m_Entries = new Map<ThreeBufferGeometry, Entry>();
     private readonly m_ReportedNoPosition = new WeakSet<ThreeBufferGeometry>();
+    private readonly m_ReportedMorphCount = new WeakSet<ThreeBufferGeometry>();
 
     constructor(bridge: Bridge) {
         this.m_Bridge = bridge;
@@ -120,8 +156,7 @@ export class GeometryCache {
     private cached(geometry: ThreeBufferGeometry, slot: string, upload: () => GeometryPart[]): GeometryPart[] {
         const signature = signatureOf(geometry);
         const existing = this.m_Entries.get(geometry);
-        const a = geometry.attributes;
-        const attributes = [a.position, a.normal, a.uv, a.tangent, a.color, geometry.index];
+        const attributes = uploadAttributes(geometry);
         const unchanged = existing && existing.signature === signature &&
             attributes.every((attribute, index) => attribute === existing.attributes[index]);
         const known = unchanged ? existing.layouts.get(slot) : undefined;
@@ -194,12 +229,25 @@ export class GeometryCache {
         const a = source.attributes;
         const { vertexStart, vertexCount } = window;
         const read = (attribute: ThreeBufferAttribute, width: number) => windowOf(floatsOf(attribute, width), width, vertexStart, vertexCount);
-        const positions = mirrorVectors(read(a.position!, 3), new Float32Array(vertexCount * 3));
-        const normals = mirrorVectors(read(a.normal!, 3), new Float32Array(vertexCount * 3));
-        const uvs = a.uv ? Float32Array.from(read(a.uv, 2)) : null;
-        const tangents = a.tangent ? mirrorTangents(read(a.tangent, 4), new Float32Array(vertexCount * 4)) : null;
-        const colors = a.color ? Float32Array.from(read(a.color, 4)) : null;
-        if (faces === GeometryFaces.Back) turnOver(normals, tangents);
+        const skinned = a.skinIndex && a.skinWeight;
+        const arrays: MeshArrays = {
+            positions: mirrorVectors(read(a.position!, 3), new Float32Array(vertexCount * 3)),
+            normals: mirrorVectors(read(a.normal!, 3), new Float32Array(vertexCount * 3)),
+            uvs: a.uv ? Float32Array.from(read(a.uv, 2)) : null,
+            tangents: a.tangent ? mirrorTangents(read(a.tangent, 4), new Float32Array(vertexCount * 4)) : null,
+            colors: a.color ? Float32Array.from(read(a.color, 4)) : null,
+            joints: skinned ? Uint16Array.from(read(a.skinIndex!, 4)) : null,
+            weights: skinned ? Float32Array.from(read(a.skinWeight!, 4)) : null,
+            morphPositions: null,
+            morphNormals: null,
+            vertexCount,
+            morphCount: 0,
+        };
+        this.readMorphTargets(source, arrays, read);
+        if (faces === GeometryFaces.Back) {
+            turnOver(arrays.normals, arrays.tangents);
+            if (arrays.morphNormals) turnOver(arrays.morphNormals, null);
+        }
 
         const index = geometry.index ? geometry.index.array : null;
         const parts: GeometryPart[] = [];
@@ -208,26 +256,60 @@ export class GeometryCache {
             for (let i = 0; i < mirrored.length; ++i) mirrored[i] -= vertexStart;
             const corners = faces === GeometryFaces.Back ? reverseWinding(mirrored) : mirrored;
             if (corners.length === 0) continue;
-            const mesh = this.createMesh(positions, normals, uvs, tangents, colors, vertexCount, corners);
+            const mesh = this.createMesh(arrays, corners);
             parts.push({ mesh, materialIndex: span.materialIndex ?? 0 });
         }
         return parts;
     }
 
-    private createMesh(positions: Float32Array, normals: Float32Array, uvs: Float32Array | null, tangents: Float32Array | null,
-        colors: Float32Array | null, vertexCount: number, indices: Uint32Array): number {
+    /**
+     * The geometry's morph targets as engine-space offsets in `arrays`, target by target. An
+     * absolute target becomes its offset from the base. Only the first kMaxMorphTargets upload.
+     */
+    private readMorphTargets(geometry: ThreeBufferGeometry, arrays: MeshArrays,
+        read: (attribute: ThreeBufferAttribute, width: number) => ArrayLike<number>): void {
+        const targets = geometry.morphAttributes.position ?? [];
+        if (targets.length === 0) return;
+        if (targets.length > kMaxMorphTargets && !this.m_ReportedMorphCount.has(geometry)) {
+            this.m_ReportedMorphCount.add(geometry);
+            console.warn(`LuciaRenderer: geometry ${geometry.id} has ${targets.length} morph targets; ` +
+                `the first ${kMaxMorphTargets} draw.`);
+        }
+        const count = Math.min(targets.length, kMaxMorphTargets);
+        const normalTargets = geometry.morphAttributes.normal ?? [];
+        const withNormals = normalTargets.length >= count;
+        const stride = arrays.vertexCount * 3;
+        arrays.morphCount = count;
+        arrays.morphPositions = new Float32Array(count * stride);
+        arrays.morphNormals = withNormals ? new Float32Array(count * stride) : null;
+        const relative = geometry.morphTargetsRelative;
+        for (let target = 0; target < count; ++target) {
+            const at = target * stride;
+            writeMorphOffsets(arrays.morphPositions.subarray(at, at + stride), read(targets[target], 3), arrays.positions, relative);
+            if (arrays.morphNormals) {
+                writeMorphOffsets(arrays.morphNormals.subarray(at, at + stride), read(normalTargets[target], 3), arrays.normals, relative);
+            }
+        }
+    }
+
+    private createMesh(arrays: MeshArrays, indices: Uint32Array): number {
         const abi = this.m_Bridge.abi;
-        const arrays = [positions, normals, uvs, tangents, colors, indices];
-        const pointers = arrays.map((array) => (array ? abi._malloc(array.byteLength) : 0));
+        const buffers = [arrays.positions, arrays.normals, arrays.uvs, arrays.tangents, arrays.colors, arrays.joints,
+            arrays.weights, arrays.morphPositions, arrays.morphNormals, indices];
+        const pointers = buffers.map((array) => (array ? abi._malloc(array.byteLength) : 0));
+        const block = abi._malloc(kMeshBlockBytes);
         try {
             // Every malloc can grow the heap: copy once all are made.
-            arrays.forEach((array, i) => { if (array) abi.HEAPU8.set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), pointers[i]); });
-            const mesh = abi.ge_mesh_create(pointers[0], pointers[1], pointers[2], pointers[3], pointers[4], vertexCount,
-                pointers[5], indices.length);
+            buffers.forEach((array, i) => { if (array) abi.HEAPU8.set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), pointers[i]); });
+            const fields = new Uint32Array(abi.HEAPU8.buffer, block, kMeshBlockBytes / 4);
+            fields.set(pointers);
+            fields.set([arrays.vertexCount, indices.length, arrays.morphCount], pointers.length);
+            const mesh = abi.ge_mesh_create(block);
             if (mesh === 0) throw this.m_Bridge.failure('LuciaRenderer.render');
             return mesh;
         } finally {
             for (const pointer of pointers) if (pointer !== 0) abi._free(pointer);
+            abi._free(block);
         }
     }
 }

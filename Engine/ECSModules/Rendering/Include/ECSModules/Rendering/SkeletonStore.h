@@ -62,8 +62,9 @@ struct SkeletonRuntimeState {
     // SkeletonStore::RollPaletteOffsets at the top of the next frame.
     bool AtlasPaletteWrittenThisFrame = false;
 
-    // The graph owns this pose even when AnimatorRef has no clip.
-    bool GraphPoseActive = false;
+    // A writer other than the clip animator owns this pose, even when AnimatorRef has no clip: the
+    // animation graph, or a web page that writes CompactSkinMatrices itself.
+    bool ExternalPoseActive = false;
 
     // The one way to publish a palette offset. Stamping and assignment are
     // fused so a new producer cannot silently opt out of motion vectors.
