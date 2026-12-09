@@ -56,11 +56,11 @@
 Use **Ctrl + Z** on Windows or Linux, or **Cmd + Z** on macOS, to undo. Use
 **Ctrl + Shift + Z** or **Cmd + Shift + Z** to redo.
 
-Value edits preview immediately. Repeated adjustments to the same position, rotation, scale,
-color, or numeric property stay in one pending action. Releasing a drag ends the gesture.
-Starting a different edit or changing the selection records the pending action. Saving also
-records it. Undo restores the value from before the pending action, and Redo restores its final value.
-A canceled action or a value returned to its original state adds no history entry.
+Value edits preview immediately. Each drag and each typed field value is one step, also when the
+next drag changes the same property of the same object. Releasing a drag ends the gesture, and its
+step stays pending. Starting another edit, changing the selection or saving records the pending step.
+Undo restores the value from before that step, and Redo restores its final value. A canceled drag,
+or a drag that ends at its starting value, adds no history entry.
 
 The **Undo History** panel shows the recorded actions and the pending action. Select a recorded
 action to restore its resulting state. Editing after Undo creates another branch and keeps the

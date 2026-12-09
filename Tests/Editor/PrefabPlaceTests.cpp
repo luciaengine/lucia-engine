@@ -2676,9 +2676,9 @@ TEST_F(PrefabPlaceTests, AnInteractiveEditThatChangesNoValueGivesNoRecordAndKeep
     EXPECT_FALSE(IsIntensityOverridden(world, lid)) << "the commit that changed nothing gave no record";
 }
 
-// Edits of one field join one pending action. An edit that sets the field back to the value the action started from
-// leaves no change, so it gives no record and no undo step.
-TEST_F(PrefabPlaceTests, EditsOfOneFieldInOneActionThatEndAtItsStartGiveNoRecordAndNoStep)
+// A drag that sets the field back to the value it started from leaves no change, so it gives no record and no undo
+// step.
+TEST_F(PrefabPlaceTests, AnEditOfOneFieldThatEndsAtItsStartGivesNoRecordAndNoStep)
 {
     Editor::UndoRedoService undo;
     Editor::RegisterPrefabEditor(Notifications(), &undo, nullptr, {}, {});
@@ -2688,15 +2688,13 @@ TEST_F(PrefabPlaceTests, EditsOfOneFieldInOneActionThatEndAtItsStartGiveNoRecord
     ASSERT_TRUE(root.IsValid());
     const ECS::EntityHandle lid = FindChild(world, root);
     const ECS::ComponentTypeId probeType = ECS::GetComponentTypeId<Components::ReflectionProbe>();
+    auto edit = undo.BeginInteractiveEdit(
+        "Set Intensity",
+        Editor::MultiEntityUndo::MakeComponentSnapshotTarget(&world, {lid}, probeType, &Notifications(), "Intensity"));
     for (const float intensity : {2.0f, 1.0f})
-    {
-        auto edit = undo.BeginInteractiveEdit(
-            "Set Intensity",
-            Editor::MultiEntityUndo::MakeComponentSnapshotTarget(&world, {lid}, probeType, &Notifications(), "Intensity"));
-        world.GetComponentForWrite<Components::ReflectionProbe>(lid)->Intensity = intensity;
-        edit.Commit();
-        ASSERT_EQ(IsIntensityOverridden(world, lid), intensity == 2.0f);
-    }
+        edit.Preview([&world, lid, intensity]
+                     { world.GetComponentForWrite<Components::ReflectionProbe>(lid)->Intensity = intensity; });
+    edit.Commit();
     ASSERT_TRUE(undo.CommitPendingEdit());
 
     EXPECT_FALSE(IsIntensityOverridden(world, lid)) << "the action changed nothing, so it gave no record";

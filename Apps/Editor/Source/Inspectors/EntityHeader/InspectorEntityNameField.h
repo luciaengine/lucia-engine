@@ -2,7 +2,7 @@
 
 #include "ECS/Entity.h"
 #include "UI/Controls/TextField.h"
-#include "UndoRedo/History/HistorySnapshotTarget.h"
+#include "UndoRedo/UndoRedoService.h"
 
 #include <functional>
 #include <string>
@@ -11,16 +11,13 @@ namespace GameEngine
 {
 struct InspectorContext;
 
-namespace Editor
-{
-class UndoRedoService;
-}
-
-/// Edits the primary entity's name and preserves its component presence in history.
+/// Edits the primary entity's name. One typing session, from the first change to Enter or blur, is one
+/// undo step; the step also adds or removes the Name component.
 class InspectorEntityNameField final : public TextField
 {
 public:
     InspectorEntityNameField(const InspectorContext& context, std::function<void()> componentSetChanged);
+    ~InspectorEntityNameField() override;
 
 private:
     void PreviewName(const std::string& text);
@@ -31,6 +28,7 @@ private:
     ECS::EntityHandle m_Entity;
     Editor::UndoRedoService* m_Undo;
     Editor::HistorySnapshotTarget m_Target;
+    Editor::UndoRedoService::InteractiveEdit m_Edit;
     Editor::HistorySnapshotTarget::Snapshot m_InitialName;
     std::string m_InitialText;
     std::string m_SelectionSuffix;
