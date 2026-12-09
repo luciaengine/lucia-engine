@@ -32,7 +32,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 
     // Albedo: texture * UBO tint
     vec4 albedo = mix(texture(albedoMap, uvAlbedoA), texture(albedoMap, uvAlbedoB), blendAlbedo);
-    o.baseColor = albedo.rgb * Mat.uBaseColor.rgb * sIn.vertexColor.rgb;
+    // custom0.rgb is the InstanceColor of a MeshRenderer instance: white unless one is set.
+    o.baseColor = albedo.rgb * Mat.uBaseColor.rgb * sIn.vertexColor.rgb * sIn.custom0.rgb;
     o.opacity = albedo.a * Mat.uBaseColor.a * sIn.vertexColor.a;
 
     // Separate roughness/metallic maps. Defaults are white roughness and

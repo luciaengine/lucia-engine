@@ -5,6 +5,7 @@
 #include "Logger/Logger.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Materials/MaterialBuildService.h"
+#include "Rendering/Materials/Shader/ShaderCompileService.h"
 #include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
 #include "Rendering/Materials/MaterialShaderIncludeRoots.h"
@@ -67,6 +68,12 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
             return it->second;
         if (!contextReady)
             return nullptr; // transient — do NOT cache or register in-flight
+        if (const uint64_t* awaiting = m_AwaitingCookedProgram.Find(programKey))
+        {
+            if (*awaiting == Rendering::ShaderCompileService::CookedProgramFetchGeneration())
+                return nullptr; // still downloading: nothing new to probe
+            m_AwaitingCookedProgram.Erase(programKey);
+        }
         // Snapshot the invalidation epoch alongside the election: publish()
         // compares it to decide whether this compile's result is still current.
         epochAtStart = m_InvalidationEpoch;
@@ -95,16 +102,21 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
     // lock: path parsing and case folding must not run inside m_Mutex, which
     // covers only the cache check and insert.
     std::vector<std::string> closureFilenames;
+    bool cacheResult = true;
+    // Read before the build, so a fetch that settles during it moves the generation past this one.
+    const uint64_t fetchGeneration = Rendering::ShaderCompileService::CookedProgramFetchGeneration();
     auto publish = [&]() {
         {
             std::lock_guard lock(m_Mutex);
+            if (!cacheResult)
+                m_AwaitingCookedProgram.InsertOrAssign(programKey, fetchGeneration);
             // Resurrection guard: an invalidation landed while this compile ran,
             // so the SPIR-V just produced may predate the edit that swept the
             // cache. Skip the insert — the next request misses and recompiles
             // against the edited source. Waiters are still released with this
             // result (the same pre-edit variant they were already blocked on),
             // and their own next lookup misses too, so nobody is wedged.
-            if (m_InvalidationEpoch == epochAtStart)
+            if (cacheResult && m_InvalidationEpoch == epochAtStart)
                 m_Cache[programKey] = result;
             m_InFlight.erase(programKey);
             // Record what this build READ so InvalidateEntriesForShaderFile can
@@ -210,6 +222,13 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
     // records it either way. Empty when composition itself failed.
     closureFilenames = ToLowercaseFilenames(buildResult.includeClosurePaths);
 
+    if (buildResult.pending)
+    {
+        // The cooked program is still downloading: release the waiters without caching the null,
+        // so the next request probes the cache again.
+        cacheResult = false;
+        return publish();
+    }
     if (!buildResult.success || !buildResult.package)
     {
         reportFailure(buildResult.errors);
@@ -252,10 +271,17 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
     return publish();
 }
 
+bool ShaderCompilationCache::IsAwaitingCookedProgram(const ShaderCacheKey& key, Rendering::ShaderSourceKind kind) const
+{
+    std::lock_guard lock(m_Mutex);
+    return m_AwaitingCookedProgram.Contains(ProgramKey{key, kind});
+}
+
 void ShaderCompilationCache::Clear()
 {
     std::lock_guard lock(m_Mutex);
     m_Cache.clear();
+    m_AwaitingCookedProgram.Clear();
     // Drop in-flight election so a post-clear request for a still-compiling key
     // starts a fresh compile rather than waiting on the pre-clear one. The old
     // compiler still releases its (now-orphaned) waiters with the pre-clear

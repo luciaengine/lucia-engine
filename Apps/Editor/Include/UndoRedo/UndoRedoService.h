@@ -444,17 +444,13 @@ public:
         std::shared_ptr<PendingEdit> m_Edit;
     };
 
+    /// Opens a drag or a scrub on `target`. It records the pending action before it starts a new one, so
+    /// each gesture is its own revision.
     InteractiveEdit BeginInteractiveEdit(std::string name, SnapshotTarget target)
     {
         if (m_Replaying)
             return {};
         FireBeforeMutation();
-        if (m_Pending && !m_Pending->GestureOpen && !target.Identity.empty() &&
-            target.Identity == m_Pending->Target.Identity && name == m_Pending->Name)
-        {
-            m_Pending->GestureOpen = true;
-            return InteractiveEdit(this, m_Pending);
-        }
         if (!CommitPendingEdit())
             return {};
         SnapshotTarget::Snapshot before;

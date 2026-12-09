@@ -7,6 +7,7 @@
 #include "Assets/HlodMemberGather.h"
 #include "Assets/ModelAsset.h"
 
+#include "Components/Rendering/InstanceColor.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/MorphTargetWeights.h"
@@ -234,4 +235,31 @@ TEST(HlodMemberGather, StableIdAndKeysAreDeterministic) {
     EXPECT_EQ(a.Members[0].StableId, b.Members[0].StableId);
     EXPECT_EQ(a.Members[0].MeshContentHash, b.Members[0].MeshContentHash);
     EXPECT_EQ(a.Members[0].MeshHandleKey, b.Members[0].MeshHandleKey);
+}
+
+// A proxy draws every member with one GPUInstance, so a member with its own color stays itself.
+TEST(HlodMemberGather, ExcludesInstanceColorCarriers) {
+    ECS::World world(nullptr);
+    ModelBank bank;
+    const GUID modelGuid = GUID::Derive(GUID::Null(), "model/C");
+    const GUID materialGuid = GUID::Derive(GUID::Null(), "material/C");
+    bank.Add(modelGuid, {MakeTriangle()});
+
+    ECS::Entity plain = world.Create();
+    ECS::Entity tinted = world.Create();
+    for (ECS::Entity e : {plain, tinted}) {
+        e.Set(WorldAt(0, 0, 0));
+        MeshRenderer mr{};
+        mr.materialAssetGuid.Set(materialGuid);
+        mr.modelAssetGuid.Set(modelGuid);
+        e.Set(mr);
+    }
+    tinted.Set(InstanceColor{ColorLinear(1.0f, 0.0f, 0.0f)});
+    world.ProcessCommands();
+
+    GatheredMembers gathered = GatherHlodMembers(world, bank.Resolver());
+
+    ASSERT_EQ(gathered.Members.size(), 1u);
+    EXPECT_EQ(gathered.Entities[0].id, plain.GetHandle().id);
+    EXPECT_EQ(gathered.SkippedInstanceColor, 1u);
 }

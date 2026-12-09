@@ -228,7 +228,6 @@ class PhysicsColliderInspectorSection final : public UIElement
         UndoRedoService::SnapshotTarget t{};
         auto targets = std::make_shared<Editor::HistoryComponentTargets>([world] { return world; }, allEntities,
             ECS::GetComponentTypeId<Components::PhysicsCollider>(), notifications);
-        t.Identity = targets->GetIdentity();
         t.Validate = [targets] { return targets->IsValid(); };
         t.debugLabel = "PhysicsCollider";
         t.Capture = [world, targets, allEntities](UndoRedoService::SnapshotTarget::Snapshot& out) -> bool

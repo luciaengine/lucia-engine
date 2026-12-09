@@ -35,11 +35,7 @@ public:
         m_Entities.erase(std::unique(m_Entities.begin(), m_Entities.end()), m_Entities.end());
         std::erase_if(m_Entities, [world, typeId](auto entity) { return !world->HasComponent(entity, typeId); });
         m_WorldId = world->GetWorldId();
-        m_Identity = {m_WorldId, typeId};
-        for (const auto entity : m_Entities)
-            m_Identity.push_back(entity.Bits());
     }
-    const std::vector<std::uint64_t>& GetIdentity() const { return m_Identity; }
     std::string Describe(const Snapshot& before, const Snapshot& after) const;
     bool IsValid() const
     {
@@ -132,6 +128,5 @@ private:
     std::vector<ECS::EntityHandle> m_Entities;
     ECS::ComponentTypeId m_TypeId;
     EditorChangeNotifications* m_Notifications;
-    std::vector<std::uint64_t> m_Identity;
 };
 } // namespace GameEngine::Editor

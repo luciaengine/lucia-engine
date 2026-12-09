@@ -50,6 +50,7 @@
 #include "Rendering/Geometry/VertexLayoutBuilder.h"
 #include "Rendering/Materials/MaterialBlend/MaterialBlendDerive.h"
 #include "Rendering/Materials/MaterialBuildService.h"
+#include "Rendering/Materials/Shader/ShaderCompileService.h"
 #include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/Materials/MaterialHelper.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
@@ -459,6 +460,7 @@ void MaterialSystem::ShutdownPhaseB()
         m_PendingPipelinePublishes.clear();
     }
     m_BaseCompileInFlight.clear();
+    m_BaseCompilesAwaitingFetch.clear();
 }
 
 void MaterialSystem::BeginFrame()
@@ -2301,12 +2303,17 @@ void MaterialSystem::CompileMaterialPipeline(Material& mat, const MaterialDocume
 
     using Clock = std::chrono::high_resolution_clock;
     const auto tShader = Clock::now();
+    const uint64_t fetchGeneration = Rendering::ShaderCompileService::CookedProgramFetchGeneration();
+    const Rendering::ShaderSourceKind sourceKind = m_Device->PreferredShaderSource();
     auto variant = m_ShaderCompilationCache.GetOrCompile(cacheKey, spec, m_MaterialBuildContext,
-                                                         mat.GetName(), mat.GetMaterialAssetPath(),
-                                                         m_Device->PreferredShaderSource());
+                                                         mat.GetName(), mat.GetMaterialAssetPath(), sourceKind);
     const double shaderMs = std::chrono::duration<double, std::milli>(Clock::now() - tShader).count();
     if (!variant)
+    {
+        if (m_ShaderCompilationCache.IsAwaitingCookedProgram(cacheKey, sourceKind))
+            RecordBaseCompileAwaitingFetch(mat.GetGuid(), fetchGeneration);
         return;
+    }
 
     const auto tPso = Clock::now();
 
@@ -2448,18 +2455,20 @@ void MaterialSystem::SubmitAsyncBaseCompile(const GUID& guid, Material& mat,
         {
             // Compile the SPIR-V (mutex-guarded, single-flight) and intern the base
             // pipeline (thread-safe device cache) entirely off the main thread.
-            auto variant = cache->GetOrCompile(cacheKey, spec, buildContext, materialName, materialAssetPath,
-                                               device->PreferredShaderSource());
+            const uint64_t fetchGeneration = Rendering::ShaderCompileService::CookedProgramFetchGeneration();
+            const Rendering::ShaderSourceKind kind = device->PreferredShaderSource();
+            auto variant = cache->GetOrCompile(cacheKey, spec, buildContext, materialName, materialAssetPath, kind);
             Rendering::GraphicsPipelineId pipelineId{};
             if (variant)
                 pipelineId = InternBaseMaterialPipeline(*device, variant, vertexFlags, cullMode,
                                                         frontFace, derivedBlend, materialName);
+            const bool awaitingFetch = !variant && cache->IsAwaitingCookedProgram(cacheKey, kind);
             // Hand the result (tagged with the key it was compiled against) to the
             // serial frame-begin thread. A failed compile still enqueues (invalid
             // id) so the drain clears the in-flight guard.
             std::lock_guard<std::mutex> lk(m_PendingPublishMutex);
             m_PendingPipelinePublishes.push_back(
-                {guid, pipelineId, variant ? variant->meta : nullptr, cacheKey});
+                {guid, pipelineId, variant ? variant->meta : nullptr, cacheKey, awaitingFetch, fetchGeneration});
         }));
 }
 
@@ -2481,10 +2490,44 @@ void MaterialSystem::RedriveAsyncBaseCompile(const GUID& guid, Material& mat)
     SubmitAsyncBaseCompile(guid, mat, doc);
 }
 
+void MaterialSystem::RecordBaseCompileAwaitingFetch(const GUID& guid, uint64_t fetchGeneration)
+{
+    for (BaseCompileAwaitingFetch& entry : m_BaseCompilesAwaitingFetch)
+    {
+        if (entry.Guid == guid)
+        {
+            entry.FetchGeneration = fetchGeneration;
+            return;
+        }
+    }
+    m_BaseCompilesAwaitingFetch.push_back({guid, fetchGeneration});
+}
+
+void MaterialSystem::RedriveBaseCompilesAfterFetch()
+{
+    if (m_BaseCompilesAwaitingFetch.empty())
+        return;
+    const uint64_t generation = Rendering::ShaderCompileService::CookedProgramFetchGeneration();
+    std::vector<BaseCompileAwaitingFetch> awaiting;
+    awaiting.swap(m_BaseCompilesAwaitingFetch);
+    for (const BaseCompileAwaitingFetch& entry : awaiting)
+    {
+        if (entry.FetchGeneration == generation)
+        {
+            m_BaseCompilesAwaitingFetch.push_back(entry);
+            continue;
+        }
+        Material* live = m_RuntimeMaterialRegistry.Find(entry.Guid);
+        if (live && !m_BaseCompileInFlight.contains(entry.Guid))
+            RedriveAsyncBaseCompile(entry.Guid, *live);
+    }
+}
+
 void MaterialSystem::ApplyPendingPipelinePublishes()
 {
     assert(std::this_thread::get_id() == m_OwnerThreadId
            && "ApplyPendingPipelinePublishes is main-thread-only (writes Material fields unlocked)");
+    RedriveBaseCompilesAfterFetch();
     std::vector<PendingPipelinePublish> pending;
     {
         std::lock_guard<std::mutex> lk(m_PendingPublishMutex);
@@ -2537,6 +2580,8 @@ void MaterialSystem::ApplyPendingPipelinePublishes()
 
         if (!rec.PipelineId.IsValid())
         {
+            if (rec.AwaitingCookedProgram)
+                RecordBaseCompileAwaitingFetch(rec.Guid, rec.FetchGeneration);
             // Compile failed — restore the pipeline the submit retired
             // (fail-visible: the mesh keeps rendering the last good shader
             // until an edit compiles), unless something newer already

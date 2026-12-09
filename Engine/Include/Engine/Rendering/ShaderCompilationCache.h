@@ -10,6 +10,7 @@
 #include "Rendering/Materials/MaterialBuildService.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
+#include "Types/FlatMap.h"
 #include "Types/Fnv1a.h"
 
 #include <filesystem>
@@ -18,6 +19,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -182,6 +184,12 @@ class ShaderCompilationCache
         const std::filesystem::path& materialAssetPath,
         Rendering::ShaderSourceKind kind);
 
+    // True while the cooked program of this key is being fetched (CookedProgramFetcher): its last
+    // GetOrCompile returned null for that reason and no fetch has settled since. A caller that
+    // does not retry on its own asks again after ShaderCompileService::CookedProgramFetchGeneration
+    // moves.
+    bool IsAwaitingCookedProgram(const ShaderCacheKey& key, Rendering::ShaderSourceKind kind) const;
+
     // Drop every target and stage format of this variant/source identity.
     // Content edits invalidate retained programs even when their target is inactive.
     void InvalidateGlobalEntry(const ShaderCacheKey& key);
@@ -248,6 +256,23 @@ class ShaderCompilationCache
         ShaderCacheKey Shader;
         Rendering::ShaderSourceKind Kind;
         bool operator==(const ProgramKey&) const = default;
+
+      private:
+        auto Fields() const
+        {
+            const Rendering::ShaderVariantKey& variant = Shader.VariantKey;
+            const ShaderSourceKey& source = Shader.Source;
+            const Rendering::ShaderCompileTarget& target = Shader.Target;
+            return std::tie(Kind, variant.vertexFlags, variant.materialKeywords, variant.lightingModel,
+                            variant.userKeywordHash, target.Spirv, target.Compatibility,
+                            target.InterpolationFunctions, target.ClipDistances, target.FragmentDemote,
+                            target.OptimizeCompatibilityFragments, source.SurfaceShaderPath,
+                            source.VertexModifierPath, source.MaterialDirectory);
+        }
+
+      public:
+        // Orders on the same fields that operator== compares, numeric fields first.
+        bool operator<(const ProgramKey& other) const { return Fields() < other.Fields(); }
     };
     struct ProgramKeyHash
     {
@@ -258,6 +283,9 @@ class ShaderCompilationCache
         }
     };
     std::unordered_map<ProgramKey, std::shared_ptr<SharedShaderVariant>, ProgramKeyHash> m_Cache;
+    // Keys whose cooked program was being fetched at their last compile, with the fetch generation
+    // of that compile. GetOrCompile returns null for them without composing until it moves.
+    FlatMap<ProgramKey, uint64_t> m_AwaitingCookedProgram;
 
     // Single-flight: per-key in-flight compile future so same-key racers WAIT for
     // the first compiler instead of re-compiling (A2.4-P0-R: the depth prepass, 4

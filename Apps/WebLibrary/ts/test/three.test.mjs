@@ -387,3 +387,135 @@ test('a material made again for a new shader binds its textures again', async ()
     assert.equal(abi.slots.get(handle)?.[0]?.texture, [...abi.textures.keys()][0], 'the new engine material binds the map');
     assert.equal(abi.textures.size, 1, 'the texture is not uploaded again');
 });
+
+async function renderedMaterial(material, geometry = new THREE.BoxGeometry()) {
+    const { abi, renderer } = await startRenderer();
+    const scene = new THREE.Scene();
+    scene.add(new THREE.Mesh(geometry, material));
+    renderer.render(scene, new THREE.PerspectiveCamera());
+    return { abi, material: [...abi.materials.values()][0] };
+}
+
+test('a physical material picks the shading of its active lobes and sends their values', async () => {
+    const standard = await renderedMaterial(new THREE.MeshPhysicalMaterial());
+    assert.equal(standard.material.shading, 0, 'no lobe is active: standard shading');
+
+    const layered = await renderedMaterial(new THREE.MeshPhysicalMaterial({
+        clearcoat: 0.8, clearcoatRoughness: 0.2, sheen: 0.5, sheenColor: 0xff0000, sheenRoughness: 0.4,
+        iridescence: 1, iridescenceIOR: 1.6, iridescenceThicknessRange: [100, 600], anisotropy: 0.7,
+        anisotropyRotation: 0.3, ior: 1.4, specularIntensity: 0.6, specularColor: 0x00ff00,
+    }));
+    assert.equal(layered.material.shading, 2, 'layered');
+    nearAll(layered.material.physical, [1.4, 0.6, 0, 1, 0, 0.8, 0.2, 0.5, 0, 0, 0.4, 1, 1.6, 600, 0.7, 0.3,
+        0, 0, 1, 1, 1, 0], 'ior, specular, coat, sheen times its weight, thin film, anisotropy, no transmission');
+
+    const transmissive = await renderedMaterial(new THREE.MeshPhysicalMaterial({
+        transmission: 0.9, thickness: 0.5, attenuationColor: 0x0000ff, attenuationDistance: 2, clearcoat: 1,
+    }));
+    assert.equal(transmissive.material.shading, 3, 'transmission wins over the layered lobes');
+    nearAll(transmissive.material.physical.slice(16), [0.9, 0.5, 0, 0, 1, 2], 'transmission, thickness, attenuation');
+    const infinite = await renderedMaterial(new THREE.MeshPhysicalMaterial({ transmission: 1 }));
+    assert.equal(infinite.material.physical[21], 0, 'an infinite attenuation distance is 0: no attenuation');
+});
+
+test('a lobe weight change updates the material; turning a lobe on makes a new one', async () => {
+    const { abi, renderer } = await startRenderer();
+    const scene = new THREE.Scene();
+    const material = new THREE.MeshPhysicalMaterial({ clearcoat: 0.5 });
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+    const camera = new THREE.PerspectiveCamera();
+    renderer.render(scene, camera);
+    const first = [...abi.materials.keys()][0];
+    material.clearcoat = 0.9;
+    renderer.render(scene, camera);
+    assert.ok(abi.calls.includes(`ge_material_update(${first})`), 'a weight change is an update');
+    nearAll([abi.materials.get(first).physical[5]], [0.9], 'clearcoat');
+    material.transmission = 1;
+    renderer.render(scene, camera);
+    assert.ok(!abi.materials.has(first), 'the layered material is released');
+    assert.equal([...abi.materials.values()][0].shading, 3, 'transmissive');
+});
+
+test('three.js blending maps to the engine blend state', async () => {
+    const normalOpaque = await renderedMaterial(new THREE.MeshStandardMaterial());
+    assert.equal(normalOpaque.material.alphaMode, 0, 'normal blending without transparent is opaque');
+
+    const presets = [
+        [THREE.NormalBlending, true, [6, 7, 0, 1, 7, 0]],
+        [THREE.AdditiveBlending, false, [6, 1, 0, 6, 1, 0]],
+        [THREE.SubtractiveBlending, false, [0, 3, 0, 0, 1, 0]],
+        [THREE.MultiplyBlending, false, [0, 2, 0, 0, 2, 0]],
+    ];
+    for (const [blending, transparent, blend] of presets) {
+        const { material } = await renderedMaterial(new THREE.MeshStandardMaterial({ blending, transparent }));
+        assert.equal(material.alphaMode, 2, `blending ${blending} blends`);
+        assert.deepEqual(material.blend, blend, `blending ${blending}`);
+    }
+
+    const custom = await renderedMaterial(new THREE.MeshBasicMaterial({
+        blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+        blendEquation: THREE.ReverseSubtractEquation, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.ZeroFactor,
+        blendEquationAlpha: THREE.MaxEquation,
+    }));
+    assert.deepEqual(custom.material.blend, [4, 7, 2, 1, 0, 4], 'custom factors and equations');
+    const none = await renderedMaterial(new THREE.MeshStandardMaterial({ blending: THREE.NoBlending, transparent: true }));
+    assert.equal(none.material.alphaMode, 0, 'no blending draws opaque');
+});
+
+test('depth write and depth test reach the engine and choose the pipeline', async () => {
+    const { abi, renderer } = await startRenderer();
+    const scene = new THREE.Scene();
+    const material = new THREE.MeshStandardMaterial();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+    const camera = new THREE.PerspectiveCamera();
+    renderer.render(scene, camera);
+    const first = [...abi.materials.values()][0];
+    assert.deepEqual([first.depthWrite, first.depthTest], [1, 1]);
+    material.depthWrite = false;
+    material.depthTest = false;
+    renderer.render(scene, camera);
+    const second = [...abi.materials.values()][0];
+    assert.equal(abi.materials.size, 1, 'the old material goes');
+    assert.deepEqual([second.depthWrite, second.depthTest], [0, 0]);
+});
+
+test('a BackSide material draws a turned-over copy of the geometry', async () => {
+    const { abi, renderer } = await startRenderer();
+    const scene = new THREE.Scene();
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+    geometry.setAttribute('tangent', new THREE.Float32BufferAttribute([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1], 4));
+    const front = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+    const back = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ side: THREE.BackSide }));
+    scene.add(front, back);
+    renderer.render(scene, new THREE.PerspectiveCamera());
+
+    assert.equal(abi.meshes.size, 2, 'the front and the back share no mesh');
+    // The front material is made first, so its handle is the lower one.
+    const [frontMesh, backMesh] = [...abi.renderers.values()].sort((a, b) => a.material - b.material)
+        .map((binding) => abi.meshes.get(binding.mesh));
+    assert.deepEqual(frontMesh.indices, [0, 2, 1]);
+    assert.deepEqual(backMesh.indices, [0, 1, 2], 'the back faces wind the other way');
+    nearAll(backMesh.normals, [0, 0, -1, 0, 0, -1, 0, 0, -1], 'normals turn over');
+    nearAll(backMesh.tangents.slice(0, 4), [1, 0, 0, 1], 'the mirrored tangent (-1, 0, 0, -1) turns over');
+    nearAll(backMesh.positions, frontMesh.positions, 'positions are the same');
+    for (const material of abi.materials.values()) assert.equal(material.doubleSided, 0, 'BackSide draws one side');
+});
+
+test('unsupported physical parts warn once with what draws instead', async () => {
+    const warnings = [];
+    const warn = console.warn;
+    console.warn = (message) => warnings.push(message);
+    try {
+        const texture = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+        texture.needsUpdate = true;
+        await renderedMaterial(new THREE.MeshPhysicalMaterial({ clearcoat: 1, clearcoatMap: texture, dispersion: 1,
+            depthFunc: THREE.GreaterDepth }));
+    } finally {
+        console.warn = warn;
+    }
+    for (const part of ['clearcoatMap is not supported', 'dispersion is not supported', 'depthFunc other than LessEqualDepth']) {
+        assert.ok(warnings.some((message) => message.includes(part)), `warns: ${part}`);
+    }
+});

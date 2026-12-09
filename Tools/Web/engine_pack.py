@@ -32,13 +32,19 @@ Layout:
     Assets/SkeletonProfiles/*.profile.json !   the engine's skeleton profiles (Engine/Assets/SkeletonProfiles):
                                                every model load resolves the humanoid one
     Assets/Textures/Sky/MoonPhases/moon_full.png ! the moon the sky pass draws (SkyRenderer.h)
-    .workspace/.Cache/Shaders/** !             the material variant cache, cooked by
+    .workspace/.Cache/Shaders/program-index.bin !  the material variant cache's program index, cooked by
                                                MaterialVariantCook --web --verify over the seed
                                                project (the engine's default PBR and the
                                                synthetic documents included)
+    .workspace/.Cache/Shaders/**               the rest of that cache: what the index names no program for
 
-Every .shaderpkg in the pack carries its stages as WGSL and keeps SPIR-V only for a stage
-the cook gave no WGSL, because a browser reads nothing else.
+Every program the index names is not in the pack. It is its own file in the programs folder
+beside the pack, opengine-core-programs/<key>.shaderpkg, which the web library fetches when a
+material first needs it (docs/development/web-cooked-program-fetch.mdx). <key> is the program's
+cache directory name.
+
+Every .shaderpkg in the pack and the programs folder carries its stages as WGSL and keeps
+SPIR-V only for a stage the cook gave no WGSL, because a browser reads nothing else.
 
 The seed project's materials are cooked beside the engine's own documents. The library graph
 uses the shared web post-effect packages, with sky image-based lighting and software DDGI.
@@ -50,6 +56,7 @@ from __future__ import annotations
 
 import argparse
 import shutil
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -76,6 +83,12 @@ kEngineContent = kRepoRoot / "Engine"
 kSkeletonProfiles = Path("Assets") / "SkeletonProfiles"
 kMoonTexture = Path("Assets") / "Textures" / "Sky" / "MoonPhases" / "moon_full.png"
 kToolConfigs = ("DebugFast", "Release", "RelWithDebInfo", "Debug")
+kVariantCache = Path(".workspace") / ".Cache" / "Shaders"
+kProgramIndexPath = (kVariantCache / "program-index.bin").as_posix()
+# kShaderProgramIndexVersion (ShaderProgramIndex.h): the layout ReadProgramIndex reads.
+kProgramIndexVersion = 4
+# The folder beside the pack the web library fetches programs from (CookedProgramFetches::kProgramFolder).
+kProgramFolder = "opengine-core-programs"
 
 
 class EnginePackError(Exception):
@@ -94,6 +107,58 @@ def Layout() -> list[tuple[str, bool]]:
     return layout
 
 
+def ReadProgramIndex(index: bytes) -> tuple[list[str], list[str]]:
+    """The source identities and the package paths a program index records (layout:
+    ShaderProgramIndex.cpp). Package paths are relative to the cache root that holds the index."""
+    magic, version, inputsLength = struct.unpack_from("<8sII", index, 0)
+    if magic != b"GEPRGIDX" or version != kProgramIndexVersion:
+        raise ValueError(f"not a version {kProgramIndexVersion} program index (magic {magic!r}, version "
+                         f"{version}): read the layout ShaderProgramIndex.cpp writes")
+    offset = 16 + inputsLength
+
+    def String() -> str:
+        nonlocal offset
+        (length,) = struct.unpack_from("<I", index, offset)
+        text = index[offset + 4:offset + 4 + length].decode("utf-8")
+        offset += 4 + length
+        return text
+
+    (count,) = struct.unpack_from("<Q", index, offset)
+    offset += 8
+    identities = []
+    for _ in range(count):
+        identities.append(String())
+        offset += 8  # its u64 content hash
+    (count,) = struct.unpack_from("<Q", index, offset)
+    offset += 8
+    packages = []
+    for _ in range(count):
+        offset += 8  # the u64 input key
+        packages.append(String())
+    return identities, sorted(set(packages))
+
+
+def ProgramFolderFor(pack: Path) -> Path:
+    """The programs folder beside `pack`."""
+    return Path(pack).parent / kProgramFolder
+
+
+def MoveIndexedPrograms(staging: Path, programs: Path) -> int:
+    """Moves every program the staged cache's index names out of `staging` into `programs`, as
+    <key>.shaderpkg; returns how many it moved."""
+    cache = staging / kVariantCache
+    _, packages = ReadProgramIndex((staging / kProgramIndexPath).read_bytes())
+    programs.mkdir(parents=True, exist_ok=True)
+    for package in packages:
+        source = cache / package
+        if not source.is_file():
+            raise EnginePackError(f"the program index names {package}, which the cook did not write")
+        shutil.move(source, programs / f"{source.parent.name}.shaderpkg")
+        if not any(source.parent.iterdir()):
+            source.parent.rmdir()
+    return len(packages)
+
+
 def FindMaterialCook(buildTree: Path) -> Path:
     for config in kToolConfigs:
         for name in ("MaterialVariantCook.exe", "MaterialVariantCook"):
@@ -105,7 +170,8 @@ def FindMaterialCook(buildTree: Path) -> Path:
 
 
 def build_engine_pack(out_path: Path, build_tree: Path, seed_project: Path = kSeedProject) -> list[str]:
-    """Write the engine pack the module docstring defines to `out_path`.
+    """Write the engine pack the module docstring defines to `out_path`, and its programs folder
+    beside it (ProgramFolderFor), replacing one that is there.
 
     `build_tree` is a desktop build of this checkout with CompileShaderPkgs and
     MaterialVariantCook built: its Shaders/ directory holds the packages the WGSL cook
@@ -145,6 +211,9 @@ def build_engine_pack(out_path: Path, build_tree: Path, seed_project: Path = kSe
         export_web_player.CookMaterialVariants(materialCook, seed_project, kEngineShaders, kShaderCook, staging)
         reflector = builtin_shader_cook.FindShaderReflect(shaderpkgDir)
         builtin_shader_cook.StripShaderPkgSpirv(reflector, sorted(staging.rglob("*.shaderpkg")))
+        programs = ProgramFolderFor(out_path)
+        shutil.rmtree(programs, ignore_errors=True)
+        MoveIndexedPrograms(staging, programs)
         paths = export_web_player.StagedRelativePaths(staging)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_bytes(gepak.PackDirectory(staging, paths))
@@ -165,7 +234,9 @@ def main() -> int:
     except (EnginePackError, export_web_player.ExportError) as error:
         print(f"engine_pack: {error}", file=sys.stderr)
         return 1
-    print(f"engine_pack: {args.out}: {len(paths)} files, {args.out.stat().st_size} bytes")
+    programs = sorted(ProgramFolderFor(args.out).iterdir())
+    print(f"engine_pack: {args.out}: {len(paths)} files, {args.out.stat().st_size} bytes; "
+          f"{ProgramFolderFor(args.out)}: {len(programs)} programs, {sum(p.stat().st_size for p in programs)} bytes")
     return 0
 
 

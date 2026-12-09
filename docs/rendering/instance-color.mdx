@@ -1,0 +1,41 @@
+---
+title: Instance color
+description: Give each mesh its own color over a shared material, and keep meshes that share a mesh and a material in one instanced draw.
+---
+
+The **Instance Color** component gives one mesh its own color. The color multiplies the base color of the material of the entity's Mesh Renderer. Use it for many copies of one object that differ only in color: crowds of props, team colors, a grid of tiles, or the per-instance colors of an imported three.js `InstancedMesh`.
+
+Meshes that share a mesh and a material draw in one instanced batch, whatever their colors. A different color does not need a different material, so a thousand tinted copies cost the same draw as a thousand plain copies.
+
+## Using the component
+
+Add **Instance Color** to an entity that has a Mesh Renderer, and set **Color**. The color is linear RGB. Alpha is not used: the color changes the base color only, not the opacity, the emission or the roughness.
+
+An entity without the component draws with white, which changes nothing. Remove the component to give the mesh its material's color again.
+
+```cpp title="Components/Rendering/InstanceColor.h"
+struct InstanceColor
+{
+    ColorLinear Color{1.0f, 1.0f, 1.0f, 1.0f};
+};
+```
+
+```cpp title="Tint one copy red"
+entity.Set(Components::InstanceColor{ColorLinear(1.0f, 0.0f, 0.0f)});
+```
+
+## Which surfaces apply it
+
+The color reaches every mesh through the instance data of the GPU scene, on the desktop renderer and on the web build. These surfaces multiply their base color by it:
+
+- `Surfaces/standard_pbr.glsl`
+- `Surfaces/standard_pbr_extended.glsl`
+- `Surfaces/unlit_solid.glsl`
+
+A custom surface reads the color as `sIn.custom0.rgb`, which is white when the entity has no Instance Color.
+
+## Limits
+
+- An HLOD bake leaves out a mesh with Instance Color: a proxy draws all its members as one instance, so it cannot keep a color per member. The mesh draws as itself at every distance.
+- DDGI global illumination and impostor cards use the color of the material without the instance color.
+- A color change re-extracts the meshes in the changed chunks on that frame and refreshes cached shadows, as a change to a Mesh Renderer does. A color that changes on every frame costs that work on every frame.

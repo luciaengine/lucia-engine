@@ -74,7 +74,25 @@ struct ShaderProgramCompileResult
     // error and substitutes empty content without recording it — so creating
     // that missing file re-triggers nothing.
     std::vector<std::string> includeClosurePaths;
+
+    // True when CompileProgramToCache failed only because the cooked program is still being
+    // fetched (CookedProgramFetch): ask again later. Never set with a compiler available.
+    bool pending = false;
 };
+
+/// What a runtime without a shader compiler does about a cooked program its caches lack.
+enum class CookedProgramFetch : uint8_t
+{
+    /// The program is not served anywhere: the miss is an error.
+    Unavailable,
+    /// The program is being fetched into the cache: ask again later.
+    Pending,
+};
+
+/// Asks for the cooked program `key` (its cache directory name) to be fetched to `destination`,
+/// the `program.shaderpkg` path of that key under the writable cache root. Called from any
+/// thread, once for each request that misses, so it deduplicates by key itself.
+using CookedProgramFetcher = CookedProgramFetch (*)(std::string_view key, const std::filesystem::path& destination);
 
 class ShaderCompileService
 {
@@ -107,6 +125,20 @@ public:
     // an attempt to turn it on: there is nothing to turn on.
     static bool IsCompilerAvailable();
     static void SetCompilerAvailable(bool available);
+
+    // The fetcher a runtime without a compiler asks for a cooked program its caches lack (the web
+    // library, which serves each program as its own file). Null, the default, makes such a miss
+    // an error.
+    static void SetCookedProgramFetcher(CookedProgramFetcher fetcher);
+    // The fetcher calls this once a fetch it accepted has settled: its program landed in the cache
+    // or the server has none. A program that was pending is worth asking for again only after the
+    // generation moved.
+    static void OnCookedProgramFetchSettled();
+    // Asks the fetcher for the cooked program at `shaderPkgPath`, a `<root>/<key>/program.shaderpkg`
+    // path that holds no file. True when the program is being fetched; false without a fetcher, or
+    // when the fetcher has no such program.
+    static bool RequestCookedProgram(const std::filesystem::path& shaderPkgPath);
+    static uint64_t CookedProgramFetchGeneration();
 
     // Total number of successful compilations performed in this process. Used by
     // the Monitors panel to chart shader/pipeline build pressure.

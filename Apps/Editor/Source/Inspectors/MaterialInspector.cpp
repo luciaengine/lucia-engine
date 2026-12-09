@@ -505,7 +505,6 @@ static Editor::UndoRedoService::SnapshotTarget MakeMaterialSnapshotTarget(Materi
 {
     Editor::UndoRedoService::SnapshotTarget target;
     target.debugLabel = label;
-    target.Identity = {reinterpret_cast<std::uintptr_t>(mat)};
     target.Describe = [path = mat->GetPath()](const auto& before, const auto& after)
     {
         return Editor::HistoryValueFormatter::DescribeMaterial(before, after, path);

@@ -43,6 +43,15 @@ struct ConvertedModelMaterial
     uint32_t materialIndex = 0;
 };
 
+/// The lobes a layered (OpenPBR-style) material compiles in. Each value is one cooked variant
+/// family (MaterialVariantCook's physical targets), so a cooked-only runtime draws it.
+enum class PhysicalLobes : uint8_t
+{
+    None,        ///< The standard metallic-roughness lobes only.
+    Layered,     ///< Clear coat, sheen, anisotropy and iridescence. A zero weight leaves a lobe inert.
+    Transmissive ///< Layered, with thick refraction: a refraction distance of 0 lets light through unbent.
+};
+
 class ModelMaterialBridge
 {
   public:
@@ -63,6 +72,10 @@ class ModelMaterialBridge
 
     // The surface shader reference Convert gives the document of `material`.
     static std::string_view SurfaceShaderOf(const ImportedMaterialData& material);
+
+    // Compile `lobes` into `document`: sets the enable* properties DeriveBaseVariantKey reads. The
+    // lobe values are the document's own properties.
+    static void EnablePhysicalLobes(MaterialDocument& document, PhysicalLobes lobes);
 
     // Derive a stable GUID for an embedded material.
     static GUID DeriveMaterialGuid(const GUID& modelGuid, uint32_t materialIndex);

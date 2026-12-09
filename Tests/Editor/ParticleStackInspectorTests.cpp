@@ -324,10 +324,10 @@ TEST(ParticleStackInspector, AnUndoOutlivesTheStackObjectItEdited)
     std::filesystem::remove(file);
 }
 
-TEST(ParticleStackInspector, RepeatedParameterGesturesRemainOnePendingAction)
+TEST(ParticleStackInspector, EachParameterGestureIsItsOwnUndoStep)
 {
     RegisterWindProcessor();
-    const auto file = std::filesystem::temp_directory_path() / "ge_particle_stack_pending.particlestack";
+    const auto file = std::filesystem::temp_directory_path() / "ge_particle_stack_gestures.particlestack";
     {
         std::ofstream output(file);
         output << R"({"version":1,"entryPhase":1,"lifetime":2,"phases":[{"id":1,"label":"Spawn","processors":[)"
@@ -345,11 +345,12 @@ TEST(ParticleStackInspector, RepeatedParameterGesturesRemainOnePendingAction)
         FindProcessor(document, 3)->Params<ParticleStackInspectorTestTypes::WindParameters>().Strength = 6.0f;
     });
     editor.FinishPreview();
-    EXPECT_TRUE(undo.GetHistoryNodes().empty());
-    EXPECT_EQ(undo.GetUndoCount(), 1u);
+    EXPECT_EQ(undo.GetUndoCount(), 2u);
+    undo.Undo();
+    EXPECT_FLOAT_EQ(StoredStrength(file), 4.0f);
     undo.Undo();
     EXPECT_FLOAT_EQ(StoredStrength(file), 2.5f);
     undo.Redo();
-    EXPECT_FLOAT_EQ(StoredStrength(file), 6.0f);
+    EXPECT_FLOAT_EQ(StoredStrength(file), 4.0f);
     std::filesystem::remove(file);
 }

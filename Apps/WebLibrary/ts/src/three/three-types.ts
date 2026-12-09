@@ -100,6 +100,47 @@ export interface ThreeMaterial {
     aoMap?: ThreeTexture | null;
     aoMapIntensity?: number;
     alphaMap?: ThreeTexture | null;
+    blending: number;
+    blendSrc: number;
+    blendDst: number;
+    blendEquation: number;
+    blendSrcAlpha: number | null;
+    blendDstAlpha: number | null;
+    blendEquationAlpha: number | null;
+    premultipliedAlpha: boolean;
+    depthWrite: boolean;
+    depthTest: boolean;
+    depthFunc?: number;
+    ior?: number;
+    specularIntensity?: number;
+    specularColor?: ThreeColor;
+    clearcoat?: number;
+    clearcoatRoughness?: number;
+    sheen?: number;
+    sheenColor?: ThreeColor;
+    sheenRoughness?: number;
+    iridescence?: number;
+    iridescenceIOR?: number;
+    iridescenceThicknessRange?: [number, number];
+    anisotropy?: number;
+    anisotropyRotation?: number;
+    transmission?: number;
+    thickness?: number;
+    attenuationColor?: ThreeColor;
+    attenuationDistance?: number;
+    dispersion?: number;
+    clearcoatMap?: ThreeTexture | null;
+    clearcoatRoughnessMap?: ThreeTexture | null;
+    clearcoatNormalMap?: ThreeTexture | null;
+    sheenColorMap?: ThreeTexture | null;
+    sheenRoughnessMap?: ThreeTexture | null;
+    iridescenceMap?: ThreeTexture | null;
+    iridescenceThicknessMap?: ThreeTexture | null;
+    anisotropyMap?: ThreeTexture | null;
+    transmissionMap?: ThreeTexture | null;
+    thicknessMap?: ThreeTexture | null;
+    specularIntensityMap?: ThreeTexture | null;
+    specularColorMap?: ThreeTexture | null;
     addEventListener(type: 'dispose', listener: () => void): void;
     removeEventListener(type: 'dispose', listener: () => void): void;
 }
@@ -151,5 +192,7 @@ export interface ThreeScene extends ThreeObject3D {
     background: ThreeColor & { isColor?: boolean } | object | null;
 }
 
+/** three.js `BackSide`. */
+export const kThreeBackSide = 1;
 /** three.js `DoubleSide`. */
 export const kThreeDoubleSide = 2;

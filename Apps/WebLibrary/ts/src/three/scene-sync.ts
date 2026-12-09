@@ -10,9 +10,10 @@ import type { EntityImpl } from '../entity.js';
 import type { FieldInfo } from '../reflection.js';
 import type { SceneImpl } from '../scene.js';
 import { engineBasisLookingAlong, engineCameraTransformOf, engineTransformOf, kReferenceWhiteNits } from './convert.js';
-import { GeometryCache, GeometryLayout } from './geometry-cache.js';
+import { GeometryCache, GeometryFaces, GeometryLayout } from './geometry-cache.js';
 import { MaterialCache } from './material-cache.js';
-import type { ThreeCamera, ThreeColor, ThreeLight, ThreeMaterial, ThreeObject3D, ThreeScene } from './three-types.js';
+import { kThreeBackSide, type ThreeBufferGeometry, type ThreeCamera, type ThreeColor, type ThreeLight, type ThreeMaterial,
+    type ThreeObject3D, type ThreeScene } from './three-types.js';
 
 /** The engine's ambient floor (Components/Rendering/AmbientLight.h); not one of the package's typed components. */
 const AmbientLight = { name: 'AmbientLight' } as ComponentType<Record<string, unknown>>;
@@ -134,17 +135,26 @@ export class SceneSync {
         return entry;
     }
 
+    /** The engine mesh and material of each visible part, the back faces' mesh for a BackSide material. */
+    private bindingsOf(geometry: ThreeBufferGeometry, layout: GeometryLayout,
+        materials: ThreeMaterial[]): Array<{ mesh: number; material: number }> {
+        const front = this.m_Geometries.parts(geometry, layout, GeometryFaces.Front);
+        const bindings: Array<{ mesh: number; material: number }> = [];
+        front.forEach((part, index) => {
+            const material: ThreeMaterial | undefined = materials[part.materialIndex];
+            if (!material || !material.visible) return;
+            const mesh = material.side === kThreeBackSide
+                ? this.m_Geometries.parts(geometry, layout, GeometryFaces.Back)[index].mesh : part.mesh;
+            bindings.push({ mesh, material: this.m_Materials.handle(material) });
+        });
+        return bindings;
+    }
+
     private syncMesh(object: ThreeObject3D, stamp: number): void {
         const entry = this.entry(object, stamp);
         const layout = Array.isArray(object.material) ? GeometryLayout.Groups : GeometryLayout.Whole;
-        const geometryParts = object.geometry ? this.m_Geometries.parts(object.geometry, layout) : [];
         const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
-        const bindings: Array<{ mesh: number; material: number }> = [];
-        for (const part of geometryParts) {
-            const material: ThreeMaterial | undefined = materials[part.materialIndex];
-            if (!material || !material.visible) continue;
-            bindings.push({ mesh: part.mesh, material: this.m_Materials.handle(material) });
-        }
+        const bindings = object.geometry ? this.bindingsOf(object.geometry, layout, materials) : [];
         while (entry.parts.length > bindings.length) entry.parts.pop()!.entity.destroy();
         let created = false;
         bindings.forEach((binding, i) => {

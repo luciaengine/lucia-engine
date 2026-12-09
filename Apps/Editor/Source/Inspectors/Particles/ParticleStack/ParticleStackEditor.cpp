@@ -3,7 +3,6 @@
 #include "Assets/AssetManager.h"
 #include "AssetCore/SharedFileRead.h"
 #include "Particles/Assets/ParticleStackAsset.h"
-#include "Types/Fnv1a.h"
 
 #include <filesystem>
 #include <fstream>
@@ -76,7 +75,6 @@ Editor::UndoRedoService::SnapshotTarget MakeFileSnapshotTarget(const StackFile& 
 {
     Editor::UndoRedoService::SnapshotTarget target;
     target.debugLabel = label;
-    target.Identity = {Hashing::Fnv1a64(file.Path.generic_string())};
     target.Capture = [file](Editor::UndoRedoService::SnapshotTarget::Snapshot& out) { return CaptureStackFile(file, out); };
     target.Apply = [file](const Editor::UndoRedoService::SnapshotTarget::Snapshot& snapshot)
     { return ApplyStackFile(file, snapshot); };

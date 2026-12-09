@@ -3,7 +3,7 @@ title: three.js compatibility
 description: The design for running three.js applications on the engine's web build, and the order in which three.js features arrive.
 ---
 
-Status: ACTIVE. Slice 1 is in progress.
+Status: ACTIVE. Slices 1 and 2 are on main or in review. Slice 3 is in progress.
 
 ## Goal
 
@@ -48,6 +48,10 @@ three.js is right-handed. The engine is left-handed with +Y up and +Z forward. T
 - A `Texture` maps to a page texture (`ge_texture_create`): a GPU texture the page owns, not an asset. The bridge makes one per texture and use (color or normal map). It uploads again when `texture.version` or `source.version` changes: in place at the same size, as a new texture at a new size. A material slot binds the page texture with the texture's UV matrix, wrap and filter (`ge_material_set_texture`).
 - The engine reads some maps in another layout than three.js. The bridge builds these images on the page and caches them by their sources' versions. `roughnessMap` (G) and `metalnessMap` (B) go into one metallic-roughness image. `alphaMap` (G) goes into the alpha of the base color image, because the engine takes opacity from the base color.
 - A page material declares its base color slot when it is registered, so a Mask material stays Mask while its texture binds later.
+- A material's pipeline fields (shading, alpha mode, sides, vertex colors, depth write, depth test and blend state) choose its engine material. A change to one of them makes a new engine material. A change to a value is an update.
+- `MeshPhysicalMaterial` takes one of three shadings. With `transmission` above 0 it is transmissive: the engine's thick transmission, which matches three.js at `thickness` 0 because a refraction distance of 0 samples the same pixel. With `clearcoat`, `sheen`, `iridescence` or `anisotropy` above 0 it is layered: every lobe is compiled in, and a lobe at weight 0 adds nothing. Otherwise it is standard. One layered shape for every lobe set keeps the cooked web variants few. The cost is the unused lobes' shader work.
+- three.js blending maps to the engine blend state as three.js sets it for straight alpha. The engine derives a shader keyword from the blend's composite (over, premultiplied, additive, multiply, other), so the web cook makes one variant per composite for each blended page shape (`Tools/MaterialVariantCook/PageMaterialShapes.h`).
+- The engine has no front-face culling. A `BackSide` material draws a second engine mesh of the geometry: the other winding, with the normal, tangent and bitangent negated, as three.js turns them for a back face.
 - Disposal follows three.js: `geometry.dispose()` and `texture.dispose()` free the engine resource. `material.dispose()` ends the engine material's handle, and the engine keeps the registered material for the next material with the same shader. The engine frees no registered material while a frame can still draw it. An object removed from the scene loses its entity on the next `render`.
 
 ## Feature coverage, in delivery order
@@ -70,6 +74,7 @@ Each slice is one pull request, with a sample page and a test.
 
 - Lighting is physical. Light intensities convert with three.js physical units (candela for point and spot lights, lux for directional lights). The engine's camera exposure replaces three.js `toneMappingExposure`. Pictures match in character, not pixel for pixel. The engine's tone mapper always runs; three.js `toneMapping` and `outputColorSpace` are accepted and have no effect.
 - Textures (slice 2): `normalScale` and `aoMapIntensity` draw at 1. `wrapT` follows `wrapS`. `aoMap` reads UV set 0. A `DataTexture` must be 8 bits per channel (`UnsignedByteType`); a float texture draws as the slot's default. Mips are built on the CPU at each upload, so a texture that changes every frame should not read mips. The bridge warns once for each of these.
+- Physical materials (slice 3): the physical maps (`clearcoatMap`, `sheenColorMap`, `transmissionMap`, `thicknessMap`, and the others) draw with their scalar values. `dispersion` has no effect. Custom blending with `premultipliedAlpha` blends straight alpha. The constant blend factors use a blend color of 0. `depthFunc` is always nearer-or-equal. A transmissive material with `transparent` draws opaque, as engine transmission does. The bridge warns once for each of these. The engine's anisotropic highlight is narrower than three.js at the same `anisotropy`, and blending happens in linear HDR before tone mapping, so additive surfaces look less saturated.
 - The engine adds its own features (sky, global illumination, engine post effects). They stay off unless the application turns them on through `renderer.lucia`, the engine API object of the bridge.
 
 ## Verification

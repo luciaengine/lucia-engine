@@ -6,7 +6,7 @@ The engine on a web page: a WebGPU renderer (clustered lighting, cascaded shadow
 
 The engine module and the engine pack carry third-party code and content; `THIRD_PARTY_NOTICES.md` beside this file holds their licenses.
 
-Status: the engine module is built from source: the `WebLibrary` target writes `opengine-core.st.js` and `.wasm` in a `wasm-release-singlethread` build and `opengine-core.mt.js` and `.wasm` in a `wasm-release` build, beside `opengine-core-binding.js`, and `Tools/Web/engine_pack.py` builds the `opengine-core.gepak` the module fetches from the same folder. The package that ships the module with this library is not published yet.
+Status: the engine module is built from source: the `WebLibrary` target writes `opengine-core.st.js` and `.wasm` in a `wasm-release-singlethread` build and `opengine-core.mt.js` and `.wasm` in a `wasm-release` build, beside `opengine-core-binding.js`, and `Tools/Web/engine_pack.py` builds the `opengine-core.gepak` the module fetches from the same folder, and the `opengine-core-programs/` folder beside it. The package that ships the module with this library is not published yet.
 
 ## A model with an orbit camera
 
@@ -169,6 +169,8 @@ const model = await engine.scene.load('models/robot.glb', { onProgress: ({ loade
 ```
 
 `Engine.create` reports two phases, the engine module (`'wasm'`) and the engine pack (`'pack'`, when the folder serves it as parts), which download side by side: both report their totals, with `loaded` 0, before either reports bytes, so their sum is the whole download from the first report. `loaded` never decreases and each phase ends with `loaded` equal to `total`. With `onProgress`, `scene.load` fetches the model itself and hands the engine the bytes; a URL the engine already has reports nothing. A pack served whole (one `opengine-core.gepak`) is fetched by the engine module inside `Engine.create` and reports no progress.
+
+The pack does not hold the shader programs of materials. The engine fetches each program from `opengine-core-programs/`, beside the engine module, the first time a material needs it, and the browser's HTTP cache keeps it. A mesh draws from the frame after its program arrives. Serve the `opengine-core-programs/` folder with the module: a program the server does not have is logged in the browser console with the file it needs, and its meshes do not draw.
 
 ## Examples
 

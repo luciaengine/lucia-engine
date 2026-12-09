@@ -16,7 +16,7 @@ namespace Components {
 // HlodRuntime cluster table (proxies carry the HLODProxy tag), never here.
 //
 // v1 scope: the volume applies to every eligible static in the world (non-
-// skinned, triangle-topology, default per-instance custom0). Spatial scoping of
+// skinned, triangle-topology, no InstanceColor). Spatial scoping of
 // a volume to a sub-region is a follow-up; the benefit heuristic + far-field
 // switch already exclude the near/dense cells that would regress.
 struct HLODVolume

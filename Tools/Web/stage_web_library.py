@@ -22,10 +22,11 @@ map points (ts/dist/src) and the facade finds the engine beside itself:
                                switch.js), driven by browser_gate.py --step
                                "geSwitchTo('<model>')"
     ts/dist/src/               the facade (built with Apps/WebLibrary/ts/test/run-tests.mjs)
-                               plus opengine-core-binding.js, opengine-core.{st,mt}.{js,wasm}
-                               and opengine-core.gepak
+                               plus opengine-core-binding.js, opengine-core.{st,mt}.{js,wasm},
+                               opengine-core.gepak and opengine-core-programs/
 
-opengine-core.gepak is built by Tools/Web/engine_pack.py, whose docstring defines it.
+opengine-core.gepak and its programs folder are built by Tools/Web/engine_pack.py, whose
+docstring defines them.
 """
 
 from __future__ import annotations

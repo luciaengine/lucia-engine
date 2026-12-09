@@ -40,7 +40,6 @@ Editor::HistorySnapshotTarget MakeEntityNameTarget(const InspectorContext& conte
     const auto typeId = ECS::GetComponentTypeId<Components::Name>();
     Editor::HistorySnapshotTarget target;
     target.debugLabel = kRenameEntityLabel;
-    target.Identity = {worldId, typeId, entity.Bits()};
     target.Describe = [typeId](const auto& before, const auto& after)
     {
         return Editor::HistoryValueFormatter::DescribeComponent(typeId, before, after);
@@ -89,6 +88,13 @@ InspectorEntityNameField::InspectorEntityNameField(const InspectorContext& conte
     SetOnCommit([this] { CommitName(); });
 }
 
+// A field rebuilt while the user types keeps what was typed: the open edit records.
+InspectorEntityNameField::~InspectorEntityNameField()
+{
+    if (m_Edit)
+        m_Edit.Commit();
+}
+
 void InspectorEntityNameField::PreviewName(const std::string& text)
 {
     std::string name = text;
@@ -111,11 +117,12 @@ void InspectorEntityNameField::PreviewName(const std::string& text)
         return;
     if (m_Undo)
     {
-        auto edit = m_Undo->BeginInteractiveEdit(kRenameEntityLabel, m_Target);
-        if (!edit)
+        // One typing session is one edit: it opens at the first change and records at CommitName.
+        if (!m_Edit)
+            m_Edit = m_Undo->BeginInteractiveEdit(kRenameEntityLabel, m_Target);
+        if (!m_Edit)
             return;
-        edit.Preview([this, &desired] { ApplyName(desired); });
-        edit.Commit();
+        m_Edit.Preview([this, &desired] { ApplyName(desired); });
     }
     else
     {
@@ -134,6 +141,9 @@ void InspectorEntityNameField::ApplyName(const Editor::HistorySnapshotTarget::Sn
 void InspectorEntityNameField::CommitName()
 {
     PreviewName(GetTextInput()->GetValue());
+    if (m_Edit)
+        m_Edit.Commit();
+    m_Edit = {};
     if (m_Undo && !m_Undo->CommitPendingEdit())
         return;
     if (m_Target.Capture(m_InitialName))

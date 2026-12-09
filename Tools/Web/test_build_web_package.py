@@ -103,6 +103,9 @@ class StubTree:
             self.dirs[build] = directory
         self.pack = root / "engine.gepak"
         self.pack.write_bytes(gepak.Pack([gepak.PackEntry("Assets/stub.txt", b"stub")]))
+        programs = root / "opengine-core-programs"
+        programs.mkdir()
+        (programs / "aa11.shaderpkg").write_bytes(b"program")
         self.dts = root / "components.d.ts"
         self.dts.write_text("export {};\n")
         self.share = root / "share"
@@ -132,8 +135,9 @@ class PackageTests(unittest.TestCase):
         package.Build(self.tree.Args(), self.out)
         files = sorted(path.relative_to(self.out).as_posix()
                        for path in self.out.rglob("*") if path.is_file())
-        self.assertEqual([name for name in files if not name.startswith("examples/")],
+        self.assertEqual([name for name in files if not name.startswith(("examples/", "opengine-core-programs/"))],
                          package.PackageFiles())
+        self.assertIn("opengine-core-programs/aa11.shaderpkg", files)
         for page in ("model-viewer",):
             self.assertIn(f"examples/{page}/index.html", files)
             html = (self.out / "examples" / page / "index.html").read_text(encoding="utf-8")
@@ -150,9 +154,17 @@ class PackageTests(unittest.TestCase):
         self.assertIs(manifest["sideEffects"], False)
         self.assertEqual(sorted(manifest["files"]),
                          sorted([*(name for name in package.PackageFiles() if name != "package.json"),
-                                 "examples/"]))
+                                 "opengine-core-programs/", "examples/"]))
         self.assertIn(f'var kPackageVersion = "{kSourceVersion}";',
                       (self.out / "opengine.mjs").read_text(encoding="utf-8"))
+
+    def test_a_prebuilt_pack_needs_its_programs_folder(self):
+        programs = self.tree.pack.parent / "opengine-core-programs"
+        for program in programs.iterdir():
+            program.unlink()
+        programs.rmdir()
+        with self.assertRaisesRegex(package.PackageError, "opengine-core-programs is missing"):
+            package.Build(self.tree.Args(), self.out)
 
     @unittest.skipUnless(kHasBundler, "the facade's bundler is not installed: npm ci in Apps/WebLibrary/ts")
     def test_the_facade_carries_each_build_wasm_size(self):
@@ -209,16 +221,6 @@ class PackageTests(unittest.TestCase):
         (models / "Helmet.glb").unlink()
         with self.assertRaises(package.PackageError):
             package.WriteSite(site, models)
-
-    def test_the_site_pack_drops_the_particle_programs_only(self):
-        self.out.mkdir()
-        entries = [gepak.PackEntry(".workspace/.Cache/Shaders/aa/program.shaderpkg", b"mesh program"),
-                   gepak.PackEntry(".workspace/.Cache/Shaders/bb/program.shaderpkg", b"out vParticleBasis"),
-                   gepak.PackEntry("Assets/Shaders/Adapters/adapter_vertex.glsl", b"out vParticleBasis")]
-        (self.out / package.kEnginePackName).write_bytes(gepak.Pack(entries))
-        self.assertEqual(package.StripParticlePrograms(self.out), (1, 1))
-        kept = [entry.Path for entry in gepak.Unpack((self.out / package.kEnginePackName).read_bytes())]
-        self.assertEqual(kept, [entries[0].Path, entries[2].Path])
 
     def test_notices_carry_complete_toolchain_texts_and_example_credits(self):
         self.out.mkdir()

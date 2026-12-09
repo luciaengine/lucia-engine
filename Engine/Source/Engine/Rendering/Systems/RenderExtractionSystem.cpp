@@ -41,6 +41,7 @@
 #include "Components/Rendering/LODGroup.h"
 #include "Components/Rendering/MeshGPUData.h"
 #include "Components/Rendering/GIEmitter.h"
+#include "Components/Rendering/InstanceColor.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/Particles.h"
 #include "Components/Rendering/PostProcessVolume.h"
@@ -305,7 +306,8 @@ struct RenderExtractionParallelState
                                    const ECS::ComponentDisabled<Components::MeshRenderer>*,
                                    const ECS::ComponentDisabled<Components::SkinnedMeshRenderer>*,
                                    const Components::SceneViewHidden*,
-                                   const Components::SceneViewHiddenInHierarchy*>;
+                                   const Components::SceneViewHiddenInHierarchy*,
+                                   const Components::InstanceColor*>;
     std::vector<RefreshRead> refreshReads;
 };
 
@@ -463,7 +465,8 @@ void BuildGpuInstancePayload(GPUInstance& instance, const Mathematics::Matrix4x4
                              const Vector3& boundsCenter, float localBoundsRadius,
                              uint32 mshIdx, uint32 matIdx, uint32 flags, float lodBias,
                              uint32 skinPaletteOffset, uint32 runtimeId,
-                             int32 sectorX, int32 sectorY, int32 sectorZ, RenderLayerMask renderLayers)
+                             int32 sectorX, int32 sectorY, int32 sectorZ, RenderLayerMask renderLayers,
+                             const Vector4& custom0)
 {
     instance = GPUInstance{};
     instance.transform = matrix;
@@ -508,6 +511,20 @@ void BuildGpuInstancePayload(GPUInstance& instance, const Mathematics::Matrix4x4
     instance.lodBias = lodBias;
     instance.skinPaletteOffset = skinPaletteOffset;
     instance.runtimeId = runtimeId;
+    instance.custom0 = custom0;
+}
+
+// Exact per-component comparison of two custom0 payloads.
+bool CustomPayloadEquals(const Vector4& a, const Vector4& b)
+{
+    return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
+}
+
+// The custom0 of a MeshRenderer instance: rgb = its InstanceColor, a = 1. The standard PBR and
+// unlit solid surfaces multiply their base color by custom0.rgb.
+Vector4 InstanceColorPayload(const ColorLinear& color)
+{
+    return Vector4(color.r, color.g, color.b, 1.0f);
 }
 
 // The per-view submission emission, shared so every call site emits
@@ -548,6 +565,9 @@ uint64 RecordDigestTerm(const WorldRenderableRecord& rec)
     // In the digest or a live toggle does nothing until an unrelated field
     // happens to re-arm extraction.
     recDigest = Fnv1a64Value(recDigest, rec.giEmitter);
+    recDigest = Fnv1a64Value(recDigest, rec.Color.r);
+    recDigest = Fnv1a64Value(recDigest, rec.Color.g);
+    recDigest = Fnv1a64Value(recDigest, rec.Color.b);
     if (rec.Sorting.Authored)
     {
         recDigest = Fnv1a64Value(recDigest, rec.Sorting.Layer);
@@ -582,7 +602,9 @@ auto RenderableQuery(ECS::World& world)
         ECS::Optional<Components::GIEmitter>,
         ECS::Optional<Components::Transform>,
         ECS::Optional<Components::SceneViewHidden>,
-        ECS::Optional<Components::SceneViewHiddenInHierarchy>>();
+        ECS::Optional<Components::SceneViewHiddenInHierarchy>,
+        std::conditional_t<std::is_same_v<Required, Components::InstanceColor>,
+                           ECS::Read<Components::InstanceColor>, ECS::Optional<Components::InstanceColor>>>();
 }
 
 // Appends a record for every renderable `query` (a RenderableQuery, possibly
@@ -619,6 +641,8 @@ void AppendRenderableRecords(QueryT& query, std::vector<WorldRenderableRecord>& 
                                           const Components::LocalBounds&, const Components::LocalBounds*>;
     using LodArg = std::conditional_t<std::is_same_v<Required, Components::LODGroup>,
                                        const Components::LODGroup&, const Components::LODGroup*>;
+    using ColorArg = std::conditional_t<std::is_same_v<Required, Components::InstanceColor>,
+                                         const Components::InstanceColor&, const Components::InstanceColor*>;
     query.Each([&](ECS::EntityHandle e, const Components::WorldTransform& xf,
                    const Components::MeshRenderer& mr, BoundsArg bounds,
                    const Components::SkinnedMeshRenderer* smr,
@@ -626,7 +650,7 @@ void AppendRenderableRecords(QueryT& query, std::vector<WorldRenderableRecord>& 
                    LodArg lod, Components::MeshGPUData* meshGpu,
                    const Components::GIEmitter* giEmitter, const Components::Transform* local,
                    const Components::SceneViewHidden* hidden,
-                   const Components::SceneViewHiddenInHierarchy* hiddenInHierarchy)
+                   const Components::SceneViewHiddenInHierarchy* hiddenInHierarchy, ColorArg color)
                {
                    if (meshGpu && (meshGpu->hlodEvicted || meshGpu->clusterEvicted))
                    {
@@ -664,6 +688,8 @@ void AppendRenderableRecords(QueryT& query, std::vector<WorldRenderableRecord>& 
                        rec.hasClipAnimation = true;
                    if (lodGroup)
                        rec.lodBias = lodGroup->Bias;
+                   if (const auto* instanceColor = ComponentPointer(color))
+                       rec.Color = instanceColor->Color;
                    out.push_back(rec);
                });
 }
@@ -773,6 +799,7 @@ void PrepareRecord(const WorldRenderableRecord& rec,
     const uint32 skinPaletteOffset = paletteOffsets.Current;
 
     const float boundsRadius = rec.hasBounds ? rec.bounds.Box.Radius() : -1.0f;
+    const Vector4 custom0 = InstanceColorPayload(rec.Color);
     // Every payload input except the transform. Split out from the no-op
     // check because it also decides continuity: a rebuild caused by any of
     // these breaks the instance's frame-to-frame continuity (the payload the
@@ -788,6 +815,7 @@ void PrepareRecord(const WorldRenderableRecord& rec,
         meshGpu->LastMeshUploadSequence == meshEntry->uploadSeq &&
         meshGpu->LastFlags == flags &&
         scene.GetInstances()[meshGpu->instanceIndex].renderLayerMask == rec.meshRenderer.RenderLayers.Bits &&
+        CustomPayloadEquals(scene.GetInstances()[meshGpu->instanceIndex].custom0, custom0) &&
         meshGpu->LastSkinPaletteOffset == skinPaletteOffset &&
         meshGpu->LastLodBias == rec.lodBias &&
         meshGpu->LastRuntimeId == rec.runtimeId &&
@@ -867,7 +895,7 @@ void PrepareRecord(const WorldRenderableRecord& rec,
     BuildGpuInstancePayload(out.payload, localMatrix, prevMatrix, rec.hasBounds,
                             boundsCenter, boundsRadius, mshIdx, matIdx, flags,
                             rec.lodBias, skinPaletteOffset, rec.runtimeId, secX, secY, secZ,
-                            rec.meshRenderer.RenderLayers);
+                            rec.meshRenderer.RenderLayers, custom0);
     const bool prevDiffers = PayloadPrevDiffers(out.payload);
 
     if (meshGpu->instanceIndex == 0xFFFFFFFFu)
@@ -980,7 +1008,9 @@ void BuildPatchedInstances(std::span<const RenderExtractionParallelState::DirtyR
         auto* meshGpu = const_cast<Components::MeshGPUData*>(mgRead);
         // Every non-transform GPUInstance input lives in the Last* caches
         // (D2); their inputs either escalate (E5/E6/E7) or live in the
-        // always-refresh subset, so on a fast frame they are current.
+        // always-refresh subset, so on a fast frame they are current. The
+        // row's own custom0 is the cache of the InstanceColor: a color edit
+        // escalates (E5), and this lane skips a tombstoned row.
         GPUScene::InstanceWrite& write = writes[i];
         write.InstanceIndex = meshGpu->instanceIndex;
         const bool hasBounds = meshGpu->LastBoundsRadius >= 0.0f; // -1 = extracted without bounds
@@ -994,7 +1024,8 @@ void BuildPatchedInstances(std::span<const RenderExtractionParallelState::DirtyR
                                 meshGpu->LastBoundsRadius,
                                 meshGpu->meshIndex, meshGpu->materialIndex, meshGpu->LastFlags,
                                 meshGpu->LastLodBias, meshGpu->LastSkinPaletteOffset,
-                                meshGpu->LastRuntimeId, sector.X, sector.Y, sector.Z, mr->RenderLayers);
+                                meshGpu->LastRuntimeId, sector.X, sector.Y, sector.Z, mr->RenderLayers,
+                                rows[meshGpu->instanceIndex].custom0);
         const bool differs = PayloadPrevDiffers(write.Instance);
         isMover[i] = (differs && mr) ? 1u : 0u;
         if (isMover[i] != 0u)
@@ -1769,7 +1800,7 @@ bool RenderExtractionSystem::EvaluateFastPathPreconditions(ECS::World& world, ui
     if (m_FrameStructuralVersion != m_FullPassStructuralVersion)
         reasons |= kEscalationStructuralChange;
 
-    // E5 — Changed<> probes over the three record columns extraction reads
+    // E5 — Changed<> probes over the record columns extraction reads
     // and never writes, morph carriers included (their MeshRenderer/
     // LocalBounds edits change submission fields the replay depends on).
     // Evaluated every frame on both lanes so the gates advance and edits are
@@ -1777,13 +1808,16 @@ bool RenderExtractionSystem::EvaluateFastPathPreconditions(ECS::World& world, ui
     const uint64 probeVersion = world.GetGlobalSystemVersion();
     m_ProbeSince.LastRunVersion = std::min({m_ProbeGateMeshRenderer.LastRunVersion,
                                             m_ProbeGateLocalBounds.LastRunVersion,
-                                            m_ProbeGateLodGroup.LastRunVersion});
+                                            m_ProbeGateLodGroup.LastRunVersion,
+                                            m_ProbeGateInstanceColor.LastRunVersion});
     if (ProbeColumnChanged<Components::MeshRenderer>(world, m_ProbeGateMeshRenderer, probeVersion))
         reasons |= kEscalationProbeMeshRenderer;
     if (ProbeColumnChanged<Components::LocalBounds>(world, m_ProbeGateLocalBounds, probeVersion))
         reasons |= kEscalationProbeLocalBounds;
     if (ProbeColumnChanged<Components::LODGroup>(world, m_ProbeGateLodGroup, probeVersion))
         reasons |= kEscalationProbeLodGroup;
+    if (ProbeColumnChanged<Components::InstanceColor>(world, m_ProbeGateInstanceColor, probeVersion))
+        reasons |= kEscalationProbeInstanceColor;
 
     // Authored order changes invalidate cached stationary submissions. Parent and group
     // transform changes may affect descendants that have no sorting component of their own.
@@ -2151,7 +2185,8 @@ uint32 RenderExtractionSystem::RefreshAlwaysRefreshSubset(ECS::World& world, GPU
                              Components::SkeletonRef, Components::AnimatorRef,
                              Components::LODGroup, ECS::ComponentDisabled<Components::MeshRenderer>,
                              ECS::ComponentDisabled<Components::SkinnedMeshRenderer>,
-                             Components::SceneViewHidden, Components::SceneViewHiddenInHierarchy>(
+                             Components::SceneViewHidden, Components::SceneViewHiddenInHierarchy,
+                             Components::InstanceColor>(
         std::span{m_AlwaysRefresh}, std::span{reads});
     for (std::size_t i = 0; i < m_AlwaysRefresh.size(); ++i)
     {
@@ -2166,7 +2201,7 @@ uint32 RenderExtractionSystem::RefreshAlwaysRefreshSubset(ECS::World& world, GPU
         if (std::binary_search(m_DeltaPreparedIds.begin(), m_DeltaPreparedIds.end(), e.Bits()))
             continue;
         const auto& [wt, mgRead, mr, giEmitterTag, lb, smr, skelRef, anim, lodGroup, rendererOff, skinnedOff,
-                     hidden, hiddenInHierarchy] = reads[i];
+                     hidden, hiddenInHierarchy, instanceColor] = reads[i];
         if (!wt || !mgRead || mgRead->instanceIndex == 0xFFFFFFFFu)
             continue; // never extracted / released: creation is the full lane's job (E4)
         // Tag component: presence is the signal (Components::GIEmitter).
@@ -2234,9 +2269,12 @@ uint32 RenderExtractionSystem::RefreshAlwaysRefreshSubset(ECS::World& world, GPU
         const uint32 skinPaletteOffset = paletteOffsets.Current;
 
         const float boundsRadius = hasBounds ? lb->Box.Radius() : -1.0f;
+        const Vector4 custom0 =
+            InstanceColorPayload(instanceColor ? instanceColor->Color : ColorLinear(1.0f, 1.0f, 1.0f));
         // Same split as PrepareRecord: the non-transform inputs decide
         // continuity, the transform version only decides the rebuild.
         const bool nonTransformInputsUnchanged =
+            CustomPayloadEquals(scene.GetInstances()[mgRead->instanceIndex].custom0, custom0) &&
             mgRead->meshIndex == mshIdx &&
             mgRead->materialIndex == matIdx &&
             mgRead->LastMeshUploadSequence == meshEntry->uploadSeq &&
@@ -2279,7 +2317,8 @@ uint32 RenderExtractionSystem::RefreshAlwaysRefreshSubset(ECS::World& world, GPU
         const Mathematics::Matrix4x4 prevMatrix = PreviousMatrixInSector(previousInstance.transform, *meshGpu, sector);
         BuildGpuInstancePayload(payload, localMatrix, prevMatrix, hasBounds, boundsCenter,
                                 boundsRadius, mshIdx, matIdx, flags, lodBias,
-                                skinPaletteOffset, runtimeId, sector.X, sector.Y, sector.Z, mr->RenderLayers);
+                                skinPaletteOffset, runtimeId, sector.X, sector.Y, sector.Z, mr->RenderLayers,
+                                custom0);
         const bool prevDiffers = PayloadPrevDiffers(payload);
         // Before UpdateInstance overwrites the mirror `previousInstance` aliases.
         // A refreshed caster counts as changed whatever field moved — a palette
@@ -2339,7 +2378,8 @@ void RenderExtractionSystem::ReleaseUngatheredInstances(ECS::World& world, GPUSc
 bool RenderExtractionSystem::IsStructuralDeltaEligible(uint32 reasons) const
 {
     constexpr uint32 kCoverable = kEscalationStructuralChange | kEscalationProbeMeshRenderer |
-                                  kEscalationProbeLocalBounds | kEscalationProbeLodGroup;
+                                  kEscalationProbeLocalBounds | kEscalationProbeLodGroup |
+                                  kEscalationProbeInstanceColor;
     // Sorting changes can affect descendants outside the changed record columns
     // below, so kEscalationSorting deliberately requires the full lane.
     // Slotless or HLOD-skipped renderables are tracked by no slot, so the
@@ -2363,6 +2403,10 @@ bool RenderExtractionSystem::GatherStructuralDeltaRecords(ECS::World& world,
     auto lods = RenderableQuery<Components::LODGroup>(world);
     lods.Changed<Components::LODGroup>(m_ProbeSince);
     AppendRenderableRecords<Components::LODGroup>(lods, out, hlodSkipped, pendingUnresolved, world, m_SortingLayers);
+    auto colors = RenderableQuery<Components::InstanceColor>(world);
+    colors.Changed<Components::InstanceColor>(m_ProbeSince);
+    AppendRenderableRecords<Components::InstanceColor>(colors, out, hlodSkipped, pendingUnresolved, world,
+                                                       m_SortingLayers);
     std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.entity.Bits() < b.entity.Bits(); });
     out.erase(std::unique(out.begin(), out.end(),
                           [](const auto& a, const auto& b) { return a.entity == b.entity; }), out.end());

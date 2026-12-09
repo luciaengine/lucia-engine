@@ -13,8 +13,6 @@ struct HistorySnapshotTarget
 {
     using Snapshot = std::vector<std::uint8_t>;
     std::string debugLabel;
-    // Document, generation, component and ordered entity identities. The action label identifies the property.
-    std::vector<std::uint64_t> Identity;
     std::function<bool()> Validate;
     std::function<bool(Snapshot&)> Capture;
     // Validate every destination before writing. Failure leaves all destinations unchanged.

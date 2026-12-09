@@ -79,7 +79,31 @@ static std::atomic<bool> g_CompilerAvailable{
     false
 #endif
 };
+std::atomic<CookedProgramFetcher> g_CookedProgramFetcher{nullptr};
+std::atomic<uint64_t> g_CookedProgramFetchGeneration{0};
 } // namespace
+
+void ShaderCompileService::SetCookedProgramFetcher(CookedProgramFetcher fetcher)
+{
+    g_CookedProgramFetcher.store(fetcher, std::memory_order_release);
+}
+
+void ShaderCompileService::OnCookedProgramFetchSettled()
+{
+    g_CookedProgramFetchGeneration.fetch_add(1, std::memory_order_acq_rel);
+}
+
+uint64_t ShaderCompileService::CookedProgramFetchGeneration()
+{
+    return g_CookedProgramFetchGeneration.load(std::memory_order_acquire);
+}
+
+bool ShaderCompileService::RequestCookedProgram(const std::filesystem::path& shaderPkgPath)
+{
+    const CookedProgramFetcher fetcher = g_CookedProgramFetcher.load(std::memory_order_acquire);
+    return fetcher
+           && fetcher(shaderPkgPath.parent_path().filename().string(), shaderPkgPath) == CookedProgramFetch::Pending;
+}
 
 bool ShaderCompileService::IsCompilerAvailable()
 {
@@ -894,6 +918,13 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
     // offline cook must have produced.
     if (!IsCompilerAvailable())
     {
+        if (RequestCookedProgram(out.shaderPkgPath))
+        {
+            out.pending = true;
+            setErr("ShaderCompileService: the cooked program for '" + req.debugName + "' (" + key
+                   + ") is still being fetched.");
+            return false;
+        }
         // The key folds the per-stage defines and source bytes, so a miss that
         // "should" have been cooked is almost always a define or source-text
         // skew between the cook and this runtime — list the defines so the two

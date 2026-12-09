@@ -1,7 +1,6 @@
 #include "Graph/GraphSelectionHistory.h"
 #include "Graph/GraphModel.h"
 
-#include <cstdint>
 #include <string>
 #include <unordered_set>
 
@@ -33,7 +32,6 @@ protected:
     UndoRedoService::SnapshotTarget Target()
     {
         UndoRedoService::SnapshotTarget target;
-        target.Identity = {reinterpret_cast<std::uintptr_t>(&m_Model)};
         target.Capture = [this](auto& bytes)
         {
             if (!m_CaptureAllowed)
@@ -102,7 +100,7 @@ TEST_F(GraphSelectionHistoryTest, ChangingMembershipOfAMultiSelectionEndsTheMove
     EXPECT_FLOAT_EQ(m_Model.FindNode("b")->PositionX, 10.0f);
 }
 
-TEST_F(GraphSelectionHistoryTest, RefreshingTheSameSelectionKeepsOnePendingAction)
+TEST_F(GraphSelectionHistoryTest, RefreshingTheSameSelectionDoesNotRecordThePendingMove)
 {
     ASSERT_TRUE(Select({"a"}));
     Move({"a"}, 10.0f);
@@ -110,11 +108,12 @@ TEST_F(GraphSelectionHistoryTest, RefreshingTheSameSelectionKeepsOnePendingActio
     EXPECT_TRUE(m_History.GetHistoryNodes().empty());
     Move({"a"}, 20.0f);
     m_History.Undo();
+    EXPECT_FLOAT_EQ(m_Model.FindNode("a")->PositionX, 10.0f);
+    m_History.Undo();
     EXPECT_FLOAT_EQ(m_Model.FindNode("a")->PositionX, 0.0f);
-    EXPECT_EQ(m_History.GetHistoryNodes().size(), 1u);
 }
 
-TEST_F(GraphSelectionHistoryTest, SelectionIterationOrderDoesNotEndTheMove)
+TEST_F(GraphSelectionHistoryTest, SelectionIterationOrderDoesNotRecordThePendingMove)
 {
     ASSERT_TRUE(Select({"a", "b"}));
     Move({"a", "b"}, 10.0f);
@@ -122,8 +121,8 @@ TEST_F(GraphSelectionHistoryTest, SelectionIterationOrderDoesNotEndTheMove)
     EXPECT_TRUE(m_History.GetHistoryNodes().empty());
     Move({"a", "b"}, 20.0f);
     m_History.Undo();
-    EXPECT_FLOAT_EQ(m_Model.FindNode("a")->PositionX, 0.0f);
-    EXPECT_FLOAT_EQ(m_Model.FindNode("b")->PositionX, 0.0f);
+    EXPECT_FLOAT_EQ(m_Model.FindNode("a")->PositionX, 10.0f);
+    EXPECT_FLOAT_EQ(m_Model.FindNode("b")->PositionX, 10.0f);
 }
 
 TEST_F(GraphSelectionHistoryTest, AFailedCaptureCanRetryTheSameSelectionChange)

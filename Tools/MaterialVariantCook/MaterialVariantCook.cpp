@@ -103,6 +103,7 @@
 #include "CookWorkers.h"
 #include "WebWgslCook.h"
 #include "MeshVariantTable.h"
+#include "PageMaterialShapes.h"
 #include "VariantRequests.h"
 
 #include <algorithm>
@@ -132,6 +133,11 @@ using GameEngine::Tools::MaterialCook::VariantRequest;
 using GameEngine::Tools::MaterialCook::ImportedMeshMaterialTarget;
 using GameEngine::Tools::MaterialCook::kDepthMaskRows;
 using GameEngine::Tools::MaterialCook::kImportedMeshMaterialTargets;
+using GameEngine::Tools::MaterialCook::kPageBlendComposites;
+using GameEngine::Tools::MaterialCook::kPageMaterialShapes;
+using GameEngine::Tools::MaterialCook::PageBlendComposite;
+using GameEngine::Tools::MaterialCook::PageMaterialShape;
+using GameEngine::Tools::MaterialCook::PageSurface;
 using GameEngine::Tools::MaterialCook::kForwardColor;
 using GameEngine::Tools::MaterialCook::kForwardColorIbl;
 using GameEngine::Tools::MaterialCook::kMeshVariants;
@@ -587,6 +593,32 @@ std::string OceanForwardVariantLabel(MaterialKeyword passKeywords)
     return label;
 }
 
+// The targets of a web page's material shapes (kPageMaterialShapes): one per shape, and one per blend
+// composite for a blended shape. A page mesh can carry vertex colours, so the vertex-colour rows expand.
+// Only a web cook makes them: a desktop runtime compiles a page's materials when it registers them.
+void CollectPageMaterialTargets(const fs::path& cacheRoot, std::vector<CookSource>& targets)
+{
+    static constexpr PageBlendComposite kUnblended[] = {{"", std::nullopt}};
+    for (const PageMaterialShape& shape : kPageMaterialShapes)
+    {
+        const std::span<const PageBlendComposite> composites =
+            shape.AlphaMode == MaterialAlphaMode::Blend ? std::span<const PageBlendComposite>(kPageBlendComposites)
+                                                        : std::span<const PageBlendComposite>(kUnblended);
+        for (const PageBlendComposite& composite : composites)
+        {
+            const std::string name = std::string(shape.Name) + composite.Suffix;
+            MaterialDocument document = shape.Surface == PageSurface::Unlit
+                                            ? MaterialDocument::CreateUnlitTextured(name)
+                                            : MaterialDocument::CreateDefaultPBR(name);
+            document.alphaMode = shape.AlphaMode;
+            document.blend = composite.Blend;
+            Engine::Renderer::ModelMaterialBridge::EnablePhysicalLobes(document, shape.Lobes);
+            targets.push_back({name, cacheRoot / "Synthetic" / (name + ".material"), std::move(document),
+                               std::vector<VariantRequest>(shape.Rows.begin(), shape.Rows.end()), true, true, true});
+        }
+    }
+}
+
 // Every material the project can draw with: `materialPaths`, plus the engine's
 // built-in default PBR document, whose stand-in path is anchored under the
 // cache root exactly as the runtime anchors it — a directory holding no
@@ -623,6 +655,9 @@ std::vector<CookTarget> CollectTargets(const std::vector<fs::path>& materialPath
                            std::vector<VariantRequest>(imported.Rows.begin(), imported.Rows.end()), true, true,
                            true});
     }
+
+    if (web)
+        CollectPageMaterialTargets(cacheRoot, targets);
 
     // Unlit textured placeholder (Polyhaven thumbnail billboards and any other
     // CreateUnlitTextured consumer): registered at runtime per asset, but every

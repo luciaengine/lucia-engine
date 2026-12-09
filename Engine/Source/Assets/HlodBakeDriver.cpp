@@ -68,7 +68,7 @@ BakeDriverResult BakeHlodForWorld(GameEngine::ECS::World& world,
     result.SkippedMembers = gathered.SkippedSkinned + gathered.SkippedMorph +
                             gathered.SkippedNoModel + gathered.SkippedNoMaterial +
                             gathered.SkippedNonTriangle + gathered.SkippedDisabled +
-                            gathered.SkippedShadowsOnly;
+                            gathered.SkippedShadowsOnly + gathered.SkippedInstanceColor;
     if (gathered.Members.empty()) {
         result.Outcome = BakeOutcome::NoMembers;
         return result;
