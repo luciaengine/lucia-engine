@@ -12,16 +12,18 @@ The gate fails when:
 - a pattern has fewer sites than its baseline: the baseline is lowered in the same change, with --update-baseline;
 - a file has more sites of an allowlisted pattern than its entry allows: the sites are named;
 - a file has fewer sites of an allowlisted pattern than its entry, or none: the entry is lowered or deleted, with --update-baseline;
-- an allowlist line is malformed, listed twice or names a pattern no rule has.
+- an allowlist line is malformed, listed twice or names a pattern no rule has;
+- the baseline names a file that does not exist: the line is deleted, or moved to the file's new path.
 
 --update-baseline writes the current counts to baseline.json and lowers or deletes the allowlist entries that fell; it refuses
-when any count rose, in the baseline or in the allowlist.
+when any count rose, in the baseline or in the allowlist. A line whose count did not change keeps its text.
 
 Run: python -I Tools/CleanupGate/cleanup_gate.py [--root <source root>] [--baseline <file>] [--allowlist <file>] [--update-baseline]
 """
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from collections import defaultdict, namedtuple
@@ -47,9 +49,13 @@ kRuleModules = [rule_math_types, rule_strings, rule_containers, rule_files_organ
                 rule_log_memory_time, rule_rendering, rule_math_helpers, rule_comments]
 kUpdateCommand = "python -I Tools/CleanupGate/cleanup_gate.py --update-baseline"
 
-# One allowlist line: the entry's file, pattern and allowed count with the boundary that keeps it raw; or, for a comment or a
-# blank line, file None and the line's text in `boundary`.
-AllowlistLine = namedtuple("AllowlistLine", "file pattern count boundary")
+# One allowlist line: the entry's file, pattern and allowed count with the boundary that keeps it raw, and the line's text. A
+# comment or a blank line has file None.
+AllowlistLine = namedtuple("AllowlistLine", "file pattern count boundary text")
+
+# A baseline.json line that opens an object (`"key": {`), and a line that holds the count of one file (`"path": 3,`).
+kJsonObjectLine = re.compile(r'^\s*"((?:[^"\\]|\\.)*)": \{\s*$')
+kJsonCountLine = re.compile(r'^\s*"((?:[^"\\]|\\.)*)": (\d+)(,?)\s*$')
 
 
 def pattern_classes():
@@ -91,7 +97,7 @@ def read_allowlist(path, owners):
             entry, _, boundary = text.partition("#")
             entry = entry.strip()
             if not entry:
-                lines.append(AllowlistLine(None, None, 0, text.rstrip("\n")))
+                lines.append(AllowlistLine(None, None, 0, "", text.rstrip("\n")))
                 continue
             parts = entry.rsplit(":", 2)
             if len(parts) != 3 or not parts[0] or not parts[2].isdigit() or not boundary.strip():
@@ -102,22 +108,54 @@ def read_allowlist(path, owners):
             if (file_path, pattern) in seen:
                 raise SystemExit(f"cleanup gate: {path}:{number}: `{file_path}:{pattern}` is listed twice")
             seen.add((file_path, pattern))
-            lines.append(AllowlistLine(file_path, pattern, int(allowed), boundary.strip()))
+            lines.append(AllowlistLine(file_path, pattern, int(allowed), boundary.strip(), text.rstrip("\n")))
     return lines
 
 
 def write_allowlist(path, lines, allowlisted):
-    """Writes the allowlist with each entry's count lowered to its sites today; an entry with no site left is dropped."""
-    entries = [line for line in lines if line.file is not None and allowlisted.get((line.file, line.pattern))]
-    width = max((len(f"{line.file}:{line.pattern}:{allowlisted[(line.file, line.pattern)]}") for line in entries), default=0)
+    """Writes the allowlist with each entry's count lowered to its sites today; an entry with no site left is dropped.
+
+    Every other line keeps its text, and a lowered entry keeps the column of its `#`."""
     with open(path, "w", encoding="utf-8", newline="\n") as file:
         for line in lines:
             if line.file is None:
-                file.write(line.boundary + "\n")
+                file.write(line.text + "\n")
                 continue
             sites = allowlisted.get((line.file, line.pattern))
-            if sites:
-                file.write(f"{line.file}:{line.pattern}:{sites}".ljust(width) + f"  # {line.boundary}\n")
+            if not sites:
+                continue
+            old_entry = f"{line.file}:{line.pattern}:{line.count}"
+            new_entry = f"{line.file}:{line.pattern}:{sites}"
+            file.write(line.text.replace(old_entry, new_entry.ljust(len(old_entry)), 1) + "\n")
+
+
+def json_count_keys(lines):
+    """Returns, for each line of a baseline.json text, (keys, count, comma) for a count line and None for any other line.
+
+    `keys` holds the key of each object that holds the line, then the line's own key."""
+    found = []
+    keys = []
+    for text in lines:
+        opened = kJsonObjectLine.match(text)
+        counted = kJsonCountLine.match(text)
+        found.append((tuple(keys) + (counted.group(1),), counted.group(2), counted.group(3)) if counted else None)
+        if opened:
+            keys.append(opened.group(1))
+        elif text.strip().startswith("}") and keys:
+            keys.pop()
+    return found
+
+
+def write_baseline(path, counts):
+    """Writes the counts to baseline.json in key order; a count line whose count and comma did not change keeps its text."""
+    with open(path, "r", encoding="utf-8") as file:
+        old_lines = file.read().split("\n")
+    old_text = {entry[0]: (entry[1:], text) for text, entry in zip(old_lines, json_count_keys(old_lines)) if entry}
+    new_lines = json.dumps(counts, indent=1, sort_keys=True).split("\n")
+    with open(path, "w", encoding="utf-8", newline="\n") as file:
+        for text, entry in zip(new_lines, json_count_keys(new_lines)):
+            old = old_text.get(entry[0]) if entry else None
+            file.write((old[1] if old and old[0] == entry[1:] else text) + "\n")
 
 
 def count(sites, owners):
@@ -163,6 +201,17 @@ def find_drops(counts, baseline):
         for pattern in patterns:
             if pattern not in counts.get(class_id, {}):
                 lines.append(f"FAIL {class_id} {pattern}: the baseline names a pattern no rule has: rewrite it with `{kUpdateCommand}`")
+    return lines
+
+
+def find_missing_files(baseline, root):
+    """Returns the failure lines for every file the baseline names that does not exist under the root."""
+    lines = []
+    for class_id, patterns in baseline.items():
+        for pattern, per_file in patterns.items():
+            for path in sorted(per_file):
+                if not os.path.isfile(os.path.join(root, path)):
+                    lines.append(f"FAIL {class_id} {pattern}: the baseline names {path} ({per_file[path]} sites), which does not exist: delete the line, or move it to the file's new path")
     return lines
 
 
@@ -231,14 +280,12 @@ def main():
             print("\n".join(rises + allowlist_rises))
             print("cleanup gate: nothing is raised; move the new sites to the engine piece, or allowlist a boundary that must stay raw")
             return 1
-        with open(arguments.baseline, "w", encoding="utf-8", newline="\n") as file:
-            json.dump(counts, file, indent=1, sort_keys=True)
-            file.write("\n")
+        write_baseline(arguments.baseline, counts)
         write_allowlist(arguments.allowlist, allowlist_lines, allowlisted)
         print(f"cleanup gate: wrote {arguments.baseline} and {arguments.allowlist}")
         return 0
 
-    failures = rises + allowlist_rises + find_drops(counts, baseline) + allowlist_drops
+    failures = rises + allowlist_rises + find_drops(counts, baseline) + find_missing_files(baseline, arguments.root) + allowlist_drops
     if failures:
         print("\n".join(failures))
         return 1
