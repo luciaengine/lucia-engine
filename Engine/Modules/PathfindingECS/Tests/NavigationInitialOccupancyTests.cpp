@@ -57,7 +57,7 @@ class InitialOccupancy : public ::testing::Test
             for (uint32 x = 0; x < kWidth; ++x)
             {
                 map->SetCellBlocked(x, z, false);
-                map->SetCellHeight(x, z, 0.0f);
+                map->SetCellLocalHeight(x, z, 0.0f);
                 map->SetCellCost(x, z, 1.0f);
             }
         Testing::AdoptGridMap(*world, mapHandle);
@@ -122,14 +122,14 @@ class InitialOccupancy : public ::testing::Test
         return ids;
     }
 
-    std::vector<Pathfinding::PathPoint> Points(ECS::Entity actor)
+    std::vector<Mathematics::WorldPosition> Points(ECS::Entity actor)
     {
         const auto* state = actor.Get<Components::NavigationAgentState>();
         EXPECT_EQ(state->Status, Pathfinding::PathStatus::Complete);
         EXPECT_NE(state->PathGeneration, 0u);
         const Pathfinding::PathHandle path{state->PathIndex, state->PathGeneration};
         auto& buffer = NavigationService::TryGet()->GetPathBuffer();
-        std::vector<Pathfinding::PathPoint> result(buffer.GetPointCount(path));
+        std::vector<Mathematics::WorldPosition> result(buffer.GetPointCount(path));
         buffer.CopyPoints(path, result.data(), static_cast<uint32>(result.size()));
         return result;
     }
@@ -145,7 +145,8 @@ class InitialOccupancy : public ::testing::Test
         for (const auto& p : points)
         {
             uint32 x{}, z{};
-            const bool onMap = map->WorldToCell(p.X, p.Z, x, z);
+            const bool onMap = map->LocalToCell(map->GetSettings().ToLocal(Mathematics::WorldPosition{p.X, 0.0f, p.Z}),
+                                                x, z);
             route << " (" << p.X << "," << p.Z << ")";
             if (onMap && x == cellX && z == cellZ)
                 crosses = true;
@@ -240,7 +241,8 @@ TEST_F(InitialOccupancy, NearbyStaticObstacleStillConstrainsTheRequester)
     for (const auto& point : Points(requester))
     {
         uint32 x{}, z{};
-        ASSERT_TRUE(map->WorldToCell(point.X, point.Z, x, z));
+        ASSERT_TRUE(map->LocalToCell(map->GetSettings().ToLocal(Mathematics::WorldPosition{point.X, 0.0f, point.Z}),
+                                     x, z));
         EXPECT_FALSE(map->IsCellBlocked(x, z));
     }
 }

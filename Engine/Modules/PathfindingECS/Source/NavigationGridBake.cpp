@@ -71,7 +71,13 @@ bool CellSpan(float32 low, float32 high, float32 origin, float32 spacing, uint32
     return true;
 }
 
-// Where the grid's cells lie: a cell is the rectangle WorldToCell maps to it, `RowSpacing` deep and
+// The centre of a cell in 32-bit world values, the frame of the bake sources: the marked narrowing.
+Mathematics::Vector3 CellCenterInWorld(const Pathfinding::GridMap& grid, uint32 cellX, uint32 cellZ)
+{
+    return grid.GetSettings().ToWorld(grid.CellCenter(cellX, cellZ)) - Mathematics::WorldPosition{};
+}
+
+// Where the grid's cells lie: a cell is the rectangle LocalToCell maps to it, `RowSpacing` deep and
 // CellSize wide, the hex grid's odd rows offset by half a cell.
 struct CellLattice
 {
@@ -82,10 +88,8 @@ struct CellLattice
     explicit CellLattice(const Pathfinding::GridMap& grid)
         : Grid(grid)
     {
-        float32 firstX = 0.0f, nextRowX = 0.0f, nextRowZ = 0.0f;
-        grid.CellToWorld(0, 0, firstX, FirstZ);
-        grid.CellToWorld(0, 1, nextRowX, nextRowZ);
-        RowSpacing = nextRowZ - FirstZ;
+        FirstZ = CellCenterInWorld(grid, 0, 0).z;
+        RowSpacing = CellCenterInWorld(grid, 0, 1).z - FirstZ;
     }
 
     // The cells whose rectangles the XZ box reaches: false when it reaches none. One column more
@@ -95,7 +99,8 @@ struct CellLattice
     {
         const auto& settings = Grid.GetSettings();
         return CellSpan(minZ, maxZ, FirstZ - 0.5f * RowSpacing, RowSpacing, settings.Depth, 0, outFirstRow, outLastRow) &&
-               CellSpan(minX, maxX, settings.OriginX, settings.CellSize, settings.Width, 1, outFirstColumn, outLastColumn);
+               CellSpan(minX, maxX, static_cast<float32>(settings.Origin.X), settings.CellSize, settings.Width, 1,
+                        outFirstColumn, outLastColumn);
     }
 };
 
@@ -154,10 +159,9 @@ void RasterizeGround(const CellLattice& lattice, const NavigationTriangles& tria
         {
             for (uint32 cx = firstColumn; cx <= lastColumn; ++cx)
             {
-                float32 x = 0.0f, z = 0.0f;
-                grid.CellToWorld(cx, cz, x, z);
+                const Mathematics::Vector3 center = CellCenterInWorld(grid, cx, cz);
                 float32 height = 0.0f;
-                if (HeightOnTriangle(a, b, c, x, z, height))
+                if (HeightOnTriangle(a, b, c, center.x, center.z, height))
                 {
                     float32& cell = ground[grid.CellIndex(cx, cz)];
                     cell = std::max(cell, height);
@@ -333,8 +337,9 @@ void MarkObstructedRange(const ObstructionTest& test, const NavigationTriangles&
                 const float32 ground = test.Ground[cell];
                 if (high - ground <= test.Agent.Climb || low - ground >= test.Agent.Height)
                     continue;
-                float32 centreX = 0.0f, centreZ = 0.0f;
-                grid.CellToWorld(cx, cz, centreX, centreZ);
+                const Mathematics::Vector3 centre = CellCenterInWorld(grid, cx, cz);
+                const float32 centreX = centre.x;
+                const float32 centreZ = centre.z;
                 if (maxX <= centreX - test.HalfX || minX >= centreX + test.HalfX || maxZ <= centreZ - test.HalfZ ||
                     minZ >= centreZ + test.HalfZ)
                     continue;
@@ -426,8 +431,7 @@ void MarkSteepRows(const Pathfinding::GridMap& grid, const std::vector<float32>&
             const uint32 cell = grid.CellIndex(cx, cz);
             if (!hasGround[cell] || obstructed[cell])
                 continue;
-            float32 cellX = 0.0f, cellZ = 0.0f;
-            grid.CellToWorld(cx, cz, cellX, cellZ);
+            const Mathematics::Vector3 center = CellCenterInWorld(grid, cx, cz);
 
             uint32 neighbourX[8], neighbourZ[8];
             const uint32 neighbours = grid.GetNeighborCells(cx, cz, neighbourX, neighbourZ, 8);
@@ -436,9 +440,10 @@ void MarkSteepRows(const Pathfinding::GridMap& grid, const std::vector<float32>&
                 const uint32 neighbour = grid.CellIndex(neighbourX[i], neighbourZ[i]);
                 if (!hasGround[neighbour])
                     continue;
-                float32 x = 0.0f, z = 0.0f;
-                grid.CellToWorld(neighbourX[i], neighbourZ[i], x, z);
-                const float32 distance = std::sqrt((x - cellX) * (x - cellX) + (z - cellZ) * (z - cellZ));
+                const Mathematics::Vector3 neighbourCenter = CellCenterInWorld(grid, neighbourX[i], neighbourZ[i]);
+                const float32 dx = neighbourCenter.x - center.x;
+                const float32 dz = neighbourCenter.z - center.z;
+                const float32 distance = std::sqrt(dx * dx + dz * dz);
                 if (std::abs(ground[neighbour] - ground[cell]) > maxSlopeTangent * distance)
                 {
                     steep[cell] = 1;
@@ -504,7 +509,7 @@ std::unique_ptr<Pathfinding::GridMap> BakeNavigationGrid(NavigationGridBakeInput
         if (!hasGround[i])
             grid->SetCellBlocked(cx, cz, true);
         else
-            grid->SetCellHeight(cx, cz, ground[i]);
+            grid->SetCellLocalHeight(cx, cz, static_cast<float32>(ground[i] - input.Settings.Origin.Y));
     }
     for (uint32 i = 0; i < cellCount; ++i)
     {
@@ -528,8 +533,9 @@ bool SampleNavigationGridTerrain(const Pathfinding::GridSettings& settings, cons
     {
         for (uint32 cx = 0; cx < settings.Width; ++cx)
         {
-            float32 x = 0.0f, z = 0.0f;
-            lattice.CellToWorld(cx, cz, x, z);
+            const Mathematics::Vector3 center = CellCenterInWorld(lattice, cx, cz);
+            const float32 x = center.x;
+            const float32 z = center.z;
             if (!terrain.Query.ContainsXZ(x, z))
                 continue;
             TerrainECS::SurfaceHeightSample sample;

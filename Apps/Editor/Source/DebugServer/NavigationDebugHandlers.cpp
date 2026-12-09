@@ -11,6 +11,7 @@
 #include "ECS/Systems.h"
 #include "ECS/World.h"
 #include "ECSModules/Rendering/RenderingLoop.h"
+#include "Mathematics/WorldPosition.h"
 #include "Pathfinding/NavigationWorld.h"
 #include "Pathfinding/PathBuffer.h"
 #include "Pathfinding/SolverScratchStatistics.h"
@@ -28,7 +29,6 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -166,8 +166,8 @@ const char* PathStatusName(Pathfinding::PathStatus status)
     return "Invalid";
 }
 
-// A world point given as [x, y, z].
-std::optional<std::array<float32, 3>> ReadPoint(const json& params, const char* name)
+// A world point given as [x, y, z], read in double.
+std::optional<Mathematics::WorldPosition> ReadPoint(const json& params, const char* name)
 {
     if (!params.contains(name))
         return std::nullopt;
@@ -175,7 +175,7 @@ std::optional<std::array<float32, 3>> ReadPoint(const json& params, const char* 
     if (!point.is_array() || point.size() != 3u || !point[0].is_number() || !point[1].is_number() ||
         !point[2].is_number())
         return std::nullopt;
-    return std::array<float32, 3>{point[0].get<float32>(), point[1].get<float32>(), point[2].get<float32>()};
+    return Mathematics::WorldPosition{point[0].get<float64>(), point[1].get<float64>(), point[2].get<float64>()};
 }
 
 // The surface the request's entityId names, else the only one in the scene. Null, with the refusal
@@ -234,12 +234,8 @@ json HandleFindPath(const EditorDebugServer::RequestContext& ctx)
                                      " is not baked: " + bakeStatus);
 
     Pathfinding::PathRequest request;
-    request.StartX = (*from)[0];
-    request.StartY = (*from)[1];
-    request.StartZ = (*from)[2];
-    request.EndX = (*to)[0];
-    request.EndY = (*to)[1];
-    request.EndZ = (*to)[2];
+    request.Start = *from;
+    request.End = *to;
     request.AgentRadius = surface.AgentRadius;
     request.AgentHeight = surface.AgentHeight;
     Pathfinding::PathHandle path;
@@ -251,15 +247,13 @@ json HandleFindPath(const EditorDebugServer::RequestContext& ctx)
     {
         auto& buffer = navigation->GetPathBuffer();
         const uint32 count = buffer.GetPointCount(path);
-        for (uint32 i = 0; i < count; ++i)
+        for (uint32 pointIndex = 0; pointIndex < count; ++pointIndex)
         {
-            const Pathfinding::PathPoint point = buffer.GetPoint(path, i);
-            if (i > 0)
+            const Mathematics::WorldPosition point = buffer.GetPoint(path, pointIndex);
+            if (pointIndex > 0)
             {
-                const Pathfinding::PathPoint previous = buffer.GetPoint(path, i - 1);
-                length += std::sqrt(static_cast<float64>((point.X - previous.X) * (point.X - previous.X) +
-                                                         (point.Y - previous.Y) * (point.Y - previous.Y) +
-                                                         (point.Z - previous.Z) * (point.Z - previous.Z)));
+                const Mathematics::WorldPosition previous = buffer.GetPoint(path, pointIndex - 1);
+                length += point.ExactOffsetFrom(previous).Length();
             }
             points.push_back({point.X, point.Y, point.Z});
         }
@@ -344,7 +338,10 @@ json HandleMarkNavigationDirty(const EditorDebugServer::RequestContext& ctx)
     const std::optional<ECS::EntityHandle> surface = ResolveSurfaceEntity(*world, ctx.params, refusal);
     if (!surface)
         return refusal;
-    if (!Navigation::MarkDirty(*world, *surface, {(*min)[0], (*min)[1], (*min)[2]}, {(*max)[0], (*max)[1], (*max)[2]}))
+    // MarkDirty takes 32-bit world points: the marked narrowing of the box.
+    const Mathematics::Vector3 low = *min - Mathematics::WorldPosition{};
+    const Mathematics::Vector3 high = *max - Mathematics::WorldPosition{};
+    if (!Navigation::MarkDirty(*world, *surface, low, high))
         return Editor::RefuseRequest("The surface on entity " + std::to_string(surface->id) +
                                      " is a grid: a grid rebakes through RequestBake only");
     return json{{"surfaceEntityId", surface->id}};
@@ -361,7 +358,8 @@ json HandleSetDestination(const EditorDebugServer::RequestContext& ctx)
     const ECS::EntityHandle agent(ctx.params["entityId"].get<uint32_t>());
     if (!world->IsValid(agent) || !world->HasComponent<Components::NavigationAgent>(agent))
         return Editor::RefuseRequest("Entity " + std::to_string(agent.id) + " has no NavigationAgent");
-    Navigation::SetDestination(*world, agent, {(*point)[0], (*point)[1], (*point)[2]});
+    // SetDestination takes a 32-bit world point: the marked narrowing of the destination.
+    Navigation::SetDestination(*world, agent, *point - Mathematics::WorldPosition{});
     return json{{"agentEntityId", agent.id},
                 {"status", Navigation::FormatAgentStatus(Navigation::GetStatus(*world, agent))}};
 }

@@ -78,10 +78,8 @@ void ExpectTileData(const std::vector<NavMeshTileData>& expected, const DetourNa
 PathStatus CrossTilePath(const DetourNavMap& map)
 {
     PathRequest request;
-    request.StartX = 8.0f;
-    request.StartZ = 8.0f;
-    request.EndX = 48.0f;
-    request.EndZ = 8.0f;
+    request.Start = Mathematics::WorldPosition{8.0, 0.0, 8.0};
+    request.End = Mathematics::WorldPosition{48.0, 0.0, 8.0};
     PathBuffer paths;
     PathHandle path;
     return map.FindPath(request, paths, path);
@@ -178,8 +176,8 @@ TEST(DetourNavMapReplacement, AllocationRefusalKeepsTheLiveTileAndItsNeighborUnt
         EXPECT_FALSE(mesh->isValidPolyRef(originalRef));
         EXPECT_EQ(mesh->getTileRefAt(1, 0, 0), neighborRef);
         EXPECT_TRUE(mesh->isValidPolyRef(neighborRef));
-        EXPECT_FALSE(map.IsPointNavigable(8.0f, 0.0f, 8.0f, 0.5f));
-        EXPECT_TRUE(map.IsPointNavigable(8.0f, 6.0f, 8.0f, 0.5f));
+        EXPECT_FALSE(map.IsPointNavigable(Mathematics::WorldPosition{8.0, 0.0, 8.0}, 0.5f));
+        EXPECT_TRUE(map.IsPointNavigable(Mathematics::WorldPosition{8.0, 6.0, 8.0}, 0.5f));
         EXPECT_NE(CrossTilePath(map), PathStatus::Complete);
         EXPECT_NE(map.GetDebugMeshVersion(), debugVersion);
         ExpectTileData({replacement, neighbor}, map);

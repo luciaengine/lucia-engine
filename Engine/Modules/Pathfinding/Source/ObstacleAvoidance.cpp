@@ -44,15 +44,10 @@ struct CrowdManager::Impl
             Arrivals[static_cast<std::size_t>(agent)] = {};
     }
 
-    void ToLocal(float32 x, float32 y, float32 z, float32 out[3]) const { Chart.ToChart(x, y, z, out); }
-
-    void ToWorld(const float32 local[3], float32& outX, float32& outY, float32& outZ) const
+    // `local` is a point in one of Detour's float buffers.
+    Mathematics::WorldPosition ToWorld(const float32* local) const
     {
-        float64 world[3];
-        Chart.ToWorld(local, world);
-        outX = static_cast<float32>(world[0]);
-        outY = static_cast<float32>(world[1]);
-        outZ = static_cast<float32>(world[2]);
+        return Chart.ToWorld(Mathematics::Vector3(local[0], local[1], local[2]));
     }
 
     ~Impl()
@@ -195,13 +190,12 @@ uint32 CrowdManager::GetGeneration() const
     return m_Impl ? m_Impl->Generation : 0;
 }
 
-CrowdAgentHandle CrowdManager::AddAgent(float32 x, float32 y, float32 z, const CrowdAgentParams& params)
+CrowdAgentHandle CrowdManager::AddAgent(const Mathematics::WorldPosition& position, const CrowdAgentParams& params)
 {
     if (!IsInitialized())
         return kInvalidCrowdAgent;
 
-    float32 pos[3];
-    m_Impl->ToLocal(x, y, z, pos);
+    const Mathematics::Vector3 pos = m_Impl->Chart.ToChart(position);
 
     dtCrowdAgentParams agentParams = {};
     agentParams.radius = params.Radius;
@@ -219,7 +213,7 @@ CrowdAgentHandle CrowdManager::AddAgent(float32 x, float32 y, float32 z, const C
     agentParams.obstacleAvoidanceType = static_cast<uint8>(params.AvoidanceQuality);
     agentParams.queryFilterType = 0;
 
-    const auto handle = static_cast<CrowdAgentHandle>(m_Impl->Crowd->addAgent(pos, &agentParams));
+    const auto handle = static_cast<CrowdAgentHandle>(m_Impl->Crowd->addAgent(pos.v, &agentParams));
     m_Impl->ClearArrival(handle);
     return handle;
 }
@@ -232,40 +226,36 @@ void CrowdManager::RemoveAgent(CrowdAgentHandle agent)
     m_Impl->ClearArrival(agent);
 }
 
-void CrowdManager::SetAgentTarget(CrowdAgentHandle agent, float32 x, float32 y, float32 z)
+void CrowdManager::SetAgentTarget(CrowdAgentHandle agent, const Mathematics::WorldPosition& target)
 {
     if (!IsInitialized() || agent == kInvalidCrowdAgent)
         return;
 
-    float32 targetPos[3];
-    m_Impl->ToLocal(x, y, z, targetPos);
+    const Mathematics::Vector3 targetPos = m_Impl->Chart.ToChart(target);
 
     const dtCrowdAgent* crowdAgent = m_Impl->Crowd->getAgent(static_cast<int32>(agent));
     const float32 agentRadius = (crowdAgent && crowdAgent->active) ? crowdAgent->params.radius : 0.6f;
     const float32 agentHeight = (crowdAgent && crowdAgent->active) ? crowdAgent->params.height : 2.0f;
-    const float32 extent[3] = {
-        std::max(2.0f, agentRadius * 4.0f),
-        std::max(4.0f, agentHeight * 2.0f),
-        std::max(2.0f, agentRadius * 4.0f)
-    };
+    const Mathematics::Vector3 extent(std::max(2.0f, agentRadius * 4.0f), std::max(4.0f, agentHeight * 2.0f),
+                                      std::max(2.0f, agentRadius * 4.0f));
 
     dtPolyRef targetRef = 0;
-    float32 nearestPos[3] = {targetPos[0], targetPos[1], targetPos[2]};
-    dtStatus status = m_Impl->NavQuery->findNearestPoly(targetPos, extent,
+    Mathematics::Vector3 nearestPos = targetPos;
+    dtStatus status = m_Impl->NavQuery->findNearestPoly(targetPos.v, extent.v,
                                                          m_Impl->Crowd->getFilter(0),
-                                                         &targetRef, nearestPos);
+                                                         &targetRef, nearestPos.v);
     if (dtStatusFailed(status) || targetRef == 0)
     {
         Logger::Log::Warning("[CrowdManager] SetAgentTarget: findNearestPoly failed for target ({}, {}, {})",
-                             x, y, z);
+                             target.X, target.Y, target.Z);
         return;
     }
 
     m_Impl->ClearArrival(agent);
-    if (!m_Impl->Crowd->requestMoveTarget(static_cast<int32>(agent), targetRef, nearestPos))
+    if (!m_Impl->Crowd->requestMoveTarget(static_cast<int32>(agent), targetRef, nearestPos.v))
     {
         Logger::Log::Warning("[CrowdManager] SetAgentTarget: requestMoveTarget failed for agent {} "
-                             "to ({}, {}, {})", agent, x, y, z);
+                             "to ({}, {}, {})", agent, target.X, target.Y, target.Z);
     }
 }
 
@@ -308,48 +298,40 @@ void CrowdManager::SetAgentParams(CrowdAgentHandle agent, const CrowdAgentParams
     m_Impl->Crowd->updateAgentParameters(static_cast<int32>(agent), &agentParams);
 }
 
-void CrowdManager::GetAgentPosition(CrowdAgentHandle agent, float32& outX, float32& outY, float32& outZ) const
+Mathematics::WorldPosition CrowdManager::GetAgentPosition(CrowdAgentHandle agent) const
 {
-    outX = outY = outZ = 0.0f;
-
     if (!IsInitialized() || agent == kInvalidCrowdAgent)
-        return;
+        return {};
 
     const dtCrowdAgent* crowdAgent = m_Impl->Crowd->getAgent(static_cast<int32>(agent));
     if (!crowdAgent || !crowdAgent->active)
-        return;
+        return {};
 
-    m_Impl->ToWorld(crowdAgent->npos, outX, outY, outZ);
+    return m_Impl->ToWorld(crowdAgent->npos);
 }
 
-void CrowdManager::GetAgentVelocity(CrowdAgentHandle agent, float32& outVx, float32& outVy, float32& outVz) const
+Mathematics::Vector3 CrowdManager::GetAgentVelocity(CrowdAgentHandle agent) const
 {
-    outVx = outVy = outVz = 0.0f;
-
     if (!IsInitialized() || agent == kInvalidCrowdAgent)
-        return;
+        return {};
 
     const dtCrowdAgent* crowdAgent = m_Impl->Crowd->getAgent(static_cast<int32>(agent));
     if (!crowdAgent || !crowdAgent->active)
-        return;
+        return {};
 
-    outVx = crowdAgent->vel[0];
-    outVy = crowdAgent->vel[1];
-    outVz = crowdAgent->vel[2];
+    return {crowdAgent->vel[0], crowdAgent->vel[1], crowdAgent->vel[2]};
 }
 
-void CrowdManager::GetAgentTarget(CrowdAgentHandle agent, float32& outX, float32& outY, float32& outZ) const
+Mathematics::WorldPosition CrowdManager::GetAgentTarget(CrowdAgentHandle agent) const
 {
-    outX = outY = outZ = 0.0f;
-
     if (!IsInitialized() || agent == kInvalidCrowdAgent)
-        return;
+        return {};
 
     const dtCrowdAgent* crowdAgent = m_Impl->Crowd->getAgent(static_cast<int32>(agent));
     if (!crowdAgent || !crowdAgent->active)
-        return;
+        return {};
 
-    m_Impl->ToWorld(crowdAgent->targetPos, outX, outY, outZ);
+    return m_Impl->ToWorld(crowdAgent->targetPos);
 }
 
 bool CrowdManager::IsAgentActive(CrowdAgentHandle agent) const
@@ -441,7 +423,7 @@ uint32 CrowdManager::GetGeneration() const
     return 0;
 }
 
-CrowdAgentHandle CrowdManager::AddAgent(float32 /*x*/, float32 /*y*/, float32 /*z*/, const CrowdAgentParams& /*params*/)
+CrowdAgentHandle CrowdManager::AddAgent(const Mathematics::WorldPosition& /*position*/, const CrowdAgentParams& /*params*/)
 {
     return kInvalidCrowdAgent;
 }
@@ -450,7 +432,7 @@ void CrowdManager::RemoveAgent(CrowdAgentHandle /*agent*/)
 {
 }
 
-void CrowdManager::SetAgentTarget(CrowdAgentHandle /*agent*/, float32 /*x*/, float32 /*y*/, float32 /*z*/)
+void CrowdManager::SetAgentTarget(CrowdAgentHandle /*agent*/, const Mathematics::WorldPosition& /*target*/)
 {
 }
 
@@ -462,19 +444,19 @@ void CrowdManager::SetAgentParams(CrowdAgentHandle /*agent*/, const CrowdAgentPa
 {
 }
 
-void CrowdManager::GetAgentPosition(CrowdAgentHandle /*agent*/, float32& outX, float32& outY, float32& outZ) const
+Mathematics::WorldPosition CrowdManager::GetAgentPosition(CrowdAgentHandle /*agent*/) const
 {
-    outX = outY = outZ = 0.0f;
+    return {};
 }
 
-void CrowdManager::GetAgentVelocity(CrowdAgentHandle /*agent*/, float32& outVx, float32& outVy, float32& outVz) const
+Mathematics::Vector3 CrowdManager::GetAgentVelocity(CrowdAgentHandle /*agent*/) const
 {
-    outVx = outVy = outVz = 0.0f;
+    return {};
 }
 
-void CrowdManager::GetAgentTarget(CrowdAgentHandle /*agent*/, float32& outX, float32& outY, float32& outZ) const
+Mathematics::WorldPosition CrowdManager::GetAgentTarget(CrowdAgentHandle /*agent*/) const
 {
-    outX = outY = outZ = 0.0f;
+    return {};
 }
 
 bool CrowdManager::IsAgentActive(CrowdAgentHandle /*agent*/) const

@@ -44,7 +44,7 @@ using Components::NavigationSurface;
 
 constexpr float32 kDeltaTime = 1.0f / 60.0f;
 // The box field's square-cell digest and topology version (NavigationSurfaceTests).
-constexpr uint64 kBoxFieldDigest = 13504515380522120182ull;
+constexpr uint64 kBoxFieldDigest = 11190353441133155544ull;
 constexpr uint32 kBoxFieldTopology = 7827;
 
 // A grid surface of `cellSize` cells over an 80 m floor under `boxes` small turned boxes: at 0.1 m,
@@ -300,10 +300,8 @@ class NavigationGridJobTest : public ::testing::Test
     Pathfinding::PathStatus FindPath(ECS::Entity& entity, float32 fromX, float32 fromZ, float32 toX, float32 toZ)
     {
         Pathfinding::PathRequest request;
-        request.StartX = fromX;
-        request.StartZ = fromZ;
-        request.EndX = toX;
-        request.EndZ = toZ;
+        request.Start = Mathematics::WorldPosition{fromX, 0.0f, fromZ};
+        request.End = Mathematics::WorldPosition{toX, 0.0f, toZ};
         request.AgentRadius = 0.2f;
         auto& navigation = NavigationService::Get();
         Pathfinding::PathHandle path;

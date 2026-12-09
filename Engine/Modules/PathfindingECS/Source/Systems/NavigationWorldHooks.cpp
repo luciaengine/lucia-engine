@@ -47,7 +47,8 @@ void StampNavigationAgentOccupancy(const Components::NavigationAgent& agent,
 
     uint32 hereX = 0;
     uint32 hereZ = 0;
-    if (!gridMap->WorldToCell(posX, posZ, hereX, hereZ))
+    if (!gridMap->LocalToCell(gridMap->GetSettings().ToLocal(Mathematics::WorldPosition{posX, 0.0f, posZ}), hereX,
+                              hereZ))
         return;
 
     constexpr float32 kReservationLookaheadSeconds = 1.5f;

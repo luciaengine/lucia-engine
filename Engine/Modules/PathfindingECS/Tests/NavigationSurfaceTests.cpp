@@ -272,16 +272,12 @@ protected:
 
     Pathfinding::PathStatus FindPath(ECS::Entity& surfaceEntity, float32 fromX, float32 fromY, float32 fromZ,
                                      float32 toX, float32 toY, float32 toZ, float32* outEndY = nullptr,
-                                     std::vector<Pathfinding::PathPoint>* outCorners = nullptr)
+                                     std::vector<Mathematics::WorldPosition>* outCorners = nullptr)
     {
         auto& navigation = NavigationService::Get();
         Pathfinding::PathRequest request;
-        request.StartX = fromX;
-        request.StartY = fromY;
-        request.StartZ = fromZ;
-        request.EndX = toX;
-        request.EndY = toY;
-        request.EndZ = toZ;
+        request.Start = Mathematics::WorldPosition{fromX, fromY, fromZ};
+        request.End = Mathematics::WorldPosition{toX, toY, toZ};
         request.AgentRadius = 0.5f;
         request.AgentHeight = 1.8f;
         Pathfinding::PathHandle path;
@@ -303,7 +299,7 @@ protected:
     const NavigationSurface& SurfaceOf(ECS::Entity& entity) { return *entity.Get<NavigationSurface>(); }
 
     // Metres along the path's corners.
-    static float32 PathLength(const std::vector<Pathfinding::PathPoint>& corners)
+    static float32 PathLength(const std::vector<Mathematics::WorldPosition>& corners)
     {
         float32 length = 0.0f;
         for (size_t i = 1; i < corners.size(); ++i)
@@ -617,7 +613,7 @@ TEST_F(NavigationSurfaceTest, ExcludedTreeKeepsItsTrunkColliderAndFreesTheGround
     BakeAll();
 
     ASSERT_EQ(SurfaceOf(surface).BakePhase, NavigationBakePhase::Baked) << Navigation::FormatBakeStatus(SurfaceOf(surface));
-    std::vector<Pathfinding::PathPoint> underCrown;
+    std::vector<Mathematics::WorldPosition> underCrown;
     EXPECT_EQ(FindPath(surface, -10.0f, 0.0f, -10.0f, 2.0f, 0.0f, 2.0f, nullptr, &underCrown),
               Pathfinding::PathStatus::Complete);
     ASSERT_FALSE(underCrown.empty());
@@ -626,7 +622,7 @@ TEST_F(NavigationSurfaceTest, ExcludedTreeKeepsItsTrunkColliderAndFreesTheGround
     EXPECT_NEAR(underCrown.back().Z, 2.0f, 0.3f);
 
     // Straight past the trunk is 3 m; the path bends around it.
-    std::vector<Pathfinding::PathPoint> pastTrunk;
+    std::vector<Mathematics::WorldPosition> pastTrunk;
     ASSERT_EQ(FindPath(surface, -1.5f, 0.0f, 0.0f, 1.5f, 0.0f, 0.0f, nullptr, &pastTrunk), Pathfinding::PathStatus::Complete);
     EXPECT_GT(PathLength(pastTrunk), 3.2f);
 }
@@ -651,7 +647,7 @@ TEST_F(NavigationSurfaceTest, IncludedPlatformUnderAnExcludedRootIsWalkable)
     BakeAll();
 
     ASSERT_EQ(SurfaceOf(surface).BakePhase, NavigationBakePhase::Baked) << Navigation::FormatBakeStatus(SurfaceOf(surface));
-    std::vector<Pathfinding::PathPoint> corners;
+    std::vector<Mathematics::WorldPosition> corners;
     EXPECT_EQ(FindPath(surface, -12.0f, 2.0f, -12.0f, 0.0f, 2.0f, 0.0f, nullptr, &corners),
               Pathfinding::PathStatus::Complete);
     ASSERT_FALSE(corners.empty());
@@ -958,22 +954,21 @@ TEST_F(NavigationSurfaceTest, GridBlocksAWallBetweenCellCentres)
 
     const auto* grid = ResolveNavigationSurfaceGrid(*world, SurfaceOf(surface));
     ASSERT_NE(grid, nullptr);
-    float32 hitX = 0.0f, hitY = 0.0f, hitZ = 0.0f;
-    EXPECT_TRUE(grid->Raycast(-2.5f, 0.0f, 0.5f, 2.5f, 0.0f, 0.5f, hitX, hitY, hitZ));
+    Mathematics::WorldPosition hit;
+    EXPECT_TRUE(grid->Raycast(Mathematics::WorldPosition{-2.5, 0.0, 0.5}, Mathematics::WorldPosition{2.5, 0.0, 0.5},
+                              hit));
 
     auto& navigation = NavigationService::Get();
     Pathfinding::PathRequest request;
-    request.StartX = -2.5f;
-    request.StartZ = 0.5f;
-    request.EndX = 2.5f;
-    request.EndZ = 0.5f;
+    request.Start = Mathematics::WorldPosition{-2.5f, 0.0f, 0.5f};
+    request.End = Mathematics::WorldPosition{2.5f, 0.0f, 0.5f};
     request.AgentRadius = 0.4f;
     Pathfinding::PathHandle path;
     ASSERT_EQ(navigation.FindPath(Testing::SurfaceMap(*world, surface), request, path), Pathfinding::PathStatus::Complete);
     // The only way across is round an end of the wall, past z = -3 or z = 3.
     float32 farthestZ = 0.0f;
     for (uint32 i = 0; i < navigation.GetPathBuffer().GetPointCount(path); ++i)
-        farthestZ = std::max(farthestZ, std::abs(navigation.GetPathBuffer().GetPoint(path, i).Z));
+        farthestZ = std::max(farthestZ, static_cast<float32>(std::abs(navigation.GetPathBuffer().GetPoint(path, i).Z)));
     navigation.GetPathBuffer().FreePath(path);
     EXPECT_GT(farthestZ, 3.0f);
 }
@@ -1074,8 +1069,10 @@ TEST_F(NavigationSurfaceTest, GridBlocksARotatedWall)
             }
         EXPECT_TRUE(missing.empty()) << missing.size() << " cells under the wall at x = " << wallX << " are open";
         const auto* grid = ResolveNavigationSurfaceGrid(*world, SurfaceOf(surface));
-        float32 hitX = 0.0f, hitY = 0.0f, hitZ = 0.0f;
-        EXPECT_TRUE(grid->Raycast(-2.5f, 0.0f, 0.5f, 2.5f, 0.0f, 0.5f, hitX, hitY, hitZ)) << wallX;
+        Mathematics::WorldPosition hit;
+        EXPECT_TRUE(grid->Raycast(Mathematics::WorldPosition{-2.5, 0.0, 0.5}, Mathematics::WorldPosition{2.5, 0.0, 0.5},
+                                  hit))
+            << wallX;
     }
 }
 
@@ -1084,8 +1081,8 @@ TEST_F(NavigationSurfaceTest, GridBlocksARotatedWall)
 TEST_F(NavigationSurfaceTest, GridBakeOfABoxFieldMatchesTheCellByCellBake)
 {
     for (const auto& [gridType, digest, topology] :
-         {std::tuple{Pathfinding::GridType::Square, uint64{13504515380522120182ull}, uint32{7827}},
-          std::tuple{Pathfinding::GridType::Hex, uint64{13637765875097549514ull}, uint32{7679}}})
+         {std::tuple{Pathfinding::GridType::Square, uint64{11190353441133155544ull}, uint32{7827}},
+          std::tuple{Pathfinding::GridType::Hex, uint64{3330320692667697549ull}, uint32{7679}}})
     {
         world = std::make_unique<ECS::World>();
         RegisterNavigationWorldHooks(*world);
@@ -1124,7 +1121,7 @@ TEST_F(NavigationSurfaceTest, GridBakeGroundsACellCentreTheTriangleTestAcceptsOu
     // Cell 19 lies on the floor, cell 20 (centre x = 0.025) just past its edge at x = -0.001.
     EXPECT_FALSE(grid->IsCellBlocked(19, 5));
     EXPECT_FALSE(grid->IsCellBlocked(20, 5)) << "a centre the triangle test accepts was never tried";
-    EXPECT_FLOAT_EQ(grid->GetCellHeight(20, 5), 0.0f);
+    EXPECT_DOUBLE_EQ(grid->GetSettings().Origin.Y + grid->GetCellLocalHeight(20, 5), 0.0);
     EXPECT_TRUE(grid->IsCellBlocked(21, 5));
 }
 

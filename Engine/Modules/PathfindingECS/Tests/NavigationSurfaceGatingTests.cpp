@@ -146,9 +146,9 @@ TEST_F(NavigationSurfaceGatingTest, SurfaceBakesAroundItsPlacedPositionOnceWorld
     auto* gridMap = GridOf(entity);
     ASSERT_NE(gridMap, nullptr);
     const auto& settings = gridMap->GetSettings();
-    EXPECT_FLOAT_EQ(settings.OriginX, kPlacedX - 0.5f * kGridWidth * kCellSize);
-    EXPECT_FLOAT_EQ(settings.OriginY, kPlacedY - 1.0f);
-    EXPECT_FLOAT_EQ(settings.OriginZ, kPlacedZ - 0.5f * kGridDepth * kCellSize);
+    EXPECT_DOUBLE_EQ(settings.Origin.X, kPlacedX - 0.5f * kGridWidth * kCellSize);
+    EXPECT_DOUBLE_EQ(settings.Origin.Y, kPlacedY - 1.0f);
+    EXPECT_DOUBLE_EQ(settings.Origin.Z, kPlacedZ - 0.5f * kGridDepth * kCellSize);
 }
 
 // With no recipe system running, a spline recipe stays unbuilt: the bake waits while the scene
@@ -189,8 +189,8 @@ TEST_F(NavigationSurfaceGatingTest, SurfaceWithoutAnyTransformBakesAroundTheWorl
 
     auto* gridMap = GridOf(entity);
     ASSERT_NE(gridMap, nullptr);
-    EXPECT_FLOAT_EQ(gridMap->GetSettings().OriginX, -0.5f * kGridWidth * kCellSize);
-    EXPECT_FLOAT_EQ(gridMap->GetSettings().OriginZ, -0.5f * kGridDepth * kCellSize);
+    EXPECT_DOUBLE_EQ(gridMap->GetSettings().Origin.X, -0.5f * kGridWidth * kCellSize);
+    EXPECT_DOUBLE_EQ(gridMap->GetSettings().Origin.Z, -0.5f * kGridDepth * kCellSize);
 }
 
 // Loading a scene re-applies the component's properties to an entity that may already own a map.

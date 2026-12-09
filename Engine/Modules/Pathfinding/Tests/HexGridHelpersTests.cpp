@@ -54,33 +54,29 @@ TEST(HexGridHelpersTest, DistanceReturnsOneForAdjacentCells)
     EXPECT_FLOAT_EQ(dist2, 1.0f);
 }
 
-TEST(HexGridHelpersTest, WorldToHexAndHexToWorldRoundTrip)
+TEST(HexGridHelpersTest, LocalToHexAndHexToLocalRoundTrip)
 {
     const float32 cellSize = 1.0f;
-    const float32 originX = 0.0f;
-    const float32 originZ = 0.0f;
 
-    float32 worldX = 0.0f, worldZ = 0.0f;
-    HexGrid::HexToWorld(3, 2, cellSize, originX, originZ, worldX, worldZ);
+    float32 localX = 0.0f, localZ = 0.0f;
+    HexGrid::HexToLocal(3, 2, cellSize, localX, localZ);
 
     int32 col = 0, row = 0;
-    HexGrid::WorldToHex(worldX, worldZ, cellSize, originX, originZ, col, row);
+    HexGrid::LocalToHex(localX, localZ, cellSize, col, row);
 
     EXPECT_EQ(col, 3);
     EXPECT_EQ(row, 2);
 }
 
-TEST(HexGridHelpersTest, WorldToHexAndHexToWorldRoundTripOddRow)
+TEST(HexGridHelpersTest, LocalToHexAndHexToLocalRoundTripOddRow)
 {
     const float32 cellSize = 1.0f;
-    const float32 originX = 0.0f;
-    const float32 originZ = 0.0f;
 
-    float32 worldX = 0.0f, worldZ = 0.0f;
-    HexGrid::HexToWorld(4, 3, cellSize, originX, originZ, worldX, worldZ);
+    float32 localX = 0.0f, localZ = 0.0f;
+    HexGrid::HexToLocal(4, 3, cellSize, localX, localZ);
 
     int32 col = 0, row = 0;
-    HexGrid::WorldToHex(worldX, worldZ, cellSize, originX, originZ, col, row);
+    HexGrid::LocalToHex(localX, localZ, cellSize, col, row);
 
     EXPECT_EQ(col, 4);
     EXPECT_EQ(row, 3);
@@ -103,20 +99,4 @@ TEST(HexGridHelpersTest, DistanceMultiStep)
     // Farther away
     float32 dist2 = HexGrid::Distance(0, 0, 3, 3);
     EXPECT_GT(dist2, 2.0f);
-}
-
-TEST(HexGridHelpersTest, WorldToHexWithNonZeroOrigin)
-{
-    const float32 cellSize = 2.0f;
-    const float32 originX = 10.0f;
-    const float32 originZ = 20.0f;
-
-    float32 worldX = 0.0f, worldZ = 0.0f;
-    HexGrid::HexToWorld(2, 4, cellSize, originX, originZ, worldX, worldZ);
-
-    int32 col = 0, row = 0;
-    HexGrid::WorldToHex(worldX, worldZ, cellSize, originX, originZ, col, row);
-
-    EXPECT_EQ(col, 2);
-    EXPECT_EQ(row, 4);
 }

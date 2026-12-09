@@ -10,7 +10,7 @@ namespace GameEngine {
 namespace {
 
 static constexpr char kMagic[4] = {'N', 'G', 'R', 'D'};
-static constexpr uint32 kVersion = 1;
+static constexpr uint32 kVersion = 2;
 
 // Header layout (field-by-field, no struct memcpy):
 // Offset  Size  Content
@@ -18,15 +18,15 @@ static constexpr uint32 kVersion = 1;
 // 4       4     Version (uint32)
 // 8       1     GridType (uint8)
 // 9       4     CellSize (float32)
-// 13      4     OriginX
-// 17      4     OriginY
-// 21      4     OriginZ
-// 25      4     Width (uint32)
-// 29      4     Depth (uint32)
-// 33      4     MaxSlope
-// 37      4     MaxStepHeight
-// 41      ...   costs array, then blocked array
-static constexpr size_t kHeaderSize = 41;
+// 13      8     Origin.X (float64)
+// 21      8     Origin.Y (float64)
+// 29      8     Origin.Z (float64)
+// 37      4     Width (uint32)
+// 41      4     Depth (uint32)
+// 45      4     MaxSlope
+// 49      4     MaxStepHeight
+// 53      ...   costs array, then blocked array
+static constexpr size_t kHeaderSize = 53;
 
 template<typename T>
 static T ReadField(const uint8* data, size_t& offset)
@@ -123,15 +123,17 @@ bool NavGridAsset::ParseBinary(const uint8* data, size_t size)
     const uint32 version = ReadField<uint32>(data, offset);
     if (version != kVersion)
     {
-        Logger::Log::Error("NavGrid unsupported version: {} (expected {})", version, kVersion);
+        Logger::Log::Error("NavGrid unsupported version: {} (expected {}). Paint the cells again with the navigation "
+                           "grid brush and save them to write version {}.",
+                           version, kVersion, kVersion);
         return false;
     }
 
     m_Settings.Type = static_cast<Pathfinding::GridType>(ReadField<uint8>(data, offset));
     m_Settings.CellSize = ReadField<float32>(data, offset);
-    m_Settings.OriginX = ReadField<float32>(data, offset);
-    m_Settings.OriginY = ReadField<float32>(data, offset);
-    m_Settings.OriginZ = ReadField<float32>(data, offset);
+    m_Settings.Origin.X = ReadField<float64>(data, offset);
+    m_Settings.Origin.Y = ReadField<float64>(data, offset);
+    m_Settings.Origin.Z = ReadField<float64>(data, offset);
     m_Settings.Width = ReadField<uint32>(data, offset);
     m_Settings.Depth = ReadField<uint32>(data, offset);
     m_Settings.MaxSlope = ReadField<float32>(data, offset);
@@ -240,9 +242,9 @@ bool NavGridAsset::SaveToFile(const std::filesystem::path& path,
     WriteField(file, kVersion);
     WriteField(file, static_cast<uint8>(settings.Type));
     WriteField(file, settings.CellSize);
-    WriteField(file, settings.OriginX);
-    WriteField(file, settings.OriginY);
-    WriteField(file, settings.OriginZ);
+    WriteField(file, settings.Origin.X);
+    WriteField(file, settings.Origin.Y);
+    WriteField(file, settings.Origin.Z);
     WriteField(file, settings.Width);
     WriteField(file, settings.Depth);
     WriteField(file, settings.MaxSlope);

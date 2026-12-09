@@ -135,12 +135,6 @@ protected:
         return *ptr;
     }
 
-    // The grid takes float32 meters. The test worlds stay near the origin.
-    static Mathematics::Vector3 PositionOf(const Components::WorldTransform& wt)
-    {
-        return wt.GetPosition() - Mathematics::WorldPosition{};
-    }
-
     static bool GridHasReservationFor(const Pathfinding::GridMap& grid, uint32 agentId)
     {
         for (uint32 z = 0; z < kTestGridDepth; ++z)
@@ -560,7 +554,7 @@ TEST_F(NavSystemIntegrationTest, StandingOccupancyRemainsWhenDestinationCancelle
     const auto wt = GetTransform(agentEntity);
     uint32 hereX = 0;
     uint32 hereZ = 0;
-    ASSERT_TRUE(gridMap->WorldToCell(PositionOf(wt).x, PositionOf(wt).z, hereX, hereZ));
+    ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(wt.GetPosition()), hereX, hereZ));
     EXPECT_EQ(gridMap->GetCellReservation(hereX, hereZ).AgentId, agentId);
     EXPECT_NE(gridMap->GetCellReservation(hereX, hereZ).Occupancy, 0u);
     EXPECT_TRUE(GetAgentState(agentEntity).CellReservationOwner != 0u);
@@ -605,7 +599,7 @@ TEST_F(NavSystemIntegrationTest, BodyStampRemainsOnPathDirtyRetarget)
     const auto wt = GetTransform(agentEntity);
     uint32 hereX = 0;
     uint32 hereZ = 0;
-    ASSERT_TRUE(gridMap->WorldToCell(PositionOf(wt).x, PositionOf(wt).z, hereX, hereZ));
+    ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(wt.GetPosition()), hereX, hereZ));
 
     pathSystem.Update(*world, kDeltaTime);
     world->ProcessCommands();
@@ -670,7 +664,8 @@ TEST_F(NavSystemIntegrationTest, ReservationsDroppedFromCellsTheAgentLeft)
 
     uint32 startX = 0;
     uint32 startZ = 0;
-    ASSERT_TRUE(gridMap->WorldToCell(1.5f, 1.5f, startX, startZ));
+    ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(Mathematics::WorldPosition{1.5f, 0.0f, 1.5f}),
+                                     startX, startZ));
 
     NavigationPathfindingSystem pathSystem;
     pathSystem.Update(*world, kDeltaTime);
@@ -686,7 +681,7 @@ TEST_F(NavSystemIntegrationTest, ReservationsDroppedFromCellsTheAgentLeft)
     const auto wt = GetTransform(agentEntity);
     uint32 hereX = 0;
     uint32 hereZ = 0;
-    ASSERT_TRUE(gridMap->WorldToCell(PositionOf(wt).x, PositionOf(wt).z, hereX, hereZ));
+    ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(wt.GetPosition()), hereX, hereZ));
     ASSERT_NE(hereX, startX) << "Agent should have left the start cell";
 
     EXPECT_NE(gridMap->GetCellReservation(startX, startZ).AgentId, agentId)
@@ -711,7 +706,8 @@ TEST_F(NavSystemIntegrationTest, ReservationsDroppedWhenPathDirtyWithoutReplan)
     const uint32 agentId = GetAgent(agentEntity).AgentId;
     uint32 startX = 0;
     uint32 startZ = 0;
-    ASSERT_TRUE(gridMap->WorldToCell(2.5f, 2.5f, startX, startZ));
+    ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(Mathematics::WorldPosition{2.5f, 0.0f, 2.5f}),
+                                     startX, startZ));
 
     NavigationPathfindingSystem pathSystem;
     pathSystem.Update(*world, kDeltaTime);
@@ -739,7 +735,7 @@ TEST_F(NavSystemIntegrationTest, ReservationsDroppedWhenPathDirtyWithoutReplan)
     const auto wt = GetTransform(agentEntity);
     uint32 hereX = 0;
     uint32 hereZ = 0;
-    ASSERT_TRUE(gridMap->WorldToCell(PositionOf(wt).x, PositionOf(wt).z, hereX, hereZ));
+    ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(wt.GetPosition()), hereX, hereZ));
     EXPECT_NE(gridMap->GetCellReservation(startX, startZ).AgentId, agentId)
         << "A following command must drop cells behind the agent";
     EXPECT_EQ(gridMap->GetCellReservation(hereX, hereZ).AgentId, agentId)
@@ -783,7 +779,8 @@ TEST_F(NavSystemIntegrationTest, IdleAgentKeepsOccupancyOnCurrentCell)
 
     uint32 blockX = 0;
     uint32 blockZ = 0;
-    ASSERT_TRUE(gridMap->WorldToCell(8.5f, 8.5f, blockX, blockZ));
+    ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(Mathematics::WorldPosition{8.5f, 0.0f, 8.5f}),
+                                     blockX, blockZ));
     EXPECT_EQ(gridMap->GetCellReservation(blockX, blockZ).AgentId, blockerId);
     EXPECT_NE(gridMap->GetCellReservation(blockX, blockZ).Occupancy, 0u);
 
@@ -798,7 +795,7 @@ TEST_F(NavSystemIntegrationTest, IdleAgentKeepsOccupancyOnCurrentCell)
     const auto walkerWt = GetTransform(walker);
     uint32 walkerX = 0;
     uint32 walkerZ = 0;
-    ASSERT_TRUE(gridMap->WorldToCell(PositionOf(walkerWt).x, PositionOf(walkerWt).z, walkerX, walkerZ));
+    ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(walkerWt.GetPosition()), walkerX, walkerZ));
     EXPECT_FALSE(walkerX == blockX && walkerZ == blockZ)
         << "Walker must not occupy the blocker's cell";
 }
@@ -845,7 +842,8 @@ TEST_F(NavSystemIntegrationTest, FailedOccupancyReplansAfterBodyLeaves)
 
     uint32 gapX = 0;
     uint32 gapZ = 0;
-    ASSERT_TRUE(gridMap->WorldToCell(8.5f, 8.5f, gapX, gapZ));
+    ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(Mathematics::WorldPosition{8.5f, 0.0f, 8.5f}),
+                                     gapX, gapZ));
     EXPECT_NE(gridMap->GetCellReservation(gapX, gapZ).Occupancy, 0u);
 
     auto* walkerState = walker.GetForWrite<Components::NavigationAgentState>();
@@ -862,7 +860,7 @@ TEST_F(NavSystemIntegrationTest, FailedOccupancyReplansAfterBodyLeaves)
         const auto walkerWt = GetTransform(walker);
         uint32 walkerX = 0;
         uint32 walkerZ = 0;
-        ASSERT_TRUE(gridMap->WorldToCell(PositionOf(walkerWt).x, PositionOf(walkerWt).z, walkerX, walkerZ));
+        ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(walkerWt.GetPosition()), walkerX, walkerZ));
         EXPECT_FALSE(walkerX == gapX && walkerZ == gapZ)
             << "Movement must still refuse another agent's body cell";
     }
@@ -924,8 +922,8 @@ TEST_F(NavSystemIntegrationTest, HeadOnCorridorDoesNotShareACell)
         const auto l = GetTransform(left);
         const auto r = GetTransform(right);
         uint32 lx = 0, lz = 0, rx = 0, rz = 0;
-        ASSERT_TRUE(gridMap->WorldToCell(PositionOf(l).x, PositionOf(l).z, lx, lz));
-        ASSERT_TRUE(gridMap->WorldToCell(PositionOf(r).x, PositionOf(r).z, rx, rz));
+        ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(l.GetPosition()), lx, lz));
+        ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(r.GetPosition()), rx, rz));
         if (lx == rx && lz == rz)
             ++shared;
     }
@@ -977,8 +975,8 @@ TEST_F(NavSystemIntegrationTest, DestAllowedPairDoesNotShareACell)
         const auto l = GetTransform(left);
         const auto r = GetTransform(right);
         uint32 lx = 0, lz = 0, rx = 0, rz = 0;
-        ASSERT_TRUE(gridMap->WorldToCell(PositionOf(l).x, PositionOf(l).z, lx, lz));
-        ASSERT_TRUE(gridMap->WorldToCell(PositionOf(r).x, PositionOf(r).z, rx, rz));
+        ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(l.GetPosition()), lx, lz));
+        ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(r.GetPosition()), rx, rz));
         if (lx == rx && lz == rz)
             ++shared;
     }
@@ -1041,8 +1039,8 @@ TEST_F(NavSystemIntegrationTest, CrossingPathsNeverShareACellAndBothArrive)
         const auto we = GetTransform(westEast);
         const auto ns = GetTransform(northSouth);
         uint32 wx = 0, wz = 0, nx = 0, nz = 0;
-        ASSERT_TRUE(gridMap->WorldToCell(PositionOf(we).x, PositionOf(we).z, wx, wz));
-        ASSERT_TRUE(gridMap->WorldToCell(PositionOf(ns).x, PositionOf(ns).z, nx, nz));
+        ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(we.GetPosition()), wx, wz));
+        ASSERT_TRUE(gridMap->LocalToCell(gridMap->GetSettings().ToLocal(ns.GetPosition()), nx, nz));
         if (wx == nx && wz == nz)
             ++shared;
 

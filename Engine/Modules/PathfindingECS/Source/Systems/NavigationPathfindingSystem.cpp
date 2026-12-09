@@ -32,10 +32,10 @@ bool HasCurrentBody(const Pathfinding::GridMap& grid, const Components::Navigati
                     float32 posX, float32 posZ, float32 currentTime)
 {
     uint32 x = 0, z = 0;
-    if (!grid.WorldToCell(posX, posZ, x, z))
+    if (!grid.LocalToCell(grid.GetSettings().ToLocal(Mathematics::WorldPosition{posX, 0.0f, posZ}), x, z))
         return false;
 
-    // WorldToCell succeeded, so the centre is inside the map and Width/Depth are
+    // LocalToCell succeeded, so the centre is inside the map and Width/Depth are
     // at least one. Clamping the reach to the map first keeps x + radius from
     // wrapping for an agent whose radius dwarfs the grid.
     const Pathfinding::GridSettings& settings = grid.GetSettings();
@@ -68,24 +68,25 @@ void CacheWaypointsFromPath(Components::NavigationAgentState& state, const Pathf
     if (currentIdx >= pointCount)
         currentIdx = pointCount - 1;
 
-    Pathfinding::PathPoint current = pathBuffer.GetPoint(pathHandle, currentIdx);
-    state.CurrentWaypointX = current.X;
-    state.CurrentWaypointY = current.Y;
-    state.CurrentWaypointZ = current.Z;
+    // The agent state holds 32-bit world values: the marked narrowing of each path point.
+    const Mathematics::Vector3 current = pathBuffer.GetPoint(pathHandle, currentIdx) - Mathematics::WorldPosition{};
+    state.CurrentWaypointX = current.x;
+    state.CurrentWaypointY = current.y;
+    state.CurrentWaypointZ = current.z;
 
     uint32 nextIdx = currentIdx + 1;
     if (nextIdx < pointCount)
     {
-        Pathfinding::PathPoint next = pathBuffer.GetPoint(pathHandle, nextIdx);
-        state.NextWaypointX = next.X;
-        state.NextWaypointY = next.Y;
-        state.NextWaypointZ = next.Z;
+        const Mathematics::Vector3 next = pathBuffer.GetPoint(pathHandle, nextIdx) - Mathematics::WorldPosition{};
+        state.NextWaypointX = next.x;
+        state.NextWaypointY = next.y;
+        state.NextWaypointZ = next.z;
     }
     else
     {
-        state.NextWaypointX = current.X;
-        state.NextWaypointY = current.Y;
-        state.NextWaypointZ = current.Z;
+        state.NextWaypointX = current.x;
+        state.NextWaypointY = current.y;
+        state.NextWaypointZ = current.z;
     }
 }
 
@@ -93,14 +94,9 @@ Pathfinding::PathRequest BuildPathRequest(const Components::NavigationAgent& age
                                           const Components::NavigationAgentState& state,
                                           const Components::WorldTransform& wt, float32 currentTime)
 {
-    const Mathematics::Vector3 start = wt.GetPosition() - Mathematics::WorldPosition{};
     Pathfinding::PathRequest request;
-    request.StartX = start.x;
-    request.StartY = start.y;
-    request.StartZ = start.z;
-    request.EndX = state.DestinationX;
-    request.EndY = state.DestinationY;
-    request.EndZ = state.DestinationZ;
+    request.Start = wt.GetPosition();
+    request.End = Mathematics::WorldPosition{state.DestinationX, state.DestinationY, state.DestinationZ};
     request.AgentRadius = agent.Radius;
     request.AgentHeight = agent.Height;
     request.ExcludeAgentId = agent.AgentId;

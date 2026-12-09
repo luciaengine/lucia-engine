@@ -70,7 +70,7 @@ bool IsFootprintClear(const GridMap::ReadView& grid, uint32 cellX, uint32 cellZ,
 bool IsStepWithinLimits(const GridMap::ReadView& grid, float32 fromHeight, uint32 cellX, uint32 cellZ, float32 baseCost)
 {
     const auto& settings = grid.GetSettings();
-    const float32 heightDiff = std::abs(grid.GetCellHeight(cellX, cellZ) - fromHeight);
+    const float32 heightDiff = std::abs(grid.GetCellLocalHeight(cellX, cellZ) - fromHeight);
     if (heightDiff > settings.MaxStepHeight)
         return false;
     const float32 horizontalDist = baseCost * settings.CellSize;
@@ -218,7 +218,7 @@ GridSolveEnd AStarSolver::Solve(const GridMap::ReadView& grid, uint32 startIndex
 
         uint32 cx = 0, cz = 0;
         grid.CellFromIndex(current.CellIndex, cx, cz);
-        const float32 currentHeight = grid.GetCellHeight(cx, cz);
+        const float32 currentHeight = grid.GetCellLocalHeight(cx, cz);
 
         for (uint32 slot = 0; slot < neighborCount; ++slot)
         {
@@ -280,7 +280,7 @@ AStarSolver::GoalSideStep AStarSolver::ExpandGoalSide(const GridMap::ReadView& g
 
     uint32 cx = 0, cz = 0;
     grid.CellFromIndex(cell, cx, cz);
-    const float32 cellHeight = grid.GetCellHeight(cx, cz);
+    const float32 cellHeight = grid.GetCellLocalHeight(cx, cz);
 
     for (uint32 slot = 0; slot < neighborCount; ++slot)
     {

@@ -89,6 +89,8 @@ Engine/Modules/Mathematics/Include/Mathematics/Vector3Int.h:loose_feature_file:1
 Engine/Modules/Ocean/Include/Ocean/OceanTypes.h:raw_array:6                                  # GPU upload struct: the shader's layout (two vec4 pads, the shoreline pad and three per-octave float[16] runs)
 Engine/Modules/Ocean/Include/Ocean/OceanWaterMaterial.h:raw_array:1                          # GPU upload struct: the shader's layout (the pad after the point count)
 Engine/Modules/Ocean/Source/Systems/OceanExtractionSystem.cpp:raw_array:3                    # the per-octave float[16] runs of OceanFFTParamsGPU, and the color out-array of Components::ResolveLightColorIntensity
+Engine/Modules/Pathfinding/Source/DetourNavMap.cpp:float_ptr:1                               # a point in one of Detour's own float buffers
+Engine/Modules/Pathfinding/Source/ObstacleAvoidance.cpp:float_ptr:1                          # a point in one of DetourCrowd's own float buffers
 Engine/Modules/PhysicsECS/Source/ProceduralMeshCollidersInternal.h:one_free_function_file:1 # the host-only Read for PhysicsInitSystem and its test; the game-facing header holds Register and Release
 Engine/Modules/Platform/Include/Platform/ApplicationScriptApi.h:one_free_function_file:1     # scanner contract: one C# class per *ScriptApi.h
 Engine/Modules/Platform/Source/Toolbar/Toolbar_Stub.cpp:one_free_function_file:1               # CreateNativeToolbar for Linux; it can move into ClientToolbar.cpp when a Linux build verifies it

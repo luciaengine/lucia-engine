@@ -107,7 +107,8 @@ void NavGridBrushGizmo::Render(GizmoRenderContext& context)
     // Convert brush center to cell coordinates
     uint32_t centerCellX = 0;
     uint32_t centerCellZ = 0;
-    if (!gridMap->WorldToCell(BrushCenterX, BrushCenterZ, centerCellX, centerCellZ))
+    if (!gridMap->LocalToCell(settings.ToLocal(Mathematics::WorldPosition{BrushCenterX, 0.0f, BrushCenterZ}),
+                              centerCellX, centerCellZ))
         return;
 
     const int32_t radius = static_cast<int32_t>(BrushRadius);
@@ -137,16 +138,10 @@ void NavGridBrushGizmo::Render(GizmoRenderContext& context)
             if (!gridMap->IsValidCell(cellX, cellZ))
                 continue;
 
-            float worldX = 0.0f;
-            float worldZ = 0.0f;
-            gridMap->CellToWorld(cellX, cellZ, worldX, worldZ);
-
             const float halfCell = cellSize * 0.5f;
-            const float cellY = gridMap->GetCellHeight(cellX, cellZ) + yOffset;
+            const Mathematics::WorldPosition cellCenter = settings.ToWorld(gridMap->CellCenter(cellX, cellZ));
 
-            // Draw wireframe box for this cell. The grid holds 32-bit world values: the box draws from the world origin.
-            context.DrawWireBox(context.ToDrawFrame(Mathematics::WorldPosition{}) +
-                                    Mathematics::Vector3(worldX, cellY, worldZ),
+            context.DrawWireBox(context.ToDrawFrame(cellCenter) + Mathematics::Vector3(0.0f, yOffset, 0.0f),
                                 Mathematics::Vector3(halfCell, 0.01f, halfCell),
                                 color, 1.5f);
         }
@@ -183,7 +178,7 @@ bool NavGridBrushTool::RaycastToGrid(const GizmoRay& ray, float& outWorldX, floa
 
     auto* gridMap = FindFirstGridMap(&m_Owner.GetWorld());
     if (gridMap)
-        planeY = gridMap->GetSettings().OriginY;
+        planeY = static_cast<float>(gridMap->GetSettings().Origin.Y);
 
     // Avoid division by near-zero when looking horizontally
     if (std::abs(ray.direction.y) < kRayDirectionEpsilon)
@@ -259,7 +254,8 @@ void NavGridBrushTool::PaintAtPosition(float worldX, float worldZ)
 
     uint32_t centerCellX = 0;
     uint32_t centerCellZ = 0;
-    if (!gridMap->WorldToCell(worldX, worldZ, centerCellX, centerCellZ))
+    if (!gridMap->LocalToCell(gridMap->GetSettings().ToLocal(Mathematics::WorldPosition{worldX, 0.0f, worldZ}),
+                              centerCellX, centerCellZ))
         return;
 
     const int32_t radius = static_cast<int32_t>(m_BrushRadius);

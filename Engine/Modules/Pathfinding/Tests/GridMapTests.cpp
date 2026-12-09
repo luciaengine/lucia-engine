@@ -22,9 +22,6 @@ GridSettings MakeDefaultSettings(uint32 width = 16, uint32 depth = 16, float32 c
     GridSettings settings;
     settings.Type = GridType::Square;
     settings.CellSize = cellSize;
-    settings.OriginX = 0.0f;
-    settings.OriginY = 0.0f;
-    settings.OriginZ = 0.0f;
     settings.Width = width;
     settings.Depth = depth;
     settings.MaxSlope = 45.0f;
@@ -52,28 +49,27 @@ TEST_F(GridMapTest, ConstructionInitializesCorrectSizes)
     EXPECT_EQ(m_Map->GetCellCount(), 256u);
 }
 
-TEST_F(GridMapTest, WorldToCellAndCellToWorldRoundTrip)
+TEST_F(GridMapTest, LocalToCellAndCellCenterRoundTrip)
 {
-    float32 worldX = 0.0f, worldZ = 0.0f;
-    m_Map->CellToWorld(3, 5, worldX, worldZ);
+    const Mathematics::Vector3 center = m_Map->CellCenter(3, 5);
 
-    EXPECT_FLOAT_EQ(worldX, 3.5f);
-    EXPECT_FLOAT_EQ(worldZ, 5.5f);
+    EXPECT_FLOAT_EQ(center.x, 3.5f);
+    EXPECT_FLOAT_EQ(center.z, 5.5f);
 
     uint32 cellX = 0, cellZ = 0;
-    EXPECT_TRUE(m_Map->WorldToCell(worldX, worldZ, cellX, cellZ));
+    EXPECT_TRUE(m_Map->LocalToCell(center, cellX, cellZ));
     EXPECT_EQ(cellX, 3u);
     EXPECT_EQ(cellZ, 5u);
 }
 
-TEST_F(GridMapTest, WorldToCellReturnsFalseForOutOfBounds)
+TEST_F(GridMapTest, LocalToCellReturnsFalseForOutOfBounds)
 {
     uint32 cellX = 0, cellZ = 0;
 
-    EXPECT_FALSE(m_Map->WorldToCell(-1.0f, 0.0f, cellX, cellZ));
-    EXPECT_FALSE(m_Map->WorldToCell(0.0f, -1.0f, cellX, cellZ));
-    EXPECT_FALSE(m_Map->WorldToCell(100.0f, 0.0f, cellX, cellZ));
-    EXPECT_FALSE(m_Map->WorldToCell(0.0f, 100.0f, cellX, cellZ));
+    EXPECT_FALSE(m_Map->LocalToCell(Mathematics::Vector3(-1.0f, 0.0f, 0.0f), cellX, cellZ));
+    EXPECT_FALSE(m_Map->LocalToCell(Mathematics::Vector3(0.0f, 0.0f, -1.0f), cellX, cellZ));
+    EXPECT_FALSE(m_Map->LocalToCell(Mathematics::Vector3(100.0f, 0.0f, 0.0f), cellX, cellZ));
+    EXPECT_FALSE(m_Map->LocalToCell(Mathematics::Vector3(0.0f, 0.0f, 100.0f), cellX, cellZ));
 }
 
 TEST_F(GridMapTest, SetCellCostAndGetCellCost)
@@ -95,24 +91,31 @@ TEST_F(GridMapTest, SetCellBlockedAndIsCellBlocked)
     EXPECT_FALSE(m_Map->IsCellBlocked(4, 4));
 }
 
-TEST_F(GridMapTest, SetCellHeightAndGetCellHeight)
+// A cell's local height is an offset from the origin's height, in and out; the world height adds the origin's.
+TEST(GridMapLocalHeight, CellLocalHeightIsAnOffsetFromTheOriginHeight)
 {
-    m_Map->SetCellHeight(1, 1, 3.5f);
-    EXPECT_FLOAT_EQ(m_Map->GetCellHeight(1, 1), 3.5f);
+    GridSettings settings = MakeDefaultSettings();
+    settings.Origin.Y = 250.0;
+    GridMap map(settings);
 
-    EXPECT_FLOAT_EQ(m_Map->GetCellHeight(0, 0), 0.0f);
+    map.SetCellLocalHeight(1, 1, 3.5f);
+
+    EXPECT_FLOAT_EQ(map.GetCellLocalHeight(1, 1), 3.5f);
+    EXPECT_FLOAT_EQ(map.GetCellLocalHeight(0, 0), 0.0f);
+    EXPECT_FLOAT_EQ(map.CellCenter(1, 1).y, 3.5f);
+    EXPECT_DOUBLE_EQ(settings.ToWorld(map.CellCenter(1, 1)).Y, 253.5);
 }
 
 TEST_F(GridMapTest, IsPointNavigableReturnsFalseForBlockedCells)
 {
     m_Map->SetCellBlocked(5, 5, true);
 
-    EXPECT_FALSE(m_Map->IsPointNavigable(5.5f, 0.0f, 5.5f, 0.5f));
+    EXPECT_FALSE(m_Map->IsPointNavigable(Mathematics::WorldPosition{5.5f, 0.0f, 5.5f}, 0.5f));
 }
 
 TEST_F(GridMapTest, IsPointNavigableReturnsTrueForOpenCells)
 {
-    EXPECT_TRUE(m_Map->IsPointNavigable(5.5f, 0.0f, 5.5f, 0.5f));
+    EXPECT_TRUE(m_Map->IsPointNavigable(Mathematics::WorldPosition{5.5f, 0.0f, 5.5f}, 0.5f));
 }
 
 // #4044: a body of the radius around the point keeps clear of every blocked cell's rectangle,
@@ -121,13 +124,15 @@ TEST_F(GridMapTest, IsPointNavigableKeepsTheRadiusFromBlockedCells)
 {
     m_Map->SetCellBlocked(3, 3, true);
 
-    EXPECT_FALSE(m_Map->IsPointNavigable(2.9f, 0.0f, 3.5f, 0.45f)) << "0.1 m from the cell";
-    EXPECT_TRUE(m_Map->IsPointNavigable(2.5f, 0.0f, 3.5f, 0.45f)) << "0.5 m from the cell";
-    EXPECT_FALSE(m_Map->IsPointNavigable(3.5f, 0.0f, 3.5f, 0.45f)) << "inside the cell";
-    EXPECT_TRUE(m_Map->IsPointNavigable(2.9f, 0.0f, 3.5f, 0.0f)) << "a point needs only its own cell open";
-    EXPECT_FALSE(m_Map->IsPointNavigable(2.8f, 0.0f, 2.8f, 0.3f)) << "0.28 m from the cell's corner";
-    EXPECT_TRUE(m_Map->IsPointNavigable(2.4f, 0.0f, 3.5f, 0.55f)) << "0.6 m from the cell";
-    EXPECT_FALSE(m_Map->IsPointNavigable(2.5f, 0.0f, 3.5f, 0.55f)) << "0.5 m from the cell";
+    EXPECT_FALSE(m_Map->IsPointNavigable(Mathematics::WorldPosition{2.9f, 0.0f, 3.5f}, 0.45f)) << "0.1 m from the cell";
+    EXPECT_TRUE(m_Map->IsPointNavigable(Mathematics::WorldPosition{2.5f, 0.0f, 3.5f}, 0.45f)) << "0.5 m from the cell";
+    EXPECT_FALSE(m_Map->IsPointNavigable(Mathematics::WorldPosition{3.5f, 0.0f, 3.5f}, 0.45f)) << "inside the cell";
+    EXPECT_TRUE(m_Map->IsPointNavigable(Mathematics::WorldPosition{2.9f, 0.0f, 3.5f}, 0.0f))
+        << "a point needs only its own cell open";
+    EXPECT_FALSE(m_Map->IsPointNavigable(Mathematics::WorldPosition{2.8f, 0.0f, 2.8f}, 0.3f))
+        << "0.28 m from the cell's corner";
+    EXPECT_TRUE(m_Map->IsPointNavigable(Mathematics::WorldPosition{2.4f, 0.0f, 3.5f}, 0.55f)) << "0.6 m from the cell";
+    EXPECT_FALSE(m_Map->IsPointNavigable(Mathematics::WorldPosition{2.5f, 0.0f, 3.5f}, 0.55f)) << "0.5 m from the cell";
 }
 
 // Blocked cells inside `openCells` count as open, the start's own cell included;
@@ -138,13 +143,17 @@ TEST_F(GridMapTest, IsSegmentClearCountsTheOpenCellsAsOpen)
     const GridMap::CellRange aroundTheCell{4, 4, 6, 6};
     const GridMap::CellRange elsewhere{10, 10, 12, 12};
 
-    EXPECT_TRUE(m_Map->IsSegmentClear(5.5f, 5.5f, 9.5f, 5.5f, 0.45f, &aroundTheCell))
+    EXPECT_TRUE(m_Map->IsSegmentClear(Mathematics::Vector3(5.5f, 0.0f, 5.5f), Mathematics::Vector3(9.5f, 0.0f, 5.5f),
+                                      0.45f, &aroundTheCell))
         << "a start inside a blocked cell of the range";
-    EXPECT_FALSE(m_Map->IsSegmentClear(5.5f, 5.5f, 9.5f, 5.5f, 0.45f, &elsewhere))
+    EXPECT_FALSE(m_Map->IsSegmentClear(Mathematics::Vector3(5.5f, 0.0f, 5.5f), Mathematics::Vector3(9.5f, 0.0f, 5.5f),
+                                       0.45f, &elsewhere))
         << "a start inside a blocked cell outside the range";
     // Along z = 4.8 the segment passes the cell 0.2 m away.
-    EXPECT_TRUE(m_Map->IsSegmentClear(2.5f, 4.8f, 9.5f, 4.8f, 0.45f, &aroundTheCell));
-    EXPECT_FALSE(m_Map->IsSegmentClear(2.5f, 4.8f, 9.5f, 4.8f, 0.45f, &elsewhere));
+    EXPECT_TRUE(m_Map->IsSegmentClear(Mathematics::Vector3(2.5f, 0.0f, 4.8f), Mathematics::Vector3(9.5f, 0.0f, 4.8f),
+                                      0.45f, &aroundTheCell));
+    EXPECT_FALSE(m_Map->IsSegmentClear(Mathematics::Vector3(2.5f, 0.0f, 4.8f), Mathematics::Vector3(9.5f, 0.0f, 4.8f),
+                                       0.45f, &elsewhere));
 }
 
 // Cells off the grid inside `openCells` count as open: a segment that ends 0.16 m from the grid's
@@ -153,30 +162,33 @@ TEST_F(GridMapTest, IsSegmentClearCountsTheOpenCellsOffTheGridAsOpen)
 {
     const GridMap::CellRange pastTheEdge{-1, 4, 1, 6};
 
-    EXPECT_TRUE(m_Map->IsSegmentClear(3.5f, 5.5f, 0.16f, 5.5f, 0.45f, &pastTheEdge));
-    EXPECT_FALSE(m_Map->IsSegmentClear(3.5f, 5.5f, 0.16f, 5.5f, 0.45f));
+    EXPECT_TRUE(m_Map->IsSegmentClear(Mathematics::Vector3(3.5f, 0.0f, 5.5f), Mathematics::Vector3(0.16f, 0.0f, 5.5f),
+                                      0.45f, &pastTheEdge));
+    EXPECT_FALSE(m_Map->IsSegmentClear(Mathematics::Vector3(3.5f, 0.0f, 5.5f), Mathematics::Vector3(0.16f, 0.0f, 5.5f),
+                                       0.45f));
 }
 
 // #4044: off the grid counts as blocked, so a body near the grid's edge does not fit.
 TEST_F(GridMapTest, IsPointNavigableKeepsTheRadiusFromTheGridEdge)
 {
-    EXPECT_FALSE(m_Map->IsPointNavigable(0.3f, 0.0f, 5.5f, 0.45f)) << "0.3 m from the edge";
-    EXPECT_TRUE(m_Map->IsPointNavigable(0.5f, 0.0f, 5.5f, 0.45f)) << "0.5 m from the edge";
+    EXPECT_FALSE(m_Map->IsPointNavigable(Mathematics::WorldPosition{0.3f, 0.0f, 5.5f}, 0.45f)) << "0.3 m from the edge";
+    EXPECT_TRUE(m_Map->IsPointNavigable(Mathematics::WorldPosition{0.5f, 0.0f, 5.5f}, 0.45f)) << "0.5 m from the edge";
 }
 
 // #4044: a hex grid's odd rows are shifted half a cell along X; the clearance test reads the
-// shifted rectangle WorldToCell maps to the cell.
+// shifted rectangle LocalToCell maps to the cell.
 TEST_F(GridMapTest, IsPointNavigableReadsTheHexRowShift)
 {
     GridSettings settings = MakeDefaultSettings();
     settings.Type = GridType::Hex;
     GridMap hex(settings);
     hex.SetCellBlocked(4, 5, true); // an odd row
-    float32 centreX = 0.0f, centreZ = 0.0f;
-    hex.CellToWorld(4, 5, centreX, centreZ);
+    const Mathematics::Vector3 centre = hex.CellCenter(4, 5);
 
-    EXPECT_FALSE(hex.IsPointNavigable(centreX + 0.7f, 0.0f, centreZ, 0.3f)) << "0.2 m right of the cell";
-    EXPECT_TRUE(hex.IsPointNavigable(centreX - 0.9f, 0.0f, centreZ, 0.3f)) << "0.4 m left of the cell";
+    EXPECT_FALSE(hex.IsPointNavigable(Mathematics::WorldPosition{centre.x + 0.7f, 0.0f, centre.z}, 0.3f))
+        << "0.2 m right of the cell";
+    EXPECT_TRUE(hex.IsPointNavigable(Mathematics::WorldPosition{centre.x - 0.9f, 0.0f, centre.z}, 0.3f))
+        << "0.4 m left of the cell";
 }
 
 // #4044: smoothing keeps the agent's radius from blocked cells. The unsmoothed route from cell
@@ -186,10 +198,8 @@ TEST_F(GridMapTest, SmoothedPathKeepsTheAgentRadiusFromBlockedCells)
 {
     m_Map->SetCellBlocked(3, 3, true);
     PathRequest request;
-    request.StartX = 0.5f;
-    request.StartZ = 0.5f;
-    request.EndX = 5.5f;
-    request.EndZ = 3.5f;
+    request.Start = Mathematics::WorldPosition{0.5f, 0.0f, 0.5f};
+    request.End = Mathematics::WorldPosition{5.5f, 0.0f, 3.5f};
     request.AgentRadius = 0.45f;
 
     for (const bool smooth : {false, true})
@@ -202,14 +212,14 @@ TEST_F(GridMapTest, SmoothedPathKeepsTheAgentRadiusFromBlockedCells)
         float32 nearest = std::numeric_limits<float32>::max();
         for (uint32 i = 1; i < pathBuffer.GetPointCount(path); ++i)
         {
-            const PathPoint a = pathBuffer.GetPoint(path, i - 1);
-            const PathPoint b = pathBuffer.GetPoint(path, i);
-            const uint32 samples = 1 + static_cast<uint32>(std::hypot(b.X - a.X, b.Z - a.Z) * 1000.0f);
+            const Mathematics::Vector3 a = pathBuffer.GetPoint(path, i - 1) - Mathematics::WorldPosition{};
+            const Mathematics::Vector3 b = pathBuffer.GetPoint(path, i) - Mathematics::WorldPosition{};
+            const uint32 samples = 1 + static_cast<uint32>(std::hypot(b.x - a.x, b.z - a.z) * 1000.0f);
             for (uint32 s = 0; s <= samples; ++s)
             {
                 const float32 t = static_cast<float32>(s) / static_cast<float32>(samples);
-                const float32 dx = std::max({3.0f - (a.X + (b.X - a.X) * t), 0.0f, a.X + (b.X - a.X) * t - 4.0f});
-                const float32 dz = std::max({3.0f - (a.Z + (b.Z - a.Z) * t), 0.0f, a.Z + (b.Z - a.Z) * t - 4.0f});
+                const float32 dx = std::max({3.0f - (a.x + (b.x - a.x) * t), 0.0f, a.x + (b.x - a.x) * t - 4.0f});
+                const float32 dz = std::max({3.0f - (a.z + (b.z - a.z) * t), 0.0f, a.z + (b.z - a.z) * t - 4.0f});
                 nearest = std::min(nearest, std::hypot(dx, dz));
             }
         }
@@ -228,28 +238,29 @@ TEST_F(GridMapTest, GetClosestNavigablePointFindsAdjacentCell)
     }
     m_Map->SetCellBlocked(6, 4, false);
 
-    float32 outX = 0.0f, outY = 0.0f, outZ = 0.0f;
-    bool found = m_Map->GetClosestNavigablePoint(5.5f, 0.0f, 5.5f, 10.0f, outX, outY, outZ);
+    Mathematics::WorldPosition closest;
+    bool found = m_Map->GetClosestNavigablePoint(Mathematics::WorldPosition{5.5, 0.0, 5.5}, 10.0f, closest);
 
     EXPECT_TRUE(found);
-    EXPECT_FLOAT_EQ(outX, 6.5f);
-    EXPECT_FLOAT_EQ(outZ, 4.5f);
+    EXPECT_DOUBLE_EQ(closest.X, 6.5);
+    EXPECT_DOUBLE_EQ(closest.Z, 4.5);
 }
 
 TEST_F(GridMapTest, GetClosestNavigablePointReturnsStartIfAlreadyNavigable)
 {
-    float32 outX = 0.0f, outY = 0.0f, outZ = 0.0f;
-    bool found = m_Map->GetClosestNavigablePoint(5.5f, 0.0f, 5.5f, 10.0f, outX, outY, outZ);
+    Mathematics::WorldPosition closest;
+    bool found = m_Map->GetClosestNavigablePoint(Mathematics::WorldPosition{5.5, 0.0, 5.5}, 10.0f, closest);
 
     EXPECT_TRUE(found);
-    EXPECT_FLOAT_EQ(outX, 5.5f);
-    EXPECT_FLOAT_EQ(outZ, 5.5f);
+    EXPECT_DOUBLE_EQ(closest.X, 5.5);
+    EXPECT_DOUBLE_EQ(closest.Z, 5.5);
 }
 
 TEST_F(GridMapTest, RaycastThroughOpenGridReturnsFalse)
 {
-    float32 hitX = 0.0f, hitY = 0.0f, hitZ = 0.0f;
-    bool hit = m_Map->Raycast(0.5f, 0.0f, 0.5f, 15.5f, 0.0f, 15.5f, hitX, hitY, hitZ);
+    Mathematics::WorldPosition hitPoint;
+    bool hit = m_Map->Raycast(Mathematics::WorldPosition{0.5, 0.0, 0.5}, Mathematics::WorldPosition{15.5, 0.0, 15.5},
+                              hitPoint);
 
     EXPECT_FALSE(hit);
 }
@@ -258,12 +269,13 @@ TEST_F(GridMapTest, RaycastHittingBlockedCellReturnsTrue)
 {
     m_Map->SetCellBlocked(8, 8, true);
 
-    float32 hitX = 0.0f, hitY = 0.0f, hitZ = 0.0f;
-    bool hit = m_Map->Raycast(0.5f, 0.0f, 0.5f, 15.5f, 0.0f, 15.5f, hitX, hitY, hitZ);
+    Mathematics::WorldPosition hitPoint;
+    bool hit = m_Map->Raycast(Mathematics::WorldPosition{0.5, 0.0, 0.5}, Mathematics::WorldPosition{15.5, 0.0, 15.5},
+                              hitPoint);
 
     EXPECT_TRUE(hit);
-    EXPECT_FLOAT_EQ(hitX, 8.5f);
-    EXPECT_FLOAT_EQ(hitZ, 8.5f);
+    EXPECT_DOUBLE_EQ(hitPoint.X, 8.5);
+    EXPECT_DOUBLE_EQ(hitPoint.Z, 8.5);
 }
 
 TEST_F(GridMapTest, FindPathOnOpenGridReturnsComplete)
@@ -272,10 +284,8 @@ TEST_F(GridMapTest, FindPathOnOpenGridReturnsComplete)
     PathHandle outPath;
 
     PathRequest request;
-    request.StartX = 0.5f;
-    request.StartZ = 0.5f;
-    request.EndX = 10.5f;
-    request.EndZ = 10.5f;
+    request.Start = Mathematics::WorldPosition{0.5f, 0.0f, 0.5f};
+    request.End = Mathematics::WorldPosition{10.5f, 0.0f, 10.5f};
 
     PathStatus status = m_Map->FindPath(request, pathBuffer, outPath);
 
@@ -295,10 +305,8 @@ TEST_F(GridMapTest, FindPathWhenBlockedReturnsFailed)
     PathHandle outPath;
 
     PathRequest request;
-    request.StartX = 0.5f;
-    request.StartZ = 0.5f;
-    request.EndX = 15.5f;
-    request.EndZ = 0.5f;
+    request.Start = Mathematics::WorldPosition{0.5f, 0.0f, 0.5f};
+    request.End = Mathematics::WorldPosition{15.5f, 0.0f, 0.5f};
 
     PathStatus status = m_Map->FindPath(request, pathBuffer, outPath);
 
@@ -311,10 +319,8 @@ TEST_F(GridMapTest, FindPathFromAToBProducesValidWaypoints)
     PathHandle outPath;
 
     PathRequest request;
-    request.StartX = 0.5f;
-    request.StartZ = 0.5f;
-    request.EndX = 5.5f;
-    request.EndZ = 0.5f;
+    request.Start = Mathematics::WorldPosition{0.5f, 0.0f, 0.5f};
+    request.End = Mathematics::WorldPosition{5.5f, 0.0f, 0.5f};
 
     PathStatus status = m_Map->FindPath(request, pathBuffer, outPath);
 
@@ -323,8 +329,8 @@ TEST_F(GridMapTest, FindPathFromAToBProducesValidWaypoints)
     uint32 count = pathBuffer.GetPointCount(outPath);
     ASSERT_GT(count, 1u);
 
-    PathPoint first = pathBuffer.GetPoint(outPath, 0);
-    PathPoint last = pathBuffer.GetPoint(outPath, count - 1);
+    Mathematics::WorldPosition first = pathBuffer.GetPoint(outPath, 0);
+    Mathematics::WorldPosition last = pathBuffer.GetPoint(outPath, count - 1);
 
     EXPECT_NEAR(first.X, 0.5f, 1.0f);
     EXPECT_NEAR(first.Z, 0.5f, 1.0f);
@@ -465,8 +471,8 @@ TEST_F(GridMapTest, DynamicBlockingBlocksAndClears)
         PathBuffer pathBuffer;
         PathHandle outPath;
         PathRequest request;
-        request.StartX = 0.5f; request.StartZ = 0.5f;
-        request.EndX = 15.5f;  request.EndZ = 0.5f;
+        request.Start = Mathematics::WorldPosition{0.5f, 0.0f, 0.5f}; 
+        request.End = Mathematics::WorldPosition{15.5f, 0.0f, 0.5f};  
         PathStatus status = m_Map->FindPath(request, pathBuffer, outPath);
         EXPECT_EQ(status, PathStatus::Failed);
     }
@@ -481,8 +487,8 @@ TEST_F(GridMapTest, DynamicBlockingBlocksAndClears)
         PathBuffer pathBuffer;
         PathHandle outPath;
         PathRequest request;
-        request.StartX = 0.5f; request.StartZ = 0.5f;
-        request.EndX = 15.5f;  request.EndZ = 0.5f;
+        request.Start = Mathematics::WorldPosition{0.5f, 0.0f, 0.5f}; 
+        request.End = Mathematics::WorldPosition{15.5f, 0.0f, 0.5f};  
         PathStatus status = m_Map->FindPath(request, pathBuffer, outPath);
         EXPECT_EQ(status, PathStatus::Complete);
     }
@@ -500,7 +506,7 @@ TEST_F(GridMapTest, TopologyVersionIncrements)
     const uint32 v2 = m_Map->GetTopologyVersion();
     EXPECT_GT(v2, v1);
 
-    m_Map->SetCellHeight(3, 3, 5.0f);
+    m_Map->SetCellLocalHeight(3, 3, 5.0f);
     const uint32 v3 = m_Map->GetTopologyVersion();
     EXPECT_GT(v3, v2);
 
@@ -510,7 +516,7 @@ TEST_F(GridMapTest, TopologyVersionIncrements)
 TEST_F(GridMapTest, ReadViewReadsTheMapsCells)
 {
     m_Map->SetCellCost(2, 3, 4.0f);
-    m_Map->SetCellHeight(2, 3, 0.25f);
+    m_Map->SetCellLocalHeight(2, 3, 0.25f);
     m_Map->SetCellBlocked(5, 6, true);
     m_Map->SetCellDynamicBlocked(7, 8, true);
     m_Map->ReserveCell(2, 3, 42, 100.0f, true);
@@ -518,7 +524,7 @@ TEST_F(GridMapTest, ReadViewReadsTheMapsCells)
     m_Map->OpenPathSolveWindow();
     const GridMap::ReadView view = m_Map->View();
     EXPECT_FLOAT_EQ(view.GetCellCost(2, 3), 4.0f);
-    EXPECT_FLOAT_EQ(view.GetCellHeight(2, 3), 0.25f);
+    EXPECT_FLOAT_EQ(view.GetCellLocalHeight(2, 3), 0.25f);
     EXPECT_TRUE(view.IsCellBlocked(5, 6));
     EXPECT_TRUE(view.IsCellBlocked(7, 8));
     EXPECT_FALSE(view.IsCellBlocked(2, 3));

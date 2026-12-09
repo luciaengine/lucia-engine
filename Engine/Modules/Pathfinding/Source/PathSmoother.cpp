@@ -3,12 +3,13 @@
 namespace GameEngine::Pathfinding
 {
 
-uint32 PathSmoother::Smooth(const GridMap::ReadView& grid, std::vector<PathPoint>& points, float32 agentRadius)
+uint32 PathSmoother::Smooth(const GridMap::ReadView& grid, std::vector<Mathematics::WorldPosition>& points,
+                            float32 agentRadius)
 {
     if (points.size() <= 2)
         return static_cast<uint32>(points.size());
 
-    std::vector<PathPoint> smoothed;
+    std::vector<Mathematics::WorldPosition> smoothed;
     smoothed.reserve(points.size());
     smoothed.push_back(points.front());
 
@@ -21,7 +22,9 @@ uint32 PathSmoother::Smooth(const GridMap::ReadView& grid, std::vector<PathPoint
 
         for (uint32 test = current + 1; test < static_cast<uint32>(points.size()); ++test)
         {
-            if (grid.IsSegmentClear(points[anchor].X, points[anchor].Z, points[test].X, points[test].Z, agentRadius))
+            const Mathematics::Vector3 from = grid.GetSettings().ToLocal(points[anchor]);
+            const Mathematics::Vector3 to = grid.GetSettings().ToLocal(points[test]);
+            if (grid.IsSegmentClear(from, to, agentRadius))
                 farthestVisible = test;
             else
                 break;
@@ -33,11 +36,9 @@ uint32 PathSmoother::Smooth(const GridMap::ReadView& grid, std::vector<PathPoint
     }
 
     // Ensure the last point is always included
-    const auto& last = points.back();
-    const auto& smoothedLast = smoothed.back();
-    if (smoothedLast.X != last.X || smoothedLast.Y != last.Y || smoothedLast.Z != last.Z)
+    if (smoothed.back() != points.back())
     {
-        smoothed.push_back(last);
+        smoothed.push_back(points.back());
     }
 
     points = std::move(smoothed);

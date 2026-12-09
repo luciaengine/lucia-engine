@@ -220,10 +220,10 @@ void AppendChangedCarves(const Carves& before, const Carves& after, std::vector<
 }
 
 // True when a segment's XZ box touches the rectangle.
-bool SegmentTouches(const Pathfinding::PathPoint& a, const Pathfinding::PathPoint& b, const WorldRect& rect)
+bool SegmentTouches(const Mathematics::Vector3& a, const Mathematics::Vector3& b, const WorldRect& rect)
 {
-    return std::max(a.X, b.X) >= rect.X && std::min(a.X, b.X) <= rect.Right() && std::max(a.Z, b.Z) >= rect.Y &&
-           std::min(a.Z, b.Z) <= rect.Bottom();
+    return std::max(a.x, b.x) >= rect.X && std::min(a.x, b.x) <= rect.Right() && std::max(a.z, b.z) >= rect.Y &&
+           std::min(a.z, b.z) <= rect.Bottom();
 }
 
 // Asks every agent on `map` whose path crosses one of the `swapped` tiles to solve its path again;
@@ -235,15 +235,14 @@ void ReplanAgentsCrossing(ECS::World& world, Pathfinding::NavMapHandle map, cons
     std::vector<WorldRect> rects;
     for (const Pathfinding::NavTileKey& key : swapped)
     {
-        float32 local[2][3] = {};
-        Pathfinding::DetourNavMap::GetTileBounds(settings, key.X, key.Z, local[0][0], local[0][2], local[1][0],
-                                                 local[1][2]);
-        float64 low[3];
-        float64 high[3];
-        chart.ToWorld(local[0], low);
-        chart.ToWorld(local[1], high);
-        rects.push_back(WorldRect::FromEdges(static_cast<float32>(low[0]), static_cast<float32>(low[2]),
-                                             static_cast<float32>(high[0]), static_cast<float32>(high[2])));
+        Mathematics::Vector3 localLow;
+        Mathematics::Vector3 localHigh;
+        Pathfinding::DetourNavMap::GetTileBounds(settings, key.X, key.Z, localLow.x, localLow.z, localHigh.x,
+                                                 localHigh.z);
+        // WorldRect holds 32-bit world values: the marked narrowing of the tile's corners.
+        const Mathematics::Vector3 low = chart.ToWorld(localLow) - Mathematics::WorldPosition{};
+        const Mathematics::Vector3 high = chart.ToWorld(localHigh) - Mathematics::WorldPosition{};
+        rects.push_back(WorldRect::FromEdges(low.x, low.z, high.x, high.z));
     }
     const Pathfinding::PathBuffer& paths = NavigationService::Get().GetPathBuffer();
     world.Query<ECS::Write<Components::NavigationAgentState>>().Each(
@@ -255,8 +254,8 @@ void ReplanAgentsCrossing(ECS::World& world, Pathfinding::NavMapHandle map, cons
             const uint32 count = path.IsValid() ? paths.GetPointCount(path) : 0u;
             for (uint32 i = 1; i < count && !state.ReplanRequested; ++i)
             {
-                const Pathfinding::PathPoint a = paths.GetPoint(path, i - 1);
-                const Pathfinding::PathPoint b = paths.GetPoint(path, i);
+                const Mathematics::Vector3 a = paths.GetPoint(path, i - 1) - Mathematics::WorldPosition{};
+                const Mathematics::Vector3 b = paths.GetPoint(path, i) - Mathematics::WorldPosition{};
                 state.ReplanRequested = std::any_of(rects.begin(), rects.end(),
                                                     [&](const WorldRect& rect) { return SegmentTouches(a, b, rect); });
             }
@@ -373,15 +372,14 @@ struct NavigationSurfaceSystem::SurfaceRecord
     {
         const float32 tileSize = Pathfinding::DetourNavMap::GetTileSize(MeshSettings);
         const float32 border = Pathfinding::DetourNavMap::GetTileBorder(MeshSettings);
-        float32 low[3];
-        float32 high[3];
-        MeshChart.ToChart(rect.X, 0.0, rect.Y, low);
-        MeshChart.ToChart(rect.Right(), 0.0, rect.Bottom(), high);
+        const Mathematics::Vector3 low = MeshChart.ToChart(Mathematics::WorldPosition{rect.X, 0.0, rect.Y});
+        const Mathematics::Vector3 high =
+            MeshChart.ToChart(Mathematics::WorldPosition{rect.Right(), 0.0, rect.Bottom()});
         const auto tileAt = [tileSize](float32 local) { return static_cast<int32>(std::floor(local / tileSize)); };
-        const int32 x0 = std::max(0, tileAt(low[0] - border));
-        const int32 z0 = std::max(0, tileAt(low[2] - border));
-        const int32 x1 = std::min(static_cast<int32>(MeshTilesX) - 1, tileAt(high[0] + border));
-        const int32 z1 = std::min(static_cast<int32>(MeshTilesZ) - 1, tileAt(high[2] + border));
+        const int32 x0 = std::max(0, tileAt(low.x - border));
+        const int32 z0 = std::max(0, tileAt(low.z - border));
+        const int32 x1 = std::min(static_cast<int32>(MeshTilesX) - 1, tileAt(high.x + border));
+        const int32 z1 = std::min(static_cast<int32>(MeshTilesZ) - 1, tileAt(high.z + border));
         for (int32 z = z0; z <= z1; ++z)
             for (int32 x = x0; x <= x1; ++x)
                 Queue({MeshChart.Id, x, z});
@@ -1071,9 +1069,7 @@ void NavigationSurfaceSystem::StartGridBake(ECS::World& world, ECS::EntityHandle
     Pathfinding::GridSettings& settings = input.Settings;
     settings.Type = surface.GridType;
     settings.CellSize = surface.CellSize;
-    settings.OriginX = bounds.Min[0];
-    settings.OriginY = bounds.Min[1];
-    settings.OriginZ = bounds.Min[2];
+    settings.Origin = Mathematics::WorldPosition{bounds.Min[0], bounds.Min[1], bounds.Min[2]};
     settings.MaxSlope = surface.MaxSlope;
     // A path steps between neighbouring cells, the farthest being diagonal: the step test allows
     // a Max Slope slope's rise over that distance (WalkableClimb).
@@ -1237,9 +1233,6 @@ void NavigationSurfaceSystem::ApplyDynamicObstacles(ECS::World& world)
     // Rasterize each obstacle's footprint into every grid it overlaps.
     world.Query<ECS::Read<Components::NavigationObstacle>, ECS::Read<Components::WorldTransform>>().Each(
         [&](ECS::EntityHandle /*e*/, const Components::NavigationObstacle& obstacle, const Components::WorldTransform& wt) {
-            const Mathematics::Vector3 position = wt.GetPosition() - Mathematics::WorldPosition{};
-            const float32 posX = position.x;
-            const float32 posZ = position.z;
             const float32 radius = obstacle.Radius;
 
             world.Query<ECS::Read<NavigationSurface>>().Each([&](ECS::EntityHandle /*e*/, const NavigationSurface& surface) {
@@ -1248,7 +1241,7 @@ void NavigationSurfaceSystem::ApplyDynamicObstacles(ECS::World& world)
                     return;
 
                 uint32 centerX = 0, centerZ = 0;
-                if (!gridMap->WorldToCell(posX, posZ, centerX, centerZ))
+                if (!gridMap->LocalToCell(gridMap->GetSettings().ToLocal(wt.GetPosition()), centerX, centerZ))
                     return;
 
                 const auto& gridSettings = gridMap->GetSettings();
