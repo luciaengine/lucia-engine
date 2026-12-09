@@ -1,6 +1,7 @@
 #include "Assets/HlodMemberGather.h"
 
 #include "Assets/ModelAsset.h"
+#include "Components/Rendering/InstanceColor.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/LODGroup.h"
 #include "Components/Rendering/MeshRenderer.h"
@@ -73,7 +74,8 @@ GatheredMembers GatherHlodMembers(GameEngine::ECS::World& world, const ModelReso
              GameEngine::ECS::Optional<GameEngine::Components::LODGroup>,
              GameEngine::ECS::Optional<GameEngine::Components::SkinnedMeshRenderer>,
              GameEngine::ECS::Optional<GameEngine::Components::MorphTargetWeights>,
-             GameEngine::ECS::Optional<GameEngine::Components::SceneEntityTag>>()
+             GameEngine::ECS::Optional<GameEngine::Components::SceneEntityTag>,
+             GameEngine::ECS::Optional<GameEngine::Components::InstanceColor>>()
         .Each([&](GameEngine::ECS::EntityHandle e,
                   const GameEngine::Components::WorldTransform& xf,
                   const GameEngine::Components::MeshRenderer& mr,
@@ -81,7 +83,8 @@ GatheredMembers GatherHlodMembers(GameEngine::ECS::World& world, const ModelReso
                   const GameEngine::Components::LODGroup* /*lodGroup*/,
                   const GameEngine::Components::SkinnedMeshRenderer* skinned,
                   const GameEngine::Components::MorphTargetWeights* morph,
-                  const GameEngine::Components::SceneEntityTag* tag) {
+                  const GameEngine::Components::SceneEntityTag* tag,
+                  const GameEngine::Components::InstanceColor* instanceColor) {
             // Skinned + morph members are out of v1 scope (the merge preserves
             // only the static interleaved stream + COLOR0/TEXCOORD1).
             if ((skinned != nullptr && skinned->skeletonId != 0)) {
@@ -94,6 +97,11 @@ GatheredMembers GatherHlodMembers(GameEngine::ECS::World& world, const ModelReso
             }
             if (mr.shadowCasting == GameEngine::Components::ShadowCasting::ShadowsOnly) {
                 ++out.SkippedShadowsOnly;
+                return;
+            }
+            // A proxy draws its members with one GPUInstance, so it has no per-member color.
+            if (instanceColor != nullptr) {
+                ++out.SkippedInstanceColor;
                 return;
             }
 

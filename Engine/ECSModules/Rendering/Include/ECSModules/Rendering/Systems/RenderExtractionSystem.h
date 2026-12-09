@@ -20,6 +20,7 @@
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Transform.h"
+#include "Types/Color.h"
 #include "Types/Types.h"
 #include <array>
 #include <atomic>
@@ -87,6 +88,8 @@ public:
         uint32 runtimeId = 0;       // Per-entity skeleton runtime for independent animation
         bool hasClipAnimation = false; // True when AnimatorRef names a clip.
         float lodBias = 0.0f;       // LODGroup.Bias (log2 coverage scale for ge_SelectLOD)
+        // InstanceColor.Color, white without one. Its rgb goes into GPUInstance.custom0.
+        ColorLinear Color{1.0f, 1.0f, 1.0f, 1.0f};
 
         // Cached GPUScene-index component pointer, captured cache-coherently by
         // the gather query; never null (MeshRenderer requires MeshGPUData).
@@ -124,6 +127,7 @@ public:
         kEscalationStructuralChange   = 1u << 3,  // E4
         kEscalationProbeMeshRenderer  = 1u << 4,  // E5
         kEscalationProbeLocalBounds   = 1u << 5,  // E5
+        kEscalationProbeInstanceColor = 1u << 6,  // E5
         kEscalationProbeLodGroup      = 1u << 7,  // E5
         kEscalationMeshReload         = 1u << 8,  // E6
         kEscalationMaterialDigest     = 1u << 9,  // E7
@@ -236,7 +240,8 @@ private:
     ECS::ChangeGate m_ProbeGateMeshRenderer;      // E5 — one gate per probe query (R8)
     ECS::ChangeGate m_ProbeGateLocalBounds;
     ECS::ChangeGate m_ProbeGateLodGroup;
-    // The oldest of the four probe gates before this frame's probes advanced
+    ECS::ChangeGate m_ProbeGateInstanceColor;
+    // The oldest of the record-column probe gates before this frame's probes advanced
     // them: what the structural delta lane's changed-chunk query compares against.
     ECS::ChangeGate m_ProbeSince;
     std::size_t m_FullPassStructuralVersion = 0;  // E4 — the entry version of the last full pass

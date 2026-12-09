@@ -37,6 +37,7 @@
 #include "Engine/Rendering/SortingLayers.h"
 #include "Components/Animation/AnimatorRef.h"
 #include "Components/Animation/SkeletonRef.h"
+#include "Components/Rendering/InstanceColor.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/LODGroup.h"
 #include "Components/Rendering/MeshGPUData.h"
@@ -2815,4 +2816,102 @@ TEST_F(ExtractionFastPathTest, SortingLayerPriorityReorderRefreshesStationaryArt
     ASSERT_TRUE(Rendering::SortingLayers::SetCurrent(Rendering::SortingLayers::Defaults(), error));
     h.StepFrame();
     EXPECT_EQ(h.extraction->GetSubmissionsForTest().front().Sorting.Layer, 10);
+}
+
+// ---------------------------------------------------------------------------
+// InstanceColor: extraction writes the color into GPUInstance.custom0 (rgb =
+// color, a = 1) and leaves (1,1,1,1) without one. The color is no part of the
+// batch key, so tinted and untinted renderers of one mesh and material share
+// one batch and one submission run.
+// ---------------------------------------------------------------------------
+namespace
+{
+void ExpectCustom0(const GPUInstance& row, float r, float g, float b)
+{
+    EXPECT_FLOAT_EQ(row.custom0.x, r);
+    EXPECT_FLOAT_EQ(row.custom0.y, g);
+    EXPECT_FLOAT_EQ(row.custom0.z, b);
+    EXPECT_FLOAT_EQ(row.custom0.w, 1.0f);
+}
+
+const GPUInstance& RowOf(ExtractionHarness& h, ECS::Entity e)
+{
+    const auto* meshGpu = h.world->GetComponent<MeshGPUData>(e.GetHandle());
+    EXPECT_NE(meshGpu, nullptr);
+    return h.rs.GetGPUScene()->GetInstances()[meshGpu->instanceIndex];
+}
+} // namespace
+
+TEST_F(ExtractionFastPathTest, InstanceColorReachesCustom0AndKeepsOneBatch)
+{
+    ExtractionHarness h;
+    ASSERT_TRUE(h.Initialize(m_Device.get(), true));
+    ECS::Entity red = h.SpawnRenderable(0.0f, 0.0f, 0.0f);
+    ECS::Entity blue = h.SpawnRenderable(1.0f, 0.0f, 0.0f);
+    ECS::Entity plain = h.SpawnRenderable(2.0f, 0.0f, 0.0f);
+    red.Set(InstanceColor{ColorLinear(1.0f, 0.0f, 0.0f, 0.25f)});
+    blue.Set(InstanceColor{ColorLinear(0.0f, 0.5f, 1.0f)});
+    ASSERT_TRUE(h.PrimeToFastPath());
+
+    ExpectCustom0(RowOf(h, red), 1.0f, 0.0f, 0.0f);
+    ExpectCustom0(RowOf(h, blue), 0.0f, 0.5f, 1.0f);
+    ExpectCustom0(RowOf(h, plain), 1.0f, 1.0f, 1.0f);
+
+    const BatchRegistry& batches = h.rs.GetGPUScene()->GetBatchRegistry();
+    ASSERT_EQ(batches.BatchCount(), 1u) << "the color must not split the (material, mesh) batch";
+    EXPECT_EQ(batches.Counts().begin()->second.Total(), 3u);
+    const auto submissions = h.extraction->GetSubmissionsForTest();
+    ASSERT_EQ(submissions.size(), 3u);
+    for (const WorldSubmissionRecord& submission : submissions)
+    {
+        EXPECT_EQ(submission.meshHandle, submissions[0].meshHandle);
+        EXPECT_EQ(submission.material, submissions[0].material);
+    }
+}
+
+TEST_F(ExtractionFastPathTest, InstanceColorEditsEscalateAndMotionKeepsTheColor)
+{
+    ExtractionHarness h;
+    ASSERT_TRUE(h.Initialize(m_Device.get(), true));
+    ECS::Entity e = h.SpawnRenderable(0.0f, 0.0f, 0.0f);
+    e.Set(InstanceColor{ColorLinear(0.2f, 0.4f, 0.6f)});
+    ASSERT_TRUE(h.PrimeToFastPath());
+    ExpectCustom0(RowOf(h, e), 0.2f, 0.4f, 0.6f);
+
+    h.world->GetComponentForWrite<InstanceColor>(e.GetHandle())->Color = ColorLinear(0.9f, 0.1f, 0.3f);
+    h.StepFrame();
+    EXPECT_EQ(h.Stats().FastFrame, 0u);
+    EXPECT_NE(h.Stats().EscalationReasonBits & RenderExtractionSystem::kEscalationProbeInstanceColor, 0u);
+    ExpectCustom0(RowOf(h, e), 0.9f, 0.1f, 0.3f);
+
+    // A transform-only frame rebuilds the row on the patch lane, which must keep the color.
+    ASSERT_TRUE(h.PrimeToFastPath());
+    e.Set(MakeTransformAt(3.0f, 0.0f, 0.0f));
+    h.StepFrame();
+    EXPECT_NE(h.Stats().FastFrame, 0u);
+    EXPECT_FLOAT_EQ(RowOf(h, e).transform[3][0], 3.0f);
+    ExpectCustom0(RowOf(h, e), 0.9f, 0.1f, 0.3f);
+
+    h.world->RemoveComponentImmediate<InstanceColor>(e.GetHandle());
+    h.StepFrame();
+    EXPECT_EQ(h.Stats().FastFrame, 0u);
+    ExpectCustom0(RowOf(h, e), 1.0f, 1.0f, 1.0f);
+    ASSERT_TRUE(h.PrimeToFastPath());
+}
+
+TEST_F(ExtractionFastPathTest, AlwaysRefreshCarrierKeepsItsInstanceColor)
+{
+    ExtractionHarness h;
+    ASSERT_TRUE(h.Initialize(m_Device.get(), true));
+    ECS::Entity e = h.SpawnRenderable(0.0f, 0.0f, 0.0f);
+    e.Set(AnimatorRef{});
+    e.Set(InstanceColor{ColorLinear(0.3f, 0.6f, 0.9f)});
+    ASSERT_TRUE(h.PrimeToFastPath());
+    ExpectCustom0(RowOf(h, e), 0.3f, 0.6f, 0.9f);
+
+    e.Set(MakeTransformAt(0.0f, 2.0f, 0.0f));
+    h.StepFrame();
+    EXPECT_NE(h.Stats().FastFrame, 0u);
+    EXPECT_FLOAT_EQ(RowOf(h, e).transform[3][1], 2.0f);
+    ExpectCustom0(RowOf(h, e), 0.3f, 0.6f, 0.9f);
 }
