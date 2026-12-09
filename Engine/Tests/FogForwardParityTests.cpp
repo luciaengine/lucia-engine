@@ -109,7 +109,8 @@ ViewParamsUBO View(const Pose& pose)
         view[12 + row] = t;
     }
     view[15] = 1;
-    std::memcpy(v.ge_view, view, sizeof(view));
+    // The render origin is sector (0,0,0): the relative frame is the world frame.
+    std::memcpy(v.ge_viewRel, view, sizeof(view));
     // invView = [R | camera].
     float invView[16] = {};
     for (int c = 0; c < 3; ++c)
@@ -118,7 +119,7 @@ ViewParamsUBO View(const Pose& pose)
     for (int row = 0; row < 3; ++row)
         invView[12 + row] = pose.Camera[row];
     invView[15] = 1;
-    std::memcpy(v.ge_invView, invView, sizeof(invView));
+    std::memcpy(v.ge_invViewRel, invView, sizeof(invView));
     // P rows: [s 0 0 0], [0 s 0 0], [0 0 0 n], [0 0 -1 0]; its inverse rows:
     // [1/s 0 0 0], [0 1/s 0 0], [0 0 0 -1], [0 0 1/n 0].
     const float s = 1.0f;
@@ -142,8 +143,7 @@ ViewParamsUBO View(const Pose& pose)
     v.ge_viewRanges[0] = kNear;
     v.ge_viewRanges[1] = kFar;
     for (int i = 0; i < 3; ++i)
-        v.ge_cameraPosWS[i] = pose.Camera[i];
-    v.ge_cameraPosWS[3] = 1;
+        v.ge_cameraPosRel[i] = pose.Camera[i];
     for (float& f : v.ge_screenSize)
         f = 1.0f;
     return v;
@@ -243,10 +243,10 @@ VolumetricFogParams BaseVolumetricFog(const Pose& pose)
 {
     VolumetricFogParams f{};
     const ViewParamsUBO v = View(pose);
-    const Mat4 viewProj = Multiply(v.ge_proj, v.ge_view);
+    const Mat4 viewProj = Multiply(v.ge_proj, v.ge_viewRel);
     const Mat4 invViewProj = Inverse(viewProj);
     std::memcpy(f.invViewProj, invViewProj.data(), sizeof(f.invViewProj));
-    std::memcpy(f.view, v.ge_view, sizeof(f.view));
+    std::memcpy(f.view, v.ge_viewRel, sizeof(f.view));
     for (int i = 0; i < 3; ++i)
         f.cameraPos[i] = pose.Camera[i];
     f.cameraPos[3] = 1;

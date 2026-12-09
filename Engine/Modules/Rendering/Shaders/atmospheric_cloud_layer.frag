@@ -14,12 +14,10 @@ layout(set = 0, binding = 1) uniform sampler2D uDepth;
 
 layout(set = 0, binding = 2, std140) uniform ViewParamsBlock
 {
-    // 176 B core prefix of the shared ViewParams list.
+    // The whole shared ViewParams list: the height fog reads the relative eye and the render origin.
 #define GE_VP_MAT4(name) mat4 name;
 #define GE_VP_VEC4(name) vec4 name;
-#define GE_VIEWPARAMS_CORE_ONLY 1
 #include "Includes/view_params_fields.glsl"
-#undef GE_VIEWPARAMS_CORE_ONLY
 #undef GE_VP_VEC4
 #undef GE_VP_MAT4
 } ViewParams;
@@ -36,6 +34,7 @@ layout(set = 0, binding = 5) uniform sampler2D uSkyBackdrop;
 #define GE_HEIGHT_FOG_BACKDROP uSkyBackdrop
 #include "Includes/height_fog_pixel.glsl"
 #include "Includes/reverse_z.glsl"
+#include "Includes/view_origin.glsl"
 
 layout(push_constant) uniform AtmosLayerPC
 {
@@ -189,8 +188,8 @@ void main()
         ? max(max(ViewParams.ge_viewRanges.y, pc.atmosFloorHeight + pc.atmosLayerDepth) * 12.0, 1000.0)
         : length(pV.xyz);
     vec3 viewDirV = normalize(pV.xyz);
-    vec3 viewDirWS = normalize(transpose(mat3(ViewParams.ge_view)) * viewDirV);
-    vec3 originWS = ViewParams.ge_cameraPosWS.xyz;
+    vec3 viewDirWS = normalize(transpose(mat3(ViewParams.ge_viewRel)) * viewDirV);
+    vec3 originWS = ViewParams.ge_cameraPosRel.xyz + GE_ViewOriginOf(ViewParams.ge_renderOrigin);
 
     float bottom = pc.atmosFloorHeight;
     float top = bottom + max(pc.atmosLayerDepth, 1.0);

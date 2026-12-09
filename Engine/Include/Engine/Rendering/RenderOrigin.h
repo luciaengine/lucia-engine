@@ -259,6 +259,21 @@ inline Mathematics::Vector3Int CameraRenderOriginSector(const Rendering::CameraD
                                    camera.renderOriginSector[2]};
 }
 
+/// The previous camera's unjittered viewProjRel, moved into the current camera's render origin sector.
+/// Every history pass reprojects a point relative to the current origin through this one matrix.
+/// When both cameras are in one sector, it is a bit copy of previous.viewProjRel.
+inline Mathematics::Matrix4x4 PreviousViewProjectionInCurrentSector(const Rendering::CameraData& current,
+                                                                   const Rendering::CameraData& previous)
+{
+    Mathematics::Matrix4x4 out = previous.viewProjRel;
+    if (!std::equal(previous.renderOriginSector, previous.renderOriginSector + 3, current.renderOriginSector))
+    {
+        RebaseTranslationColumnBySectorDelta(previous.viewProjRel.Data(), previous.renderOriginSector,
+                                             current.renderOriginSector, out.Data());
+    }
+    return out;
+}
+
 /// A world position relative to the origin of a camera's render origin sector, the frame of viewRel and of
 /// CameraEyeRelativeToOrigin. It subtracts in double and rounds once. At sector (0,0,0) it is the position
 /// rounded to fp32, bit for bit.

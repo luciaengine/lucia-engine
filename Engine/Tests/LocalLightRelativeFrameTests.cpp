@@ -197,8 +197,8 @@ const PipelineBufferBindingRG* FindViewBuffer(const PipelineFrameResources* reso
 struct ProbeRun
 {
     ViewParamsUBO ViewParams{};
-    // Per sample: [0] with the relative inputs, [1] with the absolute inputs.
-    std::vector<std::array<Mathematics::Vector4, 2>> Results;
+    // One result per sample, from the relative inputs.
+    std::vector<Mathematics::Vector4> Results;
 };
 
 // Dispatches the probe `shader` over `samples` with the view parameters and the light buffer the production
@@ -272,7 +272,7 @@ std::optional<ProbeRun> RunProbe(IDevice& device, const char* shader, const Came
                 indices[i] = i;
             const std::array<uint32_t, 4> clusterParams{kOneTile, kOneTile, 1u, kLightsPerCluster};
             const std::array<float, kLightUboFloats> noDirectionalLight{};
-            std::vector<Mathematics::Vector4> zeros(samples.size() * 2);
+            std::vector<Mathematics::Vector4> zeros(samples.size());
 
             DescriptorSetLayoutDesc layout{};
             for (uint32_t binding : {0u, 1u, 4u, 10u, 11u})
@@ -323,7 +323,7 @@ std::optional<ProbeRun> RunProbe(IDevice& device, const char* shader, const Came
             device.UnmapBuffer(viewParams->Buffer);
             const auto* mapped = static_cast<const Mathematics::Vector4*>(device.MapBuffer(resultBuffer));
             for (size_t i = 0; i < samples.size(); ++i)
-                run->Results.push_back({mapped[2 * i], mapped[2 * i + 1]});
+                run->Results.push_back(mapped[i]);
             device.UnmapBuffer(resultBuffer);
         }
         frame.Execute();
@@ -347,10 +347,10 @@ double LargestRelativeDifference(const ProbeRun& nearRun, const ProbeRun& farRun
 {
     float brightest = 0.0f;
     for (const auto& lit : nearRun.Results)
-        brightest = std::max(brightest, Luminance(lit[0]));
+        brightest = std::max(brightest, Luminance(lit));
     double largest = 0.0;
     for (size_t i = 0; i < nearRun.Results.size(); ++i)
-        largest = std::max(largest, static_cast<double>(std::abs(Luminance(farRun.Results[i][0]) - Luminance(nearRun.Results[i][0]))));
+        largest = std::max(largest, static_cast<double>(std::abs(Luminance(farRun.Results[i]) - Luminance(nearRun.Results[i]))));
     return brightest > 0.0f ? largest / brightest : 1.0;
 }
 
@@ -468,30 +468,11 @@ TEST(LocalLightRelativeFrame, LightsAtAFarSectorLightAWallAsNearTheOrigin)
 
     float brightest = 0.0f;
     for (const auto& lit : nearRun->Results)
-        brightest = std::max(brightest, Luminance(lit[0]));
+        brightest = std::max(brightest, Luminance(lit));
     ASSERT_GT(brightest, 0.0f) << "the lights reach the near wall";
     const double difference = LargestRelativeDifference(*nearRun, *farRun);
     RecordProperty("largestRelativeLuminanceDifference", std::to_string(difference));
     EXPECT_LT(difference, 1e-3) << "the far wall is lit differently from the near wall";
-}
-
-// In sector (0,0,0) a lit fragment computes the same bits from the relative inputs (vPosRel,
-// ge_cameraPosRel, ge_viewRel) as from the absolute ones (vPosWS, ge_cameraPosWS, ge_view), and the
-// light buffer holds each position rounded to fp32.
-TEST(LocalLightRelativeFrame, InSectorZeroTheRelativeAndAbsoluteInputsLightTheSameBits)
-{
-    IDevice* device = SharedHeadlessDevice();
-    if (!device)
-        GTEST_SKIP() << "No Vulkan device available";
-    const CameraData camera = CameraAt(kNearBase + kEye);
-    const auto run = RunProbe(*device, kLightingProbe, camera, camera, SceneLights(kNearBase, 0),
-                              ProbeSamples(WallPoints(kNearBase)));
-    ASSERT_TRUE(run.has_value());
-    ASSERT_EQ(run->ViewParams.ge_renderOrigin[0], 0.0f);
-    size_t differing = 0;
-    for (const auto& lit : run->Results)
-        differing += std::memcmp(&lit[0], &lit[1], sizeof(Mathematics::Vector4)) != 0 ? 1 : 0;
-    EXPECT_EQ(differing, 0u) << "samples whose relative and absolute lighting differ";
 }
 
 // A spot shadow receiver 141 km from the origin lands where the light's view and projection, in double on the
@@ -545,15 +526,12 @@ TEST(LocalLightRelativeFrame, AShadowPassInAnotherSectorReadsTheReceiverViewDept
     ASSERT_TRUE(run.has_value());
 
     double largest = 0.0;
-    double largestWorldPosition = 0.0;
     for (size_t i = 0; i < points.size(); ++i)
     {
         const double exact = Tests::ExactViewDepth(view, points[i]);
-        largest = std::max(largest, std::abs(run->Results[i][0][0] - exact));
-        largestWorldPosition = std::max(largestWorldPosition, std::abs(run->Results[i][1][0] - exact));
+        largest = std::max(largest, std::abs(run->Results[i][0] - exact));
     }
     RecordProperty("largestDepthDifference", std::to_string(largest));
-    RecordProperty("worldPositionLargestDepthDifference", std::to_string(largestWorldPosition));
     // A millimeter: the fp32 rounding of a position a sector from its origin is 0.12 mm.
     EXPECT_LT(largest, 1e-3) << "the shadow pass reads another view depth than the receiver view's";
 }
