@@ -17,6 +17,16 @@
 #include <memory>
 #include <string>
 
+namespace GameEngine::Mathematics
+{
+struct Matrix4x4;
+}
+
+namespace GameEngine::Rendering
+{
+struct CameraData;
+}
+
 namespace GameEngine::Engine::Renderer
 {
 struct ViewLetterbox;
@@ -58,6 +68,12 @@ class ScreenSpaceReflectionsNode final : public IRenderPipelineNode
     /// the view is still (ViewContentStamp::ViewIsStill), so the trace repeats its samples; a
     /// frame that can change the image advances it. 0 for a view the node has not declared.
     uint32_t TraceFrameIndex(Rendering::ViewId view) const;
+
+    /// The matrix the reproject pass uploads as prevInvViewProj: the inverse of the previous camera's
+    /// unjittered viewProjRel, moved into the current camera's sector. It rebuilds a previous-frame point
+    /// in the frame of ge_prevViewProjRel, relative to the current render origin.
+    static Mathematics::Matrix4x4 PreviousInverseViewProjection(const Rendering::CameraData& current,
+                                                                const Rendering::CameraData& previous);
 
   private:
     enum Program : size_t

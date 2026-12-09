@@ -9,7 +9,9 @@
 #include <cstdint>
 #include <fstream>
 #include <random>
+#include <span>
 #include <string>
+#include <vector>
 
 using namespace GameEngine;
 
@@ -210,4 +212,36 @@ TEST_F(PromptFilesTests, DeclaredPixelCountCannotWrapAtThirtyTwoBits)
     const auto load = PromptFiles::Load(Write("overflow.png", header + std::string(PromptFiles::kMaxImageBytes, 'x')));
     EXPECT_FALSE(load.File);
     EXPECT_NE(load.Refusal.find("overflow.png"), std::string::npos) << load.Refusal;
+}
+
+// A pasted PNG is saved as it was copied; another image becomes a PNG of the same pixels, the file
+// that Load then reads.
+TEST_F(PromptFilesTests, AClipboardImageIsSavedAsAPngAndReadFromThatFile)
+{
+    const std::vector<uint8_t> pixels(6 * 3 * 4, 0x80);
+    const std::vector<uint8_t> png = Image::EncodePng(pixels, 6, 3);
+    const PromptFileLoad copied = PromptFiles::FromClipboard(m_Root / "1" / "Pasted image 1.png", png);
+    ASSERT_TRUE(copied.File) << copied.Refusal;
+    EXPECT_EQ(copied.File->Name, "Pasted image 1.png");
+    EXPECT_EQ(copied.File->MediaType, "image/png");
+    EXPECT_EQ(copied.File->Bytes, std::string(png.begin(), png.end()));
+
+    const std::vector<uint8_t> jpeg = Image::EncodeJpeg(pixels, 6, 3, 90);
+    const PromptFileLoad converted = PromptFiles::FromClipboard(m_Root / "2" / "Pasted image 2.png", jpeg);
+    ASSERT_TRUE(converted.File) << converted.Refusal;
+    EXPECT_EQ(converted.File->MediaType, "image/png");
+    const std::string& bytes = converted.File->Bytes;
+    const Image::Image8 decoded =
+        Image::Decode8(std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()), "Pasted image 2.png",
+                       Image::DecodeChannels::Rgba);
+    ASSERT_TRUE(decoded.Valid);
+    EXPECT_EQ(decoded.Width, 6u);
+    EXPECT_EQ(decoded.Height, 3u);
+
+    const std::vector<uint8_t> broken = {0x89, 'P', 'N', 'G'};
+    const PromptFileLoad refused = PromptFiles::FromClipboard(m_Root / "3" / "Pasted image 3.png", broken);
+    EXPECT_FALSE(refused.File);
+    EXPECT_EQ(refused.Refusal,
+              "The image on the clipboard could not be read. Save it as a PNG or JPEG file, then add it with +.");
+    EXPECT_FALSE(std::filesystem::exists(m_Root / "3"));
 }

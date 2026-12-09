@@ -1,6 +1,7 @@
 <!-- Settings > AI Assistant (AiAssistantSetupPage): the assistant, its sign-in method, the
      connection's checklist, then its Model and options. The ids are the contract with
-     AiAssistantSetupPage.cpp, which fills the choice tiles, the step list and the row values. -->
+     AiAssistantSetupPage.cpp, which fills the choice tiles, Find it's list, the step list and the
+     row values. -->
 <UIElement class="ai-setup-page">
   <Label class="settings-section-header" text="AI Assistant" />
 
@@ -15,8 +16,10 @@
   <UIElement id="AiSetupExecutableRow" class="settings-row">
     <Label id="AiSetupExecutableLabel" class="settings-row-label" />
     <TextField id="AiSetupExecutableField" class="settings-row-field" />
+    <Button id="AiSetupExecutableFindIt" class="small secondary" text="Find it" />
     <Button id="AiSetupExecutableBrowse" class="small secondary" text="Browse..." />
   </UIElement>
+  <UIElement id="AiSetupProgramsHost" class="ai-setup-block hidden" />
   <UIElement id="AiSetupEndpointServerRow" class="settings-row">
     <Label class="settings-row-label" text="Server" />
     <Dropdown id="AiSetupEndpointServer" class="settings-row-field" />

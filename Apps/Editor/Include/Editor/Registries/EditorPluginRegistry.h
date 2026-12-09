@@ -92,6 +92,11 @@ struct EditorHostServices
     std::function<NativePanelHost(UIManager*)> NativeHostForPanel;
 };
 
+/// The answer of a plugin command that waits on work off the main thread. The debug server
+/// calls it once per editor update, on the main thread, until it returns true with the answer
+/// in `result`. The work ends on its own deadline: the server does not time it out.
+using DeferredCommandPoll = std::function<bool(nlohmann::json& result)>;
+
 class IEditorPlugin
 {
 public:
@@ -105,6 +110,12 @@ public:
     virtual void OnSceneInvalidated() {}
     virtual void OnEditorShutdown() {}
     virtual bool TryInvokeCommand(std::string_view, const nlohmann::json&, nlohmann::json&) { return false; }
+    /// Starts a command that answers later: sets `poll` and returns true for a method the plugin
+    /// owns. A plugin that stops keeps answering its started commands.
+    virtual bool TryStartDeferredCommand(std::string_view, const nlohmann::json&, DeferredCommandPoll&)
+    {
+        return false;
+    }
     virtual void BuildHierarchyContextMenu(ContextMenuBuilder& /*builder*/,
                                            const HierarchyContextMenuContext& /*context*/) {}
     virtual bool HandleHierarchyCommand(uint32_t /*commandId*/,
@@ -145,6 +156,10 @@ public:
     void Shutdown();
     bool TryInvokeCommand(std::string_view method, const nlohmann::json& parameters,
                           nlohmann::json& result);
+    /// IEditorPlugin::TryStartDeferredCommand on the first available, enabled plugin that owns
+    /// `method`.
+    bool TryStartDeferredCommand(std::string_view method, const nlohmann::json& parameters,
+                                 DeferredCommandPoll& poll);
     std::vector<IEditorPlugin*> GetPlugins() const;
     std::vector<IEditorPlugin*> GetEnabledPlugins() const;
 
@@ -188,6 +203,8 @@ private:
     };
 
     const std::vector<IEditorPlugin*>& MaskContributors() const;
+    // Attached, enabled, and its module available: a command may run on it.
+    bool IsDispatchable(const Entry& entry) const;
 
     std::vector<Entry> m_Plugins;
     EditorHostServices m_HostServices;

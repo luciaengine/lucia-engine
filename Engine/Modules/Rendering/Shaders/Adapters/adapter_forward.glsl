@@ -433,6 +433,7 @@ struct MaterialData
     vec4 TextureST2[8]; // per-texture affine row 1: y'=dot(vec3(uv,1), xyz)
     uint SamplerIndices; // 8 × 4-bit sampler-preset indices into ge_BindlessSamplers (slot i = bits[i*4..i*4+4))
     uint NormalVarianceIndex; // bindless index of the normal map's BC4 variance companion (black when none)
+    uint AlbedoCoverageKept; // 1 when the albedo map keeps its alpha coverage in each mip (TextureCook)
 };
 
 layout(std430, set = 0, binding = 13) readonly buffer MaterialParamsSSBO
@@ -1078,7 +1079,7 @@ void main()
     // narrower SSR lobe would re-introduce the specular aliasing the AA floor
     // exists to suppress. Normals are stored in VIEW space so the stochastic
     // intersection and denoise taps avoid a matrix multiply per sample.
-    vec3 sssrNormalVS = normalize(mat3(ge_view) * so.normalWS);
+    vec3 sssrNormalVS = normalize(mat3(ge_viewRel) * so.normalWS);
     // .rg = octahedral view normal, .b = roughness, .a = planar coverage.
     // SSR reads its material response from the separate specular outputs.
     oNormalRoughness = vec4(GE_OctEncode(sssrNormalVS), clamp(so.roughness, 0.0, 1.0),
@@ -1268,7 +1269,7 @@ void main()
     // RGB is the exact replaceable lobe: radiance * weight. The two alpha
     // channels carry its oct-encoded VIEW-space reflection direction, including
     // the anisotropy bend used by IBL, without adding a direction attachment.
-    vec2 reflectionOct = GE_OctEncode(normalize(mat3(ge_view) * ge_sssrReflectionDirection));
+    vec2 reflectionOct = GE_OctEncode(normalize(mat3(ge_viewRel) * ge_sssrReflectionDirection));
     oSpecularWeight = vec4(ge_sssrSpecularWeight * ambientMultiplier, reflectionOct.x);
     // Scene colour units: SSR composites this against the stored scene colour.
     oSpecularRadiance = vec4(ge_sssrIncidentRadiance * GE_PreExposure(), reflectionOct.y);

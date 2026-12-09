@@ -117,7 +117,7 @@ class PlanarCompositeComputeTest : public ::testing::Test
         ViewParamsUBO view{};
         CompositeParams params;
         for (uint32_t i = 0; i < 16; i += 5)
-            view.ge_invProj[i] = view.ge_invView[i] = params.ReflectionViewProj[i] = 1;
+            view.ge_invProj[i] = view.ge_invViewRel[i] = params.ReflectionViewProj[i] = 1;
         params.WorldToLocal[0] = .25f;
         params.WorldToLocal[6] = .25f; // Map world Y to the mirror's local Z.
         params.WorldToLocal[15] = 1;

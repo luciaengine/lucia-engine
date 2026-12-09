@@ -507,7 +507,7 @@ vec3 GE_EvaluateIBL(SurfaceOutput so, vec3 V, vec3 positionWS)
     float kThinRefractionStrength = clamp(so.transmissionRefractionStrength, 0.0, 0.3);
     const float kScreenEdgeFadeMargin   = 0.04; // screen-border fade back to the env cube
     vec2  ssScreenUV = gl_FragCoord.xy * ge_screenSize.zw;
-    vec3  ssNv       = mat3(ge_view) * N;
+    vec3  ssNv       = mat3(ge_viewRel) * N;
     vec2  ssOffset   = vec2(ssNv.x, -ssNv.y) * ((iorT - 1.0) * kThinRefractionStrength);
     ssOffset.x      *= ge_screenSize.y * ge_screenSize.z; // aspect (height/width) so x,y bend equally
     vec2  ssUV       = ssScreenUV + ssOffset;
@@ -547,7 +547,7 @@ vec3 GE_EvaluateIBL(SurfaceOutput so, vec3 V, vec3 positionWS)
         vec2  ndc0  = vec2(ssScreenUV.x * 2.0 - 1.0, 1.0 - 2.0 * ssScreenUV.y);
         vec4  vp0   = ge_invProj * vec4(ndc0, gl_FragCoord.z, 1.0);
         vec3  P0    = vp0.xyz / max(abs(vp0.w), 1e-5);
-        vec3  Iv    = mat3(ge_view) * (-V);                       // camera -> surface, view space (unit: orthonormal view x unit V)
+        vec3  Iv    = mat3(ge_viewRel) * (-V);                       // camera -> surface, view space (unit: orthonormal view x unit V)
         vec3  Nv    = ssNv;                                       // already view-space + unit length
         vec3  T1    = refract(Iv, Nv, 1.0 / iorT);                // front-face refraction (air -> glass)
         if (dot(T1, T1) >= 1e-6)                                  // skip entry-side TIR -> keep thin

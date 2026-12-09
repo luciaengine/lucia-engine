@@ -107,6 +107,25 @@ TEST(TextureCoveragePolicyNoticeTests, ADisabledPolicyShowsNoNoticeAndStillReads
     EXPECT_FLOAT_EQ(state.Cutoff, 0.538f);
 }
 
+// The default a Mask material records shows on where the settings carry it. Where they do not,
+// the cook turns it off and the texture loads, so the notice names the fix and never says the
+// texture will not load.
+TEST(TextureCoveragePolicyNoticeTests, TheMaskDefaultShowsOnOrNamesWhyItStaysOff)
+{
+    TextureCoveragePolicyInputs inputs = EnabledOn(TextureCookCompression::BC7, TextureCookUsage::Color);
+    inputs.Enabled = GameEngine::kTextureAlphaCoverageDefault;
+    const auto carried = ReadTextureCoveragePolicy(inputs);
+    EXPECT_TRUE(carried.Enabled);
+    EXPECT_TRUE(carried.Notice.empty());
+
+    inputs.Compression = TextureCookCompression::BC1;
+    const auto heldOff = ReadTextureCoveragePolicy(inputs);
+    EXPECT_FALSE(heldOff.Enabled);
+    EXPECT_NE(heldOff.Notice.find("Set Compression to Auto, BC7 or Uncompressed"), std::string::npos);
+    EXPECT_NE(heldOff.Notice.find("stays off"), std::string::npos);
+    EXPECT_EQ(heldOff.Notice.find("will not load"), std::string::npos);
+}
+
 // The regression this whole block exists for: the notice used to be built once, and the
 // Compression and Usage rows wrote without re-deriving it, so an author could select BC1 with
 // the policy on, see nothing, and find out at the next load. The notice must follow the values.

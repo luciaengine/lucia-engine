@@ -50,6 +50,11 @@ public:
 
 private:
     std::string_view DisplayName() const override { return "Claude Code"; }
+    std::string_view ProgramName() const override { return kDefaultExecutable; }
+    /// Refuses an answer that names no version, and a version older than kMinimumVersion.
+    std::string VersionRefusal(const CommandOutput& output) const override;
+    /// The Claude desktop app's folders hold another program of the same name.
+    std::string OtherAppAt(std::string_view path) const override;
     void ReadLine(std::string_view line, TurnState& turn) const override;
     /// A `stream_event` record: its text delta, if it carries one.
     static void ReadTextDelta(const nlohmann::json& record, TurnState& turn);

@@ -28,10 +28,12 @@
 #include "Providers/CliSessionProvider.h"
 #include "Providers/IAgentProvider.h"
 
+#include "Editor/CaptureOutputDirectory.h"
 #include "Editor/Registries/EditorMarkupRequests.h"
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
 #include "Logger/Logger.h"
+#include "Platform/Clipboard.h"
 #include "Types/StringUtils.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
@@ -168,6 +170,10 @@ auto s_PromptTextAreaRegistration =
 auto s_PromptMicButtonRegistration =
     UIRegistration::RegisterWithFactory<PromptMicButton>(
         "PromptMicButton", []() { return std::make_unique<PromptMicButton>(); });
+
+// The folder, in the editor's folder for this process, that takes the PNG file of each image pasted into
+// the prompt: the thumbnail and Codex read the image from it.
+constexpr const char* kPastedImageFolder = "PastedImages";
 
 // The ids of the registered reply actions a reply to `prompt` offers, in registration order.
 std::vector<std::string> ReplyActionsFor(const ConversationMessage& prompt)
@@ -471,7 +477,9 @@ void PromptPanel::OnLayoutBound()
     }
     m_AttachButton = attachButton;
     m_FileTray = std::make_unique<PromptFileTray>(*fileStrip, *fileItems, EngineCore::GetInstance().GetJobSystem(),
+        Editor::CaptureOutputDirectory() / kPastedImageFolder, Platform::ReadClipboardImage,
         [this](const std::string& text) { SetStatus(text); });
+    m_PromptText->SetOnPasteWithoutText([this]() { return m_FileTray->PasteImage(); });
     const auto addFiles = [this](std::span<const std::filesystem::path> paths) { m_FileTray->Add(paths); };
     fileStrip->SetOnFilesDropped(addFiles);
     inputDrop->SetOnFilesDropped(addFiles);

@@ -6,8 +6,10 @@
 // asset.
 
 #include "AssetCore/GUID.h"
+#include "Rendering/Core/Handle.h"
 #include "Types/FlatMap.h"
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -62,6 +64,29 @@ struct PageMaterialParams
 };
 static_assert(sizeof(PageMaterialParams) == 64, "PageMaterialParams is the ABI's 64-byte block");
 
+/// A material slot that a page texture binds to. The values are the ABI's. An unlit material has
+/// only BaseColor.
+enum class PageTextureSlot : uint32_t
+{
+    BaseColor = 0,         ///< RGB times the base color, A times the opacity. sRGB.
+    Normal = 1,            ///< Tangent-space normal, XYZ in RGB.
+    MetallicRoughness = 2, ///< Roughness in G, metalness in B, as glTF packs them.
+    Emissive = 3,          ///< RGB times the emissive color. sRGB.
+    Occlusion = 4,         ///< Ambient occlusion in R.
+};
+inline constexpr uint32_t kPageTextureSlotCount = 5;
+
+/// How a material slot samples its texture, as the ABI passes it, 48 bytes.
+struct PageTextureSampling
+{
+    /// The UV transform as two rows of a 2x3 matrix: {m00, m01, offsetU, 0, m10, m11, offsetV, 0}.
+    float Transform[8] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+    uint32_t Wrap = 0;   ///< 0 repeat, 1 clamp to edge, 2 mirrored repeat.
+    uint32_t Filter = 2; ///< 0 nearest, 1 linear, 2 linear between mips.
+    uint32_t Reserved[2] = {};
+};
+static_assert(sizeof(PageTextureSampling) == 48, "PageTextureSampling is the ABI's 48-byte block");
+
 /// Every call checks its arguments and handles first, then that `renderServices` is not null (the
 /// renderer ge_create brings up), and fails with the last error naming `call`.
 class PageRenderResources
@@ -87,6 +112,17 @@ public:
     /// The GUID of a live material handle; the null GUID, with the last error naming `call`, otherwise.
     GUID MaterialGuid(uint32_t handle, std::string_view call) const;
 
+    /// Binds page texture `texture` (its GPU texture `gpuTexture`) to `slot` of a live material, sampled
+    /// as `sampling` says. Texture 0 clears the slot to its default.
+    bool SetMaterialTexture(Engine::Renderer::RenderServices* renderServices, uint32_t material, uint32_t slot,
+                            uint32_t texture, Rendering::TextureHandle gpuTexture,
+                            const PageTextureSampling& sampling, std::string_view call);
+    /// Binds the new GPU texture of page texture `texture` to every slot that binds it.
+    void RebindTexture(Engine::Renderer::RenderServices& renderServices, uint32_t texture,
+                       Rendering::TextureHandle gpuTexture);
+    /// Clears every slot that binds page texture `texture`.
+    void UnbindTexture(Engine::Renderer::RenderServices& renderServices, uint32_t texture);
+
     /// Forgets every handle. The renderer that owned the resources is already gone.
     void Clear();
 
@@ -95,7 +131,11 @@ private:
     {
         GUID Guid;
         PageMaterialParams Params;
+        /// The page texture each slot binds, by PageTextureSlot; 0 for none.
+        std::array<uint32_t, kPageTextureSlotCount> Textures{};
     };
+
+    void ClearSlot(Engine::Renderer::RenderServices& renderServices, MaterialEntry& entry, uint32_t slot);
 
     FlatMap<uint32_t, GUID> m_Meshes;
     FlatMap<uint32_t, MaterialEntry> m_Materials;

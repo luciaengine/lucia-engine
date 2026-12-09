@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <limits>
 #include <thread>
 
 namespace GameEngine
@@ -417,10 +418,7 @@ bool EditorDebugServer::Dispatch(PendingRequest& req)
         {
             // A copy: the gates' context still reads the held request's parameters.
             const RequestContext ctx{req.id, req.params, req.clientId};
-            if (handler != m_Handlers.end())
-                result = handler->second.Run(ctx);
-            else if (!Editor::EditorPluginRegistry::Get().TryInvokeCommand(req.method, ctx.params, result))
-                result = Editor::RefuseRequest("Unknown method: " + req.method);
+            result = handler != m_Handlers.end() ? handler->second.Run(ctx) : RunPluginMethod(ctx, req.method);
         }
     }
     catch (const std::exception& e)
@@ -435,6 +433,20 @@ bool EditorDebugServer::Dispatch(PendingRequest& req)
     if (!IsDeferred(result))
         Answer(gateContext, req.id, result);
     return false;
+}
+
+nlohmann::json EditorDebugServer::RunPluginMethod(const RequestContext& ctx, const std::string& method)
+{
+    Editor::EditorPluginRegistry& plugins = Editor::EditorPluginRegistry::Get();
+    nlohmann::json result;
+    if (plugins.TryInvokeCommand(method, ctx.params, result))
+        return result;
+    Editor::DeferredCommandPoll poll;
+    if (!plugins.TryStartDeferredCommand(method, ctx.params, poll))
+        return Editor::RefuseRequest("Unknown method: " + method);
+    // The plugin's work ends on its own deadline, so no frame budget applies.
+    EnqueueDeferredResponse(ctx.id, std::move(poll), std::numeric_limits<int>::max());
+    return DeferredMarker();
 }
 
 void EditorDebugServer::Answer(const Editor::DebugRequestGateContext& context, const std::string& id,

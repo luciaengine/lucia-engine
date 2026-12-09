@@ -42,8 +42,11 @@ Inputs CurrentInputs();
 /// for in DeepSeek Harness's app bundle instead (~/Applications, then /Applications, on macOS).
 std::vector<std::filesystem::path> InstallFolders(std::string_view program, const Inputs& inputs);
 
-/// `program` (claude, codex) on PATH, else in InstallFolders(); nullopt when it is in neither.
-/// A match is a regular file, executable on POSIX; Windows appends ".exe".
+/// Every `program` (claude, codex) on PATH, then in InstallFolders(), in that order, each file
+/// once. A match is a regular file, executable on POSIX; Windows appends ".exe".
+std::vector<Found> FindPrograms(std::string_view program, const Inputs& inputs);
+
+/// The first of FindPrograms(); nullopt when it finds none.
 std::optional<Found> FindProgram(std::string_view program, const Inputs& inputs);
 } // namespace BackendDetection
 } // namespace GameEngine

@@ -12,6 +12,8 @@
 #include <string_view>
 #include <vector>
 
+struct ufbx_scene;
+
 namespace GameEngine
 {
 namespace Animation
@@ -138,6 +140,11 @@ class AnimationClip : public ::GameEngine::Asset
     bool LoadFromData(std::span<const uint8> data) override;
     void Unload() override;
 
+    /// Loads every clip from one parse of the FBX bytes, on the caller's thread. Does not synchronize the list or the
+    /// clips: the caller owns the clips until the call returns. Each clip reads the stack at its selected index with
+    /// the import options of its own path; its state tells if it loaded. A null entry refuses the call, and no clip loads.
+    static void LoadFbxClipsFromData(std::span<const uint8> data, std::span<const SharedPtr<AnimationClip>> clips);
+
     float32 GetDuration() const
     {
         return m_Duration;
@@ -215,6 +222,15 @@ class AnimationClip : public ::GameEngine::Asset
     std::vector<std::string> EnumerateAnimationNames() const;
 
   private:
+    // Clears the keys, the duration, the settings and the events, and marks the clip as loading.
+    void BeginLoad();
+    // Reads the stack at the selected index of a scene parsed without geometry; returns whether the clip has channels.
+    bool LoadFbxStack(const ufbx_scene& scene);
+    // Gives a fresh clip the selected index and the source of this clip.
+    void PrepareLoad(AnimationClip& loaded) const;
+    // Adopts the keys of a fresh clip when it loaded and its playback data builds. Else marks this clip as failed,
+    // unless it holds an earlier load. Returns whether it adopted the keys.
+    bool AdoptLoad(AnimationClip& loaded, bool success);
     bool LoadEditableData(std::span<const uint8> data);
     // Logs that the .anim file is not loaded and why, and clears the channels; returns false.
     bool RefuseEditableData(std::string_view reason);

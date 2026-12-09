@@ -26,6 +26,18 @@ public:
         result = {{"writable", CanWrite && CanWrite()}};
         return true;
     }
+    bool TryStartDeferredCommand(std::string_view method, const nlohmann::json& parameters,
+                                 DeferredCommandPoll& poll) override
+    {
+        if (method != "fixture.deferred") return false;
+        const int answerAfter = parameters.value("polls", 1);
+        poll = [answerAfter, polls = 0](nlohmann::json& result) mutable {
+            if (++polls < answerAfter) return false;
+            result = {{"polls", polls}};
+            return true;
+        };
+        return true;
+    }
     Plugins::PluginDescriptor Descriptor;
     std::function<bool()> CanWrite;
     int Attached = 0, Updated = 0, Invalidated = 0, Stopped = 0;
@@ -129,4 +141,27 @@ TEST_F(EditorPluginLifecycle, ProjectSwitchStopsAPinnedModuleThatIsNoLongerEnabl
     EXPECT_EQ(plugin.Updated, ticks);
 }
 
+}
+
+TEST_F(EditorPluginLifecycle, DeferredCommandAnswersFromItsPollOnlyOnTheOwningPlugin)
+{
+    static LifecyclePlugin plugin("fixture.lifecycle.deferred");
+    Registry.SetEnabledResolver([](std::string_view id, bool) { return id == "fixture.lifecycle.deferred"; });
+    Registry.RegisterPlugin(plugin);
+    Registry.AttachHost({});
+    Registry.Update();
+    DeferredCommandPoll poll;
+    EXPECT_FALSE(Registry.TryStartDeferredCommand("fixture.command", {}, poll));
+    EXPECT_FALSE(poll);
+    ASSERT_TRUE(Registry.TryStartDeferredCommand("fixture.deferred", {{"polls", 3}}, poll));
+    nlohmann::json result;
+    EXPECT_FALSE(poll(result));
+    EXPECT_FALSE(poll(result));
+    ASSERT_TRUE(poll(result));
+    EXPECT_EQ(result["polls"].get<int>(), 3);
+    nlohmann::json syncResult;
+    EXPECT_FALSE(Registry.TryInvokeCommand("fixture.deferred", {}, syncResult));
+    Registry.Shutdown();
+    DeferredCommandPoll stopped;
+    EXPECT_FALSE(Registry.TryStartDeferredCommand("fixture.deferred", {}, stopped));
 }

@@ -156,6 +156,9 @@ class EditorDebugServer
     // Gates and, when admitted, runs one request; true when a gate parked it (the request
     // is left intact to be offered again).
     bool Dispatch(PendingRequest& req);
+    // A method with no handler, run by the editor plugin that owns it: answered now, or
+    // later through a deferred response.
+    nlohmann::json RunPluginMethod(const RequestContext& ctx, const std::string& method);
     // Drops, unanswered, the held requests of the connections in `closedClients`.
     void DropHeldRequests(const std::vector<uint32_t>& closedClients);
     // Sends a handler's (or deferred poll's) result to the request `context` describes: a

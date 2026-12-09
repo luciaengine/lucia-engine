@@ -4,15 +4,17 @@
 #define GE_WEATHER_LIGHT RainLights
 #define GE_WATER_WEATHER_VERTEX
 #include "Includes/water_weather.glsl"
+#include "Includes/view_origin.glsl"
 
 layout(location = 0) noperspective out vec2 vCoord;
 layout(location = 1) flat out vec4 vShape;
-layout(location = 2) flat out vec3 vPositionWS;
+layout(location = 2) flat out vec3 vPositionRel;
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
 
-vec4 Project(vec3 world)
+// relative: a position relative to the render origin.
+vec4 Project(vec3 relative)
 {
-    vec4 clip = ViewParams.ge_viewProj * vec4(world, 1.0);
+    vec4 clip = ViewParams.ge_proj * (ViewParams.ge_viewRel * vec4(relative, 1.0));
     // Composited after TAA: use the resolved, unjittered camera.
     clip.xy -= ViewParams.ge_taaJitter.xy * clip.w;
     return clip;
@@ -22,7 +24,7 @@ void main()
 {
     vCoord = vec2(0.0);
     vShape = vec4(0.0);
-    vPositionWS = vec3(0.0);
+    vPositionRel = vec3(0.0);
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     int columns = max(pc.cellCountX, 1);
     if (gl_InstanceIndex >= columns * max(pc.cellCountZ, 0))
@@ -46,13 +48,17 @@ void main()
     float remaining = (1.0 - impact.phase) / rate;
     tip.xz -= wind.xz * remaining * 0.18;
     tail.xz -= wind.xz * (remaining + (tail.y - tip.y) / (height * rate)) * 0.18;
-    vec4 tipClip = Project(tip);
-    vec4 tailClip = Project(tail);
+    // The impact cells are world space; the streak is drawn relative to the render origin.
+    vec3 origin = GE_ViewOriginOf(ViewParams.ge_renderOrigin);
+    vec3 tipRel = tip - origin;
+    vec3 tailRel = tail - origin;
+    vec4 tipClip = Project(tipRel);
+    vec4 tailClip = Project(tailRel);
     if (min(tipClip.w, tailClip.w) <= max(ViewParams.ge_viewRanges.x, 0.025))
         return;
     vec2 tipNdc = tipClip.xy / tipClip.w;
     vec2 tailNdc = tailClip.xy / tailClip.w;
-    vec4 previous = ViewParams.ge_prevViewProj * vec4(tail, 1.0);
+    vec4 previous = ViewParams.ge_prevViewProjRel * vec4(tailRel, 1.0);
     if (previous.w > 0.025 && pc.frameDeltaTime > 0.0001 && pc.frameDeltaTime < 0.2)
     {
         vec2 cameraMotion = previous.xy / previous.w - tailNdc;
@@ -76,12 +82,12 @@ void main()
     vec2 corner = corners[gl_VertexIndex % 6];
     float along = mix(-rasterRadius, streakPixels + rasterRadius, corner.y);
     vec2 ndc = tipNdc + (side * corner.x * rasterRadius + axis * along) * 2.0 / screen;
-    float distanceToCamera = length(tip - ViewParams.ge_cameraPosWS.xyz);
+    float distanceToCamera = length(tipRel - ViewParams.ge_cameraPosRel.xyz);
     float fade = smoothstep(0.12, 0.65, distanceToCamera) *
                  (1.0 - smoothstep(pc.fadeDistance * 0.65, max(pc.fadeDistance, 0.1), distanceToCamera));
     float birth = smoothstep(0.0, max(exposure * rate, 0.001), impact.phase);
     vCoord = vec2(corner.x * rasterRadius, along);
     vShape = vec4(radius, streakPixels, clamp(pc.opacity, 0.0, 1.0) * fade * birth, tipClip.w);
-    vPositionWS = tip;
+    vPositionRel = tipRel;
     gl_Position = vec4(ndc * tipClip.w, tipClip.z, tipClip.w);
 }

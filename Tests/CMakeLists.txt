@@ -1423,6 +1423,9 @@ add_custom_command(
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/TerrainPageResolveProbe.comp ${_GE_PAGE_RESOLVE_GLSL}
   COMMENT "Compiling the paged height resolve probe: TerrainPageResolveProbe.comp"
   VERBATIM)
+# One target owns the probe's custom command. Each test that loads the probe depends on this
+# target; listing the .spv as a source of two targets fails the Xcode generator.
+add_custom_target(TerrainPageResolveProbeShader DEPENDS ${_GE_PAGE_RESOLVE_PROBE_SPV})
 
 add_executable(TerrainAtlasTests
   TerrainAtlasTests.cpp
@@ -1443,8 +1446,8 @@ add_executable(TerrainAtlasTests
   TerrainHeightPagesTests.cpp
   TerrainCpuHeightPagesTests.cpp
   ${_GE_PAGE_RESOLVE_HEADERS}
-  ${_GE_PAGE_RESOLVE_PROBE_SPV}
 )
+add_dependencies(TerrainAtlasTests TerrainPageResolveProbeShader)
 target_compile_definitions(TerrainAtlasTests PRIVATE
   TERRAIN_PAGE_PROBE_SPV="${_GE_PAGE_RESOLVE_PROBE_SPV}")
 if(MSVC)
@@ -1481,8 +1484,8 @@ set_tests_properties(TerrainAtlasTests PROPERTIES
 # Page-cache publication owns its submission, cancellation and GPU readback checks.
 add_executable(TerrainPagePublicationTests
   TerrainHeightPagePublicationTests.cpp
-  ${_GE_PAGE_RESOLVE_PROBE_SPV}
 )
+add_dependencies(TerrainPagePublicationTests TerrainPageResolveProbeShader)
 target_compile_definitions(TerrainPagePublicationTests PRIVATE
   TERRAIN_PAGE_PROBE_SPV="${_GE_PAGE_RESOLVE_PROBE_SPV}")
 if(MSVC)

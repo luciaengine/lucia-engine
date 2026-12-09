@@ -3048,10 +3048,19 @@ Mathematics::Vector3F64 NdcOf(const float matrix[16], const Mathematics::Vector3
                     matrix[3 * 4 + row];
     return Mathematics::Vector3F64{clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3]};
 }
+
+// The point an NDC position unprojects to through a column-major fp32 inverse view-projection, in double.
+Mathematics::Vector3F64 PointFromNdc(const float inverse[16], const Mathematics::Vector3F64& ndc)
+{
+    double point[4];
+    for (int row = 0; row < 4; ++row)
+        point[row] = inverse[0 * 4 + row] * ndc.X + inverse[1 * 4 + row] * ndc.Y + inverse[2 * 4 + row] * ndc.Z +
+                     inverse[3 * 4 + row];
+    return Mathematics::Vector3F64{point[0] / point[3], point[1] / point[3], point[2] / point[3]};
+}
 } // namespace
 
-// In sector (0,0,0) the relative frame is the absolute frame bit for bit, so a reader that moves to it
-// draws the same pixels near the origin.
+// In sector (0,0,0) the relative fields hold the bits of the camera's full-world matrices and eye.
 TEST(RenderPipelineDeclareTests, ViewParamsRelativeFrameEqualsTheAbsoluteFrameInSectorZero)
 {
     auto* device = SharedHeadlessDevice();
@@ -3061,13 +3070,15 @@ TEST(RenderPipelineDeclareTests, ViewParamsRelativeFrameEqualsTheAbsoluteFrameIn
     const CameraData current = RelativeFrameTestCamera(Mathematics::WorldPosition{200.0, 2.0, 200.0});
     ViewParamsUBO p{};
     ASSERT_TRUE(UploadRelativeFrame(device, previous, current, p));
-    ASSERT_EQ(std::memcmp(p.ge_prevViewProj, previous.viewProj.Data(), sizeof(p.ge_prevViewProj)), 0)
+    ASSERT_EQ(std::memcmp(p.ge_prevViewProjRel, previous.viewProj.Data(), sizeof(p.ge_prevViewProjRel)), 0)
         << "the seeded frame is the previous frame";
 
-    EXPECT_EQ(std::memcmp(p.ge_viewRel, p.ge_view, sizeof(p.ge_view)), 0);
-    EXPECT_EQ(std::memcmp(p.ge_invViewRel, p.ge_invView, sizeof(p.ge_invView)), 0);
-    EXPECT_EQ(std::memcmp(p.ge_cameraPosRel, p.ge_cameraPosWS, sizeof(p.ge_cameraPosWS)), 0);
-    EXPECT_EQ(std::memcmp(p.ge_prevViewProjRel, p.ge_prevViewProj, sizeof(p.ge_prevViewProj)), 0);
+    const Mathematics::Matrix4x4 invView = Mathematics::Inverse(current.view);
+    EXPECT_EQ(std::memcmp(p.ge_viewRel, current.view.Data(), sizeof(p.ge_viewRel)), 0);
+    EXPECT_EQ(std::memcmp(p.ge_invViewRel, invView.Data(), sizeof(p.ge_invViewRel)), 0);
+    EXPECT_EQ(p.ge_cameraPosRel[0], invView[3][0]);
+    EXPECT_EQ(p.ge_cameraPosRel[1], invView[3][1]);
+    EXPECT_EQ(p.ge_cameraPosRel[2], invView[3][2]);
     EXPECT_EQ(p.ge_renderOrigin[0], 0.0f);
     EXPECT_EQ(p.ge_renderOrigin[1], 0.0f);
     EXPECT_EQ(p.ge_renderOrigin[2], 0.0f);
@@ -3075,7 +3086,7 @@ TEST(RenderPipelineDeclareTests, ViewParamsRelativeFrameEqualsTheAbsoluteFrameIn
 }
 
 // At sector (97, 0, 97), 0.3 m past the sector's edge, the relative eye keeps sub-millimeter precision.
-// The absolute eye minus the origin carries the fp32 step of a 98.8 km coordinate; the test records both errors.
+// The fp32 full-world eye minus the origin carries the fp32 step of a 98.8 km coordinate; the test records both errors.
 TEST(RenderPipelineDeclareTests, ViewParamsRelativeEyeIsPreciseFarFromTheOrigin)
 {
     auto* device = SharedHeadlessDevice();
@@ -3095,8 +3106,9 @@ TEST(RenderPipelineDeclareTests, ViewParamsRelativeEyeIsPreciseFarFromTheOrigin)
     EXPECT_EQ(std::memcmp(p.ge_viewRel, current.viewRel.Data(), sizeof(p.ge_viewRel)), 0);
     const Mathematics::Vector3F64 exact = OffsetFromSector(eye, 97, 0, 97);
     const Mathematics::Vector3F64 relative{p.ge_cameraPosRel[0], p.ge_cameraPosRel[1], p.ge_cameraPosRel[2]};
-    const Mathematics::Vector3F64 absoluteMinusOrigin = OffsetFromSector(
-        Mathematics::WorldPosition{p.ge_cameraPosWS[0], p.ge_cameraPosWS[1], p.ge_cameraPosWS[2]}, 97, 0, 97);
+    const Mathematics::Matrix4x4 invView = Mathematics::Inverse(current.view);
+    const Mathematics::Vector3F64 absoluteMinusOrigin =
+        OffsetFromSector(Mathematics::WorldPosition{invView[3][0], invView[3][1], invView[3][2]}, 97, 0, 97);
     const Mathematics::Vector3F64 relativeDelta = relative - exact;
     const Mathematics::Vector3F64 absoluteDelta = absoluteMinusOrigin - exact;
     const double relativeError =
@@ -3106,7 +3118,7 @@ TEST(RenderPipelineDeclareTests, ViewParamsRelativeEyeIsPreciseFarFromTheOrigin)
     EXPECT_EQ(p.ge_cameraPosRel[3], 0.0f);
     EXPECT_LT(relativeError, 1e-4) << "ge_cameraPosRel is within 0.1 mm of the exact eye minus the origin";
     RecordProperty("cameraPosRelErrorMeters", std::to_string(relativeError));
-    RecordProperty("cameraPosWSMinusOriginErrorMeters", std::to_string(absoluteError));
+    RecordProperty("fullWorldEyeMinusOriginErrorMeters", std::to_string(absoluteError));
 
     // ge_invViewRel inverts ge_viewRel: the rotation to 1e-5, the translation column (meters) to 0.1 mm.
     for (int column = 0; column < 4; ++column)
@@ -3147,6 +3159,33 @@ TEST(RenderPipelineDeclareTests, ViewParamsPreviousViewProjectionFollowsASectorC
     EXPECT_NEAR(reprojected.X, drawn.X, 1e-5);
     EXPECT_NEAR(reprojected.Y, drawn.Y, 1e-5);
     EXPECT_NEAR(reprojected.Z, drawn.Z, 1e-5);
+}
+
+// The camera crosses a sector edge between two frames. The SSR reproject pass rebuilds a previous-frame
+// point through prevInvViewProj and projects it through ge_prevViewProjRel, so the rebuilt point is
+// relative to the current render origin.
+TEST(RenderPipelineDeclareTests, SssrPreviousInverseViewProjectionFollowsASectorChange)
+{
+    const double size = Mathematics::kWorldSectorSize;
+    const double edge = 97.0 * size - 0.5 * size;
+    const CameraData previous = RelativeFrameTestCamera(Mathematics::WorldPosition{edge - 0.1, 2.0, 97.0 * size});
+    const CameraData current = RelativeFrameTestCamera(Mathematics::WorldPosition{edge + 0.1, 2.0, 97.0 * size});
+    ASSERT_EQ(previous.renderOriginSector[0], 96);
+    ASSERT_EQ(current.renderOriginSector[0], 97);
+
+    // A static point 12 m ahead of both eyes, where the previous frame drew it.
+    const Mathematics::WorldPosition point{edge + 4.0, 1.5, 97.0 * size + 12.0};
+    const Mathematics::Vector3F64 drawn = NdcOf(previous.viewProjRel.Data(), OffsetFromSector(point, 96, 0, 97));
+    ASSERT_LT(std::abs(drawn.X), 1.0) << "the previous frame drew the point on screen";
+    ASSERT_LT(std::abs(drawn.Y), 1.0) << "the previous frame drew the point on screen";
+
+    const Mathematics::Matrix4x4 inverse =
+        Nodes::ScreenSpaceReflectionsNode::PreviousInverseViewProjection(current, previous);
+    const Mathematics::Vector3F64 rebuilt = PointFromNdc(inverse.Data(), drawn);
+    const Mathematics::Vector3F64 delta = rebuilt - OffsetFromSector(point, 97, 0, 97);
+    const double error = std::max({std::abs(delta.X), std::abs(delta.Y), std::abs(delta.Z)});
+    RecordProperty("rebuiltPointErrorMeters", std::to_string(error));
+    EXPECT_LT(error, 1e-2) << "the rebuilt point is within 1 cm of the point relative to the current origin";
 }
 
 TEST(RenderPipelineDeclareTests, RealNodesShareOneDepthAndSuppressTheWorldClear)
@@ -23611,7 +23650,7 @@ TEST(RenderPipelineDeclareTests, DdgiResolveFirstFrameNeverBlendsUndefinedHistor
             auto params = frame.AllocUpload<ViewParamsUBO>();
             ASSERT_TRUE(params.Valid());
             *params.Ptr = {};
-            for (float* m : {params.Ptr->ge_invProj, params.Ptr->ge_invView, params.Ptr->ge_prevViewProj})
+            for (float* m : {params.Ptr->ge_invProj, params.Ptr->ge_invViewRel, params.Ptr->ge_prevViewProjRel})
                 for (int i = 0; i < 4; ++i)
                     m[i * 5] = 1.0f;
             RenderGraph::RGTexture lobes, irradiance, gatherNormal, normal;

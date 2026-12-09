@@ -38,6 +38,7 @@ public:
 
 private:
     std::string_view DisplayName() const override { return "DeepSeek Harness"; }
+    std::string_view ProgramName() const override { return kDefaultExecutable; }
     void ReadLine(std::string_view line, TurnState& turn) const override;
     /// `dsh --version` printed a version.
     SetupStep CheckProgram(const CancelToken& cancel, SetupSurface surface) const override;

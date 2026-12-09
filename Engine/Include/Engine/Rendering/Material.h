@@ -328,6 +328,17 @@ class Material
     void SetNormalVarianceIndex(uint32_t descriptorIndex);
     uint32_t GetNormalVarianceIndex() const { return m_NormalVarianceIndex; }
 
+    // True when `name` resolves to the albedo slot (TextureSlot::kAlbedo) on this material.
+    bool IsAlbedoSlot(StringId name) const
+    {
+        return ResolveTextureSlotOrdinal(name) == static_cast<uint32_t>(TextureSlot::kAlbedo);
+    }
+    // True when the albedo slot's texture keeps its alpha coverage in each mip (TextureCook). The
+    // far-mask tests of the surfaces then use the plain cutoff test. Any change of the albedo
+    // slot's index resets it to false.
+    void SetAlbedoCoverageKept(bool kept);
+    bool IsAlbedoCoverageKept() const { return m_AlbedoCoverageKept; }
+
     // Per-texture UV transform. Legacy scale/offset setter stores:
     // {scaleX, 0, offsetX, 0, 0, scaleY, offsetY, 0} per slot.
     void SetTextureTransform(TextureSlot slot, float scaleX, float scaleY, float offsetX, float offsetY);
@@ -364,13 +375,13 @@ class Material
     bool IgnoresVertexColor() const { return m_IgnoreVertexColor; }
     Rendering::SamplerPreset GetSamplerPreset() const { return m_SamplerPreset; }
 
-    // Per-texture-slot sampler indices packed 8 × 4 bits into one uint32 (slot i =
-    // bits [i*4, i*4+4)), indexing the engine's shared bindless sampler array.
-    // Every slot carries the material's SamplerPreset unless a per-texture
-    // override (SetSlotSamplerOverride, from the texture asset's filter
-    // metadata) replaces that slot's nibble.
+    // One SamplerPreset index per texture slot, 4 bits each (slot i = bits [i*4, i*4+4)), for the
+    // bindless sampler array and the Classic bind group. A slot holds the material's preset unless
+    // SetSlotSamplerOverride replaces its nibble.
     uint32_t GetPackedSamplerIndices() const
     {
+        static_assert(static_cast<uint32_t>(Rendering::SamplerPreset::kCount) <= 16u,
+                      "a 4-bit slot nibble holds the SamplerPreset index");
         uint32_t packed = 0;
         for (uint32_t slot = 0; slot < kTextureSlotArraySize; ++slot)
         {
@@ -673,6 +684,8 @@ class Material
 
     // The variance companion of the normal slot's texture; black (sigma 0) when it has none.
     uint32_t m_NormalVarianceIndex = 0;
+    // The albedo slot's texture keeps its alpha coverage in each mip.
+    bool m_AlbedoCoverageKept = false;
     bool m_HasBindlessDefaults = false;
 
     // Per-texture UV affine transform rows:

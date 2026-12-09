@@ -41,7 +41,7 @@ UpsampleView FlatView()
 {
     UpsampleView view;
     view.Depth.assign(kRenderSize * kRenderSize, kFlatDepth);
-    for (float* m : {view.Params.ge_invProj, view.Params.ge_invView})
+    for (float* m : {view.Params.ge_invProj, view.Params.ge_invViewRel})
         for (int i = 0; i < 4; ++i)
             m[i * 5] = 1.0f;
     return view;
@@ -77,7 +77,7 @@ UpsampleView CreaseView()
     view.Params.ge_invProj[11] = 1.0f / kNearPlane;
     view.Params.ge_invProj[14] = 1.0f;
     for (int i = 0; i < 4; ++i)
-        view.Params.ge_invView[i * 5] = 1.0f;
+        view.Params.ge_invViewRel[i * 5] = 1.0f;
     return view;
 }
 

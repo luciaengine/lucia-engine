@@ -29,6 +29,7 @@ add_executable(TypesTests
     ParseIntegerTests.cpp
     ParseStrictDecimalTests.cpp
     PathUtilsTests.cpp
+    Sha256Tests.cpp
     StringUtilsTests.cpp
     DisjointSetsTests.cpp
     Utf8Tests.cpp

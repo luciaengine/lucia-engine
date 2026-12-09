@@ -2363,6 +2363,9 @@ endif()
                 Tests/MeshReloadBoundsRefreshTests.cpp
                 Tests/RenderOriginTests.cpp
                 Tests/RenderOriginDecodeComputeTests.cpp
+                Tests/RelativeEyeReaderContractTests.cpp
+                Tests/TemporalHistoryFrameContractTests.cpp
+                Tests/FullWorldViewFieldContractTests.cpp
                 Tests/LodCrossfadeShaderContractTests.cpp
                 Tests/ForestSplatDiskShaderTests.cpp)
             # Engine/Source: the private headers the world-draw tests reach (ECS/SceneViewHiddenInHierarchySystem.h,
@@ -3680,6 +3683,7 @@ endif()
 
 	    add_executable(FbxAxisConversionTests
 	        Tests/FbxAxisConversionTests.cpp
+	        Tests/FbxEmbeddedClipTests.cpp
 	        Tests/FbxEmissionTests.cpp
 	        Tests/FbxMeshInstanceTests.cpp
 	        )
@@ -3711,6 +3715,11 @@ endif()
 	    target_include_directories(GltfImportTests PRIVATE
 	        ${CMAKE_SOURCE_DIR}/Engine/Source/Assets
 	        ${CGLTF_INCLUDE_DIRS})
+	    # The EXT_meshopt_compression tests encode their streams with meshoptimizer.
+	    if(TARGET meshoptimizer::meshoptimizer)
+	        target_link_libraries(GltfImportTests PRIVATE meshoptimizer::meshoptimizer)
+	        target_compile_definitions(GltfImportTests PRIVATE GE_HAVE_MESHOPTIMIZER)
+	    endif()
 	    set_target_properties(GltfImportTests PROPERTIES
 	        CXX_STANDARD 20
 	        CXX_STANDARD_REQUIRED ON

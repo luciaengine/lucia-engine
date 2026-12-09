@@ -26,6 +26,8 @@ export function proxyTool<S extends ZodRawShape>(def: {
   ipcMethod?: string;
   /** Client-side defaults or argument reshaping, when the method needs them. */
   params?: (args: z.infer<z.ZodObject<S>>) => Record<string, unknown>;
+  /** The answer's time limit, for a method that waits on the network; the configured limit otherwise. */
+  timeoutMs?: number;
 }): ToolDef {
   const method = def.ipcMethod ?? def.name;
   return defineTool({
@@ -35,7 +37,7 @@ export function proxyTool<S extends ZodRawShape>(def: {
     schema: def.schema,
     ipcMethod: method,
     run: async (args) => ({
-      data: await editorCall(method, def.params ? def.params(args) : definedOnly(args as Record<string, unknown>)),
+      data: await editorCall(method, def.params ? def.params(args) : definedOnly(args as Record<string, unknown>), def.timeoutMs),
     }),
   });
 }

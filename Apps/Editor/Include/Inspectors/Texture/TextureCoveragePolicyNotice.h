@@ -47,7 +47,7 @@ struct TextureCoveragePolicyState
     bool Enabled = false;
     bool Satisfied = true;
     float Cutoff = 0.5f;
-    std::string Notice;  // empty unless the policy is on and cannot be honoured
+    std::string Notice;  // empty unless the policy is on, or is the Mask default, and cannot be honoured
 };
 
 // Reads the policy out of the stored metadata and names what is wrong when it cannot be

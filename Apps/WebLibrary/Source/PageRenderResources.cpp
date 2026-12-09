@@ -9,7 +9,9 @@
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/ModelMaterialBridge.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/TextureService.h"
 #include "Mathematics/Vector3.h"
+#include "Rendering/Core/Device.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Types/StringId.h"
 
@@ -17,6 +19,7 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <optional>
 
 namespace GameEngine::WebLibrary
 {
@@ -31,6 +34,13 @@ constexpr StringId kMetallicName = HashStringId("metallic");
 constexpr StringId kRoughnessName = HashStringId("roughness");
 constexpr StringId kEmissiveName = HashStringId("emissive");
 constexpr StringId kEmissionLuminanceName = HashStringId("emissionLuminance");
+/// The material texture name of each PageTextureSlot.
+constexpr std::array<StringId, kPageTextureSlotCount> kSlotNames = {
+    HashStringId("albedoMap"), HashStringId("normalMap"), HashStringId("metallicRoughnessMap"),
+    HashStringId("emissiveMap"), HashStringId("aoMap")};
+constexpr std::array<float, 8> kIdentityTransform = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+constexpr uint32_t kWrapCount = 3;
+constexpr uint32_t kFilterCount = 3;
 
 GUID PageResourceGuid(uint32_t handle)
 {
@@ -69,6 +79,9 @@ Mesh BuildMesh(const PageMeshData& data)
     }
     if (data.Colors)
         mesh.Color0.assign(data.Colors, data.Colors + static_cast<size_t>(data.VertexCount) * 4u);
+    // A normal map reads the tangent frame, so a textured mesh without tangents gets generated ones.
+    if (data.TexCoords && !data.Tangents)
+        GenerateMeshTangents(mesh);
 
     std::fill_n(mesh.MinBounds, 3, std::numeric_limits<float>::max());
     std::fill_n(mesh.MaxBounds, 3, std::numeric_limits<float>::lowest());
@@ -129,7 +142,12 @@ MaterialDocument BuildMaterialDocument(const GUID& guid, const PageMaterialParam
     material.AlphaMode = static_cast<AlphaMode>(params.AlphaMode);
     material.AlphaCutoff = params.AlphaCutoff;
     material.IgnoresVertexColor = params.VertexColors == 0;
-    return Engine::Renderer::ModelMaterialBridge::Convert(guid, 0, material).document;
+    MaterialDocument doc = Engine::Renderer::ModelMaterialBridge::Convert(guid, 0, material).document;
+    // The page binds the base color texture after registration. A declared base color slot stops
+    // registration from making a Mask material Opaque; CreateMaterial resets the slot at once.
+    if (static_cast<MaterialAlphaMode>(params.AlphaMode) == MaterialAlphaMode::Mask)
+        doc.textures["albedoMap"] = GUID{}.ToString();
+    return doc;
 }
 
 /// The fields that choose a page material's shader, packed: two materials with the same key share one.
@@ -155,11 +173,28 @@ void ApplyMaterialValues(Engine::Renderer::Material& material, const PageMateria
     material.SetFloat(kEmissionLuminanceName, Components::kReferenceWhiteNits * peak);
 }
 
-bool HasRenderer(const Engine::Renderer::RenderServices* renderServices, std::string_view call)
+/// The sampler preset for a wrap and filter pair the reject check accepted.
+Rendering::SamplerPreset SamplerPresetFor(const PageTextureSampling& sampling)
 {
-    if (!renderServices)
-        SetLastError("{} needs the renderer that ge_create brings up.", call);
-    return renderServices != nullptr;
+    using Rendering::SamplerPreset;
+    // Rows: filter (nearest, linear, linear between mips). Columns: wrap (repeat, clamp, mirrored repeat).
+    constexpr SamplerPreset kPresets[kFilterCount][kWrapCount] = {
+        {SamplerPreset::PointRepeat, SamplerPreset::PointClamp, SamplerPreset::PointMirroredRepeat},
+        {SamplerPreset::BilinearRepeat, SamplerPreset::BilinearClamp, SamplerPreset::BilinearMirroredRepeat},
+        {SamplerPreset::LinearRepeat, SamplerPreset::LinearClampAnisotropic, SamplerPreset::LinearMirroredRepeat},
+    };
+    return kPresets[sampling.Filter][sampling.Wrap];
+}
+
+std::string RejectSampling(const PageTextureSampling& sampling)
+{
+    if (sampling.Wrap >= kWrapCount)
+        return std::format("wrap {} is not 0 (repeat), 1 (clamp) or 2 (mirrored repeat)", sampling.Wrap);
+    if (sampling.Filter >= kFilterCount)
+        return std::format("filter {} is not 0 (nearest), 1 (linear) or 2 (linear between mips)", sampling.Filter);
+    if (!AllFinite(sampling.Transform, 8))
+        return "a UV transform value is not finite";
+    return {};
 }
 
 std::string RejectMaterialParams(const PageMaterialParams& params)
@@ -184,7 +219,7 @@ uint32_t PageRenderResources::CreateMesh(Engine::Renderer::RenderServices* rende
         SetLastError("{}: {}.", call, reason);
         return 0;
     }
-    if (!HasRenderer(renderServices, call))
+    if (!RequireRenderer(renderServices, call))
         return 0;
     const uint32_t handle = m_NextHandle++;
     const GUID guid = PageResourceGuid(handle);
@@ -203,7 +238,7 @@ bool PageRenderResources::DestroyMesh(Engine::Renderer::RenderServices* renderSe
                                       std::string_view call)
 {
     const GUID guid = MeshGuid(handle, call);
-    if (guid.IsNull() || !HasRenderer(renderServices, call))
+    if (guid.IsNull() || !RequireRenderer(renderServices, call))
         return false;
     renderServices->GetMeshGPURegistry().UnregisterSubmesh(Rendering::MeshGPUKey{guid, 0});
     m_Meshes.Erase(handle);
@@ -226,7 +261,7 @@ uint32_t PageRenderResources::CreateMaterial(Engine::Renderer::RenderServices* r
         SetLastError("{}: {}.", call, reason);
         return 0;
     }
-    if (!HasRenderer(renderServices, call))
+    if (!RequireRenderer(renderServices, call))
         return 0;
     const uint32_t handle = m_NextHandle++;
     std::vector<GUID>* spares = m_FreeMaterials.Find(ShaderKey(params));
@@ -242,11 +277,15 @@ uint32_t PageRenderResources::CreateMaterial(Engine::Renderer::RenderServices* r
         }
     }
     const GUID guid = PageResourceGuid(handle);
-    if (!renderServices->RegisterAndPrewarmMaterial(guid, BuildMaterialDocument(guid, params)))
+    Engine::Renderer::Material* material =
+        renderServices->RegisterAndPrewarmMaterial(guid, BuildMaterialDocument(guid, params));
+    if (!material)
     {
         SetLastError("{}: the renderer could not register the material; the browser console has its log.", call);
         return 0;
     }
+    // The declared base color slot of a Mask material waits for a texture that has no asset.
+    renderServices->Textures().RestoreMaterialTextureBinding(material, guid, kSlotNames[0]);
     m_Materials.InsertOrAssign(handle, MaterialEntry{guid, params});
     return handle;
 }
@@ -272,7 +311,7 @@ bool PageRenderResources::UpdateMaterial(Engine::Renderer::RenderServices* rende
                      call);
         return false;
     }
-    if (!HasRenderer(renderServices, call))
+    if (!RequireRenderer(renderServices, call))
         return false;
     Engine::Renderer::Material* material = renderServices->Materials().Registry().Find(entry->Guid);
     if (!material)
@@ -288,14 +327,16 @@ bool PageRenderResources::UpdateMaterial(Engine::Renderer::RenderServices* rende
 bool PageRenderResources::DestroyMaterial(Engine::Renderer::RenderServices* renderServices, uint32_t handle,
                                           std::string_view call)
 {
-    const MaterialEntry* entry = m_Materials.Find(handle);
+    MaterialEntry* entry = m_Materials.Find(handle);
     if (!entry)
     {
         SetLastError("{}: {} is not a live material handle.", call, handle);
         return false;
     }
-    if (!HasRenderer(renderServices, call))
+    if (!RequireRenderer(renderServices, call))
         return false;
+    for (uint32_t slot = 0; slot < kPageTextureSlotCount; ++slot)
+        ClearSlot(*renderServices, *entry, slot);
     m_FreeMaterials.GetOrInsert(ShaderKey(entry->Params)).push_back(entry->Guid);
     m_Materials.Erase(handle);
     return true;
@@ -307,6 +348,90 @@ GUID PageRenderResources::MaterialGuid(uint32_t handle, std::string_view call) c
         return entry->Guid;
     SetLastError("{}: {} is not a live material handle.", call, handle);
     return GUID::Null();
+}
+
+bool PageRenderResources::SetMaterialTexture(Engine::Renderer::RenderServices* renderServices, uint32_t material,
+                                             uint32_t slot, uint32_t texture, Rendering::TextureHandle gpuTexture,
+                                             const PageTextureSampling& sampling, std::string_view call)
+{
+    MaterialEntry* entry = m_Materials.Find(material);
+    if (!entry)
+    {
+        SetLastError("{}: {} is not a live material handle.", call, material);
+        return false;
+    }
+    const bool unlit = static_cast<PageShading>(entry->Params.Shading) == PageShading::Unlit;
+    if (slot >= kPageTextureSlotCount || (unlit && slot != static_cast<uint32_t>(PageTextureSlot::BaseColor)))
+    {
+        SetLastError("{}: slot {} is not a slot of {} material {} (base color 0{}).", call, slot,
+                     unlit ? "unlit" : "standard", material,
+                     unlit ? "" : ", normal 1, metallic-roughness 2, emissive 3, occlusion 4");
+        return false;
+    }
+    if (const std::string reason = RejectSampling(sampling); !reason.empty())
+    {
+        SetLastError("{}: {}.", call, reason);
+        return false;
+    }
+    if (!RequireRenderer(renderServices, call))
+        return false;
+    Engine::Renderer::Material* engineMaterial = renderServices->Materials().Registry().Find(entry->Guid);
+    if (!engineMaterial)
+    {
+        SetLastError("{}: the renderer no longer holds material {}.", call, material);
+        return false;
+    }
+    if (texture == 0)
+    {
+        ClearSlot(*renderServices, *entry, slot);
+        return true;
+    }
+    std::array<float, 8> transform{};
+    std::copy_n(sampling.Transform, 8, transform.begin());
+    engineMaterial->SetTextureTransform(kSlotNames[slot], transform);
+    engineMaterial->SetSlotSamplerOverride(kSlotNames[slot], SamplerPresetFor(sampling));
+    renderServices->Textures().BindMaterialTexture(engineMaterial, kSlotNames[slot], gpuTexture);
+    entry->Textures[slot] = texture;
+    return true;
+}
+
+void PageRenderResources::RebindTexture(Engine::Renderer::RenderServices& renderServices, uint32_t texture,
+                                        Rendering::TextureHandle gpuTexture)
+{
+    for (auto& [handle, entry] : m_Materials)
+    {
+        Engine::Renderer::Material* engineMaterial = renderServices.Materials().Registry().Find(entry.Guid);
+        for (uint32_t slot = 0; slot < kPageTextureSlotCount; ++slot)
+        {
+            if (engineMaterial && entry.Textures[slot] == texture)
+                renderServices.Textures().BindMaterialTexture(engineMaterial, kSlotNames[slot], gpuTexture);
+        }
+    }
+}
+
+void PageRenderResources::UnbindTexture(Engine::Renderer::RenderServices& renderServices, uint32_t texture)
+{
+    for (auto& [handle, entry] : m_Materials)
+    {
+        for (uint32_t slot = 0; slot < kPageTextureSlotCount; ++slot)
+        {
+            if (entry.Textures[slot] == texture)
+                ClearSlot(renderServices, entry, slot);
+        }
+    }
+}
+
+void PageRenderResources::ClearSlot(Engine::Renderer::RenderServices& renderServices, MaterialEntry& entry, uint32_t slot)
+{
+    if (entry.Textures[slot] == 0)
+        return;
+    entry.Textures[slot] = 0;
+    Engine::Renderer::Material* engineMaterial = renderServices.Materials().Registry().Find(entry.Guid);
+    if (!engineMaterial)
+        return;
+    renderServices.Textures().RestoreMaterialTextureBinding(engineMaterial, entry.Guid, kSlotNames[slot]);
+    engineMaterial->SetTextureTransform(kSlotNames[slot], kIdentityTransform);
+    engineMaterial->SetSlotSamplerOverride(kSlotNames[slot], std::nullopt);
 }
 
 void PageRenderResources::Clear()

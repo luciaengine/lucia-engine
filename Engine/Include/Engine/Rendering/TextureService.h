@@ -26,6 +26,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -149,7 +150,8 @@ class TextureService
     TextureHandle ResolveDefaultTexture(std::string_view bindingName) const;
 
     // Classic mode: the set-1 bind group `material` samples its textures
-    // through, built on first use and rebuilt after any slot rebind. Returns an
+    // through, built on first use and rebuilt after any slot rebind or sampler
+    // preset change. Each slot gets the sampler of its own preset. Returns an
     // invalid handle in Bindless mode — callers there bind BindlessTextureSet().
     DescriptorSetHandle MaterialTextureSet(const Material& material);
     // Classic mode: the all-defaults set, for draws with no material in hand.
@@ -372,9 +374,11 @@ class TextureService
     // already GPU-resident, else async load with deferred bind (synchronous
     // upload when no Engine/AssetManager is available). Records the
     // material<->texture edge for hot-reload rebinds. Supersedes an earlier
-    // bind of the same slot still waiting on its load.
+    // bind of the same slot still waiting on its load. `maskCutoff` is the
+    // material's MaterialDocument::MaskCutoff, which turns on alpha coverage for
+    // an opacity slot's texture.
     void BindMaterialTextureRef(Material* mat, const GUID& matGuid, StringId slotName,
-                                const GUID& texGuid);
+                                const GUID& texGuid, std::optional<float> maskCutoff);
 
     // Drop the tracked edge for one material slot (the slot was cleared).
     void UntrackMaterialTextureRef(const GUID& matGuid, StringId slotName);
@@ -445,6 +449,11 @@ class TextureService
     // definition). Returns true when it wrote a new tag.
     bool EnsureTextureCookUsageTagged(const GUID& texGuid, TextureCookUsage usage, const GUID& materialGuid,
                                       StringId slotName);
+    // Record the coverage default on a texture that a Mask material with `maskCutoff` reads through
+    // an opacity slot, or lower its cutoff (MaskedTextureCoverageCutoff). Returns true when it wrote
+    // a new value.
+    bool EnsureMaskedTextureCoverageTagged(const GUID& texGuid, StringId slotName, std::optional<float> maskCutoff,
+                                           const GUID& materialGuid);
 
     // Creates (or re-creates, after a device-lost rebuild) every device-scoped
     // resource: the active indexing mode's material plumbing plus the sampler
@@ -642,7 +651,7 @@ class TextureService
         UploadJob,
     };
     void BindMaterialTextureSlot(Material* mat, const GUID& matGuid, StringId slotName, const GUID& texGuid,
-                                 TextureLoadRoute route);
+                                 std::optional<float> maskCutoff, TextureLoadRoute route);
     // Queues the (material, slot, texture) bind and runs the CPU half of the upload on a job on a
     // texture instance of its own; FlushPendingUploads submits it. A cook source is handed to
     // ScheduleMaterialTextureLoad instead. A texture the AssetManager

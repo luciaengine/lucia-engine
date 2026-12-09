@@ -11,7 +11,7 @@ An impostor is a flat card that shows a picture of an object, baked from the obj
 
 Select the model asset, open the **LOD** tab of the inspector, and turn on **Far impostor**. The setting is saved with the asset (`assets.model.impostor`), and every entity that draws a part of the model gets the impostor.
 
-Use it for trees, large plants, and props that the camera sees from far away. Do not use it for a small model with few triangles, such as a grass blade or a fern: its card costs three atlas samples for each pixel and is not faster than the mesh.
+Use it for trees, large plants, and props that the camera sees from far away. Do not use it for a small model with few triangles, such as a grass blade or a fern: its card blends three atlas views for each pixel and is not faster than the mesh.
 
 All parts of the model switch together. A model with a bark part and a leaf part draws one card in place of both. Each part uses the box of the whole model for culling, so all parts make the same decision in the same frame.
 
@@ -27,7 +27,7 @@ Trees with equal options share one tree variant, and a variant has one atlas. A 
 
 ## The atlas
 
-The engine bakes the atlas on the GPU, a few views in each frame. A model bakes when it is first drawn, and a tree variant bakes when its first tree is drawn. The 1024 × 1024 atlas holds 64 views over the upper hemisphere and a view from directly above. Most views occupy 128 × 128 pixels. The overhead view and three adjacent views share three tiles and occupy 96 × 128 pixels each. Every view fits the object's sphere. The outer views look from the horizon. Each view stores the base color, the opacity, the normal, and the depth. A card blends the 3 views nearest to its viewing direction. It uses the depth to line the views up on the object's surface, and it leaves out a view that sees a surface in front of that point.
+The engine bakes the atlas on the GPU, a few views in each frame. A model bakes when it is first drawn, and a tree variant bakes when its first tree is drawn. The 1024 × 1024 atlas holds 64 views over the upper hemisphere and a view from directly above. Most views occupy 128 × 128 pixels. The overhead view and three adjacent views share three tiles and occupy 96 × 128 pixels each. Every view fits the object's sphere. The outer views look from the horizon. Each view stores the base color, the opacity, the normal, and the depth. The card writes the depth of the baked surface, so it intersects the ground and other objects at the correct point. A card blends the 3 views nearest to its viewing direction. It uses the depth to line the views up on the object's surface, and it leaves out a view that sees a surface in front of that point.
 
 - The bake draws each part with its assigned material, including alpha-masked leaves. A model keeps drawing its meshes while a part or its textures are loading, or if instances assign different materials to the same part. Blended, transmissive, skinned, and morphing models keep drawing their meshes.
 - Tree variants bake without wind, so the card shows the rest pose.
@@ -39,8 +39,7 @@ The engine bakes the atlas on the GPU, a few views in each frame. A model bakes 
 
 - The card turns to face the camera. In a directional shadow cascade it faces the light, so a far object casts the shadow of the light's view of the object.
 - In shadows, the switch has no margin. Close to the switch point an object can cast the shadow of its mesh while it draws its card, or the reverse.
-- An object switches between mesh and card without a fade.
-- The card writes a flat depth, not the depth of the baked object.
+- In shadow cascades, an object switches between mesh and card without a fade. In a camera view with a LOD crossfade duration, the mesh and the card dither into each other over that duration.
 - The card uses a fixed roughness of 0.9, so far objects have no highlight.
 - The card turns its normals with the object's rotation around the vertical axis only. A tilted object gets slightly wrong lighting on its card.
 - Virtual shadow maps always draw the meshes.

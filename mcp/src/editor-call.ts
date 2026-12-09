@@ -38,9 +38,9 @@ export function lastEditorEndpoint(): string | null {
  * distinction: "no editor" is a setup problem the caller can fix, while a
  * timeout means the editor is alive but not answering.
  */
-export async function editorCall(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+export async function editorCall(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<unknown> {
   try {
-    return await ipc().request(method, params);
+    return await ipc().request(method, params, timeoutMs);
   } catch (err: any) {
     if (err instanceof AssistantBindRefused) throw new ToolError(err.message);
     const msg = err?.message ?? String(err);
