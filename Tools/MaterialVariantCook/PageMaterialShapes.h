@@ -5,7 +5,9 @@
 // runtime compiles no shader, so the cook makes one target for each shape. The variant key of a
 // shape comes from its surface, its lobes, its alpha mode and its blend composite, not from its
 // values or textures. The opaque and mask standard shapes are the imported mesh targets
-// (kImportedMeshMaterialTargets), and the opaque unlit shape is the unlit placeholder target.
+// (kImportedMeshMaterialTargets). The opaque unlit shape composes as the unlit placeholder target,
+// but cooks here too, because a page's unlit lines and points carry vertex colours: every page shape
+// cooks the vertex-colour rows, and the placeholder cooks none.
 
 #include "MeshVariantTable.h"
 
@@ -25,8 +27,8 @@ enum class PageSurface : uint8_t
     Unlit,
 };
 
-// The variants a material on a static page mesh is asked for: the base variant, the colour pass
-// with and without IBL, and depth, with and without tangents.
+// The variants a material on a page mesh is asked for: the base variant, the colour pass
+// with and without IBL, and depth, each with and without tangents and skinning.
 inline const VariantRequest kPageMeshVariants[] = {
     {"base", MaterialKeyword::None, VertexAttributeFlags::StandardMesh},
     {"forward-color", kForwardColor, VertexAttributeFlags::StandardMesh},
@@ -35,6 +37,12 @@ inline const VariantRequest kPageMeshVariants[] = {
     {"forward-color-ibl+tangent", kForwardColorIbl, VertexAttributeFlags::StandardMeshWithTangent},
     {"depth", kDepth, VertexAttributeFlags::StandardMesh},
     {"depth+tangent", kDepth, VertexAttributeFlags::StandardMeshWithTangent},
+    {"forward-color+skin", kForwardColor, VertexAttributeFlags::SkinnedMesh},
+    {"forward-color+skin+tangent", kForwardColor, VertexAttributeFlags::SkinnedMeshWithTangent},
+    {"forward-color-ibl+skin", kForwardColorIbl, VertexAttributeFlags::SkinnedMesh},
+    {"forward-color-ibl+skin+tangent", kForwardColorIbl, VertexAttributeFlags::SkinnedMeshWithTangent},
+    {"depth+skin", kDepth, VertexAttributeFlags::SkinnedMesh},
+    {"depth+skin+tangent", kDepth, VertexAttributeFlags::SkinnedMeshWithTangent},
 };
 
 // A transmissive material also casts its tinted shadow: the transmittance cascade draws it with
@@ -50,6 +58,14 @@ inline const VariantRequest kPageTransmissiveMeshVariants[] = {
     {"depth+tangent", kDepth, VertexAttributeFlags::StandardMeshWithTangent},
     {"depth-tint", kDepthTint, VertexAttributeFlags::StandardMesh},
     {"depth-tint+tangent", kDepthTint, VertexAttributeFlags::StandardMeshWithTangent},
+    {"forward-color+skin", kForwardColor, VertexAttributeFlags::SkinnedMesh},
+    {"forward-color+skin+tangent", kForwardColor, VertexAttributeFlags::SkinnedMeshWithTangent},
+    {"forward-color-ibl+skin", kForwardColorIbl, VertexAttributeFlags::SkinnedMesh},
+    {"forward-color-ibl+skin+tangent", kForwardColorIbl, VertexAttributeFlags::SkinnedMeshWithTangent},
+    {"depth+skin", kDepth, VertexAttributeFlags::SkinnedMesh},
+    {"depth+skin+tangent", kDepth, VertexAttributeFlags::SkinnedMeshWithTangent},
+    {"depth-tint+skin", kDepthTint, VertexAttributeFlags::SkinnedMesh},
+    {"depth-tint+skin+tangent", kDepthTint, VertexAttributeFlags::SkinnedMeshWithTangent},
 };
 
 struct PageMaterialShape
@@ -80,6 +96,8 @@ inline const PageBlendComposite kPageBlendComposites[] = {
 // A transmissive material that blends draws opaque (DeriveRenderedAlphaMode), so it has no blend shape.
 inline const PageMaterialShape kPageMaterialShapes[] = {
     {"page-pbr-blend", PageSurface::StandardPbr, Engine::Renderer::PhysicalLobes::None, MaterialAlphaMode::Blend,
+     kPageMeshVariants},
+    {"page-unlit", PageSurface::Unlit, Engine::Renderer::PhysicalLobes::None, MaterialAlphaMode::Opaque,
      kPageMeshVariants},
     {"page-unlit-mask", PageSurface::Unlit, Engine::Renderer::PhysicalLobes::None, MaterialAlphaMode::Mask,
      kPageMeshVariants},

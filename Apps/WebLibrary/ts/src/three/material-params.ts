@@ -35,7 +35,7 @@ const kNoBlending = 0;
 const kNormalBlending = 1;
 const kCustomBlending = 5;
 
-const kUnlitTypes = new Set(['MeshBasicMaterial']);
+const kUnlitTypes = new Set(['MeshBasicMaterial', 'LineBasicMaterial', 'LineDashedMaterial', 'PointsMaterial', 'SpriteMaterial']);
 const kMetalRoughnessTypes = new Set(['MeshStandardMaterial', 'MeshPhysicalMaterial']);
 const kPhysicalType = 'MeshPhysicalMaterial';
 /** Physical maps the engine has no slot for. */

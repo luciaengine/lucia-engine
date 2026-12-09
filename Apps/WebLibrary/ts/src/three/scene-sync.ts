@@ -1,5 +1,7 @@
 // One three.js scene and camera written to the engine's world: an engine entity per draw of each
-// visible mesh (draw-lists.ts) and per light, the camera, the ambient light and the background.
+// visible mesh, line, points object and sprite (draw-lists.ts) and per light, the camera, the
+// ambient light and the background. A skinned or morphed mesh's draws follow its pose and weights
+// (deformation.ts). Points larger than one pixel draw as quads that face the camera (point-quads.ts).
 // Each sync writes only what changed since the last one, and destroys the entities of objects
 // that left the scene or were hidden. Mesh transforms go to the engine in one call per sync.
 
@@ -10,12 +12,22 @@ import type { EntityImpl } from '../entity.js';
 import type { FieldInfo } from '../reflection.js';
 import type { SceneImpl } from '../scene.js';
 import { engineBasisLookingAlong, engineCameraTransformOf, engineTransformOf, kReferenceWhiteNits } from './convert.js';
-import { BatchedDraws, InstancedDraws, MeshDraws, type DrawBinding, type DrawList } from './draw-lists.js';
-import { GeometryCache, GeometryFaces, GeometryLayout } from './geometry-cache.js';
+import { Deformation } from './deformation.js';
+import { BatchedDraws, InstancedDraws, MeshDraws, SpriteDraws, WorldSpaceDraws, type DrawBinding,
+    type DrawList } from './draw-lists.js';
+import { GeometryCache, GeometryFaces, GeometryLayout, GeometryPrimitive, type GeometryPart } from './geometry-cache.js';
 import { MaterialCache } from './material-cache.js';
-import { kThreeBackSide, type ThreeBatchedMesh, type ThreeBufferGeometry, type ThreeCamera, type ThreeColor,
-    type ThreeInstancedMesh, type ThreeLight, type ThreeMaterial, type ThreeObject3D, type ThreeScene } from './three-types.js';
+import { drawsOnePixelPoints, PointQuads, type PointView } from './point-quads.js';
+import { kThreeBackSide, type ThreeBatchedMesh, type ThreeCamera, type ThreeColor, type ThreeInstancedMesh,
+    type ThreeLight, type ThreeMaterial, type ThreeObject3D, type ThreeScene, type ThreeSkeleton,
+    type ThreeSprite } from './three-types.js';
 import { TransformBatch } from './transform-batch.js';
+
+/** How a Line, LineSegments or LineLoop joins its vertices. */
+function linePrimitiveOf(object: ThreeObject3D): GeometryPrimitive {
+    if (object.isLineSegments) return GeometryPrimitive.LineSegments;
+    return object.isLineLoop ? GeometryPrimitive.LineLoop : GeometryPrimitive.LineStrip;
+}
 
 /** The engine's ambient floor (Components/Rendering/AmbientLight.h); not one of the package's typed components. */
 const AmbientLight = { name: 'AmbientLight' } as ComponentType<Record<string, unknown>>;
@@ -33,6 +45,10 @@ export interface ViewSettings {
     shadows: boolean;
     /** three.js `setClearColor`: the background when the scene has none. */
     clearColor: ThreeColor;
+    /** The canvas height in CSS pixels, which sizes points. */
+    height: number;
+    /** Drawing-buffer pixels per CSS pixel. */
+    pixelRatio: number;
 }
 
 interface PartBinding {
@@ -56,6 +72,10 @@ interface ObjectEntry {
     receiveShadow: boolean | null;
     /** A light's last written values, as a key. */
     lightKey: string;
+    /** The pose and morph weights of a skinned or morphed mesh; null for any other object. */
+    deformation: Deformation | null;
+    /** The quads of Points larger than one pixel; null for any other object. */
+    points: PointQuads | null;
 }
 
 function sameMatrix(a: Float64Array, b: ArrayLike<number>): boolean {
@@ -99,9 +119,12 @@ export class SceneSync {
     private m_CameraMatrix = new Float64Array(16).fill(Number.NaN);
     private m_CameraKey = '';
     private m_View: ViewSettings | null = null;
+    private m_Camera: ThreeCamera | null = null;
     private readonly m_Transforms = new TransformBatch();
     private readonly m_DrawMatrix = new Float64Array(16);
     private readonly m_DrawColor = [1, 1, 1];
+    /** The render at which each skeleton last computed its bone matrices (Deformation). */
+    private readonly m_SkeletonStamps = new WeakMap<ThreeSkeleton, number>();
 
     constructor(scene: SceneImpl) {
         this.m_Scene = scene;
@@ -112,6 +135,7 @@ export class SceneSync {
     /** Writes `scene` as seen through `camera`. */
     sync(scene: ThreeScene, camera: ThreeCamera, view: ViewSettings): void {
         this.m_View = view;
+        this.m_Camera = camera;
         scene.updateMatrixWorld();
         if (camera.parent === null) camera.updateMatrixWorld();
         const stamp = ++this.m_Stamp;
@@ -121,6 +145,8 @@ export class SceneSync {
         for (const [object, entry] of this.m_Objects) {
             if (entry.stamp === stamp) continue;
             for (const part of entry.parts) part.entity.destroy();
+            entry.deformation?.release();
+            entry.points?.release();
             this.m_Objects.delete(object);
         }
         this.m_Materials.releaseRetired();
@@ -131,7 +157,11 @@ export class SceneSync {
 
     /** Destroys every entity the bridge made. The engine stays. */
     clear(): void {
-        for (const entry of this.m_Objects.values()) for (const part of entry.parts) part.entity.destroy();
+        for (const entry of this.m_Objects.values()) {
+            for (const part of entry.parts) part.entity.destroy();
+            entry.deformation?.release();
+            entry.points?.release();
+        }
         this.m_Objects.clear();
         this.m_Ambient?.destroy();
         this.m_Ambient = null;
@@ -147,7 +177,7 @@ export class SceneSync {
 
     private visit(object: ThreeObject3D, stamp: number, ambient: { sky: number[]; ground: number[] }): void {
         if (!object.visible) return;
-        if (object.isMesh) this.syncMesh(object, stamp);
+        if (object.isMesh || object.isLine || object.isPoints || object.isSprite) this.syncMesh(object, stamp);
         else if (object.isAmbientLight || object.isHemisphereLight) this.addAmbient(object as ThreeLight, ambient);
         else if (object.isDirectionalLight || object.isPointLight || object.isSpotLight) this.syncLight(object as ThreeLight, stamp);
         for (const child of object.children) this.visit(child, stamp, ambient);
@@ -158,7 +188,7 @@ export class SceneSync {
         if (!entry) {
             entry = {
                 stamp, matrix: new Float64Array(16).fill(Number.NaN), drawKey: null, parts: [], castShadow: null,
-                receiveShadow: null, lightKey: '',
+                receiveShadow: null, lightKey: '', deformation: null, points: null,
             };
             this.m_Objects.set(object, entry);
         }
@@ -166,37 +196,76 @@ export class SceneSync {
         return entry;
     }
 
-    /** The engine mesh and material of each visible part, the back faces' mesh for a BackSide material. */
-    private bindingsOf(geometry: ThreeBufferGeometry, layout: GeometryLayout, materials: ThreeMaterial[]): DrawBinding[] {
-        const front = this.m_Geometries.parts(geometry, layout, GeometryFaces.Front);
+    /**
+     * The engine mesh and material of each visible part. A BackSide material draws the mesh from
+     * `back`, the parts' back faces in the same order; null when the parts have no back faces.
+     */
+    private bindingsOf(parts: GeometryPart[], materials: ThreeMaterial[], back: (() => GeometryPart[]) | null): DrawBinding[] {
         const bindings: DrawBinding[] = [];
-        front.forEach((part, index) => {
+        parts.forEach((part, index) => {
             const material: ThreeMaterial | undefined = materials[part.materialIndex];
             if (!material || !material.visible) return;
-            const mesh = material.side === kThreeBackSide
-                ? this.m_Geometries.parts(geometry, layout, GeometryFaces.Back)[index].mesh : part.mesh;
+            const mesh = back && material.side === kThreeBackSide ? back()[index].mesh : part.mesh;
             bindings.push({ mesh, material: this.m_Materials.handle(material) });
         });
         return bindings;
     }
 
-    /** The draws of a Mesh, an InstancedMesh or a BatchedMesh. */
-    private drawsOf(object: ThreeObject3D): DrawList {
+    /** The draws of a Mesh, an InstancedMesh, a BatchedMesh, a Line, Points or a Sprite. */
+    private drawsOf(object: ThreeObject3D, entry: ObjectEntry): DrawList {
         const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
         if (object.isBatchedMesh) {
             const material = materials[0];
             if (!material || !material.visible) return new MeshDraws([]);
             return new BatchedDraws(object as ThreeBatchedMesh, material, this.m_Materials.handle(material), this.m_Geometries);
         }
+        const geometry = object.geometry;
+        if (!geometry) return new MeshDraws([]);
         const layout = Array.isArray(object.material) ? GeometryLayout.Groups : GeometryLayout.Whole;
-        const bindings = object.geometry ? this.bindingsOf(object.geometry, layout, materials) : [];
+        if (object.isPoints) return this.pointDrawsOf(object, entry, layout, materials);
+        const primitive = object.isLine ? linePrimitiveOf(object) : GeometryPrimitive.Triangles;
+        const parts = this.m_Geometries.parts(geometry, layout, primitive, GeometryFaces.Front);
+        const back = primitive === GeometryPrimitive.Triangles
+            ? () => this.m_Geometries.parts(geometry, layout, primitive, GeometryFaces.Back) : null;
+        const bindings = this.bindingsOf(parts, materials, back);
+        if (object.isSprite) return new SpriteDraws(object as ThreeSprite, bindings, this.m_Camera!);
         return object.isInstancedMesh ? new InstancedDraws(object as ThreeInstancedMesh, bindings) : new MeshDraws(bindings);
+    }
+
+    /** Points of one pixel draw as the engine's point list; larger points as quads in world space. */
+    private pointDrawsOf(object: ThreeObject3D, entry: ObjectEntry, layout: GeometryLayout, materials: ThreeMaterial[]): DrawList {
+        const view = this.pointView();
+        if (materials.every((material) => drawsOnePixelPoints(material, view))) {
+            entry.points?.release();
+            entry.points = null;
+            const parts = this.m_Geometries.parts(object.geometry!, layout, GeometryPrimitive.Points, GeometryFaces.Front);
+            return new MeshDraws(this.bindingsOf(parts, materials, null));
+        }
+        entry.points ??= new PointQuads(this.m_Scene.bridge);
+        return new WorldSpaceDraws(this.bindingsOf(entry.points.parts(object, layout, materials, view), materials, null));
+    }
+
+    private pointView(): PointView {
+        const camera = this.m_Camera!;
+        const view = this.m_View!;
+        const perspective = !camera.isOrthographicCamera;
+        return {
+            camera: camera.matrixWorld.elements,
+            tanHalfFov: perspective ? Math.tan((camera.fov! * Math.PI) / 360) / camera.zoom : 0,
+            orthographicHeight: perspective ? 0 : (camera.top! - camera.bottom!) / camera.zoom,
+            height: Math.max(1, view.height),
+            pixelRatio: view.pixelRatio,
+        };
     }
 
     private syncMesh(object: ThreeObject3D, stamp: number): void {
         const entry = this.entry(object, stamp);
-        const draws = this.drawsOf(object);
+        const draws = this.drawsOf(object, entry);
         const created = this.bindDraws(entry, draws);
+        if ((object.isSkinnedMesh || object.morphTargetInfluences) && !entry.points) {
+            entry.deformation ??= new Deformation(this.m_Scene.bridge, this.m_SkeletonStamps);
+            entry.deformation.sync(object, entry.parts.map((part) => part.entity.id), created, stamp);
+        }
         const world = object.matrixWorld.elements;
         const moved = !sameMatrix(entry.matrix, world);
         if (created || moved || draws.key === null || draws.key !== entry.drawKey) {

@@ -392,15 +392,48 @@ test('page meshes and materials: the data and handles are checked first, then th
     const floats = core._malloc(4 * 9);
     new Float32Array(core.HEAPU8.buffer, floats, 9).set([0, 0, 0, 1, 0, 0, 0, 1, 0]);
 
-    assert.equal(abi.ge_mesh_create(0, 0, 0, 0, 0, 3, 0, 0), 0);
+    const kMeshBlockBytes = 56;
+    const mesh = core._malloc(kMeshBlockBytes);
+    const meshBlock = (fields) => {
+        const view = new DataView(core.HEAPU8.buffer, mesh, kMeshBlockBytes);
+        const order = ['positions', 'normals', 'texCoords', 'tangents', 'colors', 'joints', 'weights', 'morphPositions',
+            'morphNormals', 'indices', 'vertexCount', 'indexCount', 'morphCount', 'topology'];
+        order.forEach((name, i) => view.setUint32(i * 4, fields[name] ?? 0, true));
+        return mesh;
+    };
+    const triangle = { positions: floats, normals: floats, vertexCount: 3 };
+
+    assert.equal(abi.ge_mesh_create(0), 0);
+    assert.match(lastError(), /^ge_mesh_create needs the mesh block\./);
+    assert.equal(abi.ge_mesh_create(meshBlock({ vertexCount: 3 })), 0);
     assert.match(lastError(), /^ge_mesh_create: positions and normals are required\./);
-    assert.equal(abi.ge_mesh_create(floats, floats, 0, 0, 0, 2, 0, 0), 0);
+    assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, vertexCount: 2 })), 0);
     assert.match(lastError(), /^ge_mesh_create: a triangle list needs a multiple of 3 corners \(got 2\)\./);
+    assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, topology: 1 })), 0);
+    assert.match(lastError(), /^ge_mesh_create: a line list needs a multiple of 2 corners \(got 3\)\./);
+    assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, topology: 3 })), 0);
+    assert.match(lastError(), /^ge_mesh_create: topology 3 is not 0 \(triangles\), 1 \(lines\) or 2 \(points\)\./);
     const indices = core._malloc(4 * 3);
     new Uint32Array(core.HEAPU8.buffer, indices, 3).set([0, 1, 7]);
-    assert.equal(abi.ge_mesh_create(floats, floats, 0, 0, 0, 3, indices, 3), 0);
+    assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, indices, indexCount: 3 })), 0);
     assert.match(lastError(), /^ge_mesh_create: index 2 names vertex 7 of 3\./);
-    assert.equal(abi.ge_mesh_create(floats, floats, 0, 0, 0, 3, 0, 0), 0);
+    const joints = core._malloc(2 * 4 * 3);
+    new Uint16Array(core.HEAPU8.buffer, joints, 12).fill(0);
+    assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, joints })), 0);
+    assert.match(lastError(), /^ge_mesh_create: joints and weights come together: pass both or neither\./);
+    const weights = core._malloc(4 * 4 * 3);
+    new Float32Array(core.HEAPU8.buffer, weights, 12).fill(NaN);
+    assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, joints, weights })), 0);
+    assert.match(lastError(), /^ge_mesh_create: a skin weight is not finite\./);
+    assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, morphPositions: floats, morphCount: 65 })), 0);
+    assert.match(lastError(), /^ge_mesh_create: 65 morph targets is more than the 64 a mesh can have\./);
+    assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, morphCount: 1 })), 0);
+    assert.match(lastError(), /^ge_mesh_create: morph targets need their position deltas\./);
+    assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, morphPositions: floats })), 0);
+    assert.match(lastError(), /^ge_mesh_create: morph deltas need a morph target count\./);
+    assert.equal(abi.ge_mesh_create(meshBlock({ ...triangle, morphPositions: weights, morphCount: 1 })), 0);
+    assert.match(lastError(), /^ge_mesh_create: a morph delta is not finite\./);
+    assert.equal(abi.ge_mesh_create(meshBlock(triangle)), 0);
     assert.match(lastError(), /^ge_mesh_create needs the renderer that ge_create brings up/);
 
     const kMaterialParamsBytes = 160;
@@ -441,7 +474,56 @@ test('page meshes and materials: the data and handles are checked first, then th
     assert.equal(abi.ge_entity_set_renderer(kInvalidEntity - 1, 42, 43), kFailed);
     assert.match(lastError(), /^ge_entity_set_renderer: entity \d+ does not exist/);
 
-    for (const pointer of [floats, indices, params]) core._free(pointer);
+    for (const pointer of [floats, indices, joints, weights, mesh, params]) core._free(pointer);
+    assert.equal(abi.ge_entity_destroy(entity), kOk);
+});
+
+test('page skins and morph weights: handles, counts and values are checked, and a skin binds only to a skinned mesh', () => {
+    boot();
+    const entity = abi.ge_entity_create();
+    assert.equal(abi.ge_skin_create(0), 0);
+    assert.match(lastError(), /^ge_skin_create: a skin has 1 to 65536 joints \(got 0\)\./);
+    const skin = abi.ge_skin_create(2);
+    assert.notEqual(skin, 0);
+
+    const kFloatsPerMatrix = 16;
+    const matrices = core._malloc(4 * kFloatsPerMatrix * 2);
+    const values = new Float32Array(core.HEAPU8.buffer, matrices, kFloatsPerMatrix * 2);
+    values.fill(0);
+    for (let i = 0; i < 2 * kFloatsPerMatrix; i += 5) values[i] = 1;
+    assert.equal(abi.ge_skin_set_pose(skin, matrices, 1), kFailed);
+    assert.match(lastError(), new RegExp(`^ge_skin_set_pose: skin ${skin} needs the matrices of its 2 joints \\(got 1\\)\\.`));
+    values[3] = Infinity;
+    assert.equal(abi.ge_skin_set_pose(skin, matrices, 2), kFailed);
+    assert.match(lastError(), /^ge_skin_set_pose: a skin matrix value is not finite\./);
+    values[3] = 0;
+    assert.equal(abi.ge_skin_set_pose(skin, matrices, 2), kOk);
+    assert.equal(abi.ge_skin_set_pose(42, matrices, 2), kFailed);
+    assert.match(lastError(), /^ge_skin_set_pose: 42 is not a live skin handle\./);
+
+    assert.equal(abi.ge_entity_set_skin(entity, 42), kFailed);
+    assert.match(lastError(), /^ge_entity_set_skin: 42 is not a live skin handle\./);
+    assert.equal(abi.ge_entity_set_skin(entity, skin), kFailed);
+    assert.match(lastError(), new RegExp(`^ge_entity_set_skin: entity ${entity} draws no mesh; bind one with ge_entity_set_renderer first\\.`));
+    assert.equal(abi.ge_entity_set_skin(entity, 0), kOk);
+    assert.equal(abi.ge_entity_set_skin(kInvalidEntity - 1, skin), kFailed);
+    assert.match(lastError(), /^ge_entity_set_skin: entity \d+ does not exist/);
+
+    const weights = core._malloc(4 * 65);
+    new Float32Array(core.HEAPU8.buffer, weights, 65).fill(0.5);
+    assert.equal(abi.ge_entity_set_morph_weights(entity, weights, 65), kFailed);
+    assert.match(lastError(), /^ge_entity_set_morph_weights takes 0 to 64 weights \(got 65\)\./);
+    new Float32Array(core.HEAPU8.buffer, weights, 1)[0] = NaN;
+    assert.equal(abi.ge_entity_set_morph_weights(entity, weights, 2), kFailed);
+    assert.match(lastError(), /^ge_entity_set_morph_weights: a weight is not finite\./);
+    new Float32Array(core.HEAPU8.buffer, weights, 1)[0] = 0.25;
+    assert.equal(abi.ge_entity_set_morph_weights(entity, weights, 2), kOk);
+    assert.equal(abi.ge_entity_set_morph_weights(entity, 0, 0), kOk);
+
+    assert.equal(abi.ge_skin_destroy(skin), kOk);
+    assert.equal(abi.ge_skin_destroy(skin), kFailed);
+    assert.match(lastError(), new RegExp(`^ge_skin_destroy: ${skin} is not a live skin handle\\.`));
+    for (const pointer of [matrices, weights]) core._free(pointer);
     assert.equal(abi.ge_entity_destroy(entity), kOk);
 });
 

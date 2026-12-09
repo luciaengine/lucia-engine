@@ -11,8 +11,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     SurfaceOutput o = DefaultSurfaceOutput();
     vec4 albedo = texture(albedoMap, GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]));
     // custom0.rgb is the InstanceColor of a MeshRenderer instance: white unless one is set.
-    o.baseColor = albedo.rgb * Mat.uBaseColor.rgb * sIn.custom0.rgb;
-    o.opacity = albedo.a * Mat.uBaseColor.a;
+    // vertexColor is white for a mesh without a colour stream.
+    o.baseColor = albedo.rgb * Mat.uBaseColor.rgb * sIn.vertexColor.rgb * sIn.custom0.rgb;
+    o.opacity = albedo.a * Mat.uBaseColor.a * sIn.vertexColor.a;
     o.normalWS = normalize(sIn.normalWS);
     return o;
 }

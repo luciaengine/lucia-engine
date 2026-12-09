@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <unordered_set>
 
 namespace GameEngine::Engine::Renderer { using namespace ::GameEngine::Rendering; }
@@ -56,6 +57,17 @@ void EnsureModelResident(const GUID& modelGuid)
     if (assetManager.GetAsset(modelGuid))
         return;
     assetManager.LoadAssetAsync(modelGuid).get();
+}
+
+// The CPU copy the registry keeps of a mesh that no model asset backs (a mesh a web page
+// uploads), or null. The shared pointer keeps the copy alive after the registry scope ends.
+std::shared_ptr<const Mesh> RetainedSourceMesh(const Rendering::MeshGPURegistry& registry,
+                                               const Rendering::MeshGPUKey& key)
+{
+    Rendering::MeshGPURegistry::TableScope scope(registry);
+    const Rendering::MeshGPUHandle handle = registry.FindHandle(key);
+    const Rendering::MeshGPUEntry* entry = handle.IsValid() ? registry.Find(handle) : nullptr;
+    return entry ? entry->cpuMesh : nullptr;
 }
 
 bool AnyNonZeroWeight(const Components::MorphTargetWeights& weights, uint32 count)
@@ -163,11 +175,11 @@ void MorphTargetSystem::Update(ECS::World& world, float32 /*deltaTime*/)
     {
         world.Query<ECS::Read<Components::MeshRenderer>,
                     ECS::Read<Components::MorphTargetWeights>>()
-            .Each([](const Components::MeshRenderer& meshRenderer,
-                     const Components::MorphTargetWeights& /*morph*/)
+            .Each([&meshRegistry](const Components::MeshRenderer& meshRenderer,
+                                  const Components::MorphTargetWeights& /*morph*/)
         {
             const GUID modelGuid = meshRenderer.modelAssetGuid.ToGuid();
-            if (!modelGuid.IsNull())
+            if (!modelGuid.IsNull() && !RetainedSourceMesh(meshRegistry, {modelGuid, meshRenderer.meshId}))
                 EnsureModelResident(modelGuid);
         });
     }
@@ -211,12 +223,19 @@ void MorphTargetSystem::Update(ECS::World& world, float32 /*deltaTime*/)
             morph.appliedVersion = 0;
         }
 
-        ModelAsset* modelAsset = m_ModelResolverForTest ? m_ModelResolverForTest(modelGuid)
-                                                        : ResidentModelAsset(modelGuid);
-        if (!modelAsset || !modelAsset->IsLoaded() || meshRenderer.meshId >= modelAsset->GetMeshCount())
-            return;
-
-        const Mesh& sourceMesh = modelAsset->GetMesh(meshRenderer.meshId);
+        // The source is the registry's CPU copy of a mesh no model asset backs, else the model's mesh.
+        const std::shared_ptr<const Mesh> retainedSource =
+            RetainedSourceMesh(meshRegistry, {modelGuid, meshRenderer.meshId});
+        const Mesh* source = retainedSource.get();
+        if (!source)
+        {
+            ModelAsset* modelAsset = m_ModelResolverForTest ? m_ModelResolverForTest(modelGuid)
+                                                            : ResidentModelAsset(modelGuid);
+            if (!modelAsset || !modelAsset->IsLoaded() || meshRenderer.meshId >= modelAsset->GetMeshCount())
+                return;
+            source = &modelAsset->GetMesh(meshRenderer.meshId);
+        }
+        const Mesh& sourceMesh = *source;
         if (!sourceMesh.HasMorphTargets())
         {
             UnregisterRuntimeMesh(meshRegistry, morph);

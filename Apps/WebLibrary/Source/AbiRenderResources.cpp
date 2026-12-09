@@ -33,14 +33,13 @@ namespace
 PageRenderResources g_Resources;
 PageTextures g_Textures;
 
-/// The renderer ge_create brings up; null before it and in a headless module.
+} // namespace
+
 Engine::Renderer::RenderServices* RunningRenderServices()
 {
     WebLibraryApplication* application = GetRunningApplication();
     return application ? application->GetRenderServices() : nullptr;
 }
-
-} // namespace
 
 void DropPageRenderResources()
 {
@@ -56,18 +55,21 @@ using namespace GameEngine::WebLibrary;
 extern "C"
 {
 
-/// Registers a mesh from engine-space vertex arrays (PageMeshData has the layout); returns its
-/// handle, or 0. The arrays are copied: the page may free them when the call returns.
-EMSCRIPTEN_KEEPALIVE uint32_t ge_mesh_create(const float* positions, const float* normals, const float* texCoords,
-                                             const float* tangents, const float* colors, uint32_t vertexCount,
-                                             const uint32_t* indices, uint32_t indexCount)
+/// Registers a mesh from the engine-space vertex arrays `data` names (PageMeshData has the
+/// layout); returns its handle, or 0. The arrays are copied: the page may free them when the call
+/// returns.
+EMSCRIPTEN_KEEPALIVE uint32_t ge_mesh_create(const PageMeshData* data)
 {
     constexpr std::string_view kCall = "ge_mesh_create";
     const AbiCallScope scope(kCall);
     if (scope.Refused())
         return 0;
-    const PageMeshData data{positions, normals, texCoords, tangents, colors, indices, vertexCount, indexCount};
-    return g_Resources.CreateMesh(RunningRenderServices(), data, kCall);
+    if (!data)
+    {
+        SetLastError("{} needs the mesh block.", kCall);
+        return 0;
+    }
+    return g_Resources.CreateMesh(RunningRenderServices(), *data, kCall);
 }
 
 /// Releases a mesh. Entities still bound to it stop drawing.

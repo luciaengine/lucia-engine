@@ -668,6 +668,20 @@ uint32 LoadedSkeletonId(const Asset* asset)
         ? model->GetSkeletonId() : 0;
 }
 
+// True when code assigned `ref` a rig: no model source, and a live runtime of its own skeleton that
+// no model owns. The model of the entity's MeshRenderer does not replace this rig, because that
+// mesh can be a runtime mesh that no model asset backs (a web page's skinned mesh).
+bool HoldsProceduralRig(const Components::SkeletonRef& ref)
+{
+    if (!ref.sourceModelGuid.IsNull() || ref.runtimeId == 0)
+        return false;
+    const auto& store = SkeletonStore::Instance();
+    const auto* runtime = store.GetRuntime(ref.runtimeId);
+    return runtime && runtime->Source.ModelGuid.IsNull()
+        && (ref.runtimeGeneration == 0 || ref.runtimeGeneration == store.GetRuntimeGeneration(ref.runtimeId))
+        && store.GetRuntimeSkeletonId(ref.runtimeId) == ref.skeletonId;
+}
+
 // A SkeletonRef that names neither a model source nor a skeleton has nothing
 // to rebuild a rig from; say so once per entity rather than animating nothing.
 void ReportSourcelessSkeletonRef(ECS::World& world, ECS::EntityHandle entity)
@@ -748,10 +762,10 @@ void ResolveSkeletons(ECS::World& world, AssetManager* assetManager,
             item.Previous = item.Updated = *ref;
         }
         auto& ref = item.Updated;
-        // A model assignment selects that mesh's rig as well. Helpers have no
-        // MeshRenderer and therefore require their own durable model source.
+        // A model assignment selects that mesh's rig as well, unless code assigned a rig.
+        // Helpers have no MeshRenderer and therefore require their own durable model source.
         if (const auto* mesh = world.GetComponent<MeshRenderer>(entity))
-            if (!mesh->modelAssetGuid.IsNull())
+            if (!mesh->modelAssetGuid.IsNull() && !(item.HadRef && HoldsProceduralRig(ref)))
                 ref.sourceModelGuid = mesh->modelAssetGuid;
 
         if (!ref.sourceModelGuid.IsNull())

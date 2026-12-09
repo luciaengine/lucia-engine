@@ -30,6 +30,10 @@ export interface ThreeBufferGeometry {
     attributes: Record<string, ThreeBufferAttribute | undefined>;
     groups: ThreeGroup[];
     drawRange: { start: number; count: number };
+    /** Morph targets by attribute name (position, normal), one attribute per target. */
+    morphAttributes: Record<string, ThreeBufferAttribute[] | undefined>;
+    /** True when a morph target holds offsets from the base; false when it holds the target values. */
+    morphTargetsRelative: boolean;
     clone(): ThreeBufferGeometry;
     computeVertexNormals(): void;
     addEventListener(type: 'dispose', listener: () => void): void;
@@ -141,6 +145,12 @@ export interface ThreeMaterial {
     thicknessMap?: ThreeTexture | null;
     specularIntensityMap?: ThreeTexture | null;
     specularColorMap?: ThreeTexture | null;
+    /** PointsMaterial: the point size in pixels. */
+    size?: number;
+    /** PointsMaterial and SpriteMaterial: false keeps the size in pixels at every depth. */
+    sizeAttenuation?: boolean;
+    /** SpriteMaterial: the sprite's turn about the view direction, in radians. */
+    rotation?: number;
     addEventListener(type: 'dispose', listener: () => void): void;
     removeEventListener(type: 'dispose', listener: () => void): void;
 }
@@ -164,13 +174,21 @@ export interface ThreeObject3D {
     readonly isOrthographicCamera?: boolean;
     readonly isInstancedMesh?: boolean;
     readonly isBatchedMesh?: boolean;
+    readonly isSkinnedMesh?: boolean;
     readonly isDirectionalLight?: boolean;
     readonly isPointLight?: boolean;
     readonly isSpotLight?: boolean;
     readonly isAmbientLight?: boolean;
     readonly isHemisphereLight?: boolean;
+    readonly isLine?: boolean;
+    readonly isLineSegments?: boolean;
+    readonly isLineLoop?: boolean;
+    readonly isPoints?: boolean;
+    readonly isSprite?: boolean;
     geometry?: ThreeBufferGeometry;
     material?: ThreeMaterial | ThreeMaterial[];
+    /** A mesh's morph target weights, one per morph target of its geometry. */
+    morphTargetInfluences?: number[];
 }
 
 export interface ThreeLight extends ThreeObject3D {
@@ -194,6 +212,12 @@ export interface ThreeCamera extends ThreeObject3D {
     top?: number;
     bottom?: number;
     zoom: number;
+}
+
+export interface ThreeSprite extends ThreeObject3D {
+    readonly isSprite: true;
+    /** The point of the sprite that sits at its position: 0 to 1 across, (0.5, 0.5) the middle. */
+    center: { x: number; y: number };
 }
 
 export interface ThreeInstancedMesh extends ThreeObject3D {
@@ -221,6 +245,22 @@ export interface ThreeBatchedMesh extends ThreeObject3D {
     getMatrixAt(instanceId: number, target: ThreeArrayTarget): unknown;
     getColorAt(instanceId: number, target: ThreeArrayTarget): unknown;
     getGeometryRangeAt(geometryId: number, target?: object): ThreeGeometryRange | null;
+}
+
+export interface ThreeSkeleton {
+    bones: ThreeObject3D[];
+    /** 16 floats per bone, column-major: the bone's world matrix times its inverse bind matrix. */
+    boneMatrices: Float32Array | null;
+    /** Computes boneMatrices from the bones' world matrices. */
+    update(): void;
+}
+
+export interface ThreeSkinnedMesh extends ThreeObject3D {
+    readonly isSkinnedMesh: true;
+    skeleton: ThreeSkeleton | undefined;
+    /** The mesh's matrix when it was bound to the skeleton, and its inverse. */
+    bindMatrix: ThreeMatrix4;
+    bindMatrixInverse: ThreeMatrix4;
 }
 
 export interface ThreeScene extends ThreeObject3D {

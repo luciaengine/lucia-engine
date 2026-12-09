@@ -621,3 +621,94 @@ test('an orthographic camera takes its frustum height and its frustum center', a
     // The frustum center is (2, 1) / zoom = (1, 0.5) in the camera's plane; X mirrors.
     nearAll(engine.scene.camera.get(Transform).position, [-1, 0.5, 0], 'the camera moves to the frustum center');
 });
+
+/** A box whose upper half follows a second bone, parented under the mesh at `x`. */
+function skinnedBox(x) {
+    const geometry = new THREE.BoxGeometry(1, 2, 1);
+    const position = geometry.attributes.position;
+    const joints = [];
+    const weights = [];
+    for (let i = 0; i < position.count; ++i) {
+        joints.push(position.getY(i) > 0 ? 1 : 0, 0, 0, 0);
+        weights.push(1, 0, 0, 0);
+    }
+    geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(joints, 4));
+    geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
+    const root = new THREE.Bone();
+    const tip = new THREE.Bone();
+    tip.position.y = 1;
+    root.add(tip);
+    const mesh = new THREE.SkinnedMesh(geometry, new THREE.MeshStandardMaterial());
+    mesh.position.x = x;
+    mesh.add(root);
+    mesh.updateMatrixWorld(true);
+    mesh.bind(new THREE.Skeleton([root, tip]));
+    return { mesh, tip, joints };
+}
+
+test('a SkinnedMesh uploads its joints and weights and poses an engine skin with mirrored skin matrices', async () => {
+    const { abi, renderer } = await startRenderer();
+    const scene = new THREE.Scene();
+    const { mesh, tip, joints } = skinnedBox(2);
+    scene.add(mesh);
+    const camera = new THREE.PerspectiveCamera();
+    renderer.render(scene, camera);
+
+    const [entity, binding] = [...abi.renderers.entries()][0];
+    const uploaded = abi.meshes.get(binding.mesh);
+    assert.deepEqual(uploaded.joints, joints, 'skin indices become the mesh joints');
+    assert.equal(uploaded.weights.length, joints.length);
+    assert.equal(abi.skins.size, 1);
+    const [skin, state] = [...abi.skins.entries()][0];
+    assert.equal(state.jointCount, 2);
+    assert.equal(abi.skinBindings.get(entity), skin, 'the draw entity follows the skin');
+    nearAll(state.pose, [...new THREE.Matrix4().toArray(), ...new THREE.Matrix4().toArray()], 'the bind pose is identity');
+
+    tip.position.x = 0.5;
+    tip.rotation.z = Math.PI / 2;
+    renderer.render(scene, camera);
+    const expected = new THREE.Matrix4().multiplyMatrices(mesh.bindMatrixInverse, tip.matrixWorld)
+        .multiply(mesh.skeleton.boneInverses[1]).multiply(mesh.bindMatrix).toArray();
+    const mirrored = expected.map((value, i) => ((i % 4 === 0) !== (Math.floor(i / 4) === 0) ? -value : value));
+    nearAll(state.pose.slice(16), mirrored, 'joint 1 is bindMatrixInverse * bone * boneInverse * bindMatrix, mirrored');
+    nearAll(state.pose.slice(0, 16), new THREE.Matrix4().toArray(), 'joint 0 stays at its bind pose');
+    assert.equal(state.poses, 2, 'one pose per render');
+
+    scene.remove(mesh);
+    renderer.render(scene, camera);
+    assert.equal(abi.skins.size, 0, 'a removed SkinnedMesh ends its skin');
+});
+
+test('morph targets upload as mirrored offsets and their weights are written when they change', async () => {
+    const { abi, renderer } = await startRenderer();
+    const scene = new THREE.Scene();
+    const geometry = new THREE.PlaneGeometry();
+    const target = geometry.attributes.position.clone();
+    for (let i = 0; i < target.count; ++i) target.setXYZ(i, target.getX(i) + 1, target.getY(i), 1);
+    geometry.morphAttributes.position = [target];
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+    mesh.morphTargetInfluences[0] = 0.25;
+    scene.add(mesh);
+    const camera = new THREE.PerspectiveCamera();
+    renderer.render(scene, camera);
+
+    const [entity, binding] = [...abi.renderers.entries()][0];
+    const [morph] = abi.meshes.get(binding.mesh).morphs;
+    nearAll(morph.positions, Array(4).fill([-1, 0, 1]).flat(), 'an absolute target becomes its mirrored offset from the base');
+    assert.deepEqual(abi.morphWeights.get(entity), [0.25]);
+
+    abi.calls.length = 0;
+    renderer.render(scene, camera);
+    assert.equal(abi.calls.filter((c) => c.startsWith('ge_entity_set_morph_weights')).length, 0, 'unchanged weights are not written');
+    mesh.morphTargetInfluences[0] = 0.75;
+    renderer.render(scene, camera);
+    assert.deepEqual(abi.morphWeights.get(entity), [0.75]);
+
+    const relative = new THREE.PlaneGeometry();
+    relative.morphTargetsRelative = true;
+    relative.morphAttributes.position = [new THREE.Float32BufferAttribute(Array(4).fill([1, 0, 0]).flat(), 3)];
+    mesh.geometry = relative;
+    renderer.render(scene, camera);
+    const [relativeMorph] = abi.meshes.get(abi.renderers.get(entity).mesh).morphs;
+    nearAll(relativeMorph.positions, Array(4).fill([-1, 0, 0]).flat(), 'a relative target uploads its offsets mirrored');
+});

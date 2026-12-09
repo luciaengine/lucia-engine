@@ -510,6 +510,37 @@ TEST_F(ModelSkeletonPersistence, SharedBinderObservesHelperSourceReadinessAndUnl
     EXPECT_EQ(SkeletonStore::Instance().GetRuntime(ready.runtimeId), nullptr);
 }
 
+// A rig assigned in code to a mesh that no model asset backs (a web page's skinned mesh) keeps its
+// runtime: the GUID of that MeshRenderer names a runtime mesh, not a model with a rig.
+TEST_F(ModelSkeletonPersistence, ProceduralRigOnARuntimeMeshKeepsItsRuntime)
+{
+    ECS::World world;
+    Hooks(world);
+    auto& store = SkeletonStore::Instance();
+    const uint32 skeletonId = NewSkeleton();
+    const uint32 runtimeId = store.CreateRuntime(skeletonId);
+    ASSERT_NE(runtimeId, 0u);
+    store.RetainRuntime(runtimeId);
+    MeshRenderer mesh{};
+    mesh.modelAssetGuid.Set(GUID::Generate());
+    SkinnedMeshRenderer skin{};
+    skin.skeletonId = skeletonId;
+    SkeletonRef ref{};
+    ref.skeletonId = skeletonId;
+    ref.runtimeId = runtimeId;
+    ref.runtimeGeneration = store.GetRuntimeGeneration(runtimeId);
+    const auto entity = world.Create<MeshRenderer, SkinnedMeshRenderer, SkeletonRef>(mesh, skin, ref).GetHandle();
+
+    SkeletonResolveState state;
+    BindChangedSkinnedMeshAnimation(world, state, Resolves, Assets);
+
+    const auto& resolved = *world.GetComponent<SkeletonRef>(entity);
+    EXPECT_EQ(resolved.runtimeId, runtimeId);
+    EXPECT_EQ(resolved.skeletonId, skeletonId);
+    EXPECT_TRUE(resolved.sourceModelGuid.IsNull());
+    EXPECT_EQ(store.GetRuntimeRefCount(runtimeId), 2u);
+}
+
 TEST_F(ModelSkeletonPersistence, MeshModelReassignmentChangesOnlyThatSourcesInstanceGroup)
 {
     ECS::World world;

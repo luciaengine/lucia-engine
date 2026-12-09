@@ -69,8 +69,15 @@ export function deferred<T>(): Deferred<T> {
 
 export interface StubMesh {
     positions: number[]; normals: number[]; uvs: number[] | null; tangents: number[] | null; colors: number[] | null;
+    joints: number[] | null; weights: number[] | null;
+    /** Per morph target, its position offsets and normal offsets (null without them). */
+    morphs: Array<{ positions: number[]; normals: number[] | null }>;
     indices: number[] | null;
+    /** 0 triangles, 1 lines, 2 points. */
+    topology: number;
 }
+
+export interface StubSkin { jointCount: number; pose: number[] | null; poses: number }
 
 export interface StubMaterial {
     baseColor: number[]; emissive: number[]; metallic: number; roughness: number; alphaCutoff: number;
@@ -113,6 +120,12 @@ export class StubAbi implements Abi {
     readonly slots = new Map<number, Array<StubSlot | undefined>>();
     /** The mesh and material ge_entity_set_renderer bound, by entity. */
     readonly renderers = new Map<EntityId, { mesh: number; material: number }>();
+    /** The skins ge_skin_create made, by handle. */
+    readonly skins = new Map<number, StubSkin>();
+    /** The skin ge_entity_set_skin bound, by entity. */
+    readonly skinBindings = new Map<EntityId, number>();
+    /** The morph weights ge_entity_set_morph_weights wrote last, by entity. */
+    readonly morphWeights = new Map<EntityId, number[]>();
 
     private m_Buffer = new ArrayBuffer(1 << 20);
     private m_Next = 16;
@@ -260,6 +273,8 @@ export class StubAbi implements Abi {
     ge_entity_destroy(entity: EntityId): number {
         this.calls.push('ge_entity_destroy');
         this.renderers.delete(entity);
+        this.skinBindings.delete(entity);
+        this.morphWeights.delete(entity);
         return this.m_World.delete(entity) ? 0 : this.fail(`no entity ${entity}`);
     }
 
@@ -288,17 +303,62 @@ export class StubAbi implements Abi {
         return 0;
     }
 
-    ge_mesh_create(positions: Ptr, normals: Ptr, uvs: Ptr, tangents: Ptr, colors: Ptr, vertexCount: number,
-        indices: Ptr, indexCount: number): number {
+    ge_mesh_create(block: Ptr): number {
+        const [positions, normals, uvs, tangents, colors, joints, weights, morphPositions, morphNormals, indices,
+            vertexCount, indexCount, morphCount, topology] = Array.from(new Uint32Array(this.m_Buffer, block, 14));
         this.calls.push(`ge_mesh_create(${vertexCount}, ${indexCount})`);
         if (positions === 0 || normals === 0) return this.fail('ge_mesh_create: positions and normals are required');
-        const floats = (pointer: Ptr, width: number) => pointer === 0 ? null : Array.from(new Float32Array(this.m_Buffer, pointer, vertexCount * width));
+        const floats = (pointer: Ptr, width: number, at = 0) =>
+            pointer === 0 ? null : Array.from(new Float32Array(this.m_Buffer, pointer + at * 4, vertexCount * width));
+        const morphs = [];
+        for (let target = 0; target < morphCount; ++target) {
+            const at = target * vertexCount * 3;
+            morphs.push({ positions: floats(morphPositions, 3, at)!, normals: floats(morphNormals, 3, at) });
+        }
         const handle = this.m_NextResource++;
         this.meshes.set(handle, {
             positions: floats(positions, 3)!, normals: floats(normals, 3)!, uvs: floats(uvs, 2), tangents: floats(tangents, 4),
-            colors: floats(colors, 4), indices: indices === 0 ? null : Array.from(new Uint32Array(this.m_Buffer, indices, indexCount)),
+            colors: floats(colors, 4), joints: joints === 0 ? null : Array.from(new Uint16Array(this.m_Buffer, joints, vertexCount * 4)),
+            weights: floats(weights, 4), morphs,
+            indices: indices === 0 ? null : Array.from(new Uint32Array(this.m_Buffer, indices, indexCount)), topology,
         });
         return handle;
+    }
+
+    ge_skin_create(jointCount: number): number {
+        this.calls.push(`ge_skin_create(${jointCount})`);
+        const handle = this.m_NextResource++;
+        this.skins.set(handle, { jointCount, pose: null, poses: 0 });
+        return handle;
+    }
+
+    ge_skin_destroy(skin: number): number {
+        this.calls.push(`ge_skin_destroy(${skin})`);
+        return this.skins.delete(skin) ? 0 : this.fail(`ge_skin_destroy: ${skin} is not a live skin handle.`);
+    }
+
+    ge_skin_set_pose(skin: number, matrices: Ptr, jointCount: number): number {
+        const entry = this.skins.get(skin);
+        if (!entry || entry.jointCount !== jointCount) return this.fail(`ge_skin_set_pose: skin ${skin} needs ${entry?.jointCount} joints`);
+        entry.pose = Array.from(new Float32Array(this.m_Buffer, matrices, jointCount * 16));
+        ++entry.poses;
+        return 0;
+    }
+
+    ge_entity_set_skin(entity: EntityId, skin: number): number {
+        this.calls.push(`ge_entity_set_skin(${entity}, ${skin})`);
+        if (!this.renderers.has(entity)) return this.fail(`ge_entity_set_skin: entity ${entity} draws no mesh`);
+        if (skin !== 0 && !this.skins.has(skin)) return this.fail(`ge_entity_set_skin: ${skin} is not a live skin handle.`);
+        if (skin === 0) this.skinBindings.delete(entity);
+        else this.skinBindings.set(entity, skin);
+        return 0;
+    }
+
+    ge_entity_set_morph_weights(entity: EntityId, weights: Ptr, count: number): number {
+        this.calls.push(`ge_entity_set_morph_weights(${entity}, ${count})`);
+        if (!this.m_World.has(entity)) return this.fail(`ge_entity_set_morph_weights: entity ${entity} does not exist`);
+        this.morphWeights.set(entity, Array.from(new Float32Array(this.m_Buffer, weights, count)));
+        return 0;
     }
 
     ge_mesh_destroy(mesh: number): number {

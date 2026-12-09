@@ -482,3 +482,60 @@ TEST(MorphTargetDeepPathTests, ImportedGltfWeightAnimationMovesTheMorphedVertice
     rs.Shutdown();
     device->Shutdown();
 }
+
+// A mesh that no model asset backs (a web page's mesh) keeps a CPU copy in the registry. Its
+// morph targets apply from that copy, and the model resolver is never asked for it.
+TEST(MorphTargetDeepPathTests, RetainedMeshWithoutAModelAssetMorphsFromTheRegistryCopy)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+    auto& registry = rs.GetMeshGPURegistry();
+
+    const GUID meshGuid = GUID::Generate();
+    const Rendering::MeshGPUHandle sourceHandle =
+        registry.RegisterSubmesh({meshGuid, 0}, MakeMorphSourceMesh(), /*retainCpuMesh=*/true);
+    ASSERT_TRUE(sourceHandle.IsValid());
+
+    MorphTargetSystem morphSystem(&rs);
+    size_t resolverCalls = 0;
+    morphSystem.SetModelResolverForTest([&](const GUID&) -> ModelAsset* {
+        ++resolverCalls;
+        return nullptr;
+    });
+
+    ECS::World world(nullptr);
+    ECS::Entity e = world.Create();
+    Components::MeshRenderer mr{};
+    mr.modelAssetGuid.Set(meshGuid);
+    mr.meshId = 0;
+    mr.meshGpuHandleId = static_cast<uint64>(sourceHandle);
+    e.Set(mr);
+    Components::MorphTargetWeights weights{};
+    weights.weights[0] = 0.5f;
+    e.Set(weights);
+    e.Set(Components::LocalBounds{});
+    world.ProcessCommands();
+
+    registry.BeginFrame(1);
+    morphSystem.Update(world, kDt);
+
+    const auto* applied = world.GetComponent<Components::MorphTargetWeights>(e.GetHandle());
+    ASSERT_NE(applied, nullptr);
+    EXPECT_EQ(applied->weightCount, 1u);
+    ASSERT_NE(applied->runtimeMeshGpuHandleId, 0u) << "the weight must register a morphed runtime mesh";
+    const auto* renderer = world.GetComponent<Components::MeshRenderer>(e.GetHandle());
+    ASSERT_NE(renderer, nullptr);
+    EXPECT_EQ(renderer->meshGpuHandleId, applied->runtimeMeshGpuHandleId);
+    const Rendering::MeshGPUEntry* runtime = registry.Find(Rendering::MeshGPUHandle(applied->runtimeMeshGpuHandleId));
+    ASSERT_NE(runtime, nullptr);
+    // Vertex 0 rises by 2 * 0.5, so the box spans y in [-1, 2].
+    EXPECT_NEAR(runtime->bounds.halfExtents.y, 1.5f, 1e-5f);
+    EXPECT_EQ(resolverCalls, 0u) << "a retained mesh must not be looked up as a model asset";
+
+    rs.Shutdown();
+    device->Shutdown();
+}
