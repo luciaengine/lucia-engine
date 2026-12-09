@@ -1,5 +1,5 @@
-// Camera-relative rendering: shared vertex helpers for the standard mesh path
-// (adapter_vertex.glsl) and the depth-only / shadow path (shadow_depth_shared*.vert).
+// Camera-relative rendering: shared vertex helpers for the standard mesh path and its vertex
+// modifiers (adapter_vertex.glsl) and the depth-only / shadow path (shadow_depth_shared*.vert).
 // Needs the CameraUBO instance `Cam` (camera_ubo_fields.glsl) in scope.
 //
 // The render origin is the eye's integer sector. Every view projects a position
@@ -18,6 +18,20 @@
 vec3 GE_RenderOriginWorld()
 {
     return vec3(Cam.uRenderOriginSector.xyz) * GE_SECTOR_SIZE;
+}
+
+// The eye of the pass's camera relative to the render origin, the frame of Cam.uVRel: the inverse rotation of
+// its translation. It is fp32-precise at any distance.
+vec3 GE_CameraEyeRel()
+{
+    return -(transpose(mat3(Cam.uVRel)) * Cam.uVRel[3].xyz);
+}
+
+// A sector-local world position (model matrix applied) of an instance in integer sector
+// `instSector`, relative to the render origin: the exact sector delta plus the small local offset.
+vec3 GE_RelFromSectorLocal(vec3 sectorLocalWorldPos, ivec3 instSector)
+{
+    return vec3(instSector - Cam.uRenderOriginSector.xyz) * GE_SECTOR_SIZE + sectorLocalWorldPos;
 }
 
 // Project a render-origin-relative position through the rebased view / view-proj.
@@ -45,9 +59,8 @@ vec4 GE_ProjectDepthPositionRel(vec3 relWorldPos)
 vec4 GE_ClipFromSectorLocal(vec3 sectorLocalWorldPos, ivec3 instSector,
                             out vec3 outFullWorld, out vec3 outRelWorld)
 {
-    ivec3 originSector = Cam.uRenderOriginSector.xyz;
-    vec3 relWorldPos = vec3(instSector - originSector) * GE_SECTOR_SIZE + sectorLocalWorldPos;
-    outFullWorld = relWorldPos + vec3(originSector) * GE_SECTOR_SIZE;
+    vec3 relWorldPos = GE_RelFromSectorLocal(sectorLocalWorldPos, instSector);
+    outFullWorld = relWorldPos + GE_RenderOriginWorld();
     outRelWorld = relWorldPos;
     return GE_ProjectDepthPositionRel(relWorldPos);
 }

@@ -49,9 +49,13 @@
 
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/ShadowCasterChanges.h"
+#include "Mathematics/MatrixOps.h"
 #include "Mathematics/WorldPosition.h"
 
+#include "Assets/AssetManager.h"
 #include "Assets/ModelAsset.h" // Mesh/Vertex for registry fixtures
+#include "Particles/Assets/ParticleStackAsset.h"
+#include "Particles/Systems/ParticleSimulationSystem.h"
 #include "AssetCore/GUID.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/GPUScene.h"
@@ -68,6 +72,7 @@
 #include <memory>
 #include <tuple>
 #include <span>
+#include <string_view>
 #include <vector>
 
 using namespace GameEngine;
@@ -2815,4 +2820,114 @@ TEST_F(ExtractionFastPathTest, SortingLayerPriorityReorderRefreshesStationaryArt
     ASSERT_TRUE(Rendering::SortingLayers::SetCurrent(Rendering::SortingLayers::Defaults(), error));
     h.StepFrame();
     EXPECT_EQ(h.extraction->GetSubmissionsForTest().front().Sorting.Layer, 10);
+}
+
+namespace
+{
+// One particle that stays where it is born: 1 mm across, so its cull sphere has the 1 cm floor, and a
+// point light of range 1 m.
+constexpr std::string_view kStillLitParticleStack =
+    R"({"version":1,"entryPhase":1,"lifetime":100,"phases":[{"id":1,"label":"Spawn","processors":[)"
+    R"({"type":"emitBurst","id":2,"stage":"emission","parameters":{"count":1}},)"
+    R"({"type":"property","id":3,"stage":"birth","parameters":{"target":"size","operation":"set","value":[)"
+    R"({"mode":"constant","value":0.001}]}},)"
+    R"({"type":"light","id":4,"stage":"update"}]}]})";
+
+struct StillParticleView
+{
+    bool Drawn = false;
+    std::vector<Mathematics::WorldPosition> Lights;
+};
+
+// One frame in the order the schedule runs it: the hierarchy, then the simulation, then the extraction.
+void StepWithSimulation(ExtractionHarness& h, Particles::ParticleSimulationSystem& simulation)
+{
+    h.rs.BeginWorldDrawFrame();
+    h.world->ProcessCommands();
+    h.hierarchy.Update(*h.world, kDt);
+    simulation.Update(*h.world, kDt);
+    h.extraction->Update(*h.world, kDt);
+    h.world->SwapComponentDirtyFeed();
+}
+
+// The view of one still particle at `emitter` from a camera at `eye` that looks along +Z. The renderer
+// thins every particle farther than 9.995 m from the camera and keeps every one nearer than 9.99 m.
+StillParticleView ViewOneStillParticle(Rendering::IDevice* device, const Mathematics::WorldPosition& emitter, const Vector3& eye)
+{
+    AssetManager assets;
+    const GUID stack = GUID::Generate();
+    auto asset = std::make_shared<Particles::ParticleStackAsset>(stack, "still.particlestack");
+    const std::vector<uint8> bytes(kStillLitParticleStack.begin(), kStillLitParticleStack.end());
+    EXPECT_TRUE(asset->LoadFromData(bytes));
+    assets.RegisterLoadedAsset(stack, asset);
+    auto particles = std::make_shared<Particles::ParticleWorldState>();
+    particles->Assets = &assets;
+    Particles::ParticleSimulationSystem simulation(particles);
+
+    ExtractionHarness h;
+    StillParticleView result;
+    if (!h.Initialize(device, true))
+    {
+        ADD_FAILURE() << "the extraction harness did not start";
+        return result;
+    }
+    h.extraction = std::make_unique<RenderExtractionSystem>(&h.rs, particles);
+    CameraData camera{};
+    camera.view = Mathematics::MakeTranslation(Vector3{-eye.x, -eye.y, -eye.z});
+    camera.proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.0f, 1.0f, 0.1f, 1000.0f);
+    camera.viewProj = camera.proj * camera.view;
+    camera.cameraPos = {eye.x, eye.y, eye.z, 0.0f};
+    h.rs.Views().SetCameraData(h.cameraId, ::GameEngine::Tests::TestCameraWithEye(camera), kIdentityCameraRanges);
+
+    ECS::Entity entity = h.world->Create();
+    entity.Set(Transform::FromTRS(emitter, Mathematics::Quaternion{}, Vector3{1.0f, 1.0f, 1.0f}));
+    ParticleEmitter3D settings{};
+    settings.Stack.Set(stack);
+    entity.Set(settings);
+    ParticleRenderer renderer{};
+    renderer.ThinningStart = 9.99f;
+    renderer.ThinningEnd = 9.995f;
+    entity.Set(renderer);
+    for (int frame = 0; frame < 4; ++frame)
+        StepWithSimulation(h, simulation);
+    // This harness compiles no shaders: give the particle material the stand-in pipeline and GPUScene
+    // slot the harness's own material has, so the particle is drawn and its light submitted.
+    h.rs.Materials().Registry().ForEachMutable(
+        [](const GUID&, Material& material)
+        {
+            if (material.GetGraphicsPipelineId().IsValid())
+                return;
+            Material::TestFactory::SetGraphicsPipelineId(material, Rendering::GraphicsPipelineId{1u});
+            Material::TestFactory::SetGpuSceneMaterialIndex(material, 1u);
+        });
+    StepWithSimulation(h, simulation);
+    EXPECT_EQ(h.Stats().LiveParticles, 1u) << "positive control: the particle must be alive";
+    result.Drawn = h.rs.HasUnversionedMotion(h.viewId);
+    for (const auto& light : h.rs.GetWorldLights(h.worldId))
+        result.Lights.push_back(light.positionWS);
+    return result;
+}
+} // namespace
+
+// One still particle 9.9845 m in front of the camera, near the origin and 300 km out. 300 km out its
+// z = 299,525.9845 m rounds to 299,526 m in 32 bits, 10 m from the camera, past the thinning end, and
+// the camera is in the sector before the particle's (the edge is at z = 299,520 m). The view culls and
+// thins the particle by its exact position, and its light is at that position.
+TEST_F(ExtractionFastPathTest, AParticle300KilometersOutIsDrawnThinnedAndLitAtItsExactPosition)
+{
+    const StillParticleView nearView =
+        ViewOneStillParticle(m_Device.get(), Mathematics::WorldPosition{0.0, 2.0, -0.0155}, Vector3{0.0f, 2.0f, -10.0f});
+    const StillParticleView farView = ViewOneStillParticle(m_Device.get(), Mathematics::WorldPosition{300000.0, 2.0, 299525.9845},
+                                                           Vector3{300000.0f, 2.0f, 299516.0f});
+
+    EXPECT_TRUE(nearView.Drawn) << "near the origin the particle is inside the thinning start";
+    EXPECT_TRUE(farView.Drawn) << "300 km out the particle is as far from the camera as near the origin";
+    ASSERT_EQ(nearView.Lights.size(), 1u);
+    ASSERT_EQ(farView.Lights.size(), 1u);
+    EXPECT_NEAR(nearView.Lights[0].X, 0.0, 1.0e-3);
+    EXPECT_NEAR(nearView.Lights[0].Y, 2.0, 1.0e-3);
+    EXPECT_NEAR(nearView.Lights[0].Z, -0.0155, 1.0e-3);
+    EXPECT_NEAR(farView.Lights[0].X, 300000.0, 1.0e-3);
+    EXPECT_NEAR(farView.Lights[0].Y, 2.0, 1.0e-3);
+    EXPECT_NEAR(farView.Lights[0].Z, 299525.9845, 1.0e-3);
 }

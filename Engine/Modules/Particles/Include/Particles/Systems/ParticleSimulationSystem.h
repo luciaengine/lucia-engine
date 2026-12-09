@@ -4,6 +4,7 @@
 #include "Components/Rendering/Particles.h"
 #include "ECS/Systems.h"
 #include "Mathematics/Matrix4x4.h"
+#include "Mathematics/Vector3Int.h"
 #include "Particles/CompiledParticleStack.h"
 #include "Particles/ParticleRuntime.h"
 
@@ -28,6 +29,10 @@ struct ParticleEmitterState
     ParticleRuntime Simulation;
     PreviewSeek PreviewSeek;
     Components::ParticleEmitter3D Emitter{};
+    /// The world sector of the emitter (WorldPosition::ToSector). Its corner is the exact origin that
+    /// Transform and every simulated position are relative to.
+    Mathematics::Vector3Int Sector{};
+    /// The emitter's world transform, relative to the corner of Sector.
     Mathematics::Matrix4x4 Transform;
     /// The compiled stack the simulation runs, and the reason it runs none when it cannot.
     std::shared_ptr<const CompiledParticleStack> Stack;

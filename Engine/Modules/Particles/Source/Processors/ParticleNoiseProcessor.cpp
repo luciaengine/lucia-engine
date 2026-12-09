@@ -1,6 +1,9 @@
 #include "Particles/Processors/ParticleNoiseProcessor.h"
 
 #include "Mathematics/Transcendental.h"
+#include "Mathematics/Vector3F64.h"
+#include "Mathematics/Vector3Int.h"
+#include "Mathematics/WorldPosition.h"
 #include "Noise/Gradient/GradientCurl3D.h"
 #include "Processors/ParticleBuiltInProcessors.h"
 #include "Processors/ParticleProcessorOptions.h"
@@ -27,6 +30,8 @@ constexpr uint32 kRotationStream = 3;
 constexpr uint32 kFieldOffsetStream = 4;
 // The analytic field repeats every 2 pi field units along each axis and in time.
 constexpr double kAnalyticPeriod = 6.283185307179586;
+// The gradient field repeats every this many lattice cells along each axis (GradientCurl3D's wrap).
+constexpr double kGradientPeriod = 256.0;
 // Shortest wavelength a sample uses, so the field's frequency stays finite.
 constexpr float kMinimumWavelength = 0.001f;
 // Where Execute's sampled values sit: Strength, Wavelength and Scroll, in that order.
@@ -106,15 +111,47 @@ float FieldTime(bool gradient, double elapsed, float scroll)
     return static_cast<float>(gradient ? time : std::fmod(time, kAnalyticPeriod));
 }
 
-// One octave of the field at a simulation-space position; both fields are sampled in field units, so
-// neither grows stronger as the wavelength shrinks.
-Vector3 SampleCurl(bool gradient, const Vector3& position, float time, const Math::SinAndCos& phase, float frequency,
-                   uint32 seed, const Vector3& analyticOffset)
+// One axis of the anchor in field units, reduced by the field's period in double: the field sees the
+// same point, and the result stays small and exact at any distance. The zero anchor gives +0.
+double AnchorFieldCoordinate(double anchor, float frequency, double period)
+{
+    const double coordinate = anchor * static_cast<double>(frequency);
+    return coordinate - std::floor(coordinate / period) * period;
+}
+
+// Where the anchor of the simulation's positions is in one octave's field: whole lattice cells and the
+// fraction for the gradient field, a phase within one period for the analytic field.
+struct FieldAnchor
+{
+    Vector3 Fraction{};
+    Mathematics::Vector3Int Cells{};
+};
+
+FieldAnchor AnchorInField(bool gradient, const Mathematics::WorldPosition& anchor, float frequency)
+{
+    const double period = gradient ? kGradientPeriod : kAnalyticPeriod;
+    const Mathematics::Vector3F64 field(AnchorFieldCoordinate(anchor.X, frequency, period),
+                                        AnchorFieldCoordinate(anchor.Y, frequency, period),
+                                        AnchorFieldCoordinate(anchor.Z, frequency, period));
+    if (!gradient)
+        return {.Fraction = static_cast<Vector3>(field)};
+    const Mathematics::Vector3Int cells(static_cast<int32>(std::floor(field.X)), static_cast<int32>(std::floor(field.Y)),
+                                        static_cast<int32>(std::floor(field.Z)));
+    return {.Fraction = {static_cast<float>(field.X - cells.X), static_cast<float>(field.Y - cells.Y),
+                         static_cast<float>(field.Z - cells.Z)},
+            .Cells = cells};
+}
+
+// One octave of the field at a simulation-space position relative to the anchor that `anchor` places in
+// the field. The anchor enters in double, so the field is one function of the world point. Both fields
+// are sampled in field units, so neither grows stronger as the wavelength shrinks.
+Vector3 SampleCurl(bool gradient, const Vector3& position, const FieldAnchor& anchor, float time,
+                   const Math::SinAndCos& phase, float frequency, uint32 seed, const Vector3& analyticOffset)
 {
     const Vector3 point = position * frequency;
     if (!gradient)
-        return AnalyticCurl(point + analyticOffset, phase);
-    return Noise::GradientCurl3D(point + Vector3{time, time, time}, seed);
+        return AnalyticCurl(point + (analyticOffset + anchor.Fraction), phase);
+    return Noise::GradientCurl3D(point + Vector3{time, time, time} + anchor.Fraction, anchor.Cells, seed);
 }
 
 ParticleChannelMask Channels(const void* parameters)
@@ -154,13 +191,18 @@ void Execute(ParticleProcessorContext& context)
     const float sharedTime = sharedScroll ? FieldTime(gradient, context.Emitter.Elapsed, samples.Uniform[kScrollValue]) : 0.0f;
     const auto sharedPhase = sharedScroll && !gradient ? Math::SinCos(sharedTime) : Math::SinAndCos{};
     const bool sharedWavelength = samples.IsUniform[kWavelengthValue];
+    // An emitter that simulates locally samples the field in its own space, at the zero anchor.
+    const Mathematics::WorldPosition anchor =
+        context.Emitter.LocalSpace ? Mathematics::WorldPosition{} : context.Emitter.SimulationOrigin;
     std::array<float, kMaximumOctaves> frequencies{};
+    std::array<FieldAnchor, kMaximumOctaves> anchors{};
     if (sharedWavelength)
     {
         float wavelength = samples.Uniform[kWavelengthValue];
         for (uint32 octave = 0; octave < octaves; ++octave)
         {
             frequencies[octave] = 1.0f / std::max(std::abs(wavelength), kMinimumWavelength);
+            anchors[octave] = AnchorInField(gradient, anchor, frequencies[octave]);
             wavelength /= parameters.OctaveScale;
         }
     }
@@ -179,7 +221,9 @@ void Execute(ParticleProcessorContext& context)
         {
             const float frequency = sharedWavelength ? frequencies[octave]
                                                      : 1.0f / std::max(std::abs(octaveWavelength), kMinimumWavelength);
-            const Vector3 sample = SampleCurl(gradient, positions[i], time, phase, frequency, fieldSeed, analyticOffset);
+            const FieldAnchor octaveAnchor = sharedWavelength ? anchors[octave] : AnchorInField(gradient, anchor, frequency);
+            const Vector3 sample =
+                SampleCurl(gradient, positions[i], octaveAnchor, time, phase, frequency, fieldSeed, analyticOffset);
             curl = curl + sample * weight;
             total += weight;
             weight *= parameters.OctaveMultiplier;

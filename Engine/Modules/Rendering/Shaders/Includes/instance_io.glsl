@@ -92,7 +92,8 @@ struct ParticleInstanceData
 
 // The InstanceData a particle record draws with. `index` is the record's slot in
 // this frame's particle upload. The size scales the record's basis, so sprites,
-// meshes and ribbons share one model matrix form.
+// meshes and ribbons share one model matrix form. The position is local to the
+// sector packed in metadata.zw.
 InstanceData ge_ParticleInstanceData(ParticleInstanceData p, uint index)
 {
     InstanceData inst;
@@ -102,14 +103,14 @@ InstanceData ge_ParticleInstanceData(ParticleInstanceData p, uint index)
     inst.normalMatrix = mat3(p.axisX.xyz, p.axisY.xyz, p.axisZ.xyz);
     inst.instanceIndex = index;
     inst.materialIndex = p.metadata.x;
-    inst.flags = p.metadata.z;
+    inst.flags = 2u; // every particle receives scene shadows (bit 1)
     inst.skinPaletteOffset = 0u;
     inst.custom0 = p.color;
-    inst.sector = ivec3(0);
+    inst.sector = ge_UnpackInstanceSector(p.metadata.z, p.metadata.w);
     inst.particleVelocityAngle = p.velocityAngle;
     inst.particleAnimation = p.animation;
-    inst.particleAlignment = p.metadata.y;
-    inst.particleGeometry = p.metadata.w;
+    inst.particleAlignment = p.metadata.y & 0xFFFFu;
+    inst.particleGeometry = p.metadata.y >> 16;
     inst.particleTrailAlpha = vec2(p.axisX.w, p.axisY.w);
     inst.particleIndex = p.axisZ.w;
 #ifdef GE_LOD_CROSSFADE

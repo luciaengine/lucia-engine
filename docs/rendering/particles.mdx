@@ -66,7 +66,7 @@ Every live particle of the emitter runs its game-event rules for that name on th
 
 ### Collision events
 
-The stack's Collision processor bounces particles off a plane or off the physics world. To read the collisions in gameplay code, add **Particle Collision Events** (Add Component, Rendering) to the emitter, or to any one entity for every emitter that has none: its `ParticleCollisionEventsBuffer` holds the frame's first 64 contacts, each with the emitter, the particle, the position, normal, velocity, and whether the particle died.
+The stack's Collision processor bounces particles off a plane or off the physics world. To read the collisions in gameplay code, add **Particle Collision Events** (Add Component, Rendering) to the emitter, or to any one entity for every emitter that has none: its `ParticleCollisionEventsBuffer` holds the frame's first 64 contacts, each with the emitter, the particle, the exact world position of the contact (a `WorldPosition`, exact at any distance from the origin), normal, velocity, and whether the particle died.
 
 ## The renderer
 

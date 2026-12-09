@@ -474,15 +474,16 @@ void ge_ApplySkinning8(inout vec3 position, inout vec3 normal,
 
 #include "../Includes/vertex_output.glsl"
 
+// Camera-relative reconstruction + depth projection helpers (shared with the
+// depth/shadow vertex path). Requires the `Cam` CameraUBO block above. Included
+// before the modifier, which reads the relative eye (GE_CameraEyeRel).
+#include "../Includes/camera_relative.glsl"
+
 #ifdef HAS_VERTEX_OUTPUT_MODIFIER
 #include GE_VERTEX_MODIFIER_PATH
 #elif defined(HAS_VERTEX_MODIFIER)
 #include GE_VERTEX_MODIFIER_PATH
 #endif
-
-// Camera-relative reconstruction + depth projection helpers (shared with the
-// depth/shadow vertex path). Requires the `Cam` CameraUBO block above.
-#include "../Includes/camera_relative.glsl"
 
 #ifdef GE_MOTION_VECTORS
 // Emit the motion payload's previous endpoint. The argument is a position with
