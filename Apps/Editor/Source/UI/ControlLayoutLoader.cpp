@@ -143,4 +143,14 @@ std::unique_ptr<UIElement> ControlLayoutLoader::Load(const char* layoutAssetPath
     return root;
 }
 
+UIElement* ControlLayoutLoader::Mount(UIElement& parent, const char* layoutAssetPath, std::span<const std::string_view> requiredIds)
+{
+    auto layout = Load(layoutAssetPath, requiredIds);
+    if (!layout)
+        return nullptr;
+    const auto root = UIElement::MakeWeakRef(layout.get());
+    parent.AddChild(std::move(layout));
+    return root.Get();
+}
+
 } // namespace GameEngine::Editor

@@ -1,7 +1,7 @@
 #include "MetalCommandEncoding.h"
 
-#include "MetalDevice.h"
-#include "MetalMappings.h"
+#include "../MetalDevice.h"
+#include "../MetalMappings.h"
 
 #include "Logger/Logger.h"
 #include "Platform/Environment.h"

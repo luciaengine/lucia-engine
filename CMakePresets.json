@@ -725,6 +725,18 @@
       }
     },
     {
+      "name": "macos-arm64-local-asan",
+      "displayName": "macOS ARM64 AddressSanitizer",
+      "description": "Debug Ninja tree with AddressSanitizer and tests, for memory bugs",
+      "inherits": "macos-arm64-ninja",
+      "binaryDir": "build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "ENABLE_ASAN": "ON",
+        "BUILD_TESTING": "ON"
+      }
+    },
+    {
       "name": "macos-arm64-local-tsan",
       "displayName": "macOS ARM64 ThreadSanitizer",
       "description": "Debug Ninja tree with ThreadSanitizer and tests, for data races",
@@ -883,6 +895,7 @@
 	    { "name": "macos-arm64-ninja-sccache", "configurePreset": "macos-arm64-ninja-sccache" },
 	    { "name": "macos-arm64-editor-fast", "configurePreset": "macos-arm64-editor-fast", "targets": [ "Editor" ], "jobs": 10 },
 	    { "name": "macos-arm64-full-clean", "configurePreset": "macos-arm64-full-clean", "cleanFirst": true, "jobs": 10 },
+	    { "name": "macos-arm64-local-asan", "configurePreset": "macos-arm64-local-asan" },
 	    { "name": "macos-arm64-local-tsan", "configurePreset": "macos-arm64-local-tsan" },
 	    { "name": "macos-x64-ninja", "configurePreset": "macos-x64-ninja" },
 	    { "name": "ninja-x64-sccache-unity", "configurePreset": "ninja-x64-sccache-unity", "configuration": "DebugFast" },

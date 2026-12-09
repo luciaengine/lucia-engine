@@ -38,12 +38,11 @@ private:
 void InspectorPanel::MountEntityTagsRow(UIElement& parent)
 {
     constexpr std::array<std::string_view, 1> kRequiredIds{"inspector-entity-tag-list"};
-    auto row = Editor::ControlLayoutLoader::Load("UI/inspectors/EntityHeader/EntityTagsRow.uxml", kRequiredIds);
+    auto row = Editor::ControlLayoutLoader::Mount(parent, "UI/inspectors/EntityHeader/EntityTagsRow.uxml", kRequiredIds);
     if (!row)
         return;
     m_EntityTagList = row->FindById("inspector-entity-tag-list"_sid);
     RefreshEntityTagsRow(true);
-    parent.AddChild(std::move(row));
 }
 
 void InspectorPanel::RefreshEntityTagsRow(bool force)
@@ -97,9 +96,9 @@ void InspectorPanel::RefreshEntityTagsRow(bool force)
 
 void InspectorPanel::AddEntityTagLabel(const std::string& name, size_t ordinal)
 {
-    auto label = std::make_unique<Label>();
-    label->AddClass("gameplay-tag-pill");
-    label->AddClass("inspector-entity-tag");
+    auto* label = dynamic_cast<Label*>(Editor::ControlLayoutLoader::Mount(*m_EntityTagList, "UI/inspectors/EntityHeader/EntityTagPill.uxml"));
+    if (!label)
+        return;
     if (name.empty())
     {
         label->AddClass("inspector-add-tag-pill");
@@ -123,7 +122,7 @@ void InspectorPanel::AddEntityTagLabel(const std::string& name, size_t ordinal)
     }
     label->SetTooltip(name.empty() ? "Add a gameplay tag to this object"
                                    : "Gameplay tag: " + name + "\nRight-click for options");
-    auto anchor = UIElement::MakeWeakRef(label.get());
+    auto anchor = UIElement::MakeWeakRef(label);
     auto resolve = [this, anchor, id = m_World->GetWorldId(), epoch = m_World->GetEntityHandleEpoch()]() -> ECS::World* {
         auto* world = ECS::World::FindLiveWorld(id);
         return anchor.Get() && world && m_World == world && world->GetEntityHandleEpoch() == epoch ? world : nullptr;
@@ -159,6 +158,5 @@ void InspectorPanel::AddEntityTagLabel(const std::string& name, size_t ordinal)
                              openSettings(SettingsCategory::Tags);
                          }});
     label->AddManipulator(ContextMenuManipulator::Create(std::move(items)));
-    m_EntityTagList->AddChild(std::move(label));
 }
 } // namespace GameEngine

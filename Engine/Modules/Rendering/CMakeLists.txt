@@ -910,8 +910,8 @@ set(RENDERING_METAL_SOURCES
     Source/Metal/MetalCppImpl.cpp
     Source/Metal/MetalDevice.cpp
     Source/Metal/MetalHdrOutput.cpp
-    Source/Metal/MetalCommandList.cpp
-    Source/Metal/MetalCommandEncoding.cpp
+    Source/Metal/MetalCommand/MetalCommandList.cpp
+    Source/Metal/MetalCommand/MetalCommandEncoding.cpp
     Source/Metal/MetalEncoderTimestamps.cpp
     Source/Metal/MetalCompletedHandler.cpp
     Source/Metal/MetalDirectDescriptorBinding.cpp
@@ -920,11 +920,11 @@ set(RENDERING_METAL_SOURCES
     Source/Metal/MetalSwapchain.cpp
     Source/Metal/MetalLayerBridge.cpp
     Source/Metal/MetalShaderTranslator.cpp
-    Source/Metal/MetalShippedLibraries.cpp
+    Source/Metal/MetalShipped/MetalShippedLibraries.cpp
     Source/Metal/MetalLibraryBake.cpp
-    Source/Metal/MetalPipelineArchiveBake.cpp
-    Source/Metal/MetalPipelineRecord.cpp
-    Source/Metal/MetalShippedPipelines.cpp
+    Source/Metal/MetalPipeline/MetalPipelineArchiveBake.cpp
+    Source/Metal/MetalPipeline/MetalPipelineRecord.cpp
+    Source/Metal/MetalShipped/MetalShippedPipelines.cpp
     Source/Metal/MetalQueryPool.cpp
     Source/Metal/MetalSubmitQueue.cpp
     Source/Metal/MetalAccelerationStructures.cpp

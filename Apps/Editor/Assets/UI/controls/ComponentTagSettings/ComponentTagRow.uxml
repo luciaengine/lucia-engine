@@ -1,0 +1,9 @@
+<UIElement class="settings-row settings-tag-row">
+  <UIElement id="swatch" />
+  <UIElement class="settings-row-label settings-row-field component-tag-name-column">
+    <Label id="caption" class="component-tag-name" />
+  </UIElement>
+  <AssetField id="icon" class="dropdown-asset-field component-tag-icon-field" />
+  <Button id="reset" text="Reset" class="small hidden" />
+  <Button id="remove" class="small secondary icon-button trash-icon" />
+</UIElement>

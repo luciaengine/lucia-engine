@@ -327,7 +327,11 @@ struct SceneDocument;
 // Step never flushes unrelated global command buffers.
 class StagedSceneActivation
 {
+    struct Impl;
+    struct FactoryKey { explicit FactoryKey() = default; };
+
 public:
+    StagedSceneActivation(FactoryKey, std::unique_ptr<Impl> impl);
     ~StagedSceneActivation();
     StagedSceneActivation(const StagedSceneActivation&) = delete;
     StagedSceneActivation& operator=(const StagedSceneActivation&) = delete;
@@ -344,8 +348,6 @@ public:
     // Complete transfers ownership to the world; destruction then retains the
     // entities. Explicit RequestCancel after Complete can unload this group.
 private:
-    struct Impl;
-    explicit StagedSceneActivation(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> m_Impl;
     friend std::unique_ptr<StagedSceneActivation> BeginStagedSceneActivation(
         ECS::World&, std::shared_ptr<const PreparedScene>, const SceneActivationOptions&);

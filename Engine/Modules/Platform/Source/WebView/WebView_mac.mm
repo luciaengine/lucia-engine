@@ -1,6 +1,7 @@
 #if defined(__APPLE__)
 
 #include "Platform/WebView.h"
+#include <format>
 #include "Platform/Window.h"
 #include "Types/PathUtils.h"
 #include "Logger/Logger.h"
@@ -30,6 +31,12 @@
 
 namespace
 {
+const char* ErrorDescription(NSError* error)
+{
+    const char* text = error.localizedDescription.UTF8String;
+    return text ? text : "Unknown error";
+}
+
 template <typename Block>
 std::shared_ptr<void> RetainDialogBlock(Block block)
 {
@@ -272,7 +279,7 @@ std::shared_ptr<void> RetainDialogBlock(Block block)
         if (![NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:NO
                                                    attributes:nil error:&error])
         {
-            NSLog(@"Could not create a temporary web app download: %@", error);
+            Logger::Log::Warning("Could not create a temporary web app download: {}", ErrorDescription(error));
             completionHandler(nil);
             return;
         }
@@ -315,7 +322,7 @@ std::shared_ptr<void> RetainDialogBlock(Block block)
     [self.destinations removeObjectForKey:download];
     if (temporary)
         [NSFileManager.defaultManager removeItemAtURL:[temporary URLByDeletingLastPathComponent] error:nullptr];
-    NSLog(@"Web app download failed: %@", error);
+    Logger::Log::Warning("Web app download failed: {}", ErrorDescription(error));
 }
 
 - (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation {
@@ -343,18 +350,18 @@ std::shared_ptr<void> RetainDialogBlock(Block block)
     
     [webView evaluateJavaScript:script completionHandler:^(id result, NSError* error) {
         if (error) {
-            NSLog(@"JavaScript injection error: %@", error);
+            Logger::Log::Warning("JavaScript injection error: {}", ErrorDescription(error));
         }
         // Webview visibility is managed by the panel, don't force show here
     }];
 }
 
 - (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    NSLog(@"Navigation failed: %@", error);
+    Logger::Log::Warning("Navigation failed: {}", ErrorDescription(error));
 }
 
 - (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    NSLog(@"Provisional navigation failed: %@", error);
+    Logger::Log::Warning("Provisional navigation failed: {}", ErrorDescription(error));
 }
 
 @end
@@ -880,7 +887,7 @@ public:
             arguments:nil inFrame:nil inContentWorld:WKContentWorld.pageWorld
             completionHandler:^(id result, NSError* error) {
                 if (error)
-                    NSLog(@"Could not confirm OpenPencil close: %@", error);
+                    Logger::Log::Warning("Could not confirm OpenPencil close: {}", ErrorDescription(error));
                 done(!error && [result isKindOfClass:NSNumber.class] && [result boolValue]);
             }];
     }
@@ -960,9 +967,8 @@ private:
             previous = position;
             if (!samples.empty())
                 samples += ',';
-            samples += std::to_string(static_cast<long long>(eventTime * 1000.0));
-            samples += '/';
-            samples += std::to_string(static_cast<long long>(dispatchTime * 1000.0));
+            std::format_to(std::back_inserter(samples), "{}/{}", static_cast<long long>(eventTime * 1000.0),
+                           static_cast<long long>(dispatchTime * 1000.0));
         }
         Logger::Log::Info("[BundledWebDrag] epochOffsetMs={} event/dispatch={}",
                           static_cast<long long>(m_DragEpochOffset * 1000.0), samples);

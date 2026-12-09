@@ -23,6 +23,9 @@ public:
     /// A UILayout Modified, Created or Destroyed event of the file makes the next call read it. UI thread only.
     static std::unique_ptr<UIElement> Load(const char* layoutAssetPath, std::span<const std::string_view> requiredIds);
 
+    /// Attaches a parsed layout to parent and returns the attached root. Returns null on load failure.
+    static UIElement* Mount(UIElement& parent, const char* layoutAssetPath, std::span<const std::string_view> requiredIds = {});
+
 private:
     struct ChangedFiles;
 

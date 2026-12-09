@@ -311,8 +311,8 @@ public:
                     manager, "luciaChooseDocumentClose", nullptr))
                 return false;
         }
-        g_object_set_data_full(G_OBJECT(m_WebView), kBundledRootKey, new std::filesystem::path(std::move(root)),
-            [](gpointer value) { delete static_cast<std::filesystem::path*>(value); });
+        g_object_set_data_full(G_OBJECT(m_WebView), kBundledRootKey, std::make_unique<std::filesystem::path>(std::move(root)).release(),
+            [](gpointer value) { std::default_delete<std::filesystem::path>{}(static_cast<std::filesystem::path*>(value)); });
         return LoadURL(kBundledOrigin);
     }
 
@@ -408,7 +408,7 @@ public:
                 if (value)
                     g_object_unref(value);
                 (*reply)(std::move(text));
-            }, new std::function<void(std::string)>(std::move(done)));
+            }, std::make_unique<std::function<void(std::string)>>(std::move(done)).release());
     }
 
     void ConfirmBundledAppClose(std::function<void(bool)> done) override
@@ -422,7 +422,7 @@ public:
         constexpr char script[] =
             "return typeof window.luciaPrepareForQuit === 'function' ? await window.luciaPrepareForQuit() : true;";
         webkit_web_view_call_async_javascript_function(m_WebView, script, -1, nullptr, nullptr, nullptr, nullptr,
-            &OnBundledCloseResult, new std::function<void(bool)>(std::move(done)));
+            &OnBundledCloseResult, std::make_unique<std::function<void(bool)>>(std::move(done)).release());
     }
 
     void Destroy() override

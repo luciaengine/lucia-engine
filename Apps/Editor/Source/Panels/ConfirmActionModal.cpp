@@ -55,6 +55,17 @@ void SetOptionalText(UIElement* block, const std::string& text)
 }
 } // namespace
 
+ConfirmActionModal* ConfirmActionModal::FindOrCreate(UIElement& root, const char* id)
+{
+    if (auto* existing = root.FindById(HashStringId(id)))
+        return dynamic_cast<ConfirmActionModal*>(existing);
+    auto modal = std::make_unique<ConfirmActionModal>();
+    modal->SetId(id);
+    const auto attached = UIElement::MakeWeakRef(modal.get());
+    root.AddChild(std::move(modal));
+    return attached.Get();
+}
+
 ConfirmActionModal::ConfirmActionModal()
 {
     AddClass("modal-overlay");

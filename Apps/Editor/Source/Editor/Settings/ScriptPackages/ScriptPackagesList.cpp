@@ -175,16 +175,17 @@ void ScriptPackagesList::RemovePackage(const std::string& id)
 
 void ScriptPackagesList::AppendRow(const ScriptsProjectFile::PackageReference& package)
 {
-    std::unique_ptr<UIElement> row = Editor::ControlLayoutLoader::Load(kRowLayoutAssetPath, {});
+    auto* row = Editor::ControlLayoutLoader::Mount(*m_Rows, kRowLayoutAssetPath);
     if (!row)
         return;
-    auto* id = dynamic_cast<Label*>(InspectorDrag::FindChildByClass(row.get(), kIdClass));
-    auto* version = dynamic_cast<TextField*>(InspectorDrag::FindChildByClass(row.get(), kVersionClass));
-    auto* remove = dynamic_cast<Button*>(InspectorDrag::FindChildByClass(row.get(), kRemoveClass));
+    auto* id = dynamic_cast<Label*>(InspectorDrag::FindChildByClass(row, kIdClass));
+    auto* version = dynamic_cast<TextField*>(InspectorDrag::FindChildByClass(row, kVersionClass));
+    auto* remove = dynamic_cast<Button*>(InspectorDrag::FindChildByClass(row, kRemoveClass));
     if (!id || !version || !remove)
     {
         Logger::Log::Error("Script Packages: {} needs the '{}' label, the '{}' field and the '{}' button.",
                            kRowLayoutAssetPath, kIdClass, kVersionClass, kRemoveClass);
+        m_Rows->RemoveChild(row);
         return;
     }
     id->SetText(package.Id);
@@ -197,7 +198,6 @@ void ScriptPackagesList::AppendRow(const ScriptsProjectFile::PackageReference& p
     remove->RequestSubtreeStyleAssetPath(kStyleAssetPath, "editor");
     remove->RegisterEventHandler(kEventButtonClick, [this, packageId = package.Id](UIEvent&)
                                  { RemovePackage(packageId); });
-    m_Rows->AddChild(std::move(row));
 }
 
 void ScriptPackagesList::ChangeVersion(TextField& field, const std::string& id, const std::string& version)

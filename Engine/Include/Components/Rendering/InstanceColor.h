@@ -4,11 +4,9 @@
 
 namespace GameEngine::Components
 {
-// A color of one mesh instance. It multiplies the base color of the material of the entity's
-// MeshRenderer. Entities with the same mesh and material draw in one instanced batch, whatever
-// their colors: extraction writes the color into GPUInstance.custom0 (rgb = color, a = 1).
-// The standard PBR surfaces and the unlit solid surface apply it. An entity without this
-// component draws with white, which changes nothing.
+// Multiplies the MeshRenderer material's base color for one entity, through GPUInstance.custom0
+// (rgb = color, a = 1), so entities of one mesh and material still draw in one batch. The standard
+// PBR and unlit solid surfaces apply it; without the component the color is white.
 //
 // @ge-tooltip Multiply the material base color of this mesh by a color. Meshes with the same mesh and material still draw in one batch.
 struct InstanceColor
