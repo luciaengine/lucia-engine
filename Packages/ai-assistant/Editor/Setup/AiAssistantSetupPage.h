@@ -19,7 +19,9 @@ namespace Platform
 enum class SecretStoreStatus : uint8_t;
 }
 class AiAssistantApiKeyRow;
+class AiAssistantProgramList;
 class Button;
+class CliSessionProvider;
 class Dropdown;
 class Foldout;
 class IAgentProvider;
@@ -36,11 +38,13 @@ class SetupStepList;
 /// Settings > AI Assistant: the assistant, its sign-in method, the connection's setup checks and
 /// its Model and options, from AiAssistantSetup/AiAssistantSetupPage.uxml. The checks run on a thread
 /// of their own when the page opens, on Check again and when the connection or an executable changes.
+/// Find it searches for the connection's program on a job and lists what it finds under the
+/// executable row (AiAssistantProgramList).
 class AiAssistantSetupPage final : public UIElement
 {
 public:
     AiAssistantSetupPage();
-    /// Cancels a check in flight and waits for its thread.
+    /// Cancels a check in flight and waits for its thread; cancels Find it without a wait.
     ~AiAssistantSetupPage() override;
 
 protected:
@@ -48,6 +52,7 @@ protected:
 
 private:
     struct PendingCheck;
+    struct PendingFind;
 
     bool Build(UIManager& ui);
     void ShowConnection();
@@ -69,6 +74,20 @@ private:
     /// runs while `running`.
     void ShowSteps(const SetupStatus& status, bool running);
     void StoreExecutable(const std::string& executable);
+    /// Writes Find it's chosen program into the executable field and stores it, which checks it.
+    void UseProgram(const std::string& path);
+    /// Starts Find it for the chosen connection's program and shows the list as it searches.
+    void StartFind();
+    static void RunFind(const std::shared_ptr<PendingFind>& pending,
+                        const std::shared_ptr<CliSessionProvider>& session);
+    /// Shows the candidates of a Find it that ended.
+    void PollFind();
+    /// Stops Find it, without a wait, and hides its list.
+    void CancelFind();
+    /// Cancels the running Find it and waits for its thread.
+    void StopFindThread();
+    /// Shows a Find it that found nothing: a note while the configured program passes, else the error.
+    void ShowEmptyFind();
     /// Stores the typed tool request limit; text that is not a whole number shows the stored limit again.
     void StoreToolLimit(const std::string& text);
 
@@ -95,6 +114,8 @@ private:
     UIElement* m_ExecutableRow = nullptr;
     Label* m_ExecutableLabel = nullptr;
     TextField* m_ExecutableField = nullptr;
+    UIElement* m_ProgramsHost = nullptr;
+    AiAssistantProgramList* m_Programs = nullptr;
     UIElement* m_EndpointServerRow = nullptr;
     Dropdown* m_EndpointServerDropdown = nullptr;
     UIElement* m_EndpointUrlRow = nullptr;
@@ -133,6 +154,14 @@ private:
     /// How many steps of the running check the list shows.
     size_t m_ShownStepCount = 0;
     std::thread m_CheckThread;
+    std::thread m_FindThread;
+    std::shared_ptr<PendingFind> m_Find;
+    /// The last Find it found nothing; m_EmptyFindError or m_EmptyFindNote says so.
+    bool m_FindIsEmpty = false;
+    std::string m_EmptyFindError;
+    std::string m_EmptyFindNote;
+    /// The program step of the check that ended last passed, and no check runs.
+    bool m_ProgramPassed = false;
     uint64_t m_SeenSetupGeneration = 0;
     uint64_t m_SeenProviderGeneration = 0;
     uint64_t m_SeenModelGeneration = 0;

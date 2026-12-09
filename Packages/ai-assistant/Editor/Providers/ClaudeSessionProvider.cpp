@@ -50,6 +50,10 @@ std::string VersionText(const Version& version)
     return std::to_string(version[0]) + "." + std::to_string(version[1]) + "." + std::to_string(version[2]);
 }
 
+// What a program of the Claude desktop app is, for the user who picked or found it.
+constexpr std::string_view kDesktopAppSentence =
+    "The Claude desktop app is a different program: it cannot run the editor's AI Assistant.";
+
 // The folders the Claude desktop app installs to: the per-user installer, the Microsoft
 // Store package and the macOS bundle. Matched as path fragments, either separator.
 bool IsUnderDesktopAppFolder(std::string_view executable)
@@ -327,6 +331,23 @@ SetupStep ClaudeSessionProvider::CheckProgram(const CancelToken& cancel, SetupSu
     return step;
 }
 
+std::string ClaudeSessionProvider::VersionRefusal(const CommandOutput& output) const
+{
+    const std::optional<Version> version = ParseVersion(output.FirstOutput);
+    if (!version)
+        return "Answered something else for \"claude --version\": this is not Claude Code. Use " + ProgramToPick() +
+               " instead.";
+    const Version minimum = {kMinimumVersion[0], kMinimumVersion[1], kMinimumVersion[2]};
+    return *version < minimum ? "Older than " + VersionText(minimum) +
+                                    ". Run \"claude update\" in a terminal, then click Find it again."
+                              : std::string();
+}
+
+std::string ClaudeSessionProvider::OtherAppAt(std::string_view path) const
+{
+    return IsUnderDesktopAppFolder(path) ? std::string(kDesktopAppSentence) : std::string();
+}
+
 std::string ClaudeSessionProvider::ProgramToPick() const
 {
 #if defined(_WIN32)
@@ -345,7 +366,7 @@ std::string ClaudeSessionProvider::DesktopAppHint(bool printedNothing) const
 {
     if (!printedNothing && !IsUnderDesktopAppFolder(Executable()))
         return {};
-    return "The Claude desktop app is a different program: it cannot run the editor's AI Assistant.";
+    return std::string(kDesktopAppSentence);
 }
 
 CliSessionList ClaudeSessionProvider::ListSessions(const CancelToken& cancel) const

@@ -588,6 +588,12 @@ void AiAssistantSettings::CheckSetupAgain()
     s_SetupGeneration.fetch_add(1, std::memory_order_relaxed);
 }
 
+BackendDetection::Inputs AiAssistantSettings::DetectionInputs()
+{
+    std::lock_guard lock(s_DetectionMutex);
+    return s_Detection.TestInputs.value_or(BackendDetection::CurrentInputs());
+}
+
 void AiAssistantSettings::UseDetectionInputsForTesting(std::optional<BackendDetection::Inputs> inputs)
 {
     std::lock_guard lock(s_DetectionMutex);

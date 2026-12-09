@@ -1,0 +1,14 @@
+<!-- Settings > Tripo Studio (TripoStudioSettingsPage): the account state, its note and the
+     sign-in buttons. The ids are the contract with TripoStudioSettingsPage.cpp. -->
+<UIElement class="tripo-settings-page">
+  <Label class="settings-section-header" text="Tripo Studio" />
+  <Label class="tripo-settings-intro" text="Sign in to let the AI Assistant create 3D models with Tripo Studio and import them into the project. Each model uses credits from your Tripo Studio plan." />
+  <UIElement class="settings-row">
+    <Label class="settings-row-label" text="Account" />
+    <Label id="TripoSettingsState" class="settings-row-field tripo-settings-state" />
+    <Button id="TripoSettingsSignIn" class="small" text="Sign in" />
+    <Button id="TripoSettingsCancel" class="small secondary" text="Cancel" />
+    <Button id="TripoSettingsSignOut" class="small secondary" text="Sign out" />
+  </UIElement>
+  <Label id="TripoSettingsNote" class="tripo-settings-note" />
+</UIElement>

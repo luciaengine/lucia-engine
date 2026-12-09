@@ -716,8 +716,7 @@ namespace
 
         // A mobile color texture keeps the cooked swizzle and mip chain in a portable cache entry.
         if ((target == TextureGpuTranscodeTarget::ASTC4x4 || target == TextureGpuTranscodeTarget::ETC2RGBA8) &&
-            extensionLower != ".hdr" && !plan.Inputs.Settings.PreserveAlphaCoverage &&
-            plan.Inputs.Settings.Compression == TextureCookCompression::Auto &&
+            extensionLower != ".hdr" && plan.Inputs.Settings.Compression == TextureCookCompression::Auto &&
             plan.Inputs.Settings.Usage != TextureCookUsage::Auto)
             output = TextureCookOutput::UASTC;
 

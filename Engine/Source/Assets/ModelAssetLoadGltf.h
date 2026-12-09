@@ -52,7 +52,10 @@ using GltfDocument = std::unique_ptr<cgltf_data, GltfDocumentRelease>;
  * buffers (external ones resolve beside `path`, and one shorter than its declared
  * byteLength is refused), refuses a buffer view whose byteStride is outside glTF's
  * 4 to 252 or that runs past its buffer, an accessor whose extent is larger than
- * a size_t holds, and an accessor without a buffer view that declares more
+ * a size_t holds, decodes each EXT_meshopt_compression buffer view and refuses one
+ * whose stride, count, filter or compressed bytes the extension or the file does not
+ * allow, or whose decoded bytes pass the file's GltfAllocationBudget, refuses an
+ * accessor without a buffer view that declares more
  * elements than the HLOD cache allows a
  * submesh (2^26, or 2^27 for one read only as primitive indices), refuses a node
  * more than kMaxGltfNodeDepth levels below its scene root, runs cgltf_validate,

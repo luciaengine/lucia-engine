@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <system_error>
+#include <vector>
 
 namespace GameEngine
 {
@@ -81,6 +82,13 @@ SentImage ImageToSend(const std::string& name, std::string bytes, std::string_vi
         return {std::string(jpeg.begin(), jpeg.end()), "image/jpeg", {}};
     return {{}, {}, name + " could not be scaled down to " + Megabytes(PromptFiles::kMaxImageBytes) +
                         "; save a smaller copy and add it"};
+}
+
+// The refusal of FromClipboard for an image that does not read. The pasted image has no file of the
+// user's, so the fix names a file to save and add.
+PromptFileLoad RefuseClipboardUnreadable()
+{
+    return {std::nullopt, "The image on the clipboard could not be read. Save it as a PNG or JPEG file, then add it with +."};
 }
 
 // The file's text with every `</file` written `&lt;/file`, so the text cannot end its block.
@@ -177,6 +185,41 @@ PromptFileLoad PromptFiles::Load(const std::filesystem::path& path)
     file.Kind = PromptFileKind::Text;
     file.Bytes = std::move(text);
     return {std::move(file), {}};
+}
+
+PromptFileLoad PromptFiles::FromClipboard(const std::filesystem::path& path, std::span<const uint8_t> file)
+{
+    const Image::ImageHeader header = Image::ReadImageHeader(file);
+    if (!header.Valid)
+        return RefuseClipboardUnreadable();
+    const std::string name = PathUtf8(path.filename());
+    const std::string_view head(reinterpret_cast<const char*>(file.data()), std::min<std::size_t>(file.size(), 16));
+    std::vector<uint8_t> png;
+    if (ImageMediaType(head) == "image/png")
+        png.assign(file.begin(), file.end());
+    else
+    {
+        // The extent is checked from the header first, so that no bitmap past the limit is decoded.
+        if (uint64_t{header.Width} * header.Height > kMaxSourceImagePixels)
+            return {std::nullopt, name + " is " + std::to_string(header.Width) + " x " + std::to_string(header.Height) +
+                                      " pixels; a pasted image can have at most " +
+                                      std::to_string(kMaxSourceImagePixels / 1'000'000) +
+                                      " megapixels. Copy a smaller part of the image, then paste it again."};
+        const Image::Image8 pixels = Image::Decode8(file, name, Image::DecodeChannels::Rgba);
+        if (pixels.Valid)
+            png = Image::EncodePng(pixels.Pixels, pixels.Width, pixels.Height);
+        if (png.empty())
+            return RefuseClipboardUnreadable();
+    }
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+    stream.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    stream.close();
+    if (!stream)
+        return {std::nullopt, name + " could not be saved to " + PathUtf8(path.parent_path()) +
+                                  ". Save the image as a file, then add it with +."};
+    return Load(path);
 }
 
 std::string PromptFiles::Blocks(std::span<const PromptFile> files)

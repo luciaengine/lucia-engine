@@ -1,8 +1,10 @@
 #pragma once
 
+#include "BackendDetection.h"
 #include "CliSessionList.h"
 #include "IAgentProvider.h"
 #include "ReplyTextBlocks.h"
+#include "SetupStatus.h"
 
 #include "Types/FlatMap.h"
 
@@ -78,6 +80,19 @@ public:
     /// until `cancel` fires: call it off the UI thread.
     std::string ToolsRefusal(const std::string& node, uint16_t port, SetupSurface surface, const CancelToken& cancel);
 
+    /// The CLI's programs that BackendDetection finds with `inputs` (PATH, then the install
+    /// folders), each asked for its version; a program in another app's folder is refused
+    /// unstarted. The ones that fit come first. Blocks while the programs answer or until
+    /// `cancel` fires: call it off the UI thread.
+    std::vector<ProgramCandidate> FindCandidates(const BackendDetection::Inputs& inputs,
+                                                 const CancelToken& cancel) const;
+    /// What Find it says when it finds no program: where it looked and where the program comes from.
+    std::string NoCandidateText() const;
+    /// What Find it says when it finds no program while the configured one passes: a note, no fix.
+    std::string NoOtherCandidateText() const;
+    /// Where the program comes from and what to do after the install, as one sentence.
+    std::string InstallText() const;
+
     /// The executable this provider runs.
     const std::string& Executable() const { return m_Executable; }
     /// The directory sessions run in; empty inherits the editor's.
@@ -118,6 +133,15 @@ protected:
 
     /// The CLI's name in messages ("Claude Code").
     virtual std::string_view DisplayName() const = 0;
+    /// The program's file name without an extension ("claude"), as FindCandidates() looks for it.
+    virtual std::string_view ProgramName() const = 0;
+    /// Empty when `output`, a candidate's answer to `--version` with a first line, names a version
+    /// a turn can use; otherwise why the candidate does not fit, with the fix. A CLI whose version
+    /// command exits 0 fits unless it overrides this.
+    virtual std::string VersionRefusal(const CommandOutput& output) const;
+    /// Why the program at `path` is another app than the CLI, read from the path alone, so Find
+    /// it never starts it; empty when the path tells nothing.
+    virtual std::string OtherAppAt(std::string_view path) const;
     /// The arguments of one turn; the prompt itself goes on stdin.
     virtual std::vector<std::string> TurnArguments(const AgentTurnRequest& request) const = 0;
     /// The text or image content blocks supplied on stdin for this turn.
@@ -178,6 +202,9 @@ protected:
     static std::filesystem::path DataDirectory(const char* variable, const char* folder);
 
 private:
+    /// One program that BackendDetection::FindPrograms found, refused by its path or asked for its version.
+    ProgramCandidate CheckCandidate(const std::filesystem::path& program, const CancelToken& cancel) const;
+
     std::string m_Executable;
     std::filesystem::path m_WorkingDirectory;
     std::mutex m_ReadinessMutex;

@@ -36,6 +36,8 @@ class TextureGPUCache
         Rendering::TextureHandle Texture;
         // The half-resolution normal-variance texture cooked with a normal map, or invalid.
         Rendering::TextureHandle NormalVarianceCompanion;
+        // True when each mip keeps the alpha coverage of level 0 (TextureCookSettings::PreserveAlphaCoverage).
+        bool AlphaCoverageKept = false;
 
         bool operator==(const Entry&) const = default;
     };
