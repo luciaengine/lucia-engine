@@ -150,8 +150,8 @@ class Resolver
 {
   public:
     Resolver(const std::vector<ComponentHeader>& headers, const std::vector<ReflectedStruct>& reflected,
-             const std::map<std::string, std::string>& aliases, std::vector<ApiRefusal>& refusals)
-        : m_Headers(headers), m_Reflected(reflected), m_Aliases(aliases), m_Refusals(refusals)
+             const std::map<std::string, std::string>& aliases, std::uint32_t entityBytes, std::vector<ApiRefusal>& refusals)
+        : m_Headers(headers), m_Reflected(reflected), m_Aliases(aliases), m_EntityBytes(entityBytes), m_Refusals(refusals)
     {
     }
 
@@ -190,6 +190,7 @@ class Resolver
     const std::vector<ComponentHeader>& m_Headers;
     const std::vector<ReflectedStruct>& m_Reflected;
     const std::map<std::string, std::string>& m_Aliases;
+    std::uint32_t m_EntityBytes;
     std::vector<ApiRefusal>& m_Refusals;
 
     ComponentMirrors m_Mirrors;
@@ -450,7 +451,7 @@ class Resolver
                 return std::nullopt;
             }
             const ApiKind underlying = m_EnumUnderlying[enumIndex];
-            return FieldType{MirrorKind::Enum, ApiKind::Void, m_Enums[enumIndex].CppName, ApiKindResolver::SizeOf(underlying),
+            return FieldType{MirrorKind::Enum, ApiKind::Void, m_Enums[enumIndex].CppName, ApiKindResolver::SizeOf(underlying, m_EntityBytes),
                              ApiKindResolver::AlignOf(underlying)};
         }
 
@@ -470,7 +471,7 @@ class Resolver
             case ApiKind::Enum:
             case ApiKind::Handle: return std::nullopt;
             default:
-                return FieldType{MirrorKind::Value, type->Kind, {}, ApiKindResolver::SizeOf(type->Kind),
+                return FieldType{MirrorKind::Value, type->Kind, {}, ApiKindResolver::SizeOf(type->Kind, m_EntityBytes),
                                  ApiKindResolver::AlignOf(type->Kind)};
             }
         }
@@ -735,9 +736,10 @@ class Resolver
 
 ComponentMirrors Resolve(const std::vector<ComponentHeader>& headers, const std::vector<ReflectedStruct>& reflected,
                          const std::map<std::string, std::string>& aliases, const fs::path& modulesDir,
-                         const ApiDescription& description, std::vector<ApiRefusal>& outRefusals)
+                         const ApiDescription& description, std::uint32_t entityBytes,
+                         std::vector<ApiRefusal>& outRefusals)
 {
-    return Resolver(headers, reflected, aliases, outRefusals).Run(modulesDir, description);
+    return Resolver(headers, reflected, aliases, entityBytes, outRefusals).Run(modulesDir, description);
 }
 
 } // namespace GameEngine::ComponentScanner::ComponentMirrorResolver

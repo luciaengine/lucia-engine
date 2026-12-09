@@ -694,7 +694,8 @@ struct BindingOutputs
 // directory and the layout pins beside the native bindings, and a component the rules refuse fails
 // the scan like a refused declaration.
 int RunApiScan(const fs::path& modulesDir, const std::vector<fs::path>& searchDirs, const std::vector<fs::path>& componentDirs,
-               const fs::path& apiDir, const BindingOutputs& bindings, bool dryRun, std::ostream& out, std::ostream& err)
+               const fs::path& apiDir, const BindingOutputs& bindings, std::uint32_t entityBytes, bool dryRun, std::ostream& out,
+               std::ostream& err)
 {
     std::error_code ec;
     if (!fs::is_directory(modulesDir, ec))
@@ -710,7 +711,7 @@ int RunApiScan(const fs::path& modulesDir, const std::vector<fs::path>& searchDi
             return 2;
         }
     }
-    ApiScanResult result = ApiScanner::Scan(modulesDir, searchDirs);
+    ApiScanResult result = ApiScanner::Scan(modulesDir, searchDirs, entityBytes);
     if ((bindings.NativeDir || bindings.CSharpDir) && result.Refusals.empty())
         result.Refusals = BindingRules::Unsupported(result.Description);
     ComponentMirrors mirrors;
@@ -722,7 +723,7 @@ int RunApiScan(const fs::path& modulesDir, const std::vector<fs::path>& searchDi
         for (const std::string& name : components.AmbiguousAliases)
             components.Aliases.erase(name);
         mirrors = ComponentMirrorResolver::Resolve(components.Headers, components.Reflected, components.Aliases, modulesDir,
-                                                   result.Description, result.Refusals);
+                                                   result.Description, entityBytes, result.Refusals);
     }
     for (const ApiRefusal& refusal : result.Refusals)
         err << "error: " << refusal.File << ":" << refusal.Line << ": " << refusal.Problem << ". Fix: " << refusal.Fix << "\n";
@@ -849,6 +850,7 @@ int Run(const std::vector<std::string>& args, std::ostream& out, std::ostream& e
     std::vector<fs::path> apiComponentDirs;
     std::optional<fs::path> apiDir;
     BindingOutputs bindingOutputs;
+    std::optional<std::uint32_t> entityBytes;
     bool dryRun = false;
     // When set, a struct is a component if it inherits a base with this simple name
     // ("ComponentBase" for `: ECS::ComponentBase`), regardless of namespace. Otherwise
@@ -867,7 +869,7 @@ int Run(const std::vector<std::string>& args, std::ostream& out, std::ostream& e
                                 arg == "--detect-base" || arg == "--detect-system-base" || arg == "--api-modules" ||
                                 arg == "--api-search" || arg == "--api-components" || arg == "--emit-api" ||
                                 arg == "--emit-native" || arg == "--emit-csharp" || arg == "--enum-include-root" ||
-                                arg == "--depfile";
+                                arg == "--depfile" || arg == "--entity-bytes";
         if (takesValue)
         {
             if (i + 1 >= args.size())
@@ -902,6 +904,15 @@ int Run(const std::vector<std::string>& args, std::ostream& out, std::ostream& e
                 bindingOutputs.NativeDir = PathFromUtf8(value);
             else if (arg == "--emit-csharp")
                 bindingOutputs.CSharpDir = PathFromUtf8(value);
+            else if (arg == "--entity-bytes")
+            {
+                if (value != "4" && value != "8")
+                {
+                    err << "--entity-bytes takes 4 or 8, not " << value << ": the bytes of an entity handle in the build.\n";
+                    return 2;
+                }
+                entityBytes = value == "8" ? 8u : 4u;
+            }
             else
                 systemBase = value;
             continue;
@@ -916,15 +927,16 @@ int Run(const std::vector<std::string>& args, std::ostream& out, std::ostream& e
     }
 
     if (apiDir || apiModulesDir || !apiSearchDirs.empty() || !apiComponentDirs.empty() || bindingOutputs.NativeDir ||
-        bindingOutputs.CSharpDir)
+        bindingOutputs.CSharpDir || entityBytes)
     {
         if (!apiDir || !apiModulesDir || !inDirs.empty() || outFile || dtsFile || jsonFile || detectBase || systemBase)
         {
             err << "--emit-api <dir> takes --api-modules <dir> (and --api-search <dir>, --api-components <dir>, --emit-native "
-                   "<dir>, --emit-csharp <dir>) and runs alone: the script API scan is its own invocation.\n";
+                   "<dir>, --emit-csharp <dir>, --entity-bytes 4|8) and runs alone: the script API scan is its own invocation.\n";
             return 2;
         }
-        return RunApiScan(*apiModulesDir, apiSearchDirs, apiComponentDirs, *apiDir, bindingOutputs, dryRun, out, err);
+        return RunApiScan(*apiModulesDir, apiSearchDirs, apiComponentDirs, *apiDir, bindingOutputs,
+                          entityBytes.value_or(ApiKindResolver::kCommittedEntityBytes), dryRun, out, err);
     }
 
     if (inDirs.empty())

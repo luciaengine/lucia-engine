@@ -131,7 +131,7 @@ typedef GE_Result (GE_CDECL *GE_ECSABI_CachedQueryGetChunkData_Fn)(GE_Handle que
 typedef GE_Result (GE_CDECL *GE_ECSABI_CachedQueryGetChunkEntityIds_Fn)(GE_Handle query,
                                                                          uint32_t archetypeIndex,
                                                                          uint32_t chunkIndex,
-                                                                         uint32_t** outEntityIds,
+                                                                         GE_ECS_Entity** outEntityIds,
                                                                          uint32_t* outCount);
 
 // v1.3: Component presence check
@@ -285,7 +285,7 @@ typedef GE_Result (GE_CDECL *GE_ECSABI_CachedQueryGetEntityIdSlice_Fn)(
     uint32_t archetypeIndex,
     uint32_t entityOffset,
     uint32_t maxCount,
-    uint32_t** outEntityIds,
+    GE_ECS_Entity** outEntityIds,
     uint32_t* outCount);
 
 typedef struct GE_ECS_Interface_v2
@@ -452,7 +452,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetChunkData(GE_Handle query,
 GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetChunkEntityIds(GE_Handle query,
                                                                    uint32_t archetypeIndex,
                                                                    uint32_t chunkIndex,
-                                                                   uint32_t** outEntityIds,
+                                                                   GE_ECS_Entity** outEntityIds,
                                                                    uint32_t* outCount);
 GE_API GE_Result GE_CDECL GE_ECSABI_HasComponent(GE_Handle world,
                                                    GE_ECS_Entity entity,
@@ -479,7 +479,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetComponentSlice(
     uint32_t entityOffset, void** outData, uint32_t* outCount, uint32_t* outStride);
 GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetEntityIdSlice(
     GE_Handle query, uint32_t archetypeIndex, uint32_t entityOffset,
-    uint32_t maxCount, uint32_t** outEntityIds, uint32_t* outCount);
+    uint32_t maxCount, GE_ECS_Entity** outEntityIds, uint32_t* outCount);
 
 // v1.7: Change-signaling chunk enumeration + read-only span (see typedefs)
 GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetChunkDataV2(

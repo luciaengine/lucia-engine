@@ -65,9 +65,14 @@ std::optional<ApiParamShape> ResolveParameter(std::string_view typeText, const A
 // qualified name's.
 bool NamesQualified(std::string_view spelled, std::string_view qualified);
 
-// The size and alignment of a value kind in bytes, as the C++ type lays it out; Record, Enum
-// and Handle take theirs from the declaration, so the caller handles them.
-std::uint32_t SizeOf(ApiKind kind);
+// The bytes of an entity handle in the committed description and C# binding: the default 32-bit
+// build's. A build with GE_ENTITY_HANDLE_64 scans with --entity-bytes 8 into its build tree.
+inline constexpr std::uint32_t kCommittedEntityBytes = 4;
+
+// The size and alignment of a value kind in bytes, as the C++ type lays it out, with an entity
+// handle of `entityBytes`; Record, Enum and Handle take theirs from the declaration, so the caller
+// handles them. An entity handle is 4-byte aligned in every width.
+std::uint32_t SizeOf(ApiKind kind, std::uint32_t entityBytes);
 std::uint32_t AlignOf(ApiKind kind);
 
 // True for the integer kinds (an enum's underlying type).

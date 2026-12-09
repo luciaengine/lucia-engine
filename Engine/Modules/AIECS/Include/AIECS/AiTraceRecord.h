@@ -25,6 +25,9 @@ struct AiTraceRecord
     /// The orders the record keeps; CommandCount can be larger.
     static constexpr uint32 kMaxCommands = 2;
 
+    /// The targets of the orders. First, so the record has no padding in every entity handle width.
+    std::array<ECS::EntityHandle, kMaxCommands> CommandTargets{};
+
     /// The AI tick of the decision.
     uint32 Tick = 0;
     /// The AI tick the chosen option started.
@@ -39,11 +42,12 @@ struct AiTraceRecord
     AiTraceOutcome Outcome = AiTraceOutcome::None;
     /// The orders the tasks issued in the decision (Enter, Tick and Exit).
     uint8 CommandCount = 0;
-    std::array<ECS::EntityHandle, kMaxCommands> CommandTargets{};
     std::array<int32, kMaxCommands> CommandArguments{};
     std::array<uint16, kMaxCommands> CommandTypes{};
 };
 
-static_assert(sizeof(AiTraceRecord) == 40, "AiTraceRecord must have no padding");
+static_assert(sizeof(AiTraceRecord) ==
+                  20 + AiTraceRecord::kMaxCommands * (sizeof(ECS::EntityHandle) + sizeof(int32) + sizeof(uint16)),
+              "AiTraceRecord must have no padding");
 
 } // namespace GameEngine::AIECS

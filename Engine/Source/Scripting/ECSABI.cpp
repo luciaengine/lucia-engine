@@ -1198,7 +1198,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetChunkDataReadOnly(GE_Handle qu
 GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetChunkEntityIds(GE_Handle query,
                                                                    uint32_t archetypeIndex,
                                                                    uint32_t chunkIndex,
-                                                                   uint32_t** outEntityIds,
+                                                                   GE_ECS_Entity** outEntityIds,
                                                                    uint32_t* outCount)
 {
     try
@@ -1587,7 +1587,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetComponentSlice(
 
 GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetEntityIdSlice(
     GE_Handle query, uint32_t archetypeIndex, uint32_t entityOffset,
-    uint32_t maxCount, uint32_t** outEntityIds, uint32_t* outCount)
+    uint32_t maxCount, GE_ECS_Entity** outEntityIds, uint32_t* outCount)
 {
     try
     {

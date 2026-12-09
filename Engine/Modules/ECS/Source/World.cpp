@@ -2220,7 +2220,7 @@ std::vector<EntityHandle> World::CreateBatchHandle(size_t count)
         metadata.archetype = nullptr;
         metadata.SetLocation(0, 0);
 
-        entities.emplace_back(index, metadata.version);
+        entities.emplace_back(index, static_cast<EntityVersion>(metadata.version));
     }
 
     entityCount.fetch_add(count, std::memory_order_relaxed);

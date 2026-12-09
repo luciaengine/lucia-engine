@@ -340,21 +340,28 @@ add_compile_definitions($<$<OR:$<CONFIG:Debug>,$<CONFIG:DebugFast>,$<CONFIG:RelW
 set(GE_DEBUG_INSTRUMENTATION_VALUE "$<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:DebugFast>>,1,0>")
 add_compile_definitions(GE_DEBUG_INSTRUMENTATION=${GE_DEBUG_INSTRUMENTATION_VALUE})
 
-# The entity handle width. ECS/ECS.h reads GE_ENTITY_HANDLE_64 and nothing else does. OFF: one 32-bit
+# The entity handle width. ECS/EntityHandle.h decides it; ECS/ECS.h, Scripting/ECSABI.h and
+# Managed/Common/EntityId.cs follow the same switch. OFF: one 32-bit
 # word, 1,048,576 live entities and 4,095 versions per slot. ON: two 32-bit words, 4,294,967,295
 # entities and 2,147,483,647 versions per slot. The managed projects read the same width from
 # Managed/EntityHandleWidth.g.props, written here. Saved scenes and prefabs load in both widths.
 option(GE_ENTITY_HANDLE_64 "Use 64-bit entity handles (two 32-bit words) instead of one 32-bit word" OFF)
+# The committed C# bindings are the 32-bit layout. A 64-bit build compiles the copy its own scan
+# writes under generated/csharp (Engine/CMakeLists.txt) instead.
 if(GE_ENTITY_HANDLE_64)
     set(GE_ENTITY_HANDLE_64_VALUE 1)
+    set(GE_ENTITY_HANDLE_BYTES 8)
     set(_ge_entity_handle_64_msbuild true)
+    set(_ge_generated_bindings_dir "${CMAKE_BINARY_DIR}/generated/csharp")
 else()
     set(GE_ENTITY_HANDLE_64_VALUE 0)
+    set(GE_ENTITY_HANDLE_BYTES 4)
     set(_ge_entity_handle_64_msbuild false)
+    set(_ge_generated_bindings_dir "")
 endif()
 add_compile_definitions(GE_ENTITY_HANDLE_64=${GE_ENTITY_HANDLE_64_VALUE})
 file(CONFIGURE OUTPUT "${CMAKE_SOURCE_DIR}/Managed/EntityHandleWidth.g.props"
-     CONTENT "<Project>\n  <PropertyGroup>\n    <GeEntityHandle64>@_ge_entity_handle_64_msbuild@</GeEntityHandle64>\n  </PropertyGroup>\n</Project>\n"
+     CONTENT "<Project>\n  <PropertyGroup>\n    <GeEntityHandle64>@_ge_entity_handle_64_msbuild@</GeEntityHandle64>\n    <GeGeneratedBindingsDir>@_ge_generated_bindings_dir@</GeGeneratedBindingsDir>\n  </PropertyGroup>\n</Project>\n"
      @ONLY)
 
 # The global definitions a module built out of process needs to compile engine headers as the

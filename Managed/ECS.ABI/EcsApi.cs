@@ -301,7 +301,7 @@ namespace GameEngine.ECS
         /// Creates an empty entity (Transform + Name), optionally parented.
         /// Returns the packed entity id (index+version).
         /// </summary>
-        public uint CreateEmptyEntity(string name, EntityId parentEntityId = 0)
+        public EntityId CreateEmptyEntity(string name, EntityId parentEntityId = 0)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
             if (Native.TryCreateEmptyEntity(m_handle, name ?? string.Empty, parentEntityId, out EntityId entity) != 0)
@@ -313,7 +313,7 @@ namespace GameEngine.ECS
         /// Creates a primitive entity (Transform + Name + MeshRenderer), optionally parented.
         /// Returns the packed entity id (index+version).
         /// </summary>
-        public uint CreatePrimitive(PrimitiveType primitive, string name, EntityId parentEntityId = 0)
+        public EntityId CreatePrimitive(PrimitiveType primitive, string name, EntityId parentEntityId = 0)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
             if (Native.TryCreatePrimitive(m_handle, primitive, name ?? string.Empty, parentEntityId, out EntityId entity) != 0)

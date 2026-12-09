@@ -76,7 +76,7 @@ private:
     // read of its material (the pattern's symmetry tag and the albedo tiling).
     struct ObservedRecipe
     {
-        uint32 Entity = 0;
+        ECS::EntityId Entity = 0;
         Components::SplinePaving Geometry{};
         MaterialPatternSymmetry PatternSymmetry{};
         Mathematics::Vector2 PatternTilesPerUV{1.0f, 1.0f};

@@ -18,7 +18,8 @@ namespace GameEngine::ComponentScanner
 class ApiResolver
 {
   public:
-    explicit ApiResolver(const std::vector<std::unique_ptr<ModuleDraft>>& modules);
+    // `entityBytes` is the size of an entity handle in the record layouts (--entity-bytes).
+    ApiResolver(const std::vector<std::unique_ptr<ModuleDraft>>& modules, std::uint32_t entityBytes);
 
     // The description of every module that marks a declaration, in module order.
     ApiDescription Resolve();
@@ -27,6 +28,7 @@ class ApiResolver
 
   private:
     const std::vector<std::unique_ptr<ModuleDraft>>& m_Modules;
+    std::uint32_t m_EntityBytes;
     std::vector<ApiNamedType> m_Named;
     std::vector<ApiRefusal> m_Refusals;
 

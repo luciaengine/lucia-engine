@@ -125,7 +125,7 @@ bool CachedQuery::ArchetypeHasComponent(std::size_t archetypeIndex, ComponentTyp
     return !info || !archetype->GetSignature().Contains(ComponentDisabledTypeId(info->Name));
 }
 
-std::pair<uint32_t*, std::size_t> CachedQuery::GetChunkEntityIds(std::size_t archetypeIndex,
+std::pair<EntityId*, std::size_t> CachedQuery::GetChunkEntityIds(std::size_t archetypeIndex,
                                                                   std::size_t chunkIndex)
 {
     auto* archetype = GetArchetype(archetypeIndex);
@@ -149,7 +149,7 @@ std::pair<uint32_t*, std::size_t> CachedQuery::GetChunkEntityIds(std::size_t arc
     return {m_EntityIdScratch.data(), count};
 }
 
-std::pair<uint32_t*, std::size_t> CachedQuery::GetEntityIdSlice(std::size_t archetypeIndex,
+std::pair<EntityId*, std::size_t> CachedQuery::GetEntityIdSlice(std::size_t archetypeIndex,
                                                                 std::size_t entityOffset,
                                                                 std::size_t maxCount)
 {

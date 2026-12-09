@@ -28,12 +28,12 @@ namespace GameEngine.ECS.Internal
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int CachedQueryGetArchetypeInfo_Delegate(
-            ulong query, uint archetypeIndex, out EntityId entityCount, out uint chunkCount);
+            ulong query, uint archetypeIndex, out uint entityCount, out uint chunkCount);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int CachedQueryGetChunkEntityIds_Delegate(
             ulong query, uint archetypeIndex, uint chunkIndex,
-            out uint* outEntityIds, out uint outCount);
+            out EntityId* outEntityIds, out uint outCount);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int HasComponent_Delegate(
@@ -69,12 +69,12 @@ namespace GameEngine.ECS.Internal
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int CachedQueryGetComponentSlice_Delegate(
             ulong query, uint archetypeIndex, ulong componentTypeId,
-            EntityId entityOffset, out void* outData, out uint outCount, out uint outStride);
+            uint entityOffset, out void* outData, out uint outCount, out uint outStride);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int CachedQueryGetEntityIdSlice_Delegate(
-            ulong query, uint archetypeIndex, EntityId entityOffset,
-            uint maxCount, out uint* outEntityIds, out uint outCount);
+            ulong query, uint archetypeIndex, uint entityOffset,
+            uint maxCount, out EntityId* outEntityIds, out uint outCount);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int CachedQueryGetChunkDataV2_Delegate(
@@ -229,7 +229,7 @@ namespace GameEngine.ECS.Internal
                 throw new MissingMethodException("ECS ABI CachedQueryGetArchetypeInfo not available");
 
             int rc = s_cachedQueryGetArchetypeInfo(queryHandle, (uint)archetypeIndex,
-                out EntityId entities, out uint chunks);
+                out uint entities, out uint chunks);
             if (rc != 0)
                 throw new InvalidOperationException($"CachedQueryGetArchetypeInfo failed rc={rc}");
             entityCount = (int)entities;
@@ -309,14 +309,14 @@ namespace GameEngine.ECS.Internal
 
             int rc = s_cachedQueryGetChunkEntityIds(queryHandle,
                 (uint)archetypeIndex, (uint)chunkIndex,
-                out uint* entityIds, out uint count);
+                out EntityId* entityIds, out uint count);
             if (rc != 0)
                 throw new InvalidOperationException($"CachedQueryGetChunkEntityIds failed rc={rc}");
 
             if (entityIds == null || count == 0)
-                return ReadOnlySpan<uint>.Empty;
+                return ReadOnlySpan<EntityId>.Empty;
 
-            return new ReadOnlySpan<uint>(entityIds, (int)count);
+            return new ReadOnlySpan<EntityId>(entityIds, (int)count);
         }
 
         /// <summary>
@@ -384,7 +384,7 @@ namespace GameEngine.ECS.Internal
         /// Creates a new empty entity (no components). Returns a valid entity ID immediately.
         /// Used by EntityCommands for deferred structural operations.
         /// </summary>
-        public static uint CreateEntityRaw(ulong worldHandle)
+        public static EntityId CreateEntityRaw(ulong worldHandle)
         {
             EnsureLoaded();
             if (s_createEntityRaw == null)
@@ -445,7 +445,7 @@ namespace GameEngine.ECS.Internal
         /// its root at the 16 floats of <paramref name="at"/> under <paramref name="parent"/> (0 for none), and returns
         /// the root. Returns 0 when the prefab is not resident; the engine then logs the fix once per prefab.
         /// </summary>
-        public static uint SpawnPrefab(ulong worldHandle, byte* prefabGuid, float* at, EntityId parent)
+        public static EntityId SpawnPrefab(ulong worldHandle, byte* prefabGuid, float* at, EntityId parent)
         {
             EnsureLoaded();
             if (s_spawnPrefab == null)
@@ -549,14 +549,14 @@ namespace GameEngine.ECS.Internal
 
             int rc = s_cachedQueryGetEntityIdSlice(queryHandle,
                 (uint)archetypeIndex, (uint)entityOffset, (uint)maxCount,
-                out uint* entityIds, out uint count);
+                out EntityId* entityIds, out uint count);
             if (rc != 0)
                 throw new InvalidOperationException($"CachedQueryGetEntityIdSlice failed rc={rc}");
 
             if (entityIds == null || count == 0)
-                return ReadOnlySpan<uint>.Empty;
+                return ReadOnlySpan<EntityId>.Empty;
 
-            return new ReadOnlySpan<uint>(entityIds, (int)count);
+            return new ReadOnlySpan<EntityId>(entityIds, (int)count);
         }
     }
 }

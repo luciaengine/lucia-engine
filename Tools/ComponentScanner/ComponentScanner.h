@@ -25,6 +25,9 @@
 //     [--emit-csharp <dir>]     with it, the C# binding of each module (<Module>.g.cs,
 //                               CSharpBindingEmitter.h); with either, a declaration the
 //                               generators cannot emit is refused (BindingRules.h)
+//     [--entity-bytes 4|8]      with it, the size of an entity handle in the record and
+//                               mirror layouts: 4 (the default, the committed outputs) or 8
+//                               (a build with GE_ENTITY_HANDLE_64)
 //     [--api-components <dir>]  (repeatable) with it, the C# mirrors of the components of
 //                               these roots (ComponentMirror.h): component-classes.txt in the
 //                               --emit-api dir, Components/<header>.g.cs under --emit-csharp,

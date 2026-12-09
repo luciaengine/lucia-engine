@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <tuple>
 
 namespace fs = std::filesystem;
 
@@ -54,6 +55,45 @@ TEST(ScriptBindings, NativeAndCSharpBindingsOfTheProbeAreTheGoldens)
         EXPECT_EQ(ReadFile(kFixture / "Expected" / file), ReadFile(native / file)) << file;
     EXPECT_EQ(ReadFile(kFixture / "Expected" / "Probe.g.cs"), ReadFile(csharp / "Probe.g.cs"));
     EXPECT_FALSE(fs::exists(native / "Removed.script.gen.cpp")) << "a module that is gone leaves no binding behind";
+}
+
+// --entity-bytes sets the size of an entity handle in the record layouts: 4 is the committed layout,
+// 8 the layout of a build with GE_ENTITY_HANDLE_64. A handle stays 4-byte aligned in both.
+TEST(ScriptBindings, EntityBytesSetTheEntityFieldsOfTheRecordLayouts)
+{
+    for (const auto& [bytes, otherOffset, touchSize] :
+         {std::tuple{"4", "== 4", "== 16"}, std::tuple{"8", "== 8", "== 24"}})
+    {
+        GameEngine::TestUtils::ScopedTempDir scratch(GameEngine::TestUtils::MakeUniqueTempDirectory("ComponentScannerEntityBytes"));
+        const fs::path native = scratch.Path() / "native";
+        std::ostringstream out;
+        std::ostringstream err;
+        const int exitCode = GameEngine::ComponentScanner::Run(
+            {"--api-modules", Utf8Text(kFixture / "Good"), "--emit-api", Utf8Text(scratch.Path() / "api"), "--emit-native",
+             Utf8Text(native), "--entity-bytes", bytes},
+            out, err);
+
+        ASSERT_EQ(0, exitCode) << err.str();
+        const std::string binding = ReadFile(native / "Probe.script.gen.cpp");
+        EXPECT_NE(binding.find(std::string("offsetof(GameEngine::Probe::Touch, other) ") + otherOffset), std::string::npos)
+            << bytes;
+        EXPECT_NE(binding.find(std::string("sizeof(GameEngine::Probe::Touch) ") + touchSize), std::string::npos) << bytes;
+        EXPECT_NE(binding.find("alignof(GameEngine::Probe::Touch) == 4"), std::string::npos) << bytes;
+    }
+}
+
+TEST(ScriptBindings, EntityBytesRefusesAWidthNoBuildHas)
+{
+    GameEngine::TestUtils::ScopedTempDir scratch(GameEngine::TestUtils::MakeUniqueTempDirectory("ComponentScannerEntityBytes"));
+    std::ostringstream out;
+    std::ostringstream err;
+    const int exitCode = GameEngine::ComponentScanner::Run(
+        {"--api-modules", Utf8Text(kFixture / "Good"), "--emit-api", Utf8Text(scratch.Path() / "api"), "--entity-bytes", "6"},
+        out, err);
+
+    EXPECT_EQ(2, exitCode);
+    EXPECT_NE(err.str().find("--entity-bytes takes 4 or 8"), std::string::npos) << err.str();
+    EXPECT_FALSE(fs::exists(scratch.Path() / "api"));
 }
 
 // The slice-1 fixture holds every kind of the description; the generators refuse the ones they do

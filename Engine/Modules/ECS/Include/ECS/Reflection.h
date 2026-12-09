@@ -24,6 +24,7 @@
 // FieldTypeTraits<T> — see FieldTypeTraits below.
 
 #include "ECS/Component/ComponentTypeName.h"
+#include "ECS/EntityHandle.h"
 #include "Types/Color.h"
 
 #include <cstddef>
@@ -34,11 +35,6 @@
 
 namespace GameEngine {
 namespace ECS {
-
-// Forward-declared so the EntityHandle trait can be specialized without pulling
-// in the full ECS.h here. Reflecting a component that has an EntityHandle field
-// still requires ECS.h at the GE_REFLECT site (for offsetof/sizeof completeness).
-struct EntityHandle;
 
 // Element/base type of a reflected field.
 //
@@ -314,8 +310,8 @@ constexpr std::uint32_t FieldElementSize(FieldTypeId type)
         case FieldTypeId::Int32:
         case FieldTypeId::UInt32:
         case FieldTypeId::Float:
-        case FieldTypeId::EntityHandle:
         case FieldTypeId::RenderLayerMask: return 4;
+        case FieldTypeId::EntityHandle: return sizeof(EntityHandle);
         case FieldTypeId::Int64:
         case FieldTypeId::UInt64:
         case FieldTypeId::Double:      return 8;
@@ -334,7 +330,7 @@ constexpr std::uint32_t FieldElementSize(FieldTypeId type)
 
 // A composite's hardcoded element size must match the mapped C++ type's layout,
 // or array-count derivation silently truncates. Pin each mapped composite here as
-// its trait is added. (EntityHandle is pinned by sizeof(EntityHandle)==4 in ECS.h;
+// its trait is added. (EntityHandle returns sizeof(EntityHandle) above;
 // Mathematics vector/quat/mat types get their assert with their traits later.)
 static_assert(FieldElementSize(FieldTypeId::Color) == sizeof(ColorLinear),
               "FieldElementSize(Color) must equal sizeof(ColorLinear)");
