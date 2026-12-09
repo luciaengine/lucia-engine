@@ -61,7 +61,8 @@ public:
             const uint32 index = CellIndex(cellX, cellZ);
             return m_Blocked[index] != 0 || m_DynamicBlocked[index] != 0;
         }
-        float32 GetCellHeight(uint32 cellX, uint32 cellZ) const
+        /// The cell's height in meters, as an offset from GridSettings::Origin.Y; 0 for a cell off the grid.
+        float32 GetCellLocalHeight(uint32 cellX, uint32 cellZ) const
         {
             return IsValidCell(cellX, cellZ) ? m_Heights[CellIndex(cellX, cellZ)] : 0.0f;
         }
@@ -82,16 +83,19 @@ public:
             return m_Regions[firstIndex] == m_Regions[secondIndex];
         }
 
-        bool WorldToCell(float32 worldX, float32 worldZ, uint32& outCellX, uint32& outCellZ) const;
-        void CellToWorld(uint32 cellX, uint32 cellZ, float32& outWorldX, float32& outWorldZ) const;
-        // First blocked cell on the grid line from start to end, corners
-        // included; GridMap::Raycast's contract.
-        bool Raycast(float32 startX, float32 startZ, float32 endX, float32 endZ,
-                     float32& hitX, float32& hitY, float32& hitZ) const;
+        // The grid's cell functions take and return offsets from GridSettings::Origin (GridSettings::ToLocal).
+        // The cell under the offset; Y is not read.
+        bool LocalToCell(const Mathematics::Vector3& local, uint32& outCellX, uint32& outCellZ) const;
+        // The cell's center, with Y the cell's height.
+        Mathematics::Vector3 CellCenter(uint32 cellX, uint32 cellZ) const;
+        // First blocked cell on the grid line from start to end, corners included; GridMap::Raycast's
+        // contract. The Y of start and end is not read; the hit is the blocked cell's CellCenter.
+        bool Raycast(const Mathematics::Vector3& start, const Mathematics::Vector3& end,
+                     Mathematics::Vector3& outHit) const;
         // True when the start's cell is open and a disc of `radius` that goes from start to end keeps
         // `radius` from every blocked or off-grid cell outside `openCells`. A zero radius tests
-        // the line as Raycast does and takes no `openCells`.
-        bool IsSegmentClear(float32 startX, float32 startZ, float32 endX, float32 endZ,
+        // the line as Raycast does and takes no `openCells`. The Y of start and end is not read.
+        bool IsSegmentClear(const Mathematics::Vector3& start, const Mathematics::Vector3& end,
                             float32 radius, const CellRange* openCells = nullptr) const;
 
     private:
@@ -119,15 +123,14 @@ public:
     // True when the point's cell is open and a disc of `radius` around the
     // point stays on the grid and at least `radius` from every blocked cell's
     // rectangle (ReadView::IsSegmentClear with start and end at the point).
-    bool IsPointNavigable(float32 x, float32 y, float32 z, float32 radius) const override;
-    bool GetClosestNavigablePoint(float32 x, float32 y, float32 z, float32 searchRadius,
-                                   float32& outX, float32& outY, float32& outZ) const override;
-    bool Raycast(float32 startX, float32 startY, float32 startZ,
-                 float32 endX, float32 endY, float32 endZ,
-                 float32& hitX, float32& hitY, float32& hitZ) const override;
-    // ReadView::IsSegmentClear on this map. Like Raycast it reads only the
-    // blocked arrays, so it needs no path-solve window.
-    bool IsSegmentClear(float32 startX, float32 startZ, float32 endX, float32 endZ,
+    bool IsPointNavigable(const Mathematics::WorldPosition& point, float32 radius) const override;
+    bool GetClosestNavigablePoint(const Mathematics::WorldPosition& point, float32 searchRadius,
+                                  Mathematics::WorldPosition& outPoint) const override;
+    bool Raycast(const Mathematics::WorldPosition& start, const Mathematics::WorldPosition& end,
+                 Mathematics::WorldPosition& outHit) const override;
+    // ReadView::IsSegmentClear on this map, between offsets from the origin. Like Raycast it reads only
+    // the blocked arrays, so it needs no path-solve window.
+    bool IsSegmentClear(const Mathematics::Vector3& start, const Mathematics::Vector3& end,
                         float32 radius, const CellRange* openCells = nullptr) const;
 
     // Configuration
@@ -140,8 +143,12 @@ public:
     void SetCellCost(uint32 cellX, uint32 cellZ, float32 cost);
     bool IsCellBlocked(uint32 cellX, uint32 cellZ) const;
     void SetCellBlocked(uint32 cellX, uint32 cellZ, bool blocked);
-    float32 GetCellHeight(uint32 cellX, uint32 cellZ) const;
-    void SetCellHeight(uint32 cellX, uint32 cellZ, float32 height);
+    /// The cell's height in meters, as an offset from GridSettings::Origin.Y; 0 for a cell off the grid.
+    /// The world height is GetSettings().ToWorld(CellCenter(cellX, cellZ)).Y.
+    float32 GetCellLocalHeight(uint32 cellX, uint32 cellZ) const;
+    /// Sets the cell's height in meters, as an offset from GridSettings::Origin.Y (GridSettings::ToLocal
+    /// gives it from a world point). A cell off the grid is ignored.
+    void SetCellLocalHeight(uint32 cellX, uint32 cellZ, float32 localHeight);
 
     // Dynamic obstacle blocking (cleared and rebuilt each frame)
     void SetCellDynamicBlocked(uint32 cellX, uint32 cellZ, bool blocked);
@@ -161,9 +168,10 @@ public:
     // concurrent, not lifetime spawned ids.
     uint32 GetReservedAgentCount() const;
 
-    // Coordinate conversion
-    bool WorldToCell(float32 worldX, float32 worldZ, uint32& outCellX, uint32& outCellZ) const;
-    void CellToWorld(uint32 cellX, uint32 cellZ, float32& outWorldX, float32& outWorldZ) const;
+    // Coordinate conversion, in offsets from GridSettings::Origin (GridSettings::ToLocal, ToWorld): the
+    // cell under an offset, whose Y is not read, and a cell's center, with Y the cell's height.
+    bool LocalToCell(const Mathematics::Vector3& local, uint32& outCellX, uint32& outCellZ) const;
+    Mathematics::Vector3 CellCenter(uint32 cellX, uint32 cellZ) const;
 
     // Cells covered either side of the centre by an agent of this radius: zero
     // while the agent fits inside one cell, otherwise ceil(radius / cellSize).
@@ -212,7 +220,7 @@ private:
     // FindPath inside an open path-solve window, without the PathBuffer: reads through View() and
     // writes only outPoints (a Complete path, cleared first) and outRecord (Microseconds stays 0).
     // Solves on several threads, each on its own solver, may run at once inside one window.
-    PathStatus FindPathPoints(const PathRequest& request, AStarSolver& solver, std::vector<PathPoint>& outPoints,
+    PathStatus FindPathPoints(const PathRequest& request, AStarSolver& solver, std::vector<Mathematics::WorldPosition>& outPoints,
                               GridSolveRecord& outRecord) const;
 
     GridSettings m_Settings;
@@ -238,9 +246,9 @@ private:
     std::atomic<uint32> m_TopologyVersion{0};
     mutable std::atomic<uint32> m_PathSolveWindows{0};
 
-    // Each cell's region, labelled by View() while m_RegionsCurrent is false; SetCellBlocked and SetCellHeight clear
-    // it, outside path-solve windows. Views read the flag (acquire) and the labels with no lock; the labelling holds
-    // m_RegionsMutex, taken only inside a window after its reservation lock, and sets the flag (release) at the end.
+    // Each cell's region, labelled by View() while m_RegionsCurrent is false; SetCellBlocked and SetCellLocalHeight
+    // clear it, outside path-solve windows. Views read the flag (acquire) and the labels with no lock; the labelling
+    // holds m_RegionsMutex, taken only inside a window after its reservation lock, and sets the flag (release) at the end.
     mutable std::vector<uint32> m_Regions;
     // The sets the labelling joins the cells in; only the labelling reads them, under m_RegionsMutex.
     mutable DisjointSets m_RegionSets;

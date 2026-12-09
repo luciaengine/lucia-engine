@@ -187,11 +187,13 @@ inline ECS::Entity CreateBoxFieldGridSurface(ECS::World& world, Pathfinding::Gri
 inline uint64 GridDigest(const Pathfinding::GridMap& grid)
 {
     uint64 hash = Hashing::kFnv1a64OffsetBasis;
+    const float64 originY = grid.GetSettings().Origin.Y;
     for (uint32 z = 0; z < grid.GetSettings().Depth; ++z)
         for (uint32 x = 0; x < grid.GetSettings().Width; ++x)
         {
+            const float64 height = originY + grid.GetCellLocalHeight(x, z);
             hash = Hashing::Fnv1a64Value(hash, static_cast<uint8>(grid.IsCellBlocked(x, z)));
-            hash = Hashing::Fnv1a64Value(hash, static_cast<int64>(std::llround(grid.GetCellHeight(x, z) * 1000.0f)));
+            hash = Hashing::Fnv1a64Value(hash, static_cast<int64>(std::llround(height * 1000.0)));
         }
     return hash;
 }

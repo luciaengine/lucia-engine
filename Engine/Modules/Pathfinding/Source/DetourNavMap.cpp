@@ -1,6 +1,8 @@
 #include "Pathfinding/DetourNavMap.h"
 #include "Pathfinding/PathBuffer.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Geometry.h"
+#include "Mathematics/Vector3.h"
 
 #include <algorithm>
 #include <atomic>
@@ -30,7 +32,7 @@ static_assert(sizeof(int) == sizeof(uint32), "Recast API expects int-sized indic
 
 static constexpr int32 kMaxPathPolys = 256;
 static constexpr int32 kMaxStraightPathPoints = 256;
-static constexpr float32 kPolySearchExtent[3] = {2.0f, 4.0f, 2.0f};
+static constexpr Mathematics::Vector3 kPolySearchExtent{2.0f, 4.0f, 2.0f};
 // Search nodes a query may visit: enough for a path across a full chart.
 static constexpr int32 kQueryNodePool = 65535;
 
@@ -257,18 +259,10 @@ struct DetourNavMap::Impl
         return true;
     }
 
-    void ToLocal(float32 x, float32 y, float32 z, float32 out[3]) const
+    // `local` is a point in one of Detour's float buffers.
+    Mathematics::WorldPosition ToWorld(const float32* local) const
     {
-        Chart.ToChart(x, y, z, out);
-    }
-
-    void ToWorld(const float32 local[3], float32& outX, float32& outY, float32& outZ) const
-    {
-        float64 world[3];
-        Chart.ToWorld(local, world);
-        outX = static_cast<float32>(world[0]);
-        outY = static_cast<float32>(world[1]);
-        outZ = static_cast<float32>(world[2]);
+        return Chart.ToWorld(Mathematics::Vector3(local[0], local[1], local[2]));
     }
 
     // An edge with no polygon across it: no neighbour inside the tile, and a tile-border edge whose
@@ -313,9 +307,9 @@ struct DetourNavMap::Impl
 
             for (int32 v = 0; v < tile->header->vertCount; ++v)
             {
-                float32 world[3];
-                ToWorld(&tile->verts[v * 3], world[0], world[1], world[2]);
-                DebugVertices.insert(DebugVertices.end(), world, world + 3);
+                // The debug mesh holds 32-bit world values: the marked narrowing of each vertex.
+                const Mathematics::Vector3 world = ToWorld(&tile->verts[v * 3]) - Mathematics::WorldPosition{};
+                DebugVertices.insert(DebugVertices.end(), world.v, world.v + 3);
             }
 
             for (int32 p = 0; p < tile->header->polyCount; ++p)
@@ -739,29 +733,28 @@ PathStatus DetourNavMap::FindPath(const PathRequest& request, PathBuffer& pathBu
     if (!IsBuilt())
         return PathStatus::Failed;
 
-    float32 startPos[3];
-    float32 endPos[3];
-    m_Impl->ToLocal(request.StartX, request.StartY, request.StartZ, startPos);
-    m_Impl->ToLocal(request.EndX, request.EndY, request.EndZ, endPos);
-    const float32 extent[3] = {request.AgentRadius * 4.0f, request.AgentHeight, request.AgentRadius * 4.0f};
+    const Mathematics::Vector3 startPos = m_Impl->Chart.ToChart(request.Start);
+    const Mathematics::Vector3 endPos = m_Impl->Chart.ToChart(request.End);
+    const Mathematics::Vector3 extent(request.AgentRadius * 4.0f, request.AgentHeight, request.AgentRadius * 4.0f);
 
     dtPolyRef startRef = 0, endRef = 0;
-    float32 nearestStartPos[3], nearestEndPos[3];
+    Mathematics::Vector3 nearestStartPos;
+    Mathematics::Vector3 nearestEndPos;
 
-    dtStatus status = m_Impl->NavQuery->findNearestPoly(startPos, extent, &m_Impl->Filter,
-                                                         &startRef, nearestStartPos);
+    dtStatus status = m_Impl->NavQuery->findNearestPoly(startPos.v, extent.v, &m_Impl->Filter,
+                                                         &startRef, nearestStartPos.v);
     if (dtStatusFailed(status) || startRef == 0)
         return PathStatus::Failed;
 
-    status = m_Impl->NavQuery->findNearestPoly(endPos, extent, &m_Impl->Filter,
-                                                &endRef, nearestEndPos);
+    status = m_Impl->NavQuery->findNearestPoly(endPos.v, extent.v, &m_Impl->Filter,
+                                                &endRef, nearestEndPos.v);
     if (dtStatusFailed(status) || endRef == 0)
         return PathStatus::Failed;
 
     dtPolyRef pathPolys[kMaxPathPolys];
     int32 pathPolyCount = 0;
     const dtStatus findPathStatus = m_Impl->NavQuery->findPath(
-        startRef, endRef, nearestStartPos, nearestEndPos,
+        startRef, endRef, nearestStartPos.v, nearestEndPos.v,
         &m_Impl->Filter, pathPolys, &pathPolyCount, kMaxPathPolys);
     if (dtStatusFailed(findPathStatus) || pathPolyCount == 0)
         return PathStatus::Failed;
@@ -771,7 +764,7 @@ PathStatus DetourNavMap::FindPath(const PathRequest& request, PathBuffer& pathBu
     dtPolyRef straightPathPolys[kMaxStraightPathPoints];
     int32 straightPathCount = 0;
 
-    status = m_Impl->NavQuery->findStraightPath(nearestStartPos, nearestEndPos,
+    status = m_Impl->NavQuery->findStraightPath(nearestStartPos.v, nearestEndPos.v,
                                                   pathPolys, pathPolyCount,
                                                   straightPath, straightPathFlags,
                                                   straightPathPolys, &straightPathCount,
@@ -779,9 +772,9 @@ PathStatus DetourNavMap::FindPath(const PathRequest& request, PathBuffer& pathBu
     if (dtStatusFailed(status) || straightPathCount == 0)
         return PathStatus::Failed;
 
-    std::vector<PathPoint> points(straightPathCount);
+    std::vector<Mathematics::WorldPosition> points(straightPathCount);
     for (int32 i = 0; i < straightPathCount; ++i)
-        m_Impl->ToWorld(&straightPath[i * 3], points[i].X, points[i].Y, points[i].Z);
+        points[i] = m_Impl->ToWorld(&straightPath[i * 3]);
 
     outPath = pathBuffer.AllocatePath(points.data(), static_cast<uint32>(points.size()));
 
@@ -790,100 +783,93 @@ PathStatus DetourNavMap::FindPath(const PathRequest& request, PathBuffer& pathBu
     return isPartial ? PathStatus::Partial : PathStatus::Complete;
 }
 
-bool DetourNavMap::IsPointNavigable(float32 x, float32 y, float32 z, float32 radius) const
+bool DetourNavMap::IsPointNavigable(const Mathematics::WorldPosition& point, float32 radius) const
 {
     if (!IsBuilt())
         return false;
 
-    float32 pos[3];
-    m_Impl->ToLocal(x, y, z, pos);
-    const float32 extent[3] = {radius, radius * 2.0f, radius};
+    const Mathematics::Vector3 pos = m_Impl->Chart.ToChart(point);
+    const Mathematics::Vector3 extent(radius, radius * 2.0f, radius);
 
     dtPolyRef ref = 0;
-    float32 nearestPos[3];
-    dtStatus status = m_Impl->NavQuery->findNearestPoly(pos, extent, &m_Impl->Filter, &ref, nearestPos);
+    Mathematics::Vector3 nearestPos;
+    dtStatus status = m_Impl->NavQuery->findNearestPoly(pos.v, extent.v, &m_Impl->Filter, &ref, nearestPos.v);
     if (dtStatusFailed(status) || ref == 0)
         return false;
 
     // Check XZ distance to nearest navigable point (height is checked separately
     // with a more generous tolerance since navmesh Y can differ from query Y due
     // to terrain slope within a polygon).
-    const float32 dx = nearestPos[0] - pos[0];
-    const float32 dz = nearestPos[2] - pos[2];
+    const float32 dx = nearestPos.x - pos.x;
+    const float32 dz = nearestPos.z - pos.z;
     const float32 distXZSq = dx * dx + dz * dz;
-    const float32 dy = std::abs(nearestPos[1] - pos[1]);
+    const float32 dy = std::abs(nearestPos.y - pos.y);
     return distXZSq <= radius * radius && dy <= radius * 2.0f;
 }
 
-bool DetourNavMap::GetClosestNavigablePoint(float32 x, float32 y, float32 z, float32 searchRadius,
-                                             float32& outX, float32& outY, float32& outZ) const
+bool DetourNavMap::GetClosestNavigablePoint(const Mathematics::WorldPosition& point, float32 searchRadius,
+                                             Mathematics::WorldPosition& outPoint) const
 {
     if (!IsBuilt())
         return false;
 
-    float32 pos[3];
-    m_Impl->ToLocal(x, y, z, pos);
-    const float32 extent[3] = {searchRadius, searchRadius, searchRadius};
+    const Mathematics::Vector3 pos = m_Impl->Chart.ToChart(point);
+    const Mathematics::Vector3 extent(searchRadius, searchRadius, searchRadius);
 
     dtPolyRef ref = 0;
-    float32 nearestPos[3];
-    dtStatus status = m_Impl->NavQuery->findNearestPoly(pos, extent, &m_Impl->Filter, &ref, nearestPos);
+    Mathematics::Vector3 nearestPos;
+    dtStatus status = m_Impl->NavQuery->findNearestPoly(pos.v, extent.v, &m_Impl->Filter, &ref, nearestPos.v);
     if (dtStatusFailed(status) || ref == 0)
         return false;
 
     // Reject results outside the requested search radius in the XZ plane
     // (Detour's extent is an AABB, so corner results can exceed the radius).
-    const float32 dx = nearestPos[0] - pos[0];
-    const float32 dz = nearestPos[2] - pos[2];
+    const float32 dx = nearestPos.x - pos.x;
+    const float32 dz = nearestPos.z - pos.z;
     if (dx * dx + dz * dz > searchRadius * searchRadius)
         return false;
 
-    m_Impl->ToWorld(nearestPos, outX, outY, outZ);
+    outPoint = m_Impl->ToWorld(nearestPos.v);
     return true;
 }
 
 // NOTE: The start position is snapped to the nearest point on the navmesh via
 // findNearestPoly before the raycast is performed. This means the actual ray
-// origin may differ from (startX, startY, startZ) if the start is off-mesh.
+// origin may differ from `start` if the start is off-mesh.
 // The returned hit point is along the snapped ray, not the original ray.
 // Callers that need the exact ray origin should verify the start is on the
 // navmesh (e.g., via IsPointNavigable) before calling Raycast.
-bool DetourNavMap::Raycast(float32 startX, float32 startY, float32 startZ,
-                            float32 endX, float32 endY, float32 endZ,
-                            float32& hitX, float32& hitY, float32& hitZ) const
+bool DetourNavMap::Raycast(const Mathematics::WorldPosition& start, const Mathematics::WorldPosition& end,
+                           Mathematics::WorldPosition& outHit) const
 {
     if (!IsBuilt())
         return false;
 
-    float32 startPos[3];
-    float32 endPos[3];
-    m_Impl->ToLocal(startX, startY, startZ, startPos);
-    m_Impl->ToLocal(endX, endY, endZ, endPos);
+    const Mathematics::Vector3 startPos = m_Impl->Chart.ToChart(start);
+    const Mathematics::Vector3 endPos = m_Impl->Chart.ToChart(end);
 
     dtPolyRef startRef = 0;
-    float32 nearestPos[3];
-    dtStatus status = m_Impl->NavQuery->findNearestPoly(startPos, kPolySearchExtent,
-                                                         &m_Impl->Filter, &startRef, nearestPos);
+    Mathematics::Vector3 nearestPos;
+    dtStatus status = m_Impl->NavQuery->findNearestPoly(startPos.v, kPolySearchExtent.v,
+                                                         &m_Impl->Filter, &startRef, nearestPos.v);
     if (dtStatusFailed(status) || startRef == 0)
         return false;
 
     float32 t = 0.0f;
-    float32 hitNormal[3];
+    Mathematics::Vector3 hitNormal;
     dtPolyRef pathPolys[kMaxPathPolys];
     int32 pathPolyCount = 0;
 
-    status = m_Impl->NavQuery->raycast(startRef, nearestPos, endPos, &m_Impl->Filter,
-                                        &t, hitNormal, pathPolys, &pathPolyCount, kMaxPathPolys);
+    status = m_Impl->NavQuery->raycast(startRef, nearestPos.v, endPos.v, &m_Impl->Filter,
+                                        &t, hitNormal.v, pathPolys, &pathPolyCount, kMaxPathPolys);
     if (dtStatusFailed(status))
         return false;
 
     if (t >= 1.0f)
         return false; // No hit, ray reached end
 
-    const float32 hit[3] = {nearestPos[0] + (endPos[0] - nearestPos[0]) * t,
-                            nearestPos[1] + (endPos[1] - nearestPos[1]) * t,
-                            nearestPos[2] + (endPos[2] - nearestPos[2]) * t};
-    m_Impl->ToWorld(hit, hitX, hitY, hitZ);
+    const Mathematics::Vector3 hit = Mathematics::Lerp(nearestPos, endPos, t);
+    outHit = m_Impl->ToWorld(hit.v);
     return true;
 }
 
@@ -1038,20 +1024,19 @@ PathStatus DetourNavMap::FindPath(const PathRequest& /*request*/, PathBuffer& /*
     return PathStatus::Failed;
 }
 
-bool DetourNavMap::IsPointNavigable(float32 /*x*/, float32 /*y*/, float32 /*z*/, float32 /*radius*/) const
+bool DetourNavMap::IsPointNavigable(const Mathematics::WorldPosition& /*point*/, float32 /*radius*/) const
 {
     return false;
 }
 
-bool DetourNavMap::GetClosestNavigablePoint(float32 /*x*/, float32 /*y*/, float32 /*z*/, float32 /*searchRadius*/,
-                                             float32& /*outX*/, float32& /*outY*/, float32& /*outZ*/) const
+bool DetourNavMap::GetClosestNavigablePoint(const Mathematics::WorldPosition& /*point*/, float32 /*searchRadius*/,
+                                             Mathematics::WorldPosition& /*outPoint*/) const
 {
     return false;
 }
 
-bool DetourNavMap::Raycast(float32 /*startX*/, float32 /*startY*/, float32 /*startZ*/,
-                            float32 /*endX*/, float32 /*endY*/, float32 /*endZ*/,
-                            float32& /*hitX*/, float32& /*hitY*/, float32& /*hitZ*/) const
+bool DetourNavMap::Raycast(const Mathematics::WorldPosition& /*start*/, const Mathematics::WorldPosition& /*end*/,
+                           Mathematics::WorldPosition& /*outHit*/) const
 {
     return false;
 }

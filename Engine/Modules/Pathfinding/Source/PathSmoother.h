@@ -15,8 +15,10 @@ class PathSmoother
 {
 public:
     // Smooths the path in-place. Returns the new point count.
-    // The input points are world-space coordinates from GridMap::FindPath.
-    static uint32 Smooth(const GridMap::ReadView& grid, std::vector<PathPoint>& points, float32 agentRadius);
+    // The input points are the world points of GridMap::FindPath; the segment tests read them as offsets
+    // from the grid's origin.
+    static uint32 Smooth(const GridMap::ReadView& grid, std::vector<Mathematics::WorldPosition>& points,
+                         float32 agentRadius);
 };
 
 } // namespace GameEngine::Pathfinding

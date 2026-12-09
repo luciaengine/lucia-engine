@@ -51,16 +51,15 @@ void ReadTileRectangle(const Pathfinding::NavMeshSettings& settings, const Pathf
 {
     Pathfinding::DetourNavMap::GetTileBounds(settings, key.X, key.Z, minX, minZ, maxX, maxZ);
     const float32 border = Pathfinding::DetourNavMap::GetTileBorder(settings);
-    const float32 localMin[3] = {minX - border, 0.0f, minZ - border};
-    const float32 localMax[3] = {maxX + border, 0.0f, maxZ + border};
-    float64 worldMin[3];
-    float64 worldMax[3];
-    chart.ToWorld(localMin, worldMin);
-    chart.ToWorld(localMax, worldMax);
-    minX = static_cast<float32>(worldMin[0]);
-    minZ = static_cast<float32>(worldMin[2]);
-    maxX = static_cast<float32>(worldMax[0]);
-    maxZ = static_cast<float32>(worldMax[2]);
+    // The bake sources hold 32-bit world values: the marked narrowing of the rectangle's corners.
+    const Mathematics::Vector3 worldMin =
+        chart.ToWorld(Mathematics::Vector3(minX - border, 0.0f, minZ - border)) - Mathematics::WorldPosition{};
+    const Mathematics::Vector3 worldMax =
+        chart.ToWorld(Mathematics::Vector3(maxX + border, 0.0f, maxZ + border)) - Mathematics::WorldPosition{};
+    minX = worldMin.x;
+    minZ = worldMin.z;
+    maxX = worldMax.x;
+    maxZ = worldMax.z;
 }
 
 // Sides of the polygon a carve's cylinder is cut as. The polygon circumscribes the circle, so the cut
@@ -84,9 +83,9 @@ void CarvesInChart(const std::vector<NavigationCarve>& carves, const Pathfinding
         for (uint32 side = 0; side < kCarveSides; ++side)
         {
             const float32 angle = kTwoPi * static_cast<float32>(side) / static_cast<float32>(kCarveSides);
-            float32 local[3];
-            chart.ToChart(carve.X + radius * std::cos(angle), carve.MinY, carve.Z + radius * std::sin(angle), local);
-            points.insert(points.end(), local, local + 3);
+            const Mathematics::Vector3 local = chart.ToChart(Mathematics::WorldPosition{
+                carve.X + radius * std::cos(angle), carve.MinY, carve.Z + radius * std::sin(angle)});
+            points.insert(points.end(), local.v, local.v + 3);
         }
         Pathfinding::DetourNavMap::CarvePrism& prism = prisms.emplace_back();
         prism.PointCount = kCarveSides;
@@ -102,7 +101,11 @@ void CarvesInChart(const std::vector<NavigationCarve>& carves, const Pathfinding
 void MoveIntoChart(const Pathfinding::NavMeshChart& chart, std::vector<float32>& vertices)
 {
     for (size_t i = 0; i + 2 < vertices.size(); i += 3)
-        chart.ToChart(vertices[i], vertices[i + 1], vertices[i + 2], &vertices[i]);
+    {
+        const Mathematics::Vector3 local =
+            chart.ToChart(Mathematics::WorldPosition{vertices[i], vertices[i + 1], vertices[i + 2]});
+        std::copy(local.v, local.v + 3, vertices.begin() + static_cast<std::ptrdiff_t>(i));
+    }
 }
 
 } // namespace

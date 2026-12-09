@@ -35,11 +35,12 @@ void AddGridTopologyLines(NavDebugData& debugData,
     {
         for (uint32 cx = 0; cx < settings.Width; ++cx)
         {
-            float32 worldX = 0.0f;
-            float32 worldZ = 0.0f;
-            gridMap.CellToWorld(cx, cz, worldX, worldZ);
-
-            float32 height = gridMap.GetCellHeight(cx, cz);
+            // The debug data holds 32-bit world values: the marked narrowing of the cell centre.
+            const Mathematics::Vector3 center =
+                settings.ToWorld(gridMap.CellCenter(cx, cz)) - Mathematics::WorldPosition{};
+            const float32 worldX = center.x;
+            const float32 worldZ = center.z;
+            const float32 height = center.y;
 
             // Cell corner positions
             float32 halfCell = cellSize * 0.5f;
@@ -144,11 +145,12 @@ void AddGridReservationLines(NavDebugData& debugData,
             if (!reservation.IsActive(currentTime))
                 continue;
 
-            float32 worldX = 0.0f;
-            float32 worldZ = 0.0f;
-            gridMap.CellToWorld(cx, cz, worldX, worldZ);
-
-            float32 height = gridMap.GetCellHeight(cx, cz);
+            // The debug data holds 32-bit world values: the marked narrowing of the cell centre.
+            const Mathematics::Vector3 center =
+                settings.ToWorld(gridMap.CellCenter(cx, cz)) - Mathematics::WorldPosition{};
+            const float32 worldX = center.x;
+            const float32 worldZ = center.z;
+            const float32 height = center.y;
             float32 halfCell = cellSize * 0.5f;
             float32 x0 = worldX - halfCell;
             float32 x1 = worldX + halfCell;
@@ -183,12 +185,13 @@ void AddPathLines(NavDebugData& debugData,
 
     for (uint32 i = 0; i + 1 < pointCount; ++i)
     {
-        Pathfinding::PathPoint p0 = pathBuffer.GetPoint(pathHandle, i);
-        Pathfinding::PathPoint p1 = pathBuffer.GetPoint(pathHandle, i + 1);
+        // The debug data holds 32-bit world values: the marked narrowing of each path point.
+        const Mathematics::Vector3 p0 = pathBuffer.GetPoint(pathHandle, i) - Mathematics::WorldPosition{};
+        const Mathematics::Vector3 p1 = pathBuffer.GetPoint(pathHandle, i + 1) - Mathematics::WorldPosition{};
         float32 yOffset = 0.05f; // Slight lift above ground
         debugData.DynamicLines.push_back({
-            p0.X, p0.Y + yOffset, p0.Z,
-            p1.X, p1.Y + yOffset, p1.Z,
+            p0.x, p0.y + yOffset, p0.z,
+            p1.x, p1.y + yOffset, p1.z,
             r, g, b, a});
     }
 }

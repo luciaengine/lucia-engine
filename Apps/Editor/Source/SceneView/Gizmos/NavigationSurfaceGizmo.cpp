@@ -105,9 +105,9 @@ Vector3 GridCorner(const Pathfinding::GridMap& grid, uint32 stride, uint32 qx, u
 {
     const uint32 x = qx * stride;
     const uint32 z = qz * stride;
-    float32 wx = 0.0f, wz = 0.0f;
-    grid.CellToWorld(x, z, wx, wz);
-    return Vector3(wx, grid.GetCellHeight(x, z) + kLift, wz);
+    // The lifted surface holds 32-bit world values: the marked narrowing of the cell centre.
+    const Vector3 center = grid.GetSettings().ToWorld(grid.CellCenter(x, z)) - Mathematics::WorldPosition{};
+    return center + Vector3(0.0f, kLift, 0.0f);
 }
 
 bool IsQuadDrawn(const std::vector<uint8>& drawn, uint32 quadsX, uint32 quadsZ, int64 qx, int64 qz)

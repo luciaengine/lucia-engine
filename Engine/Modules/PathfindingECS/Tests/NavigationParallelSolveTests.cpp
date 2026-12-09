@@ -43,7 +43,7 @@ struct AgentRecord
                float32, float32, float32, float32, float32, float32, Pathfinding::PathStatus, Navigation::StatusReason,
                uint32, Navigation::StatusReason, bool, int32, float32, uint32>
         State;
-    std::vector<Pathfinding::PathPoint> Points;
+    std::vector<Mathematics::WorldPosition> Points;
 
     bool operator==(const AgentRecord& other) const
     {

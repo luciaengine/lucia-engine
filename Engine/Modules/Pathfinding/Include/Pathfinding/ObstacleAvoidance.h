@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mathematics/Vector3.h"
+#include "Mathematics/WorldPosition.h"
 #include "Types/Types.h"
 
 #include <memory>
@@ -58,19 +60,21 @@ public:
     // generation names a slot of an earlier crowd, which another agent may now hold.
     uint32 GetGeneration() const;
 
-    CrowdAgentHandle AddAgent(float32 x, float32 y, float32 z, const CrowdAgentParams& params);
+    CrowdAgentHandle AddAgent(const Mathematics::WorldPosition& position, const CrowdAgentParams& params);
     void RemoveAgent(CrowdAgentHandle agent);
 
-    void SetAgentTarget(CrowdAgentHandle agent, float32 x, float32 y, float32 z);
+    void SetAgentTarget(CrowdAgentHandle agent, const Mathematics::WorldPosition& target);
     // Marks the agent arrived at the goal it steered to: it drops its move target and stays in the
     // crowd as a stationary member, which keeps its place and yields to a push. A new target or its
     // removal ends that.
     void MarkAgentArrived(CrowdAgentHandle agent);
     void SetAgentParams(CrowdAgentHandle agent, const CrowdAgentParams& params);
 
-    void GetAgentPosition(CrowdAgentHandle agent, float32& outX, float32& outY, float32& outZ) const;
-    void GetAgentVelocity(CrowdAgentHandle agent, float32& outVx, float32& outVy, float32& outVz) const;
-    void GetAgentTarget(CrowdAgentHandle agent, float32& outX, float32& outY, float32& outZ) const;
+    // The origin for an agent that the crowd does not hold.
+    Mathematics::WorldPosition GetAgentPosition(CrowdAgentHandle agent) const;
+    // Meters per second; zero for an agent that the crowd does not hold.
+    Mathematics::Vector3 GetAgentVelocity(CrowdAgentHandle agent) const;
+    Mathematics::WorldPosition GetAgentTarget(CrowdAgentHandle agent) const;
     bool IsAgentActive(CrowdAgentHandle agent) const;
     // True when the agent's next steering corner is the end of its path (a straight line to its
     // goal, nothing to walk around) and a neighbor agent that touches it stands nearer that goal or

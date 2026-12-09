@@ -197,7 +197,7 @@ TEST_F(NavigationSurfaceDirtyTileTest, ACarvingObstacleCutsWithinOneApply)
     Testing::CreateGroundPlane(*world);
     auto surface = CreateSurface(48.0f);
     BakeAndSettle(surface);
-    ASSERT_TRUE(Mesh(surface).IsPointNavigable(0.0f, 0.0f, 0.0f, 0.5f));
+    ASSERT_TRUE(Mesh(surface).IsPointNavigable(Mathematics::WorldPosition{0.0f, 0.0f, 0.0f}, 0.5f));
     const TileBytes before = Tiles(surface);
 
     auto obstacle = world->Create();
@@ -208,8 +208,8 @@ TEST_F(NavigationSurfaceDirtyTileTest, ACarvingObstacleCutsWithinOneApply)
     world->ProcessCommands();
     Update();
 
-    EXPECT_FALSE(Mesh(surface).IsPointNavigable(0.0f, 0.0f, 0.0f, 0.5f));
-    EXPECT_TRUE(Mesh(surface).IsPointNavigable(6.0f, 0.0f, 0.0f, 0.5f));
+    EXPECT_FALSE(Mesh(surface).IsPointNavigable(Mathematics::WorldPosition{0.0f, 0.0f, 0.0f}, 0.5f));
+    EXPECT_TRUE(Mesh(surface).IsPointNavigable(Mathematics::WorldPosition{6.0f, 0.0f, 0.0f}, 0.5f));
     EXPECT_EQ(Changed(before, Tiles(surface)), (Keys{{1, 1}}));
 }
 
@@ -267,7 +267,7 @@ TEST_F(NavigationSurfaceDirtyTileTest, AnAgentWhosePathCrossesARebakedTileReplan
     const Pathfinding::NavMapHandle map = Testing::SurfaceMap(*world, surface);
     auto& paths = NavigationService::Get().GetPathBuffer();
 
-    const auto createAgent = [&](std::vector<Pathfinding::PathPoint> points) {
+    const auto createAgent = [&](std::vector<Mathematics::WorldPosition> points) {
         auto entity = world->Create();
         Components::NavigationAgent agent{};
         entity.Set(agent);
@@ -311,7 +311,8 @@ TEST_F(NavigationSurfaceDirtyTileTest, MarkDirtyDuringABakeIsKept)
     EXPECT_TRUE(Navigation::MarkDirty(*world, surface.GetHandle(), {-164.0f, 0.0f, -228.0f}, {-156.0f, 3.0f, -220.0f}));
     BakeAndSettle(surface);
 
-    EXPECT_TRUE(Mesh(surface).IsPointNavigable(-160.0f, 3.0f, -224.0f, 0.5f)) << "the crate's top is not in the mesh";
+    EXPECT_TRUE(Mesh(surface).IsPointNavigable(Mathematics::WorldPosition{-160.0f, 3.0f, -224.0f}, 0.5f))
+        << "the crate's top is not in the mesh";
 }
 
 // A grid surface has no tiles to mark: MarkDirty says so.
