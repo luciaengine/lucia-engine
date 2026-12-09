@@ -348,6 +348,42 @@ test('entities: create, parent, refuse a cycle, destroy with descendants, and th
     assert.match(lastError(), /^ge_entity_children: entity \d+ does not exist/);
 });
 
+test('ge_transforms_set: every id and value is checked before any write, then each Transform takes its values', () => {
+    boot();
+    const transform = componentNamed(reflection(), 'Transform');
+    const positionField = transform.fields.findIndex((field) => field.tsName === 'position');
+    const basisField = transform.fields.findIndex((field) => field.tsName === 'basis');
+    const [first, second] = [abi.ge_entity_create(), abi.ge_entity_create()];
+    const ids = core._malloc(8);
+    const positions = core._malloc(48);
+    const bases = core._malloc(72);
+    new Uint32Array(core.HEAPU8.buffer, ids, 2).set([first, second]);
+    new Float64Array(core.HEAPU8.buffer, positions, 6).set([1, 2, 3, -4, 5.5, 1e9]);
+    new Float32Array(core.HEAPU8.buffer, bases, 18).set([2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 1, 0, -1, 0, 0, 0, 0, 1]);
+
+    assert.equal(abi.ge_transforms_set(0, 2, positions, bases), kFailed);
+    assert.match(lastError(), /^ge_transforms_set needs the entity ids, the positions and the bases of 2 entities\./);
+    new Float64Array(core.HEAPU8.buffer, positions, 6)[4] = Number.NaN;
+    assert.equal(abi.ge_transforms_set(ids, 2, positions, bases), kFailed);
+    assert.match(lastError(), /^ge_transforms_set: a position or basis value is not finite\./);
+    new Float64Array(core.HEAPU8.buffer, positions, 6)[4] = 5.5;
+    new Uint32Array(core.HEAPU8.buffer, ids, 2)[1] = kInvalidEntity - 1;
+    assert.equal(abi.ge_transforms_set(ids, 2, positions, bases), kFailed);
+    const firstPosition = () => Array.from(new Float64Array(readField(first, transform.typeId, positionField, 24).bytes.buffer));
+    assert.deepEqual(firstPosition(), [0, 0, 0], 'a refused call writes nothing');
+
+    new Uint32Array(core.HEAPU8.buffer, ids, 2)[1] = second;
+    assert.equal(abi.ge_transforms_set(ids, 2, positions, bases), kOk, lastError());
+    assert.deepEqual(firstPosition(), [1, 2, 3]);
+    const secondPosition = Array.from(new Float64Array(readField(second, transform.typeId, positionField, 24).bytes.buffer));
+    assert.deepEqual(secondPosition, [-4, 5.5, 1e9], 'positions keep their doubles');
+    const secondBasis = Array.from(new Float32Array(readField(second, transform.typeId, basisField, 36).bytes.buffer));
+    assert.deepEqual(secondBasis, [0, 1, 0, -1, 0, 0, 0, 0, 1]);
+
+    for (const pointer of [ids, positions, bases]) core._free(pointer);
+    for (const entity of [first, second]) assert.equal(abi.ge_entity_destroy(entity), kOk);
+});
+
 // ---- page meshes and materials ----------------------------------------------------------
 
 test('page meshes and materials: the data and handles are checked first, then the renderer, which the headless boot has none of', () => {

@@ -136,6 +136,13 @@ export interface Abi {
      */
     ge_entity_set_mesh(entity: EntityId, meshName: Ptr): number;
     /**
+     * Writes the Transform of `count` entities in one call: `entities` holds uint32 ids,
+     * `positions` 3 float64 meters per entity and `bases` the column-major 3x3 basis, 9 float32
+     * per entity. Every id and value is checked before the first write, so a refused call
+     * changes nothing; a value that is not finite is refused.
+     */
+    ge_transforms_set(entities: Ptr, count: number, positions: Ptr, bases: Ptr): number;
+    /**
      * Registers a mesh from engine-space float32 arrays of `vertexCount` vertices: positions and
      * normals (3 each, required), uvs (2), tangents (4, handedness in w) and linear RGBA colors
      * (4), each optional (0). `indices` (uint32, optional) lists triangle corners in the engine's
