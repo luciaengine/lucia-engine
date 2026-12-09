@@ -330,6 +330,16 @@ inline void ComposeWorldPose(const WorldTransform& parent, const Transform& loca
         q.Z + Math::MulAdd(float64(a[8]), p.Z, Math::MulAdd(float64(a[5]), p.Y, float64(a[2]) * p.X))};
 }
 
+// The local position that ComposeWorldPose puts at `world` under `parent`, in double: the inverse basis
+// times the offset from the parent. A parent basis with a zero determinant gives the offset itself.
+inline Mathematics::WorldPosition LocalPositionUnder(const WorldTransform& parent, const Mathematics::WorldPosition& world)
+{
+    const glm::dvec3 offset(world.X - parent.Position.X, world.Y - parent.Position.Y, world.Z - parent.Position.Z);
+    const glm::dmat3 basis(parent.Basis.GetGLM());
+    const glm::dvec3 local = glm::determinant(basis) == 0.0 ? offset : glm::inverse(basis) * offset;
+    return Mathematics::WorldPosition{local.x, local.y, local.z};
+}
+
 // Helper utilities for quaternion  Euler angle conversions (degrees, XYZ = roll, pitch, yaw).
 inline Quaternion QuaternionFromEulerXYZDegrees(float32 xDeg, float32 yDeg, float32 zDeg)
 {

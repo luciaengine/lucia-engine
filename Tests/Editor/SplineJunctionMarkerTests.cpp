@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "ScenePointerTestRay.h"
+
 #include "Components/Name.h"
 #include "Components/Spline/SplineComponent.h"
 #include "Components/Spline/SplineNetworkMember.h"
@@ -118,13 +120,13 @@ class SplineJunctionMarkerTests : public ::testing::Test
         event.button = PointerButton::None;
         event.viewW = 800.0f;
         event.viewH = 600.0f;
-        event.ray.origin = ground + Vector3(0.0f, 10.0f, 0.0f);
-        event.ray.direction = Vector3(0.0f, -1.0f, 0.0f);
-        event.cameraPos = event.ray.origin;
-        event.cameraForward = Vector3(0.0f, -1.0f, 0.0f);
-        event.cameraUp = Vector3(0.0f, 0.0f, 1.0f);
-        event.cameraRight = Vector3(1.0f, 0.0f, 0.0f);
-        event.tanHalfFovY = 0.5f;
+        GameEngine::Editor::TestStubs::SetTestPointerRay(event, ground + Vector3(0.0f, 10.0f, 0.0f),
+                                                         Vector3(0.0f, -1.0f, 0.0f));
+        event.CameraOffset = event.AnchorRay.origin;
+        event.CameraForward = Vector3(0.0f, -1.0f, 0.0f);
+        event.CameraUp = Vector3(0.0f, 0.0f, 1.0f);
+        event.CameraRight = Vector3(1.0f, 0.0f, 0.0f);
+        event.TanHalfFovY = 0.5f;
         return event;
     }
 
@@ -227,9 +229,9 @@ TEST_F(SplineJunctionMarkerTests, ThePointerOverAMarkerShowsItsTooltip)
 
     // The overlay that draws the markers with every tool; no spline tool exists here.
     SplineSceneGizmo gizmo(*m_World);
-    gizmo.UpdateMarkerHover(HoverAbove({0.1f, 0.0f, 0.1f}).ray);
+    gizmo.UpdateMarkerHover(HoverAbove({0.1f, 0.0f, 0.1f}));
     EXPECT_EQ(gizmo.GetMarkerHoverText(), SplineJunctionMarkers::Tooltip(*m_World, *crossing));
-    gizmo.UpdateMarkerHover(HoverAbove({20.0f, 0.0f, -20.0f}).ray);
+    gizmo.UpdateMarkerHover(HoverAbove({20.0f, 0.0f, -20.0f}));
     EXPECT_TRUE(gizmo.GetMarkerHoverText().empty());
 
     // The spline tool hovers the road's end knot on the entry; the marker's text still shows.
@@ -238,7 +240,7 @@ TEST_F(SplineJunctionMarkerTests, ThePointerOverAMarkerShowsItsTooltip)
     const ScenePointerEvent overEnd = HoverAbove(entry->Position);
     tool.OnPointerEvent(overEnd);
     EXPECT_EQ(Editor::SceneTools::AcquireSplineInteractionState(*m_World)->Hover().Kind, 1);
-    gizmo.UpdateMarkerHover(overEnd.ray);
+    gizmo.UpdateMarkerHover(overEnd);
     EXPECT_EQ(gizmo.GetMarkerHoverText(), SplineJunctionMarkers::Tooltip(*m_World, *entry));
     EXPECT_TRUE(tool.GetHoverText().empty());
 }
@@ -267,13 +269,13 @@ TEST_F(SplineJunctionMarkerTests, AHoveredMarkerBuildsItsTextOnlyWhenItChanges)
     profiler.BeginFrame();
     // Ten frames under a still pointer on the crossing, then a rename of one of its roads.
     for (int frame = 0; frame < 10; ++frame)
-        gizmo.UpdateMarkerHover(HoverAbove({0.1f, 0.0f, 0.1f}).ray);
+        gizmo.UpdateMarkerHover(HoverAbove({0.1f, 0.0f, 0.1f}));
     Components::Name renamed{};
     std::strncpy(renamed.value, "Ford Lane", sizeof(renamed.value) - 1);
     ECS::Entity(m_World, ford).Set(renamed);
     m_World->ProcessCommands();
     for (int frame = 0; frame < 10; ++frame)
-        gizmo.UpdateMarkerHover(HoverAbove({0.1f, 0.0f, 0.1f}).ray);
+        gizmo.UpdateMarkerHover(HoverAbove({0.1f, 0.0f, 0.1f}));
     const std::string crossingText = gizmo.GetMarkerHoverText();
     // Then a rule that keeps the two roads apart: the state words change.
     Components::SplineNetworkOverrides overrides{};
@@ -281,12 +283,12 @@ TEST_F(SplineJunctionMarkerTests, AHoveredMarkerBuildsItsTextOnlyWhenItChanges)
     m_World->AddComponentImmediate(high, overrides);
     SplineNetwork::Get().Update(*m_World);
     for (int frame = 0; frame < 10; ++frame)
-        gizmo.UpdateMarkerHover(HoverAbove({0.1f, 0.0f, 0.1f}).ray);
+        gizmo.UpdateMarkerHover(HoverAbove({0.1f, 0.0f, 0.1f}));
     const std::string keptApartText = gizmo.GetMarkerHoverText();
     // Then the entry, and away from every marker.
     for (int frame = 0; frame < 10; ++frame)
-        gizmo.UpdateMarkerHover(HoverAbove(entryPosition).ray);
-    gizmo.UpdateMarkerHover(HoverAbove({20.0f, 0.0f, -20.0f}).ray);
+        gizmo.UpdateMarkerHover(HoverAbove(entryPosition));
+    gizmo.UpdateMarkerHover(HoverAbove({20.0f, 0.0f, -20.0f}));
     profiler.BeginFrame();
     std::vector<Profiling::CpuProfiler::TreeRow> rows;
     profiler.CopyFrameTree(rows);

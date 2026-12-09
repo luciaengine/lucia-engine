@@ -701,7 +701,8 @@ bool SceneViewMeasureOverlay::ProjectWorldToView(const std::array<float, 3>& wor
     m_Controller->PopulatePointerCameraState(view);
 
     Mathematics::Vector2 pixel;
-    if (!Editor::SceneTools::ProjectWorldToView(view, Mathematics::Vector3(world[0], world[1], world[2]), pixel))
+    const Mathematics::WorldPosition point{world[0], world[1], world[2]};
+    if (!Editor::SceneTools::ProjectWorldToView(view, point, pixel))
         return false;
     outX = pixel.x;
     outY = pixel.y;

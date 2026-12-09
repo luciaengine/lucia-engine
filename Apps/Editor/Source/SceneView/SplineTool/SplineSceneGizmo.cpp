@@ -58,7 +58,7 @@ bool IsClaimedSpline(const ECS::World& world, ECS::EntityHandle entity)
 }
 
 void FlushTriangleBatch(GizmoRenderContext& context,
-                        const std::vector<Vector3>& vertices,
+                        const std::vector<GizmoPoint>& vertices,
                         const Color& color)
 {
     if (!vertices.empty())
@@ -324,12 +324,12 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
     const uint64_t cacheEpoch = ++m_CacheEpoch;
 
     m_Batches.Clear();
-    std::vector<Vector3>& splineTriBatch = m_Batches.Centerline;
-    std::vector<Vector3>& knotTriBatch = m_Batches.Knot;
-    std::vector<Vector3>& handleTriBatch = m_Batches.Handle;
-    std::vector<Vector3>& selectedTriBatch = m_Batches.Selected;
-    std::vector<Vector3>& hoverKnotTriBatch = m_Batches.HoverKnot;
-    std::vector<Vector3>& hoverHandleTriBatch = m_Batches.HoverHandle;
+    std::vector<GizmoPoint>& splineTriBatch = m_Batches.Centerline;
+    std::vector<GizmoPoint>& knotTriBatch = m_Batches.Knot;
+    std::vector<GizmoPoint>& handleTriBatch = m_Batches.Handle;
+    std::vector<GizmoPoint>& selectedTriBatch = m_Batches.Selected;
+    std::vector<GizmoPoint>& hoverKnotTriBatch = m_Batches.HoverKnot;
+    std::vector<GizmoPoint>& hoverHandleTriBatch = m_Batches.HoverHandle;
     std::vector<Vector3>& knotStems = m_Batches.KnotStems;
     const Color knotStemColor(splineColor.r, splineColor.g, splineColor.b, splineColor.a * kKnotStemAlphaScale);
 
@@ -341,10 +341,12 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                               splineColor.a * kEnvelopeAlphaScale);
     const Color envelopeFillColor(splineColor.r, splineColor.g, splineColor.b,
                                   splineColor.a * kEnvelopeFillAlphaScale);
-    std::vector<Vector3>& envelopeTriBatch = m_Batches.Envelope;
-    std::vector<Vector3>& envelopeFillBatch = m_Batches.EnvelopeFill;
+    std::vector<GizmoPoint>& envelopeTriBatch = m_Batches.Envelope;
+    std::vector<GizmoPoint>& envelopeFillBatch = m_Batches.EnvelopeFill;
     std::vector<Vector3>& passiveDrapedVerts = m_Batches.PassiveDraped;
     DrapePassState drapePass;
+    // The spline caches and control points are 32-bit world values.
+    const GizmoPoint worldOrigin = context.ToDrawFrame(Mathematics::WorldPosition{});
 
     // Spline control points are stored in local space (relative to entity
     // origin). Apply the entity's WorldTransform to render in world space,
@@ -394,7 +396,7 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                         passiveDrapedVerts.reserve((center.size() - 1u) * 2u);
                         for (size_t i = 1; i < center.size(); ++i)
                             AppendLine(passiveDrapedVerts, center[i - 1], center[i]);
-                        context.DrawColoredLines(passiveDrapedVerts.data(),
+                        context.DrawColoredLines(worldOrigin, passiveDrapedVerts.data(),
                                                  passiveDrapedVerts.size() / 2u,
                                                  splineColor, 1.0f);
                         return;
@@ -418,7 +420,7 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                 }
                 cache.LastSeen = cacheEpoch;
                 if (!cache.Vertices.empty())
-                    context.DrawColoredLines(cache.Vertices.data(), cache.Vertices.size() / 2u,
+                    context.DrawColoredLines(worldOrigin, cache.Vertices.data(), cache.Vertices.size() / 2u,
                                              splineColor, 1.0f);
                 return;
             }
@@ -473,10 +475,10 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                 for (size_t i = 1; i < center.size(); ++i)
                 {
                     if (canBatchThickTriangles)
-                        AppendThickLineTriangles(context, center[i - 1], center[i], lineThickness,
+                        AppendThickLineTriangles(context, worldOrigin + center[i - 1], worldOrigin + center[i], lineThickness,
                                                  constantScreen, lineSmart, splineTriBatch);
                     else
-                        DrawThickLine(context, center[i - 1], center[i], splineColor,
+                        DrawThickLine(context, worldOrigin + center[i - 1], worldOrigin + center[i], splineColor,
                                       lineThickness, constantScreen, lineSmart);
                 }
             }
@@ -492,13 +494,13 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                     {
                         if (canBatchThickTriangles)
                         {
-                            AppendThickLineTriangles(context, pts[i0].Position, pts[i1].Position,
+                            AppendThickLineTriangles(context, worldOrigin + pts[i0].Position, worldOrigin + pts[i1].Position,
                                                      lineThickness, constantScreen, lineSmart,
                                                      splineTriBatch);
                         }
                         else
                         {
-                            DrawThickLine(context, pts[i0].Position, pts[i1].Position,
+                            DrawThickLine(context, worldOrigin + pts[i0].Position, worldOrigin + pts[i1].Position,
                                           splineColor, lineThickness, constantScreen, lineSmart);
                         }
                         continue;
@@ -538,12 +540,12 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
 
                         if (canBatchThickTriangles)
                         {
-                            AppendThickLineTriangles(context, prev, curr, lineThickness,
+                            AppendThickLineTriangles(context, worldOrigin + prev, worldOrigin + curr, lineThickness,
                                                      constantScreen, lineSmart, splineTriBatch);
                         }
                         else
                         {
-                            DrawThickLine(context, prev, curr, splineColor, lineThickness,
+                            DrawThickLine(context, worldOrigin + prev, worldOrigin + curr, splineColor, lineThickness,
                                           constantScreen, lineSmart);
                         }
                         prev = curr;
@@ -571,7 +573,8 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                     const Vector3& r0 = envRight[i - 1];
                     const Vector3& l1 = envLeft[i];
                     const Vector3& r1 = envRight[i];
-                    const Vector3 quad[6] = {l0, r0, r1, l0, r1, l1};
+                    const GizmoPoint quad[6] = {worldOrigin + l0, worldOrigin + r0, worldOrigin + r1,
+                                                worldOrigin + l0, worldOrigin + r1, worldOrigin + l1};
                     envelopeFillBatch.insert(envelopeFillBatch.end(), std::begin(quad), std::end(quad));
                 }
 
@@ -581,11 +584,11 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                     for (size_t i = 1; i < polyline.size(); ++i)
                     {
                         if (canBatchThickTriangles)
-                            AppendThickLineTriangles(context, polyline[i - 1], polyline[i],
+                            AppendThickLineTriangles(context, worldOrigin + polyline[i - 1], worldOrigin + polyline[i],
                                                      lineThickness, constantScreen, lineSmart,
                                                      envelopeTriBatch);
                         else
-                            DrawThickLine(context, polyline[i - 1], polyline[i], envelopeColor,
+                            DrawThickLine(context, worldOrigin + polyline[i - 1], worldOrigin + polyline[i], envelopeColor,
                                           lineThickness, constantScreen, lineSmart);
                     }
                 }
@@ -618,18 +621,18 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                         const Color& col = sel ? selectedColor : (hov ? hoverHandleColor : handleColor);
                         const float ht = hov ? handleThickness * 1.5f : handleThickness;
                         const float hrIn =
-                            handleRadius * ComputeSplineScreenScale(context, hIn, constantScreen, smartDist);
+                            handleRadius * ComputeSplineScreenScale(context, worldOrigin + hIn, constantScreen, smartDist);
                         if (canBatchThickTriangles)
                         {
                             auto& batch = sel ? selectedTriBatch : (hov ? hoverHandleTriBatch : handleTriBatch);
-                            AppendThickLineTriangles(context, knot, hIn, ht, constantScreen, lineSmart, batch);
-                            DrawSplineControlMarker(context, hIn, hrIn, col, ht, constantScreen,
+                            AppendThickLineTriangles(context, worldOrigin + knot, worldOrigin + hIn, ht, constantScreen, lineSmart, batch);
+                            DrawSplineControlMarker(context, worldOrigin + hIn, hrIn, col, ht, constantScreen,
                                                     lineSmart, &batch);
                         }
                         else
                         {
-                            DrawThickLine(context, knot, hIn, col, ht, constantScreen, lineSmart);
-                            DrawSplineControlMarker(context, hIn, hrIn, col, ht, constantScreen,
+                            DrawThickLine(context, worldOrigin + knot, worldOrigin + hIn, col, ht, constantScreen, lineSmart);
+                            DrawSplineControlMarker(context, worldOrigin + hIn, hrIn, col, ht, constantScreen,
                                                     lineSmart, nullptr);
                         }
                     }
@@ -650,18 +653,18 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                         const Color& col = sel ? selectedColor : (hov ? hoverHandleColor : handleColor);
                         const float ht = hov ? handleThickness * 1.5f : handleThickness;
                         const float hrOut =
-                            handleRadius * ComputeSplineScreenScale(context, hOut, constantScreen, smartDist);
+                            handleRadius * ComputeSplineScreenScale(context, worldOrigin + hOut, constantScreen, smartDist);
                         if (canBatchThickTriangles)
                         {
                             auto& batch = sel ? selectedTriBatch : (hov ? hoverHandleTriBatch : handleTriBatch);
-                            AppendThickLineTriangles(context, knot, hOut, ht, constantScreen, lineSmart, batch);
-                            DrawSplineControlMarker(context, hOut, hrOut, col, ht, constantScreen,
+                            AppendThickLineTriangles(context, worldOrigin + knot, worldOrigin + hOut, ht, constantScreen, lineSmart, batch);
+                            DrawSplineControlMarker(context, worldOrigin + hOut, hrOut, col, ht, constantScreen,
                                                     lineSmart, &batch);
                         }
                         else
                         {
-                            DrawThickLine(context, knot, hOut, col, ht, constantScreen, lineSmart);
-                            DrawSplineControlMarker(context, hOut, hrOut, col, ht, constantScreen,
+                            DrawThickLine(context, worldOrigin + knot, worldOrigin + hOut, col, ht, constantScreen, lineSmart);
+                            DrawSplineControlMarker(context, worldOrigin + hOut, hrOut, col, ht, constantScreen,
                                                     lineSmart, nullptr);
                         }
                     }
@@ -699,25 +702,25 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                     const Color& col = sel ? selectedColor : (hovered ? hoverKnotColor : knotColor);
                     const float thickness = hovered ? knotThickness * 1.5f : knotThickness;
                     const float kr =
-                        knotRadius * ComputeSplineScreenScale(context, pos, constantScreen, smartDist);
+                        knotRadius * ComputeSplineScreenScale(context, worldOrigin + pos, constantScreen, smartDist);
                     if (drawDrapedCenterline && i < drape->KnotDrapedY.size() &&
                         std::isfinite(drape->KnotDrapedY[i]) && std::abs(drape->KnotDrapedY[i] - pos.y) > kr)
                         AppendLine(knotStems, pos, Vector3(pos.x, drape->KnotDrapedY[i], pos.z));
                     if (canBatchThickTriangles)
                     {
                         auto& batch = sel ? selectedTriBatch : (hovered ? hoverKnotTriBatch : knotTriBatch);
-                        DrawSplineControlMarker(context, pos, kr, col, thickness,
+                        DrawSplineControlMarker(context, worldOrigin + pos, kr, col, thickness,
                                                 constantScreen, lineSmart, &batch);
                     }
                     else
                     {
-                        DrawSplineControlMarker(context, pos, kr, col, thickness,
+                        DrawSplineControlMarker(context, worldOrigin + pos, kr, col, thickness,
                                                 constantScreen, lineSmart, nullptr);
                     }
                 }
                 // At the handles' thickness and screen scaling, as the selected spline's other strokes.
                 for (std::size_t s = 0; s + 1 < knotStems.size(); s += 2)
-                    DrawThickLine(context, knotStems[s], knotStems[s + 1], knotStemColor, handleThickness,
+                    DrawThickLine(context, worldOrigin + knotStems[s], worldOrigin + knotStems[s + 1], knotStemColor, handleThickness,
                                   constantScreen, lineSmart);
             }
         });

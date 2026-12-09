@@ -7,6 +7,7 @@
 #include "Mathematics/Ray.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Device.h"
+#include "SceneView/SceneViewProjection.h"
 #include "SceneView/SceneViewTools.h"
 #include "SceneView/ViewPresentationSnapshot.h"
 #include "SceneView/SelectionTool.h"
@@ -405,12 +406,19 @@ class SceneViewController
     bool IsTransformSpaceLocal() const;
     void FrameOrigin();
     void FrameAll();
-    // Build a world-space gizmo ray from a Scene View pixel position.
+    // The pointer ray through a Scene View pixel position, narrowed to the world origin.
     Editor::SceneTools::GizmoRay MakeGizmoRay(float viewX, float viewY, float viewWidth, float viewHeight) const;
 
-    // Fills the camera state fields (basis, fov/ortho) on a ScenePointerEvent.
+    // Fills the ray and camera fields of a ScenePointerEvent in the frame of GetPointerAnchor.
     // Call after setting viewX/viewY/viewW/viewH.
     void PopulatePointerCameraState(Editor::SceneTools::ScenePointerEvent& ev) const;
+
+    // Fills a pointer event of the view's own input, after its view fields, button and phase: a press holds the
+    // anchor of its event until the release of that button, so a drag keeps one frame.
+    void PopulatePointerEvent(Editor::SceneTools::ScenePointerEvent& ev);
+
+    // The anchor of the view's pointer events: the one a press holds, or the eye's sector origin.
+    Mathematics::WorldPosition GetPointerAnchor() const;
 
     Editor::SceneTools::SceneToolContext& GetToolContext() { return m_ToolContext; }
     const Editor::SceneTools::SceneToolContext& GetToolContext() const { return m_ToolContext; }
@@ -620,6 +628,8 @@ class SceneViewController
     // click-through and Ctrl+scroll bursts — the previous lists are reused,
     // skipping the raycast and its TLAS sync entirely.
     void UpdatePickCandidates(ECS::World& world, const Mathematics::Ray3D& ray);
+    // The Scene View camera that the view's pointer rays start from.
+    Editor::SceneTools::ScenePointerCamera PointerCamera() const;
 
     struct CameraTween
     {
@@ -813,6 +823,7 @@ class SceneViewController
     // Pick cache (see UpdatePickCandidates). The vectors double as reusable
     // scratch, so steady-state picking does not heap-allocate.
     Mathematics::Ray3D m_PickCacheRay{};
+    Editor::SceneTools::ScenePointerAnchorHold m_PointerAnchorHold{};
     std::uint64_t m_PickCacheWriteVersion = 0;
     std::size_t m_PickCacheStructuralVersion = 0;
     bool m_PickCacheExactMode = false;

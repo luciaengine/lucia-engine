@@ -447,6 +447,9 @@ class HitPointGizmo : public IGizmo
     {
         using Mathematics::Vector3;
 
+        // The ray and the hit are 32-bit world points: they draw from the world origin.
+        const Editor::SceneTools::GizmoPoint worldOrigin = context.ToDrawFrame(Mathematics::WorldPosition{});
+
         // Always render the last ray (if any) as a long debug line so we can
         // visually confirm origin/direction even when we miss the plane.
         if (m_HasRay)
@@ -457,7 +460,7 @@ class HitPointGizmo : public IGizmo
 
             const Vector3 end = m_RayOrigin + m_RayDirection * kRayLength;
             // Slightly thicker so it stands out from grid lines.
-            context.DrawColoredLine(m_RayOrigin, end, rayColor, 2.0f);
+            context.DrawColoredLine(worldOrigin + m_RayOrigin, worldOrigin + end, rayColor, 2.0f);
         }
 
         if (!m_Valid)
@@ -479,17 +482,17 @@ class HitPointGizmo : public IGizmo
         // X axis segment
         Vector3 a(crossCenter.x - kHalf, crossCenter.y, crossCenter.z);
         Vector3 b(crossCenter.x + kHalf, crossCenter.y, crossCenter.z);
-        context.DrawColoredLine(a, b, xColor, 2.0f);
+        context.DrawColoredLine(worldOrigin + a, worldOrigin + b, xColor, 2.0f);
 
         // Y axis segment (vertical)
         a = Vector3(crossCenter.x, crossCenter.y - kHalf * 0.5f, crossCenter.z);
         b = Vector3(crossCenter.x, crossCenter.y + kHalf * 0.5f, crossCenter.z);
-        context.DrawColoredLine(a, b, yColor, 2.0f);
+        context.DrawColoredLine(worldOrigin + a, worldOrigin + b, yColor, 2.0f);
 
         // Z axis segment
         a = Vector3(crossCenter.x, crossCenter.y, crossCenter.z - kHalf);
         b = Vector3(crossCenter.x, crossCenter.y, crossCenter.z + kHalf);
-        context.DrawColoredLine(a, b, zColor, 2.0f);
+        context.DrawColoredLine(worldOrigin + a, worldOrigin + b, zColor, 2.0f);
 
         // Additionally, draw a short magenta segment centered on the hit
         // point and aligned with the ray direction. This makes it very
@@ -507,7 +510,7 @@ class HitPointGizmo : public IGizmo
             const Vector3 aLocal = m_Position - m_RayDirection * kLocalRayLen;
             const Vector3 bLocal = m_Position + m_RayDirection * kLocalRayLen;
 
-            context.DrawColoredLine(aLocal, bLocal, localColor, 2.0f);
+            context.DrawColoredLine(worldOrigin + aLocal, worldOrigin + bLocal, localColor, 2.0f);
         }
     }
 
@@ -544,9 +547,11 @@ class DebugHitTool : public ISceneTool
             return;
         }
 
-        // Always record the ray so we can visualize it even if we miss the plane.
+        // Always record the ray so we can visualize it even if we miss the plane. The debug gizmo draws
+        // 32-bit world points, so the ray narrows to the world origin.
+        const Mathematics::Ray3D ray = Editor::SceneTools::WorldOriginRay(event);
         m_HasHit = false;
-        m_HitGizmo.SetDebugRay(event.ray, /*hasHit*/ false, Mathematics::Vector3());
+        m_HitGizmo.SetDebugRay(ray, /*hasHit*/ false, Mathematics::Vector3());
 
         Mathematics::Plane plane;
         plane.normal = Mathematics::Vector3(0.0f, 1.0f, 0.0f);
@@ -554,25 +559,25 @@ class DebugHitTool : public ISceneTool
 
         float t = 0.0f;
         Mathematics::Vector3 hitPoint{};
-        if (Mathematics::IntersectRayPlane(event.ray, plane, t, hitPoint))
+        if (Mathematics::IntersectRayPlane(ray, plane, t, hitPoint))
         {
             m_HasHit = true;
             m_HitPoint = hitPoint;
-            m_HitGizmo.SetDebugRay(event.ray, /*hasHit*/ true, hitPoint);
+            m_HitGizmo.SetDebugRay(ray, /*hasHit*/ true, hitPoint);
 
             Logger::Log::Info(
                 "DebugHitTool: plane hit t={} pos=({}, {}, {}), rayOrigin=({}, {}, {}), rayDir=({}, {}, {})",
                 t,
                 hitPoint.x, hitPoint.y, hitPoint.z,
-                event.ray.origin.x, event.ray.origin.y, event.ray.origin.z,
-                event.ray.direction.x, event.ray.direction.y, event.ray.direction.z);
+                ray.origin.x, ray.origin.y, ray.origin.z,
+                ray.direction.x, ray.direction.y, ray.direction.z);
         }
         else
         {
             Logger::Log::Info(
                 "DebugHitTool: ray missed y=0 plane, rayOrigin=({}, {}, {}), rayDir=({}, {}, {})",
-                event.ray.origin.x, event.ray.origin.y, event.ray.origin.z,
-                event.ray.direction.x, event.ray.direction.y, event.ray.direction.z);
+                ray.origin.x, ray.origin.y, ray.origin.z,
+                ray.direction.x, ray.direction.y, ray.direction.z);
         }
     }
 
@@ -736,6 +741,8 @@ SceneViewController::SceneViewController(Engine::Renderer::RenderServices* rende
         {
             return IsEntityPickable(e);
         });
+    // The tool computes its pivot in the frame of the view's pointer events.
+    m_TransformTool->SetPointerAnchorSource([this]() { return GetPointerAnchor(); });
 
     m_ActiveToolKind = ToolKind::Selection;
     m_ToolContext.SetActiveTool(m_SelectionTool.get());
@@ -1215,9 +1222,13 @@ void SceneViewController::SyncMeasureEndpointTransformTarget()
     }
 
     m_TransformTool->SetExternalPointTarget({
-        [this](Mathematics::Vector3& outWorldPosition) -> bool
+        [this](Mathematics::WorldPosition& outWorldPosition) -> bool
         {
-            return GetSelectedMeasureEndpointWorldPosition(outWorldPosition);
+            Mathematics::Vector3 position;
+            if (!GetSelectedMeasureEndpointWorldPosition(position))
+                return false;
+            outWorldPosition = Mathematics::WorldPosition::FromVector3(position);
+            return true;
         },
         [this](const char* editName)
         {
@@ -1492,7 +1503,7 @@ bool SceneViewController::HasMeasureEndpointAtPointer(const Editor::SceneTools::
         return false;
     }
 
-    Editor::SceneTools::GizmoHitResult hit = m_MeasureSceneGizmo.HitTest(event.ray);
+    Editor::SceneTools::GizmoHitResult hit = m_MeasureSceneGizmo.HitTest(event);
     return hit.hit;
 }
 
@@ -1600,69 +1611,9 @@ void SceneViewController::SilentlySetSelection(const std::vector<GameEngine::ECS
 GameEngine::ECS::EntityHandle SceneViewController::PickIconAtRay(const Editor::SceneTools::ScenePointerEvent& event,
                                                                  bool revealHidden)
 {
-    GameEngine::ECS::World* world = &GetWorld();
-
-    using GameEngine::Components::Light;
-    using GameEngine::Components::ReflectionProbe;
-    using GameEngine::Components::WorldTransform;
-
-    const Mathematics::Vector3 camPos = GetCameraWorldPos();
-    const float orthoHeight = GetGizmoOrthoHeightOrZero();
-
-    // Each icon is picked through a sphere padded past its radius, so the
-    // icon's outer details (light rays, probe ring) stay clickable.
-    using Editor::SceneTools::GizmoIconPickSphere;
-    std::vector<GizmoIconPickSphere> lightIcons;
-    std::vector<GameEngine::ECS::EntityHandle> lightEntities;
-    std::vector<GizmoIconPickSphere> probeIcons;
-    std::vector<GameEngine::ECS::EntityHandle> probeEntities;
-
-    auto lightQuery = world->Query<
-        GameEngine::ECS::Read<WorldTransform>,
-        GameEngine::ECS::Read<Light>>();
-    // The reveal modifier is what makes inactive entities pickable; without it
-    // the query never visits them, self-disabled or disabled by an ancestor.
-    if (revealHidden)
-        lightQuery.IncludeDisabled();
-    lightQuery.Each([&](GameEngine::ECS::EntityHandle e,
-                        const WorldTransform& xf,
-                        const Light& light)
-    {
-        if (!revealHidden && !IsEntityPickable(e))
-            return;
-        const Mathematics::Vector3 pos = xf.GetPosition() - Mathematics::WorldPosition{};
-        const float r = Editor::SceneTools::ComputeGizmoIconWorldRadius(pos, camPos, orthoHeight);
-        if (r <= 0.0f)
-            return;
-        lightIcons.push_back({pos, r * 1.1f});
-        lightEntities.push_back(e);
-    });
-
-    auto probeQuery = world->Query<
-        GameEngine::ECS::Read<WorldTransform>,
-        GameEngine::ECS::Read<ReflectionProbe>>();
-    if (revealHidden)
-        probeQuery.IncludeDisabled();
-    probeQuery.Each([&](GameEngine::ECS::EntityHandle e,
-                        const WorldTransform& xf,
-                        const ReflectionProbe& probe)
-    {
-        if (!revealHidden && !IsEntityPickable(e))
-            return;
-        const Mathematics::Vector3 pos = xf.GetPosition() - Mathematics::WorldPosition{};
-        const float r = Editor::SceneTools::ComputeGizmoIconWorldRadius(pos, camPos, orthoHeight);
-        if (r <= 0.0f)
-            return;
-        probeIcons.push_back({pos, r * 1.15f});
-        probeEntities.push_back(e);
-    });
-
-    // Probe icons take precedence over light icons, matching their draw order.
-    if (const auto probe = Editor::SceneTools::PickNearestGizmoIcon(event.ray, probeIcons))
-        return probeEntities[*probe];
-    if (const auto light = Editor::SceneTools::PickNearestGizmoIcon(event.ray, lightIcons))
-        return lightEntities[*light];
-    return {};
+    return Editor::SceneTools::PickLightOrProbeIcon(GetWorld(), event, GetGizmoOrthoHeightOrZero(), revealHidden,
+                                                    [this](GameEngine::ECS::EntityHandle e)
+                                                    { return IsEntityPickable(e); });
 }
 
 void SceneViewController::UpdatePickCandidates(GameEngine::ECS::World& world,
@@ -1758,7 +1709,7 @@ Editor::SceneTools::ScenePickOutcome SceneViewController::PickViaClickThrough(
     // sequence. Consumed only by a pick that runs, so a deferred press keeps it.
     const bool depthCycleAnchor = std::exchange(m_DepthCycleAnchor, false);
 
-    UpdatePickCandidates(*world, event.ray);
+    UpdatePickCandidates(*world, Editor::SceneTools::WorldOriginRay(event));
     const auto& candidates = m_PickCandidates;
 
     if (candidates.empty())
@@ -2131,8 +2082,8 @@ void SceneViewController::HandleHoverDetection(const Editor::SceneTools::ScenePo
 
     // Keep measure endpoint and junction marker hover responsive even when generic scene hover
     // highlighting is disabled or waiting for a modifier key.
-    m_MeasureSceneGizmo.HitTest(event.ray);
-    m_SplineSceneGizmo.UpdateMarkerHover(event.ray);
+    m_MeasureSceneGizmo.HitTest(event);
+    m_SplineSceneGizmo.UpdateMarkerHover(event);
 
     using GameEngine::Editor::HoverHighlightModifier;
     auto modifierHeld = [&event](HoverHighlightModifier mod)
@@ -2198,9 +2149,11 @@ void SceneViewController::HandleHoverDetection(const Editor::SceneTools::ScenePo
                std::fabs(a.direction.y - b.direction.y) < kEps &&
                std::fabs(a.direction.z - b.direction.z) < kEps;
     };
-    if (m_LastHoverRayValid && rayEqual(event.ray, m_LastHoverRay))
+    // Scene picking reads 32-bit world points, so the hover ray narrows to the world origin.
+    const Mathematics::Ray3D hoverRay = Editor::SceneTools::WorldOriginRay(event);
+    if (m_LastHoverRayValid && rayEqual(hoverRay, m_LastHoverRay))
         return;
-    m_LastHoverRay = event.ray;
+    m_LastHoverRay = hoverRay;
     m_LastHoverRayValid = true;
 
     GameEngine::ECS::World* world = &GetWorld();
@@ -2222,7 +2175,7 @@ void SceneViewController::HandleHoverDetection(const Editor::SceneTools::ScenePo
     options.IncludeTerrain  = false;
     options.IncludeDisabled = revealHidden; // honor reveal-hidden modifier
     std::vector<Scene::PickHit> hits;
-    GameEngine::Editor::Picking::PickSceneAll(event.ray, *world, hits, options);
+    GameEngine::Editor::Picking::PickSceneAll(hoverRay, *world, hits, options);
 
     GameEngine::ECS::EntityHandle hoverEntity{};
     for (const auto& hit : hits)
@@ -3642,103 +3595,42 @@ void SceneViewController::FrameAll()
     m_OrbitPivot[2] = target[2];
 }
 
-void SceneViewController::PopulatePointerCameraState(Editor::SceneTools::ScenePointerEvent& ev) const
+Editor::SceneTools::ScenePointerCamera SceneViewController::PointerCamera() const
 {
-    ev.cameraPos = GetCameraWorldPos();
-    ev.IsEditor2D = m_Is2DMode;
-
-    const float yawR = m_CamYawDeg * 3.1415926535f / 180.0f;
-    const float pitR = m_CamPitchDeg * 3.1415926535f / 180.0f;
-
-    using Mathematics::Vector3;
-    ev.cameraForward = Vector3(std::cos(pitR) * std::cos(yawR),
-                               std::sin(pitR),
-                               std::cos(pitR) * std::sin(yawR)).NormalizeOrZero();
-    ev.cameraRight = Vector3::Cross(Vector3(0.0f, 1.0f, 0.0f), ev.cameraForward).NormalizeOrZero();
-    ev.cameraUp = Vector3::Cross(ev.cameraForward, ev.cameraRight).NormalizeOrZero();
-
-    if (m_Is2DMode || m_Orthographic)
-    {
-        ev.tanHalfFovY = 0.0f;
-        ev.orthoHeight = m_CamDistance;
-    }
-    else
-    {
-        const float fovYDeg = GetSceneViewFieldOfViewDeg();
-        ev.tanHalfFovY = std::tan(fovYDeg * 3.1415926535f / 360.0f);
-        ev.orthoHeight = 0.0f;
-    }
+    Editor::SceneTools::ScenePointerCamera camera;
+    camera.Eye = Mathematics::WorldPosition{m_CamPos[0], m_CamPos[1], m_CamPos[2]};
+    camera.YawDeg = m_CamYawDeg;
+    camera.PitchDeg = m_CamPitchDeg;
+    camera.FieldOfViewDeg = GetSceneViewFieldOfViewDeg();
+    camera.OrthoHeight = GetGizmoOrthoHeightOrZero();
+    camera.IsEditor2D = m_Is2DMode;
+    return camera;
 }
 
-Editor::SceneTools::GizmoRay SceneViewController::MakeGizmoRay(float viewX, float viewY, float viewWidth, float viewHeight) const
+Mathematics::WorldPosition SceneViewController::GetPointerAnchor() const
 {
-    using namespace Editor::SceneTools;
+    return Editor::SceneTools::HeldPointerAnchor(m_PointerAnchorHold,
+                                                 Mathematics::WorldPosition{m_CamPos[0], m_CamPos[1], m_CamPos[2]});
+}
 
-    GizmoRay ray{};
+void SceneViewController::PopulatePointerCameraState(Editor::SceneTools::ScenePointerEvent& ev) const
+{
+    Editor::SceneTools::PopulateScenePointerEvent(PointerCamera(), GetPointerAnchor(), ev);
+}
 
-    // Always provide a sensible origin based on the current editor camera.
-    ray.origin.x = static_cast<float>(m_CamPos[0]);
-    ray.origin.y = static_cast<float>(m_CamPos[1]);
-    ray.origin.z = static_cast<float>(m_CamPos[2]);
+void SceneViewController::PopulatePointerEvent(Editor::SceneTools::ScenePointerEvent& ev)
+{
+    const Mathematics::WorldPosition eye{m_CamPos[0], m_CamPos[1], m_CamPos[2]};
+    Editor::SceneTools::PopulateScenePointerEvent(
+        PointerCamera(), Editor::SceneTools::HoldPointerAnchor(m_PointerAnchorHold, ev, eye), ev);
+}
 
-    // Fallback: if the viewport has no meaningful size, just shoot along the view direction.
-    if (viewWidth <= 0.0f || viewHeight <= 0.0f)
-    {
-        float yawR = m_CamYawDeg * 3.1415926535f / 180.0f;
-        float pitR = m_CamPitchDeg * 3.1415926535f / 180.0f;
-        ray.direction = Mathematics::Vector3(std::cos(pitR) * std::cos(yawR),
-                                             std::sin(pitR),
-                                             std::cos(pitR) * std::sin(yawR)).NormalizeOrZero();
-        return ray;
-    }
-
-    // Convert from view-local pixels to normalized device coordinates in [-1, 1].
-    const float ndcX = (2.0f * viewX) / viewWidth - 1.0f;
-    const float ndcY = 1.0f - (2.0f * viewY) / viewHeight; // UI Y-down -> NDC Y-up
-
-    const float aspect = (viewHeight > 0.0f) ? (viewWidth / viewHeight) : 1.0f;
-
-    // Build a world-space camera basis from yaw/pitch (matches UpdateCamera).
-    const float yawR = m_CamYawDeg * 3.1415926535f / 180.0f;
-    const float pitR = m_CamPitchDeg * 3.1415926535f / 180.0f;
-
-    using Mathematics::Vector3;
-    const Vector3 forward = Vector3(std::cos(pitR) * std::cos(yawR),
-                                    std::sin(pitR),
-                                    std::cos(pitR) * std::sin(yawR)).NormalizeOrZero();
-    const Vector3 right = Vector3::Cross(Vector3(0.0f, 1.0f, 0.0f), forward).NormalizeOrZero();
-    const Vector3 up = Vector3::Cross(forward, right).NormalizeOrZero();
-
-    if (m_Is2DMode || m_Orthographic)
-    {
-        // Orthographic ray: all rays are parallel (same direction = camera forward).
-        // The origin varies across the viewport based on the ortho half-extents.
-        const float halfH = m_CamDistance * 0.5f;
-        const float halfW = halfH * aspect;
-
-        // Offset in double so the sub-ULP viewport offsets survive at
-        // planetary coordinates; a single fp32 rounding on store.
-        const Vector3 offset = right * ndcX * halfW + up * ndcY * halfH;
-        ray.origin.x = static_cast<float>(m_CamPos[0] + static_cast<double>(offset.x));
-        ray.origin.y = static_cast<float>(m_CamPos[1] + static_cast<double>(offset.y));
-        ray.origin.z = static_cast<float>(m_CamPos[2] + static_cast<double>(offset.z));
-
-        ray.direction = forward;
-    }
-    else
-    {
-        const float fovYDeg = GetSceneViewFieldOfViewDeg();
-        const float tanHalfFovY = std::tan(fovYDeg * 3.1415926535f / 360.0f);
-
-        // View-space ray direction (camera at origin looking down +Z).
-        const float tanHalfFovX = tanHalfFovY * aspect;
-        const Vector3 dirCamera = Vector3(ndcX * tanHalfFovX, ndcY * tanHalfFovY, 1.0f).NormalizeOrZero();
-
-        // Transform view-space ray into world space.
-        ray.direction = (right * dirCamera.x + up * dirCamera.y + forward * dirCamera.z).NormalizeOrZero();
-    }
-
-    return ray;
+Editor::SceneTools::GizmoRay SceneViewController::MakeGizmoRay(float viewX, float viewY, float viewWidth,
+                                                               float viewHeight) const
+{
+    const Mathematics::WorldRay ray =
+        Editor::SceneTools::MakeScenePointerRay(PointerCamera(), viewX, viewY, viewWidth, viewHeight);
+    return {ray.Origin - Mathematics::WorldPosition{}, ray.Direction};
 }
 
 void SceneViewController::SchedulePipelinePreWarm()

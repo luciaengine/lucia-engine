@@ -109,6 +109,9 @@ float ExtractYaw(const WorldTransform& xf)
     return std::atan2(xf.Basis[2].x, xf.Basis[2].z);
 }
 
+// The footprints are 32-bit world geometry, so every footprint line draws from the world origin
+// (`ToDrawFrame(WorldPosition{})`).
+
 // Draw a planar footprint: the authored outline at the entity Y (teal, inner +
 // falloff), both of those boundaries draped onto the terrain surface (amber, the
 // outer ring at half alpha), and a few vertical spokes tying the inner pair so the
@@ -116,6 +119,7 @@ float ExtractYaw(const WorldTransform& xf)
 void DrawPlanar(GizmoRenderContext& ctx, const TerrainContext& terrain, const Footprint& fp,
                 bool selected)
 {
+    const GizmoPoint worldOrigin = ctx.ToDrawFrame(Mathematics::WorldPosition{});
     const float alpha = selected ? 1.0f : 0.6f;
     const float thickness = selected ? 2.0f : 1.4f;
 
@@ -133,7 +137,7 @@ void DrawPlanar(GizmoRenderContext& ctx, const TerrainContext& terrain, const Fo
             Geo::AppendPlanarFootprint(lines, fp.Shape, fp.WorldX, fp.WorldY, fp.WorldZ, outerRadius,
                                        outerHX, outerHZ, fp.Yaw, kRingSegments);
         if (!lines.empty())
-            ctx.DrawColoredLines(lines.data(), lines.size() / 2u, color, thickness);
+            ctx.DrawColoredLines(worldOrigin, lines.data(), lines.size() / 2u, color, thickness);
     }
 
     // Affected region draped onto the terrain surface (the "what it affects").
@@ -177,7 +181,7 @@ void DrawPlanar(GizmoRenderContext& ctx, const TerrainContext& terrain, const Fo
             const Color outerColor(kSurfaceRGB[0], kSurfaceRGB[1], kSurfaceRGB[2], alpha * 0.5f);
             std::vector<Mathematics::Vector3> outerLines;
             Geo::AppendClosedLoopSegments(outerLines, draped);
-            ctx.DrawColoredLines(outerLines.data(), outerLines.size() / 2u, outerColor, thickness);
+            ctx.DrawColoredLines(worldOrigin, outerLines.data(), outerLines.size() / 2u, outerColor, thickness);
         }
     }
 
@@ -187,7 +191,7 @@ void DrawPlanar(GizmoRenderContext& ctx, const TerrainContext& terrain, const Fo
         const Color color(kSurfaceRGB[0], kSurfaceRGB[1], kSurfaceRGB[2], alpha);
         std::vector<Mathematics::Vector3> lines;
         Geo::AppendClosedLoopSegments(lines, draped);
-        ctx.DrawColoredLines(lines.data(), lines.size() / 2u, color, thickness);
+        ctx.DrawColoredLines(worldOrigin, lines.data(), lines.size() / 2u, color, thickness);
 
         // Vertical spokes at up to four ring points connect the authored footprint
         // to the draped region so the affected column is legible when the entity
@@ -202,7 +206,7 @@ void DrawPlanar(GizmoRenderContext& ctx, const TerrainContext& terrain, const Fo
             spokes.push_back(draped[i]);
         }
         if (!spokes.empty())
-            ctx.DrawColoredLines(spokes.data(), spokes.size() / 2u, spokeColor, thickness);
+            ctx.DrawColoredLines(worldOrigin, spokes.data(), spokes.size() / 2u, spokeColor, thickness);
     }
 }
 
@@ -225,6 +229,7 @@ void DrawSpherical(GizmoRenderContext& ctx, const TerrainContext& terrain, const
     const float thickness = selected ? 2.0f : 1.4f;
     const float* rgb = fp.SphereSupported ? kFootprintRGB : kInertRGB;
     const Color color(rgb[0], rgb[1], rgb[2], alpha);
+    const GizmoPoint worldOrigin = ctx.ToDrawFrame(Mathematics::WorldPosition{});
 
     // Lift the ring onto the drawn surface; no ring while a page under it is not on the CPU.
     Scene::DrawnPlanetHeight heightAbove{*terrain.Feature};
@@ -247,10 +252,10 @@ void DrawSpherical(GizmoRenderContext& ctx, const TerrainContext& terrain, const
                                    outerRadius, outerHX, outerHZ, fp.Yaw, kRingSegments,
                                    heightAbove);
         if (!outer.empty() && !heightAbove.Missed)
-            ctx.DrawColoredLines(outer.data(), outer.size() / 2u, outerColor, thickness);
+            ctx.DrawColoredLines(worldOrigin, outer.data(), outer.size() / 2u, outerColor, thickness);
     }
     if (!lines.empty())
-        ctx.DrawColoredLines(lines.data(), lines.size() / 2u, color, thickness);
+        ctx.DrawColoredLines(worldOrigin, lines.data(), lines.size() / 2u, color, thickness);
 }
 
 void DrawFootprint(GizmoRenderContext& ctx, const TerrainContext& terrain, const Footprint& fp,

@@ -40,7 +40,7 @@ public:
     }
 
     /// Picks the junction marker under the pointer, whatever tool is active.
-    void UpdateMarkerHover(const GizmoRay& ray) { m_JunctionMarkers.UpdateHover(m_State->World(), ray); }
+    void UpdateMarkerHover(const ScenePointerEvent& event) { m_JunctionMarkers.UpdateHover(m_State->World(), event); }
     /// The hovered junction marker's text; empty for none.
     const std::string& GetMarkerHoverText() const { return m_JunctionMarkers.GetHoverText(); }
 
@@ -122,26 +122,28 @@ private:
                                         bool wantEdges);
 
     // The vertex lists one Render fills and flushes. Render clears them and keeps their
-    // capacity, so a frame that draws what the frame before drew allocates nothing.
+    // capacity, so a frame that draws what the frame before drew allocates nothing. The triangle
+    // batches hold drawn points; KnotStems and PassiveDraped hold 32-bit world points.
     struct DrawBatches
     {
-        std::vector<Mathematics::Vector3> Centerline;
-        std::vector<Mathematics::Vector3> Knot;
-        std::vector<Mathematics::Vector3> Handle;
-        std::vector<Mathematics::Vector3> Selected;
-        std::vector<Mathematics::Vector3> HoverKnot;
-        std::vector<Mathematics::Vector3> HoverHandle;
+        std::vector<GizmoPoint> Centerline;
+        std::vector<GizmoPoint> Knot;
+        std::vector<GizmoPoint> Handle;
+        std::vector<GizmoPoint> Selected;
+        std::vector<GizmoPoint> HoverKnot;
+        std::vector<GizmoPoint> HoverHandle;
         std::vector<Mathematics::Vector3> KnotStems;
-        std::vector<Mathematics::Vector3> Envelope;
-        std::vector<Mathematics::Vector3> EnvelopeFill;
+        std::vector<GizmoPoint> Envelope;
+        std::vector<GizmoPoint> EnvelopeFill;
         // The line pairs of one passive draped centerline.
         std::vector<Mathematics::Vector3> PassiveDraped;
 
         void Clear()
         {
-            for (std::vector<Mathematics::Vector3>* batch :
-                 {&Centerline, &Knot, &Handle, &Selected, &HoverKnot, &HoverHandle, &KnotStems, &Envelope,
-                  &EnvelopeFill, &PassiveDraped})
+            for (std::vector<GizmoPoint>* batch : {&Centerline, &Knot, &Handle, &Selected, &HoverKnot, &HoverHandle,
+                                                   &Envelope, &EnvelopeFill})
+                batch->clear();
+            for (std::vector<Mathematics::Vector3>* batch : {&KnotStems, &PassiveDraped})
                 batch->clear();
         }
     };

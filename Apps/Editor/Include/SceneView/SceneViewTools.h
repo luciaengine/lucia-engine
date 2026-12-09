@@ -152,7 +152,7 @@ public:
 	                        if (!gizmo)
 	                            continue;
 	
-	                        GizmoHitResult hitResult = gizmo->HitTest(event.ray);
+	                        GizmoHitResult hitResult = gizmo->HitTest(event);
 	                        if (!hitResult.hit)
 	                            continue;
 	

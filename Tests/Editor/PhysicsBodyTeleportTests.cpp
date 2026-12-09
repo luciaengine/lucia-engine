@@ -86,8 +86,8 @@ TEST_F(PhysicsBodyTeleportTests, TeleportPutsAFarBodyAtTheEditedPoseAndStopsIt)
     ASSERT_TRUE(body && body->initialized && physics->IsBodyValid(body->body)) << "the fixture built no body";
     physics->SetLinearVelocity(body->body, GameEngine::Physics::Vector3(3.0f, 0.0f, 0.0f));
 
-    ASSERT_TRUE(GameEngine::Editor::TeleportPhysicsBody(&m_World, e, Vector3(-511.75f, 7.5f, 100.125f),
-                                                        Quaternion(1.0f, 0.0f, 0.0f, 0.0f)));
+    ASSERT_TRUE(GameEngine::Editor::TeleportPhysicsBody(
+        &m_World, e, GameEngine::Mathematics::WorldPosition{-511.75, 7.5, 100.125}, Quaternion(1.0f, 0.0f, 0.0f, 0.0f)));
 
     const GameEngine::Physics::Transform pose = physics->GetBodyTransform(body->body);
     EXPECT_NEAR(pose.position.X, -511.75, 1.0e-4);

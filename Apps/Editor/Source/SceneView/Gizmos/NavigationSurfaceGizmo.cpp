@@ -154,24 +154,27 @@ void BuildGrid(LiftedSurface& lifted, const Pathfinding::GridMap& grid)
                                       {GridCorner(grid, stride, qx, qz), GridCorner(grid, stride, qx, qz + 1)});
 }
 
+// The navigation data holds 32-bit world points, so the surface draws them from the world origin.
 void DrawLifted(GizmoRenderContext& context, const LiftedSurface& lifted)
 {
+    const GizmoPoint worldOrigin = context.ToDrawFrame(Mathematics::WorldPosition{});
     if (!lifted.Fill.empty())
-        context.DrawTriangles(lifted.Fill.data(), lifted.Fill.size(), kWalkableColor);
+        context.DrawTriangles(worldOrigin, lifted.Fill.data(), lifted.Fill.size(), kWalkableColor);
     if (lifted.Outline.empty())
         return;
     // The outline's quads face the camera, so they are built every frame; the scratch keeps its
     // capacity. A context with no camera position draws plain lines.
     if (!context.HasCameraWorldPosition())
     {
-        context.DrawColoredLines(lifted.Outline.data(), lifted.Outline.size() / 2, kBoundaryColor);
+        context.DrawColoredLines(worldOrigin, lifted.Outline.data(), lifted.Outline.size() / 2, kBoundaryColor);
         return;
     }
-    static std::vector<Vector3> s_OutlineQuads;
+    static std::vector<GizmoPoint> s_OutlineQuads;
     s_OutlineQuads.clear();
     for (size_t i = 0; i + 1 < lifted.Outline.size(); i += 2)
-        AppendThickLineTriangles(context, lifted.Outline[i], lifted.Outline[i + 1], kBoundaryThickness,
-                                 /*constantScreenSpaceWidth*/ true, /*smartDistanceScaling*/ false, s_OutlineQuads);
+        AppendThickLineTriangles(context, worldOrigin + lifted.Outline[i], worldOrigin + lifted.Outline[i + 1],
+                                 kBoundaryThickness, /*constantScreenSpaceWidth*/ true,
+                                 /*smartDistanceScaling*/ false, s_OutlineQuads);
     if (!s_OutlineQuads.empty())
         context.DrawTriangles(s_OutlineQuads.data(), s_OutlineQuads.size(), kBoundaryColor);
 }
@@ -204,8 +207,8 @@ void DrawNavigationSurface(GizmoRenderContext& context, const ECS::World& world,
     if (surface->FitBounds)
         return;
     const auto* transform = world.GetComponent<Components::WorldTransform>(entity);
-    const Vector3 position = transform ? transform->GetPosition() - Mathematics::WorldPosition{}
-                                       : Vector3(0.0f, 0.0f, 0.0f);
+    const GizmoPoint position =
+        context.ToDrawFrame(transform ? transform->GetPosition() : Mathematics::WorldPosition{});
     context.DrawWireBox(position + Vector3(surface->Center.x, surface->Center.y, surface->Center.z),
                         Vector3(std::abs(surface->Extent.x), std::abs(surface->Extent.y), std::abs(surface->Extent.z)),
                         kBoundsColor);

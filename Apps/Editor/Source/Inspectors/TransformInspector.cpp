@@ -682,7 +682,8 @@ private:
             Vector3 parentScale{1.0f, 1.0f, 1.0f};
             GetParentWorldTRS(m_World, entity, parentPos, parentRot, parentScale);
             TRS worldTrs = CombineTRS(TRS{parentPos, parentRot, parentScale}, TRS{newPos, r, s});
-            (void)Editor::TeleportPhysicsBody(m_World, entity, worldTrs.position, worldTrs.rotation);
+            (void)Editor::TeleportPhysicsBody(
+                m_World, entity, Mathematics::WorldPosition::FromVector3(worldTrs.position), worldTrs.rotation);
         }
     }
 
@@ -722,7 +723,8 @@ private:
             GetParentWorldTRS(m_World, entity, parentPos, parentRot, parentScale);
             TRS worldTrs = CombineTRS(TRS{parentPos, parentRot, parentScale},
                                       TRS{p - Mathematics::WorldPosition{}, newRot, s});
-            (void)Editor::TeleportPhysicsBody(m_World, entity, worldTrs.position, worldTrs.rotation);
+            (void)Editor::TeleportPhysicsBody(
+                m_World, entity, Mathematics::WorldPosition::FromVector3(worldTrs.position), worldTrs.rotation);
         }
     }
 
@@ -806,7 +808,8 @@ private:
 
             TRS worldTrs = ComputeWorldTRSForEntity(m_World, entity);
             Quaternion worldRot = worldTrs.rotation;
-            (void)Editor::TeleportPhysicsBody(m_World, entity, newWorldPos, worldRot);
+            (void)Editor::TeleportPhysicsBody(m_World, entity, Mathematics::WorldPosition::FromVector3(newWorldPos),
+                                              worldRot);
         }
     }
 
@@ -1200,7 +1203,8 @@ private:
             Vector3 parentScale{1.0f, 1.0f, 1.0f};
             GetParentWorldTRS(m_World, entity, parentPos, parentRot, parentScale);
             TRS worldTrs = CombineTRS(TRS{parentPos, parentRot, parentScale}, TRS{newPos, newRot, newScale});
-            (void)Editor::TeleportPhysicsBody(m_World, entity, worldTrs.position, worldTrs.rotation);
+            (void)Editor::TeleportPhysicsBody(
+                m_World, entity, Mathematics::WorldPosition::FromVector3(worldTrs.position), worldTrs.rotation);
         }
     }
 

@@ -1,6 +1,7 @@
 #include "SceneView/TileMapPaintOverlay.h"
 
 #include "Mathematics/MatrixOps.h"
+#include "Mathematics/WorldPosition.h"
 #include "TileMap/TileMapChunk.h"
 #include "TileMap/TileMapData.h"
 #include "TileMap/TileMapEditContext.h"
@@ -39,6 +40,8 @@ void TileMapCursorGizmo::Render(GizmoRenderContext& context)
         return;
 
     const float32* color = Erasing ? kEraseCursorColor : kPaintCursorColor;
+    // The cell corners are 32-bit world points.
+    const GizmoPoint worldOrigin = context.ToDrawFrame(Mathematics::WorldPosition{});
     const size_t cellCount = CellQuads.size() / 12; // 4 corners * xyz
     for (size_t cell = 0; cell < cellCount; ++cell)
     {
@@ -47,7 +50,8 @@ void TileMapCursorGizmo::Render(GizmoRenderContext& context)
         {
             const float32* from = corners + edge * 3;
             const float32* to = corners + ((edge + 1) % 4) * 3;
-            context.DrawColoredLine({from[0], from[1], from[2]}, {to[0], to[1], to[2]},
+            context.DrawColoredLine(worldOrigin + Mathematics::Vector3(from[0], from[1], from[2]),
+                                    worldOrigin + Mathematics::Vector3(to[0], to[1], to[2]),
                                     {color[0], color[1], color[2], color[3]}, kCursorLineThickness);
         }
     }
@@ -55,7 +59,9 @@ void TileMapCursorGizmo::Render(GizmoRenderContext& context)
 
 void TileMapSelectionGizmo::Render(GizmoRenderContext& context)
 {
-    auto drawOutline = [&context](const std::vector<float32>& quad, const float32* color)
+    // The quad corners are 32-bit world points.
+    const GizmoPoint worldOrigin = context.ToDrawFrame(Mathematics::WorldPosition{});
+    auto drawOutline = [&context, &worldOrigin](const std::vector<float32>& quad, const float32* color)
     {
         if (quad.size() < 12)
             return;
@@ -63,7 +69,8 @@ void TileMapSelectionGizmo::Render(GizmoRenderContext& context)
         {
             const float32* from = quad.data() + edge * 3;
             const float32* to = quad.data() + ((edge + 1) % 4) * 3;
-            context.DrawColoredLine({from[0], from[1], from[2]}, {to[0], to[1], to[2]},
+            context.DrawColoredLine(worldOrigin + Mathematics::Vector3(from[0], from[1], from[2]),
+                                    worldOrigin + Mathematics::Vector3(to[0], to[1], to[2]),
                                     {color[0], color[1], color[2], color[3]}, kSelectionLineThickness);
         }
     };
@@ -73,6 +80,8 @@ void TileMapSelectionGizmo::Render(GizmoRenderContext& context)
 
 void TileMapIntGridGizmo::Render(GizmoRenderContext& context)
 {
+    // The cell corners are 32-bit world points.
+    const GizmoPoint worldOrigin = context.ToDrawFrame(Mathematics::WorldPosition{});
     for (const TintedCell& cell : Cells)
     {
         // Two triangles over the cell quad, wound the same way the corners are.
@@ -83,7 +92,7 @@ void TileMapIntGridGizmo::Render(GizmoRenderContext& context)
             {cell.Corners[0], cell.Corners[1], cell.Corners[2]},
             {cell.Corners[6], cell.Corners[7], cell.Corners[8]},
             {cell.Corners[9], cell.Corners[10], cell.Corners[11]}};
-        context.DrawTriangles(triangles, 6,
+        context.DrawTriangles(worldOrigin, triangles, 6,
                               {cell.Color[0], cell.Color[1], cell.Color[2], cell.Color[3]});
     }
 }

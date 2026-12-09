@@ -214,7 +214,8 @@ void MarkupTool::OnPointerEvent(const SceneTools::ScenePointerEvent& event)
     ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
     if (!world)
         return;
-    const Mathematics::Ray3D ray{event.ray.origin, event.ray.direction};
+    // The ground and the drop points are 32-bit world values.
+    const Mathematics::Ray3D ray = SceneTools::WorldOriginRay(event);
     if (GetMarkupToolShape() == MarkupToolShape::Region)
     {
         m_Ghost = ResolveMarkupRegionGround(ray, *world);
@@ -299,7 +300,7 @@ void MarkupTool::DrawRegion(const SceneTools::ScenePointerEvent& event, const Ve
 bool MarkupTool::NearFirstKnot(const SceneTools::ScenePointerEvent& event, const Vector3& point) const
 {
     Vector2 pixel;
-    if (!SceneTools::ProjectWorldToView(event, point, pixel))
+    if (!SceneTools::ProjectWorldToView(event, Mathematics::WorldPosition::FromVector3(point), pixel))
         return false;
     const Vector2 offset(pixel.x - event.viewX, pixel.y - event.viewY);
     return offset.Length() <= kCloseClickPixels;
@@ -374,6 +375,8 @@ void MarkupTool::GatherGizmos(SceneTools::GizmoCollector& collector)
 
 void MarkupTool::Render(SceneTools::GizmoRenderContext& context)
 {
+    // The ghost, the stroke and the knots are 32-bit world points.
+    const SceneTools::GizmoPoint worldOrigin = context.ToDrawFrame(Mathematics::WorldPosition{});
     const MarkupToolShape shape = GetMarkupToolShape();
     if (shape != MarkupToolShape::Region)
     {
@@ -381,16 +384,16 @@ void MarkupTool::Render(SceneTools::GizmoRenderContext& context)
             return;
         const MarkupPlacement placement = PlacementOn(*m_Ghost, shape);
         if (shape == MarkupToolShape::Sphere)
-            context.DrawWireSphere(placement.Center, placement.HalfExtents.x, kGhostColor, 1.0f);
+            context.DrawWireSphere(worldOrigin + placement.Center, placement.HalfExtents.x, kGhostColor, 1.0f);
         else
-            context.DrawWireBox(placement.Center, placement.HalfExtents, kGhostColor, 1.0f);
+            context.DrawWireBox(worldOrigin + placement.Center, placement.HalfExtents, kGhostColor, 1.0f);
         return;
     }
     if (m_Stroke.empty() && m_Knots.empty())
     {
         if (m_Ghost)
-            context.DrawWireCircle(*m_Ghost + Vector3(0.0f, kPreviewLift, 0.0f), Vector3(0.0f, 1.0f, 0.0f), 0.75f,
-                                   kGhostColor, 1.0f);
+            context.DrawWireCircle(worldOrigin + (*m_Ghost + Vector3(0.0f, kPreviewLift, 0.0f)),
+                                   Vector3(0.0f, 1.0f, 0.0f), 0.75f, kGhostColor, 1.0f);
         return;
     }
     // The lasso while it is painted, or the clicked knots with the pointer as the next one; both
@@ -408,9 +411,9 @@ void MarkupTool::Render(SceneTools::GizmoRenderContext& context)
         lines.push_back(outline[i] + lift);
         lines.push_back(outline[(i + 1) % outline.size()] + lift);
     }
-    context.DrawColoredLines(lines.data(), lines.size() / 2, kPreviewColor, 1.0f);
+    context.DrawColoredLines(worldOrigin, lines.data(), lines.size() / 2, kPreviewColor, 1.0f);
     for (const Vector3& knot : m_Knots)
-        context.DrawWireCircle(knot + lift, Vector3(0.0f, 1.0f, 0.0f), 0.75f, kPreviewColor, 1.0f);
+        context.DrawWireCircle(worldOrigin + (knot + lift), Vector3(0.0f, 1.0f, 0.0f), 0.75f, kPreviewColor, 1.0f);
 }
 
 } // namespace GameEngine::Editor

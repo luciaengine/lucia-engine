@@ -10,6 +10,8 @@
 #include <limits>
 #include <vector>
 
+#include "GizmoTestCamera.h"
+#include "ScenePointerTestRay.h"
 #include "Core/Application.h"
 #include "Core/Engine.h"
 
@@ -221,13 +223,12 @@ ScenePointerEvent MakePointer(PointerPhase phase,
     event.viewY = viewY;
     event.viewW = 800.0f;
     event.viewH = 600.0f;
-    event.ray.origin = rayOrigin;
-    event.ray.direction = Normalized(rayDirection);
-    event.cameraPos = rayOrigin;
-    event.cameraRight = Vector3(1.0f, 0.0f, 0.0f);
-    event.cameraUp = Vector3(0.0f, 1.0f, 0.0f);
-    event.cameraForward = Vector3(0.0f, 0.0f, -1.0f);
-    event.tanHalfFovY = 0.5f;
+    GameEngine::Editor::TestStubs::SetTestPointerRay(event, rayOrigin, Normalized(rayDirection));
+    event.CameraOffset = rayOrigin;
+    event.CameraRight = Vector3(1.0f, 0.0f, 0.0f);
+    event.CameraUp = Vector3(0.0f, 1.0f, 0.0f);
+    event.CameraForward = Vector3(0.0f, 0.0f, -1.0f);
+    event.TanHalfFovY = 0.5f;
     return event;
 }
 
@@ -339,7 +340,7 @@ TEST_F(SplineToolTests, DirectKnotDragFallsBackWhenCameraForwardIsNonFinite)
 
     const float nan = std::numeric_limits<float>::quiet_NaN();
     auto withNonFiniteForward = [nan](ScenePointerEvent event) {
-        event.cameraForward = Vector3(nan, nan, nan);
+        event.CameraForward = Vector3(nan, nan, nan);
         return event;
     };
 
@@ -887,7 +888,9 @@ TEST_F(SplineToolTests, AClaimedSplinesEditDrawsNoOtherSplinesKnots)
         GameEngine::Editor::SceneTools::ResetGizmoLineGroups(kView);
         GameEngine::Editor::SceneTools::ResetGizmoTriangleGroups(kView);
         const Vector3 camera(10.0f, 40.0f, -40.0f);
-        GameEngine::Editor::SceneTools::GizmoRenderContext context(kView, kView, &camera, nullptr, world);
+        const GameEngine::Mathematics::WorldPosition eye = GameEngine::Mathematics::WorldPosition::FromVector3(camera);
+        GameEngine::Editor::SceneTools::GizmoRenderContext context(
+            kView, kView, GameEngine::Editor::TestStubs::MakeGizmoTestCamera(eye), &eye, nullptr, world);
         gizmo.Render(context);
         std::size_t count = 0;
         if (const auto* lines = GameEngine::Editor::SceneTools::GetGizmoLineGroups(kView))
@@ -997,14 +1000,16 @@ TEST_F(SplineToolTests, AStrokeEndingOnARegionsKnotNeverJoinsIt)
 TEST(SplineScreenScaleTests, PickAndDrawScaleAgreeFromTheSameEye)
 {
     const Vector3 camera(0.0f, 2.0f, -10.0f);
-    GizmoRenderContext context(ViewId{31}, CameraId{31}, &camera);
+    const GameEngine::Mathematics::WorldPosition eye = GameEngine::Mathematics::WorldPosition::FromVector3(camera);
+    GizmoRenderContext context(ViewId{31}, CameraId{31}, GameEngine::Editor::TestStubs::MakeGizmoTestCamera(eye), &eye);
     GizmoRay ray;
     ray.origin = camera;
     const Vector3 knot(1.0f, 0.0f, 3.0f);
 
     for (const bool smartDistance : {false, true})
     {
-        const float drawScale = ComputeSplineScreenScale(context, knot, true, smartDistance);
+        const float drawScale = ComputeSplineScreenScale(
+            context, context.ToDrawFrame(GameEngine::Mathematics::WorldPosition::FromVector3(knot)), true, smartDistance);
         EXPECT_NE(drawScale, 1.0f) << "smartDistance " << smartDistance;
         EXPECT_FLOAT_EQ(PickScreenScale(ray, knot, true, smartDistance), drawScale)
             << "smartDistance " << smartDistance;
@@ -1057,8 +1062,8 @@ TEST_F(SplineToolTests, TwoDimensionalBrushDrawsInXYWithoutGroundHit)
         const float x = phase == PointerPhase::Down ? -2.0f : phase == PointerPhase::Move ? 0.0f : 2.0f;
         auto event = MakePointer(phase, 100.0f + x * 20.0f, 100.0f, {x, 3.0f, -10.0f}, {0, 0, 1});
         event.IsEditor2D = true;
-        event.orthoHeight = 10.0f;
-        event.tanHalfFovY = 0.0f;
+        event.OrthoHeight = 10.0f;
+        event.TanHalfFovY = 0.0f;
         tool.OnPointerEvent(event);
     }
     auto* service = GameEngine::SplineECS::SplineService::TryGet();
@@ -1100,8 +1105,8 @@ TEST_F(SplineToolTests, TwoDimensionalBrushDrawsInTheTiltedPlaneOfTheSelection)
         const float x = phase == PointerPhase::Down ? -2.0f : phase == PointerPhase::Move ? 0.0f : 2.0f;
         auto event = MakePointer(phase, 100.0f + x * 20.0f, 100.0f, {x, 3.0f, -10.0f}, {0, 0, 1});
         event.IsEditor2D = true;
-        event.orthoHeight = 10.0f;
-        event.tanHalfFovY = 0.0f;
+        event.OrthoHeight = 10.0f;
+        event.TanHalfFovY = 0.0f;
         tool.OnPointerEvent(event);
     }
 
@@ -1133,7 +1138,9 @@ float LowestDrawnGizmoY(GameEngine::Editor::SceneTools::SplineSceneGizmo& gizmo,
     GameEngine::Editor::SceneTools::ResetGizmoLineGroups(view);
     GameEngine::Editor::SceneTools::ResetGizmoTriangleGroups(view);
     const Vector3 camera(2.0f, 10.0f, -40.0f);
-    GameEngine::Editor::SceneTools::GizmoRenderContext context(view, view, &camera, nullptr, world);
+    const GameEngine::Mathematics::WorldPosition eye = GameEngine::Mathematics::WorldPosition::FromVector3(camera);
+    GameEngine::Editor::SceneTools::GizmoRenderContext context(
+        view, view, GameEngine::Editor::TestStubs::MakeGizmoTestCamera(eye), &eye, nullptr, world);
     context.SetEditor2DMode(is2D);
     gizmo.Render(context);
     float lowest = std::numeric_limits<float>::max();
@@ -1183,7 +1190,9 @@ void RenderSplineGizmoFrame(GameEngine::Editor::SceneTools::SplineSceneGizmo& gi
     GameEngine::Editor::SceneTools::ResetGizmoLineGroups(view);
     GameEngine::Editor::SceneTools::ResetGizmoTriangleGroups(view);
     const Vector3 camera(4.0f, 20.0f, -30.0f);
-    GameEngine::Editor::SceneTools::GizmoRenderContext context(view, view, &camera, nullptr, world);
+    const GameEngine::Mathematics::WorldPosition eye = GameEngine::Mathematics::WorldPosition::FromVector3(camera);
+    GameEngine::Editor::SceneTools::GizmoRenderContext context(
+        view, view, GameEngine::Editor::TestStubs::MakeGizmoTestCamera(eye), &eye, nullptr, world);
     gizmo.Render(context);
 }
 
@@ -1405,8 +1414,8 @@ ScenePointerEvent PointerAbove(PointerPhase phase, const Vector3& ground, float 
 {
     ScenePointerEvent event =
         MakePointer(phase, viewX, 100.0f, ground + Vector3(0.0f, height, 0.0f), Vector3(0.0f, -1.0f, 0.0f));
-    event.cameraForward = Vector3(0.0f, -1.0f, 0.0f);
-    event.cameraUp = Vector3(0.0f, 0.0f, 1.0f);
+    event.CameraForward = Vector3(0.0f, -1.0f, 0.0f);
+    event.CameraUp = Vector3(0.0f, 0.0f, 1.0f);
     return event;
 }
 
@@ -1908,7 +1917,8 @@ TEST_F(SplineToolTests, TransformingControlsOnTwoSplinesIsOneUndoStep)
     ASSERT_TRUE(gizmo->HandlePointerEvent(down, hit));
     auto move = down;
     move.phase = PointerPhase::Move;
-    move.ray.origin.x += 2;
+    move.AnchorRay.origin.x += 2;
+    move.Ray.Origin.X += 2;
     ASSERT_TRUE(gizmo->HandlePointerEvent(move, hit));
     auto up = move;
     up.phase = PointerPhase::Up;

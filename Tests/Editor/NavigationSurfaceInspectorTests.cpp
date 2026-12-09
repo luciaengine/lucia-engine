@@ -2,6 +2,7 @@
 // the header badge, and the surface's Scene View overlay the inspector registers.
 #include <gtest/gtest.h>
 
+#include "GizmoTestCamera.h"
 #include "InspectorLayoutFixture.h"
 #include "InspectorRegistry.h"
 #include "Inspectors/Navigation/NavigationSurfaceInspector.h"
@@ -295,7 +296,8 @@ TEST_F(NavigationSurfaceInspectorTest, OverlayOutlinesTheWalkableSurfaceEdge)
     ResetGizmoTriangleGroups(kView);
     // Looking down on the surface, so no outline segment is seen end-on.
     const Mathematics::Vector3 camera(0.0f, 40.0f, -1.0f);
-    GizmoRenderContext context(kView, 31, &camera);
+    const Mathematics::WorldPosition eye = Mathematics::WorldPosition::FromVector3(camera);
+    GizmoRenderContext context(kView, 31, Editor::TestStubs::MakeGizmoTestCamera(eye), &eye);
     ComponentGizmoRegistry::Get().Draw(context, world, entity);
 
     // The outline is one screen-facing quad (six vertices) per boundary edge, opaque; the fill is the

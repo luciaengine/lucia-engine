@@ -98,7 +98,7 @@ std::shared_ptr<SplineInteractionState> AcquireSplineInteractionState(ECS::World
 // a sqrt falloff vs. pure linear distance so handles stay readable at very
 // close zoom without growing unbounded when far away.
 float ComputeSplineScreenScale(const GizmoRenderContext& context,
-                               const Mathematics::Vector3& worldPos,
+                               const GizmoPoint& pos,
                                bool constantScreenSizeEnabled,
                                bool smartDistanceScalingEnabled);
 
@@ -121,21 +121,20 @@ float32 SplineKnotPickBase();
 float32 SplineSnapReach(const GizmoRay& ray, const Mathematics::Vector3& worldPosition);
 
 // Plane normal for knot/handle wire circles: world +Y in 3D; camera-facing in editor 2D view.
-Mathematics::Vector3 SplineCirclePlaneNormal(const GizmoRenderContext& context,
-                                             const Mathematics::Vector3& worldPos);
+Mathematics::Vector3 SplineCirclePlaneNormal(const GizmoRenderContext& context, const GizmoPoint& pos);
 
 // Knot or handle marker in the shape SplineEditorSettings selects: a solid sphere
 // or cube half `radius` in size, or a DrawThickWireCircle ring of `radius` around
 // SplineCirclePlaneNormal(context, pos). With a ringBatch, a ring is appended to it
 // as triangles (AppendThickWireCircleTriangles) for the caller to submit in `color`.
 void DrawSplineControlMarker(GizmoRenderContext& context,
-                             const Mathematics::Vector3& pos,
+                             const GizmoPoint& pos,
                              float32 radius,
                              const Color& color,
                              float32 thickness,
                              bool constantScreen,
                              bool smartDistance,
-                             std::vector<Mathematics::Vector3>* ringBatch);
+                             std::vector<GizmoPoint>* ringBatch);
 
 // Gizmo that renders the active spline-tool stroke preview (stroke-in-progress
 // and/or freshly clicked points that have not yet been committed to an entity).
@@ -168,7 +167,7 @@ public:
 
     // IGizmo
     void Render(GizmoRenderContext& context) override;
-    GizmoHitResult HitTest(const GizmoRay& ray) override;
+    GizmoHitResult HitTest(const ScenePointerEvent& event) override;
 
 private:
     std::vector<Mathematics::Vector3> m_Points;

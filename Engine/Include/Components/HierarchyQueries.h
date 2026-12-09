@@ -8,6 +8,7 @@
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/MatrixOps.h"
 
+#include <array>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -216,6 +217,52 @@ inline bool IsDescendantOf(ECS::World& world, ECS::EntityHandle entity,
         current = p->Entity;
     }
     return false;
+}
+
+// The world pose of `entity` from its Transform and the Transforms up its Parent chain, composed with
+// ComposeWorldPose: the position is exact in double. It does not read WorldTransform, so it is current
+// before TransformHierarchySystem runs. The chain stops at an ancestor with no Transform or at kMaxHierarchyDepth.
+inline WorldTransform ComputeWorldPose(ECS::World& world, ECS::EntityHandle entity) {
+    // The pointers stay valid: nothing changes the world's structure during this function.
+    std::array<const Transform*, kMaxHierarchyDepth> chain{};
+    std::size_t depth = 0;
+    ECS::EntityHandle current = entity;
+    for (; depth < kMaxHierarchyDepth && current.IsValid() && world.IsValid(current); ++depth) {
+        const Transform* local = world.GetComponent<Transform>(current);
+        if (!local) break;
+        chain[depth] = local;
+        const Parent* parent = world.GetComponent<Parent>(current);
+        current = parent ? parent->Entity : ECS::EntityHandle{};
+    }
+    WorldTransform pose{};
+    while (depth > 0) {
+        WorldTransform child{};
+        ComposeWorldPose(pose, *chain[--depth], child);
+        pose = child;
+    }
+    return pose;
+}
+
+// The world pose of the parent of `entity`, from ComputeWorldPose. The identity when the entity has no Parent.
+inline WorldTransform ComputeParentWorldPose(ECS::World& world, ECS::EntityHandle entity) {
+    const Parent* parent = world.GetComponent<Parent>(entity);
+    return parent ? ComputeWorldPose(world, parent->Entity) : WorldTransform{};
+}
+
+// The product of the local rotations up the Parent chain of `entity`, root first. Under a parent with non-uniform
+// scale it is not the rotation of the ComputeWorldPose basis, because that basis has shear.
+// The chain stops at an ancestor with no Transform or at kMaxHierarchyDepth.
+inline Quaternion ComputeChainRotation(ECS::World& world, ECS::EntityHandle entity) {
+    Quaternion rotation{};
+    ECS::EntityHandle current = entity;
+    for (std::size_t depth = 0; depth < kMaxHierarchyDepth && current.IsValid() && world.IsValid(current); ++depth) {
+        const Transform* local = world.GetComponent<Transform>(current);
+        if (!local) break;
+        rotation = local->GetRotation() * rotation;
+        const Parent* parent = world.GetComponent<Parent>(current);
+        current = parent ? parent->Entity : ECS::EntityHandle{};
+    }
+    return rotation;
 }
 
 } // namespace Components
