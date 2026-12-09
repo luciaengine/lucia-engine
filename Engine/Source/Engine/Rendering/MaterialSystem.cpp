@@ -2303,12 +2303,17 @@ void MaterialSystem::CompileMaterialPipeline(Material& mat, const MaterialDocume
 
     using Clock = std::chrono::high_resolution_clock;
     const auto tShader = Clock::now();
+    const uint64_t fetchGeneration = Rendering::ShaderCompileService::CookedProgramFetchGeneration();
+    const Rendering::ShaderSourceKind sourceKind = m_Device->PreferredShaderSource();
     auto variant = m_ShaderCompilationCache.GetOrCompile(cacheKey, spec, m_MaterialBuildContext,
-                                                         mat.GetName(), mat.GetMaterialAssetPath(),
-                                                         m_Device->PreferredShaderSource());
+                                                         mat.GetName(), mat.GetMaterialAssetPath(), sourceKind);
     const double shaderMs = std::chrono::duration<double, std::milli>(Clock::now() - tShader).count();
     if (!variant)
+    {
+        if (m_ShaderCompilationCache.IsAwaitingCookedProgram(cacheKey, sourceKind))
+            RecordBaseCompileAwaitingFetch(mat.GetGuid(), fetchGeneration);
         return;
+    }
 
     const auto tPso = Clock::now();
 
@@ -2485,6 +2490,19 @@ void MaterialSystem::RedriveAsyncBaseCompile(const GUID& guid, Material& mat)
     SubmitAsyncBaseCompile(guid, mat, doc);
 }
 
+void MaterialSystem::RecordBaseCompileAwaitingFetch(const GUID& guid, uint64_t fetchGeneration)
+{
+    for (BaseCompileAwaitingFetch& entry : m_BaseCompilesAwaitingFetch)
+    {
+        if (entry.Guid == guid)
+        {
+            entry.FetchGeneration = fetchGeneration;
+            return;
+        }
+    }
+    m_BaseCompilesAwaitingFetch.push_back({guid, fetchGeneration});
+}
+
 void MaterialSystem::RedriveBaseCompilesAfterFetch()
 {
     if (m_BaseCompilesAwaitingFetch.empty())
@@ -2563,7 +2581,7 @@ void MaterialSystem::ApplyPendingPipelinePublishes()
         if (!rec.PipelineId.IsValid())
         {
             if (rec.AwaitingCookedProgram)
-                m_BaseCompilesAwaitingFetch.push_back({rec.Guid, rec.FetchGeneration});
+                RecordBaseCompileAwaitingFetch(rec.Guid, rec.FetchGeneration);
             // Compile failed — restore the pipeline the submit retired
             // (fail-visible: the mesh keeps rendering the last good shader
             // until an edit compiles), unless something newer already

@@ -708,14 +708,15 @@ class MaterialSystem
         uint64_t FetchGeneration = 0;
     };
     std::vector<PendingPipelinePublish> m_PendingPipelinePublishes; // guarded by m_PendingPublishMutex
-    // Base compiles that waited on a cooked program download, with the fetch generation they saw.
-    // The publish drain re-drives them once the generation moves. Main thread only.
+    // Base compiles that waited on a cooked program download, inline or async, with the fetch
+    // generation they saw. BeginFrame re-drives them once the generation moves. Main thread only.
     struct BaseCompileAwaitingFetch
     {
         GUID Guid;
         uint64_t FetchGeneration = 0;
     };
     std::vector<BaseCompileAwaitingFetch> m_BaseCompilesAwaitingFetch;
+    void RecordBaseCompileAwaitingFetch(const GUID& guid, uint64_t fetchGeneration);
     void RedriveBaseCompilesAfterFetch();
     std::mutex m_PendingPublishMutex;
     // Per-GUID state of the base compile currently in flight: the ShaderCacheKey

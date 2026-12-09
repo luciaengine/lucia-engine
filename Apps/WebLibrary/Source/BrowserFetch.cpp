@@ -1,9 +1,9 @@
 #include "BrowserFetch.h"
 
-#include <emscripten/emscripten.h>
-
 #include <fstream>
 #include <system_error>
+
+#include <emscripten/emscripten.h>
 
 namespace GameEngine::WebLibrary
 {

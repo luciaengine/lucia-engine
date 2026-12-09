@@ -741,6 +741,88 @@ TEST_F(MaterialPipelineCompilationTest, AsyncPublish_StaleKeyDiscardedAndRedrive
     EXPECT_NE(mat->GetShaderMeta(), nullptr);
 }
 
+namespace
+{
+struct CookedProgramRequest
+{
+    std::string Key;
+    std::filesystem::path Destination;
+};
+std::vector<CookedProgramRequest> g_CookedProgramRequests;
+
+CookedProgramFetch RecordCookedProgramRequest(std::string_view key, const std::filesystem::path& destination)
+{
+    g_CookedProgramRequests.push_back({std::string(key), destination});
+    return CookedProgramFetch::Pending;
+}
+
+// No compiler, and a fetcher that records each request, as in a browser while programs download.
+struct CompilerOffWithRecordingFetcher
+{
+    CompilerOffWithRecordingFetcher()
+    {
+        g_CookedProgramRequests.clear();
+        ShaderCompileService::SetCompilerAvailable(false);
+        ShaderCompileService::SetCookedProgramFetcher(&RecordCookedProgramRequest);
+    }
+    ~CompilerOffWithRecordingFetcher()
+    {
+        ShaderCompileService::SetCookedProgramFetcher(nullptr);
+        ShaderCompileService::SetCompilerAvailable(true);
+    }
+    CompilerOffWithRecordingFetcher(const CompilerOffWithRecordingFetcher&) = delete;
+    CompilerOffWithRecordingFetcher& operator=(const CompilerOffWithRecordingFetcher&) = delete;
+};
+} // namespace
+
+// A device that creates resources on one thread only (WebGPU) compiles the base pipeline inline.
+// A program that is still downloading leaves the material without a pipeline; the material gets
+// it on the first frame after the download settles.
+TEST_F(MaterialPipelineCompilationTest, AnInlineBaseCompileGetsItsPipelineOnceItsCookedProgramArrives)
+{
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("ge_cooked_program_fetch"));
+    MaterialDocument doc{};
+    doc.materialName = "FetchedProgram";
+    doc.lightingModel = "StandardPBR";
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+
+    MaterialBuildContext context{};
+    context.AdapterShaderDir = m_shaderDir;
+    context.IncludeDirs = {m_shaderDir};
+    {
+        RenderServices cook;
+        ASSERT_TRUE(cook.Initialize(m_device.get()));
+        context.CacheRoot = root.Path() / "Cooked";
+        cook.Materials().SetMaterialBuildContext(context);
+        Material* cooked = cook.Materials().RegisterMaterialFromDocument(
+            GUID::Generate(), doc, MaterialKeyword::None, MaterialSystem::BaseCompileMode::Synchronous);
+        ASSERT_TRUE(cooked && cooked->GetGraphicsPipelineId().IsValid());
+        cook.Shutdown();
+    }
+
+    context.CacheRoot = root.Path() / "Downloaded";
+    m_rs->Materials().SetMaterialBuildContext(context);
+    const CompilerOffWithRecordingFetcher fetcher;
+    Material* mat = m_rs->Materials().RegisterMaterialFromDocument(
+        GUID::Generate(), doc, MaterialKeyword::None, MaterialSystem::BaseCompileMode::Synchronous);
+    ASSERT_NE(mat, nullptr);
+    EXPECT_FALSE(mat->GetGraphicsPipelineId().IsValid());
+    ASSERT_EQ(g_CookedProgramRequests.size(), 1u);
+
+    // A frame before the download settles leaves the material as it is.
+    m_rs->Materials().FlushAsyncMaterialCompiles();
+    EXPECT_FALSE(mat->GetGraphicsPipelineId().IsValid());
+    EXPECT_EQ(g_CookedProgramRequests.size(), 1u);
+
+    const CookedProgramRequest request = g_CookedProgramRequests.front();
+    std::filesystem::create_directories(request.Destination.parent_path());
+    std::filesystem::copy_file(root.Path() / "Cooked" / request.Key / "program.shaderpkg", request.Destination);
+    ShaderCompileService::OnCookedProgramFetchSettled();
+    m_rs->Materials().FlushAsyncMaterialCompiles();
+    EXPECT_TRUE(mat->GetGraphicsPipelineId().IsValid());
+    EXPECT_NE(mat->GetShaderMeta(), nullptr);
+}
+
 // The failed-publish restore must not CLOBBER either: when a synchronous
 // (re)compile published a fresh pipeline while the failed async compile was in
 // flight, its stale last-good stash must not overwrite the newer valid id —

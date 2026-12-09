@@ -3,11 +3,11 @@
 #include "BrowserFetch.h"
 #include "Logger/Logger.h"
 
-#include <emscripten/emscripten.h>
-
 #include <atomic>
 #include <cstdlib>
 #include <format>
+
+#include <emscripten/emscripten.h>
 
 namespace GameEngine::WebLibrary
 {
