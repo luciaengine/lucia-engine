@@ -161,6 +161,9 @@ export interface ThreeObject3D {
     readonly isLight?: boolean;
     readonly isCamera?: boolean;
     readonly isPerspectiveCamera?: boolean;
+    readonly isOrthographicCamera?: boolean;
+    readonly isInstancedMesh?: boolean;
+    readonly isBatchedMesh?: boolean;
     readonly isDirectionalLight?: boolean;
     readonly isPointLight?: boolean;
     readonly isSpotLight?: boolean;
@@ -185,6 +188,39 @@ export interface ThreeCamera extends ThreeObject3D {
     fov?: number;
     near: number;
     far: number;
+    /** An orthographic camera's frustum and zoom. */
+    left?: number;
+    right?: number;
+    top?: number;
+    bottom?: number;
+    zoom: number;
+}
+
+export interface ThreeInstancedMesh extends ThreeObject3D {
+    readonly isInstancedMesh: true;
+    count: number;
+    /** 16 floats per instance, column-major. */
+    instanceMatrix: ThreeBufferAttribute;
+    /** 3 linear floats per instance; null until setColorAt. */
+    instanceColor: ThreeBufferAttribute | null;
+}
+
+/** A matrix or color target that BatchedMesh fills through `fromArray`. */
+export interface ThreeArrayTarget { fromArray(array: ArrayLike<number>, offset: number): unknown }
+
+/** The vertices and indices of one BatchedMesh geometry in its shared geometry; indexStart is -1 without an index. */
+export interface ThreeGeometryRange { vertexStart: number; vertexCount: number; indexStart: number; indexCount: number }
+
+export interface ThreeBatchedMesh extends ThreeObject3D {
+    readonly isBatchedMesh: true;
+    readonly maxInstanceCount: number;
+    /** three.js leaves it null until setColorAt, and getColorAt reads it unchecked. */
+    readonly _colorsTexture: object | null;
+    getGeometryIdAt(instanceId: number): number;
+    getVisibleAt(instanceId: number): boolean;
+    getMatrixAt(instanceId: number, target: ThreeArrayTarget): unknown;
+    getColorAt(instanceId: number, target: ThreeArrayTarget): unknown;
+    getGeometryRangeAt(geometryId: number, target?: object): ThreeGeometryRange | null;
 }
 
 export interface ThreeScene extends ThreeObject3D {

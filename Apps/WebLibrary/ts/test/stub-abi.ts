@@ -36,7 +36,8 @@ const kSchema: Array<[string, StubField[]]> = [
     ['Light', [field('Type', 'UInt32', 4, 1, kLightTypes), field('Color', 'Float', 12, 3), field('Intensity', 'Float', 4),
         field('CastsShadows', 'Bool', 1), field('IntensityUnit', 'UInt32', 4, 1, kLightUnits), field('Range', 'Float', 4),
         field('InnerAngle', 'Float', 4), field('OuterAngle', 'Float', 4), field('Falloff', 'UInt32', 4, 1, kLightFalloffs)]],
-    ['Camera', [field('Perspective', 'Bool', 1), field('FovY', 'Float', 4), field('NearZ', 'Float', 4), field('FarZ', 'Float', 4),
+    ['Camera', [field('Perspective', 'Bool', 1), field('FovY', 'Float', 4), field('OrthographicSize', 'Float', 4),
+        field('NearZ', 'Float', 4), field('FarZ', 'Float', 4),
         field('ExposureControl', 'UInt32', 4, 1, kExposureModes), field('Exposure', 'Float', 4)]],
     ['SkyEnvironment', [field('TimeOfDayHours', 'Float', 4), field('Latitude', 'Float', 4), field('DayOfYear', 'Int32', 4),
         field('NorthHeading', 'Float', 4), field('SunLight', 'EntityHandle', 4), field('Mode', 'UInt32', 4, 1, kSkyModes),
@@ -47,6 +48,7 @@ const kSchema: Array<[string, StubField[]]> = [
     ['LocalBounds', [field('DynamicObject', 'Bool', 1), field('CastShadows', 'Bool', 1)]],
     ['MeshRenderer', [field('meshId', 'UInt32', 4), field('modelAssetGuid', 'AssetGuid', 16), field('RenderLayers', 'Unknown', 4),
         field('shadowCasting', 'UInt8', 1, 1, kShadowCasting), field('receiveShadows', 'Bool', 1)]],
+    ['InstanceColor', [field('Color', 'Color', 16)]],
     ['DDGIVolume', [field('Fit', 'Int32', 4, 1, ['Manual', 'FollowCamera'].map((name, value) => ({ name, value }))),
         field('Intensity', 'Float', 4)]],
 ];
@@ -257,6 +259,7 @@ export class StubAbi implements Abi {
 
     ge_entity_destroy(entity: EntityId): number {
         this.calls.push('ge_entity_destroy');
+        this.renderers.delete(entity);
         return this.m_World.delete(entity) ? 0 : this.fail(`no entity ${entity}`);
     }
 
@@ -421,6 +424,20 @@ export class StubAbi implements Abi {
         const located = this.locate(entity, typeId, fieldId);
         if (!located) return this.fail('no such field');
         this.HEAPU8.set(located.bytes.subarray(located.offset, located.offset + located.size), out);
+        return 0;
+    }
+
+    ge_transforms_set(entities: Ptr, count: number, positions: Ptr, bases: Ptr): number {
+        this.calls.push(`ge_transforms_set(${count})`);
+        const ids = Array.from(new Uint32Array(this.m_Buffer, entities, count));
+        const missing = ids.find((id) => !this.m_World.has(id));
+        if (missing !== undefined) return this.fail(`ge_transforms_set: entity ${missing} does not exist.`);
+        const position = new Float64Array(this.m_Buffer, positions, count * 3);
+        const basis = new Float32Array(this.m_Buffer, bases, count * 9);
+        ids.forEach((id, i) => {
+            this.setTransformPosition(id, [position[3 * i], position[3 * i + 1], position[3 * i + 2]]);
+            this.setFloats(id, 'Transform', 'Basis', Array.from(basis.subarray(9 * i, 9 * i + 9)));
+        });
         return 0;
     }
 

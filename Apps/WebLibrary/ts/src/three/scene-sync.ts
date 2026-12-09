@@ -1,7 +1,7 @@
-// One three.js scene and camera written to the engine's world: an engine entity per drawn part of
-// each visible mesh and per light, the camera, the ambient light and the background. Each sync
-// writes only what changed since the last one, and destroys the entities of objects that left
-// the scene or were hidden.
+// One three.js scene and camera written to the engine's world: an engine entity per draw of each
+// visible mesh (draw-lists.ts) and per light, the camera, the ambient light and the background.
+// Each sync writes only what changed since the last one, and destroys the entities of objects
+// that left the scene or were hidden. Mesh transforms go to the engine in one call per sync.
 
 import type { Light as LightValues } from '../../components.js';
 import type { ComponentType } from '../../opengine.js';
@@ -10,13 +10,17 @@ import type { EntityImpl } from '../entity.js';
 import type { FieldInfo } from '../reflection.js';
 import type { SceneImpl } from '../scene.js';
 import { engineBasisLookingAlong, engineCameraTransformOf, engineTransformOf, kReferenceWhiteNits } from './convert.js';
+import { BatchedDraws, InstancedDraws, MeshDraws, type DrawBinding, type DrawList } from './draw-lists.js';
 import { GeometryCache, GeometryFaces, GeometryLayout } from './geometry-cache.js';
 import { MaterialCache } from './material-cache.js';
-import { kThreeBackSide, type ThreeBufferGeometry, type ThreeCamera, type ThreeColor, type ThreeLight, type ThreeMaterial,
-    type ThreeObject3D, type ThreeScene } from './three-types.js';
+import { kThreeBackSide, type ThreeBatchedMesh, type ThreeBufferGeometry, type ThreeCamera, type ThreeColor,
+    type ThreeInstancedMesh, type ThreeLight, type ThreeMaterial, type ThreeObject3D, type ThreeScene } from './three-types.js';
+import { TransformBatch } from './transform-batch.js';
 
 /** The engine's ambient floor (Components/Rendering/AmbientLight.h); not one of the package's typed components. */
 const AmbientLight = { name: 'AmbientLight' } as ComponentType<Record<string, unknown>>;
+/** A mesh entity's color, which multiplies its material's base color (Components/Rendering/InstanceColor.h). */
+const InstanceColor = { name: 'InstanceColor' } as ComponentType<{ color: { r: number; g: number; b: number; a: number } }>;
 
 /** The illuminance below which a light with no `distance` stops, in three.js units (a 1/200 of reference white). */
 const kLightCutoff = 0.005;
@@ -35,12 +39,18 @@ interface PartBinding {
     entity: EntityImpl;
     mesh: number;
     material: number;
+    /** The three.js world matrix last written; NaN until the first write. */
+    matrix: Float64Array;
+    /** The InstanceColor last written; null until the first write. */
+    color: number[] | null;
 }
 
 interface ObjectEntry {
     stamp: number;
-    /** The world matrix last written, to skip unchanged objects. */
+    /** The object's world matrix at the last write, to skip unchanged objects. */
     matrix: Float64Array;
+    /** The draw list's key at the last write (DrawList.key). */
+    drawKey: string | null;
     parts: PartBinding[];
     castShadow: boolean | null;
     receiveShadow: boolean | null;
@@ -63,6 +73,20 @@ function colorValue(field: FieldInfo, rgb: [number, number, number]): unknown {
     return field.count === 4 ? [...rgb, 1] : rgb;
 }
 
+/**
+ * The world matrix of an orthographic camera moved to the center of its frustum. An engine
+ * orthographic view is centered on its camera, and moving an orthographic camera in its view
+ * plane moves its frustum the same distance, so the view is the same.
+ */
+function centeredFrustumMatrix(camera: ThreeCamera): Float64Array {
+    const world = camera.matrixWorld.elements;
+    const x = (camera.left! + camera.right!) / (2 * camera.zoom);
+    const y = (camera.top! + camera.bottom!) / (2 * camera.zoom);
+    const out = Float64Array.from(Array.from(world));
+    for (let row = 0; row < 3; ++row) out[12 + row] = world[12 + row] + world[row] * x + world[4 + row] * y;
+    return out;
+}
+
 export class SceneSync {
     private readonly m_Scene: SceneImpl;
     private readonly m_Geometries: GeometryCache;
@@ -75,6 +99,9 @@ export class SceneSync {
     private m_CameraMatrix = new Float64Array(16).fill(Number.NaN);
     private m_CameraKey = '';
     private m_View: ViewSettings | null = null;
+    private readonly m_Transforms = new TransformBatch();
+    private readonly m_DrawMatrix = new Float64Array(16);
+    private readonly m_DrawColor = [1, 1, 1];
 
     constructor(scene: SceneImpl) {
         this.m_Scene = scene;
@@ -90,6 +117,7 @@ export class SceneSync {
         const stamp = ++this.m_Stamp;
         const ambient = { sky: [0, 0, 0], ground: [0, 0, 0] };
         this.visit(scene, stamp, ambient);
+        this.m_Transforms.flush(this.m_Scene.bridge);
         for (const [object, entry] of this.m_Objects) {
             if (entry.stamp === stamp) continue;
             for (const part of entry.parts) part.entity.destroy();
@@ -128,7 +156,10 @@ export class SceneSync {
     private entry(object: ThreeObject3D, stamp: number): ObjectEntry {
         let entry = this.m_Objects.get(object);
         if (!entry) {
-            entry = { stamp, matrix: new Float64Array(16).fill(Number.NaN), parts: [], castShadow: null, receiveShadow: null, lightKey: '' };
+            entry = {
+                stamp, matrix: new Float64Array(16).fill(Number.NaN), drawKey: null, parts: [], castShadow: null,
+                receiveShadow: null, lightKey: '',
+            };
             this.m_Objects.set(object, entry);
         }
         entry.stamp = stamp;
@@ -136,10 +167,9 @@ export class SceneSync {
     }
 
     /** The engine mesh and material of each visible part, the back faces' mesh for a BackSide material. */
-    private bindingsOf(geometry: ThreeBufferGeometry, layout: GeometryLayout,
-        materials: ThreeMaterial[]): Array<{ mesh: number; material: number }> {
+    private bindingsOf(geometry: ThreeBufferGeometry, layout: GeometryLayout, materials: ThreeMaterial[]): DrawBinding[] {
         const front = this.m_Geometries.parts(geometry, layout, GeometryFaces.Front);
-        const bindings: Array<{ mesh: number; material: number }> = [];
+        const bindings: DrawBinding[] = [];
         front.forEach((part, index) => {
             const material: ThreeMaterial | undefined = materials[part.materialIndex];
             if (!material || !material.visible) return;
@@ -150,35 +180,32 @@ export class SceneSync {
         return bindings;
     }
 
+    /** The draws of a Mesh, an InstancedMesh or a BatchedMesh. */
+    private drawsOf(object: ThreeObject3D): DrawList {
+        const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
+        if (object.isBatchedMesh) {
+            const material = materials[0];
+            if (!material || !material.visible) return new MeshDraws([]);
+            return new BatchedDraws(object as ThreeBatchedMesh, material, this.m_Materials.handle(material), this.m_Geometries);
+        }
+        const layout = Array.isArray(object.material) ? GeometryLayout.Groups : GeometryLayout.Whole;
+        const bindings = object.geometry ? this.bindingsOf(object.geometry, layout, materials) : [];
+        return object.isInstancedMesh ? new InstancedDraws(object as ThreeInstancedMesh, bindings) : new MeshDraws(bindings);
+    }
+
     private syncMesh(object: ThreeObject3D, stamp: number): void {
         const entry = this.entry(object, stamp);
-        const layout = Array.isArray(object.material) ? GeometryLayout.Groups : GeometryLayout.Whole;
-        const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
-        const bindings = object.geometry ? this.bindingsOf(object.geometry, layout, materials) : [];
-        while (entry.parts.length > bindings.length) entry.parts.pop()!.entity.destroy();
-        let created = false;
-        bindings.forEach((binding, i) => {
-            let part = entry.parts[i];
-            if (!part) {
-                part = { entity: this.m_Scene.create(), mesh: 0, material: 0 };
-                entry.parts.push(part);
-                created = true;
-            }
-            if (part.mesh !== binding.mesh || part.material !== binding.material) {
-                const bridge = this.m_Scene.bridge;
-                bridge.check(bridge.abi.ge_entity_set_renderer(part.entity.id, binding.mesh, binding.material), 'LuciaRenderer.render');
-                part.mesh = binding.mesh;
-                part.material = binding.material;
-                created = true;
-            }
-        });
-        if (created) {
-            entry.matrix.fill(Number.NaN);
-            entry.castShadow = null;
-            entry.receiveShadow = null;
+        const draws = this.drawsOf(object);
+        const created = this.bindDraws(entry, draws);
+        const world = object.matrixWorld.elements;
+        const moved = !sameMatrix(entry.matrix, world);
+        if (created || moved || draws.key === null || draws.key !== entry.drawKey) {
+            entry.matrix.set(Array.from(world));
+            this.writeDrawTransforms(entry, draws, world);
+            if (draws.colored) this.writeDrawColors(entry, draws);
+            entry.drawKey = draws.key;
         }
-        this.writeTransform(entry, object.matrixWorld.elements);
-        if (entry.castShadow !== object.castShadow || entry.receiveShadow !== object.receiveShadow) {
+        if (created || entry.castShadow !== object.castShadow || entry.receiveShadow !== object.receiveShadow) {
             for (const part of entry.parts) {
                 part.entity.set(MeshRenderer, {
                     shadowCasting: object.castShadow ? 'On' : 'Off', receiveShadows: object.receiveShadow,
@@ -189,16 +216,52 @@ export class SceneSync {
         }
     }
 
-    private writeTransform(entry: ObjectEntry, matrix: ArrayLike<number>): void {
-        if (sameMatrix(entry.matrix, matrix)) return;
-        entry.matrix.set(Array.from(matrix));
-        const { position, basis } = engineTransformOf(matrix);
-        for (const part of entry.parts) part.entity.set(Transform, { position, basis: basis as never });
+    /** Gives each draw an entity bound to its mesh and material; true when an entity was made or bound again. */
+    private bindDraws(entry: ObjectEntry, draws: DrawList): boolean {
+        while (entry.parts.length > draws.count) entry.parts.pop()!.entity.destroy();
+        let changed = false;
+        const bridge = this.m_Scene.bridge;
+        for (let draw = 0; draw < draws.count; ++draw) {
+            let part = entry.parts[draw];
+            if (!part) {
+                part = { entity: this.m_Scene.create(), mesh: 0, material: 0, matrix: new Float64Array(16).fill(Number.NaN), color: null };
+                entry.parts.push(part);
+            }
+            const binding = draws.binding(draw);
+            if (part.mesh === binding.mesh && part.material === binding.material) continue;
+            bridge.check(bridge.abi.ge_entity_set_renderer(part.entity.id, binding.mesh, binding.material), 'LuciaRenderer.render');
+            part.mesh = binding.mesh;
+            part.material = binding.material;
+            changed = true;
+        }
+        return changed;
+    }
+
+    /** Queues the transform of each draw whose world matrix changed. */
+    private writeDrawTransforms(entry: ObjectEntry, draws: DrawList, world: ArrayLike<number>): void {
+        const matrix = this.m_DrawMatrix;
+        entry.parts.forEach((part, draw) => {
+            draws.matrix(draw, world, matrix);
+            if (sameMatrix(part.matrix, matrix)) return;
+            part.matrix.set(matrix);
+            this.m_Transforms.add(part.entity.id, engineTransformOf(matrix));
+        });
+    }
+
+    /** Writes the InstanceColor of each draw whose color changed. */
+    private writeDrawColors(entry: ObjectEntry, draws: DrawList): void {
+        const color = this.m_DrawColor;
+        entry.parts.forEach((part, draw) => {
+            draws.color(draw, color);
+            if (part.color && part.color[0] === color[0] && part.color[1] === color[1] && part.color[2] === color[2]) return;
+            part.color = [...color];
+            part.entity.set(InstanceColor, { color: { r: color[0], g: color[1], b: color[2], a: 1 } });
+        });
     }
 
     private syncLight(light: ThreeLight, stamp: number): void {
         const entry = this.entry(light, stamp);
-        if (entry.parts.length === 0) entry.parts.push({ entity: this.m_Scene.create(), mesh: 0, material: 0 });
+        if (entry.parts.length === 0) entry.parts.push({ entity: this.m_Scene.create(), mesh: 0, material: 0, matrix: new Float64Array(16), color: null });
         const entity = entry.parts[0].entity;
         const lightMatrix = light.matrixWorld.elements;
         let basis: number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -279,18 +342,18 @@ export class SceneSync {
 
     private writeCamera(camera: ThreeCamera, exposure: number): void {
         const entity = this.m_Scene.camera;
-        const cameraMatrix = camera.matrixWorld.elements;
+        const cameraMatrix = camera.isOrthographicCamera ? centeredFrustumMatrix(camera) : camera.matrixWorld.elements;
         if (!sameMatrix(this.m_CameraMatrix, cameraMatrix)) {
             this.m_CameraMatrix.set(Array.from(cameraMatrix));
             const { position, basis } = engineCameraTransformOf(cameraMatrix);
             entity.set(Transform, { position, basis: basis as never });
         }
-        const key = `${camera.fov}|${camera.near}|${camera.far}|${exposure}`;
+        const projection = camera.isOrthographicCamera
+            ? { perspective: false, orthographicSize: (camera.top! - camera.bottom!) / camera.zoom }
+            : { perspective: true, fovY: camera.fov };
+        const key = JSON.stringify([projection, camera.near, camera.far, exposure]);
         if (key === this.m_CameraKey) return;
         this.m_CameraKey = key;
-        entity.set(Camera, {
-            ...(camera.isPerspectiveCamera ? { perspective: true, fovY: camera.fov } : {}),
-            nearZ: camera.near, farZ: camera.far, exposureControl: 'Fixed', exposure,
-        });
+        entity.set(Camera, { ...projection, nearZ: camera.near, farZ: camera.far, exposureControl: 'Fixed', exposure });
     }
 }

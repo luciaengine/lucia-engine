@@ -1,5 +1,6 @@
 // Entities as a page sees them: ge_entity_create, ge_entity_destroy, ge_entity_parent,
-// ge_entity_children, ge_entity_bounds and ge_entity_set_mesh (Apps/WebLibrary/ts/src/abi.ts).
+// ge_entity_children, ge_entity_bounds, ge_entity_set_mesh and ge_transforms_set
+// (Apps/WebLibrary/ts/src/abi.ts).
 
 #include "AbiEntities.h"
 
@@ -20,7 +21,12 @@
 
 #include <emscripten/emscripten.h>
 
+#include <glm/gtc/type_ptr.hpp>
+
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -88,6 +94,18 @@ GUID PageMeshGuid(std::string_view name)
             return guid;
     return GUID::Null();
 }
+
+namespace
+{
+
+/// The entity handles of one ge_transforms_set call, kept across calls so a frame allocates nothing.
+std::vector<ECS::EntityHandle>& TransformScratch()
+{
+    static std::vector<ECS::EntityHandle> entities;
+    return entities;
+}
+
+} // namespace
 
 } // namespace GameEngine::WebLibrary
 
@@ -236,6 +254,59 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_entity_parent(uint32_t entityId, uint32_t parent
     if (parentId != ECS::kInvalidEntity && !ResolveEntity(*world, parentId, "ge_entity_parent", parent))
         return kFailed;
     return SetEntityParent(*world, entity, parent, "ge_entity_parent") ? kOk : kFailed;
+}
+
+/// Writes the Transform of `count` entities: position i is positions[3i..3i+2] in meters and
+/// basis i the column-major 3x3 at bases[9i..9i+8]. Every entity and value is checked before the
+/// first write, so a refused call changes nothing.
+EMSCRIPTEN_KEEPALIVE int32_t ge_transforms_set(const uint32_t* entityIds, uint32_t count, const double* positions,
+                                               const float* bases)
+{
+    constexpr std::string_view kCall = "ge_transforms_set";
+    constexpr std::size_t kBasisFloats = 9;
+    const AbiCallScope scope(kCall);
+    if (scope.Refused())
+        return kFailed;
+    if (RefuseWhileQueryRuns(kCall))
+        return kFailed;
+    ECS::World* world = WorldForCall(kCall);
+    if (!world)
+        return kFailed;
+    if (count == 0)
+        return kOk;
+    if (!entityIds || !positions || !bases)
+    {
+        SetLastError("{} needs the entity ids, the positions and the bases of {} entities.", kCall, count);
+        return kFailed;
+    }
+    const std::span<const double> positionValues(positions, std::size_t{count} * 3);
+    const std::span<const float> basisValues(bases, std::size_t{count} * kBasisFloats);
+    const auto isFinite = [](auto value) { return std::isfinite(value); };
+    if (!std::all_of(positionValues.begin(), positionValues.end(), isFinite) ||
+        !std::all_of(basisValues.begin(), basisValues.end(), isFinite))
+    {
+        SetLastError("{}: a position or basis value is not finite.", kCall);
+        return kFailed;
+    }
+    std::vector<ECS::EntityHandle>& entities = TransformScratch();
+    entities.resize(count);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        if (!ResolveEntity(*world, entityIds[i], kCall, entities[i]))
+            return kFailed;
+        if (!world->GetComponent<Components::Transform>(entities[i]))
+        {
+            SetLastError("{}: entity {} has no Transform.", kCall, entityIds[i]);
+            return kFailed;
+        }
+    }
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        Components::Transform* transform = world->GetComponentForWrite<Components::Transform>(entities[i]);
+        transform->Position = {positionValues[3 * i], positionValues[3 * i + 1], positionValues[3 * i + 2]};
+        transform->Basis = Mathematics::Matrix3x3(glm::make_mat3(basisValues.data() + kBasisFloats * i));
+    }
+    return kOk;
 }
 
 } // extern "C"

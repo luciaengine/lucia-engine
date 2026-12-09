@@ -39,6 +39,18 @@ export function engineCameraTransformOf(elements: Matrix4Elements): EngineTransf
     return transform;
 }
 
+/** The product a * b of two column-major 4x4 matrices, b's at `bOffset`, into `out`. */
+export function multiplyMatrices(a: Matrix4Elements, b: ArrayLike<number>, bOffset: number, out: Float64Array): Float64Array {
+    for (let column = 0; column < 4; ++column) {
+        const b0 = b[bOffset + 4 * column], b1 = b[bOffset + 4 * column + 1];
+        const b2 = b[bOffset + 4 * column + 2], b3 = b[bOffset + 4 * column + 3];
+        for (let row = 0; row < 4; ++row) {
+            out[4 * column + row] = a[row] * b0 + a[4 + row] * b1 + a[8 + row] * b2 + a[12 + row] * b3;
+        }
+    }
+    return out;
+}
+
 /** Positions or normals, 3 per vertex: X changes sign. Writes into `out`. */
 export function mirrorVectors(source: ArrayLike<number>, out: Float32Array): Float32Array {
     for (let i = 0; i < out.length; i += 3) {
