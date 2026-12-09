@@ -14,6 +14,7 @@
 #include "Rendering/RenderLayersScriptApi.h"
 #include "Rendering/Sorting/RenderSortingEditor.h"
 #include "Types/StringUtils.h"
+#include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/TreeView.h"
@@ -169,12 +170,7 @@ void PresentTags(UIElement& row, const Components::GameplayTags* tags, float pan
     const auto names = tags ? FixedStringView(tags->Names) : std::string_view{};
     auto* group = FindPicker<UIElement>(row, kTagClass);
     if (!group && !names.empty())
-    {
-        auto child = std::make_unique<UIElement>();
-        child->AddClass(kTagClass);
-        group = child.get();
-        row.AddChild(std::move(child));
-    }
+        group = ControlLayoutLoader::Mount(row, "UI/controls/HierarchyTags/HierarchyTags.uxml");
     if (!group)
         return;
 

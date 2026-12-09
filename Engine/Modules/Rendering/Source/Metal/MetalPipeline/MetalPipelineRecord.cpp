@@ -1,4 +1,5 @@
 #include "MetalPipelineRecord.h"
+#include "Types/ParseNumber.h"
 
 #include "Types/StringUtils.h"
 
@@ -189,11 +190,10 @@ bool ParseMetalPipelineRecord(std::string_view line, MetalPipelineRecord& out)
     MetalPipelineRecord parsed{*parsedKind, {}, std::string(descriptor.substr(kDescriptorPrefix.size()))};
     for (std::string_view label : Split(libraries.substr(kLibrariesPrefix.size()), ','))
     {
-        uint64_t key = 0;
-        const auto [end, error] = std::from_chars(label.data(), label.data() + label.size(), key, 16);
-        if (label.size() != 16 || error != std::errc{} || end != label.data() + label.size())
+        const auto key = ParseUnsigned(label, 16);
+        if (label.size() != 16 || !key)
             return false;
-        parsed.LibraryKeys.push_back(key);
+        parsed.LibraryKeys.push_back(*key);
     }
     if (parsed.LibraryKeys.empty() || !nlohmann::json::accept(parsed.Descriptor))
         return false;

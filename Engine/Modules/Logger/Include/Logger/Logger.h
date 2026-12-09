@@ -90,6 +90,8 @@ class Log
      *         left to answer, meaning the tail of the log may be missing.
      */
     static bool FlushForCrash(std::chrono::milliseconds timeout);
+    /// Flushes within the crash deadline and reports an incomplete flush directly to stderr.
+    static void FlushBeforeExitFromCrash() noexcept;
 
     /// The deadline a death path gives FlushForCrash. It is ten times the drain's 200 ms
     /// flush latency, so a live drain thread answers. It is short, so a stuck drain thread

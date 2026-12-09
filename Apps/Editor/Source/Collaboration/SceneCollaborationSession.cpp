@@ -1,4 +1,6 @@
 #include "Collaboration/SceneCollaborationSession.h"
+#include <format>
+#include "Mathematics/Interpolation.h"
 
 #include "Core/Engine.h"
 #include "Editor/EditorPaths.h"
@@ -165,7 +167,7 @@ public:
     void Send(const char* operation, const Json& request)
     {
         const auto shared = Network;
-        const std::string endpoint = Config.Endpoint + '/' + operation;
+        const std::string endpoint = std::format("{}/{}", Config.Endpoint, operation);
         const auto key = Config.Key;
         const std::string payload = request.dump(-1, ' ', false, Json::error_handler_t::replace);
         Task = Channel.Submit([shared, endpoint, key, payload] {
@@ -425,8 +427,8 @@ void SceneCollaborationSession::Update(const std::filesystem::path& project,
             if (canSend && pane->IsPointerInside() && width > 0.0f && height > 0.0f)
             {
                 cursor = {{"scene", state.SceneKey}, {"view", view},
-                    {"x", std::clamp(local.x / width, 0.0f, 1.0f)},
-                    {"y", std::clamp(local.y / height, 0.0f, 1.0f)}};
+                    {"x", Math::Clamp01(local.x / width)},
+                    {"y", Math::Clamp01(local.y / height)}};
             }
         }
         pane->SetCollaborationCursors(markers);

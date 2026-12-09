@@ -1,6 +1,8 @@
 #include "DDGICaseKernel.h"
 #include "TestDeviceHelper.h"
 #include "Rendering/Utils/TextureUploadHelpers.h"
+
+#include <cmath>
 #include <gtest/gtest.h>
 
 namespace

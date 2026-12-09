@@ -260,28 +260,15 @@ inline void DestroyRingBuffer(IDevice* device, RingBuffer<T>& rb)
 {
     if (!device)
         return;
-    if (rb.mode == RingBufferMode::GPUOnly)
+    const bool gpuOnly = rb.mode == RingBufferMode::GPUOnly;
+    if (rb.buffer.IsValid())
     {
-        if (rb.buffer.IsValid())
-        {
-            if (rb.stagingMapped)
-                device->UnmapBuffer(rb.buffer);
-            device->DestroyBuffer(rb.buffer);
-        }
-        if (rb.gpuBuffer.IsValid())
-        {
-            device->DestroyBuffer(rb.gpuBuffer);
-        }
+        if (gpuOnly ? rb.stagingMapped != nullptr : !rb.persistentlyMapped)
+            device->UnmapBuffer(rb.buffer);
+        device->DestroyBuffer(rb.buffer);
     }
-    else
-    {
-        if (rb.buffer.IsValid())
-        {
-            if (!rb.persistentlyMapped)
-                device->UnmapBuffer(rb.buffer);
-            device->DestroyBuffer(rb.buffer);
-        }
-    }
+    if (gpuOnly && rb.gpuBuffer.IsValid())
+        device->DestroyBuffer(rb.gpuBuffer);
     rb = {};
 }
 

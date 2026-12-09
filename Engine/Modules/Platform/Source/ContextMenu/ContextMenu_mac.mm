@@ -9,7 +9,7 @@
 #include <GLFW/glfw3native.h>
 #import <Cocoa/Cocoa.h>
 
-#include "MenuIcon_mac.h"
+#include "MenuIcon/MenuIcon_mac.h"
 
 #include <algorithm>
 #include <atomic>

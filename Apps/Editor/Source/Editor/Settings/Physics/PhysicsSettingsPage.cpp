@@ -1,4 +1,4 @@
-#include "Editor/Settings/PhysicsSettingsPage.h"
+#include "Editor/Settings/Physics/PhysicsSettingsPage.h"
 #include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 
 #include "Core/Engine.h"

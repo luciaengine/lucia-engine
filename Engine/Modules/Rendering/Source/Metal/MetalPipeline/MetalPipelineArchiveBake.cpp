@@ -4,15 +4,16 @@
 
 #include "Types/FlatMap.h"
 #include "Types/FlatSet.h"
+#include "Types/ParseNumber.h"
 #include "Types/StringUtils.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <charconv>
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <utility>
 
 namespace GameEngine::Rendering
 {
@@ -35,16 +36,30 @@ struct OsVersion
     auto operator<=>(const OsVersion&) const = default;
 };
 
+bool ReadVersionComponent(std::string_view& text, int& component)
+{
+    size_t length = text.starts_with('-') ? 1 : 0;
+    while (length < text.size() && text[length] >= '0' && text[length] <= '9')
+        ++length;
+    const auto number = ParseInt(text.substr(0, length));
+    if (!number || !std::in_range<int>(*number))
+        return false;
+    component = static_cast<int>(*number);
+    text.remove_prefix(length);
+    return true;
+}
+
 std::optional<OsVersion> ParseOsVersion(std::string_view text)
 {
     text = TrimWhitespaceView(text);
     OsVersion version;
-    const char* end = text.data() + text.size();
-    auto [next, error] = std::from_chars(text.data(), end, version.Major);
-    if (error != std::errc{})
+    if (!ReadVersionComponent(text, version.Major))
         return std::nullopt;
-    if (next != end && *next == '.')
-        std::from_chars(next + 1, end, version.Minor);
+    if (text.starts_with('.'))
+    {
+        text.remove_prefix(1);
+        ReadVersionComponent(text, version.Minor);
+    }
     return version;
 }
 
@@ -84,7 +99,10 @@ std::vector<std::string> ParseArchitectures(std::string_view verboseOutput)
         if (at == std::string_view::npos)
             continue;
         std::string_view rest = line.substr(at + kTranslator.size());
-        std::string architecture(rest.substr(0, rest.find(' ')));
+        const auto words = Split(rest, ' ');
+        if (words.empty() || words.front().empty())
+            continue;
+        std::string architecture(words.front());
         if (std::ranges::find(architectures, architecture) == architectures.end())
             architectures.push_back(std::move(architecture));
     }

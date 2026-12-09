@@ -1,5 +1,7 @@
 #include "Panels/LightTablePanel.h"
+#include <format>
 #include "Types/PathUtils.h"
+#include "Types/Fnv1a.h"
 
 #include "Platform/HttpClient.h"
 
@@ -27,6 +29,8 @@ struct Instance
     std::string Token;
     std::string Catalog;
     int64_t ProcessId;
+
+    std::string PageUrl() const { return std::format("{}/", Origin); }
 };
 
 std::optional<Instance> ReadInstance()
@@ -60,7 +64,7 @@ std::optional<Instance> ReadInstance()
 std::string StartPage()
 {
     if (const auto instance = ReadInstance())
-        return instance->Origin + "/";
+        return instance->PageUrl();
     return "http://127.0.0.1:8321/";
 }
 
@@ -83,7 +87,7 @@ LightTablePanel::LightTablePanel() : WebPanel("LightTable", StartPage()) {}
 std::string LightTablePanel::ConnectedOrigin() const
 {
     const auto instance = ReadInstance();
-    if (!instance || CurrentPageURL() != instance->Origin + "/")
+    if (!instance || CurrentPageURL() != instance->PageUrl())
         return {};
     return instance->Origin;
 }
@@ -101,8 +105,8 @@ nlohmann::json LightTablePanel::RunDocumentCommand(const std::string& origin, co
         !health.contains("catalog") || health["catalog"] != instance->Catalog)
         return Error("The configured LightTable catalog changed. Reconnect the panel first.");
 
-    const std::string documentId = origin + "/" + std::to_string(instance->ProcessId) + "/" +
-        std::to_string(std::hash<std::string>{}(instance->Catalog));
+    const std::string documentId = std::format("{}/{}/{}", origin, instance->ProcessId,
+                                               Hashing::Fnv1a64(instance->Catalog));
     const auto port = origin.substr(origin.rfind(':') + 1);
     const std::unordered_map<std::string, std::string> headers{
         {"Cookie", "lighttable_token_" + port + "=" + instance->Token},

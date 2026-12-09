@@ -1,6 +1,6 @@
 #include "MetalShippedLibraries.h"
 
-#include "MetalShaderTranslator.h"
+#include "../MetalShaderTranslator.h"
 
 #include "Logger/Logger.h"
 

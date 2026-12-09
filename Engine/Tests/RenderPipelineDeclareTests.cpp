@@ -13632,6 +13632,28 @@ void ExpectCbtRootHeight(CBTTerrainECS::CBTRenderFeature& feature, float height)
             EXPECT_NEAR(std::bit_cast<float>(words[slot * kWordsPerVertex + corner * 4u + 1u]), height, 0.001f);
 }
 
+// The narrow-heap (u32) CBT kernels bind no page table, and TerrainHeightIsPaged pages no terrain for them.
+// So a device without shaderInt64 selects no published pages, and the corners of `slots` keep the
+// terrain's own height: 0, because ActivateCbtTerrain's terrain has no heightmap.
+void ExpectNarrowArmIgnoresHeightPages(CBTTerrainECS::CBTRenderFeature& feature, std::span<const uint32> slots)
+{
+    EXPECT_FALSE(feature.HasUnconsumedHeightPages()) << "the narrow arm selected a page publication";
+    CBTTerrain::CBTClassifyDesc classify = feature.GetClassify();
+    EXPECT_FALSE(feature.ApplyHeightPageDirtyRegion(classify));
+    constexpr uint32 kWordsPerVertex = sizeof(CBTTerrain::CBTVertexData) / sizeof(uint32);
+    const uint32 largestSlot = *std::max_element(slots.begin(), slots.end());
+    const auto words = feature.GetInstance().DebugReadWords(CBTTerrain::CBTBinding::CurrentVertex,
+                                                            (largestSlot + 1u) * kWordsPerVertex);
+    ASSERT_EQ(words.size(), (largestSlot + 1u) * kWordsPerVertex);
+    for (const uint32 slot : slots)
+        for (uint32 corner = 0; corner < 3; ++corner)
+            EXPECT_EQ(std::bit_cast<float>(words[slot * kWordsPerVertex + corner * 4u + 1u]), 0.0f)
+                << "the narrow arm read a height page";
+}
+
+constexpr const char* kNarrowArmReadsNoPages =
+    "the narrow-heap CBT kernels (no shaderInt64, as on the compatibility profile) read no height pages";
+
 // The terrain parameters ActivateCbtTerrain's terrain draws with, uploaded every frame.
 void UploadCbtTerrainParams(TerrainECS::TerrainRenderFeature& terrain, uint32 frameIndex)
 {
@@ -14612,6 +14634,11 @@ TEST(RenderPipelineDeclareTests, RegionalPageRewriteMatchesFullEvaluationOfTheSa
     ASSERT_GT(live, 8u);
     const auto indices = SortedCbtLiveSlots(cbt.GetInstance(), live);
     ASSERT_EQ(indices.size(), live);
+    if (cbt.UsesNarrowHeap())
+    {
+        ExpectNarrowArmIgnoresHeightPages(cbt, indices);
+        GTEST_SKIP() << kNarrowArmReadsNoPages;
+    }
     constexpr uint32 wordsPerVertex = sizeof(CBTTerrain::CBTVertexData) / sizeof(uint32);
     const uint32 largestSlot = *std::max_element(indices.begin(), indices.end());
     ASSERT_LT(largestSlot, cbt.GetInstance().GetResources().GetPoolSize());
@@ -14812,6 +14839,12 @@ TEST(RenderPipelineDeclareTests, CbtPagePublicationKeepsOwnerBindingsAndRetriesU
     frame.Execute();
     cbt.OnFrameSubmittedRG(frame, frame.SubmissionToken());
     fixture.Device->WaitForIdle();
+    if (cbt.UsesNarrowHeap())
+    {
+        constexpr std::array<uint32, CBTTerrain::kRootHalfedgeCount> roots{0u, 1u};
+        ExpectNarrowArmIgnoresHeightPages(cbt, roots);
+        GTEST_SKIP() << kNarrowArmReadsNoPages;
+    }
     ExpectCbtRootHeight(cbt, 16.0f);
     EXPECT_TRUE(cbt.WritesDynamicDepth()) << "the uploaded publication has not reached CBT yet";
     const uint64 beforeAbort = cbt.GetUpdateSubmissionCount();

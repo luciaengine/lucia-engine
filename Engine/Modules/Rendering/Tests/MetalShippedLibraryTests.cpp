@@ -15,7 +15,7 @@
 
 #include "../Source/Metal/MetalDevice.h"
 #include "../Source/Metal/MetalShaderTranslator.h"
-#include "../Source/Metal/MetalShippedLibraries.h"
+#include "../Source/Metal/MetalShipped/MetalShippedLibraries.h"
 #include "MetalShippedTestSupport.h"
 #include "TestGlslCompile.h"
 

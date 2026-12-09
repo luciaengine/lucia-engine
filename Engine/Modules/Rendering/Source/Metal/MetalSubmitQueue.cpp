@@ -22,14 +22,17 @@ MetalSubmitQueue::~MetalSubmitQueue()
 void MetalSubmitQueue::Start(MTL::CommandQueue* queue, MetalDevice& device)
 {
     m_Queue = queue;
-    m_Device = &device;
-    m_ShutdownRequested = false;
-    m_Thread = std::thread([this]() { Run(); });
+    StartWorker(device);
 }
 
 void MetalSubmitQueue::Start(MTL4::CommandQueue* queue, MetalDevice& device)
 {
     m_Metal4Queue = queue;
+    StartWorker(device);
+}
+
+void MetalSubmitQueue::StartWorker(MetalDevice& device)
+{
     m_Device = &device;
     m_ShutdownRequested = false;
     m_Thread = std::thread([this]() { Run(); });

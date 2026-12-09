@@ -1,4 +1,5 @@
 #include "Engine/Rendering/Pipeline/Nodes/DecalProjectorNode.h"
+#include "Mathematics/Interpolation.h"
 
 #include "Components/Rendering/DecalProjector.h"
 #include "Components/Rendering/RenderLayer.h"
@@ -64,7 +65,7 @@ std::vector<Draw> CollectDraws(ViewDeclare& view, ECS::World& world, const Camer
         .Each([&](ECS::EntityHandle entity, const Components::DecalProjector& component,
                   const Components::WorldTransform& transform)
         {
-            float32 opacity = glm::clamp(component.Opacity, 0.0f, 1.0f) * component.Tint.a;
+            float32 opacity = Math::Clamp01(component.Opacity) * component.Tint.a;
             if (component.DrawDistance > 0.0f)
                 opacity *= DecalDistanceFade((transform.Position - eye).Length(), component.DrawDistance,
                                              component.DistanceFadeStart);
@@ -95,7 +96,7 @@ std::vector<Draw> CollectDraws(ViewDeclare& view, ECS::World& world, const Camer
             params.Tint.a = opacity;
             params.MaskOptions = {component.AlphaMaskOnly ? 1.0f : 0.0f, 0, 0, 0};
             params.UvTransform = {component.Tiling.x, component.Tiling.y, component.Offset.x, component.Offset.y};
-            params.EdgeFeather = glm::clamp(component.EdgeFeather, 0.0f, 1.0f);
+            params.EdgeFeather = Math::Clamp01(component.EdgeFeather);
             params.AngleEnabled = component.AngleFade ? 1.0f : 0.0f;
             if (component.AngleFade)
             {

@@ -1,5 +1,5 @@
 #include "Editor/Hierarchy/HierarchyGameplayTags.h"
-#include "Editor/Settings/ComponentTagRename.h"
+#include "Editor/Settings/ComponentTag/ComponentTagRename.h"
 #include "Components/GameplayTags.h"
 #include "UI/Controls/Label.h"
 #include <gtest/gtest.h>
@@ -129,7 +129,7 @@ TEST_F(RenderSortingEditorTests, EmptyTagPickerCreatesAProjectTagAndAssignsItWit
     submit(*popup);
     ASSERT_EQ(root->GetChildren().size(), 1u);
     EXPECT_FALSE(World.HasComponent<Components::GameplayTags>(entity));
-    EXPECT_FALSE(GameplayTagStyles::All().contains(name));
+    EXPECT_FALSE(GameplayTagStyles::All().Contains(name));
     ASSERT_TRUE(GameplayTagStyles::ChangeName("State.Idle", {}));
 
     popup = open();
@@ -141,7 +141,7 @@ TEST_F(RenderSortingEditorTests, EmptyTagPickerCreatesAProjectTagAndAssignsItWit
     submit(*popup);
     ASSERT_EQ(root->GetChildren().size(), 1u);
     EXPECT_FALSE(World.HasComponent<Components::GameplayTags>(entity));
-    EXPECT_FALSE(GameplayTagStyles::All().contains(name));
+    EXPECT_FALSE(GameplayTagStyles::All().Contains(name));
     ASSERT_TRUE(std::filesystem::remove(settingsPath));
 
     popup = open();
@@ -154,11 +154,11 @@ TEST_F(RenderSortingEditorTests, EmptyTagPickerCreatesAProjectTagAndAssignsItWit
     const auto* tags = World.GetComponent<Components::GameplayTags>(entity);
     ASSERT_NE(tags, nullptr);
     EXPECT_TRUE(tags->Contains(name, true));
-    ASSERT_TRUE(GameplayTagStyles::All().contains(name));
-    EXPECT_TRUE(GameplayTagStyles::All().at(name).IsDefined);
+    ASSERT_NE(GameplayTagStyles::All().Find(name), nullptr);
+    EXPECT_TRUE(GameplayTagStyles::All().Find(name)->IsDefined);
     Undo.Undo();
     EXPECT_FALSE(World.HasComponent<Components::GameplayTags>(entity));
-    EXPECT_TRUE(GameplayTagStyles::All().contains(name));
+    EXPECT_TRUE(GameplayTagStyles::All().Contains(name));
     engine.SetWorkspaceRoot(previousProject);
 }
 
@@ -184,9 +184,10 @@ TEST_F(RenderSortingEditorTests, TagAppearancePersistsByProjectAndResetPreserves
     EXPECT_GT(GameplayTagStyles::Revision(), revision);
     ASSERT_TRUE(otherEditor.Save());
     engine.SetWorkspaceRoot(second);
-    EXPECT_FALSE(GameplayTagStyles::All().contains("Team.Blue"));
+    EXPECT_FALSE(GameplayTagStyles::All().Contains("Team.Blue"));
     engine.SetWorkspaceRoot(first);
-    const auto& restored = GameplayTagStyles::All().at("Team.Blue");
+    ASSERT_NE(GameplayTagStyles::All().Find("Team.Blue"), nullptr);
+    const auto& restored = *GameplayTagStyles::All().Find("Team.Blue");
     EXPECT_EQ(restored.Color, style.Color);
     EXPECT_EQ(restored.Icon, style.Icon);
     const auto previewRevision = GameplayTagStyles::Revision();
@@ -195,25 +196,28 @@ TEST_F(RenderSortingEditorTests, TagAppearancePersistsByProjectAndResetPreserves
     ASSERT_TRUE(GameplayTagStyles::Find("Team.Blue"));
     EXPECT_EQ(GameplayTagStyles::Find("Team.Blue")->Color, 0xFF112233u);
     EXPECT_EQ(GameplayTagStyles::Find("Team.Blue")->Icon, style.Icon);
-    EXPECT_EQ(GameplayTagStyles::All().at("Team.Blue").Color, style.Color);
+    ASSERT_NE(GameplayTagStyles::All().Find("Team.Blue"), nullptr);
+    EXPECT_EQ(GameplayTagStyles::All().Find("Team.Blue")->Color, style.Color);
     GameplayTagStyles::PreviewColor("Team.Blue", std::nullopt);
     EXPECT_EQ(GameplayTagStyles::Find("Team.Blue")->Color, style.Color);
 
-    EXPECT_EQ(GameplayTagStyles::All().at("Unit.Scout").Color, 0xFFAABBCCu);
+    ASSERT_NE(GameplayTagStyles::All().Find("Unit.Scout"), nullptr);
+    EXPECT_EQ(GameplayTagStyles::All().Find("Unit.Scout")->Color, 0xFFAABBCCu);
     EXPECT_FALSE(GameplayTagStyles::Save("invalid name", style));
     ASSERT_TRUE(GameplayTagStyles::Save("Team.Blue", {}));
-    EXPECT_FALSE(GameplayTagStyles::All().contains("Team.Blue"));
+    EXPECT_FALSE(GameplayTagStyles::All().Contains("Team.Blue"));
     ASSERT_TRUE(settings.Load());
     EXPECT_EQ(settings.Json()["tags"][0]["color"], "#0000FF");
     EXPECT_EQ(settings.Json()["unrelated"], "keep");
     ASSERT_TRUE(GameplayTagStyles::Save("Test.New", {.Color = {}, .Icon = {}, .IsDefined = true}));
     engine.SetWorkspaceRoot(second);
-    EXPECT_FALSE(GameplayTagStyles::All().contains("Test.New"));
+    EXPECT_FALSE(GameplayTagStyles::All().Contains("Test.New"));
     engine.SetWorkspaceRoot(first);
-    ASSERT_TRUE(GameplayTagStyles::All().contains("Test.New"));
-    EXPECT_TRUE(GameplayTagStyles::All().at("Test.New").IsDefined);
+    ASSERT_TRUE(GameplayTagStyles::All().Contains("Test.New"));
+    ASSERT_NE(GameplayTagStyles::All().Find("Test.New"), nullptr);
+    EXPECT_TRUE(GameplayTagStyles::All().Find("Test.New")->IsDefined);
     ASSERT_TRUE(GameplayTagStyles::ChangeName("Test.New", {}));
-    EXPECT_FALSE(GameplayTagStyles::All().contains("Test.New"));
+    EXPECT_FALSE(GameplayTagStyles::All().Contains("Test.New"));
 
 }
 

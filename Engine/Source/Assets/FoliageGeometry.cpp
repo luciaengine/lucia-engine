@@ -1,4 +1,6 @@
 #include "FoliageGeometry.h"
+#include "Mathematics/Interpolation.h"
+#include "Mathematics/Geometry.h"
 
 #include "Assets/AssetDecodeCancellation.h"
 #include "Assets/AssetDecodeInputFiles.h"
@@ -58,7 +60,7 @@ struct Polygon
                 (distance < 0.0f && previousDistance > 0.0f))
             {
                 const float weight = previousDistance / (previousDistance - distance);
-                clipped.Points[clipped.Count++] = previous + (current - previous) * weight;
+                clipped.Points[clipped.Count++] = Mathematics::Lerp(previous, current, weight);
             }
             if (distance >= 0.0f)
                 clipped.Points[clipped.Count++] = current;
@@ -286,7 +288,7 @@ LeafOutline BuildLeafOutline(const Image::Image8& image, float threshold, int re
         {
             const float weight = samples[a] / (samples[a] - samples[b]);
             const Vector2 uv = point(a) + (point(b) - point(a)) * weight;
-            crossings.push_back({{std::clamp(uv.x, 0.0f, 1.0f), std::clamp(uv.y, 0.0f, 1.0f)}});
+            crossings.push_back({{Math::Clamp01(uv.x), Math::Clamp01(uv.y)}});
         }
         return entry->second;
     };
@@ -464,8 +466,8 @@ struct TriangleCut
     uint32 IndexFor(Vector2 point)
     {
         constexpr float kQuantization = 1'048'576.0f;
-        const auto x = static_cast<uint32>(std::lround(std::clamp(point.x, 0.0f, 1.0f) * kQuantization));
-        const auto y = static_cast<uint32>(std::lround(std::clamp(point.y, 0.0f, 1.0f) * kQuantization));
+        const auto x = static_cast<uint32>(std::lround(Math::Clamp01(point.x) * kQuantization));
+        const auto y = static_cast<uint32>(std::lround(Math::Clamp01(point.y) * kQuantization));
         const uint64 key = (static_cast<uint64>(x) << 32u) | y;
         const auto [entry, inserted] = VertexIds.try_emplace(key, static_cast<uint32>(Output.Vertices.size()));
         if (inserted)

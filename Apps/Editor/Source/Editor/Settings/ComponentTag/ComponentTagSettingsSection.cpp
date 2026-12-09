@@ -7,6 +7,7 @@
 #include "Panels/ConfirmActionModal.h"
 #include "PlayMode/PlayModeManager.h"
 #include "UI/UIManager.h"
+#include "UI/ControlLayoutLoader.h"
 #include "Assets/AssetRegistry.h"
 #include "Core/Engine.h"
 #include "EditorContext.h"
@@ -25,60 +26,39 @@ namespace GameEngine
 {
 void SettingsPanel::AppendComponentTagSettings(UIElement& container)
 {
-    auto heading = std::make_unique<Label>();
-    heading->SetText("Component Tags");
-    heading->AddClass("settings-section-header");
-    container.AddChild(std::move(heading));
+    auto* section = Editor::ControlLayoutLoader::Mount(container, "UI/controls/ComponentTagSettings/ComponentTagSettings.uxml");
+    if (!section)
+        return;
+    auto* displayToggle = dynamic_cast<Toggle*>(section->FindById("component-tag-icons-only"_sid));
+    auto* addButton = dynamic_cast<Button*>(section->FindById("add-component-tag"_sid));
+    auto* newTag = dynamic_cast<TextField*>(section->FindById("new-component-tag"_sid));
+    auto* addStatus = dynamic_cast<Label*>(section->FindById("component-tag-add-status"_sid));
+    if (!displayToggle || !addButton || !newTag || !addStatus)
+        return;
 
-    const auto& appearances = GameplayTagStyles::All();
-    std::map<std::string, GameplayTagAppearance> componentTags = appearances;
+    auto componentTags = GameplayTagStyles::All();
     if (m_EditorContext && m_EditorContext->World)
         for (const auto& [id, name] : GameplayTagMessages::ForWorld(*m_EditorContext->World).Registry().Names())
-            componentTags.try_emplace(name);
+            componentTags.GetOrInsert(name);
 
-    container.AddChild(std::make_unique<EditorUI::CollapsibleInfoCard>(
-        "Component tags are gameplay labels for entities, such as Team.Blue or State.Stunned. Assign them in "
-        "the Inspector. Scripts can check these labels to decide how an entity behaves. Set a color or icon "
-        "here to identify the tag throughout the project."));
     const auto project = EngineCore::GetInstance().GetWorkspaceRoot();
 
-    auto displayRow = std::make_unique<UIElement>();
-    displayRow->AddClass("settings-row");
-    auto displayLabel = std::make_unique<Label>();
-    displayLabel->SetText("Icons Only");
-    displayLabel->AddClass("settings-row-label");
-    displayRow->AddChild(std::move(displayLabel));
-    auto displayToggle = std::make_unique<Toggle>();
-    displayToggle->SetId("component-tag-icons-only");
-    displayToggle->AddClass("settings-toggle");
     displayToggle->SetTooltip("Show icons or numbers on tag pills in the Inspector and Hierarchy.");
     displayToggle->SetChecked(GameplayTagStyles::IconsOnly());
     displayToggle->SetEnabled(!project.empty());
-    const auto toggle = MakeWeakRef(displayToggle.get());
+    const auto toggle = MakeWeakRef(displayToggle);
     displayToggle->SetOnValueChanged([toggle, project](const bool& enabled) {
         if (project != EngineCore::GetInstance().GetWorkspaceRoot() || !GameplayTagStyles::SaveIconsOnly(enabled))
             if (auto* control = toggle.Get())
                 control->SetValueWithoutNotify(GameplayTagStyles::IconsOnly());
     });
-    displayRow->AddChild(std::move(displayToggle));
-    container.AddChild(std::move(displayRow));
-
-    auto addRow = std::make_unique<UIElement>();
-    addRow->AddClass("settings-row");
-    auto newTag = std::make_unique<TextField>();
-    newTag->SetId("new-component-tag");
     newTag->SetPlaceholder("New component tag");
-    newTag->AddClass("settings-row-field");
-    newTag->AddClass("settings-tag-name-field");
-    newTag->SetEnabled(!project.empty());
-    const auto field = MakeWeakRef(newTag.get());
 
-    auto addStatus = std::make_unique<Label>();
-    addStatus->SetId("component-tag-add-status");
-    addStatus->AddClass("settings-row-refusal");
-    addStatus->AddClass("settings-tag-add-status");
-    addStatus->AddClass("hidden");
-    const auto feedback = MakeWeakRef(addStatus.get());
+
+    newTag->SetEnabled(!project.empty());
+    const auto field = MakeWeakRef(newTag);
+
+    const auto feedback = MakeWeakRef(addStatus);
     newTag->SetOnValueChanging([feedback](const std::string&) {
         if (auto* message = feedback.Get())
             message->AddClass("hidden");
@@ -98,7 +78,7 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
             else
             {
                 auto* world = m_EditorContext ? m_EditorContext->World : nullptr;
-                if (GameplayTagStyles::All().contains(name) ||
+                if (GameplayTagStyles::All().Contains(name) ||
                     (world && GameplayTagMessages::ForWorld(*world).Registry().Names().Find(HashStringId(name))))
                     message->SetText("This component tag already exists.");
                 else if (GameplayTagStyles::Save(name, {.Color = {}, .Icon = {}, .IsDefined = true}))
@@ -120,30 +100,29 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
         });
     };
     newTag->SetOnEnter(add);
-    auto addButton = std::make_unique<Button>();
-    addButton->SetId("add-component-tag");
     addButton->SetTooltip("Add component tag");
-    addButton->AddClass("icon-button");
-    addButton->AddClass("plus-icon");
-    addButton->AddClass("settings-tag-add-button");
-    addButton->AddClass("secondary");
+
+
+
+
     addButton->SetEnabled(!project.empty());
     addButton->RegisterEventHandler(kEventButtonClick, [add](UIEvent&) { add(); });
-    addRow->AddChild(std::move(addButton));
-    addRow->AddChild(std::move(newTag));
-    container.AddChild(std::move(addRow));
-    container.AddChild(std::move(addStatus));
-
     for (const auto& [name, appearance] : componentTags)
     {
-        auto row = std::make_unique<UIElement>();
-        row->AddClass("settings-row");
-        row->AddClass("settings-tag-row");
-        auto caption = std::make_unique<Label>();
+        auto* row = Editor::ControlLayoutLoader::Mount(container, "UI/controls/ComponentTagSettings/ComponentTagRow.uxml");
+        if (!row)
+            continue;
+        auto* caption = dynamic_cast<Label*>(row->FindById("caption"_sid));
+        auto* swatch = row->FindById("swatch"_sid);
+        auto* icon = dynamic_cast<AssetField*>(row->FindById("icon"_sid));
+        auto* reset = dynamic_cast<Button*>(row->FindById("reset"_sid));
+        auto* remove = dynamic_cast<Button*>(row->FindById("remove"_sid));
+        if (!caption || !swatch || !icon || !reset || !remove)
+            continue;
         caption->SetText(name);
         caption->SetTooltip("Click to rename " + name);
-        caption->AddClass("component-tag-name");
-        caption->RegisterEventHandler(kEventMouseDown, [this, label = caption.get(), name](UIEvent& event) {
+
+        caption->RegisterEventHandler(kEventMouseDown, [this, label = caption, name](UIEvent& event) {
             if (event.Button != 0)
                 return;
             event.Stop();
@@ -157,12 +136,6 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
                     PostSafeAction([this, name, value] { ConfirmComponentTagNameEdit(name, value); });
                 });
         });
-        auto nameColumn = std::make_unique<UIElement>();
-        nameColumn->AddClass("settings-row-label");
-        nameColumn->AddClass("settings-row-field");
-        nameColumn->AddClass("component-tag-name-column");
-        nameColumn->AddChild(std::move(caption));
-
         auto save = [this, name = name, project](GameplayTagAppearance value) {
             PostAction([this, name, project, value] {
                 if (project != EngineCore::GetInstance().GetWorkspaceRoot())
@@ -175,10 +148,10 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
                 ShowCategoryContent(SettingsCategory::Tags);
             });
         };
-        auto swatch = std::make_unique<UIElement>();
-        InspectorUI::StyleColorSwatch(swatch.get(), appearance.Color.value_or(0xFF304158u));
+
+        InspectorUI::StyleColorSwatch(swatch, appearance.Color.value_or(0xFF304158u));
         swatch->SetTooltip("Choose pill color for " + name);
-        const auto chip = MakeWeakRef(swatch.get());
+        const auto chip = MakeWeakRef(swatch);
         swatch->RegisterEventHandler(kEventMouseDown, [this, chip, name = name, project, appearance = appearance, save](UIEvent& event) {
             if (event.Button != 0)
                 return;
@@ -203,12 +176,11 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
                 GameplayTagStyles::PreviewColor(name, color);
             });
         });
-        row->AddChild(std::move(swatch));
-        row->AddChild(std::move(nameColumn));
 
-        auto icon = std::make_unique<AssetField>();
-        icon->AddClass("dropdown-asset-field");
-        icon->AddClass("component-tag-icon-field");
+
+
+
+
         icon->SetEmptyText("Choose icon…");
         if (m_EditorContext)
             icon->SetThumbnailProvider(m_EditorContext->Thumbnails);
@@ -221,31 +193,29 @@ void SettingsPanel::AppendComponentTagSettings(UIElement& container)
             appearance.Icon = guid;
             save(appearance);
         });
-        row->AddChild(std::move(icon));
+
 
         if (appearance.Color || !appearance.Icon.IsNull())
         {
-            auto reset = std::make_unique<Button>();
-            reset->SetText("Reset");
-            reset->AddClass("small");
+            reset->RemoveClass("hidden");
             reset->SetTooltip("Restore the default color and icon for " + name);
             reset->RegisterEventHandler(kEventButtonClick, [save, defined = appearance.IsDefined](UIEvent&) {
                 save({.Color = {}, .Icon = {}, .IsDefined = defined});
             });
-            row->AddChild(std::move(reset));
+
         }
-        auto remove = std::make_unique<Button>();
-        remove->AddClass("small");
-        remove->AddClass("secondary");
-        remove->AddClass("icon-button");
-        remove->AddClass("trash-icon");
+
+
+
+
+
         remove->SetTooltip("Delete component tag " + name);
         remove->SetEnabled(!project.empty());
         remove->RegisterEventHandler(kEventButtonClick, [this, name = name](UIEvent&) {
             PostSafeAction([this, name] { ConfirmComponentTagNameEdit(name, {}); });
         });
-        row->AddChild(std::move(remove));
-        container.AddChild(std::move(row));
+
+
     }
 }
 
@@ -257,15 +227,9 @@ void SettingsPanel::ConfirmComponentTagNameEdit(std::string from, std::string to
     if (!root || !world)
         return;
 
-    constexpr auto modalId = "component-tag-rename-confirm"_sid;
-    auto* modal = dynamic_cast<ConfirmActionModal*>(root->FindById(modalId));
+    auto* modal = ConfirmActionModal::FindOrCreate(*root, "component-tag-rename-confirm");
     if (!modal)
-    {
-        auto child = std::make_unique<ConfirmActionModal>();
-        child->SetId("component-tag-rename-confirm");
-        modal = child.get();
-        root->AddChild(std::move(child));
-    }
+        return;
     const bool deleting = to.empty();
     const std::string action = deleting ? "Delete" : "Rename";
     const auto showError = [modal, action](const std::string& error) {
@@ -362,7 +326,7 @@ void SettingsPanel::ConfirmComponentTagNameEdit(std::string from, std::string to
             });
             if (!valid)
                 return fail("The new name already exists in the open scene, or an entity cannot fit it.");
-            if (files.empty() && changed.empty() && !GameplayTagStyles::All().contains(from))
+            if (files.empty() && changed.empty() && !GameplayTagStyles::All().Contains(from))
                 return fail("This name is a tag namespace. Select one of the assigned tags below it.");
             if (!Editor::ApplyComponentTagFileEdits(files, false, error))
                 return fail(error);
