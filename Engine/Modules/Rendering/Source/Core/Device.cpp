@@ -58,6 +58,18 @@ std::string FormatGraphicsPipelineFailureKey(GraphicsPipelineId id,
            " stencil=" + ToString(fk.StencilFormat) +
            " samples=" + std::to_string(static_cast<uint32_t>(fk.RasterizationSamples));
 }
+
+// SamplerDesc address modes follow the VkSamplerAddressMode order.
+constexpr uint32_t kAddressModeMirroredRepeat = 1u;
+constexpr uint32_t kAddressModeClampToEdge = 2u;
+
+SamplerDesc WithAddressMode(SamplerDesc desc, uint32_t addressMode)
+{
+    desc.addressModeU = addressMode;
+    desc.addressModeV = addressMode;
+    desc.addressModeW = addressMode;
+    return desc;
+}
 }
 
 std::unique_ptr<ITemporalUpscaler> IDevice::CreateTemporalUpscaler(const TemporalUpscalerDesc&)
@@ -146,6 +158,22 @@ std::unique_ptr<CommandList> IDevice::CreateSecondaryCommandList(QueueType /*que
         }
         case SamplerPreset::LinearRepeatIsotropic:
             return SamplerDesc::MaterialLinearRepeat("SamplerPreset.LinearRepeatIsotropic");
+        case SamplerPreset::BilinearClamp:
+            return WithAddressMode(SamplerDesc::MaterialBilinearRepeat("SamplerPreset.BilinearClamp"),
+                                   kAddressModeClampToEdge);
+        case SamplerPreset::LinearMirroredRepeat:
+        {
+            SamplerDesc d = WithAddressMode(SamplerDesc::MaterialLinearRepeat("SamplerPreset.LinearMirroredRepeat"),
+                                            kAddressModeMirroredRepeat);
+            d.maxAnisotropy = profile.MaterialSamplerAnisotropy;
+            return d;
+        }
+        case SamplerPreset::BilinearMirroredRepeat:
+            return WithAddressMode(SamplerDesc::MaterialBilinearRepeat("SamplerPreset.BilinearMirroredRepeat"),
+                                   kAddressModeMirroredRepeat);
+        case SamplerPreset::PointMirroredRepeat:
+            return WithAddressMode(SamplerDesc::PointRepeat("SamplerPreset.PointMirroredRepeat"),
+                                   kAddressModeMirroredRepeat);
         case SamplerPreset::kCount:         break;
         }
         assert(false && "ResolveSamplerPreset: kCount is not a preset");
