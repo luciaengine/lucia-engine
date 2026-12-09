@@ -44,7 +44,7 @@ using Components::NavigationSurface;
 
 constexpr float32 kDeltaTime = 1.0f / 60.0f;
 // The box field's square-cell digest and topology version (NavigationSurfaceTests).
-constexpr uint64 kBoxFieldDigest = 11190353441133155544ull;
+constexpr uint64 kBoxFieldDigest = 11851768633130687918ull;
 constexpr uint32 kBoxFieldTopology = 7827;
 
 // A grid surface of `cellSize` cells over an 80 m floor under `boxes` small turned boxes: at 0.1 m,
@@ -102,8 +102,7 @@ ECS::Entity CreateAgentRequestingAPath(ECS::World& world, ECS::EntityHandle surf
     navigationAgent.Radius = 0.2f;
     agent.Set(navigationAgent);
     Components::NavigationAgentState state{};
-    state.DestinationX = 2.5f;
-    state.DestinationZ = -2.5f;
+    state.Destination = Mathematics::WorldPosition{2.5f, 0.0f, -2.5f};
     state.HasDestination = true;
     state.PathDirty = true;
     agent.Set(state);

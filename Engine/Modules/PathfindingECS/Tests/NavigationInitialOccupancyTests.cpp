@@ -88,8 +88,7 @@ class InitialOccupancy : public ::testing::Test
         state.NavMapGeneration = mapHandle.Generation;
         state.HasDestination = request;
         state.PathDirty = request;
-        state.DestinationX = goalX;
-        state.DestinationZ = goalZ;
+        state.Destination = Mathematics::WorldPosition{goalX, 0.0f, goalZ};
         Components::Transform local{};
         Components::WorldTransform global{};
         local.Position = global.Position = Mathematics::WorldPosition{x, 0.0, z};
@@ -170,8 +169,7 @@ class InitialOccupancy : public ::testing::Test
         const auto* agent = actor.Get<Components::NavigationAgent>();
         const auto* xf = actor.Get<Components::WorldTransform>();
         auto* state = actor.GetForWrite<Components::NavigationAgentState>();
-        const Mathematics::Vector3 position = xf->GetPosition() - Mathematics::WorldPosition{};
-        StampNavigationAgentOccupancy(*agent, *state, position.x, position.z, 0.0f);
+        StampNavigationAgentOccupancy(*agent, *state, xf->GetPosition(), 0.0f);
     }
 
     std::unique_ptr<ECS::World> world;
@@ -466,7 +464,7 @@ TEST_F(InitialOccupancy, DirtyReplannerDropsOnlyItsOwnNativeCorridor)
     ASSERT_EQ(other.AgentId, 303u);
     ASSERT_EQ(other.Occupancy, 0u);
     auto* state = dirty.GetForWrite<Components::NavigationAgentState>();
-    state->DestinationZ = 5.5f;
+    state->Destination.Z = 5.5f;
     state->PathDirty = true;
     pathfinding.Update(*world, kDt);
     EXPECT_EQ(map->GetCellReservation(4, 2).AgentId, 0u);

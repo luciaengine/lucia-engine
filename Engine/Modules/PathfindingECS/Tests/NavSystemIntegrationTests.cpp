@@ -84,9 +84,7 @@ protected:
         Components::NavigationAgentState state{};
         state.NavMapIndex = navMapIndex;
         state.NavMapGeneration = navMapGeneration;
-        state.DestinationX = destX;
-        state.DestinationY = 0.0f;
-        state.DestinationZ = destZ;
+        state.Destination = Mathematics::WorldPosition{destX, 0.0f, destZ};
         state.HasDestination = true;
         state.PathDirty = true;
         entity.Set(state);
@@ -479,9 +477,9 @@ TEST_F(NavSystemIntegrationTest, NavMeshDebugTrianglesReflectOnlyTheCurrentVisib
     ASSERT_EQ(debugData.Triangles.size(), map->GetDebugTriangleCount());
     for (const auto& triangle : debugData.Triangles)
     {
-        EXPECT_GT(triangle.Y1, 5.9f);
-        EXPECT_GT(triangle.Y2, 5.9f);
-        EXPECT_GT(triangle.Y3, 5.9f);
+        EXPECT_GT(triangle.A.Y, 5.9);
+        EXPECT_GT(triangle.B.Y, 5.9);
+        EXPECT_GT(triangle.C.Y, 5.9);
     }
 
     Pathfinding::NavMeshTileData empty;
@@ -507,6 +505,141 @@ TEST_F(NavSystemIntegrationTest, NavMeshDebugTrianglesReflectOnlyTheCurrentVisib
     world->ProcessCommands();
     debugSystem.Update(*world, kDeltaTime);
     EXPECT_EQ(debugData.Triangles.size(), map->GetDebugTriangleCount());
+}
+
+// An agent 300 km out, with no axis a 32-bit value: each point of its radius circle is the radius
+// from the agent and 0.05 m above it. A 32-bit world position rounds each far axis by 12 mm here.
+TEST_F(NavSystemIntegrationTest, AgentRadiusCircleIsExact300KmOut)
+{
+    auto debugEntity = world->Create();
+    Components::NavigationDebugSettings debugSettings{};
+    debugSettings.ShowAgentRadii = true;
+    debugEntity.Set(debugSettings);
+
+    constexpr float32 kRadius = 0.25f;
+    const Mathematics::WorldPosition position{300000.012, 2.0, 300000.012};
+    auto agent = world->Create();
+    Components::NavigationAgent navigationAgent{};
+    navigationAgent.Radius = kRadius;
+    agent.Set(navigationAgent);
+    agent.Set(Components::NavigationAgentState{});
+    Components::WorldTransform wt{};
+    wt.Position = position;
+    agent.Set(wt);
+    world->ProcessCommands();
+
+    NavigationDebugSystem debugSystem;
+    debugSystem.Update(*world, kDeltaTime);
+
+    // Meters: the 32-bit offsets of the circle round by far less.
+    constexpr double kTolerance = 1.0e-6;
+    const auto& lines = NavigationService::GetDebugData().Lines;
+    ASSERT_FALSE(lines.empty());
+    double sumX = 0.0;
+    double sumZ = 0.0;
+    for (const auto& line : lines)
+    {
+        for (const Mathematics::WorldPosition& point : {line.From, line.To})
+        {
+            const Mathematics::Vector3F64 offset = point.ExactOffsetFrom(position);
+            EXPECT_NEAR(std::sqrt(offset.X * offset.X + offset.Z * offset.Z), kRadius, kTolerance);
+            EXPECT_NEAR(offset.Y, 0.05, kTolerance);
+            sumX += offset.X;
+            sumZ += offset.Z;
+        }
+    }
+    // The circle's points are spaced evenly, so their mean is its center: the agent.
+    const double pointCount = 2.0 * static_cast<double>(lines.size());
+    EXPECT_NEAR(sumX / pointCount, 0.0, kTolerance);
+    EXPECT_NEAR(sumZ / pointCount, 0.0, kTolerance);
+}
+
+// A path 300 km out, with no axis a 32-bit value: its debug line joins the exact path points, 0.05 m above them.
+TEST_F(NavSystemIntegrationTest, PathLineIsExact300KmOut)
+{
+    Components::NavigationDebugSettings debugSettings{};
+    debugSettings.ShowPaths = true;
+    world->Create().Set(debugSettings);
+
+    const Mathematics::WorldPosition points[2] = {{300000.012, 2.0, 300000.012}, {300003.012, 2.0, 300000.012}};
+    const Pathfinding::PathHandle path = NavigationService::Get().GetPathBuffer().AllocatePath(points, 2);
+    auto agent = world->Create();
+    agent.Set(Components::NavigationAgent{});
+    Components::NavigationAgentState state{};
+    state.PathIndex = path.Index;
+    state.PathGeneration = path.Generation;
+    state.Status = Pathfinding::PathStatus::Complete;
+    agent.Set(state);
+    agent.Set(Components::WorldTransform{});
+    world->ProcessCommands();
+
+    NavigationDebugSystem debugSystem;
+    debugSystem.Update(*world, kDeltaTime);
+
+    const auto& lines = NavigationService::GetDebugData().Lines;
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_EQ(lines[0].From, points[0] + Mathematics::Vector3(0.0f, 0.05f, 0.0f));
+    EXPECT_EQ(lines[0].To, points[1] + Mathematics::Vector3(0.0f, 0.05f, 0.0f));
+}
+
+// A grid 300 km out, with no axis a 32-bit value: a grid line and a reservation line join the exact
+// corners of a cell, 0.01 m above the cell. A 32-bit world position rounds each far axis by 12 mm here.
+TEST_F(NavSystemIntegrationTest, GridAndReservationLinesAreExact300KmOut)
+{
+    const Mathematics::WorldPosition origin{300000.012, 0.0, 300000.012};
+    Components::Transform transform{};
+    transform.Position = origin;
+    Components::WorldTransform placed{};
+    placed.Position = origin;
+    placed.Version = 1u;
+    auto ground = Testing::CreateGroundPlane(*world);
+    ground.Set(transform);
+    ground.Set(placed);
+    auto surfaceEntity = world->Create();
+    Components::NavigationSurface surface{};
+    surface.Mode = Components::NavigationSurfaceMode::Grid;
+    surface.CellSize = 1.0f;
+    surface.FitBounds = false;
+    surface.Center = {2.0f, 0.0f, 2.0f};
+    surface.Extent = {2.0f, 1.0f, 2.0f};
+    surfaceEntity.Set(surface);
+    surfaceEntity.Set(transform);
+    surfaceEntity.Set(placed);
+    world->ProcessCommands();
+    Testing::BakeSurfaces(*world);
+    Pathfinding::GridMap* gridMap = ResolveNavigationSurfaceGrid(*world, GetGridSource(surfaceEntity));
+    ASSERT_NE(gridMap, nullptr);
+    constexpr uint32 kReservedX = 1;
+    constexpr uint32 kReservedZ = 2;
+    gridMap->ReserveCell(kReservedX, kReservedZ, 7u, 10.0f, true);
+
+    Components::NavigationDebugSettings debugSettings{};
+    debugSettings.ShowGrid = true;
+    debugSettings.ShowReservations = true;
+    world->Create().Set(debugSettings);
+    world->ProcessCommands();
+
+    NavigationDebugSystem debugSystem;
+    debugSystem.Update(*world, kDeltaTime);
+
+    const float32 half = 0.5f * gridMap->GetSettings().CellSize;
+    const Mathematics::WorldPosition firstCenter = gridMap->GetSettings().ToWorld(gridMap->CellCenter(0, 0));
+    const Mathematics::WorldPosition reservedCenter =
+        gridMap->GetSettings().ToWorld(gridMap->CellCenter(kReservedX, kReservedZ));
+    // The grid itself keeps the far position: cell (0, 0) has its center half a cell in from the placement.
+    ASSERT_NEAR(firstCenter.X, origin.X + 0.5, 1.0e-6);
+    ASSERT_NEAR(firstCenter.Z, origin.Z + 0.5, 1.0e-6);
+    const auto& lines = NavigationService::GetDebugData().Lines;
+    ASSERT_GE(lines.size(), 5u);
+    // The first grid line is the minimum-z edge of cell (0, 0).
+    EXPECT_EQ(lines.front().From, firstCenter + Mathematics::Vector3(-half, 0.01f, -half));
+    EXPECT_EQ(lines.front().To, firstCenter + Mathematics::Vector3(half, 0.01f, -half));
+    // The last four lines outline the reserved cell, from its minimum corner around.
+    const size_t outline = lines.size() - 4;
+    EXPECT_EQ(lines[outline].From, reservedCenter + Mathematics::Vector3(-half, 0.01f, -half));
+    EXPECT_EQ(lines[outline + 1].From, reservedCenter + Mathematics::Vector3(half, 0.01f, -half));
+    EXPECT_EQ(lines[outline + 2].From, reservedCenter + Mathematics::Vector3(half, 0.01f, half));
+    EXPECT_EQ(lines[outline + 3].From, reservedCenter + Mathematics::Vector3(-half, 0.01f, half));
 }
 
 // ---------------------------------------------------------------------------
@@ -591,8 +724,7 @@ TEST_F(NavSystemIntegrationTest, BodyStampRemainsOnPathDirtyRetarget)
 
     auto* statePtr = agentEntity.GetForWrite<Components::NavigationAgentState>();
     ASSERT_NE(statePtr, nullptr);
-    statePtr->DestinationX = 10.5f;
-    statePtr->DestinationZ = 10.5f;
+    statePtr->Destination = Mathematics::WorldPosition{10.5f, 0.0f, 10.5f};
     statePtr->HasDestination = true;
     statePtr->PathDirty = true;
 
@@ -724,8 +856,7 @@ TEST_F(NavSystemIntegrationTest, ReservationsDroppedWhenPathDirtyWithoutReplan)
 
     auto* statePtr = agentEntity.GetForWrite<Components::NavigationAgentState>();
     ASSERT_NE(statePtr, nullptr);
-    statePtr->DestinationX = 2.5f;
-    statePtr->DestinationZ = 12.5f;
+    statePtr->Destination = Mathematics::WorldPosition{2.5f, 0.0f, 12.5f};
     statePtr->HasDestination = true;
     statePtr->PathDirty = true;
 

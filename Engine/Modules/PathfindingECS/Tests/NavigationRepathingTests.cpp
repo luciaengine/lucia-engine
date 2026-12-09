@@ -67,9 +67,7 @@ protected:
         Components::NavigationAgentState state{};
         state.NavMapIndex = mapIndex;
         state.NavMapGeneration = mapGen;
-        state.DestinationX = destX;
-        state.DestinationY = 0.0f;
-        state.DestinationZ = destZ;
+        state.Destination = Mathematics::WorldPosition{destX, 0.0f, destZ};
         state.HasDestination = true;
         state.PathDirty = true;
         entity.Set(state);

@@ -1,6 +1,7 @@
 #pragma once
 #include "ECS/Entity.h"
 #include "ECS/Systems.h"
+#include "Mathematics/WorldPosition.h"
 
 #include <vector>
 
@@ -20,8 +21,8 @@ public:
 
 private:
     // Records the agent's new position when it differs from `current`.
-    void QueueMove(ECS::EntityHandle entity, const Components::WorldTransform& current, float32 x, float32 y,
-                   float32 z);
+    void QueueMove(ECS::EntityHandle entity, const Components::WorldTransform& current,
+                   const Mathematics::WorldPosition& position);
     // Writes each recorded position into the agent's local Transform and its WorldTransform.
     void WriteMoves(ECS::World& world) const;
 
@@ -29,9 +30,7 @@ private:
     struct AgentMove
     {
         ECS::EntityHandle Entity;
-        float32 X = 0.0f;
-        float32 Y = 0.0f;
-        float32 Z = 0.0f;
+        Mathematics::WorldPosition Position;
     };
 
     float32 m_AccumulatedTime = 0.0f;

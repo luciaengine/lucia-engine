@@ -338,10 +338,7 @@ json HandleMarkNavigationDirty(const EditorDebugServer::RequestContext& ctx)
     const std::optional<ECS::EntityHandle> surface = ResolveSurfaceEntity(*world, ctx.params, refusal);
     if (!surface)
         return refusal;
-    // MarkDirty takes 32-bit world points: the marked narrowing of the box.
-    const Mathematics::Vector3 low = *min - Mathematics::WorldPosition{};
-    const Mathematics::Vector3 high = *max - Mathematics::WorldPosition{};
-    if (!Navigation::MarkDirty(*world, *surface, low, high))
+    if (!Navigation::MarkDirty(*world, *surface, *min, *max))
         return Editor::RefuseRequest("The surface on entity " + std::to_string(surface->id) +
                                      " is a grid: a grid rebakes through RequestBake only");
     return json{{"surfaceEntityId", surface->id}};
@@ -358,8 +355,7 @@ json HandleSetDestination(const EditorDebugServer::RequestContext& ctx)
     const ECS::EntityHandle agent(ctx.params["entityId"].get<uint32_t>());
     if (!world->IsValid(agent) || !world->HasComponent<Components::NavigationAgent>(agent))
         return Editor::RefuseRequest("Entity " + std::to_string(agent.id) + " has no NavigationAgent");
-    // SetDestination takes a 32-bit world point: the marked narrowing of the destination.
-    Navigation::SetDestination(*world, agent, *point - Mathematics::WorldPosition{});
+    Navigation::SetDestination(*world, agent, *point);
     return json{{"agentEntityId", agent.id},
                 {"status", Navigation::FormatAgentStatus(Navigation::GetStatus(*world, agent))}};
 }

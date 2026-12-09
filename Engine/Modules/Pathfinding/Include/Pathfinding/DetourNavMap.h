@@ -120,8 +120,8 @@ public:
     // (Detour links tiles in a copy of its own) and its content hash.
     void CopyTiles(std::vector<NavMeshTileData>& out) const;
 
-    // Debug mesh access: the polygons of every tile as a triangle list in world metres, rebuilt on
-    // first access after a tile changes.
+    // Debug mesh access: the polygons of every tile as a triangle list in the chart's frame (GetChart),
+    // rebuilt on first access after a tile changes.
     uint32 GetDebugVertexCount() const;
     uint32 GetDebugTriangleCount() const;
     const float32* GetDebugVertices() const;

@@ -26,19 +26,19 @@ namespace GameEngine::PathfindingECS
 struct NavigationGridBakeInput
 {
     Pathfinding::GridSettings Settings;
-    // The static triangles; null when the bake builds them from Sources itself.
+    // The static triangles about Settings.Origin; null when the bake builds them from Sources itself.
     std::shared_ptr<const NavigationStaticGeometry> Geometry;
     NavigationGeometrySources Sources;
-    // The terrain's height under each cell centre, by cell index; the lowest float32 where the
-    // centre lies outside the terrain's footprint.
+    // The terrain's height under each cell centre above Settings.Origin, by cell index; the lowest
+    // float32 where the centre lies outside the terrain's footprint.
     std::vector<float32> TerrainHeights;
     float32 StepHeight = 0.0f;
     float32 AgentHeight = 0.0f;
 };
 
 // Samples the terrain's finest height (RequireFinest) under each cell centre of `settings` into
-// `outHeights`, by cell index. False when a centre's height is not on the CPU yet: `outWaitPoint` is
-// the first such centre in cell order. Main thread: the terrain's height is main-thread data.
+// `outHeights`, by cell index, as offsets from the grid origin's height. False when a centre's height
+// is not on the CPU yet: `outWaitPoint` is the first such centre in cell order. Main thread: the terrain's height is main-thread data.
 bool SampleNavigationGridTerrain(const Pathfinding::GridSettings& settings, const NavigationTerrainSource& terrain,
                                  std::vector<float32>& outHeights, Mathematics::Vector3& outWaitPoint);
 

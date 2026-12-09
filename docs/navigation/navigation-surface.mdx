@@ -108,22 +108,23 @@ A dirty tile is rebuilt only when its content changed: its hash (see [Saved tile
 
 ### Bake again, or rebake a box
 
-After moving or adding geometry from code, ask for a whole bake, or rebake only the tiles under the box the change covers. `MarkDirty` reads X and Z only: a tile spans every height. Both calls take the surface's entity. `RequestBake` returns false when the entity has no Navigation Surface; `MarkDirty` returns false when it has none in Mesh mode, since a grid rebakes through `RequestBake` only.
+After moving or adding geometry from code, ask for a whole bake, or rebake only the tiles under the box the change covers. The box corners are exact `WorldPosition` values in any order. `MarkDirty` reads X and Z only: a tile spans every height. Both calls take the surface's entity. `RequestBake` returns false when the entity has no Navigation Surface; `MarkDirty` returns false when it has none in Mesh mode, since a grid rebakes through `RequestBake` only.
 
 :::::tabs
 ::::tab[C++]
 
 ```cpp title="PathfindingECS/NavigationScriptApi.h"
 bool RequestBake(ECS::World& world, ECS::EntityHandle surface);
-bool MarkDirty(ECS::World& world, ECS::EntityHandle surface, Mathematics::Vector3 min, Mathematics::Vector3 max);
+bool MarkDirty(ECS::World& world, ECS::EntityHandle surface, Mathematics::WorldPosition min,
+               Mathematics::WorldPosition max);
 ```
 
 ::::
 ::::tab[C#]
 
 ```csharp title="GameEngine.Scripting.Bindings"
-public bool RequestBake();                      // surface.Navigation.RequestBake()
-public bool MarkDirty(Vector3 min, Vector3 max); // surface.Navigation.MarkDirty(min, max)
+public bool RequestBake();                                  // surface.Navigation.RequestBake()
+public bool MarkDirty(WorldPosition min, WorldPosition max); // surface.Navigation.MarkDirty(min, max)
 ```
 
 ::::

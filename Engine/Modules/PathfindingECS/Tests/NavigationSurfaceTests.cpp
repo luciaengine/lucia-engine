@@ -196,7 +196,7 @@ protected:
     // The policy the gather bakes `entity`'s mesh under, or none when it reads no mesh of it.
     std::optional<NavigationSourcePolicy> PolicyGatheredFor(ECS::Entity& entity)
     {
-        const NavigationStaticGeometry geometry = GatherNavigationStaticGeometry(*world, &meshes);
+        const NavigationStaticGeometry geometry = GatherNavigationStaticGeometry(*world, &meshes, {});
         std::vector<Navigation::BakeSource> sources;
         for (const auto& item : geometry.Items)
             sources.push_back(item.Source);
@@ -367,10 +367,10 @@ TEST_F(NavigationSurfaceTest, AValleyBelowTheTerrainsTransformIsBaked)
     entity.Set(NavigationSurface{}); // fitted to the terrain
     world->ProcessCommands();
 
-    Mathematics::Vector3 min, max;
+    Mathematics::WorldPosition min, max;
     ASSERT_TRUE(Navigation::SurfaceBounds(*world, entity.GetHandle(), min, max));
-    EXPECT_NEAR(min.y, -6.0f, 0.01f);
-    EXPECT_NEAR(max.y, 0.0f, 0.01f);
+    EXPECT_NEAR(min.Y, -6.0, 0.01);
+    EXPECT_NEAR(max.Y, 0.0, 0.01);
 
     BakeAll();
 
@@ -529,11 +529,39 @@ TEST_F(NavigationSurfaceTest, BakeUnitCountIsWhatTheBakeMakes)
         BakeAll(64);
         ASSERT_EQ(SurfaceOf(entity).BakePhase, NavigationBakePhase::Baked) << Navigation::FormatBakeStatus(SurfaceOf(entity));
 
-        Mathematics::Vector3 min, max;
+        Mathematics::WorldPosition min, max;
         ASSERT_TRUE(Navigation::SurfaceBounds(*world, entity.GetHandle(), min, max));
         EXPECT_EQ(Navigation::BakeUnitCount(SurfaceOf(entity), min, max), SurfaceOf(entity).BakeTotal)
             << (mode == NavigationSurfaceMode::Grid ? "grid" : "mesh");
     }
+}
+
+// SurfaceBounds gives a surface's corners where they are: 300 km out a 32-bit corner is up to 15.6 mm off.
+TEST_F(NavigationSurfaceTest, SurfaceBoundsKeepsTheCornersOfASurface300KilometersOut)
+{
+    constexpr float64 kFar = 300000.01;
+    constexpr float64 kMicrometer = 1.0e-6;
+    auto entity = world->Create();
+    NavigationSurface authored{};
+    authored.FitBounds = false;
+    authored.Center = {1.0f, 2.0f, 3.0f};
+    authored.Extent = {48.0f, 5.0f, 16.0f};
+    entity.Set(authored);
+    entity.Set(Components::Transform{});
+    Components::WorldTransform placed{};
+    placed.Position = Mathematics::WorldPosition{kFar, 0.0, -kFar};
+    placed.Version = 1u;
+    entity.Set(placed);
+    world->ProcessCommands();
+
+    Mathematics::WorldPosition min, max;
+    ASSERT_TRUE(Navigation::SurfaceBounds(*world, entity.GetHandle(), min, max));
+    EXPECT_NEAR(min.X, kFar + 1.0 - 48.0, kMicrometer);
+    EXPECT_NEAR(max.X, kFar + 1.0 + 48.0, kMicrometer);
+    EXPECT_NEAR(min.Y, -3.0, kMicrometer);
+    EXPECT_NEAR(max.Y, 7.0, kMicrometer);
+    EXPECT_NEAR(min.Z, -kFar + 3.0 - 16.0, kMicrometer);
+    EXPECT_NEAR(max.Z, -kFar + 3.0 + 16.0, kMicrometer);
 }
 
 // A primitive has no model asset behind it; the bake generates its mesh from its GUID.
@@ -1076,13 +1104,13 @@ TEST_F(NavigationSurfaceTest, GridBlocksARotatedWall)
     }
 }
 
-// The grid a bake makes is the one the cell-by-cell bake made before the bake read each triangle
-// once: the digests were taken from that bake, on square and hex cells.
+// The grid a bake makes is the one the cell-by-cell bake made: the same blocked cells and the same
+// world heights, read in the grid's frame. The digests pin it on square and hex cells.
 TEST_F(NavigationSurfaceTest, GridBakeOfABoxFieldMatchesTheCellByCellBake)
 {
     for (const auto& [gridType, digest, topology] :
-         {std::tuple{Pathfinding::GridType::Square, uint64{11190353441133155544ull}, uint32{7827}},
-          std::tuple{Pathfinding::GridType::Hex, uint64{3330320692667697549ull}, uint32{7679}}})
+         {std::tuple{Pathfinding::GridType::Square, uint64{11851768633130687918ull}, uint32{7827}},
+          std::tuple{Pathfinding::GridType::Hex, uint64{5193838842198001186ull}, uint32{7679}}})
     {
         world = std::make_unique<ECS::World>();
         RegisterNavigationWorldHooks(*world);

@@ -1,4 +1,6 @@
 #pragma once
+#include "Mathematics/Vector3.h"
+#include "Mathematics/WorldPosition.h"
 #include "Pathfinding/PathfindingTypes.h"
 #include "PathfindingECS/NavigationScriptApi.h"
 #include "Types/Types.h"
@@ -13,9 +15,7 @@ namespace GameEngine::Components
 struct NavigationAgentState
 {
     // Destination
-    float32 DestinationX = 0.0f;
-    float32 DestinationY = 0.0f;
-    float32 DestinationZ = 0.0f;
+    Mathematics::WorldPosition Destination;
     bool HasDestination = false;
     bool PathDirty = true;
     // Set by NavigationPathfindingSystem's replan timer: a refresh of a path
@@ -32,17 +32,11 @@ struct NavigationAgentState
     uint32 CurrentPathPointIndex = 0;
 
     // Cached waypoints (written by pathfinding, read by movement)
-    float32 CurrentWaypointX = 0.0f;
-    float32 CurrentWaypointY = 0.0f;
-    float32 CurrentWaypointZ = 0.0f;
-    float32 NextWaypointX = 0.0f;
-    float32 NextWaypointY = 0.0f;
-    float32 NextWaypointZ = 0.0f;
+    Mathematics::WorldPosition CurrentWaypoint;
+    Mathematics::WorldPosition NextWaypoint;
 
-    // Velocity from steering
-    float32 VelocityX = 0.0f;
-    float32 VelocityY = 0.0f;
-    float32 VelocityZ = 0.0f;
+    // Velocity from steering, in meters per second.
+    Mathematics::Vector3 Velocity;
 
     // The order as Navigation::GetStatus reports it. Status is the path's: Invalid with no order,
     // Pending while the order waits, Complete or Partial while the agent walks and after it arrives

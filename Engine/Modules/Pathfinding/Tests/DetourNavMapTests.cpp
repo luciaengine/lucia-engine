@@ -437,9 +437,10 @@ TEST_F(DetourNavMapBuiltTest, BoundaryEdgesOutlineOnlyTheRim)
     ASSERT_NE(indices, nullptr);
     for (uint32 i = 0; i < edges * 2; ++i)
     {
-        const float32* v = &vertices[static_cast<size_t>(indices[i]) * 3];
-        EXPECT_GT(std::max(std::abs(v[0]), std::abs(v[2])), DetourTestHelpers::kPlaneHalf - 2.0f)
-            << "boundary vertex inside the plane at (" << v[0] << ", " << v[2] << ")";
+        const float32* local = &vertices[static_cast<size_t>(indices[i]) * 3];
+        const Mathematics::WorldPosition v = m_NavMap.GetChart().ToWorld({local[0], local[1], local[2]});
+        EXPECT_GT(std::max(std::abs(v.X), std::abs(v.Z)), DetourTestHelpers::kPlaneHalf - 2.0f)
+            << "boundary vertex inside the plane at (" << v.X << ", " << v.Z << ")";
     }
 }
 

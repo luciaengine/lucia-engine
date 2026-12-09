@@ -14,6 +14,7 @@
 #include "Pathfinding/INavigationMap.h"
 #include "Pathfinding/NavigationWorld.h"
 #include "Pathfinding/PathBuffer.h"
+#include "Types/FormatNumber.h"
 
 #include <algorithm>
 #include <array>
@@ -66,9 +67,9 @@ std::string FormatMeters(float32 value)
     return text;
 }
 
-std::string FormatPoint(float32 x, float32 y, float32 z)
+std::string FormatPoint(const Mathematics::WorldPosition& point)
 {
-    return "(" + FormatMeters(x) + ", " + FormatMeters(y) + ", " + FormatMeters(z) + ")";
+    return "(" + FormatFixed(point.X, 1) + ", " + FormatFixed(point.Y, 1) + ", " + FormatFixed(point.Z, 1) + ")";
 }
 
 void ReleasePath(NavigationAgentState& state)
@@ -98,12 +99,12 @@ std::string ReasonText(StatusReason reason, const NavigationAgentState& state)
     case StatusReason::SurfaceNotBaked:
         return "its request waits for its navigation surface to finish baking";
     case StatusReason::DestinationOffSurface:
-        return "its destination " + FormatPoint(state.DestinationX, state.DestinationY, state.DestinationZ) +
+        return "its destination " + FormatPoint(state.Destination) +
                " is too far from the walkable ground of its navigation surface";
     case StatusReason::StartOffSurface:
         return "it stands too far from the walkable ground of its navigation surface: move it onto the surface";
     case StatusReason::NoRoute:
-        return "no walkable route reaches " + FormatPoint(state.DestinationX, state.DestinationY, state.DestinationZ);
+        return "no walkable route reaches " + FormatPoint(state.Destination);
     case StatusReason::DynamicBody:
         return "an agent steers its Transform; a dynamic body would fight it: make the body kinematic or remove it";
     case StatusReason::None:
@@ -147,7 +148,7 @@ void CheckDestination(ECS::EntityHandle agent, NavigationAgentState& state, floa
 {
     state.DestinationUnchecked = false;
     const float32 across = kDestinationRadiiAcross * agentRadius;
-    const Mathematics::WorldPosition destination{state.DestinationX, state.DestinationY, state.DestinationZ};
+    const Mathematics::WorldPosition destination = state.Destination;
     Mathematics::WorldPosition ground;
     const bool near = map.GetClosestNavigablePoint(destination, std::max(kDestinationHeightTolerance, across),
                                                    ground) &&
@@ -156,17 +157,11 @@ void CheckDestination(ECS::EntityHandle agent, NavigationAgentState& state, floa
     if (near)
     {
         if (!map.IsPointNavigable(destination, 0.0f))
-        {
-            // The agent state holds 32-bit world values: the marked narrowing of the ground point.
-            const Mathematics::Vector3 onGround = ground - Mathematics::WorldPosition{};
-            state.DestinationX = onGround.x;
-            state.DestinationY = onGround.y;
-            state.DestinationZ = onGround.z;
-        }
+            state.Destination = ground;
         return;
     }
 
-    std::string text = "its destination " + FormatPoint(state.DestinationX, state.DestinationY, state.DestinationZ) +
+    std::string text = "its destination " + FormatPoint(state.Destination) +
                        " is ";
     if (map.GetClosestNavigablePoint(destination, kNearestGroundSearch, ground))
     {
@@ -285,9 +280,7 @@ void ResetRequest(NavigationAgentState& state)
     state.Reason = StatusReason::None;
     state.LoggedReason = StatusReason::None;
     state.PendingTiles = 0;
-    state.VelocityX = 0.0f;
-    state.VelocityY = 0.0f;
-    state.VelocityZ = 0.0f;
+    state.Velocity = {};
 }
 } // namespace
 
@@ -345,7 +338,7 @@ void ReportRequestReason(ECS::EntityHandle agent, NavigationAgentState& state, S
 namespace GameEngine::Navigation
 {
 
-bool SetDestination(ECS::World& world, ECS::EntityHandle agent, Mathematics::Vector3 worldPoint)
+bool SetDestination(ECS::World& world, ECS::EntityHandle agent, Mathematics::WorldPosition worldPoint)
 {
     auto* state = world.HasComponent<Components::NavigationAgent>(agent)
                       ? world.GetComponentForWrite<Components::NavigationAgentState>(agent)
@@ -353,9 +346,7 @@ bool SetDestination(ECS::World& world, ECS::EntityHandle agent, Mathematics::Vec
     if (!state)
         return false;
     PathfindingECS::ResetRequest(*state);
-    state->DestinationX = worldPoint.x;
-    state->DestinationY = worldPoint.y;
-    state->DestinationZ = worldPoint.z;
+    state->Destination = worldPoint;
     state->HasDestination = true;
     state->PathDirty = true;
     state->DestinationUnchecked = true;

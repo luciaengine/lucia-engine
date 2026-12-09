@@ -17,6 +17,7 @@
 #include "ECS/World.h"
 #include "Components/Transform.h"
 #include "Mathematics/Vector3.h"
+#include "Mathematics/WorldPosition.h"
 #include "Pathfinding/PathfindingTypes.h"
 #include "Components/Navigation/NavigationSurface.h"
 #include "PathfindingECS/Navigation.h"
@@ -119,8 +120,8 @@ void SetBadge(InspectorSection& section, const NavigationSurface& surface)
 struct SurfaceBox
 {
     bool Known = false;
-    Mathematics::Vector3 Min;
-    Mathematics::Vector3 Max;
+    Mathematics::WorldPosition Min;
+    Mathematics::WorldPosition Max;
 };
 
 SurfaceBox BoxOf(ECS::World& world, ECS::EntityHandle entity)
@@ -223,9 +224,9 @@ void AddBoundsRows(const InspectorContext& ctx, ECS::ComponentTypeId typeId, con
     {
         // The fitted box in the fields' own terms: Center from the entity's position, Extent half the size.
         const auto* transform = ctx.World->GetComponent<Components::WorldTransform>(ctx.Entity);
-        const Mathematics::Vector3 position =
-            transform ? transform->GetPosition() - Mathematics::WorldPosition{} : Mathematics::Vector3();
-        center = box.Known ? (box.Min + box.Max) * 0.5f - position : Mathematics::Vector3();
+        const Mathematics::WorldPosition position = transform ? transform->GetPosition() : Mathematics::WorldPosition{};
+        center = box.Known ? Mathematics::WorldPosition::Lerp(box.Min, box.Max, 0.5f) - position
+                           : Mathematics::Vector3();
         extent = box.Known ? (box.Max - box.Min) * 0.5f : Mathematics::Vector3();
     }
     AddBoundsVectorRow(ctx, typeId, "Center", "Center", center, &NavigationSurface::Center, surface.FitBounds);

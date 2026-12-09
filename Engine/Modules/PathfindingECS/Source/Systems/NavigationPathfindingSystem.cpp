@@ -29,10 +29,10 @@ namespace
 // prove a large body, so the whole footprint is tested. Cells outside the map
 // are excluded, matching the edge clipping the stamp itself performs.
 bool HasCurrentBody(const Pathfinding::GridMap& grid, const Components::NavigationAgent& agent,
-                    float32 posX, float32 posZ, float32 currentTime)
+                    const Mathematics::WorldPosition& position, float32 currentTime)
 {
     uint32 x = 0, z = 0;
-    if (!grid.LocalToCell(grid.GetSettings().ToLocal(Mathematics::WorldPosition{posX, 0.0f, posZ}), x, z))
+    if (!grid.LocalToCell(grid.GetSettings().ToLocal(position), x, z))
         return false;
 
     // LocalToCell succeeded, so the centre is inside the map and Width/Depth are
@@ -68,26 +68,9 @@ void CacheWaypointsFromPath(Components::NavigationAgentState& state, const Pathf
     if (currentIdx >= pointCount)
         currentIdx = pointCount - 1;
 
-    // The agent state holds 32-bit world values: the marked narrowing of each path point.
-    const Mathematics::Vector3 current = pathBuffer.GetPoint(pathHandle, currentIdx) - Mathematics::WorldPosition{};
-    state.CurrentWaypointX = current.x;
-    state.CurrentWaypointY = current.y;
-    state.CurrentWaypointZ = current.z;
-
-    uint32 nextIdx = currentIdx + 1;
-    if (nextIdx < pointCount)
-    {
-        const Mathematics::Vector3 next = pathBuffer.GetPoint(pathHandle, nextIdx) - Mathematics::WorldPosition{};
-        state.NextWaypointX = next.x;
-        state.NextWaypointY = next.y;
-        state.NextWaypointZ = next.z;
-    }
-    else
-    {
-        state.NextWaypointX = current.x;
-        state.NextWaypointY = current.y;
-        state.NextWaypointZ = current.z;
-    }
+    state.CurrentWaypoint = pathBuffer.GetPoint(pathHandle, currentIdx);
+    const uint32 nextIdx = currentIdx + 1;
+    state.NextWaypoint = nextIdx < pointCount ? pathBuffer.GetPoint(pathHandle, nextIdx) : state.CurrentWaypoint;
 }
 
 Pathfinding::PathRequest BuildPathRequest(const Components::NavigationAgent& agent,
@@ -96,7 +79,7 @@ Pathfinding::PathRequest BuildPathRequest(const Components::NavigationAgent& age
 {
     Pathfinding::PathRequest request;
     request.Start = wt.GetPosition();
-    request.End = Mathematics::WorldPosition{state.DestinationX, state.DestinationY, state.DestinationZ};
+    request.End = state.Destination;
     request.AgentRadius = agent.Radius;
     request.AgentHeight = agent.Height;
     request.ExcludeAgentId = agent.AgentId;
@@ -307,10 +290,9 @@ void NavigationPathfindingSystem::PrepareBodies(ECS::World& world)
             // Idle/direct peers need rebuilding only if actual body cells
             // are missing, expired or at their previous position. The
             // CellReservationOwner hint can outlive its expired cells.
-            const Mathematics::Vector3 position = wt.GetPosition() - Mathematics::WorldPosition{};
-            if (!requesting && HasCurrentBody(*grid, agent, position.x, position.z, m_AccumulatedTime))
+            if (!requesting && HasCurrentBody(*grid, agent, wt.GetPosition(), m_AccumulatedTime))
                 return;
-            StampNavigationAgentOccupancy(agent, state, position.x, position.z, m_AccumulatedTime);
+            StampNavigationAgentOccupancy(agent, state, wt.GetPosition(), m_AccumulatedTime);
         });
 }
 

@@ -19,13 +19,13 @@ The agent moves its entity's Transform. A physics body on the entity must be kin
 
 ## Order it from C++ and C#
 
-`SetDestination` orders the agent to a world point, in place of any order it has. The order is always kept: when something holds the agent back, such as a surface that is not baked yet, the order waits and goes on once that clears. `SetDestination` returns false only when the entity has no Navigation Agent. `GetStatus` follows the order, and `ClearDestination` stops the agent where it stands.
+`SetDestination` orders the agent to a world point, an exact `WorldPosition`, in place of any order it has. The order is always kept: when something holds the agent back, such as a surface that is not baked yet, the order waits and goes on once that clears. `SetDestination` returns false only when the entity has no Navigation Agent. `GetStatus` follows the order, and `ClearDestination` stops the agent where it stands.
 
 :::::tabs
 ::::tab[C++]
 
 ```cpp title="PathfindingECS/NavigationScriptApi.h"
-bool SetDestination(ECS::World& world, ECS::EntityHandle agent, Mathematics::Vector3 worldPoint);
+bool SetDestination(ECS::World& world, ECS::EntityHandle agent, Mathematics::WorldPosition worldPoint);
 void ClearDestination(ECS::World& world, ECS::EntityHandle agent);
 AgentStatus GetStatus(ECS::World& world, ECS::EntityHandle agent);
 ```
@@ -34,9 +34,9 @@ AgentStatus GetStatus(ECS::World& world, ECS::EntityHandle agent);
 ::::tab[C#]
 
 ```csharp title="GameEngine.Scripting.Bindings"
-public bool SetDestination(Vector3 worldPoint); // unit.Navigation.SetDestination(target)
-public void ClearDestination();                 // unit.Navigation.ClearDestination()
-public AgentStatus GetStatus();                 // unit.Navigation.GetStatus()
+public bool SetDestination(WorldPosition worldPoint); // unit.Navigation.SetDestination(target)
+public void ClearDestination();                       // unit.Navigation.ClearDestination()
+public AgentStatus GetStatus();                       // unit.Navigation.GetStatus()
 ```
 
 ::::
@@ -52,7 +52,7 @@ The path is solved on a later frame than the order, so read the status in the pe
 
 using namespace GameEngine::Navigation;
 
-void OnClick(ECS::World& world, ECS::EntityHandle unit, Mathematics::Vector3 target)
+void OnClick(ECS::World& world, ECS::EntityHandle unit, Mathematics::WorldPosition target)
 {
     SetDestination(world, unit, target);
 }
@@ -71,7 +71,7 @@ void Update(ECS::World& world, ECS::EntityHandle unit)
 ::::tab[C#]
 
 ```csharp title="Send a unit to the point a player clicked, then to the next waypoint"
-void OnClick(Vector3 target)
+void OnClick(WorldPosition target)
 {
     unit.Navigation.SetDestination(target);
 }

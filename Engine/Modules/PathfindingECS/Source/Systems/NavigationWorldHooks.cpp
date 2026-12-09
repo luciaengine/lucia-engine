@@ -30,7 +30,7 @@ void ClearNavigationAgentReservations(Components::NavigationAgentState& state)
 
 void StampNavigationAgentOccupancy(const Components::NavigationAgent& agent,
                                    Components::NavigationAgentState& state,
-                                   float32 posX, float32 posZ, float32 currentTime)
+                                   const Mathematics::WorldPosition& position, float32 currentTime)
 {
     if (agent.AgentId == 0)
         return;
@@ -47,8 +47,7 @@ void StampNavigationAgentOccupancy(const Components::NavigationAgent& agent,
 
     uint32 hereX = 0;
     uint32 hereZ = 0;
-    if (!gridMap->LocalToCell(gridMap->GetSettings().ToLocal(Mathematics::WorldPosition{posX, 0.0f, posZ}), hereX,
-                              hereZ))
+    if (!gridMap->LocalToCell(gridMap->GetSettings().ToLocal(position), hereX, hereZ))
         return;
 
     constexpr float32 kReservationLookaheadSeconds = 1.5f;

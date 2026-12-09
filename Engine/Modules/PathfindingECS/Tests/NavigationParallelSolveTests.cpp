@@ -39,8 +39,8 @@ constexpr uint32 kPoolWorkers = 16;
 // it holds. NavigationAgentState has padding, so it is compared field by field.
 struct AgentRecord
 {
-    std::tuple<float32, float32, float32, bool, bool, bool, uint32, uint32, uint32, uint32, float32, float32, float32,
-               float32, float32, float32, float32, float32, float32, Pathfinding::PathStatus, Navigation::StatusReason,
+    std::tuple<float64, float64, float64, bool, bool, bool, uint32, uint32, uint32, uint32, float64, float64, float64,
+               float64, float64, float64, float32, float32, float32, Pathfinding::PathStatus, Navigation::StatusReason,
                uint32, Navigation::StatusReason, bool, int32, float32, uint32>
         State;
     std::vector<Mathematics::WorldPosition> Points;
@@ -62,10 +62,10 @@ struct AgentRecord
 AgentRecord Record(const Components::NavigationAgentState& s, const Pathfinding::PathBuffer& buffer)
 {
     AgentRecord record;
-    record.State = {s.DestinationX, s.DestinationY, s.DestinationZ, s.HasDestination, s.PathDirty,
+    record.State = {s.Destination.X, s.Destination.Y, s.Destination.Z, s.HasDestination, s.PathDirty,
                     s.ReplanRequested, s.CellReservationOwner, s.PathIndex, s.PathGeneration,
-                    s.CurrentPathPointIndex, s.CurrentWaypointX, s.CurrentWaypointY, s.CurrentWaypointZ,
-                    s.NextWaypointX, s.NextWaypointY, s.NextWaypointZ, s.VelocityX, s.VelocityY, s.VelocityZ,
+                    s.CurrentPathPointIndex, s.CurrentWaypoint.X, s.CurrentWaypoint.Y, s.CurrentWaypoint.Z,
+                    s.NextWaypoint.X, s.NextWaypoint.Y, s.NextWaypoint.Z, s.Velocity.x, s.Velocity.y, s.Velocity.z,
                     s.Status, s.Reason, s.PendingTiles, s.LoggedReason, s.DestinationUnchecked, s.CrowdAgentHandle,
                     s.ReplanTimer, s.PathRequestSequence};
     const Pathfinding::PathHandle path{s.PathIndex, s.PathGeneration};
@@ -127,8 +127,7 @@ protected:
         entity.Set(agent);
 
         Components::NavigationAgentState state{};
-        state.DestinationX = destX;
-        state.DestinationZ = destZ;
+        state.Destination = Mathematics::WorldPosition{destX, 0.0f, destZ};
         state.HasDestination = true;
         state.PathDirty = true;
         entity.Set(state);

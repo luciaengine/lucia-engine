@@ -23,7 +23,7 @@ namespace GameEngine.ManagedBindingTests
         private static extern int GE_TestScene_NavigationBakeRequested(uint entity);
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
-        private static extern int GE_TestScene_TakeNavigationDirtyBoxes(uint entity, float[] box);
+        private static extern int GE_TestScene_TakeNavigationDirtyBoxes(uint entity, double[] box);
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
         private static extern int GE_TestScene_AddBakedNavigationGrid(out uint surface);
@@ -65,19 +65,22 @@ namespace GameEngine.ManagedBindingTests
             Assert.That(AddSurface(kNoSurface).Navigation.RequestBake(), Is.False);
         }
 
-        /// <summary>MarkDirty queues its box for a mesh surface, in any corner order; a grid surface and an entity
-        /// with no surface answer false.</summary>
+        /// <summary>MarkDirty queues its box for a mesh surface, in any corner order and with corners no 32-bit
+        /// value holds 300 km out; a grid surface and an entity with no surface answer false.</summary>
         [Test]
         public void MarkDirtyQueuesTheBoxForAMeshSurface()
         {
             Entity surface = AddSurface(kMesh);
-            Assert.That(surface.Navigation.MarkDirty(new Vector3(10f, 5f, -2f), new Vector3(-4f, 0f, 8f)), Is.True);
-            var box = new float[4];
+            var first = new WorldPosition { X = 300000.01, Y = 5.0, Z = -2.0 };
+            var second = new WorldPosition { X = -4.0, Y = 0.0, Z = 299999.99 };
+            Assert.That(surface.Navigation.MarkDirty(first, second), Is.True);
+            var box = new double[4];
             Assert.That(GE_TestScene_TakeNavigationDirtyBoxes(surface.Id, box), Is.EqualTo(1));
-            Assert.That(box, Is.EqualTo(new[] { -4f, -2f, 10f, 8f }));
+            Assert.That(box, Is.EqualTo(new[] { -4.0, -2.0, 300000.01, 299999.99 }));
 
-            Assert.That(AddSurface(kGrid).Navigation.MarkDirty(Vector3.Zero, Vector3.One), Is.False);
-            Assert.That(AddSurface(kNoSurface).Navigation.MarkDirty(Vector3.Zero, Vector3.One), Is.False);
+            WorldPosition one = WorldPosition.FromVector3(Vector3.One);
+            Assert.That(AddSurface(kGrid).Navigation.MarkDirty(new WorldPosition(), one), Is.False);
+            Assert.That(AddSurface(kNoSurface).Navigation.MarkDirty(new WorldPosition(), one), Is.False);
         }
 
         /// <summary>SetDestination orders an agent on a baked surface; GetStatus reports Waiting until the solve,
@@ -89,7 +92,7 @@ namespace GameEngine.ManagedBindingTests
             Assert.That(GE_TestScene_AddNavigationAgent(surface, 1.5f, 1.5f, out uint id), Is.EqualTo(0));
             var unit = new Entity(id);
 
-            Assert.That(unit.Navigation.SetDestination(new Vector3(14.5f, 0f, 14.5f)), Is.True);
+            Assert.That(unit.Navigation.SetDestination(new WorldPosition { X = 14.5, Y = 0.0, Z = 14.5 }), Is.True);
             Assert.That(unit.Navigation.GetStatus().State, Is.EqualTo(AgentState.Waiting));
             Assert.That(GE_TestScene_StepNavigation(1), Is.EqualTo(0));
             AgentStatus status = unit.Navigation.GetStatus();
@@ -101,7 +104,7 @@ namespace GameEngine.ManagedBindingTests
             Assert.That(GE_TestScene_AddNavigationSurface(kNoSurface, out uint nothing), Is.EqualTo(0));
             Assert.That(GE_TestScene_AddNavigationAgent(nothing, 1.5f, 1.5f, out uint strayId), Is.EqualTo(0));
             var stray = new Entity(strayId);
-            Assert.That(stray.Navigation.SetDestination(new Vector3(14.5f, 0f, 14.5f)), Is.True);
+            Assert.That(stray.Navigation.SetDestination(new WorldPosition { X = 14.5, Y = 0.0, Z = 14.5 }), Is.True);
             Assert.That(GE_TestScene_StepNavigation(1), Is.EqualTo(0));
             AgentStatus strayStatus = stray.Navigation.GetStatus();
             Assert.That(strayStatus.State, Is.EqualTo(AgentState.Waiting));
