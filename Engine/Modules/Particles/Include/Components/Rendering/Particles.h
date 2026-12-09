@@ -3,6 +3,7 @@
 #include "Components/AssetRef.h"
 #include "ECS/Entity.h"
 #include "Mathematics/Vector3.h"
+#include "Mathematics/WorldPosition.h"
 #include "Types/StringId.h"
 #include "Types/Types.h"
 
@@ -109,7 +110,8 @@ struct ParticleCollisionEvent
     ECS::EntityHandle Emitter{};
     uint32 ParticleId = 0u;
     bool KilledParticle = false;
-    Mathematics::Vector3 Position = {0.0f, 0.0f, 0.0f};
+    /// The exact world position of the contact.
+    Mathematics::WorldPosition Position{};
     Mathematics::Vector3 Normal = {0.0f, 1.0f, 0.0f};
     Mathematics::Vector3 Velocity = {0.0f, 0.0f, 0.0f};
     float32 Speed = 0.0f;

@@ -66,7 +66,7 @@ TEST(ParticleCompatibility, CollisionEventBufferIsOptInAndBounded)
     Components::ParticleCollisionEvent event{};
     event.Emitter = ECS::EntityHandle(42u);
     event.ParticleId = 7u;
-    event.Position[1] = -4.0f;
+    event.Position.Y = -4.0;
     event.Normal[1] = 1.0f;
     event.Velocity[1] = -3.0f;
     event.Speed = 3.0f;
@@ -75,7 +75,7 @@ TEST(ParticleCompatibility, CollisionEventBufferIsOptInAndBounded)
     ASSERT_EQ(buffer.Count, 1u);
     EXPECT_EQ(buffer.Events[0].Emitter.id, 42u);
     EXPECT_EQ(buffer.Events[0].ParticleId, 7u);
-    EXPECT_FLOAT_EQ(buffer.Events[0].Position[1], -4.0f);
+    EXPECT_DOUBLE_EQ(buffer.Events[0].Position.Y, -4.0);
 
     buffer.Clear();
     EXPECT_EQ(buffer.Count, 0u);
