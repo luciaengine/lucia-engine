@@ -20,7 +20,6 @@ UndoRedoService::SnapshotTarget IntegerTarget(int& value)
 {
     UndoRedoService::SnapshotTarget target;
     target.debugLabel = "Value";
-    target.Identity = {reinterpret_cast<std::uintptr_t>(&value)};
     target.Capture = [&value](auto& bytes)
     {
         bytes.resize(sizeof(value));
@@ -70,7 +69,7 @@ TEST(UndoHistory, StartingAnotherActionCommitsBeforeItsCapture)
     EXPECT_EQ(value, 0);
 }
 
-TEST(UndoHistory, RepeatedScrubsShareTheOriginalBaseline)
+TEST(UndoHistory, EachReleasedGestureOnOneTargetIsItsOwnRevision)
 {
     UndoRedoService history;
     int value = 0;
@@ -80,31 +79,34 @@ TEST(UndoHistory, RepeatedScrubsShareTheOriginalBaseline)
         for (int sample = 0; sample < 100; ++sample)
             edit.Preview([&value, gesture, sample] { value = gesture * 100 + sample; });
         edit.Commit();
-        EXPECT_TRUE(history.GetHistoryNodes().empty());
     }
+    EXPECT_EQ(history.GetUndoCount(), 4u);
+    history.Undo();
+    EXPECT_EQ(value, 399);
+    history.Undo();
+    EXPECT_EQ(value, 299);
+    history.Undo();
+    EXPECT_EQ(value, 199);
     history.Undo();
     EXPECT_EQ(value, 0);
-    EXPECT_EQ(history.GetHistoryNodes().size(), 1u);
     history.Redo();
-    EXPECT_EQ(value, 499);
+    EXPECT_EQ(value, 199);
 }
 
-TEST(UndoHistory, ReturningToTheOriginalValueCreatesNoRevision)
+TEST(UndoHistory, AGestureThatEndsAtItsStartValueCreatesNoRevision)
 {
     UndoRedoService history;
     int value = 5;
-    auto first = history.BeginInteractiveEdit("Scale", IntegerTarget(value));
-    first.Preview([&value] { value = 10; });
-    first.Commit();
-    auto second = history.BeginInteractiveEdit("Scale", IntegerTarget(value));
-    second.Preview([&value] { value = 5; });
-    second.Commit();
+    auto edit = history.BeginInteractiveEdit("Scale", IntegerTarget(value));
+    edit.Preview([&value] { value = 10; });
+    edit.Preview([&value] { value = 5; });
+    edit.Commit();
     EXPECT_FALSE(history.CanUndo());
     ASSERT_TRUE(history.CommitPendingEdit());
     EXPECT_TRUE(history.GetHistoryNodes().empty());
 }
 
-TEST(UndoHistory, CancelRestoresTheWholeLogicalAction)
+TEST(UndoHistory, CancelRestoresOnlyItsOwnGesture)
 {
     UndoRedoService history;
     int value = 5;
@@ -114,8 +116,10 @@ TEST(UndoHistory, CancelRestoresTheWholeLogicalAction)
     auto second = history.BeginInteractiveEdit("Scale", IntegerTarget(value));
     second.Preview([&value] { value = 15; });
     second.Cancel();
+    EXPECT_EQ(value, 10);
+    EXPECT_EQ(history.GetHistoryNodes().size(), 1u);
+    history.Undo();
     EXPECT_EQ(value, 5);
-    EXPECT_FALSE(history.CanUndo());
 }
 
 TEST(UndoHistory, StartingAnotherActionInvalidatesThePreviousHandle)

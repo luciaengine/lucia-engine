@@ -20,7 +20,6 @@ inline UndoRedoService::SnapshotTarget MakeComponentSnapshotTarget(
     auto targets = std::make_shared<HistoryComponentTargets>(std::move(resolveWorld), std::move(entities), typeId, notifications);
     UndoRedoService::SnapshotTarget target;
     target.debugLabel = std::move(debugLabel);
-    target.Identity = targets->GetIdentity();
     target.Validate = [targets] { return targets->IsValid(); };
     target.Capture = [targets](auto& output) { return targets->Capture(output); };
     target.Apply = [targets](const auto& input) { return targets->Restore(input); };

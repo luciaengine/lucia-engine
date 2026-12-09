@@ -1,5 +1,4 @@
 #include "Panels/GraphPanel.h"
-#include "Types/Fnv1a.h"
 #include "Platform/SystemMetrics.h"
 #include "AssetCore/SharedFileRead.h"
 #include "Assets/AssetManager.h"
@@ -4165,7 +4164,6 @@ void GraphPanel::SetupUI()
             return;
         Editor::UndoRedoService::SnapshotTarget target;
         target.debugLabel = "Graph";
-        target.Identity = {reinterpret_cast<std::uintptr_t>(this), Hashing::Fnv1a64(m_CurrentPath.generic_string())};
         target.Capture = [panel = UIElement::MakeWeakRef(this), path = m_CurrentPath](Editor::UndoRedoService::SnapshotTarget::Snapshot& out) -> bool
         {
             auto* owner = panel.Get();
@@ -4808,8 +4806,6 @@ Editor::UndoRedoService::InteractiveEdit GraphPanel::BeginGraphParameterEdit(con
 
     Editor::UndoRedoService::SnapshotTarget target;
     target.debugLabel = "Graph";
-    target.Identity = {reinterpret_cast<std::uintptr_t>(this), Hashing::Fnv1a64(m_CurrentPath.generic_string()),
-        Hashing::Fnv1a64(m_GraphParameterEditNodeId + ":" + m_GraphParameterEditKey + ":" + m_GraphTransitionEditLinkId)};
     target.Capture = [panel = UIElement::MakeWeakRef(this), path = m_CurrentPath](Editor::UndoRedoService::SnapshotTarget::Snapshot& out) -> bool
     {
         auto* owner = panel.Get();
@@ -4832,8 +4828,6 @@ Editor::UndoRedoService::InteractiveEdit GraphPanel::BeginGraphVariableEdit(cons
 
     Editor::UndoRedoService::SnapshotTarget target;
     target.debugLabel = "Graph";
-    target.Identity = {reinterpret_cast<std::uintptr_t>(this), Hashing::Fnv1a64(m_CurrentPath.generic_string()),
-        Hashing::Fnv1a64(m_GraphVariableEditName)};
     target.Capture = [panel = UIElement::MakeWeakRef(this), path = m_CurrentPath](Editor::UndoRedoService::SnapshotTarget::Snapshot& out) -> bool
     {
         auto* owner = panel.Get();
