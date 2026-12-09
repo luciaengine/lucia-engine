@@ -119,7 +119,8 @@ void DefineBuiltInControls()
                                    { return std::make_unique<UIElement>(); })
         .Attr("tabindex", &UIElement::SetTabIndex)
         .Attr("focusable", &UIElement::SetFocusable)
-        .Attr("enabled", &UIElement::SetEnabled);
+        .Attr("enabled", &UIElement::SetEnabled)
+        .Attr("tooltip", &UIElement::SetTooltip);
 
     Register<Label>("label")
         .Text(&Label::SetAuthoredText)

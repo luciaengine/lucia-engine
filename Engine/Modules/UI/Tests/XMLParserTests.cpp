@@ -245,6 +245,22 @@ TEST(XMLParserTests, DataAndDirAttributesAreNotReportedUnknown)
     EXPECT_EQ(*role, "assets");
 }
 
+// The tooltip attribute sets the hover text of any element, and the loader does not report it.
+TEST(XMLParserTests, TooltipAttributeSetsTheTooltipAndIsNotReportedUnknown)
+{
+    UIRegistration::RegisterBuiltInControls();
+    const std::string xml = "<UIElement id=\"root\">\n"
+                            "  <Button id=\"undo\" text=\"Undo\" tooltip=\"Undo the last step\"/>\n"
+                            "</UIElement>\n";
+    EXPECT_TRUE(LogMessagesWhileParsing(xml, "TooltipAttributeProbe.uxml", 1).empty());
+
+    std::unique_ptr<UIElement> root;
+    ASSERT_TRUE(XMLParser::ParseLayoutFromString(xml, root, "TooltipAttributeProbe.uxml"));
+    UIElement* undo = root->FindById("undo"_sid);
+    ASSERT_NE(undo, nullptr);
+    EXPECT_EQ(undo->GetTooltip(), "Undo the last step");
+}
+
 // The report comes when a template is instantiated, so each template node keeps its file and the
 // line of its start tag.
 TEST(XMLParserTests, TemplateNodeKeepsItsFileAndLine)
