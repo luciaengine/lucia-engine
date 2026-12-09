@@ -320,7 +320,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     SurfaceOutput o = DefaultSurfaceOutput();
     o.iblGroundDarkening = 0.0;
     vec3 V = normalize(sIn.viewDirWS);
-    float viewDist = max(length(sIn.positionWS - ge_cameraPosWS.xyz), 1.0);
+    float viewDist = max(length(sIn.positionRelWS - ge_cameraPosRel.xyz), 1.0);
     float pixelAngle = 2.0 / max(ge_screenSize.y, 1.0);
     float grazing = 1.0 / max(abs(V.y), 0.08);
     float surfaceFootprint = viewDist * pixelAngle * grazing;

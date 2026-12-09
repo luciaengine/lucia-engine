@@ -96,8 +96,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.opacity = max(fallingOpacity, splashOpacity);
     // Use the existing thin transmission path: one scene-color tap, no ray march.
     // A shallow cylindrical lens keeps displacement within a few pixels.
-    float facingZ = (mat3(ge_view) * sIn.viewDirWS).z >= 0.0 ? 1.0 : -1.0;
-    o.normalWS = normalize(mat3(ge_invView) * vec3(lens.x * Props.refractionStrength,
+    float facingZ = (mat3(ge_viewRel) * sIn.viewDirWS).z >= 0.0 ? 1.0 : -1.0;
+    o.normalWS = normalize(mat3(ge_invViewRel) * vec3(lens.x * Props.refractionStrength,
                                                  lens.y * Props.refractionStrength, facingZ));
     o.baseColor = vec3(0.015);
     o.specularIor = 1.333;

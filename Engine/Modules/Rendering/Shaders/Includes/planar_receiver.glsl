@@ -1,6 +1,7 @@
 #ifndef GE_PLANAR_RECEIVER_GLSL
 #define GE_PLANAR_RECEIVER_GLSL
 #include "view_params.glsl"
+#include "view_origin.glsl"
 #include "octahedral_normal.glsl"
 #include "screen_position.glsl"
 
@@ -27,8 +28,11 @@ bool GE_PlanarReceiver(ivec2 p, ivec2 size, out vec2 captureUv, out float materi
     if (!GE_ViewportUVInside(uv)) return false;
     vec4 viewPosition = ge_invProj * vec4(GE_ViewportUVToYUpNdc(uv), depth, 1.0);
     if (abs(viewPosition.w) < 1e-6) return false;
-    vec3 worldPosition = (ge_invView * vec4(viewPosition.xyz / viewPosition.w, 1)).xyz;
-    vec3 normal = normalize(mat3(ge_invView) * GE_OctDecode(nr.rg));
+    // The plane, worldToLocal and reflectionViewProj are world space: the receiver adds the origin to
+    // its relative position. The direction to the eye stays in the relative frame.
+    vec3 relativePosition = (ge_invViewRel * vec4(viewPosition.xyz / viewPosition.w, 1)).xyz;
+    vec3 worldPosition = GE_ViewAbsolutePoint(relativePosition);
+    vec3 normal = normalize(mat3(ge_invViewRel) * GE_OctDecode(nr.rg));
     if (abs(dot(plane, vec4(worldPosition, 1))) > settings.z || dot(normal, plane.xyz) < 0.9) return false;
     vec3 local = (worldToLocal * vec4(worldPosition, 1)).xyz;
     float edge = min(0.5 - abs(local.x), 0.5 - abs(local.z));
@@ -38,7 +42,7 @@ bool GE_PlanarReceiver(ivec2 p, ivec2 size, out vec2 captureUv, out float materi
     // A tangential position offset barely moves V at grazing angles and makes
     // splash normals look painted on. The ray delta also carries the vertical
     // bend, so an impact visibly warps the reflected image around its ring.
-    vec3 toCamera = normalize((ge_invView * vec4(0, 0, 0, 1)).xyz - worldPosition);
+    vec3 toCamera = normalize(ge_cameraPosRel.xyz - relativePosition);
     vec3 rayDelta = reflect(-toCamera, normal) - reflect(-toCamera, plane.xyz);
     float distortionDistance = min(length(viewPosition.xyz / viewPosition.w) * 0.20, 3.0);
     vec4 clip = reflectionViewProj * vec4(worldPosition + rayDelta * distortionDistance, 1);

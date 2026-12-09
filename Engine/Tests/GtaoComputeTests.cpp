@@ -125,10 +125,9 @@ class GtaoComputeTest : public ::testing::Test
         const glm::mat4 identity(1.0f);
         std::memcpy(Params.ge_proj, &proj[0][0], 64);
         std::memcpy(Params.ge_invProj, &inverse[0][0], 64);
-        std::memcpy(Params.ge_viewProj, &proj[0][0], 64);
-        std::memcpy(Params.ge_prevViewProj, &proj[0][0], 64);
-        std::memcpy(Params.ge_view, &identity[0][0], 64);
-        std::memcpy(Params.ge_invView, &identity[0][0], 64);
+        std::memcpy(Params.ge_prevViewProjRel, &proj[0][0], 64);
+        std::memcpy(Params.ge_viewRel, &identity[0][0], 64);
+        std::memcpy(Params.ge_invViewRel, &identity[0][0], 64);
         const auto depthTerms = GameEngine::Engine::Renderer::ProjectionDepthTerms::Of(proj);
         Params.ge_depthTerms[0] = depthTerms.M22;
         Params.ge_depthTerms[1] = depthTerms.M32;
@@ -880,7 +879,7 @@ TEST_F(GtaoComputeTest, TemporalBlendsMatchingSurfaceAndRejectsDepthNormalAndOff
     for (size_t i = 0; i < 64; ++i)
         guide[i * 2 + 1] = kPackedTowardCamera;
     Upload(surface, guide);
-    Params.ge_prevViewProj[12] = 20.0f;
+    Params.ge_prevViewProjRel[12] = 20.0f;
     EXPECT_NEAR(dispatch(1)[pixel], 0.45f, 0.001f);
 }
 
@@ -1293,9 +1292,10 @@ TEST_F(GtaoComputeTest, ProductionNodeExecutesBothResolutionPathsAndKeepsViewHis
     {
         const auto cameraId = services.Views().AllocateCamera("GtaoTestCamera");
         CameraData camera{};
-        camera.view = GameEngine::Mathematics::Matrix4x4::FromColumnMajor(Params.ge_view);
+        // The fixture's view is the identity at sector (0,0,0), so the view-projection is the projection.
+        camera.view = GameEngine::Mathematics::Matrix4x4::FromColumnMajor(Params.ge_viewRel);
         camera.proj = GameEngine::Mathematics::Matrix4x4::FromColumnMajor(Params.ge_proj);
-        camera.viewProj = GameEngine::Mathematics::Matrix4x4::FromColumnMajor(Params.ge_viewProj);
+        camera.viewProj = camera.proj * camera.view;
         services.Views().SetCameraData(cameraId, ::GameEngine::Tests::TestCameraWithEye(camera), {Near, Far});
         const auto viewA = services.Views().AllocateView("GtaoTestA", cameraId);
         const auto viewB = services.Views().AllocateView("GtaoTestB", cameraId);

@@ -2,7 +2,8 @@
 #include "Includes/rain_streak_params.glsl"
 layout(location = 0) noperspective in vec2 vCoord;
 layout(location = 1) flat in vec4 vShape;
-layout(location = 2) flat in vec3 vPositionWS;
+// Relative to the render origin, the frame of ge_cameraPosRel and of the LightBuffer's posRange.
+layout(location = 2) flat in vec3 vPositionRel;
 layout(location = 0) out vec4 oColor;
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
 layout(set = 0, binding = 1) uniform sampler2D uDepth;
@@ -50,7 +51,7 @@ void main()
         alpha *= smoothstep(0.0, 0.12, sceneDistance - vShape.w);
     if (alpha < 0.002)
         discard;
-    vec3 toEye = normalize(ViewParams.ge_cameraPosWS.xyz - vPositionWS);
+    vec3 toEye = normalize(ViewParams.ge_cameraPosRel.xyz - vPositionRel);
     vec3 radiance = max(RainLights.ambient.rgb * RainLights.ambient.w, vec3(0.0)) * 0.25;
     // A droplet gathers light over a broad solid angle. The convolved sky cube
     // supplies that fill in scene HDR units, before the camera's exposure.
@@ -70,7 +71,7 @@ void main()
         RainLocalLight light = localLights[i];
         if (light.meta.w == 0u || (light.meta.x != 1u && light.meta.x != 2u))
             continue;
-        vec3 fromLight = vPositionWS - light.posRange.xyz;
+        vec3 fromLight = vPositionRel - light.posRange.xyz;
         float distanceSquared = dot(fromLight, fromLight);
         float rangeSquared = max(light.posRange.w * light.posRange.w, 0.001);
         float attenuation = pow(max(1.0 - distanceSquared / rangeSquared, 0.0), 2.0) /
