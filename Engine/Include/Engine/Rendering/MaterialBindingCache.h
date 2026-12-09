@@ -63,12 +63,9 @@ class MaterialBindingCache
 
     using SamplerResolver = FunctionRef<Rendering::SamplerHandle(Rendering::SamplerPreset)>;
 
-    // Descriptor set for `material`, built on first use. Each slot samples
-    // through the preset that Material::GetPackedSamplerIndices gives it, and
-    // a change to that packed value rebuilds the entry, so preset and per-slot
-    // override edits need no separate invalidation. `resolveSampler` runs only
-    // on a build, with m_Mutex held; an invalid result falls back to the
-    // default sampler.
+    // Descriptor set for `material`, built on first use and rebuilt when Material::GetPackedSamplerIndices
+    // changes. `resolveSampler` runs only on a build, with m_Mutex held; an invalid result samples
+    // through the default sampler.
     Rendering::DescriptorSetHandle GetOrBuild(const Material& material, SamplerResolver resolveSampler);
 
     // All-defaults set, for draws that bind the material texture set without a
