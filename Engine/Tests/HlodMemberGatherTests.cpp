@@ -260,6 +260,6 @@ TEST(HlodMemberGather, ExcludesInstanceColorCarriers) {
     GatheredMembers gathered = GatherHlodMembers(world, bank.Resolver());
 
     ASSERT_EQ(gathered.Members.size(), 1u);
-    EXPECT_EQ(gathered.Entities[0].id, plain.GetHandle().id);
+    EXPECT_EQ(gathered.Entities[0], plain.GetHandle());
     EXPECT_EQ(gathered.SkippedInstanceColor, 1u);
 }
