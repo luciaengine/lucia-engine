@@ -249,3 +249,141 @@ test('shadow flags follow the object', async () => {
     assert.equal(entity.get(MeshRenderer).shadowCasting, 'On');
     assert.equal(entity.get(MeshRenderer).receiveShadows, true);
 });
+
+function dataTexture(width, height, rgba, options = {}) {
+    const texture = new THREE.DataTexture(new Uint8Array(rgba), width, height);
+    Object.assign(texture, options);
+    texture.needsUpdate = true;
+    return texture;
+}
+
+function texturedScene(material) {
+    const scene = new THREE.Scene();
+    scene.add(new THREE.Mesh(new THREE.PlaneGeometry(), material));
+    return { scene, camera: new THREE.PerspectiveCamera() };
+}
+
+test('a map uploads once, binds the base color slot, updates in place and goes with dispose', async () => {
+    const { abi, renderer } = await startRenderer();
+    const map = dataTexture(2, 1, [255, 0, 0, 255, 0, 255, 0, 255], { colorSpace: THREE.SRGBColorSpace });
+    const { scene, camera } = texturedScene(new THREE.MeshStandardMaterial({ map }));
+    renderer.render(scene, camera);
+    renderer.render(scene, camera);
+    assert.equal(abi.textures.size, 1, 'one engine texture across two renders');
+    const [[handle, texture]] = abi.textures;
+    assert.deepEqual(texture.rgba, [255, 0, 0, 255, 0, 255, 0, 255]);
+    assert.equal(texture.srgb, 1, 'an sRGB map is sRGB');
+    assert.equal(texture.usage, 0);
+    const [material] = abi.materials.keys();
+    assert.equal(abi.slots.get(material)[0].texture, handle, 'the base color slot binds the map');
+    assert.equal(abi.calls.filter((c) => c.startsWith('ge_material_set_texture')).length, 1, 'an unchanged slot is not sent again');
+
+    map.image.data.set([0, 0, 255, 255, 0, 0, 255, 255]);
+    map.needsUpdate = true;
+    renderer.render(scene, camera);
+    assert.equal(texture.uploads, 2, 'new pixels of the same size update the texture in place');
+    assert.deepEqual(texture.rgba.slice(0, 4), [0, 0, 255, 255]);
+
+    map.image = { data: new Uint8Array(16).fill(9), width: 2, height: 2 };
+    map.needsUpdate = true;
+    renderer.render(scene, camera);
+    assert.ok(!abi.textures.has(handle), 'a new size makes a new texture');
+    const [resized] = abi.textures.keys();
+    assert.equal(abi.slots.get(material)[0].texture, resized, 'the slot binds the new texture');
+
+    map.dispose();
+    assert.equal(abi.textures.size, 0, 'a disposed texture releases its engine texture');
+    assert.equal(abi.slots.get(material)[0], undefined, 'and its slot returns to the default');
+    renderer.render(scene, camera);
+    assert.equal(abi.textures.size, 1, 'as in three.js, a disposed texture still in use uploads again');
+    scene.children[0].material.map = null;
+    renderer.render(scene, camera);
+    assert.equal(abi.slots.get(material)[0], undefined, 'a removed map clears its slot');
+});
+
+test('pixels expand to RGBA8 and flip their rows where three.js flips them', async () => {
+    const { abi, renderer } = await startRenderer();
+    const map = dataTexture(1, 2, [10, 20, 30, 40, 50, 60], { format: THREE.RGBFormat, flipY: true });
+    const { scene, camera } = texturedScene(new THREE.MeshBasicMaterial({ map }));
+    renderer.render(scene, camera);
+    const [texture] = abi.textures.values();
+    assert.deepEqual(texture.rgba, [40, 50, 60, 255, 10, 20, 30, 255], 'RGB gains opaque alpha; flipY reverses the rows');
+    assert.equal(texture.srgb, 0, 'a map without a color space is linear');
+});
+
+test('a texture samples with its UV matrix, wrap and filter', async () => {
+    const { abi, renderer } = await startRenderer();
+    const map = dataTexture(1, 1, [255, 255, 255, 255], {
+        wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping, magFilter: THREE.NearestFilter,
+    });
+    map.repeat.set(2, 3);
+    map.offset.set(0.25, 0.5);
+    map.rotation = 0.5;
+    const { scene, camera } = texturedScene(new THREE.MeshStandardMaterial({ map }));
+    renderer.render(scene, camera);
+    const [slots] = abi.slots.values();
+    const e = map.matrix.elements;
+    nearAll(slots[0].transform, [e[0], e[3], e[6], 0, e[1], e[4], e[7], 0], 'the two rows of Texture.matrix');
+    assert.equal(slots[0].wrap, 2, 'mirrored repeat');
+    assert.equal(slots[0].filter, 0, 'nearest');
+
+    map.magFilter = THREE.LinearFilter;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.generateMipmaps = true;
+    map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
+    renderer.render(scene, camera);
+    assert.equal(slots[0].wrap, 1, 'clamp');
+    assert.equal(slots[0].filter, 2, 'linear between mips');
+});
+
+test('separate roughness and metalness maps pack into the engine layout; one shared map binds as it is', async () => {
+    const { abi, renderer } = await startRenderer();
+    const roughnessMap = dataTexture(1, 1, [0, 100, 0, 255]);
+    const metalnessMap = dataTexture(1, 1, [0, 0, 200, 255]);
+    const material = new THREE.MeshStandardMaterial({ roughnessMap, metalnessMap });
+    const { scene, camera } = texturedScene(material);
+    renderer.render(scene, camera);
+    const [packed] = abi.textures.values();
+    assert.deepEqual(packed.rgba, [255, 100, 200, 255], 'roughness in G, metalness in B');
+
+    material.metalnessMap = roughnessMap;
+    renderer.render(scene, camera);
+    const [slots] = abi.slots.values();
+    assert.deepEqual(abi.textures.get(slots[2].texture).rgba, [0, 100, 0, 255], 'a shared map binds directly');
+
+    material.metalnessMap = null;
+    renderer.render(scene, camera);
+    assert.deepEqual(abi.textures.get(slots[2].texture).rgba, [255, 100, 255, 255], 'a missing map leaves its channel at 1');
+});
+
+test('an alpha map becomes the base color alpha; normal maps are linear normals; an unlit material has only a base color', async () => {
+    const { abi, renderer } = await startRenderer();
+    const map = dataTexture(1, 1, [10, 20, 30, 255]);
+    const alphaMap = dataTexture(1, 1, [0, 77, 0, 255]);
+    const normalMap = dataTexture(1, 1, [128, 128, 255, 255]);
+    const standard = new THREE.MeshStandardMaterial({ map, alphaMap, normalMap, transparent: true });
+    const scene = new THREE.Scene();
+    scene.add(new THREE.Mesh(new THREE.PlaneGeometry(), standard));
+    scene.add(new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial({ map, aoMap: normalMap })));
+    renderer.render(scene, new THREE.PerspectiveCamera());
+
+    const textureOf = (material, slot) => abi.textures.get(abi.slots.get(material)[slot]?.texture);
+    const [standardHandle, unlitHandle] = [...abi.materials.keys()];
+    assert.deepEqual(textureOf(standardHandle, 0).rgba, [10, 20, 30, 77], 'alphaMap G is the alpha');
+    assert.equal(textureOf(standardHandle, 1).usage, 1, 'the normal map uploads as a normal map');
+    assert.equal(textureOf(standardHandle, 1).srgb, 0);
+    assert.equal(abi.slots.get(unlitHandle).filter(Boolean).length, 1, 'the unlit material binds only its base color');
+});
+
+test('a material made again for a new shader binds its textures again', async () => {
+    const { abi, renderer } = await startRenderer();
+    const map = dataTexture(1, 1, [1, 2, 3, 255]);
+    const material = new THREE.MeshStandardMaterial({ map });
+    const { scene, camera } = texturedScene(material);
+    renderer.render(scene, camera);
+    material.transparent = true;
+    renderer.render(scene, camera);
+    const [handle] = abi.materials.keys();
+    assert.equal(abi.slots.get(handle)?.[0]?.texture, [...abi.textures.keys()][0], 'the new engine material binds the map');
+    assert.equal(abi.textures.size, 1, 'the texture is not uploaded again');
+});

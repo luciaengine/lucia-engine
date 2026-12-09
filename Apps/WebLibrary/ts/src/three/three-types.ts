@@ -36,6 +36,44 @@ export interface ThreeBufferGeometry {
     removeEventListener(type: 'dispose', listener: () => void): void;
 }
 
+/** The shared image of one or more textures; `version` rises when its pixels change. */
+export interface ThreeSource {
+    readonly uuid: string;
+    data: unknown;
+    version: number;
+}
+
+export interface ThreeTexture {
+    readonly isTexture: true;
+    readonly isDataTexture?: boolean;
+    readonly isCompressedTexture?: boolean;
+    readonly isCubeTexture?: boolean;
+    readonly isVideoTexture?: boolean;
+    readonly id: number;
+    readonly source: ThreeSource;
+    /** The source's data. */
+    readonly image: unknown;
+    version: number;
+    format: number;
+    type: number;
+    colorSpace: string;
+    flipY: boolean;
+    wrapS: number;
+    wrapT: number;
+    magFilter: number;
+    minFilter: number;
+    generateMipmaps: boolean;
+    channel: number;
+    matrixAutoUpdate: boolean;
+    /** The UV transform, a column-major 3x3 matrix. */
+    readonly matrix: { elements: ArrayLike<number> };
+    updateMatrix(): void;
+    /** A VideoTexture's per-frame check for a new video frame. */
+    update?(): void;
+    addEventListener(type: 'dispose', listener: () => void): void;
+    removeEventListener(type: 'dispose', listener: () => void): void;
+}
+
 export interface ThreeMaterial {
     readonly isMaterial: true;
     readonly type: string;
@@ -53,6 +91,15 @@ export interface ThreeMaterial {
     metalness?: number;
     roughness?: number;
     shininess?: number;
+    map?: ThreeTexture | null;
+    normalMap?: ThreeTexture | null;
+    normalScale?: { x: number; y: number };
+    roughnessMap?: ThreeTexture | null;
+    metalnessMap?: ThreeTexture | null;
+    emissiveMap?: ThreeTexture | null;
+    aoMap?: ThreeTexture | null;
+    aoMapIntensity?: number;
+    alphaMap?: ThreeTexture | null;
     addEventListener(type: 'dispose', listener: () => void): void;
     removeEventListener(type: 'dispose', listener: () => void): void;
 }

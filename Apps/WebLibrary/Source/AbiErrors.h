@@ -9,6 +9,11 @@
 #include <string>
 #include <string_view>
 
+namespace GameEngine::Engine::Renderer
+{
+class RenderServices;
+}
+
 namespace GameEngine::WebLibrary
 {
 
@@ -48,6 +53,10 @@ public:
 private:
     bool m_Refused = false;
 };
+
+/// True when `renderServices` is not null; otherwise records that `call` needs the renderer
+/// ge_create brings up, and returns false.
+bool RequireRenderer(const Engine::Renderer::RenderServices* renderServices, std::string_view call);
 
 /// Keeps `text` alive until the next ABI call that returns a string, and returns it as the
 /// NUL-terminated pointer the call hands to JavaScript.

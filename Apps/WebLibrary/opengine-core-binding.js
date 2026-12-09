@@ -7,7 +7,7 @@
 // kInvalidEntity is 0xffffffff, not -1.
 const kUnsignedExports = [
     'ge_load_asset', 'ge_instantiate_model', 'ge_entity_create', 'ge_reflection_json', 'ge_last_error',
-    'ge_animation_clips', 'ge_mesh_create', 'ge_material_create',
+    'ge_animation_clips', 'ge_mesh_create', 'ge_material_create', 'ge_texture_create',
 ];
 const kSignedExports = [
     'ge_tick', 'ge_update_assets', 'ge_resize', 'ge_asset_status', 'ge_model_emissive_strength',
@@ -15,7 +15,8 @@ const kSignedExports = [
     'ge_component_add', 'ge_component_remove', 'ge_component_has',
     'ge_field_get', 'ge_field_set', 'ge_query_begin', 'ge_query_next_chunk', 'ge_query_end',
     'ge_animation_play', 'ge_animation_pause',
-    'ge_mesh_destroy', 'ge_material_update', 'ge_material_destroy', 'ge_entity_set_renderer',
+    'ge_mesh_destroy', 'ge_material_update', 'ge_material_destroy', 'ge_entity_set_renderer', 'ge_texture_update',
+    'ge_texture_destroy', 'ge_material_set_texture',
 ];
 
 /** Adapts an instantiated engine module to the Abi interface. */

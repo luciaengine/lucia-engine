@@ -2,14 +2,14 @@
 // Samples albedoMap through the adapter's slot alias; the declaration below
 // routes it through the composer's named-slot resolver (canonical ordinal 0).
 // When no texture is assigned, the 1x1 default white texture yields (1,1,1,1)
-// so the material baseColor passes through.
+// so the material baseColor passes through. The slot's UV transform applies.
 
 // @texture albedoMap srgb
 
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
     SurfaceOutput o = DefaultSurfaceOutput();
-    vec4 albedo = texture(albedoMap, sIn.uv0);
+    vec4 albedo = texture(albedoMap, GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]));
     o.baseColor = albedo.rgb * Mat.uBaseColor.rgb;
     o.opacity = albedo.a * Mat.uBaseColor.a;
     o.normalWS = normalize(sIn.normalWS);
