@@ -95,7 +95,7 @@ bool ResolveStrokeTarget(const json& params, const char* posKey, const char* dir
     return false;
 }
 
-std::string DescribePlanetDabRefusal(const TerrainECS::TerrainService& service, uint32 planet,
+std::string DescribePlanetDabRefusal(const TerrainECS::TerrainService& service, ECS::EntityId planet,
                                      const Components::Terrain& terrain)
 {
     const float32 texel = terrain.SamplesPerMeter > 0.0f ? 1.0f / terrain.SamplesPerMeter : 0.0f;

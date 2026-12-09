@@ -156,7 +156,7 @@ class HierarchyDataProvider final : public TreeChangeTrackingProvider
     // ordering paths cannot diverge (the correctness crux, design §3).
     struct SortKey
     {
-        uint32_t Id = 0;         // unique tie-break (EntityHandle::id) — makes KeyLess a total order
+        ECS::EntityId Id = 0;    // unique tie-break (EntityHandle::Bits()) — makes KeyLess a total order
         std::int32_t Order = 0;  // Custom mode
         int TypeRank = 0;        // Type mode
         std::string NameKey;     // lowercased; Alphabetical / Type modes

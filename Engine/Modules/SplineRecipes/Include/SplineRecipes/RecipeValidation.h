@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ECS/EntityHandle.h"
+#include "ECS/Handle.h"
 #include "Types/Types.h"
 
 #include <string>

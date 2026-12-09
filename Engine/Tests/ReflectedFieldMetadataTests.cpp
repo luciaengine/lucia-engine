@@ -6,6 +6,7 @@
 
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentFieldRegistry.h"
+#include "ECS/Handle.h"
 #include "Types/FormatNumber.h"
 
 #include <algorithm>
@@ -113,8 +114,10 @@ TEST(ReflectedFieldMetadata, RegistryEntriesMatchTheGolden)
     for (std::string_view name : kComponents)
         actual += DescribeComponent(name);
 
-    const std::filesystem::path golden =
-        std::filesystem::path(GE_REPO_SOURCE_DIR) / "Engine/Tests/Fixtures/ReflectedFieldMetadataGoldens.txt";
+    // Offsets and sizes follow the entity handle width, so each width has its own golden.
+    const char* goldenName = sizeof(ECS::EntityHandle) == 4 ? "ReflectedFieldMetadataGoldens.txt"
+                                                            : "ReflectedFieldMetadataGoldens.Handle64.txt";
+    const std::filesystem::path golden = std::filesystem::path(GE_REPO_SOURCE_DIR) / "Engine/Tests/Fixtures" / goldenName;
     if (std::getenv("GE_REFLECTED_METADATA_GOLDEN_REGEN") != nullptr)
     {
         // Binary, so a Windows regeneration keeps the fixture's LF line ends.

@@ -1199,7 +1199,7 @@ HierarchyPanel::HierarchyPanel()
         ECS::EntityHandle handle = HierarchyDataProvider::Decode(id);
         if (!handle.IsValid() || !m_World->IsValid(handle)) return;
 
-        const std::uint32_t entityId = handle.Bits();
+        const ECS::EntityId entityId = handle.Bits();
         if (m_LockedEntityIds.count(entityId))
             m_LockedEntityIds.erase(entityId);
         else
@@ -1235,7 +1235,7 @@ HierarchyPanel::HierarchyPanel()
         ECS::EntityHandle handle = HierarchyDataProvider::Decode(id);
         if (!handle.IsValid() || !m_World->IsValid(handle)) return;
 
-        const std::uint32_t entityId = handle.Bits();
+        const ECS::EntityId entityId = handle.Bits();
         if (locked)
             m_LockedEntityIds.insert(entityId);
         else
@@ -3492,7 +3492,7 @@ std::vector<ECS::EntityHandle> HierarchyPanel::ResolveRowActionTargets(
         return roots;
 
     roots.clear();
-    std::unordered_set<std::uint32_t> seen;
+    std::unordered_set<ECS::EntityId> seen;
     seen.reserve(selectedIds.size());
     for (UI::Interaction::ItemId selectedId : selectedIds)
     {
@@ -4068,7 +4068,7 @@ void HierarchyPanel::ApplySelectionFromPlayModeStash(const PlayModeSelectionStas
     std::vector<ECS::EntityHandle> resolved;
     resolved.reserve(stash.EntitiesOrdered.size());
 
-    std::unordered_set<std::uint32_t> seen;
+    std::unordered_set<ECS::EntityId> seen;
     for (const std::string& tag : stash.SceneTagsOrdered)
     {
         if (tag.empty())

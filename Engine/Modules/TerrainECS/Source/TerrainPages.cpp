@@ -288,7 +288,7 @@ TerrainPages::TerrainPages(JobSystem::WorkStealingThreadPool* pool, AssetIOServi
 {
 }
 
-void TerrainPages::ReportRefusal(uint32 terrain, const std::string& refusal)
+void TerrainPages::ReportRefusal(uint64 terrain, const std::string& refusal)
 {
     std::string& logged = m_Refusals.GetOrInsert(terrain);
     if (logged == refusal)

@@ -40,7 +40,7 @@ struct DescribedPrefabInstance
 
   private:
     friend class PrefabInstanceDescriptions;
-    FlatMap<uint32, uint32> m_IndexOf; // entity id -> its index in Entities
+    FlatMap<ECS::EntityId, uint32> m_IndexOf; // entity id -> its index in Entities
 };
 
 /// The descriptions of the prefab instances of one world, which the Hierarchy rows, the Inspector's
@@ -89,7 +89,7 @@ class PrefabInstanceDescriptions final
         std::unique_ptr<DescribedPrefabInstance> Description;
     };
 
-    FlatMap<uint32, Entry> m_Instances; // root id -> its entry
+    FlatMap<ECS::EntityId, Entry> m_Instances; // root id -> its entry
     std::vector<Scene::PrefabInstanceEntity> m_Scratch;
     // The GetChannelId of each tracked channel. An id is never given to a second channel.
     std::vector<uint64> m_TrackedChannels;

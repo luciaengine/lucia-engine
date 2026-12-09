@@ -25,7 +25,7 @@ namespace
 std::vector<ECS::EntityHandle> TopmostInTreeOrder(ECS::World& world, std::span<const ECS::EntityHandle> entities)
 {
     std::vector<ECS::EntityHandle> live;
-    std::unordered_set<std::uint32_t> seen;
+    std::unordered_set<ECS::EntityId> seen;
     for (const ECS::EntityHandle e : entities)
     {
         if (e.IsValid() && world.IsValid(e) && seen.insert(e.Bits()).second)

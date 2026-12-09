@@ -70,7 +70,7 @@ struct InspectorSelectionHistoryEntry {
 };
 
 struct MaterialSlotOrderKey {
-    uint32_t EntityPacked = 0;
+    ECS::EntityId EntityPacked = 0;
     GUID ModelGuid{};
     bool operator==(const MaterialSlotOrderKey& o) const
     {

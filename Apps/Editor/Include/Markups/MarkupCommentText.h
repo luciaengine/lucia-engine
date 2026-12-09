@@ -36,7 +36,7 @@ struct MarkupCommentPiece
 
     Kind Type = Kind::Text;
     std::string Text; // the text, the URL, or the entity token as written
-    uint32 EntityId = 0;
+    ECS::EntityId EntityId = 0;
 };
 
 // What an entity link's click does: selects `entity`, and frames it when `frame` (its frame glyph).

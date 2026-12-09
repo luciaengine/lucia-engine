@@ -276,7 +276,7 @@ std::optional<json> ResolveMarkup(const MarkupRequestContext& context, const jso
                                   ECS::EntityHandle& outEntity)
 {
     if (!params.contains("entityId") || !params["entityId"].is_number_unsigned() ||
-        params["entityId"].get<uint64>() > std::numeric_limits<uint32>::max())
+        params["entityId"].get<uint64>() > std::numeric_limits<ECS::EntityId>::max())
         return Refusal("Missing entityId: pass the entityId markup_list returned");
     outEntity = ECS::EntityHandle::FromBits(params["entityId"].get<ECS::EntityId>());
     if (!context.World->IsValid(outEntity) || !context.World->GetComponent<Markup>(outEntity))

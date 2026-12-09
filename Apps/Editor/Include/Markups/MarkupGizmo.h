@@ -66,7 +66,7 @@ class MarkupGizmo final : public SceneTools::IGizmo
     static Color OutlineColor(const MarkupDrawItem& item);
 
     std::vector<MarkupDrawItem> m_Items; // this frame's mark-ups, kept to reuse the allocation
-    std::vector<uint32> m_ExcludedScratch; // CollectMarkupDrawItems' scratch, kept to reuse the allocation
+    std::vector<ECS::EntityId> m_ExcludedScratch; // CollectMarkupDrawItems' scratch, kept to reuse the allocation
     const std::vector<MarkupDrawItem>* m_Collected = nullptr; // the glow's, when set
     std::size_t m_CollectedBodies = 0;
     std::vector<Mathematics::Vector3> m_Scratch; // a region's fill or outline lines, reused

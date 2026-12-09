@@ -250,7 +250,7 @@ TEST(ComponentReflectionTests, ProbeFieldTableShapeAndTypes)
         {"Triple", FieldTypeId::Float, 12},
         {"Label", FieldTypeId::String, 16},
         {"Tint", FieldTypeId::Color, 16},
-        {"Owner", FieldTypeId::EntityHandle, 4},
+        {"Owner", FieldTypeId::EntityHandle, sizeof(EntityHandle)},
         {"Position", FieldTypeId::Vec3, 12},
         {"Matrix", FieldTypeId::Float, 64},
     };
@@ -394,7 +394,7 @@ TEST(ComponentReflectionTests, RealComponentsReflectCorrectly)
         ASSERT_EQ(f.size(), 1u);
         EXPECT_EQ(f[0].Name, "Entity");
         EXPECT_EQ(f[0].Type, FieldTypeId::EntityHandle);
-        EXPECT_EQ(f[0].Size, 4u);
+        EXPECT_EQ(f[0].Size, sizeof(GameEngine::ECS::EntityHandle));
     }
 }
 

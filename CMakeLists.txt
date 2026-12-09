@@ -340,7 +340,7 @@ add_compile_definitions($<$<OR:$<CONFIG:Debug>,$<CONFIG:DebugFast>,$<CONFIG:RelW
 set(GE_DEBUG_INSTRUMENTATION_VALUE "$<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:DebugFast>>,1,0>")
 add_compile_definitions(GE_DEBUG_INSTRUMENTATION=${GE_DEBUG_INSTRUMENTATION_VALUE})
 
-# The entity handle width. ECS/EntityHandle.h decides it; ECS/ECS.h, Scripting/ECSABI.h and
+# The entity handle width. ECS/Handle.h decides it; ECS/ECS.h, Scripting/ECSABI.h and
 # Managed/Common/EntityId.cs follow the same switch. OFF: one 32-bit
 # word, 1,048,576 live entities and 4,095 versions per slot. ON: two 32-bit words, 4,294,967,295
 # entities and 2,147,483,647 versions per slot. The managed projects read the same width from

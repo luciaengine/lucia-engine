@@ -164,6 +164,8 @@ protected:
 // reference on the loaded entity, and the agent then decides as the saved agent does.
 TEST_P(AiSaveTests, LoadedAgentDecidesAsTheSavedAgent)
 {
+    if (sizeof(ECS::EntityHandle) != sizeof(uint32))
+        GTEST_SKIP() << "AI cells and memory records hold 32-bit entity ids; a GE_ENTITY_HANDLE_64 build refuses entities in them";
     const uint16 program = CompileProgram(GetParam());
     ASSERT_NE(program, Components::AiAgent::kNoProgram);
 

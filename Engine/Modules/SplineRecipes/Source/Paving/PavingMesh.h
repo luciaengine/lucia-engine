@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ECS/EntityHandle.h"
+#include "ECS/Handle.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"

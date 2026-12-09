@@ -477,7 +477,7 @@ void SplineTool::OnDeactivated()
 }
 
 
-bool SplineTool::RaycastScene(const GizmoRay& ray, Vector3& outHit, uint32* hitEntityId)
+bool SplineTool::RaycastScene(const GizmoRay& ray, Vector3& outHit, ECS::EntityId* hitEntityId)
 {
     if (hitEntityId)
         *hitEntityId = 0;
@@ -513,7 +513,7 @@ bool SplineTool::RaycastScene(const GizmoRay& ray, Vector3& outHit, uint32* hitE
             const bool canStickToHit =
                 (pick.Best.Kind == Scene::PickableKind::Mesh || pick.Best.Kind == Scene::PickableKind::Primitive) &&
                 pick.Best.Entity.IsValid();
-            *hitEntityId = canStickToHit ? pick.Best.Entity.Bits() : 0u;
+            *hitEntityId = canStickToHit ? pick.Best.Entity.Bits() : ECS::EntityId{0};
         }
         return true;
     }
@@ -521,7 +521,7 @@ bool SplineTool::RaycastScene(const GizmoRay& ray, Vector3& outHit, uint32* hitE
     return RaycastPlaneY0(ray, outHit);
 }
 
-bool SplineTool::RaycastEntityMesh(const GizmoRay& ray, uint32 entityId, Vector3& outHit)
+bool SplineTool::RaycastEntityMesh(const GizmoRay& ray, ECS::EntityId entityId, Vector3& outHit)
 {
     if (entityId == 0)
         return false;
@@ -575,7 +575,7 @@ void SplineTool::OnPointerEvent(const ScenePointerEvent& event)
 
     Vector3 hitPos;
     bool hit = false;
-    uint32 hitEntity = 0;
+    ECS::EntityId hitEntity = 0;
 
     if (event.IsEditor2D)
     {

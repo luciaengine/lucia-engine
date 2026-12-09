@@ -24,7 +24,7 @@
 // FieldTypeTraits<T> — see FieldTypeTraits below.
 
 #include "ECS/Component/ComponentTypeName.h"
-#include "ECS/EntityHandle.h"
+#include "ECS/Handle.h"
 #include "Types/Color.h"
 
 #include <cstddef>

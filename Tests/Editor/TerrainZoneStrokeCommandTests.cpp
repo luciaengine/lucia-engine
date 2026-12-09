@@ -102,7 +102,7 @@ TEST_F(TerrainZoneStrokeCommandTests, CreatedStrokePreservesHandleAcrossUndoRedo
     TerrainZoneStrokeCommand cmd(&m_World, &m_Notifications, &svc, e, guid, /*created*/ true,
                                  ZoneStrokeState{}, after);
 
-    const std::uint32_t originalId = e.Bits();
+    const ECS::EntityId originalId = e.Bits();
     ASSERT_TRUE(m_World.IsValid(e));
 
     cmd.Undo();

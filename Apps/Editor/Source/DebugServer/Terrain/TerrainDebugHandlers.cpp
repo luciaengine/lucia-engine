@@ -1245,7 +1245,7 @@ void RegisterTerrainDebugHandlers(EditorDebugServer& server, EditorApplication& 
         if (count < 1 || count > kMaxStrokeDabs)
             return Editor::RefuseRequest("count must be 1..256");
 
-        const uint32 planet = CBTTerrainECS::FindActiveTerrainEntity(*world).Bits();
+        const ECS::EntityId planet = CBTTerrainECS::FindActiveTerrainEntity(*world).Bits();
         // A refused sculpt takes no dab, and the reply states the refusal.
         const std::string refusal =
             spherical && !releaseOnly ? Editor::DescribePlanetDabRefusal(*svc, planet, active) : std::string{};

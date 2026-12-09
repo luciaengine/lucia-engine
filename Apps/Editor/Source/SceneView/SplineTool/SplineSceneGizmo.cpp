@@ -186,9 +186,9 @@ void RebuildPassiveLineCache(const Spline::SplineData& data,
 // switched between passive and selected drawing). Without this, a map keyed on entity id grows
 // for the session.
 template <typename Cache>
-void EvictStale(FlatMap<uint32_t, Cache>& caches, uint64_t cacheEpoch)
+void EvictStale(FlatMap<ECS::EntityId, Cache>& caches, uint64_t cacheEpoch)
 {
-    caches.EraseIf([cacheEpoch](uint32_t, const Cache& cache)
+    caches.EraseIf([cacheEpoch](ECS::EntityId, const Cache& cache)
                    { return cacheEpoch - cache.LastSeen > kGizmoCacheEvictEpochs; });
 }
 

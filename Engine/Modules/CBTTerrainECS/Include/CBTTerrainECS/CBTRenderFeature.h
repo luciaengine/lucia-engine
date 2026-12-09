@@ -19,7 +19,7 @@
 #include "CBTTerrain/CBTInstance.h"
 #include "CBTTerrain/CBTKernelSet.h"
 #include "CBTTerrain/CBTUpdateRestGate.h"
-#include "ECS/EntityHandle.h"
+#include "ECS/Handle.h"
 #include "CBTTerrainECS/CBTTreeSeed.h"
 #include "CBTTerrainECS/CBTValidationReadback.h"
 #include "CBTTerrainECS/TerrainShadowBake.h"

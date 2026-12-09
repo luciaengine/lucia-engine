@@ -306,8 +306,8 @@ void RegisterGroundQueryDebugHandlers(EditorDebugServer& server)
         json pieces = json::array();
         float32 worstFloating = std::numeric_limits<float32>::lowest();
         float32 worstBuried = std::numeric_limits<float32>::max();
-        uint32_t worstFloatingPiece = 0u;
-        uint32_t worstBuriedPiece = 0u;
+        ECS::EntityId worstFloatingPiece = 0;
+        ECS::EntityId worstBuriedPiece = 0;
         uint32 measured = 0u;
         for (const SplineRecipes::PieceGroundGap& gap : gaps)
         {

@@ -211,7 +211,7 @@ int InspectorPanel::s_InspectorInstanceCounter = 0;
 
 std::size_t MaterialSlotOrderKeyHash::operator()(const MaterialSlotOrderKey& k) const
 {
-    const std::size_t h1 = std::hash<uint32_t>{}(k.EntityPacked);
+    const std::size_t h1 = std::hash<ECS::EntityId>{}(k.EntityPacked);
     const std::size_t h2 = std::hash<GUID>{}(k.ModelGuid);
     return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
 }
@@ -3630,7 +3630,7 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
     // they actually belong to, not the entity that is about to be shown.
     const bool hadPreviousEntity = m_World && m_Entity.IsValid();
     const uint64_t previousWorldId = hadPreviousEntity ? m_World->GetWorldId() : 0;
-    const uint32_t previousEntityId = hadPreviousEntity ? m_Entity.Bits() : ECS::kInvalidEntity;
+    const ECS::EntityId previousEntityId = hadPreviousEntity ? m_Entity.Bits() : ECS::kInvalidEntity;
 
     // Close any open add-component dialog before rebuilding.
     if (m_AddComponentDialog)

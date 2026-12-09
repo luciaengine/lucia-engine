@@ -83,6 +83,6 @@ inline std::array<float32, 3> MarkupHoverRgb(const std::array<float32, 3>& rgb)
 std::size_t CollectMarkupDrawItems(ECS::World& world, const MarkupEditorBridge& bridge,
                                    const MarkupHighlightState& highlight, const Mathematics::Vector3& cameraPos,
                                    const Mathematics::Vector4* frustumPlanes, uint64 frame,
-                                   std::vector<MarkupDrawItem>& items, std::vector<uint32>& excludedScratch);
+                                   std::vector<MarkupDrawItem>& items, std::vector<ECS::EntityId>& excludedScratch);
 
 } // namespace GameEngine::Editor

@@ -98,7 +98,7 @@ class PlayModeManager
 
     // Returns true if the entity (by packed id) was created during play mode
     // (i.e., not present in the pre-play snapshot). Only meaningful while playing/paused.
-    bool IsRuntimeEntity(std::uint32_t packedEntityId) const;
+    bool IsRuntimeEntity(ECS::EntityId packedEntityId) const;
 
     // Per frame: advances the entry gate, and ticks the game while playing (best-effort; the game
     // does not tick while paused or editing).

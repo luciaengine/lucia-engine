@@ -69,7 +69,7 @@ GE_TEST_SCENE_EXPORT int GE_TestScene_Open()
 /// Adds a box of the given half extents at a position, with its entity in the scene world. `kind` is 0
 /// for a static box, 1 for a dynamic one, 2 for a static trigger. 0 on success.
 GE_TEST_SCENE_EXPORT int GE_TestScene_AddBox(float x, float y, float z, float halfX, float halfY, float halfZ, int kind,
-                                             std::uint32_t* outEntity)
+                                             ECS::EntityId* outEntity)
 {
     ECS::World* world = SceneWorld();
     Physics::PhysicsWorld* physics = PhysicsECS::PhysicsWorldService::TryGet();
@@ -87,7 +87,7 @@ GE_TEST_SCENE_EXPORT int GE_TestScene_AddBox(float x, float y, float z, float ha
     settings.layer = dynamic ? Physics::Layers::Dynamic : Physics::Layers::Static;
     settings.isSensor = kind == 2;
     settings.restitution = 0.0f;
-    settings.userData = entity.id;
+    settings.userData = entity.Bits();
     const Physics::BodyHandle body = physics->CreateBody(settings);
     if (!body.IsValid())
         return -1;
@@ -98,7 +98,7 @@ GE_TEST_SCENE_EXPORT int GE_TestScene_AddBox(float x, float y, float z, float ha
     component.body = body;
     component.initialized = true;
     world->AddComponentImmediate(entity, component);
-    *outEntity = entity.id;
+    *outEntity = entity.Bits();
     return 0;
 }
 
@@ -134,7 +134,7 @@ GE_TEST_SCENE_EXPORT int GE_TestScene_LoadRenderLayerNames(const char* projectRo
 
 /// Adds an entity to the scene world with a NavigationSurface in Mesh mode (`kind` 0), in Grid mode
 /// (1), or with none (2), and starts the navigation service a surface needs. 0 on success.
-GE_TEST_SCENE_EXPORT int GE_TestScene_AddNavigationSurface(int kind, std::uint32_t* outEntity)
+GE_TEST_SCENE_EXPORT int GE_TestScene_AddNavigationSurface(int kind, ECS::EntityId* outEntity)
 {
     ECS::World* world = SceneWorld();
     if (world == nullptr || outEntity == nullptr)
@@ -148,22 +148,22 @@ GE_TEST_SCENE_EXPORT int GE_TestScene_AddNavigationSurface(int kind, std::uint32
         surface.Mode = kind == 1 ? Components::NavigationSurfaceMode::Grid : Components::NavigationSurfaceMode::Mesh;
         world->AddComponentImmediate(entity, surface);
     }
-    *outEntity = entity.id;
+    *outEntity = entity.Bits();
     return 0;
 }
 
 /// Whether a bake was asked of the surface on `entity`: 1 or 0, -1 when it has none.
-GE_TEST_SCENE_EXPORT int GE_TestScene_NavigationBakeRequested(std::uint32_t entity)
+GE_TEST_SCENE_EXPORT int GE_TestScene_NavigationBakeRequested(ECS::EntityId entity)
 {
     ECS::World* world = SceneWorld();
     const auto* surface =
-        world ? world->GetComponent<Components::NavigationSurface>(ECS::EntityHandle(entity)) : nullptr;
+        world ? world->GetComponent<Components::NavigationSurface>(ECS::EntityHandle::FromBits(entity)) : nullptr;
     return surface ? (surface->BakeRequested ? 1 : 0) : -1;
 }
 
 /// Takes the boxes MarkDirty queued for the scene world and writes the last one queued for `entity` as
 /// min X, min Z, max X, max Z. The number of boxes queued for it.
-GE_TEST_SCENE_EXPORT int GE_TestScene_TakeNavigationDirtyBoxes(std::uint32_t entity, float* outBox)
+GE_TEST_SCENE_EXPORT int GE_TestScene_TakeNavigationDirtyBoxes(ECS::EntityId entity, float* outBox)
 {
     ECS::World* world = SceneWorld();
     if (world == nullptr || outBox == nullptr)
@@ -173,7 +173,7 @@ GE_TEST_SCENE_EXPORT int GE_TestScene_TakeNavigationDirtyBoxes(std::uint32_t ent
     int count = 0;
     for (const auto& [surface, box] : boxes)
     {
-        if (surface.id != entity)
+        if (surface.Bits() != entity)
             continue;
         ++count;
         outBox[0] = box.X;
@@ -187,7 +187,7 @@ GE_TEST_SCENE_EXPORT int GE_TestScene_TakeNavigationDirtyBoxes(std::uint32_t ent
 /// Adds level ground at y = 0 and a grid NavigationSurface of 16 x 16 cells of 1 m from the origin over
 /// it, and bakes the surface. 0 on success, -1 when the bake fails, -2 when the bake does not end in
 /// kBakeTimeout.
-GE_TEST_SCENE_EXPORT int GE_TestScene_AddBakedNavigationGrid(std::uint32_t* outSurface)
+GE_TEST_SCENE_EXPORT int GE_TestScene_AddBakedNavigationGrid(ECS::EntityId* outSurface)
 {
     ECS::World* world = SceneWorld();
     if (world == nullptr || outSurface == nullptr)
@@ -224,7 +224,7 @@ GE_TEST_SCENE_EXPORT int GE_TestScene_AddBakedNavigationGrid(std::uint32_t* outS
             return -1;
         if (baked->BakePhase == Components::NavigationBakePhase::Baked)
         {
-            *outSurface = entity.id;
+            *outSurface = entity.Bits();
             return 0;
         }
         std::this_thread::yield();
@@ -233,15 +233,15 @@ GE_TEST_SCENE_EXPORT int GE_TestScene_AddBakedNavigationGrid(std::uint32_t* outS
 }
 
 /// Adds a NavigationAgent standing at (x, 0, z) that walks the surface on `surface`. 0 on success.
-GE_TEST_SCENE_EXPORT int GE_TestScene_AddNavigationAgent(std::uint32_t surface, float x, float z,
-                                                         std::uint32_t* outAgent)
+GE_TEST_SCENE_EXPORT int GE_TestScene_AddNavigationAgent(ECS::EntityId surface, float x, float z,
+                                                         ECS::EntityId* outAgent)
 {
     ECS::World* world = SceneWorld();
     if (world == nullptr || outAgent == nullptr)
         return -1;
     const ECS::EntityHandle entity = world->CreateEntity();
     Components::NavigationAgent agent{};
-    agent.Surface = ECS::EntityHandle(surface);
+    agent.Surface = ECS::EntityHandle::FromBits(surface);
     world->AddComponentImmediate(entity, agent);
     Components::Transform transform{};
     transform.Position = Mathematics::WorldPosition{x, 0.0, z};
@@ -249,7 +249,7 @@ GE_TEST_SCENE_EXPORT int GE_TestScene_AddNavigationAgent(std::uint32_t surface, 
     Components::WorldTransform worldTransform{};
     worldTransform.Position = transform.Position;
     world->AddComponentImmediate(entity, worldTransform);
-    *outAgent = entity.id;
+    *outAgent = entity.Bits();
     return 0;
 }
 

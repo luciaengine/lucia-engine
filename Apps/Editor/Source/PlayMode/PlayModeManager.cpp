@@ -233,7 +233,7 @@ void PlayModeManager::EnsureManagedPlayModeBindings()
 #endif
 }
 
-bool PlayModeManager::IsRuntimeEntity(std::uint32_t packedEntityId) const
+bool PlayModeManager::IsRuntimeEntity(ECS::EntityId packedEntityId) const
 {
     if (!IsPlayingOrPaused())
         return false;

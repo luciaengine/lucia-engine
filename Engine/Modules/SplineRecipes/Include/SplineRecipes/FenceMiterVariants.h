@@ -1,7 +1,7 @@
 #pragma once
 
 #include "AssetCore/GUID.h"
-#include "ECS/EntityHandle.h"
+#include "ECS/Handle.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Mathematics/Geometry.h"
 #include "SplineRecipes/FenceEmission.h"

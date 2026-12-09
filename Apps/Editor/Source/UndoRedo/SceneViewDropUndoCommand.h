@@ -89,7 +89,7 @@ class SceneViewDropUndoCommand final : public IEditorCommand
     static std::vector<ECS::EntityHandle> MergeDroppedSubtrees(ECS::World& world,
                                                                const std::vector<ECS::EntityHandle>& roots)
     {
-        std::unordered_set<std::uint32_t> seen;
+        std::unordered_set<ECS::EntityId> seen;
         std::vector<ECS::EntityHandle> out;
         seen.reserve(static_cast<size_t>(roots.size()) * 16u);
         out.reserve(static_cast<size_t>(roots.size()) * 16u);

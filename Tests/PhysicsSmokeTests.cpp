@@ -4623,7 +4623,7 @@ public:
         transform.Position = Mathematics::WorldPosition::FromVector3(center);
         world.AddComponentImmediate<Components::WorldTransform>(Entity, transform);
         Request.Center = center;
-        Request.Planet = static_cast<uint32>(Entity.Bits());
+        Request.Planet = Entity.Bits();
         Request.GpuPages = false;
         Request.Name = "planet";
         Request.Shape.ReferenceRadius = kRadius;

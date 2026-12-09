@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ECS/Component/ComponentTypeName.h"
-#include "ECS/EntityHandle.h"
+#include "ECS/Handle.h"
 #include "JobSystem/TaskHandle.h"
 #include "JobSystem/TaskTypes.h"
 #include "JobSystem/WorkStealingThreadPool.h"

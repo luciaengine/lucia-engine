@@ -74,7 +74,7 @@ namespace GameEngine.ManagedBindingTests
         private static Entity AddBox(Vector3 position, Vector3 halfExtents, BoxKind kind)
         {
             Assert.That(GE_TestScene_AddBox(position.X, position.Y, position.Z, halfExtents.X, halfExtents.Y, halfExtents.Z,
-                                            kind, out uint id), Is.EqualTo(0));
+                                            kind, out EntityId id), Is.EqualTo(0));
             return new Entity(id);
         }
 

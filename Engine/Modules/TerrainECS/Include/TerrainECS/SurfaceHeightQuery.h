@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TerrainECS/PageLevelRule.h"
+#include "ECS/Handle.h"
 #include "PageStreaming/CpuPage/CpuPageDirectory.h"
 #include "PageStreaming/Height/HeightPageLayer.h"
 #include "PageStreaming/PageStore/PageStoreFormat.h"
@@ -253,7 +254,7 @@ struct SurfaceHeightTerrain
 {
     const Components::Terrain* Terrain = nullptr;
     const Components::WorldTransform* Transform = nullptr;
-    uint32 EntityId = 0; ///< the terrain entity's id: a planet's key in the height pages
+    ECS::EntityId EntityId = 0; ///< the terrain entity's id: a planet's key in the height pages
     /// A planet's base relief; null on a planar terrain and on a planet without one.
     const Components::TerrainPlanetRelief* Relief = nullptr;
 };

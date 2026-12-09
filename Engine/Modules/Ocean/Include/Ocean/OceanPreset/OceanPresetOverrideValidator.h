@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ECS/ChangeFilter.h"
+#include "ECS/Handle.h"
 #include "Types/StringId.h"
 #include "Types/Types.h"
 
@@ -43,7 +44,7 @@ private:
     // Identities of every field the preset sections drive, sorted.
     std::vector<StringId> m_PresetFields;
     // (entity id, field identity) pairs already reported.
-    std::set<std::pair<uint32, StringId>> m_Reported;
+    std::set<std::pair<ECS::EntityId, StringId>> m_Reported;
     ECS::ChangeGate m_Gate{};
     std::size_t m_StructuralVersion = 0;
     uint64 m_ResetGeneration = 0;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ECS/EntityHandle.h"
+#include "ECS/Handle.h"
 #include "TerrainECS/PackedPageTable.h"
 #include "TerrainECS/PageLevelRule.h"
 #include "TerrainECS/PageTable.h"

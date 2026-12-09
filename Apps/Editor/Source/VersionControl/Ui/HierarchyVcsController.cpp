@@ -1105,7 +1105,7 @@ void HierarchyVcsController::RebuildDescendantDiffCounts()
             continue;
 
         ECS::EntityHandle parent = EffectiveParent(*m_Panel.m_World, entity);
-        std::unordered_set<uint32_t> visited;
+        std::unordered_set<ECS::EntityId> visited;
         while (parent.IsValid() && m_Panel.m_World->IsValid(parent) &&
                visited.insert(parent.Bits()).second)
         {

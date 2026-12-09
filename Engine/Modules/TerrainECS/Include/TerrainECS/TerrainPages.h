@@ -350,7 +350,7 @@ public:
 
     /// Logs `refusal` (OverlayRefusal, OverlayGridRefusal) once for `terrain`
     /// until the terrain pages or its refusal changes: the terrain keeps its height texture meanwhile.
-    void ReportRefusal(uint32 terrain, const std::string& refusal);
+    void ReportRefusal(uint64 terrain, const std::string& refusal);
 
     uint32 SlotCount() const { return m_SlotCount; }
     const HeightPageProfile& Profile() const { return m_Profile; }
@@ -505,7 +505,7 @@ private:
     std::vector<uint32> m_Forgotten; // reused per Update
     std::vector<PageStreaming::PageAddress> m_LateEntries; // reused per Update
     std::vector<PageStreaming::PageFaceRect> m_FaceRects;   // reused by RefreshLayeredPages
-    FlatMap<uint32, std::string> m_Refusals; // per terrain, the refusal last logged
+    FlatMap<uint64, std::string> m_Refusals; // by render index or planet entity id: the refusal last logged
     TerrainSurfacePages m_Surface; // after m_Residency and m_NextStream, which it holds
 };
 

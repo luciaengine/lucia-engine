@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Components/Terrain/Terrain.h"
-#include "ECS/EntityHandle.h"
+#include "ECS/Handle.h"
 #include "TerrainECS/CoarseTileStandIn.h"
 #include "TerrainECS/DirtyRegionLog.h"
 #include "TerrainECS/GeneratedNoiseRelief.h"

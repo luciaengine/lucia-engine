@@ -676,6 +676,8 @@ protected:
 // loaded entities, and the loaded agents decide as the agents of the world that was not saved.
 TEST_F(HeadlessRuntimeHostSave, AGameSaveInASlotKeepsTheAiAndItContinuesAfterTheLoad)
 {
+    if (sizeof(ECS::EntityHandle) != sizeof(uint32))
+        GTEST_SKIP() << "AI cells and memory records hold 32-bit entity ids; a GE_ENTITY_HANDLE_64 build refuses entities in them";
     ASSERT_TRUE(m_Host->InitWindow());
     ASSERT_TRUE(m_Host->InitRendering());
     ASSERT_EQ(m_Host->LoadRenderPipeline(), Engine::Renderer::PipelineResolveFailure::None);

@@ -343,7 +343,7 @@ bool TerrainBrushTool::ApplyStrokePhase(TerrainStrokePhase phase,
     return true;
 }
 
-bool TerrainBrushTool::ResolvePlanetLayer(uint32& outPlanet, uint32& outFaceSamples, float32& outTexel) const
+bool TerrainBrushTool::ResolvePlanetLayer(ECS::EntityId& outPlanet, uint32& outFaceSamples, float32& outTexel) const
 {
     ECS::World& world = m_Owner.GetWorld();
     const ECS::EntityHandle entity = CBTTerrainECS::FindActiveTerrainEntity(world);
@@ -362,7 +362,7 @@ void TerrainBrushTool::ApplySphereDab(const Mathematics::Vector3& hitDir, float 
     if (m_Mode == TerrainBrushMode::Paint || !(planetRadius > 0.0f))
         return;
     auto* svc = TerrainService::TryGet();
-    uint32 planet = 0;
+    ECS::EntityId planet = 0;
     uint32 faceSamples = 0;
     float32 texel = 0.0f;
     if (!svc || !ResolvePlanetLayer(planet, faceSamples, texel))

@@ -1282,7 +1282,7 @@ Mathematics::Vector3 BetweenSamples(uint8 face, uint32 x, uint32 z, uint32 faceS
 }
 
 // The request of planet `planet`: pages generated from ArmRelief, `layer` as its modifier layer.
-PlanetPagedRequest ArmPlanetRequest(uint32 planet, uint32 faceSamples,
+PlanetPagedRequest ArmPlanetRequest(ECS::EntityId planet, uint32 faceSamples,
                                     std::shared_ptr<const PageStreaming::HeightPageLayer> layer)
 {
     PlanetPagedRequest request;
@@ -1385,7 +1385,7 @@ TEST(SurfaceHeightSphere, APlanetQueryEqualsTheDrawnPagesOnEveryFaceAtAChartEdge
                                std::vector<float32>(std::size_t{rect.Width()} * rect.Height(), kArmLayerLift));
             lifted[point.Face] = rect;
         }
-        const PlanetPagedRequest request = ArmPlanetRequest(static_cast<uint32>(entity.Bits()), faceSamples, layer);
+        const PlanetPagedRequest request = ArmPlanetRequest(entity.Bits(), faceSamples, layer);
         ASSERT_TRUE(StreamUntilFinest(world, request, points)) << "the windows' level-0 pages never reached the CPU";
         TerrainPages& pages = TerrainService::Get().GetTerrainPages();
 
@@ -1437,7 +1437,7 @@ TEST(SurfaceHeightSphere, APointFarAboveAPlanetReadsTheDrawnHeightInItsDirection
         const ECS::EntityHandle entity = AddTerrainEntity(world, component, 0.0f, 0.0f, 0.0f);
         const uint32 faceSamples = PlanetFaceSamples(kArmPlanetRadius, 2.0f);
         const Mathematics::Vector3 direction = Mathematics::Vector3(0.05f, 1.0f, 0.03f).Normalize();
-        const PlanetPagedRequest request = ArmPlanetRequest(static_cast<uint32>(entity.Bits()), faceSamples, nullptr);
+        const PlanetPagedRequest request = ArmPlanetRequest(entity.Bits(), faceSamples, nullptr);
         ASSERT_TRUE(StreamUntilFinest(world, request, {direction}));
 
         const Mathematics::Vector3 far = direction * static_cast<float32>(3.0 * kArmPlanetRadius);
@@ -1472,7 +1472,7 @@ TEST(SurfaceHeightSphere, APlanetWithNoPageOnTheCpuGivesThePickAndTheBrushNoHit)
         CBTTerrainECS::CBTRenderFeature::DomainConfig domain{};
         domain.DomainMode = CBTTerrain::kDomainSpherical;
         domain.PlanetRadius = static_cast<float32>(kArmPlanetRadius);
-        domain.PlanetEntity = static_cast<uint32>(entity.Bits());
+        domain.PlanetEntity = entity.Bits();
         feature.SetActive(true, CBTTerrain::CBTClassifyDesc{}, 8.0f, Components::kNoTerrainSeaLevel, domain, 0u);
 
         const Mathematics::Vector3 direction = Mathematics::Vector3(0.05f, 1.0f, 0.03f).Normalize();
@@ -1509,7 +1509,7 @@ TEST(SurfaceHeightSphere, APickOnAPlanetLandsOnTheDrawnPageWithItsLayer)
         CBTTerrainECS::CBTRenderFeature::DomainConfig domain{};
         domain.DomainMode = CBTTerrain::kDomainSpherical;
         domain.PlanetRadius = static_cast<float32>(kArmPlanetRadius);
-        domain.PlanetEntity = static_cast<uint32>(entity.Bits());
+        domain.PlanetEntity = entity.Bits();
         feature.SetActive(true, CBTTerrain::CBTClassifyDesc{}, 8.0f, Components::kNoTerrainSeaLevel, domain, 0u);
 
         const Mathematics::Vector3 direction = Mathematics::Vector3(0.05f, 1.0f, 0.03f).Normalize();
@@ -1526,7 +1526,7 @@ TEST(SurfaceHeightSphere, APickOnAPlanetLandsOnTheDrawnPageWithItsLayer)
             PageStreaming::kPageStoreMaxFaces, PageStreaming::BuildPageStoreLevels(faceSamples, faceSamples));
         layer->WriteLevel0(point.Face, rect,
                            std::vector<float32>(std::size_t{rect.Width()} * rect.Height(), kArmLayerLift));
-        const PlanetPagedRequest request = ArmPlanetRequest(static_cast<uint32>(entity.Bits()), faceSamples, layer);
+        const PlanetPagedRequest request = ArmPlanetRequest(entity.Bits(), faceSamples, layer);
         ASSERT_TRUE(StreamUntilFinest(world, request, {direction}));
 
         Scene::DrawnPlanetHeight drawnHeight{feature};

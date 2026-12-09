@@ -29,7 +29,7 @@ set(ECS_HEADERS
     Include/ECS/Archetype/ArchetypeMatchList.h
     Include/ECS/Archetype/ArchetypeTable.h
     Include/ECS/ECS.h
-    Include/ECS/EntityHandle.h
+    Include/ECS/Handle.h
     Include/ECS/Types.h
     Include/ECS/World.h
     Include/ECS/Entity.h

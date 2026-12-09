@@ -1455,7 +1455,7 @@ std::string FormatReadOnlyValue(const Snapshot& bytes, const ECS::FieldInfo& fie
             while (len < maxLen && text[len] != '\0') ++len;
             return std::string(text, len);
         }
-        case FieldTypeId::EntityHandle: { std::uint32_t id = 0; ReadPod(bytes, off, id); return "Entity #" + std::to_string(id); }
+        case FieldTypeId::EntityHandle: { ECS::EntityId id = 0; ReadPod(bytes, off, id); return "Entity #" + std::to_string(id); }
         default: return "(" + std::to_string(field.Size) + " bytes)";
     }
 }
@@ -1894,7 +1894,7 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
                 // Not live-refreshed in v1: the picker resolves its label asynchronously,
                 // so in-place refresh would need to re-run that resolve. Stays stale until
                 // rebuild (today's behavior).
-                std::uint32_t id = 0;
+                ECS::EntityId id = 0;
                 ReadPod(bytes, field.Offset, id);
 
                 FieldEditContext fec = fecBase;
@@ -1903,7 +1903,7 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
                 EntityField* entityField = InspectorUI::AddEntityFieldRow(
                     parent, fec.Label, ECS::EntityHandle::FromBits(id), ctx.World,
                     [fec, offset](ECS::EntityHandle h) {
-                        const std::uint32_t newId = h.Bits();
+                        const ECS::EntityId newId = h.Bits();
                         CommitFieldPatch(fec, [offset, newId](Snapshot& b) {
                             if (offset + sizeof(newId) <= b.size())
                                 std::memcpy(b.data() + offset, &newId, sizeof(newId));

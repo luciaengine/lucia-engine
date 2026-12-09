@@ -15,7 +15,7 @@
 namespace GameEngine::Editor
 {
 
-std::string DescribeUndrawnPlanetEdits(const TerrainECS::TerrainService& service, uint32 planet, bool narrowHeap)
+std::string DescribeUndrawnPlanetEdits(const TerrainECS::TerrainService& service, ECS::EntityId planet, bool narrowHeap)
 {
     if (!narrowHeap)
         return {};
@@ -26,7 +26,7 @@ std::string DescribeUndrawnPlanetEdits(const TerrainECS::TerrainService& service
            "kept and saved. Open the project on a GPU that supports 64-bit shader integers to see them.";
 }
 
-void AddPlanetEditsNotice(UIElement* parent, uint32 planet)
+void AddPlanetEditsNotice(UIElement* parent, ECS::EntityId planet)
 {
     const TerrainECS::TerrainService* service = TerrainECS::TerrainService::TryGet();
     const Engine::Renderer::RenderServices* renderServices = EngineCore::GetInstance().GetRenderServices();
@@ -39,7 +39,7 @@ void AddPlanetEditsNotice(UIElement* parent, uint32 planet)
         InspectorUI::AddNotice(parent, text, EditorUI::InspectorNotice::Kind::Information);
 }
 
-void AddPlanetSculptRefusalNotice(UIElement* parent, uint32 planet, uint32 faceSamples, float32 level0Texel)
+void AddPlanetSculptRefusalNotice(UIElement* parent, ECS::EntityId planet, uint32 faceSamples, float32 level0Texel)
 {
     const TerrainECS::TerrainService* service = TerrainECS::TerrainService::TryGet();
     if (!parent || !service)
@@ -74,7 +74,7 @@ void RefreshReducedPlanetSurfaceNotice(EditorUI::InspectorNotice& notice, const 
 }
 
 // DescribeReducedPlanetSurface for planet `planet`'s last surface request; empty without a page field.
-std::string DescribePlanetSurfaceFit(uint32 planet)
+std::string DescribePlanetSurfaceFit(ECS::EntityId planet)
 {
     const TerrainECS::TerrainService* service = TerrainECS::TerrainService::TryGet();
     const TerrainECS::TerrainPages* pages = service ? service->FindTerrainPages() : nullptr;
@@ -104,7 +104,7 @@ EditorUI::InspectorNotice* AddReducedPlanetSurfaceNotice(UIElement* parent, std:
     return notice;
 }
 
-void AddPlanetSurfaceFitNotice(UIElement* parent, uint32 planet,
+void AddPlanetSurfaceFitNotice(UIElement* parent, ECS::EntityId planet,
                                std::vector<std::function<void()>>* frameRefreshCallbacks)
 {
     const TerrainECS::TerrainService* service = TerrainECS::TerrainService::TryGet();

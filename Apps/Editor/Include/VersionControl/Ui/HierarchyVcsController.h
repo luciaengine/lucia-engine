@@ -33,8 +33,8 @@ namespace Editor
 // where it happened rather than only in a file diff.
 //
 // The low 32 bits are saturated on purpose: HierarchyDataProvider::Decode reads
-// them as an entity index and version, and 0xFFFFFFFF is neither a live index
-// nor a live version. Every seam that decodes a row id already rejects handles
+// them as the packed index and version (32-bit handles) or as the index (64-bit
+// handles), and 0xFFFFFFFF names no live entity in either width. Every seam that decodes a row id already rejects handles
 // the world does not know, so they all decline ghost rows without needing to
 // learn what one is. The identifying index lives above bit 32.
 // Mirrors HierarchyDataProvider's root sentinel; a static_assert in the panel
@@ -135,7 +135,7 @@ class HierarchyVcsController final
     std::string m_SceneLockProviderName;
     bool m_LockStateQueried = false;
     std::unordered_map<std::string, SceneObjectDiff> m_SceneDiffByStableKey;
-    std::unordered_map<uint32_t, std::array<uint32_t, 3>> m_DescendantDiffCounts;
+    std::unordered_map<ECS::EntityId, std::array<uint32_t, 3>> m_DescendantDiffCounts;
     std::string m_SceneDiffProviderName;
     // Stable keys of baseline-only entities, indexed by ghost row id.
     std::vector<std::string> m_GhostStableKeys;

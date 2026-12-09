@@ -744,7 +744,7 @@ TEST_F(MarkupSceneViewTest, TheHighlightFollowsTheHighlightStateAlikeForBoxAndSp
     highlight.Selected = {&selected, 1};
     highlight.Hovered = hovered;
     std::vector<Editor::MarkupDrawItem> items;
-    std::vector<uint32> excludedScratch;
+    std::vector<ECS::EntityId> excludedScratch;
     const std::size_t bodies =
         Editor::CollectMarkupDrawItems(m_World, *m_Bridge, highlight, Vector3(0.0f, 50.0f, -200.0f), nullptr, 0, items,
                                        excludedScratch);
@@ -788,7 +788,7 @@ TEST_F(MarkupSceneViewTest, EachShapeDrawsAsItself)
     CreateMarkup(Vector3(0.0f, 0.0f, 200.0f), Vector3(24.0f, 24.0f, 24.0f), MarkupVolumeShape::Sphere);
     CreateMarkup(Vector3(0.0f, 0.0f, 300.0f), Vector3(-20.0f, 8.0f, 20.0f));
     std::vector<Editor::MarkupDrawItem> items;
-    std::vector<uint32> excludedScratch;
+    std::vector<ECS::EntityId> excludedScratch;
     const std::size_t bodies =
         Editor::CollectMarkupDrawItems(m_World, *m_Bridge, {}, Vector3(0.0f, 50.0f, -200.0f), nullptr, 0, items,
                                        excludedScratch);

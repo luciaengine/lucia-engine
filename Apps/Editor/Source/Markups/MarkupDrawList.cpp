@@ -151,7 +151,7 @@ void AddSplineShapeItem(ItemSource& source, ECS::EntityHandle entity, const Mark
 // Marks the items that are an Exclude member of a region the viewer has not hidden; `excluded` is
 // scratch, kept by the caller to reuse its allocation.
 void MarkExcludeMembers(ECS::World& world, const MarkupEditorBridge& bridge, std::vector<MarkupDrawItem>& items,
-                        std::vector<uint32>& excluded)
+                        std::vector<ECS::EntityId>& excluded)
 {
     excluded.clear();
     world.Query<ECS::Read<Markup>, ECS::Read<MarkupRegion>>().Each(
@@ -188,7 +188,7 @@ bool BodiesFirst(const MarkupDrawItem& a, const MarkupDrawItem& b)
 std::size_t CollectMarkupDrawItems(ECS::World& world, const MarkupEditorBridge& bridge,
                                    const MarkupHighlightState& highlight, const Vector3& cameraPos,
                                    const Mathematics::Vector4* frustumPlanes, uint64 frame,
-                                   std::vector<MarkupDrawItem>& items, std::vector<uint32>& excludedScratch)
+                                   std::vector<MarkupDrawItem>& items, std::vector<ECS::EntityId>& excludedScratch)
 {
     GE_CPU_PROFILE_SCOPE("Markups.CollectDrawItems");
     items.clear();

@@ -119,7 +119,7 @@ public:
 private:
     ECS::World& m_World;
     PavingWorld& m_Out;
-    std::vector<std::pair<uint32, SplineRead>> m_Read;
+    std::vector<std::pair<ECS::EntityId, SplineRead>> m_Read;
 };
 
 PavingRoadCurve SampleCurve(ECS::EntityHandle entity, const SplineRead& read)

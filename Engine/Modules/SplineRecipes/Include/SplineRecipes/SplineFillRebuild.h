@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ECS/EntityHandle.h"
+#include "ECS/Handle.h"
 #include "Mathematics/Matrix4x4.h"
 #include "SplineGeometry/SplineFillField.h"
 #include "SplineGeometry/SplineFillMesher.h"

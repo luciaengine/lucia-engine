@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ECS/EntityHandle.h"
+#include "ECS/Handle.h"
 #include "Mathematics/Geometry.h"
 #include "Mathematics/Rect.h"
 #include "Types/Types.h"

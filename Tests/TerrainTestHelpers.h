@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ECS/Handle.h"
 #include "Types/Types.h"
 
 namespace GameEngine::Mathematics
@@ -39,7 +40,7 @@ TerrainECS::TiledTerrainBase GeneratedNoiseBase();
 
 /// The height, in meters, planet `planet`'s layers add in unit direction `direction`: the level-0 term
 /// SurfaceHeightQuery's spherical arm adds to the drawn pages. Zero when the planet has no layer.
-float32 PlanetLayerHeight(const TerrainECS::TerrainService& service, uint32 planet,
+float32 PlanetLayerHeight(const TerrainECS::TerrainService& service, ECS::EntityId planet,
                           const Mathematics::Vector3& direction);
 
 } // namespace GameEngine::TerrainTests
