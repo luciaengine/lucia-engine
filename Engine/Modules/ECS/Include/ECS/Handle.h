@@ -16,7 +16,7 @@ namespace GameEngine::ECS
 // the same switch. Other code uses EntityHandle, its Index and Version, EntityId (the packed form) and
 // the limits below, never a literal width.
 #if GE_ENTITY_HANDLE_64
-using EntityId = uint64;      // The packed handle: the index in the low 32 bits, the version in the high 32 bits.
+using EntityId = uint64; // The packed handle: the index in the low 32 bits, the version in the high 32 bits.
 using EntityIndex = uint32;
 using EntityVersion = uint32;
 // The indices 0 to kMaxEntities - 1. The all-ones index belongs to the null handle and is never issued.
@@ -24,7 +24,7 @@ inline constexpr std::size_t kMaxEntities = 0xFFFF'FFFFu;
 // The slot record keeps bit 31 of its version word for `alive`.
 inline constexpr EntityVersion kMaxEntityVersion = 0x7FFF'FFFFu;
 #else
-using EntityId = uint32;      // The packed handle: the index in the low 20 bits, the version in the high 12 bits.
+using EntityId = uint32; // The packed handle: the index in the low 20 bits, the version in the high 12 bits.
 using EntityIndex = uint32;
 using EntityVersion = uint16;
 inline constexpr uint32 kEntityIndexBits = 20;
@@ -49,7 +49,7 @@ inline constexpr EntityIndex kInvalidEntityIndex = std::numeric_limits<EntityInd
 struct EntityHandle
 {
 #if GE_ENTITY_HANDLE_64
-    EntityIndex Index = std::numeric_limits<EntityIndex>::max();     // The slot in the world's entity table.
+    EntityIndex Index = std::numeric_limits<EntityIndex>::max();       // The slot in the world's entity table.
     EntityVersion Version = std::numeric_limits<EntityVersion>::max(); // The version of the slot that issued it.
 #else
     uint32 Index : kEntityIndexBits = (1u << kEntityIndexBits) - 1u;

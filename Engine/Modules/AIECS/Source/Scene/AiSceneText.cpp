@@ -30,12 +30,12 @@ uint16 FindProgramByStableId(const AiRegistry& registry, const GUID& stableId)
     return found;
 }
 
-std::string FormatAiValue(const Scene::SceneWriteContext& ctx, uint32 value, bool isEntity)
+std::string FormatAiValue(const Scene::SceneWriteContext& context, uint32 value, bool isEntity)
 {
     if (!isEntity)
         return std::to_string(value);
     const ECS::EntityHandle entity = value == kNoEntityCell ? ECS::EntityHandle{} : ECS::EntityHandle::FromBits(value);
-    std::string reference = Scene::FormatEntityReferenceForSave(ctx, entity);
+    std::string reference = Scene::FormatEntityReferenceForSave(context, entity);
     return reference.empty() ? Scene::FormatQuoted({}) : reference;
 }
 

@@ -87,15 +87,15 @@ namespace WASDDemo
             {
                 // Sync Position → Transform so the renderer sees movement.
                 var world = Ecs.PrimaryWorld;
-                Span<byte> buf = stackalloc byte[Unsafe.SizeOf<Position>()];
-                if (world.TryGetComponentBytesInto(s_PlayerEntity.Id, s_PosTypeId, buf, out _))
+                Span<byte> bytes = stackalloc byte[Unsafe.SizeOf<Position>()];
+                if (world.TryGetComponentBytesInto(s_PlayerEntity.Id, s_PosTypeId, bytes, out _))
                 {
-                    var pos = Unsafe.ReadUnaligned<Position>(ref buf[0]);
-                    var m = world.GetTransformMatrix(s_PlayerEntity.Id);
-                    m[12] = pos.X;
-                    m[13] = pos.Y;
-                    m[14] = pos.Z;
-                    world.SetTransformMatrix(s_PlayerEntity.Id, m);
+                    var position = Unsafe.ReadUnaligned<Position>(ref bytes[0]);
+                    var transform = world.GetTransformMatrix(s_PlayerEntity.Id);
+                    transform[12] = position.X;
+                    transform[13] = position.Y;
+                    transform[14] = position.Z;
+                    world.SetTransformMatrix(s_PlayerEntity.Id, transform);
                 }
             }
             catch { }
