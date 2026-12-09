@@ -9,12 +9,9 @@ class GizmoFrame;
 class GizmoLineBatch;
 class GizmoRenderContext;
 
-/// A point in the frame that the Scene View gizmo pass draws in: meters from the origin of the view's
-/// render-origin sector, the frame of `CameraData::viewProjRel`. Only `GizmoRenderContext::ToDrawFrame` makes one,
-/// from an exact world position, so a 32-bit world point does not convert to it. A point is valid only for the
-/// context that made it: do not keep one across frames or views, because the render origin can change between them.
-/// Offsets add in 32 bits in the order the emitter writes them. In sector (0,0,0) a point therefore has the bits
-/// of the same arithmetic on the 32-bit world point.
+/// A gizmo vertex in meters from the view's render origin, the frame of `CameraData::viewProjRel`. Only
+/// `GizmoRenderContext::ToDrawFrame` makes one, from an exact world position. It is valid only for the context
+/// that made it: do not keep one across frames or views. Offsets add in 32 bits.
 class GizmoPoint
 {
 public:
