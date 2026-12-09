@@ -107,11 +107,12 @@ EM_JS(void, GeWebInstallPasteHandler, (int primaryModifier), {
                 return;
             const keyV = 86;
             const press = 1;
+            const previousText = globalThis.geEditorPastedText;
             globalThis.geEditorPastedText = text;
             try {
                 getWasmTableEntry(window.keyFunc)(window.id, keyV, keyV, press, modifiers);
             } finally {
-                delete globalThis.geEditorPastedText;
+                globalThis.geEditorPastedText = previousText;
             }
         };
         if (globalThis.geDispatchWebKitEditorInput)

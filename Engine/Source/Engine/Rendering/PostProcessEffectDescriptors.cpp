@@ -1594,7 +1594,7 @@ void RegisterBuiltInPostProcessEffectDescriptors()
             if (auto* rain = world.GetComponent<RainSettingsEffect>(entity); rain && rain->Enabled)
             {
                 out.Settings.RainSettingsActive = 1;
-                out.Settings.LensRainIntensity = std::clamp(rain->LensRainIntensity, 0.0f, 1.0f);
+                out.Settings.LensRainIntensity = Math::Clamp01(rain->LensRainIntensity);
                 out.Settings.WaterDropSize = std::clamp(rain->WaterDropSize, 0.25f, 2.0f);
                 out.Settings.FallingRainSizeOffset = std::clamp(rain->FallingRainSizeOffset, -1.75f, 1.75f);
                 out.Settings.WaterRippleSpeed = std::clamp(rain->WaterRippleSpeed, 0.0f, 4.0f);

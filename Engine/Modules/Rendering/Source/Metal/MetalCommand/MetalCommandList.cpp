@@ -1,11 +1,11 @@
 #include "MetalCommandList.h"
 
-#include "MetalClearTexel.h"
+#include "../MetalClearTexel.h"
 #include "MetalCommandEncoding.h"
-#include "MetalCompletedHandler.h"
-#include "MetalDevice.h"
-#include "MetalMappings.h"
-#include "MetalQueryPool.h"
+#include "../MetalCompletedHandler.h"
+#include "../MetalDevice.h"
+#include "../MetalMappings.h"
+#include "../MetalQueryPool.h"
 
 #include "Logger/Logger.h"
 #include "Platform/Environment.h"

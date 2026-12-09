@@ -1,0 +1,4 @@
+<UIElement class="web-tab">
+  <Button id="web-tab-label" class="web-tab-label" />
+  <Button id="web-tab-close" class="web-tab-close xclose-icon" />
+</UIElement>

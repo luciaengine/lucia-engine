@@ -1,8 +1,8 @@
 #include "MetalDevice.h"
 
 #include "MetalAccelerationStructures.h"
-#include "MetalCommandEncoding.h"
-#include "MetalCommandList.h"
+#include "MetalCommand/MetalCommandEncoding.h"
+#include "MetalCommand/MetalCommandList.h"
 #include "MetalCompletedHandler.h"
 #include "MetalHdrOutput.h"
 #include "MetalIndirectCount/MetalIndirectCountResources.h"

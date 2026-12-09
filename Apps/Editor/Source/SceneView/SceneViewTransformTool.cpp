@@ -1,4 +1,5 @@
 #include "SceneView/TransformTool.h"
+#include "Mathematics/Interpolation.h"
 
 #include "Core/Engine.h"
 #include "Core/CpuProfiler.h"
@@ -2094,7 +2095,7 @@ void VisitDecalHandles(const WorldTransform& pose, const Vector3& origin, const 
     const float span = inward.Length();
     if (span > 1e-6f)
     {
-        const float feather = std::clamp(decal.EdgeFeather, 0.0f, 1.0f);
+        const float feather = Math::Clamp01(decal.EdgeFeather);
         // Keep the knob clear of the Y scale handle even when the inset shrinks to a point.
         const Vector3 start = top - inward + z * 0.08f;
         visit(DecalGuideHandle{FeatherHandle, start, start + inward * feather, inward / span, {}, span,
@@ -2134,8 +2135,8 @@ void DrawDecalGuides(GizmoRenderContext& context, const WorldTransform& pose, co
     };
     Color ink = decal.Tint;
     const float peak = std::max({1.0f, ink.r, ink.g, ink.b});
-    ink = Color(ink.r / peak, ink.g / peak, ink.b / peak, std::clamp(decal.Opacity * ink.a, 0.0f, 1.0f));
-    const float inset = std::clamp(decal.EdgeFeather, 0.0f, 1.0f) * 0.5f;
+    ink = Color(ink.r / peak, ink.g / peak, ink.b / peak, Math::Clamp01(decal.Opacity * ink.a));
+    const float inset = Math::Clamp01(decal.EdgeFeather) * 0.5f;
     const float far = 1.0f - inset;
     line(inset, inset, far, inset, ink);
     line(far, inset, far, far, ink);
@@ -2164,7 +2165,7 @@ void DrawDecalGuides(GizmoRenderContext& context, const WorldTransform& pose, co
 
     if (decal.DrawDistance > 0.0f)
     {
-        const float start = decal.DrawDistance * std::clamp(decal.DistanceFadeStart, 0.0f, 1.0f);
+        const float start = decal.DrawDistance * Math::Clamp01(decal.DistanceFadeStart);
         if (start > 0.0f && start < decal.DrawDistance)
             context.DrawWireSphere(origin, start, amber);
         context.DrawWireSphere(origin, decal.DrawDistance, pink);
@@ -2486,7 +2487,7 @@ bool TransformScaleGizmo::HandleDecalGuide(const ScenePointerEvent& event, const
         const auto apply = [&] {
             auto* edit = world.GetComponentForWrite<Components::DecalProjector>(entity);
             if (guide.Id == FeatherHandle)
-                edit->EdgeFeather = std::clamp(value, 0.0f, 1.0f);
+                edit->EdgeFeather = Math::Clamp01(value);
             else if (guide.Id == StartAngleHandle)
                 edit->StartAngle = std::clamp(value, 0.0f, std::clamp(edit->EndAngle, 0.0f, 90.0f));
             else

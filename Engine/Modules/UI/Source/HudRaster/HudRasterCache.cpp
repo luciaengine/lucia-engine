@@ -22,7 +22,6 @@ using Mathematics::RectInt;
 
 // The UI pass's clear value: the cache holds premultiplied color, so zero is
 // "nothing drawn here" and composites to no change.
-constexpr float kTransparent[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 // The partial fill's zero source; any size works, the copy samples one texel.
 constexpr uint32_t kZeroSourceSize = 4;
 // The cache's format for every supported target. Half floats hold each UI
@@ -60,8 +59,7 @@ RenderGraph::RGAttachmentOps TransparentClearOps()
     RenderGraph::RGAttachmentOps ops{};
     ops.Load = RenderGraph::RGLoadOp::Clear;
     ops.Store = RenderGraph::RGStoreOp::Store;
-    for (int i = 0; i < 4; ++i)
-        ops.Clear.Color[i] = kTransparent[i];
+    std::ranges::fill(ops.Clear.Color, 0.0f);
     return ops;
 }
 

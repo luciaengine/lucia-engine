@@ -1,3 +1,5 @@
+#include "Mathematics/Vector3.h"
+#include "Mathematics/Vector4.h"
 #include "Inspectors/DefaultComponentInspector.h"
 
 #include "Inspectors/InspectorColorSwatchRow.h"
@@ -679,7 +681,7 @@ void EmitFloatAxisRows(UIElement* parent, RefreshPlan* plan, const Snapshot& byt
     }
 }
 
-InspectorUI::ColorPickerState ReflectedColorPickerState(const std::array<float, 4>& c)
+InspectorUI::ColorPickerState ReflectedColorPickerState(const Mathematics::Vector4& c)
 {
     return InspectorUI::HdrColorToPickerState({c[0], c[1], c[2], c[3]}, kColorPickerMaxIntensity);
 }
@@ -693,7 +695,7 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
                         const OpenColorPickerWindowFn& openPicker, bool& any,
                         const char* tooltip = nullptr)
 {
-    std::array<float, 4> rgba{0.0f, 0.0f, 0.0f, 1.0f};
+    Mathematics::Vector4 rgba{0.0f, 0.0f, 0.0f, 1.0f};
     for (int i = 0; i < 4; ++i)
         ReadPod(bytes, baseOffset + static_cast<std::size_t>(i) * sizeof(float), rgba[i]);
 
@@ -736,7 +738,7 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
         if (!openPicker)
             return;
         Snapshot current;
-        std::array<float, 4> rgba{};
+        Mathematics::Vector4 rgba{};
         if (!fec.World || !fec.World->CaptureComponentBytes(fec.Entity, fec.TypeId, current) ||
             !ReadPod(current, baseOffset, rgba))
             return;
@@ -744,7 +746,7 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
         const auto argb = picker.Argb;
         ColorPickerCallbacks cbs;
         auto editState = std::make_shared<std::optional<Editor::UndoRedoService::InteractiveEdit>>();
-        auto writeColor = [baseOffset](Snapshot& b, const std::array<float, 4>& nc) {
+        auto writeColor = [baseOffset](Snapshot& b, const Mathematics::Vector4& nc) {
             for (int i = 0; i < 4; ++i)
             {
                 const std::size_t o = baseOffset + static_cast<std::size_t>(i) * sizeof(float);
@@ -752,7 +754,7 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
                     std::memcpy(b.data() + o, &nc[i], sizeof(float));
             }
         };
-        auto applyLive = [fec, writeColor](const std::array<float, 4>& nc) {
+        auto applyLive = [fec, writeColor](const Mathematics::Vector4& nc) {
             const auto applyOne = [&](ECS::EntityHandle e) {
                 Snapshot bytes;
                 if (!fec.World || !fec.World->CaptureComponentBytes(e, fec.TypeId, bytes))
@@ -764,7 +766,7 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
             for (ECS::EntityHandle e : fec.Extras)
                 applyOne(e);
         };
-        auto updateUi = [swatchRef, rgbLabelRef](std::uint32_t newArgb, const std::array<float, 4>& nc) {
+        auto updateUi = [swatchRef, rgbLabelRef](std::uint32_t newArgb, const Mathematics::Vector4& nc) {
             UIElement* swatch = swatchRef.Get();
             Label* rgbLabel = rgbLabelRef.Get();
             if (!swatch || !rgbLabel)
@@ -776,10 +778,10 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
         };
         auto argbToColor = [](std::uint32_t newArgb, float intensity) {
             const auto c = InspectorUI::PickerStateToHdrColor(newArgb, intensity, kColorPickerMaxIntensity);
-            return std::array<float, 4>{c.r, c.g, c.b, c.a};
+            return Mathematics::Vector4{c.r, c.g, c.b, c.a};
         };
         cbs.onValueChanging = [fec, editState, applyLive, updateUi, argbToColor](std::uint32_t newArgb, float intensity) {
-            const std::array<float, 4> nc = argbToColor(newArgb, intensity);
+            const Mathematics::Vector4 nc = argbToColor(newArgb, intensity);
             if (!fec.Undo)
             {
                 applyLive(nc);
@@ -793,7 +795,7 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
             updateUi(newArgb, nc);
         };
         cbs.onApply = [fec, editState, applyLive, updateUi, argbToColor, writeColor](std::uint32_t newArgb, float intensity) {
-            const std::array<float, 4> nc = argbToColor(newArgb, intensity);
+            const Mathematics::Vector4 nc = argbToColor(newArgb, intensity);
             if (!fec.Undo)
             {
                 applyLive(nc);
@@ -845,7 +847,7 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
             auto* rgbLabelRaw = rgbLabelRawRef.Get();
             if (!swatchRaw || !rgbLabelRaw)
                 return;
-            std::array<float, 4> nc{0.0f, 0.0f, 0.0f, 1.0f};
+            Mathematics::Vector4 nc{0.0f, 0.0f, 0.0f, 1.0f};
             for (int i = 0; i < 4; ++i)
             {
                 if (!ReadPod(b, baseOffset + static_cast<std::size_t>(i) * sizeof(float), nc[i]))
@@ -887,7 +889,7 @@ void EmitQuatEulerRows(UIElement* parent, RefreshPlan* plan, const Snapshot& byt
 
     Quaternion q;
     ReadPod(bytes, baseOffset, q);
-    float euler[3] = {0.0f, 0.0f, 0.0f};
+    Mathematics::Vector3 euler;
     Components::EulerXYZDegreesFromQuaternion(q, euler[0], euler[1], euler[2]);
 
     // The Euler axes are derived from the whole quaternion, so all three rows
@@ -907,7 +909,7 @@ void EmitQuatEulerRows(UIElement* parent, RefreshPlan* plan, const Snapshot& byt
                     return;
                 Quaternion cur;
                 std::memcpy(&cur, b.data() + baseOffset, sizeof(Quaternion));
-                float e[3];
+                Mathematics::Vector3 e;
                 Components::EulerXYZDegreesFromQuaternion(cur, e[0], e[1], e[2]);
                 e[a] = deg;
                 const Quaternion next = Components::QuaternionFromEulerXYZDegrees(e[0], e[1], e[2]);
@@ -945,7 +947,7 @@ void EmitQuatEulerRows(UIElement* parent, RefreshPlan* plan, const Snapshot& byt
                 return;
             Quaternion cur;
             std::memcpy(&cur, b.data() + baseOffset, sizeof(Quaternion));
-            float e[3] = {0.0f, 0.0f, 0.0f};
+            Mathematics::Vector3 e;
             Components::EulerXYZDegreesFromQuaternion(cur, e[0], e[1], e[2]);
             // The quat -> Euler round-trip is lossy (a committed 90 re-derives as
             // 89.999996), so exact equality would visibly rewrite the row one tick

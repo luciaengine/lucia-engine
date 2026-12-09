@@ -11615,15 +11615,9 @@ void SettingsPanel::CreateTagsSettingsContent()
                 if (!root || tagIndex >= tags.size())
                     return;
 
-                constexpr auto modalId = "asset-tag-delete-confirm"_sid;
-                auto* modal = dynamic_cast<ConfirmActionModal*>(root->FindById(modalId));
+                auto* modal = ConfirmActionModal::FindOrCreate(*root, "asset-tag-delete-confirm");
                 if (!modal)
-                {
-                    auto child = std::make_unique<ConfirmActionModal>();
-                    child->SetId("asset-tag-delete-confirm");
-                    modal = child.get();
-                    root->AddChild(std::move(child));
-                }
+                    return;
                 const auto name = tags[tagIndex].Name;
                 const auto project = EngineCore::GetInstance().GetWorkspaceRoot();
                 const auto panel = MakeWeakRef(this);

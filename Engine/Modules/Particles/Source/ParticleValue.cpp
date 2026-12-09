@@ -93,8 +93,8 @@ float RemapParticleInput(const ParticleValueInput& input, float driver)
         return 0.0f;
     if (input.Wrap != ParticleWrap::Repeat && input.Wrap != ParticleWrap::Mirror)
     {
-        const double normalized = (static_cast<double>(driver) - input.Minimum) / span;
-        return static_cast<float>(std::clamp(normalized, 0.0, 1.0));
+        const auto [low, high] = std::minmax(input.Minimum, input.Maximum);
+        return Math::InverseLerp(input.Minimum, input.Maximum, std::clamp(driver, low, high));
     }
 
     if (driver == input.Maximum)

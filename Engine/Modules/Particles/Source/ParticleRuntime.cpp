@@ -1,4 +1,5 @@
 #include "Particles/ParticleRuntime.h"
+#include "Mathematics/Interpolation.h"
 
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Quaternion.h"
@@ -886,7 +887,7 @@ void ParticleRuntime::Spawn(const ParticleSimulationInput& input, float dt)
         std::fill(m_EmissionState.begin(), m_EmissionState.end(), 0.0);
         return;
     }
-    const uint32 wanted = EmissionCount(dt, std::clamp(input.EmissionFraction, 0.0f, 1.0f));
+    const uint32 wanted = EmissionCount(dt, Math::Clamp01(input.EmissionFraction));
     m_EmissionAge += dt;
     const uint32 room = limit - std::min(limit, m_Channels.Count());
     const uint32 count = std::min(wanted, room);

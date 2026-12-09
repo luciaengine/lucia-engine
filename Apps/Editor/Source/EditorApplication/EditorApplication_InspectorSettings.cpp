@@ -13,7 +13,7 @@
 #include "Editor/Settings/AssetPreviewSettings.h"
 #include "Editor/Settings/InfoCardAppearanceSettings.h"
 #include "Editor/Settings/GameUIScaleSettingsPage.h"
-#include "Editor/Settings/PhysicsSettingsPage.h"
+#include "Editor/Settings/Physics/PhysicsSettingsPage.h"
 #include "Editor/Settings/SceneViewExposureSettingsPage.h"
 #include "Editor/Settings/GraphSettingsPage.h"
 #include "Editor/Settings/LodSettingsPage.h"
