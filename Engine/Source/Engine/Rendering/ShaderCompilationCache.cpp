@@ -68,11 +68,11 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
             return it->second;
         if (!contextReady)
             return nullptr; // transient — do NOT cache or register in-flight
-        if (const auto awaiting = m_AwaitingCookedProgram.find(programKey); awaiting != m_AwaitingCookedProgram.end())
+        if (const uint64_t* awaiting = m_AwaitingCookedProgram.Find(programKey))
         {
-            if (awaiting->second == Rendering::ShaderCompileService::CookedProgramFetchGeneration())
+            if (*awaiting == Rendering::ShaderCompileService::CookedProgramFetchGeneration())
                 return nullptr; // still downloading: nothing new to probe
-            m_AwaitingCookedProgram.erase(awaiting);
+            m_AwaitingCookedProgram.Erase(programKey);
         }
         // Snapshot the invalidation epoch alongside the election: publish()
         // compares it to decide whether this compile's result is still current.
@@ -109,7 +109,7 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
         {
             std::lock_guard lock(m_Mutex);
             if (!cacheResult)
-                m_AwaitingCookedProgram[programKey] = fetchGeneration;
+                m_AwaitingCookedProgram.InsertOrAssign(programKey, fetchGeneration);
             // Resurrection guard: an invalidation landed while this compile ran,
             // so the SPIR-V just produced may predate the edit that swept the
             // cache. Skip the insert — the next request misses and recompiles
@@ -274,14 +274,14 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
 bool ShaderCompilationCache::IsAwaitingCookedProgram(const ShaderCacheKey& key, Rendering::ShaderSourceKind kind) const
 {
     std::lock_guard lock(m_Mutex);
-    return m_AwaitingCookedProgram.contains(ProgramKey{key, kind});
+    return m_AwaitingCookedProgram.Contains(ProgramKey{key, kind});
 }
 
 void ShaderCompilationCache::Clear()
 {
     std::lock_guard lock(m_Mutex);
     m_Cache.clear();
-    m_AwaitingCookedProgram.clear();
+    m_AwaitingCookedProgram.Clear();
     // Drop in-flight election so a post-clear request for a still-compiling key
     // starts a fresh compile rather than waiting on the pre-clear one. The old
     // compiler still releases its (now-orphaned) waiters with the pre-clear
