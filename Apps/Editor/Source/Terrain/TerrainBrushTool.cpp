@@ -159,7 +159,8 @@ void TerrainBrushCursorGizmo::Render(GizmoRenderContext& context)
         color = Color(0.95f, 0.65f, 0.25f, 0.9f);
     else if (Mode == TerrainBrushMode::Paint)
         color = Color(0.4f, 0.6f, 0.95f, 0.9f);
-    context.DrawWireCircle(Center, Normal, Radius, color, 2.0f);
+    // The cursor center is a 32-bit world point.
+    context.DrawWireCircle(context.ToDrawFrame(Mathematics::WorldPosition{}) + Center, Normal, Radius, color, 2.0f);
 }
 
 // ---------------------------------------------------------------------------
@@ -417,7 +418,7 @@ void TerrainBrushTool::OnPointerEvent(const ScenePointerEvent& event)
     // dispatch — runs in ApplyStrokePhase, which automation drives with the same points.
     Mathematics::Vector3 hit{};
     Mathematics::Vector3 normal{0.0f, 1.0f, 0.0f};
-    const bool hitSurface = RaycastSurface(event.ray, hit, normal);
+    const bool hitSurface = RaycastSurface(WorldOriginRay(event), hit, normal);
 
     if (hitSurface)
     {

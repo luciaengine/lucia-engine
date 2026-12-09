@@ -70,18 +70,24 @@ struct LabelAnchor
     bool CameraInside = false;
 };
 
+// The eye of `view` as a 32-bit world point, the frame of the mark-up shapes.
+Vector3 WorldOriginEye(const SceneTools::ScenePointerEvent& view)
+{
+    return (view.Anchor + view.CameraOffset) - Mathematics::WorldPosition{};
+}
+
 void AddPlacement(const PlacementSource& source, ECS::EntityHandle entity, const LabelAnchor& shape)
 {
     const SceneTools::ScenePointerEvent& view = source.View;
     const Vector3& top = shape.Top;
-    const float distance = (top - view.cameraPos).Length();
+    const float distance = (top - WorldOriginEye(view)).Length();
     // An orthographic view has no distance that sets the projected size: its height does.
-    const float span = view.tanHalfFovY > 0.0f ? distance : view.orthoHeight;
+    const float span = view.TanHalfFovY > 0.0f ? distance : view.OrthoHeight;
     if (shape.Radius < MarkupLabelOverlay::kMinAngularRadius * span)
         return;
 
     Mathematics::Vector2 anchor;
-    const bool topProjects = SceneTools::ProjectWorldToView(view, top, anchor);
+    const bool topProjects = SceneTools::ProjectWorldToView(view, Mathematics::WorldPosition::FromVector3(top), anchor);
     const bool topInView = topProjects && InView(anchor, view);
     if (!topInView && shape.CameraInside)
     {
@@ -93,7 +99,8 @@ void AddPlacement(const PlacementSource& source, ECS::EntityHandle entity, const
         // A framed volume: its top is out of the view, its center in it. Hold the pill at
         // the view's edge above the center rather than drop it.
         Mathematics::Vector2 center;
-        if (!SceneTools::ProjectWorldToView(view, shape.Center, center) || !InView(center, view))
+        if (!SceneTools::ProjectWorldToView(view, Mathematics::WorldPosition::FromVector3(shape.Center), center) ||
+            !InView(center, view))
             return;
         if (!topProjects)
             anchor = center;
@@ -115,7 +122,7 @@ void AddVolumePlacement(const PlacementSource& source, ECS::EntityHandle entity,
         return;
     AddPlacement(source, entity,
                  LabelAnchor{Vector3(volume->Center.x, volume->TopY, volume->Center.z), volume->Center,
-                             volume->BoundingRadius, MarkupVolumeContains(*volume, source.View.cameraPos)});
+                             volume->BoundingRadius, MarkupVolumeContains(*volume, WorldOriginEye(source.View))});
 }
 
 // A region's pill stands over its label point (inside even a C-shaped outline) at the walls'

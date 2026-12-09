@@ -179,10 +179,9 @@ Editor::SceneTools::ScenePointerEvent MakePointerEvent(const UIElement& pane,
     toolEv.viewY = local.y;
     toolEv.viewW = pane.GetLayoutWidth();
     toolEv.viewH = pane.GetLayoutHeight();
-    toolEv.ray = controller.MakeGizmoRay(local.x, local.y, toolEv.viewW, toolEv.viewH);
-    controller.PopulatePointerCameraState(toolEv);
     toolEv.button = button;
     toolEv.phase = phase;
+    controller.PopulatePointerEvent(toolEv);
     Editor::SceneTools::PopulateScenePointerMods(toolEv, ev.Mods);
     return toolEv;
 }
@@ -199,18 +198,14 @@ Editor::SceneTools::SceneKeyEvent MakeKeyEvent(const UIEvent& ev, bool pressed)
 }
 
 /// A measure end in world units. A perspective view puts the end on the plane through the orbit pivot that
-/// faces the camera; a 2D or orthographic view uses the ray origin.
+/// faces the camera; a 2D or orthographic view uses the ray origin. The measure ends are 32-bit world values.
 Mathematics::Vector3 MeasurePointFromPointer(const SceneViewController& controller,
                                              const Editor::SceneTools::ScenePointerEvent& ev)
 {
     if (controller.Is2DMode() || controller.IsOrthographic())
-        return ev.ray.origin;
-    const Mathematics::Vector3 planePoint = ev.cameraPos + ev.cameraForward * controller.GetCameraPose().Distance;
-    float t = 0.0f;
-    Mathematics::Vector3 hit;
-    if (Mathematics::IntersectRayPlane(ev.ray, planePoint, ev.cameraForward, t, hit))
-        return hit;
-    return ev.ray.origin;
+        return (ev.Anchor + ev.AnchorRay.origin) - Mathematics::WorldPosition{};
+    return Editor::SceneTools::PointerOnViewPlane(ev, controller.GetCameraPose().Distance) -
+           Mathematics::WorldPosition{};
 }
 
 /// The camera keys with no modifier conflict: [ and ] step the camera history, F frames the origin and

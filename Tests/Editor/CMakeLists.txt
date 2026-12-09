@@ -12,6 +12,7 @@ set(EDITOR_TEST_SOURCES
 	CssInspectorCardTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules/CssInspector/CssInspector.cpp
 	SceneViewTransformToolTests.cpp
+	SceneViewTransformToolFarFromOriginTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/MeasureSceneGizmo.cpp
 	# The shared gizmo icon helpers: billboard basis, icon world radius, circle emitter.
 	SceneViewGizmoHelpersTests.cpp

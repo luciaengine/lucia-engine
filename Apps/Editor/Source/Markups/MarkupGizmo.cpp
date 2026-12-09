@@ -62,12 +62,19 @@ Mathematics::Matrix4x4 BoxFrame(const MarkupWorldVolume& volume)
     return frame;
 }
 
+// The mark-up shapes are 32-bit world values: they draw from the world origin.
+SceneTools::GizmoPoint WorldOrigin(const GizmoRenderContext& context)
+{
+    return context.ToDrawFrame(Mathematics::WorldPosition{});
+}
+
 void DrawFill(GizmoRenderContext& context, const MarkupWorldVolume& volume, const Color& color)
 {
+    const SceneTools::GizmoPoint center = WorldOrigin(context) + volume.Center;
     if (volume.Shape == MarkupVolumeShape::Sphere)
-        context.DrawSolidSphere(volume.Center, volume.BoundingRadius, color);
+        context.DrawSolidSphere(center, volume.BoundingRadius, color);
     else
-        context.DrawSolidOrientedBox(volume.Center, volume.HalfExtents, volume.Axes, color);
+        context.DrawSolidOrientedBox(center, volume.HalfExtents, volume.Axes, color);
 }
 
 // The outline grown by `grow` meters; a sphere draws three rings when `rings`, else the one
@@ -78,19 +85,21 @@ void DrawOutline(GizmoRenderContext& context, const MarkupWorldVolume& volume, c
     if (volume.Shape == MarkupVolumeShape::Sphere)
     {
         const float radius = volume.BoundingRadius + grow;
+        const SceneTools::GizmoPoint center = WorldOrigin(context) + volume.Center;
         if (rings)
         {
-            SceneTools::DrawWireEllipsoid(context, volume.Center, volume.Axes[0], volume.Axes[1], volume.Axes[2],
+            SceneTools::DrawWireEllipsoid(context, center, volume.Axes[0], volume.Axes[1], volume.Axes[2],
                                           Vector3(radius, radius, radius), color, kLineThickness);
             return;
         }
         const Vector3 toCamera = (cameraPos - volume.Center).NormalizeOrZero();
-        context.DrawWireCircle(volume.Center, toCamera.LengthSquared() > 0.0f ? toCamera : Vector3(0.0f, 1.0f, 0.0f),
+        context.DrawWireCircle(center, toCamera.LengthSquared() > 0.0f ? toCamera : Vector3(0.0f, 1.0f, 0.0f),
                                radius, color, kLineThickness);
         return;
     }
     const Vector3 half = volume.HalfExtents + Vector3(grow, grow, grow);
-    context.DrawTransformedWireBox(half * -1.0f, half, BoxFrame(volume), color, kLineThickness);
+    context.DrawTransformedWireBox(context.ToDrawFrame(Mathematics::WorldPosition{}, BoxFrame(volume)), half * -1.0f,
+                                   half, color, kLineThickness);
 }
 
 // A region's walls and lid as one triangle list.
@@ -102,7 +111,7 @@ void DrawRegionFill(GizmoRenderContext& context, const MarkupECS::MarkupRegionMe
     for (const MarkupECS::MarkupRegionVertex& vertex : mesh.Vertices)
         scratch.push_back(vertex.Position);
     if (!scratch.empty())
-        context.DrawTriangles(scratch.data(), scratch.size(), color);
+        context.DrawTriangles(WorldOrigin(context), scratch.data(), scratch.size(), color);
 }
 
 // The outward normal on the ground plane at ring point `i` (the ring counter-clockwise from
@@ -160,7 +169,7 @@ void DrawPath(GizmoRenderContext& context, const MarkupECS::MarkupRegionGround& 
         a = b;
     }
     context.SetTriangleLayer(kFillLayer);
-    context.DrawTriangles(scratch.data(), scratch.size(), bandColor);
+    context.DrawTriangles(WorldOrigin(context), scratch.data(), scratch.size(), bandColor);
     context.SetTriangleLayer(0);
     scratch.clear();
     a = PathBandAt(ground, 0, cameraPos);
@@ -172,7 +181,7 @@ void DrawPath(GizmoRenderContext& context, const MarkupECS::MarkupRegionGround& 
             scratch.insert(scratch.end(), {a.Left, b.Left, a.Right, b.Right});
         a = b;
     }
-    context.DrawColoredLines(scratch.data(), scratch.size() / 2, lineColor, kLineThickness);
+    context.DrawColoredLines(WorldOrigin(context), scratch.data(), scratch.size() / 2, lineColor, kLineThickness);
 }
 
 // The region's rings at their base and along their top edge, `grow` meters out of each ring on
@@ -204,7 +213,7 @@ void DrawRegionOutline(GizmoRenderContext& context, const MarkupECS::MarkupRegio
         }
     }
     if (!scratch.empty())
-        context.DrawColoredLines(scratch.data(), scratch.size() / 2, color, kLineThickness);
+        context.DrawColoredLines(WorldOrigin(context), scratch.data(), scratch.size() / 2, color, kLineThickness);
 }
 
 } // namespace
@@ -230,9 +239,11 @@ void MarkupGizmo::Render(GizmoRenderContext& context)
     ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
     if (!bridge || !world)
         return;
-    const Vector3* cameraPos = context.GetCameraWorldPosition();
+    // The mark-up shapes are 32-bit world values, so the eye narrows to the world origin.
+    const Mathematics::WorldPosition* eye = context.GetCameraWorldPosition();
     const Application* application = Application::Get();
-    Draw(context, *world, *bridge, bridge->GetHighlight(), cameraPos ? *cameraPos : Vector3(0.0f, 0.0f, 0.0f),
+    Draw(context, *world, *bridge, bridge->GetHighlight(),
+         eye ? *eye - Mathematics::WorldPosition{} : Vector3(0.0f, 0.0f, 0.0f),
          application ? application->GetFrameCount() : 0);
 }
 

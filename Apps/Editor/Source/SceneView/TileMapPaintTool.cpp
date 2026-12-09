@@ -11,6 +11,7 @@
 #include "Editor/Shortcuts/EditorShortcuts.h"
 #include "Mathematics/MatrixOps.h"
 #include "Mathematics/Ray.h"
+#include "SceneView/SceneViewProjection.h"
 #include "TileMap/TileMapChunk.h"
 #include "TileMap/TileMapData.h"
 #include "TileMap/TileSetAsset.h"
@@ -807,7 +808,7 @@ void TileMapPaintTool::OnPointerEvent(const ScenePointerEvent& event)
 
     int32 cellX = 0;
     int32 cellY = 0;
-    if (!RayToCell(target, event.ray, cellX, cellY))
+    if (!RayToCell(target, WorldOriginRay(event), cellX, cellY))
     {
         m_Overlay.HideCursor();
     ClearPreview();

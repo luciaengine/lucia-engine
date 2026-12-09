@@ -6,6 +6,7 @@
 // MarkupLabelOverlay's distance rule, held pills and a member's pill yielding to its region's,
 // and the frame the Mark-ups panel's double-click takes.
 
+#include "GizmoTestCamera.h"
 #include "Markups/MarkupEditorBridge.h"
 #include "Markups/MarkupGizmo.h"
 #include "Markups/MarkupLabelOverlay.h"
@@ -131,7 +132,8 @@ class MarkupSceneViewTest : public ::testing::Test
     {
         Editor::SceneTools::ResetGizmoLineGroups(kViewId);
         Editor::SceneTools::ResetGizmoTriangleGroups(kViewId);
-        GizmoRenderContext context(kViewId, kViewId, &camera);
+        const Mathematics::WorldPosition eye = Mathematics::WorldPosition::FromVector3(camera);
+        GizmoRenderContext context(kViewId, kViewId, Editor::TestStubs::MakeGizmoTestCamera(eye), &eye);
         m_Gizmo.Draw(context, m_World, *m_Bridge, highlight, camera, ++m_Frame);
     }
 
@@ -169,11 +171,11 @@ class MarkupSceneViewTest : public ::testing::Test
         Editor::SceneTools::ScenePointerEvent view;
         view.viewW = 1280.0f;
         view.viewH = 720.0f;
-        view.cameraPos = camera;
-        view.cameraRight = Vector3(1.0f, 0.0f, 0.0f);
-        view.cameraUp = Vector3(0.0f, 1.0f, 0.0f);
-        view.cameraForward = Vector3(0.0f, 0.0f, 1.0f);
-        view.tanHalfFovY = std::tan(0.5f * 60.0f * 3.14159265f / 180.0f);
+        view.CameraOffset = camera;
+        view.CameraRight = Vector3(1.0f, 0.0f, 0.0f);
+        view.CameraUp = Vector3(0.0f, 1.0f, 0.0f);
+        view.CameraForward = Vector3(0.0f, 0.0f, 1.0f);
+        view.TanHalfFovY = std::tan(0.5f * 60.0f * 3.14159265f / 180.0f);
         return view;
     }
 

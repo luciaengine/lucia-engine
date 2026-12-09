@@ -536,9 +536,9 @@ TEST_F(MarkupRegionInspectorTest, TheMoveGizmoOnARegionStandsAtItsOrigin)
     const auto* translate = dynamic_cast<Editor::SceneTools::TransformTranslateGizmo*>(collector.GetGizmos()[0]);
     ASSERT_NE(translate, nullptr);
     const Mathematics::WorldPosition origin = World.GetComponent<Components::WorldTransform>(forest)->GetPosition();
-    EXPECT_NEAR(translate->GetPivot().x, origin.X, 1.0e-3);
-    EXPECT_NEAR(translate->GetPivot().y, origin.Y, 1.0e-3);
-    EXPECT_NEAR(translate->GetPivot().z, origin.Z, 1.0e-3);
+    EXPECT_NEAR(translate->GetPivot().X, origin.X, 1.0e-3);
+    EXPECT_NEAR(translate->GetPivot().Y, origin.Y, 1.0e-3);
+    EXPECT_NEAR(translate->GetPivot().Z, origin.Z, 1.0e-3);
 }
 
 // A region is always closed: one whose outline arrives open, from a scene file or a component

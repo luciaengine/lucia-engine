@@ -6,6 +6,7 @@
 #include "ECS/Query.h"
 #include "PathfindingECS/NavigationService.h"
 #include "PathfindingECS/NavigationSurfaceRuntime.h"
+#include "SceneView/SceneViewProjection.h"
 #include "Components/Navigation/NavigationSurface.h"
 #include "Pathfinding/NavigationWorld.h"
 #include "Pathfinding/GridMap.h"
@@ -16,6 +17,7 @@
 #include "UndoRedo/UndoRedoService.h"
 #include "Logger/Logger.h"
 #include "Mathematics/Vector3.h"
+#include "Mathematics/WorldPosition.h"
 #include "Types/Color.h"
 
 #include <cmath>
@@ -142,8 +144,9 @@ void NavGridBrushGizmo::Render(GizmoRenderContext& context)
             const float halfCell = cellSize * 0.5f;
             const float cellY = gridMap->GetCellHeight(cellX, cellZ) + yOffset;
 
-            // Draw wireframe box for this cell
-            context.DrawWireBox(Mathematics::Vector3(worldX, cellY, worldZ),
+            // Draw wireframe box for this cell. The grid holds 32-bit world values: the box draws from the world origin.
+            context.DrawWireBox(context.ToDrawFrame(Mathematics::WorldPosition{}) +
+                                    Mathematics::Vector3(worldX, cellY, worldZ),
                                 Mathematics::Vector3(halfCell, 0.01f, halfCell),
                                 color, 1.5f);
         }
@@ -202,7 +205,7 @@ void NavGridBrushTool::OnPointerEvent(const ScenePointerEvent& event)
     float hitZ = 0.0f;
     float hitY = 0.0f;
 
-    const bool hitGrid = RaycastToGrid(event.ray, hitX, hitZ, hitY);
+    const bool hitGrid = RaycastToGrid(WorldOriginRay(event), hitX, hitZ, hitY);
 
     // Always update brush gizmo position for preview
     if (hitGrid)

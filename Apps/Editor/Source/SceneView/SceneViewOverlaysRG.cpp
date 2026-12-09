@@ -535,7 +535,8 @@ void SceneViewController::DeclareOverlaysRG(RenderGraph::RGFrame& frame, RenderG
                     hasActiveCamera = true;
                 }
             }
-            m_CameraFrameGizmo.SetCamera(hasActiveCamera, activeCamera.params, activeCamera.WorldTransform());
+            m_CameraFrameGizmo.SetCamera(hasActiveCamera, activeCamera.params, activeCamera.WorldTransform(),
+                                         activeCamera.Eye());
             collector.AddGizmo(&m_CameraFrameGizmo);
         }
         collector.AddGizmo(&m_SplineSceneGizmo);
@@ -562,10 +563,8 @@ void SceneViewController::DeclareOverlaysRG(RenderGraph::RGFrame& frame, RenderG
         right = right.NormalizeOrZero();
         const Vector3 cameraUp = Vector3::Cross(forward, right).NormalizeOrZero();
 
-        const Vector3 camPosF(static_cast<float>(m_CamPos[0]),
-                              static_cast<float>(m_CamPos[1]),
-                              static_cast<float>(m_CamPos[2]));
-        Editor::SceneTools::GizmoRenderContext gizmoCtx(m_ViewId, m_CameraId, &camPosF, &cameraUp, &GetWorld());
+        const Mathematics::WorldPosition eye{m_CamPos[0], m_CamPos[1], m_CamPos[2]};
+        Editor::SceneTools::GizmoRenderContext gizmoCtx(m_ViewId, m_CameraId, cam, &eye, &cameraUp, &GetWorld());
         gizmoCtx.SetEditor2DMode(m_Is2DMode);
         if (m_Is2DMode || m_Orthographic)
         {
@@ -599,7 +598,8 @@ void SceneViewController::DeclareOverlaysRG(RenderGraph::RGFrame& frame, RenderG
         {
             // Per-group layer/transparency + view-space depth for the
             // transparent back-to-front sort (same metric as the old arm:
-            // average view-space Z, larger = further in LH view space).
+            // average view-space Z, larger = further in LH view space). The
+            // vertices are relative to the render origin, so they go through viewRel.
             size_t di = 0;
             for (const auto& group : *triGroups)
             {
@@ -611,7 +611,7 @@ void SceneViewController::DeclareOverlaysRG(RenderGraph::RGFrame& frame, RenderG
                 draw.isTransparent = (draw.color.a < 0.999f);
                 if (draw.isTransparent)
                 {
-                    const Mathematics::Matrix4x4& view = cam.view;
+                    const Mathematics::Matrix4x4& view = cam.viewRel;
                     double accumZ = 0.0;
                     for (uint32_t v = 0; v < vc; ++v)
                     {

@@ -96,10 +96,7 @@ bool SceneViewController::HasMeasureEndpointAtPointer(const Editor::SceneTools::
 {
     return false;
 }
-Editor::SceneTools::GizmoRay SceneViewController::MakeGizmoRay(float, float, float, float) const
-{
-    return {};
-}
+void SceneViewController::PopulatePointerEvent(Editor::SceneTools::ScenePointerEvent&) {}
 void SceneViewController::OnEntityPicked(ECS::EntityHandle, bool, bool, bool) {}
 void SceneViewController::PopulatePointerCameraState(Editor::SceneTools::ScenePointerEvent&) const {}
 bool SceneViewController::StepCameraHistoryBack()
