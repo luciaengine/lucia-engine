@@ -1,12 +1,12 @@
-// The engine draws of one three.js mesh object, one engine entity each. A Mesh draws once per
-// geometry part. An InstancedMesh draws each part once per instance. A BatchedMesh draws each
-// visible instance with the mesh of that instance's geometry. All draws of a mesh, geometry and
-// material share one engine batch.
+// The engine draws of one three.js mesh object, one engine entity each. A Mesh, a Line or Points
+// draw once per geometry part. An InstancedMesh draws each part once per instance. A BatchedMesh
+// draws each visible instance with the mesh of that instance's geometry. A Sprite draws its quad
+// turned to face the camera. All draws of a mesh, geometry and material share one engine batch.
 
-import { multiplyMatrices } from './convert.js';
+import { columnLength, multiplyMatrices, unitColumn } from './convert.js';
 import { GeometryFaces, type GeometryCache } from './geometry-cache.js';
-import { kThreeBackSide, type ThreeArrayTarget, type ThreeBatchedMesh, type ThreeInstancedMesh,
-    type ThreeMaterial } from './three-types.js';
+import { kThreeBackSide, type ThreeArrayTarget, type ThreeBatchedMesh, type ThreeCamera, type ThreeInstancedMesh,
+    type ThreeMaterial, type ThreeSprite } from './three-types.js';
 
 /** The engine mesh and material of one geometry part. */
 export interface DrawBinding {
@@ -50,6 +50,87 @@ export class MeshDraws implements DrawList {
 
     matrix(_draw: number, world: ArrayLike<number>, out: Float64Array): Float64Array {
         out.set(Array.from(world));
+        return out;
+    }
+
+    color(): void {}
+}
+
+/** Parts whose meshes are already in world space (point quads): one draw per part at the identity matrix. */
+export class WorldSpaceDraws implements DrawList {
+    readonly key = '';
+    readonly colored = false;
+    private readonly m_Bindings: DrawBinding[];
+
+    constructor(bindings: DrawBinding[]) {
+        this.m_Bindings = bindings;
+    }
+
+    get count(): number {
+        return this.m_Bindings.length;
+    }
+
+    binding(draw: number): DrawBinding {
+        return this.m_Bindings[draw];
+    }
+
+    matrix(_draw: number, _world: ArrayLike<number>, out: Float64Array): Float64Array {
+        out.fill(0);
+        out[0] = out[5] = out[10] = out[15] = 1;
+        return out;
+    }
+
+    color(): void {}
+}
+
+/**
+ * A Sprite: its quad at the object's position, in the camera's view plane, scaled by the object's
+ * world scale and turned by the material's rotation, as three.js's sprite shader places it.
+ * Without sizeAttenuation on a perspective camera the scale grows with depth, so the sprite keeps
+ * its size on screen.
+ */
+export class SpriteDraws implements DrawList {
+    readonly key = null;
+    readonly colored = false;
+    private readonly m_Bindings: DrawBinding[];
+    private readonly m_Object: ThreeSprite;
+    private readonly m_Camera: ThreeCamera;
+
+    constructor(object: ThreeSprite, bindings: DrawBinding[], camera: ThreeCamera) {
+        this.m_Object = object;
+        this.m_Bindings = bindings;
+        this.m_Camera = camera;
+    }
+
+    get count(): number {
+        return this.m_Bindings.length;
+    }
+
+    binding(draw: number): DrawBinding {
+        return this.m_Bindings[draw];
+    }
+
+    matrix(_draw: number, world: ArrayLike<number>, out: Float64Array): Float64Array {
+        const camera = this.m_Camera.matrixWorld.elements;
+        const material = this.m_Object.material as ThreeMaterial;
+        const right = unitColumn(camera, 0), up = unitColumn(camera, 1), back = unitColumn(camera, 2);
+        let scaleX = columnLength(world, 0), scaleY = columnLength(world, 1);
+        if (material.sizeAttenuation === false && !this.m_Camera.isOrthographicCamera) {
+            const depth = -((world[12] - camera[12]) * back[0] + (world[13] - camera[13]) * back[1] + (world[14] - camera[14]) * back[2]);
+            scaleX *= depth;
+            scaleY *= depth;
+        }
+        const turn = material.rotation ?? 0;
+        const cos = Math.cos(turn), sin = Math.sin(turn);
+        const offsetX = 0.5 - this.m_Object.center.x, offsetY = 0.5 - this.m_Object.center.y;
+        for (let i = 0; i < 3; ++i) {
+            out[i] = (right[i] * cos + up[i] * sin) * scaleX;
+            out[4 + i] = (up[i] * cos - right[i] * sin) * scaleY;
+            out[8 + i] = back[i];
+            out[12 + i] = world[12 + i] + out[i] * offsetX + out[4 + i] * offsetY;
+        }
+        out[3] = out[7] = out[11] = 0;
+        out[15] = 1;
         return out;
     }
 

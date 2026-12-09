@@ -143,15 +143,16 @@ export interface Abi {
      */
     ge_transforms_set(entities: Ptr, count: number, positions: Ptr, bases: Ptr): number;
     /**
-     * Registers a mesh from a 52-byte block of ten uint32 addresses and three uint32 counts:
+     * Registers a mesh from a 56-byte block of ten uint32 addresses and four uint32 values:
      * positions, normals, uvs, tangents, colors, joints, weights, morph positions, morph normals,
-     * indices, then vertexCount, indexCount and morphCount. Every array holds engine-space values
+     * indices, then vertexCount, indexCount, morphCount and topology (0 triangles, 1 lines,
+     * 2 points). Every array holds engine-space values
      * for `vertexCount` vertices: positions and normals float32 x3 (required), uvs float32 x2,
      * tangents float32 x4 (handedness in w), linear RGBA colors float32 x4, joints uint16 x4 and
      * weights float32 x4 (both or neither). Morph positions hold `morphCount` targets (up to 64)
      * of position offsets, float32 x3 per vertex, target by target; morph normals, optional, their
-     * normal offsets. `indices` (uint32, optional) lists triangle corners in the engine's winding;
-     * without it the vertices are a triangle list in order. An absent array is address 0. The
+     * normal offsets. `indices` (uint32, optional) lists the corners (triangles in the engine's
+     * winding, 3 each; lines 2 each; points 1 each); without it the vertices draw in order. An absent array is address 0. The
      * data is copied. Returns the mesh handle, or 0 on failure.
      */
     ge_mesh_create(block: Ptr): number;

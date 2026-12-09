@@ -73,6 +73,8 @@ export interface StubMesh {
     /** Per morph target, its position offsets and normal offsets (null without them). */
     morphs: Array<{ positions: number[]; normals: number[] | null }>;
     indices: number[] | null;
+    /** 0 triangles, 1 lines, 2 points. */
+    topology: number;
 }
 
 export interface StubSkin { jointCount: number; pose: number[] | null; poses: number }
@@ -303,7 +305,7 @@ export class StubAbi implements Abi {
 
     ge_mesh_create(block: Ptr): number {
         const [positions, normals, uvs, tangents, colors, joints, weights, morphPositions, morphNormals, indices,
-            vertexCount, indexCount, morphCount] = Array.from(new Uint32Array(this.m_Buffer, block, 13));
+            vertexCount, indexCount, morphCount, topology] = Array.from(new Uint32Array(this.m_Buffer, block, 14));
         this.calls.push(`ge_mesh_create(${vertexCount}, ${indexCount})`);
         if (positions === 0 || normals === 0) return this.fail('ge_mesh_create: positions and normals are required');
         const floats = (pointer: Ptr, width: number, at = 0) =>
@@ -318,7 +320,7 @@ export class StubAbi implements Abi {
             positions: floats(positions, 3)!, normals: floats(normals, 3)!, uvs: floats(uvs, 2), tangents: floats(tangents, 4),
             colors: floats(colors, 4), joints: joints === 0 ? null : Array.from(new Uint16Array(this.m_Buffer, joints, vertexCount * 4)),
             weights: floats(weights, 4), morphs,
-            indices: indices === 0 ? null : Array.from(new Uint32Array(this.m_Buffer, indices, indexCount)),
+            indices: indices === 0 ? null : Array.from(new Uint32Array(this.m_Buffer, indices, indexCount)), topology,
         });
         return handle;
     }

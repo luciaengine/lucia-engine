@@ -14,6 +14,11 @@
 #include <string_view>
 #include <vector>
 
+namespace GameEngine
+{
+enum class MeshPrimitiveTopology : uint32_t;
+}
+
 namespace GameEngine::Engine::Renderer
 {
 class RenderServices;
@@ -28,7 +33,8 @@ namespace GameEngine::WebLibrary
 /// Tangents, Colors, Joints and Weights are optional (null); Joints and Weights come together.
 /// MorphPositions holds `MorphCount` targets of `VertexCount` position deltas (3 each), target by
 /// target; MorphNormals, optional, holds their normal deltas in the same layout. Indices is
-/// optional: null draws the vertices as a triangle list in order. The winding is the engine's
+/// optional: null draws the vertices in order. Topology is the engine's MeshPrimitiveTopology:
+/// triangles take 3 corners each, lines 2, points 1. The triangle winding is the engine's
 /// (clockwise seen from the front, after the page's conversion from a right-handed source).
 struct PageMeshData
 {
@@ -45,8 +51,9 @@ struct PageMeshData
     uint32_t VertexCount = 0;
     uint32_t IndexCount = 0;
     uint32_t MorphCount = 0;
+    MeshPrimitiveTopology Topology{};
 };
-static_assert(sizeof(void*) != 4 || sizeof(PageMeshData) == 52, "PageMeshData is the ABI's 52-byte block");
+static_assert(sizeof(void*) != 4 || sizeof(PageMeshData) == 56, "PageMeshData is the ABI's 56-byte block");
 
 /// How a page material shades. The values are the ABI's.
 enum class PageShading : uint32_t

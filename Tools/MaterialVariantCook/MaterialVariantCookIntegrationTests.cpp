@@ -1091,6 +1091,9 @@ TEST(MaterialVariantCookIntegration, CommittedGraphSamplesCookValidatedWebPackag
             const std::string name = std::string(page.Name) +
                                      (blends ? GameEngine::Tools::MaterialCook::kPageBlendComposites[composite].Suffix : "");
             EXPECT_GE(CookedVariantCount(result.output, name), page.Rows.size()) << name << '\n' << result.output;
+            EXPECT_GT(CookedVertexColorVariantCount(result.output, name), 0u)
+                << name << " cooks the vertex-colour rows a page's colored lines and points draw with\n" << result.output;
         }
     }
+    EXPECT_GT(CookedVertexColorVariantCount(result.output, "page-unlit"), 0u) << result.output;
 }
