@@ -994,8 +994,6 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
     MeshGPURegistry& meshReg = rs->GetMeshGPURegistry();
     auto& skeletonStore = Engine::Renderer::SkeletonStore::Instance();
 
-    const glm::mat4 viewProj = m_FrameCameraData.viewProj.GetGLM();
-
     // Resolve every selection/hover draw NOW — the exec lambda replays the
     // snapshot with zero ECS/registry access.
     std::vector<MaskDraw> draws;
@@ -1062,9 +1060,8 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
             }
         }
 
-        const glm::mat4 model = xf.ToMatrix4x4(xf.GetPosition() - Mathematics::WorldPosition{}).GetGLM();
-        const glm::mat4 vpm = viewProj * model;
-        std::memcpy(d.vpm, &vpm[0][0], sizeof(d.vpm));
+        const Mathematics::Matrix4x4 vpm = Editor::SelectionMaskClipFromLocal(m_FrameCameraData, xf);
+        std::memcpy(d.vpm, vpm.Data(), sizeof(d.vpm));
 
         d.coreVB = entryBindings.coreVB;
         d.jointsVB = entryBindings.jointsVB;
@@ -1135,7 +1132,7 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
         return;
     }
 
-    // ── Cheap dirty key: dimensions + camera VP + per-contributor id, world
+    // ── Cheap dirty key: dimensions + camera relative VP and render-origin sector + per-contributor id, world
     // transform, and (MeshRenderer) mesh identity and on/off state.
     // Skinned/wind silhouettes animate without a transform change, and
     // plugin/procedural contributors (e.g. an EZTree with no MeshRenderer) carry
@@ -1155,7 +1152,8 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
     };
     auto foldU64 = [&](uint64_t v) { foldBytes(&v, sizeof(v)); };
     foldU64((static_cast<uint64_t>(w) << 32) | h);
-    foldBytes(m_FrameCameraData.viewProj.Data(), sizeof(float) * 16);
+    foldBytes(m_FrameCameraData.viewProjRel.Data(), sizeof(float) * 16);
+    foldBytes(m_FrameCameraData.renderOriginSector, sizeof(m_FrameCameraData.renderOriginSector));
     for (const ECS::EntityHandle e : contributors)
     {
         foldU64(static_cast<uint64_t>(ECS::EntityHandleHash{}(e)));
