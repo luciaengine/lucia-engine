@@ -47,6 +47,13 @@ const char* ReturnString(std::string text)
     return g_ReturnedString.c_str();
 }
 
+bool RequireRenderer(const Engine::Renderer::RenderServices* renderServices, std::string_view call)
+{
+    if (!renderServices)
+        SetLastError("{} needs the renderer that ge_create brings up.", call);
+    return renderServices != nullptr;
+}
+
 } // namespace GameEngine::WebLibrary
 
 extern "C"

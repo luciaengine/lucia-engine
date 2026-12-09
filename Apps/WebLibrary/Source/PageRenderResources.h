@@ -6,8 +6,10 @@
 // asset.
 
 #include "AssetCore/GUID.h"
+#include "Rendering/Core/Handle.h"
 #include "Types/FlatMap.h"
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -40,13 +42,29 @@ struct PageMeshData
 /// How a page material shades. The values are the ABI's.
 enum class PageShading : uint32_t
 {
-    Standard = 0, ///< Metallic-roughness PBR.
-    Unlit = 1,    ///< The base color, unlit.
+    Standard = 0,     ///< Metallic-roughness PBR.
+    Unlit = 1,        ///< The base color, unlit.
+    Layered = 2,      ///< Standard, with clear coat, sheen, iridescence and anisotropy.
+    Transmissive = 3, ///< Layered, with transmission through a volume of the given thickness.
 };
 
-/// A page material as the ABI passes it, 64 bytes. Colors are linear. Shading, AlphaMode,
-/// DoubleSided and VertexColors choose the material's shader; the other fields are values a
-/// ge_material_update can change.
+/// The blend equation of a Blend material. The factor and operation values are MaterialBlendFactor
+/// and MaterialBlendOp.
+struct PageBlend
+{
+    uint8_t SrcColor = 6; ///< SrcAlpha.
+    uint8_t DstColor = 7; ///< OneMinusSrcAlpha.
+    uint8_t ColorOp = 0;  ///< Add.
+    uint8_t SrcAlpha = 1; ///< One.
+    uint8_t DstAlpha = 7; ///< OneMinusSrcAlpha.
+    uint8_t AlphaOp = 0;  ///< Add.
+    uint8_t Reserved[2] = {};
+};
+
+/// A page material as the ABI passes it, 160 bytes. Colors are linear. Shading, AlphaMode,
+/// DoubleSided, VertexColors, DepthWrite, DepthTest and Blend (for a Blend material) choose the
+/// material's pipeline; the other fields are values a ge_material_update can change. The layered
+/// values apply to Layered and Transmissive materials; Ior and the specular values to every lit one.
 struct PageMaterialParams
 {
     float BaseColor[4] = {1.0f, 1.0f, 1.0f, 1.0f}; ///< RGB and opacity.
@@ -58,9 +76,50 @@ struct PageMaterialParams
     uint32_t AlphaMode = 0;   ///< 0 Opaque, 1 Mask, 2 Blend.
     uint32_t DoubleSided = 0;
     uint32_t VertexColors = 0; ///< 1 multiplies the base color by the mesh's vertex colors.
+    uint32_t DepthWrite = 1;
+    uint32_t DepthTest = 1;
+    PageBlend Blend;
+    float Ior = 1.5f;
+    float SpecularIntensity = 1.0f;
+    float SpecularColor[3] = {1.0f, 1.0f, 1.0f};
+    float ClearCoat = 0.0f;
+    float ClearCoatRoughness = 0.0f;
+    float SheenColor[3] = {0.0f, 0.0f, 0.0f}; ///< Linear, times the sheen weight.
+    float SheenRoughness = 1.0f;
+    float Iridescence = 0.0f;
+    float IridescenceIor = 1.3f;
+    float IridescenceThickness = 400.0f; ///< Nanometers.
+    float Anisotropy = 0.0f;             ///< -1 to 1 along the tangent.
+    float AnisotropyRotation = 0.0f;     ///< Radians, in the tangent plane.
+    float Transmission = 0.0f;
+    float Thickness = 0.0f;              ///< World units through the volume.
+    float AttenuationColor[3] = {1.0f, 1.0f, 1.0f};
+    float AttenuationDistance = 0.0f;    ///< World units; 0 absorbs nothing.
+};
+static_assert(sizeof(PageMaterialParams) == 160, "PageMaterialParams is the ABI's 160-byte block");
+
+/// A material slot that a page texture binds to. The values are the ABI's. An unlit material has
+/// only BaseColor.
+enum class PageTextureSlot : uint32_t
+{
+    BaseColor = 0,         ///< RGB times the base color, A times the opacity. sRGB.
+    Normal = 1,            ///< Tangent-space normal, XYZ in RGB.
+    MetallicRoughness = 2, ///< Roughness in G, metalness in B, as glTF packs them.
+    Emissive = 3,          ///< RGB times the emissive color. sRGB.
+    Occlusion = 4,         ///< Ambient occlusion in R.
+};
+inline constexpr uint32_t kPageTextureSlotCount = 5;
+
+/// How a material slot samples its texture, as the ABI passes it, 48 bytes.
+struct PageTextureSampling
+{
+    /// The UV transform as two rows of a 2x3 matrix: {m00, m01, offsetU, 0, m10, m11, offsetV, 0}.
+    float Transform[8] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+    uint32_t Wrap = 0;   ///< 0 repeat, 1 clamp to edge, 2 mirrored repeat.
+    uint32_t Filter = 2; ///< 0 nearest, 1 linear, 2 linear between mips.
     uint32_t Reserved[2] = {};
 };
-static_assert(sizeof(PageMaterialParams) == 64, "PageMaterialParams is the ABI's 64-byte block");
+static_assert(sizeof(PageTextureSampling) == 48, "PageTextureSampling is the ABI's 48-byte block");
 
 /// Every call checks its arguments and handles first, then that `renderServices` is not null (the
 /// renderer ge_create brings up), and fails with the last error naming `call`.
@@ -87,6 +146,17 @@ public:
     /// The GUID of a live material handle; the null GUID, with the last error naming `call`, otherwise.
     GUID MaterialGuid(uint32_t handle, std::string_view call) const;
 
+    /// Binds page texture `texture` (its GPU texture `gpuTexture`) to `slot` of a live material, sampled
+    /// as `sampling` says. Texture 0 clears the slot to its default.
+    bool SetMaterialTexture(Engine::Renderer::RenderServices* renderServices, uint32_t material, uint32_t slot,
+                            uint32_t texture, Rendering::TextureHandle gpuTexture,
+                            const PageTextureSampling& sampling, std::string_view call);
+    /// Binds the new GPU texture of page texture `texture` to every slot that binds it.
+    void RebindTexture(Engine::Renderer::RenderServices& renderServices, uint32_t texture,
+                       Rendering::TextureHandle gpuTexture);
+    /// Clears every slot that binds page texture `texture`.
+    void UnbindTexture(Engine::Renderer::RenderServices& renderServices, uint32_t texture);
+
     /// Forgets every handle. The renderer that owned the resources is already gone.
     void Clear();
 
@@ -95,12 +165,16 @@ private:
     {
         GUID Guid;
         PageMaterialParams Params;
+        /// The page texture each slot binds, by PageTextureSlot; 0 for none.
+        std::array<uint32_t, kPageTextureSlotCount> Textures{};
     };
+
+    void ClearSlot(Engine::Renderer::RenderServices& renderServices, MaterialEntry& entry, uint32_t slot);
 
     FlatMap<uint32_t, GUID> m_Meshes;
     FlatMap<uint32_t, MaterialEntry> m_Materials;
     /// Registered materials no handle names, by shader key (PageMaterialShaderKey), for reuse.
-    FlatMap<uint32_t, std::vector<GUID>> m_FreeMaterials;
+    FlatMap<uint64_t, std::vector<GUID>> m_FreeMaterials;
     uint32_t m_NextHandle = 1;
 };
 

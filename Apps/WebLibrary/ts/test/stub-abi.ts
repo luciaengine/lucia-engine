@@ -72,8 +72,17 @@ export interface StubMesh {
 
 export interface StubMaterial {
     baseColor: number[]; emissive: number[]; metallic: number; roughness: number; alphaCutoff: number;
-    shading: number; alphaMode: number; doubleSided: number; vertexColors: number;
+    shading: number; alphaMode: number; doubleSided: number; vertexColors: number; depthWrite: number; depthTest: number;
+    blend: number[];
+    /** The 22 floats after the blend block: ior, specular, coat, sheen, iridescence, anisotropy, transmission. */
+    physical: number[];
 }
+
+export interface StubTexture {
+    width: number; height: number; srgb: number; usage: number; mips: number; rgba: number[]; uploads: number;
+}
+
+export interface StubSlot { texture: number; transform: number[]; wrap: number; filter: number }
 
 export class StubAbi implements Abi {
     readonly calls: string[] = [];
@@ -96,6 +105,10 @@ export class StubAbi implements Abi {
     readonly meshes = new Map<number, StubMesh>();
     /** The materials ge_material_create registered, by handle, as their last parameter block. */
     readonly materials = new Map<number, StubMaterial>();
+    /** The textures ge_texture_create made, by handle. */
+    readonly textures = new Map<number, StubTexture>();
+    /** The slots ge_material_set_texture bound, by material handle, by slot. */
+    readonly slots = new Map<number, Array<StubSlot | undefined>>();
     /** The mesh and material ge_entity_set_renderer bound, by entity. */
     readonly renderers = new Map<EntityId, { mesh: number; material: number }>();
 
@@ -306,7 +319,47 @@ export class StubAbi implements Abi {
 
     ge_material_destroy(material: number): number {
         this.calls.push(`ge_material_destroy(${material})`);
+        this.slots.delete(material);
         return this.materials.delete(material) ? 0 : this.fail(`ge_material_destroy: ${material} is not a live material handle.`);
+    }
+
+    ge_texture_create(desc: Ptr, pixels: Ptr, byteCount: number): number {
+        const [width, height, srgb, usage, mips] = new Uint32Array(this.m_Buffer, desc, 5);
+        this.calls.push(`ge_texture_create(${width}x${height})`);
+        if (byteCount !== width * height * 4) return this.fail(`ge_texture_create: ${byteCount} bytes is not ${width}x${height} RGBA8`);
+        const handle = this.m_NextResource++;
+        this.textures.set(handle, { width, height, srgb, usage, mips, rgba: Array.from(new Uint8Array(this.m_Buffer, pixels, byteCount)), uploads: 1 });
+        return handle;
+    }
+
+    ge_texture_update(texture: number, pixels: Ptr, byteCount: number): number {
+        this.calls.push(`ge_texture_update(${texture})`);
+        const stub = this.textures.get(texture);
+        if (!stub) return this.fail(`ge_texture_update: ${texture} is not a live texture handle.`);
+        if (byteCount !== stub.width * stub.height * 4) return this.fail('ge_texture_update: a texture keeps its size');
+        stub.rgba = Array.from(new Uint8Array(this.m_Buffer, pixels, byteCount));
+        ++stub.uploads;
+        return 0;
+    }
+
+    ge_texture_destroy(texture: number): number {
+        this.calls.push(`ge_texture_destroy(${texture})`);
+        if (!this.textures.delete(texture)) return this.fail(`ge_texture_destroy: ${texture} is not a live texture handle.`);
+        for (const slots of this.slots.values()) slots.forEach((slot, i) => { if (slot?.texture === texture) slots[i] = undefined; });
+        return 0;
+    }
+
+    ge_material_set_texture(material: number, slot: number, texture: number, sampling: Ptr): number {
+        this.calls.push(`ge_material_set_texture(${material}, ${slot}, ${texture})`);
+        const params = this.materials.get(material);
+        if (!params) return this.fail(`ge_material_set_texture: ${material} is not a live material handle.`);
+        if (slot > 4 || (params.shading === 1 && slot !== 0)) return this.fail(`ge_material_set_texture: slot ${slot} is not a slot of material ${material}`);
+        if (texture !== 0 && !this.textures.has(texture)) return this.fail(`ge_material_set_texture: ${texture} is not a live texture handle.`);
+        const slots = this.slots.get(material) ?? [];
+        const [wrap, filter] = new Uint32Array(this.m_Buffer, sampling + 32, 2);
+        slots[slot] = texture === 0 ? undefined : { texture, transform: Array.from(new Float32Array(this.m_Buffer, sampling, 8)), wrap, filter };
+        this.slots.set(material, slots);
+        return 0;
     }
 
     ge_entity_set_renderer(entity: EntityId, mesh: number, material: number): number {
@@ -322,10 +375,12 @@ export class StubAbi implements Abi {
 
     private materialParams(params: Ptr): StubMaterial {
         const f = new Float32Array(this.m_Buffer, params, 10);
-        const u = new Uint32Array(this.m_Buffer, params + 40, 4);
+        const u = new Uint32Array(this.m_Buffer, params + 40, 6);
         return {
             baseColor: Array.from(f.subarray(0, 4)), emissive: Array.from(f.subarray(4, 7)), metallic: f[7], roughness: f[8],
-            alphaCutoff: f[9], shading: u[0], alphaMode: u[1], doubleSided: u[2], vertexColors: u[3],
+            alphaCutoff: f[9], shading: u[0], alphaMode: u[1], doubleSided: u[2], vertexColors: u[3], depthWrite: u[4],
+            depthTest: u[5], blend: Array.from(new Uint8Array(this.m_Buffer, params + 64, 6)),
+            physical: Array.from(new Float32Array(this.m_Buffer, params + 72, 22)),
         };
     }
 

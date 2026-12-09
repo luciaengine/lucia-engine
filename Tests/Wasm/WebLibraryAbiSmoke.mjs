@@ -367,13 +367,30 @@ test('page meshes and materials: the data and handles are checked first, then th
     assert.equal(abi.ge_mesh_create(floats, floats, 0, 0, 0, 3, 0, 0), 0);
     assert.match(lastError(), /^ge_mesh_create needs the renderer that ge_create brings up/);
 
-    const params = core._malloc(64);
-    const block = new DataView(core.HEAPU8.buffer, params, 64);
-    for (let i = 0; i < 64; i += 4) block.setUint32(i, 0, true);
+    const kMaterialParamsBytes = 160;
+    const params = core._malloc(kMaterialParamsBytes);
+    const block = new DataView(core.HEAPU8.buffer, params, kMaterialParamsBytes);
+    for (let i = 0; i < kMaterialParamsBytes; i += 4) block.setUint32(i, 0, true);
+    block.setUint32(40, 4, true);
+    assert.equal(abi.ge_material_create(params), 0);
+    assert.match(lastError(), /^ge_material_create: shading 4 is not 0 \(standard\), 1 \(unlit\), 2 \(layered\) or 3 \(transmissive\)\./);
+    block.setUint32(40, 0, true);
     block.setUint32(44, 5, true);
     assert.equal(abi.ge_material_create(params), 0);
     assert.match(lastError(), /^ge_material_create: alpha mode 5 is not 0 \(opaque\), 1 \(mask\) or 2 \(blend\)\./);
-    block.setUint32(44, 0, true);
+    block.setUint32(44, 2, true);
+    block.setUint8(65, 15);
+    assert.equal(abi.ge_material_create(params), 0);
+    assert.match(lastError(), /^ge_material_create: blend factor 15 is not a MaterialBlendFactor \(0 to 14\)\./);
+    block.setUint8(65, 0);
+    block.setUint8(69, 5);
+    assert.equal(abi.ge_material_create(params), 0);
+    assert.match(lastError(), /^ge_material_create: blend operation 5 is not a MaterialBlendOp \(0 to 4\)\./);
+    block.setUint8(69, 0);
+    block.setFloat32(156, NaN, true);
+    assert.equal(abi.ge_material_create(params), 0);
+    assert.match(lastError(), /^ge_material_create: a value is not finite\./);
+    block.setFloat32(156, 0, true);
     assert.equal(abi.ge_material_create(params), 0);
     assert.match(lastError(), /^ge_material_create needs the renderer that ge_create brings up/);
 
@@ -390,6 +407,42 @@ test('page meshes and materials: the data and handles are checked first, then th
 
     for (const pointer of [floats, indices, params]) core._free(pointer);
     assert.equal(abi.ge_entity_destroy(entity), kOk);
+});
+
+test('page textures: the description, pixels and handles are checked first, then the renderer', () => {
+    boot();
+    const desc = core._malloc(32);
+    const words = new Uint32Array(core.HEAPU8.buffer, desc, 8);
+    const pixels = core._malloc(16);
+
+    assert.equal(abi.ge_texture_create(0, pixels, 16), 0);
+    assert.match(lastError(), /^ge_texture_create needs a texture description\./);
+    words.set([0, 2, 0, 0, 0, 0, 0, 0]);
+    assert.equal(abi.ge_texture_create(desc, pixels, 16), 0);
+    assert.match(lastError(), /^ge_texture_create: the size 0x2 is empty\./);
+    words.set([2, 2, 1, 1, 0, 0, 0, 0]);
+    assert.equal(abi.ge_texture_create(desc, pixels, 16), 0);
+    assert.match(lastError(), /^ge_texture_create: a normal map is not sRGB\./);
+    words.set([2, 2, 0, 0, 0, 0, 0, 0]);
+    assert.equal(abi.ge_texture_create(desc, pixels, 12), 0);
+    assert.match(lastError(), /^ge_texture_create: a 2x2 RGBA8 image is 16 bytes \(got 12\)\./);
+    assert.equal(abi.ge_texture_create(desc, pixels, 16), 0);
+    assert.match(lastError(), /^ge_texture_create needs the renderer that ge_create brings up/);
+
+    assert.equal(abi.ge_texture_update(42, pixels, 16), kFailed);
+    assert.match(lastError(), /^ge_texture_update: 42 is not a live texture handle\./);
+    assert.equal(abi.ge_texture_destroy(42), kFailed);
+    assert.match(lastError(), /^ge_texture_destroy: 42 is not a live texture handle\./);
+
+    const sampling = core._malloc(48);
+    assert.equal(abi.ge_material_set_texture(42, 0, 0, 0), kFailed);
+    assert.match(lastError(), /^ge_material_set_texture needs a sampling block\./);
+    assert.equal(abi.ge_material_set_texture(42, 0, 43, sampling), kFailed);
+    assert.match(lastError(), /^ge_material_set_texture: 43 is not a live texture handle\./);
+    assert.equal(abi.ge_material_set_texture(42, 0, 0, sampling), kFailed);
+    assert.match(lastError(), /^ge_material_set_texture: 42 is not a live material handle\./);
+
+    for (const pointer of [desc, pixels, sampling]) core._free(pointer);
 });
 
 // ---- components -------------------------------------------------------------------------

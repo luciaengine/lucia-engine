@@ -62,6 +62,16 @@ bool NeedsExtendedSurface(const ImportedMaterialData& material)
 }
 } // namespace
 
+void ModelMaterialBridge::EnablePhysicalLobes(MaterialDocument& document, PhysicalLobes lobes)
+{
+    if (lobes == PhysicalLobes::None)
+        return;
+    for (const char* lobe : {"enableClearCoat", "enableSheen", "enableAnisotropy", "enableIridescence"})
+        document.properties[lobe] = true;
+    if (lobes == PhysicalLobes::Transmissive)
+        document.properties["enableTransmissionThick"] = true;
+}
+
 GUID ModelMaterialBridge::DeriveMaterialGuid(const GUID& modelGuid, uint32_t materialIndex)
 {
     // Key layout lives in AssetCore/SubassetDeriveKeys.h; the journal persists

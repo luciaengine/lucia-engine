@@ -1,0 +1,71 @@
+#pragma once
+
+// The textures a page makes from its own pixels (ge_texture_create): one GPU texture per handle,
+// owned by the page, not an asset. A material slot binds it directly (PageRenderResources).
+
+#include "Rendering/Core/Handle.h"
+#include "Types/FlatMap.h"
+
+#include <cstdint>
+#include <string_view>
+
+namespace GameEngine::Engine::Renderer
+{
+class RenderServices;
+}
+
+namespace GameEngine::WebLibrary
+{
+
+/// What a page texture's pixels hold. The values are the ABI's.
+enum class PageTextureUsage : uint32_t
+{
+    Color = 0,  ///< Color or packed data, filtered per channel.
+    Normal = 1, ///< A tangent-space normal map: its mips stay unit length.
+};
+
+/// A page texture as the ABI describes it, 32 bytes. The pixels are RGBA, 8 bits per channel,
+/// `Width * Height * 4` bytes, row 0 first.
+struct PageTextureDesc
+{
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+    uint32_t Srgb = 0;  ///< 1: the color channels are sRGB encoded.
+    uint32_t Usage = 0; ///< PageTextureUsage.
+    uint32_t Mips = 0;  ///< 1: build the full mip chain on every upload.
+    uint32_t Reserved[3] = {};
+};
+static_assert(sizeof(PageTextureDesc) == 32, "PageTextureDesc is the ABI's 32-byte block");
+
+/// Every call checks its arguments and handles first, then that `renderServices` is not null (the
+/// renderer ge_create brings up), and fails with the last error naming `call`.
+class PageTextures
+{
+public:
+    /// Uploads `pixels` as a new texture; 0, with the last error naming `call`, on failure.
+    uint32_t Create(Engine::Renderer::RenderServices* renderServices, const PageTextureDesc& desc, const uint8_t* pixels,
+                    uint32_t byteCount, std::string_view call);
+    /// Writes new pixels of the same size. A texture without mips is written in place; one with mips
+    /// is uploaded again as a new GPU texture, and `outReplaced` is set so the caller binds it again.
+    bool Update(Engine::Renderer::RenderServices* renderServices, uint32_t handle, const uint8_t* pixels,
+                uint32_t byteCount, std::string_view call, bool& outReplaced);
+    /// Releases the GPU texture once no frame in flight samples it. Unbind its material slots first.
+    bool Destroy(Engine::Renderer::RenderServices* renderServices, uint32_t handle, std::string_view call);
+    /// The GPU texture of a live handle; an invalid handle, with the last error naming `call`, otherwise.
+    Rendering::TextureHandle GpuTexture(uint32_t handle, std::string_view call) const;
+
+    /// Forgets every handle. The renderer that owned the textures is already gone.
+    void Clear();
+
+private:
+    struct Entry
+    {
+        Rendering::TextureHandle Texture;
+        PageTextureDesc Desc;
+    };
+
+    FlatMap<uint32_t, Entry> m_Textures;
+    uint32_t m_NextHandle = 1;
+};
+
+} // namespace GameEngine::WebLibrary

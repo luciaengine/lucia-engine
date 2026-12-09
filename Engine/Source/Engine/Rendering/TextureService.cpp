@@ -1304,7 +1304,8 @@ Rendering::DescriptorSetHandle TextureService::MaterialTextureSet(const Material
 {
     if (m_IndexingMode != MaterialIndexingMode::Classic)
         return {};
-    return m_MaterialBindings.GetOrBuild(material, GetSampler(material.GetSamplerPreset()));
+    return m_MaterialBindings.GetOrBuild(material,
+                                         [this](Rendering::SamplerPreset preset) { return GetSampler(preset); });
 }
 
 Rendering::DescriptorSetHandle TextureService::DefaultMaterialTextureSet()

@@ -14,14 +14,9 @@ class WorkStealingThreadPool;
 namespace GameEngine::Editor
 {
 
-// How a debug-server handler (or a deferred poll) says no: it returns RefuseRequest(reason).
-// The dispatcher sends that as {"id", "ok": false, "error": reason} and adds "details" when
-// the refusal carries any — diagnostic fields for the caller, such as the candidates a lookup
-// considered or the state that blocked the request.
-//
-// A refusal is recognised only by the reserved "__refusal" member RefuseRequest writes, never
-// by a payload's own fields: a result that carries an "error" member of its own is still a
-// success and goes out as ok:true.
+// A debug-server handler or a deferred poll refuses with RefuseRequest(reason). The dispatcher sends {"id", "ok": false, "error": reason}, plus "details" when there are diagnostic fields.
+// Only the reserved "__refusal" member that RefuseRequest writes marks a refusal.
+// A result with an "error" member of its own is a success and goes out as ok:true.
 nlohmann::json RefuseRequest(std::string reason, nlohmann::json details = nlohmann::json::object());
 
 bool IsRefusal(const nlohmann::json& result);

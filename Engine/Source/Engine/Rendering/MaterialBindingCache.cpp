@@ -27,6 +27,12 @@ constexpr const char* kSamplerBindingNames[kTextureSlotArraySize] = {
 constexpr uint32_t kMaterialSetStages = Rendering::kShaderStageVertex
                                       | Rendering::kShaderStageFragment
                                       | Rendering::kShaderStageCompute;
+
+// Nibble `slot` of Material::GetPackedSamplerIndices.
+Rendering::SamplerPreset SlotSamplerPreset(uint32_t packedSamplerPresets, uint32_t slot)
+{
+    return static_cast<Rendering::SamplerPreset>((packedSamplerPresets >> (slot * 4u)) & 0xFu);
+}
 } // namespace
 
 Rendering::DescriptorSetLayoutDesc MaterialBindingCache::GetSetLayout()
@@ -88,7 +94,8 @@ void MaterialBindingCache::Initialize(Rendering::IDevice* device, const SlotDefa
     m_Device = device;
     m_Defaults = defaults;
     m_DefaultSampler = defaultSampler;
-    m_DefaultSet = CreateSetLocked(nullptr, defaultSampler, "MaterialTextureSet.Defaults");
+    m_DefaultSet = CreateSetLocked(nullptr, 0u, [defaultSampler](Rendering::SamplerPreset) { return defaultSampler; },
+                                   "MaterialTextureSet.Defaults");
     if (!m_DefaultSet.IsValid())
     {
         Logger::Log::Error(
@@ -110,23 +117,20 @@ void MaterialBindingCache::Shutdown()
 }
 
 Rendering::DescriptorSetHandle MaterialBindingCache::GetOrBuild(const Material& material,
-                                                                Rendering::SamplerHandle sampler)
+                                                                SamplerResolver resolveSampler)
 {
     std::lock_guard lock(m_Mutex);
     if (!m_Device)
         return {};
 
-    const Rendering::SamplerHandle effective = sampler.IsValid() ? sampler : m_DefaultSampler;
-
+    const uint32_t packedSamplerPresets = material.GetPackedSamplerIndices();
     auto& entry = m_Sets[material.GetGuid()];
-    if (entry.Set.IsValid() && entry.Sampler == effective)
+    if (entry.Set.IsValid() && entry.PackedSamplerPresets == packedSamplerPresets)
         return entry.Set;
 
-    // A preset change reaches here as a differing sampler handle, so it rebuilds
-    // without needing its own invalidation hook.
     ReleaseLocked(entry.Set);
-    entry.Set = CreateSetLocked(&material, effective, "MaterialTextureSet");
-    entry.Sampler = effective;
+    entry.Set = CreateSetLocked(&material, packedSamplerPresets, resolveSampler, "MaterialTextureSet");
+    entry.PackedSamplerPresets = packedSamplerPresets;
     return entry.Set.IsValid() ? entry.Set : m_DefaultSet;
 }
 
@@ -155,7 +159,8 @@ void MaterialBindingCache::Clear()
 }
 
 Rendering::DescriptorSetHandle MaterialBindingCache::CreateSetLocked(const Material* material,
-                                                                     Rendering::SamplerHandle sampler,
+                                                                     uint32_t packedSamplerPresets,
+                                                                     SamplerResolver resolveSampler,
                                                                      const char* debugName)
 {
     if (!m_Device)
@@ -180,6 +185,9 @@ Rendering::DescriptorSetHandle MaterialBindingCache::CreateSetLocked(const Mater
             tex = material && material->IsTextureAwaited(slot)
                       ? DefaultTexture(material->GetAwaitedTextureDefault(slot))
                       : DefaultTextureForSlot(slot);
+        Rendering::SamplerHandle sampler = resolveSampler(SlotSamplerPreset(packedSamplerPresets, slot));
+        if (!sampler.IsValid())
+            sampler = m_DefaultSampler;
         m_Device->UpdateImageBinding(set, slot, tex);
         m_Device->UpdateSamplerBinding(set, kSamplerBindingOffset + slot, sampler);
     }

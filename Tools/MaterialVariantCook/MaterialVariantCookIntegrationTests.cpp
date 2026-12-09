@@ -25,6 +25,7 @@
 #include "TestTempDir.h"
 #include "Types/PathUtils.h"
 #include "MeshVariantTable.h"
+#include "PageMaterialShapes.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1080,4 +1081,16 @@ TEST(MaterialVariantCookIntegration, CommittedGraphSamplesCookValidatedWebPackag
         EXPECT_EQ(CookedVariantCount(result.output, "particles-" + std::to_string(shape)),
                   shape < shapes ? 1u : 0u)
             << "particles-" << shape << " of " << shapes << " shapes\n" << result.output;
+    // A web page's material shapes cook every row of their table, a blended shape once per blend composite.
+    for (const auto& page : GameEngine::Tools::MaterialCook::kPageMaterialShapes)
+    {
+        const bool blends = page.AlphaMode == GameEngine::MaterialAlphaMode::Blend;
+        const std::size_t compositeCount = blends ? std::size(GameEngine::Tools::MaterialCook::kPageBlendComposites) : 1u;
+        for (std::size_t composite = 0; composite < compositeCount; ++composite)
+        {
+            const std::string name = std::string(page.Name) +
+                                     (blends ? GameEngine::Tools::MaterialCook::kPageBlendComposites[composite].Suffix : "");
+            EXPECT_GE(CookedVariantCount(result.output, name), page.Rows.size()) << name << '\n' << result.output;
+        }
+    }
 }

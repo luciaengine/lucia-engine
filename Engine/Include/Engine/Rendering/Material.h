@@ -375,13 +375,13 @@ class Material
     bool IgnoresVertexColor() const { return m_IgnoreVertexColor; }
     Rendering::SamplerPreset GetSamplerPreset() const { return m_SamplerPreset; }
 
-    // Per-texture-slot sampler indices packed 8 × 4 bits into one uint32 (slot i =
-    // bits [i*4, i*4+4)), indexing the engine's shared bindless sampler array.
-    // Every slot carries the material's SamplerPreset unless a per-texture
-    // override (SetSlotSamplerOverride, from the texture asset's filter
-    // metadata) replaces that slot's nibble.
+    // One SamplerPreset index per texture slot, 4 bits each (slot i = bits [i*4, i*4+4)), for the
+    // bindless sampler array and the Classic bind group. A slot holds the material's preset unless
+    // SetSlotSamplerOverride replaces its nibble.
     uint32_t GetPackedSamplerIndices() const
     {
+        static_assert(static_cast<uint32_t>(Rendering::SamplerPreset::kCount) <= 16u,
+                      "a 4-bit slot nibble holds the SamplerPreset index");
         uint32_t packed = 0;
         for (uint32_t slot = 0; slot < kTextureSlotArraySize; ++slot)
         {
