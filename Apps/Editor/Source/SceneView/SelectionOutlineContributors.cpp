@@ -1,7 +1,10 @@
 #include "SceneView/SelectionOutlineContributors.h"
 
+#include "Components/Transform.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
+#include "Engine/Rendering/RenderOrigin.h"
+#include "Rendering/Camera/CameraTypes.h"
 #include "SceneView/SceneViewEye.h"
 
 #include <algorithm>
@@ -48,6 +51,15 @@ void CollectSelectionOutlineContributors(ECS::World& world, const SelectionOutli
     for (const ECS::EntityHandle descendant : sources.HoveredDescendants)
         if (!listedAsSelected(descendant) && DrawsSelectionOutline(world, descendant))
             outContributors.push_back(descendant);
+}
+
+Mathematics::Matrix4x4 SelectionMaskClipFromLocal(const Rendering::CameraData& camera,
+                                                  const Components::WorldTransform& transform)
+{
+    // The translation is the position relative to the render origin, subtracted in double and rounded once,
+    // so the mask lands on the mesh pass's pixels at any distance from the world origin.
+    const Mathematics::Vector3 fromOrigin = Engine::Renderer::ViewRelativePoint(camera, transform.GetPosition());
+    return camera.viewProjRel * transform.ToMatrix4x4(fromOrigin);
 }
 
 } // namespace GameEngine::Editor
