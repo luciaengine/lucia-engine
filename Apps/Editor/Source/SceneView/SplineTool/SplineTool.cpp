@@ -153,10 +153,10 @@ Mathematics::Vector3 SplineCirclePlaneNormal(const GizmoRenderContext& context, 
 {
     if (context.IsEditor2DMode() && context.HasCameraWorldPosition())
     {
-        const Vector3 n = context.ToDrawFrame(*context.GetCameraWorldPosition()) - pos;
-        const float lenSq = n.LengthSquared();
-        if (lenSq > 1e-12f)
-            return n * (1.0f / std::sqrt(lenSq));
+        const Vector3 toEye = context.ToDrawFrame(*context.GetCameraWorldPosition()) - pos;
+        const float lengthSquared = toEye.LengthSquared();
+        if (lengthSquared > 1e-12f)
+            return toEye * (1.0f / std::sqrt(lengthSquared));
     }
     return Vector3(0.0f, 1.0f, 0.0f);
 }
