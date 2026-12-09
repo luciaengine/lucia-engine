@@ -87,8 +87,7 @@ protected:
         Components::NavigationAgentState state{};
         state.NavMapIndex = map.Index;
         state.NavMapGeneration = map.Generation;
-        state.DestinationX = destX;
-        state.DestinationZ = destZ;
+        state.Destination = Mathematics::WorldPosition{destX, 0.0f, destZ};
         state.HasDestination = true;
         state.PathDirty = true;
         entity.Set(state);
@@ -398,7 +397,7 @@ TEST_F(NavigationSolveBudgetTest, QueuedAgentReportsNoVelocity)
         moveSystem.Update(*m_World, kDt);
         m_World->ProcessCommands();
     }
-    ASSERT_GT(second.Get<Components::NavigationAgentState>()->VelocityX, 0.0f) << "the agent must be walking east";
+    ASSERT_GT(second.Get<Components::NavigationAgentState>()->Velocity.x, 0.0f) << "the agent must be walking east";
 
     // Both ask again with room for one; query order solves the first.
     pathSystem.MaxPathSolvesPerFrame = 1;
@@ -412,9 +411,9 @@ TEST_F(NavigationSolveBudgetTest, QueuedAgentReportsNoVelocity)
     moveSystem.Update(*m_World, kDt);
     m_World->ProcessCommands();
     const auto* queuedState = second.Get<Components::NavigationAgentState>();
-    EXPECT_EQ(queuedState->VelocityX, 0.0f);
-    EXPECT_EQ(queuedState->VelocityY, 0.0f);
-    EXPECT_EQ(queuedState->VelocityZ, 0.0f);
+    EXPECT_EQ(queuedState->Velocity.x, 0.0f);
+    EXPECT_EQ(queuedState->Velocity.y, 0.0f);
+    EXPECT_EQ(queuedState->Velocity.z, 0.0f);
     EXPECT_EQ(second.Get<Components::WorldTransform>()->GetPosition().X, queuedX);
 }
 
@@ -478,7 +477,7 @@ TEST_F(NavigationSolveBudgetTest, TimerRefreshKeepsWalkingUntilSolved)
     moveSystem.Update(*m_World, kDt);
     m_World->ProcessCommands();
     EXPECT_GT(queued.Get<Components::WorldTransform>()->GetPosition().X, queuedX);
-    EXPECT_GT(queued.Get<Components::NavigationAgentState>()->VelocityX, 0.0f);
+    EXPECT_GT(queued.Get<Components::NavigationAgentState>()->Velocity.x, 0.0f);
 
     // The next Update solves it: the new path replaces the old one.
     Step(pathSystem);

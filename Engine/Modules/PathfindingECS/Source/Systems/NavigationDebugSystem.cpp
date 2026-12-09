@@ -12,6 +12,7 @@
 #include "Pathfinding/DetourNavMap.h"
 #include "Pathfinding/PathBuffer.h"
 #include "Pathfinding/PathfindingTypes.h"
+#include "Types/Color.h"
 
 #include <cmath>
 
@@ -23,6 +24,21 @@ namespace
 
 constexpr float32 kPi = 3.14159265358979323846f;
 constexpr uint32 kCircleSegments = 16;
+// The lift of a grid or reservation line above its cell, against z-fighting.
+constexpr float32 kCellLineLift = 0.01f;
+// The lift of a path line and of an agent's radius circle above the ground.
+constexpr float32 kAgentLineLift = 0.05f;
+// The lift of a navigation mesh triangle above its polygon.
+constexpr float32 kMeshTriangleLift = 0.02f;
+
+// The line along the edge from corner (x0, z0) to corner (x1, z1) of the cell about `center`, in cells
+// of `halfCell` half size: each corner is a sign for X and Z.
+NavDebugData::Line CellEdge(const Mathematics::WorldPosition& center, float32 halfCell, float32 x0, float32 z0,
+                            float32 x1, float32 z1, const Color& color)
+{
+    return {center + Mathematics::Vector3(x0 * halfCell, kCellLineLift, z0 * halfCell),
+            center + Mathematics::Vector3(x1 * halfCell, kCellLineLift, z1 * halfCell), color};
+}
 
 void AddGridTopologyLines(NavDebugData& debugData,
                           const Pathfinding::GridMap& gridMap,
@@ -35,20 +51,8 @@ void AddGridTopologyLines(NavDebugData& debugData,
     {
         for (uint32 cx = 0; cx < settings.Width; ++cx)
         {
-            // The debug data holds 32-bit world values: the marked narrowing of the cell centre.
-            const Mathematics::Vector3 center =
-                settings.ToWorld(gridMap.CellCenter(cx, cz)) - Mathematics::WorldPosition{};
-            const float32 worldX = center.x;
-            const float32 worldZ = center.z;
-            const float32 height = center.y;
-
-            // Cell corner positions
-            float32 halfCell = cellSize * 0.5f;
-            float32 x0 = worldX - halfCell;
-            float32 x1 = worldX + halfCell;
-            float32 z0 = worldZ - halfCell;
-            float32 z1 = worldZ + halfCell;
-            float32 y = height + 0.01f; // Slight offset to avoid z-fighting
+            const Mathematics::WorldPosition center = settings.ToWorld(gridMap.CellCenter(cx, cz));
+            const float32 halfCell = cellSize * 0.5f;
 
             // Determine color based on cell state
             float32 r = 0.0f, g = 0.0f, b = 0.0f, a = 0.5f;
@@ -118,14 +122,15 @@ void AddGridTopologyLines(NavDebugData& debugData,
                     drawRight = true;
             }
 
+            const Color color(r, g, b, a);
             if (drawTop)
-                debugData.CachedLines.push_back({x0, y, z0, x1, y, z0, r, g, b, a});
+                debugData.CachedLines.push_back(CellEdge(center, halfCell, -1.0f, -1.0f, 1.0f, -1.0f, color));
             if (drawBottom)
-                debugData.CachedLines.push_back({x0, y, z1, x1, y, z1, r, g, b, a});
+                debugData.CachedLines.push_back(CellEdge(center, halfCell, -1.0f, 1.0f, 1.0f, 1.0f, color));
             if (drawLeft)
-                debugData.CachedLines.push_back({x0, y, z0, x0, y, z1, r, g, b, a});
+                debugData.CachedLines.push_back(CellEdge(center, halfCell, -1.0f, -1.0f, -1.0f, 1.0f, color));
             if (drawRight)
-                debugData.CachedLines.push_back({x1, y, z0, x1, y, z1, r, g, b, a});
+                debugData.CachedLines.push_back(CellEdge(center, halfCell, 1.0f, -1.0f, 1.0f, 1.0f, color));
         }
     }
 }
@@ -145,28 +150,16 @@ void AddGridReservationLines(NavDebugData& debugData,
             if (!reservation.IsActive(currentTime))
                 continue;
 
-            // The debug data holds 32-bit world values: the marked narrowing of the cell centre.
-            const Mathematics::Vector3 center =
-                settings.ToWorld(gridMap.CellCenter(cx, cz)) - Mathematics::WorldPosition{};
-            const float32 worldX = center.x;
-            const float32 worldZ = center.z;
-            const float32 height = center.y;
-            float32 halfCell = cellSize * 0.5f;
-            float32 x0 = worldX - halfCell;
-            float32 x1 = worldX + halfCell;
-            float32 z0 = worldZ - halfCell;
-            float32 z1 = worldZ + halfCell;
-            float32 y = height + 0.01f;
+            const Mathematics::WorldPosition center = settings.ToWorld(gridMap.CellCenter(cx, cz));
+            const float32 halfCell = cellSize * 0.5f;
 
             // Body occupancy (bright). Lookahead reservation (dim).
-            float32 rr = 1.0f;
-            float32 rg = reservation.Occupancy != 0 ? 0.45f : 0.78f;
-            float32 rb = reservation.Occupancy != 0 ? 0.0f : 0.2f;
-            float32 ra = reservation.Occupancy != 0 ? 0.9f : 0.4f;
-            debugData.DynamicLines.push_back({x0, y, z0, x1, y, z0, rr, rg, rb, ra});
-            debugData.DynamicLines.push_back({x1, y, z0, x1, y, z1, rr, rg, rb, ra});
-            debugData.DynamicLines.push_back({x1, y, z1, x0, y, z1, rr, rg, rb, ra});
-            debugData.DynamicLines.push_back({x0, y, z1, x0, y, z0, rr, rg, rb, ra});
+            const Color color(1.0f, reservation.Occupancy != 0 ? 0.45f : 0.78f,
+                              reservation.Occupancy != 0 ? 0.0f : 0.2f, reservation.Occupancy != 0 ? 0.9f : 0.4f);
+            debugData.DynamicLines.push_back(CellEdge(center, halfCell, -1.0f, -1.0f, 1.0f, -1.0f, color));
+            debugData.DynamicLines.push_back(CellEdge(center, halfCell, 1.0f, -1.0f, 1.0f, 1.0f, color));
+            debugData.DynamicLines.push_back(CellEdge(center, halfCell, 1.0f, 1.0f, -1.0f, 1.0f, color));
+            debugData.DynamicLines.push_back(CellEdge(center, halfCell, -1.0f, 1.0f, -1.0f, -1.0f, color));
         }
     }
 }
@@ -181,40 +174,26 @@ void AddPathLines(NavDebugData& debugData,
         return;
 
     // Blue line strip for path
-    constexpr float32 r = 0.0f, g = 0.3f, b = 1.0f, a = 1.0f;
-
+    const Color color(0.0f, 0.3f, 1.0f, 1.0f);
+    const Mathematics::Vector3 lift(0.0f, kAgentLineLift, 0.0f);
     for (uint32 i = 0; i + 1 < pointCount; ++i)
     {
-        // The debug data holds 32-bit world values: the marked narrowing of each path point.
-        const Mathematics::Vector3 p0 = pathBuffer.GetPoint(pathHandle, i) - Mathematics::WorldPosition{};
-        const Mathematics::Vector3 p1 = pathBuffer.GetPoint(pathHandle, i + 1) - Mathematics::WorldPosition{};
-        float32 yOffset = 0.05f; // Slight lift above ground
-        debugData.DynamicLines.push_back({
-            p0.x, p0.y + yOffset, p0.z,
-            p1.x, p1.y + yOffset, p1.z,
-            r, g, b, a});
+        debugData.DynamicLines.push_back(
+            {pathBuffer.GetPoint(pathHandle, i) + lift, pathBuffer.GetPoint(pathHandle, i + 1) + lift, color});
     }
 }
 
-void AddAgentRadiusCircle(NavDebugData& debugData,
-                          float32 posX, float32 posY, float32 posZ,
-                          float32 radius)
+void AddAgentRadiusCircle(NavDebugData& debugData, const Mathematics::WorldPosition& position, float32 radius)
 {
     // Cyan circle on the XZ plane
-    constexpr float32 r = 0.0f, g = 0.8f, b = 0.8f, a = 0.8f;
-    float32 yOffset = posY + 0.05f;
-
+    const Color color(0.0f, 0.8f, 0.8f, 0.8f);
     for (uint32 i = 0; i < kCircleSegments; ++i)
     {
-        float32 angle0 = (static_cast<float32>(i) / static_cast<float32>(kCircleSegments)) * 2.0f * kPi;
-        float32 angle1 = (static_cast<float32>(i + 1) / static_cast<float32>(kCircleSegments)) * 2.0f * kPi;
-
-        float32 x0 = posX + radius * std::cos(angle0);
-        float32 z0 = posZ + radius * std::sin(angle0);
-        float32 x1 = posX + radius * std::cos(angle1);
-        float32 z1 = posZ + radius * std::sin(angle1);
-
-        debugData.DynamicLines.push_back({x0, yOffset, z0, x1, yOffset, z1, r, g, b, a});
+        const float32 angle0 = (static_cast<float32>(i) / static_cast<float32>(kCircleSegments)) * 2.0f * kPi;
+        const float32 angle1 = (static_cast<float32>(i + 1) / static_cast<float32>(kCircleSegments)) * 2.0f * kPi;
+        const Mathematics::Vector3 from(radius * std::cos(angle0), kAgentLineLift, radius * std::sin(angle0));
+        const Mathematics::Vector3 to(radius * std::cos(angle1), kAgentLineLift, radius * std::sin(angle1));
+        debugData.DynamicLines.push_back({position + from, position + to, color});
     }
 }
 
@@ -230,7 +209,11 @@ void AddNavMeshDebugTriangles(NavDebugData& debugData,
         return;
 
     // Semi-transparent green triangles
-    constexpr float32 r = 0.0f, g = 0.6f, b = 0.2f, a = 0.3f;
+    const Color color(0.0f, 0.6f, 0.2f, 0.3f);
+    const Pathfinding::NavMeshChart& chart = navMap.GetChart();
+    const auto corner = [verts, &chart](uint32 vertex) {
+        return chart.ToWorld({verts[vertex * 3 + 0], verts[vertex * 3 + 1] + kMeshTriangleLift, verts[vertex * 3 + 2]});
+    };
 
     for (uint32 i = 0; i < triCount; ++i)
     {
@@ -241,12 +224,7 @@ void AddNavMeshDebugTriangles(NavDebugData& debugData,
         if (i0 >= vertCount || i1 >= vertCount || i2 >= vertCount)
             continue;
 
-        float32 yOffset = 0.02f;
-        debugData.CachedTriangles.push_back({
-            verts[i0 * 3 + 0], verts[i0 * 3 + 1] + yOffset, verts[i0 * 3 + 2],
-            verts[i1 * 3 + 0], verts[i1 * 3 + 1] + yOffset, verts[i1 * 3 + 2],
-            verts[i2 * 3 + 0], verts[i2 * 3 + 1] + yOffset, verts[i2 * 3 + 2],
-            r, g, b, a});
+        debugData.CachedTriangles.push_back({corner(i0), corner(i1), corner(i2), color});
     }
 }
 
@@ -347,11 +325,6 @@ void NavigationDebugSystem::Update(ECS::World& world, float32 deltaTime)
                 const Components::NavigationAgentState& state,
                 const Components::WorldTransform& wt)
             {
-                const Mathematics::Vector3 position = wt.GetPosition() - Mathematics::WorldPosition{};
-                float32 posX = position.x;
-                float32 posY = position.y;
-                float32 posZ = position.z;
-
                 if (showPaths)
                 {
                     const Pathfinding::PathStatus status = state.Status;
@@ -364,7 +337,7 @@ void NavigationDebugSystem::Update(ECS::World& world, float32 deltaTime)
 
                 if (showAgentRadii)
                 {
-                    AddAgentRadiusCircle(debugData, posX, posY, posZ, agent.Radius);
+                    AddAgentRadiusCircle(debugData, wt.GetPosition(), agent.Radius);
                 }
             });
     }

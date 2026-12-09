@@ -4,6 +4,7 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "Mathematics/Vector3.h"
+#include "Mathematics/WorldPosition.h"
 #include "Pathfinding/DetourNavMap.h"
 #include "Pathfinding/GridMap.h"
 #include "Components/Navigation/NavigationSurface.h"
@@ -41,11 +42,12 @@ constexpr float kLift = 0.3f;
 // The most grid cells one frame draws; a larger grid is drawn every n-th cell.
 constexpr uint32 kMaxDrawnCells = 65536;
 
-// One surface's lifted fill triangles and outline segments, rebuilt when what they were built from
-// changes. Gizmos draw on the main thread.
+// One surface's lifted fill triangles and outline segments, as offsets from Origin, rebuilt when what
+// they were built from changes. Gizmos draw on the main thread.
 struct LiftedSurface
 {
     std::array<uint64, 4> Key{};
+    Mathematics::WorldPosition Origin;
     std::vector<Vector3> Fill;
     std::vector<Vector3> Outline; // endpoint pairs
 };
@@ -88,6 +90,7 @@ void BuildMesh(LiftedSurface& lifted, const Pathfinding::DetourNavMap& mesh)
     const uint32* indices = mesh.GetDebugIndices();
     if (triangles == 0 || !vertices || !indices)
         return;
+    lifted.Origin = mesh.GetChart().Origin;
     lifted.Fill.reserve(static_cast<size_t>(triangles) * 3);
     for (uint32 i = 0; i < triangles * 3; ++i)
         lifted.Fill.push_back(LiftedVertex(vertices, indices[i]));
@@ -100,14 +103,10 @@ void BuildMesh(LiftedSurface& lifted, const Pathfinding::DetourNavMap& mesh)
         lifted.Outline.push_back(LiftedVertex(vertices, boundary[i]));
 }
 
-// The lifted centre of grid cell (qx, qz) x `stride`.
+// The lifted centre of grid cell (qx, qz) x `stride`, from the grid's origin.
 Vector3 GridCorner(const Pathfinding::GridMap& grid, uint32 stride, uint32 qx, uint32 qz)
 {
-    const uint32 x = qx * stride;
-    const uint32 z = qz * stride;
-    // The lifted surface holds 32-bit world values: the marked narrowing of the cell centre.
-    const Vector3 center = grid.GetSettings().ToWorld(grid.CellCenter(x, z)) - Mathematics::WorldPosition{};
-    return center + Vector3(0.0f, kLift, 0.0f);
+    return grid.CellCenter(qx * stride, qz * stride) + Vector3(0.0f, kLift, 0.0f);
 }
 
 bool IsQuadDrawn(const std::vector<uint8>& drawn, uint32 quadsX, uint32 quadsZ, int64 qx, int64 qz)
@@ -125,6 +124,7 @@ void BuildGrid(LiftedSurface& lifted, const Pathfinding::GridMap& grid)
         std::max(1u, static_cast<uint32>(std::ceil(std::sqrt(static_cast<float>(grid.GetCellCount()) / kMaxDrawnCells))));
     if (settings.Width <= stride || settings.Depth <= stride)
         return;
+    lifted.Origin = settings.Origin;
     const uint32 quadsX = (settings.Width - 1) / stride;
     const uint32 quadsZ = (settings.Depth - 1) / stride;
     std::vector<uint8> drawn(static_cast<size_t>(quadsX) * quadsZ, 0);
@@ -154,10 +154,9 @@ void BuildGrid(LiftedSurface& lifted, const Pathfinding::GridMap& grid)
                                       {GridCorner(grid, stride, qx, qz), GridCorner(grid, stride, qx, qz + 1)});
 }
 
-// The navigation data holds 32-bit world points, so the surface draws them from the world origin.
 void DrawLifted(GizmoRenderContext& context, const LiftedSurface& lifted)
 {
-    const GizmoPoint worldOrigin = context.ToDrawFrame(Mathematics::WorldPosition{});
+    const GizmoPoint worldOrigin = context.ToDrawFrame(lifted.Origin);
     if (!lifted.Fill.empty())
         context.DrawTriangles(worldOrigin, lifted.Fill.data(), lifted.Fill.size(), kWalkableColor);
     if (lifted.Outline.empty())

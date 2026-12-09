@@ -71,8 +71,7 @@ protected:
         NavigationAgentState state{};
         state.NavMapIndex = Map.Index;
         state.NavMapGeneration = Map.Generation;
-        state.DestinationX = endX;
-        state.DestinationZ = endZ;
+        state.Destination = Mathematics::WorldPosition{endX, 0.0f, endZ};
         state.HasDestination = state.PathDirty = true;
         Transform xf{};
         xf.Position = Mathematics::WorldPosition{x, 0.0, z};
@@ -196,8 +195,7 @@ TEST_F(NavigationOccupiedStartTest, AnEscapedPeerCellHasNoPersistentReentryPermi
         Step(4, 4);
     ASSERT_GT(Position().x, 8.0f);
     auto* state = Unit().GetForWrite<NavigationAgentState>();
-    state->DestinationX = 4.5f;
-    state->DestinationZ = 4.5f;
+    state->Destination = Mathematics::WorldPosition{4.5f, 0.0f, 4.5f};
     state->HasDestination = state->PathDirty = true;
     for (uint32 i = 0; i < 120; ++i)
         Step(4, 4);

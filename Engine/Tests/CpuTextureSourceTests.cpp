@@ -671,8 +671,7 @@ TEST_F(CpuTextureTest, ActualNavigationThenLateHookUploadsItsFirstRevisionInTheS
     Components::NavigationAgentState nav;
     nav.HasDestination = true;
     nav.PathDirty = true;
-    nav.DestinationX = 10.5f;
-    nav.DestinationZ = 10.5f;
+    nav.Destination = Mathematics::WorldPosition{10.5f, 0.0f, 10.5f};
     actor.Set(transform);
     actor.Set(worldTransform);
     actor.Set(agent);

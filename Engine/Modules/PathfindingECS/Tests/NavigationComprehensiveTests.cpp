@@ -71,9 +71,7 @@ protected:
         Components::NavigationAgentState state{};
         state.NavMapIndex = mapIndex;
         state.NavMapGeneration = mapGeneration;
-        state.DestinationX = destX;
-        state.DestinationY = 0.0f;
-        state.DestinationZ = destZ;
+        state.Destination = Mathematics::WorldPosition{destX, 0.0f, destZ};
         state.HasDestination = true;
         state.PathDirty = true;
         state.ReplanTimer = 0.0f;
@@ -504,9 +502,9 @@ TEST_F(NavigationComprehensiveTest, AgentStopsAtDestination)
 
     auto agentState = GetAgentState(agentEntity);
     EXPECT_FALSE(agentState.HasDestination);
-    EXPECT_FLOAT_EQ(agentState.VelocityX, 0.0f);
-    EXPECT_FLOAT_EQ(agentState.VelocityY, 0.0f);
-    EXPECT_FLOAT_EQ(agentState.VelocityZ, 0.0f);
+    EXPECT_FLOAT_EQ(agentState.Velocity.x, 0.0f);
+    EXPECT_FLOAT_EQ(agentState.Velocity.y, 0.0f);
+    EXPECT_FLOAT_EQ(agentState.Velocity.z, 0.0f);
 }
 
 // ---------------------------------------------------------------------------

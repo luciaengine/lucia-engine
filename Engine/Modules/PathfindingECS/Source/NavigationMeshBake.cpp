@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cassert>
 #include <cmath>
 #include <exception>
 #include <optional>
@@ -19,10 +20,9 @@ namespace GameEngine::PathfindingECS
 struct NavigationMeshBake::TileJob
 {
     Pathfinding::NavMeshSettings Settings;
-    Pathfinding::NavMeshChart Chart;
     Pathfinding::NavTileKey Key;
-    // The tile's terrain lattice in world metres, snapshotted on the main thread; the job adds the
-    // static geometry and moves the whole input into the chart's frame.
+    // The tile's terrain lattice in the chart's frame, snapshotted on the main thread; the job adds the
+    // static geometry.
     NavigationTriangles Input;
     std::shared_ptr<const NavigationStaticGeometry> Geometry;
     std::shared_ptr<const std::vector<NavigationCarve>> Carves;
@@ -45,31 +45,25 @@ struct NavigationMeshBake::TileJob
 namespace
 {
 
-// The world XZ rectangle a tile's build reads: its chart-local rectangle widened by the border.
-void ReadTileRectangle(const Pathfinding::NavMeshSettings& settings, const Pathfinding::NavMeshChart& chart,
-                       const Pathfinding::NavTileKey& key, float32& minX, float32& minZ, float32& maxX, float32& maxZ)
+// The chart-local XZ rectangle a tile's build reads: the tile's rectangle widened by the border.
+void ReadTileRectangle(const Pathfinding::NavMeshSettings& settings, const Pathfinding::NavTileKey& key, float32& minX,
+                       float32& minZ, float32& maxX, float32& maxZ)
 {
     Pathfinding::DetourNavMap::GetTileBounds(settings, key.X, key.Z, minX, minZ, maxX, maxZ);
     const float32 border = Pathfinding::DetourNavMap::GetTileBorder(settings);
-    // The bake sources hold 32-bit world values: the marked narrowing of the rectangle's corners.
-    const Mathematics::Vector3 worldMin =
-        chart.ToWorld(Mathematics::Vector3(minX - border, 0.0f, minZ - border)) - Mathematics::WorldPosition{};
-    const Mathematics::Vector3 worldMax =
-        chart.ToWorld(Mathematics::Vector3(maxX + border, 0.0f, maxZ + border)) - Mathematics::WorldPosition{};
-    minX = worldMin.x;
-    minZ = worldMin.z;
-    maxX = worldMax.x;
-    maxZ = worldMax.z;
+    minX -= border;
+    minZ -= border;
+    maxX += border;
+    maxZ += border;
 }
 
 // Sides of the polygon a carve's cylinder is cut as. The polygon circumscribes the circle, so the cut
 // covers the whole cylinder.
 constexpr uint32 kCarveSides = 12;
 
-// The carves overlapping the world rectangle as chart-local prisms; `points` holds their polygons.
-void CarvesInChart(const std::vector<NavigationCarve>& carves, const Pathfinding::NavMeshChart& chart, float32 minX,
-                   float32 minZ, float32 maxX, float32 maxZ, std::vector<float32>& points,
-                   std::vector<Pathfinding::DetourNavMap::CarvePrism>& prisms)
+// The carves overlapping the chart-local rectangle as prisms; `points` holds their polygons.
+void CarvePrisms(const std::vector<NavigationCarve>& carves, float32 minX, float32 minZ, float32 maxX, float32 maxZ,
+                 std::vector<float32>& points, std::vector<Pathfinding::DetourNavMap::CarvePrism>& prisms)
 {
     constexpr float32 kTwoPi = 6.28318530717958647692f;
     const float32 circumscribe = 1.0f / std::cos(kTwoPi / (2.0f * static_cast<float32>(kCarveSides)));
@@ -83,29 +77,17 @@ void CarvesInChart(const std::vector<NavigationCarve>& carves, const Pathfinding
         for (uint32 side = 0; side < kCarveSides; ++side)
         {
             const float32 angle = kTwoPi * static_cast<float32>(side) / static_cast<float32>(kCarveSides);
-            const Mathematics::Vector3 local = chart.ToChart(Mathematics::WorldPosition{
-                carve.X + radius * std::cos(angle), carve.MinY, carve.Z + radius * std::sin(angle)});
-            points.insert(points.end(), local.v, local.v + 3);
+            points.insert(points.end(),
+                          {carve.X + radius * std::cos(angle), carve.MinY, carve.Z + radius * std::sin(angle)});
         }
         Pathfinding::DetourNavMap::CarvePrism& prism = prisms.emplace_back();
         prism.PointCount = kCarveSides;
-        prism.MinY = static_cast<float32>(carve.MinY - chart.Origin.Y);
-        prism.MaxY = static_cast<float32>(carve.MaxY - chart.Origin.Y);
+        prism.MinY = carve.MinY;
+        prism.MaxY = carve.MaxY;
     }
     // The pointers are set once every polygon is in: growing the array would move them.
     for (size_t i = 0; i < prisms.size(); ++i)
         prisms[i].Points = points.data() + firsts[i];
-}
-
-// Moves world-space vertices into the chart's frame in place.
-void MoveIntoChart(const Pathfinding::NavMeshChart& chart, std::vector<float32>& vertices)
-{
-    for (size_t i = 0; i + 2 < vertices.size(); i += 3)
-    {
-        const Mathematics::Vector3 local =
-            chart.ToChart(Mathematics::WorldPosition{vertices[i], vertices[i + 1], vertices[i + 2]});
-        std::copy(local.v, local.v + 3, vertices.begin() + static_cast<std::ptrdiff_t>(i));
-    }
 }
 
 } // namespace
@@ -132,7 +114,7 @@ void NavigationMeshBake::RunTileJob(TileJob& job)
     try
     {
         float32 minX = 0.0f, minZ = 0.0f, maxX = 0.0f, maxZ = 0.0f;
-        ReadTileRectangle(job.Settings, job.Chart, job.Key, minX, minZ, maxX, maxZ);
+        ReadTileRectangle(job.Settings, job.Key, minX, minZ, maxX, maxZ);
         const uint64 contentHash =
             NavigationTileContentHash(job.Input, *job.Geometry, *job.Carves, minX, minZ, maxX, maxZ);
         if (job.BakedTile)
@@ -153,10 +135,9 @@ void NavigationMeshBake::RunTileJob(TileJob& job)
         else
         {
             job.Geometry->AppendOverlapping(minX, minZ, maxX, maxZ, job.Input);
-            MoveIntoChart(job.Chart, job.Input.Vertices);
             std::vector<float32> carvePoints;
             std::vector<Pathfinding::DetourNavMap::CarvePrism> carves;
-            CarvesInChart(*job.Carves, job.Chart, minX, minZ, maxX, maxZ, carvePoints, carves);
+            CarvePrisms(*job.Carves, minX, minZ, maxX, maxZ, carvePoints, carves);
 
             Pathfinding::DetourNavMap::InputGeometry input;
             input.Vertices = job.Input.Vertices.data();
@@ -185,6 +166,7 @@ NavigationMeshBake::NavigationMeshBake(const Pathfinding::NavMeshSettings& setti
     : m_Settings(settings), m_Chart(chart), m_Tiles(std::move(tiles)), m_Geometry(std::move(geometry)),
       m_Carves(std::move(carves)), m_TerrainStride(terrainStride)
 {
+    assert(m_Geometry->Origin == m_Chart.Origin && "NavigationMeshBake: the geometry is in the chart's frame");
 }
 
 NavigationMeshBake::~NavigationMeshBake() = default;
@@ -214,7 +196,6 @@ bool NavigationMeshBake::SubmitTiles(const NavigationTerrainSource& terrain, Job
     {
         auto job = std::make_shared<TileJob>();
         job->Settings = m_Settings;
-        job->Chart = m_Chart;
         job->Key = m_Tiles[m_NextTile];
         job->Geometry = m_Geometry;
         job->Carves = m_Carves;
@@ -227,8 +208,9 @@ bool NavigationMeshBake::SubmitTiles(const NavigationTerrainSource& terrain, Job
             job->CurrentHash = current->second;
 
         float32 minX = 0.0f, minZ = 0.0f, maxX = 0.0f, maxZ = 0.0f;
-        ReadTileRectangle(m_Settings, m_Chart, job->Key, minX, minZ, maxX, maxZ);
-        if (!AppendTerrainLattice(terrain, minX, minZ, maxX, maxZ, m_TerrainStride, job->Input, outWaitPoint))
+        ReadTileRectangle(m_Settings, job->Key, minX, minZ, maxX, maxZ);
+        if (!AppendTerrainLattice(terrain, m_Chart.Origin, minX, minZ, maxX, maxZ, m_TerrainStride, job->Input,
+                                  outWaitPoint))
             return false;
 
         ++m_NextTile;

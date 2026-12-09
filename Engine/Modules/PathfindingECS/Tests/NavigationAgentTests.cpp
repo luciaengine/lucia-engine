@@ -143,6 +143,90 @@ protected:
         }
     }
 
+    // Places `entity` at world (x, y, z).
+    void PlaceAt(ECS::Entity& entity, float64 x, float64 y, float64 z)
+    {
+        Components::Transform transform{};
+        transform.Position = Mathematics::WorldPosition{x, y, z};
+        entity.Set(transform);
+        Components::WorldTransform placed{};
+        placed.Position = transform.Position;
+        placed.Version = 1u;
+        entity.Set(placed);
+        world->ProcessCommands();
+    }
+
+    // The positions, as offsets from (offset, 0, offset), that an agent takes on each of `frames` frames
+    // when it walks from (1.5, 1.5) to (14.5, 14.5) on a 16 m grid of 1 m cells or from (0, 0) to (6, 0)
+    // on a mesh, the level placed at (offset, 0, offset). The world starts again, so each walk has the
+    // crowd and the clock to itself.
+    std::vector<Mathematics::WorldPosition> WalkTrace(float64 offset, bool onMesh, uint32 frames)
+    {
+        world.reset();
+        ECS::ComponentRegistry::Clear();
+        NavigationService::Shutdown();
+        NavigationService::Initialize();
+        world = std::make_unique<ECS::World>();
+        RegisterNavigationWorldHooks(*world);
+        NavigationPathfindingSystem pathSystem;
+        NavigationMovementSystem moveSystem;
+
+        auto ground = Testing::CreateGroundPlane(*world);
+        PlaceAt(ground, offset, 0.0, offset);
+        auto surfaceEntity = world->Create();
+        Components::NavigationSurface surface{};
+        surface.FitBounds = false;
+        if (onMesh)
+        {
+            surface.Extent = {16.0f, 10.0f, 16.0f};
+        }
+        else
+        {
+            surface.Mode = Components::NavigationSurfaceMode::Grid;
+            surface.CellSize = 1.0f;
+            surface.Center = {8.0f, 0.0f, 8.0f};
+            surface.Extent = {8.0f, 1.0f, 8.0f};
+        }
+        surfaceEntity.Set(surface);
+        PlaceAt(surfaceEntity, offset, 0.0, offset);
+        Testing::BakeSurfaces(*world);
+
+        const float64 start = onMesh ? 0.0 : 1.5;
+        auto agent = world->Create();
+        Components::NavigationAgent agentConfig{};
+        agentConfig.ReplanInterval = 0.0f;
+        agent.Set(agentConfig);
+        PlaceAt(agent, offset + start, 0.0, offset + start);
+        const Mathematics::WorldPosition end = onMesh ? Mathematics::WorldPosition{offset + 6.0, 0.0, offset}
+                                                      : Mathematics::WorldPosition{offset + 14.5, 0.0, offset + 14.5};
+        EXPECT_TRUE(Navigation::SetDestination(*world, agent.GetHandle(), end));
+
+        std::vector<Mathematics::WorldPosition> trace;
+        for (uint32 i = 0; i < frames; ++i)
+        {
+            pathSystem.Update(*world, kDt);
+            moveSystem.Update(*world, kDt);
+            world->ProcessCommands();
+            const Mathematics::WorldPosition position = agent.Get<Components::WorldTransform>()->Position;
+            trace.push_back({position.X - offset, position.Y, position.Z - offset});
+        }
+        EXPECT_EQ(Navigation::GetStatus(*world, agent.GetHandle()).State, AgentState::Arrived) << "offset " << offset;
+        return trace;
+    }
+
+    // The first frame on which the two walks are more than 1 mm apart on an axis, or the trace's
+    // length when they never are.
+    static size_t FirstDivergence(const std::vector<Mathematics::WorldPosition>& a,
+                                  const std::vector<Mathematics::WorldPosition>& b)
+    {
+        constexpr float64 kMillimeter = 0.001;
+        for (size_t i = 0; i < a.size(); ++i)
+            if (std::abs(a[i].X - b[i].X) > kMillimeter || std::abs(a[i].Y - b[i].Y) > kMillimeter ||
+                std::abs(a[i].Z - b[i].Z) > kMillimeter)
+                return i;
+        return a.size();
+    }
+
     const Components::NavigationAgentState& StateOf(ECS::Entity& agent)
     {
         return *agent.Get<Components::NavigationAgentState>();
@@ -287,8 +371,8 @@ TEST_F(NavigationAgentTest, ADestinationAboveTheSurfaceMovesOntoIt)
     Solve();
 
     EXPECT_EQ(Navigation::GetStatus(*world, agent.GetHandle()).State, AgentState::Walking);
-    EXPECT_NEAR(StateOf(agent).DestinationY, 0.0f, 0.5f);
-    EXPECT_FLOAT_EQ(StateOf(agent).DestinationX, 10.0f);
+    EXPECT_NEAR(StateOf(agent).Destination.Y, 0.0f, 0.5f);
+    EXPECT_DOUBLE_EQ(StateOf(agent).Destination.X, 10.0);
 }
 
 TEST_F(NavigationAgentTest, AnAgentOnADynamicBodyWaitsWithDynamicBody)
@@ -446,7 +530,7 @@ TEST_F(NavigationAgentTest, AWideAgentReachesADestinationBesideTheSurfaceWithinT
     Solve();
 
     EXPECT_NE(Navigation::GetStatus(*world, agent.GetHandle()).Reason, StatusReason::DestinationOffSurface);
-    EXPECT_LT(StateOf(agent).DestinationX, 16.0f);
+    EXPECT_LT(StateOf(agent).Destination.X, 16.0f);
 }
 
 TEST_F(NavigationAgentTest, OnlyAMovingAgentWritesItsWorldTransform)
@@ -699,4 +783,30 @@ TEST_F(NavigationAgentTest, AnAgentArrivesAgainstAnArrivedAgentAfterTheCrowdStar
     Walk(900);
     EXPECT_EQ(Navigation::GetStatus(*world, second.GetHandle()).State, AgentState::Arrived);
     EXPECT_EQ(Navigation::GetStatus(*world, first.GetHandle()).State, AgentState::Arrived);
+}
+
+// A grid agent steers itself along its path. 300 km out, where two adjacent 32-bit values are 31.25 mm
+// apart, it takes the same steps and arrives at the same point as at the origin, to the millimeter.
+TEST_F(NavigationAgentTest, AGridAgent300KilometersOutWalksTheSamePathAsAtTheOrigin)
+{
+    constexpr uint32 kFrames = 600;
+    const auto nearTrace = WalkTrace(0.0, false, kFrames);
+    const auto farTrace = WalkTrace(300000.0, false, kFrames);
+    const size_t divergence = FirstDivergence(nearTrace, farTrace);
+    ASSERT_EQ(divergence, kFrames) << "frame " << divergence << ": near (" << nearTrace[divergence].X << ", "
+                                   << nearTrace[divergence].Z << "), far (" << farTrace[divergence].X << ", "
+                                   << farTrace[divergence].Z << ")";
+}
+
+// A mesh agent steps in the crowd. 300 km out it takes the same steps and arrives at the same point as at
+// the origin, to the millimeter.
+TEST_F(NavigationAgentTest, AMeshAgent300KilometersOutWalksTheSamePathAsAtTheOrigin)
+{
+    constexpr uint32 kFrames = 300;
+    const auto nearTrace = WalkTrace(0.0, true, kFrames);
+    const auto farTrace = WalkTrace(300000.0, true, kFrames);
+    const size_t divergence = FirstDivergence(nearTrace, farTrace);
+    ASSERT_EQ(divergence, kFrames) << "frame " << divergence << ": near (" << nearTrace[divergence].X << ", "
+                                   << nearTrace[divergence].Z << "), far (" << farTrace[divergence].X << ", "
+                                   << farTrace[divergence].Z << ")";
 }

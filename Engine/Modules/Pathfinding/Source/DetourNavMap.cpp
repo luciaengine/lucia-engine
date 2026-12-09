@@ -305,12 +305,7 @@ struct DetourNavMap::Impl
 
             const uint32 baseVertex = static_cast<uint32>(DebugVertices.size() / 3);
 
-            for (int32 v = 0; v < tile->header->vertCount; ++v)
-            {
-                // The debug mesh holds 32-bit world values: the marked narrowing of each vertex.
-                const Mathematics::Vector3 world = ToWorld(&tile->verts[v * 3]) - Mathematics::WorldPosition{};
-                DebugVertices.insert(DebugVertices.end(), world.v, world.v + 3);
-            }
+            DebugVertices.insert(DebugVertices.end(), tile->verts, tile->verts + tile->header->vertCount * 3);
 
             for (int32 p = 0; p < tile->header->polyCount; ++p)
             {

@@ -2,8 +2,8 @@
 #include "ECS/Systems.h"
 #include "Assets/FileWatchingService.h"
 #include "AssetCore/GUID.h"
-#include "Mathematics/Rect.h"
 #include "Pathfinding/PathfindingTypes.h"
+#include "PathfindingECS/NavigationDirtyBox.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -141,7 +141,7 @@ private:
     std::unordered_map<ECS::EntityHandle, std::unique_ptr<SurfaceRecord>, ECS::EntityHandleHash> m_Surfaces;
     std::unique_ptr<CarveWatch> m_CarveWatch;
     // The boxes MarkDirty queued for this update's world, by surface.
-    std::vector<std::pair<ECS::EntityHandle, Mathematics::Rect>> m_DirtyBoxes;
+    std::vector<NavigationDirtyBox> m_DirtyBoxes;
     // Maps a surface was bound to and no longer is (undo or redo restored bytes naming another
     // map). Released at the end of the update unless some surface in the world still names one.
     std::vector<Pathfinding::NavMapHandle> m_Unbound;

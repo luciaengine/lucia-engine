@@ -20,6 +20,8 @@
 #include "Core/Engine.h"
 #include "ECS/Query.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Rect.h"
+#include "Mathematics/WorldBounds.h"
 #include "Pathfinding/DetourNavMap.h"
 #include "Pathfinding/GridMap.h"
 #include "Pathfinding/NavSurfaceFile.h"
@@ -129,7 +131,7 @@ bool SameMesh(const Pathfinding::NavMeshSettings& a, const Pathfinding::NavMeshS
 Pathfinding::NavMeshChart ChartOf(const NavigationBounds& bounds, const Pathfinding::NavMeshSettings& settings)
 {
     Pathfinding::NavMeshChart chart;
-    chart.Origin = Mathematics::WorldPosition{bounds.Min[0], bounds.Min[1], bounds.Min[2]};
+    chart.Origin = bounds.Box.Min;
     chart.Span = static_cast<float32>(Pathfinding::kNavChartTilesPerSide) *
                  Pathfinding::DetourNavMap::GetTileSize(settings);
     return chart;
@@ -141,11 +143,7 @@ bool HasGeometryInside(const NavigationBounds& bounds, const NavigationTerrainSo
 {
     if (bounds.Empty)
         return false;
-    if (terrain.OverlapsXZ(bounds.Min[0], bounds.Min[2], bounds.Max[0], bounds.Max[2]))
-        return true;
-    return std::any_of(geometry.Items.begin(), geometry.Items.end(), [&](const NavigationStaticGeometry::Item& item) {
-        return item.Bounds.OverlapsXZ(bounds.Min[0], bounds.Min[2], bounds.Max[0], bounds.Max[2]);
-    });
+    return terrain.OverlapsXZ(bounds.Box.Min, bounds.Box.Max) || geometry.HasItemInside(bounds);
 }
 
 uint32 CountWalkableCells(const Pathfinding::GridMap& grid)
@@ -154,16 +152,23 @@ uint32 CountWalkableCells(const Pathfinding::GridMap& grid)
     return static_cast<uint32>(std::count(blocked, blocked + grid.GetCellCount(), uint8{0}));
 }
 
-// A rectangle in world metres: X along world X, Y along world Z.
-using WorldRect = Mathematics::Rect;
-
 // Grid data bytes: cost, height, blocked and dynamic-blocked per cell.
 uint64 GridDataBytes(const Pathfinding::GridMap& grid)
 {
     return static_cast<uint64>(grid.GetCellCount()) * (sizeof(float32) * 2 + 2);
 }
 
-using Carves = std::vector<std::pair<ECS::EntityHandle, NavigationCarve>>;
+// A carving obstacle as gathered: its exact position, and the radius and half height of its cylinder.
+struct ObstacleCarve
+{
+    Mathematics::WorldPosition Position;
+    float32 Radius = 0.0f;
+    float32 HalfHeight = 0.0f;
+
+    bool operator==(const ObstacleCarve&) const = default;
+};
+
+using Carves = std::vector<std::pair<ECS::EntityHandle, ObstacleCarve>>;
 
 // The carving obstacles in `world`, by entity: the cylinder each cuts.
 void GatherCarves(ECS::World& world, Carves& carves)
@@ -174,44 +179,48 @@ void GatherCarves(ECS::World& world, Carves& carves)
             const Components::WorldTransform& transform) {
             if (!obstacle.Carve || !(obstacle.Radius > 0.0f))
                 return;
-            const Mathematics::Vector3 position = transform.GetPosition() - Mathematics::WorldPosition{};
-            carves.push_back({entity, {position.x, position.z, obstacle.Radius, position.y - obstacle.Height,
-                                       position.y + obstacle.Height}});
+            carves.push_back({entity, {transform.GetPosition(), obstacle.Radius, obstacle.Height}});
         });
     std::sort(carves.begin(), carves.end(), [](const auto& a, const auto& b) { return a.first.id < b.first.id; });
 }
 
-std::shared_ptr<const std::vector<NavigationCarve>> CarveCylinders(const Carves& carves)
+// The carves as cylinders in the chart's frame.
+std::shared_ptr<const std::vector<NavigationCarve>> CarveCylinders(const Carves& carves,
+                                                                   const Pathfinding::NavMeshChart& chart)
 {
     auto cylinders = std::make_shared<std::vector<NavigationCarve>>();
     for (const auto& [entity, carve] : carves)
-        cylinders->push_back(carve);
+    {
+        const Mathematics::Vector3 center = chart.ToChart(carve.Position);
+        cylinders->push_back(
+            {center.x, center.z, carve.Radius, center.y - carve.HalfHeight, center.y + carve.HalfHeight});
+    }
     return cylinders;
 }
 
-WorldRect RectOf(const NavigationCarve& carve)
+Mathematics::WorldBounds BoundsOf(const ObstacleCarve& carve)
 {
-    return WorldRect::FromEdges(carve.X - carve.Radius, carve.Z - carve.Radius, carve.X + carve.Radius,
-                                carve.Z + carve.Radius);
+    const Mathematics::Vector3 reach(carve.Radius, 0.0f, carve.Radius);
+    return {carve.Position + reach * -1.0f, carve.Position + reach};
 }
 
-// The rectangles of the carves added, removed or changed between `before` and `after`: a changed
-// carve dirties where it was and where it is.
-void AppendChangedCarves(const Carves& before, const Carves& after, std::vector<WorldRect>& out)
+// The boxes of the carves added, removed or changed between `before` and `after`: a changed carve
+// dirties where it was and where it is.
+void AppendChangedCarves(const Carves& before, const Carves& after, std::vector<Mathematics::WorldBounds>& out)
 {
     size_t i = 0, j = 0;
     while (i < before.size() || j < after.size())
     {
         if (j == after.size() || (i < before.size() && before[i].first.id < after[j].first.id))
-            out.push_back(RectOf(before[i++].second));
+            out.push_back(BoundsOf(before[i++].second));
         else if (i == before.size() || after[j].first.id < before[i].first.id)
-            out.push_back(RectOf(after[j++].second));
+            out.push_back(BoundsOf(after[j++].second));
         else
         {
             if (!(before[i].second == after[j].second))
             {
-                out.push_back(RectOf(before[i].second));
-                out.push_back(RectOf(after[j].second));
+                out.push_back(BoundsOf(before[i].second));
+                out.push_back(BoundsOf(after[j].second));
             }
             ++i;
             ++j;
@@ -219,8 +228,8 @@ void AppendChangedCarves(const Carves& before, const Carves& after, std::vector<
     }
 }
 
-// True when a segment's XZ box touches the rectangle.
-bool SegmentTouches(const Mathematics::Vector3& a, const Mathematics::Vector3& b, const WorldRect& rect)
+// True when a segment's XZ box touches the rectangle; X along X, Y along Z, all in one frame.
+bool SegmentTouches(const Mathematics::Vector3& a, const Mathematics::Vector3& b, const Mathematics::Rect& rect)
 {
     return std::max(a.x, b.x) >= rect.X && std::min(a.x, b.x) <= rect.Right() && std::max(a.z, b.z) >= rect.Y &&
            std::min(a.z, b.z) <= rect.Bottom();
@@ -232,17 +241,13 @@ bool SegmentTouches(const Mathematics::Vector3& a, const Mathematics::Vector3& b
 void ReplanAgentsCrossing(ECS::World& world, Pathfinding::NavMapHandle map, const Pathfinding::NavMeshSettings& settings,
                           const Pathfinding::NavMeshChart& chart, const std::vector<Pathfinding::NavTileKey>& swapped)
 {
-    std::vector<WorldRect> rects;
+    // The tiles' rectangles in the chart's frame.
+    std::vector<Mathematics::Rect> rects;
     for (const Pathfinding::NavTileKey& key : swapped)
     {
-        Mathematics::Vector3 localLow;
-        Mathematics::Vector3 localHigh;
-        Pathfinding::DetourNavMap::GetTileBounds(settings, key.X, key.Z, localLow.x, localLow.z, localHigh.x,
-                                                 localHigh.z);
-        // WorldRect holds 32-bit world values: the marked narrowing of the tile's corners.
-        const Mathematics::Vector3 low = chart.ToWorld(localLow) - Mathematics::WorldPosition{};
-        const Mathematics::Vector3 high = chart.ToWorld(localHigh) - Mathematics::WorldPosition{};
-        rects.push_back(WorldRect::FromEdges(low.x, low.z, high.x, high.z));
+        float32 minX = 0.0f, minZ = 0.0f, maxX = 0.0f, maxZ = 0.0f;
+        Pathfinding::DetourNavMap::GetTileBounds(settings, key.X, key.Z, minX, minZ, maxX, maxZ);
+        rects.push_back(Mathematics::Rect::FromEdges(minX, minZ, maxX, maxZ));
     }
     const Pathfinding::PathBuffer& paths = NavigationService::Get().GetPathBuffer();
     world.Query<ECS::Write<Components::NavigationAgentState>>().Each(
@@ -254,10 +259,11 @@ void ReplanAgentsCrossing(ECS::World& world, Pathfinding::NavMapHandle map, cons
             const uint32 count = path.IsValid() ? paths.GetPointCount(path) : 0u;
             for (uint32 i = 1; i < count && !state.ReplanRequested; ++i)
             {
-                const Mathematics::Vector3 a = paths.GetPoint(path, i - 1) - Mathematics::WorldPosition{};
-                const Mathematics::Vector3 b = paths.GetPoint(path, i) - Mathematics::WorldPosition{};
-                state.ReplanRequested = std::any_of(rects.begin(), rects.end(),
-                                                    [&](const WorldRect& rect) { return SegmentTouches(a, b, rect); });
+                const Mathematics::Vector3 a = chart.ToChart(paths.GetPoint(path, i - 1));
+                const Mathematics::Vector3 b = chart.ToChart(paths.GetPoint(path, i));
+                state.ReplanRequested = std::any_of(rects.begin(), rects.end(), [&](const Mathematics::Rect& rect) {
+                    return SegmentTouches(a, b, rect);
+                });
             }
         });
 }
@@ -364,17 +370,16 @@ struct NavigationSurfaceSystem::SurfaceRecord
     // box arrives, the one signal that geometry the surface does not watch changed.
     std::shared_ptr<const NavigationStaticGeometry> Geometry;
     // MarkDirty boxes kept until the surface is baked and takes them.
-    std::vector<WorldRect> PendingBoxes;
+    std::vector<Mathematics::WorldBounds> PendingBoxes;
 
     // Queues every tile of the mesh whose rectangle, widened by the border its build reads, touches
-    // `rect`.
-    void MarkDirty(const WorldRect& rect)
+    // the XZ extent of `box`.
+    void MarkDirty(const Mathematics::WorldBounds& box)
     {
         const float32 tileSize = Pathfinding::DetourNavMap::GetTileSize(MeshSettings);
         const float32 border = Pathfinding::DetourNavMap::GetTileBorder(MeshSettings);
-        const Mathematics::Vector3 low = MeshChart.ToChart(Mathematics::WorldPosition{rect.X, 0.0, rect.Y});
-        const Mathematics::Vector3 high =
-            MeshChart.ToChart(Mathematics::WorldPosition{rect.Right(), 0.0, rect.Bottom()});
+        const Mathematics::Vector3 low = MeshChart.ToChart(box.Min);
+        const Mathematics::Vector3 high = MeshChart.ToChart(box.Max);
         const auto tileAt = [tileSize](float32 local) { return static_cast<int32>(std::floor(local / tileSize)); };
         const int32 x0 = std::max(0, tileAt(low.x - border));
         const int32 z0 = std::max(0, tileAt(low.z - border));
@@ -575,9 +580,9 @@ void NavigationSurfaceSystem::UpdateSurface(ECS::World& world, ECS::EntityHandle
 
     if (record.HasStatus)
         CopyBakeStatus(record.Status, surface);
-    for (const auto& [boxSurface, box] : m_DirtyBoxes)
-        if (boxSurface == entity)
-            record.PendingBoxes.push_back(box);
+    for (const NavigationDirtyBox& box : m_DirtyBoxes)
+        if (box.Surface == entity)
+            record.PendingBoxes.push_back(box.Box);
     const Pathfinding::NavMapHandle bound = ResolveNavigationSurfaceMap(world, surface);
     if (record.BoundMap.IsValid() && record.BoundMap != bound)
     {
@@ -705,11 +710,16 @@ void NavigationSurfaceSystem::StartBake(ECS::World& world, ECS::EntityHandle ent
     // Building the static triangles is the largest part of reading the sources. Bounds fitted with no
     // planar terrain are the triangles' bounds, and bounds the terrain does not reach are empty unless a
     // triangle is inside; a mesh bake reads them here too. Otherwise a grid bake snapshots the sources
-    // once the terrain under its cells is resident, and builds the triangles in its job.
+    // once the terrain under its cells is resident, and builds the triangles in its job. A bake reads
+    // offsets from the bounds' minimum corner, so fitted bounds first build about an anchor.
+    NavigationGeometrySources sources;
     std::shared_ptr<const NavigationStaticGeometry> geometry;
     if (surface.FitBounds && !terrain.Query.IsValid())
+    {
+        sources = SnapshotNavigationGeometrySources(world, FindEngineMeshRegistry());
         geometry = std::make_shared<const NavigationStaticGeometry>(
-            BuildNavigationStaticGeometry(SnapshotNavigationGeometrySources(world, FindEngineMeshRegistry()), pool, nullptr));
+            BuildNavigationStaticGeometry(sources, NavigationGeometryAnchor(sources), pool, nullptr));
+    }
     const NavigationStaticGeometry noGeometry;
     const NavigationBounds bounds = NavigationSurfaceBounds(surface, transform, terrain, geometry ? *geometry : noGeometry);
     if (terrain.ReachesPlanetRelief(bounds))
@@ -720,10 +730,17 @@ void NavigationSurfaceSystem::StartBake(ECS::World& world, ECS::EntityHandle ent
                              Navigation::FormatBakeStatus(surface));
         return;
     }
-    const bool terrainInside = terrain.OverlapsXZ(bounds.Min[0], bounds.Min[2], bounds.Max[0], bounds.Max[2]);
+    const bool terrainInside = terrain.OverlapsXZ(bounds.Box.Min, bounds.Box.Max);
     if (!geometry && (surface.Mode == NavigationSurfaceMode::Mesh || !terrainInside))
+    {
+        geometry = std::make_shared<const NavigationStaticGeometry>(BuildNavigationStaticGeometry(
+            SnapshotNavigationGeometrySources(world, FindEngineMeshRegistry()), bounds.Box.Min, pool, nullptr));
+    }
+    else if (geometry && !bounds.Empty && !(geometry->Origin == bounds.Box.Min))
+    {
         geometry = std::make_shared<const NavigationStaticGeometry>(
-            BuildNavigationStaticGeometry(SnapshotNavigationGeometrySources(world, FindEngineMeshRegistry()), pool, nullptr));
+            BuildNavigationStaticGeometry(sources, bounds.Box.Min, pool, nullptr));
+    }
     surface.BakeFailure = NavigationBakeFailure::None;
     if (!HasGeometryInside(bounds, terrain, geometry ? *geometry : noGeometry))
     {
@@ -872,7 +889,8 @@ void NavigationSurfaceSystem::StartMeshBake(ECS::World& world, ECS::EntityHandle
         for (uint32 x = 0; x < extent.X; ++x)
             keys.push_back({chart.Id, static_cast<int32>(x), static_cast<int32>(z)});
     record.MeshBake = std::make_unique<NavigationMeshBake>(settings, chart, std::move(keys), std::move(geometry),
-                                                           CarveCylinders(record.BuiltCarves), record.TerrainStride);
+                                                           CarveCylinders(record.BuiltCarves, chart),
+                                                           record.TerrainStride);
     if (bakedData && NavigationBakedDataMatches(*bakedData, surface, chart))
         record.MeshBake->UseBakedTiles(std::move(bakedData));
     else if (bakedData)
@@ -972,7 +990,8 @@ void NavigationSurfaceSystem::UpdateDirtyTiles(ECS::World& world, ECS::EntityHan
     {
         // A mesh another system instance baked: its chart and agent are the mesh's own, its extent
         // the surface's bounds now, and what it was built from is taken as the current state.
-        record.Geometry = std::make_shared<const NavigationStaticGeometry>(GatherNavigationStaticGeometry(world, FindEngineMeshRegistry()));
+        record.Geometry = std::make_shared<const NavigationStaticGeometry>(
+            GatherNavigationStaticGeometry(world, FindEngineMeshRegistry(), mesh->GetChart().Origin));
         const NavigationBakeExtent extent =
             NavigationBakeExtentOf(surface, NavigationSurfaceBounds(surface, transform, terrain, *record.Geometry));
         record.MeshKnown = true;
@@ -986,8 +1005,12 @@ void NavigationSurfaceSystem::UpdateDirtyTiles(ECS::World& world, ECS::EntityHan
         record.CarvesVersion = m_CarveWatch->Version;
     }
 
-    std::vector<WorldRect> touched;
-    record.TerrainEdits.CollectEdits(terrain.Query, touched);
+    std::vector<Mathematics::Rect> terrainEdits;
+    record.TerrainEdits.CollectEdits(terrain.Query, terrainEdits);
+    std::vector<Mathematics::WorldBounds> touched;
+    for (const Mathematics::Rect& edit : terrainEdits)
+        touched.push_back({Mathematics::WorldPosition{edit.X, 0.0, edit.Y},
+                           Mathematics::WorldPosition{edit.Right(), 0.0, edit.Bottom()}});
     if (record.CarvesVersion != m_CarveWatch->Version)
     {
         AppendChangedCarves(record.BuiltCarves, m_CarveWatch->Current, touched);
@@ -996,12 +1019,13 @@ void NavigationSurfaceSystem::UpdateDirtyTiles(ECS::World& world, ECS::EntityHan
     }
     if (!record.PendingBoxes.empty())
     {
-        record.Geometry = std::make_shared<const NavigationStaticGeometry>(GatherNavigationStaticGeometry(world, FindEngineMeshRegistry()));
+        record.Geometry = std::make_shared<const NavigationStaticGeometry>(
+            GatherNavigationStaticGeometry(world, FindEngineMeshRegistry(), record.MeshChart.Origin));
         touched.insert(touched.end(), record.PendingBoxes.begin(), record.PendingBoxes.end());
         record.PendingBoxes.clear();
     }
-    for (const WorldRect& rect : touched)
-        record.MarkDirty(rect);
+    for (const Mathematics::WorldBounds& box : touched)
+        record.MarkDirty(box);
 
     if (!record.Rebake && !record.DirtyQueue.empty())
     {
@@ -1013,7 +1037,8 @@ void NavigationSurfaceSystem::UpdateDirtyTiles(ECS::World& world, ECS::EntityHan
             record.DirtyQueue.pop_front();
         }
         record.Rebake = std::make_unique<NavigationMeshBake>(record.MeshSettings, record.MeshChart, std::move(keys),
-                                                             record.Geometry, CarveCylinders(record.BuiltCarves),
+                                                             record.Geometry,
+                                                             CarveCylinders(record.BuiltCarves, record.MeshChart),
                                                              record.TerrainStride);
         // A tile is dirty when something under it may have changed; its hash says whether it did.
         record.Rebake->SkipUnchangedTiles(*mesh);
@@ -1069,7 +1094,7 @@ void NavigationSurfaceSystem::StartGridBake(ECS::World& world, ECS::EntityHandle
     Pathfinding::GridSettings& settings = input.Settings;
     settings.Type = surface.GridType;
     settings.CellSize = surface.CellSize;
-    settings.Origin = Mathematics::WorldPosition{bounds.Min[0], bounds.Min[1], bounds.Min[2]};
+    settings.Origin = bounds.Box.Min;
     settings.MaxSlope = surface.MaxSlope;
     // A path steps between neighbouring cells, the farthest being diagonal: the step test allows
     // a Max Slope slope's rise over that distance (WalkableClimb).

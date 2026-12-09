@@ -19,7 +19,7 @@ struct NavigationSurface;
 
 namespace GameEngine::Mathematics
 {
-struct Vector3;
+struct WorldPosition;
 } // namespace GameEngine::Mathematics
 
 // The editor's and the tools' view of a NavigationSurface: what a bake reads, its state as text, its
@@ -64,16 +64,16 @@ std::string FormatAgentStatus(const AgentStatus& status);
 /// names what to change.
 std::string FormatBakeStatus(const Components::NavigationSurface& surface);
 
-/// The box, in world metres, the NavigationSurface on `surface` covers: its explicit bounds around
+/// The box, in exact world positions, the NavigationSurface on `surface` covers: its explicit bounds around
 /// the entity, or, with Fit Bounds, the planar terrain's footprint, else everything the bake reads
 /// (gathered, so not for every frame). False when the entity has no surface or the box is empty.
-bool SurfaceBounds(ECS::World& world, ECS::EntityHandle surface, Mathematics::Vector3& outMin,
-                   Mathematics::Vector3& outMax);
+bool SurfaceBounds(ECS::World& world, ECS::EntityHandle surface, Mathematics::WorldPosition& outMin,
+                   Mathematics::WorldPosition& outMax);
 
 /// What a bake of `surface` over the box from `min` to `max` makes, as the bake counts it: mesh
 /// tiles in Mesh mode, grid cells in Grid mode.
-uint64 BakeUnitCount(const Components::NavigationSurface& surface, const Mathematics::Vector3& min,
-                     const Mathematics::Vector3& max);
+uint64 BakeUnitCount(const Components::NavigationSurface& surface, const Mathematics::WorldPosition& min,
+                     const Mathematics::WorldPosition& max);
 
 /// The baked tiles of the mesh surface on `surface`, with their content hashes, as the bytes of a
 /// .navsurface file: what the editor writes beside the scene for the surface's BakedData. False,

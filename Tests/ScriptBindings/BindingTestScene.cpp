@@ -163,23 +163,23 @@ GE_TEST_SCENE_EXPORT int GE_TestScene_NavigationBakeRequested(std::uint32_t enti
 
 /// Takes the boxes MarkDirty queued for the scene world and writes the last one queued for `entity` as
 /// min X, min Z, max X, max Z. The number of boxes queued for it.
-GE_TEST_SCENE_EXPORT int GE_TestScene_TakeNavigationDirtyBoxes(std::uint32_t entity, float* outBox)
+GE_TEST_SCENE_EXPORT int GE_TestScene_TakeNavigationDirtyBoxes(std::uint32_t entity, double* outBox)
 {
     ECS::World* world = SceneWorld();
     if (world == nullptr || outBox == nullptr)
         return -1;
-    std::vector<std::pair<ECS::EntityHandle, Mathematics::Rect>> boxes;
+    std::vector<PathfindingECS::NavigationDirtyBox> boxes;
     PathfindingECS::NavigationService::TakeDirtyBoxes(world->GetWorldId(), boxes);
     int count = 0;
-    for (const auto& [surface, box] : boxes)
+    for (const PathfindingECS::NavigationDirtyBox& box : boxes)
     {
-        if (surface.id != entity)
+        if (box.Surface.id != entity)
             continue;
         ++count;
-        outBox[0] = box.X;
-        outBox[1] = box.Y;
-        outBox[2] = box.Right();
-        outBox[3] = box.Bottom();
+        outBox[0] = box.Box.Min.X;
+        outBox[1] = box.Box.Min.Z;
+        outBox[2] = box.Box.Max.X;
+        outBox[3] = box.Box.Max.Z;
     }
     return count;
 }

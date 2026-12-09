@@ -78,7 +78,7 @@ protected:
         return surface;
     }
 
-    static Components::WorldTransform MakeWorldTransform(float32 x, float32 y, float32 z)
+    static Components::WorldTransform MakeWorldTransform(float64 x, float64 y, float64 z)
     {
         Components::WorldTransform wt{};
         wt.Position = Mathematics::WorldPosition{x, y, z};
@@ -309,6 +309,49 @@ TEST_F(NavigationSurfaceGatingTest, NonPositiveObstacleRadiusBlocksNothing)
 
     EXPECT_FALSE(gridMap->IsCellDynamicBlocked(4, 4))
         << "a zero-radius obstacle blocked its own cell";
+}
+
+// An obstacle of radius 0.5 m on a 0.5 m grid blocks the same cells with the level at the origin and
+// 300 km out. The far corner is 6.8 mm short of 300 km and the obstacle 4 mm short of a cell edge, so a
+// 32-bit world value of either, 31.25 mm apart there, puts the obstacle in the next cell.
+TEST_F(NavigationSurfaceGatingTest, AnObstacle300KilometersOutBlocksTheSameCellsAsAtTheOrigin)
+{
+    constexpr float64 kFar = 300000.0 - 7.0 / 1024.0;
+    constexpr uint32 kCells = 16;
+    std::vector<std::vector<uint8>> blocked;
+    for (const float64 offset : {0.0, kFar})
+    {
+        world = std::make_unique<ECS::World>();
+        RegisterNavigationWorldHooks(*world);
+        auto ground = Testing::CreateGroundPlane(*world);
+        ground.Set(MakeWorldTransform(offset, 0.0, offset));
+        auto gridEntity = world->Create();
+        Components::NavigationSurface surface = MakeGridSurface();
+        surface.CellSize = 0.5f;
+        surface.Extent = {0.25f * kCells, 1.0f, 0.25f * kCells};
+        gridEntity.Set(surface);
+        gridEntity.Set(MakeWorldTransform(offset, 0.0, offset));
+        world->ProcessCommands();
+        RunBuild();
+        ASSERT_NE(GridOf(gridEntity), nullptr);
+
+        // 4.996 m from the grid's corner on X and Z: inside cell 9, 4 mm short of cell 10.
+        auto obstacleEntity = world->Create();
+        Components::NavigationObstacle obstacle{};
+        obstacle.Radius = 0.5f;
+        obstacleEntity.Set(obstacle);
+        obstacleEntity.Set(MakeWorldTransform(offset + 0.996, 0.0, offset + 0.996));
+        world->ProcessCommands();
+        RunBuild();
+
+        std::vector<uint8> cells;
+        for (uint32 z = 0; z < kCells; ++z)
+            for (uint32 x = 0; x < kCells; ++x)
+                cells.push_back(GridOf(gridEntity)->IsCellDynamicBlocked(x, z) ? 1 : 0);
+        EXPECT_TRUE(GridOf(gridEntity)->IsCellDynamicBlocked(9, 9)) << "offset " << offset;
+        blocked.push_back(cells);
+    }
+    EXPECT_EQ(blocked[0], blocked[1]);
 }
 
 // The .navgrid watch covers the project asset root. With no asset

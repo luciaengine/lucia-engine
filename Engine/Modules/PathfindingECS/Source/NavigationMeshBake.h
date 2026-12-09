@@ -27,8 +27,8 @@ struct NavigationStaticGeometry;
 struct NavigationTerrainSource;
 struct NavigationTriangles;
 
-// A carving obstacle in world metres: a vertical cylinder of Radius about (X, Z) that cuts the
-// walkable ground whose surface lies between MinY and MaxY.
+// A carving obstacle in a chart's frame, in meters: a vertical cylinder of Radius about (X, Z) that
+// cuts the walkable ground whose surface lies between MinY and MaxY.
 struct NavigationCarve
 {
     float32 X = 0.0f;
@@ -45,10 +45,10 @@ struct NavigationCarve
     }
 };
 
-// The hash of a tile's content, from the inputs a bake of it reads: the terrain lattice under the
-// tile's rectangle widened by the border, and the static sources and the carves overlapping that
-// rectangle (their vertex positions and their cylinders, in any gather order). Seeded with the
-// .navsurface format version; never fed a counter, a handle or an entity id, so two sessions agree
+// The hash of a tile's content, from the inputs a bake of it reads, in the chart's frame: the terrain
+// lattice under the tile's rectangle widened by the border, and the static sources and the carves
+// overlapping that rectangle (their vertex positions and cylinders, in any gather order). Seeded with
+// the .navsurface format version; never fed a counter, a handle or an entity id, so two sessions agree
 // on unchanged ground.
 uint64 NavigationTileContentHash(const NavigationTriangles& lattice, const NavigationStaticGeometry& geometry,
                                  const std::vector<NavigationCarve>& carves, float32 minX, float32 minZ, float32 maxX,
@@ -60,6 +60,8 @@ uint64 NavigationTileContentHash(const NavigationTriangles& lattice, const Navig
 // its job hashes the tile's content and the data's bytes go into the mesh, stale when the hash
 // differs from the one they were baked with. Given the mesh's current tiles (SkipUnchangedTiles),
 // a tile whose content hash equals the one its current tile was built with is not built again.
+//
+// The static geometry and the carves are in the chart's frame: the geometry's Origin is the chart's.
 //
 // Threading: the main thread snapshots a tile's terrain lattice (the terrain's heightfield is
 // main-thread data) and submits a job that owns that snapshot, a shared reference to the immutable

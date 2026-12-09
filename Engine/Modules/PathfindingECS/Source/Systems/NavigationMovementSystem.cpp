@@ -8,7 +8,7 @@
 #include "Components/Transform.h"
 #include "Components/TransformDirtyFeed.h"
 #include "ECS/Query.h"
-#include "Mathematics/Interpolation.h"
+#include "Mathematics/Geometry.h"
 #include "Pathfinding/NavigationWorld.h"
 #include "Pathfinding/PathBuffer.h"
 #include "Pathfinding/GridMap.h"
@@ -39,33 +39,13 @@ void AdvanceWaypoints(Components::NavigationAgentState& state, const Pathfinding
         // Arrived: the path's Status (Complete, or Partial for a path that
         // ends short of the destination) stays, so GetStatus reports Arrived.
         state.HasDestination = false;
-        state.VelocityX = 0.0f;
-        state.VelocityY = 0.0f;
-        state.VelocityZ = 0.0f;
+        state.Velocity = {};
         return;
     }
 
-    // The agent state holds 32-bit world values: the marked narrowing of each path point.
-    const Mathematics::Vector3 current =
-        pathBuffer.GetPoint(pathHandle, state.CurrentPathPointIndex) - Mathematics::WorldPosition{};
-    state.CurrentWaypointX = current.x;
-    state.CurrentWaypointY = current.y;
-    state.CurrentWaypointZ = current.z;
-
-    uint32 nextIdx = state.CurrentPathPointIndex + 1;
-    if (nextIdx < pointCount)
-    {
-        const Mathematics::Vector3 next = pathBuffer.GetPoint(pathHandle, nextIdx) - Mathematics::WorldPosition{};
-        state.NextWaypointX = next.x;
-        state.NextWaypointY = next.y;
-        state.NextWaypointZ = next.z;
-    }
-    else
-    {
-        state.NextWaypointX = current.x;
-        state.NextWaypointY = current.y;
-        state.NextWaypointZ = current.z;
-    }
+    state.CurrentWaypoint = pathBuffer.GetPoint(pathHandle, state.CurrentPathPointIndex);
+    const uint32 nextIdx = state.CurrentPathPointIndex + 1;
+    state.NextWaypoint = nextIdx < pointCount ? pathBuffer.GetPoint(pathHandle, nextIdx) : state.CurrentWaypoint;
 }
 
 void ReserveFootprint(Pathfinding::GridMap& gridMap, uint32 cellX, uint32 cellZ,
@@ -89,7 +69,7 @@ void ReserveFootprint(Pathfinding::GridMap& gridMap, uint32 cellX, uint32 cellZ,
 void ReserveCellsAlongPath(const Components::NavigationAgent& agent,
                            Components::NavigationAgentState& state,
                            Pathfinding::NavigationWorld& navWorld,
-                           float32 posX, float32 posZ,
+                           const Mathematics::WorldPosition& position,
                            float32 currentTime)
 {
     Pathfinding::NavMapHandle mapHandle{state.NavMapIndex, state.NavMapGeneration};
@@ -109,27 +89,21 @@ void ReserveCellsAlongPath(const Components::NavigationAgent& agent,
 
     float32 lookaheadDist = agent.Speed * kReservationLookaheadSeconds;
     float32 accumulatedDist = 0.0f;
-    float32 prevX = posX;
-    float32 prevZ = posZ;
+    Mathematics::WorldPosition previous = position;
 
     float32 expirationTime = currentTime + kReservationLookaheadSeconds;
 
     uint32 hereX = 0;
     uint32 hereZ = 0;
-    const Mathematics::Vector3 here = gridMap->GetSettings().ToLocal(Mathematics::WorldPosition{posX, 0.0f, posZ});
-    if (gridMap->LocalToCell(here, hereX, hereZ))
+    if (gridMap->LocalToCell(gridMap->GetSettings().ToLocal(position), hereX, hereZ))
         ReserveFootprint(*gridMap, hereX, hereZ, agent.AgentId, expirationTime, agent.Radius, true);
 
     for (uint32 i = state.CurrentPathPointIndex; i < pointCount && accumulatedDist < lookaheadDist; ++i)
     {
         const Mathematics::WorldPosition point = pathBuffer.GetPoint(pathHandle, i);
-        const Mathematics::Vector3 pt = point - Mathematics::WorldPosition{};
-
-        float32 dx = pt.x - prevX;
-        float32 dz = pt.z - prevZ;
-        accumulatedDist += std::sqrt(dx * dx + dz * dz);
-        prevX = pt.x;
-        prevZ = pt.z;
+        const Mathematics::Vector3 step = point - previous;
+        accumulatedDist += std::sqrt(step.x * step.x + step.z * step.z);
+        previous = point;
 
         uint32 cellX = 0;
         uint32 cellZ = 0;
@@ -144,10 +118,10 @@ void ReserveCellsAlongPath(const Components::NavigationAgent& agent,
 void ReserveStandingCell(const Components::NavigationAgent& agent,
                          Components::NavigationAgentState& state,
                          Pathfinding::NavigationWorld& /*navWorld*/,
-                         float32 posX, float32 posZ,
+                         const Mathematics::WorldPosition& position,
                          float32 currentTime)
 {
-    StampNavigationAgentOccupancy(agent, state, posX, posZ, currentTime);
+    StampNavigationAgentOccupancy(agent, state, position, currentTime);
 }
 
 // A crowd agent stalled below this fraction of its Speed makes no more progress to its goal.
@@ -164,13 +138,14 @@ bool HoldsCrowdAgent(const Components::NavigationAgentState& state, const Pathfi
 
 // The end of a crowd agent's path: the destination, or the reachable point nearest it on a Partial
 // path. Before the path is solved the end is the destination.
-Mathematics::Vector3 CrowdGoal(const Components::NavigationAgentState& state, const Pathfinding::PathBuffer& pathBuffer)
+Mathematics::WorldPosition CrowdGoal(const Components::NavigationAgentState& state,
+                                     const Pathfinding::PathBuffer& pathBuffer)
 {
     const Pathfinding::PathHandle path{state.PathIndex, state.PathGeneration};
     const uint32 pointCount = pathBuffer.GetPointCount(path);
     if (pointCount > 0)
-        return pathBuffer.GetPoint(path, pointCount - 1) - Mathematics::WorldPosition{};
-    return {state.DestinationX, state.DestinationY, state.DestinationZ};
+        return pathBuffer.GetPoint(path, pointCount - 1);
+    return state.Destination;
 }
 
 // A crowd agent has arrived once it stands within its stopping distance, across, of its goal; or,
@@ -180,13 +155,11 @@ Mathematics::Vector3 CrowdGoal(const Components::NavigationAgentState& state, co
 // off by up to its height, the reach a path looks for the surface within.
 bool ReachedCrowdGoal(const Components::NavigationAgent& agent, Components::NavigationAgentState& state,
                       const Pathfinding::PathBuffer& pathBuffer, const Pathfinding::CrowdManager& crowd,
-                      float32 x, float32 y, float32 z, float32 deltaTime)
+                      const Mathematics::WorldPosition& position, float32 deltaTime)
 {
-    const Mathematics::Vector3 goal = CrowdGoal(state, pathBuffer);
-    const float32 dx = goal.x - x;
-    const float32 dz = goal.z - z;
-    const float32 distanceSq = dx * dx + dz * dz;
-    if (std::abs(goal.y - y) > agent.Height)
+    const Mathematics::Vector3 toGoal = CrowdGoal(state, pathBuffer) - position;
+    const float32 distanceSq = toGoal.x * toGoal.x + toGoal.z * toGoal.z;
+    if (std::abs(toGoal.y) > agent.Height)
     {
         state.CrowdStallSeconds = 0.0f;
         return false;
@@ -195,7 +168,7 @@ bool ReachedCrowdGoal(const Components::NavigationAgent& agent, Components::Navi
         return true;
 
     const float32 stallSpeed = kCrowdStallSpeedFraction * agent.Speed;
-    const float32 speedSq = state.VelocityX * state.VelocityX + state.VelocityZ * state.VelocityZ;
+    const float32 speedSq = state.Velocity.x * state.Velocity.x + state.Velocity.z * state.Velocity.z;
     const bool stalled = speedSq <= stallSpeed * stallSpeed && crowd.IsAgentHeldOffGoal(state.CrowdAgentHandle);
     state.CrowdStallSeconds = stalled ? state.CrowdStallSeconds + deltaTime : 0.0f;
     return state.CrowdStallSeconds >= kCrowdStallArrivalSeconds;
@@ -226,26 +199,26 @@ bool NewCellOccupiedByOther(const Pathfinding::GridMap& grid, uint32 x, uint32 z
     return !start.Contains(x, z) && grid.IsOccupiedByOther(x, z, agentId, currentTime);
 }
 
-bool NewPositionOccupiedByOther(const Pathfinding::GridMap& grid, float32 x, float32 z,
+bool NewPositionOccupiedByOther(const Pathfinding::GridMap& grid, const Mathematics::WorldPosition& position,
                                 const StartingFootprint& start, uint32 agentId, float32 currentTime)
 {
     uint32 cx = 0;
     uint32 cz = 0;
-    if (!grid.LocalToCell(grid.GetSettings().ToLocal(Mathematics::WorldPosition{x, 0.0f, z}), cx, cz))
+    if (!grid.LocalToCell(grid.GetSettings().ToLocal(position), cx, cz))
         return false;
     return NewCellOccupiedByOther(grid, cx, cz, start, agentId, currentTime);
 }
 
-// The segment clears every blocked cell outside `openCells` by `radius`. A
-// zero radius has no swept test to exempt cells from, so it takes Raycast's
-// line and forgives a first hit inside `openCells`.
-bool SegmentClearOfWalls(const Pathfinding::GridMap& grid, float32 startX, float32 startZ,
-                         float32 endX, float32 endZ, float32 radius,
+// The segment, at height 0, clears every blocked cell outside `openCells` by
+// `radius`. A zero radius has no swept test to exempt cells from, so it takes
+// Raycast's line and forgives a first hit inside `openCells`.
+bool SegmentClearOfWalls(const Pathfinding::GridMap& grid, const Mathematics::WorldPosition& from,
+                         const Mathematics::WorldPosition& to, float32 radius,
                          const Pathfinding::GridMap::CellRange* openCells)
 {
     const Pathfinding::GridSettings& settings = grid.GetSettings();
-    const Mathematics::WorldPosition start{startX, 0.0f, startZ};
-    const Mathematics::WorldPosition end{endX, 0.0f, endZ};
+    const Mathematics::WorldPosition start{from.X, 0.0, from.Z};
+    const Mathematics::WorldPosition end{to.X, 0.0, to.Z};
     if (radius > 0.0f)
         return grid.IsSegmentClear(settings.ToLocal(start), settings.ToLocal(end), radius, openCells);
 
@@ -335,8 +308,7 @@ void NavigationMovementSystem::Update(ECS::World& world, float32 deltaTime)
                     state.CrowdStallSeconds = 0.0f;
                     if (state.CrowdAgentHandle >= 0)
                     {
-                        crowd.SetAgentTarget(state.CrowdAgentHandle, Mathematics::WorldPosition{state.DestinationX,
-                                             state.DestinationY, state.DestinationZ});
+                        crowd.SetAgentTarget(state.CrowdAgentHandle, state.Destination);
                         state.CrowdOrder = state.Order;
                         if (rejoinsArrived)
                             crowd.MarkAgentArrived(state.CrowdAgentHandle);
@@ -348,8 +320,7 @@ void NavigationMovementSystem::Update(ECS::World& world, float32 deltaTime)
                 // PathDirty, tells: the path solve clears PathDirty earlier in the frame.
                 if (state.CrowdAgentHandle >= 0 && steers && state.CrowdOrder != state.Order)
                 {
-                    crowd.SetAgentTarget(state.CrowdAgentHandle, Mathematics::WorldPosition{state.DestinationX,
-                                         state.DestinationY, state.DestinationZ});
+                    crowd.SetAgentTarget(state.CrowdAgentHandle, state.Destination);
                     state.CrowdOrder = state.Order;
                     state.CrowdStallSeconds = 0.0f;
                 }
@@ -375,7 +346,7 @@ void NavigationMovementSystem::Update(ECS::World& world, float32 deltaTime)
             const Components::Transform& /*xf*/,
             const Components::WorldTransform& wt)
         {
-            const Mathematics::Vector3 agentPosition = wt.GetPosition() - Mathematics::WorldPosition{};
+            const Mathematics::WorldPosition agentPosition = wt.GetPosition();
             // Halt / arrival: drop the lookahead corridor but keep a body
             // stamp on the cell the agent is standing in so others cannot
             // walk through idle units.
@@ -384,13 +355,10 @@ void NavigationMovementSystem::Update(ECS::World& world, float32 deltaTime)
                 // An arrived crowd agent keeps its place and yields to a push: the crowd moves it.
                 if (HoldsCrowdAgent(state, crowd) && crowd.IsAgentActive(state.CrowdAgentHandle))
                 {
-                    const Mathematics::Vector3 crowdPosition =
-                        crowd.GetAgentPosition(state.CrowdAgentHandle) - Mathematics::WorldPosition{};
-                    QueueMove(e, wt, crowdPosition.x, crowdPosition.y, crowdPosition.z);
+                    QueueMove(e, wt, crowd.GetAgentPosition(state.CrowdAgentHandle));
                     return;
                 }
-                ReserveStandingCell(agent, state, *navWorld, agentPosition.x, agentPosition.z,
-                                    m_AccumulatedTime);
+                ReserveStandingCell(agent, state, *navWorld, agentPosition, m_AccumulatedTime);
                 return;
             }
 
@@ -400,23 +368,16 @@ void NavigationMovementSystem::Update(ECS::World& world, float32 deltaTime)
             {
                 if (crowd.IsInitialized() && crowd.IsAgentActive(state.CrowdAgentHandle))
                 {
-                    const Mathematics::Vector3 crowdPosition =
-                        crowd.GetAgentPosition(state.CrowdAgentHandle) - Mathematics::WorldPosition{};
-                    QueueMove(e, wt, crowdPosition.x, crowdPosition.y, crowdPosition.z);
+                    const Mathematics::WorldPosition crowdPosition = crowd.GetAgentPosition(state.CrowdAgentHandle);
+                    QueueMove(e, wt, crowdPosition);
 
-                    const Mathematics::Vector3 crowdVelocity = crowd.GetAgentVelocity(state.CrowdAgentHandle);
-                    state.VelocityX = crowdVelocity.x;
-                    state.VelocityY = crowdVelocity.y;
-                    state.VelocityZ = crowdVelocity.z;
-                    if (ReachedCrowdGoal(agent, state, pathBuffer, crowd, crowdPosition.x, crowdPosition.y,
-                                         crowdPosition.z, deltaTime))
+                    state.Velocity = crowd.GetAgentVelocity(state.CrowdAgentHandle);
+                    if (ReachedCrowdGoal(agent, state, pathBuffer, crowd, crowdPosition, deltaTime))
                     {
                         // Arrived: the crowd agent stays in the crowd, stationary.
                         crowd.MarkAgentArrived(state.CrowdAgentHandle);
                         state.HasDestination = false;
-                        state.VelocityX = 0.0f;
-                        state.VelocityY = 0.0f;
-                        state.VelocityZ = 0.0f;
+                        state.Velocity = {};
                     }
                     return; // crowd handles movement
                 }
@@ -428,12 +389,9 @@ void NavigationMovementSystem::Update(ECS::World& world, float32 deltaTime)
             {
                 // No path to follow (queued for a solve, Failed): the agent
                 // stands, so it reports no velocity.
-                state.VelocityX = 0.0f;
-                state.VelocityY = 0.0f;
-                state.VelocityZ = 0.0f;
+                state.Velocity = {};
                 if (status == Pathfinding::PathStatus::Failed)
-                    ReserveStandingCell(agent, state, *navWorld, agentPosition.x, agentPosition.z,
-                                        m_AccumulatedTime);
+                    ReserveStandingCell(agent, state, *navWorld, agentPosition, m_AccumulatedTime);
                 return;
             }
 
@@ -458,7 +416,7 @@ void NavigationMovementSystem::Update(ECS::World& world, float32 deltaTime)
             if (proxyGridMap)
             {
                 startFootprint.Valid = proxyGridMap->LocalToCell(
-                    proxyGridMap->GetSettings().ToLocal(wt.GetPosition()), startFootprint.X, startFootprint.Z);
+                    proxyGridMap->GetSettings().ToLocal(agentPosition), startFootprint.X, startFootprint.Z);
                 startFootprint.Radius = proxyGridMap->FootprintRadiusInCells(agent.Radius);
             }
             if (proxyGridMap && !state.PathDirty)
@@ -470,10 +428,8 @@ void NavigationMovementSystem::Update(ECS::World& world, float32 deltaTime)
 
                 uint32 destCx = 0;
                 uint32 destCz = 0;
-                const bool destOk = proxyGridMap->LocalToCell(
-                    proxyGridMap->GetSettings().ToLocal(
-                        Mathematics::WorldPosition{state.DestinationX, state.DestinationY, state.DestinationZ}),
-                    destCx, destCz);
+                const bool destOk = proxyGridMap->LocalToCell(proxyGridMap->GetSettings().ToLocal(state.Destination),
+                                                              destCx, destCz);
 
                 // The ring around an open dest cell counts as open: the dest's obstacle stamp and
                 // the ground off the grid next to it. A blocked cell beyond the ring is a real wall.
@@ -489,21 +445,17 @@ void NavigationMovementSystem::Update(ECS::World& world, float32 deltaTime)
                 const float32 sweepRadius =
                     proxyGridMap->GetSettings().Type == Pathfinding::GridType::Square ? agent.Radius : 0.0f;
 
-                float32 rayStartX = agentPosition.x;
-                float32 rayStartZ = agentPosition.z;
+                Mathematics::WorldPosition rayStart = agentPosition;
                 for (uint32 pi = state.CurrentPathPointIndex; pi < checkEnd && !state.PathDirty; ++pi)
                 {
                     const Mathematics::WorldPosition point = pathBuffer.GetPoint(proxyPath, pi);
-                    const Mathematics::Vector3 pt = point - Mathematics::WorldPosition{};
-
-                    if (!SegmentClearOfWalls(*proxyGridMap, rayStartX, rayStartZ, pt.x, pt.z, sweepRadius,
+                    if (!SegmentClearOfWalls(*proxyGridMap, rayStart, point, sweepRadius,
                                              destRingOpen ? &destRing : nullptr))
                     {
                         state.PathDirty = true;
                         break;
                     }
-                    rayStartX = pt.x;
-                    rayStartZ = pt.z;
+                    rayStart = point;
 
                     uint32 cellX = 0, cellZ = 0;
                     if (!proxyGridMap->LocalToCell(proxyGridMap->GetSettings().ToLocal(point), cellX, cellZ))
@@ -548,15 +500,8 @@ void NavigationMovementSystem::Update(ECS::World& world, float32 deltaTime)
                 }
             }
 
-            float32 posX = agentPosition.x;
-            float32 posY = agentPosition.y;
-            float32 posZ = agentPosition.z;
-
-            float32 dirX = state.CurrentWaypointX - posX;
-            float32 dirY = state.CurrentWaypointY - posY;
-            float32 dirZ = state.CurrentWaypointZ - posZ;
-
-            float32 distSq = dirX * dirX + dirY * dirY + dirZ * dirZ;
+            Mathematics::Vector3 direction = state.CurrentWaypoint - agentPosition;
+            float32 distSq = direction.x * direction.x + direction.y * direction.y + direction.z * direction.z;
             float32 stoppingDistSq = agent.StoppingDistance * agent.StoppingDistance;
 
             // Check if we have reached the current waypoint (squared distance avoids sqrt)
@@ -565,76 +510,43 @@ void NavigationMovementSystem::Update(ECS::World& world, float32 deltaTime)
                 AdvanceWaypoints(state, pathBuffer);
                 if (!state.HasDestination)
                 {
-                    ReserveStandingCell(agent, state, *navWorld, posX, posZ, m_AccumulatedTime);
+                    ReserveStandingCell(agent, state, *navWorld, agentPosition, m_AccumulatedTime);
                     return;
                 }
 
-                dirX = state.CurrentWaypointX - posX;
-                dirY = state.CurrentWaypointY - posY;
-                dirZ = state.CurrentWaypointZ - posZ;
-                distSq = dirX * dirX + dirY * dirY + dirZ * dirZ;
+                direction = state.CurrentWaypoint - agentPosition;
+                distSq = direction.x * direction.x + direction.y * direction.y + direction.z * direction.z;
             }
 
             // Normalize direction (sqrt needed here but only once per agent per frame)
             if (distSq > 1e-12f)
-            {
-                float32 invDist = 1.0f / std::sqrt(distSq);
-                dirX *= invDist;
-                dirY *= invDist;
-                dirZ *= invDist;
-            }
+                direction = direction * (1.0f / std::sqrt(distSq));
 
-            float32 desiredVx = dirX * agent.Speed;
-            float32 desiredVy = dirY * agent.Speed;
-            float32 desiredVz = dirZ * agent.Speed;
-
-            float32 t = std::min(1.0f, agent.Acceleration * deltaTime);
-            state.VelocityX = Math::Lerp(state.VelocityX, desiredVx, t);
-            state.VelocityY = Math::Lerp(state.VelocityY, desiredVy, t);
-            state.VelocityZ = Math::Lerp(state.VelocityZ, desiredVz, t);
-
-            const float32 nextX = posX + state.VelocityX * deltaTime;
-            const float32 nextY = posY + state.VelocityY * deltaTime;
-            const float32 nextZ = posZ + state.VelocityZ * deltaTime;
+            const float32 t = std::min(1.0f, agent.Acceleration * deltaTime);
+            state.Velocity = Mathematics::Lerp(state.Velocity, direction * agent.Speed, t);
+            const Mathematics::WorldPosition next = agentPosition + state.Velocity * deltaTime;
 
             if (proxyGridMap &&
-                NewPositionOccupiedByOther(*proxyGridMap, nextX, nextZ, startFootprint,
-                                           agent.AgentId, m_AccumulatedTime))
+                NewPositionOccupiedByOther(*proxyGridMap, next, startFootprint, agent.AgentId, m_AccumulatedTime))
             {
                 uint32 destCx = 0;
                 uint32 destCz = 0;
                 uint32 nextCx = 0;
                 uint32 nextCz = 0;
                 const Pathfinding::GridSettings& grid = proxyGridMap->GetSettings();
-                const bool destCell =
-                    proxyGridMap->LocalToCell(grid.ToLocal(Mathematics::WorldPosition{state.DestinationX, 0.0f,
-                                                                                      state.DestinationZ}),
-                                              destCx, destCz) &&
-                    proxyGridMap->LocalToCell(grid.ToLocal(Mathematics::WorldPosition{nextX, 0.0f, nextZ}), nextCx,
-                                              nextCz) &&
-                    destCx == nextCx && destCz == nextCz;
+                const bool destCell = proxyGridMap->LocalToCell(grid.ToLocal(state.Destination), destCx, destCz) &&
+                                      proxyGridMap->LocalToCell(grid.ToLocal(next), nextCx, nextCz) &&
+                                      destCx == nextCx && destCz == nextCz;
+                state.Velocity = {};
                 if (destCell)
-                {
                     state.HasDestination = false;
-                    state.VelocityX = 0.0f;
-                    state.VelocityY = 0.0f;
-                    state.VelocityZ = 0.0f;
-                    ReserveStandingCell(agent, state, *navWorld, posX, posZ, m_AccumulatedTime);
-                    return;
-                }
-                state.PathDirty = true;
-                state.VelocityX = 0.0f;
-                state.VelocityY = 0.0f;
-                state.VelocityZ = 0.0f;
-                ReserveStandingCell(agent, state, *navWorld, posX, posZ, m_AccumulatedTime);
+                else
+                    state.PathDirty = true;
+                ReserveStandingCell(agent, state, *navWorld, agentPosition, m_AccumulatedTime);
                 return;
             }
 
-            posX = nextX;
-            posY = nextY;
-            posZ = nextZ;
-
-            QueueMove(e, wt, posX, posY, posZ);
+            QueueMove(e, wt, next);
 
             // Reserve cells along path for grid-based agents
             Pathfinding::NavMapHandle mapHandle{state.NavMapIndex, state.NavMapGeneration};
@@ -642,11 +554,11 @@ void NavigationMovementSystem::Update(ECS::World& world, float32 deltaTime)
             {
                 if (state.PathDirty)
                 {
-                    ReserveStandingCell(agent, state, *navWorld, posX, posZ, m_AccumulatedTime);
+                    ReserveStandingCell(agent, state, *navWorld, next, m_AccumulatedTime);
                 }
                 else
                 {
-                    ReserveCellsAlongPath(agent, state, *navWorld, posX, posZ, m_AccumulatedTime);
+                    ReserveCellsAlongPath(agent, state, *navWorld, next, m_AccumulatedTime);
                 }
             }
         });
@@ -667,11 +579,10 @@ void NavigationMovementSystem::Update(ECS::World& world, float32 deltaTime)
 }
 
 void NavigationMovementSystem::QueueMove(ECS::EntityHandle entity, const Components::WorldTransform& current,
-                                         float32 x, float32 y, float32 z)
+                                         const Mathematics::WorldPosition& position)
 {
-    const Mathematics::Vector3 position = current.GetPosition() - Mathematics::WorldPosition{};
-    if (x != position.x || y != position.y || z != position.z)
-        m_Moves.push_back({entity, x, y, z});
+    if (position != current.GetPosition())
+        m_Moves.push_back({entity, position});
 }
 
 // Local Transform and WorldTransform are written together: TransformHierarchySystem rebuilds world
@@ -684,7 +595,7 @@ void NavigationMovementSystem::WriteMoves(ECS::World& world) const
         auto* wt = world.GetComponentForWrite<Components::WorldTransform>(move.Entity);
         if (!xf || !wt)
             continue;
-        xf->Position = Mathematics::WorldPosition{move.X, move.Y, move.Z};
+        xf->Position = move.Position;
         wt->Position = xf->Position;
         Components::BumpWorldTransform(world, move.Entity, *wt);
     }
