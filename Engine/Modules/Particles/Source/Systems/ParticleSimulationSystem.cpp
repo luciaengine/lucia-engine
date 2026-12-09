@@ -178,7 +178,9 @@ void GatherEmitter(ECS::World& world, ParticleWorldState& state, ECS::EntityHand
     entry.Entity = entity;
     entry.Seen = state.Frame;
     entry.Emitter = emitter;
-    entry.Transform = transform.ToMatrix4x4(transform.GetPosition() - Mathematics::WorldPosition{});
+    Mathematics::Vector3 local;
+    transform.GetPosition().ToSector(entry.Sector, local);
+    entry.Transform = transform.ToMatrix4x4(local);
     UpdateStack(world, state, entry);
     if (restart)
     {
@@ -191,12 +193,20 @@ void GatherEmitter(ECS::World& world, ParticleWorldState& state, ECS::EntityHand
 struct CollisionContext
 {
     Physics::PhysicsWorld* Physics = nullptr;
+    /// The simulation origin of the emitter that sweeps now.
+    Mathematics::WorldPosition SimulationOrigin{};
 };
+
+Mathematics::WorldPosition SectorOrigin(const Mathematics::Vector3Int& sector)
+{
+    return Mathematics::WorldPosition::FromSector(sector, Mathematics::Vector3{});
+}
 
 bool SweepPhysics(const void* context, const Mathematics::Vector3& from, const Mathematics::Vector3& to, float radius,
                   uint32 layerMask, CollisionHit& hit)
 {
-    auto* physics = static_cast<const CollisionContext*>(context)->Physics;
+    const auto& collision = *static_cast<const CollisionContext*>(context);
+    auto* physics = collision.Physics;
     if (!physics)
         return false;
     const auto delta = to - from;
@@ -205,7 +215,7 @@ bool SweepPhysics(const void* context, const Mathematics::Vector3& from, const M
     if (distance < kMinimumSweepDistance)
         return false;
     Physics::RayCastQuery query;
-    query.origin = Mathematics::WorldPosition::FromVector3(from);
+    query.origin = collision.SimulationOrigin + from;
     query.direction = delta / distance;
     // Extend the ray by the particle radius; the collision processor places the center off the normal.
     query.maxDistance = distance + radius;
@@ -214,8 +224,8 @@ bool SweepPhysics(const void* context, const Mathematics::Vector3& from, const M
     Physics::RayCastResult result;
     if (!physics->RayCast(query, result))
         return false;
-    // Particles hold 32-bit positions: the subtraction rounds the exact hit point once.
-    hit.Position = result.hitPoint - Mathematics::WorldPosition{};
+    // Particles hold 32-bit offsets from their origin: the subtraction rounds the exact hit point once.
+    hit.Position = result.hitPoint - collision.SimulationOrigin;
     hit.Normal = {result.hitNormal.x, result.hitNormal.y, result.hitNormal.z};
     return true;
 }
@@ -240,7 +250,7 @@ void PublishCollisions(ECS::World& world, const ParticleEmitterState& entry,
         event.Emitter = entry.Entity;
         event.ParticleId = collision.ParticleId;
         event.KilledParticle = collision.Killed;
-        event.Position = collision.Hit.Position;
+        event.Position = SectorOrigin(entry.Sector) + collision.Hit.Position;
         event.Normal = collision.Hit.Normal;
         event.Velocity = collision.Velocity;
         event.Speed = collision.Velocity.Length();
@@ -271,7 +281,9 @@ void ParticleSimulationSystem::RouteSpawnEvents(ECS::World& world, ParticleEmitt
         request.AlignToNormal = event.AlignToNormal;
         request.Normal = event.Normal;
         request.Color = event.Color;
-        request.Position = event.Position;
+        // The child simulates relative to its own sector's corner.
+        request.Position = Mathematics::WorldPosition::FromSector(source.Sector, event.Position) -
+                           SectorOrigin(target->second.Sector);
         request.Velocity = event.Velocity;
         target->second.Simulation.QueueSpawn(request);
     }
@@ -324,7 +336,9 @@ void ParticleSimulationSystem::Update(ECS::World& world, float32 deltaTime)
         auto& entry = state.Emitters.at(id);
         const auto emitterBegin = Clock::now();
         ParticleSimulationInput input;
-        input.Transform = entry.Transform.Data();
+        input.SimulationOrigin = SectorOrigin(entry.Sector);
+        collisionContext.SimulationOrigin = input.SimulationOrigin;
+        input.Transform = &entry.Transform;
         input.Seed = entry.Emitter.Seed != 0 ? entry.Emitter.Seed : kEntitySeed ^ static_cast<uint32>(id);
         input.Budget = std::min(remaining, Capacity(entry.Emitter));
         input.FixedFps = entry.Emitter.TicksPerSecond;

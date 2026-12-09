@@ -5,7 +5,6 @@
 #include "Assets/ModelAsset.h"
 #include "Components/Rendering/ParticleRenderer.h"
 #include "Components/Rendering/Particles.h"
-#include "Components/Transform.h"
 #include "Core/Engine.h"
 #include "ECS/Components.h"
 #include "ECS/ECSTemplates.h"
@@ -15,6 +14,7 @@
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/VectorOps.h"
@@ -27,6 +27,7 @@
 #include "Rendering/Common/Frustum.h"
 #include "Rendering/Common/MatrixUtils.h"
 #include "Rendering/Core/DeviceFrameCounter.h"
+#include "Rendering/Core/GPUScene.h"
 #include "Types/ScopedSubscription.h"
 
 #include <algorithm>
@@ -168,8 +169,8 @@ struct ParticleExtraction::Impl
         // emitter or simulation keeps all three).
         double LastElapsed = -1.0;
         float LastInterpolation = -1.0f;
-        Mathematics::WorldPosition LastPosition{};
-        Mathematics::Matrix3x3 LastBasis;
+        Mathematics::Vector3Int LastSector{};
+        Mathematics::Matrix4x4 LastTransform;
         GUID MaterialGuid = GUID::Null();
         // The effective document the emitter draws with, serialized: its key in m_SharedMaterials.
         std::string MaterialDescription;
@@ -231,6 +232,7 @@ struct ParticleExtraction::Impl
         bool Moving = false;
         Components::ParticleDrawOrder Order = Components::ParticleDrawOrder::ViewDepth;
         float Age = 0, Radius = 1, LodStart = 0, LodEnd = 0;
+        // Local to the emitter's sector, as the record's position is.
         Mathematics::Vector3 EmitterPosition{};
     };
     std::vector<ParticleRenderData> m_Particles;
@@ -376,14 +378,12 @@ struct ParticleExtraction::Impl
     }
 
     void AppendParticle(const FrameContext& frame, ParticleRenderData data, DrawItem item,
-                        uint32 spawnIndex, float age, float radius, Rendering::MeshGPUHandle mesh, bool ribbon)
+                        uint32 spawnIndex, float age, float radius, Rendering::MeshGPUHandle mesh, uint32 geometry)
     {
         if (!mesh.IsValid() || m_Particles.size() >= frame.RecordBudget)
             return;
         data.Metadata[0] = item.MaterialPtr->GetGpuSceneMaterialIndex();
-        data.Metadata[2] = 2u; // receive scene shadows
-        if (ribbon)
-            data.Metadata[3] = 2u;
+        data.Metadata[1] |= geometry << kParticleGeometryShift;
         item.Mesh = mesh;
         item.SpawnIndex = spawnIndex;
         item.Age = age;
@@ -392,10 +392,13 @@ struct ParticleExtraction::Impl
         m_DrawItems.push_back(item);
     }
 
-    void ProcessEmitter(const FrameContext& frame, std::unordered_map<ECS::EntityId, EmitterRenderCache>& runtimes, ECS::EntityHandle entity,
-                        const Components::WorldTransform& xf, const Components::ParticleEmitter3D& emitter,
-                        const Components::ParticleRenderer& renderer)
+    void ProcessEmitter(const FrameContext& frame, std::unordered_map<ECS::EntityId, EmitterRenderCache>& runtimes,
+                        const ParticleEmitterState& state, const Components::ParticleRenderer& renderer)
     {
+        const ECS::EntityHandle entity = state.Entity;
+        const Components::ParticleEmitter3D& emitter = state.Emitter;
+        // The emitter's transform and every simulated position are local to its sector.
+        const Mathematics::Matrix4x4& emitterTransform = state.Transform;
         auto* rs = frame.Services;
         auto& meshReg = rs->GetMeshGPURegistry();
         const auto meshHandle = frame.SpriteMesh;
@@ -405,17 +408,14 @@ struct ParticleExtraction::Impl
         auto& particleLights = frame.ParticleLights;
         auto& cache = runtimes[entity.id];
         cache.LastSeenFrame = frameId;
-        auto found = m_ParticleState->Emitters.find(entity.id);
-        if (found == m_ParticleState->Emitters.end())
-            return;
-        const Particles::ParticleRuntime* simulation = &found->second.Simulation;
+        const Particles::ParticleRuntime* simulation = &state.Simulation;
         const bool moving = simulation->Elapsed() != cache.LastElapsed ||
                             simulation->Interpolation() != cache.LastInterpolation ||
-                            !(cache.LastPosition == xf.Position) || cache.LastBasis.GetGLM() != xf.Basis.GetGLM();
+                            !(cache.LastSector == state.Sector) || cache.LastTransform.GetGLM() != emitterTransform.GetGLM();
         cache.LastElapsed = simulation->Elapsed();
         cache.LastInterpolation = simulation->Interpolation();
-        cache.LastPosition = xf.Position;
-        cache.LastBasis = xf.Basis;
+        cache.LastSector = state.Sector;
+        cache.LastTransform = emitterTransform;
         // A prewarming emitter shows nothing until its prewarm completes, rather than fast-forwarding.
         if (simulation->IsPrewarming() || (simulation->Count() == 0 && simulation->Trails().ActiveCount() == 0))
             return;
@@ -488,8 +488,10 @@ struct ParticleExtraction::Impl
         item.Layers = renderer.RenderLayers;
         item.LodStart = renderer.ThinningStart;
         item.LodEnd = renderer.ThinningEnd;
-        item.EmitterPosition = xf.GetPosition() - Mathematics::WorldPosition{};
-        const Mathematics::Matrix4x4 emitterTransform = xf.ToMatrix4x4(item.EmitterPosition);
+        item.EmitterPosition = {emitterTransform[3][0], emitterTransform[3][1], emitterTransform[3][2]};
+        uint32 sectorWord0 = 0;
+        uint32 sectorWord1 = 0;
+        Rendering::PackSector(state.Sector.X, state.Sector.Y, state.Sector.Z, sectorWord0, sectorWord1);
         const bool local = emitter.LocalSpace;
         const auto& channels = simulation->Channels();
         const float interpolation = simulation->Interpolation();
@@ -524,7 +526,7 @@ struct ParticleExtraction::Impl
             {
                 ExtractedLight light;
                 light.type = Components::LightType::Point;
-                light.positionWS = Mathematics::WorldPosition::FromVector3(position);
+                light.positionWS = Mathematics::WorldPosition::FromSector(state.Sector, position);
                 light.range = lightRanges[index];
                 light.intensity = lightIntensities[index];
                 for (int channel = 0; channel < 3; ++channel)
@@ -549,13 +551,15 @@ struct ParticleExtraction::Impl
             data.Animation[1] = Particles::FlipbookFrame(renderer, age, lifetimes[index], animationSpeeds[index],
                                                          animationOffsets[index]);
             data.Metadata[1] = static_cast<uint32>(renderer.Billboard);
+            data.Metadata[2] = sectorWord0;
+            data.Metadata[3] = sectorWord1;
             // Local alignment uses the emitter orientation; other billboards take
             // their basis from each draw camera in GLSL.
             for (int a = 0; a < 3; ++a)
             {
-                data.AxisX[a] = xf.Basis[0][a];
-                data.AxisY[a] = xf.Basis[1][a];
-                data.AxisZ[a] = xf.Basis[2][a];
+                data.AxisX[a] = emitterTransform[0][a];
+                data.AxisY[a] = emitterTransform[1][a];
+                data.AxisZ[a] = emitterTransform[2][a];
             }
             if (!renderer.InheritScale)
             {
@@ -586,7 +590,6 @@ struct ParticleExtraction::Impl
                 continue;
             for (uint32 pass = 0; pass < meshCount; ++pass)
             {
-                data.Metadata[3] = sprite ? 0u : 1u;
                 float boundsRadius = radius;
                 if (!sprite)
                     if (const auto* mesh = meshReg.Find(meshes[pass]))
@@ -596,14 +599,15 @@ struct ParticleExtraction::Impl
                         boundsRadius = std::max(boundsRadius, std::abs(size) * extent *
                                                                   (ParticleAxisLength(data.AxisX) + ParticleAxisLength(data.AxisY) + ParticleAxisLength(data.AxisZ)));
                     }
-                AppendParticle(frame, data, item, spawns[index], t, boundsRadius, meshes[pass], false);
+                AppendParticle(frame, data, item, spawns[index], t, boundsRadius, meshes[pass],
+                               sprite ? kParticleSpriteGeometry : kParticleMeshGeometry);
             }
         }
         const auto& trails = simulation->Trails();
         if (trails.ActiveCount() > 0)
         {
             const float trailLifetime = simulation->Stack()->Trail.Lifetime;
-            // Trail points are recorded in world space.
+            // Trail points are recorded relative to the corner of the emitter's sector.
             for (uint32 slot = 0; slot < trails.SlotCount(); ++slot)
             {
                 if (!trails.IsActive(slot))
@@ -647,10 +651,12 @@ struct ParticleExtraction::Impl
                     data.Animation[1] = (renderer.TrailTextureTile ? to.Distance : t1) * renderer.TrailTextureScaleU;
                     data.Animation[2] = renderer.TrailTextureScaleV;
                     data.Metadata[1] = 3u;
+                    data.Metadata[2] = sectorWord0;
+                    data.Metadata[3] = sectorWord1;
                     const float radius = data.Animation[3] * 0.5f + std::max(
                                                                         TrailPointWidth(from, renderer, width),
                                                                         TrailPointWidth(to, renderer, width));
-                    AppendParticle(frame, data, item, id, t1, radius, meshHandle, true);
+                    AppendParticle(frame, data, item, id, t1, radius, meshHandle, kParticleRibbonGeometry);
                 }
             }
         }
@@ -759,12 +765,7 @@ void ParticleExtraction::Extract(ECS::World& world, uint64 worldId, RenderServic
         const auto* renderer = world.GetComponent<Components::ParticleRenderer>(entry.Entity);
         if (renderer && !ECS::Entity(&world, entry.Entity).IsEnabled<Components::ParticleRenderer>())
             continue;
-        const Components::Transform pose = Components::Transform::FromMatrix4x4(entry.Transform);
-        Components::WorldTransform xf{};
-        xf.Position = pose.Position;
-        xf.Basis = pose.Basis;
-        m_Impl->ProcessEmitter(frame, m_Impl->m_EmitterCaches, entry.Entity, xf, entry.Emitter,
-                               renderer ? *renderer : kDefaultRenderer);
+        m_Impl->ProcessEmitter(frame, m_Impl->m_EmitterCaches, entry, renderer ? *renderer : kDefaultRenderer);
     }
     for (auto it = m_Impl->m_EmitterCaches.begin(); it != m_Impl->m_EmitterCaches.end();)
     {
@@ -819,8 +820,12 @@ void ParticleExtraction::Extract(ECS::World& world, uint64 worldId, RenderServic
         const auto* camera = rs->Views().FindCameraData(view->cameraId);
         if (!camera)
             continue;
+        // Each record is local to its emitter's sector; the view culls, thins and sorts it in the
+        // frame of its own render origin sector, as the vertex stage places it.
+        const Mathematics::Vector3Int viewSector = Engine::Renderer::CameraRenderOriginSector(*camera);
+        const Mathematics::Vector3 eye = Engine::Renderer::CameraEyeRelativeToOrigin(*camera);
         Rendering::Vector4 planes[6];
-        Rendering::ExtractFrustumPlanes(camera->viewProj, planes);
+        Rendering::ExtractFrustumPlanes(camera->viewProjRel, planes);
         m_Impl->m_Indices.clear();
         bool viewSeesMotion = false;
         for (uint32 i = 0; i < m_Impl->m_Particles.size(); ++i)
@@ -829,12 +834,14 @@ void ParticleExtraction::Extract(ECS::World& world, uint64 worldId, RenderServic
             const auto& particle = m_Impl->m_Particles[i];
             if (!item.Layers.Intersects(view->ActiveRenderLayerMask()))
                 continue;
-            const auto& p = particle.PositionSize;
-            if (!Rendering::TestSphereFrustum(Rendering::Vector3(p[0], p[1], p[2]), item.Radius, planes))
+            const Mathematics::Vector3 p = Rendering::SectorLocalPointRelativeTo(
+                Mathematics::Vector3{particle.PositionSize.x, particle.PositionSize.y, particle.PositionSize.z},
+                particle.Metadata[2], particle.Metadata[3], viewSector);
+            if (!Rendering::TestSphereFrustum(p, item.Radius, planes))
                 continue;
             if (item.LodEnd > item.LodStart)
             {
-                const float dx = p[0] - camera->cameraPos.x, dy = p[1] - camera->cameraPos.y, dz = p[2] - camera->cameraPos.z;
+                const float dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
                 const float fraction = Math::Clamp01((item.LodEnd - std::sqrt(dx * dx + dy * dy + dz * dz)) / (item.LodEnd - item.LodStart));
                 uint32 hash = item.SpawnIndex * 747796405u + static_cast<uint32>(item.Emitter) * 2891336453u;
                 hash = (hash ^ (hash >> 16)) * 2246822519u;
@@ -842,7 +849,10 @@ void ParticleExtraction::Extract(ECS::World& world, uint64 worldId, RenderServic
                     continue;
             }
             const bool depthOrder = item.Order == Components::ParticleDrawOrder::ViewDepth;
-            m_Impl->m_Depths[i] = Particles::ViewDepth(camera->view, depthOrder ? Mathematics::Vector3{p.x, p.y, p.z} : item.EmitterPosition);
+            m_Impl->m_Depths[i] = Particles::ViewDepth(
+                camera->viewRel, depthOrder ? p
+                                            : Rendering::SectorLocalPointRelativeTo(item.EmitterPosition, particle.Metadata[2],
+                                                                                    particle.Metadata[3], viewSector));
             if (std::isfinite(m_Impl->m_Depths[i]))
             {
                 m_Impl->m_Indices.push_back(i);

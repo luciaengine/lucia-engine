@@ -1677,7 +1677,7 @@ static json SerializeEntityComponents(ECS::World* world, ECS::EntityHandle entit
             events.push_back({{"Emitter", e.Emitter.id},
                               {"ParticleId", e.ParticleId},
                               {"KilledParticle", e.KilledParticle},
-                              {"Position", {e.Position[0], e.Position[1], e.Position[2]}},
+                              {"Position", {e.Position.X, e.Position.Y, e.Position.Z}},
                               {"Normal", {e.Normal[0], e.Normal[1], e.Normal[2]}},
                               {"Velocity", {e.Velocity[0], e.Velocity[1], e.Velocity[2]}},
                               {"Speed", e.Speed}});

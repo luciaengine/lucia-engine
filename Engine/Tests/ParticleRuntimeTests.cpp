@@ -446,12 +446,12 @@ std::vector<float> BirthPositionsAlongAMove(const std::shared_ptr<const Compiled
     runtime.Bind(stack, 1024);
     auto input = Input();
     input.FixedFps = 30;
-    float transform[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    input.Transform = transform;
+    Mathematics::Matrix4x4 transform;
+    input.Transform = &transform;
     runtime.Advance(input, 0.0);
     for (int frame = 1; frame <= displayRate; ++frame)
     {
-        transform[12] = speed * static_cast<float>(frame) / static_cast<float>(displayRate);
+        transform[3].x = speed * static_cast<float>(frame) / static_cast<float>(displayRate);
         runtime.Advance(input, 1.0 / displayRate);
     }
     std::vector<float> positions;
@@ -588,14 +588,13 @@ TEST(ParticleRuntime, APerParticleScrollWrapsTheFieldClockAsASharedOneDoes)
 
 namespace
 {
-// A column-major rotation about +Y by `degrees`, at `translationX` along X.
-void RotationAboutY(float degrees, float translationX, float* matrix)
+// A rotation about +Y by `degrees`, at `translationX` along X.
+Mathematics::Matrix4x4 RotationAboutY(float degrees, float translationX)
 {
     const float radians = degrees * 3.14159265358979f / 180.0f;
     const float c = std::cos(radians);
     const float s = std::sin(radians);
-    const float values[16] = {c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, translationX, 0, 0, 1};
-    std::copy_n(values, 16, matrix);
+    return Mathematics::Matrix4x4(glm::mat4(c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, translationX, 0, 0, 1));
 }
 } // namespace
 
@@ -611,14 +610,13 @@ TEST(ParticleRuntime, ASpinningEmitterKeepsItsShapeOffsetAtEveryTick)
     ParticleRuntime runtime;
     runtime.Bind(Compile(document), 1024);
     auto input = Input();
-    float matrix[16];
-    RotationAboutY(0.0f, 0.0f, matrix);
-    input.Transform = matrix;
+    Mathematics::Matrix4x4 matrix = RotationAboutY(0.0f, 0.0f);
+    input.Transform = &matrix;
     runtime.Advance(input, 0.0);
     // 30 display frames a second at a 60 Hz tick, 90 degrees a frame: two ticks per frame.
     for (int frame = 1; frame <= 8; ++frame)
     {
-        RotationAboutY(90.0f * static_cast<float>(frame), 0.0f, matrix);
+        matrix = RotationAboutY(90.0f * static_cast<float>(frame), 0.0f);
         runtime.Advance(input, 1.0 / 30.0);
     }
     ASSERT_GT(runtime.Count(), 8u) << "positive control: particles were born on the in-between ticks";
@@ -640,13 +638,13 @@ TEST(ParticleRuntime, ATeleportedEmitterDoesNotSpawnAlongTheJump)
     {
         ParticleRuntime runtime;
         runtime.Bind(stack, 4096);
-        float matrix[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        Mathematics::Matrix4x4 matrix;
         auto input = Input();
-        input.Transform = matrix;
+        input.Transform = &matrix;
         for (int frame = 0; frame < 10; ++frame)
             runtime.Advance(input, 1.0 / 30.0);
         const uint32 before = runtime.Count();
-        matrix[12] = destination;
+        matrix[3].x = destination;
         runtime.Advance(input, 1.0 / 30.0);
         uint32 between = 0;
         for (uint32 index = before; index < runtime.Count(); ++index)
@@ -1078,9 +1076,9 @@ TEST(ParticleRuntime, PhysicsCollisionSweepsInWorldSpaceAndReportsTheContact)
     const FloorWorld floor;
     const ParticleCollisionWorld world{SweepFloor, &floor};
     // Simulated in the emitter's space, which sits at (10, 2, 0).
-    const float transform[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 2, 0, 1};
+    const Mathematics::Matrix4x4 transform(glm::mat4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 2, 0, 1));
     auto input = Input();
-    input.Transform = transform;
+    input.Transform = &transform;
     input.LocalSpace = true;
     input.Collision = &world;
     ParticleRuntime runtime;
@@ -1683,9 +1681,9 @@ TEST(ParticleStack, ShapeOffsetsFollowTheEmitterRotation)
     Append(document, Processor(ParticleShapeProcessor(),
                                ParticleShapeParameters{.Radius = 0.0f, .Offset = {1.0f, 0.0f, 0.0f}}));
     // Columns: the emitter's X axis points along world -Z; the emitter sits at (5, 0, 0).
-    const float transform[16] = {0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 5, 0, 0, 1};
+    const Mathematics::Matrix4x4 transform(glm::mat4(0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 5, 0, 0, 1));
     auto input = Input();
-    input.Transform = transform;
+    input.Transform = &transform;
     ParticleRuntime runtime;
     runtime.Bind(Compile(document), 8);
     runtime.Advance(input, kFrame);
@@ -1949,9 +1947,9 @@ TEST(ParticleStack, AVelocityConeTurnsWithTheEmitterOnlyInLocalSpace)
         Append(document, Processor(ParticleVelocityConeProcessor(),
                                    ParticleVelocityConeParameters{.Space = space, .Spread = 0.0f, .Speed = 2.0f}));
         // Columns: the emitter's +Y axis points along world -X.
-        const float transform[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        const Mathematics::Matrix4x4 transform(glm::mat4(0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1));
         auto input = Input();
-        input.Transform = transform;
+        input.Transform = &transform;
         ParticleRuntime runtime;
         runtime.Bind(Compile(document), 4);
         runtime.Advance(input, kFrame);
@@ -1974,13 +1972,13 @@ TEST(ParticleStack, AVelocityConeAddsItsShareOfTheEmitterVelocity)
                                ParticleVelocityConeParameters{.Spread = 0.0f, .Speed = 0.0f, .InheritEmitterVelocity = 0.5f}));
     ParticleRuntime runtime;
     runtime.Bind(Compile(document), 256);
-    float transform[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    Mathematics::Matrix4x4 transform;
     auto input = Input();
-    input.Transform = transform;
+    input.Transform = &transform;
     // The emitter moves along X at 6 units per second.
     for (int frame = 0; frame < 30; ++frame)
     {
-        transform[12] = 0.1f * static_cast<float>(frame);
+        transform[3].x = 0.1f * static_cast<float>(frame);
         runtime.Advance(input, kFrame);
     }
     ASSERT_GT(runtime.Count(), 10u);
@@ -2406,10 +2404,10 @@ TEST(ParticleRuntime, BirthOffsetsRetainEmitterShearAtRestAndDuringMotion)
     ParticleRuntime runtime;
     runtime.Bind(Compile(document), 16);
     auto input = Input();
-    float transform[16] = {1, 0, 0, 0, 2, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    input.Transform = transform;
+    Mathematics::Matrix4x4 transform(glm::mat4(1, 0, 0, 0, 2, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1));
+    input.Transform = &transform;
     runtime.Advance(input, kFrame);
-    transform[4] = 4;
+    transform[1].x = 4;
     runtime.Advance(input, 2 * kFrame);
     ASSERT_EQ(runtime.Count(), 3u);
     EXPECT_FLOAT_EQ(runtime.Channels().Positions()[0].x, 2);
@@ -2426,11 +2424,10 @@ TEST(ParticleRuntime, ManualStepsMeasureEmitterVelocityForTheirOwnTick)
     ParticleRuntime runtime;
     runtime.Bind(Compile(document), 16);
     auto input = Input();
-    float transform[16];
-    RotationAboutY(0, 0, transform);
-    input.Transform = transform;
+    Mathematics::Matrix4x4 transform = RotationAboutY(0, 0);
+    input.Transform = &transform;
     runtime.Step(input);
-    transform[12] = 1;
+    transform[3].x = 1;
     runtime.Step(input);
     runtime.Step(input);
     ASSERT_EQ(runtime.Count(), 3u);
@@ -2504,11 +2501,10 @@ TEST(ParticleRuntime, EmitterDrivenSizeCurveUpdatesWhenTheEmitterStops)
     ParticleRuntime runtime;
     runtime.Bind(Compile(document), 4);
     auto input = Input();
-    float transform[16];
-    RotationAboutY(0, 0, transform);
-    input.Transform = transform;
+    Mathematics::Matrix4x4 transform = RotationAboutY(0, 0);
+    input.Transform = &transform;
     runtime.Step(input);
-    transform[12] = 1;
+    transform[3].x = 1;
     runtime.Step(input);
     ASSERT_EQ(runtime.Count(), 4u);
     for (uint32 i = 0; i < runtime.Count(); ++i)

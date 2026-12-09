@@ -178,7 +178,7 @@ namespace GameEngine.Scripting
         public uint MaxParticles;
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 52)]
+    [StructLayout(LayoutKind.Explicit, Size = 72)]
     [BuiltInComponent("GameEngine::Components::ParticleCollisionEvent")]
     public partial struct ParticleCollisionEvent
     {
@@ -199,20 +199,20 @@ namespace GameEngine.Scripting
         [FieldOffset(8)]
         public bool KilledParticle;
 
-        [FieldOffset(12)]
-        public Vector3 Position;
+        [FieldOffset(16)]
+        public WorldPosition Position;
 
-        [FieldOffset(24)]
+        [FieldOffset(40)]
         public Vector3 Normal;
 
-        [FieldOffset(36)]
+        [FieldOffset(52)]
         public Vector3 Velocity;
 
-        [FieldOffset(48)]
+        [FieldOffset(64)]
         public float Speed;
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 3332)]
+    [StructLayout(LayoutKind.Explicit, Size = 4616)]
     [BuiltInComponent("GameEngine::Components::ParticleCollisionEventsBuffer")]
     public partial struct ParticleCollisionEventsBuffer : IComponent
     {
@@ -233,7 +233,7 @@ namespace GameEngine.Scripting
             private ParticleCollisionEvent m_Element;
         }
 
-        [FieldOffset(4)]
+        [FieldOffset(8)]
         public readonly EventsArray Events;
     }
 }
