@@ -12,6 +12,7 @@
 #include "Engine/Rendering/TextureService.h"
 #include "Mathematics/Vector3.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Materials/MaterialBlend/MaterialBlend.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Types/StringId.h"
 
@@ -20,6 +21,7 @@
 #include <format>
 #include <limits>
 #include <optional>
+#include <span>
 
 namespace GameEngine::WebLibrary
 {
@@ -34,6 +36,26 @@ constexpr StringId kMetallicName = HashStringId("metallic");
 constexpr StringId kRoughnessName = HashStringId("roughness");
 constexpr StringId kEmissiveName = HashStringId("emissive");
 constexpr StringId kEmissionLuminanceName = HashStringId("emissionLuminance");
+constexpr StringId kSpecularIorName = HashStringId("specularIor");
+constexpr StringId kSpecularWeightName = HashStringId("specularWeight");
+constexpr StringId kSpecularColorName = HashStringId("specularColor");
+constexpr StringId kClearCoatName = HashStringId("clearCoat");
+constexpr StringId kClearCoatRoughnessName = HashStringId("clearCoatRoughness");
+constexpr StringId kSheenColorName = HashStringId("sheenColor");
+constexpr StringId kSheenRoughnessName = HashStringId("sheenRoughness");
+constexpr StringId kThinFilmWeightName = HashStringId("thinFilmWeight");
+constexpr StringId kThinFilmIorName = HashStringId("thinFilmIor");
+constexpr StringId kThinFilmThicknessName = HashStringId("thinFilmThickness");
+constexpr StringId kAnisotropyName = HashStringId("anisotropy");
+constexpr StringId kAnisotropyRotationName = HashStringId("anisotropyRotation");
+constexpr StringId kTransmissionWeightName = HashStringId("transmissionWeight");
+constexpr StringId kTransmissionColorName = HashStringId("transmissionColor");
+constexpr StringId kRefractionDistanceName = HashStringId("refractionDistance");
+constexpr StringId kAttenuationColorName = HashStringId("attenuationColor");
+constexpr StringId kAttenuationDistanceName = HashStringId("attenuationDistance");
+constexpr uint32_t kShadingCount = 4;
+constexpr uint8_t kBlendFactorCount = 15;
+constexpr uint8_t kBlendOpCount = 5;
 /// The material texture name of each PageTextureSlot.
 constexpr std::array<StringId, kPageTextureSlotCount> kSlotNames = {
     HashStringId("albedoMap"), HashStringId("normalMap"), HashStringId("metallicRoughnessMap"),
@@ -116,20 +138,34 @@ std::string RejectMeshData(const PageMeshData& data)
     return {};
 }
 
-/// The material document for `params`: the imported-model PBR document or the unlit document,
-/// the two shapes the web build's material cook covers.
-MaterialDocument BuildMaterialDocument(const GUID& guid, const PageMaterialParams& params)
+/// The engine blend state of a page blend block the reject check accepted.
+MaterialBlendState BlendStateOf(const PageBlend& blend)
 {
-    if (static_cast<PageShading>(params.Shading) == PageShading::Unlit)
+    MaterialBlendState state;
+    state.SrcColorFactor = static_cast<MaterialBlendFactor>(blend.SrcColor);
+    state.DstColorFactor = static_cast<MaterialBlendFactor>(blend.DstColor);
+    state.ColorOp = static_cast<MaterialBlendOp>(blend.ColorOp);
+    state.SrcAlphaFactor = static_cast<MaterialBlendFactor>(blend.SrcAlpha);
+    state.DstAlphaFactor = static_cast<MaterialBlendFactor>(blend.DstAlpha);
+    state.AlphaOp = static_cast<MaterialBlendOp>(blend.AlphaOp);
+    return state;
+}
+
+/// The physical lobes a page shading compiles in.
+Engine::Renderer::PhysicalLobes LobesOf(PageShading shading)
+{
+    switch (shading)
     {
-        MaterialDocument doc = MaterialDocument::CreateUnlitTextured("PageUnlitMaterial");
-        doc.doubleSided = params.DoubleSided != 0;
-        doc.alphaMode = static_cast<MaterialAlphaMode>(params.AlphaMode);
-        doc.ignoreVertexColor = params.VertexColors == 0;
-        doc.properties["baseColor"] = std::vector<float>(params.BaseColor, params.BaseColor + 4);
-        doc.properties["alphaCutoff"] = params.AlphaCutoff;
-        return doc;
+    case PageShading::Layered: return Engine::Renderer::PhysicalLobes::Layered;
+    case PageShading::Transmissive: return Engine::Renderer::PhysicalLobes::Transmissive;
+    default: return Engine::Renderer::PhysicalLobes::None;
     }
+}
+
+/// The lit material document for `params`: the imported-model PBR document with the shading's
+/// lobes, the shapes the web build's material cook covers (MeshVariantTable.h).
+MaterialDocument BuildLitDocument(const GUID& guid, const PageMaterialParams& params)
+{
     ImportedMaterialData material{};
     material.Name = "PageMaterial";
     std::copy_n(params.BaseColor, 4, material.DiffuseColor);
@@ -143,6 +179,7 @@ MaterialDocument BuildMaterialDocument(const GUID& guid, const PageMaterialParam
     material.AlphaCutoff = params.AlphaCutoff;
     material.IgnoresVertexColor = params.VertexColors == 0;
     MaterialDocument doc = Engine::Renderer::ModelMaterialBridge::Convert(guid, 0, material).document;
+    Engine::Renderer::ModelMaterialBridge::EnablePhysicalLobes(doc, LobesOf(static_cast<PageShading>(params.Shading)));
     // The page binds the base color texture after registration. A declared base color slot stops
     // registration from making a Mask material Opaque; CreateMaterial resets the slot at once.
     if (static_cast<MaterialAlphaMode>(params.AlphaMode) == MaterialAlphaMode::Mask)
@@ -150,19 +187,74 @@ MaterialDocument BuildMaterialDocument(const GUID& guid, const PageMaterialParam
     return doc;
 }
 
-/// The fields that choose a page material's shader, packed: two materials with the same key share one.
-uint32_t ShaderKey(const PageMaterialParams& params)
+/// The material document for `params`, with its depth and blend state.
+MaterialDocument BuildMaterialDocument(const GUID& guid, const PageMaterialParams& params)
 {
-    return params.Shading | (params.AlphaMode << 4) | ((params.DoubleSided != 0 ? 1u : 0u) << 8) |
-           ((params.VertexColors != 0 ? 1u : 0u) << 9);
+    MaterialDocument doc;
+    if (static_cast<PageShading>(params.Shading) == PageShading::Unlit)
+    {
+        doc = MaterialDocument::CreateUnlitTextured("PageUnlitMaterial");
+        doc.doubleSided = params.DoubleSided != 0;
+        doc.alphaMode = static_cast<MaterialAlphaMode>(params.AlphaMode);
+        doc.ignoreVertexColor = params.VertexColors == 0;
+        doc.properties["baseColor"] = std::vector<float>(params.BaseColor, params.BaseColor + 4);
+        doc.properties["alphaCutoff"] = params.AlphaCutoff;
+    }
+    else
+    {
+        doc = BuildLitDocument(guid, params);
+    }
+    doc.zWrite = params.DepthWrite != 0;
+    doc.zTest = params.DepthTest != 0;
+    if (doc.alphaMode == MaterialAlphaMode::Blend)
+        doc.blend = BlendStateOf(params.Blend);
+    return doc;
 }
 
-/// Writes the values of `params` to `material`, as BuildMaterialDocument writes them to a document.
+/// The fields that choose a page material's pipeline, packed: two materials with the same key share one.
+uint64_t ShaderKey(const PageMaterialParams& params)
+{
+    uint64_t key = params.Shading | (params.AlphaMode << 4) | ((params.DoubleSided != 0 ? 1u : 0u) << 8) |
+                   ((params.VertexColors != 0 ? 1u : 0u) << 9) | ((params.DepthWrite != 0 ? 1u : 0u) << 10) |
+                   ((params.DepthTest != 0 ? 1u : 0u) << 11);
+    if (static_cast<MaterialAlphaMode>(params.AlphaMode) != MaterialAlphaMode::Blend)
+        return key;
+    const PageBlend& blend = params.Blend;
+    for (const uint8_t field : {blend.SrcColor, blend.DstColor, blend.ColorOp, blend.SrcAlpha, blend.DstAlpha,
+                                blend.AlphaOp})
+        key = (key << 4) | field;
+    return key;
+}
+
+/// Writes the layered and transmissive values of `params` to `material`.
+void ApplyPhysicalValues(Engine::Renderer::Material& material, const PageMaterialParams& params)
+{
+    material.SetFloat(kClearCoatName, params.ClearCoat);
+    material.SetFloat(kClearCoatRoughnessName, params.ClearCoatRoughness);
+    material.SetVector(kSheenColorName, params.SheenColor, 3);
+    material.SetFloat(kSheenRoughnessName, params.SheenRoughness);
+    material.SetFloat(kThinFilmWeightName, params.Iridescence);
+    material.SetFloat(kThinFilmIorName, params.IridescenceIor);
+    material.SetFloat(kThinFilmThicknessName, params.IridescenceThickness);
+    material.SetFloat(kAnisotropyName, params.Anisotropy);
+    material.SetFloat(kAnisotropyRotationName, params.AnisotropyRotation);
+    if (static_cast<PageShading>(params.Shading) != PageShading::Transmissive)
+        return;
+    // Light through the volume takes the base color, as three.js tints it.
+    material.SetFloat(kTransmissionWeightName, params.Transmission);
+    material.SetVector(kTransmissionColorName, params.BaseColor, 3);
+    material.SetFloat(kRefractionDistanceName, params.Thickness);
+    material.SetVector(kAttenuationColorName, params.AttenuationColor, 3);
+    material.SetFloat(kAttenuationDistanceName, params.AttenuationDistance);
+}
+
+/// Writes the values of `params` to `material`.
 void ApplyMaterialValues(Engine::Renderer::Material& material, const PageMaterialParams& params)
 {
     material.SetColor(kBaseColorName, params.BaseColor);
     material.SetFloat(kAlphaCutoffName, params.AlphaCutoff);
-    if (static_cast<PageShading>(params.Shading) == PageShading::Unlit)
+    const PageShading shading = static_cast<PageShading>(params.Shading);
+    if (shading == PageShading::Unlit)
         return;
     material.SetFloat(kMetallicName, params.Metallic);
     material.SetFloat(kRoughnessName, params.Roughness);
@@ -171,6 +263,11 @@ void ApplyMaterialValues(Engine::Renderer::Material& material, const PageMateria
     const Mathematics::Vector3 emissive = peak > 0.0f ? emission / peak : Mathematics::Vector3(0.0f, 0.0f, 0.0f);
     material.SetVector(kEmissiveName, emissive.v, 3);
     material.SetFloat(kEmissionLuminanceName, Components::kReferenceWhiteNits * peak);
+    material.SetFloat(kSpecularIorName, params.Ior);
+    material.SetFloat(kSpecularWeightName, params.SpecularIntensity);
+    material.SetVector(kSpecularColorName, params.SpecularColor, 3);
+    if (shading == PageShading::Layered || shading == PageShading::Transmissive)
+        ApplyPhysicalValues(material, params);
 }
 
 /// The sampler preset for a wrap and filter pair the reject check accepted.
@@ -199,13 +296,28 @@ std::string RejectSampling(const PageTextureSampling& sampling)
 
 std::string RejectMaterialParams(const PageMaterialParams& params)
 {
-    if (params.Shading > static_cast<uint32_t>(PageShading::Unlit))
-        return std::format("shading {} is not 0 (standard) or 1 (unlit)", params.Shading);
+    if (params.Shading >= kShadingCount)
+        return std::format("shading {} is not 0 (standard), 1 (unlit), 2 (layered) or 3 (transmissive)",
+                           params.Shading);
     if (params.AlphaMode >= kAlphaModeCount)
         return std::format("alpha mode {} is not 0 (opaque), 1 (mask) or 2 (blend)", params.AlphaMode);
-    if (!AllFinite(params.BaseColor, 4) || !AllFinite(params.Emissive, 3) || !std::isfinite(params.Metallic) ||
-        !std::isfinite(params.Roughness) || !std::isfinite(params.AlphaCutoff))
-        return "a value is not finite";
+    const PageBlend& blend = params.Blend;
+    for (const uint8_t factor : {blend.SrcColor, blend.DstColor, blend.SrcAlpha, blend.DstAlpha})
+        if (factor >= kBlendFactorCount)
+            return std::format("blend factor {} is not a MaterialBlendFactor (0 to {})", factor, kBlendFactorCount - 1);
+    for (const uint8_t operation : {blend.ColorOp, blend.AlphaOp})
+        if (operation >= kBlendOpCount)
+            return std::format("blend operation {} is not a MaterialBlendOp (0 to {})", operation, kBlendOpCount - 1);
+    const std::span<const float> values[] = {
+        params.BaseColor, params.Emissive, {&params.Metallic, 1}, {&params.Roughness, 1}, {&params.AlphaCutoff, 1},
+        {&params.Ior, 1}, {&params.SpecularIntensity, 1}, params.SpecularColor, {&params.ClearCoat, 1},
+        {&params.ClearCoatRoughness, 1}, params.SheenColor, {&params.SheenRoughness, 1}, {&params.Iridescence, 1},
+        {&params.IridescenceIor, 1}, {&params.IridescenceThickness, 1}, {&params.Anisotropy, 1},
+        {&params.AnisotropyRotation, 1}, {&params.Transmission, 1}, {&params.Thickness, 1}, params.AttenuationColor,
+        {&params.AttenuationDistance, 1}};
+    for (const std::span<const float> value : values)
+        if (!AllFinite(value.data(), value.size()))
+            return "a value is not finite";
     return {};
 }
 
@@ -286,6 +398,7 @@ uint32_t PageRenderResources::CreateMaterial(Engine::Renderer::RenderServices* r
     }
     // The declared base color slot of a Mask material waits for a texture that has no asset.
     renderServices->Textures().RestoreMaterialTextureBinding(material, guid, kSlotNames[0]);
+    ApplyMaterialValues(*material, params);
     m_Materials.InsertOrAssign(handle, MaterialEntry{guid, params});
     return handle;
 }
@@ -306,8 +419,8 @@ bool PageRenderResources::UpdateMaterial(Engine::Renderer::RenderServices* rende
     }
     if (ShaderKey(entry->Params) != ShaderKey(params))
     {
-        SetLastError("{}: shading, alpha mode, double-sided and vertex colors are fixed when a material is "
-                     "made; create a new material to change them.",
+        SetLastError("{}: shading, alpha mode, sides, vertex colors, depth write, depth test and blending are "
+                     "fixed when a material is made; create a new material to change them.",
                      call);
         return false;
     }

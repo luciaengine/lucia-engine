@@ -1,7 +1,9 @@
 // BufferGeometry to engine meshes, shared by every object that draws the geometry. As in three.js,
 // an object with one material draws the geometry's draw range as one mesh, and an object with a
-// material array draws one mesh per group, clipped to the draw range. A geometry uploads again when an attribute's or the index's
-// version changes, and its meshes go when three.js disposes it.
+// material array draws one mesh per group, clipped to the draw range. A BackSide material draws
+// the back faces: a copy with the other winding and the normal, tangent and bitangent turned over,
+// as three.js turns them for a back face. A geometry uploads again when an attribute's or the
+// index's version changes, and its meshes go when three.js disposes it.
 
 import type { Bridge } from '../bridge.js';
 import { mirrorTangents, mirrorTriangles, mirrorVectors } from './convert.js';
@@ -20,12 +22,34 @@ export enum GeometryLayout {
     Groups = 1,
 }
 
+/** The faces a material draws: its front faces, or its back faces (a BackSide material). */
+export enum GeometryFaces {
+    Front = 0,
+    Back = 1,
+}
+
 interface Entry {
     signature: string;
     attributes: Array<ThreeBufferAttribute | null | undefined>;
-    /** The parts of each layout drawn so far, by GeometryLayout. */
+    /** The parts of each layout and faces drawn so far, by layoutSlot. */
     layouts: Array<GeometryPart[] | undefined>;
     onDispose: () => void;
+}
+
+function layoutSlot(layout: GeometryLayout, faces: GeometryFaces): number {
+    return layout * 2 + faces;
+}
+
+/** Turns the faces of a mesh over: the normals and tangents negate, and the bitangent sign with them. */
+function turnOver(normals: Float32Array, tangents: Float32Array | null): void {
+    for (let i = 0; i < normals.length; ++i) normals[i] = -normals[i];
+    if (tangents) for (let i = 0; i < tangents.length; ++i) tangents[i] = -tangents[i];
+}
+
+/** Corners in the other winding: each engine triangle (a, c, b) becomes (a, b, c). */
+function reverseWinding(corners: Uint32Array): Uint32Array {
+    for (let i = 0; i < corners.length; i += 3) [corners[i + 1], corners[i + 2]] = [corners[i + 2], corners[i + 1]];
+    return corners;
 }
 
 function attributeVersion(attribute: ThreeBufferAttribute | null | undefined): number {
@@ -63,28 +87,32 @@ export class GeometryCache {
         this.m_Bridge = bridge;
     }
 
-    /** The geometry's engine meshes in `layout`, uploaded or uploaded again as needed; empty when it has no triangles. */
-    parts(geometry: ThreeBufferGeometry, layout: GeometryLayout): GeometryPart[] {
+    /**
+     * The geometry's engine meshes in `layout` showing `faces`, uploaded or uploaded again as needed; empty
+     * when it has no triangles. Both faces list the same parts in the same order.
+     */
+    parts(geometry: ThreeBufferGeometry, layout: GeometryLayout, faces: GeometryFaces): GeometryPart[] {
+        const slot = layoutSlot(layout, faces);
         const signature = signatureOf(geometry);
         const existing = this.m_Entries.get(geometry);
         const a = geometry.attributes;
         const attributes = [a.position, a.normal, a.uv, a.tangent, a.color, geometry.index];
         const unchanged = existing && existing.signature === signature &&
             attributes.every((attribute, index) => attribute === existing.attributes[index]);
-        if (unchanged && existing.layouts[layout]) return existing.layouts[layout]!;
+        if (unchanged && existing.layouts[slot]) return existing.layouts[slot]!;
         if (existing && !unchanged) {
             existing.attributes = attributes;
             this.releaseMeshes(existing);
             existing.signature = signature;
         }
-        const parts = this.upload(geometry, layout);
+        const parts = this.upload(geometry, layout, faces);
         if (existing) {
-            existing.layouts[layout] = parts;
+            existing.layouts[slot] = parts;
         } else {
             const onDispose = () => this.release(geometry);
             geometry.addEventListener('dispose', onDispose);
             const layouts: Entry['layouts'] = [];
-            layouts[layout] = parts;
+            layouts[slot] = parts;
             this.m_Entries.set(geometry, { signature, attributes, layouts, onDispose });
         }
         return parts;
@@ -111,7 +139,7 @@ export class GeometryCache {
         entry.layouts = [];
     }
 
-    private upload(geometry: ThreeBufferGeometry, layout: GeometryLayout): GeometryPart[] {
+    private upload(geometry: ThreeBufferGeometry, layout: GeometryLayout, faces: GeometryFaces): GeometryPart[] {
         const position = geometry.attributes.position;
         if (!position) {
             if (!this.m_ReportedNoPosition.has(geometry)) {
@@ -132,6 +160,7 @@ export class GeometryCache {
         const uvs = a.uv ? Float32Array.from(floatsOf(a.uv, 2)) : null;
         const tangents = a.tangent ? mirrorTangents(floatsOf(a.tangent, 4), new Float32Array(vertexCount * 4)) : null;
         const colors = a.color ? Float32Array.from(floatsOf(a.color, 4)) : null;
+        if (faces === GeometryFaces.Back) turnOver(normals, tangents);
 
         const index = geometry.index ? geometry.index.array : null;
         const cornerCount = geometry.index ? geometry.index.count : vertexCount;
@@ -142,7 +171,8 @@ export class GeometryCache {
         for (const group of groups) {
             const start = Math.max(rangeStart, group.start);
             const end = Math.min(rangeEnd, group.start + group.count);
-            const corners = mirrorTriangles(index, start, Math.max(0, end - start));
+            const mirrored = mirrorTriangles(index, start, Math.max(0, end - start));
+            const corners = faces === GeometryFaces.Back ? reverseWinding(mirrored) : mirrored;
             if (corners.length === 0) continue;
             const mesh = this.createMesh(positions, normals, uvs, tangents, colors, vertexCount, corners);
             parts.push({ mesh, materialIndex: group.materialIndex ?? 0 });

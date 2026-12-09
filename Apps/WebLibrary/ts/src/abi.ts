@@ -146,9 +146,9 @@ export interface Abi {
         indices: Ptr, indexCount: number): number;
     /** Releases a mesh; entities bound to it stop drawing. */
     ge_mesh_destroy(mesh: number): number;
-    /** Registers a material from a 64-byte parameter block (kMaterialParamsBytes); its handle, or 0. */
+    /** Registers a material from a 160-byte parameter block (kMaterialParamsBytes); its handle, or 0. */
     ge_material_create(params: Ptr): number;
-    /** Writes new values to a material; the block's shading, alpha mode, sides and vertex-color use must not change. */
+    /** Writes new values to a material; the block's shading, alpha mode, sides, vertex colors, depth and blend state must not change. */
     ge_material_update(material: number, params: Ptr): number;
     /** Releases a material; unbind it from every entity first. */
     ge_material_destroy(material: number): number;

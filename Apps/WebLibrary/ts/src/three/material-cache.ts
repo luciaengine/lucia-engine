@@ -1,63 +1,18 @@
 // three.js materials to engine materials: one engine material per three.js material. Values
-// (colors, metalness, roughness, opacity) go to the engine as an update; a change of what the
-// shader is (shading, transparency, sides, vertex colors) makes a new engine material. A slot's
+// (colors, metalness, roughness, opacity, the physical lobes' values) go to the engine as an update;
+// a change of the pipeline (shading, transparency, sides, vertex colors, depth and blend state) makes
+// a new engine material. A slot's
 // texture or sampling goes to the engine when it changes.
 
 import type { Bridge } from '../bridge.js';
-import { roughnessFromShininess } from './convert.js';
 import { bindingKey, kTextureSamplingBytes, kTextureSlotCount, slotBindingsOf, type SlotBinding } from './material-textures.js';
+import { engineMaterialParamsOf, kMaterialParamsBytes, pipelineKeyOf, Shading, unsupportedPartsOf,
+    writeMaterialParams, type EngineMaterialParams } from './material-params.js';
 import { TextureCache } from './texture-cache.js';
-import { kThreeDoubleSide, type ThreeMaterial } from './three-types.js';
-
-/** Bytes of the parameter block ge_material_create reads (PageMaterialParams, PageRenderResources.h). */
-export const kMaterialParamsBytes = 64;
-
-const kShadingStandard = 0;
-const kShadingUnlit = 1;
-const kAlphaOpaque = 0;
-const kAlphaMask = 1;
-const kAlphaBlend = 2;
-
-/** A material's engine values: 10 floats, then shading, alpha mode, sides and vertex-color use. */
-export interface EngineMaterialParams {
-    floats: Float32Array;
-    shading: number;
-    alphaMode: number;
-    doubleSided: number;
-    vertexColors: number;
-}
+import type { ThreeMaterial } from './three-types.js';
 
 const kStandardTypes = new Set(['MeshStandardMaterial', 'MeshPhysicalMaterial', 'MeshLambertMaterial', 'MeshPhongMaterial',
-    'MeshToonMaterial', 'MeshMatcapMaterial']);
-const kUnlitTypes = new Set(['MeshBasicMaterial']);
-
-/** The engine values of a three.js material. Colors are three.js working-space linear values. */
-export function engineMaterialParamsOf(material: ThreeMaterial): EngineMaterialParams {
-    const unlit = kUnlitTypes.has(material.type);
-    const color = material.color ?? { r: 1, g: 1, b: 1 };
-    const emissive = material.emissive ?? { r: 0, g: 0, b: 0 };
-    const emissiveIntensity = material.emissiveIntensity ?? 1;
-    let metallic = material.metalness ?? 0;
-    let roughness = material.roughness ?? 1;
-    if (material.type === 'MeshPhongMaterial') roughness = roughnessFromShininess(material.shininess ?? 30);
-    if (material.type !== 'MeshStandardMaterial' && material.type !== 'MeshPhysicalMaterial') metallic = 0;
-    const floats = new Float32Array([
-        color.r, color.g, color.b, material.opacity,
-        emissive.r * emissiveIntensity, emissive.g * emissiveIntensity, emissive.b * emissiveIntensity,
-        metallic, roughness, material.alphaTest,
-    ]);
-    return {
-        floats,
-        shading: unlit ? kShadingUnlit : kShadingStandard,
-        alphaMode: material.transparent ? kAlphaBlend : material.alphaTest > 0 ? kAlphaMask : kAlphaOpaque,
-        doubleSided: material.side === kThreeDoubleSide ? 1 : 0,
-        vertexColors: material.vertexColors ? 1 : 0,
-    };
-}
-
-function shaderKeyOf(params: EngineMaterialParams): string {
-    return `${params.shading}/${params.alphaMode}/${params.doubleSided}/${params.vertexColors}`;
-}
+    'MeshToonMaterial', 'MeshMatcapMaterial', 'MeshBasicMaterial']);
 
 function sameValues(a: Float32Array, b: Float32Array): boolean {
     for (let i = 0; i < a.length; ++i) if (a[i] !== b[i]) return false;
@@ -90,7 +45,7 @@ export class MaterialCache {
     handle(material: ThreeMaterial): number {
         this.warnUnsupported(material);
         const params = engineMaterialParamsOf(material);
-        const shaderKey = shaderKeyOf(params);
+        const shaderKey = pipelineKeyOf(params);
         const entry = this.m_Entries.get(material);
         if (entry && entry.shaderKey === shaderKey) {
             if (!sameValues(entry.floats, params.floats)) {
@@ -145,7 +100,7 @@ export class MaterialCache {
 
     /** Sends each slot whose texture or sampling changed since the engine material last took it. */
     private bindTextures(material: ThreeMaterial, params: EngineMaterialParams, entry: Entry): void {
-        const bindings = slotBindingsOf(material, params.shading === kShadingUnlit, this.m_Textures, (message) => this.warnOnce(message));
+        const bindings = slotBindingsOf(material, params.shading === Shading.Unlit, this.m_Textures, (message) => this.warnOnce(message));
         for (let slot = 0; slot < kTextureSlotCount; ++slot) {
             const key = bindingKey(bindings[slot]);
             if (entry.slots[slot] === key || (entry.slots[slot] === undefined && bindings[slot].texture === 0)) continue;
@@ -171,14 +126,14 @@ export class MaterialCache {
 
     private write(params: EngineMaterialParams): number {
         const pointer = this.m_Bridge.scratch(kMaterialParamsBytes);
-        const buffer = this.m_Bridge.abi.HEAPU8.buffer;
-        new Float32Array(buffer, pointer, 10).set(params.floats);
-        new Uint32Array(buffer, pointer + 40, 6).set([params.shading, params.alphaMode, params.doubleSided, params.vertexColors, 0, 0]);
+        writeMaterialParams(this.m_Bridge.abi.HEAPU8.buffer, pointer, params);
         return pointer;
     }
 
     private warnUnsupported(material: ThreeMaterial): void {
-        if (kStandardTypes.has(material.type) || kUnlitTypes.has(material.type)) return;
-        this.warnOnce(`${material.type} is not supported yet; it draws as a MeshStandardMaterial of its color`);
+        if (!kStandardTypes.has(material.type)) {
+            this.warnOnce(`${material.type} is not supported yet; it draws as a MeshStandardMaterial of its color`);
+        }
+        for (const part of unsupportedPartsOf(material)) this.warnOnce(`${material.type}: ${part}`);
     }
 }
