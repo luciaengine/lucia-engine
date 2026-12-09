@@ -30,7 +30,7 @@ namespace GameEngine.ManagedInteropTests
                 return;
             }
 
-            uint e;
+            EntityId e;
             try
             {
                 e = world.CreateEmptyEntity("EcsAbi.BasicEntity");

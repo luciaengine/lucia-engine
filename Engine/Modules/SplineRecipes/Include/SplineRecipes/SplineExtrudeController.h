@@ -44,7 +44,7 @@ public:
     // `roadTrims`; a road in `heldRoads` (sorted ids) keeps its pieces while its region waits.
     void Update(ECS::World& world, Engine::Renderer::RenderServices& renderServices,
                 float32 deltaSeconds, RecipeBuildStates& states, const PavingRoadTrims& roadTrims,
-                std::span<const uint32> heldRoads);
+                std::span<const ECS::EntityId> heldRoads);
 
     // Releases every chunk mesh and destroys every chunk entity. Run it against the outgoing world before a
     // clear: the registry does not refcount, and World::Clear restarts entity versions. Update guards the
@@ -164,7 +164,7 @@ private:
     // (SplineChunkCommit::DropAfterWorldReset).
     void DropStateAfterWorldReset(Engine::Renderer::RenderServices* renderServices);
 
-    FlatMap<uint32, ExtrudeState> m_States; // key: spline entity id
+    FlatMap<ECS::EntityId, ExtrudeState> m_States; // key: spline entity id
     uint64 m_VisitStamp = 0;
     std::vector<PendingConformTarget> m_PendingTargets;
     bool m_PendingTargetsCollected = false;

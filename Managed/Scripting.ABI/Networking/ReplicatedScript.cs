@@ -47,7 +47,7 @@ public sealed class ReplicatedScript
         return binding;
     }
 
-    public void Capture(GameplayServer server, EntityId entity)
+    public void Capture(GameplayServer server, uint entity)
     {
         foreach (var field in m_Properties)
             server.SetProperty(entity, field.Get(), field.Slot);

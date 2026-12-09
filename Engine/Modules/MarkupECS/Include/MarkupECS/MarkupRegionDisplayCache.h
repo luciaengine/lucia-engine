@@ -87,18 +87,18 @@ class MarkupRegionDisplayCache
     struct MemberState
     {
         MarkupFootprintKey Key;
-        std::vector<uint32> Regions;
+        std::vector<ECS::EntityId> Regions;
     };
 
     // Reads `member`; a changed footprint marks every region listing it.
     void RefreshMember(ECS::EntityHandle member, const MemberKeyReader& readMember);
     // Adds `region` to the reverse index of each member `key` lists, reading a member listed by no
     // other region.
-    void ListMembers(uint32 region, const MarkupRegionGroundKey& key, const MemberKeyReader& readMember);
-    void UnlistMembers(uint32 region, const MarkupRegionGroundKey& key);
+    void ListMembers(ECS::EntityId region, const MarkupRegionGroundKey& key, const MemberKeyReader& readMember);
+    void UnlistMembers(ECS::EntityId region, const MarkupRegionGroundKey& key);
 
-    FlatMap<uint32, std::unique_ptr<Entry>> m_Entries; // by the region's handle id
-    FlatMap<uint32, MemberState> m_Members;            // by the member's handle id
+    FlatMap<ECS::EntityId, std::unique_ptr<Entry>> m_Entries; // by the region's handle bits
+    FlatMap<ECS::EntityId, MemberState> m_Members;            // by the member's handle bits
     uint64 m_GroundBuilds = 0;
     uint64 m_MeshBuilds = 0;
     uint64 m_NextMeshRevision = 1;

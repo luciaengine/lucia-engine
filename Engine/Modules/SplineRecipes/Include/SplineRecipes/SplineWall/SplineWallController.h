@@ -98,7 +98,7 @@ private:
     // (SplineChunkCommit::DropAfterWorldReset).
     void DropStateAfterWorldReset(Engine::Renderer::RenderServices* renderServices);
 
-    FlatMap<uint32, WallState> m_States; // key: spline entity id
+    FlatMap<ECS::EntityId, WallState> m_States; // key: spline entity id
     // This frame's walls, kept between frames so collecting them allocates only
     // when the count grows.
     std::vector<Candidate> m_Candidates;

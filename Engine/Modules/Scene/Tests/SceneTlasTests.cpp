@@ -260,7 +260,7 @@ TEST_F(SceneTlasFixture, TraverseRayDispatchesInTEnterOrder)
     ray.origin    = {0,0,0};
     ray.direction = {0,0,1};
 
-    std::vector<uint32> visitOrder;
+    std::vector<ECS::EntityId> visitOrder;
     auto cb = [&](const TlasInstance& inst, float32, float32) {
         visitOrder.push_back(inst.Entity.Bits());
         return true;
@@ -292,7 +292,7 @@ TEST_F(SceneTlasFixture, TraverseRayLayerMaskFilters)
     TraverseRayOptions opts;
     opts.LayerMask = GameEngine::Rendering::RenderLayerMask::FromLayer(1);
 
-    std::vector<uint32> hits;
+    std::vector<ECS::EntityId> hits;
     auto cb = [&](const TlasInstance& inst, float32, float32) {
         hits.push_back(inst.Entity.Bits());
         return true;
@@ -321,7 +321,7 @@ TEST_F(SceneTlasFixture, TraverseRayIgnoreEntitiesFilters)
     TraverseRayOptions opts;
     opts.IgnoreEntities = ignore;
 
-    std::vector<uint32> hits;
+    std::vector<ECS::EntityId> hits;
     auto cb = [&](const TlasInstance& inst, float32, float32) {
         hits.push_back(inst.Entity.Bits());
         return true;
@@ -349,7 +349,7 @@ TEST_F(SceneTlasFixture, TraverseRayMaxDistanceClipsFar)
     TraverseRayOptions opts;
     opts.MaxDistance = 10.0f;
 
-    std::vector<uint32> hits;
+    std::vector<ECS::EntityId> hits;
     auto cb = [&](const TlasInstance& inst, float32, float32) {
         hits.push_back(inst.Entity.Bits());
         return true;
@@ -413,7 +413,7 @@ TEST_F(SceneTlasFixture, TraverseRayParityVsBruteForce)
         ray.direction = dir.Normalize();
 
         // Collect TLAS hits.
-        std::vector<uint32> tlasHits;
+        std::vector<ECS::EntityId> tlasHits;
         auto cb = [&](const TlasInstance& inst, float32, float32) {
             tlasHits.push_back(inst.Entity.Bits());
             return true;
@@ -421,7 +421,7 @@ TEST_F(SceneTlasFixture, TraverseRayParityVsBruteForce)
         tlas.TraverseRay(ray, {}, cb);
 
         // Collect brute-force hits.
-        std::vector<uint32> bruteHits;
+        std::vector<ECS::EntityId> bruteHits;
         for (int i = 0; i < kEntityCount; ++i)
         {
             if (BruteForceRayHits(ray, worldBoxes[i], std::numeric_limits<float32>::infinity()))
@@ -452,7 +452,7 @@ TEST_F(SceneTlasFixture, TraverseSphereSelectsByRadius)
         MakeRecord(eFar,  {20,0,0}),
     });
 
-    std::vector<uint32> hits;
+    std::vector<ECS::EntityId> hits;
     auto cb = [&](const TlasInstance& inst) { hits.push_back(inst.Entity.Bits()); };
     tlas.TraverseSphere({0,0,0}, 5.0f, {}, cb);
     ASSERT_EQ(hits.size(), 1u);
@@ -473,7 +473,7 @@ TEST_F(SceneTlasFixture, TraverseSphereLayerMaskFilters)
     TraverseSphereOptions opts;
     opts.LayerMask = GameEngine::Rendering::RenderLayerMask::FromLayer(1);
 
-    std::vector<uint32> hits;
+    std::vector<ECS::EntityId> hits;
     auto cb = [&](const TlasInstance& inst) { hits.push_back(inst.Entity.Bits()); };
     tlas.TraverseSphere({0,0,0}, 100.0f, opts, cb);
     ASSERT_EQ(hits.size(), 1u);
@@ -506,7 +506,7 @@ TEST_F(SceneTlasFixture, TraverseFrustumSelectsInside)
         {{ 0, 0,-1}, 10.0f},
     };
 
-    std::vector<uint32> hits;
+    std::vector<ECS::EntityId> hits;
     auto cb = [&](const TlasInstance& inst) { hits.push_back(inst.Entity.Bits()); };
     tlas.TraverseFrustum(planes, {}, cb);
     ASSERT_EQ(hits.size(), 1u);
@@ -591,7 +591,7 @@ TEST_F(SceneTlasFixture, BoundarySpanningEntityReplicatesIntoOverlappingSectors)
     ray.origin    = {70.0f, -10.0f, 0.0f};
     ray.direction = {0.0f,    1.0f, 0.0f};
     int hits = 0;
-    uint32 hitEntity = 0u;
+    ECS::EntityId hitEntity = 0;
     tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
         ++hits;
         hitEntity = inst.Entity.Bits();
@@ -702,7 +702,7 @@ TEST_F(SceneTlasFixture, MultipleEntitiesAcrossSectorsAllSelectableByRay)
     Mathematics::Ray3D ray;
     ray.origin    = {0.0f, 0.0f, 0.0f};
     ray.direction = {1.0f, 0.0f, 0.0f};
-    std::vector<uint32> hits;
+    std::vector<ECS::EntityId> hits;
     std::vector<float32> tEntries;
     tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32 te, float32) {
         hits.push_back(inst.Entity.Bits());
@@ -923,7 +923,7 @@ TEST_F(SceneTlasFixture, RayDdaSkipsEmptySectorsBetweenPopulated)
     Mathematics::Ray3D ray;
     ray.origin    = {0.0f, 0.0f, 0.0f};
     ray.direction = {1.0f, 0.0f, 0.0f};
-    std::vector<uint32> hits;
+    std::vector<ECS::EntityId> hits;
     tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
         hits.push_back(inst.Entity.Bits());
         return true;
@@ -1000,7 +1000,7 @@ TEST_F(SceneTlasFixture, SphereAabbPreCullSkipsNonOverlappingSectors)
         MakeRecord(far,  {510.0f, 0.0f, 0.0f}),
     });
 
-    std::vector<uint32> hits;
+    std::vector<ECS::EntityId> hits;
     tlas.TraverseSphere({0.0f, 0.0f, 0.0f}, 30.0f, {},
         [&](const TlasInstance& inst) { hits.push_back(inst.Entity.Bits()); });
     ASSERT_EQ(hits.size(), 1u);
@@ -1054,7 +1054,7 @@ TEST_F(SceneTlasFixture, RayDdaNegativeDirectionFindsEntityInNegativeSector)
     ray.direction = {-1.0f,  0.0f, 0.0f};
 
     int hits = 0;
-    uint32 hitId = 0;
+    ECS::EntityId hitId = 0;
     tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
         ++hits;
         hitId = inst.Entity.Bits();
@@ -1246,7 +1246,7 @@ TEST_F(MeshPickingIntegrationFixture, DropPlacementHitsFlatGround)
 
     bool hit = false;
     float32 hitT = -1.0f;
-    uint32 hitId = 0u;
+    ECS::EntityId hitId = 0;
     tlas.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32 te, float32) {
         hit   = true;
         hitT  = te;
@@ -1287,7 +1287,7 @@ TEST_F(MeshPickingIntegrationFixture, MarqueeFrustumSelectsExpectedSubset)
         {{ 0, 0,-1}, 100.0f},
     };
 
-    std::vector<uint32> ids;
+    std::vector<ECS::EntityId> ids;
     tlas.TraverseFrustum(planes, {}, [&](const TlasInstance& inst) {
         ids.push_back(inst.Entity.Bits());
     });
@@ -1356,7 +1356,7 @@ TEST_F(MeshPickingIntegrationFixture, PerWorldTlasIsolation)
     ray.origin    = {0.0f, -10.0f, 0.0f};
     ray.direction = {0.0f,   1.0f, 0.0f};
 
-    std::vector<uint32> idsA, idsB;
+    std::vector<ECS::EntityId> idsA, idsB;
     tlasA.TraverseRay(ray, {}, [&](const TlasInstance& inst, float32, float32) {
         idsA.push_back(inst.Entity.Bits()); return true;
     });
@@ -1520,7 +1520,7 @@ TEST_F(MeshPickingIntegrationFixture, LayerMaskFiltersAcrossSectors)
     TraverseRayOptions opts;
     opts.LayerMask = GameEngine::Rendering::RenderLayerMask::Default();  // only entities on layer 0
 
-    std::vector<uint32> ids;
+    std::vector<ECS::EntityId> ids;
     tlas.TraverseRay(ray, opts, [&](const TlasInstance& inst, float32, float32) {
         ids.push_back(inst.Entity.Bits());
         return true;
@@ -1692,9 +1692,9 @@ void WaitUntilNoWorkInFlight(const SceneTlas& tlas)
 }
 
 // Every entity the sphere at `center` touches, sorted by id.
-std::vector<uint32> EntitiesNear(const SceneTlas& tlas, const Mathematics::Vector3& center, float32 radius)
+std::vector<ECS::EntityId> EntitiesNear(const SceneTlas& tlas, const Mathematics::Vector3& center, float32 radius)
 {
-    std::vector<uint32> ids;
+    std::vector<ECS::EntityId> ids;
     tlas.TraverseSphere(center, radius, {}, [&ids](const TlasInstance& inst) { ids.push_back(inst.Entity.Bits()); });
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());

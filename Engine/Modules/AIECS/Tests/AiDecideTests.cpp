@@ -83,7 +83,7 @@ uint16 MakeProgram(AIECS::AiRegistry& registry)
 }
 
 // The targets of the record commands, in the order AiApplySystem applies them.
-std::vector<uint32> g_Applied;
+std::vector<ECS::EntityId> g_Applied;
 uint16 g_RecordCommand = 0;
 constexpr uint16 kUnregisteredCommand = 7;
 constexpr uint16 kSecondUnregisteredCommand = 9;
@@ -244,7 +244,7 @@ TEST(AiDecideTests, ApplyRunsInEntityOrderAcrossPrograms)
 
     StepOneAiTick(registry, world);
 
-    EXPECT_EQ(g_Applied, (std::vector<uint32>{a.Bits(), b.Bits(), c.Bits(), d.Bits()}));
+    EXPECT_EQ(g_Applied, (std::vector<ECS::EntityId>{a.Bits(), b.Bits(), c.Bits(), d.Bits()}));
 }
 
 // At 60 steps per second and 20 AI ticks per second, three steps make one AI tick. Each agent
@@ -646,5 +646,5 @@ TEST(AiDecideTests, OrdersOfAnAgentDestroyedByAnEarlierOrderAreSkipped)
 
     test.Step(1);
 
-    EXPECT_EQ(g_Applied, std::vector<uint32>{survivor.Bits()});
+    EXPECT_EQ(g_Applied, std::vector<ECS::EntityId>{survivor.Bits()});
 }

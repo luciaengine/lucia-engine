@@ -50,7 +50,7 @@ const MarkupRegionDisplayCache::Entry* MarkupRegionDisplayCache::Find(ECS::Entit
 
 void MarkupRegionDisplayCache::EvictUnseen(uint64 frame)
 {
-    m_Entries.EraseIf([this, frame](uint32 region, const std::unique_ptr<Entry>& entry) {
+    m_Entries.EraseIf([this, frame](ECS::EntityId region, const std::unique_ptr<Entry>& entry) {
         const bool evicted = frame > entry->LastSeenFrame + kEvictAfterFrames;
         if (evicted)
             UnlistMembers(region, entry->GroundKey);
@@ -73,14 +73,14 @@ void MarkupRegionDisplayCache::RefreshMember(ECS::EntityHandle member, const Mem
     if (key == state->Key)
         return;
     state->Key = key;
-    for (const uint32 region : state->Regions)
+    for (const ECS::EntityId region : state->Regions)
     {
         if (std::unique_ptr<Entry>* entry = m_Entries.Find(region))
             (*entry)->MemberChanged = true;
     }
 }
 
-void MarkupRegionDisplayCache::ListMembers(uint32 region, const MarkupRegionGroundKey& key,
+void MarkupRegionDisplayCache::ListMembers(ECS::EntityId region, const MarkupRegionGroundKey& key,
                                            const MemberKeyReader& readMember)
 {
     for (uint32 i = 0; i < key.MemberCount; ++i)
@@ -97,11 +97,11 @@ void MarkupRegionDisplayCache::ListMembers(uint32 region, const MarkupRegionGrou
     }
 }
 
-void MarkupRegionDisplayCache::UnlistMembers(uint32 region, const MarkupRegionGroundKey& key)
+void MarkupRegionDisplayCache::UnlistMembers(ECS::EntityId region, const MarkupRegionGroundKey& key)
 {
     for (uint32 i = 0; i < key.MemberCount; ++i)
     {
-        const uint32 member = key.Members[i].Entity.Bits();
+        const ECS::EntityId member = key.Members[i].Entity.Bits();
         MemberState* state = m_Members.Find(member);
         if (!state)
             continue;

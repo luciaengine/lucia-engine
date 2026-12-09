@@ -26,6 +26,7 @@ using GameEngine::Components::MeshRenderer;
 using GameEngine::Components::Parent;
 using GameEngine::Components::Transform;
 using GameEngine::ECS::EntityHandle;
+using GameEngine::ECS::EntityId;
 using GameEngine::ECS::World;
 using GameEngine::Editor::FindModelGuidForEntityOrChildren;
 
@@ -44,7 +45,7 @@ public:
     }
 
 private:
-    FlatMap<uint32, std::vector<EntityHandle>> m_Children;
+    FlatMap<EntityId, std::vector<EntityHandle>> m_Children;
 };
 
 EntityHandle MakeNode(World& world, ChildLists& lists, EntityHandle parent = {})

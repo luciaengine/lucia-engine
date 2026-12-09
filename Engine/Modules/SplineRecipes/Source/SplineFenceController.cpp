@@ -147,7 +147,7 @@ const FencePoolPiece& PoolPieceOfVariant(const SplineLayout::MiterVariantKey& ke
 bool ResolvePool(Engine::Renderer::RenderServices& renderServices,
                  Engine::Renderer::ModelResolveCache& cache,
                  const Components::ModelRef* pool, uint32 activeCount, const char* roleName,
-                 uint32 entityId, const Components::MaterialRef& overrideMaterial,
+                 ECS::EntityId entityId, const Components::MaterialRef& overrideMaterial,
                  bool& loadFailureLogged, std::vector<FencePoolPiece>& outPieces)
 {
     constexpr uint32 kSubmeshIndex = 0u; // v1: first submesh; kit pieces are single-mesh

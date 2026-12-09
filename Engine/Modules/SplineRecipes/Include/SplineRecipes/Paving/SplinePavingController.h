@@ -62,7 +62,7 @@ public:
 
     // The roads whose strips wait while the regions wait for picking data: every road that the
     // last trims or the waiting rebuild's trims cut. Sorted by entity id; empty when no region waits.
-    std::span<const uint32> HeldRoads() const { return m_HeldRoads; }
+    std::span<const ECS::EntityId> HeldRoads() const { return m_HeldRoads; }
 
     // What `entity`'s paving did at the last rebuild, or null before its first.
     const PavingStatus* StatusOf(ECS::EntityHandle entity) const;
@@ -153,17 +153,17 @@ private:
     ConformGroundWatch m_Ground;
     uint32 m_LoggedConformMisses = 0;
     // Key: the owning paving's entity id.
-    FlatMap<uint32, OwnerState> m_Owners;
+    FlatMap<ECS::EntityId, OwnerState> m_Owners;
     PavingRoadTrims m_RoadTrims;
     std::vector<PavingApproach> m_Approaches;
     uint64 m_ApproachesVersion = 0;
-    std::vector<uint32> m_HeldRoads;
+    std::vector<ECS::EntityId> m_HeldRoads;
     // Key: the paving's entity id.
-    FlatMap<uint32, PavingStatus> m_Statuses;
+    FlatMap<ECS::EntityId, PavingStatus> m_Statuses;
     // Key: the paving's entity id; the notices last reported for it.
-    FlatMap<uint32, std::vector<std::string>> m_LoggedNotices;
+    FlatMap<ECS::EntityId, std::vector<std::string>> m_LoggedNotices;
     // Key: the paving's entity id; its state at the last rebuild, kept while the gate waits.
-    FlatMap<uint32, std::pair<BuildState, std::string_view>> m_LastStates;
+    FlatMap<ECS::EntityId, std::pair<BuildState, std::string_view>> m_LastStates;
     uint64 m_LastWorldResetGeneration = 0;
     bool m_DefaultMaterialRegistered = false;
     OverrideMaterialCache m_OverrideMaterials;

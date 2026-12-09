@@ -151,7 +151,7 @@ ECS::EntityHandle CreateMarkup(ECS::World& world, const char* title)
 struct FakeScene
 {
     json Rows = json::array();
-    std::map<uint32_t, json> Markups;
+    std::map<ECS::EntityId, json> Markups;
     std::string ListRefusal;
     std::vector<json> Comments;
 

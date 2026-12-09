@@ -18,7 +18,7 @@ namespace GameEngine::SplineRecipes
 
 struct ConformGroundWatch::TerrainCursor
 {
-    uint32 EntityId = 0;
+    ECS::EntityId EntityId = 0;
     TerrainECS::PlanarHeightfieldEditCursor Edits;
     TerrainECS::SurfaceHeightPageStamp Pages;
     bool Seen = false;
@@ -73,7 +73,7 @@ bool ConformGroundWatch::ReadTerrainSteps(ECS::World& world, const Mathematics::
     return stepped;
 }
 
-bool ConformGroundWatch::ReadTerrainStep(const TerrainECS::SurfaceHeightQuery& query, uint32 entityId,
+bool ConformGroundWatch::ReadTerrainStep(const TerrainECS::SurfaceHeightQuery& query, ECS::EntityId entityId,
                                          const Mathematics::Rect& reachXZ)
 {
     if (!query.IsValid())

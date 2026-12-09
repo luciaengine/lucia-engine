@@ -176,7 +176,7 @@ inline constexpr uint32 kNoRenderTerrain = 0xFFFFFFFFu;
 /// CPU readers walk its sparse CPU directory (PlanetSurfaceQuery).
 struct PlanetPagedRequest
 {
-    uint32 Planet = 0;          ///< the planet's key: its terrain entity's id
+    ECS::EntityId Planet = 0;          ///< the planet's key: its terrain entity's id
     /// The planet's center in world space: the dynamic bodies' windows (GatherBodyWindows) are placed
     /// relative to it.
     Mathematics::Vector3 Center;
@@ -323,23 +323,23 @@ public:
 
     /// True when planet `planet` has no stream on the source of `sourceIdentity`: its next
     /// RequestPlanet carries the source.
-    bool NeedsPlanetSource(uint32 planet, uint64 sourceIdentity) const;
+    bool NeedsPlanetSource(ECS::EntityId planet, uint64 sourceIdentity) const;
     /// The version of planet `planet`'s layer its pages hold (zero: none, or no such planet).
-    uint64 PlanetOverlayVersion(uint32 planet) const;
+    uint64 PlanetOverlayVersion(ECS::EntityId planet) const;
 
     /// Planet `planet`'s CPU windows, or false when it is not streamed.
-    bool FindPlanetCpuView(uint32 planet, PlanetCpuView& out) const;
+    bool FindPlanetCpuView(ECS::EntityId planet, PlanetCpuView& out) const;
 
     /// Copies level-0 page `address` of planet `planet` into `heights` (kPageSampleCount meters above
     /// the reference radius, apron included) with the planet's page layer applied, as the GPU draws
     /// it. False when the page is not on the CPU.
-    bool PlanetPageHeights(uint32 planet, const PageStreaming::PageAddress& address,
+    bool PlanetPageHeights(ECS::EntityId planet, const PageStreaming::PageAddress& address,
                            std::vector<float32>& heights) const;
 
     /// The CPU height of planet `planet` (SurfaceHeightQuery's spherical arm) through its sparse CPU
     /// directory, valid until the next RequestPlanet or Update; neither valid nor spherical when it is
     /// not streamed.
-    SurfaceHeightQuery PlanetSurfaceQuery(uint32 planet) const;
+    SurfaceHeightQuery PlanetSurfaceQuery(ECS::EntityId planet) const;
 
     /// Every page stream's wanted and resident pages per level, as of the last Update.
     void StreamCounts(std::vector<PageStreamCounts>& out) const;
@@ -490,7 +490,7 @@ private:
     // never repeats a version the CBT's per-ring-slot upload check has seen at that index.
     uint64 m_TableVersion = 0;
     FlatMap<uint32, PagedTerrain> m_Terrains; // by render index: a few terrains
-    FlatMap<uint32, PagedPlanet> m_Planets;   // by terrain entity id: a few planets
+    FlatMap<ECS::EntityId, PagedPlanet> m_Planets;   // by terrain entity id: a few planets
     std::vector<PageStreaming::PageWant> m_Wants; // reused per request
     std::vector<PageRequestCamera> m_Cameras;     // reused per request: the geometry's cameras, every way
     std::vector<Mathematics::Vector3> m_BodyWindowCenters;

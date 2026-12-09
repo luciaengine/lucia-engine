@@ -80,7 +80,7 @@ protected:
         agent.Acceleration = 100.0f;
         agent.StoppingDistance = 0.3f;
         agent.Radius = 0.25f;
-        agent.AgentId = entity.GetHandle().Bits();
+        agent.AgentId = entity.GetHandle().Index + 1u;
         agent.ReplanInterval = replanInterval;
         entity.Set(agent);
 

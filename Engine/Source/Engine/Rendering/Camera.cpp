@@ -80,7 +80,7 @@ Rendering::CameraRanges Camera::ToCameraRanges() const
         return {params.NearZ, params.FarZ};
 
     // The game camera calls this every frame: report each entity once, not once per frame.
-    static std::atomic<uint32> s_LastReportedEntity{ECS::kInvalidEntity};
+    static std::atomic<ECS::EntityId> s_LastReportedEntity{ECS::kInvalidEntity};
     const Components::Camera defaults{};
     if (s_LastReportedEntity.exchange(entity.Bits()) != entity.Bits())
     {

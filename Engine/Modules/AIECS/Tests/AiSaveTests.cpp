@@ -54,8 +54,8 @@ void SeeSubjects(ECS::World&, ECS::EntityHandle, AI::RecordStore& records, uint3
     for (const ECS::EntityHandle subject : g_Subjects)
     {
         AI::RecordStore::Sighting sighting;
-        sighting.Subject = subject.Bits();
-        sighting.Owner = g_Owner.Bits();
+        sighting.Subject = static_cast<uint32>(subject.Bits());
+        sighting.Owner = static_cast<uint32>(g_Owner.Bits());
         sighting.Strength = 0.5f;
         records.Observe(sighting, tick);
     }
@@ -178,7 +178,7 @@ TEST_P(AiSaveTests, LoadedAgentDecidesAsTheSavedAgent)
     const ECS::EntityHandle agent = CreateNamed(world, "Agent");
     world.AddComponentImmediate(agent, Components::AiAgent{.Program = program});
     Components::AiCellsSmall cells;
-    cells.Values[kTargetCell] = target.Bits();
+    cells.Values[kTargetCell] = static_cast<uint32>(target.Bits());
     world.AddComponentImmediate(agent, cells);
     const ECS::EntityHandle group = CreateNamed(world, "Group");
     Components::AiGroup groupSettings;

@@ -14,7 +14,7 @@ struct TagMessage
 {
     const char* Name;
     uint32 Length;
-    uint32 Sender;
+    ECS::EntityId Sender;
 };
 
 using Callback = ScriptCallback<TagMessage>;
@@ -54,7 +54,7 @@ GE_Result CurrentWorld(ECS::World*& world)
 }
 }
 
-extern "C" GE_API GE_Result GE_CDECL GE_GameplayTags_Publish(const char* name, uint32 length, uint32 sender) try
+extern "C" GE_API GE_Result GE_CDECL GE_GameplayTags_Publish(const char* name, uint32 length, ECS::EntityId sender) try
 {
     ECS::World* world{};
     const auto status = CurrentWorld(world);
@@ -84,7 +84,8 @@ extern "C" GE_API GE_Result GE_CDECL GE_GameplayTags_Subscribe(const char* name,
         return GE_Result_InvalidArg;
     auto subscription = messages.Subscribe(
         {name, length}, exact != 0, [fn = *callback](std::string_view tag, ECS::EntityHandle sender) {
-            TagMessage payload{tag.data(), static_cast<uint32>(tag.size()), sender.IsValid() ? sender.Bits() : 0u};
+            const ECS::EntityId senderId = sender.IsValid() ? sender.Bits() : ECS::EntityId{0};
+            TagMessage payload{tag.data(), static_cast<uint32>(tag.size()), senderId};
             fn.Invoke(&payload, fn.User);
         });
     auto& entry = listeners.Entries.GetOrInsert(token);

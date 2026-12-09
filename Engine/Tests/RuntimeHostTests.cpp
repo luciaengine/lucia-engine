@@ -524,8 +524,8 @@ void SeeSubjects(ECS::World&, ECS::EntityHandle, AI::RecordStore& records, uint3
     for (const ECS::EntityHandle subject : g_Subjects)
     {
         AI::RecordStore::Sighting sighting;
-        sighting.Subject = subject.Bits();
-        sighting.Owner = g_Owner.Bits();
+        sighting.Subject = static_cast<uint32>(subject.Bits());
+        sighting.Owner = static_cast<uint32>(g_Owner.Bits());
         sighting.Strength = 0.5f;
         records.Observe(sighting, tick);
     }
@@ -697,7 +697,7 @@ TEST_F(HeadlessRuntimeHostSave, AGameSaveInASlotKeepsTheAiAndItContinuesAfterThe
         agents[index] = CreateNamed(world, kAgentNames[index]);
         world.AddComponentImmediate(agents[index], Components::AiAgent{.Program = program});
         Components::AiCellsSmall cells;
-        cells.Values[kTargetCell] = cellTargets[index].Bits();
+        cells.Values[kTargetCell] = static_cast<uint32>(cellTargets[index].Bits());
         world.AddComponentImmediate(agents[index], cells);
     }
     const ECS::EntityHandle group = CreateNamed(world, "Group");
@@ -770,8 +770,10 @@ TEST_F(HeadlessRuntimeHostSave, AGameSaveInASlotKeepsTheAiAndItContinuesAfterThe
     ASSERT_NE(loadedRecords, nullptr);
     ASSERT_EQ(loadedRecords->GetCount(), 2u);
     const SavedRecords loaded = CopyRecords(*loadedRecords);
-    EXPECT_EQ(loaded.Subjects, (std::vector<uint32>{loadedOther.Bits(), loadedTarget.Bits()}));
-    EXPECT_EQ(loaded.Owners, (std::vector<uint32>{loadedTarget.Bits(), loadedTarget.Bits()}));
+    const uint32 otherCell = static_cast<uint32>(loadedOther.Bits());
+    const uint32 targetCell = static_cast<uint32>(loadedTarget.Bits());
+    EXPECT_EQ(loaded.Subjects, (std::vector<uint32>{otherCell, targetCell}));
+    EXPECT_EQ(loaded.Owners, (std::vector<uint32>{targetCell, targetCell}));
     EXPECT_EQ(loaded.FirstSeen, savedRecords.FirstSeen);
     EXPECT_EQ(loaded.LastSeen, savedRecords.LastSeen);
 

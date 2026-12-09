@@ -68,22 +68,22 @@ GUID DefaultPavingMaterialGuid()
 }
 
 // The key spaces an owner's lid and border meshes re-register under, one key per region slot.
-GUID LidKeySpace(uint32 ownerId)
+GUID LidKeySpace(ECS::EntityId ownerId)
 {
     return GUID::Derive(GUID::Null(), "engine/mesh/spline-paving-lid/" + std::to_string(ownerId));
 }
 
-GUID BorderKeySpace(uint32 ownerId)
+GUID BorderKeySpace(ECS::EntityId ownerId)
 {
     return GUID::Derive(GUID::Null(), "engine/mesh/spline-paving-border/" + std::to_string(ownerId));
 }
 
-GUID BandKeySpace(uint32 ownerId)
+GUID BandKeySpace(ECS::EntityId ownerId)
 {
     return GUID::Derive(GUID::Null(), "engine/mesh/spline-paving-band/" + std::to_string(ownerId));
 }
 
-GUID CourseKeySpace(uint32 ownerId, const Components::MaterialRef& material)
+GUID CourseKeySpace(ECS::EntityId ownerId, const Components::MaterialRef& material)
 {
     const GUID owner = GUID::Derive(GUID::Null(), "engine/mesh/spline-paving-course/" + std::to_string(ownerId));
     return GUID::Derive(owner, std::string(material.ToGuid().ToString()));
@@ -165,13 +165,13 @@ struct SeamSymmetryRead
 // Seam each of `roads` takes: the road's own paving, else the owner.
 void RecordSeamSymmetry(std::span<const PavingRoadUV> roads, std::span<const PavingCandidate> candidates,
                         ECS::EntityHandle owner, MaterialPatternSymmetry symmetry,
-                        FlatMap<uint32, SeamSymmetryRead>& reads)
+                        FlatMap<ECS::EntityId, SeamSymmetryRead>& reads)
 {
     for (const PavingRoadUV& road : roads)
     {
         const bool ownPaving = std::any_of(candidates.begin(), candidates.end(), [&road](const PavingCandidate& candidate)
                                            { return candidate.Entity.Bits() == road.Entity; });
-        const uint32 pavingId = ownPaving ? road.Entity : owner.Bits();
+        const ECS::EntityId pavingId = ownPaving ? road.Entity : owner.Bits();
         if (SeamSymmetryRead* read = reads.Find(pavingId))
         {
             read->Mixed |= read->Symmetry != symmetry;
@@ -363,7 +363,7 @@ std::vector<PavingApproach> ApproachesOf(const PavingPlan& plan, std::span<const
 }
 
 // The ids of every road in `previous` or `next`, sorted and unique, into `out`.
-void HoldRoads(const PavingRoadTrims& previous, const PavingRoadTrims& next, std::vector<uint32>& out)
+void HoldRoads(const PavingRoadTrims& previous, const PavingRoadTrims& next, std::vector<ECS::EntityId>& out)
 {
     out.clear();
     for (const auto& [roadId, trims] : previous)
@@ -378,11 +378,11 @@ void HoldRoads(const PavingRoadTrims& previous, const PavingRoadTrims& next, std
 // yields to, a road or, across an Area outline, the region's owner.
 struct HardCutSeam
 {
-    uint32 Road = 0;
-    uint32 Partner = 0;
+    ECS::EntityId Road = 0;
+    ECS::EntityId Partner = 0;
 
     // Whether the seam lies between the entities `a` and `b`, in either order.
-    bool Joins(uint32 a, uint32 b) const { return (Road == a && Partner == b) || (Road == b && Partner == a); }
+    bool Joins(ECS::EntityId a, ECS::EntityId b) const { return (Road == a && Partner == b) || (Road == b && Partner == a); }
 };
 
 // Who paves each junction of source `s`: nobody when its road is left out, else the owner of the
@@ -419,7 +419,7 @@ std::vector<PavingJunctionStatus> ResolveJunctions(const PavingWorld& paved, con
             junction.State = owner == s ? PavingJunctionState::Paved : PavingJunctionState::PavedByOther;
             if (owner != s)
                 junction.PavedBy = paved.Candidates[owner].Entity;
-            const uint32 sourceEntity = paved.Candidates[s].Entity.Bits();
+            const ECS::EntityId sourceEntity = paved.Candidates[s].Entity.Bits();
             junction.SeamDrawsHardCut =
                 std::any_of(hardCuts.begin(), hardCuts.end(), [&junction, sourceEntity](const HardCutSeam& seam)
                             { return seam.Joins(junction.Road.Bits(), sourceEntity); });
@@ -443,7 +443,7 @@ std::string_view ReasonFor(PavingRole role)
     return std::string_view();
 }
 
-bool HoldsCandidate(const PavingWorld& paved, uint32 entityId)
+bool HoldsCandidate(const PavingWorld& paved, ECS::EntityId entityId)
 {
     return std::any_of(paved.Candidates.begin(), paved.Candidates.end(),
                        [entityId](const PavingCandidate& candidate) { return candidate.Entity.Bits() == entityId; });
@@ -535,7 +535,7 @@ void SplinePavingController::Update(ECS::World& world, Engine::Renderer::RenderS
             outputsAlive &= courses.Chunks.ChunksAlive(world);
     }
     const ConformSurfaceReadiness readiness = ConformSurfaceState(world, observed.Bounds);
-    const uint32 firstEntity = observed.Candidates.front().Entity.Bits();
+    const ECS::EntityId firstEntity = observed.Candidates.front().Entity.Bits();
     if (!m_Gate.ShouldRebuild(current, outputsAlive, readiness, true, deltaSeconds, firstEntity))
     {
         const BuildState waiting = StateWhileGateWaits(m_Gate, current);
@@ -582,8 +582,8 @@ bool SplinePavingController::Rebuild(ECS::World& world, Engine::Renderer::Render
 
     const std::vector<SG::PavedVerge> armVerges = ArmVerges(plan, paved.Splines);
     // Per owner, its regions' meshes in region order.
-    FlatMap<uint32, OwnerMeshes> built;
-    FlatMap<uint32, SeamSymmetryRead> seamSymmetries;
+    FlatMap<ECS::EntityId, OwnerMeshes> built;
+    FlatMap<ECS::EntityId, SeamSymmetryRead> seamSymmetries;
     std::vector<HardCutSeam> hardCuts;
     for (uint32 r = 0; r < plan.Footprint.Regions.size(); ++r)
     {
@@ -651,7 +651,7 @@ bool SplinePavingController::Rebuild(ECS::World& world, Engine::Renderer::Render
     for (auto& [ownerId, owner] : m_Owners)
         owner.Built = false;
     m_Statuses.Clear();
-    const auto removed = [&paved](uint32 entityId, const auto&) { return !HoldsCandidate(paved, entityId); };
+    const auto removed = [&paved](ECS::EntityId entityId, const auto&) { return !HoldsCandidate(paved, entityId); };
     m_LastStates.EraseIf(removed);
     m_LoggedNotices.EraseIf(removed);
     for (uint32 s = 0; s < paved.Candidates.size(); ++s)

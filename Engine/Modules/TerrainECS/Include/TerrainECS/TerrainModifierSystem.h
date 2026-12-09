@@ -1017,7 +1017,7 @@ private:
     // Bakes the Noise, Sculpt, Flatten and Stamp modifiers of planet `planet` (its terrain entity id) into
     // its modifier layer of `faceSamples` level-0 samples a side; Paint and Spline get a notice. Flatten
     // reads `relief`. `fullBake` bakes every footprint again, else only the changed footprints.
-    void BakeSphereModifiers(TerrainService& terrainService, uint32 planet, uint32 faceSamples, float32 planetRadius,
+    void BakeSphereModifiers(TerrainService& terrainService, ECS::EntityId planet, uint32 faceSamples, float32 planetRadius,
                              const Components::TerrainPlanetRelief& relief,
                              const std::vector<ResolvedModifier>& modifiers,
                              const std::vector<uint64>& modifierGeometryHashes, bool fullBake);
@@ -1218,7 +1218,7 @@ private:
     // Entities already warned about a Shape::Spline with no SplineComponent to
     // resolve it against — a scene-authoring error that cannot fix itself, so it
     // is reported once per entity instead of every gather.
-    std::unordered_set<uint32> m_SplineShapeUnresolvedWarned;
+    std::unordered_set<ECS::EntityId> m_SplineShapeUnresolvedWarned;
 
     // Entities already warned about a Stamp effect on a Shape::Global volume.
     // Same reasoning as above — an authoring error the scene cannot resolve on
@@ -1233,12 +1233,12 @@ private:
     // undo walks back through the bad state — the noisier failure. The inspector
     // notice is recomputed from live component state, so it is the channel that
     // always tells the truth; this one is a log breadcrumb, not the UI.
-    std::unordered_set<uint32> m_GlobalStampRefusedWarned;
+    std::unordered_set<ECS::EntityId> m_GlobalStampRefusedWarned;
 
     // Entities already warned about a pooled flatten on a SPHERICAL terrain,
     // which has no bake region to accumulate a pool into. Same reasoning and
     // same lifetime as the two sets above.
-    std::unordered_set<uint32> m_SpherePooledEffectWarned;
+    std::unordered_set<ECS::EntityId> m_SpherePooledEffectWarned;
 
     // A claim is accumulated at its OWN slot in the priority order and a
     // claim-respecting effect reads it at the slot that effect applies in, so a
@@ -1248,8 +1248,8 @@ private:
     // volume that shapes the ground, at a lower stack position. Reported once per
     // entity, same lifetime as the sets above.
     void WarnOnClaimsThatCannotMask(const std::vector<ResolvedModifier>& modifiers);
-    std::unordered_set<uint32> m_ClaimAboveEffectWarned;
-    std::unordered_set<uint32> m_EffectSelfClaimWarned;
+    std::unordered_set<ECS::EntityId> m_ClaimAboveEffectWarned;
+    std::unordered_set<ECS::EntityId> m_EffectSelfClaimWarned;
 
     // The splat side's companion trap: the splatmap starts EMPTY every bake and
     // an empty texel resolves to material channel 0, so masking a splat effect
@@ -1258,7 +1258,7 @@ private:
     // the DEFAULT material instead of preserving anything. Reported once per
     // claimant, same lifetime as the sets above.
     void WarnOnClaimedGroundWithNoPaint(const std::vector<ResolvedModifier>& modifiers);
-    std::unordered_set<uint32> m_ClaimWithoutPaintWarned;
+    std::unordered_set<ECS::EntityId> m_ClaimWithoutPaintWarned;
 
     // Clamp a resolved rule block's counts to the caps, reporting once per
     // entity what was dropped. Reaching here means the value came in by a route
@@ -1267,7 +1267,7 @@ private:
     // first kMaxTerrainSurfaceRules rows would hide it.
     void ClampRuleCountsToCaps(Components::TerrainSurfaceRulesEffect& block,
                                ECS::EntityHandle entity);
-    std::unordered_set<uint32> m_RuleCapOverflowWarned;
+    std::unordered_set<ECS::EntityId> m_RuleCapOverflowWarned;
 
     // Decoded stamp masks by GUID. Content versions survive eviction so
     // HashModifierState sees reloaded mask content as a state change.

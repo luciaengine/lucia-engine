@@ -58,7 +58,7 @@ GUID DefaultWallMaterialGuid()
 
 // The key space a wall's chunk meshes re-register under, one key per chunk slot,
 // so the handle, the GPUScene row and the chunk entity survive a rebuild.
-GUID ChunkKeySpace(uint32 entityId)
+GUID ChunkKeySpace(ECS::EntityId entityId)
 {
     return GUID::Derive(GUID::Null(), "engine/mesh/spline-wall/" + std::to_string(entityId));
 }

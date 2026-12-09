@@ -23,7 +23,7 @@ struct PavingApproach
 {
     // The paving that owns the arm's region, and the road the arm runs on (its entity id).
     ECS::EntityHandle Owner{};
-    uint32 Road = 0;
+    ECS::EntityId Road = 0;
     // The arm's centerline from the node to the stop, world meters, on the ground under the owner.
     std::vector<Mathematics::Vector3> Points;
     // Per point, the meters from the centerline to the paving's edge on the wider side.

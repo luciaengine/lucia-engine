@@ -81,7 +81,7 @@ namespace GameEngine.ECS.Internal
         public nint DespawnPrefab;
 
         // v3.0: sizeof(GE_ECS_Entity), the engine's packed entity handle
-        public EntityId entityIdBytes;
+        public uint entityIdBytes;
     }
 
     /// <summary>

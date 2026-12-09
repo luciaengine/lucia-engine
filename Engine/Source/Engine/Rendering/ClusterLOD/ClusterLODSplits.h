@@ -76,7 +76,7 @@ class ClusterLODSplits
 
   private:
     std::vector<Instance> m_Instances;
-    FastHashSet<uint32> m_Owners;
+    FastHashSet<ECS::EntityId> m_Owners;
 };
 
 } // namespace Engine::Renderer

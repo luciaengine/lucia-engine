@@ -25,7 +25,7 @@ namespace GameEngine.Scripting
         }
 
         /// <summary>Creates a new empty entity (no components). Returns a valid entity ID immediately.</summary>
-        public uint CreateEntity()
+        public EntityId CreateEntity()
         {
             return ChunkQueryNative.CreateEntityRaw(WorldHandle);
         }
@@ -38,7 +38,7 @@ namespace GameEngine.Scripting
         /// thread, where a C# system runs; a call from a job or a thread of your own is refused.
         /// </summary>
         /// <exception cref="ArgumentException"><paramref name="prefab"/> is <see cref="PrefabRef.None"/>.</exception>
-        public uint Spawn(PrefabRef prefab, in Transform at, EntityId parent = 0)
+        public EntityId Spawn(PrefabRef prefab, in Transform at, EntityId parent = 0)
         {
             if (prefab.IsNone)
                 throw new ArgumentException("The PrefabRef names no prefab. Assign a prefab to the field in the Inspector.",
@@ -133,7 +133,7 @@ namespace GameEngine.Scripting
             QueueWrite(kDeferSetComponent, entityId, in component);
         }
 
-        private const EntityId kDeferDestroyEntity = 1;
+        private const uint kDeferDestroyEntity = 1;
         private const uint kDeferAddComponent = 2;
         private const uint kDeferRemoveComponent = 3;
         private const uint kDeferSetComponent = 4;

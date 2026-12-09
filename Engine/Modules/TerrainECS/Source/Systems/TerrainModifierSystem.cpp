@@ -5086,7 +5086,7 @@ void TerrainModifierSystem::BakeTiledReadbackSplats(TiledTerrainData& tiled,
         ComputeResidentGlobalHeightRange(tiled, tiled.CachedGlobalMinH, tiled.CachedGlobalMaxH);
 }
 
-void TerrainModifierSystem::BakeSphereModifiers(TerrainService& terrainService, uint32 planet, uint32 faceSamples,
+void TerrainModifierSystem::BakeSphereModifiers(TerrainService& terrainService, ECS::EntityId planet, uint32 faceSamples,
                                                 float32 planetRadius,
                                                 const Components::TerrainPlanetRelief& relief,
                                                 const std::vector<ResolvedModifier>& modifiers,

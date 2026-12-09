@@ -1328,7 +1328,7 @@ TEST_F(SplinePavingControllerTests, ARoadAboveASquareThatLeavesTheGroundIsCutOut
 
     ASSERT_EQ(paved.Sources.size(), 1u);
     const PavingSource& source = paved.Sources[0];
-    EXPECT_EQ(source.UnpavedRoads, std::vector<uint32>{road.Bits()});
+    EXPECT_EQ(source.UnpavedRoads, std::vector<ECS::EntityId>{road.Bits()});
     ASSERT_FALSE(source.Arms.empty());
     for (const SplineGeometry::PavedArm& arm : source.Arms)
         EXPECT_EQ(arm.Road, road.Bits());
@@ -1352,7 +1352,7 @@ TEST_F(SplinePavingControllerTests, AClosedRoadCutOutIsCutAlongItsStripAndItsJun
 
     const PavingWorld paved = GatherPavings(m_World, PavingGatherDepth::Full);
     ASSERT_EQ(paved.Sources.size(), 1u);
-    EXPECT_EQ(paved.Sources[0].UnpavedRoads, std::vector<uint32>{ring.Bits()});
+    EXPECT_EQ(paved.Sources[0].UnpavedRoads, std::vector<ECS::EntityId>{ring.Bits()});
     EXPECT_FALSE(paved.Sources[0].Arms.empty());
     const PavingStatus* status = m_Controllers.PavingStatusOf(square);
     ASSERT_NE(status, nullptr);

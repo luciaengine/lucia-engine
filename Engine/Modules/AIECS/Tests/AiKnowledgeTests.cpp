@@ -36,7 +36,7 @@ struct TestSubject
 void SeeOwnId(ECS::World&, ECS::EntityHandle group, AI::RecordStore& records, uint32 tick)
 {
     AI::RecordStore::Sighting sighting;
-    sighting.Subject = group.Bits();
+    sighting.Subject = static_cast<uint32>(group.Bits());
     records.Observe(sighting, tick);
 }
 

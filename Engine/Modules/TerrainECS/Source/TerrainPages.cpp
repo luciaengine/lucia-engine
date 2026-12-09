@@ -541,7 +541,7 @@ void TerrainPages::BuildPlanetCpuWindow(PagedPlanet& planet, const Mathematics::
     planet.BodyPagesBuilt = true;
 }
 
-bool TerrainPages::FindPlanetCpuView(uint32 planet, PlanetCpuView& out) const
+bool TerrainPages::FindPlanetCpuView(ECS::EntityId planet, PlanetCpuView& out) const
 {
     const PagedPlanet* paged = m_Planets.Find(planet);
     if (!paged || paged->Stream == 0)
@@ -554,7 +554,7 @@ bool TerrainPages::FindPlanetCpuView(uint32 planet, PlanetCpuView& out) const
     return true;
 }
 
-bool TerrainPages::PlanetPageHeights(uint32 planet, const PageStreaming::PageAddress& address,
+bool TerrainPages::PlanetPageHeights(ECS::EntityId planet, const PageStreaming::PageAddress& address,
                                      std::vector<float32>& heights) const
 {
     const PagedPlanet* paged = m_Planets.Find(planet);
@@ -569,7 +569,7 @@ bool TerrainPages::PlanetPageHeights(uint32 planet, const PageStreaming::PageAdd
     return true;
 }
 
-SurfaceHeightQuery TerrainPages::PlanetSurfaceQuery(uint32 planet) const
+SurfaceHeightQuery TerrainPages::PlanetSurfaceQuery(ECS::EntityId planet) const
 {
     const PagedPlanet* paged = m_Planets.Find(planet);
     if (!paged || paged->Stream == 0)
@@ -601,13 +601,13 @@ TerrainPages::FittingOverlay(const PagedPlanet& planet,
     return nullptr;
 }
 
-uint64 TerrainPages::PlanetOverlayVersion(uint32 planet) const
+uint64 TerrainPages::PlanetOverlayVersion(ECS::EntityId planet) const
 {
     const PagedPlanet* paged = m_Planets.Find(planet);
     return paged ? paged->OverlayVersion : 0u;
 }
 
-bool TerrainPages::NeedsPlanetSource(uint32 planet, uint64 sourceIdentity) const
+bool TerrainPages::NeedsPlanetSource(ECS::EntityId planet, uint64 sourceIdentity) const
 {
     const PagedPlanet* paged = m_Planets.Find(planet);
     return !paged || paged->Identity != sourceIdentity;

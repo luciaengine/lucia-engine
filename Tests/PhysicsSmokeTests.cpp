@@ -1988,7 +1988,7 @@ TEST(Physics, ScriptVelocityWarningOnAKinematicBodyRepeatsInANewPhysicsWorld)
     using GameEngine::Physics::Vector3;
     using GameEngine::PhysicsECS::PhysicsWorldService;
 
-    std::uint32_t entityIds[2] = {};
+    GameEngine::ECS::EntityId entityIds[2] = {};
     for (int session = 0; session < 2; ++session)
     {
         ScopedPhysicsWorldService svc(SmallDeterministicSettings());

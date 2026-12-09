@@ -30,6 +30,10 @@ A handle crosses an interface as its packed value: `EntityHandle::Bits()` gives 
 
 ## Saved data
 
-Scenes and prefabs save entity references as entity names, never as handles. A scene saved by an engine of one width loads in an engine of the other width.
+Scenes and prefabs save entity references as entity names, never as handles. A scene saved by an engine of one width loads in an engine of the other width. An entity without a name saves under a generated name. A generated name loads in both widths, but a new save can write a different generated name for the same entity.
+
+## AI in a 64-bit build
+
+AI cells and AI memory records hold an entity as one 32-bit value. A 64-bit handle does not fit in them. When a scene stores an entity in an AI cell or a memory record, a 64-bit build refuses that reference at load, and the log names `GE_ENTITY_HANDLE_64`. Use the default width for a game that stores entities in AI data.
 
 A 64-bit build and a 32-bit build need their own checkout: the managed assemblies build inside the checkout, so two build directories of the same checkout with different widths share one set of managed assemblies. The managed scripting runtime refuses an engine of the other width with a message that names `GE_ENTITY_HANDLE_64`.

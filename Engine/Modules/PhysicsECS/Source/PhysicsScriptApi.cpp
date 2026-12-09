@@ -47,7 +47,7 @@ bool IgnoresScriptVelocity(const ECS::World& world, ECS::EntityHandle entity)
     if (!world.HasComponent<Components::KinematicBody>(entity))
         return false;
     static std::mutex s_WarnedMutex;
-    static FlatSet<std::uint32_t> s_Warned;
+    static FlatSet<ECS::EntityId> s_Warned;
     static std::uint64_t s_WarnedGeneration = 0;
     std::lock_guard<std::mutex> lock(s_WarnedMutex);
     const std::uint64_t generation = PhysicsWorldService::GetWorldGeneration();

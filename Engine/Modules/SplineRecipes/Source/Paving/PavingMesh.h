@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ECS/EntityHandle.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
@@ -41,9 +42,9 @@ struct PavingLidMesh
 // what it yields to there.
 struct PavingHardCutSeam
 {
-    uint32 Road = 0;
+    ECS::EntityId Road = 0;
     // The entity id of the road it yields to; empty for the lid's own field across an Area outline.
-    std::optional<uint32> PartnerRoad;
+    std::optional<ECS::EntityId> PartnerRoad;
 };
 
 // A paved region's lid in its draws: the paving, the crossfade bands, and each road's course.

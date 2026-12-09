@@ -3069,7 +3069,7 @@ bool World::PlanClone(std::span<const EntityHandle> entities, ClonePlan& plan) c
     }
 
     // The k-th occurrence of an entity is copy k; the positions of each entity in list order.
-    FastHashMap<uint32, std::vector<uint32>> positionsOfEntity;
+    FastHashMap<EntityId, std::vector<uint32>> positionsOfEntity;
     std::vector<uint32> copyOfPosition(count);
     for (std::size_t position = 0; position < count; ++position)
     {

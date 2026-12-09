@@ -666,7 +666,7 @@ TEST_F(CpuTextureTest, ActualNavigationThenLateHookUploadsItsFirstRevisionInTheS
     agent.Acceleration = 100.f;
     agent.StoppingDistance = .3f;
     agent.Radius = .25f;
-    agent.AgentId = actor.GetHandle().Bits();
+    agent.AgentId = actor.GetHandle().Index + 1u;
     agent.Surface = grid.GetHandle();
     Components::NavigationAgentState nav;
     nav.HasDestination = true;

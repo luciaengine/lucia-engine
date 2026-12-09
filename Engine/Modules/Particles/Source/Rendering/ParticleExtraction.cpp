@@ -530,7 +530,7 @@ struct ParticleExtraction::Impl
                 for (int channel = 0; channel < 3; ++channel)
                     light.color[channel] = std::max(0.f, colors[index][channel]);
                 light.castsShadows = 0;
-                light.SortId = entity.Bits() * 16777619u ^ spawns[index];
+                light.SortId = static_cast<uint32>(entity.Bits()) * 16777619u ^ spawns[index];
                 rs->SubmitLight(worldId, light);
                 ++particleLights;
             }

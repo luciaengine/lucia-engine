@@ -136,7 +136,7 @@ namespace GameEngine.ManagedBindingTests
         public void SetWritesAMirrorAndRefusesAComponentTheEngineOwns()
         {
             WorldHandle world = Ecs.PrimaryWorld;
-            uint proxy = world.CreateEmptyEntity("EngineComponentMirrorTests.Proxy");
+            EntityId proxy = world.CreateEmptyEntity("EngineComponentMirrorTests.Proxy");
             try
             {
                 var renderer = new MeshRenderer { ShadowCasting = ShadowCasting.ShadowsOnly };

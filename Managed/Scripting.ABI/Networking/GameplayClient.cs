@@ -38,7 +38,7 @@ public sealed class GameplayClient
         return true;
     }
 
-    public bool Call(EntityId entity, int argument, byte method = 0) => Queue(default, Command.Call, entity, method, argument);
+    public bool Call(uint entity, int argument, byte method = 0) => Queue(default, Command.Call, entity, method, argument);
 
     private bool Queue(Vector3 direction, Command command, uint target, byte method, int argument)
     {
@@ -178,13 +178,13 @@ public sealed class GameplayClient
     private static float ReadCentimeters(BinaryReader reader)
         => (reader.ReadUInt16() + (reader.ReadSByte() << 16)) * 0.01f;
 
-    public bool TryObserverTransform(EntityId entity, double tick, out Transform transform)
+    public bool TryObserverTransform(uint entity, double tick, out Transform transform)
     {
         transform = default;
         return m_Entities.TryGetValue(entity, out var state) && state.History.TryTransform(tick, out transform);
     }
 
-    public bool TryObserverPose(EntityId entity, double tick, out Vector3 position)
+    public bool TryObserverPose(uint entity, double tick, out Vector3 position)
     {
         position = default;
         return m_Entities.TryGetValue(entity, out var state) && state.History.TrySample(tick, out position);

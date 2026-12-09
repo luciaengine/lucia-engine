@@ -73,6 +73,11 @@ bool Contains(std::span<const uint32> values, uint32 value)
     return std::find(values.begin(), values.end(), value) != values.end();
 }
 
+bool ContainsRoad(std::span<const ECS::EntityId> roads, ECS::EntityId road)
+{
+    return std::find(roads.begin(), roads.end(), road) != roads.end();
+}
+
 // Whether `point` lies inside any of `bounds`.
 bool InsideAny(const Vector2& point, std::span<const SG::AreaRing> bounds)
 {
@@ -105,7 +110,7 @@ std::vector<SG::AreaRing> CutBounds(const PavingSource& source)
     std::vector<SG::PavedArm> paved;
     for (const SG::PavedArm& arm : source.Arms)
     {
-        if (Contains(source.UnpavedRoads, arm.Road))
+        if (ContainsRoad(source.UnpavedRoads, arm.Road))
             continue;
         SG::PavedArm& wider = paved.emplace_back(arm);
         for (SG::PavedArmStation& station : wider.Stations)
@@ -247,7 +252,7 @@ PavingPlan PlanPavings(std::span<const PavingSource> sources)
         std::vector<SG::AreaRing> cutBounds;
         for (const SG::PavedArm& arm : source.Arms)
         {
-            if (Contains(source.UnpavedRoads, arm.Road))
+            if (ContainsRoad(source.UnpavedRoads, arm.Road))
             {
                 if (cutBounds.empty())
                     cutBounds = CutBounds(source);

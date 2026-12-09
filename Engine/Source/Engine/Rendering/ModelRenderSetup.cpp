@@ -657,7 +657,7 @@ struct ModelInstanceHash
 {
     size_t operator()(const ModelInstanceKey& key) const
     {
-        return std::hash<GUID>{}(key.Model) ^ (std::hash<uint32>{}(key.Owner.Bits()) << 1);
+        return std::hash<GUID>{}(key.Model) ^ (std::hash<ECS::EntityId>{}(key.Owner.Bits()) << 1);
     }
 };
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ECS/EntityHandle.h"
 #include "TerrainECS/PackedPageTable.h"
 #include "TerrainECS/PageLevelRule.h"
 #include "TerrainECS/PageTable.h"
@@ -73,7 +74,7 @@ struct SurfacePagedRequest
 /// the normal of each page, generated from its height window and the rule rows.
 struct PlanetSurfacePagedRequest
 {
-    uint32 Planet = 0;     ///< the planet's key: its terrain entity's id, as PlanetPagedRequest::Planet
+    ECS::EntityId Planet = 0;     ///< the planet's key: its terrain entity's id, as PlanetPagedRequest::Planet
     std::string_view Name; ///< the terrain entity's name, for the log lines
     const Components::TerrainSurfaceRulesEffect* Rules = nullptr; ///< read when RulesIdentity changes
     uint64 RulesIdentity = 0; ///< changes when the rows change: every page is generated again
@@ -150,7 +151,7 @@ public:
     void StreamCounts(std::vector<PageStreamCounts>& out) const;
     /// The last surface request of planet `planet` (its terrain entity's id) against the field's slots;
     /// zero passes and pages while the planet streams no surface.
-    PageSlotFit PlanetFit(uint32 planet) const;
+    PageSlotFit PlanetFit(ECS::EntityId planet) const;
     /// The field's slots now: SurfacePageProfile::Slots, or PlanetSlots while it holds a planet.
     uint32 Slots() const { return m_Slots; }
     /// The surface field's cache geometry: every plane cache packs its slots in these rows. It changes
@@ -176,7 +177,7 @@ private:
         bool Planet = false;
         PlanetPageRequester PlanetRequester;
         PlanetPageRequestTerrain PlanetShape;
-        uint32 PlanetEntity = 0; ///< PlanetSurfacePagedRequest::Planet
+        ECS::EntityId PlanetEntity = 0; ///< PlanetSurfacePagedRequest::Planet
         PageSlotFit Fit;         ///< the last request's fit to the field's slots
         uint64 Identity = 0;
         uint64 LayerVersion = 0;

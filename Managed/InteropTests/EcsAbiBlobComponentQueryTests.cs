@@ -60,7 +60,7 @@ namespace GameEngine.ManagedInteropTests
                 return;
             }
 
-            uint e = world.CreateEmptyEntity("EcsAbi.BlobEntity");
+            EntityId e = world.CreateEmptyEntity("EcsAbi.BlobEntity");
 
             var payload = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
             try { world.SetComponentBytes(e, blobTypeId, payload); }

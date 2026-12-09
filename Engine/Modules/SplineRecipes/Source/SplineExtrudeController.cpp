@@ -77,13 +77,13 @@ GUID DefaultExtrudeMaterialGuid()
 // slot. Registration is an in-place UPDATE when the key already exists, so a
 // stable key is what keeps the handle, the GPUScene row and the spawned
 // entity's meshGpuHandleId valid across rebuilds.
-GUID ChunkKeySpace(uint32 entityId)
+GUID ChunkKeySpace(ECS::EntityId entityId)
 {
     return GUID::Derive(GUID::Null(), "engine/mesh/spline-extrude/" + std::to_string(entityId));
 }
 
 // The key space of a recipe's verge meshes, one key per chunk slot, as ChunkKeySpace.
-GUID VergeKeySpace(uint32 entityId)
+GUID VergeKeySpace(ECS::EntityId entityId)
 {
     return GUID::Derive(GUID::Null(), "engine/mesh/spline-extrude-verge/" + std::to_string(entityId));
 }
@@ -215,7 +215,7 @@ void SplineExtrudeController::Update(ECS::World& world,
                                      float32 deltaSeconds,
                                      RecipeBuildStates& states,
                                      const PavingRoadTrims& roadTrims,
-                                     std::span<const uint32> heldRoads)
+                                     std::span<const ECS::EntityId> heldRoads)
 {
     auto* splineService = SplineECS::SplineService::TryGet();
     if (!splineService)

@@ -2646,7 +2646,7 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                       const GameEngine::Components::Light& light)
                   {
                       GameEngine::Engine::Renderer::ExtractedLight out{};
-                      out.SortId = e.Bits(); // stable tie-break for the contribution sort
+                      out.SortId = static_cast<uint32>(e.Bits()); // stable tie-break: the low word of the handle
                       out.type = light.Type;
                       // Resolve photometric controls (color temperature + physical-intensity unit)
                       // into the plain GPU color/intensity — the same resolve ocean/terrain use, so

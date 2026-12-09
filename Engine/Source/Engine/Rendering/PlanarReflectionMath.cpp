@@ -53,7 +53,7 @@ PlanarReflectionBlurKernel MakePlanarReflectionBlurKernel(float sigma)
     return result;
 }
 
-bool ResolvePlanarReflectionPlane(const float* worldMatrix, uint32_t entityId,
+bool ResolvePlanarReflectionPlane(const float* worldMatrix, ECS::EntityId entityId,
                                  const Components::PlanarReflection& settings,
                                  PlanarReflectionPlane& result)
 {

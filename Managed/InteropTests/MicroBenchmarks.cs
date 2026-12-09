@@ -217,7 +217,7 @@ namespace GameEngine.ManagedInteropTests
         public void Bench_TransformSystemIteration()
         {
             GameEngine.ECS.WorldHandle world = GameEngine.ECS.Ecs.PrimaryWorld;
-            var entities = new uint[kSystemEntities];
+            var entities = new EntityId[kSystemEntities];
             for (int i = 0; i < kSystemEntities; i++)
                 entities[i] = world.CreateEmptyEntity("Bench.TransformSystem");
             ulong query = GameEngine.ECS.Internal.ChunkQueryNative.CreateCachedQuery(

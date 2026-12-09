@@ -87,7 +87,7 @@ struct PavingPlan
     // Per region, the source that builds it.
     std::vector<uint32> RegionOwners;
     // Per footprint arm, its road's entity id; Footprint.Arms[i] is that arm's stop.
-    std::vector<uint32> ArmRoads;
+    std::vector<ECS::EntityId> ArmRoads;
     // Per footprint arm, the arm the footprint was built from.
     std::vector<SplineGeometry::PavedArm> Arms;
     // Per footprint outline, its ring: PavedRegion::Outlines holds these indices.

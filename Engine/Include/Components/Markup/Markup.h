@@ -111,7 +111,8 @@ struct MarkupRegion
     MarkupRegionMember Members[kMaxRegionMembers] = {};  // @ge-hidden
 };
 
-static_assert(sizeof(MarkupRegionMember) == 2 * sizeof(ECS::EntityHandle), "MarkupRegionMember is a handle and a mode, padded");
+static_assert(sizeof(MarkupRegionMember) == sizeof(ECS::EntityHandle) + sizeof(uint32),
+              "MarkupRegionMember is a handle and a mode, padded to 4 bytes");
 static_assert(std::is_trivially_copyable_v<MarkupRegion>, "MarkupRegion must be trivially copyable for ECS storage");
 static_assert(std::is_standard_layout_v<MarkupRegion>, "MarkupRegion must be standard layout for ECS storage");
 

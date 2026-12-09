@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Components/Terrain/Terrain.h"
+#include "ECS/EntityHandle.h"
 #include "TerrainECS/CoarseTileStandIn.h"
 #include "TerrainECS/DirtyRegionLog.h"
 #include "TerrainECS/GeneratedNoiseRelief.h"
@@ -728,53 +729,53 @@ public:
     /// whose terrain entity id is `planet`, a six-face layer of the pyramid `levels`; an empty layer made
     /// for another pyramid is replaced. Writes nothing while PlanetSculptRefusal is not empty. The pages
     /// the write reaches are rewritten. Main thread, as the page requests read it.
-    void WritePlanetPageLayer(uint32 planet, std::span<const PageStreaming::PageStoreLevel> levels, uint8 face,
+    void WritePlanetPageLayer(ECS::EntityId planet, std::span<const PageStreaming::PageStoreLevel> levels, uint8 face,
                               const PageStreaming::PageSampleRect& rect, std::span<const float32> deltas);
     /// Removes the sculpt layer of planet `planet`: the pages it reached are rewritten without it.
-    void ClearPlanetPageLayer(uint32 planet);
+    void ClearPlanetPageLayer(ECS::EntityId planet);
     /// Gives `write` the modifier layer of planet `planet` (`faceSamples` level-0 samples a side), and
     /// `write` appends the face rects it changes. `fresh`, or a layer of another pyramid, starts from an
     /// empty layer. The pages the rects reach are rewritten. Main thread.
     void WritePlanetModifierLayer(
-        uint32 planet, uint32 faceSamples, bool fresh,
+        ECS::EntityId planet, uint32 faceSamples, bool fresh,
         FunctionRef<void(PageStreaming::HeightPageLayer&, std::vector<PageStreaming::PageFaceRect>&)> write);
     /// The layer of planet `planet`, or null when it has none.
-    const PlanetPageOverlay* FindPlanetPageOverlay(uint32 planet) const;
+    const PlanetPageOverlay* FindPlanetPageOverlay(ECS::EntityId planet) const;
     /// A count that moves whenever any planet's layer changes. Main thread.
     uint64 PlanetLayerVersion() const { return m_PlanetPageOverlayVersion; }
     /// Adds `dab` to the layer of planet `planet`, whose height pages have `faceSamples` level-0 samples
     /// a side (PlanetFaceSamples); an empty layer made for another pyramid is replaced. Adds nothing
     /// while PlanetSculptRefusal is not empty. The pages the dab reaches are rewritten. Main thread.
-    void ApplyPlanetSculptDab(uint32 planet, uint32 faceSamples, const PlanetSculptDab& dab);
+    void ApplyPlanetSculptDab(ECS::EntityId planet, uint32 faceSamples, const PlanetSculptDab& dab);
     /// Starts to keep the layer pages a sculpt stroke on planet `planet` changes, for its undo; makes
     /// the layer for `faceSamples` (as ApplyPlanetSculptDab) when the planet has none. Does nothing
     /// while PlanetSculptRefusal is not empty.
-    void BeginPlanetSculptStroke(uint32 planet, uint32 faceSamples);
+    void BeginPlanetSculptStroke(ECS::EntityId planet, uint32 faceSamples);
     /// Why the brush may not change the sculpt of planet `planet`, whose height pages have `faceSamples`
     /// level-0 samples a side at a level-0 texel of `level0Texel` meters: its height layer asset did not
     /// load, or the layer it holds has pages made for another pyramid. The text states the fix, with the
     /// Planet Radius range the sculpt fits. Empty when the brush may change it.
-    std::string PlanetSculptRefusal(uint32 planet, uint32 faceSamples, float32 level0Texel) const;
+    std::string PlanetSculptRefusal(ECS::EntityId planet, uint32 faceSamples, float32 level0Texel) const;
     /// The layer pages the stroke changed, as they were before it; ends the stroke. Empty when it
     /// changed nothing.
-    std::vector<PageStreaming::HeightPageLayerPage> TakePlanetSculptStroke(uint32 planet);
+    std::vector<PageStreaming::HeightPageLayerPage> TakePlanetSculptStroke(ECS::EntityId planet);
     /// The layer pages of planet `planet` that `keys` name, as they are now.
     std::vector<PageStreaming::HeightPageLayerPage> CopyPlanetSculptPages(
-        uint32 planet, std::span<const PageStreaming::HeightPageLayerPage> keys) const;
+        ECS::EntityId planet, std::span<const PageStreaming::HeightPageLayerPage> keys) const;
     /// Puts `pages` back into the layer of planet `planet` byte for byte; the pages they reach are
     /// rewritten.
-    void RestorePlanetSculptPages(uint32 planet, std::span<const PageStreaming::HeightPageLayerPage> pages);
+    void RestorePlanetSculptPages(ECS::EntityId planet, std::span<const PageStreaming::HeightPageLayerPage> pages);
     /// True when the sculpt of planet `planet` changed after its height layer asset was loaded or saved.
-    bool PlanetHeightLayerNeedsSave(uint32 planet) const;
+    bool PlanetHeightLayerNeedsSave(ECS::EntityId planet) const;
     /// True when PlanetHeightLayerNeedsSave holds for any planet.
     bool AnyPlanetHeightLayerNeedsSave() const;
     /// Records that the height layer asset `asset` (null: no asset, the sculpt is empty) holds the
     /// sculpt of planet `planet` as of SculptVersion `sculptVersion`.
-    void MarkPlanetHeightLayerSaved(uint32 planet, const GUID& asset, uint64 sculptVersion);
+    void MarkPlanetHeightLayerSaved(ECS::EntityId planet, const GUID& asset, uint64 sculptVersion);
     /// Loads the height layer asset `asset` as the sculpt of planet `planet` (`faceSamples` level-0 samples
     /// a side), unless it came from `asset`. A refused file, or one without six faces, is not read again; a
     /// layer of another pyramid is held. Both warn and set PlanetSculptRefusal. Main thread.
-    void EnsurePlanetHeightLayerLoaded(uint32 planet, uint32 faceSamples, const GUID& asset);
+    void EnsurePlanetHeightLayerLoaded(ECS::EntityId planet, uint32 faceSamples, const GUID& asset);
 
     // ---- Planet edits: the CBT's dirty regions ----
     static constexpr uint32 kPlanetSculptFaceCount = 6u; // the six cube faces
@@ -1136,15 +1137,15 @@ private:
 
     // The layer of planet `planet` for the pyramid `levels`; a layer made for another pyramid is
     // replaced. `derived` is false when the layer is new.
-    PlanetPageOverlay& PlanetLayerFor(uint32 planet, std::span<const PageStreaming::PageStoreLevel> levels,
+    PlanetPageOverlay& PlanetLayerFor(ECS::EntityId planet, std::span<const PageStreaming::PageStoreLevel> levels,
                                       bool& derived);
     // A new version of `overlay` that changed `rects`, as the pages of planet `planet` read it.
-    void RecordPlanetLayerChange(uint32 planet, PlanetPageOverlay& overlay, bool derived,
+    void RecordPlanetLayerChange(ECS::EntityId planet, PlanetPageOverlay& overlay, bool derived,
                                  std::span<const PageStreaming::PageFaceRect> rects);
     // RecordPlanetLayerChange for a change of the sculpt layer: the sculpt then needs a save.
-    void RecordPlanetSculptChange(uint32 planet, PlanetPageOverlay& overlay, bool derived,
+    void RecordPlanetSculptChange(ECS::EntityId planet, PlanetPageOverlay& overlay, bool derived,
                                   std::span<const PageStreaming::PageFaceRect> rects);
-    FlatMap<uint32, PlanetPageOverlay> m_PlanetPageOverlays; // by terrain entity id
+    FlatMap<ECS::EntityId, PlanetPageOverlay> m_PlanetPageOverlays; // by terrain entity id
     std::vector<PageStreaming::PageFaceRect> m_PlanetLayerRects; // reused by the planet layer writes
     uint64 m_PlanetPageOverlayVersion = 0;                   // the last version given, from 1
 
