@@ -56,6 +56,7 @@ bool WebLibraryApplication::Start(std::string& outError)
         outError = "the engine failed to initialize; the browser console has the engine's log.";
         return false;
     }
+    m_CookedPrograms.Install();
     if (!m_Host->InitWindow())
     {
         outError = "the window could not be created on the canvas.";
@@ -116,6 +117,7 @@ Engine::Renderer::RenderServices* WebLibraryApplication::GetRenderServices() con
 void WebLibraryApplication::Update(float64 deltaTime)
 {
     m_LastRenderDeltaTime = static_cast<float>(deltaTime);
+    m_CookedPrograms.Advance();
 }
 
 void WebLibraryApplication::Render()

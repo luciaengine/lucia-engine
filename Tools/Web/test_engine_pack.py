@@ -36,6 +36,7 @@ import json
 import re
 import struct
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -113,6 +114,23 @@ def PrivateTextureTransformCopies(entries: list[gepak.PackEntry]) -> list[str]:
     return problems
 
 
+def ProgramFolderEntries(programs: Path) -> list[gepak.PackEntry]:
+    """The programs in the folder beside a pack, each at the cache path it lands at in the module."""
+    if not programs.is_dir():
+        return []
+    return [gepak.PackEntry(f"{engine_pack.kProgramIndexPath.rsplit('/', 1)[0]}/{file.stem}/program.shaderpkg",
+                            file.read_bytes())
+            for file in sorted(programs.glob("*.shaderpkg"))]
+
+
+def UnservedPrograms(packages: list[str], programs: list[gepak.PackEntry]) -> list[str]:
+    """The programs the index names that the programs folder does not hold, one message each."""
+    served = {entry.Path for entry in programs}
+    prefix = engine_pack.kProgramIndexPath.rsplit("/", 1)[0]
+    return [f"the program index names {package}, and {engine_pack.kProgramFolder}/ beside the pack has no "
+            f"{package.split('/')[0]}.shaderpkg" for package in packages if f"{prefix}/{package}" not in served]
+
+
 def MissingRenderScaleCrossing(entries: list[gepak.PackEntry]) -> list[str]:
     """The pipeline lacks the pass a camera's render scale crosses back to the display through."""
     pipeline = next((entry for entry in entries if entry.Path == engine_pack.kPipeline.as_posix()), None)
@@ -125,26 +143,13 @@ def MissingRenderScaleCrossing(entries: list[gepak.PackEntry]) -> list[str]:
     return []
 
 
-kProgramIndexPath = ".workspace/.Cache/Shaders/program-index.bin"
-# kShaderProgramIndexVersion (ShaderProgramIndex.h): the layout ProgramIndexSources reads.
-kProgramIndexVersion = 4
+kProgramIndexPath = engine_pack.kProgramIndexPath
+kProgramIndexVersion = engine_pack.kProgramIndexVersion
 
 
 def ProgramIndexSources(index: bytes) -> list[str]:
-    """The source identities a program index records (layout: ShaderProgramIndex.cpp)."""
-    magic, version, inputsLength = struct.unpack_from("<8sII", index, 0)
-    if magic != b"GEPRGIDX" or version != kProgramIndexVersion:
-        raise ValueError(f"not a version {kProgramIndexVersion} program index (magic {magic!r}, version "
-                         f"{version}): read the layout ShaderProgramIndex.cpp writes")
-    offset = 16 + inputsLength
-    (count,) = struct.unpack_from("<Q", index, offset)
-    offset += 8
-    identities = []
-    for _ in range(count):
-        (length,) = struct.unpack_from("<I", index, offset)
-        identities.append(index[offset + 4:offset + 4 + length].decode("utf-8"))
-        offset += 4 + length + 8  # the identity, then its u64 content hash
-    return identities
+    """The source identities a program index records."""
+    return engine_pack.ReadProgramIndex(index)[0]
 
 
 def PortSources(identities: list[str], roots: dict[str, Path]) -> tuple[dict[str, list[str]], list[str]]:
@@ -192,13 +197,15 @@ def SourceRoot(value: str) -> tuple[str, Path]:
     return label, Path(directory).resolve()
 
 
-def ProgramIndexFixture(identities: list[str], version: int = kProgramIndexVersion) -> bytes:
-    """A program index that records `identities` and no entry."""
+def ProgramIndexFixture(identities: list[str], version: int = kProgramIndexVersion,
+                        packages: tuple[str, ...] = ()) -> bytes:
+    """A program index that records `identities` and an entry for each of `packages`."""
     def String(text: str) -> bytes:
         return struct.pack("<I", len(text)) + text.encode("utf-8")
     sources = b"".join(String(identity) + struct.pack("<Q", 0) for identity in identities)
+    entries = b"".join(struct.pack("<Q", key) + String(package) for key, package in enumerate(packages))
     return (b"GEPRGIDX" + struct.pack("<I", version) + String("inputs") + struct.pack("<Q", len(identities))
-            + sources + struct.pack("<Q", 0))
+            + sources + struct.pack("<Q", len(packages)) + entries)
 
 
 class ProgramIndexTests(unittest.TestCase):
@@ -252,6 +259,42 @@ class ProgramIndexTests(unittest.TestCase):
             ProgramIndexSources(ProgramIndexFixture([self.kOcean], version=kProgramIndexVersion - 1))
 
 
+class ProgramFolderTests(unittest.TestCase):
+    kIndexed = ("aa11/program.shaderpkg", "bb22/program.shaderpkg")
+
+    def Stage(self, root: Path) -> Path:
+        cache = root / engine_pack.kVariantCache
+        for package in (*self.kIndexed, "cc33/program.shaderpkg"):
+            (cache / package).parent.mkdir(parents=True)
+            (cache / package).write_bytes(package.encode())
+        (root / engine_pack.kProgramIndexPath).write_bytes(
+            ProgramIndexFixture([self.__class__.__name__], packages=self.kIndexed))
+        return cache
+
+    def test_the_indexed_programs_move_beside_the_pack_and_the_rest_stay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = self.Stage(root / "staging")
+            programs = engine_pack.ProgramFolderFor(root / "out" / "opengine-core.gepak")
+            self.assertEqual(engine_pack.MoveIndexedPrograms(root / "staging", programs), 2)
+            self.assertEqual(sorted(file.name for file in programs.iterdir()), ["aa11.shaderpkg", "bb22.shaderpkg"])
+            self.assertEqual((programs / "aa11.shaderpkg").read_bytes(), b"aa11/program.shaderpkg")
+            self.assertFalse((cache / "aa11").exists())
+            self.assertTrue((cache / "cc33" / "program.shaderpkg").is_file())
+            self.assertTrue((root / "staging" / engine_pack.kProgramIndexPath).is_file())
+            moved = ProgramFolderEntries(programs)
+            self.assertEqual(UnservedPrograms(list(self.kIndexed), moved), [])
+            self.assertEqual(len(UnservedPrograms(list(self.kIndexed), moved[:1])), 1)
+
+    def test_an_indexed_program_the_cook_did_not_write_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = self.Stage(root / "staging")
+            (cache / "bb22" / "program.shaderpkg").unlink()
+            with self.assertRaisesRegex(engine_pack.EnginePackError, "bb22/program.shaderpkg"):
+                engine_pack.MoveIndexedPrograms(root / "staging", root / "programs")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     inputs = parser.add_mutually_exclusive_group()
@@ -284,18 +327,24 @@ def main() -> int:
         print(f"FAIL: engine_pack.py's docstring layout did not parse ({len(layout)} patterns)")
         return 1
     entries = gepak.Unpack(args.pack.read_bytes())
+    programs = ProgramFolderEntries(engine_pack.ProgramFolderFor(args.pack))
     paths = sorted(entry.Path for entry in entries)
-    problems = (CheckPack(paths, layout) + MissingPackages(paths) + PrivateTextureTransformCopies(entries)
+    problems = (CheckPack(paths, layout) + MissingPackages(paths) + PrivateTextureTransformCopies(entries + programs)
                 + MissingRenderScaleCrossing(entries))
     index = next((entry.Data for entry in entries if entry.Path == kProgramIndexPath), None)
     if index is None:
         problems.append(f"the pack has no {kProgramIndexPath}")
     else:
-        named, indexProblems = PortSources(ProgramIndexSources(index), roots)
-        problems += indexProblems + UnlistedPortNotices(named) + MarksDisagreeingWithIndex(named)
+        identities, packages = engine_pack.ReadProgramIndex(index)
+        named, indexProblems = PortSources(identities, roots)
+        problems += (indexProblems + UnlistedPortNotices(named) + MarksDisagreeingWithIndex(named)
+                     + UnservedPrograms(packages, programs))
+        problems += [f"{path} is a program the index names: it belongs in {engine_pack.kProgramFolder}/"
+                     for path in paths if path in {f"{kProgramIndexPath.rsplit('/', 1)[0]}/{package}" for package in packages}]
     for problem in problems:
         print(f"FAIL: {problem}")
-    print(f"test_engine_pack: {len(paths)} files against {len(layout)} patterns, {len(problems)} problems")
+    print(f"test_engine_pack: {len(paths)} files against {len(layout)} patterns, {len(programs)} programs beside "
+          f"it, {len(problems)} problems")
     return 1 if problems else 0
 
 

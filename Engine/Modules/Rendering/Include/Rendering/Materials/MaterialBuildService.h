@@ -24,6 +24,9 @@ struct MaterialBuildResult
 {
     bool success = false;
     std::vector<std::string> errors;
+    // The build failed only because its cooked program is still being fetched
+    // (ShaderProgramCompileResult::pending): not an error, ask again later.
+    bool pending = false;
 
     // Cached output location (typically under <workspace>/.Cache/Shaders/...).
     std::string generatedShaderPkgPath;

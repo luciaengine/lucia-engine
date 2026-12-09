@@ -17,6 +17,7 @@
 #include "StagedTestPaths.h"
 #include "TestTempDir.h"
 #include "Rendering/Core/HotReloadIntegration.h"
+#include "Rendering/Materials/Shader/ShaderCompileService.h"
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -1115,4 +1116,80 @@ TEST_F(ShaderCompilationCacheEpochTest, AnotherTargetCompilesWhileTheFirstTarget
     EXPECT_EQ(desktopWords[1], 0x00010500u);
     EXPECT_EQ(compatibleWords[1], 0x00010600u);
     EXPECT_EQ(m_cache.GetEntryCount(), 2u);
+}
+
+namespace
+{
+int g_CookedProgramRequests = 0;
+std::filesystem::path g_CookedProgramDestination;
+
+CookedProgramFetch RecordCookedProgramRequest(std::string_view, const std::filesystem::path& destination)
+{
+    ++g_CookedProgramRequests;
+    g_CookedProgramDestination = destination;
+    return CookedProgramFetch::Pending;
+}
+
+std::filesystem::path FindProgramPackage(const std::filesystem::path& root)
+{
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root))
+        if (entry.path().filename() == "program.shaderpkg")
+            return entry.path();
+    return {};
+}
+} // namespace
+
+TEST_F(ShaderCompilationCacheEpochTest, AProgramBeingFetchedIsNotCachedAndIsAskedForAgainOnceAFetchSettles)
+{
+    WriteSurface("vec3(0.2, 0.4, 0.6)");
+    const ShaderCacheKey key = MakeKey();
+    const MaterialCompileSpec spec = MakeSpec();
+
+    // The offline cook: the same variant compiled into a root of its own.
+    Rendering::MaterialBuildContext cookContext = m_ctx;
+    cookContext.CacheRoot = m_projectRoot / "Cooked";
+    ShaderCompilationCache cook;
+    const auto cooked = cook.GetOrCompile(key, spec, cookContext, "FetchProbe", {}, ShaderSourceKind::SpirV);
+    ASSERT_NE(cooked, nullptr);
+    const std::filesystem::path cookedPackage = FindProgramPackage(cookContext.CacheRoot);
+    ASSERT_FALSE(cookedPackage.empty());
+
+    struct CompilerOffWithFetcher
+    {
+        CompilerOffWithFetcher()
+        {
+            g_CookedProgramRequests = 0;
+            ShaderCompileService::SetCompilerAvailable(false);
+            ShaderCompileService::SetCookedProgramFetcher(&RecordCookedProgramRequest);
+        }
+        ~CompilerOffWithFetcher()
+        {
+            ShaderCompileService::SetCookedProgramFetcher(nullptr);
+            ShaderCompileService::SetCompilerAvailable(true);
+        }
+    } fetcher;
+
+    EXPECT_EQ(m_cache.GetOrCompile(key, spec, m_ctx, "FetchProbe", {}, ShaderSourceKind::SpirV), nullptr);
+    EXPECT_EQ(g_CookedProgramRequests, 1);
+    EXPECT_EQ(m_cache.GetEntryCount(), 0u) << "a program still being fetched is not a cached failure";
+    EXPECT_TRUE(m_cache.IsAwaitingCookedProgram(key, ShaderSourceKind::SpirV));
+
+    // Until a fetch settles there is nothing new to probe: the request composes nothing.
+    int compiles = 0;
+    m_cache.SetCompileEnteredHookForTesting([&compiles] { ++compiles; });
+    EXPECT_EQ(m_cache.GetOrCompile(key, spec, m_ctx, "FetchProbe", {}, ShaderSourceKind::SpirV), nullptr);
+    EXPECT_EQ(compiles, 0);
+    EXPECT_EQ(g_CookedProgramRequests, 1);
+
+    // The program lands and the fetch settles: the next request is served from it.
+    std::filesystem::create_directories(g_CookedProgramDestination.parent_path());
+    std::filesystem::copy_file(cookedPackage, g_CookedProgramDestination);
+    ShaderCompileService::OnCookedProgramFetchSettled();
+    const auto served = m_cache.GetOrCompile(key, spec, m_ctx, "FetchProbe", {}, ShaderSourceKind::SpirV);
+    Disarm();
+    ASSERT_NE(served, nullptr);
+    EXPECT_EQ(compiles, 1);
+    EXPECT_EQ(served->fragmentBytes, cooked->fragmentBytes);
+    EXPECT_EQ(m_cache.GetEntryCount(), 1u);
+    EXPECT_FALSE(m_cache.IsAwaitingCookedProgram(key, ShaderSourceKind::SpirV));
 }

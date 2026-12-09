@@ -66,6 +66,7 @@ def main() -> None:
     shutil.copytree(artifact / "facade", core)
     for name in ("opengine-core.mt.js", "opengine-core.mt.wasm", "opengine-core-binding.js", "opengine-core.gepak"):
         shutil.copy2(artifact / name, core / name)
+    shutil.copytree(artifact / "opengine-core-programs", core / "opengine-core-programs")
 
 
     class Handler(gate.WasmHandler):
