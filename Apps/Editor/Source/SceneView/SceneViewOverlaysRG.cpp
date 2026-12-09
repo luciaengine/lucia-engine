@@ -563,8 +563,7 @@ void SceneViewController::DeclareOverlaysRG(RenderGraph::RGFrame& frame, RenderG
         right = right.NormalizeOrZero();
         const Vector3 cameraUp = Vector3::Cross(forward, right).NormalizeOrZero();
 
-        const Mathematics::WorldPosition eye{m_CamPos[0], m_CamPos[1], m_CamPos[2]};
-        Editor::SceneTools::GizmoRenderContext gizmoCtx(m_ViewId, m_CameraId, cam, &eye, &cameraUp, &GetWorld());
+        Editor::SceneTools::GizmoRenderContext gizmoCtx(m_ViewId, m_CameraId, cam, &m_CamPos, &cameraUp, &GetWorld());
         gizmoCtx.SetEditor2DMode(m_Is2DMode);
         if (m_Is2DMode || m_Orthographic)
         {
@@ -717,8 +716,7 @@ void SceneViewController::DeclareOverlaysRG(RenderGraph::RGFrame& frame, RenderG
                 Mathematics::Vector4 Cells;
             } grid;
             grid.Show = m_ShowGrid;
-            grid.CamPos = Vector3(static_cast<float>(m_CamPos[0]), static_cast<float>(m_CamPos[1]),
-                                  static_cast<float>(m_CamPos[2]));
+            grid.CamPos = m_CamPos - Mathematics::WorldPosition{};
             grid.Is2D = m_Is2DMode;
             grid.CamDistance = m_CamDistance;
             if (m_Grid2DCells.Valid)

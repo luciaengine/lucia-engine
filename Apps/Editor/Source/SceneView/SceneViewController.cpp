@@ -22,6 +22,7 @@
 #include "Mathematics/MatrixOps.h"
 #include "Mathematics/VectorOps.h"
 #include "Rendering/Camera/CameraTypes.h"
+#include "SceneView/SceneViewCameraPoseForms.h"
 #include "SceneView/SceneViewCameraRig.h"
 #include "SceneView/PixelPerfect2D/PixelPerfect2DGrid.h"
 #include "TileMapECS/TileMapPixelGrid.h"
@@ -643,7 +644,6 @@ uint32_t SceneViewEffectiveViewportHeight(ECS::World* world, uint32_t viewportWi
     return viewportHeight;
 }
 
-using GameEngine::Mathematics::Cross3;
 using GameEngine::Mathematics::Normalize3;
 
 SceneViewController::SceneViewController(Engine::Renderer::RenderServices* renderServices, ECS::World& world)
@@ -816,23 +816,17 @@ void SceneViewController::SetFixedViewOrientation(FixedViewOrientation orientati
     switch (orientation)
     {
     case FixedViewOrientation::Top:
-        m_CamPos[0] = 0.0f;
-        m_CamPos[1] = 10.0f;
-        m_CamPos[2] = 0.0f;
+        m_CamPos = Mathematics::WorldPosition{0.0, 10.0, 0.0};
         m_CamYawDeg = 90.0f;
         m_CamPitchDeg = -89.0f;
         break;
     case FixedViewOrientation::Front:
-        m_CamPos[0] = 0.0f;
-        m_CamPos[1] = 0.0f;
-        m_CamPos[2] = -10.0f;
+        m_CamPos = Mathematics::WorldPosition{0.0, 0.0, -10.0};
         m_CamYawDeg = 90.0f;
         m_CamPitchDeg = 0.0f;
         break;
     case FixedViewOrientation::Side:
-        m_CamPos[0] = -10.0f;
-        m_CamPos[1] = 0.0f;
-        m_CamPos[2] = 0.0f;
+        m_CamPos = Mathematics::WorldPosition{-10.0, 0.0, 0.0};
         m_CamYawDeg = 0.0f;
         m_CamPitchDeg = 0.0f;
         break;
@@ -2284,26 +2278,11 @@ void SceneViewController::TweenUpdate(float deltaSeconds, bool cameraMoved)
         float rawT = Math::Clamp01(m_CameraTween.Elapsed / m_CameraTween.Duration);
         float t = 1.0f - powf(1.0f - rawT, 3.0f); // ease-out -> Starting fast, slowing down near the end
 
-        // Lerp position using t
-        m_CamPos[0] = std::lerp(m_CameraTween.From.Pos[0], m_CameraTween.To.Pos[0], t);
-        m_CamPos[1] = std::lerp(m_CameraTween.From.Pos[1], m_CameraTween.To.Pos[1], t);
-        m_CamPos[2] = std::lerp(m_CameraTween.From.Pos[2], m_CameraTween.To.Pos[2], t);
-
-        // Lerp orbit Distance
-        m_CamDistance = std::lerp(m_CameraTween.From.Distance, m_CameraTween.To.Distance, t);
-
-        // Lerp camera angle along the shortest arc. fmodf preserves the sign
-        // of the dividend, so normalize into [-180, 180] explicitly.
-        auto lerpAngle = [](const float StartingAngle, const float TargetAngle, const float Tt) -> float
-        {
-            float delta = fmodf(TargetAngle - StartingAngle, 360.0f);
-            if (delta < -180.0f) delta += 360.0f;
-            else if (delta > 180.0f) delta -= 360.0f;
-            return StartingAngle + delta * Tt;
-        };
-
-        m_CamYawDeg = lerpAngle(m_CameraTween.From.YawDeg, m_CameraTween.To.YawDeg, t);
-        m_CamPitchDeg = lerpAngle(m_CameraTween.From.PitchDeg, m_CameraTween.To.PitchDeg, t);
+        const SceneViewCameraPose step = Editor::InterpolateCameraPose(m_CameraTween.From, m_CameraTween.To, t);
+        m_CamPos = step.Position;
+        m_CamDistance = step.Distance;
+        m_CamYawDeg = step.YawDeg;
+        m_CamPitchDeg = step.PitchDeg;
 
         // checking if done using rawT to avoid early finish because of easing curve
         if (rawT >= 1.0f)
@@ -2329,8 +2308,7 @@ BuildCameraDataFromPose(
     // View camera, so bookmark previews at planetary coordinates don't inherit
     // the MakeLookAtLH(eye, eye + forward) direction quantization.
     const Matrix4x4 view = Editor::CameraRig::BuildViewMatrixLH(
-        Editor::CameraRig::Vec3d{pose.Pos[0], pose.Pos[1], pose.Pos[2]},
-        pose.YawDeg, pose.PitchDeg);
+        pose.Position, pose.YawDeg, pose.PitchDeg);
 
     // Projection (match SceneView!)
     const float aspect =
@@ -2352,7 +2330,7 @@ BuildCameraDataFromPose(
     cam.view = view;
     cam.proj = proj;
     cam.viewProj = viewProj;
-    GameEngine::Engine::Renderer::SetCameraEye(cam, WorldPosition{pose.Pos[0], pose.Pos[1], pose.Pos[2]});
+    GameEngine::Engine::Renderer::SetCameraEye(cam, pose.Position);
 
     return cam;
 }
@@ -2592,10 +2570,7 @@ bool CameraPoseApproxEqual(const SceneViewCameraPose& a, const SceneViewCameraPo
     constexpr float kPosEpsSq = 1e-4f;   // ~1cm combined
     constexpr float kAngleEps = 0.25f;   // degrees
     constexpr float kDistEps = 1e-3f;
-    const float dx = a.Pos[0] - b.Pos[0];
-    const float dy = a.Pos[1] - b.Pos[1];
-    const float dz = a.Pos[2] - b.Pos[2];
-    if (dx * dx + dy * dy + dz * dz > kPosEpsSq) return false;
+    if ((a.Position - b.Position).LengthSquared() > kPosEpsSq) return false;
     if (std::fabs(a.YawDeg - b.YawDeg) > kAngleEps) return false;
     if (std::fabs(a.PitchDeg - b.PitchDeg) > kAngleEps) return false;
     if (std::fabs(a.Distance - b.Distance) > kDistEps) return false;
@@ -2807,9 +2782,9 @@ float SceneViewController::ResolvePixelPerfectPixelsPerUnit()
     return scenePixelsPerUnit > 0.0f ? scenePixelsPerUnit : Editor::kPixelPerfectDefaultPixelsPerUnit;
 }
 
-Editor::CameraRig::Vec3d SceneViewController::PublishedCameraPosition(float aspect) const
+Mathematics::WorldPosition SceneViewController::PublishedCameraPosition(float aspect) const
 {
-    Editor::CameraRig::Vec3d position{m_CamPos[0], m_CamPos[1], m_CamPos[2]};
+    Mathematics::WorldPosition position = m_CamPos;
     if (!m_Is2DMode || !Editor::SceneViewSettings::Get().GetPixelPerfect2D())
         return position;
     const float halfHeight = m_CamDistance * 0.5f;
@@ -2865,9 +2840,7 @@ bool SceneViewController::ZoomPixelPerfectAtCursor(int scaleDelta, float /*local
     ApplyPixelPerfectIfActive();
 
     // Keep the orbit pivot in front of the camera along the look axis.
-    m_OrbitPivot[0] = m_CamPos[0];
-    m_OrbitPivot[1] = m_CamPos[1];
-    m_OrbitPivot[2] = m_CamPos[2] + m_CamDistance;
+    m_OrbitPivot = m_CamPos + Mathematics::Vector3F64(0.0, 0.0, m_CamDistance);
 
     return true;
 }
@@ -3123,9 +3096,8 @@ void SceneViewController::UpdateCamera(float deltaSeconds, bool moveForward, boo
 
     // Integrate in double: at planetary coordinates an fp32 += would round
     // sub-ULP steps (e.g. 4 mm at |pos| 5e4) to zero and freeze slow movement.
-    m_CamPos[0] += static_cast<double>(m_CamVelocity[0]) * deltaSeconds;
-    m_CamPos[1] += static_cast<double>(m_CamVelocity[1]) * deltaSeconds;
-    m_CamPos[2] += static_cast<double>(m_CamVelocity[2]) * deltaSeconds;
+    m_CamPos = m_CamPos + Mathematics::Vector3F64(m_CamVelocity[0], m_CamVelocity[1], m_CamVelocity[2]) *
+                              static_cast<double>(deltaSeconds);
 
     // Update shared camera data early (in Update) so that ECS systems like
     // RenderGraphBuildSystem (which runs culling) see the current frame's camera
@@ -3150,7 +3122,7 @@ void SceneViewController::UpdateCamera(float deltaSeconds, bool moveForward, boo
         // (eye+look)-eye in fp32, which quantizes the rotation basis to
         // ULP(|eye|)-sized angular steps at planetary coordinates (~0.22 deg at
         // |eye| 5e4) — the scene-view rotation jitter at planet scale.
-        const Editor::CameraRig::Vec3d eye = PublishedCameraPosition(aspect);
+        const Mathematics::WorldPosition eye = PublishedCameraPosition(aspect);
         const Matrix4x4 viewM = Editor::CameraRig::BuildViewMatrixLH(eye, m_CamYawDeg, m_CamPitchDeg);
 
         float nearClip = 0.1f;
@@ -3179,7 +3151,7 @@ void SceneViewController::UpdateCamera(float deltaSeconds, bool moveForward, boo
         cam.proj = projM;
         cam.viewProj = viewProjM;
         cam.cameraPos.w = m_Is2DMode ? 1.0f : 0.0f;
-        GameEngine::Engine::Renderer::SetCameraEye(cam, GameEngine::Mathematics::WorldPosition{eye.X, eye.Y, eye.Z});
+        GameEngine::Engine::Renderer::SetCameraEye(cam, eye);
         if (m_RenderServices)
         {
             m_RenderServices->Views().SetCameraData(m_CameraId, cam, {nearClip, farClip});
@@ -3220,30 +3192,18 @@ void SceneViewController::UpdateOrbit(bool orbiting)
     // fp32 would land the position on the ULP grid of |pos| every frame
     // (~4 mm at 5e4, ~0.5 m at Earth radius) — visible parallax snapping when
     // orbiting close to a surface at planetary coordinates.
-    using Editor::CameraRig::Vec3d;
-    const Vec3d camPos{m_CamPos[0], m_CamPos[1], m_CamPos[2]};
-
     if (!m_IsOrbiting)
     {
         // First orbit frame: choose a pivot some distance along the forward
         // direction (the same direction we use for "W" movement).
-        const Vec3d pivot = Editor::CameraRig::OrbitPivotFromCamera(
-            camPos, m_CamYawDeg, m_CamPitchDeg, m_CamDistance);
-        m_OrbitPivot[0] = pivot.X;
-        m_OrbitPivot[1] = pivot.Y;
-        m_OrbitPivot[2] = pivot.Z;
+        m_OrbitPivot = Editor::CameraRig::OrbitPivotFromCamera(m_CamPos, m_CamYawDeg, m_CamPitchDeg, m_CamDistance);
         m_IsOrbiting = true;
         // Do not move the camera on the first frame to avoid a visible jump.
         return;
     }
 
     // Subsequent frames: keep the camera on a sphere around the pivot at m_CamDistance.
-    const Vec3d pivot{m_OrbitPivot[0], m_OrbitPivot[1], m_OrbitPivot[2]};
-    const Vec3d newCam = Editor::CameraRig::OrbitCameraPosition(
-        pivot, m_CamYawDeg, m_CamPitchDeg, m_CamDistance);
-    m_CamPos[0] = newCam.X;
-    m_CamPos[1] = newCam.Y;
-    m_CamPos[2] = newCam.Z;
+    m_CamPos = Editor::CameraRig::OrbitCameraPosition(m_OrbitPivot, m_CamYawDeg, m_CamPitchDeg, m_CamDistance);
 }
 
 void SceneViewController::UpdatePan(float deltaX, float deltaY, float viewportHeightPx)
@@ -3254,9 +3214,8 @@ void SceneViewController::UpdatePan(float deltaX, float deltaY, float viewportHe
     // Runs in double: at planetary coordinates fp32 += rounds sub-ULP steps to
     // zero (pan sticks/steps near a planet surface; dead entirely at Earth
     // radius for steps under ~0.25 m).
-    using Editor::CameraRig::Vec3d;
-    Vec3d right{};
-    Vec3d up{};
+    Mathematics::Vector3F64 right;
+    Mathematics::Vector3F64 up;
     Editor::CameraRig::PanBasis(m_CamYawDeg, m_CamPitchDeg, right, up);
 
     const double panSpeed = Editor::CameraRig::PanWorldUnitsPerPixel(
@@ -3266,17 +3225,9 @@ void SceneViewController::UpdatePan(float deltaX, float deltaY, float viewportHe
     const double moveX = -static_cast<double>(deltaX) * panSpeed;
     const double moveY = static_cast<double>(deltaY) * panSpeed;
 
-    const double dx = right.X * moveX + up.X * moveY;
-    const double dy = right.Y * moveX + up.Y * moveY;
-    const double dz = right.Z * moveX + up.Z * moveY;
-
-    m_CamPos[0] += dx;
-    m_CamPos[1] += dy;
-    m_CamPos[2] += dz;
-
-    m_OrbitPivot[0] += dx;
-    m_OrbitPivot[1] += dy;
-    m_OrbitPivot[2] += dz;
+    const Mathematics::Vector3F64 move = right * moveX + up * moveY;
+    m_CamPos = m_CamPos + move;
+    m_OrbitPivot = m_OrbitPivot + move;
 }
 
 bool SceneViewController::ZoomOrthographicStep(int direction)
@@ -3292,9 +3243,7 @@ bool SceneViewController::ZoomOrthographicStep(int direction)
     m_CamDistance = static_cast<float>(next);
     // Orthographic zoom changes the visible height without moving the camera
     // or its screen-center ray, so depth-band distances and panning stay put.
-    const auto pivot = Editor::CameraRig::OrbitPivotFromCamera(
-        {m_CamPos[0], m_CamPos[1], m_CamPos[2]}, m_CamYawDeg, m_CamPitchDeg, m_CamDistance);
-    m_OrbitPivot[0] = pivot.X; m_OrbitPivot[1] = pivot.Y; m_OrbitPivot[2] = pivot.Z;
+    m_OrbitPivot = Editor::CameraRig::OrbitPivotFromCamera(m_CamPos, m_CamYawDeg, m_CamPitchDeg, m_CamDistance);
     return true;
 }
 
@@ -3335,36 +3284,24 @@ void SceneViewController::UpdateDolly(float deltaY)
 
     // If we have not orbited yet, the pivot is still at default (origin). Establish it from
     // the current camera so the first scroll just zooms in place instead of snapping the view.
-    using Editor::CameraRig::Vec3d;
     if (!m_IsOrbiting)
-    {
-        const Vec3d pivot = Editor::CameraRig::OrbitPivotFromCamera(
-            Vec3d{m_CamPos[0], m_CamPos[1], m_CamPos[2]},
-            m_CamYawDeg, m_CamPitchDeg, m_CamDistance);
-        m_OrbitPivot[0] = pivot.X;
-        m_OrbitPivot[1] = pivot.Y;
-        m_OrbitPivot[2] = pivot.Z;
-    }
+        m_OrbitPivot = Editor::CameraRig::OrbitPivotFromCamera(m_CamPos, m_CamYawDeg, m_CamPitchDeg, m_CamDistance);
 
     const auto pose = Editor::CameraRig::DollyPerspective(
-        Vec3d{m_OrbitPivot[0], m_OrbitPivot[1], m_OrbitPivot[2]}, m_CamYawDeg, m_CamPitchDeg,
+        m_OrbitPivot, m_CamYawDeg, m_CamPitchDeg,
         m_CamDistance, static_cast<double>(deltaY) * kDollySpeed * dollyScale,
         GetSceneViewMinOrbitDistance(&GetWorld()), Editor::SceneViewSettings::Get().GetMaxDistance());
     m_CamDistance = pose.Distance;
-    m_OrbitPivot[0] = pose.Pivot.X;
-    m_OrbitPivot[1] = pose.Pivot.Y;
-    m_OrbitPivot[2] = pose.Pivot.Z;
-    m_CamPos[0] = pose.Position.X;
-    m_CamPos[1] = pose.Position.Y;
-    m_CamPos[2] = pose.Position.Z;
+    m_OrbitPivot = pose.Pivot;
+    m_CamPos = pose.Position;
 }
 
-void SceneViewController::FramePerspectiveBounds(const Mathematics::AABB& bounds)
+void SceneViewController::FramePerspectiveBounds(const Editor::SubtreeWorldBounds& bounds)
 {
     const float aspect = m_LastW > 0 && m_LastH > 0
                              ? static_cast<float>(m_LastW) / static_cast<float>(m_LastH)
                              : 1.0f;
-    const auto pose = Editor::ComputePerspectiveFramingPose(bounds, GetCameraPose(),
+    const auto pose = Editor::ComputePerspectiveFramingPose(bounds.Anchor, bounds.Box, GetCameraPose(),
                                                             GetSceneViewFieldOfViewDeg(), aspect, GetSceneViewMinOrbitDistance(&GetWorld()));
     ResetFlyVelocity();
     StartCameraTween(pose, kCameraMoveSeconds);
@@ -3373,7 +3310,7 @@ void SceneViewController::FramePerspectiveBounds(const Mathematics::AABB& bounds
 void SceneViewController::FrameOrigin()
 {
     // Frame the selected entity if one exists, otherwise frame world origin
-    Mathematics::Vector3 target(0.0f, 0.0f, 0.0f);
+    Mathematics::WorldPosition target{};
     float frameDistance = m_CamDistance;
     bool framedToolSelection = false;
     bool framedMeasureEndpoint = false;
@@ -3384,15 +3321,17 @@ void SceneViewController::FrameOrigin()
         Mathematics::Vector3 toolTarget{};
         if (entry.FrameTarget && entry.FrameTarget(GetWorld(), toolTarget))
         {
-            target = toolTarget;
+            target = Mathematics::WorldPosition::FromVector3(toolTarget);
             frameDistance = 2.0f;
             framedToolSelection = true;
             break;
         }
     }
 
-    if (!framedToolSelection && GetSelectedMeasureEndpointWorldPosition(target))
+    Mathematics::Vector3 measureEndpoint{};
+    if (!framedToolSelection && GetSelectedMeasureEndpointWorldPosition(measureEndpoint))
     {
+        target = Mathematics::WorldPosition::FromVector3(measureEndpoint);
         frameDistance = 2.0f;
         framedMeasureEndpoint = true;
     }
@@ -3400,40 +3339,21 @@ void SceneViewController::FrameOrigin()
     if (m_TransformTool)
     {
         auto targetEntity = m_TransformTool->GetTargetEntity();
-        if (targetEntity.IsValid() && !framedToolSelection && !framedMeasureEndpoint)
+        auto* world = &GetWorld();
+        // Frame the bounds union of the whole subtree, in the sector of its root: multi-submesh model roots
+        // carry no LocalBounds of their own, so framing only the root's bounds would zoom inside the model.
+        Editor::SubtreeWorldBounds subtree;
+        if (targetEntity.IsValid() && !framedToolSelection && !framedMeasureEndpoint &&
+            Editor::ComputeSubtreeWorldBounds(*world, targetEntity, subtree))
         {
-            // Get the entity's world transform position
-            auto* world = &GetWorld();
-            if (world->IsValid(targetEntity))
+            if (subtree.HasBounds && !m_Is2DMode && !m_Orthographic)
             {
-                Mathematics::Matrix4x4 targetWorld = Mathematics::Matrix4x4::Identity();
-                if (GetEntityWorldMatrixForMeasure(world, targetEntity, targetWorld))
-                {
-                    // Extract position from world transform matrix
-                    target = Mathematics::Vector3(targetWorld[3].x, targetWorld[3].y, targetWorld[3].z);
-
-                    // Frame the bounds union of the whole subtree: multi-submesh
-                    // model roots carry no LocalBounds of their own, so framing
-                    // only the root's bounds would zoom inside the model.
-                    Editor::SubtreeWorldBounds subtree;
-                    if (Editor::ComputeSubtreeWorldBounds(*world, targetEntity, subtree) && subtree.HasBounds)
-                    {
-                        if (!m_Is2DMode && !m_Orthographic)
-                        {
-                            FramePerspectiveBounds(subtree.Box);
-                            return;
-                        }
-                        frameDistance = std::max(subtree.Radius() * 1.8f, 0.5f);
-
-                        target = subtree.Center();
-                    }
-                    else
-                    {
-                        // No bounds, zoom in to a reasonable close distance
-                        frameDistance = 3.0f;
-                    }
-                }
+                FramePerspectiveBounds(subtree);
+                return;
             }
+            const Editor::FramingTarget framing = Editor::ComputeFramingTarget(subtree);
+            target = framing.Target;
+            frameDistance = framing.Distance;
         }
     }
 
@@ -3470,62 +3390,15 @@ void SceneViewController::FrameOrigin()
     }
 
     // The camera position and orbit pivot are stored in double precision.
-    m_CamPos[0] = target.x - dir.x * m_CamDistance;
-    m_CamPos[1] = target.y - dir.y * m_CamDistance;
-    m_CamPos[2] = target.z - dir.z * m_CamDistance;
-
-    m_OrbitPivot[0] = target.x;
-    m_OrbitPivot[1] = target.y;
-    m_OrbitPivot[2] = target.z;
+    m_OrbitPivot = target;
+    m_CamPos = m_OrbitPivot + dir * -m_CamDistance;
 }
 
 void SceneViewController::FrameAll()
 {
-    // Frame all objects in the scene by calculating a bounding box that encompasses everything
-    using GameEngine::Components::LocalBounds;
-    using GameEngine::Components::WorldTransform;
-
-    auto* world = &GetWorld();
-
-    // Calculate combined bounds
-    float minBounds[3] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
-    float maxBounds[3] = {std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
-    bool foundAny = false;
-
-    // Iterate through all entities that have LocalBounds and compute world AABBs
-    auto archetypes = world->GetAllArchetypes();
-    for (auto* arch : archetypes)
-    {
-        if (!arch)
-            continue;
-
-        auto entities = arch->CollectEntities();
-        for (const auto& entity : entities)
-        {
-            const LocalBounds* bounds = world->GetComponent<LocalBounds>(entity);
-            if (!bounds || bounds->Box.RadiusSquared() <= 0.0f)
-                continue;
-
-            const auto* worldXf = world->GetComponent<WorldTransform>(entity);
-            if (!worldXf)
-                continue;
-
-            const auto aabb = bounds->Box.TransformToAABB(
-                worldXf->ToMatrix4x4(worldXf->GetPosition() - Mathematics::WorldPosition{}).Data());
-
-            minBounds[0] = std::min(minBounds[0], aabb.min.x);
-            minBounds[1] = std::min(minBounds[1], aabb.min.y);
-            minBounds[2] = std::min(minBounds[2], aabb.min.z);
-
-            maxBounds[0] = std::max(maxBounds[0], aabb.max.x);
-            maxBounds[1] = std::max(maxBounds[1], aabb.max.y);
-            maxBounds[2] = std::max(maxBounds[2], aabb.max.z);
-
-            foundAny = true;
-        }
-    }
-
-    if (!foundAny)
+    // Frame all objects in the scene by the box that holds every entity with bounds.
+    const Editor::SubtreeWorldBounds scene = Editor::ComputeSceneWorldBounds(GetWorld());
+    if (!scene.HasBounds)
     {
         // No objects found, frame the world origin
         FrameOrigin();
@@ -3534,45 +3407,27 @@ void SceneViewController::FrameAll()
 
     if (!m_Is2DMode && !m_Orthographic)
     {
-        FramePerspectiveBounds({{minBounds[0], minBounds[1], minBounds[2]},
-                                {maxBounds[0], maxBounds[1], maxBounds[2]}});
+        FramePerspectiveBounds(scene);
         return;
     }
 
-    // Calculate center of combined bounds
-    float target[3] = {
-        (minBounds[0] + maxBounds[0]) * 0.5f,
-        (minBounds[1] + maxBounds[1]) * 0.5f,
-        (minBounds[2] + maxBounds[2]) * 0.5f};
-
-    float extent[3] = {
-        (maxBounds[0] - minBounds[0]) * 0.5f,
-        (maxBounds[1] - minBounds[1]) * 0.5f,
-        (maxBounds[2] - minBounds[2]) * 0.5f};
+    using Mathematics::Vector3;
+    const Vector3 extent = (scene.Box.max - scene.Box.min) * 0.5f;
 
     // Place the camera to look at the target from the current viewing direction
-    float yawR = m_CamYawDeg * 3.1415926535f / 180.0f;
-    float pitR = m_CamPitchDeg * 3.1415926535f / 180.0f;
-    float dir[3] = {
-        std::cos(pitR) * std::cos(yawR),
-        std::sin(pitR),
-        std::cos(pitR) * std::sin(yawR)};
-    Normalize3(dir);
+    const float yawR = m_CamYawDeg * 3.1415926535f / 180.0f;
+    const float pitR = m_CamPitchDeg * 3.1415926535f / 180.0f;
+    const Vector3 dir =
+        Vector3(std::cos(pitR) * std::cos(yawR), std::sin(pitR), std::cos(pitR) * std::sin(yawR)).NormalizeOrZero();
 
     // Orthographic and 2D: m_CamDistance is the visible height.
     // Use the scene extent projected onto the screen axes for best fit.
     const float aspect = (m_LastH > 0) ? static_cast<float>(m_LastW) / static_cast<float>(m_LastH) : 1.0f;
-    const float worldUp[3] = {0.0f, 1.0f, 0.0f};
-    float right[3];
-    Cross3(worldUp, dir, right);
-    Normalize3(right);
+    const Vector3 right = Vector3::Cross(Vector3(0.0f, 1.0f, 0.0f), dir).NormalizeOrZero();
+    const Vector3 up = Vector3::Cross(dir, right).NormalizeOrZero();
 
-    float up[3];
-    Cross3(dir, right, up);
-    Normalize3(up);
-
-    const float halfW = std::abs(right[0]) * extent[0] + std::abs(right[1]) * extent[1] + std::abs(right[2]) * extent[2];
-    const float halfH = std::abs(up[0]) * extent[0] + std::abs(up[1]) * extent[1] + std::abs(up[2]) * extent[2];
+    const float halfW = std::abs(right.x) * extent.x + std::abs(right.y) * extent.y + std::abs(right.z) * extent.z;
+    const float halfH = std::abs(up.x) * extent.x + std::abs(up.y) * extent.y + std::abs(up.z) * extent.z;
     float orthoH = std::max(halfH * 2.0f, 1.0f);
     if (aspect > 0.001f)
         orthoH = std::max(orthoH, (halfW * 2.0f) / aspect);
@@ -3586,19 +3441,14 @@ void SceneViewController::FrameAll()
         const float maxDist = Editor::SceneViewSettings::Get().GetMaxDistance();
         m_CamDistance = std::clamp(orthoH * 1.2f, minDist, maxDist);
     }
-    m_CamPos[0] = target[0] - dir[0] * m_CamDistance;
-    m_CamPos[1] = target[1] - dir[1] * m_CamDistance;
-    m_CamPos[2] = target[2] - dir[2] * m_CamDistance;
-
-    m_OrbitPivot[0] = target[0];
-    m_OrbitPivot[1] = target[1];
-    m_OrbitPivot[2] = target[2];
+    m_OrbitPivot = scene.Center();
+    m_CamPos = m_OrbitPivot + dir * -m_CamDistance;
 }
 
 Editor::SceneTools::ScenePointerCamera SceneViewController::PointerCamera() const
 {
     Editor::SceneTools::ScenePointerCamera camera;
-    camera.Eye = Mathematics::WorldPosition{m_CamPos[0], m_CamPos[1], m_CamPos[2]};
+    camera.Eye = m_CamPos;
     camera.YawDeg = m_CamYawDeg;
     camera.PitchDeg = m_CamPitchDeg;
     camera.FieldOfViewDeg = GetSceneViewFieldOfViewDeg();
@@ -3609,8 +3459,7 @@ Editor::SceneTools::ScenePointerCamera SceneViewController::PointerCamera() cons
 
 Mathematics::WorldPosition SceneViewController::GetPointerAnchor() const
 {
-    return Editor::SceneTools::HeldPointerAnchor(m_PointerAnchorHold,
-                                                 Mathematics::WorldPosition{m_CamPos[0], m_CamPos[1], m_CamPos[2]});
+    return Editor::SceneTools::HeldPointerAnchor(m_PointerAnchorHold, m_CamPos);
 }
 
 void SceneViewController::PopulatePointerCameraState(Editor::SceneTools::ScenePointerEvent& ev) const
@@ -3620,9 +3469,8 @@ void SceneViewController::PopulatePointerCameraState(Editor::SceneTools::ScenePo
 
 void SceneViewController::PopulatePointerEvent(Editor::SceneTools::ScenePointerEvent& ev)
 {
-    const Mathematics::WorldPosition eye{m_CamPos[0], m_CamPos[1], m_CamPos[2]};
     Editor::SceneTools::PopulateScenePointerEvent(
-        PointerCamera(), Editor::SceneTools::HoldPointerAnchor(m_PointerAnchorHold, ev, eye), ev);
+        PointerCamera(), Editor::SceneTools::HoldPointerAnchor(m_PointerAnchorHold, ev, m_CamPos), ev);
 }
 
 Editor::SceneTools::GizmoRay SceneViewController::MakeGizmoRay(float viewX, float viewY, float viewWidth,
@@ -3912,7 +3760,7 @@ bool SceneViewController::DeclareTargetsRG(Rendering::RenderGraph::RGFrame& fram
 
         // Double-precision view build — identical math to UpdateCamera so both
         // arms produce the same matrices (see the rotation-jitter note there).
-        const Editor::CameraRig::Vec3d eye = PublishedCameraPosition(aspect);
+        const Mathematics::WorldPosition eye = PublishedCameraPosition(aspect);
         const Matrix4x4 viewM = Editor::CameraRig::BuildViewMatrixLH(eye, m_CamYawDeg, m_CamPitchDeg);
 
         float nearClip = 0.1f;
@@ -3941,7 +3789,7 @@ bool SceneViewController::DeclareTargetsRG(Rendering::RenderGraph::RGFrame& fram
         cam.proj = projM;
         cam.viewProj = viewProjM;
         cam.cameraPos.w = m_Is2DMode ? 1.0f : 0.0f;
-        GameEngine::Engine::Renderer::SetCameraEye(cam, GameEngine::Mathematics::WorldPosition{eye.X, eye.Y, eye.Z});
+        GameEngine::Engine::Renderer::SetCameraEye(cam, eye);
 
         m_FrameCameraData = cam;
         m_FrameCameraViewportW = w;

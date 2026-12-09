@@ -607,6 +607,7 @@ set(EDITOR_SOURCES
 	Source/SceneView/SceneViewNoticeOverlay.cpp
 	Source/SceneView/ForestStageOverlay.cpp
 	Source/SceneView/SceneViewExposureHintOverlay.cpp
+	Source/SceneView/SceneViewCameraPoseForms.cpp
 	Source/SceneView/SceneViewFraming.cpp
 	Source/SceneView/SceneViewLayerFilter.cpp
 	Source/Markups/ConvertMarkupShapeCommand.cpp

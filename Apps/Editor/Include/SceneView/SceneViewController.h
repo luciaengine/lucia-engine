@@ -7,6 +7,7 @@
 #include "Mathematics/Ray.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Device.h"
+#include "SceneView/SceneViewCameraPose.h"
 #include "SceneView/SceneViewProjection.h"
 #include "SceneView/SceneViewTools.h"
 #include "SceneView/ViewPresentationSnapshot.h"
@@ -44,9 +45,9 @@ namespace Scene
 struct PickHit;
 }
 
-namespace Editor::CameraRig
+namespace Editor
 {
-struct Vec3d;
+struct SubtreeWorldBounds;
 }
 
 namespace Rendering
@@ -67,15 +68,6 @@ namespace Pipeline
 struct ViewTargetsRG;
 }
 }
-
-struct SceneViewCameraPose
-{
-    float Pos[3];
-    float YawDeg;
-    float PitchDeg;
-    float Distance;
-    bool Is2D = false;
-};
 
 class CameraBookmarksWidget;
 class GameUIHost;
@@ -205,9 +197,7 @@ class SceneViewController
     SceneViewCameraPose GetCameraPose() const
     {
         SceneViewCameraPose p{};
-        p.Pos[0] = static_cast<float>(m_CamPos[0]);
-        p.Pos[1] = static_cast<float>(m_CamPos[1]);
-        p.Pos[2] = static_cast<float>(m_CamPos[2]);
+        p.Position = m_CamPos;
         p.YawDeg = m_CamYawDeg;
         p.PitchDeg = m_CamPitchDeg;
         p.Distance = m_CamDistance;
@@ -218,9 +208,7 @@ class SceneViewController
     void SetCameraPose(const SceneViewCameraPose& p)
     {
         ResetFlyVelocity(); // teleports (bookmarks, 2D/3D toggle) drop fly momentum
-        m_CamPos[0] = p.Pos[0];
-        m_CamPos[1] = p.Pos[1];
-        m_CamPos[2] = p.Pos[2];
+        m_CamPos = p.Position;
         m_CamYawDeg = p.YawDeg;
         m_CamPitchDeg = p.PitchDeg;
         m_CamDistance = p.Distance;
@@ -376,17 +364,6 @@ class SceneViewController
     // distance so objects stay roughly the same apparent size when flipping.
     void ToggleOrthographic() { m_Orthographic = !m_Orthographic; }
     bool IsOrthographic() const { return m_Orthographic; }
-
-    // Scene camera world position, for picking helpers that size camera-facing
-    // icons consistently with rendering. The authoritative position is double
-    // (planet-scale precision); this rounds to fp32, matching what rendering
-    // receives.
-    Mathematics::Vector3 GetCameraWorldPos() const
-    {
-        return Mathematics::Vector3(static_cast<float>(m_CamPos[0]),
-                                    static_cast<float>(m_CamPos[1]),
-                                    static_cast<float>(m_CamPos[2]));
-    }
 
     // Vertical extent of the scene camera's orthographic frustum in world
     // units when the view is in 2D or orthographic mode; zero in perspective
@@ -582,7 +559,7 @@ class SceneViewController
     bool StepCameraHistoryForward();
 
   private:
-    void FramePerspectiveBounds(const Mathematics::AABB& bounds);
+    void FramePerspectiveBounds(const Editor::SubtreeWorldBounds& bounds);
 
     // Clicks and hovers that arrived while the scene TLAS was refitting on the
     // job system. They apply on the frame the refit finishes, so the main
@@ -670,7 +647,7 @@ class SceneViewController
 
     // The camera position this frame renders from. In 2D pixel-perfect mode the orthographic
     // window's minimum edge is on the texel grid; m_CamPos stays continuous for panning.
-    Editor::CameraRig::Vec3d PublishedCameraPosition(float aspect) const;
+    Mathematics::WorldPosition PublishedCameraPosition(float aspect) const;
 
     // World units per source texel of the last applied 2D pixel-perfect grid.
     float m_PixelPerfectWorldUnitsPerTexel = 1.0f;
@@ -742,15 +719,12 @@ class SceneViewController
     }
 
     // Editor camera state (simple FPS-style: free position with yaw/pitch orientation).
-    // Defaults align with seeded Main Camera: (0,3,-10), identity rot → world +Z forward.
-    // Position and orbit pivot are DOUBLE: at planetary coordinates
-    // (|pos| ~5e4 today, 6.4e6 on the roadmap) fp32 quantizes to ~4 mm / ~0.5 m
-    // and pan/fly deltas below the ULP round to zero. All rig integration runs
-    // in double (SceneViewCameraRig.h); fp32 is produced once at each hand-off
-    // (CameraData, pose, rays). See camera-planet-scale-controller-investigation.
+    // Editor camera: the defaults match the seeded Main Camera at (0, 3, -10), looking along +Z.
+    // The position and the orbit pivot are world positions; the rig (SceneViewCameraRig.h) moves them in
+    // double, and each hand-off to a 32-bit consumer (CameraData, rays) rounds once.
     float m_CamYawDeg = 90.0f;
     float m_CamPitchDeg = 0.0f;
-    double m_CamPos[3] = {0.0, 3.0, -10.0};
+    Mathematics::WorldPosition m_CamPos{0.0, 3.0, -10.0};
     float m_MoveSpeed = 5.0f;
     // Smoothed fly-camera velocity (world units/s), eased toward the input
     // direction by the Scene View move-acceleration setting (0 = instant).
@@ -758,7 +732,7 @@ class SceneViewController
     float m_CamDistance = 6.0f; // kept for now for potential zoom control
 
     bool m_IsOrbiting = false;
-    double m_OrbitPivot[3] = {0.0, 0.0, 0.0};
+    Mathematics::WorldPosition m_OrbitPivot;
     bool m_ShowGizmos = true;
     bool m_ShowTransformGizmos = true;
     bool m_ShowLightGizmos = true;

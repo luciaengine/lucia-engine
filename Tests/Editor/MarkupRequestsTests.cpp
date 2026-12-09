@@ -311,10 +311,9 @@ TEST_F(MarkupRequestsTest, FrameIsLookAtsPoseOverTheBoundingSphere)
     ASSERT_FALSE(IsRefusal(result)) << result.dump();
 
     SceneViewCameraPose lookAt{};
-    ASSERT_TRUE(Editor::ComputeLookAtPose(Mathematics::Vector3(10.0f, 0.0f, 20.0f), Mathematics::Vector3(1.0f, -0.5f, 1.0f),
+    ASSERT_TRUE(Editor::ComputeLookAtPose(Mathematics::WorldPosition{10.0, 0.0, 20.0}, Mathematics::Vector3(1.0f, -0.5f, 1.0f),
                                           46.0f, lookAt));
-    for (int axis = 0; axis < 3; ++axis)
-        EXPECT_FLOAT_EQ(framed.Pos[axis], lookAt.Pos[axis]);
+    EXPECT_EQ(framed.Position, lookAt.Position);
     EXPECT_FLOAT_EQ(framed.YawDeg, lookAt.YawDeg);
     EXPECT_FLOAT_EQ(framed.PitchDeg, lookAt.PitchDeg);
     EXPECT_FLOAT_EQ(framed.Distance, 46.0f);
@@ -332,10 +331,9 @@ TEST_F(MarkupRequestsTest, FrameLooksAtAParentedMarkupsWorldPosition)
     EXPECT_EQ(result["target"], json::array({110.0f, 0.0f, 20.0f}));
 
     SceneViewCameraPose lookAt{};
-    ASSERT_TRUE(Editor::ComputeLookAtPose(Mathematics::Vector3(110.0f, 0.0f, 20.0f),
+    ASSERT_TRUE(Editor::ComputeLookAtPose(Mathematics::WorldPosition{110.0, 0.0, 20.0},
                                           Mathematics::Vector3(1.0f, -0.5f, 1.0f), 46.0f, lookAt));
-    for (int axis = 0; axis < 3; ++axis)
-        EXPECT_FLOAT_EQ(framed.Pos[axis], lookAt.Pos[axis]);
+    EXPECT_EQ(framed.Position, lookAt.Position);
 }
 
 // Visibility is the viewer's: hiding all changes no component and no revision; every

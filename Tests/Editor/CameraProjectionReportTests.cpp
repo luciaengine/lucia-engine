@@ -20,6 +20,8 @@
 #include <gtest/gtest.h>
 
 #include "DebugServer/CameraProjectionReport.h"
+#include "Engine/Rendering/RenderOrigin.h"
+#include "Mathematics/WorldPosition.h"
 
 #include "Mathematics/MatrixOps.h"
 #include "Engine/Rendering/Exposure.h"
@@ -187,9 +189,8 @@ TEST(CameraProjectionReport, GameCameraReportsDeclaredTranslationRollProjectionA
     const auto projection = MakePerspectiveLH_ZO_ReverseZ(48.0f * kDegToRad, 16.0f / 9.0f, kNear, kFar);
     camera.view = view;
     camera.proj = projection;
-    camera.cameraPos.x = 12;
-    camera.cameraPos.y = 3;
-    camera.cameraPos.z = -4;
+    camera.viewProj = projection * view;
+    Engine::Renderer::SetCameraEye(camera, Mathematics::WorldPosition{12.0, 3.0, -4.0});
     auto out = Editor::DescribeGameViewCamera(camera, Components::ExposureMode::Auto,
                                               Components::ExposureMeter::Lights, 160, 90);
     EXPECT_EQ(out["position"], (json{12.0f, 3.0f, -4.0f}));
@@ -214,6 +215,38 @@ TEST(CameraProjectionReport, GameCameraReportsDeclaredTranslationRollProjectionA
         EXPECT_TRUE(out["exposure"]["meter"].is_null()) << "a meter only reads under Auto";
         EXPECT_TRUE(out["exposure"]["metered"].is_null());
     }
+}
+
+// At 300 km the fp32 step is 31.25 mm. The game camera's position and the translation of its world
+// transform are the eye that CameraEye gives, within its 0.1 mm bound; the rotation is the camera's own.
+TEST(CameraProjectionReport, GameCameraReportsItsExactEyeFarFromTheOrigin)
+{
+    using namespace GameEngine;
+    const Mathematics::WorldPosition eye{300012.37, 6.21, 299980.83};
+    const Mathematics::Vector3 eyeAt(static_cast<float>(eye.X), static_cast<float>(eye.Y), static_cast<float>(eye.Z));
+    Rendering::CameraData camera{};
+    camera.view = Mathematics::Matrix4x4::LookAt(eyeAt, eyeAt + Mathematics::Vector3(0.5f, -0.17f, 0.85f),
+                                                 Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    camera.proj = MakePerspectiveLH_ZO_ReverseZ(48.0f * kDegToRad, 16.0f / 9.0f, kNear, kFar);
+    camera.viewProj = camera.proj * camera.view;
+    Engine::Renderer::SetCameraEye(camera, eye);
+
+    const json out = Editor::DescribeGameViewCamera(camera, Components::ExposureMode::Auto,
+                                                    Components::ExposureMeter::Lights, 160, 90);
+    ASSERT_EQ(out["position"].size(), 3u);
+    constexpr double kCameraEyeBound = 1.0e-4;
+    EXPECT_NEAR(out["position"][0].get<double>(), eye.X, kCameraEyeBound);
+    EXPECT_NEAR(out["position"][1].get<double>(), eye.Y, kCameraEyeBound);
+    EXPECT_NEAR(out["position"][2].get<double>(), eye.Z, kCameraEyeBound);
+    ASSERT_EQ(out["worldTransform"].size(), 16u);
+    EXPECT_NEAR(out["worldTransform"][12].get<double>(), eye.X, kCameraEyeBound);
+    EXPECT_NEAR(out["worldTransform"][13].get<double>(), eye.Y, kCameraEyeBound);
+    EXPECT_NEAR(out["worldTransform"][14].get<double>(), eye.Z, kCameraEyeBound);
+    const Mathematics::Matrix4x4 rotation = Mathematics::Inverse(camera.viewRel);
+    for (int column = 0; column < 3; ++column)
+        for (int row = 0; row < 3; ++row)
+            EXPECT_NEAR(out["worldTransform"][column * 4 + row].get<double>(), rotation[column][row], 1.0e-6)
+                << "column " << column << ", row " << row;
 }
 
 TEST(CameraProjectionReport, MeteredExposureReportsItsOwnCompletedFrameAndRejectsInvalidSamples)

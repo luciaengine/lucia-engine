@@ -7,8 +7,21 @@
 
 #include <cstdint>
 
+namespace GameEngine
+{
+struct SceneViewCameraPose;
+} // namespace GameEngine
+
 namespace GameEngine::Editor
 {
+
+// The Scene View pose half of the `get_camera` debug response: position [x, y, z] in doubles, yawDeg,
+// pitchDeg, distance and is2D.
+nlohmann::json DescribeSceneViewPose(const SceneViewCameraPose& pose);
+
+// The pose fields that `set_camera` and `move_camera` take: position [x, y, z] read as doubles, yawDeg,
+// pitchDeg and distance. A field that `params` omits keeps its value in `pose`.
+void ReadSceneViewPoseParams(const nlohmann::json& params, SceneViewCameraPose& pose);
 
 // The projection half of the `get_camera` debug response.
 //

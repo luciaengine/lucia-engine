@@ -162,6 +162,7 @@ void SceneViewRulerOverlay::Tick()
         RemoveClass("hidden");
 
     const auto pose = m_Controller->GetCameraPose();
+    const Mathematics::Vector3 camera = pose.Position - Mathematics::WorldPosition{};
     const float vw  = GetLayoutWidth();
     const float vh  = GetLayoutHeight();
     const int  scale = settings.GetPixelPerfectScale();
@@ -171,8 +172,8 @@ void SceneViewRulerOverlay::Tick()
     const float    indTh  = settings.GetRulerIndicatorThickness();
 
     if (!m_LastShown
-        || pose.Pos[0]  != m_LastCamX
-        || pose.Pos[1]  != m_LastCamY
+        || camera.x  != m_LastCamX
+        || camera.y  != m_LastCamY
         || pose.Distance != m_LastDistance
         || vw            != m_LastViewW
         || vh            != m_LastViewH
@@ -182,8 +183,8 @@ void SceneViewRulerOverlay::Tick()
         || indCol        != m_LastIndicatorColor
         || std::fabs(indTh - m_LastIndicatorThickness) > 0.01f)
     {
-        m_LastCamX        = pose.Pos[0];
-        m_LastCamY        = pose.Pos[1];
+        m_LastCamX        = camera.x;
+        m_LastCamY        = camera.y;
         m_LastDistance    = pose.Distance;
         m_LastViewW       = vw;
         m_LastViewH       = vh;
@@ -221,6 +222,7 @@ void SceneViewRulerOverlay::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
         return;
 
     const auto pose = m_Controller->GetCameraPose();
+    const Mathematics::Vector3 camera = pose.Position - Mathematics::WorldPosition{};
     const float distance = std::max(0.0001f, pose.Distance);
 
     // 2D camera basis: right=+X, up=+Y, forward=+Z. m_CamDistance is the
@@ -277,13 +279,13 @@ void SceneViewRulerOverlay::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
         const float endScreenX   = x + w;
 
         auto WorldXToLocalPx = [&](float worldX) -> float {
-            const float ndcX = (worldX - pose.Pos[0]) / std::max(1e-6f, halfW);
+            const float ndcX = (worldX - camera.x) / std::max(1e-6f, halfW);
             return x + (ndcX + 1.0f) * 0.5f * w;
         };
         auto LocalPxToWorldX = [&](float screenPx) -> float {
             const float pxFromLeft = screenPx - x;
             const float ndcX = (2.0f * pxFromLeft) / std::max(1.0f, w) - 1.0f;
-            return pose.Pos[0] + ndcX * halfW;
+            return camera.x + ndcX * halfW;
         };
 
         const float leftWorld  = LocalPxToWorldX(startScreenX);
@@ -327,13 +329,13 @@ void SceneViewRulerOverlay::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
 
         // Screen Y is Y-down, world Y is Y-up: ndcY = 1 - 2*localY/h.
         auto WorldYToLocalPx = [&](float worldY) -> float {
-            const float ndcY = (worldY - pose.Pos[1]) / std::max(1e-6f, halfH);
+            const float ndcY = (worldY - camera.y) / std::max(1e-6f, halfH);
             return y + (1.0f - ndcY) * 0.5f * h;
         };
         auto LocalPxToWorldY = [&](float screenPx) -> float {
             const float pxFromTop = screenPx - y;
             const float ndcY = 1.0f - (2.0f * pxFromTop) / std::max(1.0f, h);
-            return pose.Pos[1] + ndcY * halfH;
+            return camera.y + ndcY * halfH;
         };
 
         const float topWorld    = LocalPxToWorldY(startScreenY);

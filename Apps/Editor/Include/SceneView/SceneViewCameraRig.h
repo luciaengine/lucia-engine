@@ -1,31 +1,21 @@
 #pragma once
 
 #include "Mathematics/Matrix4x4.h"
+#include "Mathematics/Vector3F64.h"
+#include "Mathematics/WorldPosition.h"
 
 #include <algorithm>
 #include <cmath>
 
-// Double-precision math for the Scene View camera rig (orbit / pan / dolly /
-// fly / view build). The controller's authoritative position and orbit pivot
-// are doubles; every step that combines a large absolute position with a small
-// offset runs here in double and rounds to fp32 exactly once, at the hand-off
-// to rendering. This keeps the camera smooth at planetary coordinates
-// (|pos| ~5e4 today, 6.4e6 on the roadmap), where fp32 quantizes positions to
-// ~4 mm / ~0.5 m and — far worse — the old MakeLookAtLH(eye, eye + look)
-// round-trip quantized the view DIRECTION to ULP(|eye|)-sized angular steps.
+// Double math for the Scene View camera rig: positions are world positions and directions are Vector3F64.
+// A far position plus a small offset stays in double and rounds to fp32 once, at the hand-off to rendering.
+// A fp32 MakeLookAtLH(eye, eye + look) steps the view direction with the size of eye.
 //
 // Conventions match SceneViewController: left-handed, +Y world up, yaw/pitch
 // in degrees with yaw 90 => +Z forward; view matrix layout is identical to
 // Mathematics::MakeLookAtLH (glm::lookAtLH, column-major).
 namespace GameEngine::Editor::CameraRig
 {
-
-struct Vec3d
-{
-    double X = 0.0;
-    double Y = 0.0;
-    double Z = 0.0;
-};
 
 inline constexpr double kDegToRad = 0.017453292519943295769; // pi / 180
 
@@ -48,34 +38,28 @@ inline double StepOrthographicPixelZoom(double height, double rasterHeight, int 
 }
 
 // Unit look direction for yaw/pitch (degrees).
-inline Vec3d LookDirection(double yawDeg, double pitchDeg)
+inline Mathematics::Vector3F64 LookDirection(double yawDeg, double pitchDeg)
 {
     const double yaw = yawDeg * kDegToRad;
     const double pit = pitchDeg * kDegToRad;
     const double cp = std::cos(pit);
-    Vec3d f{cp * std::cos(yaw), std::sin(pit), cp * std::sin(yaw)};
-    const double len = std::sqrt(f.X * f.X + f.Y * f.Y + f.Z * f.Z);
-    if (len > 0.0)
-    {
-        f.X /= len;
-        f.Y /= len;
-        f.Z /= len;
-    }
-    return f;
+    const Mathematics::Vector3F64 f{cp * std::cos(yaw), std::sin(pit), cp * std::sin(yaw)};
+    const double len = f.Length();
+    return len > 0.0 ? f / len : f;
 }
 
 // Camera position on the orbit sphere: pivot - look * distance.
-inline Vec3d OrbitCameraPosition(const Vec3d& pivot, double yawDeg, double pitchDeg, double distance)
+inline Mathematics::WorldPosition OrbitCameraPosition(const Mathematics::WorldPosition& pivot, double yawDeg,
+                                                      double pitchDeg, double distance)
 {
-    const Vec3d f = LookDirection(yawDeg, pitchDeg);
-    return Vec3d{pivot.X - f.X * distance, pivot.Y - f.Y * distance, pivot.Z - f.Z * distance};
+    return pivot + LookDirection(yawDeg, pitchDeg) * -distance;
 }
 
 // Pivot ahead of the camera: camera + look * distance.
-inline Vec3d OrbitPivotFromCamera(const Vec3d& camPos, double yawDeg, double pitchDeg, double distance)
+inline Mathematics::WorldPosition OrbitPivotFromCamera(const Mathematics::WorldPosition& camPos, double yawDeg,
+                                                       double pitchDeg, double distance)
 {
-    const Vec3d f = LookDirection(yawDeg, pitchDeg);
-    return Vec3d{camPos.X + f.X * distance, camPos.Y + f.Y * distance, camPos.Z + f.Z * distance};
+    return camPos + LookDirection(yawDeg, pitchDeg) * distance;
 }
 
 // Keep a usable input gain when the perspective pivot is close to the camera.
@@ -92,12 +76,12 @@ inline double PanWorldUnitsPerPixel(float distance, bool orthographic, float vie
 
 struct PerspectiveDollyPose
 {
-    Vec3d Position;
-    Vec3d Pivot;
+    Mathematics::WorldPosition Position;
+    Mathematics::WorldPosition Pivot;
     float Distance = 0.0f;
 };
 
-inline PerspectiveDollyPose DollyPerspective(const Vec3d& pivot, double yawDeg, double pitchDeg,
+inline PerspectiveDollyPose DollyPerspective(const Mathematics::WorldPosition& pivot, double yawDeg, double pitchDeg,
                                               float distance, double distanceDelta,
                                               float minimumDistance, float maximumDistance)
 {
@@ -110,7 +94,7 @@ inline PerspectiveDollyPose DollyPerspective(const Vec3d& pivot, double yawDeg, 
     if (distanceDelta < 0.0 && requestedDistance < minimumDistance)
     {
         // Keep the full camera movement and carry the pivot the remaining distance forward.
-        const Vec3d position = OrbitCameraPosition(pivot, yawDeg, pitchDeg, requestedDistance);
+        const Mathematics::WorldPosition position = OrbitCameraPosition(pivot, yawDeg, pitchDeg, requestedDistance);
         return {position, OrbitPivotFromCamera(position, yawDeg, pitchDeg, nextDistance), nextDistance};
     }
 
@@ -121,9 +105,10 @@ inline PerspectiveDollyPose DollyPerspective(const Vec3d& pivot, double yawDeg, 
 // perpendicular to the look direction, up completes it via cross(right, look).
 // Mirrors the historical fp32 pan basis exactly (including the straight-down
 // fallback) so pan feel is unchanged.
-inline void PanBasis(double yawDeg, double pitchDeg, Vec3d& outRight, Vec3d& outUp)
+inline void PanBasis(double yawDeg, double pitchDeg, Mathematics::Vector3F64& outRight,
+                     Mathematics::Vector3F64& outUp)
 {
-    const Vec3d look = LookDirection(yawDeg, pitchDeg);
+    const Mathematics::Vector3F64 look = LookDirection(yawDeg, pitchDeg);
 
     double flatX = look.X;
     double flatZ = look.Z;
@@ -139,28 +124,20 @@ inline void PanBasis(double yawDeg, double pitchDeg, Vec3d& outRight, Vec3d& out
         flatX = 0.0;
         flatZ = 1.0;
     }
-    outRight = Vec3d{flatZ, 0.0, -flatX};
+    outRight = Mathematics::Vector3F64{flatZ, 0.0, -flatX};
 
     // up = cross(right, look), normalized.
-    Vec3d up{outRight.Y * look.Z - outRight.Z * look.Y,
-             outRight.Z * look.X - outRight.X * look.Z,
-             outRight.X * look.Y - outRight.Y * look.X};
-    const double upLen = std::sqrt(up.X * up.X + up.Y * up.Y + up.Z * up.Z);
-    if (upLen > 0.0)
-    {
-        up.X /= upLen;
-        up.Y /= upLen;
-        up.Z /= upLen;
-    }
-    outUp = up;
+    const Mathematics::Vector3F64 up = Mathematics::Vector3F64::Cross(outRight, look);
+    const double upLen = up.Length();
+    outUp = upLen > 0.0 ? up / upLen : up;
 }
 
 // LH view matrix with the layout of Mathematics::MakeLookAtLH(eye, eye + look, worldUp).
 // The look direction comes exactly from yaw and pitch, and all products are in double.
 // Each element is rounded to fp32 once, so the basis does not step with the magnitude of eye.
-inline Mathematics::Matrix4x4 BuildViewMatrixLH(const Vec3d& eye, double yawDeg, double pitchDeg)
+inline Mathematics::Matrix4x4 BuildViewMatrixLH(const Mathematics::WorldPosition& eye, double yawDeg, double pitchDeg)
 {
-    const Vec3d f = LookDirection(yawDeg, pitchDeg);
+    const Mathematics::Vector3F64 f = LookDirection(yawDeg, pitchDeg);
 
     // s = normalize(cross(worldUp, f)) with worldUp = (0,1,0) => (f.Z, 0, -f.X).
     double sX = f.Z;

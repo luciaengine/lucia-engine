@@ -1465,9 +1465,10 @@ json FrameMarkup(const MarkupRequestContext& context, const json& params, SceneV
             return Refusal("distance must be a positive number of meters");
         distance = params["distance"].get<float>();
     }
-    if (!ComputeLookAtPose(volume->Center, direction, distance, outPose))
+    if (!ComputeLookAtPose(Mathematics::WorldPosition::FromVector3(volume->Center), direction, distance, outPose))
         return Refusal("direction has no length");
-    return SceneRevision(*context.World, json{{"position", json::array({outPose.Pos[0], outPose.Pos[1], outPose.Pos[2]})},
+    const Mathematics::WorldPosition& position = outPose.Position;
+    return SceneRevision(*context.World, json{{"position", json::array({position.X, position.Y, position.Z})},
                                               {"target", Vector3Json(volume->Center)},
                                               {"yawDeg", outPose.YawDeg},
                                               {"pitchDeg", outPose.PitchDeg},
