@@ -1,0 +1,53 @@
+---
+title: Cooked shader programs on demand in the web library
+description: The design for fetching each cooked material program when a page first needs it, instead of downloading every program inside the engine pack.
+---
+
+Status: ACTIVE.
+
+## Problem
+
+`ge_create` downloads the engine pack (`opengine-core.gepak`) and unpacks it before the engine starts. A pack that holds every cooked material program, each variant that `MaterialVariantCook --web` cooks over the seed project, makes a page wait for all of them, whatever materials it draws.
+
+The pack cooked from main at `2d2dcdc61` measures as follows (macOS, DebugFast cook tools, 2026-12-09):
+
+| Content | Files | Bytes |
+|---|---|---|
+| Cooked material programs that the program index names | 1,198 | 469.9 MB |
+| Built-in shader packages | 138 | 3.3 MB |
+| Engine shader sources and WGSL | 220 | 1.9 MB |
+| Moon texture, font, render pipeline, cook record, program index and the rest | 20 | 2.1 MB |
+| Whole pack | 1,576 | 477.3 MB (56.7 MB gzip) |
+
+The programs are 98.5% of the pack. A program is about 450 KB, or about 50 KB with gzip. A page draws a few dozen of them.
+
+Each new kind of material grows the variant set. The three.js slices add physical lobes, blend composites, skinning, points and lines. Each slice made every page's first download larger.
+
+## Decision
+
+The engine pack holds only what the engine reads at start: the render pipeline, the engine shader sources, the built-in shader packages, the font and the other engine content, and the program index. Each cooked material program is its own file, `opengine-core-programs/<key>.shaderpkg` beside the engine module. `<key>` is the program's cache key, the directory name the shader cache already uses. A page fetches a program the first time a material needs it, and the browser's HTTP cache keeps it.
+
+The rejected alternative is a smaller variant set. It removes features to save bytes, and the pack grows again with the next feature.
+
+## How a program arrives
+
+1. A material variant misses the shader cache. The runtime has no shader compiler, so `ShaderCompileService::CompileProgramToCache` asks the registered `CookedProgramFetcher` for the key. The web library's `CookedProgramFetches` (in `Apps/WebLibrary/Source/`) records the request and answers `Pending`.
+2. The compile fails with `ShaderProgramCompileResult::pending` set. `MaterialBuildResult::pending` carries it up. `ShaderCompilationCache` does not cache the failure and reports no error. It marks the key as awaiting a fetch.
+3. Once per frame, on the main thread, `CookedProgramFetches::Advance` starts the browser fetch of each requested program. It writes each arrival to `<workspace>/.Cache/Shaders/<key>/program.shaderpkg`, where the next probe looks. Then it calls `ShaderCompileService::OnCookedProgramFetchSettled`.
+4. That call moves the fetch generation. A key that awaits a fetch composes nothing until the generation moves, so a material does not recompose its shader each frame while its program downloads.
+5. The draw path asks again by itself: `PipelineVariantCache` re-opens a key whose compile returned null. A material's base pipeline does not retry by itself, so `MaterialSystem` keeps the base compiles that awaited a fetch and re-drives them when the generation moves.
+
+A mesh whose program is still downloading does not draw. It appears on the frame after its program lands.
+
+A program that the server does not have (HTTP 404, or a failed request) is logged once with the file the page must serve. The next request for that key fails with the cache-miss error that names the key.
+
+## The pack and the programs folder
+
+`Tools/Web/engine_pack.py` cooks as before, then moves every program that the program index names out of the pack and into the programs folder beside it. `Tools/Web/build_web_package.py` copies the folder into the package and the demo site. A host serves it as ordinary static files. The files are immutable for a key, so a long cache lifetime is safe.
+
+Programs that the program index does not name stay in the pack. Their callers do not retry a pending compile.
+
+## Not covered
+
+- The web Player (`Tools/Web/export_web_player.py`) still ships its game's cooked programs inside its dist. The same split applies to it, with the game's own programs folder.
+- No program is fetched before the first frame that needs it. A page that knows its materials could warm them, but no page needs that yet.

@@ -2,6 +2,8 @@
 
 #include "Core/Application.h"
 
+#include "CookedProgramFetches.h"
+
 #include <memory>
 #include <string>
 
@@ -43,6 +45,7 @@ protected:
 
 private:
     std::unique_ptr<RuntimeHost> m_Host;
+    CookedProgramFetches m_CookedPrograms;
     float m_LastRenderDeltaTime = 1.0f / 60.0f;
 };
 

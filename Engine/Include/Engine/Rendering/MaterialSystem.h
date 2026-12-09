@@ -702,8 +702,21 @@ class MaterialSystem
         Rendering::GraphicsPipelineId PipelineId;
         std::shared_ptr<Rendering::ShaderMeta> Meta;
         ShaderCacheKey CompiledKey;
+        // The compile found its cooked program still being fetched
+        // (ShaderCompilationCache::IsAwaitingCookedProgram), at this fetch generation.
+        bool AwaitingCookedProgram = false;
+        uint64_t FetchGeneration = 0;
     };
     std::vector<PendingPipelinePublish> m_PendingPipelinePublishes; // guarded by m_PendingPublishMutex
+    // Base compiles that waited on a cooked program download, with the fetch generation they saw.
+    // The publish drain re-drives them once the generation moves. Main thread only.
+    struct BaseCompileAwaitingFetch
+    {
+        GUID Guid;
+        uint64_t FetchGeneration = 0;
+    };
+    std::vector<BaseCompileAwaitingFetch> m_BaseCompilesAwaitingFetch;
+    void RedriveBaseCompilesAfterFetch();
     std::mutex m_PendingPublishMutex;
     // Per-GUID state of the base compile currently in flight: the ShaderCacheKey
     // it was submitted against (coalesces duplicate async submits — one compile

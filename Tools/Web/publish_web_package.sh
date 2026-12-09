@@ -50,6 +50,8 @@ const [entry] = JSON.parse(process.argv[1]);
 const files = new Set(entry.files.map((f) => f.path));
 for (const name of ['opengine-core.gepak', 'opengine.mjs', 'opengine-core.st.wasm', 'opengine-core.mt.wasm'])
     if (!files.has(name)) { console.error('publish: npm would not ship ' + name + '; refusing'); process.exit(1); }
+if (![...files].some((f) => f.startsWith('opengine-core-programs/')))
+    { console.error('publish: npm would ship no cooked program (opengine-core-programs/); refusing'); process.exit(1); }
 console.log('publish: npm would ship ' + files.size + ' files, ' + entry.size + ' bytes packed');" "$report"
 echo "publish: $version under the '$tag' dist-tag (dry run)"
 

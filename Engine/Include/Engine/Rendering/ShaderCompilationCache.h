@@ -182,6 +182,12 @@ class ShaderCompilationCache
         const std::filesystem::path& materialAssetPath,
         Rendering::ShaderSourceKind kind);
 
+    // True while the cooked program of this key is being fetched (CookedProgramFetcher): its last
+    // GetOrCompile returned null for that reason and no fetch has settled since. A caller that
+    // does not retry on its own asks again after ShaderCompileService::CookedProgramFetchGeneration
+    // moves.
+    bool IsAwaitingCookedProgram(const ShaderCacheKey& key, Rendering::ShaderSourceKind kind) const;
+
     // Drop every target and stage format of this variant/source identity.
     // Content edits invalidate retained programs even when their target is inactive.
     void InvalidateGlobalEntry(const ShaderCacheKey& key);
@@ -258,6 +264,9 @@ class ShaderCompilationCache
         }
     };
     std::unordered_map<ProgramKey, std::shared_ptr<SharedShaderVariant>, ProgramKeyHash> m_Cache;
+    // Keys whose cooked program was being fetched at their last compile, with the fetch generation
+    // of that compile. GetOrCompile returns null for them without composing until it moves.
+    std::unordered_map<ProgramKey, uint64_t, ProgramKeyHash> m_AwaitingCookedProgram;
 
     // Single-flight: per-key in-flight compile future so same-key racers WAIT for
     // the first compiler instead of re-compiling (A2.4-P0-R: the depth prepass, 4

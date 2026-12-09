@@ -1193,3 +1193,77 @@ TEST(ShaderCompileCacheKey, AMissCompilesIntoTheWritableRootAndNeverTheReadOnlyO
     EXPECT_NE(missErr.find((bundle / miss.outputDir.filename() / "program.shaderpkg").string()), std::string::npos)
         << missErr;
 }
+
+namespace
+{
+struct FetchProbe
+{
+    int Requests = 0;
+    std::string Key;
+    fs::path Destination;
+    CookedProgramFetch Answer = CookedProgramFetch::Pending;
+};
+FetchProbe g_FetchProbe;
+
+CookedProgramFetch RecordFetch(std::string_view key, const fs::path& destination)
+{
+    ++g_FetchProbe.Requests;
+    g_FetchProbe.Key = std::string(key);
+    g_FetchProbe.Destination = destination;
+    return g_FetchProbe.Answer;
+}
+
+struct CompilerOffWithFetcher
+{
+    CompilerOffWithFetcher()
+    {
+        g_FetchProbe = {};
+        ShaderCompileService::SetCompilerAvailable(false);
+        ShaderCompileService::SetCookedProgramFetcher(&RecordFetch);
+    }
+    ~CompilerOffWithFetcher()
+    {
+        ShaderCompileService::SetCookedProgramFetcher(nullptr);
+        ShaderCompileService::SetCompilerAvailable(true);
+    }
+};
+} // namespace
+
+TEST(ShaderCompileCacheKey, AMissWithoutACompilerAsksTheFetcherForTheProgramAndReportsItPending)
+{
+    TempTree tree("ge_cachekey_fetch");
+    const fs::path cooked = tree.Root / "Cooked";
+    const fs::path user = tree.Root / "User";
+    ShaderProgramCompileResult cookedResult{};
+    COMPILE_OR_SKIP(MakeInlineRequest(cooked, tree.Root / "probe.vert", "fetched"), cookedResult);
+
+    CompilerOffWithFetcher fetcher;
+    const auto request = MakeInlineRequest(user, tree.Root / "probe.vert", "fetched");
+    ShaderProgramCompileResult pending{};
+    std::string err;
+    EXPECT_FALSE(ShaderCompileService::CompileProgramToCache(request, ShaderSourceKind::SpirV, pending, &err));
+    EXPECT_TRUE(pending.pending) << err;
+    EXPECT_EQ(g_FetchProbe.Requests, 1);
+    EXPECT_EQ(g_FetchProbe.Key, cookedResult.outputDir.filename().string()) << "the fetcher gets the cache key";
+    EXPECT_EQ(g_FetchProbe.Destination, user / g_FetchProbe.Key / "program.shaderpkg")
+        << "the program lands under the writable root, where the next probe looks";
+
+    // The program lands: the next request is served from it without a compile.
+    fs::create_directories(g_FetchProbe.Destination.parent_path());
+    fs::copy_file(cookedResult.shaderPkgPath, g_FetchProbe.Destination);
+    ShaderProgramCompileResult served{};
+    ASSERT_TRUE(ShaderCompileService::CompileProgramToCache(request, ShaderSourceKind::SpirV, served, &err)) << err;
+    EXPECT_FALSE(served.pending);
+    EXPECT_FALSE(served.stageBytes.empty());
+    EXPECT_EQ(g_FetchProbe.Requests, 1) << "a hit asks the fetcher for nothing";
+
+    // A program the server does not have is the miss error, not pending.
+    g_FetchProbe.Answer = CookedProgramFetch::Unavailable;
+    auto unknown = MakeInlineRequest(tree.Root / "Other", tree.Root / "probe.vert", "unknown",
+                                     "#version 450\nvoid main() { gl_Position = vec4(3.0); }\n");
+    ShaderProgramCompileResult missing{};
+    std::string missingErr;
+    EXPECT_FALSE(ShaderCompileService::CompileProgramToCache(unknown, ShaderSourceKind::SpirV, missing, &missingErr));
+    EXPECT_FALSE(missing.pending);
+    EXPECT_NE(missingErr.find("no cooked program"), std::string::npos) << missingErr;
+}

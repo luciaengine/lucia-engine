@@ -18,7 +18,9 @@ The package, flat so the facade finds the engine module beside itself (its defau
     opengine-core.st.js/.wasm       the single-threaded module
     opengine-core.mt.js/.wasm       the threaded module
     opengine-core.gepak             the engine pack ge_create fetches (Tools/Web/engine_pack.py
-                                    defines its contents: the cooked shaders, the engine GLSL)
+                                    defines its contents: the built-in shaders, the engine GLSL)
+    opengine-core-programs/         the cooked material programs, one file each, which the module
+                                    fetches when a material first needs one (engine_pack.py)
     coi-serviceworker.js, .LICENSE the isolation worker for hosts without headers: its scope is this
                                     folder, which must hold the engine module (the threaded
                                     build's workers start from opengine-core.mt.js)
@@ -30,8 +32,7 @@ The package, flat so the facade finds the engine module beside itself (its defau
 `--site <dir>` writes the same package to <dir>/package and the gallery to <dir>/index.html,
 the layout of the demo site, with the engine pack split into parts under 100 MB that the
 binding joins (opengine-core.gepak.parts.json lists them); `--site-models <dir>` adds the
-.glb files the site hosts itself under <dir>/models, and `--site-without-particles` drops the
-particle programs from the site's pack. `--check` verifies the file list; `--check --sizes` also prints the raw,
+.glb files the site hosts itself under <dir>/models. `--check` verifies the file list; `--check --sizes` also prints the raw,
 gzip and brotli size of each file and of what a page downloads at each build.
 
 `--game-notices <dir> --vcpkg-share <share>` writes only THIRD_PARTY_NOTICES.md for the web
@@ -64,6 +65,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gepak  # noqa: E402
 from export_web_player import ExportError  # noqa: E402
 
+import engine_pack  # noqa: E402
 from engine_pack import EnginePackError, build_engine_pack, kSeedProject  # noqa: E402
 
 kRepoRoot = Path(__file__).resolve().parents[2]
@@ -79,11 +81,6 @@ kEnginePackName = "opengine-core.gepak"
 # other place a large file can live, answers without CORS headers, so a page cannot read it.
 kPackPartsIndex = "opengine-core.gepak.parts.json"
 kPackPartBytes = 95 * 1024 * 1024
-# The material variant cache in the engine pack: one program.shaderpkg per cooked variant.
-kVariantCachePrefix = ".workspace/.Cache/Shaders/"
-# Every particle program carries the particle varyings the adapters declare for the particle
-# path (Adapters/adapter_vertex.glsl, adapter_forward.glsl); no mesh program does.
-kParticleProgramMarker = b"vParticle"
 kComponentTypes = "types/components.d.ts"
 kDeclarations = ("opengine.d.ts", "components.d.ts")
 kDocuments = ("README.md", "llms.txt")
@@ -337,7 +334,8 @@ def WritePackageJson(out: Path, version: str) -> None:
             ".": {"types": "./opengine.d.ts", "default": f"./{kFacadeName}"},
             "./package.json": "./package.json",
         },
-        "files": [name for name in PackageFiles() if name != "package.json"] + ["examples/"],
+        "files": [name for name in PackageFiles() if name != "package.json"]
+                 + [f"{engine_pack.kProgramFolder}/", "examples/"],
         "sideEffects": False,
     }
     channel = PrereleaseChannel(version)
@@ -359,7 +357,11 @@ def Build(args: argparse.Namespace, out: Path) -> str:
 
     CopyModules({"st": args.st_dir, "mt": args.mt_dir}, out, args.allow_stub)
     if args.engine_pack:
+        programs = engine_pack.ProgramFolderFor(args.engine_pack)
+        if not programs.is_dir():
+            raise PackageError(f"{programs} is missing: engine_pack.py writes it beside {args.engine_pack.name}")
         shutil.copy2(args.engine_pack, out / kEnginePackName)
+        shutil.copytree(programs, out / engine_pack.kProgramFolder)
     else:
         if not args.pack_build_tree:
             raise PackageError("the engine pack needs --engine-pack, or --pack-build-tree to build it")
@@ -404,21 +406,6 @@ def WriteSite(site: Path, models: Path | None) -> Path:
     (site / "index.html").write_text(text.replace(kGalleryExamplesLink, kSiteExamplesLink),
                                      encoding="utf-8", newline="\n")
     return site / "package"
-
-
-def StripParticlePrograms(out: Path) -> tuple[int, int]:
-    """Drops the particle programs from the engine pack in `out`, for a site whose pages draw
-    no particles; returns how many programs it dropped and how many it kept."""
-    pack = out / kEnginePackName
-    kept, dropped = [], 0
-    for entry in gepak.Unpack(pack.read_bytes()):
-        isProgram = entry.Path.startswith(kVariantCachePrefix)
-        if isProgram and kParticleProgramMarker in entry.Data:
-            dropped += 1
-            continue
-        kept.append(entry)
-    pack.write_bytes(gepak.Pack(kept))
-    return dropped, sum(entry.Path.startswith(kVariantCachePrefix) for entry in kept)
 
 
 def SplitPack(out: Path, partBytes: int = kPackPartBytes) -> list[str]:
@@ -478,6 +465,8 @@ def Check(out: Path, allowStub: bool, reportSizes: bool) -> list[str]:
     packFiles = PackFiles(out)
     expected = [name for name in PackageFiles() if name != kEnginePackName] + packFiles
     problems = [f"{name} is missing" for name in expected if not (out / name).is_file()]
+    if not allowStub and not any((out / engine_pack.kProgramFolder).glob("*.shaderpkg")):
+        problems.append(f"{engine_pack.kProgramFolder}/ holds no program")
     for page in ("model-viewer",):
         if not (out / "examples" / page / "index.html").is_file():
             problems.append(f"examples/{page}/index.html is missing")
@@ -528,9 +517,6 @@ def main() -> int:
                               "with --vcpkg-share (the WebEditor build runs this)")
     parser.add_argument("--site-models", type=Path,
                         help="with --site: a folder of .glb files the site hosts under models/")
-    parser.add_argument("--site-without-particles", action="store_true",
-                        help="with --site: drop the particle programs from the site's engine pack "
-                             "(its pages draw no particles; the package keeps the full pack)")
     parser.add_argument("--check", action="store_true",
                         help="verify the package; builds nothing")
     parser.add_argument("--sizes", action="store_true",
@@ -577,10 +563,6 @@ def main() -> int:
                 out = WriteSite(args.site, args.site_models)
             version = Build(args, out)
             if args.site:
-                if args.site_without_particles:
-                    dropped, kept = StripParticlePrograms(out)
-                    print(f"build_web_package: the site pack keeps {kept} variant programs and drops "
-                          f"{dropped} particle programs")
                 SplitPack(out)
             print(f"build_web_package: {kPackageName}@{version} -> {out}")
         problems = Check(out, args.allow_stub, reportSizes=args.sizes or not args.check)

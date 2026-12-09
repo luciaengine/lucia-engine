@@ -120,11 +120,21 @@ uint64_t ProgramIndexInputKey(const GameEngine::MaterialDocument& doc, const Sha
 
 // Serves the variant from the context's program index when it holds `out.programIndexKey`. A miss
 // is counted by the index and logged at its first occurrence and every power of two after, naming
-// the material whose variant composes and hashes instead.
+// the material whose variant composes and hashes instead. Also true, with `out.pending` set, when the
+// package the index names is being fetched.
 bool TryServeFromProgramIndex(const ShaderProgramIndex& index, const std::string& debugName, ShaderSourceKind kind,
                               MaterialBuildResult& out)
 {
     const std::filesystem::path packagePath = index.Find(out.programIndexKey);
+    // A runtime that fetches its cooked programs asks for the one the index names: composing the
+    // variant would only find the same key missing.
+    std::error_code existsError;
+    if (!packagePath.empty() && !ShaderCompileService::IsCompilerAvailable()
+        && !std::filesystem::exists(packagePath, existsError) && ShaderCompileService::RequestCookedProgram(packagePath))
+    {
+        out.pending = true;
+        return true;
+    }
     ShaderProgramCompileResult served{};
     const bool fromIndex = !packagePath.empty() && ShaderCompileService::ServeCachedProgram(packagePath, kind, served);
     index.CountLookup(fromIndex);
@@ -327,6 +337,11 @@ MaterialBuildResult BuildMaterialToShaderPackage(const GameEngine::MaterialDocum
         if (!ShaderCompileService::CompileProgramToCache(creq, kind, cres, &compileErr))
         {
             recordClosure(cres);
+            if (cres.pending)
+            {
+                out.pending = true;
+                return out;
+            }
             out.errors.push_back("Material build failed: " + compileErr);
             // A missing/mis-signatured EvaluateSurface errors at the ADAPTER's
             // call site, which is truthful but points away from the actual fix.

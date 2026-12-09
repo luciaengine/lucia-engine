@@ -1,16 +1,14 @@
 #include "UrlAssetLoads.h"
 
+#include "BrowserFetch.h"
+
 #include "Assets/AssetManager.h"
 #include "Core/Engine.h"
 #include "Types/Fnv1a.h"
 
-#include <emscripten/emscripten.h>
-
-#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <mutex>
 #include <optional>
 #include <string_view>
@@ -30,54 +28,6 @@ namespace
 
 // Under the asset root: every URL's file lands in its own folder, named by the URL's hash.
 constexpr std::string_view kUrlAssetFolder = "Web";
-
-// The browser fetches every URL; the result waits in JavaScript until PollUrlFetch takes it, so
-// nothing reaches the module between two of its calls.
-EM_JS(int, StartUrlFetch, (const char* url), {
-    var fetches = Module['geUrlFetches'] || (Module['geUrlFetches'] = { next: 1, pending: {} });
-    var id = fetches.next++;
-    var entry = { done: false, status: 0, bytes: null };
-    fetches.pending[id] = entry;
-    fetch(UTF8ToString(url))
-        .then(function(response) {
-            entry.status = response.status;
-            return response.ok ? response.arrayBuffer() : null;
-        })
-        .then(function(buffer) {
-            entry.bytes = buffer ? new Uint8Array(buffer) : null;
-            entry.done = true;
-        }, function() {
-            entry.status = -1;
-            entry.done = true;
-        });
-    return id;
-});
-
-// 0 while the fetch runs; 1 when the file arrived, its bytes at *outData (malloc) and their
-// count at *outSize; 2 when it failed, with the HTTP status (or -1) at *outSize. A finished
-// fetch is forgotten here.
-EM_JS(int, PollUrlFetch, (int id, uint8_t** outData, int32_t* outSize), {
-    var fetches = Module['geUrlFetches'];
-    var entry = fetches && fetches.pending[id];
-    if (!entry || !entry.done)
-        return 0;
-    delete fetches.pending[id];
-    if (!entry.bytes) {
-        HEAP32[outSize >> 2] = entry.status;
-        return 2;
-    }
-    var data = _malloc(entry.bytes.length);
-    HEAPU8.set(entry.bytes, data);
-    HEAPU32[outData >> 2] = data;
-    HEAP32[outSize >> 2] = entry.bytes.length;
-    return 1;
-});
-
-EM_JS(void, DropUrlFetch, (int id), {
-    var fetches = Module['geUrlFetches'];
-    if (fetches)
-        delete fetches.pending[id];
-});
 
 // The last path segment of the URL, without its query or fragment; empty when it has no
 // extension, which the asset manager needs to pick the loader. A blob: URL (a file the page
@@ -116,15 +66,6 @@ std::filesystem::path AssetPathFor(const std::string& url, const std::string& fi
     return std::filesystem::path(kUrlAssetFolder) / std::format("{:016x}", hash) / fileName;
 }
 
-bool WriteFile(const std::filesystem::path& file, const uint8_t* data, size_t size)
-{
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    std::ofstream out(file, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(size));
-    return static_cast<bool>(out);
-}
-
 } // namespace
 
 UrlAssetLoads::~UrlAssetLoads()
@@ -160,7 +101,7 @@ uint32_t UrlAssetLoads::Start(const std::string& url, std::string& outError)
     m_HandleByUrl[url] = handle;
     Load& load = m_Loads[handle];
     load.Url = url;
-    load.FetchId = StartUrlFetch(url.c_str());
+    load.FetchId = StartBrowserFetch(url.c_str());
     return handle;
 }
 
@@ -201,7 +142,7 @@ void UrlAssetLoads::Clear()
     for (auto& [handle, load] : m_Loads)
     {
         if (load.FetchId != 0)
-            DropUrlFetch(load.FetchId);
+            DropBrowserFetch(load.FetchId);
     }
     m_Loads.clear();
     m_HandleByUrl.clear();
@@ -211,11 +152,11 @@ void UrlAssetLoads::AdvanceFetch(Load& load)
 {
     uint8_t* data = nullptr;
     int32_t size = 0;
-    const int state = PollUrlFetch(load.FetchId, &data, &size);
-    if (state == 0)
+    const BrowserFetchState state = PollBrowserFetch(load.FetchId, &data, &size);
+    if (state == BrowserFetchState::Running)
         return;
     load.FetchId = 0;
-    if (state == 2)
+    if (state == BrowserFetchState::Failed)
     {
         load.Status = UrlAssetStatus::Failed;
         load.Failure = size > 0
@@ -228,7 +169,7 @@ void UrlAssetLoads::AdvanceFetch(Load& load)
 
     auto& engine = EngineCore::GetInstance();
     const std::filesystem::path relative = AssetPathFor(load.Url, FileNameOf(load.Url));
-    const bool written = WriteFile(engine.GetResolvedAssetRoot() / relative, data, static_cast<size_t>(size));
+    const bool written = WriteFileBytes(engine.GetResolvedAssetRoot() / relative, data, static_cast<size_t>(size));
     std::free(data);
     if (!written)
     {
