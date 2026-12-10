@@ -172,9 +172,9 @@ if(BUILD_MANAGED_HOTRELOAD)
 
 if (NOT TARGET BuildManagedHotReload)
   add_custom_target(BuildManagedHotReload ALL
-      COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/HotReload/GameEngine.HotReload.csproj -c ${GE_MANAGED_TEST_CFG}
-      COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/GameEngine.CoreBridge.csproj -c ${GE_MANAGED_TEST_CFG}
-	      COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/GameEngine.CompileServerHost.csproj -c ${GE_MANAGED_TEST_CFG}
+      COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/HotReload/GameEngine.HotReload.csproj -c ${GE_MANAGED_TEST_CFG} ${GE_DOTNET_ENTITY_HANDLE_ARG}
+      COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/GameEngine.CoreBridge.csproj -c ${GE_MANAGED_TEST_CFG} ${GE_DOTNET_ENTITY_HANDLE_ARG}
+	      COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/GameEngine.CompileServerHost.csproj -c ${GE_MANAGED_TEST_CFG} ${GE_DOTNET_ENTITY_HANDLE_ARG}
 
       WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
       COMMENT "Building managed HotReload and CoreBridge projects")
@@ -198,13 +198,13 @@ endif()
 
 # Optional managed interop test project (NUnit)
 add_custom_target(BuildManagedInteropTests ALL
-    COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropTests/InteropTests.csproj -c ${GE_MANAGED_TEST_CFG}
+    COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropTests/InteropTests.csproj -c ${GE_MANAGED_TEST_CFG} ${GE_DOTNET_ENTITY_HANDLE_ARG}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building managed interop tests")
 add_dependencies(HotReloadPipelineTests BuildManagedInteropTests)
 # Managed CoreBridge tests (NUnit)
 add_custom_target(BuildManagedCoreBridgeTests ALL
-    COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CoreBridgeTests/CoreBridgeTests.csproj -c ${GE_MANAGED_TEST_CFG}
+    COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CoreBridgeTests/CoreBridgeTests.csproj -c ${GE_MANAGED_TEST_CFG} ${GE_DOTNET_ENTITY_HANDLE_ARG}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building managed CoreBridge tests")
 add_dependencies(HotReloadPipelineTests BuildManagedCoreBridgeTests)
@@ -238,7 +238,7 @@ add_custom_command(TARGET BuildManagedCoreBridgeTests POST_BUILD
 # and staging steps use, or the run tests an output nothing was staged into.
 add_test(NAME ManagedCoreBridgeTests
     COMMAND ${DOTNET_EXECUTABLE} test ${CMAKE_SOURCE_DIR}/Managed/CoreBridgeTests/CoreBridgeTests.csproj
-            -c ${GE_MANAGED_TEST_CFG})
+            -c ${GE_MANAGED_TEST_CFG} ${GE_DOTNET_ENTITY_HANDLE_ARG})
 set_tests_properties(ManagedCoreBridgeTests PROPERTIES
     TIMEOUT 120
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
@@ -276,7 +276,7 @@ get_filename_component(DOTNET_DIR "${DOTNET_EXECUTABLE}" DIRECTORY)
 # tests failing with DllNotFoundException. A false red that looks exactly like a broken change.
 add_test(NAME ManagedInteropTests
     COMMAND ${DOTNET_EXECUTABLE} test ${CMAKE_SOURCE_DIR}/Managed/InteropTests/InteropTests.csproj
-            -c ${GE_MANAGED_TEST_CFG})
+            -c ${GE_MANAGED_TEST_CFG} ${GE_DOTNET_ENTITY_HANDLE_ARG})
 # Run from repo root and set env so native shim is discoverable and correct dotnet is used
 set_tests_properties(ManagedInteropTests PROPERTIES
     TIMEOUT 120
@@ -286,7 +286,7 @@ set_tests_properties(ManagedInteropTests PROPERTIES
 
 # Build and run a tiny managed smoke to validate DllImport resolution
 add_custom_target(ManagedInteropSmoke ALL
-    COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropSmoke/InteropSmoke.csproj -c Debug
+    COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropSmoke/InteropSmoke.csproj -c Debug ${GE_DOTNET_ENTITY_HANDLE_ARG}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building managed interop smoke")
 

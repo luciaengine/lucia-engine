@@ -543,5 +543,3 @@ _reports/
 # repository (Packages/unity-import/Tools/UnityConverter.dll.source).
 !/Packages/unity-import/Tools/UnityConverter.dll
 
-# Written by CMake configure from GE_ENTITY_HANDLE_64.
-Managed/EntityHandleWidth.g.props

@@ -129,7 +129,7 @@ function(ge_add_managed_assembly target_name)
   foreach(_shared
       "${CMAKE_SOURCE_DIR}/Managed/Directory.Build.props"
       "${CMAKE_SOURCE_DIR}/Managed/Directory.Build.targets"
-      "${CMAKE_SOURCE_DIR}/Managed/EntityHandleWidth.g.props"
+      "${GE_ENTITY_HANDLE_PROPS_FILE}"
       "${CMAKE_SOURCE_DIR}/Managed/Common/EntityId.cs")
     if(EXISTS "${_shared}")
       list(APPEND _sources "${_shared}")
@@ -163,6 +163,7 @@ function(ge_add_managed_assembly target_name)
             --configuration $<CONFIG>
             -nologo
             -v:minimal
+            ${GE_DOTNET_ENTITY_HANDLE_ARG}
             /p:UseSharedCompilation=true
     COMMAND ${CMAKE_COMMAND} -E touch_nocreate "${_assembly}"
     COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"

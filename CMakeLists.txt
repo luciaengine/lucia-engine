@@ -343,8 +343,9 @@ add_compile_definitions(GE_DEBUG_INSTRUMENTATION=${GE_DEBUG_INSTRUMENTATION_VALU
 # The entity handle width. ECS/Handle.h decides it; ECS/ECS.h, Scripting/ECSABI.h and
 # Managed/Common/EntityId.cs follow the same switch. OFF: one 32-bit
 # word, 1,048,576 live entities and 4,095 versions per slot. ON: two 32-bit words, 4,294,967,295
-# entities and 2,147,483,647 versions per slot. The managed projects read the same width from
-# Managed/EntityHandleWidth.g.props, written here. Saved scenes and prefabs load in both widths.
+# entities and 2,147,483,647 versions per slot. Each build tree writes its own
+# generated/EntityHandleWidth.g.props and passes it to MSBuild via -p:GeEntityHandleProps=...
+# so configuring one build tree never modifies the source tree. Saved scenes and prefabs load in both widths.
 option(GE_ENTITY_HANDLE_64 "Use 64-bit entity handles (two 32-bit words) instead of one 32-bit word" OFF)
 if(GE_ENTITY_HANDLE_64 AND EMSCRIPTEN)
     message(FATAL_ERROR "GE_ENTITY_HANDLE_64 is not available in a web build: the web library passes entity ids to JavaScript as 32-bit numbers. Configure the web build with -DGE_ENTITY_HANDLE_64=OFF.")
@@ -363,9 +364,11 @@ else()
     set(_ge_generated_bindings_dir "")
 endif()
 add_compile_definitions(GE_ENTITY_HANDLE_64=${GE_ENTITY_HANDLE_64_VALUE})
-file(CONFIGURE OUTPUT "${CMAKE_SOURCE_DIR}/Managed/EntityHandleWidth.g.props"
+set(GE_ENTITY_HANDLE_PROPS_FILE "${CMAKE_BINARY_DIR}/generated/EntityHandleWidth.g.props")
+file(CONFIGURE OUTPUT "${GE_ENTITY_HANDLE_PROPS_FILE}"
      CONTENT "<Project>\n  <PropertyGroup>\n    <GeEntityHandle64>@_ge_entity_handle_64_msbuild@</GeEntityHandle64>\n    <GeGeneratedBindingsDir>@_ge_generated_bindings_dir@</GeGeneratedBindingsDir>\n  </PropertyGroup>\n</Project>\n"
      @ONLY)
+set(GE_DOTNET_ENTITY_HANDLE_ARG "-p:GeEntityHandleProps=${GE_ENTITY_HANDLE_PROPS_FILE}")
 
 # The global definitions a module built out of process needs to compile engine headers as the
 # engine did, for the "globaldefs" line of every NativeScripting SDK manifest. _DEBUG is part of
