@@ -210,11 +210,13 @@ Vector3 Normalized(Vector3 v)
     return v * (1.0f / std::sqrt(lenSq));
 }
 
+// A left-button pointer event whose ray starts at `rayOrigin`, an offset from `anchor`.
 ScenePointerEvent MakePointer(PointerPhase phase,
                               float viewX,
                               float viewY,
                               const Vector3& rayOrigin,
-                              const Vector3& rayDirection)
+                              const Vector3& rayDirection,
+                              const WorldPosition& anchor = {})
 {
     ScenePointerEvent event{};
     event.phase = phase;
@@ -223,7 +225,7 @@ ScenePointerEvent MakePointer(PointerPhase phase,
     event.viewY = viewY;
     event.viewW = 800.0f;
     event.viewH = 600.0f;
-    GameEngine::Editor::TestStubs::SetTestPointerRay(event, rayOrigin, Normalized(rayDirection));
+    GameEngine::Editor::TestStubs::SetTestPointerRay(event, rayOrigin, Normalized(rayDirection), anchor);
     event.CameraOffset = rayOrigin;
     event.CameraRight = Vector3(1.0f, 0.0f, 0.0f);
     event.CameraUp = Vector3(0.0f, 1.0f, 0.0f);
@@ -373,6 +375,100 @@ TEST_F(SplineToolTests, DirectKnotDragFallsBackWhenCameraForwardIsNonFinite)
         100.0f,
         camera,
         Vector3(3.0f, 0.0f, -10.0f))));
+}
+
+// 300 km out a 32-bit world value steps by 31.25 mm. The eye stands in the sector whose origin is kFarAnchor.
+const WorldPosition kFarAnchor{300032.0, 0.0, 300032.0};
+
+// The world position of `local`, a point of the spline of the root entity `entity`: its position plus the point,
+// in double. No transform pass runs in the test, so the root's Transform is its place.
+WorldPosition SplinePointWorld(const World& world, GameEngine::ECS::EntityHandle entity, const Vector3& local)
+{
+    return world.GetComponent<Transform>(entity)->GetPosition() + local;
+}
+
+// A stroke 300 km out on the fallback plane stores the points where the exact pointer ray meets the plane, not the
+// 32-bit world values of those points.
+TEST_F(SplineToolTests, AStroke300KmOutStoresTheExactHitOfItsPoints)
+{
+    ScopedSplineSnapSettings snapSettings("SplineFarStroke");
+    World* world = GetWorld();
+    auto* splineService = GameEngine::SplineECS::SplineService::TryGet();
+    ASSERT_NE(splineService, nullptr);
+
+    const Vector3 down(0.0f, -1.0f, 0.0f);
+    const Vector3 first(-31.988f, 10.0f, -24.993f);
+    const Vector3 last(-27.988f, 10.0f, -24.993f);
+    SplineTool tool(*world);
+    tool.OnPointerEvent(MakePointer(PointerPhase::Down, 100.0f, 100.0f, first, down, kFarAnchor));
+    tool.OnPointerEvent(MakePointer(PointerPhase::Move, 120.0f, 100.0f, Vector3(-29.988f, 10.0f, -24.993f), down,
+                                    kFarAnchor));
+    tool.OnPointerEvent(MakePointer(PointerPhase::Up, 140.0f, 100.0f, last, down, kFarAnchor));
+
+    GameEngine::ECS::EntityHandle created{};
+    world->Query<GameEngine::ECS::Read<SplineComponent>>().Each(
+        [&created](GameEngine::ECS::EntityHandle entity, const SplineComponent&) { created = entity; });
+    ASSERT_TRUE(created.IsValid()) << "the stroke made no spline";
+    const SplineComponent& spline = *world->GetComponent<SplineComponent>(created);
+    const auto* data = splineService->GetSplineData(
+        GameEngine::SplineECS::SplineHandle(spline.SplineDataIndex, spline.SplineDataGeneration));
+    ASSERT_NE(data, nullptr);
+    ASSERT_GE(data->Points.size(), 2u);
+
+    const WorldPosition firstHit = kFarAnchor + Vector3(first.x, 0.0f, first.z);
+    const WorldPosition lastHit = kFarAnchor + Vector3(last.x, 0.0f, last.z);
+    const WorldPosition storedFirst = SplinePointWorld(*world, created, data->Points.front().Position);
+    const WorldPosition storedLast = SplinePointWorld(*world, created, data->Points.back().Position);
+    EXPECT_NEAR(storedFirst.X, firstHit.X, 1.0e-3);
+    EXPECT_NEAR(storedFirst.Y, firstHit.Y, 1.0e-3);
+    EXPECT_NEAR(storedFirst.Z, firstHit.Z, 1.0e-3);
+    EXPECT_NEAR(storedLast.X, lastHit.X, 1.0e-3);
+    EXPECT_NEAR(storedLast.Z, lastHit.Z, 1.0e-3);
+}
+
+// A knot dragged 10 mm 300 km out moves 10 mm: the drag adds no 31.25 mm step of a 32-bit world value.
+TEST_F(SplineToolTests, AKnotDragOf10Mm300KmOutMovesTheKnot10Mm)
+{
+    World* world = GetWorld();
+    auto* splineService = GameEngine::SplineECS::SplineService::TryGet();
+    ASSERT_NE(splineService, nullptr);
+
+    const auto splineHandle = splineService->CreateSpline(GameEngine::Spline::SplineType::Linear, false);
+    auto* splineData = splineService->GetSplineData(splineHandle);
+    ASSERT_NE(splineData, nullptr);
+    splineData->AddPoint(Vector3(0.0f, 10.0f, 0.0f), 1.0f);
+    splineData->AddPoint(Vector3(4.0f, 10.0f, 0.0f), 1.0f);
+    splineService->RebuildCache(splineHandle);
+
+    const WorldPosition position{300000.012, 0.0, 300000.007};
+    Entity entity = world->Create();
+    entity.Set(Transform::FromTRS(position, Quaternion(1.0f, 0.0f, 0.0f, 0.0f), Vector3(1.0f, 1.0f, 1.0f)));
+    WorldTransform placed{};
+    placed.Position = position;
+    entity.Set(placed);
+    SplineComponent spline{};
+    spline.SplineDataIndex = splineHandle.Index();
+    spline.SplineDataGeneration = splineHandle.Generation();
+    entity.Set(spline);
+    world->ProcessCommands();
+
+    SplineTool tool(*world);
+    tool.SetSelectionListQuery([handle = entity.GetHandle()] {
+        return std::vector<GameEngine::ECS::EntityHandle>{handle};
+    });
+
+    // The eye stands 10 m in front of the first knot; a ray turned by 1 mrad meets the knot's plane 10 mm aside.
+    const Vector3 knot = position - kFarAnchor + Vector3(0.0f, 10.0f, 0.0f);
+    const Vector3 camera = knot + Vector3(0.0f, 0.0f, 10.0f);
+    tool.OnPointerEvent(MakePointer(PointerPhase::Down, 100.0f, 100.0f, camera, Vector3(0.0f, 0.0f, -1.0f), kFarAnchor));
+    tool.OnPointerEvent(
+        MakePointer(PointerPhase::Move, 120.0f, 100.0f, camera, Vector3(0.001f, 0.0f, -1.0f), kFarAnchor));
+    tool.OnPointerEvent(
+        MakePointer(PointerPhase::Up, 120.0f, 100.0f, camera, Vector3(0.001f, 0.0f, -1.0f), kFarAnchor));
+
+    EXPECT_NEAR(splineData->Points[0].Position.x, 0.010f, 1.0e-3f);
+    EXPECT_NEAR(splineData->Points[0].Position.y, 10.0f, 1.0e-3f);
+    EXPECT_NEAR(splineData->Points[0].Position.z, 0.0f, 1.0e-3f);
 }
 
 TEST_F(SplineToolTests, BrushStrokeCanContinueAcrossTerrain)
@@ -786,12 +882,75 @@ TEST_F(SplineToolTests, TheSplineEntryClaimsASplineSelectionAndFramesItsKnot)
     EXPECT_FALSE(entry.ActivatesForSelection(*world, plain, {plain}));
     EXPECT_TRUE(entry.ActivatesForSelection(*world, plain, {plain, fixture.SplineEntity}));
 
-    Vector3 target{};
+    WorldPosition target{};
     EXPECT_FALSE(entry.FrameTarget(*world, target));
     SelectKnot(*State, fixture.SplineEntity, 2);
     ASSERT_TRUE(entry.FrameTarget(*world, target));
-    EXPECT_FLOAT_EQ(target.x, fixture.Data->Points[2].Position.x);
+    EXPECT_DOUBLE_EQ(target.X, fixture.Data->Points[2].Position.x);
 }
+
+// 300 km out the knot that Frame Selected centers on, and the transform tool's pivot, is the knot's exact
+// position: the entity's position plus the knot, not a 32-bit world value.
+TEST_F(SplineToolTests, TheFrameTargetOfAKnot300KmOutIsItsExactPosition)
+{
+    World* world = GetWorld();
+    SplineFixture fixture = MakeSplineEntity(world, 4);
+    const WorldPosition position{300000.012, 0.0, 300000.007};
+    WorldTransform placed{};
+    placed.Position = position;
+    world->AddComponentImmediate(fixture.SplineEntity, placed);
+    SelectKnot(*State, fixture.SplineEntity, 1);
+
+    WorldPosition target{};
+    ASSERT_TRUE(GameEngine::Editor::MakeSplineToolStripEntry().FrameTarget(*world, target));
+    const Vector3 knot = fixture.Data->Points[1].Position;
+    EXPECT_NEAR(target.X, position.X + knot.x, 1.0e-3);
+    EXPECT_NEAR(target.Y, position.Y + knot.y, 1.0e-3);
+    EXPECT_NEAR(target.Z, position.Z + knot.z, 1.0e-3);
+}
+
+// Two Shift+clicks from one sector and a third after the eye moves into the next sector: the points the tool
+// holds stay at their hits, so a ray straight down at each hit, from the new sector, picks that point. The pick
+// radius (kControlPointPickRadius, 1.5 m) bounds the check: it finds a point left one sector away, not a mm error.
+TEST_F(SplineToolTests, ClickedPointsKeepTheirPlaceWhenTheEyeMovesIntoTheNextSector)
+{
+    World* world = GetWorld();
+    const WorldPosition next = kFarAnchor + Vector3(1024.0f, 0.0f, 0.0f);
+    const std::vector<WorldPosition> hits{{301000.012, 0.0, 300040.007},
+                                          {301030.012, 0.0, 300040.007},
+                                          {301015.012, 0.0, 300070.007}};
+    const Vector3 down(0.0f, -1.0f, 0.0f);
+    const Vector3 above(0.0f, 10.0f, 0.0f);
+    SplineTool tool(*world);
+    tool.OnActivated();
+    for (std::size_t point = 0; point < hits.size(); ++point)
+    {
+        const WorldPosition& anchor = point < 2 ? kFarAnchor : next;
+        ScenePointerEvent click = MakePointer(PointerPhase::Down, 100.0f, 100.0f, (hits[point] - anchor) + above, down,
+                                              anchor);
+        click.shift = true;
+        tool.OnPointerEvent(click);
+    }
+
+    GameEngine::Editor::SceneTools::GizmoCollector collector;
+    tool.GatherGizmos(collector);
+    GameEngine::Editor::SceneTools::IGizmo* preview = nullptr;
+    for (GameEngine::Editor::SceneTools::IGizmo* gizmo : collector.GetGizmos())
+    {
+        if (dynamic_cast<GameEngine::Editor::SceneTools::SplineGizmo*>(gizmo))
+            preview = gizmo;
+    }
+    ASSERT_NE(preview, nullptr);
+    for (std::size_t point = 0; point < hits.size(); ++point)
+    {
+        const ScenePointerEvent probe =
+            MakePointer(PointerPhase::Move, 100.0f, 100.0f, (hits[point] - next) + above, down, next);
+        const GameEngine::Editor::SceneTools::GizmoHitResult hit = preview->HitTest(probe);
+        ASSERT_TRUE(hit.hit) << "no held point under point " << point;
+        EXPECT_EQ(hit.info.handleId, point) << "the ray at point " << point << " picks another point";
+    }
+}
+
 
 // A spline another feature owns as its shape (a mark-up region's outline) is left out of "show
 // all controls": a road's edit never offers its knots, its own edit offers no road's, and a
@@ -1184,13 +1343,12 @@ TEST_F(SplineToolTests, TwoDimensionalViewDrawsTheSplineWithoutTheGroundDrape)
     settings.SetShowWidthEnvelope(envelopeBefore);
 }
 
-// One Scene View frame of the spline gizmo: the view's gizmo groups reset, then one Render.
-void RenderSplineGizmoFrame(GameEngine::Editor::SceneTools::SplineSceneGizmo& gizmo, World* world, ViewId view)
+// One Scene View frame of the spline gizmo seen from `eye`: the view's gizmo groups reset, then one Render.
+void RenderSplineGizmoFrame(GameEngine::Editor::SceneTools::SplineSceneGizmo& gizmo, World* world, ViewId view,
+                            const WorldPosition& eye = WorldPosition{4.0, 20.0, -30.0})
 {
     GameEngine::Editor::SceneTools::ResetGizmoLineGroups(view);
     GameEngine::Editor::SceneTools::ResetGizmoTriangleGroups(view);
-    const Vector3 camera(4.0f, 20.0f, -30.0f);
-    const GameEngine::Mathematics::WorldPosition eye = GameEngine::Mathematics::WorldPosition::FromVector3(camera);
     GameEngine::Editor::SceneTools::GizmoRenderContext context(
         view, view, GameEngine::Editor::TestStubs::MakeGizmoTestCamera(eye), &eye, nullptr, world);
     gizmo.Render(context);
@@ -1377,6 +1535,102 @@ TEST_F(SplineToolTests, TheDrapeReadsTheMeshesUnderASplineOnlyWhenTheSceneOrTheS
 
     GameEngine::Editor::SceneTools::ResetGizmoLineGroups(kView);
     GameEngine::Editor::SceneTools::ResetGizmoTriangleGroups(kView);
+    settings.SetDrapeToSurface(drapeBefore);
+}
+
+// Places the root entity `entity` at `position`: its Transform and its WorldTransform, with a new transform version.
+void PlaceRoot(World* world, GameEngine::ECS::EntityHandle entity, const WorldPosition& position)
+{
+    world->GetComponentForWrite<Transform>(entity)->Position = position;
+    WorldTransform placed{};
+    if (const WorldTransform* current = world->GetComponent<WorldTransform>(entity))
+        placed = *current;
+    placed.Position = position;
+    ++placed.Version;
+    world->AddComponentImmediate(entity, placed);
+}
+
+// The mean of the vertices of the triangle groups drawn in `color`; NaN when there are none.
+Vector3 DrawnTriangleCentroid(ViewId view, const GameEngine::Color& color)
+{
+    Vector3 sum(0.0f, 0.0f, 0.0f);
+    std::size_t count = 0;
+    if (const auto* triangles = GameEngine::Editor::SceneTools::GetGizmoTriangleGroups(view))
+    {
+        for (const auto& group : *triangles)
+        {
+            if (group.color != color)
+                continue;
+            for (std::size_t i = 0; i + 2 < group.vertices.size(); i += 3)
+                sum = sum + Vector3(group.vertices[i], group.vertices[i + 1], group.vertices[i + 2]);
+            count += group.vertices.size() / 3u;
+        }
+    }
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    return count == 0u ? Vector3(nan, nan, nan) : sum * (1.0f / static_cast<float>(count));
+}
+
+// 300 km out a 32-bit world value steps by 31.25 mm, and the gizmo draws each spline in the frame of its anchor.
+// A selected road's knots and handles and a selected region's knots draw where they draw at the origin, with the
+// splines and the eye moved by whole sectors, and the selected knot stands on its knot within 0.1 mm.
+TEST_F(SplineToolTests, SelectedSplinesFarFromTheOriginDrawTheirHandlesOnTheirKnots)
+{
+    World* world = GetWorld();
+    auto& settings = GameEngine::Editor::SplineEditorSettings::Get();
+    const bool drapeBefore = settings.GetDrapeToSurface();
+    const bool envelopeBefore = settings.GetShowWidthEnvelope();
+    settings.SetDrapeToSurface(false);
+    // The width envelope is a drape: it draws from the 32-bit world values of the drape cache.
+    settings.SetShowWidthEnvelope(false);
+    const SplineFixture road = MakeSplineEntity(world, 3); // knots at x = 0, 4 and 8, y = 10
+    const SplineFixture region = MakeSplineEntity(world, 3, /*closed=*/true);
+    auto* splines = GameEngine::SplineECS::SplineService::TryGet();
+    splines->GetSplineData(road.Handle)->Type = GameEngine::Spline::SplineType::CubicBezier;
+    splines->RebuildCache(road.Handle);
+    GameEngine::Editor::SetSplineOwnerQuery(
+        [regionEntity = region.SplineEntity](const GameEngine::ECS::World&, GameEngine::ECS::EntityHandle entity) {
+            return GameEngine::Editor::SplineOwnerClaim{entity == regionEntity, false};
+        });
+    SelectKnot(*State, road.SplineEntity, 1);
+
+    constexpr ViewId kView = 9086;
+    GameEngine::Editor::SceneTools::SplineSceneGizmo gizmo(*world);
+    gizmo.SetIsEntitySelectedQuery(
+        [roadEntity = road.SplineEntity, regionEntity = region.SplineEntity](GameEngine::ECS::EntityHandle entity) {
+            return entity == roadEntity || entity == regionEntity;
+        });
+    const Vector3 roadOffset(12.012f, 0.0f, 7.007f);
+    const Vector3 regionOffset(-20.009f, 0.0f, 30.013f);
+    const Vector3 eyeOffset(4.0f, 20.0f, -30.0f);
+    const GameEngine::Color selectedColor = GameEngine::ColorUtils::UnpackArgb(settings.GetKnotSelectedColor());
+
+    PlaceRoot(world, road.SplineEntity, WorldPosition{} + roadOffset);
+    PlaceRoot(world, region.SplineEntity, WorldPosition{} + regionOffset);
+    RenderSplineGizmoFrame(gizmo, world, kView, WorldPosition{} + eyeOffset);
+    const std::vector<float> nearStreams = DrawnGizmoStreams(kView);
+
+    PlaceRoot(world, road.SplineEntity, kFarAnchor + roadOffset);
+    PlaceRoot(world, region.SplineEntity, kFarAnchor + regionOffset);
+    RenderSplineGizmoFrame(gizmo, world, kView, kFarAnchor + eyeOffset);
+    const std::vector<float> farStreams = DrawnGizmoStreams(kView);
+    // The eye's sector origin is kFarAnchor: drawn vertices are meters from it.
+    const Vector3 knot = (kFarAnchor + roadOffset + Vector3(4.0f, 10.0f, 0.0f)) - kFarAnchor;
+    const Vector3 drawnKnot = DrawnTriangleCentroid(kView, selectedColor);
+
+    ASSERT_FALSE(nearStreams.empty()) << "positive control: the gizmo drew the splines";
+    ASSERT_EQ(farStreams.size(), nearStreams.size());
+    float largest = 0.0f;
+    for (std::size_t i = 0; i < nearStreams.size(); ++i)
+        largest = std::max(largest, std::abs(farStreams[i] - nearStreams[i]));
+    EXPECT_LE(largest, 1.0e-4f) << "a far vertex stands off its place at the origin";
+    EXPECT_NEAR(drawnKnot.x, knot.x, 1.0e-4f);
+    EXPECT_NEAR(drawnKnot.y, knot.y, 1.0e-4f);
+    EXPECT_NEAR(drawnKnot.z, knot.z, 1.0e-4f);
+
+    GameEngine::Editor::SceneTools::ResetGizmoLineGroups(kView);
+    GameEngine::Editor::SceneTools::ResetGizmoTriangleGroups(kView);
+    GameEngine::Editor::SetSplineOwnerQuery({});
+    settings.SetShowWidthEnvelope(envelopeBefore);
     settings.SetDrapeToSurface(drapeBefore);
 }
 
