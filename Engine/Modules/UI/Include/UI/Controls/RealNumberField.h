@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -118,6 +119,11 @@ public:
     // After layout: check if the text overflows the field box and compact if needed.
     void OnPostLayout() override;
 
+    /// The width this field needs to show its widest short form ("-888K" to "-888T") with no cut, in logical px: its
+    /// frame, its editor's padding and border from the style, and the text width that OnPostLayout measures. No value
+    /// and no layout reach it. Empty with no editor or no font.
+    std::optional<float> WidthToShowAnyShortForm();
+
 protected:
     // `inputIdPrefix` names the embedded text input for automation. The input always has the class
     // float-field-input, which the value-box style rules select.
@@ -134,6 +140,8 @@ private:
 
     // Format the value. If compact is true, use suffix notation for large/small values.
     std::string FormatValue(T v, bool compact);
+    // The text width of the widest short form at this font, size and letter spacing; kept for the last of them.
+    float WidestShortFormWidth(Rendering::Text::FontAtlas& font, float pixelSize, float letterSpacing);
 
     void BeginDragToChange(float mouseX);
     void UpdateDragToChange(float mouseX);
@@ -144,6 +152,10 @@ private:
 
     bool m_UseCompactFormat = true;
     int m_FixedDecimalPlaces = -1;
+    Rendering::Text::FontAtlas* m_ShortFormFont = nullptr;
+    float m_ShortFormPixelSize = 0.0f;
+    float m_ShortFormLetterSpacing = 0.0f;
+    float m_WidestShortFormPx = 0.0f;
 
     bool m_HasValueRange = false;
     T m_ValueRangeMin = T(0);

@@ -6,7 +6,9 @@
 #include "UI/UIEvents.h"
 #include "UI/UIManager.h"
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <memory>
 
 namespace GameEngine {
@@ -155,6 +157,45 @@ void RealVector3Field<TVector, TComponentField, kX, kY, kZ>::EnableComponentDrag
         m_Y->EnableDragToChange();
     if (m_Z)
         m_Z->EnableDragToChange();
+}
+
+template <typename TVector, typename TComponentField, auto kX, auto kY, auto kZ>
+std::optional<float> RealVector3Field<TVector, TComponentField, kX, kY, kZ>::WidthToShowEveryShortForm()
+{
+    // The three boxes share the field equally, so the widest box need sets each box's width. The rest is the style's:
+    // the field's padding and border, the gaps, each part's margins and each letter's width.
+    const LayoutInputs& layout = this->GetResolvedStyle().Layout;
+    float need = layout.Padding.Left + layout.Padding.Right + layout.BorderWidth.Left + layout.BorderWidth.Right;
+    const auto& children = this->GetChildren();
+    if (!children.empty())
+        need += layout.ColumnGap * static_cast<float>(children.size() - 1);
+    for (const auto& child : children)
+    {
+        const LayoutInputs& part = child->GetResolvedStyle().Layout;
+        need += part.Margin.Left + part.Margin.Right;
+        if (child.get() != m_X && child.get() != m_Y && child.get() != m_Z)
+            need += LetterWidth(*child);
+    }
+    TComponentField* const boxes[] = {m_X, m_Y, m_Z};
+    float widestBox = 0.0f;
+    for (TComponentField* box : boxes)
+    {
+        const std::optional<float> boxNeed = box ? box->WidthToShowAnyShortForm() : std::nullopt;
+        if (!boxNeed)
+            return std::nullopt;
+        widestBox = std::max(widestBox, *boxNeed);
+    }
+    return need + widestBox * static_cast<float>(std::size(boxes));
+}
+
+template <typename TVector, typename TComponentField, auto kX, auto kY, auto kZ>
+float RealVector3Field<TVector, TComponentField, kX, kY, kZ>::LetterWidth(const UIElement& letter)
+{
+    // A letter has a fixed width in the sheet; one sized by its text keeps that width at every layout.
+    const LayoutInputs& layout = letter.GetResolvedStyle().Layout;
+    if (layout.Width.IsPx())
+        return std::max(layout.Width.Value, layout.MinWidth.IsPx() ? layout.MinWidth.Value : 0.0f);
+    return letter.GetLayoutWidth();
 }
 
 template <typename TVector, typename TComponentField, auto kX, auto kY, auto kZ>

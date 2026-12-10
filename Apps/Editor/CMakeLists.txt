@@ -332,6 +332,7 @@ set(EDITOR_SOURCES
 	Source/UI/Layout/DockConfigElements.cpp
 	Source/UI/Layout/EditorDockConfigParser.cpp
 	Source/Inspectors/TransformInspector.cpp
+	Source/Inspectors/Vector3Row.cpp
 	Source/Inspectors/BuiltInComponentTraits.cpp
 	Source/Inspectors/BuiltInInspectorRegistration.cpp
 	Source/Inspectors/ComponentIconClass.cpp
