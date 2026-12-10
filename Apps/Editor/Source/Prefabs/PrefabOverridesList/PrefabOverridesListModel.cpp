@@ -183,8 +183,8 @@ void DescribeReflectedValue(const ECS::World& prefabWorld, const ECS::FieldInfo&
                 row.PrefabValue = AssetNameOf(GUID(data));
             break;
         case ECS::FieldTypeId::EntityHandle:
-            if (std::uint32_t id = 0; ReadAt(bytes, offset, id))
-                row.PrefabValue = id == 0 ? std::string("None") : EntityDisplayName(prefabWorld, ECS::EntityHandle(id));
+            if (ECS::EntityId id = 0; ReadAt(bytes, offset, id))
+                row.PrefabValue = id == 0 ? std::string("None") : EntityDisplayName(prefabWorld, ECS::EntityHandle::FromBits(id));
             break;
         default:
             break;

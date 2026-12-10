@@ -145,7 +145,7 @@ EMSCRIPTEN_KEEPALIVE uint32_t ge_instantiate_model(uint32_t handle, uint32_t par
     }
     if (parent.IsValid() && !SetEntityParent(*world, created.rootEntity, parent, kCall))
         return ECS::kInvalidEntity;
-    return created.rootEntity.id;
+    return created.rootEntity.Bits();
 }
 
 /// Sets the emission of an instantiated model's materials to `strength` times the brightness its

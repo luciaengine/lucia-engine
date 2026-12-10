@@ -78,7 +78,7 @@ EMSCRIPTEN_KEEPALIVE double smoke_column_version(uint32_t entityId, uint64_t typ
 {
     using namespace GameEngine;
     const ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
-    return world ? static_cast<double>(world->GetEntityColumnVersion(ECS::EntityHandle(entityId), typeId)) : -1.0;
+    return world ? static_cast<double>(world->GetEntityColumnVersion(ECS::EntityHandle::FromBits(entityId), typeId)) : -1.0;
 }
 
 /// The malloc calls made on the main thread since the module started.

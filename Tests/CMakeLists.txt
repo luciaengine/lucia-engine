@@ -694,7 +694,7 @@ if(TARGET EngineScriptBindings)
   add_custom_command(
     OUTPUT "${_ge_probe_binding_dir}/Probe.script.gen.cpp" "${_ge_probe_binding_dir}/Probe.script.gen.h"
     COMMAND ${_ge_probe_scanner} --api-modules "${_ge_probe_fixture}" --emit-api "${_ge_probe_binding_dir}/api"
-            --emit-native "${_ge_probe_binding_dir}"
+            --emit-native "${_ge_probe_binding_dir}" --entity-bytes ${GE_ENTITY_HANDLE_BYTES}
     DEPENDS "${_ge_probe_fixture}/Probe/Include/Probe/ProbeScriptApi.h" ${_ge_probe_scanner}
     COMMENT "Generating the native binding of the binding fixture"
     VERBATIM)
@@ -708,6 +708,7 @@ if(TARGET EngineScriptBindings)
     OUTPUT "${_ge_mirror_pins}"
     COMMAND ${_ge_probe_scanner} --api-modules "${_ge_mirror_fixture}/Modules" --api-components "${_ge_mirror_fixture}/Components"
             --emit-api "${_ge_probe_binding_dir}/mirrors/api" --emit-native "${_ge_probe_binding_dir}/mirrors"
+            --entity-bytes ${GE_ENTITY_HANDLE_BYTES}
     DEPENDS ${_ge_mirror_fixture_headers} ${_ge_probe_scanner}
     COMMENT "Generating the layout pins of the component mirror fixture"
     VERBATIM)

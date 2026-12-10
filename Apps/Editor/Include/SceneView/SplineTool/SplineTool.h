@@ -266,14 +266,14 @@ private:
     // (0 for the terrain or the fallback plane).
     bool RaycastScene(const GizmoRay& ray,
                       Mathematics::Vector3& outHit,
-                      uint32* hitEntityId = nullptr);
+                      ECS::EntityId* hitEntityId = nullptr);
 
     // Raycast restricted to a single pre-known entity. Used by sticky-mesh
     // stroke tracking so the cursor stays glued to the current mesh even when
     // it drifts off-silhouette. Returns false if the entity is gone or the
     // ray doesn't actually intersect its geometry.
     bool RaycastEntityMesh(const GizmoRay& ray,
-                           uint32 entityId,
+                           ECS::EntityId entityId,
                            Mathematics::Vector3& outHit);
 
     // Douglas-Peucker polyline simplification.
@@ -371,7 +371,7 @@ private:
 
     // The entity the first sample of the stroke hit: 0 for terrain, the plane or generator output.
     // While StickToMesh is on, the stroke raycasts only this entity. Cleared at stroke start, release and cancel.
-    uint32 m_StickyEntityId = 0;
+    ECS::EntityId m_StickyEntityId = 0;
 
     // Edit drag state. When non-zero kind, the tool is dragging a knot or
     // bezier handle of the selected spline entity instead of authoring new

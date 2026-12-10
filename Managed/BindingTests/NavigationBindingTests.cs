@@ -17,19 +17,19 @@ namespace GameEngine.ManagedBindingTests
         private const string kScene = "BindingTestScene";
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
-        private static extern int GE_TestScene_AddNavigationSurface(int kind, out uint entity);
+        private static extern int GE_TestScene_AddNavigationSurface(int kind, out EntityId entity);
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
-        private static extern int GE_TestScene_NavigationBakeRequested(uint entity);
+        private static extern int GE_TestScene_NavigationBakeRequested(EntityId entity);
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
-        private static extern int GE_TestScene_TakeNavigationDirtyBoxes(uint entity, float[] box);
+        private static extern int GE_TestScene_TakeNavigationDirtyBoxes(EntityId entity, float[] box);
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
-        private static extern int GE_TestScene_AddBakedNavigationGrid(out uint surface);
+        private static extern int GE_TestScene_AddBakedNavigationGrid(out EntityId surface);
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
-        private static extern int GE_TestScene_AddNavigationAgent(uint surface, float x, float z, out uint agent);
+        private static extern int GE_TestScene_AddNavigationAgent(EntityId surface, float x, float z, out EntityId agent);
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
         private static extern int GE_TestScene_StepNavigation(int frames);
@@ -49,7 +49,7 @@ namespace GameEngine.ManagedBindingTests
 
         private static Entity AddSurface(int kind)
         {
-            Assert.That(GE_TestScene_AddNavigationSurface(kind, out uint id), Is.EqualTo(0));
+            Assert.That(GE_TestScene_AddNavigationSurface(kind, out EntityId id), Is.EqualTo(0));
             return new Entity(id);
         }
 
@@ -85,8 +85,8 @@ namespace GameEngine.ManagedBindingTests
         [Test]
         public void SetDestinationOrdersAnAgentAndGetStatusFollowsTheOrder()
         {
-            Assert.That(GE_TestScene_AddBakedNavigationGrid(out uint surface), Is.EqualTo(0));
-            Assert.That(GE_TestScene_AddNavigationAgent(surface, 1.5f, 1.5f, out uint id), Is.EqualTo(0));
+            Assert.That(GE_TestScene_AddBakedNavigationGrid(out EntityId surface), Is.EqualTo(0));
+            Assert.That(GE_TestScene_AddNavigationAgent(surface, 1.5f, 1.5f, out EntityId id), Is.EqualTo(0));
             var unit = new Entity(id);
 
             Assert.That(unit.Navigation.SetDestination(new Vector3(14.5f, 0f, 14.5f)), Is.True);
@@ -98,8 +98,8 @@ namespace GameEngine.ManagedBindingTests
             Assert.That(status.PartialPath, Is.False);
             Assert.That(status.PendingTiles, Is.EqualTo(0u));
 
-            Assert.That(GE_TestScene_AddNavigationSurface(kNoSurface, out uint nothing), Is.EqualTo(0));
-            Assert.That(GE_TestScene_AddNavigationAgent(nothing, 1.5f, 1.5f, out uint strayId), Is.EqualTo(0));
+            Assert.That(GE_TestScene_AddNavigationSurface(kNoSurface, out EntityId nothing), Is.EqualTo(0));
+            Assert.That(GE_TestScene_AddNavigationAgent(nothing, 1.5f, 1.5f, out EntityId strayId), Is.EqualTo(0));
             var stray = new Entity(strayId);
             Assert.That(stray.Navigation.SetDestination(new Vector3(14.5f, 0f, 14.5f)), Is.True);
             Assert.That(GE_TestScene_StepNavigation(1), Is.EqualTo(0));

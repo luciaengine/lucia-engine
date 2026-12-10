@@ -44,6 +44,8 @@ struct AiTraceRecord
     std::array<uint16, kMaxCommands> CommandTypes{};
 };
 
-static_assert(sizeof(AiTraceRecord) == 40, "AiTraceRecord must have no padding");
+static_assert(sizeof(AiTraceRecord) ==
+                  20 + AiTraceRecord::kMaxCommands * (sizeof(ECS::EntityHandle) + sizeof(int32) + sizeof(uint16)),
+              "AiTraceRecord must have no padding");
 
 } // namespace GameEngine::AIECS

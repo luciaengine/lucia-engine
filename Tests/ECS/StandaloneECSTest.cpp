@@ -42,7 +42,7 @@ TEST_F(StandaloneECSTest, EntityCreationAndDestruction) {
     
     EXPECT_TRUE(entity1.IsValid());
     EXPECT_TRUE(entity2.IsValid());
-    EXPECT_NE(entity1.GetHandle().id, entity2.GetHandle().id);
+    EXPECT_NE(entity1.GetHandle().Bits(), entity2.GetHandle().Bits());
 
     // Test entity count
     EXPECT_EQ(world->GetEntityCount(), 2);
@@ -61,7 +61,7 @@ TEST_F(StandaloneECSTest, ComponentAdditionAndRetrieval) {
     auto handle = entity.GetHandle();
 
     Logger::Log::Info("[ECS Test] Entity created with handle: index={}, version={}",
-                static_cast<uint32_t>(handle.index), static_cast<uint32_t>(handle.version));
+                static_cast<uint32_t>(handle.Index), static_cast<uint32_t>(handle.Version));
 
     // Test using the public API which triggers auto-registration
     Logger::Log::Info("[ECS Test] Adding Position component...");
@@ -145,9 +145,9 @@ TEST_F(StandaloneECSTest, BasicQuery) {
 
     // First, let's verify the components are still accessible directly
     Logger::Log::Info("[ECS Test] Entity1 handle: index={}, version={}",
-                static_cast<uint32_t>(handle1.index), static_cast<uint32_t>(handle1.version));
+                static_cast<uint32_t>(handle1.Index), static_cast<uint32_t>(handle1.Version));
     Logger::Log::Info("[ECS Test] Entity3 handle: index={}, version={}",
-                static_cast<uint32_t>(handle3.index), static_cast<uint32_t>(handle3.version));
+                static_cast<uint32_t>(handle3.Index), static_cast<uint32_t>(handle3.Version));
 
     Logger::Log::Info("[ECS Test] About to call getComponent for entity1...");
     Logger::Log::Info("[ECS Test] Entity1 should have Position + Velocity components");
@@ -196,7 +196,7 @@ TEST_F(StandaloneECSTest, BasicQuery) {
     int count = 0;
     query.Each([&count](EntityHandle entity, const Position& pos, const Velocity& vel) {
         Logger::Log::Info("[ECS Test] Query found entity {} with pos({}, {}, {}) vel({}, {}, {})",
-                    static_cast<uint32_t>(entity.index), pos.x, pos.y, pos.z, vel.x, vel.y, vel.z);
+                    static_cast<uint32_t>(entity.Index), pos.x, pos.y, pos.z, vel.x, vel.y, vel.z);
         count++;
     });
 

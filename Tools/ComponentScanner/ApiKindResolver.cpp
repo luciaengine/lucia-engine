@@ -381,7 +381,7 @@ std::optional<ApiParamShape> ResolveParameter(std::string_view typeText, const A
     return shape;
 }
 
-std::uint32_t SizeOf(ApiKind kind)
+std::uint32_t SizeOf(ApiKind kind, std::uint32_t entityBytes)
 {
     switch (kind)
     {
@@ -394,8 +394,8 @@ std::uint32_t SizeOf(ApiKind kind)
     case ApiKind::UInt32:
     case ApiKind::Float:
     case ApiKind::Angle:
-    case ApiKind::Entity:
     case ApiKind::RenderLayerMask: return 4;
+    case ApiKind::Entity: return entityBytes;
     case ApiKind::Int64:
     case ApiKind::UInt64:
     case ApiKind::Double:
@@ -421,9 +421,10 @@ std::uint32_t AlignOf(ApiKind kind)
     case ApiKind::Vec4:
     case ApiKind::Quat:
     case ApiKind::Mat4:
-    case ApiKind::ColorLinear: return 4;
+    case ApiKind::ColorLinear:
+    case ApiKind::Entity: return 4;
     case ApiKind::WorldPosition: return 8;
-    default: return SizeOf(kind);
+    default: return SizeOf(kind, kCommittedEntityBytes);
     }
 }
 

@@ -76,7 +76,7 @@ inline EntityDuplicateResult DuplicateEntitySubtreeRoots(ECS::World& world,
     if (selected.empty())
         return result;
 
-    std::unordered_set<std::uint32_t> selectedSet;
+    std::unordered_set<ECS::EntityId> selectedSet;
     selectedSet.reserve(selected.size());
 
     std::vector<ECS::EntityHandle> roots;
@@ -85,7 +85,7 @@ inline EntityDuplicateResult DuplicateEntitySubtreeRoots(ECS::World& world,
     {
         if (!h.IsValid() || !world.IsValid(h))
             continue;
-        selectedSet.insert(h.index);
+        selectedSet.insert(h.Index);
         roots.push_back(h);
     }
     if (roots.empty())
@@ -102,7 +102,7 @@ inline EntityDuplicateResult DuplicateEntitySubtreeRoots(ECS::World& world,
             const auto* p = world.GetComponent<Components::Parent>(walk);
             if (!p || !p->Entity.IsValid() || !world.IsValid(p->Entity))
                 break;
-            if (selectedSet.count(p->Entity.index))
+            if (selectedSet.count(p->Entity.Index))
             {
                 ancestorSelected = true;
                 break;
@@ -117,7 +117,7 @@ inline EntityDuplicateResult DuplicateEntitySubtreeRoots(ECS::World& world,
     // fence posts and spans), not part of the user's entity. Cloning them would
     // hand the duplicate a stale copy that its own generator then duplicates
     // again; the clone regenerates its own from the recipe it carries.
-    std::unordered_map<std::uint32_t, std::vector<ECS::EntityHandle>> childMap;
+    std::unordered_map<ECS::EntityId, std::vector<ECS::EntityHandle>> childMap;
     childMap.reserve(128);
     // Duplication copies the scene as authored, disabled branches included.
     world.Query<ECS::Read<Components::Parent>>().IncludeDisabled().Each(
@@ -125,7 +125,7 @@ inline EntityDuplicateResult DuplicateEntitySubtreeRoots(ECS::World& world,
         {
             if (e.IsValid() && world.IsValid(e) && p.Entity.IsValid() && world.IsValid(p.Entity) &&
                 !world.HasComponent<Components::RuntimeOnlyEntity>(e))
-                childMap[p.Entity.index].push_back(e);
+                childMap[p.Entity.Index].push_back(e);
         });
 
     std::unordered_set<std::string> usedNames;
@@ -178,7 +178,7 @@ inline EntityDuplicateResult DuplicateEntitySubtreeRoots(ECS::World& world,
                 world.AddComponentImmediate(clonedH, parentComp);
             }
 
-            auto it = childMap.find(orig.index);
+            auto it = childMap.find(orig.Index);
             if (it != childMap.end())
             {
                 for (ECS::EntityHandle child : it->second)

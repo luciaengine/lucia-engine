@@ -48,11 +48,17 @@ extern "C" {
 // Scene::SpawnPrefab (EntityCommands.Spawn); DespawnPrefab — the root of an instance and its tree
 // through Scene::DespawnPrefab (EntityCommands.Despawn); GE_ECS_FieldDesc.assetCategory, the asset
 // category of an AssetGuid field (a C# PrefabRef names a prefab).
-static const uint32_t GE_ECS_ABI_VERSION_CURRENT = GE_ECS_ABI_VERSION_ENCODE(2u, 5u);
+// v3.0 (major): GE_ECS_Entity is the engine's packed EntityHandle (ECS::EntityId): uint32_t, or uint64_t
+// in an engine built with GE_ENTITY_HANDLE_64. entityIdBytes, at the end of the table, states its size.
+static const uint32_t GE_ECS_ABI_VERSION_CURRENT = GE_ECS_ABI_VERSION_ENCODE(3u, 0u);
 
-// Opaque entity identifier (packed index+version in engine ECS).
-// 0 is reserved to mean "none/invalid" at the ABI boundary.
+// Opaque entity identifier: the packed index and version of an engine EntityHandle (EntityHandle::Bits).
+// All bits set is the null entity. A parent argument of 0 means no parent: no slot issues version 0.
+#if GE_ENTITY_HANDLE_64
+typedef uint64_t GE_ECS_Entity;
+#else
 typedef uint32_t GE_ECS_Entity;
+#endif
 
 // Component type identity: the engine's 64-bit ComponentTypeId (FNV-1a Hash64
 // of the normalized type name). 0 is reserved to mean "none/invalid".
@@ -125,7 +131,7 @@ typedef GE_Result (GE_CDECL *GE_ECSABI_CachedQueryGetChunkData_Fn)(GE_Handle que
 typedef GE_Result (GE_CDECL *GE_ECSABI_CachedQueryGetChunkEntityIds_Fn)(GE_Handle query,
                                                                          uint32_t archetypeIndex,
                                                                          uint32_t chunkIndex,
-                                                                         uint32_t** outEntityIds,
+                                                                         GE_ECS_Entity** outEntityIds,
                                                                          uint32_t* outCount);
 
 // v1.3: Component presence check
@@ -279,7 +285,7 @@ typedef GE_Result (GE_CDECL *GE_ECSABI_CachedQueryGetEntityIdSlice_Fn)(
     uint32_t archetypeIndex,
     uint32_t entityOffset,
     uint32_t maxCount,
-    uint32_t** outEntityIds,
+    GE_ECS_Entity** outEntityIds,
     uint32_t* outCount);
 
 typedef struct GE_ECS_Interface_v2
@@ -352,6 +358,9 @@ typedef struct GE_ECS_Interface_v2
     // v2.5: an instance of a resident prefab (Scene::SpawnPrefab), and its removal (Scene::DespawnPrefab)
     GE_ECSABI_SpawnPrefab_Fn   SpawnPrefab;
     GE_ECSABI_DespawnPrefab_Fn DespawnPrefab;
+
+    // v3.0: sizeof(GE_ECS_Entity). A managed assembly built for the other width refuses the table.
+    uint32_t entityIdBytes;
 } GE_ECS_Interface_v2;
 
 // Bootstrap entry: returns a pointer to the requested ECS interface version.
@@ -443,7 +452,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetChunkData(GE_Handle query,
 GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetChunkEntityIds(GE_Handle query,
                                                                    uint32_t archetypeIndex,
                                                                    uint32_t chunkIndex,
-                                                                   uint32_t** outEntityIds,
+                                                                   GE_ECS_Entity** outEntityIds,
                                                                    uint32_t* outCount);
 GE_API GE_Result GE_CDECL GE_ECSABI_HasComponent(GE_Handle world,
                                                    GE_ECS_Entity entity,
@@ -470,7 +479,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetComponentSlice(
     uint32_t entityOffset, void** outData, uint32_t* outCount, uint32_t* outStride);
 GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetEntityIdSlice(
     GE_Handle query, uint32_t archetypeIndex, uint32_t entityOffset,
-    uint32_t maxCount, uint32_t** outEntityIds, uint32_t* outCount);
+    uint32_t maxCount, GE_ECS_Entity** outEntityIds, uint32_t* outCount);
 
 // v1.7: Change-signaling chunk enumeration + read-only span (see typedefs)
 GE_API GE_Result GE_CDECL GE_ECSABI_CachedQueryGetChunkDataV2(

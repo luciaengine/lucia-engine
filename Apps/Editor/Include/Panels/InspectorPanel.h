@@ -70,7 +70,7 @@ struct InspectorSelectionHistoryEntry {
 };
 
 struct MaterialSlotOrderKey {
-    uint32_t EntityPacked = 0;
+    ECS::EntityId EntityPacked = 0;
     GUID ModelGuid{};
     bool operator==(const MaterialSlotOrderKey& o) const
     {
@@ -606,7 +606,7 @@ private:
     struct EntityComponentStateKey
     {
         uint64_t WorldId = 0;
-        uint32_t EntityId = 0;
+        ECS::EntityId EntityId = 0;
         ECS::ComponentTypeId TypeId{};
 
         bool operator==(const EntityComponentStateKey& other) const
@@ -619,7 +619,7 @@ private:
         std::size_t operator()(const EntityComponentStateKey& key) const
         {
             std::size_t hash = std::hash<uint64_t>{}(key.WorldId);
-            hash ^= std::hash<uint32_t>{}(key.EntityId) + 0x9e3779b9u + (hash << 6u) + (hash >> 2u);
+            hash ^= std::hash<ECS::EntityId>{}(key.EntityId) + 0x9e3779b9u + (hash << 6u) + (hash >> 2u);
             hash ^= std::hash<ECS::ComponentTypeId>{}(key.TypeId) + 0x9e3779b9u +
                     (hash << 6u) + (hash >> 2u);
             return hash;

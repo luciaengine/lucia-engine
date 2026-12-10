@@ -29,7 +29,7 @@ namespace GameEngine.Scripting
     ///   <item><c>ref T</c> — read-write access to component T (required on entity)</item>
     ///   <item><c>in T</c> — read-only access to component T (required on entity)</item>
     ///   <item><c>float deltaTime</c> — injected frame delta time</item>
-    ///   <item><c>uint entityId</c> — injected entity ID for the current entity</item>
+    ///   <item><c>EntityId entityId</c> — injected entity ID for the current entity</item>
     /// </list>
     ///
     /// <para>All component types must be <c>unmanaged</c> structs implementing

@@ -31,7 +31,7 @@ namespace GameEngine.ManagedInteropTests
             int before = 0;
             _ = world.TryGetEntityCount(out before);
 
-            uint id;
+            EntityId id;
             try
             {
                 id = world.CreateEmptyEntity("EcsAbiCreateTests_Empty");

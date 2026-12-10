@@ -96,7 +96,7 @@ private:
     // Previous-frame world XYZ per OceanWaterInteraction entity, so wake/splash
     // injection can derive horizontal and vertical speed from the position delta
     // (no physics dependency — works for kinematic and simulated bodies alike).
-    FlatMap<uint32, Mathematics::Vector3> m_PrevInteractionXYZ;
+    FlatMap<ECS::EntityId, Mathematics::Vector3> m_PrevInteractionXYZ;
 
     // The CPU copies of the flow maps and wave masks (LoadOceanCpuTextureRG).
     OceanCpuTextureCache m_CpuTextures;

@@ -109,7 +109,7 @@ class DeleteEntitiesCommand final : public IEditorCommand
                     return;
                 if (world.HasComponent<Components::RuntimeOnlyEntity>(e))
                     return;
-                children[p.Entity.index].push_back(e);
+                children[p.Entity.Index].push_back(e);
             });
 
         std::vector<ECS::EntityHandle> stack;
@@ -123,12 +123,12 @@ class DeleteEntitiesCommand final : public IEditorCommand
             stack.pop_back();
             if (!cur.IsValid() || !world.IsValid(cur))
                 continue;
-            if (!visited.insert(cur.index).second)
+            if (!visited.insert(cur.Index).second)
                 continue;
 
             out.push_back(cur);
 
-            auto it = children.find(cur.index);
+            auto it = children.find(cur.Index);
             if (it != children.end())
             {
                 for (auto& ch : it->second)
@@ -139,7 +139,7 @@ class DeleteEntitiesCommand final : public IEditorCommand
         }
 
         // Stable ordering: sort by (id) so undo/redo is deterministic.
-        std::sort(out.begin(), out.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.id < b.id; });
+        std::sort(out.begin(), out.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.Bits() < b.Bits(); });
         return out;
     }
 
@@ -256,7 +256,7 @@ class DeleteEntitiesCommand final : public IEditorCommand
         for (const auto& snap : m_Snapshots)
         {
             if (snap.entity.IsValid())
-                doomed.insert(snap.entity.index);
+                doomed.insert(snap.entity.Index);
         }
         if (doomed.empty())
             return;
@@ -265,7 +265,7 @@ class DeleteEntitiesCommand final : public IEditorCommand
         m_World->Query<ECS::Read<Components::Parent>>().IncludeDisabled().Each(
             [&](ECS::EntityHandle e, const Components::Parent& p)
             {
-                if (!e.IsValid() || !p.Entity.IsValid() || doomed.count(p.Entity.index) == 0)
+                if (!e.IsValid() || !p.Entity.IsValid() || doomed.count(p.Entity.Index) == 0)
                     return;
                 if (m_World->HasComponent<Components::RuntimeOnlyEntity>(e))
                     generated.push_back(e);
@@ -452,8 +452,8 @@ class DeleteEntitiesCommand final : public IEditorCommand
 
         // Ensure entities are unique and valid.
         std::vector<ECS::EntityHandle> ents = m_Entities;
-        std::sort(ents.begin(), ents.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.id < b.id; });
-        ents.erase(std::unique(ents.begin(), ents.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.id == b.id; }),
+        std::sort(ents.begin(), ents.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.Bits() < b.Bits(); });
+        ents.erase(std::unique(ents.begin(), ents.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.Bits() == b.Bits(); }),
                    ents.end());
 
         for (auto& e : ents)

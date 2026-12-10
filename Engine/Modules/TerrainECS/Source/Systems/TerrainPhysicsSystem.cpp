@@ -225,7 +225,7 @@ void ResyncTerrainCollider(ECS::World& world, ECS::EntityHandle entity)
     shape->builtSampleCount = 0;
     shape->inPlaceFailedVersion = 0;
     Logger::Log::Info("TerrainPhysicsSystem: terrain {} changed its data or dimensions; rebuilding its collider",
-                      entity.id);
+                      entity.Bits());
 }
 
 // A static heightfield collider entity placed by `transform` (its center) over `sizeX` x `sizeZ` meters, its samples
@@ -437,7 +437,7 @@ void SweepPlanetBody(ECS::World& world, const TerrainService& service, ECS::Enti
                      ECS::EntityHandle entity, const Components::TerrainPlanetPageCollider& tag)
 {
     const PlanetBodyRecord record{PlanetPageKey(tag), entity, tag};
-    const bool owned = view && tag.TerrainEntityIndex == planet.index && tag.TerrainEntityVersion == planet.version;
+    const bool owned = view && tag.TerrainEntityIndex == planet.Index && tag.TerrainEntityVersion == planet.Version;
     const bool slot = service.ResolvePageCollider(tag.PhysicsHandleIndex, tag.PhysicsHandleGeneration) != nullptr;
     if (!owned || !slot || !ContainsKey(windowKeys, record.Key))
     {
@@ -516,8 +516,8 @@ ECS::EntityHandle CreatePlanetPageBody(ECS::World& world, const Mathematics::Vec
         CreateTerrainColliderEntity(world, transform, worldTransform, slot.Index, slot.Generation,
                                     static_cast<float32>(rect.SizeX), static_cast<float32>(rect.SizeZ), 1.0f);
     Components::TerrainPlanetPageCollider tag{};
-    tag.TerrainEntityIndex = fill.Planet.index;
-    tag.TerrainEntityVersion = fill.Planet.version;
+    tag.TerrainEntityIndex = fill.Planet.Index;
+    tag.TerrainEntityVersion = fill.Planet.Version;
     tag.Face = page.Face;
     tag.PageX = page.X;
     tag.PageZ = page.Z;
@@ -575,7 +575,7 @@ std::shared_ptr<PlanetPageFill> StartPlanetFill(ECS::World& world, const Terrain
     for (size_t i = 0; i < reads.size(); ++i)
     {
         fill->Input.Pages[i].Address = reads[i];
-        if (!pages.PlanetPageHeights(planet.id, reads[i], fill->Input.Pages[i].Heights))
+        if (!pages.PlanetPageHeights(planet.Bits(), reads[i], fill->Input.Pages[i].Heights))
             return nullptr;
     }
     fill->Planet = planet;
@@ -766,7 +766,7 @@ void TerrainPhysicsSystem::RemoveOrphanedPlanarColliders(ECS::World& world)
         world.RemoveComponent<Components::PhysicsCollider>(entity);
         world.RemoveComponent<Components::PhysicsBody>(entity);
         Logger::Log::Info("TerrainPhysicsSystem: entity {} no longer has planar terrain data; removed its collider",
-                          entity.id);
+                          entity.Bits());
         return true;
     });
 }
@@ -788,7 +788,7 @@ void TerrainPhysicsSystem::UpdatePlanetColliders(ECS::World& world, TerrainServi
     // The planet's CPU windows as its stream left them. With none, every planet page body is an orphan.
     const TerrainPages* pages = service.FindTerrainPages();
     PlanetCpuView view;
-    const bool hasView = planet.IsValid() && pages && pages->FindPlanetCpuView(planet.id, view);
+    const bool hasView = planet.IsValid() && pages && pages->FindPlanetCpuView(planet.Bits(), view);
     std::vector<uint64>& windowKeys = m_PlanetScratch->WindowKeys;
     windowKeys.clear();
     if (hasView)

@@ -265,7 +265,7 @@ WaterFillRun BuildWaterFillRun(ECS::World& world,
     return run;
 }
 
-void ReportWaterFillDiagnostics(const WaterFillRun& run, uint32 entityId,
+void ReportWaterFillDiagnostics(const WaterFillRun& run, ECS::EntityId entityId,
                                 SG::SplineFillDiagnostics& lastReported,
                                 WaterFillOutcome& lastOutcome)
 {

@@ -109,7 +109,7 @@ static ChildrenByParent CollectChildrenByParent(ECS::World& world)
         [&childrenOf](ECS::EntityHandle child, const Components::Parent& parent)
         {
             if (parent.Entity.IsValid())
-                childrenOf[parent.Entity.id].push_back(child);
+                childrenOf[parent.Entity.Bits()].push_back(child);
         });
     return childrenOf;
 }
@@ -142,7 +142,7 @@ static std::vector<SubtreeEntity> CollectSubtree(ECS::World& world, ECS::EntityH
     std::unordered_set<std::string> usedIds{std::string(kPrefabRootId)};
     for (std::size_t index = 0; index < subtree.size(); ++index)
     {
-        const auto children = childrenOf.find(subtree[index].Handle.id);
+        const auto children = childrenOf.find(subtree[index].Handle.Bits());
         if (children == childrenOf.end())
             continue;
         const bool childrenUnderInstance =
@@ -334,7 +334,7 @@ std::vector<OutgoingReference> CollectOutgoingReferences(ECS::World& world, ECS:
     const std::vector<SubtreeEntity> subtree = CollectSubtree(world, root);
     FlatSet<ECS::EntityId> members;
     for (const SubtreeEntity& entity : subtree)
-        members.Insert(entity.Handle.id);
+        members.Insert(entity.Handle.Bits());
     // The root's parent leaves the subtree by design: a prefab root has no parent.
     const ECS::ComponentTypeId parentType = ECS::GetComponentTypeId<Components::Parent>();
     std::vector<OutgoingReference> references;
@@ -358,7 +358,7 @@ std::vector<OutgoingReference> CollectOutgoingReferences(ECS::World& world, ECS:
                 {
                     ECS::EntityHandle target;
                     std::memcpy(&target, bytes.data() + offset, sizeof(target));
-                    if (world.IsValid(target) && !members.Contains(target.id))
+                    if (world.IsValid(target) && !members.Contains(target.Bits()))
                         references.push_back({entity.Handle, typeId, std::string(field.Name), target});
                 }
             }
@@ -472,7 +472,7 @@ static std::vector<PrefabIdentityBefore> ReidentifySubtrees(ECS::World& world, s
         if (tagChanged || removesMarker)
             changed.push_back(before);
 
-        const auto children = childrenOf.find(entity.id);
+        const auto children = childrenOf.find(entity.Bits());
         if (children == childrenOf.end())
             continue;
         for (const ECS::EntityHandle child : children->second)

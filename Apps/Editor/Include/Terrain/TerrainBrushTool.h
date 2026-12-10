@@ -153,7 +153,7 @@ private:
     void ApplySphereDab(const Mathematics::Vector3& hitDir, float planetRadius);
     // The active planet's terrain entity id, the level-0 samples a face side of its height pages and
     // their level-0 texel in meters; false when no terrain is active or its pages cannot stream.
-    bool ResolvePlanetLayer(uint32& outPlanet, uint32& outFaceSamples, float32& outTexel) const;
+    bool ResolvePlanetLayer(ECS::EntityId& outPlanet, uint32& outFaceSamples, float32& outTexel) const;
 
     // Resolve the zone to paint into: a selected matching zone, else the
     // stroke's auto-created zone. Auto-creates + grows as needed. Returns false
@@ -189,7 +189,7 @@ private:
     // Stroke state.
     bool m_IsStroking = false;
     bool m_SphereStroking = false; // a planet stroke's capture is open (undo boundary open)
-    uint32 m_SphereStrokePlanet = 0; // the terrain entity id of the planet the open stroke captures
+    ECS::EntityId m_SphereStrokePlanet = 0; // the terrain entity id of the planet the open stroke captures
     ECS::EntityHandle m_ActiveZone{};
     GUID m_ActivePayload{};
     bool m_CreatedZoneThisStroke = false;

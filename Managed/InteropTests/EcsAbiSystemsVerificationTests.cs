@@ -67,7 +67,7 @@ namespace GameEngine.ManagedInteropTests
         public void TypedComponent_SetGet_RoundTrip()
         {
             var world = RequireWorld();
-            uint e = world.CreateEmptyEntity("Verify.TypedRoundTrip");
+            EntityId e = world.CreateEmptyEntity("Verify.TypedRoundTrip");
 
             ulong typeId = ComponentType<VerifyVelocity>.CachedId;
             Assert.That(typeId, Is.Not.Zero);
@@ -103,7 +103,7 @@ namespace GameEngine.ManagedInteropTests
             Assert.That(id >> 32, Is.Not.Zero,
                 "component id high bits are zero — 64-bit id was truncated at the ABI boundary");
 
-            uint e = world.CreateEmptyEntity("Verify.Id64");
+            EntityId e = world.CreateEmptyEntity("Verify.Id64");
             var payload = new byte[16];
             for (int i = 0; i < payload.Length; i++) payload[i] = (byte)(i + 1);
             world.SetComponentBytes(e, id, payload);
@@ -127,7 +127,7 @@ namespace GameEngine.ManagedInteropTests
                 "same simple name in different namespaces must register as distinct components");
 
             // Both are independently usable on the same entity.
-            uint e = world.CreateEmptyEntity("Verify.QualifiedNames");
+            EntityId e = world.CreateEmptyEntity("Verify.QualifiedNames");
             ComponentType<NamespaceA.QualifiedNameProbe>.Set(world, e, new NamespaceA.QualifiedNameProbe { Value = 0xAAAAAAAAAAAAAAAA });
             ComponentType<NamespaceB.QualifiedNameProbe>.Set(world, e, new NamespaceB.QualifiedNameProbe { Value = 0xBBBBBBBBBBBBBBBB });
             Assert.That(ComponentType<NamespaceA.QualifiedNameProbe>.Get(world, e).Value, Is.EqualTo(0xAAAAAAAAAAAAAAAA));
@@ -164,7 +164,7 @@ namespace GameEngine.ManagedInteropTests
             var world = RequireWorld();
             ulong w = world.Handle;
 
-            uint e = world.CreateEmptyEntity("Verify.Fencing");
+            EntityId e = world.CreateEmptyEntity("Verify.Fencing");
             ulong typeId = Ecs.RegisterBlobComponent("CS.Verify.Fence4", 4);
             world.SetComponentBytes(e, typeId, new byte[] { 1, 1, 1, 1 });
 
@@ -208,7 +208,7 @@ namespace GameEngine.ManagedInteropTests
             var world = RequireWorld();
             ulong w = world.Handle;
 
-            uint e = world.CreateEmptyEntity("Verify.Stale");
+            EntityId e = world.CreateEmptyEntity("Verify.Stale");
             ulong typeId = Ecs.RegisterBlobComponent("CS.Verify.Stale4", 4);
             world.SetComponentBytes(e, typeId, new byte[] { 7, 7, 7, 7 });
 
@@ -227,7 +227,7 @@ namespace GameEngine.ManagedInteropTests
                 "writing a component to a stale handle must fail");
 
             // The world still works after the stale accesses.
-            uint e2 = world.CreateEmptyEntity("Verify.Stale.After");
+            EntityId e2 = world.CreateEmptyEntity("Verify.Stale.After");
             Assert.That(world.IsEntityValid(e2), Is.True);
         }
 
@@ -246,9 +246,9 @@ namespace GameEngine.ManagedInteropTests
             ulong extraId = Ecs.RegisterBlobComponent("CS.Verify.QueryExtra8", 8);
 
             // Archetype 1: {Transform, Name, Tag}; Archetype 2: {Transform, Name, Tag, Extra}.
-            uint e1 = world.CreateEmptyEntity("Verify.Query.A");
+            EntityId e1 = world.CreateEmptyEntity("Verify.Query.A");
             world.SetComponentBytes(e1, tagId, new byte[8]);
-            uint e2 = world.CreateEmptyEntity("Verify.Query.B");
+            EntityId e2 = world.CreateEmptyEntity("Verify.Query.B");
             world.SetComponentBytes(e2, tagId, new byte[8]);
             world.SetComponentBytes(e2, extraId, new byte[8]);
 
@@ -260,7 +260,7 @@ namespace GameEngine.ManagedInteropTests
                 Assert.That(seen, Does.Contain(e2), "query must see the {Tag, Extra} archetype");
 
                 // Structural change AFTER the query was created: a third matching entity.
-                uint e3 = world.CreateEmptyEntity("Verify.Query.C");
+                EntityId e3 = world.CreateEmptyEntity("Verify.Query.C");
                 world.SetComponentBytes(e3, tagId, new byte[8]);
 
                 seen = CollectEntities(query);
@@ -278,16 +278,16 @@ namespace GameEngine.ManagedInteropTests
             }
         }
 
-        private static List<uint> CollectEntities(ulong query)
+        private static List<EntityId> CollectEntities(ulong query)
         {
-            var result = new List<uint>();
+            var result = new List<EntityId>();
             ChunkQueryNative.ResetQuery(query, out int archetypeCount);
             for (int a = 0; a < archetypeCount; a++)
             {
                 ChunkQueryNative.GetArchetypeInfo(query, a, out _, out int chunkCount);
                 for (int c = 0; c < chunkCount; c++)
                 {
-                    foreach (uint id in ChunkQueryNative.GetChunkEntityIds(query, a, c))
+                    foreach (EntityId id in ChunkQueryNative.GetChunkEntityIds(query, a, c))
                         result.Add(id);
                 }
             }
@@ -304,7 +304,7 @@ namespace GameEngine.ManagedInteropTests
             var world = RequireWorld();
             ulong w = world.Handle;
 
-            uint e = world.CreateEmptyEntity("Verify.ChunkSpan");
+            EntityId e = world.CreateEmptyEntity("Verify.ChunkSpan");
             ComponentType<VerifyHealth>.Set(world, e, new VerifyHealth { Current = 10, Max = 100 });
 
             ulong query = ChunkQueryNative.CreateCachedQuery(
@@ -367,7 +367,7 @@ namespace GameEngine.ManagedInteropTests
             }
             Assert.That(transformId, Is.Not.Zero);
 
-            uint e = world.CreateEmptyEntity("Verify.BuiltInTransform");
+            EntityId e = world.CreateEmptyEntity("Verify.BuiltInTransform");
 
             var t = GameEngine.Scripting.Transform.FromTRS(new WorldPosition { X = 2.0, Y = 3.0, Z = 4.0 },
                 System.Numerics.Quaternion.Identity, System.Numerics.Vector3.One);
@@ -469,7 +469,7 @@ namespace GameEngine.ManagedInteropTests
             ulong w = world.Handle;
 
             ChunkQueryNative.SetDeferStructuralChanges(w, true);
-            uint created;
+            EntityId created;
             try
             {
                 created = ChunkQueryNative.CreateEntityRaw(w);
@@ -517,9 +517,9 @@ namespace GameEngine.ManagedInteropTests
             }
         }
 
-        private static uint CreateWithVelocity(WorldHandle world)
+        private static EntityId CreateWithVelocity(WorldHandle world)
         {
-            uint entity = world.CreateEmptyEntity("EnableState.Mover");
+            EntityId entity = world.CreateEmptyEntity("EnableState.Mover");
             ComponentType<VerifyVelocity>.Set(world, entity, new VerifyVelocity { X = 1f });
             return entity;
         }
@@ -536,7 +536,7 @@ namespace GameEngine.ManagedInteropTests
             ulong w = world.Handle;
             ChunkQueryNative.FlushDeferredCommands(w); // an earlier test's queued destroy is not this count's
             ulong velocityId = ComponentType<VerifyVelocity>.CachedId;
-            uint entity = CreateWithVelocity(world);
+            EntityId entity = CreateWithVelocity(world);
             int before = CountEntitiesWith(w, velocityId);
             var commands = new EntityCommands { WorldHandle = w };
 
@@ -584,7 +584,7 @@ namespace GameEngine.ManagedInteropTests
             var world = RequireWorld();
             ulong w = world.Handle;
             ChunkQueryNative.FlushDeferredCommands(w);
-            uint entity = CreateWithVelocity(world);
+            EntityId entity = CreateWithVelocity(world);
             var commands = new EntityCommands { WorldHandle = w };
 
             Assert.That(ComponentType<Transform>.DisabledTypeId, Is.EqualTo(0UL));
@@ -607,7 +607,7 @@ namespace GameEngine.ManagedInteropTests
             ulong w = world.Handle;
             ChunkQueryNative.FlushDeferredCommands(w); // an earlier test's queued destroy is not this count's
             ulong velocityId = ComponentType<VerifyVelocity>.CachedId;
-            uint entity = CreateWithVelocity(world);
+            EntityId entity = CreateWithVelocity(world);
             int before = CountEntitiesWith(w, velocityId);
             var commands = new EntityCommands { WorldHandle = w };
 

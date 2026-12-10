@@ -151,7 +151,7 @@ void AddSplineShapeItem(ItemSource& source, ECS::EntityHandle entity, const Mark
 // Marks the items that are an Exclude member of a region the viewer has not hidden; `excluded` is
 // scratch, kept by the caller to reuse its allocation.
 void MarkExcludeMembers(ECS::World& world, const MarkupEditorBridge& bridge, std::vector<MarkupDrawItem>& items,
-                        std::vector<uint32>& excluded)
+                        std::vector<ECS::EntityId>& excluded)
 {
     excluded.clear();
     world.Query<ECS::Read<Markup>, ECS::Read<MarkupRegion>>().Each(
@@ -161,14 +161,14 @@ void MarkExcludeMembers(ECS::World& world, const MarkupEditorBridge& bridge, std
             for (uint32 i = 0; i < std::min(component.MemberCount, Components::kMaxRegionMembers); ++i)
             {
                 if (component.Members[i].Mode == Components::MarkupMemberMode::Exclude)
-                    excluded.push_back(component.Members[i].Entity.id);
+                    excluded.push_back(component.Members[i].Entity.Bits());
             }
         });
     if (excluded.empty())
         return;
     std::sort(excluded.begin(), excluded.end());
     for (MarkupDrawItem& item : items)
-        item.ExcludeMember = std::binary_search(excluded.begin(), excluded.end(), item.Entity.id);
+        item.ExcludeMember = std::binary_search(excluded.begin(), excluded.end(), item.Entity.Bits());
 }
 
 // The body cap's order: selected and hovered mark-ups first, then the nearest; the ones that
@@ -188,7 +188,7 @@ bool BodiesFirst(const MarkupDrawItem& a, const MarkupDrawItem& b)
 std::size_t CollectMarkupDrawItems(ECS::World& world, const MarkupEditorBridge& bridge,
                                    const MarkupHighlightState& highlight, const Vector3& cameraPos,
                                    const Mathematics::Vector4* frustumPlanes, uint64 frame,
-                                   std::vector<MarkupDrawItem>& items, std::vector<uint32>& excludedScratch)
+                                   std::vector<MarkupDrawItem>& items, std::vector<ECS::EntityId>& excludedScratch)
 {
     GE_CPU_PROFILE_SCOPE("Markups.CollectDrawItems");
     items.clear();

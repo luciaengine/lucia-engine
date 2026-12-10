@@ -11,16 +11,11 @@
 namespace GameEngine::Editor
 {
 
-// Decode one tree id of a HierarchyEntityDragPayload. Mirrors HierarchyDataProvider::Encode:
-// raw = index | (version << kEntityIndexBits). The single decode shared by every drop target that
-// accepts hierarchy drags.
+// Decode one tree id of a HierarchyEntityDragPayload. Mirrors HierarchyDataProvider::Encode: the tree id
+// is EntityHandle::Bits(). The single decode shared by every drop target that accepts hierarchy drags.
 inline ECS::EntityHandle DecodeHierarchyTreeId(std::uint64_t treeId)
 {
-    const std::uint32_t raw = static_cast<std::uint32_t>(treeId);
-    const ECS::EntityIndex idx = static_cast<ECS::EntityIndex>(raw & ECS::kEntityIndexMask);
-    const ECS::EntityVersion ver =
-        static_cast<ECS::EntityVersion>((raw >> ECS::kEntityIndexBits) & ECS::kEntityVersionMask);
-    return ECS::EntityHandle(idx, ver);
+    return ECS::EntityHandle::FromBits(static_cast<ECS::EntityId>(treeId));
 }
 
 // Decode the first entity of a HierarchyEntityDragPayload.

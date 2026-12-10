@@ -77,13 +77,13 @@ GUID DefaultExtrudeMaterialGuid()
 // slot. Registration is an in-place UPDATE when the key already exists, so a
 // stable key is what keeps the handle, the GPUScene row and the spawned
 // entity's meshGpuHandleId valid across rebuilds.
-GUID ChunkKeySpace(uint32 entityId)
+GUID ChunkKeySpace(ECS::EntityId entityId)
 {
     return GUID::Derive(GUID::Null(), "engine/mesh/spline-extrude/" + std::to_string(entityId));
 }
 
 // The key space of a recipe's verge meshes, one key per chunk slot, as ChunkKeySpace.
-GUID VergeKeySpace(uint32 entityId)
+GUID VergeKeySpace(ECS::EntityId entityId)
 {
     return GUID::Derive(GUID::Null(), "engine/mesh/spline-extrude-verge/" + std::to_string(entityId));
 }
@@ -215,7 +215,7 @@ void SplineExtrudeController::Update(ECS::World& world,
                                      float32 deltaSeconds,
                                      RecipeBuildStates& states,
                                      const PavingRoadTrims& roadTrims,
-                                     std::span<const uint32> heldRoads)
+                                     std::span<const ECS::EntityId> heldRoads)
 {
     auto* splineService = SplineECS::SplineService::TryGet();
     if (!splineService)
@@ -258,7 +258,7 @@ void SplineExtrudeController::Update(ECS::World& world,
 
     for (const Candidate& candidate : candidates)
     {
-        ExtrudeState& state = m_States.GetOrInsert(candidate.Entity.id);
+        ExtrudeState& state = m_States.GetOrInsert(candidate.Entity.Bits());
         state.VisitStamp = m_VisitStamp;
 
         if (candidate.RetiredProfile)
@@ -268,7 +268,7 @@ void SplineExtrudeController::Update(ECS::World& world,
             const auto* entityName = world.GetComponent<Components::Name>(candidate.Entity);
             ReportRecipeValidation({RetiredWallProfileValidation()},
                                    entityName ? entityName->View() : std::string_view(),
-                                   candidate.Entity.id, state.LoggedValidation);
+                                   candidate.Entity.Bits(), state.LoggedValidation);
             states.Set(candidate.Entity, BuildState::Failed, RetiredWallProfileValidation());
             continue;
         }
@@ -283,7 +283,7 @@ void SplineExtrudeController::Update(ECS::World& world,
         // Fitting rings to the banks reads the ground whatever ConformMode says,
         // so this recipe's ground-reader predicate is ReadsSurface, not "conforms".
         const bool readsSurface = Components::ReadsSurface(candidate.Recipe);
-        if (const std::vector<PavingRoadTrim>* trims = roadTrims.Find(candidate.Entity.id))
+        if (const std::vector<PavingRoadTrim>* trims = roadTrims.Find(candidate.Entity.Bits()))
             current.Trims = *trims;
 
         if (!current.Spline.Valid)
@@ -325,7 +325,7 @@ void SplineExtrudeController::Update(ECS::World& world,
         if (!releaseWaitingChunks && !trimsMoved &&
             !state.Gate.ShouldRebuild(current, state.Chunks.ChunksAlive(world) && state.VergeChunks.ChunksAlive(world),
                                       surfaceReadiness, readsSurface,
-                                      deltaSeconds, candidate.Entity.id))
+                                      deltaSeconds, candidate.Entity.Bits()))
         {
             if (state.Gate.AppliedOnce() && !(look == state.AppliedLook))
             {
@@ -350,7 +350,7 @@ void SplineExtrudeController::Update(ECS::World& world,
 
         // The region this road enters waits for picking data: the strip keeps its pieces and its
         // trims until the region builds, so both change in one update.
-        if (std::binary_search(heldRoads.begin(), heldRoads.end(), candidate.Entity.id))
+        if (std::binary_search(heldRoads.begin(), heldRoads.end(), candidate.Entity.Bits()))
         {
             states.Set(candidate.Entity, BuildState::Held, kHeldForPickingDataReason);
             continue;
@@ -473,7 +473,7 @@ bool SplineExtrudeController::Rebuild(ECS::World& world,
             "SplineExtrude: entity {} has a {:.0f} m centerline, past the {:.0f} m drape "
             "budget — the {:.2f} m sampling step coarsens beyond it, so the generated "
             "surface follows the ground only approximately there",
-            candidate.Entity.id, worldArcLength, SplineLayout::kMaxCenterlineLengthMetres,
+            candidate.Entity.Bits(), worldArcLength, SplineLayout::kMaxCenterlineLengthMetres,
             SplineLayout::kCenterlineStepMetres);
     }
     state.CenterlineBudgetLogged = overCenterlineBudget;
@@ -534,9 +534,9 @@ bool SplineExtrudeController::Rebuild(ECS::World& world,
     if (conform)
         DrapeInsertedSamples(samples, worldM, center);
     SplineLayout::HoldSurfaceAcrossGaps(center);
-    if (HoldForPendingBvh(conformMisses, candidate.Entity.id, state.Hold))
+    if (HoldForPendingBvh(conformMisses, candidate.Entity.Bits(), state.Hold))
         return false;
-    ReportConformMisses(conformMisses, candidate.Entity.id, state.LoggedConformMisses);
+    ReportConformMisses(conformMisses, candidate.Entity.Bits(), state.LoggedConformMisses);
     state.Ground.RecordBuild(conformMisses);
 
     const bool lifts = LiftsOffTheGround(world, candidate.Entity, recipe);
@@ -568,7 +568,7 @@ bool SplineExtrudeController::Rebuild(ECS::World& world,
         state.Models = {};
         const WaterFillRun fill = BuildWaterFillRun(world, stream.World, recipe,
                                                     candidate.WorldMatrix, ResolveTerrainModifierSystem());
-        ReportWaterFillDiagnostics(fill, candidate.Entity.id, state.LastFillDiagnostics,
+        ReportWaterFillDiagnostics(fill, candidate.Entity.Bits(), state.LastFillDiagnostics,
                                    state.LastFillOutcome);
         const bool vergeRetired = state.VergeChunks.Retire(world, &renderServices.GetMeshGPURegistry());
         return CommitChunkMeshes(world, renderServices, candidate, state, fill.Chunks) || vergeRetired;
@@ -660,7 +660,7 @@ bool SplineExtrudeController::Rebuild(ECS::World& world,
     // A chunk that waits for a model near it builds empty. Only a Scene conform reads models.
     std::vector<bool> waits(chunkRanges.size(), false);
     if (conform && recipe.ConformTarget == Components::SplineConformTarget::Scene)
-        waits = HoldChunksForPendingModels(sweptCenter, chunkRanges, PendingTargets(world), candidate.Entity.id,
+        waits = HoldChunksForPendingModels(sweptCenter, chunkRanges, PendingTargets(world), candidate.Entity.Bits(),
                                            state.Models);
     else
         state.Models = {};
@@ -723,11 +723,11 @@ bool SplineExtrudeController::CommitVergeMeshes(ECS::World& world, Engine::Rende
     for (size_t c = 0; c < vergeMeshes.size(); ++c)
     {
         if (vergeMeshes[c].IsValid())
-            meshes[c] = ToEngineMesh(vergeMeshes[c], "SplineExtrude_" + std::to_string(candidate.Entity.id) + "_Verge_" +
+            meshes[c] = ToEngineMesh(vergeMeshes[c], "SplineExtrude_" + std::to_string(candidate.Entity.Bits()) + "_Verge_" +
                                                          std::to_string(c));
     }
     return state.VergeChunks.CommitSlots(world, renderServices.GetMeshGPURegistry(), candidate.Entity,
-                                         VergeKeySpace(candidate.Entity.id), meshes,
+                                         VergeKeySpace(candidate.Entity.Bits()), meshes,
                                          ChunkRenderer(renderServices, VergeLook(candidate.Recipe)),
                                          candidate.Recipe.CastShadows);
 }
@@ -861,12 +861,12 @@ bool SplineExtrudeController::CommitChunkMeshes(ECS::World& world,
         if (chunkMeshes[c].IsValid())
         {
             meshes[c] = ToEngineMesh(chunkMeshes[c], "SplineExtrude_" +
-                                                         std::to_string(candidate.Entity.id) + "_" +
+                                                         std::to_string(candidate.Entity.Bits()) + "_" +
                                                          std::to_string(c));
         }
     }
     return state.Chunks.CommitSlots(world, renderServices.GetMeshGPURegistry(), candidate.Entity,
-                                    ChunkKeySpace(candidate.Entity.id), meshes, renderer,
+                                    ChunkKeySpace(candidate.Entity.Bits()), meshes, renderer,
                                     recipe.CastShadows);
 }
 

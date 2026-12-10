@@ -111,7 +111,8 @@ std::vector<std::string> BraceItems(std::string_view inner)
 
 } // namespace
 
-ApiResolver::ApiResolver(const std::vector<std::unique_ptr<ModuleDraft>>& modules) : m_Modules(modules)
+ApiResolver::ApiResolver(const std::vector<std::unique_ptr<ModuleDraft>>& modules, std::uint32_t entityBytes)
+    : m_Modules(modules), m_EntityBytes(entityBytes)
 {
 }
 
@@ -205,7 +206,7 @@ std::optional<ApiEnum> ApiResolver::ReadEnum(const ModuleDraft& module, const Dr
                "use std::uint8_t, std::int32_t or another fixed-width integer");
         return std::nullopt;
     }
-    const std::uint32_t bits = ApiKindResolver::SizeOf(underlying->Kind) * 8;
+    const std::uint32_t bits = ApiKindResolver::SizeOf(underlying->Kind, m_EntityBytes) * 8;
     const bool isSigned = underlying->Kind == ApiKind::Int8 || underlying->Kind == ApiKind::Int16 ||
                           underlying->Kind == ApiKind::Int32 || underlying->Kind == ApiKind::Int64;
     ApiEnum result;
@@ -263,9 +264,9 @@ std::optional<std::pair<std::uint32_t, std::uint32_t>> ApiResolver::LayoutOf(con
         const std::optional<ApiEnum> e = ResolveEnum(type.TypeId);
         if (!e)
             return std::nullopt;
-        return std::make_pair(ApiKindResolver::SizeOf(e->Underlying), ApiKindResolver::AlignOf(e->Underlying));
+        return std::make_pair(ApiKindResolver::SizeOf(e->Underlying, m_EntityBytes), ApiKindResolver::AlignOf(e->Underlying));
     }
-    return std::make_pair(ApiKindResolver::SizeOf(type.Kind), ApiKindResolver::AlignOf(type.Kind));
+    return std::make_pair(ApiKindResolver::SizeOf(type.Kind, m_EntityBytes), ApiKindResolver::AlignOf(type.Kind));
 }
 
 std::optional<ApiRecord> ApiResolver::ReadRecord(const ModuleDraft& module, const Draft& draft)

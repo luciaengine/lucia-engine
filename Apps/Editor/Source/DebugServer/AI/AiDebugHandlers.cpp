@@ -32,12 +32,12 @@ json HandleAiTrace(const EditorDebugServer::RequestContext& ctx)
     ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
     if (world == nullptr)
         return Editor::RefuseRequest("No world is loaded: open a scene first");
-    const ECS::EntityHandle entity(ctx.params["entityId"].get<uint32>());
+    const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(ctx.params["entityId"].get<ECS::EntityId>());
     const Components::AiTrace* trace = world->IsValid(entity) ? world->GetComponent<Components::AiTrace>(entity) : nullptr;
     const Components::AiPathTrace* pathTrace =
         world->IsValid(entity) ? world->GetComponent<Components::AiPathTrace>(entity) : nullptr;
     if (trace == nullptr && pathTrace == nullptr)
-        return Editor::RefuseRequest("Entity " + std::to_string(entity.id) +
+        return Editor::RefuseRequest("Entity " + std::to_string(entity.Bits()) +
                                      " has no AiTrace or AiPathTrace: add AiTrace to a utility agent or AiPathTrace to "
                                      "a state-tree agent to record its decisions");
     json reply = json::object();
@@ -45,7 +45,7 @@ json HandleAiTrace(const EditorDebugServer::RequestContext& ctx)
         reply.update(Editor::BuildAiTraceReport(*trace, *ticks));
     if (pathTrace != nullptr)
         reply.update(Editor::BuildAiPathTraceReport(*pathTrace, *ticks));
-    reply["entityId"] = entity.id;
+    reply["entityId"] = entity.Bits();
     return reply;
 }
 

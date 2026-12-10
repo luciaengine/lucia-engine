@@ -290,7 +290,7 @@ void RegisterGroundQueryDebugHandlers(EditorDebugServer& server)
         if (!world)
             return Editor::RefuseRequest("No world available");
 
-        const ECS::EntityHandle route(ctx.params["entityId"].get<uint32_t>());
+        const ECS::EntityHandle route = ECS::EntityHandle::FromBits(ctx.params["entityId"].get<ECS::EntityId>());
         if (!world->IsValid(route))
             return Editor::RefuseRequest("Invalid entity");
 
@@ -306,13 +306,13 @@ void RegisterGroundQueryDebugHandlers(EditorDebugServer& server)
         json pieces = json::array();
         float32 worstFloating = std::numeric_limits<float32>::lowest();
         float32 worstBuried = std::numeric_limits<float32>::max();
-        uint32_t worstFloatingPiece = 0u;
-        uint32_t worstBuriedPiece = 0u;
+        ECS::EntityId worstFloatingPiece = 0;
+        ECS::EntityId worstBuriedPiece = 0;
         uint32 measured = 0u;
         for (const SplineRecipes::PieceGroundGap& gap : gaps)
         {
             json piece{
-                {"entityId", gap.Piece.id},
+                {"entityId", gap.Piece.Bits()},
                 {"status", DescribeGapStatus(gap.Status)},
                 {"undersideCenterY", gap.UndersideCenterY},
                 {"probesSampled", gap.ProbesSampled},
@@ -354,12 +354,12 @@ void RegisterGroundQueryDebugHandlers(EditorDebugServer& server)
                 if (gap.MaxGap > worstFloating)
                 {
                     worstFloating = gap.MaxGap;
-                    worstFloatingPiece = gap.Piece.id;
+                    worstFloatingPiece = gap.Piece.Bits();
                 }
                 if (gap.MinGap < worstBuried)
                 {
                     worstBuried = gap.MinGap;
-                    worstBuriedPiece = gap.Piece.id;
+                    worstBuriedPiece = gap.Piece.Bits();
                 }
                 ++measured;
             }

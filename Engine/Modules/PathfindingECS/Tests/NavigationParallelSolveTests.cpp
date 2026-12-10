@@ -122,7 +122,7 @@ protected:
         agent.StoppingDistance = 0.3f;
         agent.Radius = 0.25f;
         agent.Surface = Testing::SurfaceOwning(*m_World, map);
-        agent.AgentId = entity.GetHandle().id;
+        agent.AgentId = entity.GetHandle().Index + 1u;
         agent.ReplanInterval = 0.0f;
         entity.Set(agent);
 

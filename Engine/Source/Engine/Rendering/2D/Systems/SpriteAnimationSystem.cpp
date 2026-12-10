@@ -278,7 +278,7 @@ void SpriteAnimationSystem::Update(ECS::World& world, float32 deltaTime)
         for(int i=0;i<3;++i){out.Gpu.DirectionFalloff[i]=xf.Basis[2][i];out.Gpu.ColorRange[i]=color[i]*intensity;}
         out.Gpu.PositionType[3]=float(light.Type);out.Gpu.ColorRange[3]=std::max(.001f,light.Range);
         out.Gpu.DirectionFalloff[3]=float(light.Falloff);
-        lights.emplace_back(entity.id,out);
+        lights.emplace_back(entity.Bits(),out);
       });
     std::sort(lights.begin(),lights.end(),[](const auto& a,const auto& b){return a.first<b.first;});
     auto& packed = m_PackedLights;

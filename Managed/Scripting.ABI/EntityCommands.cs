@@ -25,7 +25,7 @@ namespace GameEngine.Scripting
         }
 
         /// <summary>Creates a new empty entity (no components). Returns a valid entity ID immediately.</summary>
-        public uint CreateEntity()
+        public EntityId CreateEntity()
         {
             return ChunkQueryNative.CreateEntityRaw(WorldHandle);
         }
@@ -38,7 +38,7 @@ namespace GameEngine.Scripting
         /// thread, where a C# system runs; a call from a job or a thread of your own is refused.
         /// </summary>
         /// <exception cref="ArgumentException"><paramref name="prefab"/> is <see cref="PrefabRef.None"/>.</exception>
-        public uint Spawn(PrefabRef prefab, in Transform at, uint parent = 0)
+        public EntityId Spawn(PrefabRef prefab, in Transform at, EntityId parent = 0)
         {
             if (prefab.IsNone)
                 throw new ArgumentException("The PrefabRef names no prefab. Assign a prefab to the field in the Inspector.",
@@ -55,13 +55,13 @@ namespace GameEngine.Scripting
         /// <see cref="DestroyEntity"/>. A root that is not alive destroys nothing. Call it from the main
         /// thread, where a C# system runs; a call from a job or a thread of your own is refused.
         /// </summary>
-        public void Despawn(uint root)
+        public void Despawn(EntityId root)
         {
             ChunkQueryNative.DespawnPrefab(WorldHandle, root);
         }
 
         /// <summary>Queues entity destruction. Executes after all systems complete.</summary>
-        public void DestroyEntity(uint entityId)
+        public void DestroyEntity(EntityId entityId)
         {
             ChunkQueryNative.DeferCommand(WorldHandle, kDeferDestroyEntity, entityId, 0, null, 0);
         }
@@ -71,13 +71,13 @@ namespace GameEngine.Scripting
         /// its own value of every field the mirror does not let a script write, and a component the engine owns
         /// throws <see cref="InvalidOperationException"/> here, as <c>ComponentType&lt;T&gt;.Set</c> does.
         /// </summary>
-        public void AddComponent<T>(uint entityId, in T component) where T : unmanaged, IComponent
+        public void AddComponent<T>(EntityId entityId, in T component) where T : unmanaged, IComponent
         {
             QueueWrite(kDeferAddComponent, entityId, in component);
         }
 
         /// <summary>Queues removing a component. Executes after all systems complete.</summary>
-        public void RemoveComponent<T>(uint entityId) where T : unmanaged, IComponent
+        public void RemoveComponent<T>(EntityId entityId) where T : unmanaged, IComponent
         {
             ChunkQueryNative.DeferCommand(WorldHandle, kDeferRemoveComponent, entityId,
                 ComponentType<T>.CachedId, null, 0);
@@ -89,7 +89,7 @@ namespace GameEngine.Scripting
         /// entity switched back on is visited again at once, unless an entity above it in the
         /// hierarchy is still off.
         /// </summary>
-        public void SetEnabled(uint entityId, bool enabled)
+        public void SetEnabled(EntityId entityId, bool enabled)
         {
             ChunkQueryNative.SetEntityEnabled(WorldHandle, entityId, enabled);
         }
@@ -100,7 +100,7 @@ namespace GameEngine.Scripting
         /// Throws <see cref="InvalidOperationException"/> for a component with no on/off state
         /// (a built-in such as Transform); switch the entity off instead.
         /// </summary>
-        public void SetEnabled<T>(uint entityId, bool enabled) where T : unmanaged, IComponent
+        public void SetEnabled<T>(EntityId entityId, bool enabled) where T : unmanaged, IComponent
         {
             ulong disabledTypeId = ComponentType<T>.DisabledTypeId;
             if (disabledTypeId == 0)
@@ -110,7 +110,7 @@ namespace GameEngine.Scripting
             QueueTag(entityId, disabledTypeId, !enabled);
         }
 
-        private void QueueTag(uint entityId, ulong tagTypeId, bool present)
+        private void QueueTag(EntityId entityId, ulong tagTypeId, bool present)
         {
             if (present)
             {
@@ -128,7 +128,7 @@ namespace GameEngine.Scripting
         /// the engine keeps its own value of every field the mirror does not let a script write, merged against the
         /// value at the flush, and a component the engine owns throws <see cref="InvalidOperationException"/> here.
         /// </summary>
-        public void SetComponent<T>(uint entityId, in T component) where T : unmanaged, IComponent
+        public void SetComponent<T>(EntityId entityId, in T component) where T : unmanaged, IComponent
         {
             QueueWrite(kDeferSetComponent, entityId, in component);
         }
@@ -140,7 +140,7 @@ namespace GameEngine.Scripting
 
         // A C# component queues its bytes as they are (kind 2 or 4); a mirror of an engine component queues a script
         // write, which adds or sets it, keeps the engine's fields and is refused at once for an engine-owned component.
-        private void QueueWrite<T>(uint commandType, uint entityId, in T component) where T : unmanaged, IComponent
+        private void QueueWrite<T>(uint commandType, EntityId entityId, in T component) where T : unmanaged, IComponent
         {
             uint kind = ComponentType<T>.IsEngineComponent ? ChunkQueryNative.kDeferScriptWrite : commandType;
             fixed (T* ptr = &component)

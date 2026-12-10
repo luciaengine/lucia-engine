@@ -139,7 +139,9 @@ SceneReflectionProbeEnvironmentDesc BuildProbeDesc(ECS::World& world, ECS::Entit
     desc.MaxDistance = std::max(0.0f, probe.MaxDistance);
     desc.CapturedLayers = probe.CapturedLayers;
     desc.WorldId = world.GetWorldId();
-    desc.SourceKey = (static_cast<uint64_t>(world.GetWorldId()) << 32u) ^ static_cast<uint64_t>(entity.id);
+    // The low word is the low 32 bits of the handle: the packed id in a 32-bit build, the index in a
+    // 64-bit build. The debug server reads the entity back from it.
+    desc.SourceKey = (static_cast<uint64_t>(world.GetWorldId()) << 32u) ^ static_cast<uint32_t>(entity.Bits());
     if (desc.SourceKey == 0)
         desc.SourceKey = 1;
     desc.Intensity = std::max(0.0f, probe.Intensity);
@@ -228,7 +230,7 @@ void ComputeProbeSceneDigest(ECS::World& world, const RenderServices& services,
         if (!materialKey.IsNull() &&
             std::find(desc.MaterialKeys.begin(), desc.MaterialKeys.end(), materialKey) == desc.MaterialKeys.end())
             desc.MaterialKeys.push_back(materialKey);
-        hash = Hashing::Fnv1a64Value(hash, object.Entity.id);
+        hash = Hashing::Fnv1a64Value(hash, object.Entity.Bits());
         hash = Hashing::Fnv1a64Value(hash, object.Transform.Position);
         hash = Hashing::Fnv1a64Value(hash, object.Transform.Basis);
         hash = Hashing::Fnv1a64Value(hash, object.Mesh.modelAssetGuid);
@@ -248,7 +250,7 @@ void ComputeProbeSceneDigest(ECS::World& world, const RenderServices& services,
                   const Components::WorldTransform& transform) {
             if (!light.CastsLight || !LightWithinCaptureReach(light, transform, desc.Position, farDistance))
                 return;
-            hash = Hashing::Fnv1a64Value(hash, lightEntity.id);
+            hash = Hashing::Fnv1a64Value(hash, lightEntity.Bits());
             hash = Hashing::Fnv1a64Value(hash, transform.Basis);
             hash = Hashing::Fnv1a64Value(hash, light.Color);
             hash = Hashing::Fnv1a64Value(hash, light.Intensity);
@@ -263,7 +265,7 @@ void ComputeProbeSceneDigest(ECS::World& world, const RenderServices& services,
 
 bool EntityIdLess(const ProbeSceneObject& a, const ProbeSceneObject& b)
 {
-    return a.Entity.id < b.Entity.id;
+    return a.Entity.Bits() < b.Entity.Bits();
 }
 
 // True when any C column was write-granted after the gate; advances the gate

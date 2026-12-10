@@ -201,7 +201,7 @@ class SplineNetworkTest : public ::testing::Test
         ECS::World reloaded;
         std::vector<ECS::EntityHandle> copies;
         CopyReversedInto(reloaded, {a, b}, copies);
-        ASSERT_LT(copies[1].id, copies[0].id);
+        ASSERT_LT(copies[1].Bits(), copies[0].Bits());
         Derive(&reloaded);
         ASSERT_EQ(Nodes().size(), 1u);
         EXPECT_EQ(NodeAt(10.0f, 0.0f)->Rule, SplineNodeRule::AtGrade);

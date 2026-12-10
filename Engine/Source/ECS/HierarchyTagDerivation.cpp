@@ -64,9 +64,9 @@ template <class TSelf, class TDerived>
 typename HierarchyTagDerivation<TSelf, TDerived>::EntityState*
 HierarchyTagDerivation<TSelf, TDerived>::FindState(EntityHandle entity)
 {
-    if (!entity.IsValid() || entity.index >= m_States.size())
+    if (!entity.IsValid() || entity.Index >= m_States.size())
         return nullptr;
-    EntityState& state = m_States[entity.index];
+    EntityState& state = m_States[entity.Index];
     if (state.Stamp != m_RunStamp || state.Entity != entity)
         return nullptr;
     return &state;
@@ -76,7 +76,7 @@ template <class TSelf, class TDerived>
 typename HierarchyTagDerivation<TSelf, TDerived>::EntityState&
 HierarchyTagDerivation<TSelf, TDerived>::TouchState(EntityHandle entity)
 {
-    EntityState& state = m_States[entity.index];
+    EntityState& state = m_States[entity.Index];
     if (state.Stamp != m_RunStamp || state.Entity != entity)
     {
         state.Stamp = m_RunStamp;
@@ -147,7 +147,7 @@ bool HierarchyTagDerivation<TSelf, TDerived>::ResolveInherited(EntityHandle enti
         if ((state->Flags & kVisiting) != 0)
             break; // a Parent cycle: the entity that closed it counts as a root
         state->Flags |= kVisiting;
-        m_Chain.push_back(current.index);
+        m_Chain.push_back(current.Index);
         if ((state->Flags & kSelfTagged) != 0)
         {
             inherited = true;

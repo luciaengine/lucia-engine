@@ -133,13 +133,13 @@ void HierarchyDataProvider::Rebuild()
         if (parent && m_World->IsValid(parent->Entity) && !hidden.contains(parent->Entity))
         {
             parentKey = Encode(parent->Entity);
-            m_Children[static_cast<uint32_t>(parentKey)].push_back(entity);
+            m_Children[static_cast<ECS::EntityId>(parentKey)].push_back(entity);
         }
         else
         {
             m_Roots.push_back(entity);
         }
-        m_EntityParentKey.emplace(static_cast<uint32_t>(Encode(entity)), parentKey);
+        m_EntityParentKey.emplace(static_cast<ECS::EntityId>(Encode(entity)), parentKey);
         if (sortUsesNames)
             BuildLabel(entity);
     }
@@ -152,7 +152,7 @@ void HierarchyDataProvider::Rebuild()
 
     for (auto it = m_Labels.begin(); it != m_Labels.end();)
     {
-        if (!m_EntityParentKey.contains(static_cast<uint32_t>(it->first)))
+        if (!m_EntityParentKey.contains(static_cast<ECS::EntityId>(it->first)))
             it = m_Labels.erase(it);
         else
             ++it;
@@ -172,11 +172,11 @@ HierarchyDataProvider::DiffOutcome HierarchyDataProvider::ApplyIdentityDiff()
     // created = live keys not yet tracked. The hide filter is deferred to ApplyCreated
     // (only new entities need the component read), keeping this pass free of reads.
     m_DiffCreated.clear();
-    std::unordered_set<uint32_t> snapKeys;
+    std::unordered_set<ECS::EntityId> snapKeys;
     snapKeys.reserve(m_SnapshotScratch.size());
     for (const EntityHandle& e : m_SnapshotScratch)
     {
-        const uint32_t key = static_cast<uint32_t>(Encode(e));
+        const ECS::EntityId key = static_cast<ECS::EntityId>(Encode(e));
         snapKeys.insert(key);
         if (m_EntityParentKey.find(key) == m_EntityParentKey.end())
             m_DiffCreated.push_back(e);
@@ -218,7 +218,7 @@ void HierarchyDataProvider::ApplyCreated(const EntityHandle& e)
 {
     if (!m_World || !e.IsValid())
         return;
-    const uint32_t childKey = static_cast<uint32_t>(Encode(e));
+    const ECS::EntityId childKey = static_cast<ECS::EntityId>(Encode(e));
     if (m_EntityParentKey.find(childKey) != m_EntityParentKey.end())
         return; // already tracked (C6 / re-delivered)
 
@@ -229,7 +229,7 @@ void HierarchyDataProvider::ApplyCreated(const EntityHandle& e)
     if (parentKey == kRootId)
         SortedInsert(m_Roots, e);
     else
-        SortedInsert(m_Children[static_cast<uint32_t>(parentKey)], e);
+        SortedInsert(m_Children[static_cast<ECS::EntityId>(parentKey)], e);
     m_EntityParentKey[childKey] = parentKey;
     if (m_SortMode != HierarchySortMode::Custom)
         BuildLabel(e);
@@ -238,7 +238,7 @@ void HierarchyDataProvider::ApplyCreated(const EntityHandle& e)
 
 void HierarchyDataProvider::ApplyDestroyed(const EntityHandle& e)
 {
-    const uint32_t childKey = static_cast<uint32_t>(Encode(e));
+    const ECS::EntityId childKey = static_cast<ECS::EntityId>(Encode(e));
     auto itPos = m_EntityParentKey.find(childKey);
     if (itPos == m_EntityParentKey.end())
         return; // not tracked — idempotent
@@ -258,7 +258,7 @@ void HierarchyDataProvider::ApplyDestroyed(const EntityHandle& e)
         for (const EntityHandle& c : orphans)
         {
             SortedInsert(m_Roots, c);
-            m_EntityParentKey[static_cast<uint32_t>(Encode(c))] = kRootId;
+            m_EntityParentKey[static_cast<ECS::EntityId>(Encode(c))] = kRootId;
         }
     }
 
@@ -271,7 +271,7 @@ bool HierarchyDataProvider::ApplyReparented(const EntityHandle& e)
 {
     if (!m_World)
         return false;
-    const uint32_t childKey = static_cast<uint32_t>(Encode(e));
+    const ECS::EntityId childKey = static_cast<ECS::EntityId>(Encode(e));
     auto itPos = m_EntityParentKey.find(childKey);
     if (itPos == m_EntityParentKey.end())
         return false; // destroyed / hidden / never tracked — idempotent no-op
@@ -284,7 +284,7 @@ bool HierarchyDataProvider::ApplyReparented(const EntityHandle& e)
     if (desiredParent == kRootId)
         SortedInsert(m_Roots, e);
     else
-        SortedInsert(m_Children[static_cast<uint32_t>(desiredParent)], e);
+        SortedInsert(m_Children[static_cast<ECS::EntityId>(desiredParent)], e);
     m_EntityParentKey[childKey] = desiredParent;
     MarkStructureChanged();
     return true;
@@ -294,7 +294,7 @@ void HierarchyDataProvider::ApplyRenamed(const EntityHandle& e)
 {
     if (!m_World)
         return;
-    const uint32_t childKey = static_cast<uint32_t>(Encode(e));
+    const ECS::EntityId childKey = static_cast<ECS::EntityId>(Encode(e));
     auto itPos = m_EntityParentKey.find(childKey);
     if (itPos == m_EntityParentKey.end())
         return; // not tracked — idempotent
@@ -331,7 +331,7 @@ void HierarchyDataProvider::FlushPendingResorts()
     {
         if (parentKey == kRootId)
             SortGroup(m_Roots);
-        else if (auto cit = m_Children.find(static_cast<uint32_t>(parentKey)); cit != m_Children.end())
+        else if (auto cit = m_Children.find(static_cast<ECS::EntityId>(parentKey)); cit != m_Children.end())
             SortGroup(cit->second);
     }
     m_PendingResortParents.clear();
@@ -341,7 +341,7 @@ void HierarchyDataProvider::FlushPendingResorts()
 void HierarchyDataProvider::DebugVerifyAgainstRebuild()
 {
     std::vector<EntityHandle> incRoots = m_Roots;
-    std::unordered_map<uint32_t, std::vector<EntityHandle>> incChildren = m_Children;
+    std::unordered_map<ECS::EntityId, std::vector<EntityHandle>> incChildren = m_Children;
     std::unordered_map<TreeId, std::string> incLabels = m_Labels;
     auto incParentKey = m_EntityParentKey;
 
@@ -350,7 +350,7 @@ void HierarchyDataProvider::DebugVerifyAgainstRebuild()
     if (m_SortMode == HierarchySortMode::Custom)
     {
         for (const auto& entry : incLabels)
-            if (m_EntityParentKey.contains(static_cast<uint32_t>(entry.first)))
+            if (m_EntityParentKey.contains(static_cast<ECS::EntityId>(entry.first)))
                 BuildLabel(Decode(entry.first));
     }
 
@@ -391,7 +391,7 @@ int HierarchyDataProvider::GhostChildCount(TreeId parent) const
 
 std::span<const HierarchyDataProvider::EntityHandle> HierarchyDataProvider::ChildrenOf(const EntityHandle& entity) const
 {
-    const auto it = m_Children.find(static_cast<uint32_t>(Encode(entity)));
+    const auto it = m_Children.find(static_cast<ECS::EntityId>(Encode(entity)));
     if (it == m_Children.end())
         return {};
     return it->second;
@@ -403,7 +403,7 @@ int HierarchyDataProvider::GetChildCount(TreeId parent) const
         return static_cast<int>(m_Roots.size()) + GhostChildCount(parent);
     if (Editor::IsGhostTreeId(parent))
         return GhostChildCount(parent);
-    const auto pid = static_cast<uint32_t>(parent);
+    const auto pid = static_cast<ECS::EntityId>(parent);
     auto it = m_Children.find(pid);
     const int entityCount = it == m_Children.end() ? 0 : static_cast<int>(it->second.size());
     return entityCount + GhostChildCount(parent);
@@ -431,7 +431,7 @@ TreeId HierarchyDataProvider::GetChildId(TreeId parent, int index) const
     }
     if (Editor::IsGhostTreeId(parent))
         return ghostAt(index);
-    const auto pid = static_cast<uint32_t>(parent);
+    const auto pid = static_cast<ECS::EntityId>(parent);
     auto it = m_Children.find(pid);
     const int entityCount = it == m_Children.end() ? 0 : static_cast<int>(it->second.size());
     if (index >= 0 && index < entityCount)
@@ -448,7 +448,7 @@ const char* HierarchyDataProvider::GetLabel(TreeId id) const
     }
     if (const auto it = m_Labels.find(id); it != m_Labels.end())
         return it->second.c_str();
-    if (!m_World || !m_EntityParentKey.contains(static_cast<uint32_t>(id)))
+    if (!m_World || !m_EntityParentKey.contains(static_cast<ECS::EntityId>(id)))
         return "";
     const EntityHandle entity = Decode(id);
     if (!m_World->IsValid(entity))
@@ -465,7 +465,7 @@ bool HierarchyDataProvider::IsExpandable(TreeId id) const
         return true;
     if (Editor::IsGhostTreeId(id))
         return GhostChildCount(id) > 0;
-    const auto pid = static_cast<uint32_t>(id);
+    const auto pid = static_cast<ECS::EntityId>(id);
     auto it = m_Children.find(pid);
     if (it != m_Children.end() && !it->second.empty())
         return true;
@@ -474,20 +474,12 @@ bool HierarchyDataProvider::IsExpandable(TreeId id) const
 
 TreeId HierarchyDataProvider::Encode(const EntityHandle& e)
 {
-    // Pack [version (upper kEntityVersionBits) | index (lower kEntityIndexBits)] explicitly.
-    // This avoids relying on EntityHandle's union layout when round-tripping through TreeId.
-    uint32 idx = static_cast<uint32>(e.index) & ECS::kEntityIndexMask;
-    uint32 ver = static_cast<uint32>(e.version) & ECS::kEntityVersionMask;
-    uint32 raw = idx | (ver << ECS::kEntityIndexBits);
-    return static_cast<TreeId>(raw);
+    return static_cast<TreeId>(e.Bits());
 }
 
 HierarchyDataProvider::EntityHandle HierarchyDataProvider::Decode(TreeId id)
 {
-    uint32 raw = static_cast<uint32>(id);
-    ECS::EntityIndex idx = static_cast<ECS::EntityIndex>(raw & ECS::kEntityIndexMask);
-    ECS::EntityVersion ver = static_cast<ECS::EntityVersion>((raw >> ECS::kEntityIndexBits) & ECS::kEntityVersionMask);
-    return EntityHandle(idx, ver);
+    return EntityHandle::FromBits(static_cast<ECS::EntityId>(id));
 }
 
 std::int32_t HierarchyDataProvider::OrderOf(const EntityHandle& h) const
@@ -503,7 +495,7 @@ std::string HierarchyDataProvider::LowerNameOf(const EntityHandle& h) const
     if (auto* n = m_World->GetComponent<Components::Name>(h); n && n->value[0])
         name = n->View();
     else
-        name = std::string("Entity ") + std::to_string(h.id);
+        name = std::string("Entity ") + std::to_string(h.Bits());
     name = ToLowerAscii(name);
     return name;
 }
@@ -530,7 +522,7 @@ int HierarchyDataProvider::TypeRankOf(const EntityHandle& h) const
 HierarchyDataProvider::SortKey HierarchyDataProvider::KeyOf(const EntityHandle& e) const
 {
     SortKey k;
-    k.Id = e.id;
+    k.Id = e.Bits();
     switch (m_SortMode)
     {
     case HierarchySortMode::Alphabetical:
@@ -583,7 +575,7 @@ void HierarchyDataProvider::SortGroup(std::vector<EntityHandle>& group, bool sor
     {
         const auto lessId = [this](const EntityHandle left, const EntityHandle right)
         {
-            return m_SortDirection == HierarchySortDirection::Descending ? right.id < left.id : left.id < right.id;
+            return m_SortDirection == HierarchySortDirection::Descending ? right.Bits() < left.Bits() : left.Bits() < right.Bits();
         };
         if (!std::is_sorted(group.begin(), group.end(), lessId))
             std::sort(group.begin(), group.end(), lessId);
@@ -623,7 +615,7 @@ void HierarchyDataProvider::RemoveFromSiblingList(TreeId storedParent, const Ent
             m_Roots.erase(it);
         return;
     }
-    auto cit = m_Children.find(static_cast<uint32_t>(storedParent));
+    auto cit = m_Children.find(static_cast<ECS::EntityId>(storedParent));
     if (cit == m_Children.end())
         return;
     auto& list = cit->second;
@@ -638,7 +630,7 @@ TreeId HierarchyDataProvider::DesiredParentKey(const EntityHandle& e) const
 {
     if (auto* p = m_World->GetComponent<Components::Parent>(e); p && p->Entity.IsValid())
     {
-        const uint32_t pk = static_cast<uint32_t>(Encode(p->Entity));
+        const ECS::EntityId pk = static_cast<ECS::EntityId>(Encode(p->Entity));
         if (m_EntityParentKey.find(pk) != m_EntityParentKey.end())
             return static_cast<TreeId>(pk);
     }
@@ -652,7 +644,7 @@ void HierarchyDataProvider::ComputeLabel(const EntityHandle& e, std::string& out
     else
     {
         out.assign("Entity ");
-        out += std::to_string(e.id);
+        out += std::to_string(e.Bits());
     }
 }
 

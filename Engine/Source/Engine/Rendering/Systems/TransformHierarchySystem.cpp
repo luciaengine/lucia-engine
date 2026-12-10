@@ -353,9 +353,9 @@ bool TransformHierarchySystem::HasParentColumnChange(ECS::World& world,
 }
 
 size_t TransformHierarchySystem::FindNodeIndex(ECS::EntityHandle entity) const {
-    if (entity.index >= m_NodeIndexByEntityIndex.size())
+    if (entity.Index >= m_NodeIndexByEntityIndex.size())
         return SIZE_MAX;
-    const uint32 nodeIndex = m_NodeIndexByEntityIndex[entity.index];
+    const uint32 nodeIndex = m_NodeIndexByEntityIndex[entity.Index];
     if (nodeIndex != std::numeric_limits<uint32>::max() &&
         nodeIndex < m_Nodes.size() && m_Nodes[nodeIndex].entity == entity) {
         return static_cast<size_t>(nodeIndex);
@@ -421,10 +421,10 @@ void TransformHierarchySystem::AddFlatOwnedRoots(ECS::World& world) {
         node.flatOwned = true;
         node.composedWorldVersion = worldTransform->Version;
         std::memcpy(node.localSnapshot.data(), local, sizeof(Transform));
-        if (parent.index >= m_NodeIndexByEntityIndex.size())
-            m_NodeIndexByEntityIndex.resize(static_cast<size_t>(parent.index) + 1,
+        if (parent.Index >= m_NodeIndexByEntityIndex.size())
+            m_NodeIndexByEntityIndex.resize(static_cast<size_t>(parent.Index) + 1,
                                             std::numeric_limits<uint32>::max());
-        m_NodeIndexByEntityIndex[parent.index] = static_cast<uint32>(m_Nodes.size());
+        m_NodeIndexByEntityIndex[parent.Index] = static_cast<uint32>(m_Nodes.size());
         m_Nodes.push_back(node);
     }
 }
@@ -557,12 +557,12 @@ void TransformHierarchySystem::RebuildTopology(ECS::World& world) {
 
     size_t maxEntityIndex = 0;
     for (const Node& node : m_Nodes)
-        maxEntityIndex = std::max(maxEntityIndex, static_cast<size_t>(node.entity.index));
+        maxEntityIndex = std::max(maxEntityIndex, static_cast<size_t>(node.entity.Index));
     m_NodeIndexByEntityIndex.assign(
         m_Nodes.empty() ? 0 : maxEntityIndex + 1,
         std::numeric_limits<uint32>::max());
     for (size_t index = 0; index < m_Nodes.size(); ++index) {
-        m_NodeIndexByEntityIndex[m_Nodes[index].entity.index] =
+        m_NodeIndexByEntityIndex[m_Nodes[index].entity.Index] =
             static_cast<uint32>(index);
     }
     if (!m_ForceSerial)
@@ -580,7 +580,7 @@ void TransformHierarchySystem::RebuildTopology(ECS::World& world) {
         } else {
             Logger::Log::Warning(
                 "TransformHierarchySystem: parent entity {} for child {} missing Transform; treating child as root",
-                parent.id, m_Nodes[index].entity.id);
+                parent.Bits(), m_Nodes[index].entity.Bits());
         }
     }
 
@@ -602,7 +602,7 @@ void TransformHierarchySystem::RebuildTopology(ECS::World& world) {
         if (cursor != SIZE_MAX && m_TopologyState[cursor] == 1u) {
             Logger::Log::Error(
                 "TransformHierarchySystem: cycle detected involving entity {}; treating it as a root",
-                m_Nodes[cursor].entity.id);
+                m_Nodes[cursor].entity.Bits());
             m_ResolvedParent[cursor] = SIZE_MAX;
         }
         for (size_t index : m_TraversalStack)

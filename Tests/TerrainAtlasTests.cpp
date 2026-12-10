@@ -1014,7 +1014,7 @@ TEST(TerrainRenderPublication, ATerrainCreatedAfterADeleteDoesNotTakeTheDraw)
     Components::Terrain added = live;
     added.DrawOrderFrame = 0; // not visited by extraction yet
     const ECS::EntityHandle second = world.Create<Components::Terrain>(added).GetHandle();
-    ASSERT_LT(second.index, first.index) << "the case under test: the new terrain reuses the freed index";
+    ASSERT_LT(second.Index, first.Index) << "the case under test: the new terrain reuses the freed index";
     EXPECT_EQ(FindDrawnTerrain(world), first);
 
     world.GetComponentForWrite<Components::Terrain>(second)->DrawOrderFrame = 2;

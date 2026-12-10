@@ -197,7 +197,7 @@ void AssignSceneLevelIdIfNeeded(ECS::World& world, ECS::EntityHandle h,
                                 std::unordered_map<ECS::EntityId, std::string>& tagByEntity,
                                 std::unordered_set<std::string>& usedTags)
 {
-    auto it = tagByEntity.find(h.id);
+    auto it = tagByEntity.find(h.Bits());
     if (it == tagByEntity.end() || it->second.find_first_of(kIdSeparators) == std::string::npos)
         return;
     std::string preferred;
@@ -230,11 +230,11 @@ bool CollectPrefabInstances(ECS::World& world, const std::vector<ECS::EntityHand
 
     for (const ECS::EntityHandle h : entities)
     {
-        if (excluded.count(h.id) > 0)
+        if (excluded.count(h.Bits()) > 0)
             continue;
         const auto* parent = world.GetComponent<Components::Parent>(h);
-        const auto parentPlace = parent && parent->Entity.IsValid() ? placeById.find(parent->Entity.id) : placeById.end();
-        const auto tagIt = tagByEntity.find(h.id);
+        const auto parentPlace = parent && parent->Entity.IsValid() ? placeById.find(parent->Entity.Bits()) : placeById.end();
+        const auto tagIt = tagByEntity.find(h.Bits());
         if (options.preservePrefabInstances && parentPlace != placeById.end() && tagIt != tagByEntity.end() &&
             IsMemberTag(tagIt->second))
         {
@@ -265,8 +265,8 @@ bool CollectPrefabInstances(ECS::World& world, const std::vector<ECS::EntityHand
                     world.AddComponentImmediate(h, MakeTag(tag));
                 }
                 instance.members.emplace_back(address, h);
-                placeById[h.id] = {parentPlace->second.first, std::move(address)};
-                excluded.insert(h.id);
+                placeById[h.Bits()] = {parentPlace->second.first, std::move(address)};
+                excluded.insert(h.Bits());
                 continue;
             }
         }
@@ -278,7 +278,7 @@ bool CollectPrefabInstances(ECS::World& world, const std::vector<ECS::EntityHand
 
         SavedPrefabInstance instance{};
         instance.h = h;
-        instance.id = tagByEntity.count(h.id) ? tagByEntity[h.id] : ("e_" + std::to_string(h.id));
+        instance.id = tagByEntity.count(h.Bits()) ? tagByEntity[h.Bits()] : ("e_" + std::to_string(h.Bits()));
         if (!ResolvePrefabSourceForSave(saveCtx, marker->Source, instance.sourcePath))
         {
             error = SceneIOError{sceneFilePath, 0,
@@ -304,15 +304,15 @@ bool CollectPrefabInstances(ECS::World& world, const std::vector<ECS::EntityHand
         }
         if (parent && parent->Entity.IsValid())
         {
-            if (auto it = tagByEntity.find(parent->Entity.id); it != tagByEntity.end())
+            if (auto it = tagByEntity.find(parent->Entity.Bits()); it != tagByEntity.end())
                 instance.parentId = it->second;
             if (parentPlace != placeById.end())
                 instance.parentInstance = parentPlace->second.first;
         }
         instance.members.emplace_back(std::string(), h);
         instance.addresses.Insert(std::string());
-        placeById[h.id] = {instances.size(), std::string()};
-        excluded.insert(h.id);
+        placeById[h.Bits()] = {instances.size(), std::string()};
+        excluded.insert(h.Bits());
         instances.push_back(std::move(instance));
     }
     return true;
@@ -329,7 +329,7 @@ void WritePrefabInstanceBody(ECS::World& world, const SavedPrefabInstance& insta
     std::unordered_map<ECS::EntityId, std::string> templateTags;
     templateTags.reserve(instance.templ->placed.members.size());
     for (const auto& [address, h] : instance.templ->placed.members)
-        templateTags[h.id] = SceneTagForPath(JoinPath(instance.id, address));
+        templateTags[h.Bits()] = SceneTagForPath(JoinPath(instance.id, address));
     SceneWriteContext templateCtx = saveCtx;
     templateCtx.EntityTagById = &templateTags;
     templateCtx.Unresolved = templates.world->TryGetUnresolvedComponents();
@@ -419,7 +419,7 @@ static std::unordered_map<ECS::EntityId, std::vector<ECS::EntityHandle>> Collect
         [&childrenOf](ECS::EntityHandle child, const Components::Parent& parent)
         {
             if (parent.Entity.IsValid())
-                childrenOf[parent.Entity.id].push_back(child);
+                childrenOf[parent.Entity.Bits()].push_back(child);
         });
     return childrenOf;
 }
@@ -467,19 +467,19 @@ void DescribePrefabInstanceAgainst(ECS::World& world, ECS::EntityHandle root, Pr
     for (std::size_t index = 0; index < prefab->Addresses.size(); ++index)
     {
         templateIndexByAddress.InsertOrAssign(prefab->Addresses[index], index);
-        templateTags[prefab->Entities[index].id] = SceneTagForPath(JoinPath(instanceId, prefab->Addresses[index]));
+        templateTags[prefab->Entities[index].Bits()] = SceneTagForPath(JoinPath(instanceId, prefab->Addresses[index]));
     }
 
     const auto childrenOf = CollectChildren(world);
     std::vector<std::string>& addresses = outAddresses;
     addresses.push_back(std::string());
-    std::unordered_map<ECS::EntityId, std::string> instanceTags{{root.id, instanceId}};
+    std::unordered_map<ECS::EntityId, std::string> instanceTags{{root.Bits(), instanceId}};
     FlatSet<std::string> taken;
     taken.Insert(std::string());
     out.push_back({root, false, {}});
     for (std::size_t index = 0; index < out.size(); ++index)
     {
-        const auto children = childrenOf.find(out[index].Entity.id);
+        const auto children = childrenOf.find(out[index].Entity.Bits());
         if (out[index].AddedOnInstance || children == childrenOf.end())
             continue;
         std::vector<ECS::EntityHandle> ordered = children->second;
@@ -494,7 +494,7 @@ void DescribePrefabInstanceAgainst(ECS::World& world, ECS::EntityHandle root, Pr
             const bool member = tag && IsMemberTag(tag->View()) && templateIndexByAddress.Contains(address) &&
                                 taken.Insert(address);
             if (tag)
-                instanceTags[child.id] = std::string(tag->View());
+                instanceTags[child.Bits()] = std::string(tag->View());
             out.push_back({child, !member, {}});
             addresses.push_back(member ? std::move(address) : std::string());
         }

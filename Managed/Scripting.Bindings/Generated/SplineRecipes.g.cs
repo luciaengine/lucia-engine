@@ -48,8 +48,8 @@ namespace GameEngine.Scripting
         private static readonly BindingTable s_Table = BindingTable.Acquire("SplineRecipes", 0xE32C85C1A9C247D5UL, 4);
         private static readonly delegate* unmanaged[Cdecl]<RecipeStatus*, int, int*, int> s_Failures = (delegate* unmanaged[Cdecl]<RecipeStatus*, int, int*, int>)s_Table[0];
         private static readonly delegate* unmanaged[Cdecl]<byte*, int> s_IsSceneSettled = (delegate* unmanaged[Cdecl]<byte*, int>)s_Table[1];
-        private static readonly delegate* unmanaged[Cdecl]<uint, byte*, int, int*, int> s_ReasonOf = (delegate* unmanaged[Cdecl]<uint, byte*, int, int*, int>)s_Table[2];
-        private static readonly delegate* unmanaged[Cdecl]<uint, RecipeStatus*, int> s_StateOf = (delegate* unmanaged[Cdecl]<uint, RecipeStatus*, int>)s_Table[3];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, byte*, int, int*, int> s_ReasonOf = (delegate* unmanaged[Cdecl]<EntityId, byte*, int, int*, int>)s_Table[2];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, RecipeStatus*, int> s_StateOf = (delegate* unmanaged[Cdecl]<EntityId, RecipeStatus*, int>)s_Table[3];
 
         /// <summary>
         /// Writes every Failed recipe into `failures` and returns how many there are, also when that is more than `failures` holds.

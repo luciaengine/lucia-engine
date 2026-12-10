@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <limits>
 
 namespace GameEngine
 {
@@ -25,14 +26,14 @@ void Append(AgentCallPieces& to, const AgentCallPieces& pieces)
     to.insert(to.end(), pieces.begin(), pieces.end());
 }
 
-std::optional<uint32_t> EntityIdOf(const nlohmann::json& value)
+std::optional<ECS::EntityId> EntityIdOf(const nlohmann::json& value)
 {
-    if (!value.is_number_unsigned() && !value.is_number_integer())
+    if (!value.is_number_integer() || (!value.is_number_unsigned() && value.get<int64_t>() < 0))
         return std::nullopt;
-    const int64_t id = value.get<int64_t>();
-    if (id < 0 || id > 0xFFFFFFFFll)
+    const uint64_t id = value.get<uint64_t>();
+    if (id > std::numeric_limits<ECS::EntityId>::max())
         return std::nullopt;
-    return static_cast<uint32_t>(id);
+    return static_cast<ECS::EntityId>(id);
 }
 
 // A scalar as words: strings bare, numbers as rows show them, anything else as JSON.
@@ -49,7 +50,7 @@ std::string ScalarText(const nlohmann::json& value)
 AgentCallPieces ValuePieces(std::string_view key, const nlohmann::json& value)
 {
     if (key == kEntityArgument)
-        if (const std::optional<uint32_t> id = EntityIdOf(value))
+        if (const std::optional<ECS::EntityId> id = EntityIdOf(value))
             return {AgentCallPiece::Entity(*id)};
     if (const std::optional<std::vector<double>> vector = AgentCallVector(value))
         return {AgentCallPiece::VectorOf(*vector)};
@@ -68,7 +69,7 @@ AgentCallPieces ValuePieces(std::string_view key, const nlohmann::json& value)
 
 // The entity create_entity made, from the editor's answer ({"ok": true, "result":
 // {"entityId": N}}); nullopt before the answer, for a refusal, or for a cut one.
-std::optional<uint32_t> CreatedEntity(const AssistantAction& action)
+std::optional<ECS::EntityId> CreatedEntity(const AssistantAction& action)
 {
     if (action.Tool != "create_entity" || action.Result.empty())
         return std::nullopt;
@@ -82,7 +83,7 @@ std::optional<uint32_t> CreatedEntity(const AssistantAction& action)
     return id == result->end() ? std::nullopt : EntityIdOf(*id);
 }
 
-AgentCallPieces Summary(std::string_view tool, const nlohmann::json& arguments, std::optional<uint32_t> created)
+AgentCallPieces Summary(std::string_view tool, const nlohmann::json& arguments, std::optional<ECS::EntityId> created)
 {
     const AssistantTool* row = AssistantTools::Find(tool);
     AgentCallPieces pieces;
@@ -150,7 +151,7 @@ AgentCallPiece AgentCallPiece::MutedWords(std::string text)
     return {Kind::Muted, std::move(text), 0, {}};
 }
 
-AgentCallPiece AgentCallPiece::Entity(uint32_t id)
+AgentCallPiece AgentCallPiece::Entity(ECS::EntityId id)
 {
     return {Kind::Entity, {}, id, {}};
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ECS/Handle.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector3.h"
 #include "SplineGeometry/SplineStation.h"
@@ -34,7 +35,7 @@ struct PavingRoadTrim
 };
 
 // The trims of every road the paved regions take over. Key: the road's entity id.
-using PavingRoadTrims = FlatMap<uint32, std::vector<PavingRoadTrim>>;
+using PavingRoadTrims = FlatMap<ECS::EntityId, std::vector<PavingRoadTrim>>;
 
 // World meters per local meter of a road's arc length under `worldMatrix`: the network's scale on
 // the ground plane, which the trims' distances are measured in.

@@ -360,7 +360,9 @@ std::string NativeInType(const ApiType& type, const Index& index)
 {
     if (type.Kind == ApiKind::Bool)
         return "std::uint8_t";
-    if (type.Kind == ApiKind::Entity || type.Kind == ApiKind::RenderLayerMask)
+    if (type.Kind == ApiKind::Entity)
+        return "::GameEngine::ECS::EntityId";
+    if (type.Kind == ApiKind::RenderLayerMask)
         return "std::uint32_t";
     if (CrossesByPointer(type))
         return "const " + NativeValueType(type, index) + "*";
@@ -371,7 +373,9 @@ std::string NativeOutType(const ApiType& type, const Index& index)
 {
     if (type.Kind == ApiKind::Bool)
         return "std::uint8_t*";
-    if (type.Kind == ApiKind::Entity || type.Kind == ApiKind::RenderLayerMask)
+    if (type.Kind == ApiKind::Entity)
+        return "::GameEngine::ECS::EntityId*";
+    if (type.Kind == ApiKind::RenderLayerMask)
         return "std::uint32_t*";
     return NativeValueType(type, index) + "*";
 }
@@ -391,7 +395,7 @@ std::string NativeToCrossing(const ApiType& type, const std::string& value)
     if (type.Kind == ApiKind::Bool)
         return value + " ? 1u : 0u";
     if (type.Kind == ApiKind::Entity)
-        return value + ".id";
+        return value + ".Bits()";
     if (type.Kind == ApiKind::RenderLayerMask)
         return value + ".Bits";
     return value;
@@ -479,7 +483,9 @@ std::string CSharpInType(const ApiType& type, const Index& index)
         return "byte";
     if (type.Kind == ApiKind::StringId)
         return "ulong";
-    if (type.Kind == ApiKind::Entity || type.Kind == ApiKind::RenderLayerMask)
+    if (type.Kind == ApiKind::Entity)
+        return "EntityId";
+    if (type.Kind == ApiKind::RenderLayerMask)
         return "uint";
     if (type.Kind == ApiKind::String)
         return "byte*, int";
@@ -502,7 +508,7 @@ std::string_view CSharpTextHelper()
 
 std::string CSharpSlotDefault(const ApiType& type)
 {
-    return type.Kind == ApiKind::Entity ? "0xFFFFFFFFu" : "default";
+    return type.Kind == ApiKind::Entity ? "EntityId.MaxValue" : "default";
 }
 
 std::string CSharpSlotType(const ApiType& type, const Index& index)
@@ -511,7 +517,9 @@ std::string CSharpSlotType(const ApiType& type, const Index& index)
         return "byte";
     if (type.Kind == ApiKind::StringId)
         return "ulong";
-    if (type.Kind == ApiKind::Entity || type.Kind == ApiKind::RenderLayerMask)
+    if (type.Kind == ApiKind::Entity)
+        return "EntityId";
+    if (type.Kind == ApiKind::RenderLayerMask)
         return "uint";
     return CSharpPublicType(type, index);
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ECS/Handle.h"
 #include "Mathematics/Vector3.h"
 #include "Types/Types.h"
 
@@ -67,7 +68,7 @@ void RequestTiledTerrainPages(TerrainService& service, const Rendering::IDevice&
 /// The wide arm draws the pages of render handle index `renderTerrain` (kNoRenderTerrain: none yet); the
 /// narrow arm streams them and draws the closed form. `focalScale` 0 requests none; an unrequested planet
 /// stops streaming.
-void RequestPlanetHeightPages(TerrainService& service, const Rendering::IDevice& device, uint32 planet,
+void RequestPlanetHeightPages(TerrainService& service, const Rendering::IDevice& device, ECS::EntityId planet,
                               const Mathematics::Vector3& center, uint32 renderTerrain, std::string_view name,
                               const Components::Terrain& terrain,
                               const Components::TerrainPlanetRelief& relief,

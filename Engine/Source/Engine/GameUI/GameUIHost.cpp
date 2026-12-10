@@ -188,7 +188,7 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
     m_DocQuery->Query.Each(
         [&](ECS::EntityHandle e, const Components::UIDocument& doc)
         {
-            const uint64_t id = e.id;
+            const uint64_t id = e.Bits();
             SubtreeState& st = m_Subtrees[id];
             if (!st.Root)
             {

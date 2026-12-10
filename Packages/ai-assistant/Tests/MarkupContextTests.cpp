@@ -141,7 +141,7 @@ ECS::EntityHandle CreateMarkup(ECS::World& world, const char* title)
     std::strncpy(name.value, title, sizeof(name.value) - 1);
     world.AddComponentImmediate(entity, name);
     Components::SceneEntityTag sceneTag{};
-    std::strncpy(sceneTag.value, ("scene-" + std::to_string(entity.id)).c_str(), sizeof(sceneTag.value) - 1);
+    std::strncpy(sceneTag.value, ("scene-" + std::to_string(entity.Bits())).c_str(), sizeof(sceneTag.value) - 1);
     world.AddComponentImmediate(entity, sceneTag);
     EXPECT_TRUE(MarkupECS::MarkupService::Get().BeginMarkup(world, entity, Components::MarkupAuthor::User, 0));
     return entity;
@@ -151,7 +151,7 @@ ECS::EntityHandle CreateMarkup(ECS::World& world, const char* title)
 struct FakeScene
 {
     json Rows = json::array();
-    std::map<uint32_t, json> Markups;
+    std::map<ECS::EntityId, json> Markups;
     std::string ListRefusal;
     std::vector<json> Comments;
 
@@ -162,7 +162,7 @@ struct FakeScene
         { return ListRefusal.empty() ? Answer{json{{"markups", Rows}}, {}} : Answer{{}, ListRefusal}; };
         handlers.Query = [this](const json& params)
         {
-            const auto found = Markups.find(params["entityId"].get<uint32_t>());
+            const auto found = Markups.find(params["entityId"].get<ECS::EntityId>());
             return found == Markups.end() ? Answer{{}, "No mark-up has that entityId"} : Answer{json{{"markup", found->second}}, {}};
         };
         handlers.Comment = [this](const json& params)
@@ -578,7 +578,7 @@ TEST(MarkupContext, AskingAboutAMarkupPrefillsItsTokenOnce)
     const ECS::EntityHandle twin = CreateMarkup(world, "Village center");
     EXPECT_EQ(AskDisabledReason(world, village), "") << "its tag still names it apart";
     EXPECT_EQ(AskDisabledReason(world, twin), "2 mark-ups are titled Village center: give this one (entity " +
-                                                  std::to_string(twin.id) + ") a tag or another title to name it");
+                                                  std::to_string(twin.Bits()) + ") a tag or another title to name it");
     AskAboutMarkup(world, twin);
     EXPECT_EQ(AiAssistantPanelService::TakePrefill(), "") << "never the other mark-up's token";
 

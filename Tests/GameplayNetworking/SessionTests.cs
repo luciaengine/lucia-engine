@@ -83,7 +83,7 @@ public class SessionTests
     [Test]
     public void LifetimeAndRelevancyRecoverAfterLostMessages()
     {
-        uint entity = m_Server.Spawn(new Vector3(40, 0, 0));
+        var entity = m_Server.Spawn(new Vector3(40, 0, 0));
         for (int i = 0; i < 4; ++i) Exchange();
         Assert.That(m_Client.Entities[entity].Position.X, Is.EqualTo(40));
         byte[] old = m_Last;

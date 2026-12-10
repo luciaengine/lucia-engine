@@ -229,13 +229,13 @@ const MarkupNotes* MarkupService::FindNotes(const ECS::World& world, ECS::Entity
     const WorldMarkups* state = ReadableState(world);
     if (!state)
         return nullptr;
-    const auto it = state->State.Notes.find(entity.id);
+    const auto it = state->State.Notes.find(entity.Bits());
     return it == state->State.Notes.end() ? nullptr : &it->second;
 }
 
 MarkupNotes& MarkupService::EnsureNotes(const ECS::World& world, ECS::EntityHandle entity)
 {
-    return WritableState(world).State.Notes[entity.id];
+    return WritableState(world).State.Notes[entity.Bits()];
 }
 
 std::vector<ECS::EntityHandle> MarkupService::GetMarkups(const ECS::World& world) const
@@ -246,7 +246,7 @@ std::vector<ECS::EntityHandle> MarkupService::GetMarkups(const ECS::World& world
         return markups;
     for (const auto& entry : state->State.Notes)
     {
-        const ECS::EntityHandle entity(entry.first);
+        const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(entry.first);
         if (world.IsValid(entity) && world.GetComponent<Components::Markup>(entity))
             markups.push_back(entity);
     }

@@ -239,7 +239,7 @@ bool RowBefore(const EditorUI::EntityMemberList::Row& a, const EditorUI::EntityM
         return a.Live;
     if (a.Title != b.Title)
         return a.Title < b.Title;
-    return a.Entity.id < b.Entity.id;
+    return a.Entity.Bits() < b.Entity.Bits();
 }
 
 // A switched-on road whose every junction here has heights that differ says that it is not paved.

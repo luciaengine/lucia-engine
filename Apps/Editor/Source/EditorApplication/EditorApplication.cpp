@@ -43,6 +43,7 @@
 #include "UI/Interaction/DragDrop/DragDropManager.h"
 #include "UI/Assets/UIStyleAsset.h"
 #include "Editor/DragDropPayloads.h"
+#include "Editor/Hierarchy/HierarchyEntity/HierarchyEntityDecode.h"
 
 #include "Assets/AnimationClip.h"
 #include "Assets/AssetManager.h"
@@ -1321,10 +1322,10 @@ void EditorApplication::AttachEditorPluginHost()
     Editor::EditorHostServices services;
     services.ChangeNotifications = m_ChangeNotifications.get();
     services.SelectedEntityIds = [this] {
-        std::vector<uint32_t> ids;
+        std::vector<ECS::EntityId> ids;
         if (auto* hierarchy = FindFirstPanelOfType<HierarchyPanel>(m_PanelStorage))
             for (const auto item : hierarchy->GetSelectionItemIds())
-                ids.push_back(static_cast<uint32_t>(item));
+                ids.push_back(Editor::DecodeHierarchyTreeId(item).Bits());
         return ids;
     };
     services.CanWriteScene = [this] { return !m_IsShuttingDown && !IsPlayModeBlockingSceneWrites(); };
@@ -4220,7 +4221,7 @@ bool EditorApplication::Initialize()
                                     if (auto* n = world->GetComponent<Components::Name>(handle))
                                         if (!n->View().empty())
                                             entityName = std::string(n->View());
-                                    std::string entityId = std::to_string(handle.index) + ":" + std::to_string(handle.version);
+                                    std::string entityId = std::to_string(handle.Index) + ":" + std::to_string(handle.Version);
                                     Bookmark bm;
                                     bm.Type = BookmarkType::Entity;
                                     bm.Reference = scenePath + "|" + entityId;
@@ -4932,7 +4933,7 @@ bool EditorApplication::Initialize()
                         if (auto* n = world->GetComponent<Components::Name>(handle))
                             if (!n->View().empty())
                                 entityName = std::string(n->View());
-                        std::string entityId = std::to_string(handle.index) + ":" + std::to_string(handle.version);
+                        std::string entityId = std::to_string(handle.Index) + ":" + std::to_string(handle.Version);
                         Bookmark bm;
                         bm.Type = BookmarkType::Entity;
                         bm.Reference = scenePath + "|" + entityId;

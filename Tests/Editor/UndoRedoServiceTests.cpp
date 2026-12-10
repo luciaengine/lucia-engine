@@ -1968,8 +1968,8 @@ TEST_F(UndoRedoServiceTests, HistoryDescriptionsDistinguishSelectedEntitiesAndVa
     world->GetComponentForWrite<Transform>(second)->Translate(2, 0, 0);
     ASSERT_TRUE(target.Capture(after));
     const std::string details = target.Describe(before, after);
-    EXPECT_NE(details.find("Entity #" + std::to_string(first.id) + ": Position: (0, 0, 0) -> (2, 0, 0)"), std::string::npos);
-    EXPECT_NE(details.find("Entity #" + std::to_string(second.id) + ": Position: (4, 0, 0) -> (6, 0, 0)"), std::string::npos);
+    EXPECT_NE(details.find("Entity #" + std::to_string(first.Bits()) + ": Position: (0, 0, 0) -> (2, 0, 0)"), std::string::npos);
+    EXPECT_NE(details.find("Entity #" + std::to_string(second.Bits()) + ": Position: (4, 0, 0) -> (6, 0, 0)"), std::string::npos);
     after.pop_back();
     EXPECT_TRUE(target.Describe(before, after).empty());
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ECS/ECS.h"
 #include "PlayMode/PlayModeEntryGate.h"
 
 #include "Types/Types.h"
@@ -97,7 +98,7 @@ class PlayModeManager
 
     // Returns true if the entity (by packed id) was created during play mode
     // (i.e., not present in the pre-play snapshot). Only meaningful while playing/paused.
-    bool IsRuntimeEntity(std::uint32_t packedEntityId) const;
+    bool IsRuntimeEntity(ECS::EntityId packedEntityId) const;
 
     // Per frame: advances the entry gate, and ticks the game while playing (best-effort; the game
     // does not tick while paused or editing).
@@ -160,7 +161,7 @@ class PlayModeManager
     PlayModeEntryGate m_EntryGate;
 
     std::optional<Snapshot> m_EnteredSnapshot;
-    std::unordered_set<std::uint32_t> m_PrePlayEntityIds; // packed entity ids present before play
+    std::unordered_set<ECS::EntityId> m_PrePlayEntityIds; // packed entity ids present before play
     std::unique_ptr<UndoHistoryStash> m_UndoStash;
     // The mark-ups' notes as play began. The exit restore keeps the run of handles they
     // belong to when the world is still in it, but what play wrote to them would stay; after

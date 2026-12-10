@@ -271,7 +271,7 @@ size_t MissingAssetTracker::ClearAllReferencesTo(ECS::World& world,
                     else
                         Logger::Log::Warning("MissingAssetTracker: failed to clear "
                                              "{}.{} on entity {}: {}",
-                                             schema->GetComponentName(), prop, handle.id, err);
+                                             schema->GetComponentName(), prop, handle.Bits(), err);
                 }
             }
         }

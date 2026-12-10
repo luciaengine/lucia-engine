@@ -172,7 +172,7 @@ uint32 SceneTlas::TraverseFrustum(std::span<const Mathematics::Plane> planes,
 bool SceneTlas::Contains(GameEngine::ECS::EntityHandle entity) const
 {
     std::shared_lock lock(m_Impl->Mutex);
-    return m_Impl->EntityToSectors.find(entity.id) != m_Impl->EntityToSectors.end();
+    return m_Impl->EntityToSectors.find(entity.Bits()) != m_Impl->EntityToSectors.end();
 }
 
 uint32 SceneTlas::InstanceCount() const
@@ -274,7 +274,7 @@ void RefitLeaf(Internal::SceneTlasImpl& impl,
     // inserts), so the caller skips it before calling here.
     if (!needsReconcile
         && Internal::ReplicaSetWouldChange(
-               impl, replicas, leaf.Entity.id, leaf.WorldBounds, sectorSize))
+               impl, replicas, leaf.Entity.Bits(), leaf.WorldBounds, sectorSize))
     {
         needsReconcile = true;
     }
@@ -341,13 +341,13 @@ SceneTlas::SyncResult SceneTlas::SyncEntities(
         dedup.reserve(entities.size());
         for (const GameEngine::ECS::EntityHandle entity : entities)
         {
-            if (entity.index < stamps.size())
+            if (entity.Index < stamps.size())
             {
-                Internal::DedupStamp& stamp = stamps[entity.index];
-                if (stamp.Generation == generation && stamp.Id == entity.id)
+                Internal::DedupStamp& stamp = stamps[entity.Index];
+                if (stamp.Generation == generation && stamp.Id == entity.Bits())
                     continue;
                 stamp.Generation = generation;
-                stamp.Id         = entity.id;
+                stamp.Id         = entity.Bits();
             }
             dedup.push_back(entity);
         }
@@ -411,7 +411,7 @@ SceneTlas::SyncResult SceneTlas::RefitResolvedCandidates(JobSystem::WorkStealing
         const Internal::SceneTlasImpl::RefitInput& candidate = dedup[i];
         const GameEngine::ECS::EntityHandle entity = candidate.Entity;
         // Non-TLAS entities miss the replica find: legal candidates, a cheap skip.
-        auto replicaIt = m_Impl->EntityToSectors.find(entity.id);
+        auto replicaIt = m_Impl->EntityToSectors.find(entity.Bits());
         if (replicaIt == m_Impl->EntityToSectors.end())
             return;
 
@@ -420,7 +420,7 @@ SceneTlas::SyncResult SceneTlas::RefitResolvedCandidates(JobSystem::WorkStealing
             Internal::SectorState* sector = Internal::TryGetSector(*m_Impl, key);
             if (!sector)
                 continue;
-            auto leafIt = sector->EntityToLeaf.find(entity.id);
+            auto leafIt = sector->EntityToLeaf.find(entity.Bits());
             if (leafIt == sector->EntityToLeaf.end())
                 continue;
             if (candidate.Version == sector->Leaves[leafIt->second].CachedXfVersion)
@@ -720,7 +720,7 @@ void SceneTlas::SnapshotTreeForTesting(std::vector<uint8>& out) const
         append(static_cast<uint32>(sector.Leaves.size()));
         for (const Internal::TlasLeaf& leaf : sector.Leaves)
         {
-            append(leaf.Entity.id);
+            append(leaf.Entity.Bits());
             appendAabb(leaf.WorldBounds);
             append(leaf.LayerMask.Bits);
             append(leaf.InstanceMask);
@@ -860,11 +860,11 @@ void CompactAndRebuildSector(SectorState& sector)
     // ~80KB-per-1000-leaves allocation churn on every despawn frame.
     // EntityToLeaf is then re-derived from the compacted layout.
     std::erase_if(sector.Leaves, [&sector](const TlasLeaf& leaf) {
-        return sector.EntityToLeaf.find(leaf.Entity.id) == sector.EntityToLeaf.end();
+        return sector.EntityToLeaf.find(leaf.Entity.Bits()) == sector.EntityToLeaf.end();
     });
     sector.EntityToLeaf.clear();
     for (uint32 i = 0; i < sector.Leaves.size(); ++i)
-        sector.EntityToLeaf[sector.Leaves[i].Entity.id] = i;
+        sector.EntityToLeaf[sector.Leaves[i].Entity.Bits()] = i;
     Internal::BuildFromLeaves(sector);
 }
 
@@ -1012,7 +1012,7 @@ void ReconcileFromRecords(
     //    touch sectors that gained/lost the entity.
     for (const auto& rec : records)
     {
-        const auto eid = rec.entity.id;
+        const auto eid = rec.entity.Bits();
         seenEntities.insert(eid);
 
         const Components::LocalBounds& effectiveBounds =

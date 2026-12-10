@@ -17,5 +17,15 @@
          versions its numeric part. -->
     <Version>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../VERSION').Trim())</Version>
   </PropertyGroup>
-</Project>
 
+  <!-- The entity handle width of the engine build. CMake configure writes EntityHandleWidth.g.props from
+       GE_ENTITY_HANDLE_64; without the file the width is 32 bits. Common/EntityId.cs aliases EntityId to it. -->
+  <Import Project="$(MSBuildThisFileDirectory)EntityHandleWidth.g.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)EntityHandleWidth.g.props')" />
+  <PropertyGroup Condition="'$(GeEntityHandle64)' == 'true'">
+    <DefineConstants>$(DefineConstants);GE_ENTITY_HANDLE_64</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
+    <Compile Include="$(MSBuildThisFileDirectory)Common/EntityId.cs" Link="EntityId.cs" />
+  </ItemGroup>
+</Project>

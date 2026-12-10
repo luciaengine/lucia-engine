@@ -338,6 +338,7 @@ Run one suite from the build directory. The runtime options and the suppressions
 | `PLAYER_MOVIE_RECORDER` | OFF | `--write-movie` capture and encode in the Player |
 | `ENABLE_ASAN` | OFF | AddressSanitizer (Debug configuration) |
 | `RENDERING_ENABLE_GPU_CULLING` | OFF | GPU culling examples and tests |
+| `GE_ENTITY_HANDLE_64` | OFF | 64-bit entity handles: 4,294,967,295 live entities per world instead of 1,048,576 ([Entity handles](docs/scripting/entity-handle.mdx)). Use one checkout per width: the managed assemblies build inside the checkout. Not available in a web build |
 
 Example: `cmake --preset vs2026-x64-local -DBUILD_TESTING=ON -DBUILD_EXAMPLES=ON`. `cmake --fresh` resets cached variables, so pass your `-D` options again.
 

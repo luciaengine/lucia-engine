@@ -96,25 +96,25 @@ namespace GameEngine.Scripting
         public const uint AllLayers = 4294967295u;
 
         private static readonly BindingTable s_Table = BindingTable.Acquire("Physics", 0xC7BDA1AD6879C3A3UL, 20);
-        private static readonly delegate* unmanaged[Cdecl]<uint, Vector3*, int> s_AddImpulse = (delegate* unmanaged[Cdecl]<uint, Vector3*, int>)s_Table[0];
-        private static readonly delegate* unmanaged[Cdecl]<uint, Vector3*, WorldPosition*, int> s_AddImpulseAtPosition = (delegate* unmanaged[Cdecl]<uint, Vector3*, WorldPosition*, int>)s_Table[1];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, Vector3*, int> s_AddImpulse = (delegate* unmanaged[Cdecl]<EntityId, Vector3*, int>)s_Table[0];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, Vector3*, WorldPosition*, int> s_AddImpulseAtPosition = (delegate* unmanaged[Cdecl]<EntityId, Vector3*, WorldPosition*, int>)s_Table[1];
         private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, Quaternion*, Entity*, int, uint, byte, int*, int> s_BoxOverlap = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, Quaternion*, Entity*, int, uint, byte, int*, int>)s_Table[2];
-        private static readonly delegate* unmanaged[Cdecl]<uint, Vector3*, int> s_GetAngularVelocity = (delegate* unmanaged[Cdecl]<uint, Vector3*, int>)s_Table[3];
-        private static readonly delegate* unmanaged[Cdecl]<uint, Vector3*, int> s_GetDesiredVelocity = (delegate* unmanaged[Cdecl]<uint, Vector3*, int>)s_Table[4];
-        private static readonly delegate* unmanaged[Cdecl]<uint, Vector3*, int> s_GetLinearVelocity = (delegate* unmanaged[Cdecl]<uint, Vector3*, int>)s_Table[5];
-        private static readonly delegate* unmanaged[Cdecl]<uint, byte*, int> s_IsGrounded = (delegate* unmanaged[Cdecl]<uint, byte*, int>)s_Table[6];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, Vector3*, int> s_GetAngularVelocity = (delegate* unmanaged[Cdecl]<EntityId, Vector3*, int>)s_Table[3];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, Vector3*, int> s_GetDesiredVelocity = (delegate* unmanaged[Cdecl]<EntityId, Vector3*, int>)s_Table[4];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, Vector3*, int> s_GetLinearVelocity = (delegate* unmanaged[Cdecl]<EntityId, Vector3*, int>)s_Table[5];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, byte*, int> s_IsGrounded = (delegate* unmanaged[Cdecl]<EntityId, byte*, int>)s_Table[6];
         private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, float, uint, byte, byte*, int> s_RayCast = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, float, uint, byte, byte*, int>)s_Table[7];
         private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, int, float, uint, byte, int*, int> s_RayCastAll = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, int, float, uint, byte, int*, int>)s_Table[8];
-        private static readonly delegate* unmanaged[Cdecl]<uint, Vector3*, int> s_SetAngularVelocity = (delegate* unmanaged[Cdecl]<uint, Vector3*, int>)s_Table[9];
-        private static readonly delegate* unmanaged[Cdecl]<uint, Vector3*, int> s_SetDesiredVelocity = (delegate* unmanaged[Cdecl]<uint, Vector3*, int>)s_Table[10];
-        private static readonly delegate* unmanaged[Cdecl]<uint, Vector3*, int> s_SetLinearVelocity = (delegate* unmanaged[Cdecl]<uint, Vector3*, int>)s_Table[11];
-        private static readonly delegate* unmanaged[Cdecl]<uint, ScriptCallbackData*, ulong*, int> s_SubscribeContactBegin = (delegate* unmanaged[Cdecl]<uint, ScriptCallbackData*, ulong*, int>)s_Table[12];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, Vector3*, int> s_SetAngularVelocity = (delegate* unmanaged[Cdecl]<EntityId, Vector3*, int>)s_Table[9];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, Vector3*, int> s_SetDesiredVelocity = (delegate* unmanaged[Cdecl]<EntityId, Vector3*, int>)s_Table[10];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, Vector3*, int> s_SetLinearVelocity = (delegate* unmanaged[Cdecl]<EntityId, Vector3*, int>)s_Table[11];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, ScriptCallbackData*, ulong*, int> s_SubscribeContactBegin = (delegate* unmanaged[Cdecl]<EntityId, ScriptCallbackData*, ulong*, int>)s_Table[12];
         private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeContactBegin = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[13];
-        private static readonly delegate* unmanaged[Cdecl]<uint, ScriptCallbackData*, ulong*, int> s_SubscribeContactEnd = (delegate* unmanaged[Cdecl]<uint, ScriptCallbackData*, ulong*, int>)s_Table[14];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, ScriptCallbackData*, ulong*, int> s_SubscribeContactEnd = (delegate* unmanaged[Cdecl]<EntityId, ScriptCallbackData*, ulong*, int>)s_Table[14];
         private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeContactEnd = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[15];
-        private static readonly delegate* unmanaged[Cdecl]<uint, ScriptCallbackData*, ulong*, int> s_SubscribeTriggerEnter = (delegate* unmanaged[Cdecl]<uint, ScriptCallbackData*, ulong*, int>)s_Table[16];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, ScriptCallbackData*, ulong*, int> s_SubscribeTriggerEnter = (delegate* unmanaged[Cdecl]<EntityId, ScriptCallbackData*, ulong*, int>)s_Table[16];
         private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeTriggerEnter = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[17];
-        private static readonly delegate* unmanaged[Cdecl]<uint, ScriptCallbackData*, ulong*, int> s_SubscribeTriggerExit = (delegate* unmanaged[Cdecl]<uint, ScriptCallbackData*, ulong*, int>)s_Table[18];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, ScriptCallbackData*, ulong*, int> s_SubscribeTriggerExit = (delegate* unmanaged[Cdecl]<EntityId, ScriptCallbackData*, ulong*, int>)s_Table[18];
         private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeTriggerExit = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[19];
 
         /// <summary>

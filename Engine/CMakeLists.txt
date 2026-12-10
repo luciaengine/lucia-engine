@@ -811,11 +811,17 @@ list(REMOVE_DUPLICATES _ge_script_binding_files)
 # and the values of their enums, so a C++ edit that moves a byte fails the engine build.
 list(APPEND _ge_script_binding_sources "${_GE_SCRIPT_BINDING_DIR}/Components.layout.gen.cpp")
 list(APPEND _ge_script_binding_files "${_GE_SCRIPT_BINDING_DIR}/Components.layout.gen.cpp")
+# The build scans at the build's entity handle width. A 64-bit build also writes the C# binding
+# here: the committed one (UpdateEngineApi, below) is the 32-bit layout.
+set(_ge_engine_api_build_args --entity-bytes ${GE_ENTITY_HANDLE_BYTES})
+if(GE_ENTITY_HANDLE_64)
+    list(APPEND _ge_engine_api_build_args --emit-csharp "${_GE_COMPONENT_GEN_DIR}/csharp")
+endif()
 add_custom_command(
     OUTPUT "${_GE_ENGINE_API_SCAN_STAMP}"
     BYPRODUCTS ${_ge_script_binding_files}
     COMMAND ${_ge_component_scanner_command} ${_ge_engine_api_scan_args} --emit-api "${_GE_ENGINE_API_SCAN_DIR}"
-            --emit-native "${_GE_SCRIPT_BINDING_DIR}"
+            --emit-native "${_GE_SCRIPT_BINDING_DIR}" ${_ge_engine_api_build_args}
     COMMAND ${CMAKE_COMMAND} -E touch "${_GE_ENGINE_API_SCAN_STAMP}"
     DEPENDS ${_ge_api_scanned_files} ${_ge_component_scanner_command}
     COMMENT "Scanning the script API headers"

@@ -380,14 +380,14 @@ void EZTreeExtractionSystem::ExtractTree(FrameContext& frame,
         frame.World.RemoveComponent<Components::MeshGPUData>(entity);
 
     const uint64 hash = EZTree::HashOptions(tree.Options) ^ static_cast<uint64>(tree.RandomizeCounter);
-    TreeBinding* binding = m_Bindings.Find(BindingKey{frame.WorldId, entity.id});
+    TreeBinding* binding = m_Bindings.Find(BindingKey{frame.WorldId, entity.Bits()});
     if (!binding)
     {
         // A tree this system has not seen holds no variant reference and no GPU
         // instance of this system, whatever its runtime fields say: they may be
         // bytes copied from another world.
         ReleaseVariantFields(tree);
-        binding = &m_Bindings.InsertOrAssign(BindingKey{frame.WorldId, entity.id}, TreeBinding{});
+        binding = &m_Bindings.InsertOrAssign(BindingKey{frame.WorldId, entity.Bits()}, TreeBinding{});
     }
     binding->Stamp = m_UpdateStamp;
     if (frame.DeviceRebuilt)

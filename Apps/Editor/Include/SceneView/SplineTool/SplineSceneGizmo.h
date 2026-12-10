@@ -104,8 +104,8 @@ private:
     std::function<bool(ECS::EntityHandle)> m_IsEntitySelectedQuery;
     mutable uint64_t m_CacheEpoch = 0;
     uint64_t m_SceneDigestRefreshCount = 0;
-    mutable FlatMap<uint32_t, PassiveLineCache> m_PassiveLineCache;
-    mutable FlatMap<uint32_t, DrapeCache> m_DrapeCache;
+    mutable FlatMap<ECS::EntityId, PassiveLineCache> m_PassiveLineCache;
+    mutable FlatMap<ECS::EntityId, DrapeCache> m_DrapeCache;
 
     // What one Render pass reads for all its drapes, once and only when a spline is draped.
     struct DrapePassState;

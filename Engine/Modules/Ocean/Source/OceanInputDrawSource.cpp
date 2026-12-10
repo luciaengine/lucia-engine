@@ -40,7 +40,7 @@ void OceanInputDrawRegistry::Sort(std::span<OceanInputDrawPacket> packets)
                      [](const OceanInputDrawPacket& a, const OceanInputDrawPacket& b) {
                          if (a.Priority != b.Priority)
                              return a.Priority < b.Priority;
-                         return a.EntityId < b.EntityId;
+                         return a.EntityIndex < b.EntityIndex;
                      });
 }
 

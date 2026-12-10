@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ECS/Handle.h"
 #include "Mathematics/Vector3.h"
 #include "Types/Types.h"
 
@@ -44,7 +45,7 @@ bool ResolveStrokeTarget(const nlohmann::json& params, const char* posKey, const
 
 // Why a dab on planet `planet`, whose Terrain is `terrain`, writes nothing: the service refuses the
 // sculpt the planet holds (TerrainService::PlanetSculptRefusal). Empty when a dab may write.
-std::string DescribePlanetDabRefusal(const TerrainECS::TerrainService& service, uint32 planet,
+std::string DescribePlanetDabRefusal(const TerrainECS::TerrainService& service, ECS::EntityId planet,
                                      const Components::Terrain& terrain);
 
 } // namespace GameEngine::Editor

@@ -1674,7 +1674,7 @@ TEST_F(ExtractionFastPathTest, DirtyBatchDeduplicatesHandlesAndGrantsOnlyActualW
         {
             const auto handle = entities[i].GetHandle();
             h.world->EmitComponentDirty(transformType,
-                                        EntityHandle(handle.id ^ (1u << kEntityIndexBits)));
+                                        EntityHandle(handle.Index, static_cast<EntityVersion>(handle.Version + 1u)));
             h.world->EmitComponentDirty(transformType, handle);
         }
     }

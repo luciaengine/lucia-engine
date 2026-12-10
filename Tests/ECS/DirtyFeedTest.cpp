@@ -36,7 +36,7 @@ std::vector<EntityHandle> Snapshot(World& world)
 bool Contains(const std::vector<EntityHandle>& entries, EntityHandle e)
 {
     return std::any_of(entries.begin(), entries.end(),
-                       [&](EntityHandle h) { return h.id == e.id; });
+                       [&](EntityHandle h) { return h.Bits() == e.Bits(); });
 }
 
 } // namespace
@@ -237,7 +237,7 @@ TEST(DirtyFeed, OverflowSetsFlagAndClearsOnDiscard)
 {
     ComponentDirtyFeed feed;
     EntityHandle h;
-    h.id = 1;
+    h = ECS::EntityHandle::FromBits(1);
     for (std::size_t i = 0; i < ComponentDirtyFeed::kOverflowCap + 1; ++i)
         feed.Append(h);
     EXPECT_TRUE(feed.Overflowed());

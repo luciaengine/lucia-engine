@@ -657,7 +657,7 @@ struct ModelInstanceHash
 {
     size_t operator()(const ModelInstanceKey& key) const
     {
-        return std::hash<GUID>{}(key.Model) ^ (std::hash<uint32>{}(key.Owner.id) << 1);
+        return std::hash<GUID>{}(key.Model) ^ (std::hash<ECS::EntityId>{}(key.Owner.Bits()) << 1);
     }
 };
 
@@ -691,7 +691,7 @@ void ReportSourcelessSkeletonRef(ECS::World& world, ECS::EntityHandle entity)
         "SkeletonRef on '{}' (entity {}) names no model source and no skeleton, so no rig can be "
         "rebuilt for it: re-spawn the model from its asset, or set SkeletonRef.sourceModelGuid and "
         "instanceOwner on the node (procedural rigs assign skeletonId in memory).",
-        name ? name->View() : std::string_view(), entity.id);
+        name ? name->View() : std::string_view(), entity.Bits());
 }
 
 // Whether `resolves` still holds `entity`, or the instance owner `ref` names

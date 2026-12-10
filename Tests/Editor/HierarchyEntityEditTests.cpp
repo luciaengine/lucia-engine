@@ -90,7 +90,7 @@ TEST_F(HierarchyEntityDeleteTest, TakesEachSelectedSubtreeOnceAndLeavesTheRest)
 
     std::vector<ECS::EntityHandle> expected{parent, child, grandchild, other};
     std::sort(expected.begin(), expected.end(),
-              [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.id < b.id; });
+              [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.Bits() < b.Bits(); });
     EXPECT_EQ(deletion, expected);
     EXPECT_EQ(std::count(deletion.begin(), deletion.end(), bystander), 0);
 }

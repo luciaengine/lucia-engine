@@ -304,16 +304,16 @@ TEST(Physics, EntityCallbacks_ContactBeginEnd)
     bool sawOtherGroundOnBegin = false;
 
     const auto beginId = PhysicsEntityEventCallbacks::SubscribeContactBegin(
-        ECS::EntityHandle(static_cast<uint32>(ballEid)),
+        ECS::EntityHandle::FromBits(static_cast<uint32>(ballEid)),
         [&](const EntityContactEvent& e)
         {
             ++beginCount;
-            if (e.other == ECS::EntityHandle(static_cast<uint32>(groundEid)))
+            if (e.other == ECS::EntityHandle::FromBits(static_cast<uint32>(groundEid)))
                 sawOtherGroundOnBegin = true;
         });
 
     const auto endId = PhysicsEntityEventCallbacks::SubscribeContactEnd(
-        ECS::EntityHandle(static_cast<uint32>(ballEid)),
+        ECS::EntityHandle::FromBits(static_cast<uint32>(ballEid)),
         [&](const EntityContactEvent& /*e*/)
         {
             ++endCount;
@@ -385,14 +385,14 @@ TEST(Physics, EntityCallbacks_TriggerEnterExit)
     int triggerExitFromOther = 0;
 
     PhysicsEntityEventCallbacks::SubscribeTriggerEnter(
-        ECS::EntityHandle(static_cast<uint32>(triggerEid)),
+        ECS::EntityHandle::FromBits(static_cast<uint32>(triggerEid)),
         [&](const EntityTriggerEvent& e)
         {
             if (e.selfIsTrigger)
                 ++triggerEnterFromTrigger;
         });
     PhysicsEntityEventCallbacks::SubscribeTriggerExit(
-        ECS::EntityHandle(static_cast<uint32>(triggerEid)),
+        ECS::EntityHandle::FromBits(static_cast<uint32>(triggerEid)),
         [&](const EntityTriggerEvent& e)
         {
             if (e.selfIsTrigger)
@@ -400,14 +400,14 @@ TEST(Physics, EntityCallbacks_TriggerEnterExit)
         });
 
     PhysicsEntityEventCallbacks::SubscribeTriggerEnter(
-        ECS::EntityHandle(static_cast<uint32>(ballEid)),
+        ECS::EntityHandle::FromBits(static_cast<uint32>(ballEid)),
         [&](const EntityTriggerEvent& e)
         {
             if (!e.selfIsTrigger)
                 ++triggerEnterFromOther;
         });
     PhysicsEntityEventCallbacks::SubscribeTriggerExit(
-        ECS::EntityHandle(static_cast<uint32>(ballEid)),
+        ECS::EntityHandle::FromBits(static_cast<uint32>(ballEid)),
         [&](const EntityTriggerEvent& e)
         {
             if (!e.selfIsTrigger)
@@ -472,7 +472,7 @@ TEST(Physics, EntityCallbacks_UnsubscribeStopsCallbacks)
 
     int beginCount = 0;
     const auto id = PhysicsEntityEventCallbacks::SubscribeContactBegin(
-        ECS::EntityHandle(static_cast<uint32>(ballEid)),
+        ECS::EntityHandle::FromBits(static_cast<uint32>(ballEid)),
         [&](const EntityContactEvent& /*e*/)
         {
             ++beginCount;
@@ -557,7 +557,7 @@ TEST(Physics, EntityCallbacks_HandlerThatUnsubscribesItselfLeavesTheOthersCalled
     ScopedPhysicsWorldService svc(SmallDeterministicSettings());
     constexpr uint64 groundEid = 3101;
     constexpr uint64 ballEid = 3102;
-    const ECS::EntityHandle ballEntity(static_cast<uint32>(ballEid));
+    const ECS::EntityHandle ballEntity = ECS::EntityHandle::FromBits(static_cast<uint32>(ballEid));
 
     // The first contact reaches both handlers; the first one ends its own subscription while the
     // delivery runs, and the second must still be called for that contact.
@@ -589,7 +589,7 @@ TEST(Physics, EntityCallbacks_EndedRunsOnceWhenTheSubscriptionEnds)
     using namespace GameEngine::PhysicsECS;
 
     ScopedPhysicsWorldService svc(SmallDeterministicSettings());
-    const ECS::EntityHandle entity(static_cast<uint32>(3201));
+    const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(static_cast<uint32>(3201));
     int unsubscribedEnded = 0;
     int clearedEnded = 0;
     const auto unsubscribed = PhysicsEntityEventCallbacks::SubscribeContactBegin(
@@ -613,7 +613,7 @@ TEST(Physics, EntityCallbacks_WorldShutdownEndsEverySubscription)
 
     ScopedPhysicsWorldService svc(SmallDeterministicSettings());
     int ended = 0;
-    PhysicsEntityEventCallbacks::SubscribeContactBegin(ECS::EntityHandle(static_cast<uint32>(3301)),
+    PhysicsEntityEventCallbacks::SubscribeContactBegin(ECS::EntityHandle::FromBits(static_cast<uint32>(3301)),
                                                        [](const EntityContactEvent&) {}, [&] { ++ended; });
 
     PhysicsWorldService::Shutdown();
@@ -637,7 +637,7 @@ TEST(Physics, EntityCallbacks_LastSubscriptionEndingInItsHandlerKeepsLaterWorldL
     int ours = 0;
     bool laterSawIt = false;
     PhysicsEntityEventCallbacks::SubscriptionId id = 0;
-    id = PhysicsEntityEventCallbacks::SubscribeContactBegin(ECS::EntityHandle(static_cast<uint32>(ballEid)),
+    id = PhysicsEntityEventCallbacks::SubscribeContactBegin(ECS::EntityHandle::FromBits(static_cast<uint32>(ballEid)),
                                                             [&](const EntityContactEvent&)
                                                             {
                                                                 ++ours;
@@ -699,7 +699,7 @@ TEST(Physics, PhysicsStepRunsOnTheCallerOutsideAJobInASharedWave)
     bool inJob = true;
     PhysicsEntityEventCallbacks::SubscriptionId id = 0;
     id = PhysicsEntityEventCallbacks::SubscribeContactBegin(
-        ECS::EntityHandle(static_cast<uint32>(ballEid)),
+        ECS::EntityHandle::FromBits(static_cast<uint32>(ballEid)),
         [&](const EntityContactEvent&)
         {
             ++calls;
@@ -728,13 +728,13 @@ TEST(Physics, EntityCallbacks_ContactNormalPointsFromOtherIntoSelf)
     constexpr uint64 ballEid = 3502;
     float ballNormalY = 0.0f;
     float groundNormalY = 0.0f;
-    PhysicsEntityEventCallbacks::SubscribeContactBegin(ECS::EntityHandle(static_cast<uint32>(ballEid)),
+    PhysicsEntityEventCallbacks::SubscribeContactBegin(ECS::EntityHandle::FromBits(static_cast<uint32>(ballEid)),
                                                        [&](const EntityContactEvent& e)
                                                        {
                                                            if (ballNormalY == 0.0f)
                                                                ballNormalY = e.normal.y;
                                                        });
-    PhysicsEntityEventCallbacks::SubscribeContactBegin(ECS::EntityHandle(static_cast<uint32>(groundEid)),
+    PhysicsEntityEventCallbacks::SubscribeContactBegin(ECS::EntityHandle::FromBits(static_cast<uint32>(groundEid)),
                                                        [&](const EntityContactEvent& e)
                                                        {
                                                            if (groundNormalY == 0.0f)
@@ -1988,14 +1988,14 @@ TEST(Physics, ScriptVelocityWarningOnAKinematicBodyRepeatsInANewPhysicsWorld)
     using GameEngine::Physics::Vector3;
     using GameEngine::PhysicsECS::PhysicsWorldService;
 
-    std::uint32_t entityIds[2] = {};
+    GameEngine::ECS::EntityId entityIds[2] = {};
     for (int session = 0; session < 2; ++session)
     {
         ScopedPhysicsWorldService svc(SmallDeterministicSettings());
         GameEngine::ECS::World world;
         const auto e = AddBoxBody(world, PhysicsWorldService::Get(), MotionType::Kinematic, Vector3(0.5f, 0.5f, 0.5f),
                                   Vector3(0.0f, 2.0f, 0.0f));
-        entityIds[session] = e.id;
+        entityIds[session] = e.Bits();
         std::vector<std::string> lines;
         {
             GameEngine::TestLog::ScopedEngineLogCapture capture(&lines);
@@ -4623,7 +4623,7 @@ public:
         transform.Position = Mathematics::WorldPosition::FromVector3(center);
         world.AddComponentImmediate<Components::WorldTransform>(Entity, transform);
         Request.Center = center;
-        Request.Planet = static_cast<uint32>(Entity.id);
+        Request.Planet = Entity.Bits();
         Request.GpuPages = false;
         Request.Name = "planet";
         Request.Shape.ReferenceRadius = kRadius;
@@ -5849,7 +5849,7 @@ TEST(PhysicsOneWay, RisingThroughAPlatformRaisesNoEntityContactBegin)
 
     int begins = 0;
     int ends = 0;
-    const ECS::EntityHandle ballEntity(static_cast<uint32>(901));
+    const ECS::EntityHandle ballEntity = ECS::EntityHandle::FromBits(static_cast<uint32>(901));
     PhysicsEntityEventCallbacks::SubscribeContactBegin(ballEntity, [&](const EntityContactEvent&) { ++begins; });
     PhysicsEntityEventCallbacks::SubscribeContactEnd(ballEntity, [&](const EntityContactEvent&) { ++ends; });
 
@@ -5885,7 +5885,7 @@ TEST(PhysicsOneWay, DropThroughFromRestRaisesExactlyOneEntityContactEnd)
 
     int begins = 0;
     int ends = 0;
-    const ECS::EntityHandle ballEntity(static_cast<uint32>(903));
+    const ECS::EntityHandle ballEntity = ECS::EntityHandle::FromBits(static_cast<uint32>(903));
     PhysicsEntityEventCallbacks::SubscribeContactBegin(ballEntity, [&](const EntityContactEvent&) { ++begins; });
     PhysicsEntityEventCallbacks::SubscribeContactEnd(ballEntity, [&](const EntityContactEvent&) { ++ends; });
 
@@ -7944,14 +7944,14 @@ TEST(Physics, NativeScriptContactCanEndItsOwnSubscription)
         Script::UnsubscribeContactBegin(state.Id);
     };
     callback.Ended = [](void* user) { ++static_cast<CallbackState*>(user)->Ended; };
-    state.Id = Script::SubscribeContactBegin(ECS::EntityHandle(static_cast<uint32>(kBallId)), callback);
+    state.Id = Script::SubscribeContactBegin(ECS::EntityHandle::FromBits(static_cast<uint32>(kBallId)), callback);
     ASSERT_NE(state.Id, 0u);
     DropBallOnPlane(PhysicsECS::PhysicsWorldService::Get(), kGroundId, kBallId);
     for (int frame = 0; frame < 600; ++frame)
         PhysicsECS::PhysicsWorldService::Get().Step(1.0f / 60.0f, 1);
     EXPECT_EQ(state.Calls, 1);
     EXPECT_EQ(state.Ended, 1);
-    EXPECT_EQ(state.Other.id, kGroundId);
+    EXPECT_EQ(state.Other.Bits(), kGroundId);
     Script::UnsubscribeContactBegin(state.Id);
     EXPECT_EQ(state.Ended, 1);
 }
@@ -7981,11 +7981,11 @@ TEST(Physics, NativeScriptQueriesReportTotalCountAndWriteOnlyTheAvailableSpan)
     EXPECT_EQ(Script::RayCastAll(physics, origin, direction, {}), 2);
     std::array<Script::RayHit, 1> hits{};
     EXPECT_EQ(Script::RayCastAll(physics, origin, direction, hits), 2);
-    EXPECT_EQ(hits[0].entity.id, 1u);
+    EXPECT_EQ(hits[0].entity.Bits(), 1u);
     EXPECT_NEAR(hits[0].distance, 2.5f, 0.001f);
     Script::RayHit nearest{};
     ASSERT_TRUE(Script::RayCast(physics, origin, direction, nearest));
-    EXPECT_EQ(nearest.entity.id, 1u);
+    EXPECT_EQ(nearest.entity.Bits(), 1u);
     EXPECT_EQ(Script::RayCastAll(physics, origin, Mathematics::Vector3{}, hits), 0);
     EXPECT_EQ(Script::RayCastAll(physics, origin, direction, hits, -1.0f), 0);
     std::array<ECS::EntityHandle, 1> bodies{};
@@ -7997,7 +7997,7 @@ TEST(Physics, NativeScriptSubscriptionsRejectAnEmptyHandler)
 {
     using namespace GameEngine;
     namespace Script = PhysicsECS::Script;
-    const ECS::EntityHandle entity(static_cast<uint32>(1));
+    const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(static_cast<uint32>(1));
     EXPECT_EQ(Script::SubscribeContactBegin(entity, {}), 0u);
     EXPECT_EQ(Script::SubscribeContactEnd(entity, {}), 0u);
     EXPECT_EQ(Script::SubscribeTriggerEnter(entity, {}), 0u);

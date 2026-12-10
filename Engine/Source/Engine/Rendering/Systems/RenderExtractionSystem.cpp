@@ -572,7 +572,7 @@ uint64 RecordDigestTerm(const WorldRenderableRecord& rec)
     {
         recDigest = Fnv1a64Value(recDigest, rec.Sorting.Layer);
         recDigest = Fnv1a64Value(recDigest, rec.Sorting.Order);
-        recDigest = Fnv1a64Value(recDigest, rec.Sorting.Group.id);
+        recDigest = Fnv1a64Value(recDigest, rec.Sorting.Group.Bits());
         recDigest = Fnv1a64Value(recDigest, rec.Sorting.MemberOrder);
         recDigest = Fnv1a64Value(recDigest, rec.Sorting.SortByY);
         recDigest = Fnv1a64Value(recDigest, rec.Sorting.SortY);
@@ -2046,13 +2046,13 @@ uint32 RenderExtractionSystem::PatchDirtyInstances(ECS::World& world, GPUScene& 
     m_ParallelState->feedOrder.OrderUnique(m_FeedScratch, world.GetEntityIndexBound());
     if (!m_AlwaysRefreshSet.empty())
         std::erase_if(m_FeedScratch, [&](ECS::EntityHandle e)
-                      { return m_AlwaysRefreshSet.contains(e.id); });
+                      { return m_AlwaysRefreshSet.contains(e.Bits()); });
     // The delta lane rebuilt these from their current pose earlier in this run.
     // A second pass would read the LastPrevDiffers latch it just set as a
     // stopped mover's settle and zero the motion vector it wrote.
     if (!m_DeltaPreparedIds.empty())
         std::erase_if(m_FeedScratch, [&](ECS::EntityHandle e)
-                      { return std::binary_search(m_DeltaPreparedIds.begin(), m_DeltaPreparedIds.end(), e.id); });
+                      { return std::binary_search(m_DeltaPreparedIds.begin(), m_DeltaPreparedIds.end(), e.Bits()); });
     if (m_FeedScratch.empty())
         return 0;
 
@@ -2152,7 +2152,7 @@ void RenderExtractionSystem::RebuildAlwaysRefreshSubset(ECS::World& world)
     m_AlwaysRefreshSet.clear();
     const auto collect = [&](ECS::EntityHandle e)
     {
-        if (m_AlwaysRefreshSet.insert(e.id).second)
+        if (m_AlwaysRefreshSet.insert(e.Bits()).second)
             m_AlwaysRefresh.push_back(e);
     };
     world.Query<ECS::Read<Components::SkinnedMeshRenderer>>()
@@ -2198,7 +2198,7 @@ uint32 RenderExtractionSystem::RefreshAlwaysRefreshSubset(ECS::World& world, GPU
         // The delta lane re-prepared this carrier from the same fresh reads
         // earlier in this run; a second pass would read the LastPrevDiffers
         // latch it set as a stopped mover's settle and zero its motion vector.
-        if (std::binary_search(m_DeltaPreparedIds.begin(), m_DeltaPreparedIds.end(), e.id))
+        if (std::binary_search(m_DeltaPreparedIds.begin(), m_DeltaPreparedIds.end(), e.Bits()))
             continue;
         const auto& [wt, mgRead, mr, giEmitterTag, lb, smr, skelRef, anim, lodGroup, rendererOff, skinnedOff,
                      hidden, hiddenInHierarchy, instanceColor] = reads[i];
@@ -2407,7 +2407,7 @@ bool RenderExtractionSystem::GatherStructuralDeltaRecords(ECS::World& world,
     colors.Changed<Components::InstanceColor>(m_ProbeSince);
     AppendRenderableRecords<Components::InstanceColor>(colors, out, hlodSkipped, pendingUnresolved, world,
                                                        m_SortingLayers);
-    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.entity.id < b.entity.id; });
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.entity.Bits() < b.entity.Bits(); });
     out.erase(std::unique(out.begin(), out.end(),
                           [](const auto& a, const auto& b) { return a.entity == b.entity; }), out.end());
     // An unresolved pose waits for the full lane's pending count (E8).
@@ -2416,7 +2416,7 @@ bool RenderExtractionSystem::GatherStructuralDeltaRecords(ECS::World& world,
     // A carrier joins a subset only the full lane builds.
     for (const WorldRenderableRecord& rec : out)
     {
-        if (!rec.meshGpu || (rec.alwaysRefreshCarrier && !m_AlwaysRefreshSet.contains(rec.entity.id)))
+        if (!rec.meshGpu || (rec.alwaysRefreshCarrier && !m_AlwaysRefreshSet.contains(rec.entity.Bits())))
             return false;
     }
     bool newMorphCarrier = false;
@@ -2424,7 +2424,7 @@ bool RenderExtractionSystem::GatherStructuralDeltaRecords(ECS::World& world,
     morphs.With<Components::WorldTransform, Components::MeshRenderer>();
     morphs.Changed<Components::MorphTargetWeights>(m_ProbeSince);
     morphs.Each([&](ECS::EntityHandle e, const Components::MorphTargetWeights&)
-                { newMorphCarrier = newMorphCarrier || !m_AlwaysRefreshSet.contains(e.id); });
+                { newMorphCarrier = newMorphCarrier || !m_AlwaysRefreshSet.contains(e.Bits()); });
     return !newMorphCarrier;
 }
 
@@ -2504,7 +2504,7 @@ RenderExtractionSystem::StructuralDeltaResult RenderExtractionSystem::RunStructu
 
     m_DeltaPreparedIds.clear();
     for (const WorldRenderableRecord& rec : m_DeltaRecords)
-        m_DeltaPreparedIds.push_back(rec.entity.id);
+        m_DeltaPreparedIds.push_back(rec.entity.Bits());
     std::sort(m_DeltaPreparedIds.begin(), m_DeltaPreparedIds.end());
 
     m_LaneSubmissions.clear();
@@ -2690,7 +2690,7 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                       const GameEngine::Components::Light& light)
                   {
                       GameEngine::Engine::Renderer::ExtractedLight out{};
-                      out.SortId = e.id; // stable tie-break for the contribution sort
+                      out.SortId = static_cast<uint32>(e.Bits()); // stable tie-break: the low word of the handle
                       out.type = light.Type;
                       // Resolve photometric controls (color temperature + physical-intensity unit)
                       // into the plain GPU color/intensity — the same resolve ocean/terrain use, so
@@ -2904,7 +2904,7 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                                   if (mg.instanceIndex == 0xFFFFFFFFu ||
                                       mg.meshIndex == 0xFFFFFFFFu)
                                       return; // pending / tombstoned: not patched
-                                  if (m_AlwaysRefreshSet.contains(e.id))
+                                  if (m_AlwaysRefreshSet.contains(e.Bits()))
                                       return; // refreshed through the subset lane
                                   if (mg.LastTransformVersion != wt.Version)
                                       ++staleCount;

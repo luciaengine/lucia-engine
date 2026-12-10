@@ -252,7 +252,7 @@ json BuildRow(const MarkupRequestContext& context, ECS::EntityHandle entity)
         center = extent ? extent->Center : geometry.Center;
         radius = extent ? extent->BoundingRadius : 0.0f;
     }
-    return json{{"entityId", entity.id},
+    return json{{"entityId", entity.Bits()},
                 {"tag", sceneTag ? std::string(sceneTag->View()) : std::string()},
                 {"title", name ? std::string(name->View()) : std::string()},
                 {"kind", kind},
@@ -276,9 +276,9 @@ std::optional<json> ResolveMarkup(const MarkupRequestContext& context, const jso
                                   ECS::EntityHandle& outEntity)
 {
     if (!params.contains("entityId") || !params["entityId"].is_number_unsigned() ||
-        params["entityId"].get<uint64>() > std::numeric_limits<uint32>::max())
+        params["entityId"].get<uint64>() > std::numeric_limits<ECS::EntityId>::max())
         return Refusal("Missing entityId: pass the entityId markup_list returned");
-    outEntity = ECS::EntityHandle(params["entityId"].get<uint32>());
+    outEntity = ECS::EntityHandle::FromBits(params["entityId"].get<ECS::EntityId>());
     if (!context.World->IsValid(outEntity) || !context.World->GetComponent<Markup>(outEntity))
         return Refusal("No mark-up has that entityId; call markup_list for the current ones");
     return std::nullopt;
@@ -850,12 +850,12 @@ json CreateMarkup(const MarkupRequestContext& context, const json& params)
 
     NotifyWorldStructure(context.Notifications, &world);
     const ECS::EntityHandle entity = created.front();
-    json answer{{"entityId", entity.id}, {"markup", BuildRow(context, entity)}};
+    json answer{{"entityId", entity.Bits()}, {"markup", BuildRow(context, entity)}};
     if (created.size() > 1)
     {
         json exclusions = json::array();
         for (std::size_t i = 1; i < created.size(); ++i)
-            exclusions.push_back(created[i].id);
+            exclusions.push_back(created[i].Bits());
         answer["exclusionIds"] = std::move(exclusions);
     }
     return SceneRevision(world, std::move(answer));
@@ -1501,7 +1501,7 @@ json SetMarkupsVisible(const MarkupRequestContext& context, const json& params)
     context.Bridge->SetHidden(*context.World, targets, hidden);
     json states = json::array();
     for (const ECS::EntityHandle entity : targets)
-        states.push_back(json{{"entityId", entity.id}, {"hidden", hidden}});
+        states.push_back(json{{"entityId", entity.Bits()}, {"hidden", hidden}});
     return SceneRevision(*context.World, json{{"markups", states}});
 }
 

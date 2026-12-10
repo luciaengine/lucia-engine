@@ -484,7 +484,7 @@ bool MarkupRenderFeature::RegionBuffers::Place(IDevice& device, RenderGraph::RGF
         draw.FirstVertex = static_cast<std::uint32_t>(alloc.Offset / kRegionVertexStride);
         return true;
     }
-    Owned& owned = m_Owned.GetOrInsert(draw.RegionEntity.id);
+    Owned& owned = m_Owned.GetOrInsert(draw.RegionEntity.Bits());
     if (!owned.Buffer.IsValid() || owned.MeshRevision != display.MeshRevision)
     {
         if (owned.Buffer.IsValid())

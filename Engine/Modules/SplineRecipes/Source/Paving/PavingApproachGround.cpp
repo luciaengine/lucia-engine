@@ -62,12 +62,12 @@ bool OwnsItsGround(const ECS::World& world, ECS::EntityHandle entity)
 }
 
 // Each road's own ground authority, by entity id. A road with no extrude is not in the map.
-FlatMap<uint32, SplineGroundAuthority> RoadAuthorities(ECS::World& world)
+FlatMap<ECS::EntityId, SplineGroundAuthority> RoadAuthorities(ECS::World& world)
 {
-    FlatMap<uint32, SplineGroundAuthority> roads;
+    FlatMap<ECS::EntityId, SplineGroundAuthority> roads;
     world.Query<ECS::Read<Components::SplineExtrude>>().Each(
         [&roads](ECS::EntityHandle entity, const Components::SplineExtrude& recipe)
-        { roads.InsertOrAssign(entity.id, Components::ResolveGroundAuthority(recipe)); });
+        { roads.InsertOrAssign(entity.Bits(), Components::ResolveGroundAuthority(recipe)); });
     return roads;
 }
 
@@ -93,7 +93,7 @@ std::vector<PavingApproachGround::Piece> PavingApproachGround::Wanted(ECS::World
     std::vector<Piece> wanted;
     if (approaches.empty())
         return wanted;
-    const FlatMap<uint32, SplineGroundAuthority> roads = RoadAuthorities(world);
+    const FlatMap<ECS::EntityId, SplineGroundAuthority> roads = RoadAuthorities(world);
     for (const PavingApproach& approach : approaches)
     {
         if (!world.IsValid(approach.Owner) || !OwnsItsGround(world, approach.Owner))

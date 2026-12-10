@@ -109,7 +109,7 @@ TEST_F(ScenePickTerrainInclusionTests, RaycastSceneHitsTheTerrain)
     const auto result = RaycastScene(DownAtCentre(), m_World, PickOptions{});
     ASSERT_TRUE(result.Hit);
     EXPECT_EQ(result.Best.Kind, PickableKind::Terrain);
-    EXPECT_EQ(result.Best.Entity.id, m_Terrain.id);
+    EXPECT_EQ(result.Best.Entity.Bits(), m_Terrain.Bits());
     EXPECT_NEAR(result.Best.Point.y, 0.0f, 0.1f);
 }
 
@@ -121,7 +121,7 @@ TEST_F(ScenePickTerrainInclusionTests, RaycastSceneAllHitsTheTerrain)
 
     ASSERT_EQ(hits.size(), 1u);
     EXPECT_EQ(hits[0].Kind, PickableKind::Terrain);
-    EXPECT_EQ(hits[0].Entity.id, m_Terrain.id);
+    EXPECT_EQ(hits[0].Entity.Bits(), m_Terrain.Bits());
     EXPECT_NEAR(hits[0].Point.y, 0.0f, 0.1f);
     EXPECT_NEAR(hits[0].Distance, 100.0f, 0.2f);
 }
@@ -161,7 +161,7 @@ TEST_F(ScenePickTerrainInclusionTests, BothEntryPointsAgreeOnTheNearestHit)
 
     ASSERT_TRUE(best.Hit);
     ASSERT_FALSE(hits.empty());
-    EXPECT_EQ(hits.front().Entity.id, best.Best.Entity.id);
+    EXPECT_EQ(hits.front().Entity.Bits(), best.Best.Entity.Bits());
     EXPECT_EQ(hits.front().Kind, best.Best.Kind);
     EXPECT_NEAR(hits.front().Distance, best.Best.Distance, 1e-3f);
 }

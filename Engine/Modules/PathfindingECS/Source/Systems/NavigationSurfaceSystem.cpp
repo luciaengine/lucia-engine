@@ -178,7 +178,7 @@ void GatherCarves(ECS::World& world, Carves& carves)
             carves.push_back({entity, {position.x, position.z, obstacle.Radius, position.y - obstacle.Height,
                                        position.y + obstacle.Height}});
         });
-    std::sort(carves.begin(), carves.end(), [](const auto& a, const auto& b) { return a.first.id < b.first.id; });
+    std::sort(carves.begin(), carves.end(), [](const auto& a, const auto& b) { return a.first.Bits() < b.first.Bits(); });
 }
 
 std::shared_ptr<const std::vector<NavigationCarve>> CarveCylinders(const Carves& carves)
@@ -202,9 +202,9 @@ void AppendChangedCarves(const Carves& before, const Carves& after, std::vector<
     size_t i = 0, j = 0;
     while (i < before.size() || j < after.size())
     {
-        if (j == after.size() || (i < before.size() && before[i].first.id < after[j].first.id))
+        if (j == after.size() || (i < before.size() && before[i].first.Bits() < after[j].first.Bits()))
             out.push_back(RectOf(before[i++].second));
-        else if (i == before.size() || after[j].first.id < before[i].first.id)
+        else if (i == before.size() || after[j].first.Bits() < before[i].first.Bits())
             out.push_back(RectOf(after[j++].second));
         else
         {
@@ -698,7 +698,7 @@ void NavigationSurfaceSystem::StartBake(ECS::World& world, ECS::EntityHandle ent
         ResetNavigationSurfaceMap(world, surface);
         if (!CreateNavigationSurfaceMap(world, surface).IsValid())
         {
-            Logger::Log::Error("[PathfindingECS] Could not create a navigation map for entity {}", entity.id);
+            Logger::Log::Error("[PathfindingECS] Could not create a navigation map for entity {}", entity.Bits());
             record.Pending = true;
             return;
         }
@@ -718,7 +718,7 @@ void NavigationSurfaceSystem::StartBake(ECS::World& world, ECS::EntityHandle ent
     {
         surface.BakePhase = NavigationBakePhase::Failed;
         surface.BakeFailure = NavigationBakeFailure::SphericalTerrain;
-        Logger::Log::Warning("[PathfindingECS] Navigation surface on entity {}: {}", entity.id,
+        Logger::Log::Warning("[PathfindingECS] Navigation surface on entity {}: {}", entity.Bits(),
                              Navigation::FormatBakeStatus(surface));
         return;
     }
@@ -731,7 +731,7 @@ void NavigationSurfaceSystem::StartBake(ECS::World& world, ECS::EntityHandle ent
     {
         surface.BakePhase = NavigationBakePhase::Failed;
         surface.BakeFailure = NavigationBakeFailure::NoGeometry;
-        Logger::Log::Warning("[PathfindingECS] Navigation surface on entity {}: {}", entity.id,
+        Logger::Log::Warning("[PathfindingECS] Navigation surface on entity {}: {}", entity.Bits(),
                              Navigation::FormatBakeStatus(surface));
         return;
     }
@@ -774,7 +774,7 @@ std::shared_ptr<const Pathfinding::NavSurfaceData> NavigationSurfaceSystem::Reso
         load.Reported = true;
         Logger::Log::Warning("[PathfindingECS] Navigation surface on entity {}: its baked data {} could not be "
                              "loaded; the surface bakes instead",
-                             entity.id, guid.ToString());
+                             entity.Bits(), guid.ToString());
     }
     return nullptr;
 }
@@ -804,7 +804,7 @@ GUID NavigationSurfaceSystem::FirstLoadingModel(ECS::World& world, ECS::EntityHa
             load.Reported = true;
             Logger::Log::Warning("[PathfindingECS] Navigation surface on entity {}: model {} could not be loaded; "
                                  "the bake goes ahead without it",
-                                 entity.id, model.ToString());
+                                 entity.Bits(), model.ToString());
         }
     }
     return loading;
@@ -826,7 +826,7 @@ void NavigationSurfaceSystem::StartMeshBake(ECS::World& world, ECS::EntityHandle
         surface.BakePhase = NavigationBakePhase::Failed;
         surface.BakeFailure = NavigationBakeFailure::TooLarge;
         surface.BakeTotal = static_cast<uint32>(std::min<uint64>(tiles, UINT32_MAX));
-        Logger::Log::Warning("[PathfindingECS] Navigation surface on entity {}: {}", entity.id,
+        Logger::Log::Warning("[PathfindingECS] Navigation surface on entity {}: {}", entity.Bits(),
                              Navigation::FormatBakeStatus(surface));
         return;
     }
@@ -880,7 +880,7 @@ void NavigationSurfaceSystem::StartMeshBake(ECS::World& world, ECS::EntityHandle
     else if (bakedData)
         Logger::Log::Info("[PathfindingECS] Navigation surface on entity {}: its baked data was made for other "
                           "settings or bounds; the surface bakes",
-                          entity.id);
+                          entity.Bits());
     surface.BakePhase = NavigationBakePhase::Baking;
     surface.BakeDone = 0;
     surface.BakeTotal = static_cast<uint32>(tiles);
@@ -917,7 +917,7 @@ void NavigationSurfaceSystem::StepMeshBake(ECS::World& world, ECS::EntityHandle 
         surface.BlockingTileX = failed.X;
         surface.BlockingTileZ = failed.Z;
         Logger::Log::Warning("[PathfindingECS] Navigation surface on entity {}: tile ({}, {}) did not build: {}",
-                             entity.id, failed.X, failed.Z, error);
+                             entity.Bits(), failed.X, failed.Z, error);
         record.MeshBake.reset();
         return;
     }
@@ -954,7 +954,7 @@ void NavigationSurfaceSystem::StepMeshBake(ECS::World& world, ECS::EntityHandle 
     surface.BakedWalkable = mesh->GetPolygonCount();
     surface.BakedBytes = mesh->GetTileDataBytes();
     ReplanAgentsOn(world, ResolveNavigationSurfaceMap(world, surface));
-    Logger::Log::Info("[PathfindingECS] Navigation surface on entity {}: {}", entity.id,
+    Logger::Log::Info("[PathfindingECS] Navigation surface on entity {}: {}", entity.Bits(),
                       Navigation::FormatBakeStatus(surface));
 
     auto& crowd = NavigationService::Get().GetCrowdManager();
@@ -1035,7 +1035,7 @@ void NavigationSurfaceSystem::UpdateDirtyTiles(ECS::World& world, ECS::EntityHan
         // A tile that does not rebuild keeps its old tile serving; the rest of its batch goes in.
         if (!record.Rebake->ApplyFinishedTiles(*mesh, swapped, failed, error))
             Logger::Log::Warning("[PathfindingECS] Navigation surface on entity {}: tile ({}, {}) did not rebake: {}",
-                                 entity.id, failed.X, failed.Z, error);
+                                 entity.Bits(), failed.X, failed.Z, error);
         surface.TilesBuilt += record.Rebake->GetBuiltTileCount() - builtBefore;
         if (record.Rebake->IsComplete())
             record.Rebake.reset();
@@ -1087,7 +1087,7 @@ void NavigationSurfaceSystem::StartGridBake(ECS::World& world, ECS::EntityHandle
         surface.BakePhase = NavigationBakePhase::Failed;
         surface.BakeFailure = NavigationBakeFailure::TooLarge;
         surface.BakeTotal = static_cast<uint32>(std::min<uint64>(cells, UINT32_MAX));
-        Logger::Log::Warning("[PathfindingECS] Navigation surface on entity {}: {}", entity.id,
+        Logger::Log::Warning("[PathfindingECS] Navigation surface on entity {}: {}", entity.Bits(),
                              Navigation::FormatBakeStatus(surface));
         return;
     }
@@ -1136,7 +1136,7 @@ void NavigationSurfaceSystem::PublishGridBake(ECS::World& world, ECS::EntityHand
     {
         surface.BakePhase = NavigationBakePhase::Failed;
         surface.BakeFailure = NavigationBakeFailure::GridBuild;
-        Logger::Log::Error("[PathfindingECS] Navigation surface on entity {}: the grid bake failed: {}", entity.id,
+        Logger::Log::Error("[PathfindingECS] Navigation surface on entity {}: the grid bake failed: {}", entity.Bits(),
                            error.what());
         return;
     }
@@ -1145,7 +1145,7 @@ void NavigationSurfaceSystem::PublishGridBake(ECS::World& world, ECS::EntityHand
         surface.BakePhase = NavigationBakePhase::Failed;
         surface.BakeFailure = NavigationBakeFailure::GridBuild;
         Logger::Log::Error("[PathfindingECS] Navigation surface on entity {}: the grid bake failed: unknown error",
-                           entity.id);
+                           entity.Bits());
         return;
     }
     ApplyAuthoredCells(surface, entity, *grid);
@@ -1163,7 +1163,7 @@ void NavigationSurfaceSystem::PublishGridBake(ECS::World& world, ECS::EntityHand
     surface.BakedBytes = bytes;
     ++surface.BakeVersion;
     ReplanAgentsOn(world, ResolveNavigationSurfaceMap(world, surface));
-    Logger::Log::Info("[PathfindingECS] Navigation surface on entity {}: {}", entity.id,
+    Logger::Log::Info("[PathfindingECS] Navigation surface on entity {}: {}", entity.Bits(),
                       Navigation::FormatBakeStatus(surface));
 }
 
@@ -1210,7 +1210,7 @@ void NavigationSurfaceSystem::ApplyAuthoredCells(const NavigationSurface& surfac
     {
         Logger::Log::Warning("[PathfindingECS] Navigation surface on entity {}: its authored cells are {} x {} and the "
                              "grid is {} x {}, so they are not applied; paint them again for the current bounds",
-                             entity.id, authoredSettings.Width, authoredSettings.Depth, gridSettings.Width,
+                             entity.Bits(), authoredSettings.Width, authoredSettings.Depth, gridSettings.Width,
                              gridSettings.Depth);
         return;
     }

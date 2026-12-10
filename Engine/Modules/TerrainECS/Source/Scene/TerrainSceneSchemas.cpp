@@ -1158,7 +1158,7 @@ void MigrateRegion(ECS::World& world, ECS::EntityHandle entity, const TMod& c)
                 "Scene: entity {} carries several terrain modifiers with DIFFERENT shapes or "
                 "priorities. A modifier volume owns one region for the whole entity, so the "
                 "last one loaded wins — split them onto separate entities to keep both regions.",
-                entity.id);
+                entity.Bits());
         }
     }
     vol.Shape = MigrateShape(c.Shape);
@@ -1194,7 +1194,7 @@ void MigrateSplineRegion(ECS::World& world, ECS::EntityHandle entity,
                 "Scene: entity {} carries several terrain modifiers with DIFFERENT shapes or "
                 "priorities. A modifier volume owns one region for the whole entity, so the "
                 "last one loaded wins — split them onto separate entities to keep both regions.",
-                entity.id);
+                entity.Bits());
         }
     }
     vol.Shape = Components::TerrainVolumeShape::SplineArea;
@@ -2161,13 +2161,13 @@ static SceneReadContext::RetiredFoldClaim* FindFlattenFoldClaim(const SceneReadC
     const auto byName = ctx.RetiredFoldClaims.find("TerrainFlattenEffect");
     if (byName == ctx.RetiredFoldClaims.end())
         return nullptr;
-    const auto byEntity = byName->second.find(entity.id);
+    const auto byEntity = byName->second.find(entity.Bits());
     return byEntity == byName->second.end() ? nullptr : &byEntity->second;
 }
 
 static void ClaimFlattenFoldSlot(const SceneReadContext& ctx, ECS::EntityHandle entity)
 {
-    ctx.RetiredFoldClaims["TerrainFlattenEffect"][entity.id];
+    ctx.RetiredFoldClaims["TerrainFlattenEffect"][entity.Bits()];
 }
 
 class TerrainFlattenEffectSchema final : public ISceneComponentSchema
@@ -2210,7 +2210,7 @@ public:
                     "Scene: entity {} carries both a retired TerrainCorridorEffect and a "
                     "TerrainFlattenEffect. One volume holds one flatten, so the route wins — the "
                     "TerrainFlattenEffect block is dropped. Move one of them to its own volume.",
-                    entity.id);
+                    entity.Bits());
                 claim->Warned = true;
             }
             return true;
@@ -2272,14 +2272,14 @@ static void WarnRetiredCorridorEffect(const SceneReadContext& ctx, ECS::EntityHa
             "scene). It loads as a Flatten effect whose blend is Average — the same pooled grade, "
             "on the volume's own geometry — with its station spacing on the Terrain Modifier "
             "Volume. Saving rewrites the scene in that form.",
-            ctx.SceneFile->string(), entity.id);
+            ctx.SceneFile->string(), entity.Bits());
         return;
     }
     Logger::Log::Warning(
         "Scene: TerrainCorridorEffect is retired (entity {}). It loads as a Flatten effect whose "
         "blend is Average — the same pooled grade, on the volume's own geometry — with its station "
         "spacing on the Terrain Modifier Volume. Saving rewrites the scene in that form.",
-        entity.id);
+        entity.Bits());
 }
 
 // The flatten a retired corridor folds into, at whatever stage of the fold the
@@ -2310,7 +2310,7 @@ static Components::TerrainFlattenEffect FoldedCorridorFlatten(const ECS::World& 
             "Scene: entity {} carries both a retired TerrainCorridorEffect and a "
             "TerrainFlattenEffect. One volume holds one flatten, so the route replaces it — the "
             "flatten's target height {} is dropped. Move one of them to its own volume.",
-            entity.id, existing->TargetHeight);
+            entity.Bits(), existing->TargetHeight);
 
     Components::TerrainFlattenEffect c{};
     c.Blend = Components::TerrainModifierBlend::Average;

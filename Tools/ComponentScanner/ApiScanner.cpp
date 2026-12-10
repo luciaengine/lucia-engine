@@ -8,11 +8,12 @@
 namespace GameEngine::ComponentScanner::ApiScanner
 {
 
-ApiScanResult Scan(const std::filesystem::path& modulesDir, const std::vector<std::filesystem::path>& searchDirs)
+ApiScanResult Scan(const std::filesystem::path& modulesDir, const std::vector<std::filesystem::path>& searchDirs,
+                   std::uint32_t entityBytes)
 {
     ApiDraftReader reader;
     reader.ReadModules(modulesDir, searchDirs);
-    ApiResolver resolver(reader.Modules());
+    ApiResolver resolver(reader.Modules(), entityBytes);
     ApiScanResult result;
     result.Description = resolver.Resolve();
     result.Refusals = std::move(reader.Refusals());

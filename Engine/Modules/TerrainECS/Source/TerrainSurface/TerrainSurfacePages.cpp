@@ -421,7 +421,7 @@ void TerrainSurfacePages::StreamCounts(std::vector<PageStreamCounts>& out) const
     }
 }
 
-PageSlotFit TerrainSurfacePages::PlanetFit(uint32 planet) const
+PageSlotFit TerrainSurfacePages::PlanetFit(ECS::EntityId planet) const
 {
     for (const auto& [key, surface] : m_Surfaces)
         if (surface.Planet && surface.PlanetEntity == planet)

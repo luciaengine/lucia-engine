@@ -2256,15 +2256,15 @@ TEST(OceanQueryTests, OceanRayTracerFindsFirstSurfaceCrossing)
 TEST(OceanQueryTests, TypedInputSortAndBlendAreDeterministic)
 {
     std::vector<OceanInputDrawPacket> packets(4);
-    packets[0].Priority = 2; packets[0].EntityId = 8u;
-    packets[1].Priority = -1; packets[1].EntityId = 4u;
-    packets[2].Priority = 2; packets[2].EntityId = 2u;
-    packets[3].Priority = -1; packets[3].EntityId = 1u;
+    packets[0].Priority = 2; packets[0].EntityIndex = 8u;
+    packets[1].Priority = -1; packets[1].EntityIndex = 4u;
+    packets[2].Priority = 2; packets[2].EntityIndex = 2u;
+    packets[3].Priority = -1; packets[3].EntityIndex = 1u;
     OceanInputDrawRegistry::Sort(packets);
-    EXPECT_EQ(packets[0].EntityId, 1u);
-    EXPECT_EQ(packets[1].EntityId, 4u);
-    EXPECT_EQ(packets[2].EntityId, 2u);
-    EXPECT_EQ(packets[3].EntityId, 8u);
+    EXPECT_EQ(packets[0].EntityIndex, 1u);
+    EXPECT_EQ(packets[1].EntityIndex, 4u);
+    EXPECT_EQ(packets[2].EntityIndex, 2u);
+    EXPECT_EQ(packets[3].EntityIndex, 8u);
     EXPECT_FLOAT_EQ(OceanInputDrawRegistry::ApplyBlend(
                         2.0f, 3.0f, 1.0f, OceanInputBlendMode::Additive), 5.0f);
     EXPECT_FLOAT_EQ(OceanInputDrawRegistry::ApplyBlend(

@@ -75,12 +75,12 @@ struct ConformHold
 // Ends a rebuild's conform once every ray is cast: true when a ray crossed a pending BVH, and then
 // `hold` is marked held and the hold is logged once ("Held: BVH pending"); false lets the rebuild
 // land and re-arms the log.
-[[nodiscard]] bool HoldForPendingBvh(const ConformMissTally& tally, uint32 entityId,
+[[nodiscard]] bool HoldForPendingBvh(const ConformMissTally& tally, ECS::EntityId entityId,
                                      ConformHold& hold);
 
 // Warns once for a rebuild whose conform rays missed: the count, the probe total, the witness and the ray's reach.
 // `lastReportedMisses` is the caller's per-entity state, so a rebuild on each frame reports only a change.
-void ReportConformMisses(const ConformMissTally& tally, uint32 entityId,
+void ReportConformMisses(const ConformMissTally& tally, ECS::EntityId entityId,
                          uint32& lastReportedMisses);
 
 // Meters a paving and a road's strip sit above the ground they conform to. A surface at the
@@ -197,7 +197,7 @@ struct ChunkModelHold
 [[nodiscard]] std::vector<bool> HoldChunksForPendingModels(
     std::span<const SplineLayout::CenterSample> center,
     std::span<const std::pair<uint32, uint32>> chunkRanges,
-    std::span<const PendingConformTarget> targets, uint32 entityId, ChunkModelHold& hold);
+    std::span<const PendingConformTarget> targets, ECS::EntityId entityId, ChunkModelHold& hold);
 
 // Whether a waiting chunk can build now: no pending target is left inside its bounds, a target's
 // load failed, or the budget is spent.
@@ -209,15 +209,15 @@ struct ChunkModelHold
 // when the budget is spent, the function warns once through `warned` and the build runs.
 [[nodiscard]] bool DeferFirstBuild(ConformSurfaceReadiness readiness, bool readsSurface,
                                    bool appliedOnce, bool surfaceSettled, float32 deltaSeconds,
-                                   uint32 entityId, float32& deferredSeconds, bool& warned);
+                                   ECS::EntityId entityId, float32& deferredSeconds, bool& warned);
 
 // Warns once for a rebuild whose ground leaned past the recipe's tilt ceiling: the held stations and the steepest
 // slope. The pieces still place, but held tiles cut into the face. Same dedupe contract as ReportConformMisses.
-void ReportTiltClamp(const SplineLayout::TiltClampReport& report, uint32 entityId, float32 maxTiltDegrees,
+void ReportTiltClamp(const SplineLayout::TiltClampReport& report, ECS::EntityId entityId, float32 maxTiltDegrees,
                      uint32& lastReportedClamps);
 
 // Warns once for a rebuild whose spans stood too near vertical to roll and took their first station's frame, so the
 // run looks broken. Same dedupe contract as ReportConformMisses; silent when no span borrowed.
-void ReportSpanRollBorrowed(uint32 borrowedSpans, uint32 entityId, uint32& lastReportedBorrows);
+void ReportSpanRollBorrowed(uint32 borrowedSpans, ECS::EntityId entityId, uint32& lastReportedBorrows);
 
 } // namespace GameEngine::SplineRecipes

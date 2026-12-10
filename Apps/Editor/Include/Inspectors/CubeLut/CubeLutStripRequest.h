@@ -30,7 +30,7 @@ struct CubeLutStripRequest
     /// The field showing it: 0 for an asset thumbnail (its name never changes), otherwise an
     /// inspector's entity id + 1. A new name for the same owner, content, source and size replaces
     /// the old one.
-    uint32_t Owner = 0;
+    uint64_t Owner = 0;
     float Intensity = 1.0f; ///< [0, 1]; named in thousandths
     int32_t Look = 0;       ///< Components::Look
     uint32_t Stage = 0;     ///< Components::CubeLutStage: 0 = Finish (after the look), 1 = Grade

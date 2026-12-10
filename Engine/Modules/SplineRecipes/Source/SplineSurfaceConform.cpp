@@ -52,7 +52,8 @@ uint64 SceneConformLeafHash(ECS::World& world, const Mathematics::AABB& runBound
     if (renderer)
         renderer->modelAssetGuid.ToGuid().WriteBytes(model);
     const uint32 version = transform ? transform->Version : 0u;
-    uint64 hash = Hashing::Fnv1a64(&leaf.Entity.id, sizeof(leaf.Entity.id));
+    const ECS::EntityId entity = leaf.Entity.Bits();
+    uint64 hash = Hashing::Fnv1a64(&entity, sizeof(entity));
     hash = Hashing::Fnv1a64(model, sizeof(model), hash);
     hash = Hashing::Fnv1a64(&version, sizeof(version), hash);
     return Hashing::Fnv1a64(&bounds, sizeof(bounds), hash);
@@ -126,7 +127,7 @@ void FoldTerrainRevision(uint64& revision, TerrainECS::TerrainService& terrainSe
     FoldRevision(revision, static_cast<uint64>(terrain.Domain));
 
     // The identity too: a terrain made again starts its version at 0.
-    FoldRevision(revision, entity.id);
+    FoldRevision(revision, entity.Bits());
     FoldRevision(revision, (static_cast<uint64>(terrain.TerrainDataGeneration) << 32) | terrain.TerrainDataHandle);
     FoldRevision(revision, (static_cast<uint64>(terrain.TiledTerrainGeneration) << 32) | terrain.TiledTerrainHandle);
 
@@ -269,7 +270,7 @@ bool ConformRayDown(ECS::World& world, const Mathematics::Vector3& sample,
     return true;
 }
 
-void ReportConformMisses(const ConformMissTally& tally, uint32 entityId,
+void ReportConformMisses(const ConformMissTally& tally, ECS::EntityId entityId,
                          uint32& lastReportedMisses)
 {
     if (tally.Misses == lastReportedMisses)
@@ -289,7 +290,7 @@ void ReportConformMisses(const ConformMissTally& tally, uint32 entityId,
         kConformRayLift, kConformRayMaxDistance);
 }
 
-bool HoldForPendingBvh(const ConformMissTally& tally, uint32 entityId, ConformHold& hold)
+bool HoldForPendingBvh(const ConformMissTally& tally, ECS::EntityId entityId, ConformHold& hold)
 {
     hold.Held = tally.PendingBvh > 0u;
     if (!hold.Held)
@@ -442,7 +443,7 @@ bool InsideXZ(const Mathematics::Vector3& point, const Mathematics::AABB& bounds
 
 std::vector<bool> HoldChunksForPendingModels(std::span<const SplineLayout::CenterSample> center,
                                              std::span<const std::pair<uint32, uint32>> chunkRanges,
-                                             std::span<const PendingConformTarget> targets, uint32 entityId,
+                                             std::span<const PendingConformTarget> targets, ECS::EntityId entityId,
                                              ChunkModelHold& hold)
 {
     std::vector<bool> waits(chunkRanges.size(), false);
@@ -526,7 +527,7 @@ bool ChunkModelHoldReleases(const ChunkModelHold& hold, std::span<const PendingC
 }
 
 bool DeferFirstBuild(ConformSurfaceReadiness readiness, bool readsSurface, bool appliedOnce,
-                     bool surfaceSettled, float32 deltaSeconds, uint32 entityId,
+                     bool surfaceSettled, float32 deltaSeconds, ECS::EntityId entityId,
                      float32& deferredSeconds, bool& warned)
 {
     // Nothing to wait for: already built once, reads no ground, or the scene
@@ -563,7 +564,7 @@ bool DeferFirstBuild(ConformSurfaceReadiness readiness, bool readsSurface, bool 
     return false;
 }
 
-void ReportTiltClamp(const SplineLayout::TiltClampReport& report, uint32 entityId, float32 maxTiltDegrees,
+void ReportTiltClamp(const SplineLayout::TiltClampReport& report, ECS::EntityId entityId, float32 maxTiltDegrees,
                      uint32& lastReportedClamps)
 {
     if (report.ClampedStations == lastReportedClamps)
@@ -582,7 +583,7 @@ void ReportTiltClamp(const SplineLayout::TiltClampReport& report, uint32 entityI
         report.SteepestAt.x, report.SteepestAt.y, report.SteepestAt.z);
 }
 
-void ReportSpanRollBorrowed(uint32 borrowedSpans, uint32 entityId, uint32& lastReportedBorrows)
+void ReportSpanRollBorrowed(uint32 borrowedSpans, ECS::EntityId entityId, uint32& lastReportedBorrows)
 {
     if (borrowedSpans == lastReportedBorrows)
         return;

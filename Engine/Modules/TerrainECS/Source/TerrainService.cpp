@@ -1947,7 +1947,7 @@ void TerrainService::ResetPlanetSculpt()
 }
 
 TerrainService::PlanetPageOverlay& TerrainService::PlanetLayerFor(
-    uint32 planet, std::span<const PageStreaming::PageStoreLevel> levels, bool& derived)
+    ECS::EntityId planet, std::span<const PageStreaming::PageStoreLevel> levels, bool& derived)
 {
     PlanetPageOverlay& overlay = m_PlanetPageOverlays.GetOrInsert(planet);
     derived = overlay.Layer && overlay.Layer->FitsLevels(levels);
@@ -1956,7 +1956,7 @@ TerrainService::PlanetPageOverlay& TerrainService::PlanetLayerFor(
     return overlay;
 }
 
-void TerrainService::RecordPlanetLayerChange(uint32 planet, PlanetPageOverlay& overlay, bool derived,
+void TerrainService::RecordPlanetLayerChange(ECS::EntityId planet, PlanetPageOverlay& overlay, bool derived,
                                              std::span<const PageStreaming::PageFaceRect> rects)
 {
     // The changes gather from the version the pages hold, so several writes between two page
@@ -1976,14 +1976,14 @@ void TerrainService::RecordPlanetLayerChange(uint32 planet, PlanetPageOverlay& o
     overlay.Version = ++m_PlanetPageOverlayVersion;
 }
 
-void TerrainService::RecordPlanetSculptChange(uint32 planet, PlanetPageOverlay& overlay, bool derived,
+void TerrainService::RecordPlanetSculptChange(ECS::EntityId planet, PlanetPageOverlay& overlay, bool derived,
                                               std::span<const PageStreaming::PageFaceRect> rects)
 {
     RecordPlanetLayerChange(planet, overlay, derived, rects);
     overlay.SculptVersion = overlay.Version;
 }
 
-void TerrainService::WritePlanetPageLayer(uint32 planet, std::span<const PageStreaming::PageStoreLevel> levels,
+void TerrainService::WritePlanetPageLayer(ECS::EntityId planet, std::span<const PageStreaming::PageStoreLevel> levels,
                                           uint8 face, const PageStreaming::PageSampleRect& rect,
                                           std::span<const float32> deltas)
 {
@@ -2000,7 +2000,7 @@ void TerrainService::WritePlanetPageLayer(uint32 planet, std::span<const PageStr
     RecordPlanetSculptChange(planet, overlay, derived, std::span(&changed, 1));
 }
 
-void TerrainService::ApplyPlanetSculptDab(uint32 planet, uint32 faceSamples, const PlanetSculptDab& dab)
+void TerrainService::ApplyPlanetSculptDab(ECS::EntityId planet, uint32 faceSamples, const PlanetSculptDab& dab)
 {
     if (faceSamples == 0u)
         return;
@@ -2015,7 +2015,7 @@ void TerrainService::ApplyPlanetSculptDab(uint32 planet, uint32 faceSamples, con
         RecordPlanetSculptChange(planet, overlay, derived, m_PlanetLayerRects);
 }
 
-void TerrainService::BeginPlanetSculptStroke(uint32 planet, uint32 faceSamples)
+void TerrainService::BeginPlanetSculptStroke(ECS::EntityId planet, uint32 faceSamples)
 {
     if (faceSamples == 0u)
         return;
@@ -2029,7 +2029,7 @@ void TerrainService::BeginPlanetSculptStroke(uint32 planet, uint32 faceSamples)
     overlay.Layer->BeginCapture();
 }
 
-std::string TerrainService::PlanetSculptRefusal(uint32 planet, uint32 faceSamples, float32 level0Texel) const
+std::string TerrainService::PlanetSculptRefusal(ECS::EntityId planet, uint32 faceSamples, float32 level0Texel) const
 {
     const PlanetPageOverlay* overlay = m_PlanetPageOverlays.Find(planet);
     if (!overlay || faceSamples == 0u)
@@ -2041,7 +2041,7 @@ std::string TerrainService::PlanetSculptRefusal(uint32 planet, uint32 faceSample
     return DescribeLayerOfAnotherPyramid(overlay->Layer->Levels()[0].SamplesX, level0Texel);
 }
 
-std::vector<PageStreaming::HeightPageLayerPage> TerrainService::TakePlanetSculptStroke(uint32 planet)
+std::vector<PageStreaming::HeightPageLayerPage> TerrainService::TakePlanetSculptStroke(ECS::EntityId planet)
 {
     PlanetPageOverlay* overlay = m_PlanetPageOverlays.Find(planet);
     if (!overlay || !overlay->Layer)
@@ -2050,13 +2050,13 @@ std::vector<PageStreaming::HeightPageLayerPage> TerrainService::TakePlanetSculpt
 }
 
 std::vector<PageStreaming::HeightPageLayerPage> TerrainService::CopyPlanetSculptPages(
-    uint32 planet, std::span<const PageStreaming::HeightPageLayerPage> keys) const
+    ECS::EntityId planet, std::span<const PageStreaming::HeightPageLayerPage> keys) const
 {
     const PlanetPageOverlay* overlay = m_PlanetPageOverlays.Find(planet);
     return overlay && overlay->Layer ? overlay->Layer->CopyPages(keys) : std::vector<PageStreaming::HeightPageLayerPage>();
 }
 
-void TerrainService::RestorePlanetSculptPages(uint32 planet, std::span<const PageStreaming::HeightPageLayerPage> pages)
+void TerrainService::RestorePlanetSculptPages(ECS::EntityId planet, std::span<const PageStreaming::HeightPageLayerPage> pages)
 {
     PlanetPageOverlay* overlay = m_PlanetPageOverlays.Find(planet);
     if (!overlay || !overlay->Layer || pages.empty())
@@ -2066,7 +2066,7 @@ void TerrainService::RestorePlanetSculptPages(uint32 planet, std::span<const Pag
     RecordPlanetSculptChange(planet, *overlay, true, m_PlanetLayerRects);
 }
 
-bool TerrainService::PlanetHeightLayerNeedsSave(uint32 planet) const
+bool TerrainService::PlanetHeightLayerNeedsSave(ECS::EntityId planet) const
 {
     const PlanetPageOverlay* overlay = m_PlanetPageOverlays.Find(planet);
     return overlay && overlay->SculptVersion != overlay->SavedSculptVersion;
@@ -2080,7 +2080,7 @@ bool TerrainService::AnyPlanetHeightLayerNeedsSave() const
     return false;
 }
 
-void TerrainService::MarkPlanetHeightLayerSaved(uint32 planet, const GUID& asset, uint64 sculptVersion)
+void TerrainService::MarkPlanetHeightLayerSaved(ECS::EntityId planet, const GUID& asset, uint64 sculptVersion)
 {
     PlanetPageOverlay& overlay = m_PlanetPageOverlays.GetOrInsert(planet);
     overlay.LayerAsset = asset;
@@ -2089,7 +2089,7 @@ void TerrainService::MarkPlanetHeightLayerSaved(uint32 planet, const GUID& asset
     overlay.SavedSculptVersion = sculptVersion;
 }
 
-void TerrainService::EnsurePlanetHeightLayerLoaded(uint32 planet, uint32 faceSamples, const GUID& asset)
+void TerrainService::EnsurePlanetHeightLayerLoaded(ECS::EntityId planet, uint32 faceSamples, const GUID& asset)
 {
     if (asset.IsNull())
         return;
@@ -2132,7 +2132,7 @@ void TerrainService::EnsurePlanetHeightLayerLoaded(uint32 planet, uint32 faceSam
     overlay.SavedSculptVersion = overlay.Version;
 }
 
-void TerrainService::ClearPlanetPageLayer(uint32 planet)
+void TerrainService::ClearPlanetPageLayer(ECS::EntityId planet)
 {
     PlanetPageOverlay* overlay = m_PlanetPageOverlays.Find(planet);
     if (!overlay || !overlay->Layer)
@@ -2142,7 +2142,7 @@ void TerrainService::ClearPlanetPageLayer(uint32 planet)
 }
 
 void TerrainService::WritePlanetModifierLayer(
-    uint32 planet, uint32 faceSamples, bool fresh,
+    ECS::EntityId planet, uint32 faceSamples, bool fresh,
     FunctionRef<void(PageStreaming::HeightPageLayer&, std::vector<PageStreaming::PageFaceRect>&)> write)
 {
     if (faceSamples == 0u)
@@ -2159,7 +2159,7 @@ void TerrainService::WritePlanetModifierLayer(
         RecordPlanetLayerChange(planet, overlay, derived, m_PlanetLayerRects);
 }
 
-const TerrainService::PlanetPageOverlay* TerrainService::FindPlanetPageOverlay(uint32 planet) const
+const TerrainService::PlanetPageOverlay* TerrainService::FindPlanetPageOverlay(ECS::EntityId planet) const
 {
     return m_PlanetPageOverlays.Find(planet);
 }

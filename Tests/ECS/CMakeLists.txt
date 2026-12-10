@@ -84,6 +84,7 @@ set(ECS_CORE_TEST_SOURCES
     ComponentLayoutReloadMigratorTests.cpp
     WorldClearStateTest.cpp
     WorldSnapshotIdentityTest.cpp
+    EntityHandleWidthTest.cpp
     SystemPlanTrailingWaveTest.cpp
     SimulationClockTests.cpp
     SystemPerformanceMaximaTest.cpp

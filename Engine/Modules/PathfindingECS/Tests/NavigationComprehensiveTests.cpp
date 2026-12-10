@@ -65,7 +65,7 @@ protected:
         agent.StoppingDistance = 0.3f;
         agent.Radius = radius;
         agent.ReplanInterval = 0.0f; // disable replan by default in tests
-        agent.AgentId = entity.GetHandle().id;
+        agent.AgentId = entity.GetHandle().Index + 1u;
         entity.Set(agent);
 
         Components::NavigationAgentState state{};

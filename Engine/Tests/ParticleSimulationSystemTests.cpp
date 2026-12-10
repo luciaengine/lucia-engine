@@ -68,7 +68,7 @@ std::string SpawnInChild(uint32 count)
 
 const Particles::ParticleEmitterState& Emitter(const ParticleSimulationSystem& system, ECS::EntityHandle entity)
 {
-    return system.State()->Emitters.at(entity.id);
+    return system.State()->Emitters.at(entity.Bits());
 }
 
 class ParticleSimulationSystemTest : public testing::Test
@@ -395,7 +395,7 @@ TEST_F(ParticleSimulationSystemTest, SpawnRulesSpawnInTheEntityTheirSlotNames)
         ++world.GetComponentForWrite<ParticlePlayback>(child)->Restart;
         system.Update(world, kFrame);
         system.Update(world, kFrame);
-        const auto found = system.State()->Emitters.find(child.id);
+        const auto found = system.State()->Emitters.find(child.Bits());
         return found == system.State()->Emitters.end() ? 0u : found->second.Simulation.Count();
     };
     EXPECT_EQ(spawnedInChild(), 2u);
@@ -405,7 +405,7 @@ TEST_F(ParticleSimulationSystemTest, SpawnRulesSpawnInTheEntityTheirSlotNames)
     EXPECT_EQ(spawnedInChild(), 2u);
     world.AddComponentImmediate(child, ECS::Disabled{});
     EXPECT_EQ(spawnedInChild(), 0u);
-    EXPECT_TRUE(system.State()->Emitters.find(child.id) == system.State()->Emitters.end());
+    EXPECT_TRUE(system.State()->Emitters.find(child.Bits()) == system.State()->Emitters.end());
 }
 
 TEST_F(ParticleSimulationSystemTest, AGameEventSentThroughPlaybackRunsTheStacksGameEventRules)

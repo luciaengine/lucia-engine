@@ -85,7 +85,7 @@ void LogOnce(ECS::EntityHandle agent, NavigationAgentState& state, StatusReason 
     if (state.LoggedReason == reason)
         return;
     state.LoggedReason = reason;
-    Logger::Log::Warning("[PathfindingECS] Navigation agent on entity {}: {}", agent.id, text);
+    Logger::Log::Warning("[PathfindingECS] Navigation agent on entity {}: {}", agent.Bits(), text);
 }
 
 std::string ReasonText(StatusReason reason, const NavigationAgentState& state)

@@ -42,7 +42,7 @@ private:
     struct PendingHeightFieldBuild;
 
     float32 m_RebuildQuiescenceSeconds = kDefaultRebuildQuiescenceSeconds;
-    std::unordered_map<uint32, std::shared_ptr<PendingHeightFieldBuild>> m_PendingHeightFields; // by EntityHandle::id
+    std::unordered_map<ECS::EntityId, std::shared_ptr<PendingHeightFieldBuild>> m_PendingHeightFields; // by EntityHandle::Bits()
     ECS::SwapGenerationGuard m_SwapGuard;
 
     // The frame containers, the queries and the bodies it found no collider for, for the world

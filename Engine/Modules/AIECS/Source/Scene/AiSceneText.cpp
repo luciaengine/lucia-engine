@@ -4,6 +4,7 @@
 #include "AIECS/Components/AiAgent.h"
 #include "AssetCore/GUID.h"
 #include "ECS/ECS.h"
+#include "Logger/Logger.h"
 #include "Scene/SceneIO.h"
 #include "Scene/SceneValue.h"
 #include "Types/StringUtils.h"
@@ -29,11 +30,12 @@ uint16 FindProgramByStableId(const AiRegistry& registry, const GUID& stableId)
     return found;
 }
 
-std::string FormatAiValue(const Scene::SceneWriteContext& ctx, uint32 value, bool isEntity)
+std::string FormatAiValue(const Scene::SceneWriteContext& context, uint32 value, bool isEntity)
 {
     if (!isEntity)
         return std::to_string(value);
-    std::string reference = Scene::FormatEntityReferenceForSave(ctx, ECS::EntityHandle(value));
+    const ECS::EntityHandle entity = value == kNoEntityCell ? ECS::EntityHandle{} : ECS::EntityHandle::FromBits(value);
+    std::string reference = Scene::FormatEntityReferenceForSave(context, entity);
     return reference.empty() ? Scene::FormatQuoted({}) : reference;
 }
 
@@ -64,7 +66,19 @@ bool ReadAiValue(const Scene::SceneReadContext& ctx, const Scene::SceneValue& it
     ECS::EntityHandle entity;
     if (!Scene::TryResolveEntityReference(ctx, Scene::FormatQuoted(item.StringValue), entity))
         return false;
-    out = entity.id;
+    if (!entity.IsValid())
+    {
+        out = kNoEntityCell;
+        return true;
+    }
+    if (entity.Bits() >= kNoEntityCell)
+    {
+        Logger::Log::Error("[AI] The entity reference '{}' does not fit in a 32-bit AI cell. This engine is built with "
+                           "GE_ENTITY_HANDLE_64; AI cells and memory records hold entities only in a 32-bit build.",
+                           item.StringValue);
+        return false;
+    }
+    out = static_cast<uint32>(entity.Bits());
     return true;
 }
 

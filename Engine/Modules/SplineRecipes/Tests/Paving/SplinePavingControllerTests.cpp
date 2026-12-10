@@ -654,7 +654,7 @@ TEST_F(SplinePavingControllerTests, ACrownedRoadMeetsTheJunctionLidFlushAcrossIt
         const std::vector<Vector3> ring = StripTopNearestNode(road, axis);
         ASSERT_GE(ring.size(), 3u) << "the crown's edges and its apex";
         for (const Vector3& point : ring)
-            EXPECT_NEAR(point.y, lidY, 2.0e-3f) << "road " << road.id << " at (" << point.x << ", " << point.z << ")";
+            EXPECT_NEAR(point.y, lidY, 2.0e-3f) << "road " << road.Bits() << " at (" << point.x << ", " << point.z << ")";
     }
 }
 
@@ -699,7 +699,7 @@ TEST_F(SplinePavingControllerTests, TheJunctionLidContinuesEachRoadsGridFromItsS
         {
             const float32 arcLength = (strip.Position[axis] - startAt) * rises;
             EXPECT_NEAR(strip.TexCoords[0], arcLength * crown.TilesPerMetreU, kSameUVTiles)
-                << "road " << road.id << ": the strip's U is its arc length up to the cap";
+                << "road " << road.Bits() << ": the strip's U is its arc length up to the cap";
             float32 closest = std::numeric_limits<float32>::max();
             for (const Vertex& vertex : lid)
             {
@@ -721,7 +721,7 @@ TEST_F(SplinePavingControllerTests, TheJunctionLidContinuesEachRoadsGridFromItsS
                     << "the band reaches the strip at (" << strip.Position[0] << ", " << strip.Position[2]
                     << "): its other grid steps at the cap";
             }
-            EXPECT_LE(closest, kSameUVTiles) << "road " << road.id << " cap vertex at (" << strip.Position[0] << ", "
+            EXPECT_LE(closest, kSameUVTiles) << "road " << road.Bits() << " cap vertex at (" << strip.Position[0] << ", "
                                              << strip.Position[2] << ")";
         }
     }
@@ -887,9 +887,9 @@ TEST_F(SplinePavingControllerTests, TheLongerOfTwoEqualRoadsGivesTheLidItsGridIn
                 continue;
             ++nearCenterline;
             EXPECT_NEAR(vertex.TexCoords[0], (vertex.Position[0] + 30.0f) * crown.TilesPerMetreU, kSameUVTiles)
-                << "road " << longer.id << ": lid vertex at x " << vertex.Position[0];
+                << "road " << longer.Bits() << ": lid vertex at x " << vertex.Position[0];
         }
-        EXPECT_GT(nearCenterline, 0u) << "road " << longer.id;
+        EXPECT_GT(nearCenterline, 0u) << "road " << longer.Bits();
     }
 }
 
@@ -1328,10 +1328,10 @@ TEST_F(SplinePavingControllerTests, ARoadAboveASquareThatLeavesTheGroundIsCutOut
 
     ASSERT_EQ(paved.Sources.size(), 1u);
     const PavingSource& source = paved.Sources[0];
-    EXPECT_EQ(source.UnpavedRoads, std::vector<uint32>{road.id});
+    EXPECT_EQ(source.UnpavedRoads, std::vector<ECS::EntityId>{road.Bits()});
     ASSERT_FALSE(source.Arms.empty());
     for (const SplineGeometry::PavedArm& arm : source.Arms)
-        EXPECT_EQ(arm.Road, road.id);
+        EXPECT_EQ(arm.Road, road.Bits());
     const PavingPlan plan = PlanPavings(paved.Sources);
     ASSERT_EQ(plan.SourceArms.size(), 1u);
     EXPECT_EQ(plan.SourceArms[0], std::vector<uint32>(source.Arms.size(), kNoPavedArm));
@@ -1352,7 +1352,7 @@ TEST_F(SplinePavingControllerTests, AClosedRoadCutOutIsCutAlongItsStripAndItsJun
 
     const PavingWorld paved = GatherPavings(m_World, PavingGatherDepth::Full);
     ASSERT_EQ(paved.Sources.size(), 1u);
-    EXPECT_EQ(paved.Sources[0].UnpavedRoads, std::vector<uint32>{ring.id});
+    EXPECT_EQ(paved.Sources[0].UnpavedRoads, std::vector<ECS::EntityId>{ring.Bits()});
     EXPECT_FALSE(paved.Sources[0].Arms.empty());
     const PavingStatus* status = m_Controllers.PavingStatusOf(square);
     ASSERT_NE(status, nullptr);

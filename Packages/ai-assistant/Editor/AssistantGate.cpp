@@ -224,7 +224,7 @@ std::string ArgumentInName(std::string_view key, const nlohmann::json& value)
     const ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
     if (key == "entityId" && value.is_number_unsigned() && world)
     {
-        const ECS::EntityHandle entity(value.get<uint32_t>());
+        const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(value.get<ECS::EntityId>());
         if (world->IsValid(entity))
             return Editor::EntityDisplayName(*world, entity);
     }

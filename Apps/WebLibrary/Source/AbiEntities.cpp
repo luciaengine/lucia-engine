@@ -45,7 +45,7 @@ ECS::World* WorldForCall(std::string_view call)
 
 bool ResolveEntity(const ECS::World& world, uint32_t id, std::string_view call, ECS::EntityHandle& outEntity)
 {
-    const ECS::EntityHandle entity(id);
+    const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(id);
     if (!entity.IsValid() || !world.IsValid(entity))
     {
         SetLastError("{}: entity {} does not exist (it was never created, or it was destroyed).", call, id);
@@ -73,7 +73,7 @@ bool SetEntityParent(ECS::World& world, ECS::EntityHandle child, ECS::EntityHand
         if (descendant == parent)
         {
             SetLastError("{}: entity {} is a descendant of entity {}; parenting it there would make a cycle.", call,
-                         parent.id, child.id);
+                         parent.Bits(), child.Bits());
             return false;
         }
     }
@@ -133,7 +133,7 @@ EMSCRIPTEN_KEEPALIVE uint32_t ge_entity_create()
         return ECS::kInvalidEntity;
     }
     world->AddComponentImmediate(entity, Components::Transform{});
-    return entity.id;
+    return entity.Bits();
 }
 
 /// Writes the LocalBounds box (center, then half extents; six float32) to `out`. 1 when
@@ -200,7 +200,7 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_entity_children(uint32_t entityId, uint32_t* out
     }
     const std::vector<ECS::EntityHandle> children = Components::ChildrenOf(*world, entity);
     for (std::size_t i = 0; i < children.size() && i < capacity; ++i)
-        out[i] = children[i].id;
+        out[i] = children[i].Bits();
     return static_cast<int32_t>(children.size());
 }
 

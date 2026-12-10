@@ -44,7 +44,7 @@ GE_Result ResolveLayer(GE_ECS_Entity entity, ResolvedLayer& out)
     if (!world)
         return GE_Result_Fail;
 
-    const ECS::EntityHandle handle(static_cast<uint32>(entity));
+    const ECS::EntityHandle handle = ECS::EntityHandle::FromBits(entity);
     if (!world->IsValid(handle))
         return GE_Result_InvalidArg;
 

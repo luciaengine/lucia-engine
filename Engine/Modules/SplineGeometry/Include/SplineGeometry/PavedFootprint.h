@@ -36,7 +36,7 @@ struct PavedArm
 {
     // The road the arm belongs to. Two arms of one road over the same arc length are one band and
     // never overlap each other.
-    uint32 Road = 0;
+    uint64 Road = 0;
     // Where the node is. A first station farther than kPavedTouchMeters from it (a road attached
     // short of the body) is reached by a straight run at the first station's widths.
     Mathematics::Vector2 Node{};

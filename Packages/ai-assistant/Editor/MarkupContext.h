@@ -42,7 +42,7 @@ struct MarkupPick
 /// What the token of one mark-up depends on: its title, its tag and how many mark-ups share each.
 struct MarkupNameFacts
 {
-    uint32_t EntityId = 0;
+    ECS::EntityId EntityId = 0;
     std::string_view Title;
     /// The first of its tags (MarkupContext::TagOf); empty when it has none.
     std::string_view Tag;

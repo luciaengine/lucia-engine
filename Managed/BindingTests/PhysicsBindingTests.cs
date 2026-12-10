@@ -23,7 +23,7 @@ namespace GameEngine.ManagedBindingTests
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
         private static extern int GE_TestScene_AddBox(float x, float y, float z, float halfX, float halfY, float halfZ,
-                                                      BoxKind kind, out uint entity);
+                                                      BoxKind kind, out EntityId entity);
 
         [DllImport(kScene, CallingConvention = CallingConvention.Cdecl)]
         private static extern int GE_TestScene_Step(int steps);
@@ -74,7 +74,7 @@ namespace GameEngine.ManagedBindingTests
         private static Entity AddBox(Vector3 position, Vector3 halfExtents, BoxKind kind)
         {
             Assert.That(GE_TestScene_AddBox(position.X, position.Y, position.Z, halfExtents.X, halfExtents.Y, halfExtents.Z,
-                                            kind, out uint id), Is.EqualTo(0));
+                                            kind, out EntityId id), Is.EqualTo(0));
             return new Entity(id);
         }
 
@@ -393,7 +393,7 @@ namespace GameEngine.ManagedBindingTests
     public static class CollectibleSubscriber
     {
         /// <summary>Subscribes a handler of this assembly to the entity's ContactBegin.</summary>
-        public static void Subscribe(uint entity) => new Entity(entity).Physics.ContactBegin += OnContact;
+        public static void Subscribe(EntityId entity) => new Entity(entity).Physics.ContactBegin += OnContact;
 
         private static void OnContact(in ContactEvent e)
         {

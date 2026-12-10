@@ -154,7 +154,7 @@ void RequestPlanetSurfacePages(TerrainPages& pages, const PlanetPagedRequest& he
 }
 } // namespace
 
-void RequestPlanetHeightPages(TerrainService& service, const Rendering::IDevice& device, uint32 planet,
+void RequestPlanetHeightPages(TerrainService& service, const Rendering::IDevice& device, ECS::EntityId planet,
                               const Mathematics::Vector3& center, uint32 renderTerrain, std::string_view name,
                               const Components::Terrain& terrain,
                               const Components::TerrainPlanetRelief& relief,

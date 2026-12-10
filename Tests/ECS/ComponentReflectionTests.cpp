@@ -250,7 +250,7 @@ TEST(ComponentReflectionTests, ProbeFieldTableShapeAndTypes)
         {"Triple", FieldTypeId::Float, 12},
         {"Label", FieldTypeId::String, 16},
         {"Tint", FieldTypeId::Color, 16},
-        {"Owner", FieldTypeId::EntityHandle, 4},
+        {"Owner", FieldTypeId::EntityHandle, sizeof(EntityHandle)},
         {"Position", FieldTypeId::Vec3, 12},
         {"Matrix", FieldTypeId::Float, 64},
     };
@@ -394,7 +394,7 @@ TEST(ComponentReflectionTests, RealComponentsReflectCorrectly)
         ASSERT_EQ(f.size(), 1u);
         EXPECT_EQ(f[0].Name, "Entity");
         EXPECT_EQ(f[0].Type, FieldTypeId::EntityHandle);
-        EXPECT_EQ(f[0].Size, 4u);
+        EXPECT_EQ(f[0].Size, sizeof(GameEngine::ECS::EntityHandle));
     }
 }
 
@@ -510,7 +510,7 @@ TEST(ComponentReflectionTests, ZeroedEntityHandleLooksValidButNamesNoEntity)
     World world;
 
     const EntityHandle sentinel{};
-    const EntityHandle zeroed{0u};
+    const EntityHandle zeroed = EntityHandle::FromBits(0u);
 
     EXPECT_FALSE(sentinel.IsValid()) << "the default-constructed handle IS the sentinel";
     EXPECT_TRUE(zeroed.IsValid())
@@ -523,9 +523,9 @@ TEST(ComponentReflectionTests, ZeroedEntityHandleLooksValidButNamesNoEntity)
     const EntityHandle firstHandle = first.GetHandle();
 
     EXPECT_TRUE(world.IsValid(firstHandle));
-    EXPECT_EQ(firstHandle.index, 0u) << "index 0 is a real, reachable slot";
-    EXPECT_GE(firstHandle.version, 1u) << "versions are minted from 1, which is what saves us";
-    EXPECT_NE(firstHandle.id, zeroed.id);
+    EXPECT_EQ(firstHandle.Index, 0u) << "index 0 is a real, reachable slot";
+    EXPECT_GE(firstHandle.Version, 1u) << "versions are minted from 1, which is what saves us";
+    EXPECT_NE(firstHandle.Bits(), zeroed.Bits());
 }
 
 // End-to-end: the reflection path is actually wired into the component handler's

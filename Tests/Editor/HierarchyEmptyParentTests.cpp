@@ -157,18 +157,18 @@ TEST_F(HierarchyEmptyParentTest, SiblingsGoUnderOneParentAtTheirCentreKeepingWor
     ASSERT_NE(created.Command, nullptr);
     const EntityHandle group = created.NewParent;
 
-    EXPECT_EQ(ParentOf(group).id, root.id);
+    EXPECT_EQ(ParentOf(group).Bits(), root.Bits());
     const std::vector<EntityHandle> rootChildren = ChildrenInHierarchyOrder(m_World, root);
     ASSERT_EQ(rootChildren.size(), 3u);
-    EXPECT_EQ(rootChildren[0].id, before.id);
-    EXPECT_EQ(rootChildren[1].id, group.id);
-    EXPECT_EQ(rootChildren[2].id, unselected.id);
+    EXPECT_EQ(rootChildren[0].Bits(), before.Bits());
+    EXPECT_EQ(rootChildren[1].Bits(), group.Bits());
+    EXPECT_EQ(rootChildren[2].Bits(), unselected.Bits());
 
     const std::vector<EntityHandle> grouped = ChildrenInHierarchyOrder(m_World, group);
     ASSERT_EQ(grouped.size(), 3u);
-    EXPECT_EQ(grouped[0].id, a.id);
-    EXPECT_EQ(grouped[1].id, b.id);
-    EXPECT_EQ(grouped[2].id, c.id);
+    EXPECT_EQ(grouped[0].Bits(), a.Bits());
+    EXPECT_EQ(grouped[1].Bits(), b.Bits());
+    EXPECT_EQ(grouped[2].Bits(), c.Bits());
 
     ExpectNear(WorldOf(a), worldA, "a world");
     ExpectNear(WorldOf(b), worldB, "b world");
@@ -198,17 +198,17 @@ TEST_F(HierarchyEmptyParentTest, MixedParentsGoUnderTheirLowestCommonAncestor)
     const EntityHandle group = Group({b, a}).NewParent;
     ASSERT_TRUE(group.IsValid());
 
-    EXPECT_EQ(ParentOf(group).id, top.id);
+    EXPECT_EQ(ParentOf(group).Bits(), top.Bits());
     const std::vector<EntityHandle> topChildren = ChildrenInHierarchyOrder(m_World, top);
     ASSERT_EQ(topChildren.size(), 3u);
-    EXPECT_EQ(topChildren[0].id, group.id);
-    EXPECT_EQ(topChildren[1].id, left.id);
-    EXPECT_EQ(topChildren[2].id, right.id);
+    EXPECT_EQ(topChildren[0].Bits(), group.Bits());
+    EXPECT_EQ(topChildren[1].Bits(), left.Bits());
+    EXPECT_EQ(topChildren[2].Bits(), right.Bits());
 
     const std::vector<EntityHandle> grouped = ChildrenInHierarchyOrder(m_World, group);
     ASSERT_EQ(grouped.size(), 2u);
-    EXPECT_EQ(grouped[0].id, a.id);
-    EXPECT_EQ(grouped[1].id, b.id);
+    EXPECT_EQ(grouped[0].Bits(), a.Bits());
+    EXPECT_EQ(grouped[1].Bits(), b.Bits());
     ExpectNear(WorldOf(a), worldA, "a world");
     ExpectNear(WorldOf(b), worldB, "b world");
 
@@ -232,11 +232,11 @@ TEST_F(HierarchyEmptyParentTest, AnEntityBelowAnotherGivenOneStaysWithIt)
     const EntityHandle group = Group({child, a, b}).NewParent;
     ASSERT_TRUE(group.IsValid());
 
-    EXPECT_EQ(ParentOf(child).id, a.id);
+    EXPECT_EQ(ParentOf(child).Bits(), a.Bits());
     const std::vector<EntityHandle> grouped = ChildrenInHierarchyOrder(m_World, group);
     ASSERT_EQ(grouped.size(), 2u);
-    EXPECT_EQ(grouped[0].id, a.id);
-    EXPECT_EQ(grouped[1].id, b.id);
+    EXPECT_EQ(grouped[0].Bits(), a.Bits());
+    EXPECT_EQ(grouped[1].Bits(), b.Bits());
     ExpectNear(WorldOf(child), worldChild, "child world");
 }
 
@@ -269,7 +269,7 @@ TEST_F(HierarchyEmptyParentTest, UndoRestoresTheHierarchyExactlyAndRedoReapplies
         {
             const HierarchyRecord now = Record(everyone[i]);
             EXPECT_EQ(now.HasParent, expected[i].HasParent) << when << " entity " << i;
-            EXPECT_EQ(now.ParentEntity.id, expected[i].ParentEntity.id) << when << " entity " << i;
+            EXPECT_EQ(now.ParentEntity.Bits(), expected[i].ParentEntity.Bits()) << when << " entity " << i;
             EXPECT_EQ(now.HasOrder, expected[i].HasOrder) << when << " entity " << i;
             EXPECT_EQ(now.Order, expected[i].Order) << when << " entity " << i;
             EXPECT_EQ(std::memcmp(now.Local.data(), expected[i].Local.data(), sizeof(now.Local)), 0) << when << " entity " << i;
@@ -302,7 +302,7 @@ TEST_F(HierarchyEmptyParentTest, NothingIsCreatedUnderAGeneratedEntity)
     EXPECT_FALSE(created.NewParent.IsValid());
     EXPECT_EQ(created.Command, nullptr);
     EXPECT_EQ(m_World.GetEntityCount(), aliveBefore);
-    EXPECT_EQ(ParentOf(a).id, generated.id);
+    EXPECT_EQ(ParentOf(a).Bits(), generated.Bits());
 }
 
 } // namespace

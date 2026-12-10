@@ -50,7 +50,7 @@ TEST(AnimatorInputAbi, NonFiniteComponentWritesAreClampedAndLoggedPerWrite)
             animator.seekTimeSeconds = invalid;
             animator.sectionStartSeconds = invalid;
             animator.sectionEndSeconds = invalid;
-            ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(&world), entity.id,
+            ASSERT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(&world), entity.Bits(),
                 ECS::GetComponentTypeId<Components::Animator>(),
                 reinterpret_cast<const uint8_t*>(&animator), sizeof(animator)), GE_Result_Ok);
             const auto* stored = world.GetComponent<Components::Animator>(entity);
@@ -61,11 +61,11 @@ TEST(AnimatorInputAbi, NonFiniteComponentWritesAreClampedAndLoggedPerWrite)
             EXPECT_FLOAT_EQ(stored->sectionEndSeconds, 0.0f);
             Logger::Log::Flush();
             EXPECT_EQ(TestLog::CountLinesContaining(lines, "Animator playback values must be finite"), ++writes);
-            EXPECT_EQ(TestLog::CountLinesContaining(lines, "entity=" + std::to_string(entity.id) + ":"), ++entityWrites);
+            EXPECT_EQ(TestLog::CountLinesContaining(lines, "entity=" + std::to_string(entity.Bits()) + ":"), ++entityWrites);
         }
     }
     const Components::Animator valid{};
-    EXPECT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(&world), first.id,
+    EXPECT_EQ(GE_ECSABI_SetComponentBytes(HandleOf(&world), first.Bits(),
         ECS::GetComponentTypeId<Components::Animator>(),
         reinterpret_cast<const uint8_t*>(&valid), sizeof(valid)), GE_Result_Ok);
     Logger::Log::Flush();
@@ -105,15 +105,15 @@ TEST(AnimatorInputAbi, NonFiniteSeekIsIgnoredAndLoggedPerRequest)
                                         std::numeric_limits<float>::quiet_NaN(),
                                         -std::numeric_limits<float>::infinity()})
             {
-                EXPECT_EQ(GE_Animator_SeekOnEntity(HandleOf(&world), entity.id, invalid), GE_Result_InvalidArg);
+                EXPECT_EQ(GE_Animator_SeekOnEntity(HandleOf(&world), entity.Bits(), invalid), GE_Result_InvalidArg);
                 const auto* stored = world.GetComponent<Components::Animator>(entity);
                 EXPECT_FLOAT_EQ(stored->seekTimeSeconds, 0.375f);
                 EXPECT_EQ(stored->pendingCommand, Components::AnimatorPlaybackCommand::None);
                 Logger::Log::Flush();
                 EXPECT_EQ(TestLog::CountLinesContaining(lines, "AnimatorApi.Seek ignored non-finite"), ++requests);
-                EXPECT_EQ(TestLog::CountLinesContaining(lines, "entity=" + std::to_string(entity.id) + ":"), ++entityRequests);
+                EXPECT_EQ(TestLog::CountLinesContaining(lines, "entity=" + std::to_string(entity.Bits()) + ":"), ++entityRequests);
             }
-            EXPECT_EQ(GE_Animator_SeekOnEntity(HandleOf(&world), entity.id, 0.5f), GE_Result_Ok);
+            EXPECT_EQ(GE_Animator_SeekOnEntity(HandleOf(&world), entity.Bits(), 0.5f), GE_Result_Ok);
             EXPECT_FLOAT_EQ(world.GetComponent<Components::Animator>(entity)->seekTimeSeconds, 0.5f);
         }
         Logger::Log::Flush();

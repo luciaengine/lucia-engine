@@ -73,6 +73,11 @@ bool Contains(std::span<const uint32> values, uint32 value)
     return std::find(values.begin(), values.end(), value) != values.end();
 }
 
+bool ContainsRoad(std::span<const ECS::EntityId> roads, ECS::EntityId road)
+{
+    return std::find(roads.begin(), roads.end(), road) != roads.end();
+}
+
 // Whether `point` lies inside any of `bounds`.
 bool InsideAny(const Vector2& point, std::span<const SG::AreaRing> bounds)
 {
@@ -105,7 +110,7 @@ std::vector<SG::AreaRing> CutBounds(const PavingSource& source)
     std::vector<SG::PavedArm> paved;
     for (const SG::PavedArm& arm : source.Arms)
     {
-        if (Contains(source.UnpavedRoads, arm.Road))
+        if (ContainsRoad(source.UnpavedRoads, arm.Road))
             continue;
         SG::PavedArm& wider = paved.emplace_back(arm);
         for (SG::PavedArmStation& station : wider.Stations)
@@ -161,7 +166,7 @@ SG::PavedArm CutArm(const SG::PavedArm& arm, std::span<const SG::AreaRing> bound
 SG::PavedArm BuildPavedArm(const PavingRoadCurve& road, float32 nodeArcLength, int8 direction, const Vector2& node)
 {
     SG::PavedArm arm;
-    arm.Road = road.Road.id;
+    arm.Road = road.Road.Bits();
     arm.Node = node;
     if (road.Points.size() < 2u || road.Length <= 0.0f)
         return arm;
@@ -247,7 +252,7 @@ PavingPlan PlanPavings(std::span<const PavingSource> sources)
         std::vector<SG::AreaRing> cutBounds;
         for (const SG::PavedArm& arm : source.Arms)
         {
-            if (Contains(source.UnpavedRoads, arm.Road))
+            if (ContainsRoad(source.UnpavedRoads, arm.Road))
             {
                 if (cutBounds.empty())
                     cutBounds = CutBounds(source);

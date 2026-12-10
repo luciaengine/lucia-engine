@@ -167,7 +167,7 @@ public:
     }
 
     // The owner id under which the buoyancy system keeps the query of the body: the handle's id plus 1.
-    OceanCollisionOwnerId QueryOwner() const { return static_cast<OceanCollisionOwnerId>(m_Body.id) + 1u; }
+    OceanCollisionOwnerId QueryOwner() const { return static_cast<OceanCollisionOwnerId>(m_Body.Bits()) + 1u; }
 
     void RemoveBuoyancy() { m_World.RemoveComponentImmediate<Components::OceanBuoyancy>(m_Body); }
 

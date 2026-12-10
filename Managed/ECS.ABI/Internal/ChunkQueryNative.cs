@@ -33,11 +33,11 @@ namespace GameEngine.ECS.Internal
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int CachedQueryGetChunkEntityIds_Delegate(
             ulong query, uint archetypeIndex, uint chunkIndex,
-            out uint* outEntityIds, out uint outCount);
+            out EntityId* outEntityIds, out uint outCount);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int HasComponent_Delegate(
-            ulong world, uint entity, ulong componentTypeId, out int outHas);
+            ulong world, EntityId entity, ulong componentTypeId, out int outHas);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int SetDeferStructuralChanges_Delegate(ulong world, int defer);
@@ -50,21 +50,21 @@ namespace GameEngine.ECS.Internal
             ulong query, uint archetypeIndex, ulong componentTypeId, out int outHas);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int CreateEntityRaw_Delegate(ulong world, out uint entity);
+        private delegate int CreateEntityRaw_Delegate(ulong world, out EntityId entity);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int DeferCommand_Delegate(
-            ulong world, uint commandType, uint entity, ulong componentTypeId,
+            ulong world, uint commandType, EntityId entity, ulong componentTypeId,
             void* data, uint dataLen);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int SetEntityEnabled_Delegate(ulong world, uint entity, int enabled);
+        private delegate int SetEntityEnabled_Delegate(ulong world, EntityId entity, int enabled);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int SpawnPrefab_Delegate(ulong world, byte* prefabGuid, float* at, uint parent, out uint root);
+        private delegate int SpawnPrefab_Delegate(ulong world, byte* prefabGuid, float* at, EntityId parent, out EntityId root);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int DespawnPrefab_Delegate(ulong world, uint root);
+        private delegate int DespawnPrefab_Delegate(ulong world, EntityId root);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int CachedQueryGetComponentSlice_Delegate(
@@ -74,7 +74,7 @@ namespace GameEngine.ECS.Internal
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int CachedQueryGetEntityIdSlice_Delegate(
             ulong query, uint archetypeIndex, uint entityOffset,
-            uint maxCount, out uint* outEntityIds, out uint outCount);
+            uint maxCount, out EntityId* outEntityIds, out uint outCount);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int CachedQueryGetChunkDataV2_Delegate(
@@ -300,7 +300,7 @@ namespace GameEngine.ECS.Internal
         /// Returns entity IDs for all entities in a chunk.
         /// The span is valid until the next structural change or query reset.
         /// </summary>
-        public static ReadOnlySpan<uint> GetChunkEntityIds(ulong queryHandle,
+        public static ReadOnlySpan<EntityId> GetChunkEntityIds(ulong queryHandle,
             int archetypeIndex, int chunkIndex)
         {
             EnsureLoaded();
@@ -309,20 +309,20 @@ namespace GameEngine.ECS.Internal
 
             int rc = s_cachedQueryGetChunkEntityIds(queryHandle,
                 (uint)archetypeIndex, (uint)chunkIndex,
-                out uint* entityIds, out uint count);
+                out EntityId* entityIds, out uint count);
             if (rc != 0)
                 throw new InvalidOperationException($"CachedQueryGetChunkEntityIds failed rc={rc}");
 
             if (entityIds == null || count == 0)
-                return ReadOnlySpan<uint>.Empty;
+                return ReadOnlySpan<EntityId>.Empty;
 
-            return new ReadOnlySpan<uint>(entityIds, (int)count);
+            return new ReadOnlySpan<EntityId>(entityIds, (int)count);
         }
 
         /// <summary>
         /// Checks whether the given entity has a component of the specified type.
         /// </summary>
-        public static bool HasComponent(ulong worldHandle, uint entityId, ulong componentTypeId)
+        public static bool HasComponent(ulong worldHandle, EntityId entityId, ulong componentTypeId)
         {
             EnsureLoaded();
             if (s_hasComponent == null)
@@ -384,13 +384,13 @@ namespace GameEngine.ECS.Internal
         /// Creates a new empty entity (no components). Returns a valid entity ID immediately.
         /// Used by EntityCommands for deferred structural operations.
         /// </summary>
-        public static uint CreateEntityRaw(ulong worldHandle)
+        public static EntityId CreateEntityRaw(ulong worldHandle)
         {
             EnsureLoaded();
             if (s_createEntityRaw == null)
                 throw new MissingMethodException("ECS ABI CreateEntityRaw not available");
 
-            int rc = s_createEntityRaw(worldHandle, out uint entity);
+            int rc = s_createEntityRaw(worldHandle, out EntityId entity);
             if (rc != 0)
                 throw new InvalidOperationException($"CreateEntityRaw failed rc={rc}");
             return entity;
@@ -401,7 +401,7 @@ namespace GameEngine.ECS.Internal
         /// Command types: 1=Destroy, 2=AddComponent, 3=RemoveComponent, 4=SetComponent.
         /// </summary>
         public static void DeferCommand(ulong worldHandle, uint commandType,
-            uint entity, ulong componentTypeId, void* data, uint dataLen)
+            EntityId entity, ulong componentTypeId, void* data, uint dataLen)
         {
             EnsureLoaded();
             if (s_deferCommand == null)
@@ -427,7 +427,7 @@ namespace GameEngine.ECS.Internal
         /// is still off, which keeps the derived tag until the hierarchy pass. Queued while
         /// structural changes are deferred (applied at the flush), immediate otherwise.
         /// </summary>
-        public static void SetEntityEnabled(ulong worldHandle, uint entity, bool enabled)
+        public static void SetEntityEnabled(ulong worldHandle, EntityId entity, bool enabled)
         {
             EnsureLoaded();
             if (s_setEntityEnabled == null)
@@ -445,13 +445,13 @@ namespace GameEngine.ECS.Internal
         /// its root at the 16 floats of <paramref name="at"/> under <paramref name="parent"/> (0 for none), and returns
         /// the root. Returns 0 when the prefab is not resident; the engine then logs the fix once per prefab.
         /// </summary>
-        public static uint SpawnPrefab(ulong worldHandle, byte* prefabGuid, float* at, uint parent)
+        public static EntityId SpawnPrefab(ulong worldHandle, byte* prefabGuid, float* at, EntityId parent)
         {
             EnsureLoaded();
             if (s_spawnPrefab == null)
                 throw new MissingMethodException("ECS ABI SpawnPrefab not available");
 
-            int rc = s_spawnPrefab(worldHandle, prefabGuid, at, parent, out uint root);
+            int rc = s_spawnPrefab(worldHandle, prefabGuid, at, parent, out EntityId root);
             if (rc == kResultNotFound)
                 return 0;
             if (rc != 0)
@@ -463,7 +463,7 @@ namespace GameEngine.ECS.Internal
         /// Destroys <paramref name="root"/> and every entity under it in the hierarchy, each one as DestroyEntity
         /// destroys it. A root that is not alive destroys nothing.
         /// </summary>
-        public static void DespawnPrefab(ulong worldHandle, uint root)
+        public static void DespawnPrefab(ulong worldHandle, EntityId root)
         {
             EnsureLoaded();
             if (s_despawnPrefab == null)
@@ -540,7 +540,7 @@ namespace GameEngine.ECS.Internal
         /// Returns entity IDs for a slice of entities starting at entityOffset.
         /// The returned count is min(maxCount, remaining entities).
         /// </summary>
-        public static ReadOnlySpan<uint> GetEntityIdSlice(ulong queryHandle,
+        public static ReadOnlySpan<EntityId> GetEntityIdSlice(ulong queryHandle,
             int archetypeIndex, int entityOffset, int maxCount)
         {
             EnsureLoaded();
@@ -549,14 +549,14 @@ namespace GameEngine.ECS.Internal
 
             int rc = s_cachedQueryGetEntityIdSlice(queryHandle,
                 (uint)archetypeIndex, (uint)entityOffset, (uint)maxCount,
-                out uint* entityIds, out uint count);
+                out EntityId* entityIds, out uint count);
             if (rc != 0)
                 throw new InvalidOperationException($"CachedQueryGetEntityIdSlice failed rc={rc}");
 
             if (entityIds == null || count == 0)
-                return ReadOnlySpan<uint>.Empty;
+                return ReadOnlySpan<EntityId>.Empty;
 
-            return new ReadOnlySpan<uint>(entityIds, (int)count);
+            return new ReadOnlySpan<EntityId>(entityIds, (int)count);
         }
     }
 }

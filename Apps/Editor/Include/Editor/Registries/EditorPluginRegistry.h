@@ -85,7 +85,7 @@ struct NativePanelHost
 struct EditorHostServices
 {
     EditorChangeNotifications* ChangeNotifications = nullptr;
-    std::function<std::vector<uint32_t>()> SelectedEntityIds;
+    std::function<std::vector<ECS::EntityId>()> SelectedEntityIds;
     std::function<bool()> CanWriteScene;
     std::function<bool(std::string_view)> IsModuleAvailable;
     // Empty while a Lucia modal covers this window or the manager is unmounted.

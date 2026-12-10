@@ -73,7 +73,7 @@ public:
                                      ConformSurfaceReadiness surfaceReadiness,
                                      bool readsSurface,
                                      float32 deltaSeconds,
-                                     uint32 entityId)
+                                     ECS::EntityId entityId)
     {
         if (!(m_LastSeen == current))
         {

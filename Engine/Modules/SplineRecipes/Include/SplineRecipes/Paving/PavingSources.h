@@ -24,7 +24,7 @@ namespace GameEngine::SplineRecipes
 // A spline the paving reads, as the rebuild gate observes it.
 struct PavingSplineObservation
 {
-    uint32 Entity = 0;
+    ECS::EntityId Entity = 0;
     SplineObservedInputs Spline{};
     // The strip it sweeps (SplineExtrude), if any: the top of the strip sets the road's width.
     std::optional<Components::SplineExtrude> Strip;

@@ -1134,9 +1134,9 @@ void RegisterTerrainInspector()
             heightLayer->SetId("terrain-height-layer");
             heightLayer->SetClearable(false);
             heightLayer->SetEnabled(false);
-            Editor::AddPlanetSculptRefusalNotice(settings, e.id,
+            Editor::AddPlanetSculptRefusalNotice(settings, e.Bits(),
                                                  TerrainECS::PlanetFaceSamples(terrain->PlanetRadius, texel), texel);
-            Editor::AddPlanetSurfaceFitNotice(settings, e.id, ctx.FrameRefreshCallbacks);
+            Editor::AddPlanetSurfaceFitNotice(settings, e.Bits(), ctx.FrameRefreshCallbacks);
         }
 
         // ---- Material Layers ----
@@ -1240,7 +1240,7 @@ void RegisterTerrainInspector()
             InspectorUI::AddLine(ctx.Parent, "(TerrainPlanetRelief missing)");
             return;
         }
-        Editor::AddPlanetEditsNotice(ctx.Parent, ctx.Entity.id);
+        Editor::AddPlanetEditsNotice(ctx.Parent, ctx.Entity.Bits());
 
         ECS::World* w = ctx.World;
         ECS::EntityHandle e = ctx.Entity;

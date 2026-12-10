@@ -186,9 +186,9 @@ void RebuildPassiveLineCache(const Spline::SplineData& data,
 // switched between passive and selected drawing). Without this, a map keyed on entity id grows
 // for the session.
 template <typename Cache>
-void EvictStale(FlatMap<uint32_t, Cache>& caches, uint64_t cacheEpoch)
+void EvictStale(FlatMap<ECS::EntityId, Cache>& caches, uint64_t cacheEpoch)
 {
-    caches.EraseIf([cacheEpoch](uint32_t, const Cache& cache)
+    caches.EraseIf([cacheEpoch](ECS::EntityId, const Cache& cache)
                    { return cacheEpoch - cache.LastSeen > kGizmoCacheEvictEpochs; });
 }
 
@@ -215,7 +215,7 @@ const SplineSceneGizmo::DrapeCache& SplineSceneGizmo::RefreshDrapeCache(ECS::Wor
                                                                        const Mathematics::Matrix4x4& worldM,
                                                                        bool wantEdges)
 {
-    DrapeCache& cache = m_DrapeCache.GetOrInsert(e.id);
+    DrapeCache& cache = m_DrapeCache.GetOrInsert(e.Bits());
     if (!pass.SceneTlas.has_value())
     {
         Scene::SceneTlas& tlas = Scene::GetSceneTlas(world);
@@ -401,7 +401,7 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                     }
                     // Zero-length spline: fall through to the analytic line.
                 }
-                PassiveLineCache& cache = m_PassiveLineCache.GetOrInsert(e.id);
+                PassiveLineCache& cache = m_PassiveLineCache.GetOrInsert(e.Bits());
                 const Mathematics::Matrix4x4 worldM = xf.ToMatrix4x4(xf.GetPosition() - Mathematics::WorldPosition{});
                 const bool cacheDirty =
                     cache.DataIndex != comp.SplineDataIndex ||

@@ -51,7 +51,7 @@ struct Draw
     bool Repeat;
     TextureHandle Texture;
     int32 Order;
-    uint32 Entity;
+    ECS::EntityId Entity;
     Mathematics::Rect Bounds;
 };
 
@@ -112,7 +112,7 @@ std::vector<Draw> CollectDraws(ViewDeclare& view, ECS::World& world, const Camer
             draw.Offset = upload.Offset;
             draw.Repeat = component.Tiling != Mathematics::Vector2(1, 1) || component.Offset != Mathematics::Vector2(0, 0);
             draw.Order = component.SortOrder;
-            draw.Entity = entity.id;
+            draw.Entity = entity.Bits();
             draws.push_back(draw);
         });
     std::sort(draws.begin(), draws.end(), [](const Draw& a, const Draw& b)

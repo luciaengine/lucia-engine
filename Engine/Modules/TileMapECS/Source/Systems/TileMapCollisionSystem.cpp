@@ -402,13 +402,13 @@ void TileMapCollisionSystem::Update(ECS::World& world, float32 /*deltaTime*/)
                     (void)dirtyFor(mapGuid, layerRef.LayerId);
                     for (TileMap::ChunkCoord coord : layer->SortedChunkCoords())
                         rebuildChunk(state, pose, *data, *layer, *tileSet, collider,
-                                     static_cast<uint64>(e.id), coord);
+                                     static_cast<uint64>(e.Bits()), coord);
                 }
                 else
                 {
                     for (TileMap::ChunkCoord coord : dirtyFor(mapGuid, layerRef.LayerId))
                         rebuildChunk(state, pose, *data, *layer, *tileSet, collider,
-                                     static_cast<uint64>(e.id), coord);
+                                     static_cast<uint64>(e.Bits()), coord);
 
                     if (wt.Version != state.SeenTransformVersion)
                     {

@@ -810,7 +810,7 @@ TEST(SceneIO, LoadBasicScene_EntitiesAndParenting)
         EXPECT_EQ(n->View(), "Child");
         auto* p = world.GetComponent<Components::Parent>(child);
         ASSERT_NE(p, nullptr);
-        EXPECT_EQ(p->Entity.id, root.id);
+        EXPECT_EQ(p->Entity.Bits(), root.Bits());
     }
 }
 
@@ -1118,7 +1118,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripCoreComponents)
 
     auto* p2 = w2.GetComponent<Components::Parent>(c2);
     ASSERT_NE(p2, nullptr);
-    EXPECT_EQ(p2->Entity.id, r2.id);
+    EXPECT_EQ(p2->Entity.Bits(), r2.Bits());
 }
 
 // The scene text keeps the position's doubles: an entity at 300 km reloads at the same bits, where a
@@ -1169,8 +1169,34 @@ TEST(SceneIO, SaveThenLoad_NavigationAgentSurfaceIsAnEntityReference)
     ASSERT_TRUE(loadedAgent.IsValid());
     const auto* loaded = w2.GetComponent<Components::NavigationAgent>(loadedAgent);
     ASSERT_NE(loaded, nullptr);
-    EXPECT_EQ(loaded->Surface.id, loadedSurface.id);
+    EXPECT_EQ(loaded->Surface.Bits(), loadedSurface.Bits());
     EXPECT_FLOAT_EQ(loaded->Speed, 5.0f);
+}
+
+// The committed scene loads and saves to the same bytes in a 32-bit and a 64-bit entity handle build:
+// scene references are tags, and a generated `e_<n>` tag is kept as text.
+TEST(SceneIO, LoadThenSave_SceneBytesAreTheSameInEveryEntityHandleWidth)
+{
+    const std::filesystem::path golden =
+        std::filesystem::path(GE_REPO_SOURCE_DIR) / "Engine/Tests/Fixtures/EntityHandleWidth.scene";
+    std::string expected;
+    ASSERT_TRUE(ReadFile(golden, expected)) << golden;
+
+    ECS::World world;
+    ASSERT_TRUE(Scene::ReadSceneInto(world, golden, Scene::SceneReadOptions{}));
+    const ECS::EntityHandle ground = FindByTag(world, "ground");
+    const ECS::EntityHandle unit = FindByTag(world, "unit");
+    ASSERT_TRUE(ground.IsValid());
+    ASSERT_TRUE(unit.IsValid());
+    const auto* agent = world.GetComponent<Components::NavigationAgent>(unit);
+    ASSERT_NE(agent, nullptr);
+    EXPECT_EQ(agent->Surface, ground);
+
+    const auto savedPath = MakeTempPath("EntityHandleWidth.scene");
+    ASSERT_TRUE(Scene::WriteSceneFile(world, savedPath, Scene::SceneWriteOptions{}));
+    std::string saved;
+    ASSERT_TRUE(ReadFile(savedPath, saved));
+    EXPECT_EQ(saved, expected);
 }
 
 namespace
@@ -2034,7 +2060,7 @@ TEST(SceneIO, CloneEntity_KeepsRuntimeOnlyTag)
 
     const ECS::EntityHandle clone = world.CloneEntity(src);
     ASSERT_TRUE(clone.IsValid());
-    EXPECT_NE(clone.id, src.id);
+    EXPECT_NE(clone.Bits(), src.Bits());
     EXPECT_TRUE(world.HasComponent<Components::RuntimeOnlyEntity>(clone));
 }
 
@@ -8850,7 +8876,7 @@ TEST(SceneIO, PrefabInstance_InstantiatesWithPrefixAndOverrides)
 
     auto* p = world.GetComponent<Components::Parent>(instChild);
     ASSERT_NE(p, nullptr);
-    EXPECT_EQ(p->Entity.id, inst.id);
+    EXPECT_EQ(p->Entity.Bits(), inst.Bits());
 }
 
 TEST(SceneIO, Save_PreservesPrefabInstanceAndRemovalDirectives)
@@ -9081,7 +9107,7 @@ TEST(SceneIO, PrefabInstanceOverridesOfEveryKindRoundTrip)
     EXPECT_FALSE(FindByTag(reloaded, "crate2.lid.handle").IsValid()) << saved;
     const auto* ropeParent = reloaded.GetComponent<Components::Parent>(FindByTag(reloaded, "rope"));
     ASSERT_NE(ropeParent, nullptr) << saved;
-    EXPECT_EQ(ropeParent->Entity.id, lid.id);
+    EXPECT_EQ(ropeParent->Entity.Bits(), lid.Bits());
 }
 
 // A component with no fields added to an instance saves as its "+" line alone and survives a load.
@@ -9320,7 +9346,7 @@ TEST(SceneIO, NestedPrefabInstanceTwoDeepRoundTrips)
     EXPECT_EQ(EntityName(reloaded, FindByTag(reloaded, "cart2.wheel_l.hub")), "Edited hub") << saved;
     const auto* hubParent = reloaded.GetComponent<Components::Parent>(FindByTag(reloaded, "cart2.wheel_l.hub"));
     ASSERT_NE(hubParent, nullptr);
-    EXPECT_EQ(hubParent->Entity.id, FindByTag(reloaded, "cart2.wheel_l").id);
+    EXPECT_EQ(hubParent->Entity.Bits(), FindByTag(reloaded, "cart2.wheel_l").Bits());
 }
 
 // A variant is a prefab whose root is an instance of another prefab: its lines override the base,
@@ -9422,7 +9448,7 @@ TEST(SceneIO, TwoInstancesOfOnePrefabGiveDistinctTags)
     const ECS::EntityHandle b = FindByTag(world, "b.lid.handle");
     ASSERT_TRUE(a.IsValid());
     ASSERT_TRUE(b.IsValid());
-    EXPECT_NE(a.id, b.id);
+    EXPECT_NE(a.Bits(), b.Bits());
 }
 
 // A component no module registers, authored inside a prefab, is kept on every placed instance with
@@ -9551,7 +9577,7 @@ TEST(SceneIO, EntityDraggedIntoAnotherInstanceSavesAsAnAddedEntity)
     EXPECT_TRUE(FindByTag(reloaded, "b.hinge").IsValid()) << saved;
     const auto* parent = reloaded.GetComponent<Components::Parent>(FindByTag(reloaded, "hinge"));
     ASSERT_NE(parent, nullptr) << saved;
-    EXPECT_EQ(parent->Entity.id, FindByTag(reloaded, "b").id);
+    EXPECT_EQ(parent->Entity.Bits(), FindByTag(reloaded, "b").Bits());
 }
 
 // Two paths whose hashed scene identities are equal are refused, naming both. The two ids below
@@ -14148,7 +14174,7 @@ TEST(SceneIO, PreparedScene_ReusableAdditiveNamespacesRemainIndependent)
     world.Query<ECS::Read<Components::Parent>>().Each(
         [&](ECS::EntityHandle, const Components::Parent& parent) {
             EXPECT_TRUE(world.IsValid(parent.Entity));
-            parents.insert(parent.Entity.id);
+            parents.insert(parent.Entity.Bits());
         });
     EXPECT_EQ(ids.size(), 4u);
     EXPECT_EQ(parents.size(), 2u);

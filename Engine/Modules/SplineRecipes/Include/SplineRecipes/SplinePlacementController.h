@@ -102,7 +102,7 @@ private:
                  const Candidate& candidate, PlacementState& state);
     static bool RetireTiles(ECS::World& world, PlacementState& state);
 
-    FlatMap<uint32, PlacementState> m_States; // key: spline entity id
+    FlatMap<ECS::EntityId, PlacementState> m_States; // key: spline entity id
     Engine::Renderer::ModelResolveCache m_ModelCache;
     OverrideMaterialCache m_OverrideMaterials;
     uint64 m_VisitStamp = 0;

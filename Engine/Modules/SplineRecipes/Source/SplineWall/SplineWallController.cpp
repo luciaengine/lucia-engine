@@ -58,7 +58,7 @@ GUID DefaultWallMaterialGuid()
 
 // The key space a wall's chunk meshes re-register under, one key per chunk slot,
 // so the handle, the GPUScene row and the chunk entity survive a rebuild.
-GUID ChunkKeySpace(uint32 entityId)
+GUID ChunkKeySpace(ECS::EntityId entityId)
 {
     return GUID::Derive(GUID::Null(), "engine/mesh/spline-wall/" + std::to_string(entityId));
 }
@@ -125,7 +125,7 @@ void SplineWallController::Update(ECS::World& world, Engine::Renderer::RenderSer
     bool worldDirty = false;
     for (const Candidate& candidate : candidates)
     {
-        WallState& state = m_States.GetOrInsert(candidate.Entity.id);
+        WallState& state = m_States.GetOrInsert(candidate.Entity.Bits());
         state.VisitStamp = m_VisitStamp;
 
         ObservedState current;
@@ -150,7 +150,7 @@ void SplineWallController::Update(ECS::World& world, Engine::Renderer::RenderSer
                                                                candidate.WorldMatrix))
                    : ConformSurfaceReadiness::NoSurface;
         if (!state.Gate.ShouldRebuild(current, state.Chunks.ChunksAlive(world), surfaceReadiness, readsGround,
-                                      deltaSeconds, candidate.Entity.id))
+                                      deltaSeconds, candidate.Entity.Bits()))
         {
             const BuildState waiting = StateWhileGateWaits(state.Gate, current);
             states.Set(candidate.Entity, waiting,
@@ -236,7 +236,7 @@ bool SplineWallController::Rebuild(ECS::World& world, Engine::Renderer::RenderSe
             "SplineWall: entity {} has a {:.0f} m centerline, past the {:.0f} m drape budget — the "
             "{:.2f} m sampling step coarsens beyond it, so the wall follows the ground only "
             "approximately there",
-            candidate.Entity.id, worldArcLength, SplineLayout::kMaxCenterlineLengthMetres, SplineLayout::kCenterlineStepMetres);
+            candidate.Entity.Bits(), worldArcLength, SplineLayout::kMaxCenterlineLengthMetres, SplineLayout::kCenterlineStepMetres);
     }
     state.CenterlineBudgetLogged = overCenterlineBudget;
 
@@ -280,9 +280,9 @@ bool SplineWallController::Rebuild(ECS::World& world, Engine::Renderer::RenderSe
     if (conform)
         DrapeInsertedSamples(samples, worldM, center);
     SplineLayout::HoldSurfaceAcrossGaps(center);
-    if (HoldForPendingBvh(conformMisses, candidate.Entity.id, state.Hold))
+    if (HoldForPendingBvh(conformMisses, candidate.Entity.Bits(), state.Hold))
         return false;
-    ReportConformMisses(conformMisses, candidate.Entity.id, state.LoggedConformMisses);
+    ReportConformMisses(conformMisses, candidate.Entity.Bits(), state.LoggedConformMisses);
 
     // ---- Stations: corners, weld, grounded base, face U, then the steps ----
     SweepStationStream stream =
@@ -297,7 +297,7 @@ bool SplineWallController::Rebuild(ECS::World& world, Engine::Renderer::RenderSe
     const auto* entityName = world.GetComponent<Components::Name>(candidate.Entity);
     ReportRecipeValidation(validation,
                            entityName ? entityName->View() : std::string_view(),
-                           candidate.Entity.id, state.LoggedValidation);
+                           candidate.Entity.Bits(), state.LoggedValidation);
 
     // ---- Chunks: one mesh per ~50 m of wall, all on one U axis and V datum ----
     const SG::SplineStripParams stripParams = WallStripParams(stream, closedLoop, axisScale);
@@ -316,7 +316,7 @@ bool SplineWallController::Rebuild(ECS::World& world, Engine::Renderer::RenderSe
         const SG::SplineStripMesh strip = SG::BuildSplineStrip(profile, span, stripParams);
         if (strip.IsValid())
         {
-            meshes[c] = ToEngineMesh(strip, "SplineWall_" + std::to_string(candidate.Entity.id) +
+            meshes[c] = ToEngineMesh(strip, "SplineWall_" + std::to_string(candidate.Entity.Bits()) +
                                                 "_" + std::to_string(c));
         }
     }
@@ -357,7 +357,7 @@ bool SplineWallController::Commit(ECS::World& world, Engine::Renderer::RenderSer
     renderer.motionVectors = false;
 
     return state.Chunks.CommitSlots(world, renderServices.GetMeshGPURegistry(), candidate.Entity,
-                                    ChunkKeySpace(candidate.Entity.id), meshes, renderer,
+                                    ChunkKeySpace(candidate.Entity.Bits()), meshes, renderer,
                                     recipe.CastShadows);
 }
 

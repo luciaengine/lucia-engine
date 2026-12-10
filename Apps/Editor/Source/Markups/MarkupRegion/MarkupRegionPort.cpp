@@ -103,9 +103,9 @@ std::optional<std::string> ReadMember(const ECS::World& world, const json& value
         return std::string("Each member is {entityId or tag, mode: \"include\" or \"exclude\"}");
     if (const auto id = value.find("entityId"); id != value.end())
     {
-        if (!id->is_number_unsigned() || id->get<uint64>() > std::numeric_limits<uint32>::max())
+        if (!id->is_number_unsigned() || id->get<uint64>() > std::numeric_limits<ECS::EntityId>::max())
             return std::string("A member's entityId is one markup_list returned");
-        out.Entity = ECS::EntityHandle(id->get<uint32>());
+        out.Entity = ECS::EntityHandle::FromBits(id->get<ECS::EntityId>());
     }
     else if (const auto tag = value.find("tag"); tag != value.end() && tag->is_string())
     {
@@ -133,7 +133,7 @@ json FootprintJson(const MarkupECS::MarkupFootprint& footprint)
 
 json MemberJson(const ECS::World& world, const MarkupECS::MarkupRegionArea::Member& member)
 {
-    json out{{"entityId", member.Entity.id}, {"mode", member.Mode == MarkupMemberMode::Exclude ? "exclude" : "include"}};
+    json out{{"entityId", member.Entity.Bits()}, {"mode", member.Mode == MarkupMemberMode::Exclude ? "exclude" : "include"}};
     if (!member.Footprint)
     {
         // Deleted (undo revives it), or no longer a mark-up with a shape: skipped by the area.

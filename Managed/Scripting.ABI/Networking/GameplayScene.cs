@@ -3,7 +3,7 @@ namespace GameEngine.Scripting.Networking;
 /// <summary>Maps replicated IDs to prefab instances in one ECS world. Use on the game thread while its scene is loaded.</summary>
 public sealed class GameplayScene
 {
-    private readonly record struct Replica(uint Root, Transform Pose);
+    private readonly record struct Replica(EntityId Root, Transform Pose);
     private readonly Dictionary<uint, Replica> m_Roots = new();
     private readonly List<uint> m_Removed = new();
     private readonly EntityCommands m_Commands;
@@ -81,7 +81,7 @@ public sealed class GameplayScene
         {
             var prefab = m_Prefab(entity);
             if (prefab.IsNone) return;
-            uint local = m_Commands.Spawn(prefab, at);
+            EntityId local = m_Commands.Spawn(prefab, at);
             if (local != 0) m_Roots.Add(entity.Id, new(local, at));
         }
     }

@@ -42,7 +42,7 @@ std::string EntityLabel(const ECS::World& world, ECS::EntityHandle entity)
 {
     if (const auto* name = world.GetComponent<Name>(entity); name && name->value[0] != '\0')
         return name->value;
-    return "entity " + std::to_string(entity.id);
+    return "entity " + std::to_string(entity.Bits());
 }
 
 // The seed of an emitter whose Seed is 0, mixed with its entity id.
@@ -164,14 +164,14 @@ void UpdateStack(const ECS::World& world, ParticleWorldState& state, ParticleEmi
 void GatherEmitter(ECS::World& world, ParticleWorldState& state, ECS::EntityHandle entity,
                    const WorldTransform& transform, const ParticleEmitter3D& emitter)
 {
-    auto found = state.Emitters.find(entity.id);
+    auto found = state.Emitters.find(entity.Bits());
     if (found != state.Emitters.end() && found->second.Entity != entity)
     {
         state.Emitters.erase(found);
         found = state.Emitters.end();
     }
     if (found == state.Emitters.end())
-        found = state.Emitters.try_emplace(entity.id).first;
+        found = state.Emitters.try_emplace(entity.Bits()).first;
     auto& entry = found->second;
     const bool restart = entry.Seen != 0 &&
                          (entry.Emitter.LocalSpace != emitter.LocalSpace || entry.Emitter.Dimension != emitter.Dimension);
@@ -259,7 +259,7 @@ void ParticleSimulationSystem::RouteSpawnEvents(ECS::World& world, ParticleEmitt
         if (event.SubEmitter >= ParticleMaxSubEmitters)
             continue;
         const ECS::EntityHandle child = source.Emitter.SubEmitters[event.SubEmitter].Emitter;
-        auto target = state.Emitters.find(child.id);
+        auto target = state.Emitters.find(child.Bits());
         if (target == state.Emitters.end() || target->second.Entity != child || !world.IsValid(child))
             continue;
         ParticleSpawnRequest request;
@@ -311,7 +311,7 @@ void ParticleSimulationSystem::Update(ECS::World& world, float32 deltaTime)
         [this, &world, &state](ECS::EntityHandle entity, const WorldTransform& transform, const ParticleEmitter3D& emitter)
         {
             GatherEmitter(world, state, entity, transform, emitter);
-            m_Order.push_back(entity.id);
+            m_Order.push_back(entity.Bits());
         });
     std::erase_if(state.Emitters, [&state](const auto& pair)
                   { return pair.second.Seen != state.Frame; });

@@ -18,7 +18,7 @@ using Mathematics::Vector3;
 // The mesh key a variant registers under: the recipe entity, the model the
 // piece is drawn from and its content, and every quantised number the cut is
 // made of.
-Rendering::MeshGPUKey VariantMeshKey(uint32 entityId, const FenceMiterSource& source,
+Rendering::MeshGPUKey VariantMeshKey(ECS::EntityId entityId, const FenceMiterSource& source,
                                      const SplineLayout::MiterShape& shape)
 {
     std::string name = "engine/mesh/spline-fence-miter/" + std::to_string(entityId) + "/" +
@@ -164,7 +164,7 @@ const FenceMiterSource& SourceOf(const FenceMiterSources& sources,
 
 FenceMiterVariants CommitFenceMiterVariants(Rendering::MeshGPURegistry& registry,
                                             SplineChunkCommit& commit, FenceMiterCuts& cuts,
-                                            uint32 entityId,
+                                            ECS::EntityId entityId,
                                             const SplineLayout::MiterVariantPlan& plan,
                                             const FenceMiterSources& sources,
                                             uint64 byteBudget)

@@ -116,7 +116,7 @@ void OceanBuoyancySystem::ApplyBuoyancy(ECS::EntityHandle entity, const Componen
     }
 
     OceanCollisionQueryDesc query{};
-    query.Owner = static_cast<OceanCollisionOwnerId>(entity.id) + 1u;
+    query.Owner = static_cast<OceanCollisionOwnerId>(entity.Bits()) + 1u;
     query.MinimumSpatialLength = std::max(probeRadius * 0.5f, 0.0f);
     query.Points = points;
     query.Count = kProbeCount;

@@ -10,7 +10,7 @@ namespace
 {
 bool IndexThenId(EntityHandle a, EntityHandle b)
 {
-    return a.index != b.index ? a.index < b.index : a.id < b.id;
+    return a.Index != b.Index ? a.Index < b.Index : a.Bits() < b.Bits();
 }
 } // namespace
 
@@ -32,7 +32,7 @@ void OrderedHandleSet::OrderUnique(std::vector<EntityHandle>& handles, std::size
     m_Extra.clear();
     for (const EntityHandle handle : handles)
     {
-        const uint32_t index = handle.index;
+        const uint32_t index = handle.Index;
         if (index >= indexBound)
         {
             m_Extra.push_back(handle);
@@ -43,10 +43,10 @@ void OrderedHandleSet::OrderUnique(std::vector<EntityHandle>& handles, std::size
         if ((word & bit) == 0ull)
         {
             word |= bit;
-            m_SeenId[index] = handle.id;
+            m_SeenId[index] = handle.Bits();
             continue;
         }
-        if (m_SeenId[index] != handle.id)
+        if (m_SeenId[index] != handle.Bits())
             m_Extra.push_back(handle);
     }
     std::sort(m_Extra.begin(), m_Extra.end(), IndexThenId);
@@ -68,7 +68,7 @@ void OrderedHandleSet::OrderUnique(std::vector<EntityHandle>& handles, std::size
         {
             const std::size_t index = word * 64u + static_cast<std::size_t>(std::countr_zero(bits));
             bits &= bits - 1ull;
-            const EntityHandle handle{m_SeenId[index]};
+            const EntityHandle handle = EntityHandle::FromBits(m_SeenId[index]);
             while (extra < m_Extra.size() && IndexThenId(m_Extra[extra], handle))
                 handles.push_back(m_Extra[extra++]);
             handles.push_back(handle);

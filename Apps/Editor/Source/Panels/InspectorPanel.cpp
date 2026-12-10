@@ -211,7 +211,7 @@ int InspectorPanel::s_InspectorInstanceCounter = 0;
 
 std::size_t MaterialSlotOrderKeyHash::operator()(const MaterialSlotOrderKey& k) const
 {
-    const std::size_t h1 = std::hash<uint32_t>{}(k.EntityPacked);
+    const std::size_t h1 = std::hash<ECS::EntityId>{}(k.EntityPacked);
     const std::size_t h2 = std::hash<GUID>{}(k.ModelGuid);
     return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
 }
@@ -2802,7 +2802,7 @@ void InspectorPanel::WireMaterialSlotSectionDrag(InspectorSection* slotSection,
         [this, slotsContainer, modelGuid, entityForOrder](UIElement* /*reorderedRoot*/)
         {
             MaterialSlotOrderKey key{};
-            key.EntityPacked = entityForOrder.id;
+            key.EntityPacked = entityForOrder.Bits();
             key.ModelGuid = modelGuid;
             std::vector<uint32_t> order;
             order.reserve(slotsContainer->GetChildren().size());
@@ -3417,7 +3417,7 @@ void InspectorPanel::BuildComponentSectionBody(InspectorSection* section, ECS::C
             if (modelGuid.IsNull())
                 return nullptr;
             MaterialSlotOrderKey key{};
-            key.EntityPacked = entity.id;
+            key.EntityPacked = entity.Bits();
             key.ModelGuid = modelGuid;
             std::vector<uint32_t>& vec = m_MeshRendererMaterialSlotDisplayOrder[key];
             if (vec.size() != matCount)
@@ -3529,7 +3529,7 @@ void InspectorPanel::CaptureLoadedComponentValues(
     const uint64_t worldId = world->GetWorldId();
     for (const ECS::ComponentTypeId typeId : componentTypeIds)
     {
-        EntityComponentStateKey key{worldId, entity.id, typeId};
+        EntityComponentStateKey key{worldId, entity.Bits(), typeId};
         if (m_LoadedComponentValues.find(key) != m_LoadedComponentValues.end())
             continue;
 
@@ -3548,7 +3548,7 @@ bool InspectorPanel::TryGetLoadedComponentValues(
     outBytes.clear();
     if (!world || !entity.IsValid())
         return false;
-    const EntityComponentStateKey key{world->GetWorldId(), entity.id, componentTypeId};
+    const EntityComponentStateKey key{world->GetWorldId(), entity.Bits(), componentTypeId};
     const auto it = m_LoadedComponentValues.find(key);
     if (it == m_LoadedComponentValues.end())
         return false;
@@ -3630,7 +3630,7 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
     // they actually belong to, not the entity that is about to be shown.
     const bool hadPreviousEntity = m_World && m_Entity.IsValid();
     const uint64_t previousWorldId = hadPreviousEntity ? m_World->GetWorldId() : 0;
-    const uint32_t previousEntityId = hadPreviousEntity ? m_Entity.id : ECS::kInvalidEntity;
+    const ECS::EntityId previousEntityId = hadPreviousEntity ? m_Entity.Bits() : ECS::kInvalidEntity;
 
     // Close any open add-component dialog before rebuilding.
     if (m_AddComponentDialog)
@@ -4825,7 +4825,7 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
         // Restore the saved collapse state (else the per-component default) only
         // once the body exists: the header chevron reflects whether the section
         // has content, so restoring earlier would read an empty body.
-        const EntityComponentStateKey collapseKey{m_World->GetWorldId(), entity.id, typeId};
+        const EntityComponentStateKey collapseKey{m_World->GetWorldId(), entity.Bits(), typeId};
         auto savedIt = m_SectionCollapseStates.find(collapseKey);
         if (savedIt != m_SectionCollapseStates.end())
             sectionRaw->SetCollapsed(savedIt->second);

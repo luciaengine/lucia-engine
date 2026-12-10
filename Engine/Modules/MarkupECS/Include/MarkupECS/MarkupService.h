@@ -104,7 +104,7 @@ struct MarkupNotes
 struct MarkupWorldNotes
 {
     uint32 Revision = 0;
-    std::unordered_map<uint32, MarkupNotes> Notes; // by EntityHandle::id
+    std::unordered_map<ECS::EntityId, MarkupNotes> Notes; // by EntityHandle::Bits
 };
 
 // The mark-ups' notes, the project's tag vocabulary and each world's mark-up revision.

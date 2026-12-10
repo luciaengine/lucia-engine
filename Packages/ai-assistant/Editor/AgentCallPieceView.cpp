@@ -29,7 +29,7 @@ std::unique_ptr<Label> MakeWords(const std::string& text, const char* cssClass)
     return label;
 }
 
-std::unique_ptr<UIElement> MakeEntity(uint32_t id)
+std::unique_ptr<UIElement> MakeEntity(ECS::EntityId id)
 {
     const EditorUI::EntityLinkMissing missing{std::to_string(id),
                                               "No entity with id " + std::to_string(id) + " is in the scene"};
@@ -37,7 +37,7 @@ std::unique_ptr<UIElement> MakeEntity(uint32_t id)
     if (!world)
         return MakeWords(missing.Text, "agent-call-muted");
     std::unique_ptr<UIElement> link =
-        EditorUI::MakeEntityLink(ECS::EntityHandle(id), *world, EditorUI::EditorEntityLinkActions(), missing);
+        EditorUI::MakeEntityLink(ECS::EntityHandle::FromBits(id), *world, EditorUI::EditorEntityLinkActions(), missing);
     // The summary's face: the row reads its action first.
     link->AddClass("agent-call-link");
     return link;

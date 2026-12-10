@@ -54,7 +54,7 @@ LiveMemberState LiveMember(GameEngine::ECS::EntityHandle e, const BakedMemberRef
 
 GameEngine::ECS::EntityHandle Handle(uint32 id) {
     GameEngine::ECS::EntityHandle h{};
-    h.id = id;
+    h = ECS::EntityHandle::FromBits(id);
     return h;
 }
 
@@ -75,7 +75,7 @@ TEST(HlodReconcile, AllMembersResolvedNotStale) {
     EXPECT_EQ(r.Clusters[0].MissingMembers, 0u);
     EXPECT_FALSE(r.Clusters[0].Stale);
     EXPECT_EQ(r.StaleClusters, 0u);
-    EXPECT_EQ(r.Clusters[0].Members[0].id, 50u);
+    EXPECT_EQ(r.Clusters[0].Members[0].Bits(), 50u);
     EXPECT_FLOAT_EQ(r.Clusters[0].SphereCenter[0], cx);
 }
 

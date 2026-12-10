@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ECS/Component/ComponentTypeName.h"
+#include "ECS/Handle.h"
 #include "JobSystem/TaskHandle.h"
 #include "JobSystem/TaskTypes.h"
 #include "JobSystem/WorkStealingThreadPool.h"
@@ -67,18 +68,10 @@ concept System = requires(T t) {
 // (see ComponentTypeName.h). Explicit uint64_t — must not narrow to size_t,
 // which is 32-bit on some ARM targets.
 using ComponentTypeId = std::uint64_t;
-using EntityId = uint32;
-using EntityVersion = uint16;
-using EntityIndex = uint32;
 
 // Constants
 inline constexpr std::size_t kChunkSize = 16 * 1024; // 16KB chunks for cache efficiency
 inline constexpr std::size_t kCacheLineSize = 64;
-inline constexpr EntityId kInvalidEntity = std::numeric_limits<EntityId>::max();
-inline constexpr EntityIndex kEntityIndexBits = 20;     // 1M entities
-inline constexpr EntityVersion kEntityVersionBits = 12; // 4096 versions
-inline constexpr EntityIndex kEntityIndexMask = (1u << kEntityIndexBits) - 1;
-inline constexpr EntityVersion kEntityVersionMask = (1u << kEntityVersionBits) - 1;
 
 // Two-level entity location within an ArchetypeTable.
 // ChunkIndex identifies the 16KB chunk; IndexInChunk is the slot within it.
@@ -86,77 +79,6 @@ struct EntityLocation
 {
     uint32_t ChunkIndex = 0;
     uint32_t IndexInChunk = 0;
-};
-
-
-// Enhanced entity handle with stable reference guarantee
-struct EntityHandle
-{
-    union
-    {
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4201) // nonstandard extension used: nameless struct/union
-#endif
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-#endif
-        struct
-        {
-            uint32 index : kEntityIndexBits;
-            uint32 version : kEntityVersionBits;
-        };
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-        uint32 id;
-    };
-
-    constexpr EntityHandle() : id(kInvalidEntity) {}
-    EntityHandle(EntityIndex idx, EntityVersion ver) : index(idx), version(ver) {}
-
-    static EntityHandle Invalid()
-    {
-        return EntityHandle();
-    }
-    constexpr explicit EntityHandle(uint32 entityId) : id(entityId) {}
-
-    constexpr bool IsValid() const
-    {
-        return id != kInvalidEntity;
-    }
-    operator bool() const
-    {
-        return IsValid();
-    }
-
-    bool operator==(const EntityHandle& other) const
-    {
-        return id == other.id;
-    }
-    bool operator!=(const EntityHandle& other) const
-    {
-        return id != other.id;
-    }
-    bool operator<(const EntityHandle& other) const
-    {
-        return id < other.id;
-    }
-};
-static_assert(sizeof(EntityHandle) == sizeof(uint32),
-    "EntityHandle must be exactly 4 bytes (index + version packed in a single uint32)");
-
-// Hash support for EntityHandle
-struct EntityHandleHash
-{
-    std::size_t operator()(const EntityHandle& handle) const
-    {
-        return std::hash<uint32>{}(handle.id);
-    }
 };
 
 // Forward declaration so Command::addComponent can call GetComponentTypeId<T>().
@@ -493,31 +415,40 @@ struct ArchetypeFilter
 // inside the archetype's colocated ArchetypeTable.
 struct EntityMetadata
 {
+#if GE_ENTITY_HANDLE_64
+    // A 16 KB chunk holds at most 2,048 rows of 8-byte handles; an archetype holds 524,288 chunks.
+    static constexpr uint32_t kMaxChunkIndex = (1u << 19) - 1u;
+    static constexpr uint32_t kMaxIndexInChunk = (1u << 12) - 1u;
+    Archetype* archetype = nullptr;
+    uint32_t version : 31 = 0;      // kMaxEntityVersion fits in 31 bits.
+    uint32_t alive : 1 = 0;
+    uint32_t chunkIndex : 19 = 0;   // Which 16KB chunk in the table
+    uint32_t indexInChunk : 12 = 0; // Slot within that chunk
+    uint32_t onFreeList : 1 = 0;    // The index is in World's free list
+#else
+    static constexpr uint32_t kMaxChunkIndex = UINT16_MAX;
+    static constexpr uint32_t kMaxIndexInChunk = UINT16_MAX;
     Archetype* archetype = nullptr; // 8 bytes
     uint16_t chunkIndex = 0;       // Which 16KB chunk in the table (max 65535)
     uint16_t indexInChunk = 0;     // Slot within that chunk (max 65535, typical ~200)
     EntityVersion version = 0;     // 2 bytes
     bool alive = false;            // 1 byte
     bool onFreeList = false;       // 1 byte (16 bytes total): the index is in World's free list
+#endif
 
     EntityLocation GetLocation() const { return {chunkIndex, indexInChunk}; }
     void SetLocation(const EntityLocation& loc)
     {
-        // 16-bit fields support up to 65535 chunks × ~600 entities/chunk ≈ 39M entities per archetype.
-        // Assert in debug to catch overflow before silent truncation.
-        assert(loc.ChunkIndex <= UINT16_MAX && "ChunkIndex overflow — archetype exceeds 65535 chunks");
-        assert(loc.IndexInChunk <= UINT16_MAX && "IndexInChunk overflow — chunk capacity exceeds 65535");
-        chunkIndex = static_cast<uint16_t>(loc.ChunkIndex);
-        indexInChunk = static_cast<uint16_t>(loc.IndexInChunk);
+        assert(loc.ChunkIndex <= kMaxChunkIndex && "ChunkIndex overflow: the archetype exceeds its chunk limit");
+        assert(loc.IndexInChunk <= kMaxIndexInChunk && "IndexInChunk overflow: the chunk exceeds its row limit");
+        chunkIndex = static_cast<decltype(chunkIndex)>(loc.ChunkIndex);
+        indexInChunk = static_cast<decltype(indexInChunk)>(loc.IndexInChunk);
     }
-    void SetLocation(uint16_t ci, uint16_t ii)
+    void SetLocation(uint32_t ci, uint32_t ii)
     {
-        chunkIndex = ci;
-        indexInChunk = ii;
+        SetLocation(EntityLocation{ci, ii});
     }
 };
-// Pointer + 6 payload bytes + tail padding to pointer alignment: 16 bytes on
-// 64-bit, 12 on wasm32. Guards against accidental padding growth on both.
 static_assert(sizeof(EntityMetadata) == sizeof(Archetype*) + 8, "EntityMetadata must stay pointer + 8 bytes");
 
 

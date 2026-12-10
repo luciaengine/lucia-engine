@@ -144,7 +144,7 @@ private:
     static bool RetireAll(ECS::World& world, Engine::Renderer::RenderServices* renderServices,
                           FenceState& state);
 
-    FlatMap<uint32, FenceState> m_States; // key: spline entity id
+    FlatMap<ECS::EntityId, FenceState> m_States; // key: spline entity id
     Engine::Renderer::ModelResolveCache m_ModelCache;
     OverrideMaterialCache m_OverrideMaterials;
     uint64 m_VisitStamp = 0;

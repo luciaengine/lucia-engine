@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ECS/Handle.h"
 #include "Mathematics/Matrix4x4.h"
 #include "SplineGeometry/SplineFillField.h"
 #include "SplineGeometry/SplineFillMesher.h"
@@ -104,7 +105,7 @@ struct WaterFillRun
 
 // Log a run's diagnostics once per change, in the shape ReportConformMisses
 // uses: silent while nothing moved, loud with the fix when it does.
-void ReportWaterFillDiagnostics(const WaterFillRun& run, uint32 entityId,
+void ReportWaterFillDiagnostics(const WaterFillRun& run, ECS::EntityId entityId,
                                 SplineGeometry::SplineFillDiagnostics& lastReported,
                                 WaterFillOutcome& lastOutcome);
 

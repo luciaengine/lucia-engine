@@ -111,13 +111,13 @@ protected:
         world.AddComponentImmediate(entity, Components::Transform{});
         world.AddComponentImmediate(entity, terrain);
         Dab(entity, {0.2f, 1.0f, 0.1f}, 2.0f);
-        EXPECT_TRUE(TerrainService::Get().PlanetHeightLayerNeedsSave(entity.id));
+        EXPECT_TRUE(TerrainService::Get().PlanetHeightLayerNeedsSave(entity.Bits()));
         return entity;
     }
 
     static void Dab(ECS::EntityHandle planet, const Mathematics::Vector3& center, float32 amplitude)
     {
-        TerrainService::Get().ApplyPlanetSculptDab(planet.id, kFaceSamples,
+        TerrainService::Get().ApplyPlanetSculptDab(planet.Bits(), kFaceSamples,
                                                    TerrainECS::PlanetSculptDab(center, 0.05f, amplitude));
     }
 
@@ -148,7 +148,7 @@ TEST_F(PlanetHeightLayerSaveTests, SaveMintsTheLayerInTheZonesFolderSwapsTheRefe
     const std::filesystem::path scenePath = m_Dir / "mint.scene";
 
     EXPECT_EQ(Flush(world, scenePath, Editor::ZonePayloadFlushMode::SaveMintAndSwap), 1u);
-    EXPECT_FALSE(TerrainService::Get().PlanetHeightLayerNeedsSave(planet.id));
+    EXPECT_FALSE(TerrainService::Get().PlanetHeightLayerNeedsSave(planet.Bits()));
     const std::filesystem::path layer = LayerPath(world, planet);
     ASSERT_FALSE(layer.empty()) << "the save swaps the reference to the file's GUID";
     EXPECT_TRUE(std::filesystem::exists(layer));
@@ -192,17 +192,17 @@ TEST_F(PlanetHeightLayerSaveTests, AReloadedLayerHoldsEveryPageTheSavedSculptHel
     Dab(planet, {1.0f, 1.0f, 0.2f}, -0.75f); // across a cube edge
     const std::filesystem::path scenePath = m_Dir / "reload.scene";
     ASSERT_EQ(Flush(world, scenePath, Editor::ZonePayloadFlushMode::SaveMintAndSwap), 1u);
-    const std::vector<ComposedPage> saved =EveryPage(*service.FindPlanetPageOverlay(planet.id)->Layer);
+    const std::vector<ComposedPage> saved =EveryPage(*service.FindPlanetPageOverlay(planet.Bits())->Layer);
 
     service.ResetPlanetSculpt();
-    ASSERT_EQ(service.FindPlanetPageOverlay(planet.id), nullptr);
-    service.EnsurePlanetHeightLayerLoaded(planet.id, kFaceSamples,
+    ASSERT_EQ(service.FindPlanetPageOverlay(planet.Bits()), nullptr);
+    service.EnsurePlanetHeightLayerLoaded(planet.Bits(), kFaceSamples,
                                           world.GetComponent<Components::Terrain>(planet)->HeightLayerGuid.ToGuid());
-    const TerrainService::PlanetPageOverlay* overlay = service.FindPlanetPageOverlay(planet.id);
+    const TerrainService::PlanetPageOverlay* overlay = service.FindPlanetPageOverlay(planet.Bits());
     ASSERT_NE(overlay, nullptr);
     ASSERT_NE(overlay->Layer, nullptr);
     EXPECT_TRUE(EveryPage(*overlay->Layer) == saved) << "a page differs after the reload";
-    EXPECT_FALSE(service.PlanetHeightLayerNeedsSave(planet.id)) << "a loaded layer is saved";
+    EXPECT_FALSE(service.PlanetHeightLayerNeedsSave(planet.Bits())) << "a loaded layer is saved";
 }
 
 // The autosave stages a backup only for an existing layer file, once per sculpt version; the live file
@@ -222,7 +222,7 @@ TEST_F(PlanetHeightLayerSaveTests, ABackupStagesAnExistingLayerOnlyAndTheRecover
     const std::filesystem::path live = LayerPath(world, planet);
     const uintmax_t savedSize = std::filesystem::file_size(live);
     Dab(planet, {-0.3f, 1.0f, 0.4f}, 1.5f);
-    const std::vector<ComposedPage> sculpted =EveryPage(*service.FindPlanetPageOverlay(planet.id)->Layer);
+    const std::vector<ComposedPage> sculpted =EveryPage(*service.FindPlanetPageOverlay(planet.Bits())->Layer);
 
     EXPECT_EQ(Flush(world, scenePath, Editor::ZonePayloadFlushMode::BackupExistingOnly, &ledger), 1u);
     EXPECT_EQ(Flush(world, scenePath, Editor::ZonePayloadFlushMode::BackupExistingOnly, &ledger), 0u)
@@ -230,7 +230,7 @@ TEST_F(PlanetHeightLayerSaveTests, ABackupStagesAnExistingLayerOnlyAndTheRecover
     const std::filesystem::path staged = Editor::StagedZonePayloadPathFor(live);
     EXPECT_TRUE(std::filesystem::exists(staged));
     EXPECT_EQ(std::filesystem::file_size(live), savedSize) << "a backup does not write the live file";
-    EXPECT_TRUE(service.PlanetHeightLayerNeedsSave(planet.id)) << "a backup is not a save";
+    EXPECT_TRUE(service.PlanetHeightLayerNeedsSave(planet.Bits())) << "a backup is not a save";
 
     const Editor::SceneRecoveryScan scan = Editor::ScanForSceneRecovery(scenePath);
     ASSERT_EQ(scan.StagedPayloads.size(), 1u);
@@ -240,9 +240,9 @@ TEST_F(PlanetHeightLayerSaveTests, ABackupStagesAnExistingLayerOnlyAndTheRecover
     EXPECT_FALSE(std::filesystem::exists(staged));
 
     service.ResetPlanetSculpt();
-    service.EnsurePlanetHeightLayerLoaded(planet.id, kFaceSamples,
+    service.EnsurePlanetHeightLayerLoaded(planet.Bits(), kFaceSamples,
                                           world.GetComponent<Components::Terrain>(planet)->HeightLayerGuid.ToGuid());
-    const TerrainService::PlanetPageOverlay* overlay = service.FindPlanetPageOverlay(planet.id);
+    const TerrainService::PlanetPageOverlay* overlay = service.FindPlanetPageOverlay(planet.Bits());
     ASSERT_NE(overlay, nullptr);
     ASSERT_NE(overlay->Layer, nullptr);
     EXPECT_TRUE(EveryPage(*overlay->Layer) == sculpted) << "the promoted backup holds the sculpt after the save";
@@ -266,14 +266,14 @@ TEST_F(PlanetHeightLayerSaveTests, ARefusedLayerFileIsNotReplacedByADabNorWritte
     const GUID reference = world.GetComponent<Components::Terrain>(planet)->HeightLayerGuid.ToGuid();
 
     service.ResetPlanetSculpt();
-    service.EnsurePlanetHeightLayerLoaded(planet.id, kFaceSamples, reference);
-    EXPECT_FALSE(service.PlanetSculptRefusal(planet.id, kFaceSamples, kTexel).empty());
-    service.BeginPlanetSculptStroke(planet.id, kFaceSamples);
+    service.EnsurePlanetHeightLayerLoaded(planet.Bits(), kFaceSamples, reference);
+    EXPECT_FALSE(service.PlanetSculptRefusal(planet.Bits(), kFaceSamples, kTexel).empty());
+    service.BeginPlanetSculptStroke(planet.Bits(), kFaceSamples);
     Dab(planet, {0.2f, 1.0f, 0.1f}, 2.0f);
-    const TerrainService::PlanetPageOverlay* overlay = service.FindPlanetPageOverlay(planet.id);
+    const TerrainService::PlanetPageOverlay* overlay = service.FindPlanetPageOverlay(planet.Bits());
     ASSERT_NE(overlay, nullptr);
     EXPECT_EQ(overlay->Layer, nullptr) << "a dab made a new sculpt in place of the refused file";
-    EXPECT_FALSE(service.PlanetHeightLayerNeedsSave(planet.id));
+    EXPECT_FALSE(service.PlanetHeightLayerNeedsSave(planet.Bits()));
     EXPECT_EQ(Flush(world, scenePath, Editor::ZonePayloadFlushMode::SaveMintAndSwap), 0u);
     ASSERT_TRUE(std::filesystem::exists(live)) << "the save deleted the refused file";
     EXPECT_EQ(std::filesystem::file_size(live), damagedSize) << "the save wrote over the refused file";
@@ -297,13 +297,13 @@ TEST_F(PlanetHeightLayerSaveTests, AOneFaceLayerIsRefusedAndTheBrushKeepsItsPlac
     ASSERT_TRUE(registered.IsOk());
 
     service.ResetPlanetSculpt();
-    service.EnsurePlanetHeightLayerLoaded(planet.id, kFaceSamples, registered.Value());
-    EXPECT_NE(service.PlanetSculptRefusal(planet.id, kFaceSamples, kTexel).find("face count of 1"), std::string::npos);
+    service.EnsurePlanetHeightLayerLoaded(planet.Bits(), kFaceSamples, registered.Value());
+    EXPECT_NE(service.PlanetSculptRefusal(planet.Bits(), kFaceSamples, kTexel).find("face count of 1"), std::string::npos);
     Dab(planet, {0.2f, 1.0f, 0.1f}, 2.0f);
-    const TerrainService::PlanetPageOverlay* overlay = service.FindPlanetPageOverlay(planet.id);
+    const TerrainService::PlanetPageOverlay* overlay = service.FindPlanetPageOverlay(planet.Bits());
     ASSERT_NE(overlay, nullptr);
     EXPECT_EQ(overlay->Layer, nullptr) << "a dab made a new sculpt in place of the refused layer";
-    EXPECT_FALSE(service.PlanetHeightLayerNeedsSave(planet.id));
+    EXPECT_FALSE(service.PlanetHeightLayerNeedsSave(planet.Bits()));
 }
 
 } // namespace

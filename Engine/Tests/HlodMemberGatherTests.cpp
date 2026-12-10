@@ -136,7 +136,7 @@ TEST(HlodMemberGather, GathersEligibleStaticMember) {
     EXPECT_FLOAT_EQ(m.WorldAabbMax[0], 12.0f);
     EXPECT_FLOAT_EQ(m.WorldAabbMax[1], 1.0f);
     EXPECT_EQ(gathered.Geometry[0], &bank.Models[modelGuid]->GetMesh(0));
-    EXPECT_EQ(gathered.Entities[0].id, e.GetHandle().id);
+    EXPECT_EQ(gathered.Entities[0].Bits(), e.GetHandle().Bits());
     EXPECT_NE(m.MeshContentHash, 0ull);
     EXPECT_NE(m.MeshHandleKey, 0ull);
 }
@@ -260,6 +260,6 @@ TEST(HlodMemberGather, ExcludesInstanceColorCarriers) {
     GatheredMembers gathered = GatherHlodMembers(world, bank.Resolver());
 
     ASSERT_EQ(gathered.Members.size(), 1u);
-    EXPECT_EQ(gathered.Entities[0].id, plain.GetHandle().id);
+    EXPECT_EQ(gathered.Entities[0], plain.GetHandle());
     EXPECT_EQ(gathered.SkippedInstanceColor, 1u);
 }

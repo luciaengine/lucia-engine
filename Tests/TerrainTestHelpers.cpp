@@ -42,7 +42,7 @@ TerrainECS::TiledTerrainBase GeneratedNoiseBase()
     return base;
 }
 
-float32 PlanetLayerHeight(const TerrainECS::TerrainService& service, uint32 planet,
+float32 PlanetLayerHeight(const TerrainECS::TerrainService& service, ECS::EntityId planet,
                           const Mathematics::Vector3& direction)
 {
     const TerrainECS::TerrainService::PlanetPageOverlay* overlay = service.FindPlanetPageOverlay(planet);

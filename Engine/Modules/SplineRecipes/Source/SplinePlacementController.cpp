@@ -107,7 +107,7 @@ void SplinePlacementController::Update(ECS::World& world,
 
     for (const Candidate& candidate : candidates)
     {
-        PlacementState& state = m_States.GetOrInsert(candidate.Entity.id);
+        PlacementState& state = m_States.GetOrInsert(candidate.Entity.Bits());
         state.VisitStamp = m_VisitStamp;
 
         ObservedState current;
@@ -148,7 +148,7 @@ void SplinePlacementController::Update(ECS::World& world,
                                                        current.SurfaceRevision);
         }
         if (!state.Gate.ShouldRebuild(current, tilesAlive, surfaceReadiness, conforms, deltaSeconds,
-                                      candidate.Entity.id))
+                                      candidate.Entity.Bits()))
         {
             const BuildState waiting = StateWhileGateWaits(state.Gate, current);
             states.Set(candidate.Entity, waiting,
@@ -287,7 +287,7 @@ bool SplinePlacementController::Rebuild(ECS::World& world,
             Logger::Log::Warning(
                 "SplinePlacement: straight-pool model(s) {} failed to load — placement for "
                 "entity {} is idle until the mesh references are fixed",
-                failedGuids, candidate.Entity.id);
+                failedGuids, candidate.Entity.Bits());
             state.LoadFailureLogged = true;
         }
         return RetireTiles(world, state);
@@ -338,7 +338,7 @@ bool SplinePlacementController::Rebuild(ECS::World& world,
             "SplinePlacement: entity {} has a {:.0f} m centerline, past the {:.0f} m drape "
             "budget — the {:.2f} m sampling step coarsens beyond it, so the drape measures "
             "short and tile spacing there is approximate",
-            candidate.Entity.id, worldArcLength, SplineLayout::kMaxCenterlineLengthMetres,
+            candidate.Entity.Bits(), worldArcLength, SplineLayout::kMaxCenterlineLengthMetres,
             SplineLayout::kCenterlineStepMetres);
     }
     state.CenterlineBudgetLogged = overCenterlineBudget;
@@ -439,10 +439,10 @@ bool SplinePlacementController::Rebuild(ECS::World& world,
     // Every conform ray for this rebuild has now been cast (the centerline drape plus
     // BuildTilePoses' per-station probes), so the tally is complete. Reported before the
     // empty-layout return so a spline that missed the ground entirely still says so.
-    if (HoldForPendingBvh(conformMisses, candidate.Entity.id, state.Hold))
+    if (HoldForPendingBvh(conformMisses, candidate.Entity.Bits(), state.Hold))
         return false;
-    ReportConformMisses(conformMisses, candidate.Entity.id, state.LoggedConformMisses);
-    ReportTiltClamp(tiltClamp, candidate.Entity.id, recipe.MaxTiltDegrees,
+    ReportConformMisses(conformMisses, candidate.Entity.Bits(), state.LoggedConformMisses);
+    ReportTiltClamp(tiltClamp, candidate.Entity.Bits(), recipe.MaxTiltDegrees,
                     state.LoggedTiltClamps);
     if (poses.empty())
         return RetireTiles(world, state);

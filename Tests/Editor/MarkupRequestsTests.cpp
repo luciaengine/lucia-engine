@@ -99,22 +99,22 @@ class MarkupRequestsTest : public ::testing::Test
         MarkupService::Shutdown();
     }
 
-    uint32 Create(const char* title, const json& extra = json::object())
+    ECS::EntityId Create(const char* title, const json& extra = json::object())
     {
         json params{{"title", title}, {"center", {10.0f, 0.0f, 20.0f}}, {"halfExtents", {5.0f, 2.0f, 5.0f}}};
         params.update(extra);
         const json result = Editor::CreateMarkup(Context, params);
         EXPECT_FALSE(IsRefusal(result)) << result.dump();
-        const uint32 id = result.value("entityId", 0u);
+        const ECS::EntityId id = result.value<ECS::EntityId>("entityId", 0);
         SettleWorldTransform(id, Mathematics::Vector3(0.0f, 0.0f, 0.0f));
         return id;
     }
 
     // What the editor's transform pass gives the mark-up before the next request: its world
     // placement, here its local one moved by a parent's translation `parentOffset`.
-    void SettleWorldTransform(uint32 id, const Mathematics::Vector3& parentOffset)
+    void SettleWorldTransform(ECS::EntityId id, const Mathematics::Vector3& parentOffset)
     {
-        const ECS::EntityHandle entity(id);
+        const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(id);
         const auto* local = World.GetComponent<Components::Transform>(entity);
         if (!local)
             return;
@@ -127,7 +127,7 @@ class MarkupRequestsTest : public ::testing::Test
             World.AddComponentImmediate(entity, world);
     }
 
-    const Markup& MarkupOf(uint32 id) { return *World.GetComponent<Markup>(ECS::EntityHandle(id)); }
+    const Markup& MarkupOf(ECS::EntityId id) { return *World.GetComponent<Markup>(ECS::EntityHandle::FromBits(id)); }
 
     Editor::EditorChangeNotifications Notifications;
     Editor::UndoRedoService Undo;
@@ -147,8 +147,8 @@ class MarkupRequestsTest : public ::testing::Test
 TEST_F(MarkupRequestsTest, CreateMakesAProposedVolumeAsOneUndoStep)
 {
     const int64 created = Now;
-    const uint32 id = Create("Village center", {{"description", "Market square"}});
-    const ECS::EntityHandle village(id);
+    const ECS::EntityId id = Create("Village center", {{"description", "Market square"}});
+    const ECS::EntityHandle village = ECS::EntityHandle::FromBits(id);
     EXPECT_EQ(MarkupOf(id).Status, Components::kMarkupStatusProposed);
     EXPECT_EQ(MarkupOf(id).Author, MarkupAuthor::Agent);
     EXPECT_EQ(World.GetComponent<Components::Name>(village)->View(), "Village center");
@@ -185,9 +185,9 @@ TEST_F(MarkupRequestsTest, CreateMakesAProposedVolumeAsOneUndoStep)
 // by who changed it last; hidden rows are listed and say so.
 TEST_F(MarkupRequestsTest, ListSortsNewestFirstAndSinceIsStrictOverTheRevision)
 {
-    const uint32 lake = Create("Lake");
+    const ECS::EntityId lake = Create("Lake");
     Now += 10;
-    const uint32 forest = Create("Forest");
+    const ECS::EntityId forest = Create("Forest");
     const json first = Editor::ListMarkups(Context, json::object());
     ASSERT_EQ(first["markups"].size(), 2u);
     EXPECT_EQ(first["markups"][0]["entityId"], forest);
@@ -197,7 +197,7 @@ TEST_F(MarkupRequestsTest, ListSortsNewestFirstAndSinceIsStrictOverTheRevision)
         MarkupEditorBridge::AttributionScope user(*m_Bridge, MarkupAuthor::User);
         (void)Editor::UpdateMarkup(Context, {{"entityId", lake}, {"center", {1, 0, 1}}, {"author", "User"}});
     }
-    const ECS::EntityHandle lakeHandle(lake);
+    const ECS::EntityHandle lakeHandle = ECS::EntityHandle::FromBits(lake);
     m_Bridge->SetHidden(World, {&lakeHandle, 1}, true);
     const json changed = Editor::ListMarkups(Context, {{"since", revision}, {"changedBy", "User"}});
     ASSERT_EQ(changed["markups"].size(), 1u);
@@ -210,7 +210,7 @@ TEST_F(MarkupRequestsTest, ListSortsNewestFirstAndSinceIsStrictOverTheRevision)
 
 TEST_F(MarkupRequestsTest, GetReturnsTheThreadAndTheShape)
 {
-    const uint32 lake = Create("Lake", {{"shape", "sphere"}, {"halfExtents", {30.0f, 30.0f, 30.0f}}});
+    const ECS::EntityId lake = Create("Lake", {{"shape", "sphere"}, {"halfExtents", {30.0f, 30.0f, 30.0f}}});
     (void)Editor::CommentOnMarkup(Context, {{"entityId", lake}, {"text", "Is the shore right?"}});
 
     const json answer = Editor::GetMarkup(Context, {{"entityId", lake}});
@@ -230,12 +230,12 @@ TEST_F(MarkupRequestsTest, GetReturnsTheThreadAndTheShape)
 // its entry; a status that is not in the status group is refused with the list.
 TEST_F(MarkupRequestsTest, UpdateStampsTheGivenAuthorAndRecordsAStatusChange)
 {
-    const uint32 village = Create("Village");
+    const ECS::EntityId village = Create("Village");
     const json row = Editor::UpdateMarkup(Context, {{"entityId", village}, {"status", "Requested"}, {"author", "User"}});
     ASSERT_FALSE(IsRefusal(row)) << row.dump();
     EXPECT_EQ(MarkupOf(village).Status, Components::kMarkupStatusRequested);
     EXPECT_EQ(MarkupOf(village).UpdatedBy, MarkupAuthor::User);
-    const auto& entries = MarkupService::Get().FindNotes(World, ECS::EntityHandle(village))->Entries;
+    const auto& entries = MarkupService::Get().FindNotes(World, ECS::EntityHandle::FromBits(village))->Entries;
     EXPECT_EQ(entries.back().Kind, MarkupECS::MarkupEntryKind::StatusChange);
     EXPECT_EQ(entries.back().Author, MarkupAuthor::User);
 
@@ -250,8 +250,8 @@ TEST_F(MarkupRequestsTest, UpdateStampsTheGivenAuthorAndRecordsAStatusChange)
 // a hidden-only one record no step.
 TEST_F(MarkupRequestsTest, UpdateIsOneUndoStep)
 {
-    const uint32 id = Create("Lake");
-    const ECS::EntityHandle lake(id);
+    const ECS::EntityId id = Create("Lake");
+    const ECS::EntityHandle lake = ECS::EntityHandle::FromBits(id);
     const Markup before = MarkupOf(id);
     const size_t entriesBefore = MarkupService::Get().FindNotes(World, lake)->Entries.size();
     const size_t steps = Undo.GetUndoCount();
@@ -293,7 +293,7 @@ TEST_F(MarkupRequestsTest, UpdateIsOneUndoStep)
 
 TEST_F(MarkupRequestsTest, CommentAppendsAnEntryByItsAuthor)
 {
-    const uint32 forest = Create("Forest");
+    const ECS::EntityId forest = Create("Forest");
     const json result = Editor::CommentOnMarkup(Context, {{"entityId", forest}, {"text", "Reaches the river"}, {"author", "User"}});
     ASSERT_FALSE(IsRefusal(result)) << result.dump();
     EXPECT_EQ(result["entry"]["author"], "User");
@@ -305,7 +305,7 @@ TEST_F(MarkupRequestsTest, CommentAppendsAnEntryByItsAuthor)
 // view: a 20 m radius at the default 60 degrees stands 20 / sin 30 degrees x 1.15 = 46 m off.
 TEST_F(MarkupRequestsTest, FrameIsLookAtsPoseOverTheBoundingSphere)
 {
-    const uint32 lake = Create("Lake", {{"shape", "sphere"}, {"halfExtents", {20.0f, 20.0f, 20.0f}}});
+    const ECS::EntityId lake = Create("Lake", {{"shape", "sphere"}, {"halfExtents", {20.0f, 20.0f, 20.0f}}});
     SceneViewCameraPose framed{};
     const json result = Editor::FrameMarkup(Context, {{"entityId", lake}}, framed);
     ASSERT_FALSE(IsRefusal(result)) << result.dump();
@@ -324,7 +324,7 @@ TEST_F(MarkupRequestsTest, FrameIsLookAtsPoseOverTheBoundingSphere)
 // volume the Scene View draws, not its local placement.
 TEST_F(MarkupRequestsTest, FrameLooksAtAParentedMarkupsWorldPosition)
 {
-    const uint32 lake = Create("Lake", {{"shape", "sphere"}, {"halfExtents", {20.0f, 20.0f, 20.0f}}});
+    const ECS::EntityId lake = Create("Lake", {{"shape", "sphere"}, {"halfExtents", {20.0f, 20.0f, 20.0f}}});
     SettleWorldTransform(lake, Mathematics::Vector3(100.0f, 0.0f, 0.0f));
     SceneViewCameraPose framed{};
     const json result = Editor::FrameMarkup(Context, {{"entityId", lake}}, framed);
@@ -342,17 +342,17 @@ TEST_F(MarkupRequestsTest, FrameLooksAtAParentedMarkupsWorldPosition)
 // method refuses in play mode.
 TEST_F(MarkupRequestsTest, SetVisibleHidesWithoutASceneEditAndPlayModeRefuses)
 {
-    const uint32 lake = Create("Lake");
+    const ECS::EntityId lake = Create("Lake");
     (void)Create("Forest");
     const uint32 revision = MarkupService::Get().GetRevision(World);
 
     const json hidden = Editor::SetMarkupsVisible(Context, {{"all", true}, {"visible", false}});
     ASSERT_FALSE(IsRefusal(hidden)) << hidden.dump();
     EXPECT_EQ(hidden["markups"].size(), 2u);
-    EXPECT_TRUE(m_Bridge->IsHidden(World, ECS::EntityHandle(lake)));
+    EXPECT_TRUE(m_Bridge->IsHidden(World, ECS::EntityHandle::FromBits(lake)));
     EXPECT_EQ(MarkupService::Get().GetRevision(World), revision);
     (void)Editor::SetMarkupsVisible(Context, {{"entityId", lake}, {"visible", true}});
-    EXPECT_FALSE(m_Bridge->IsHidden(World, ECS::EntityHandle(lake)));
+    EXPECT_FALSE(m_Bridge->IsHidden(World, ECS::EntityHandle::FromBits(lake)));
 
     Context.PlayMode = true;
     EXPECT_TRUE(IsRefusal(Editor::ListMarkups(Context, json::object())));
@@ -363,8 +363,8 @@ TEST_F(MarkupRequestsTest, SetVisibleHidesWithoutASceneEditAndPlayModeRefuses)
 // `since` no longer applies.
 TEST_F(MarkupRequestsTest, ReadersSkipUnreadableSlotsAndAResetChangesTheEpoch)
 {
-    const uint32 lake = Create("Lake");
-    MarkupECS::MarkupNotes& notes = MarkupService::Get().EnsureNotes(World, ECS::EntityHandle(lake));
+    const ECS::EntityId lake = Create("Lake");
+    MarkupECS::MarkupNotes& notes = MarkupService::Get().EnsureNotes(World, ECS::EntityHandle::FromBits(lake));
     notes.Entries.push_back(MarkupECS::MarkupEntry{MarkupECS::MarkupEntryKind::Unreadable});
     notes.Tags.push_back(MarkupService::kInvalidTag);
 
@@ -383,24 +383,24 @@ TEST_F(MarkupRequestsTest, ReadersSkipUnreadableSlotsAndAResetChangesTheEpoch)
 // Update refuses what create refuses: a size that is not positive and an empty title.
 TEST_F(MarkupRequestsTest, UpdateRefusesAShapeWithNoSize)
 {
-    const uint32 lake = Create("Lake");
+    const ECS::EntityId lake = Create("Lake");
     const json result = Editor::UpdateMarkup(Context, {{"entityId", lake}, {"halfExtents", {0.0f, -1.0f, 0.0f}}});
     EXPECT_TRUE(IsRefusal(result)) << result.dump();
-    EXPECT_EQ(World.GetComponent<Components::Transform>(ECS::EntityHandle(lake))->GetScale().x, 10.0f);
+    EXPECT_EQ(World.GetComponent<Components::Transform>(ECS::EntityHandle::FromBits(lake))->GetScale().x, 10.0f);
 }
 
 TEST_F(MarkupRequestsTest, UpdateRefusesAnEmptyTitle)
 {
-    const uint32 lake = Create("Lake");
+    const ECS::EntityId lake = Create("Lake");
     const json result = Editor::UpdateMarkup(Context, {{"entityId", lake}, {"title", ""}});
     EXPECT_TRUE(IsRefusal(result)) << result.dump();
-    EXPECT_EQ(World.GetComponent<Components::Name>(ECS::EntityHandle(lake))->View(), "Lake");
+    EXPECT_EQ(World.GetComponent<Components::Name>(ECS::EntityHandle::FromBits(lake))->View(), "Lake");
 }
 
 // A parameter of the wrong type is refused with the fix, never thrown as a parse error.
 TEST_F(MarkupRequestsTest, WrongTypedParametersAreRefusedWithTheFix)
 {
-    const uint32 lake = Create("Lake");
+    const ECS::EntityId lake = Create("Lake");
     SceneViewCameraPose pose{};
     const json answers[] = {
         Editor::ListMarkups(Context, {{"includeHidden", "no"}}),
@@ -418,14 +418,14 @@ TEST_F(MarkupRequestsTest, WrongTypedParametersAreRefusedWithTheFix)
 // An entityId wider than a handle names no mark-up, rather than the one its low bits name.
 TEST_F(MarkupRequestsTest, AnEntityIdWiderThanAHandleIsRefused)
 {
-    const uint32 lake = Create("Lake");
+    const ECS::EntityId lake = Create("Lake");
     const json result = Editor::GetMarkup(Context, {{"entityId", (uint64_t(1) << 32) + lake}});
     EXPECT_TRUE(IsRefusal(result)) << result.dump().substr(0, 200);
 }
 
 TEST_F(MarkupRequestsTest, FrameRefusesADistanceThatIsNotPositive)
 {
-    const uint32 lake = Create("Lake");
+    const ECS::EntityId lake = Create("Lake");
     SceneViewCameraPose pose{};
     EXPECT_TRUE(IsRefusal(Editor::FrameMarkup(Context, {{"entityId", lake}, {"distance", 0.0f}}, pose)));
     EXPECT_TRUE(IsRefusal(Editor::FrameMarkup(Context, {{"entityId", lake}, {"distance", -10.0f}}, pose)));
@@ -436,7 +436,7 @@ TEST_F(MarkupRequestsTest, FrameRefusesADistanceThatIsNotPositive)
 // scene's revision is above the lake's own.
 TEST_F(MarkupRequestsTest, EveryAnswerCarriesTheScenesRevisionAndTheEpoch)
 {
-    const uint32 lake = Create("Lake");
+    const ECS::EntityId lake = Create("Lake");
     (void)Create("Forest");
     SceneViewCameraPose pose{};
     std::vector<std::pair<json, uint32>> answers;
@@ -468,7 +468,7 @@ json Square(float minX, float minZ, float size)
 
 // A forest region 200 m across with a clearing exclusion in its middle and `lake` as an
 // Exclude member over its south-west corner.
-json ForestParams(uint32 lake)
+json ForestParams(ECS::EntityId lake)
 {
     return json{{"title", "Forest"},
                 {"kind", "region"},
@@ -493,13 +493,13 @@ std::vector<bool> InsideAnswers(const json& answer)
 // the same handles back with their outlines.
 TEST_F(MarkupRequestsTest, ARegionWithAClearingAndALakeIsOneUndoStepAndContainsAppliesTheCuts)
 {
-    const uint32 lake = Create("Lake", {{"shape", "sphere"}, {"center", {20.0f, 0.0f, 20.0f}},
+    const ECS::EntityId lake = Create("Lake", {{"shape", "sphere"}, {"center", {20.0f, 0.0f, 20.0f}},
                                         {"halfExtents", {15.0f, 15.0f, 15.0f}}});
     const json created = Editor::CreateMarkup(Context, ForestParams(lake));
     ASSERT_FALSE(IsRefusal(created)) << created.dump();
-    const ECS::EntityHandle forest(created["entityId"].get<uint32>());
+    const ECS::EntityHandle forest = ECS::EntityHandle::FromBits(created["entityId"].get<ECS::EntityId>());
     ASSERT_EQ(created["exclusionIds"].size(), 1u);
-    const ECS::EntityHandle clearing(created["exclusionIds"][0].get<uint32>());
+    const ECS::EntityHandle clearing = ECS::EntityHandle::FromBits(created["exclusionIds"][0].get<ECS::EntityId>());
     EXPECT_EQ(created["markup"]["kind"], "region");
     ASSERT_NE(World.GetComponent<Components::MarkupRegion>(forest), nullptr);
     EXPECT_EQ(World.GetComponent<Components::MarkupRegion>(forest)->MemberCount, 2u);
@@ -508,20 +508,20 @@ TEST_F(MarkupRequestsTest, ARegionWithAClearingAndALakeIsOneUndoStepAndContainsA
 
     const json points = json::array({json::array({150.0f, 30.0f}), json::array({100.0f, 100.0f}),
                                      json::array({20.0f, 20.0f}), json::array({250.0f, 0.0f})});
-    const json contains = Editor::ContainsInMarkup(Context, {{"entityId", forest.id}, {"points", points}});
+    const json contains = Editor::ContainsInMarkup(Context, {{"entityId", forest.Bits()}, {"points", points}});
     ASSERT_FALSE(IsRefusal(contains)) << contains.dump();
     EXPECT_EQ(InsideAnswers(contains), (std::vector<bool>{true, false, false, false}));
     EXPECT_EQ(contains["insideCount"], 1u);
 
-    const json knotsBefore = Editor::GetMarkup(Context, {{"entityId", forest.id}})["markup"]["shape"]["knots"];
+    const json knotsBefore = Editor::GetMarkup(Context, {{"entityId", forest.Bits()}})["markup"]["shape"]["knots"];
     Undo.Undo();
     EXPECT_FALSE(World.IsValid(forest));
     EXPECT_FALSE(World.IsValid(clearing));
     Undo.Redo();
     ASSERT_TRUE(World.IsValid(forest));
     ASSERT_TRUE(World.IsValid(clearing));
-    EXPECT_EQ(Editor::GetMarkup(Context, {{"entityId", forest.id}})["markup"]["shape"]["knots"], knotsBefore);
-    EXPECT_EQ(InsideAnswers(Editor::ContainsInMarkup(Context, {{"entityId", forest.id}, {"points", points}})),
+    EXPECT_EQ(Editor::GetMarkup(Context, {{"entityId", forest.Bits()}})["markup"]["shape"]["knots"], knotsBefore);
+    EXPECT_EQ(InsideAnswers(Editor::ContainsInMarkup(Context, {{"entityId", forest.Bits()}, {"points", points}})),
               (std::vector<bool>{true, false, false, false}));
 }
 
@@ -529,9 +529,9 @@ TEST_F(MarkupRequestsTest, ARegionWithAClearingAndALakeIsOneUndoStepAndContainsA
 // less the clearing (40 m square) and the lake (a 32-gon of radius 15), every ring's length.
 TEST_F(MarkupRequestsTest, GetGivesTheAreaAndPerimeterWithTheMembersApplied)
 {
-    const uint32 lake = Create("Lake", {{"shape", "sphere"}, {"center", {20.0f, 0.0f, 20.0f}},
+    const ECS::EntityId lake = Create("Lake", {{"shape", "sphere"}, {"center", {20.0f, 0.0f, 20.0f}},
                                         {"halfExtents", {15.0f, 15.0f, 15.0f}}});
-    const uint32 forest = Editor::CreateMarkup(Context, ForestParams(lake))["entityId"];
+    const ECS::EntityId forest = Editor::CreateMarkup(Context, ForestParams(lake))["entityId"];
     const json shape = Editor::GetMarkup(Context, {{"entityId", forest}})["markup"]["shape"];
     EXPECT_NEAR(shape["area"].get<float>(), 37697.7f, 1.0f) << "the area left out a member";
     EXPECT_NEAR(shape["perimeter"].get<float>(), 1054.1f, 0.5f) << "the perimeter left out a hole";
@@ -600,11 +600,11 @@ TEST_F(MarkupRequestsTest, ARegionOutlineIsRefusedWithTheFix)
 // the ring markup_contains tests, its knots as sent, and each member with its footprint.
 TEST_F(MarkupRequestsTest, GetReturnsTheEvaluatedRingTheKnotsAndTheMembers)
 {
-    const uint32 lake = Create("Lake", {{"shape", "sphere"}, {"center", {20.0f, 0.0f, 20.0f}},
+    const ECS::EntityId lake = Create("Lake", {{"shape", "sphere"}, {"center", {20.0f, 0.0f, 20.0f}},
                                         {"halfExtents", {15.0f, 15.0f, 15.0f}}});
     json params = ForestParams(lake);
     params["type"] = "smooth";
-    const uint32 forest = Editor::CreateMarkup(Context, params)["entityId"];
+    const ECS::EntityId forest = Editor::CreateMarkup(Context, params)["entityId"];
     const json shape = Editor::GetMarkup(Context, {{"entityId", forest}})["markup"]["shape"];
     EXPECT_EQ(shape["shape"], "region");
     EXPECT_EQ(shape["type"], "smooth");
@@ -613,7 +613,7 @@ TEST_F(MarkupRequestsTest, GetReturnsTheEvaluatedRingTheKnotsAndTheMembers)
     EXPECT_LE(shape["outline"].size(), 256u);
 
     const std::optional<MarkupECS::MarkupRegionArea> area =
-        MarkupECS::MarkupRegionArea::Read(World, ECS::EntityHandle(forest));
+        MarkupECS::MarkupRegionArea::Read(World, ECS::EntityHandle::FromBits(forest));
     ASSERT_TRUE(area.has_value());
     const std::vector<Mathematics::Vector2>& tested = area->GetBase().Ring;
     ASSERT_EQ(shape["outline"].size(), tested.size());
@@ -645,8 +645,8 @@ TEST_F(MarkupRequestsTest, APathRoundTripsItsPointsAndRefusesWhatItIsNot)
     const json created = Editor::CreateMarkup(
         Context, {{"title", "To the guards"}, {"kind", "path"}, {"points", points}, {"type", "smooth"}});
     ASSERT_FALSE(IsRefusal(created)) << created.dump();
-    const uint32 road = created["entityId"];
-    const ECS::EntityHandle entity(road);
+    const ECS::EntityId road = created["entityId"];
+    const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(road);
     EXPECT_EQ(World.GetComponent<Components::MarkupVolume>(entity), nullptr);
     EXPECT_EQ(World.GetComponent<Components::MarkupRegion>(entity), nullptr);
     ASSERT_NE(World.GetComponent<Components::SplineComponent>(entity), nullptr);
@@ -741,7 +741,7 @@ TEST_F(MarkupRequestsTest, UpdateWritesARegionAndRefusesWhatItCannotHold)
 {
     const json created = Editor::CreateMarkup(
         Context, {{"title", "Village"}, {"kind", "region"}, {"outline", Square(0.0f, 0.0f, 100.0f)}});
-    const uint32 village = created["entityId"];
+    const ECS::EntityId village = created["entityId"];
     const json self = json::array({json{{"entityId", village}, {"mode", "exclude"}}});
     EXPECT_NE(Editor::UpdateMarkup(Context, {{"entityId", village}, {"members", self}}).dump().find("cannot list itself"),
               std::string::npos);
@@ -752,14 +752,14 @@ TEST_F(MarkupRequestsTest, UpdateWritesARegionAndRefusesWhatItCannotHold)
               std::string::npos);
     EXPECT_TRUE(IsRefusal(Editor::UpdateMarkup(Context, {{"entityId", village}, {"closed", false}})));
     EXPECT_TRUE(IsRefusal(Editor::UpdateMarkup(Context, {{"entityId", village}, {"center", {0, 0, 0}}})));
-    EXPECT_EQ(World.GetComponent<Components::MarkupRegion>(ECS::EntityHandle(village))->MemberCount, 0u);
+    EXPECT_EQ(World.GetComponent<Components::MarkupRegion>(ECS::EntityHandle::FromBits(village))->MemberCount, 0u);
 
     many.erase(many.begin() + 1, many.end());
     const json updated = Editor::UpdateMarkup(
         Context, {{"entityId", village}, {"outline", Square(0.0f, 0.0f, 300.0f)}, {"extrudeHeight", 20}, {"members", many}});
     ASSERT_FALSE(IsRefusal(updated)) << updated.dump();
-    EXPECT_EQ(World.GetComponent<Components::MarkupRegion>(ECS::EntityHandle(village))->ExtrudeHeight, 20.0f);
-    EXPECT_EQ(World.GetComponent<Components::MarkupRegion>(ECS::EntityHandle(village))->MemberCount, 1u);
+    EXPECT_EQ(World.GetComponent<Components::MarkupRegion>(ECS::EntityHandle::FromBits(village))->ExtrudeHeight, 20.0f);
+    EXPECT_EQ(World.GetComponent<Components::MarkupRegion>(ECS::EntityHandle::FromBits(village))->MemberCount, 1u);
     EXPECT_EQ(Editor::GetMarkup(Context, {{"entityId", village}})["markup"]["shape"]["knots"], Square(0.0f, 0.0f, 300.0f));
 }
 
@@ -783,7 +783,7 @@ TEST_F(MarkupRequestsTest, MembersAndExclusionsTogetherHoldAtMost32)
     EXPECT_NE(refused.dump().find("at most 32"), std::string::npos) << refused.dump();
     EXPECT_EQ(MarkupService::Get().GetMarkups(World).size(), markupsBefore);
 
-    const uint32 forest = Editor::CreateMarkup(Context, {{"title", "Forest"},
+    const ECS::EntityId forest = Editor::CreateMarkup(Context, {{"title", "Forest"},
                                                          {"kind", "region"},
                                                          {"outline", Square(0.0f, 0.0f, 200.0f)},
                                                          {"members", members}})["entityId"];
@@ -792,27 +792,27 @@ TEST_F(MarkupRequestsTest, MembersAndExclusionsTogetherHoldAtMost32)
     ASSERT_TRUE(IsRefusal(over));
     EXPECT_NE(over.dump().find("at most 32"), std::string::npos) << over.dump();
     EXPECT_EQ(MarkupService::Get().GetMarkups(World).size(), markupsWithForest);
-    EXPECT_EQ(World.GetComponent<Components::MarkupRegion>(ECS::EntityHandle(forest))->MemberCount, 20u);
+    EXPECT_EQ(World.GetComponent<Components::MarkupRegion>(ECS::EntityHandle::FromBits(forest))->MemberCount, 20u);
 }
 
 // Exclusions added by markup_update and their place in the member list are one undo step.
 TEST_F(MarkupRequestsTest, ExclusionsAddedByAnUpdateAreOneUndoStep)
 {
-    const uint32 forest = Editor::CreateMarkup(
+    const ECS::EntityId forest = Editor::CreateMarkup(
         Context, {{"title", "Forest"}, {"kind", "region"}, {"outline", Square(0.0f, 0.0f, 200.0f)}})["entityId"];
     const json updated = Editor::UpdateMarkup(
         Context, {{"entityId", forest}, {"exclusions", json::array({Square(80.0f, 80.0f, 40.0f)})}});
     ASSERT_FALSE(IsRefusal(updated)) << updated.dump();
-    const auto* region = World.GetComponent<Components::MarkupRegion>(ECS::EntityHandle(forest));
+    const auto* region = World.GetComponent<Components::MarkupRegion>(ECS::EntityHandle::FromBits(forest));
     ASSERT_EQ(region->MemberCount, 1u);
     const ECS::EntityHandle clearing = region->Members[0].Entity;
-    EXPECT_EQ(World.GetComponent<Components::Parent>(clearing)->Entity, ECS::EntityHandle(forest));
+    EXPECT_EQ(World.GetComponent<Components::Parent>(clearing)->Entity, ECS::EntityHandle::FromBits(forest));
     const json middle = json::array({json::array({100.0f, 100.0f})});
     EXPECT_FALSE(Editor::ContainsInMarkup(Context, {{"entityId", forest}, {"points", middle}})["inside"][0].get<bool>());
 
     Undo.Undo();
     EXPECT_FALSE(World.IsValid(clearing));
-    EXPECT_EQ(World.GetComponent<Components::MarkupRegion>(ECS::EntityHandle(forest))->MemberCount, 0u);
+    EXPECT_EQ(World.GetComponent<Components::MarkupRegion>(ECS::EntityHandle::FromBits(forest))->MemberCount, 0u);
     EXPECT_TRUE(Editor::ContainsInMarkup(Context, {{"entityId", forest}, {"points", middle}})["inside"][0].get<bool>());
     Undo.Redo();
     EXPECT_TRUE(World.IsValid(clearing));
@@ -823,9 +823,9 @@ TEST_F(MarkupRequestsTest, ExclusionsAddedByAnUpdateAreOneUndoStep)
 // with its members on redo, and an outline and height change undoes to the old ones.
 TEST_F(MarkupRequestsTest, ARegionUpdateIsOneUndoStepAndRedoKeepsItsMembers)
 {
-    const uint32 field = Create("Field", {{"halfExtents", {30.0f, 6.0f, 20.0f}}});
-    const uint32 well = Create("Well", {{"shape", "sphere"}});
-    const ECS::EntityHandle entity(field);
+    const ECS::EntityId field = Create("Field", {{"halfExtents", {30.0f, 6.0f, 20.0f}}});
+    const ECS::EntityId well = Create("Well", {{"shape", "sphere"}});
+    const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(field);
     const size_t steps = Undo.GetUndoCount();
     const json converted = Editor::UpdateMarkup(
         Context, {{"entityId", field},
@@ -860,15 +860,15 @@ TEST_F(MarkupRequestsTest, ARegionUpdateIsOneUndoStepAndRedoKeepsItsMembers)
 // box back as it was.
 TEST_F(MarkupRequestsTest, ABoxConvertsToARegionAsOneUndoStepKeepingItsNotes)
 {
-    const uint32 field = Create("Field", {{"halfExtents", {30.0f, 6.0f, 20.0f}}, {"description", "Wheat"}});
+    const ECS::EntityId field = Create("Field", {{"halfExtents", {30.0f, 6.0f, 20.0f}}, {"description", "Wheat"}});
     (void)Editor::CommentOnMarkup(Context, {{"entityId", field}, {"text", "Fence it"}});
     (void)Editor::UpdateMarkup(Context, {{"entityId", field}, {"status", "Requested"}});
-    const std::size_t entries = MarkupService::Get().FindNotes(World, ECS::EntityHandle(field))->Entries.size();
-    const Components::Transform boxTransform = *World.GetComponent<Components::Transform>(ECS::EntityHandle(field));
+    const std::size_t entries = MarkupService::Get().FindNotes(World, ECS::EntityHandle::FromBits(field))->Entries.size();
+    const Components::Transform boxTransform = *World.GetComponent<Components::Transform>(ECS::EntityHandle::FromBits(field));
 
     const json converted = Editor::UpdateMarkup(Context, {{"entityId", field}, {"kind", "region"}});
     ASSERT_FALSE(IsRefusal(converted)) << converted.dump();
-    const ECS::EntityHandle entity(field);
+    const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(field);
     EXPECT_EQ(World.GetComponent<Components::MarkupVolume>(entity), nullptr);
     ASSERT_NE(World.GetComponent<Components::MarkupRegion>(entity), nullptr);
     EXPECT_EQ(World.GetComponent<Components::MarkupRegion>(entity)->ExtrudeHeight, 12.0f);
@@ -895,10 +895,10 @@ TEST_F(MarkupRequestsTest, ABoxConvertsToARegionAsOneUndoStepKeepingItsNotes)
 // agent's stand-in box for a way becomes the way without losing its conversation.
 TEST_F(MarkupRequestsTest, ABoxConvertsToAPathAsOneUndoStepKeepingItsThread)
 {
-    const uint32 road = Create("Road", {{"description", "To the gate"}, {"color", {0.2f, 0.4f, 0.8f, 1.0f}}});
+    const ECS::EntityId road = Create("Road", {{"description", "To the gate"}, {"color", {0.2f, 0.4f, 0.8f, 1.0f}}});
     (void)Editor::CommentOnMarkup(Context, {{"entityId", road}, {"text", "Follow the river"}});
     (void)Editor::UpdateMarkup(Context, {{"entityId", road}, {"status", "Requested"}});
-    const ECS::EntityHandle entity(road);
+    const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(road);
     const std::size_t entries = MarkupService::Get().FindNotes(World, entity)->Entries.size();
     const Components::Markup before = MarkupOf(road);
 
@@ -926,7 +926,7 @@ TEST_F(MarkupRequestsTest, ABoxConvertsToAPathAsOneUndoStepKeepingItsThread)
 // A region frames over the sphere around its ring and its height.
 TEST_F(MarkupRequestsTest, FrameFitsARegionsRingAndHeight)
 {
-    const uint32 forest = Editor::CreateMarkup(
+    const ECS::EntityId forest = Editor::CreateMarkup(
         Context, {{"title", "Forest"}, {"kind", "region"}, {"outline", Square(-50.0f, -50.0f, 100.0f)}})["entityId"];
     SceneViewCameraPose framed{};
     const json result = Editor::FrameMarkup(Context, {{"entityId", forest}}, framed);
@@ -940,20 +940,20 @@ TEST_F(MarkupRequestsTest, FrameFitsARegionsRingAndHeight)
 // undo revives it and the region's list names it again.
 TEST_F(MarkupRequestsTest, ADeletedMemberIsSkippedAndUndoRestoresIt)
 {
-    const uint32 lake = Create("Lake", {{"shape", "sphere"}, {"center", {20.0f, 0.0f, 20.0f}},
+    const ECS::EntityId lake = Create("Lake", {{"shape", "sphere"}, {"center", {20.0f, 0.0f, 20.0f}},
                                         {"halfExtents", {15.0f, 15.0f, 15.0f}}});
-    const uint32 forest = Editor::CreateMarkup(Context, ForestParams(lake))["entityId"];
+    const ECS::EntityId forest = Editor::CreateMarkup(Context, ForestParams(lake))["entityId"];
     const json shore = json::array({json::array({20.0f, 20.0f})});
     ASSERT_FALSE(Editor::ContainsInMarkup(Context, {{"entityId", forest}, {"points", shore}})["inside"][0].get<bool>());
 
     Undo.Execute(std::make_unique<Editor::DeleteEntitiesCommand>("Delete", &World, &Notifications,
-                                                                 std::vector<ECS::EntityHandle>{ECS::EntityHandle(lake)}));
-    EXPECT_FALSE(World.IsValid(ECS::EntityHandle(lake)));
+                                                                 std::vector<ECS::EntityHandle>{ECS::EntityHandle::FromBits(lake)}));
+    EXPECT_FALSE(World.IsValid(ECS::EntityHandle::FromBits(lake)));
     EXPECT_TRUE(Editor::ContainsInMarkup(Context, {{"entityId", forest}, {"points", shore}})["inside"][0].get<bool>());
     EXPECT_EQ(Editor::GetMarkup(Context, {{"entityId", forest}})["markup"]["shape"]["members"][0]["deleted"], true);
 
     Undo.Undo();
-    ASSERT_TRUE(World.IsValid(ECS::EntityHandle(lake)));
+    ASSERT_TRUE(World.IsValid(ECS::EntityHandle::FromBits(lake)));
     EXPECT_FALSE(Editor::ContainsInMarkup(Context, {{"entityId", forest}, {"points", shore}})["inside"][0].get<bool>());
 }
 
@@ -962,11 +962,11 @@ TEST_F(MarkupRequestsTest, ADeletedMemberIsSkippedAndUndoRestoresIt)
 // duplicated alone shares every member.
 TEST_F(MarkupRequestsTest, ADuplicateRemapsTheMembersCopiedWithItAndSharesTheRest)
 {
-    const uint32 lake = Create("Lake", {{"shape", "sphere"}, {"center", {20.0f, 0.0f, 20.0f}},
+    const ECS::EntityId lake = Create("Lake", {{"shape", "sphere"}, {"center", {20.0f, 0.0f, 20.0f}},
                                         {"halfExtents", {15.0f, 15.0f, 15.0f}}});
     const json created = Editor::CreateMarkup(Context, ForestParams(lake));
-    const ECS::EntityHandle forest(created["entityId"].get<uint32>());
-    const ECS::EntityHandle clearing(created["exclusionIds"][0].get<uint32>());
+    const ECS::EntityHandle forest = ECS::EntityHandle::FromBits(created["entityId"].get<ECS::EntityId>());
+    const ECS::EntityHandle clearing = ECS::EntityHandle::FromBits(created["exclusionIds"][0].get<ECS::EntityId>());
 
     const Editor::EntityDuplicateResult duplicate = Editor::DuplicateEntitySubtreeRoots(World, {forest});
     ASSERT_EQ(duplicate.NewRoots.size(), 1u);
@@ -974,7 +974,7 @@ TEST_F(MarkupRequestsTest, ADuplicateRemapsTheMembersCopiedWithItAndSharesTheRes
     const auto* copied = World.GetComponent<Components::MarkupRegion>(copy);
     ASSERT_NE(copied, nullptr);
     ASSERT_EQ(copied->MemberCount, 2u);
-    EXPECT_EQ(copied->Members[0].Entity, ECS::EntityHandle(lake));
+    EXPECT_EQ(copied->Members[0].Entity, ECS::EntityHandle::FromBits(lake));
     const ECS::EntityHandle copiedClearing = copied->Members[1].Entity;
     EXPECT_NE(copiedClearing, clearing);
     ASSERT_TRUE(World.IsValid(copiedClearing));
@@ -987,22 +987,22 @@ TEST_F(MarkupRequestsTest, ADuplicateRemapsTheMembersCopiedWithItAndSharesTheRes
                   {"kind", "region"},
                   {"outline", Square(0.0f, 0.0f, 50.0f)},
                   {"members", json::array({json{{"entityId", lake}, {"mode", "exclude"}},
-                                           json{{"entityId", clearing.id}, {"mode", "include"}}})}});
+                                           json{{"entityId", clearing.Bits()}, {"mode", "include"}}})}});
     const Editor::EntityDuplicateResult alone =
-        Editor::DuplicateEntitySubtreeRoots(World, {ECS::EntityHandle(village["entityId"].get<uint32>())});
+        Editor::DuplicateEntitySubtreeRoots(World, {ECS::EntityHandle::FromBits(village["entityId"].get<ECS::EntityId>())});
     ASSERT_EQ(alone.NewRoots.size(), 1u);
     const auto* shared = World.GetComponent<Components::MarkupRegion>(alone.NewRoots[0]);
     ASSERT_EQ(shared->MemberCount, 2u);
-    EXPECT_EQ(shared->Members[0].Entity, ECS::EntityHandle(lake));
+    EXPECT_EQ(shared->Members[0].Entity, ECS::EntityHandle::FromBits(lake));
     EXPECT_EQ(shared->Members[1].Entity, clearing);
 }
 
 // A committed outline edit stamps the region; a knot selection (an inspector rebuild) does not.
 TEST_F(MarkupRequestsTest, AnOutlineCommitStampsTheRegionAndAKnotSelectionDoesNot)
 {
-    const uint32 forest = Editor::CreateMarkup(
+    const ECS::EntityId forest = Editor::CreateMarkup(
         Context, {{"title", "Forest"}, {"kind", "region"}, {"outline", Square(0.0f, 0.0f, 200.0f)}})["entityId"];
-    const ECS::EntityHandle entity(forest);
+    const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(forest);
     const uint32 created = MarkupOf(forest).Revision;
     Notifications.NotifyComponentChange<Components::SplineComponent>(
         &World, entity, Editor::EditorChangeNotifications::ChangeKind::InspectorRebuild);
@@ -1048,10 +1048,10 @@ TEST_F(MarkupRequestsTest, ThePackageRequestsAnswerAsTheMethodsDo)
     const json created = Editor::CreateMarkup(
         context, {{"title", "Harbor"}, {"center", {10.0f, 0.0f, 20.0f}}, {"halfExtents", {5.0f, 2.0f, 5.0f}}});
     ASSERT_FALSE(IsRefusal(created)) << created.dump();
-    const uint32 id = created["entityId"];
+    const ECS::EntityId id = created["entityId"];
     const Editor::EditorMarkupRequests& requests = Editor::EditorMarkupRequests::Get();
 
-    const ECS::EntityHandle harbor(id);
+    const ECS::EntityHandle harbor = ECS::EntityHandle::FromBits(id);
     const Editor::MarkupRequestAnswer query = requests.Query(harbor);
     EXPECT_FALSE(query.IsRefusal()) << query.Refusal;
     EXPECT_EQ(query.Result, Editor::GetMarkup(context, {{"entityId", id}}));
@@ -1063,10 +1063,10 @@ TEST_F(MarkupRequestsTest, ThePackageRequestsAnswerAsTheMethodsDo)
     const Editor::MarkupRequestAnswer comment = requests.Comment(harbor, "Move the pier", MarkupAuthor::User);
     ASSERT_FALSE(comment.IsRefusal()) << comment.Refusal;
     EXPECT_EQ(comment.Result["entry"]["author"], "User");
-    EXPECT_EQ(MarkupService::Get().FindNotes(*primary, ECS::EntityHandle(id))->Entries.back().Text, "Move the pier");
+    EXPECT_EQ(MarkupService::Get().FindNotes(*primary, ECS::EntityHandle::FromBits(id))->Entries.back().Text, "Move the pier");
     const std::string unknown = "No mark-up has that entityId; call markup_list for the current ones";
-    EXPECT_EQ(requests.Query(ECS::EntityHandle(id + 1000)).Refusal, unknown);
-    EXPECT_EQ(requests.Frame(ECS::EntityHandle(id + 1000)).Refusal, unknown);
+    EXPECT_EQ(requests.Query(ECS::EntityHandle::FromBits(id + 1000)).Refusal, unknown);
+    EXPECT_EQ(requests.Frame(ECS::EntityHandle::FromBits(id + 1000)).Refusal, unknown);
     // No Scene View in this host.
     EXPECT_EQ(requests.Frame(harbor).Refusal, "Open a Scene View to frame the mark-up");
     m_Bridge->SetPlayModeProvider([]() { return true; });
@@ -1074,7 +1074,7 @@ TEST_F(MarkupRequestsTest, ThePackageRequestsAnswerAsTheMethodsDo)
     EXPECT_EQ(requests.Query(harbor).Refusal, playing);
     EXPECT_EQ(requests.Frame(harbor).Refusal, playing);
 
-    primary->DestroyEntityImmediate(ECS::EntityHandle(id));
+    primary->DestroyEntityImmediate(ECS::EntityHandle::FromBits(id));
     Editor::EditorMarkupRequests::Get().Install({});
     MarkupEditorBridge::Install(nullptr);
 }
@@ -1084,9 +1084,9 @@ TEST_F(MarkupRequestsTest, ThePackageRequestsAnswerAsTheMethodsDo)
 // sphere fits the field of view.
 TEST_F(MarkupRequestsTest, ARegionFramesItsOutlineSeenFromAbove)
 {
-    const uint32 forest = Editor::CreateMarkup(
+    const ECS::EntityId forest = Editor::CreateMarkup(
         Context, {{"title", "Forest"}, {"kind", "region"}, {"outline", Square(0.0f, 0.0f, 200.0f)}})["entityId"];
-    const std::optional<Editor::MarkupWorldVolume> volume = Editor::ReadMarkupFrameVolume(Context, ECS::EntityHandle(forest));
+    const std::optional<Editor::MarkupWorldVolume> volume = Editor::ReadMarkupFrameVolume(Context, ECS::EntityHandle::FromBits(forest));
     ASSERT_TRUE(volume.has_value());
     // The outline's farthest corner from the volume's center lies inside its sphere.
     const float cornerReach = std::hypot(std::max(volume->Center.x, 200.0f - volume->Center.x),

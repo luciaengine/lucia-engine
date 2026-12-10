@@ -35,7 +35,7 @@ public:
     std::size_t GetComparisonSortedCountForTesting() const { return m_ComparisonSorted; }
 
 private:
-    std::vector<uint32_t> m_SeenId;      // per index: the first id seen this call (valid where its bit is set)
+    std::vector<EntityId> m_SeenId;      // per index: the first id seen this call (valid where its bit is set)
     std::vector<uint64_t> m_Present;     // one bit per index seen this call; all zero between calls
     std::vector<EntityHandle> m_Extra;   // the comparison-sorted remainder
     std::size_t m_ComparisonSorted = 0;

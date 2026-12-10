@@ -233,7 +233,7 @@ void PlayModeManager::EnsureManagedPlayModeBindings()
 #endif
 }
 
-bool PlayModeManager::IsRuntimeEntity(std::uint32_t packedEntityId) const
+bool PlayModeManager::IsRuntimeEntity(ECS::EntityId packedEntityId) const
 {
     if (!IsPlayingOrPaused())
         return false;
@@ -473,7 +473,7 @@ void PlayModeManager::EnterPlayMode()
         m_PrePlayEntityIds.clear();
         m_PrePlayEntityIds.reserve(alive.size());
         for (const auto& e : alive)
-            m_PrePlayEntityIds.insert(e.id);
+            m_PrePlayEntityIds.insert(e.Bits());
     }
 
     // Hot-reload is allowed during play mode: the assembly swap executes on the

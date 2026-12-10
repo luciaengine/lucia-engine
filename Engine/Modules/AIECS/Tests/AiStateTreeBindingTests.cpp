@@ -88,7 +88,7 @@ struct TestAlarm
 };
 
 // The entity ids that the Report command saw, in the order AiApplySystem ran it.
-std::vector<uint32> g_Reports;
+std::vector<ECS::EntityId> g_Reports;
 // The exit reasons of the Hold tasks, in call order. One thread runs the programs that use Hold.
 std::vector<AIECS::AiTaskExitReason> g_HoldExits;
 // The exit reasons of the Guard tasks, in call order. One agent runs the programs that use Guard.
@@ -140,7 +140,7 @@ AIECS::AiTaskStatus TickReport(AIECS::AiTaskContext& context)
 
 void ApplyReport(ECS::World&, ECS::EntityHandle agent, const AIECS::AiCommand&)
 {
-    g_Reports.push_back(agent.id);
+    g_Reports.push_back(agent.Bits());
 }
 
 void ReadAlarm(const ECS::World& world, std::span<const ECS::EntityHandle> agents, std::span<uint8> out)
@@ -435,7 +435,7 @@ TEST(AiStateTreeBinding, AnAgentThatCannotRunItsTreeDoesNotDecide)
     EXPECT_EQ(TestLog::CountLinesContaining(lines, "Give them a larger cell class"), 1u);
     EXPECT_EQ(TestLog::CountLinesContaining(lines, "Load the module that registers it"), 1u);
     for (const ECS::EntityHandle entity : {noTree, noCells, removed})
-        EXPECT_TRUE(PathOf(world, entity).empty()) << "entity " << entity.id;
+        EXPECT_TRUE(PathOf(world, entity).empty()) << "entity " << entity.Bits();
 }
 
 // Equal agents and seeds give the same paths on one thread and on a pool of workers.
@@ -480,9 +480,9 @@ TEST(AiStateTreeBinding, TaskOrdersRunInEntityOrderAcrossPrograms)
     const uint16 watch = Compile(registry, kWatch);
     const uint16 copy = Compile(registry, kWatch);
     AIECS::AiTestWorld test(registry, 7);
-    std::vector<uint32> created;
+    std::vector<ECS::EntityId> created;
     for (uint32 index = 0; index < 6; ++index)
-        created.push_back(AddAgent(test.GetWorld(), index % 2 == 0 ? copy : watch).id);
+        created.push_back(AddAgent(test.GetWorld(), index % 2 == 0 ? copy : watch).Bits());
     g_Reports.clear();
 
     test.Step();

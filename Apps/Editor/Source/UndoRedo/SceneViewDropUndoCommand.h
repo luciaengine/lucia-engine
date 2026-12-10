@@ -89,7 +89,7 @@ class SceneViewDropUndoCommand final : public IEditorCommand
     static std::vector<ECS::EntityHandle> MergeDroppedSubtrees(ECS::World& world,
                                                                const std::vector<ECS::EntityHandle>& roots)
     {
-        std::unordered_set<std::uint32_t> seen;
+        std::unordered_set<ECS::EntityId> seen;
         std::vector<ECS::EntityHandle> out;
         seen.reserve(static_cast<size_t>(roots.size()) * 16u);
         out.reserve(static_cast<size_t>(roots.size()) * 16u);
@@ -107,7 +107,7 @@ class SceneViewDropUndoCommand final : public IEditorCommand
                 {
                     continue;
                 }
-                if (seen.insert(e.id).second)
+                if (seen.insert(e.Bits()).second)
                 {
                     out.push_back(e);
                 }
@@ -115,7 +115,7 @@ class SceneViewDropUndoCommand final : public IEditorCommand
         }
 
         std::sort(out.begin(), out.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b)
-                  { return a.id < b.id; });
+                  { return a.Bits() < b.Bits(); });
         return out;
     }
 

@@ -27,7 +27,7 @@ namespace GameEngine::ComponentScanner
 //   Vec2 .. Mat4    const T* in, T* out                    C# System.Numerics Vector2 .. Matrix4x4
 //   ColorLinear     const T* in, T* out                    C# ColorLinear (four linear floats)
 //   Record          const T* in, T* out                    C# the record, explicit layout
-//   Entity          std::uint32_t, the packed EntityHandle C# uint (the public type is GameEngine.Entity)
+//   Entity          ECS::EntityId, the packed EntityHandle C# EntityId (the public type is GameEngine.Entity)
 //   RenderLayerMask std::uint32_t, the mask's Bits          C# uint (the public type is RenderLayerMask)
 //   String in       const char* name, std::int32_t nameLength   C# byte*, int (the public type is string)
 //   String return   char* outResult, std::int32_t outResultCapacity, std::int32_t* outResultLength
@@ -54,7 +54,7 @@ namespace GameEngine::ComponentScanner
 // capacity, a negative capacity and a null count slot are refused; a capacity of 0 asks the count.
 //
 // An event crosses as two table entries after the functions, in the description's order:
-//   Subscribe<Name>(std::uint32_t scope, const ScriptCallback<Payload>* callback, std::uint64_t* outSubscription)
+//   Subscribe<Name>(ECS::EntityId scope, const ScriptCallback<Payload>* callback, std::uint64_t* outSubscription)
 //   Unsubscribe<Name>(std::uint64_t subscription)
 // The scope is an entity; an invalid one is refused with GE_Result_InvalidArg. The callback's
 // Invoke runs on the event's delivery thread, and its Ended once, when the subscription ends.

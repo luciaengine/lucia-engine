@@ -242,7 +242,7 @@ namespace GameEngine.ECS
         /// engine keeps its own bytes of every field the mirror does not let a script write (hidden, read-only
         /// and runtime fields), and refuses a component the engine owns with InvalidOperationException.
         /// </summary>
-        public static void Set(in WorldHandle world, uint entityId, in T value)
+        public static void Set(in WorldHandle world, EntityId entityId, in T value)
         {
             Span<byte> tmp = stackalloc byte[Unsafe.SizeOf<T>()];
             MemoryMarshal.Write(tmp, in value);
@@ -253,7 +253,7 @@ namespace GameEngine.ECS
         }
 
         /// <summary>Reads component value from the entity.</summary>
-        public static T Get(in WorldHandle world, uint entityId)
+        public static T Get(in WorldHandle world, EntityId entityId)
         {
             int size = Unsafe.SizeOf<T>();
             Span<byte> tmp = stackalloc byte[size];
@@ -301,10 +301,10 @@ namespace GameEngine.ECS
         /// Creates an empty entity (Transform + Name), optionally parented.
         /// Returns the packed entity id (index+version).
         /// </summary>
-        public uint CreateEmptyEntity(string name, uint parentEntityId = 0)
+        public EntityId CreateEmptyEntity(string name, EntityId parentEntityId = 0)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
-            if (Native.TryCreateEmptyEntity(m_handle, name ?? string.Empty, parentEntityId, out uint entity) != 0)
+            if (Native.TryCreateEmptyEntity(m_handle, name ?? string.Empty, parentEntityId, out EntityId entity) != 0)
                 throw new InvalidOperationException("Failed to create entity");
             return entity;
         }
@@ -313,16 +313,16 @@ namespace GameEngine.ECS
         /// Creates a primitive entity (Transform + Name + MeshRenderer), optionally parented.
         /// Returns the packed entity id (index+version).
         /// </summary>
-        public uint CreatePrimitive(PrimitiveType primitive, string name, uint parentEntityId = 0)
+        public EntityId CreatePrimitive(PrimitiveType primitive, string name, EntityId parentEntityId = 0)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
-            if (Native.TryCreatePrimitive(m_handle, primitive, name ?? string.Empty, parentEntityId, out uint entity) != 0)
+            if (Native.TryCreatePrimitive(m_handle, primitive, name ?? string.Empty, parentEntityId, out EntityId entity) != 0)
                 throw new InvalidOperationException("Failed to create primitive");
             return entity;
         }
 
         /// <summary>Returns true if the entity handle is currently valid/alive in this world.</summary>
-        public bool IsEntityValid(uint entityId)
+        public bool IsEntityValid(EntityId entityId)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
             if (Native.TryIsEntityValid(m_handle, entityId, out bool valid) != 0)
@@ -342,7 +342,7 @@ namespace GameEngine.ECS
         /// falls back to immediate destruction only when the command buffer is full and
         /// structural-change deferral is not active.
         /// </remarks>
-        public void DestroyEntity(uint entityId)
+        public void DestroyEntity(EntityId entityId)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
             if (Native.TryDestroyEntity(m_handle, entityId) != 0)
@@ -350,7 +350,7 @@ namespace GameEngine.ECS
         }
 
         /// <summary>Sets the Name component (creates it if missing).</summary>
-        public void SetName(uint entityId, string name)
+        public void SetName(EntityId entityId, string name)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
             if (Native.TrySetName(m_handle, entityId, name ?? string.Empty) != 0)
@@ -358,7 +358,7 @@ namespace GameEngine.ECS
         }
 
         /// <summary>Gets the Name component. Throws if missing.</summary>
-        public string GetName(uint entityId)
+        public string GetName(EntityId entityId)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
             int rc = Native.TryGetName(m_handle, entityId, out string name);
@@ -368,7 +368,7 @@ namespace GameEngine.ECS
         }
 
         /// <summary>Sets the local Transform matrix (column-major, 16 floats). Creates Transform if missing.</summary>
-        public void SetTransformMatrix(uint entityId, ReadOnlySpan<float> matrix16)
+        public void SetTransformMatrix(EntityId entityId, ReadOnlySpan<float> matrix16)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
             if (matrix16.Length < 16) throw new ArgumentException("matrix16 must contain at least 16 floats", nameof(matrix16));
@@ -378,7 +378,7 @@ namespace GameEngine.ECS
         }
 
         /// <summary>Gets the local Transform matrix (column-major, 16 floats). Throws if missing.</summary>
-        public float[] GetTransformMatrix(uint entityId)
+        public float[] GetTransformMatrix(EntityId entityId)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
             int rc = Native.TryGetTransform(m_handle, entityId, out float[] m);
@@ -391,7 +391,7 @@ namespace GameEngine.ECS
         /// Sets an arbitrary component (identified by ComponentTypeId) from raw bytes. A component the engine owns is
         /// refused with InvalidOperationException, as <c>ComponentType&lt;T&gt;.Set</c> refuses it.
         /// </summary>
-        public void SetComponentBytes(uint entityId, ulong componentTypeId, ReadOnlySpan<byte> bytes)
+        public void SetComponentBytes(EntityId entityId, ulong componentTypeId, ReadOnlySpan<byte> bytes)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
             int rc = Native.TrySetComponentBytes(m_handle, entityId, componentTypeId, bytes);
@@ -403,7 +403,7 @@ namespace GameEngine.ECS
 
         // A script's write of an engine component (ComponentType<T>.Set of a mirror): the engine keeps the bytes it
         // owns and refuses a component it owns, with its last error.
-        internal void SetComponentBytesFromScript(uint entityId, ulong componentTypeId, ReadOnlySpan<byte> bytes)
+        internal void SetComponentBytesFromScript(EntityId entityId, ulong componentTypeId, ReadOnlySpan<byte> bytes)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
             int rc = Native.TrySetComponentBytesFromScript(m_handle, entityId, componentTypeId, bytes);
@@ -415,7 +415,7 @@ namespace GameEngine.ECS
         }
 
         /// <summary>Gets an arbitrary component (identified by ComponentTypeId) as raw bytes.</summary>
-        public byte[] GetComponentBytes(uint entityId, ulong componentTypeId)
+        public byte[] GetComponentBytes(EntityId entityId, ulong componentTypeId)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
             int rc = Native.TryGetComponentBytes(m_handle, entityId, componentTypeId, out var bytes);
@@ -428,7 +428,7 @@ namespace GameEngine.ECS
         /// Tries to read an arbitrary component (identified by ComponentTypeId) into a caller-provided buffer.
         /// This is allocation-free and intended for tight loops.
         /// </summary>
-        public bool TryGetComponentBytesInto(uint entityId, ulong componentTypeId, Span<byte> destination, out uint writtenBytes)
+        public bool TryGetComponentBytesInto(EntityId entityId, ulong componentTypeId, Span<byte> destination, out uint writtenBytes)
         {
             writtenBytes = 0;
             if (m_handle == 0) return false;
@@ -437,7 +437,7 @@ namespace GameEngine.ECS
         }
 
         /// <summary>Returns true if the entity has a component of the given type.</summary>
-        public bool HasComponent(uint entityId, ulong componentTypeId)
+        public bool HasComponent(EntityId entityId, ulong componentTypeId)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
             return Internal.ChunkQueryNative.HasComponent(m_handle, entityId, componentTypeId);
@@ -448,14 +448,14 @@ namespace GameEngine.ECS
         /// A component with no on/off state (a built-in such as Transform) is always on.
         /// The entity's own enabled state is separate.
         /// </summary>
-        public bool IsEnabled<T>(uint entityId) where T : unmanaged
+        public bool IsEnabled<T>(EntityId entityId) where T : unmanaged
         {
             ulong disabledTypeId = ComponentType<T>.DisabledTypeId;
             return disabledTypeId == 0 || !HasComponent(entityId, disabledTypeId);
         }
 
         /// <summary>Removes an arbitrary component (identified by ComponentTypeId).</summary>
-        public void RemoveComponent(uint entityId, ulong componentTypeId)
+        public void RemoveComponent(EntityId entityId, ulong componentTypeId)
         {
             if (m_handle == 0) throw new InvalidOperationException("World handle is invalid");
             int rc = Native.TryRemoveComponent(m_handle, entityId, componentTypeId);
@@ -487,22 +487,22 @@ namespace GameEngine.ECS
         private delegate int GE_ECSABI_GetEntityCount_Delegate(ulong world, out int count);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int GE_ECSABI_CreateEmptyEntity_Delegate(ulong world, byte* nameUtf8, uint nameLen, uint parentEntity, out uint entity);
+        private delegate int GE_ECSABI_CreateEmptyEntity_Delegate(ulong world, byte* nameUtf8, uint nameLen, EntityId parentEntity, out EntityId entity);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int GE_ECSABI_CreatePrimitive_Delegate(ulong world, PrimitiveType primitive, byte* nameUtf8, uint nameLen, uint parentEntity, out uint entity);
+        private delegate int GE_ECSABI_CreatePrimitive_Delegate(ulong world, PrimitiveType primitive, byte* nameUtf8, uint nameLen, EntityId parentEntity, out EntityId entity);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int GE_ECSABI_IsEntityValid_Delegate(ulong world, uint entity, out int valid);
+        private delegate int GE_ECSABI_IsEntityValid_Delegate(ulong world, EntityId entity, out int valid);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int GE_ECSABI_DestroyEntity_Delegate(ulong world, uint entity);
+        private delegate int GE_ECSABI_DestroyEntity_Delegate(ulong world, EntityId entity);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int GE_ECSABI_SetName_Delegate(ulong world, uint entity, byte* nameUtf8, uint nameLen);
+        private delegate int GE_ECSABI_SetName_Delegate(ulong world, EntityId entity, byte* nameUtf8, uint nameLen);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int GE_ECSABI_GetName_Delegate(ulong world, uint entity, byte* outNameUtf8, uint outCap, out uint outLen);
+        private delegate int GE_ECSABI_GetName_Delegate(ulong world, EntityId entity, byte* outNameUtf8, uint outCap, out uint outLen);
 
         [StructLayout(LayoutKind.Sequential)]
         private struct GE_ECS_Transform
@@ -511,10 +511,10 @@ namespace GameEngine.ECS
         }
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int GE_ECSABI_GetTransform_Delegate(ulong world, uint entity, out GE_ECS_Transform transform);
+        private delegate int GE_ECSABI_GetTransform_Delegate(ulong world, EntityId entity, out GE_ECS_Transform transform);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int GE_ECSABI_SetTransform_Delegate(ulong world, uint entity, in GE_ECS_Transform transform);
+        private delegate int GE_ECSABI_SetTransform_Delegate(ulong world, EntityId entity, in GE_ECS_Transform transform);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int GE_ECSABI_RegisterBlobComponent_Delegate(byte* nameUtf8, uint nameLen, uint sizeBytes, out ulong typeId);
@@ -531,13 +531,13 @@ namespace GameEngine.ECS
         private delegate int GE_ECSABI_GetComponentDisabledTypeId_Delegate(ulong componentTypeId, out ulong disabledTypeId);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int GE_ECSABI_SetComponentBytes_Delegate(ulong world, uint entity, ulong componentTypeId, byte* data, uint dataLen);
+        private delegate int GE_ECSABI_SetComponentBytes_Delegate(ulong world, EntityId entity, ulong componentTypeId, byte* data, uint dataLen);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int GE_ECSABI_GetComponentBytes_Delegate(ulong world, uint entity, ulong componentTypeId, byte* outData, uint outCap, out uint outLen);
+        private delegate int GE_ECSABI_GetComponentBytes_Delegate(ulong world, EntityId entity, ulong componentTypeId, byte* outData, uint outCap, out uint outLen);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int GE_ECSABI_RemoveComponent_Delegate(ulong world, uint entity, ulong componentTypeId);
+        private delegate int GE_ECSABI_RemoveComponent_Delegate(ulong world, EntityId entity, ulong componentTypeId);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int GE_ECSABI_GetComponentDefaults_Delegate(byte* outData, uint outCap, out uint outLen);
@@ -629,7 +629,7 @@ namespace GameEngine.ECS
             return s_getEntityCount(world, out count);
         }
 
-        public static int TryCreateEmptyEntity(ulong world, string name, uint parentEntity, out uint entity)
+        public static int TryCreateEmptyEntity(ulong world, string name, EntityId parentEntity, out EntityId entity)
         {
             EnsureLoaded();
             entity = 0;
@@ -647,7 +647,7 @@ namespace GameEngine.ECS
             }
         }
 
-        public static int TryCreatePrimitive(ulong world, PrimitiveType primitive, string name, uint parentEntity, out uint entity)
+        public static int TryCreatePrimitive(ulong world, PrimitiveType primitive, string name, EntityId parentEntity, out EntityId entity)
         {
             EnsureLoaded();
             entity = 0;
@@ -665,7 +665,7 @@ namespace GameEngine.ECS
             }
         }
 
-        public static int TryIsEntityValid(ulong world, uint entity, out bool valid)
+        public static int TryIsEntityValid(ulong world, EntityId entity, out bool valid)
         {
             EnsureLoaded();
             valid = false;
@@ -676,7 +676,7 @@ namespace GameEngine.ECS
             return rc;
         }
 
-        public static int TryDestroyEntity(ulong world, uint entity)
+        public static int TryDestroyEntity(ulong world, EntityId entity)
         {
             EnsureLoaded();
             if (s_destroyEntity == null)
@@ -684,7 +684,7 @@ namespace GameEngine.ECS
             return s_destroyEntity(world, entity);
         }
 
-        public static int TrySetName(ulong world, uint entity, string name)
+        public static int TrySetName(ulong world, EntityId entity, string name)
         {
             EnsureLoaded();
             if (s_setName == null)
@@ -700,7 +700,7 @@ namespace GameEngine.ECS
             }
         }
 
-        public static int TryGetName(ulong world, uint entity, out string name)
+        public static int TryGetName(ulong world, EntityId entity, out string name)
         {
             EnsureLoaded();
             name = string.Empty;
@@ -730,7 +730,7 @@ namespace GameEngine.ECS
             }
         }
 
-        public static int TryGetTransform(ulong world, uint entity, out float[] matrix16)
+        public static int TryGetTransform(ulong world, EntityId entity, out float[] matrix16)
         {
             EnsureLoaded();
             matrix16 = new float[16];
@@ -746,7 +746,7 @@ namespace GameEngine.ECS
             return 0;
         }
 
-        public static int TrySetTransform(ulong world, uint entity, ReadOnlySpan<float> matrix16)
+        public static int TrySetTransform(ulong world, EntityId entity, ReadOnlySpan<float> matrix16)
         {
             EnsureLoaded();
             if (s_setTransform == null)
@@ -865,7 +865,7 @@ namespace GameEngine.ECS
         }
 
         /// <summary>A script's write of an engine component (ECS 2.4); the engine keeps the bytes it owns.</summary>
-        public static int TrySetComponentBytesFromScript(ulong world, uint entity, ulong componentTypeId, ReadOnlySpan<byte> data)
+        public static int TrySetComponentBytesFromScript(ulong world, EntityId entity, ulong componentTypeId, ReadOnlySpan<byte> data)
         {
             EnsureLoaded();
             if (s_setComponentBytesFromScript == null)
@@ -876,7 +876,7 @@ namespace GameEngine.ECS
             }
         }
 
-        public static int TrySetComponentBytes(ulong world, uint entity, ulong componentTypeId, ReadOnlySpan<byte> data)
+        public static int TrySetComponentBytes(ulong world, EntityId entity, ulong componentTypeId, ReadOnlySpan<byte> data)
         {
             EnsureLoaded();
             if (s_setComponentBytes == null)
@@ -889,7 +889,7 @@ namespace GameEngine.ECS
             }
         }
 
-        public static int TryGetComponentBytes(ulong world, uint entity, ulong componentTypeId, out byte[] bytes)
+        public static int TryGetComponentBytes(ulong world, EntityId entity, ulong componentTypeId, out byte[] bytes)
         {
             EnsureLoaded();
             bytes = Array.Empty<byte>();
@@ -913,7 +913,7 @@ namespace GameEngine.ECS
             }
         }
 
-        public static int TryGetComponentBytesInto(ulong world, uint entity, ulong componentTypeId, Span<byte> destination, out uint writtenBytes)
+        public static int TryGetComponentBytesInto(ulong world, EntityId entity, ulong componentTypeId, Span<byte> destination, out uint writtenBytes)
         {
             EnsureLoaded();
             writtenBytes = 0;
@@ -932,7 +932,7 @@ namespace GameEngine.ECS
             }
         }
 
-        public static int TryRemoveComponent(ulong world, uint entity, ulong componentTypeId)
+        public static int TryRemoveComponent(ulong world, EntityId entity, ulong componentTypeId)
         {
             EnsureLoaded();
             if (s_removeComponent == null)

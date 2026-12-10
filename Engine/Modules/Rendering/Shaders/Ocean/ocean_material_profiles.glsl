@@ -24,7 +24,7 @@ struct OceanWaterMaterial
     vec4 optics;
     uint foamTexture;   // bindless index; 0xffffffff = procedural foam
     uint normalTexture; // bindless index; 0xffffffff = none
-    uint entityId;
+    uint entityIndex;
     int priority;
 };
 #if !defined(GE_COMPAT_PROFILE)

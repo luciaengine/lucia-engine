@@ -83,7 +83,7 @@ uint16 MakeProgram(AIECS::AiRegistry& registry)
 }
 
 // The targets of the record commands, in the order AiApplySystem applies them.
-std::vector<uint32> g_Applied;
+std::vector<ECS::EntityId> g_Applied;
 uint16 g_RecordCommand = 0;
 constexpr uint16 kUnregisteredCommand = 7;
 constexpr uint16 kSecondUnregisteredCommand = 9;
@@ -107,7 +107,7 @@ AIECS::AiTaskStatus TickUnregistered(AIECS::AiTaskContext& context)
 
 void ApplyRecord(ECS::World&, ECS::EntityHandle, const AIECS::AiCommand& command)
 {
-    g_Applied.push_back(command.Target.id);
+    g_Applied.push_back(command.Target.Bits());
 }
 
 // A program with one option that always runs `task`.
@@ -244,7 +244,7 @@ TEST(AiDecideTests, ApplyRunsInEntityOrderAcrossPrograms)
 
     StepOneAiTick(registry, world);
 
-    EXPECT_EQ(g_Applied, (std::vector<uint32>{a.id, b.id, c.id, d.id}));
+    EXPECT_EQ(g_Applied, (std::vector<ECS::EntityId>{a.Bits(), b.Bits(), c.Bits(), d.Bits()}));
 }
 
 // At 60 steps per second and 20 AI ticks per second, three steps make one AI tick. Each agent
@@ -396,13 +396,13 @@ TEST(AiDecideTests, CadenceSpreadsFirstDecisionsByEntityIndex)
 
     test.Step(1);
     for (const ECS::EntityHandle agent : agents)
-        EXPECT_EQ(CountDecisions(test.GetWorld(), agent), agent.index % 4 == 0 ? 1u : 0u) << agent.index;
+        EXPECT_EQ(CountDecisions(test.GetWorld(), agent), agent.Index % 4 == 0 ? 1u : 0u) << agent.Index;
     test.Step(3);
     for (const ECS::EntityHandle agent : agents)
-        EXPECT_EQ(CountDecisions(test.GetWorld(), agent), 1u) << agent.index;
+        EXPECT_EQ(CountDecisions(test.GetWorld(), agent), 1u) << agent.Index;
     test.Step(4);
     for (const ECS::EntityHandle agent : agents)
-        EXPECT_EQ(CountDecisions(test.GetWorld(), agent), 2u) << agent.index;
+        EXPECT_EQ(CountDecisions(test.GetWorld(), agent), 2u) << agent.Index;
 }
 
 // A woken agent decides on the next AI tick, whatever its cadence, and then keeps its cadence.
@@ -624,7 +624,7 @@ TEST(AiDecideTests, AgentWhoseCellsCannotHoldTheCooldownsIsSkippedWithOneError)
     }
     EXPECT_EQ(TestLog::CountLinesContaining(lines, "cells cannot hold"), 2u);
     for (const ECS::EntityHandle skipped : {small, otherSmall, none})
-        EXPECT_EQ(CountDecisions(world, skipped), 0u) << skipped.index;
+        EXPECT_EQ(CountDecisions(world, skipped), 0u) << skipped.Index;
     EXPECT_EQ(CountDecisions(world, medium), 3u);
 }
 
@@ -646,5 +646,5 @@ TEST(AiDecideTests, OrdersOfAnAgentDestroyedByAnEarlierOrderAreSkipped)
 
     test.Step(1);
 
-    EXPECT_EQ(g_Applied, std::vector<uint32>{survivor.id});
+    EXPECT_EQ(g_Applied, std::vector<ECS::EntityId>{survivor.Bits()});
 }

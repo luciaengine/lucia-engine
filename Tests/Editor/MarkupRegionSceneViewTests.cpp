@@ -395,7 +395,7 @@ TEST_F(MarkupRegionSceneViewTest, TheGlowDrawsARegionFromItsMesh)
 {
     CreateRegion(kSquare);
     std::vector<Editor::MarkupDrawItem> items;
-    std::vector<uint32> excludedScratch;
+    std::vector<ECS::EntityId> excludedScratch;
     const std::size_t bodies =
         Editor::CollectMarkupDrawItems(m_World, *m_Bridge, {}, Vector3(0.0f, 80.0f, -150.0f), nullptr, 1, items, excludedScratch);
     ASSERT_EQ(items.size(), 1u);
@@ -425,7 +425,7 @@ TEST_F(MarkupRegionSceneViewTest, APathDrawsItsDrapedLineAndBandWithoutAGlowBody
     EXPECT_EQ(LineCount(), samples - 1);
 
     std::vector<Editor::MarkupDrawItem> items;
-    std::vector<uint32> excludedScratch;
+    std::vector<ECS::EntityId> excludedScratch;
     const std::size_t bodies =
         Editor::CollectMarkupDrawItems(m_World, *m_Bridge, {}, Vector3(0.0f, 80.0f, -150.0f), nullptr, 2, items, excludedScratch);
     ASSERT_EQ(items.size(), 1u);
@@ -497,7 +497,7 @@ TEST_F(MarkupRegionSceneViewTest, GetGivesTheGroundRangeOfARegionNoViewDrew)
     context.Bridge = m_Bridge.get();
     context.Undo = &undo;
     context.Notifications = &m_Notifications;
-    const nlohmann::json shape = Editor::GetMarkup(context, {{"entityId", region.id}})["markup"]["shape"];
+    const nlohmann::json shape = Editor::GetMarkup(context, {{"entityId", region.Bits()}})["markup"]["shape"];
     ASSERT_TRUE(shape.contains("groundRange")) << shape.dump();
 
     const auto* display = Display(region);

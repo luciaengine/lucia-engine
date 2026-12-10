@@ -374,7 +374,7 @@ void HierarchyLayerControls::RefreshBoundTags(ECS::World& world, const TreeView&
         if (id == kHierarchyRootTreeId || IsGhostTreeId(id))
             continue;
         // An entity row ID is its packed ECS handle.
-        const ECS::EntityHandle entity(static_cast<uint32>(id));
+        const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(static_cast<uint32>(id));
         if (auto* row = tree.FindBoundRow(id); row && world.IsValid(entity))
             PresentTags(*row, world.GetComponent<Components::GameplayTags>(entity), panelWidth, refreshStyle);
     }

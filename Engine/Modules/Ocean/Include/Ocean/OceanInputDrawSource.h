@@ -60,7 +60,7 @@ struct OceanInputDrawPacket
     OceanInputBlendMode Blend = OceanInputBlendMode::Replace;
     OceanInputGeometry Geometry = OceanInputGeometry::Rectangle;
     int32 Priority = 0;
-    uint32 EntityId = 0u;
+    uint32 EntityIndex = 0u;
     uint64 DrawSourceId = 0u;
     float32 CenterX = 0.0f;
     float32 CenterZ = 0.0f;

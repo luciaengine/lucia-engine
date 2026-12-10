@@ -98,7 +98,7 @@ json RefusalJson(ECS::World& world, const TerrainECS::GpuHeightBakeRefusal& refu
     json out = {{"reason", TerrainECS::GpuHeightBakeRefusalName(refusal.Reason)}};
     if (refusal.Entity.IsValid())
     {
-        out["entity"] = refusal.Entity.id;
+        out["entity"] = refusal.Entity.Bits();
         out["entityName"] = EntityNameFromWorld(&world, refusal.Entity);
     }
     return out;
@@ -121,7 +121,7 @@ json HeightBakeReports()
             if (!tiled)
                 return;
             const TerrainECS::TerrainHeightBakeReport& report = tiled->HeightBakeReport;
-            reports.push_back({{"terrain", entity.id},
+            reports.push_back({{"terrain", entity.Bits()},
                                {"terrainName", EntityNameFromWorld(world, entity)},
                                {"path", TerrainECS::TerrainHeightBakePathName(report.Path)},
                                {"firstRefusal", RefusalJson(*world, report.FirstRefusal())},
@@ -314,7 +314,7 @@ json PlanarZoneReport(const Editor::SceneTools::TerrainBrushTool& brush, Terrain
         return json{};
     const bool sameZone = payloadGuid == payloadBefore;
     return json{
-        {"entityId", brush.GetActiveZone().id},
+        {"entityId", brush.GetActiveZone().Bits()},
         {"payload", payloadGuid.ToString()},
         {"createdThisStroke", !sameZone},
         {"format", ZonePayloadFormatName(payload->Format)},
@@ -585,7 +585,7 @@ void RegisterTerrainDebugHandlers(EditorDebugServer& server, EditorApplication& 
             const auto* grass = world->GetComponent<Components::TerrainGrass>(entity);
 
             json item;
-            item["entityId"] = entity.id;
+            item["entityId"] = entity.Bits();
             item["name"] = EntityNameFromWorld(world, entity);
             item["component"] = {
                 {"enabled", ECS::Entity(world, entity).IsEnabled<Components::Terrain>()},
@@ -1245,7 +1245,7 @@ void RegisterTerrainDebugHandlers(EditorDebugServer& server, EditorApplication& 
         if (count < 1 || count > kMaxStrokeDabs)
             return Editor::RefuseRequest("count must be 1..256");
 
-        const uint32 planet = CBTTerrainECS::FindActiveTerrainEntity(*world).id;
+        const ECS::EntityId planet = CBTTerrainECS::FindActiveTerrainEntity(*world).Bits();
         // A refused sculpt takes no dab, and the reply states the refusal.
         const std::string refusal =
             spherical && !releaseOnly ? Editor::DescribePlanetDabRefusal(*svc, planet, active) : std::string{};

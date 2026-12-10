@@ -69,7 +69,7 @@ class TextureDropOnMeshCommand final : public IEditorCommand
         {
             Logger::Log::Error("{}: could not assign texture {} to slot '{}' on entity {}",
                                m_Name, m_TextureGuid.ToString(), m_SlotKey,
-                               static_cast<std::uint32_t>(m_Entity.index));
+                               static_cast<std::uint32_t>(m_Entity.Index));
             return;
         }
 

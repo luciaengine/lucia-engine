@@ -65,11 +65,11 @@ namespace GameEngine.Scripting
     public static unsafe partial class Navigation
     {
         private static readonly BindingTable s_Table = BindingTable.Acquire("Navigation", 0xBB709207A2B9729EUL, 5);
-        private static readonly delegate* unmanaged[Cdecl]<uint, int> s_ClearDestination = (delegate* unmanaged[Cdecl]<uint, int>)s_Table[0];
-        private static readonly delegate* unmanaged[Cdecl]<uint, AgentStatus*, int> s_GetStatus = (delegate* unmanaged[Cdecl]<uint, AgentStatus*, int>)s_Table[1];
-        private static readonly delegate* unmanaged[Cdecl]<uint, Vector3*, Vector3*, byte*, int> s_MarkDirty = (delegate* unmanaged[Cdecl]<uint, Vector3*, Vector3*, byte*, int>)s_Table[2];
-        private static readonly delegate* unmanaged[Cdecl]<uint, byte*, int> s_RequestBake = (delegate* unmanaged[Cdecl]<uint, byte*, int>)s_Table[3];
-        private static readonly delegate* unmanaged[Cdecl]<uint, Vector3*, byte*, int> s_SetDestination = (delegate* unmanaged[Cdecl]<uint, Vector3*, byte*, int>)s_Table[4];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, int> s_ClearDestination = (delegate* unmanaged[Cdecl]<EntityId, int>)s_Table[0];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, AgentStatus*, int> s_GetStatus = (delegate* unmanaged[Cdecl]<EntityId, AgentStatus*, int>)s_Table[1];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, Vector3*, Vector3*, byte*, int> s_MarkDirty = (delegate* unmanaged[Cdecl]<EntityId, Vector3*, Vector3*, byte*, int>)s_Table[2];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, byte*, int> s_RequestBake = (delegate* unmanaged[Cdecl]<EntityId, byte*, int>)s_Table[3];
+        private static readonly delegate* unmanaged[Cdecl]<EntityId, Vector3*, byte*, int> s_SetDestination = (delegate* unmanaged[Cdecl]<EntityId, Vector3*, byte*, int>)s_Table[4];
 
         /// <summary>
         /// The Navigation script API of one entity: `entity.Navigation`.

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ECS/Handle.h"
+
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -141,7 +143,7 @@ struct SectorState
 struct DedupStamp
 {
     uint32 Generation = 0u;
-    uint32 Id         = 0u;
+    ECS::EntityId Id = 0u;
 };
 
 // All TLAS state for a single SceneTlas instance. Lives at namespace scope

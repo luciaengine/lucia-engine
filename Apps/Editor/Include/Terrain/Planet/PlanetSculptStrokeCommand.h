@@ -18,7 +18,7 @@ namespace GameEngine::Editor
 class PlanetSculptStrokeCommand final : public IEditorCommand
 {
 public:
-    PlanetSculptStrokeCommand(TerrainECS::TerrainService* service, uint32 planet,
+    PlanetSculptStrokeCommand(TerrainECS::TerrainService* service, ECS::EntityId planet,
                               std::vector<PageStreaming::HeightPageLayerPage> before,
                               std::vector<PageStreaming::HeightPageLayerPage> after)
         : m_Service(service), m_Planet(planet), m_Before(std::move(before)), m_After(std::move(after))
@@ -54,7 +54,7 @@ private:
         return totalBytes;
     }
     TerrainECS::TerrainService* m_Service = nullptr; // not owned
-    uint32 m_Planet = 0;                             // the planet's terrain entity id
+    ECS::EntityId m_Planet = 0;                      // the planet's terrain entity id
     std::vector<PageStreaming::HeightPageLayerPage> m_Before;
     std::vector<PageStreaming::HeightPageLayerPage> m_After;
 };

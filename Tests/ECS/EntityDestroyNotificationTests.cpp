@@ -109,8 +109,8 @@ TEST_F(EntityDestroyNotifications, ImmediateAttemptsEveryHookAndFinalizesOnce)
     ASSERT_EQ(world.GetRemoved<SecondResource>().size(), 1u);
     EXPECT_EQ(world.GetRemoved<FirstResource>()[0], entity);
     const auto replacement = Create();
-    EXPECT_EQ(replacement.index, entity.index);
-    EXPECT_NE(replacement.version, entity.version);
+    EXPECT_EQ(replacement.Index, entity.Index);
+    EXPECT_NE(replacement.Version, entity.Version);
 }
 
 TEST_F(EntityDestroyNotifications, BatchPreservesOrderSkipsDuplicatesAndLeavesReusedHandlesAlone)
@@ -119,8 +119,8 @@ TEST_F(EntityDestroyNotifications, BatchPreservesOrderSkipsDuplicatesAndLeavesRe
     const auto stale = world.CreateHandle(FirstResource{9});
     world.DestroyEntityImmediate(stale);
     const auto survivor = world.CreateHandle(SecondResource{8});
-    ASSERT_EQ(survivor.index, stale.index);
-    ASSERT_NE(survivor.version, stale.version);
+    ASSERT_EQ(survivor.Index, stale.Index);
+    ASSERT_NE(survivor.Version, stale.Version);
     const auto first = Create();
     const auto second = world.CreateHandle(FirstResource{3});
     const auto empty = world.CreateEntity();
@@ -153,9 +153,9 @@ TEST_F(EntityDestroyNotifications, BatchPreservesOrderSkipsDuplicatesAndLeavesRe
     const auto reuseEmpty = world.CreateEntity();
     const auto reuseSecond = world.CreateEntity();
     const auto reuseFirst = world.CreateEntity();
-    EXPECT_EQ(reuseEmpty.index, empty.index);
-    EXPECT_EQ(reuseSecond.index, second.index);
-    EXPECT_EQ(reuseFirst.index, first.index);
+    EXPECT_EQ(reuseEmpty.Index, empty.Index);
+    EXPECT_EQ(reuseSecond.Index, second.Index);
+    EXPECT_EQ(reuseFirst.Index, first.Index);
 }
 
 TEST_F(EntityDestroyNotifications, BatchSnapshotSurvivesCallerSpanReplacementDuringNotification)
@@ -249,7 +249,7 @@ TEST_F(EntityDestroyNotifications, PreserveHandleCompletesAndCanBeRevived)
     EXPECT_NO_THROW(world.DestroyEntityImmediatePreserveHandle(entity));
     ExpectRemoved(entity, 1);
     const auto other = Create();
-    EXPECT_NE(other.index, entity.index);
+    EXPECT_NE(other.Index, entity.Index);
     EXPECT_TRUE(world.ReviveEntityImmediatePreserveHandle(entity));
     EXPECT_TRUE(world.IsValid(entity));
     EXPECT_FALSE(world.HasComponent<FirstResource>(entity));

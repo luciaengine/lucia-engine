@@ -192,7 +192,7 @@ void NavigationPathfindingSystem::Update(ECS::World& world, float32 deltaTime)
 
                 // Stagger the next replan using a cheap hash to distribute across frames.
                 // Use AgentId if set, otherwise fall back to entity ID to avoid all-zero hash.
-                uint32 hashInput = (agent.AgentId != 0) ? agent.AgentId : static_cast<uint32>(e.id);
+                uint32 hashInput = (agent.AgentId != 0) ? agent.AgentId : static_cast<uint32>(e.Bits());
                 uint32 hash = hashInput * 2654435761u; // Knuth multiplicative hash
                 float32 jitter = static_cast<float32>(hash & 0xFFu) / 255.0f; // 0..1
                 state.ReplanTimer = agent.ReplanInterval * (0.5f + 0.5f * jitter);

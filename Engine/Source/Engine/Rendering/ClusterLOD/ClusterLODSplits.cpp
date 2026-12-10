@@ -61,7 +61,7 @@ ClusterLODSplits::Instance& ClusterLODSplits::Begin(ECS::EntityHandle owner, con
     instance.ReadyGeometry.assign(unitCount, 0);
     instance.Shown.assign(unitCount, 0);
     instance.LastWantedEpoch = epoch;
-    m_Owners.insert(owner.id);
+    m_Owners.insert(owner.Bits());
     return m_Instances.emplace_back(std::move(instance));
 }
 
@@ -183,7 +183,7 @@ void ClusterLODSplits::End(ECS::World& world, Rendering::GPUScene* scene, ECS::E
             Evict(world, *scene, part);
         world.DestroyEntity(part);
     }
-    m_Owners.erase(owner.id);
+    m_Owners.erase(owner.Bits());
     m_Instances.erase(found);
     world.ProcessCommands();
 }

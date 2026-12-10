@@ -97,7 +97,7 @@ void RemoveRow(ArchetypeTable& table, std::vector<EntityLocation>& locations, ui
     const EntityLocation location = locations[index];
     const EntityHandle moved = table.RemoveEntity(location);
     if (moved.IsValid())
-        locations[moved.index] = location;
+        locations[moved.Index] = location;
 }
 
 // 10,000 entities over 8 archetypes, 1250 archetype moves a frame.

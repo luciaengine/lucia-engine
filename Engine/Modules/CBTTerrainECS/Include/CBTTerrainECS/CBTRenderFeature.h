@@ -19,6 +19,7 @@
 #include "CBTTerrain/CBTInstance.h"
 #include "CBTTerrain/CBTKernelSet.h"
 #include "CBTTerrain/CBTUpdateRestGate.h"
+#include "ECS/Handle.h"
 #include "CBTTerrainECS/CBTTreeSeed.h"
 #include "CBTTerrainECS/CBTValidationReadback.h"
 #include "CBTTerrainECS/TerrainShadowBake.h"
@@ -83,7 +84,7 @@ class CBTRenderFeature final : public Engine::Renderer::IRenderFeature
         float ReliefAmplitude = 60.0f;
         float ReliefFrequency = 6.0f;
         uint32_t ReliefOctaves = 4u; // fBM octaves for the sphere relief (matches TerrainPlanetRelief default)
-        uint32_t PlanetEntity = 0u;  // the active planet's entity id: the key of its height page layer
+        ECS::EntityId PlanetEntity = 0u;  // the active planet's entity id: the key of its height page layer
         // Domain SHAPE only. A terrain's materials do not travel this path: both domains read the
         // terrain material table (TerrainRenderFeature), which TerrainExtractionSystem authors from
         // the same component this config is built from.

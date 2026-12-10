@@ -11,6 +11,7 @@
 #include "UI/UIElement.h"
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 
 namespace GameEngine::Editor
@@ -51,24 +52,27 @@ std::size_t UrlLength(std::string_view text, std::size_t at)
 }
 
 // The length of the entity token starting at `at` and its id, 0 when none starts there.
-std::size_t EntityTokenLength(std::string_view text, std::size_t at, uint32& outId)
+std::size_t EntityTokenLength(std::string_view text, std::size_t at, ECS::EntityId& outId)
 {
     if (!StartsWith(text, at, kEntityOpen))
         return 0;
     const std::size_t digits = at + kEntityOpen.size();
     const std::size_t close = text.find(kEntityClose, digits);
-    if (close == std::string_view::npos || close == digits || close - digits > 10)
+    if (close == std::string_view::npos || close == digits)
         return 0;
-    uint64 id = 0;
+    // The id is a packed handle: decimal digits that fit ECS::EntityId.
+    constexpr ECS::EntityId kMaxId = std::numeric_limits<ECS::EntityId>::max();
+    ECS::EntityId id = 0;
     for (std::size_t index = digits; index < close; ++index)
     {
         if (text[index] < '0' || text[index] > '9')
             return 0;
-        id = id * 10 + static_cast<uint64>(text[index] - '0');
+        const auto digit = static_cast<ECS::EntityId>(text[index] - '0');
+        if (id > (kMaxId - digit) / 10)
+            return 0;
+        id = id * 10 + digit;
     }
-    if (id > 0xFFFFFFFFull)
-        return 0;
-    outId = static_cast<uint32>(id);
+    outId = id;
     return close + kEntityClose.size() - at;
 }
 
@@ -120,7 +124,7 @@ std::unique_ptr<UIElement> MakeUrlLink(const std::string& url)
 
 // The shared entity link (EditorUI::MakeEntityLink): selected and framed through `select`,
 // highlighted in the Scene View through the bridge while hovered.
-std::unique_ptr<UIElement> MakeEntityLink(uint32 id, MarkupEditorBridge& bridge, const ECS::World& world,
+std::unique_ptr<UIElement> MakeEntityLink(ECS::EntityId id, MarkupEditorBridge& bridge, const ECS::World& world,
                                           const MarkupEntitySelect& select)
 {
     EditorUI::EntityLinkActions actions;
@@ -128,7 +132,7 @@ std::unique_ptr<UIElement> MakeEntityLink(uint32 id, MarkupEditorBridge& bridge,
     actions.Hover = [&bridge](ECS::EntityHandle entity) { bridge.HoverMarkup(entity); };
     const EditorUI::EntityLinkMissing missing{
         "deleted entity", "The entity this link named (id " + std::to_string(id) + ") is no longer in the scene"};
-    return EditorUI::MakeEntityLink(ECS::EntityHandle(id), world, actions, missing);
+    return EditorUI::MakeEntityLink(ECS::EntityHandle::FromBits(id), world, actions, missing);
 }
 
 } // namespace
@@ -143,7 +147,7 @@ std::vector<MarkupCommentPiece> ParseMarkupComment(std::string_view text)
     };
     for (std::size_t at = 0; at < text.size();)
     {
-        uint32 id = 0;
+        ECS::EntityId id = 0;
         if (const std::size_t length = EntityTokenLength(text, at, id); length > 0)
         {
             flushPlain(at);

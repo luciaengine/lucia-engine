@@ -623,11 +623,10 @@ TEST_F(PrefabPlaceTests, EnterInTheCreatePrefabNameCreatesAndEscapeCancels)
 namespace
 {
 
-// The tree id of a Hierarchy row: the entity index in the low bits, its version above them.
+// The tree id of a Hierarchy row: the entity's packed handle.
 std::uint64_t HierarchyTreeId(ECS::EntityHandle entity)
 {
-    return (static_cast<std::uint32_t>(entity.index) & ECS::kEntityIndexMask) |
-           ((static_cast<std::uint32_t>(entity.version) & ECS::kEntityVersionMask) << ECS::kEntityIndexBits);
+    return entity.Bits();
 }
 
 UI::Interaction::DropRequest HierarchyDrag(std::vector<std::uint64_t> treeIds)

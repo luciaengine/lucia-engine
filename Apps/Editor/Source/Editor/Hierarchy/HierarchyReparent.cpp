@@ -18,7 +18,7 @@ namespace
 
 bool Contains(std::span<const ECS::EntityHandle> entities, ECS::EntityHandle entity)
 {
-    return std::any_of(entities.begin(), entities.end(), [entity](const ECS::EntityHandle& e) { return e.id == entity.id; });
+    return std::any_of(entities.begin(), entities.end(), [entity](const ECS::EntityHandle& e) { return e.Bits() == entity.Bits(); });
 }
 
 std::vector<HierarchyEntityState> CaptureStates(ECS::World& world,
@@ -55,7 +55,7 @@ bool IsDescendantOf(ECS::World& world, ECS::EntityHandle node, ECS::EntityHandle
     ECS::EntityHandle cur = node;
     while (cur.IsValid() && world.IsValid(cur))
     {
-        if (cur.id == possibleAncestor.id)
+        if (cur.Bits() == possibleAncestor.Bits())
             return true;
         cur = GetEffectiveParent(world, cur);
     }
@@ -96,8 +96,8 @@ HierarchyMoveStates MoveEntitiesKeepingWorldPose(ECS::World& world,
 
     // The renumbered siblings include every moved entity.
     std::vector<ECS::EntityHandle> affected = siblings;
-    std::sort(affected.begin(), affected.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.id < b.id; });
-    affected.erase(std::unique(affected.begin(), affected.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.id == b.id; }),
+    std::sort(affected.begin(), affected.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.Bits() < b.Bits(); });
+    affected.erase(std::unique(affected.begin(), affected.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.Bits() == b.Bits(); }),
                    affected.end());
 
     HierarchyMoveStates states;

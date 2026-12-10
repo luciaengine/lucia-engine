@@ -68,7 +68,7 @@ TEST(FieldAccess, EachElementKindRoundTripsAtItsElement)
         guidBytes[i] = static_cast<std::uint8_t>(i + 1);
     ExpectRoundTrip(FieldTypeId::AssetGuid, GUID(guidBytes));
     EntityHandle handle{};
-    handle.id = 0x01020304u;
+    handle = ECS::EntityHandle::FromBits(0x01020304u);
     ExpectRoundTrip(FieldTypeId::EntityHandle, handle);
 }
 

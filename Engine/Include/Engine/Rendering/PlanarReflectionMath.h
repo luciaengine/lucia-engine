@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Components/Rendering/PlanarReflection.h"
+#include "ECS/Handle.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -17,7 +18,7 @@ bool MakeMirrorCaptureCamera(const Rendering::CameraData& main, const glm::vec4&
                              float clipBias, bool oneSided, Rendering::CameraData& reflected);
 struct PlanarReflectionPlane
 {
-    uint32_t EntityId = 0;
+    ECS::EntityId EntityId = 0;
     Components::PlanarReflection Settings{};
     glm::mat4 WorldToLocal{1.0f};
     glm::vec4 Equation{0.0f, 1.0f, 0.0f, 0.0f};
@@ -34,7 +35,7 @@ PlanarReflectionBlurKernel MakePlanarReflectionBlurKernel(float sigma);
 
 // Reject singular/non-finite transforms rather than sending invalid inverses
 // to camera culling. The normal is inverse-transpose, including parent shear.
-bool ResolvePlanarReflectionPlane(const float* worldMatrix, uint32_t entityId,
+bool ResolvePlanarReflectionPlane(const float* worldMatrix, ECS::EntityId entityId,
                                  const Components::PlanarReflection& settings,
                                  PlanarReflectionPlane& result);
 glm::mat4 PlanarReflectionMatrix(const glm::vec4& unitPlane);

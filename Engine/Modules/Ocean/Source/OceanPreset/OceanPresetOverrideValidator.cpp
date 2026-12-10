@@ -98,7 +98,7 @@ void OceanPresetOverrideValidator::ReportUnknownOverrides(
         const StringId identity = binding.Overrides[slot].FieldIdentifier;
         if (identity == 0u || std::ranges::binary_search(m_PresetFields, identity))
             continue;
-        if (!m_Reported.emplace(entity.id, identity).second)
+        if (!m_Reported.emplace(entity.Bits(), identity).second)
             continue;
         // Named as the scene file writes it, so the line can be found and removed.
         Logger::Log::Warning(
@@ -106,7 +106,7 @@ void OceanPresetOverrideValidator::ReportUnknownOverrides(
             "\"OceanPresetBinding.Overrides{}.FieldIdentifier = {}\" names no field an ocean "
             "preset drives, so the override has no effect. Remove the line from the scene to "
             "drop it.",
-            entity.id, slot, identity);
+            entity.Bits(), slot, identity);
     }
 }
 
