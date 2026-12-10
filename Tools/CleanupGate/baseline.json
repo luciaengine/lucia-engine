@@ -3180,7 +3180,7 @@
    "Apps/Editor/Source/Inspectors/Texture/TextureCoveragePolicyNotice.cpp": 1,
    "Apps/Editor/Source/Inspectors/Texture/TextureInspector.cpp": 11,
    "Apps/Editor/Source/Inspectors/TileMapLayerInspector.cpp": 1,
-   "Apps/Editor/Source/Inspectors/TransformInspector.cpp": 2,
+   "Apps/Editor/Source/Inspectors/TransformInspector.cpp": 1,
    "Apps/Editor/Source/Inspectors/ValueCurveInspector.cpp": 4,
    "Apps/Editor/Source/Markups/MarkupCommentText.cpp": 3,
    "Apps/Editor/Source/Markups/MarkupInspector.cpp": 16,

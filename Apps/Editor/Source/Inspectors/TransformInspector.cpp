@@ -5,6 +5,7 @@
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorOverrideRows.h"
+#include "Inspectors/Vector3Row.h"
 
 #include "EditorChangeNotifications.h"
 #include "Editor/Entities/EditorECSHelpers.h"
@@ -124,27 +125,6 @@ public:
         }
     }
 
-    void OnPostLayout() override
-    {
-        UIElement::OnPostLayout();
-        const float w = GetLayoutWidth();
-        if (w <= 1.0f)
-            return;
-
-        constexpr float kWideMinWidthPx = 300.0f;
-        const bool wide = w >= kWideMinWidthPx;
-        if (m_TransformWideLayoutInitialized && wide == m_TransformWideLayout)
-            return;
-
-        m_TransformWideLayoutInitialized = true;
-        m_TransformWideLayout = wide;
-
-        if (wide)
-            AddClass("inspector-transform-wide");
-        else
-            RemoveClass("inspector-transform-wide");
-    }
-
 private:
     // The value callback of a three-axis row whose field is `TField`.
     template <typename TField>
@@ -153,7 +133,8 @@ private:
     // The transform values of one entity at the start of an edit.
     struct EntityTransformBaseline;
 
-    // A row with a label and a three-axis field. `overrideField` is the Inspector field of the row, as
+    // A row with a label and a three-axis field, which stacks under the label when its boxes cannot show their
+    // values beside it (Vector3Row). `overrideField` is the Inspector field of the row, as
     // InspectorFieldForSceneKey names it: the reflected field ("Position") or the scene key ("rotation");
     // empty for a derived row, which has the row menu and no override marks.
     template <typename TField>
@@ -166,7 +147,7 @@ private:
                           const RowCallback<TField>& onChanging,
                           const RowCallback<TField>& onChanged)
     {
-        auto row = std::make_unique<UIElement>();
+        auto row = std::make_unique<Vector3Row>();
         row->AddClass("inspector-transform-trs-row");
 
         auto label = std::make_unique<Label>();
@@ -180,9 +161,10 @@ private:
         field->AddClass("inspector-vector3");
         configureField(field.get());
 
-        UIElement* rowPtr = row.get();
+        Vector3Row* rowPtr = row.get();
         row->AddChild(std::move(label));
         row->AddChild(std::move(field));
+        rowPtr->Bind(labelPtr, outField, outField);
         AddChild(std::move(row));
 
         SetupLabelDrag(labelPtr, outField, onChanging, onChanged);
@@ -1279,8 +1261,6 @@ private:
         std::vector<EntityTransformBaseline> additional;
     } m_MultiEditBaseline{};
 
-    bool m_TransformWideLayout = false;
-    bool m_TransformWideLayoutInitialized = false;
 };
 
 } // anonymous namespace
