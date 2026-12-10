@@ -829,7 +829,7 @@ void GraphPreviewAtlas::TickRG(uint64_t windowId, UIManager* ui, RG::RGFrame& fr
         if (!exposureUpload.Valid())
             return;
         *exposureUpload.Ptr = Engine::Renderer::ExposureReadbackFeature::State{};
-        resources.Buffers.push_back({HashStringId("ExposureHistory"), exposureUpload.Buffer, exposureUpload.Offset,
+        resources.Buffers.PushBack({HashStringId("ExposureHistory"), exposureUpload.Buffer, exposureUpload.Offset,
                                      Engine::Renderer::ExposureReadbackFeature::kStateBytes});
 
         /* IBL: the environment cubes, BRDF LUT and EnvData UBO are
@@ -840,11 +840,11 @@ void GraphPreviewAtlas::TickRG(uint64_t windowId, UIManager* ui, RG::RGFrame& fr
             m_Services->AddFrameSamplers(resources);
             auto* ibl = m_Services->GetFeature<Engine::Renderer::ImageBasedLightingFeature>();
             const Rendering::BufferHandle envData = ibl->UploadEnvData(m_Services->GetDevice());
-            resources.Textures.push_back({HashStringId("ge_irradianceCubeTex"),
+            resources.Textures.PushBack({HashStringId("ge_irradianceCubeTex"),
                                           ibl->GetIrradianceCube(), ibl->GetCubeSampler()});
-            resources.Textures.push_back({HashStringId("ge_prefilterCubeTex"),
+            resources.Textures.PushBack({HashStringId("ge_prefilterCubeTex"),
                                           ibl->GetPrefilterCube(), ibl->GetCubeSampler()});
-            resources.Textures.push_back(
+            resources.Textures.PushBack(
                 {HashStringId("ge_brdfLUTTex"), ibl->GetBrdfLut(), ibl->GetLutSampler()});
             if (envData.IsValid())
                 resources.Buffers.PushBack({HashStringId("Env"), envData, 0, 0});

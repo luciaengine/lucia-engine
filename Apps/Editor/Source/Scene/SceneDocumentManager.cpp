@@ -457,7 +457,7 @@ bool SceneDocumentManager::OpenSceneFromFile(const std::filesystem::path& conten
     }
 
     const auto flatCount = read.Document.FlatEntityCount();
-    if (flatCount && *flatCount > ECS::kEntityIndexMask + std::size_t{1})
+    if (flatCount && *flatCount > ECS::kMaxEntities)
     {
         RecordLoadFailure(documentPath, contentPath, {contentPath, 0, "The scene exceeds the world's entity capacity"});
         return false;

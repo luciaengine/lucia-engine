@@ -1224,10 +1224,9 @@ void BuildImpostorSection(UIElement* root, const std::filesystem::path& assetPat
     InspectorDrag::AddToggleRow(root, "Far impostor", settings.Impostor,
         [assetPath, requestInspectorRefresh](bool enabled) {
             auto& assets = EngineCore::GetInstance().GetAssetManager();
-            ModelAssetSettings edited = ModelAssetSettings::Load(assets.GetRegistry(), assetPath);
-            edited.Impostor = enabled;
-            edited.Save(assets.GetRegistry(), assetPath);
-            ReloadModel(assetPath);
+            if (assets.GetRegistry().SetMetaValue(assetPath, ModelAssetSettings::kImpostorKey,
+                                                  enabled ? "true" : "false"))
+                ReloadModel(assetPath);
             if (requestInspectorRefresh)
                 requestInspectorRefresh();
         },
@@ -1249,8 +1248,8 @@ void BuildImpostorSection(UIElement* root, const std::filesystem::path& assetPat
         ModelAssetSettings edited = ModelAssetSettings::Load(assets.GetRegistry(), assetPath);
         if (edited.ImpostorScreenHeightPercent == static_cast<uint32>(percent))
             return;
-        edited.ImpostorScreenHeightPercent = static_cast<uint32>(percent);
-        if (edited.Save(assets.GetRegistry(), assetPath))
+        if (assets.GetRegistry().SetMetaValue(assetPath, kModelImpostorScreenHeightMetaKey,
+                                              std::to_string(percent)))
             ReloadModel(assetPath);
     };
     row.Slider->SetOnValueChanging([field = row.ValueField](const float& value) {

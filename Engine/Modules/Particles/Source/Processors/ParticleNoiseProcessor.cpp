@@ -165,8 +165,8 @@ Vector3 SampleCurl(bool gradient, const Vector3& position, const Mathematics::Wo
                                         AnchorFieldCoordinate(anchor.Z, frequency, kGradientPeriod));
     const Mathematics::Vector3Int wholeCells(static_cast<int32>(std::floor(cells.X)), static_cast<int32>(std::floor(cells.Y)),
                                              static_cast<int32>(std::floor(cells.Z)));
-    const Vector3 cellFraction{static_cast<float>(cells.X - wholeCells.x), static_cast<float>(cells.Y - wholeCells.y),
-                               static_cast<float>(cells.Z - wholeCells.z)};
+    const Vector3 cellFraction{static_cast<float>(cells.X - wholeCells.X), static_cast<float>(cells.Y - wholeCells.Y),
+                               static_cast<float>(cells.Z - wholeCells.Z)};
     return Noise::GradientCurl3D(point + Vector3{time, time, time} + cellFraction, wholeCells, seed);
 }
 

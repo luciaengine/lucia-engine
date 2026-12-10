@@ -24,6 +24,7 @@ std::vector<WeakRegisteredBar> s_Bars;
 std::vector<ElementRef> s_FocusTargets;
 // The fields whose empty hint follows ShowIconAndHint (EditorSearchBars::RegisterHintTarget).
 std::vector<ElementRef> s_HintTargets;
+std::vector<UIElement*> s_RowIcons;
 
 bool IsRegistered(const std::vector<ElementRef>& refs, const UIElement* element)
 {

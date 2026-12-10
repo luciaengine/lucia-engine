@@ -141,6 +141,7 @@ public:
 
     std::vector<UI::Interaction::ItemId> GetSelectionItemIds() const;
     UI::Interaction::ItemId GetSelectionAnchor() const;
+    ECS::EntityHandle EntityShownBy(const UIElement& row) const;
 
     // When a bookmark is dropped on the hierarchy, call this to navigate (e.g. open scene, select entity).
     void SetOnNavigateToBookmark(std::function<void(const Bookmark&)> cb) { m_OnNavigateToBookmark = std::move(cb); }

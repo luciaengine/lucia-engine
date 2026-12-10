@@ -701,6 +701,26 @@ bool TryServeCachedProgram(const std::filesystem::path& pkgPath, ShaderSourceKin
 }
 
 
+bool CanRecordStockMask(const ShaderProgramCompileRequest& req, const IncludeClosure& closure,
+                        std::string& outStockMaskPath)
+{
+    outStockMaskPath = req.stockMaskSurface.empty()
+        ? std::string{} : ShaderSourceCache::NormalizedKey(req.stockMaskSurface);
+#if defined(__EMSCRIPTEN__)
+    (void)closure;
+    return false;
+#else
+    if (outStockMaskPath.empty() || !closure.covered.contains(outStockMaskPath))
+        return false;
+    const auto stockShaderRoot = std::filesystem::path(outStockMaskPath).parent_path().parent_path();
+    for (size_t index = 0; index < closure.paths.size(); ++index)
+        if (!MatchesStockShaderSource(std::filesystem::path(closure.paths[index]).lexically_relative(stockShaderRoot),
+                                      closure.hashes[index]))
+            return false;
+    return true;
+#endif
+}
+
 // The program's content key: the key format and target, then per stage its stage, language, entry
 // point, every define, its source bytes and the content of its #include closure, accumulated across
 // stages into `closure`. Relocatable: nothing machine-specific enters (CompileProgramToCache states why).
@@ -779,6 +799,12 @@ bool ComputeProgramKeyWithClosure(const ShaderProgramCompileRequest& req, Includ
         CollectIncludeClosure(bytes, srcPath, searchDirs, closure);
         for (size_t i = foldedBefore; i < closure.paths.size(); ++i)
             h = HashShaderBytes(&closure.hashes[i], sizeof(uint64_t), h);
+    }
+    std::string stockMaskPath;
+    if (CanRecordStockMask(req, closure, stockMaskPath))
+    {
+        h = HashShaderString(h, kStockMaskCoverageDefine);
+        h = HashShaderBytes(&req.stockMaskSurfaceHash, sizeof(req.stockMaskSurfaceHash), h);
     }
     key = FormatHex(h, kProgramKeyDigits);
     return true;
@@ -861,24 +887,12 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
         return false;
     }
 
-    const std::string stockMaskPath = req.stockMaskSurface.empty()
-        ? std::string{} : ShaderSourceCache::NormalizedKey(req.stockMaskSurface);
+    std::string stockMaskPath;
+    const bool canRecordStockMask = CanRecordStockMask(req, closure, stockMaskPath);
     const auto stockShaderRoot = std::filesystem::path(stockMaskPath).parent_path().parent_path();
     const auto isStockInclude = [&stockShaderRoot](const std::string& include, uint64_t hash) {
         return MatchesStockShaderSource(std::filesystem::path(include).lexically_relative(stockShaderRoot), hash);
     };
-    bool canRecordStockMask = false;
-#if !defined(__EMSCRIPTEN__)
-    canRecordStockMask = !stockMaskPath.empty() && closure.covered.contains(stockMaskPath);
-    if (canRecordStockMask)
-        for (size_t index = 0; index < closure.paths.size(); ++index)
-            canRecordStockMask &= isStockInclude(closure.paths[index], closure.hashes[index]);
-#endif
-    if (canRecordStockMask)
-    {
-        h = HashShaderString(h, kStockMaskCoverageDefine);
-        h = HashShaderBytes(&req.stockMaskSurfaceHash, sizeof(req.stockMaskSurfaceHash), h);
-    }
 
     // Expose the scanned closure BEFORE any hit/compile/failure exit: every
     // path below (hit, fresh compile, failed compile) leaves the attempted
@@ -926,8 +940,8 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
         if (RequestCookedProgram(out.shaderPkgPath))
         {
             out.pending = true;
-            setErr("ShaderCompileService: the cooked program for '" + req.debugName + "' (" + key
-                   + ") is still being fetched.");
+            SetCompileError(outError, "ShaderCompileService: the cooked program for '" + req.debugName + "' (" + key
+                                          + ") is still being fetched.");
             return false;
         }
         // The key folds the per-stage defines and source bytes, so a miss that

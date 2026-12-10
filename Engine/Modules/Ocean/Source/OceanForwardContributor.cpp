@@ -686,6 +686,7 @@ bool OceanForwardContributor::BuildForwardCommand(
         if (auto* iblSource = ibl.GetEnvironmentSource(); !iblSource || iblSource->InputDigest() == 0)
             ibl.SetIblIntensity(0.0f);
         const auto envBuffer = ibl.UploadEnvData(device);
+        const auto localProbesBuffer = ibl.UploadLocalProbesData(device);
 
         const auto cubeSampler = ibl.GetCubeSampler();
         const auto lutSampler = ibl.GetLutSampler();
@@ -721,6 +722,8 @@ bool OceanForwardContributor::BuildForwardCommand(
         }
         if (envBuffer.IsValid())
             scratch.Buffers.push_back({HashStringId("Env"), envBuffer, 0u, 0u});
+        if (localProbesBuffer.IsValid())
+            scratch.Buffers.push_back({HashStringId("LocalProbes"), localProbesBuffer, 0u, 0u});
     }
 
     // The per-view accumulated field is declared after the engine shadow pass.

@@ -470,7 +470,7 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
     }
 
     const auto plan = feature.DeclareFeedback(d.Frame, d.View.id, requests, marked, set.Layout,
-        d.Services.GetShadowCasterChanges(set.Layout.World), d.Services.GetMeshGPURegistry().GetContentRevision(),
+        d.Services.ReadShadowCasterChanges(set.Layout.World), d.Services.GetMeshGPURegistry().GetContentRevision(),
         d.PassName("ReadVirtualShadowFeedback").c_str());
     const auto table = feature.DeclarePages(d.Frame, d.Services, shadows, plan, set.Layout, set.Cameras);
     if (!table.IsValid() || !plan.Atlas.IsValid())

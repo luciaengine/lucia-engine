@@ -62,7 +62,6 @@ float WindVolumeSpeedBound(ECS::World& world)
         });
     return bound;
 }
-}
 
 void SubmitPart(Engine::Renderer::RenderServices& renderServices,
                 ECS::World& world,

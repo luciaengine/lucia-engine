@@ -648,7 +648,7 @@ Connections:  {
     ASSERT_FALSE(crate.IsNull());
     // No material binds GlassTint. A usage classifies it, so its source ships only when the import reads it.
     ASSERT_TRUE(Engine.GetAssetManager().GetRegistry().SetMetaValue(Assets / names[4], kTextureUsageMetaKey, "color"));
-    const Vector<GUID> edges = Engine.GetAssetManager().GetRegistry().RefreshDependencies(crate);
+    const Vector<GUID> edges = DependencyTargets(Engine.GetAssetManager().GetRegistry().RefreshDependencies(crate));
     EXPECT_NE(std::find(edges.begin(), edges.end(), textures[8]), edges.end()) << names[8];
     EXPECT_EQ(std::find(edges.begin(), edges.end(), textures[4]), edges.end()) << names[4];
 

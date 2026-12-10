@@ -136,11 +136,11 @@ uint64_t PackSphereCorner(const DeepDecode::Bary& weights, const CBTSphereRoot& 
 {
     const int64_t* bary = CornerWeights(weights, corner);
     const uint64_t coordX = static_cast<uint64_t>(
-        ((bary[0] * root.V0.x + bary[1] * root.V1.x + bary[2] * root.V2.x) << shift) + extent);
+        ((bary[0] * root.V0.X + bary[1] * root.V1.X + bary[2] * root.V2.X) << shift) + extent);
     const uint64_t coordY = static_cast<uint64_t>(
-        ((bary[0] * root.V0.y + bary[1] * root.V1.y + bary[2] * root.V2.y) << shift) + extent);
+        ((bary[0] * root.V0.Y + bary[1] * root.V1.Y + bary[2] * root.V2.Y) << shift) + extent);
     const uint64_t coordZ = static_cast<uint64_t>(
-        ((bary[0] * root.V0.z + bary[1] * root.V1.z + bary[2] * root.V2.z) << shift) + extent);
+        ((bary[0] * root.V0.Z + bary[1] * root.V1.Z + bary[2] * root.V2.Z) << shift) + extent);
     return (coordX << (kPackedSphereAxisBits * 2u)) | (coordY << kPackedSphereAxisBits) | coordZ;
 }
 
@@ -149,9 +149,9 @@ WidePoint WideSphereCornerPoint(const DeepDecode::Bary& weights, const CBTSphere
 {
     const int64_t* bary = CornerWeights(weights, corner);
     return {
-        (bary[0] * root.V0.x + bary[1] * root.V1.x + bary[2] * root.V2.x) << shift,
-        (bary[0] * root.V0.y + bary[1] * root.V1.y + bary[2] * root.V2.y) << shift,
-        (bary[0] * root.V0.z + bary[1] * root.V1.z + bary[2] * root.V2.z) << shift,
+        (bary[0] * root.V0.X + bary[1] * root.V1.X + bary[2] * root.V2.X) << shift,
+        (bary[0] * root.V0.Y + bary[1] * root.V1.Y + bary[2] * root.V2.Y) << shift,
+        (bary[0] * root.V0.Z + bary[1] * root.V1.Z + bary[2] * root.V2.Z) << shift,
     };
 }
 

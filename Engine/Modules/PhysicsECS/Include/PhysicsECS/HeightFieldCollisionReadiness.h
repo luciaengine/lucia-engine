@@ -23,7 +23,7 @@ struct HeightFieldCollisionWait
 // yet: one whose HeightFieldColliderShape has not been provisioned, or whose shape
 // no longer describes it. Registered by the module that owns the height sources.
 // Returns true and fills `wait` for the first one found.
-using PendingHeightFieldSource = bool (*)(ECS::World& world, const Physics::AABB& box,
+using PendingHeightFieldSource = bool (*)(ECS::World& world, const Mathematics::AABB& box,
                                           HeightFieldCollisionWait& wait);
 
 // Registration happens during module initialization and shutdown on the main
@@ -39,15 +39,15 @@ void RemovePendingHeightFieldSource(PendingHeightFieldSource source);
 // checked. A collider that cannot be placed (missing or non-finite transform)
 // counts as overlapping.
 bool IsHeightFieldCollisionCurrent(ECS::World& world, const Physics::PhysicsWorld& physics,
-                                   const Physics::AABB& box, HeightFieldCollisionWait& wait);
+                                   const Mathematics::AABB& box, HeightFieldCollisionWait& wait);
 
 // World-space bounds of a heightfield of the given extent placed by `worldMatrix`
 // (column-major, centred on its origin, heights along local Y in [0, heightScale]).
 // Returns false when the matrix or an extent is not finite.
 bool HeightFieldFootprint(const float32 worldMatrix[16], float32 sizeX, float32 sizeZ,
-                          float32 heightScale, Physics::AABB& footprint);
+                          float32 heightScale, Mathematics::AABB& footprint);
 
 // Closed-interval overlap of two boxes.
-bool BoxesOverlap(const Physics::AABB& a, const Physics::AABB& b);
+bool BoxesOverlap(const Mathematics::AABB& a, const Mathematics::AABB& b);
 
 } // namespace GameEngine::PhysicsECS

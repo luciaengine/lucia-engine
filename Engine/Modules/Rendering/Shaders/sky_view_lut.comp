@@ -122,7 +122,7 @@ void main()
             {
                 bodyAz = normalize(bodyAz);
                 float turn = smoothstep(0.0, kFoldNeutralSin, foldSin - local.y);
-                float angle = mix(acos(clamp(dot(azimuth, bodyAz), -1.0, 1.0)), 0.5 * PI, turn);
+                float angle = mix(acos(clamp(dot(azimuth, bodyAz), -1.0, 1.0)), 0.5 * GE_SKY_PI, turn);
                 float side = (bodyAz.x * azimuth.y - bodyAz.y * azimuth.x) < 0.0 ? -1.0 : 1.0;
                 float c = cos(side * angle);
                 float s = sin(side * angle);

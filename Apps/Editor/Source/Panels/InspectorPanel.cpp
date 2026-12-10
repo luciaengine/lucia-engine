@@ -1629,7 +1629,7 @@ private:
         // per-component chrome.
         for (ECS::ComponentTypeId typeId : ECS::ComponentFactory::RegisteredTypes())
         {
-            if (ShouldHideComponent(typeId) || presetCovered.Contains(typeId))
+            if (ShouldHideComponent(typeId) || presetCovered.contains(typeId))
                 continue;
             if (Rendering::PostProcessEffectRegistry::Find(typeId) != nullptr)
                 continue;

@@ -56,10 +56,6 @@ struct SettingsFieldDescriptor
     // explains it in an info card. Leave both empty on a page that is one flat list.
     std::string SectionHeader;
     std::string SectionDescription;
-    // Optional. The row and its section break are hidden while this returns
-    // false. Polled after layout, so a condition that changes while the page
-    // stays open (another row's choice, a panel becoming the active tab) takes effect.
-    std::function<bool()> IsVisible;
 
     // Optional explanation shown as a collapsible info card under the row.
     std::string InfoCard;
@@ -111,9 +107,6 @@ struct SettingsFieldDescriptor
         // value equal to the one being committed, so Set persists without
         // comparing against it.
         std::function<void(float)> Set;
-        // Optional. Fired while the handle is dragged, and Set fires on
-        // release. Leave empty to fire Set while dragging too.
-        std::function<void(float)> Preview;
     };
     // A typed number without a slider: a value field whose label drags it.
     // Preview and Set follow SliderField.

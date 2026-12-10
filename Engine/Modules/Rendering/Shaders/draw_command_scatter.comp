@@ -298,8 +298,8 @@ layout(set = 0, binding = 14, std430) restrict readonly buffer ScatterSliceLevel
 // The placement owner of each instance (GPUScene::SetInstanceImpostorOwner): the instance of the
 // primary part of the same placement, or kNoImpostorOwner. Read only for an instance whose mesh is
 // linked to a card, and only while the impostor stage is active (a slice without the buffer has no
-// card mesh). Bound at binding 15 to avoid colliding with ScatterSliceLevelBuffer at binding 14.
-layout(set = 0, binding = 15, std430) restrict readonly buffer ImpostorOwnerBuffer {
+// card mesh). Bound at binding 16 (binding 14 = ScatterSliceLevelBuffer, binding 15 = FarSphereBuffer).
+layout(set = 0, binding = 16, std430) restrict readonly buffer ImpostorOwnerBuffer {
     uint impostorOwner[];
 };
 const uint kNoImpostorOwner = 0xFFFFFFFFu;
@@ -357,12 +357,6 @@ layout(push_constant) uniform PushConstants {
     int   originSectorX;
     int   originSectorY;
     int   originSectorZ;
-    // Caster class blocks of a slice that splits them (SliceRegistration::splitsCasterClasses).
-    // kNoCasterClassBlock in staticCursorBase (the default) turns the split off.
-    uint  staticCursorBase;
-    uint  staticRecordBase;
-    uint  dynamicCursorBase;
-    uint  dynamicRecordBase;
     // Impostor stage. impostorCardMesh is the card quad's mesh index (0xFFFFFFFF = no stage in
     // this slice). A linked instance draws its card below the enter coverage and keeps it until
     // the exit coverage. exit > enter promises a real per-view history at binding 10.
@@ -370,6 +364,12 @@ layout(push_constant) uniform PushConstants {
     float impostorEnterCoverage;
     float impostorExitCoverage;
     float lodMinDistance;  // meters; LOD and impostor measure no instance nearer than this
+    // Caster class blocks of a slice that splits them (SliceRegistration::splitsCasterClasses).
+    // kNoCasterClassBlock in staticCursorBase (the default) turns the split off.
+    uint  staticCursorBase;
+    uint  staticRecordBase;
+    uint  dynamicCursorBase;
+    uint  dynamicRecordBase;
 } pc;
 
 // The instance transform's largest axis scale: carries a radius in the mesh's local space to world.
@@ -407,7 +407,8 @@ float ge_LodDistance(vec3 center)
     return max(distance(camPos, center), max(pc.lodMinDistance, 1e-4));
 }
 
-// GPUMesh.impostorCard layout -- MUST match GPUScene.h kGPUMeshImpostor*.
+// GPUMesh.impostorCard layout -- MUST match GPUScene.h kGPUMeshImpostor* / kGPUMeshLodImpostorBit.
+const uint kGPUMeshLodImpostorBit = 1u << 6;
 const uint kImpostorMaterialMask = 0xFFFFFFu;
 const uint kCheckImpostorFadeReady = 2u;
 const uint kImpostorFadeReadyBit = 1u << 31;
@@ -796,7 +797,7 @@ void main() {
 
     // Impostor stage: past the switch the primary part of a linked model draws the card and the
     // other parts draw nothing. Decided before every claim, so a dropped part leaves no record.
-    uint impostorCard = meshes[meshIndex].impostorCard;
+    uint impostorCard = ((meshes[meshIndex].lodFlags & kGPUMeshLodImpostorBit) != 0u) ? meshes[meshIndex].impostorCard : 0u;
     uint owner = (impostorCard != 0u && ge_ImpostorStageActive()) ? impostorOwner[instanceIndex] : kNoImpostorOwner;
     bool linked = owner != kNoImpostorOwner && ge_ImpostorOwnerValid(owner, instanceIndex, impostorCard);
     bool fadeReady = linked && ((pc.meshGroupMode & kCheckImpostorFadeReady) == 0u ||

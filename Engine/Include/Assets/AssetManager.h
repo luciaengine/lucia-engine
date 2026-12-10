@@ -981,13 +981,6 @@ private:
     void CheckForReloads();
 
     /**
-     * @brief Dispatch an asset event with its RedirectSources filled, so an invalidator reaches a
-     * cache that holds the asset under another GUID that names it: a GUID redirected to it, or
-     * the GUID it redirects to after a rename. Safe from any thread.
-     */
-    void DispatchWithRedirectSources(AssetEvent event);
-
-    /**
      * @brief Start the reloads RequestAsyncReload kept for first loads that
      * have since landed; drop those whose load failed or was cancelled.
      * Main thread only (called from Update).
@@ -1127,16 +1120,6 @@ private:
      */
     AssetLoadHandle CreateLoadHandle(const GUID& assetGuid, AssetLoadResultCallback callback,
                                    std::shared_future<SharedPtr<Asset>> future);
-
-    /**
-     * @brief Update cached memory statistics (called when cache is stale)
-     */
-    void UpdateMemoryStatsCache() const;
-
-    /**
-     * @brief Incrementally update memory stats when assets are added/removed
-     */
-    void UpdateMemoryStatsIncremental(const SharedPtr<Asset>& asset, bool added) const;
 
     // Erases the assets that `owner` published beside it (Asset::GetPublishedAssetGuids) and does not unload
     // them: a holder keeps a whole asset. Call it under the exclusive m_LoadedAssetsMutex, before owner's Unload.

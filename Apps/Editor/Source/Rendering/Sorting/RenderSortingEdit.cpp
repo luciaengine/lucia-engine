@@ -4,7 +4,7 @@
 #include "ECS/World.h"
 #include "ECS/ECSTemplates.h"
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
-#include "UndoRedo/MultiEntityComponentSnapshot.h"
+#include "UndoRedo/History/HistoryWorldRef.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <algorithm>
@@ -96,6 +96,89 @@ bool RestoreSortingSet(ECS::World& world, const std::vector<ECS::EntityHandle>& 
     return at == bytes.size();
 }
 
+struct SortingSetState
+{
+    HistoryWorldRef World;
+    std::vector<ECS::EntityHandle> Entities;
+    EditorChangeNotifications* Notifications = nullptr;
+};
+
+struct SortingSingleState
+{
+    HistoryWorldRef World;
+    ECS::EntityHandle Entity;
+    EditorChangeNotifications* Notifications = nullptr;
+};
+
+UndoRedoService::SnapshotTarget MakeSortingSetTarget(ECS::World& world,
+                                                     std::vector<ECS::EntityHandle> entities,
+                                                     EditorChangeNotifications* notifications)
+{
+    return UndoRedoService::SnapshotTarget(
+        SortingSetState{HistoryWorldRef(&world), std::move(entities), notifications},
+        [](const SortingSetState& state, UndoRedoService::SnapshotTarget::Snapshot& bytes)
+        {
+            ECS::World* w = state.World.Resolve();
+            return w && CaptureSortingSet(*w, state.Entities, bytes);
+        },
+        [](const SortingSetState& state, const UndoRedoService::SnapshotTarget::Snapshot& bytes)
+        {
+            ECS::World* w = state.World.Resolve();
+            return w && RestoreSortingSet(*w, state.Entities, bytes);
+        },
+        [](const SortingSetState& state, EditChangeKind kind)
+        {
+            if (!state.Notifications)
+                return;
+            ECS::World* w = state.World.Resolve();
+            if (!w)
+                return;
+            const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Sorting>();
+            for (const ECS::EntityHandle entity : state.Entities)
+                state.Notifications->NotifyComponentChanged({w, entity, typeId, kind});
+        },
+        [](const SortingSetState&, const UndoRedoService::SnapshotTarget::Snapshot&,
+           const UndoRedoService::SnapshotTarget::Snapshot&) { return kOrderEditName; },
+        [](const SortingSetState& state)
+        {
+            ECS::World* w = state.World.Resolve();
+            return w && std::all_of(state.Entities.begin(), state.Entities.end(),
+                                    [w](ECS::EntityHandle entity) { return w->IsValid(entity); });
+        });
+}
+
+UndoRedoService::SnapshotTarget MakeSingleSortingTarget(ECS::World& world,
+                                                        ECS::EntityHandle entity,
+                                                        EditorChangeNotifications* notifications)
+{
+    return UndoRedoService::SnapshotTarget(
+        SortingSingleState{HistoryWorldRef(&world), entity, notifications},
+        [](const SortingSingleState& state, UndoRedoService::SnapshotTarget::Snapshot& bytes)
+        {
+            ECS::World* w = state.World.Resolve();
+            return w && CaptureSorting(*w, state.Entity, bytes);
+        },
+        [](const SortingSingleState& state, const UndoRedoService::SnapshotTarget::Snapshot& bytes)
+        {
+            ECS::World* w = state.World.Resolve();
+            return w && RestoreSorting(*w, state.Entity, bytes);
+        },
+        [](const SortingSingleState& state, EditChangeKind kind)
+        {
+            if (!state.Notifications)
+                return;
+            if (ECS::World* w = state.World.Resolve())
+                state.Notifications->NotifyComponentChanged({w, state.Entity, ECS::GetComponentTypeId<Sorting>(), kind});
+        },
+        [](const SortingSingleState&, const UndoRedoService::SnapshotTarget::Snapshot&,
+           const UndoRedoService::SnapshotTarget::Snapshot&) { return kEditName; },
+        [](const SortingSingleState& state)
+        {
+            ECS::World* w = state.World.Resolve();
+            return w && w->IsValid(state.Entity);
+        });
+}
+
 class SortingOrderEdit
 {
 public:
@@ -160,35 +243,9 @@ private:
             m_HadSorting.push_back(world.HasComponent<Sorting>(entity));
         }
         if (m_Undo)
-            m_Edit = m_Undo->BeginInteractiveEdit(kOrderEditName, MakeSelectionTarget());
+            m_Edit = m_Undo->BeginInteractiveEdit(kOrderEditName, MakeSortingSetTarget(world, m_Targets, m_Notifications));
         m_Started = true;
         return true;
-    }
-
-    // One undo target for the whole selection. The edit may add the component, so the
-    // target asks for live entities, not for the component.
-    UndoRedoService::SnapshotTarget MakeSelectionTarget() const
-    {
-        auto target = MultiEntityUndo::MakeComponentSnapshotTarget(
-            m_ResolveWorld, m_Targets, ECS::GetComponentTypeId<Sorting>(), m_Notifications, kOrderEditName);
-        target.Validate = [resolve = m_ResolveWorld, entities = m_Targets]()
-        {
-            auto* world = resolve();
-            return world && std::all_of(entities.begin(), entities.end(),
-                                        [world](ECS::EntityHandle entity) { return world->IsValid(entity); });
-        };
-        target.Capture = [resolve = m_ResolveWorld, entities = m_Targets](auto& bytes)
-        {
-            auto* world = resolve();
-            return world && CaptureSortingSet(*world, entities, bytes);
-        };
-        target.Apply = [resolve = m_ResolveWorld, entities = m_Targets](const auto& bytes)
-        {
-            auto* world = resolve();
-            return world && RestoreSortingSet(*world, entities, bytes);
-        };
-        target.Describe = [](const auto&, const auto&) { return kOrderEditName; };
-        return target;
     }
 
     void WriteOrders(ECS::World& world, int32 order)
@@ -260,12 +317,7 @@ void ApplyRenderSortingLayer(ECS::World& world, const std::vector<ECS::EntityHan
         updated.Layer = layer;
         if (undo)
         {
-            auto target = InspectorDrag::MakeComponentSnapshotTarget<Sorting>(&world, entity, notifications, kEditName);
-            target.Validate = [&world, entity]() { return world.IsValid(entity); };
-            target.Capture = [&world, entity](auto& bytes) { return CaptureSorting(world, entity, bytes); };
-            target.Apply = [&world, entity](const auto& bytes) { return RestoreSorting(world, entity, bytes); };
-            target.Describe = [](const auto&, const auto&) { return kEditName; };
-            auto edit = undo->BeginInteractiveEdit(kEditName, std::move(target));
+            auto edit = undo->BeginInteractiveEdit(kEditName, MakeSingleSortingTarget(world, entity, notifications));
             world.AddComponentImmediate(entity, updated);
             edit.Commit();
         }

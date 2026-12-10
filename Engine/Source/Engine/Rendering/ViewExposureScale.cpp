@@ -21,7 +21,7 @@ float32 ResolveViewExposureScale(RenderServices& renderServices, const Rendering
     float32 exposureScale = settings.Exposure;
     if (settings.IsAutoExposureActive())
     {
-        auto& readback = renderServices.EnsureFeature<ExposureReadbackFeature>();
+        auto& readback = renderServices.EnsureFeature<ExposureReadbackFeature>(renderServices.Views());
         readback.SetReadbackEnabled(view.id, true);
         float32 adapted = 0.0f;
         if (readback.TryResolveAdaptedExposure(view.id, adapted))

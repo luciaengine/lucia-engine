@@ -52,12 +52,12 @@ void FillVolumetricCloudsNoiseOrigin(const Mathematics::Vector3Int& renderOrigin
     const float64 shapeFrequency = kVolumetricCloudsNoiseFrequency * static_cast<float64>(out.cloudScale);
     const float64 detailFrequency = shapeFrequency * static_cast<float64>(out.detailNoiseScale);
     using Mathematics::SectorOriginPatternCoordinate;
-    out.shapeOriginX = SectorOriginPatternCoordinate(renderOriginSector.x, shapeFrequency);
-    out.shapeOriginY = SectorOriginPatternCoordinate(renderOriginSector.y, shapeFrequency);
-    out.shapeOriginZ = SectorOriginPatternCoordinate(renderOriginSector.z, shapeFrequency);
-    out.detailOriginX = SectorOriginPatternCoordinate(renderOriginSector.x, detailFrequency);
-    out.detailOriginY = SectorOriginPatternCoordinate(renderOriginSector.y, detailFrequency);
-    out.detailOriginZ = SectorOriginPatternCoordinate(renderOriginSector.z, detailFrequency);
+    out.shapeOriginX = SectorOriginPatternCoordinate(renderOriginSector.X, shapeFrequency);
+    out.shapeOriginY = SectorOriginPatternCoordinate(renderOriginSector.Y, shapeFrequency);
+    out.shapeOriginZ = SectorOriginPatternCoordinate(renderOriginSector.Z, shapeFrequency);
+    out.detailOriginX = SectorOriginPatternCoordinate(renderOriginSector.X, detailFrequency);
+    out.detailOriginY = SectorOriginPatternCoordinate(renderOriginSector.Y, detailFrequency);
+    out.detailOriginZ = SectorOriginPatternCoordinate(renderOriginSector.Z, detailFrequency);
 }
 
 } // namespace GameEngine::Engine::Renderer

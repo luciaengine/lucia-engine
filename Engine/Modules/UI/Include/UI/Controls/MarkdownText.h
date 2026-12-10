@@ -56,13 +56,6 @@ public:
     void OnPostLayout() override;
 
 private:
-    friend class MarkdownTextRun;
-    void InvalidateSelectionGeometry();
-    void EmitSelectionFor(UIElement& element, size_t spanIndex, UI::PrimitiveEmitContext& context,
-                          const ResolvedStyle& style, float x, float y);
-    struct SelectionState;
-    std::unique_ptr<SelectionState> m_Selection;
-    void RefreshSelection();
     /// What the children show, one block per child.
     std::vector<UIParsing::MarkdownBlock> m_Blocks;
     /// The child drawing each of m_Blocks. Kept here because RemoveChild may defer, so the

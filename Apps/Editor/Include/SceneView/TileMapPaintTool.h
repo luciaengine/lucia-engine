@@ -56,7 +56,7 @@ public:
     const char* GetName() const override { return "TileMapPaintTool"; }
     void OnDeactivated() override;
     void OnPointerEvent(const ScenePointerEvent& event) override;
-    void OnKeyEvent(const SceneKeyEvent& event) override;
+    bool OnKeyEvent(const SceneKeyEvent& event) override;
     void GatherGizmos(GizmoCollector& collector) override;
     std::string_view StatusText() const override;
 

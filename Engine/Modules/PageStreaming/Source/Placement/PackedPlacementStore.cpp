@@ -1,6 +1,6 @@
 #include "PageStreaming/Placement/PackedPlacementStore.h"
 
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "FileSystem/FileSystem.h"
 #include "NonInheritedFile.h"
 #include "Types/Fnv1a.h"
@@ -96,7 +96,7 @@ std::string WritePackedPlacementStore(const std::filesystem::path& target, float
         return "could not create the placement store directory: " + error.message();
 
     const auto temp = FileSystem::MakeTemporarySiblingPath(target);
-    auto* file = OpenNonInheritedFile(temp, NonInheritedFileMode::CreateWrite);
+    auto* file = OpenNonInheritedFile(temp, NonInheritedFileMode::CreateWrite, error);
     if (!file)
         return "could not create the temporary placement store at " + temp.string();
     const bool written = std::fwrite(&header, sizeof(header), 1, file) == 1 &&

@@ -299,9 +299,9 @@ inline DeepVertex DecodeCorner(const CubeNum& num, float radiusMeters, float rel
                      Add(Mul(cz, scaleR), TwoSum(centerHigh.z, centerLow.z))};
 
     DeepVertex out{};
-    SplitComponent(w[0], out.Sector.x, out.Local.x);
-    SplitComponent(w[1], out.Sector.y, out.Local.y);
-    SplitComponent(w[2], out.Sector.z, out.Local.z);
+    SplitComponent(w[0], out.Sector.X, out.Local.x);
+    SplitComponent(w[1], out.Sector.Y, out.Local.y);
+    SplitComponent(w[2], out.Sector.Z, out.Local.z);
     return out;
 }
 

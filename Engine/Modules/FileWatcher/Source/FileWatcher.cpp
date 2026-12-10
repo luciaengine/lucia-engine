@@ -981,7 +981,10 @@ bool FileWatcher::ForEachWatchedFile(FunctionRef<void(PathText, std::filesystem:
 #else
 bool FileWatcher::ForEachWatchedFile(FunctionRef<void(PathText, std::filesystem::file_time_type)> visit)
 {
-    return ForEachWatchedFileUnder({}, true, visit);
+    return ForEachWatchedFileUnder(
+        {}, true,
+        [&visit](const std::filesystem::path& path, std::filesystem::file_time_type lastWrite)
+        { visit(path.native(), lastWrite); });
 }
 
 bool FileWatcher::ForEachWatchedFileUnder(
@@ -1427,7 +1430,7 @@ void FileWatcher::ScanFolders()
     m_ScanAppeared.clear();
     m_ScanAppearedByIdentity.clear();
     const auto record = [this](const std::filesystem::path& path, std::filesystem::file_time_type lastWrite)
-    { RecordScannedFile(path, lastWrite); };
+    { RecordScannedFile(path.native(), lastWrite); };
     for (const ScanFolder& folder : m_ScanFolders)
     {
         if (!ForEachWatchedFileUnder(folder.Relative, folder.WholeSubtree, record))

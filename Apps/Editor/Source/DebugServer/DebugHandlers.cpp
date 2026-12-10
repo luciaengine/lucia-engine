@@ -3179,7 +3179,9 @@ void RegisterDebugHandlers(EditorDebugServer& server,
     RegisterFarRepresentationDebugHandlers(server);
 
     // 4e2. the sky's per-frame inputs (the readback for comparing two runs input by input)
-    RegisterSkyDebugHandlers(server);
+    RegisterSkyDebugHandlers(server, [&app]() -> uint64_t {
+        return app.m_Windows.empty() ? 0ull : app.m_Windows.front()->windowId;
+    });
 
     // 4e2b. the sun glare's gate, push constants and vertex-stage values (the report for a missing glare)
     RegisterSunGlareDebugHandlers(server);
@@ -7118,7 +7120,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         server.EnqueueRenderCallback(windowId, declaration);
         auto pollCount = std::make_shared<int>(0);
         server.EnqueueDeferredResponse(requestId,
-            [state, pollCount, fnv64, declaration](json& outResult) -> bool
+            [state, pollCount, declaration](json& outResult) -> bool
             {
                 (void)declaration; // The response owns the queued callback.
                 ++(*pollCount);

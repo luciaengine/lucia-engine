@@ -55,7 +55,7 @@ size_t AnimationClip::GetMemoryUsage() const
     const auto runtime = GetRuntimeData();
     size_t bytes = sizeof(*this) + m_CachedFileData.Size() + m_Channels.capacity() * sizeof(AnimChannel);
     bytes += GetPath().native().capacity() * sizeof(std::filesystem::path::value_type) +
-        m_SourcePath.native().capacity() * sizeof(std::filesystem::path::value_type) + GetTypeIdString().capacity();
+        m_SourceModel.path.capacity() + GetTypeIdString().capacity();
     bytes += m_Settings.SyncMarkers.capacity() * sizeof(AnimationSyncMarker);
     for (const auto& marker : m_Settings.SyncMarkers)
         bytes += marker.Name.capacity();
@@ -82,7 +82,7 @@ void AnimationClip::AdoptLoadedData(AnimationClip& loaded, SharedPtr<const Anima
     m_Duration = loaded.m_Duration;
     m_PublishedDuration = m_Duration;
     m_SelectedAnimation = loaded.m_SelectedAnimation;
-    m_SourcePath = std::move(loaded.m_SourcePath);
+    m_SourceModel = std::move(loaded.m_SourceModel);
     m_SourceAnimationIndex = loaded.m_SourceAnimationIndex;
     m_Settings = std::move(loaded.m_Settings);
     m_EventTrack = std::move(loaded.m_EventTrack);

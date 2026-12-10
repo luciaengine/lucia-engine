@@ -502,7 +502,7 @@ void AgentConversationController::FinishGoal(Conversation::TurnId turn, GoalMark
     if (marker == GoalMarker::Continue && m_Queue.empty() && m_Controls.GoalRounds < kMaxGoalFollowups)
     {
         ++m_Controls.GoalRounds;
-        Send("Continue the current goal.", {}, m_InFlight->Request.Model, m_InFlight->Request.Effort);
+        Send("Continue the current goal.", {}, {}, m_InFlight->Request.Model, m_InFlight->Request.Effort);
     }
 }
 

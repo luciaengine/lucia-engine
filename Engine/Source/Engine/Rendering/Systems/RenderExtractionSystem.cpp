@@ -227,6 +227,7 @@ struct RenderExtractionParallelState
     struct Prepared
     {
         Op op = Op::Drop;
+        ECS::EntityHandle entity{};
         Components::MeshGPUData* meshGpu = nullptr;
         GPUInstance payload{};                       // valid for Update/Add
         MeshGPUHandle meshHandle{};
@@ -846,6 +847,7 @@ void PrepareRecord(const WorldRenderableRecord& rec,
     }
 #endif
 
+    out.entity = rec.entity;
     out.meshGpu = meshGpu;
     out.meshHandle = meshHandle;
     out.material = material;

@@ -16,7 +16,7 @@ std::vector<PlanarReflectionPlane> PlanarReflectionSystem::ResolvePlanes(ECS::Wo
             PlanarReflectionPlane plane;
             // The current plane equation and world-to-local matrix are fp32.
             const auto matrix = transform.ToMatrix4x4(transform.Position - Mathematics::WorldPosition{});
-            if (ResolvePlanarReflectionPlane(matrix.Data(), entity.id, component, plane))
+            if (ResolvePlanarReflectionPlane(matrix.Data(), entity.Index, component, plane))
                 planes.push_back(plane);
         });
     return planes;

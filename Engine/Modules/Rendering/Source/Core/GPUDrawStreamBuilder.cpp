@@ -1083,7 +1083,6 @@ ComputePipelineId GPUDrawStreamBuilder::InternScatterPipelineFromBytes(std::vect
         m_Device->InternDescriptorSetLayout(MakeScatterDescriptorSetLayout()));
     static_assert(sizeof(ScatterPushConstants) == 116,
                   "ScatterPushConstants must match draw_command_scatter.comp's block");
-                  "ScatterPushConstants must match draw_command_scatter.comp's block");
     static_assert(offsetof(ScatterPushConstants, originSectorX) == 72,
                   "ScatterPushConstants.originSectorX must match the originSectorX offset of the shader's block");
     cd.PushConstants.Size      = sizeof(ScatterPushConstants);
@@ -2139,9 +2138,9 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
                 + TailStagingRecordOffset + SliceTailIndex[sliceIndex] * SnapshotRecords * TailRecordScale;
         }
         pushConstants.renderedHistoryEnabled = historyBound ? 1u : 0u;
-        pushConstants.originSectorX = slice.lod.originSector.x;
-        pushConstants.originSectorY = slice.lod.originSector.y;
-        pushConstants.originSectorZ = slice.lod.originSector.z;
+        pushConstants.originSectorX = slice.lod.originSector.X;
+        pushConstants.originSectorY = slice.lod.originSector.Y;
+        pushConstants.originSectorZ = slice.lod.originSector.Z;
         // The stage reads the placement owners; without them every linked part keeps its mesh.
         pushConstants.impostorCardMesh = OwnersBound ? slice.lod.impostorCardMesh : 0xFFFFFFFFu;
         if (FadeViews[sliceIndex].Upload.Valid())
@@ -3101,9 +3100,9 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleUnifiedScatterImpl(
             b.Append(s.lod.cameraPos.x);
             b.Append(s.lod.cameraPos.y);
             b.Append(s.lod.cameraPos.z);
-            b.Append(s.lod.originSector.x);
-            b.Append(s.lod.originSector.y);
-            b.Append(s.lod.originSector.z);
+            b.Append(s.lod.originSector.X);
+            b.Append(s.lod.originSector.Y);
+            b.Append(s.lod.originSector.Z);
             b.Append(s.lod.projection.ScaleY);
             b.Append(s.lod.projection.ClipWPerDistance);
             b.Append(s.lod.projection.ClipWConstant);

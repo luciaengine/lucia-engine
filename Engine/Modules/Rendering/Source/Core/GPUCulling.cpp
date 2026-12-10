@@ -1622,7 +1622,7 @@ bool GPUCullingPipeline::WillRunOcclusionCullPass(const RenderGraph::RGFrame& fr
                                                   RenderGraph::RGTexture hzb,
                                                   uint32_t hzbMipCount)
 {
-    if (!m_Device || m_FrameRGOwner != &frame || !m_FrameVisRG.IsValid() || !hzb.IsValid())
+    if (!m_Device || !m_VisibilityFrame.IsFor(frame) || !m_FrameVisRG.IsValid() || !hzb.IsValid())
         return false;
     if (!EnsureHzbCullingPipeline())
         return false;

@@ -43,7 +43,7 @@ void RemovePendingHeightFieldSource(PendingHeightFieldSource source)
 }
 
 bool HeightFieldFootprint(const float32 worldMatrix[16], float32 sizeX, float32 sizeZ,
-                          float32 heightScale, Physics::AABB& footprint)
+                          float32 heightScale, Mathematics::AABB& footprint)
 {
     if (!std::all_of(worldMatrix, worldMatrix + 16, Finite) || !Finite(sizeX) || !Finite(sizeZ) ||
         !Finite(heightScale))
@@ -55,14 +55,14 @@ bool HeightFieldFootprint(const float32 worldMatrix[16], float32 sizeX, float32 
     return true;
 }
 
-bool BoxesOverlap(const Physics::AABB& a, const Physics::AABB& b)
+bool BoxesOverlap(const Mathematics::AABB& a, const Mathematics::AABB& b)
 {
     return a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y &&
            a.min.z <= b.max.z && a.max.z >= b.min.z;
 }
 
 bool IsHeightFieldCollisionCurrent(ECS::World& world, const Physics::PhysicsWorld& physics,
-                                   const Physics::AABB& box, HeightFieldCollisionWait& wait)
+                                   const Mathematics::AABB& box, HeightFieldCollisionWait& wait)
 {
     const auto provider = GetHeightFieldDataProvider();
     bool current = true;
@@ -74,7 +74,7 @@ bool IsHeightFieldCollisionCurrent(ECS::World& world, const Physics::PhysicsWorl
         {
             if (!current || !provider)
                 return;
-            Physics::AABB footprint;
+            Mathematics::AABB footprint;
             if (transform &&
                 HeightFieldFootprint(transform->ToMatrix4x4(transform->Position - Mathematics::WorldPosition{}).Data(),
                                      shape.sizeX, shape.sizeZ, shape.heightScale, footprint) &&

@@ -206,7 +206,7 @@ void BuildForestStandInspector(const InspectorContext& ctx)
         "Change Forest Stand Detail Distance",
         [](Stand& updated, float value) { updated.DetailDistance = std::max(0.0f, value); }, {});
     InspectorDrag::AddFloatRowWithDrag(ctx.Parent, "Detail Distance", stand->DetailDistance,
-        std::move(distance.first), std::move(distance.second), Stand{}.DetailDistance,
+        std::move(distance.Preview), std::move(distance.Commit), Stand{}.DetailDistance,
         "Meters from the camera within which pages can draw trees. The slot budget favors closer pages. "
         "0 draws the overview only.",
         0.0f);
@@ -218,7 +218,7 @@ void BuildForestStandInspector(const InspectorContext& ctx)
         {});
     IntField* budgetField = InspectorDrag::AddIntRowWithDrag(ctx.Parent, "Near Mesh Budget",
         static_cast<int>(std::min(stand->NearMeshBudget, Stand::kMaxNearMeshBudget)),
-        std::move(budget.first), std::move(budget.second), 0,
+        std::move(budget.Preview), std::move(budget.Commit), 0,
         "The most trees near the camera that draw their mesh instead of the impostor card, at most 256, or 128 on "
         "the compatibility tier. 0 draws cards only.");
     budgetField->SetRange(0, static_cast<int>(Stand::kMaxNearMeshBudget));

@@ -1,7 +1,7 @@
 #include "ForestSplatBake.h"
 
 #include "AssetCore/GUID.h"
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Assets/MaterialAsset.h"
 #include "Assets/ModelAsset.h"
 #include "Engine/Rendering/Forest/ForestSplatCells.h"

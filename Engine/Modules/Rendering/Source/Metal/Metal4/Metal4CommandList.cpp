@@ -820,6 +820,18 @@ void Metal4CommandList::CopyTexture(TextureHandle src, TextureHandle dst)
     encoder->copyFromTexture(srcTex->texture, dstTex->texture);
 }
 
+void Metal4CommandList::CopyTextureLayer(TextureHandle src, uint32_t srcLayer, TextureHandle dst, uint32_t dstLayer)
+{
+    MTL4::ComputeCommandEncoder* encoder = EnsureComputeEncoder();
+    m_EncoderFences.RecordWrite(dst);
+    const MetalTexture* srcTex = m_Device.GetMetalTexture(src);
+    const MetalTexture* dstTex = m_Device.GetMetalTexture(dst);
+    if (encoder == nullptr || srcTex == nullptr || dstTex == nullptr || srcTex->texture == nullptr ||
+        dstTex->texture == nullptr)
+        return;
+    encoder->copyFromTexture(srcTex->texture, srcLayer, 0, dstTex->texture, dstLayer, 0, 1, 1);
+}
+
 void Metal4CommandList::FillBuffer(BufferHandle dst, size_t offset, size_t size, uint32_t value)
 {
     const MetalBuffer* dstBuf = m_Device.GetMetalBuffer(dst);
@@ -906,7 +918,7 @@ void Metal4CommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, T
 }
 
 void Metal4CommandList::ClearColorImageSubresource(TextureHandle texture, uint32_t mip, uint32_t layer,
-                                                   const float rgba[4])
+                                                   const ColorLinear& color)
 {
     if (m_CommandBuffer == nullptr || !m_IsRecording)
         return;
@@ -917,7 +929,7 @@ void Metal4CommandList::ClearColorImageSubresource(TextureHandle texture, uint32
     // A render-pass clear needs RenderTarget usage; any other texture is cleared by a copy.
     if ((metalTexture->texture->usage() & MTL::TextureUsageRenderTarget) == 0)
     {
-        ClearColorImageSubresourceByCopy(*metalTexture, mip, layer, std::span<const float, 4>(rgba, 4));
+        ClearColorImageSubresourceByCopy(*metalTexture, mip, layer, color);
         m_EncoderFences.RecordWrite(texture);
         return;
     }
@@ -929,7 +941,7 @@ void Metal4CommandList::ClearColorImageSubresource(TextureHandle texture, uint32
     att->setSlice(layer);
     att->setLoadAction(MTL::LoadActionClear);
     att->setStoreAction(MTL::StoreActionStore);
-    att->setClearColor(MTL::ClearColor(rgba[0], rgba[1], rgba[2], rgba[3]));
+    att->setClearColor(MetalMappings::ToMTLClearColor(color));
     MTL4::RenderCommandEncoder* encoder = m_CommandBuffer->renderCommandEncoder(rpd); // autoreleased
     rpd->release();
     if (encoder == nullptr)
@@ -942,10 +954,10 @@ void Metal4CommandList::ClearColorImageSubresource(TextureHandle texture, uint32
 }
 
 void Metal4CommandList::ClearColorImageSubresourceByCopy(const MetalTexture& metalTexture, uint32_t mip, uint32_t layer,
-                                                         std::span<const float, 4> rgba)
+                                                         const ColorLinear& color)
 {
     ClearTexel texel{};
-    const uint32_t texelBytes = EncodeClearTexel(metalTexture.format, rgba.data(), texel);
+    const uint32_t texelBytes = EncodeClearTexel(metalTexture.format, color, texel);
     if (texelBytes == 0)
     {
         Logger::Log::Error("Metal4CommandList::ClearColorImageSubresource: '{}' has no render-target usage and its "
@@ -1189,8 +1201,7 @@ void Metal4CommandList::SetMarker(const char* name)
 
 void Metal4CommandList::ClearRenderTarget(TextureHandle target, float r, float g, float b, float a)
 {
-    const float rgba[4] = {r, g, b, a};
-    ClearColorImageSubresource(target, 0, 0, rgba);
+    ClearColorImageSubresource(target, 0, 0, ColorLinear{r, g, b, a});
 }
 
 void Metal4CommandList::GetTextureSize(TextureHandle texture, uint32_t& outWidth, uint32_t& outHeight)

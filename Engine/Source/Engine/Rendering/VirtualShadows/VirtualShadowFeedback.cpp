@@ -188,16 +188,18 @@ bool VirtualShadowPageTouchedByCasters(const VirtualShadowFeedbackProjection& pr
     const auto planes = VirtualShadowPageCasterPlanes(*cropped, page.Family);
     return std::ranges::any_of(changes, [&planes](const auto& sphere)
     {
-        if (!std::isfinite(sphere.X) || !std::isfinite(sphere.Y) || !std::isfinite(sphere.Z) ||
+        if (!std::isfinite(sphere.Center.X) || !std::isfinite(sphere.Center.Y) || !std::isfinite(sphere.Center.Z) ||
             !std::isfinite(sphere.Radius) || sphere.Radius < 0.0f)
             return true;
 
         // World-space light matrices have quantized translations. Be
         // conservative when testing against a page at planetary distance.
         constexpr float kPrecisionUlps = 8.0f * std::numeric_limits<float>::epsilon();
-        const float scale = std::max({std::abs(sphere.X), std::abs(sphere.Y), std::abs(sphere.Z), 1.0f});
-        return Rendering::TestSphereFrustum({sphere.X, sphere.Y, sphere.Z},
-                                             sphere.Radius + scale * kPrecisionUlps, planes.data());
+        const float scale = std::max({static_cast<float>(std::abs(sphere.Center.X)),
+                                      static_cast<float>(std::abs(sphere.Center.Y)),
+                                      static_cast<float>(std::abs(sphere.Center.Z)), 1.0f});
+        const Rendering::Vector3 center = sphere.Center - Mathematics::WorldPosition{};
+        return Rendering::TestSphereFrustum(center, sphere.Radius + scale * kPrecisionUlps, planes.data());
     });
 }
 

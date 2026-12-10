@@ -70,8 +70,8 @@ struct SectorKeyHash
 {
     uint64 operator()(const Vector3Int& key) const noexcept
     {
-        const uint64 hash = Hashing::HashCombine(static_cast<uint32>(key.x), static_cast<uint32>(key.y));
-        return Hashing::HashCombine(hash, static_cast<uint32>(key.z));
+        const uint64 hash = Hashing::HashCombine(static_cast<uint32>(key.X), static_cast<uint32>(key.Y));
+        return Hashing::HashCombine(hash, static_cast<uint32>(key.Z));
     }
 };
 
@@ -302,12 +302,12 @@ inline AABB ShiftToSector(const SectorBox& box, const Vector3Int& target)
     if (box.Sector == target)
         return box.Local;
     const Vector3Int& from = box.Sector;
-    return AABB{{ShiftAxisToSector(box.Local.min.x, from.x, target.x),
-                 ShiftAxisToSector(box.Local.min.y, from.y, target.y),
-                 ShiftAxisToSector(box.Local.min.z, from.z, target.z)},
-                {ShiftAxisToSector(box.Local.max.x, from.x, target.x),
-                 ShiftAxisToSector(box.Local.max.y, from.y, target.y),
-                 ShiftAxisToSector(box.Local.max.z, from.z, target.z)}};
+    return AABB{{ShiftAxisToSector(box.Local.min.x, from.X, target.X),
+                 ShiftAxisToSector(box.Local.min.y, from.Y, target.Y),
+                 ShiftAxisToSector(box.Local.min.z, from.Z, target.Z)},
+                {ShiftAxisToSector(box.Local.max.x, from.X, target.X),
+                 ShiftAxisToSector(box.Local.max.y, from.Y, target.Y),
+                 ShiftAxisToSector(box.Local.max.z, from.Z, target.Z)}};
 }
 
 // `ray` in the frame of sector `key`: its origin minus the sector's anchor, subtracted in double and
@@ -326,9 +326,9 @@ struct SectorRange
 
     uint32 Count() const noexcept
     {
-        const int64 dx = static_cast<int64>(Max.x) - Min.x + 1;
-        const int64 dy = static_cast<int64>(Max.y) - Min.y + 1;
-        const int64 dz = static_cast<int64>(Max.z) - Min.z + 1;
+        const int64 dx = static_cast<int64>(Max.X) - Min.X + 1;
+        const int64 dy = static_cast<int64>(Max.Y) - Min.Y + 1;
+        const int64 dz = static_cast<int64>(Max.Z) - Min.Z + 1;
         if (dx <= 0 || dy <= 0 || dz <= 0) return 0u;
         return static_cast<uint32>(dx * dy * dz);
     }

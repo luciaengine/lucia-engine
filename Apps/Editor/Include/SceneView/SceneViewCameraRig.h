@@ -76,12 +76,12 @@ inline double PanWorldUnitsPerPixel(float distance, bool orthographic, float vie
 
 struct PerspectiveDollyPose
 {
-    Vec3d Position;
-    Vec3d Pivot;
+    Mathematics::WorldPosition Position;
+    Mathematics::WorldPosition Pivot;
     float Distance = 0.0f;
 };
 
-inline PerspectiveDollyPose DollyPerspective(const Vec3d& pivot, double yawDeg, double pitchDeg,
+inline PerspectiveDollyPose DollyPerspective(const Mathematics::WorldPosition& pivot, double yawDeg, double pitchDeg,
                                               float distance, double distanceDelta,
                                               float minimumDistance, float maximumDistance)
 {
@@ -94,7 +94,7 @@ inline PerspectiveDollyPose DollyPerspective(const Vec3d& pivot, double yawDeg, 
     if (distanceDelta < 0.0 && requestedDistance < minimumDistance)
     {
         // Keep the full camera movement and carry the pivot the remaining distance forward.
-        const Vec3d position = OrbitCameraPosition(pivot, yawDeg, pitchDeg, requestedDistance);
+        const Mathematics::WorldPosition position = OrbitCameraPosition(pivot, yawDeg, pitchDeg, requestedDistance);
         return {position, OrbitPivotFromCamera(position, yawDeg, pitchDeg, nextDistance), nextDistance};
     }
 

@@ -190,30 +190,22 @@ void TerrainPageFeature::Publish(TerrainPages& pages)
             table.DirtyFullRequired = false;
         }
         bool found = false;
-        for (const HeightPageDirtyRect& region : pages.DirtyRects())
+        for (const HeightPageChange& region : pages.HeightChanges())
         {
             if (region.Terrain != terrain)
                 continue;
-            if (!std::isfinite(region.MinU) || !std::isfinite(region.MinV) ||
-                !std::isfinite(region.MaxU) || !std::isfinite(region.MaxV) ||
-                region.MinU < 0.0f || region.MinV < 0.0f || region.MaxU > 1.0f || region.MaxV > 1.0f ||
-                region.MinU >= region.MaxU || region.MinV >= region.MaxV)
+            if (!region.Cells.HasArea())
             {
                 table.DirtyFullRequired = true;
                 continue;
             }
-            const bool hadBounds = table.Dirty.MaxU > table.Dirty.MinU && table.Dirty.MaxV > table.Dirty.MinV;
-            if (hadBounds && table.Dirty.TerrainGeneration != region.TerrainGeneration)
+            const bool hadCells = table.Dirty.Cells.AnyCellMarked();
+            if (hadCells && table.Dirty.TerrainGeneration != region.TerrainGeneration)
                 table.DirtyFullRequired = true;
-            if (!hadBounds || table.Dirty.TerrainGeneration != region.TerrainGeneration)
+            if (!hadCells || table.Dirty.TerrainGeneration != region.TerrainGeneration)
                 table.Dirty = region;
             else
-            {
-                table.Dirty.MinU = std::min(table.Dirty.MinU, region.MinU);
-                table.Dirty.MinV = std::min(table.Dirty.MinV, region.MinV);
-                table.Dirty.MaxU = std::max(table.Dirty.MaxU, region.MaxU);
-                table.Dirty.MaxV = std::max(table.Dirty.MaxV, region.MaxV);
-            }
+                table.Dirty.Cells.Unite(region.Cells);
             found = true;
         }
         table.DirtyFullRequired |= !found;
@@ -665,8 +657,7 @@ void TerrainPageFeature::FlushUploads(Rendering::CommandList& cl,
         return;
     if (!m_CacheCleared)
     {
-        const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        cl.ClearColorImageSubresource(m_Cache, 0, 0, zero);
+        cl.ClearColorImageSubresource(m_Cache, 0, 0, ColorLinear{0.0f, 0.0f, 0.0f, 0.0f});
     }
 
     const uint32 slotsPerRow = m_LatchedCacheDim / PageStreaming::kPageStrideSamples;
@@ -725,7 +716,7 @@ bool TerrainPageFeature::LatchedTable(uint32 terrain, std::span<const uint32>& w
 bool TerrainPageFeature::DirtyRegionSince(uint32 terrain, uint32 terrainGeneration, uint64 consumedRevision,
                                                uint64 selectedRevision,
                                                const Rendering::RenderGraph::RGFrame* frame,
-                                               HeightPageDirtyRect& region) const
+                                               HeightPageChange& region) const
 {
     const Table* table = HasPlannedUploads(frame) ? m_LatchedTables.Height.Find(terrain) : m_CommittedTables.Height.Find(terrain);
     if (table == nullptr || !table->DirtyPending || table->DirtyFullRequired ||

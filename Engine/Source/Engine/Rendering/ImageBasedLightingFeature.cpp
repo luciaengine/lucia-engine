@@ -305,10 +305,15 @@ struct EnvDataGpu
     Mathematics::Vector4 skyLightFlatPlanet{0.0f, 0.0f, 0.0f, 0.0f};
     std::array<Mathematics::Vector4, GameEngine::Rendering::kSkyIrradianceTableHeights> skyLightColumn{};
     std::array<Mathematics::Vector4, GameEngine::Rendering::kSkyIrradianceTableCells> skyLightIrradiance{};
-    LocalProbeGpu localProbes[ImageBasedLightingFeature::kMaxLocalProbes]{};
 };
 static_assert(sizeof(EnvDataGpu) == ImageBasedLightingFeature::kEnvDataBytes,
               "EnvData UBO must match env_data_ubo.glsl std140 layout (and the pre-init fallback size)");
+struct LocalProbesGpu
+{
+    LocalProbeGpu localProbes[ImageBasedLightingFeature::kMaxLocalProbes]{};
+};
+static_assert(sizeof(LocalProbesGpu) == ImageBasedLightingFeature::kLocalProbesBytes,
+              "LocalProbes UBO must match local_reflections.glsl std140 layout");
 // The std140 offsets of the sky light fields; IblShaderContractTests pins the same offsets in env_data_ubo.glsl.
 static_assert(offsetof(EnvDataGpu, iblUp) == 240u);
 static_assert(offsetof(EnvDataGpu, skyLightPlanet) == 256u);
@@ -327,6 +332,7 @@ struct ImageBasedLightingFeature::LocalProbeWorld
 {
     std::unique_ptr<ImageBasedLightingFeature> captures[kMaxLocalProbes];
     std::array<BufferHandle, IDevice::kMaxFrameRingDepth> envBuffers{};
+    std::array<BufferHandle, IDevice::kMaxFrameRingDepth> localProbesBuffers{};
     bool overflowWarned = false;
     bool registeredSinceCulling = true;
 
@@ -341,8 +347,12 @@ void ImageBasedLightingFeature::UpdateLocalProbes(RenderServices& services, uint
         if (found != m_LocalProbeWorlds.end())
         {
             if (m_Device)
+            {
                 for (auto buffer : found->second->envBuffers)
                     if (buffer.IsValid()) m_Device->DestroyBuffer(buffer);
+                for (auto buffer : found->second->localProbesBuffers)
+                    if (buffer.IsValid()) m_Device->DestroyBuffer(buffer);
+            }
             m_LocalProbeWorlds.erase(found);
         }
         return;
@@ -495,8 +505,12 @@ ImageBasedLightingFeature::~ImageBasedLightingFeature()
     if (!m_Device)
         return;
     for (auto& [worldId, world] : m_LocalProbeWorlds)
+    {
         for (auto buffer : world->envBuffers)
             if (buffer.IsValid()) m_Device->DestroyBuffer(buffer);
+        for (auto buffer : world->localProbesBuffers)
+            if (buffer.IsValid()) m_Device->DestroyBuffer(buffer);
+    }
     m_LocalProbeWorlds.clear();
     DestroyCaptureResources();
     if (m_Set.diffuseEnvView != INVALID_TEXTURE_VIEW_HANDLE)
@@ -510,6 +524,9 @@ ImageBasedLightingFeature::~ImageBasedLightingFeature()
     if (m_LutSampler.IsValid())
         m_Device->DestroySampler(m_LutSampler);
     for (auto& b : m_EnvDataBuffer)
+        if (b.IsValid())
+            m_Device->DestroyBuffer(b);
+    for (auto& b : m_LocalProbesBuffer)
         if (b.IsValid())
             m_Device->DestroyBuffer(b);
 
@@ -822,10 +839,27 @@ bool ImageBasedLightingFeature::Initialize(IDevice* device)
             Logger::Log::Error("ImageBasedLightingFeature: failed to create EnvData UBO");
             return false;
         }
+        BufferHandle& localBuf = m_LocalProbesBuffer[element];
+        if (!localBuf.IsValid())
+        {
+            BufferDesc lbd{};
+            lbd.size = sizeof(LocalProbesGpu);
+            lbd.usage = static_cast<uint32_t>(BufferUsage::Uniform);
+            lbd.memoryUsage = BufferMemoryUsage::Upload;
+            lbd.flags = BufferCreateFlags::PersistentlyMapped;
+            lbd.debugName = "IBL_LocalProbes";
+            localBuf = device->CreateBuffer(lbd);
+            if (!localBuf.IsValid())
+            {
+                Logger::Log::Error("ImageBasedLightingFeature: failed to create LocalProbes UBO");
+                return false;
+            }
+        }
     }
 
     m_Initialized = true;
     UploadEnvData(device);
+    UploadLocalProbesData(device);
     Logger::Log::Info("ImageBasedLightingFeature initialized (seeded RGBA16F env cubes + BRDF LUT)");
     return true;
 }
@@ -844,8 +878,12 @@ void ImageBasedLightingFeature::OnScheduleCulling(const FeatureCullingContext& c
         if (!world.registeredSinceCulling)
         {
             if (m_Device)
+            {
                 for (auto buffer : world.envBuffers)
                     if (buffer.IsValid()) m_Device->DestroyBuffer(buffer);
+                for (auto buffer : world.localProbesBuffers)
+                    if (buffer.IsValid()) m_Device->DestroyBuffer(buffer);
+            }
             it = m_LocalProbeWorlds.erase(it);
             continue;
         }
@@ -872,6 +910,7 @@ void ImageBasedLightingFeature::OnDeviceRebuilt(IDevice* device)
     for (auto& [worldId, world] : m_LocalProbeWorlds)
     {
         for (auto& buffer : world->envBuffers) buffer = {};
+        for (auto& buffer : world->localProbesBuffers) buffer = {};
         for (auto& capture : world->captures)
             if (capture) capture->OnDeviceRebuilt(device);
     }
@@ -883,6 +922,8 @@ void ImageBasedLightingFeature::OnDeviceRebuilt(IDevice* device)
     m_CubeSampler = {};
     m_LutSampler = {};
     for (auto& b : m_EnvDataBuffer)
+        b = {};
+    for (auto& b : m_LocalProbesBuffer)
         b = {};
     m_EnvCaptureTex = {};
     m_EnvCaptureCubeView = {};
@@ -1062,6 +1103,7 @@ BufferHandle ImageBasedLightingFeature::UploadEnvData(IDevice* device, uint64_t 
             bd.size = kEnvDataBytes;
             bd.usage = static_cast<uint32_t>(BufferUsage::Uniform);
             bd.memoryUsage = BufferMemoryUsage::Upload;
+            bd.flags = BufferCreateFlags::PersistentlyMapped;
             bd.debugName = "IBL_LocalEnvData";
             localBuffer = device->CreateBuffer(bd);
         }
@@ -1111,8 +1153,8 @@ BufferHandle ImageBasedLightingFeature::UploadEnvData(IDevice* device, uint64_t 
                 local.ProbePosition - Mathematics::WorldPosition::FromSector(sector, Mathematics::Vector3{});
             std::memcpy(d.localProbePosition, probePosition.v, sizeof(probePosition));
             std::memcpy(d.localBoxCenter, boxCenter.v, sizeof(boxCenter));
-            d.localReflectionSector = Mathematics::Vector4(static_cast<float>(sector.x), static_cast<float>(sector.y),
-                                                           static_cast<float>(sector.z), 0.0f);
+            d.localReflectionSector = Mathematics::Vector4(static_cast<float>(sector.X), static_cast<float>(sector.Y),
+                                                           static_cast<float>(sector.Z), 0.0f);
             std::memcpy(d.localBoxHalfExtentsWS, local.BoxHalfExtentsWS.v, sizeof(local.BoxHalfExtentsWS));
             std::memcpy(d.localBoxAxisXWS, local.BoxAxisXWS.v, sizeof(local.BoxAxisXWS));
             std::memcpy(d.localBoxAxisYWS, local.BoxAxisYWS.v, sizeof(local.BoxAxisYWS));
@@ -1144,10 +1186,41 @@ BufferHandle ImageBasedLightingFeature::UploadEnvData(IDevice* device, uint64_t 
             }
         }
     }
+    device->UpdateBuffer(buf, 0, sizeof(d), &d);
+    return buf;
+}
+
+BufferHandle ImageBasedLightingFeature::UploadLocalProbesData(IDevice* device, uint64_t worldId)
+{
+    if (!device)
+        return {};
+    const uint32_t slot = static_cast<uint32_t>(
+        m_LocalProbesFrameCounter.Tick(device->GetFrameAdvanceToken()) % device->GetFrameRingDepth());
+    BufferHandle buf = m_LocalProbesBuffer[slot];
+    auto worldIt = m_LocalProbeWorlds.find(worldId);
+    LocalProbeWorld* localWorld = worldId != 0 && worldIt != m_LocalProbeWorlds.end() ? worldIt->second.get() : nullptr;
+    if (localWorld)
+    {
+        auto& localBuffer = localWorld->localProbesBuffers[slot];
+        if (!localBuffer.IsValid())
+        {
+            BufferDesc bd{};
+            bd.size = kLocalProbesBytes;
+            bd.usage = static_cast<uint32_t>(BufferUsage::Uniform);
+            bd.memoryUsage = BufferMemoryUsage::Upload;
+            bd.flags = BufferCreateFlags::PersistentlyMapped;
+            bd.debugName = "IBL_LocalProbesWorld";
+            localBuffer = device->CreateBuffer(bd);
+        }
+        buf = localBuffer;
+    }
+    if (!buf.IsValid())
+        return {};
+    LocalProbesGpu lp{};
     if (localWorld)
         for (uint32_t j = 0; j < kMaxLocalProbes; ++j)
         {
-            auto& gpu = d.localProbes[j];
+            auto& gpu = lp.localProbes[j];
             const auto* capture = localWorld->captures[j].get();
             if (!capture || !capture->IsInitialized() || capture->GetLastBakedDigest() == 0) continue;
             const auto* source = static_cast<SceneReflectionProbeEnvironmentSource*>(capture->GetEnvironmentSource());
@@ -1181,7 +1254,7 @@ BufferHandle ImageBasedLightingFeature::UploadEnvData(IDevice* device, uint64_t 
                 gpu.projectionHalfExtents[i] = explicitProjection ? probe.ProjectionHalfExtents[i] : probe.BoxHalfExtents[i];
             }
         }
-    device->UpdateBuffer(buf, 0, sizeof(d), &d);
+    device->UpdateBuffer(buf, 0, sizeof(lp), &lp);
     return buf;
 }
 

@@ -172,10 +172,10 @@ class TagEdit final : public IEditorCommand
             Notify(EditChangeKind::Commit);
     }
     bool IsNoOp() const override { return !m_Applied; }
-    bool TryUndo() override { return Apply(false); }
-    bool TryRedo() override { return Apply(true); }
-    void Undo() override { if (TryUndo()) NotifyReplay(); }
-    void Redo() override { if (TryRedo()) NotifyReplay(); }
+    ReplayResult TryUndo() override { return Apply(false) ? ReplayResult::Written : ReplayResult::Refused; }
+    ReplayResult TryRedo() override { return Apply(true) ? ReplayResult::Written : ReplayResult::Refused; }
+    void Undo() override { if (TryUndo() == ReplayResult::Written) NotifyReplay(); }
+    void Redo() override { if (TryRedo() == ReplayResult::Written) NotifyReplay(); }
     void NotifyReplay() override { Notify(EditChangeKind::UndoRedo); }
 
   private:

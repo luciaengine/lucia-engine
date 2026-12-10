@@ -83,8 +83,8 @@ void ConfigureColorAttachments(MetalDevice& device, const RenderPassDesc& desc,
         att->setTexture(texture);
         const RenderPassDesc::LoadOp loadOp = desc.clearColor[i] ? RenderPassDesc::LoadOp::Clear : desc.colorLoadOp[i];
         att->setLoadAction(MetalMappings::ToMTLLoadAction(loadOp));
-        att->setClearColor(MTL::ClearColor(desc.clearColorValue[i][0], desc.clearColorValue[i][1],
-                                           desc.clearColorValue[i][2], desc.clearColorValue[i][3]));
+        att->setClearColor(MTL::ClearColor(desc.clearColorValue[i].r, desc.clearColorValue[i].g,
+                                           desc.clearColorValue[i].b, desc.clearColorValue[i].a));
         MTL::StoreAction store = MetalMappings::ToMTLStoreAction(desc.colorStoreOp[i]);
         if (desc.resolveColorTargets[i].IsValid())
         {

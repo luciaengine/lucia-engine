@@ -48,10 +48,6 @@ struct PickHit;
 namespace Editor
 {
 struct SubtreeWorldBounds;
-namespace CameraRig
-{
-struct Vec3d;
-}
 }
 
 namespace Rendering
@@ -663,7 +659,7 @@ class SceneViewController
 
     // The camera position this frame renders from. In 2D pixel-perfect mode the orthographic
     // window's minimum edge is on the texel grid; m_CamPos stays continuous for panning.
-    Editor::CameraRig::Vec3d PublishedCameraPosition(float aspect) const;
+    Mathematics::WorldPosition PublishedCameraPosition(float aspect) const;
 
     // World units per source texel of the last applied 2D pixel-perfect grid.
     float m_PixelPerfectWorldUnitsPerTexel = 1.0f;

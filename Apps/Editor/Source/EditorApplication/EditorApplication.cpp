@@ -1313,10 +1313,10 @@ void EditorApplication::AttachEditorPluginHost()
     Editor::EditorHostServices services;
     services.ChangeNotifications = m_ChangeNotifications.get();
     services.SelectedEntityIds = [this] {
-        std::vector<uint32_t> ids;
+        std::vector<uint64_t> ids;
         if (auto* hierarchy = FindFirstPanelOfType<HierarchyPanel>(m_PanelStorage))
             for (const auto item : hierarchy->GetSelectionItemIds())
-                ids.push_back(static_cast<uint32_t>(item));
+                ids.push_back(static_cast<uint64_t>(item));
         return ids;
     };
     services.CanWriteScene = [this] { return !m_IsShuttingDown && !IsPlayModeBlockingSceneWrites(); };
@@ -2152,7 +2152,7 @@ bool EditorApplication::Initialize()
             [this](const Editor::EditorChangeNotifications::WorldStructureChangedEvent& e)
             {
                 if (m_MissingAssetTracker)
-                    m_MissingAssetTracker->OnWorldStructureChanged(e.world, e.change);
+                    m_MissingAssetTracker->OnWorldStructureChanged(e);
             });
     }
 

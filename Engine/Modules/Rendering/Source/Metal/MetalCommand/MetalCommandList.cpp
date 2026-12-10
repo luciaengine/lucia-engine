@@ -1408,7 +1408,6 @@ void MetalCommandList::ClearColorImageSubresource(TextureHandle texture, uint32_
         ClearColorImageSubresourceByBlit(*tex, mip, layer, color);
         return;
     }
-    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
     EndActiveEncoders();
     MTL::RenderPassDescriptor* rpd = MTL::RenderPassDescriptor::alloc()->init();
     MTL::RenderPassColorAttachmentDescriptor* att = rpd->colorAttachments()->object(0);
@@ -1552,7 +1551,6 @@ void MetalCommandList::BlitImageMip(TextureHandle texture, uint32_t srcMip, uint
         return;
     }
 
-    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
     EndActiveEncoders();
     MTL::Texture* srcView = tex->texture->newTextureView(tex->texture->pixelFormat(), MTL::TextureType2D,
                                                          NS::Range::Make(srcMip, 1), NS::Range::Make(layer, 1));

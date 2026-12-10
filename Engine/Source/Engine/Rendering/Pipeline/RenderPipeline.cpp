@@ -2550,7 +2550,7 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
         }
         m_DeclaredViews.push_back(v->id);
 
-        const ViewRasterExtent extent = FindViewRasterExtent(frame, *v, vt, splitNodes);
+        ViewRasterExtent extent = FindViewRasterExtent(frame, *v, vt, splitNodes);
         // The pass signature starts from the formats and sample counts of the view's targets; the node
         // loop adds the passes.
         m_DeclaredPassSets[static_cast<size_t>(&vt - targets.data())] = ViewTargetsSignature(frame, vt);

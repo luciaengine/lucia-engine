@@ -1088,7 +1088,7 @@ void EmitSinkInput(CompileContext& ctx, const SgGraphNode& sink, std::ostringstr
     std::string expr = ResolveSourceExpr(ctx, *edge, glslType, false);
     if (std::string_view(port) == "Normal")
     {
-        if (NormalInputUsesTangentSpace(ctx.doc, *edge))
+        if (NormalInputUsesTangentSpace(ctx, *edge))
         {
             ctx.wiringNormalTs = true;
             ctx.variantDefines.push_back("HAS_TANGENT");

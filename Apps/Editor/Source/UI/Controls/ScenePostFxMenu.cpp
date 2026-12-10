@@ -120,7 +120,7 @@ std::vector<ContextMenuManipulator::Item> BuildScenePostFxMenuItems(
     const bool autoOn = exposureMode == SceneViewExposureMode::Auto;
     items.push_back({.Path = std::string("Exposure: ") + SceneViewExposureModeLabel(SceneViewExposureMode::GameCamera),
                      .IconPath = EditorIcons::kPostFx,
-                     .Flags = checkedFlag(exposureMode == SceneViewExposureMode::GameCamera) | MenuItemFlag_Radio,
+                     .Flags = ContextMenuLabels::CheckedFlag(exposureMode == SceneViewExposureMode::GameCamera) | MenuItemFlag_Radio,
                      .OnActivate =
                          [onExposureModeChanged]
                          {

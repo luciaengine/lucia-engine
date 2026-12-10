@@ -237,9 +237,12 @@ bool RecordFarCaptureDraw(RenderServices& services, PassBindingContext& pass, St
     DrawBindings draw{};
     draw.PushConstants =
         std::span<const std::byte>(reinterpret_cast<const std::byte*>(&pushConstants), sizeof(pushConstants));
-    const Rendering::PipelineHandle bound = materials.Binder().BindMaterialForDraw(
-        pass, material, flags, draw, pipeline, unit->VariantMeta.get(), 0,
+    const PreparedDrawBindings prepared = materials.Binder().PrepareMaterialForDraw(
+        pass, material, pipeline, unit->VariantMeta.get(), draw,
+        static_cast<uint32_t>(unit->SetLayouts.size()),
         std::span<const Rendering::DescriptorSetLayoutId>(unit->SetLayouts));
+    const Rendering::PipelineHandle bound =
+        materials.Binder().BindPreparedForDraw(pass, prepared, draw.PushConstants);
     if (!bound.IsValid())
         return false;
     geometry.BindMesh(flags, bindings);

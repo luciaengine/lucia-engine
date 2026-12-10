@@ -1620,7 +1620,7 @@ DescriptorSetHandle MetalDevice::CreateDescriptorSet(const DescriptorSetDesc& de
         set.directSamplers.resize(slotCount);
         set.directBufferSizes.resize(slotCount);
         set.sizeConstants = set.directBufferSizes.data();
-        const auto handle = FromGeneric<DescriptorSetTag>(m_DescriptorSets.Create(std::move(set)));
+        const auto handle = ToStrongHandle<DescriptorSetTag>(m_DescriptorSets.Create(std::move(set)));
         if (desc.transient)
             m_TransientDescriptorSets[m_FrameIndex.load(std::memory_order_relaxed)].push_back(handle);
         return handle;

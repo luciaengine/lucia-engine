@@ -282,7 +282,8 @@ void AssetCollector::WalkDependencies(const GUID& root, AssetManifest& manifest,
         }
         else
         {
-            deps = reextract ? registry.RefreshDependencies(current) : registry.GetDependencies(current);
+            deps = reextract ? DependencyTargets(registry.RefreshDependencies(current))
+                             : registry.GetDependencies(current);
         }
 
         // A model's edited rig file is the key in the asset database, so the walk reads the key and not the
@@ -413,9 +414,9 @@ bool AssetCollector::CollectGameContent(const std::vector<std::string>& scenePat
     }
 
     // A project light library can also be selected by a script after the scene loads.
-    const fs::path lightFunctions = projectAssetRoot / Rendering::kProjectLightFunctionsPath;
+    const std::filesystem::path lightFunctions = projectAssetRoot / Rendering::kProjectLightFunctionsPath;
     std::error_code fileError;
-    if (fs::is_regular_file(lightFunctions, fileError))
+    if (std::filesystem::is_regular_file(lightFunctions, fileError))
     {
         const GUID guid = m_AssetManager.GetRegistry().GetAssetGUID(lightFunctions);
         if (guid.IsNull() || IsNeverShipped(guid))

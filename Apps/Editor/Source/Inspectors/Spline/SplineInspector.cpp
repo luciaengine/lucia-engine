@@ -661,7 +661,7 @@ void RegisterSplineInspectors()
                                 {
                                     if (commit)
                                     {
-                                        undo->BeginCompound("Resample Spline", true);
+                                        undo->BeginCompound("Resample Spline");
                                         compoundOpen = true;
                                         previewState->Edit.value().Commit();
                                         previewState->Edit.reset();

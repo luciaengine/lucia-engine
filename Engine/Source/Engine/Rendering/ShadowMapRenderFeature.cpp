@@ -57,8 +57,7 @@ void RebaseDirectionalShadowData(ShadowDataGPU& data, const CameraData& source, 
     data.terrainShadowGrid3[2] -= originDelta.y;
     for (auto& matrix : data.shadowVP)
     {
-        const auto rebased = Mathematics::Matrix4x4::FromColumnMajor(matrix) * translation;
-        std::memcpy(matrix, rebased.Data(), sizeof(matrix));
+        matrix = matrix * translation;
     }
     // Source-camera depth for positions relative to the receiver's render origin.
     const auto sourceTranslation = ComputeRebasedViewTranslation(source.view, CameraEye(source), receiverSector);
@@ -1057,7 +1056,7 @@ bool ShadowMapRenderFeature::FrozenDepthFaceHolds(const FrozenCascadeFit& frozen
     // depth_frozen(p) - depth_current(p)
     //   = (forward_frozen - forward_current) . (p - eye_current) + forward_frozen . (eye_current - eye_frozen),
     // and a receiver at view depth up to farDepth lies at most RayLength(farDepth) from the eye.
-    const float travel = (current.CameraPosition - frozen.CameraPos).Length();
+    const float travel = static_cast<float>(current.CameraEye.ExactOffsetFrom(frozen.CameraPos).Length());
     const float turn = (current.CameraForward - frozen.CameraForward).Length();
     const float drift = travel + turn * current.RayLength(farDepth);
     if (frozen.DepthFace == CasterDepthFace::Far)
@@ -1208,9 +1207,9 @@ bool ShadowMapRenderFeature::MeasuredToCurrentLightSpace(const ShadowReceiverMea
     const ShadowReceiverMeasurement::Context& context = measured.Measured;
     const Matrix4x4 measuredRot = CascadeLightRotation(context.LightDirection);
     const bool sameLight = std::memcmp(measuredRot.Data(), lightRot.Data(), 16 * sizeof(float)) == 0;
-    const bool sameOrigin = context.RenderOriginSector[0] == originSector.x &&
-                            context.RenderOriginSector[1] == originSector.y &&
-                            context.RenderOriginSector[2] == originSector.z;
+    const bool sameOrigin = context.RenderOriginSector[0] == originSector.X &&
+                            context.RenderOriginSector[1] == originSector.Y &&
+                            context.RenderOriginSector[2] == originSector.Z;
     if (sameLight && sameOrigin)
         return false;
     // Measured light space -> positions relative to the measuring origin ->
@@ -1218,9 +1217,9 @@ bool ShadowMapRenderFeature::MeasuredToCurrentLightSpace(const ShadowReceiverMea
     // delta is an exact integer count of sectors.
     constexpr float kSectorSize = static_cast<float>(Mathematics::kWorldSectorSize);
     const Vector3 originShift{
-        static_cast<float>(context.RenderOriginSector[0] - originSector.x) * kSectorSize,
-        static_cast<float>(context.RenderOriginSector[1] - originSector.y) * kSectorSize,
-        static_cast<float>(context.RenderOriginSector[2] - originSector.z) * kSectorSize};
+        static_cast<float>(context.RenderOriginSector[0] - originSector.X) * kSectorSize,
+        static_cast<float>(context.RenderOriginSector[1] - originSector.Y) * kSectorSize,
+        static_cast<float>(context.RenderOriginSector[2] - originSector.Z) * kSectorSize};
     out = lightRot * Mathematics::MakeTranslation(originShift) * Mathematics::Transpose(measuredRot);
     return true;
 }
@@ -1483,9 +1482,9 @@ ShadowMapRenderFeature::CascadeFit ShadowMapRenderFeature::ComputeCascadeLightVP
         // in OnScheduleCulling, which works on world geometry. Its translation
         // column inherits ULP(|eye|), 0.5 m at Earth radius, far above a shadow
         // texel: the caster planes and the receivers use the relative one.
-        const double originX = static_cast<double>(originSector.x) * Mathematics::kWorldSectorSize;
-        const double originY = static_cast<double>(originSector.y) * Mathematics::kWorldSectorSize;
-        const double originZ = static_cast<double>(originSector.z) * Mathematics::kWorldSectorSize;
+        const double originX = static_cast<double>(originSector.X) * Mathematics::kWorldSectorSize;
+        const double originY = static_cast<double>(originSector.Y) * Mathematics::kWorldSectorSize;
+        const double originZ = static_cast<double>(originSector.Z) * Mathematics::kWorldSectorSize;
         lightVPRel = lightProj * MakeLightViewAtEye(lightRot, lightPosRel.x, lightPosRel.y,
                                                    lightPosRel.z);
         lightVP = lightProj * MakeLightViewAtEye(lightRot, lightPosRel.x + originX,

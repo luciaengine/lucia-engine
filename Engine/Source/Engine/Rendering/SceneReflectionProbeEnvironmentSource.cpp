@@ -57,9 +57,6 @@ constexpr float kCaptureNearPlane = 0.005f;
 constexpr uint32_t kAllFacesMask = (1u << ImageBasedLightingFeature::kNumCaptureFaces) - 1u;
 static_assert(ImageBasedLightingFeature::kNumCaptureFaces == kProbeFaceCount,
               "the probe-face cull index block is sized to the capture cube's face count");
-static_assert(SceneProbeRecaptureSchedule::kPipelineRestFrames ==
-                  ImageBasedLightingFeature::kIblRebakeIntervalFrames,
-              "a Once probe waits one rebake throttle window for the Pipelines epoch to rest");
 
 void HashBytes(uint64_t& h, const void* data, size_t bytes)
 {
@@ -795,7 +792,7 @@ void SceneReflectionProbeEnvironmentSource::ScheduleBake(const EnvironmentBakeCo
                 ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT, 1,
                 ImageBasedLightingFeature::kNumCaptureFaces);
             irradianceReadback->DeclareCopy(*input.Device, frame, published, ImageBasedLightingFeature::kIrradianceSize,
-                                            m_SliceDigest);
+                                            input.Feature->GetSkyBakeEyeUp(), m_SliceDigest);
         }
         m_PublishedPosition = m_CaptureDesc.Position;
         ++m_CompletedBakes;

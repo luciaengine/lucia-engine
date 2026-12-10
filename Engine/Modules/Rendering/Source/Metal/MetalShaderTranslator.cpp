@@ -420,13 +420,13 @@ void ApplySpecializationConstants(spirv_cross::CompilerMSL& compiler, const Spec
         compiler.unset_decoration(sc.id, spv::DecorationSpecId);
         if (specialization == nullptr)
             continue;
-        const auto entry = specialization->GetEntries().find(sc.constant_id);
-        if (entry == specialization->GetEntries().end() || entry->second.Size > 8)
+        const auto* entry = specialization->GetEntries().Find(sc.constant_id);
+        if (entry == nullptr || entry->Size > 8)
             continue;
         uint64_t raw = 0;
-        std::memcpy(&raw, specialization->GetDataPtr() + entry->second.Offset, entry->second.Size);
+        std::memcpy(&raw, specialization->GetDataPtr() + entry->Offset, entry->Size);
         auto& constant = compiler.get_constant(sc.id);
-        if (entry->second.Size == 8)
+        if (entry->Size == 8)
             constant.m.c[0].r[0].u64 = raw;
         else
             constant.m.c[0].r[0].u32 = static_cast<uint32_t>(raw);

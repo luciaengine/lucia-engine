@@ -83,9 +83,9 @@ void WriteVector3(std::ostream& os, const Mathematics::Vector3& v) {
 }
 
 void WriteVector3Int(std::ostream& os, const Mathematics::Vector3Int& v) {
-    WriteScalar(os, v.x);
-    WriteScalar(os, v.y);
-    WriteScalar(os, v.z);
+    WriteScalar(os, v.X);
+    WriteScalar(os, v.Y);
+    WriteScalar(os, v.Z);
 }
 
 void WriteWorldPosition(std::ostream& os, const Mathematics::WorldPosition& p) {
@@ -111,8 +111,8 @@ bool ReadVector3(const char* data, std::size_t size, std::size_t& cursor, Mathem
 }
 
 bool ReadVector3Int(const char* data, std::size_t size, std::size_t& cursor, Mathematics::Vector3Int& out) {
-    return ReadScalar(data, size, cursor, out.x) && ReadScalar(data, size, cursor, out.y) &&
-           ReadScalar(data, size, cursor, out.z);
+    return ReadScalar(data, size, cursor, out.X) && ReadScalar(data, size, cursor, out.Y) &&
+           ReadScalar(data, size, cursor, out.Z);
 }
 
 bool ReadWorldPosition(const char* data, std::size_t size, std::size_t& cursor, Mathematics::WorldPosition& out) {
@@ -148,9 +148,9 @@ std::size_t RemainingElements(std::size_t size, std::size_t cursor, std::size_t 
 uint64 ComputeClusterSourceHash(const Mathematics::Vector3Int& anchorSector,
                                 std::span<const BakedMemberRef> members) {
     uint64 h = Hashing::kFnv1a64OffsetBasis;
-    h = Hashing::Fnv1a64Value(h, anchorSector.x);
-    h = Hashing::Fnv1a64Value(h, anchorSector.y);
-    h = Hashing::Fnv1a64Value(h, anchorSector.z);
+    h = Hashing::Fnv1a64Value(h, anchorSector.X);
+    h = Hashing::Fnv1a64Value(h, anchorSector.Y);
+    h = Hashing::Fnv1a64Value(h, anchorSector.Z);
     for (const BakedMemberRef& m : members) {
         h = FnvAppendGuid(h, m.StableId);
         h = Hashing::Fnv1a64Value(h, m.MeshContentHash);

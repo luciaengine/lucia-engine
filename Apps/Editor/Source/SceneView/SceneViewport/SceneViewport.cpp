@@ -917,7 +917,8 @@ void SceneViewport::UpdateDecalGuideLabels()
         for (size_t i = 0; i < guides.size(); ++i)
         {
             auto& at = anchors[i];
-            guides[i].Visible = guides[i].Visible && ProjectWorldToView(view, guides[i].Anchor, at) &&
+            guides[i].Visible = guides[i].Visible &&
+                ProjectWorldToView(view, Mathematics::WorldPosition{} + guides[i].Anchor, at) &&
                 at.x >= 0 && at.y >= 0 && at.x <= view.viewW && at.y <= view.viewH;
         }
     }

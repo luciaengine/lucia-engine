@@ -178,6 +178,8 @@ std::string ResolveShaderPath(const char* name)
     return {};
 }
 
+size_t HashBytes(const void* data, size_t size) noexcept;
+
 size_t HashString(const std::string& str) noexcept
 {
     return HashBytes(str.data(), str.size());

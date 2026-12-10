@@ -1,6 +1,6 @@
 #include "Assets/MaterialAsset.h"
 
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Rendering/Materials/UserKeyword.h"
 #include "Serialization/JsonRead.h"
 #include "Types/PathUtils.h"

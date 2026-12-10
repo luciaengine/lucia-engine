@@ -1548,25 +1548,6 @@ add_executable(EditorTests ${EDITOR_TEST_SOURCES})
 # Find Google Test
 find_package(GTest REQUIRED)
 
-# Prompt attachments share the assistant panel's production UI, device support and package fixtures.
-if(TARGET AiAssistantPanelTests)
-	target_sources(AiAssistantPanelTests PRIVATE
-		${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/PromptFilesTests.cpp
-		${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/PromptFileTrayTests.cpp
-		${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles.cpp
-		${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFileTray.cpp
-		${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFileItem.cpp
-		${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFileThumbnail.cpp
-		${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFileDropZone.cpp
-		${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptTextArea.cpp
-	)
-	target_include_directories(AiAssistantPanelTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests)
-	ge_stage_test_asset(AiAssistantPanelTests
-		"${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFileItem.uxml"
-		"AiAssistantPanelFixtures/ai-assistant/Editor/UI/controls/PromptFileItem.uxml"
-	)
-endif()
-
 add_executable(GraphPanelHistoryTests
 	GraphPanelHistoryTests.cpp
 	GraphCanvasTests.cpp

@@ -241,8 +241,8 @@ void BuildTopLevelNode(TopLevel& top, uint32 nodeIndex, uint32 begin, uint32 end
     for (uint32 index = begin + 1u; index < end; ++index)
     {
         const Vector3Int& key = top.Sectors[index].Key;
-        low = Vector3Int{std::min(low.x, key.x), std::min(low.y, key.y), std::min(low.z, key.z)};
-        high = Vector3Int{std::max(high.x, key.x), std::max(high.y, key.y), std::max(high.z, key.z)};
+        low = Vector3Int{std::min(low.X, key.X), std::min(low.Y, key.Y), std::min(low.Z, key.Z)};
+        high = Vector3Int{std::max(high.X, key.X), std::max(high.Y, key.Y), std::max(high.Z, key.Z)};
     }
     if (end - begin == 1u)
     {
@@ -250,9 +250,9 @@ void BuildTopLevelNode(TopLevel& top, uint32 nodeIndex, uint32 begin, uint32 end
         return;
     }
 
-    const int64 extentX = static_cast<int64>(high.x) - low.x;
-    const int64 extentY = static_cast<int64>(high.y) - low.y;
-    const int64 extentZ = static_cast<int64>(high.z) - low.z;
+    const int64 extentX = static_cast<int64>(high.X) - low.X;
+    const int64 extentY = static_cast<int64>(high.Y) - low.Y;
+    const int64 extentZ = static_cast<int64>(high.Z) - low.Z;
     const std::size_t axis = extentX >= extentY && extentX >= extentZ ? 0u : (extentY >= extentZ ? 1u : 2u);
     const uint32 middle = begin + (end - begin) / 2u;
     std::nth_element(top.Sectors.begin() + begin, top.Sectors.begin() + middle, top.Sectors.begin() + end,

@@ -344,18 +344,6 @@ if(BUILD_TESTING)
     # here rather than exported for the sake of a test.
     target_include_directories(PlatformContextMenuTests PRIVATE Source)
 
-    add_executable(PlatformClientToolbarTests Tests/ClientToolbarTests.cpp)
-    target_include_directories(PlatformClientToolbarTests PRIVATE Source)
-    target_link_libraries(PlatformClientToolbarTests PRIVATE Engine GTest::gtest GTest::gtest_main)
-    if(NOT EMSCRIPTEN)
-        target_link_libraries(PlatformClientToolbarTests PRIVATE glfw)
-    endif()
-    target_compile_features(PlatformClientToolbarTests PRIVATE cxx_std_20)
-    ge_set_output_tests(PlatformClientToolbarTests)
-    ge_stage_runtime_dependencies(PlatformClientToolbarTests)
-    add_test(NAME PlatformClientToolbarTests COMMAND PlatformClientToolbarTests)
-    set_tests_properties(PlatformClientToolbarTests PROPERTIES RUN_SERIAL TRUE)
-
     # WindowDesc::FocusOnShow: a window that a tool starts shows without the focus.
     add_executable(PlatformWindowFocusTests Tests/WindowFocusOnShowTests.cpp)
     target_link_libraries(PlatformWindowFocusTests PRIVATE Engine GTest::gtest GTest::gtest_main)

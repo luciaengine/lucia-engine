@@ -101,7 +101,7 @@ void DeclareFaceShadows(RenderServices& services, RenderGraph::RGFrame& frame, V
     const std::string prefix = "ProbeCapture.View" + std::to_string(viewId) + ".";
     const FeatureDeclareContext context = services.MakeFeatureDeclareContext(
         frame, viewId, /*cascadeCount=*/0, shadows->GetConfig().Resolution, /*directionalLightDirWS=*/nullptr,
-        [&prefix](const char* suffix) { return prefix + suffix; });
+        nullptr);
     shadows->Declare(frame, services, context);
 }
 

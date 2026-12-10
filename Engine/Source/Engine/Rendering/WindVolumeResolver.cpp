@@ -321,9 +321,11 @@ WeatherWindGPU WindVolumeResolver::ExtractForGpu(ECS::World& world, uint32 layer
     {
         const auto& v = volumes[i];
         auto& gpu = result.Volumes[i - first];
+        const float center[3] = {static_cast<float>(v.Center.X), static_cast<float>(v.Center.Y),
+                                 static_cast<float>(v.Center.Z)};
         for (size_t axis = 0; axis < 3; ++axis)
         {
-            gpu.CenterBlend[axis] = v.Center[axis];
+            gpu.CenterBlend[axis] = center[axis];
             gpu.AxisXExtent[axis] = v.AxisX[axis];
             gpu.AxisYExtent[axis] = v.AxisY[axis];
             gpu.AxisZExtent[axis] = v.AxisZ[axis];

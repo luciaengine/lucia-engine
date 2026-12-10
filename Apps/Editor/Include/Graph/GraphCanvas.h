@@ -177,6 +177,7 @@ public:
     void FrameNodesToFit();
 
     std::string GetSelectedNodeId() const;
+    const std::unordered_set<std::string>& GetSelectedNodeIds() const { return m_SelectedNodeIds; }
     void SetSelectedNodeId(const std::string& id);
     bool IsNodeSelected(const std::string& nodeId) const { return m_SelectedNodeIds.count(nodeId) != 0; }
 

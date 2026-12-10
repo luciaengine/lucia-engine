@@ -1,7 +1,7 @@
 #include "ForestPlacementSession.h"
 
 #include "Engine/Rendering/Forest/ForestSplatCells.h"
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Core/Engine.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Logger/Logger.h"

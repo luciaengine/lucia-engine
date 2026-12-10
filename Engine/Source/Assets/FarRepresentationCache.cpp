@@ -415,7 +415,7 @@ bool CollectFarSourceInputs(AssetRegistry& registry, const GUID& model, const Fa
     inputs.clear();
     const Vector<GUID> assets = CollectFarSourceAssets(
         model, combination, [&registry](const GUID& asset) { return registry.IsAssetRegistered(asset); },
-        [&registry](const GUID& asset) { return registry.RefreshDependencies(asset); });
+        [&registry](const GUID& asset) { return DependencyTargets(registry.RefreshDependencies(asset)); });
     for (const GUID& asset : assets)
     {
         AssetMetadata metadata;

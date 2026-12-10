@@ -324,7 +324,6 @@ class MetalDevice : public IDevice
     void Shutdown() override;
     const RenderingDeviceCapabilities& GetCapabilities() const override { return m_Capabilities; }
     GraphicsAPI GetAPI() const override { return GraphicsAPI::Metal; }
-    uint64_t GetIdleDrainCount() const override { return m_IdleDrainCount; }
     uint64_t GetSkippedIndirectDrawCount() const override
     {
         return m_SkippedIndirectDraws.load(std::memory_order_relaxed);

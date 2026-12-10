@@ -366,7 +366,7 @@ ValidationReport ValidateMaterialAgainstMeta(const ShaderMeta& meta,
     if (input.usesLegacyProperties)
     {
         for (const auto& lane : kLegacyMaterialLanes)
-            knownProperties.Insert(lane.Name);
+            knownProperties.Insert(std::string(lane.Name));
         for (const auto& [name, value] : MaterialDocument::CreateDefaultPBR("").properties)
             knownProperties.Insert(name);
     }

@@ -1,6 +1,6 @@
 #include "Engine/Rendering/Forest/ForestStandSystem.h"
 
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Assets/AssetManager.h"
 #include "Components/Name.h"
 #include "Components/Rendering/MeshRenderer.h"
@@ -60,7 +60,7 @@ std::string DescribeEntity(const ECS::World& world, ECS::EntityHandle entity)
 {
     if (const auto* name = world.GetComponent<Components::Name>(entity); name && !name->View().empty())
         return "'" + std::string(name->View()) + "'";
-    return "entity " + std::to_string(entity.index);
+    return "entity " + entity.ToString();
 }
 
 // The overview mesh problem of a MeshRenderer, or empty when the stand can draw it.

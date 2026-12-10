@@ -324,7 +324,7 @@ bool FarDrawGroups::WriteFarRow(const ECS::World& world, FarRow& row, const Draw
     // the far row's pixels reproject from the camera.
     Rendering::GPUInstance instance;
     BuildGpuInstancePayload(instance, matrix, matrix, true, draw.SphereCenter, draw.SphereRadius, quad->gpuMeshIndex,
-                            materialIndex, row.Flags, inputs.LodBias, 0u, 0u, sector.x, sector.y, sector.z,
+                            materialIndex, row.Flags, inputs.LodBias, 0u, 0u, sector.X, sector.Y, sector.Z,
                             inputs.Layers);
     if (!hasSlot)
     {

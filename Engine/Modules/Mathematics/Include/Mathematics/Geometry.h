@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Mathematics/Types.h"
+#include "Mathematics/Octahedral.h"
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/Ray.h"
 #include "Mathematics/WorldPosition.h"
@@ -509,6 +510,12 @@ inline float ClosestSegmentParameter(const Vector2& a, const Vector2& b, const V
 	return static_cast<float>(GeometryDetail::SegmentParameter(a, b, point));
 }
 
+// Projects a world point onto the ground plane.
+inline Vector2 GroundPoint(const Vector3& point)
+{
+	return Vector2(point.x, point.z);
+}
+
 // The ground-plane distance between two exact world positions: the offset subtracts in double and
 // rounds once, so for two 32-bit values it has the bits of the Vector3 form.
 inline float GroundDistance(const WorldPosition& a, const WorldPosition& b)
@@ -550,49 +557,12 @@ inline std::vector<Vector2> ConvexHull(std::span<const Vector2> points)
 	return hull;
 }
 
-// Projects a world point onto the ground plane.
-inline Vector2 GroundPoint(const Vector3& point)
-{
-	return Vector2(point.x, point.z);
-}
-
 // The distance between two points measured on the ground plane, ignoring their heights.
 inline float GroundDistance(const Vector3& a, const Vector3& b)
 {
 	const double dx = static_cast<double>(a.x) - b.x;
     const double dz = static_cast<double>(a.z) - b.z;
     return static_cast<float>(std::sqrt(dx * dx + dz * dz));
-}
-
-// The point of the octahedral map's [0, 1]^2 square for a unit direction, by the same steps as the
-// shaders' GE_OctEncode (Shaders/Includes/octahedral_normal.glsl).
-inline Vector2 OctahedralEncode(const Vector3& direction)
-{
-	const float l1 = std::fabs(direction.x) + std::fabs(direction.y) + std::fabs(direction.z);
-	float x = direction.x / l1;
-	float y = direction.y / l1;
-	if (direction.z < 0.0f)
-	{
-		const float foldedX = (1.0f - std::fabs(y)) * (x >= 0.0f ? 1.0f : -1.0f);
-		const float foldedY = (1.0f - std::fabs(x)) * (y >= 0.0f ? 1.0f : -1.0f);
-		x = foldedX;
-		y = foldedY;
-	}
-	return Vector2(x * 0.5f + 0.5f, y * 0.5f + 0.5f);
-}
-
-// The unit direction of a point of the octahedral map's [0, 1]^2 square, by the same steps as the
-// shaders' GE_OctDecode (Shaders/Includes/octahedral_normal.glsl). The square's center is +Z and its
-// four corners are -Z.
-inline Vector3 OctahedralDecode(const Vector2& encoded)
-{
-	float x = encoded.x * 2.0f - 1.0f;
-	float y = encoded.y * 2.0f - 1.0f;
-	const float z = 1.0f - std::fabs(x) - std::fabs(y);
-	const float fold = std::max(-z, 0.0f);
-	x += x >= 0.0f ? -fold : fold;
-	y += y >= 0.0f ? -fold : fold;
-	return Vector3(x, y, z).Normalize();
 }
 
 } // namespace Mathematics

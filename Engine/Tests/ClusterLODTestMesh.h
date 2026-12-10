@@ -1,6 +1,6 @@
 #pragma once
 
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Assets/ModelAsset.h"
 #include "Types/ByteBuffer.h"
 

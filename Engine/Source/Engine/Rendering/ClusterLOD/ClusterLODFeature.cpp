@@ -1017,7 +1017,7 @@ struct ClusterLODFeature::State
     float LodBias(ECS::World& world, ECS::EntityHandle entity) const
     {
         const auto* lod = world.GetComponent<Components::LODGroup>(entity);
-        return Services->GetLODGlobalBias() + (lod ? lod->Bias : 0.0f);
+        return Services->GetViewLodPolicy().GetGlobalBias() + (lod ? lod->Bias : 0.0f);
     }
 
     // An unsplit instance of a cluster mesh: it splits when a view wants a group under its

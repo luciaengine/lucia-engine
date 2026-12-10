@@ -201,12 +201,16 @@ class RGReadbackRing
     {
         for (auto it = m_Pending.begin(); it != m_Pending.end();)
         {
-            for (auto wit = it->Writers.begin(); wit != it->Writers.end();)
+            if (std::ranges::any_of(it->Writers, [&](const Writer& w)
+                    { return !w.Stamped && w.FrameKey == &frame && w.FrameIndex == frame.FrameIndex(); }))
             {
-                if (!wit->Stamped && wit->FrameKey == &frame && wit->FrameIndex == frame.FrameIndex())
-                    wit = it->Writers.erase(wit);
-                else
-                    ++wit;
+                decltype(it->Writers) kept;
+                for (const Writer& w : it->Writers)
+                {
+                    if (!(!w.Stamped && w.FrameKey == &frame && w.FrameIndex == frame.FrameIndex()))
+                        kept.PushBack(w);
+                }
+                it->Writers = std::move(kept);
             }
             if (it->Writers.Empty())
                 it = m_Pending.erase(it);

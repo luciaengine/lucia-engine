@@ -82,6 +82,8 @@ public:
     /// not list the model.
     SetupStatus CheckSetup(const CancelToken& cancel, SetupSurface surface, const SetupStepSink& onStep) const override;
     std::vector<SetupStep> SetupPlan() const override;
+    std::optional<SetupStep> FindSetupProblemWithoutRunning(
+        std::span<const std::filesystem::path> pathFolders) const override;
 
     /// One GET of <base>/models: the given model (ModelSource::Given) or the first listed one, and
     /// the efforts its entry lists. Blocks for up to the request's time limit or until `cancel` fires:

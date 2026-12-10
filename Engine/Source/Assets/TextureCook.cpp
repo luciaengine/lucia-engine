@@ -851,24 +851,6 @@ namespace
         }
         return true;
     }
-
-    // A level of one block as the GPU samples it: encoded as EncodeLevelBand encodes it, endpoint
-    // repair included, then decoded in place. The level is at most 4 x 4 texels.
-    void RoundTripBC7Block(const MipLevelView& level)
-    {
-        LevelBands bands;
-        bands.Pixels = level.Bytes;
-        bands.Width = level.Width;
-        bands.Height = level.Height;
-        bands.BlockRowBytes = kBC7BlockBytes;
-        bands.KeepsAlpha = true;
-        std::array<uint8, kBC7BlockBytes> block{};
-        EncodeBC7Band(bands, 0, level.Height, block.data());
-        RepairBC7TransparentEndpoints(level.Bytes.data(), level.Width, level.Height, block);
-        std::vector<uint8> decoded;
-        if (DecodeBlockPayloadRGBA8(TextureFormat::BC7, level.Width, level.Height, block.data(), block.size(), decoded))
-            std::copy(decoded.begin(), decoded.end(), level.Bytes.begin());
-    }
 }
 #endif
 

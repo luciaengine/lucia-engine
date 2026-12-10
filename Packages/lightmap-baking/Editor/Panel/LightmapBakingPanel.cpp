@@ -81,9 +81,9 @@ bool IsStaticCaster(ECS::World& world, ECS::EntityHandle entity)
     return mesh && !world.HasComponent<ECS::ComponentDisabled<Components::MeshRenderer>>(entity) && mesh->shadowCasting != Components::ShadowCasting::Off && !world.GetComponent<ECS::Disabled>(entity) &&
         !world.GetComponent<Components::SkinnedMeshRenderer>(entity);
 }
-std::string EntityName(ECS::World& world, uint32_t id)
+std::string EntityName(ECS::World& world, uint64_t id)
 {
-    const auto* name=world.GetComponent<Components::Name>(ECS::EntityHandle(id));
+    const auto* name=world.GetComponent<Components::Name>(ECS::EntityHandle::FromBits(id));
     return name && name->value[0] ? std::string(name->value) : "Unnamed mesh";
 }
 const Engine::Renderer::ExtractedLight* PrimaryLight(ECS::World* world)
@@ -186,7 +186,7 @@ LightmapBakingPanel::~LightmapBakingPanel()
 }
 
 void LightmapBakingPanel::SetServices(std::shared_ptr<Editor::LightmapBakeService> service,
-    std::function<std::vector<uint32_t>()> selection, std::function<bool()> canBake)
+    std::function<std::vector<uint64_t>()> selection, std::function<bool()> canBake)
 {
     if (m_Service != service)
     {
@@ -206,17 +206,17 @@ void LightmapBakingPanel::SetServices(std::shared_ptr<Editor::LightmapBakeServic
     Update();
 }
 
-std::vector<uint32_t> LightmapBakingPanel::SceneOccluders() const
+std::vector<uint64_t> LightmapBakingPanel::SceneOccluders() const
 {
-    std::vector<uint32_t> result;
+    std::vector<uint64_t> result;
     if(auto* world=EngineCore::GetInstance().GetPrimaryWorld())
         world->Query<ECS::Read<Components::MeshRenderer>>().Each([&](ECS::EntityHandle entity,const Components::MeshRenderer&) {
-            if(IsStaticCaster(*world,entity)) result.push_back(entity.id);
+            if(IsStaticCaster(*world,entity)) result.push_back(entity.Bits());
         });
     std::sort(result.begin(),result.end()); return result;
 }
 
-std::string LightmapBakingPanel::MeshNames(const std::vector<uint32_t>& ids) const
+std::string LightmapBakingPanel::MeshNames(const std::vector<uint64_t>& ids) const
 {
     auto* world=EngineCore::GetInstance().GetPrimaryWorld();
     if(ids.empty() || !world) return "None selected";
@@ -224,7 +224,7 @@ std::string LightmapBakingPanel::MeshNames(const std::vector<uint32_t>& ids) con
     for(size_t i=0;i<std::min(ids.size(),size_t(4));++i)
     {
         if(i) text+=", ";
-        text+=world->IsValid(ECS::EntityHandle(ids[i])) ? EntityName(*world,ids[i]) : "Removed mesh";
+        text+=world->IsValid(ECS::EntityHandle::FromBits(ids[i])) ? EntityName(*world,ids[i]) : "Removed mesh";
     }
     if(ids.size()>4) text+=" …";
     return text;
@@ -243,21 +243,22 @@ void LightmapBakingPanel::AddSelection(bool receivers)
     auto* world=EngineCore::GetInstance().GetPrimaryWorld();
     if(!world || !m_GetSelection) return;
     const auto selected=m_GetSelection();
-    std::vector<uint32_t> pending=selected;
-    std::set<uint32_t> visited;
-    std::unordered_map<uint32_t,std::vector<uint32_t>> children;
+    std::vector<uint64_t> pending=selected;
+    std::set<uint64_t> visited;
+    std::unordered_map<uint64_t,std::vector<uint64_t>> children;
     world->Query<ECS::Read<Components::Parent>>().Each([&](ECS::EntityHandle entity,const Components::Parent& p) {
-        children[p.Entity.id].push_back(entity.id);
+        children[p.Entity.Bits()].push_back(entity.Bits());
     });
     auto& destination=receivers?m_Receivers:m_Occluders;
-    std::set<uint32_t> result(destination.begin(),destination.end());
+    std::set<uint64_t> result(destination.begin(),destination.end());
     size_t accepted=0;
     while(!pending.empty())
     {
-        const uint32_t id=pending.back(); pending.pop_back();
-        if(!visited.insert(id).second || !world->IsValid(ECS::EntityHandle(id))) continue;
+        const uint64_t id=pending.back(); pending.pop_back();
+        const ECS::EntityHandle handle = ECS::EntityHandle::FromBits(id);
+        if(!visited.insert(id).second || !world->IsValid(handle)) continue;
         const auto& descendants=children[id]; pending.insert(pending.end(),descendants.begin(),descendants.end());
-        if(IsStaticCaster(*world,ECS::EntityHandle(id))) { result.insert(id); ++accepted; }
+        if(IsStaticCaster(*world,handle)) { result.insert(id); ++accepted; }
     }
     if(!accepted) { ShowMessage("Select enabled static meshes, or a model containing them, in the hierarchy. Meshes must cast shadows.",true); return; }
     if(result.size()>4096u) { ShowMessage(receivers?"Bake at most 4096 receivers at a time.":"Choose at most 4096 occluders.",true); return; }

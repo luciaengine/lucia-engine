@@ -2278,7 +2278,7 @@ bool SplineTool::UpdateEditDrag(const ScenePointerEvent& event,
         ShowNetworkSnap(std::nullopt);
         const bool recordsGesture = static_cast<bool>(m_SplineDragUndo);
         if (closedLoop && m_UndoRedo)
-            m_UndoRedo->BeginCompound("Close Spline Loop", true);
+            m_UndoRedo->BeginCompound("Close Spline Loop");
         if (m_SplineDragUndo)
             m_SplineDragUndo.Commit();
         m_SplineDragUndo = {};

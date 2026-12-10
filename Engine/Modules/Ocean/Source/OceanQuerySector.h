@@ -27,8 +27,8 @@ inline OceanQuerySectorPoint SplitOceanQueryPoint(const Mathematics::WorldPositi
     Mathematics::Vector3Int sector;
     Mathematics::Vector3 local;
     Mathematics::WorldPosition{point.X, 0.0, point.Z}.ToSector(sector, local);
-    return OceanQuerySectorPoint{static_cast<float64>(sector.x) * Mathematics::kWorldSectorSize,
-                                 static_cast<float64>(sector.z) * Mathematics::kWorldSectorSize, local.x, local.z};
+    return OceanQuerySectorPoint{static_cast<float64>(sector.X) * Mathematics::kWorldSectorSize,
+                                 static_cast<float64>(sector.Z) * Mathematics::kWorldSectorSize, local.x, local.z};
 }
 
 /// The world point of (relativeX, y, relativeZ), whose X and Z are relative to the sector of `point`.

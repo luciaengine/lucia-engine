@@ -50,7 +50,7 @@ GpuSectorSplit SplitForGpuBake(const Mathematics::WorldPosition& exact)
     Mathematics::Vector3Int sector;
     Mathematics::Vector3 local;
     exact.ToSector(sector, local);
-    return GpuSectorSplit{sector.x, sector.z, local.x, local.z};
+    return GpuSectorSplit{sector.X, sector.Z, local.x, local.z};
 }
 
 void SetGpuBakeTileSplits(TerrainHeightBakePush& push, const GpuSectorSplit& first, const GpuSectorSplit& end)

@@ -471,7 +471,8 @@ std::vector<ECS::ComponentTypeId> ApplyComponentPreset(ECS::World& world, ECS::E
     // its effect, never by a case label.
     if (const TerrainAreaPreset* area = FindTerrainAreaPreset(p))
     {
-        const TerrainAreaPresetAdditions additions = ApplyTerrainAreaPreset(world, entity, *area);
+        std::vector<uint8_t> firstAdd;
+        const TerrainAreaPresetAdditions additions = ApplyTerrainAreaPreset(world, entity, *area, firstAdd);
         if (additions.AddedSpline)
             added.push_back(ECS::GetComponentTypeId<Components::SplineComponent>());
         if (additions.AddedVolume)

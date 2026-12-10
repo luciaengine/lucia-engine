@@ -1,6 +1,6 @@
 #include "Assets/ClusterLOD/MeshClusterLODGenerator.h"
 
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "AssetCore/DepEdge.h"
 #include "Assets/AssetDecodeCancellation.h"
 #include "Assets/AssetManager.h"

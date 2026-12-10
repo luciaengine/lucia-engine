@@ -15,7 +15,7 @@ layout(set=2,binding=0) uniform sampler2D leafDepth;
 
 bool Occluded(InstanceData instance, Words words, uint range)
 {
-    if (Cam.uCameraPos.w < 0.0) return false;
+    if (Cam.uShadowPass.w < 0.0) return false;
     vec3 lo = vec3(uintBitsToFloat(words.words[range]), uintBitsToFloat(words.words[range+1u]),
                    uintBitsToFloat(words.words[range+2u]));
     vec3 hi = vec3(uintBitsToFloat(words.words[range+4u]), uintBitsToFloat(words.words[range+5u]),

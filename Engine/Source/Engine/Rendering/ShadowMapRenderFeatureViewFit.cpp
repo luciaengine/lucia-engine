@@ -187,7 +187,7 @@ ShadowMapRenderFeature::ViewCascadeFitInputs ShadowMapRenderFeature::GatherFitIn
             inputs.HasPackedForest = true;
         }
     if (inputs.HasSceneBounds && inputs.Settings.FitDistanceToScene)
-        inputs.SceneReach = SceneReachAlongView(camera, inputs.SceneBounds, origin);
+        inputs.SceneReach = SceneReachAlongView(camera, inputs.SceneBounds);
     return inputs;
 }
 

@@ -327,9 +327,9 @@ void RenderServices::AddSortedTransparentDrainForView(Rendering::RenderGraph::RG
     if (GetDepthPixelationBandRange(viewId, bandStart, bandEnd, distanceMode))
         passKeywords |= Rendering::MaterialKeyword::DepthPixelationBand;
 
-    const uint64_t frame = m_FrameOrchestrator.WorldFrameEpoch();
+    const uint64_t worldEpoch = m_FrameOrchestrator.WorldFrameEpoch();
     SortedTransparentView* const view = m_SortedTransparentByView.Find(viewId);
-    if (!view || view->Frame != frame || !view->Active)
+    if (!view || view->Frame != worldEpoch || !view->Active)
         return;
     SortedTransparentView& holder = *view;
 

@@ -65,7 +65,7 @@ inline bool RenderSortBefore(const RenderSortKey& a, const RenderSortKey& b)
     if (a.Order != b.Order) return a.Order < b.Order;
     if (a.Depth != b.Depth) return a.Depth > b.Depth;
     if (a.Grouped != b.Grouped) return a.Grouped < b.Grouped;
-    if (a.Grouped && a.Group.id != b.Group.id) return a.Group.id < b.Group.id;
+    if (a.Grouped && a.Group.Bits() != b.Group.Bits()) return a.Group.Bits() < b.Group.Bits();
     if (a.MemberOrder != b.MemberOrder) return a.MemberOrder < b.MemberOrder;
     return a.MemberDepth > b.MemberDepth;
 }

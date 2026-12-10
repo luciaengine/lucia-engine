@@ -53,7 +53,7 @@ OceanAnchor ResolveOceanAnchor(const Engine::Renderer::ViewRegistry& views)
 OceanAnchor OceanCameraSector(const Rendering::CameraData& camera)
 {
     const Mathematics::Vector3Int sector = Engine::Renderer::CameraRenderOriginSector(camera);
-    return OceanAnchor{sector.x, sector.z};
+    return OceanAnchor{sector.X, sector.Z};
 }
 
 Mathematics::WorldPosition OceanAnchorOrigin(const OceanAnchor& anchor)
@@ -90,7 +90,7 @@ Mathematics::Vector3 OceanPointInAnchor(const Mathematics::Vector3& point, const
 Mathematics::Matrix4x4 OceanAnchorViewProjection(const Rendering::CameraData& camera, const OceanAnchor& anchor)
 {
     const Mathematics::Vector3Int cameraSector = Engine::Renderer::CameraRenderOriginSector(camera);
-    if (anchor.SectorX == 0 && anchor.SectorZ == 0 && cameraSector.x == 0 && cameraSector.z == 0)
+    if (anchor.SectorX == 0 && anchor.SectorZ == 0 && cameraSector.X == 0 && cameraSector.Z == 0)
         return camera.viewProj;
     return Engine::Renderer::PostmultiplyTranslationBySectorDelta(
         camera.viewProjRel, cameraSector, Mathematics::Vector3Int{anchor.SectorX, 0, anchor.SectorZ});
@@ -99,7 +99,7 @@ Mathematics::Matrix4x4 OceanAnchorViewProjection(const Rendering::CameraData& ca
 Mathematics::Matrix4x4 OceanAnchorView(const Rendering::CameraData& camera, const OceanAnchor& anchor)
 {
     const Mathematics::Vector3Int cameraSector = Engine::Renderer::CameraRenderOriginSector(camera);
-    if (anchor.SectorX == 0 && anchor.SectorZ == 0 && cameraSector.x == 0 && cameraSector.z == 0)
+    if (anchor.SectorX == 0 && anchor.SectorZ == 0 && cameraSector.X == 0 && cameraSector.Z == 0)
         return camera.view;
     return Engine::Renderer::PostmultiplyTranslationBySectorDelta(
         camera.viewRel, cameraSector, Mathematics::Vector3Int{anchor.SectorX, 0, anchor.SectorZ});

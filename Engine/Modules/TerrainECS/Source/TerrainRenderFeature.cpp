@@ -1531,11 +1531,6 @@ bool TerrainRenderFeature::QueueRegionUpload(Rendering::TextureHandle texture,
     if (!texture.IsValid() || srcBytes == nullptr || srcW == 0 || srcH == 0)
         return false;
 
-    // D3D12 requires 256-aligned row pitch / 512-aligned source offset that the
-    // terrain formats do not satisfy; the tiled render path is Vulkan-only today
-    // (D3D12 terrain indirect draws are stubs), so skip the sub-rect copy there.
-    if (m_Device->GetAPI() == Rendering::GraphicsAPI::DirectX12)
-        return false;
     const size_t rowPitchBytes = static_cast<size_t>(srcW) * bytesPerTexel;
     const size_t uploadSize = static_cast<size_t>(srcH) * rowPitchBytes;
     auto staging = StageUpload(srcBytes, uploadSize, stagingName);

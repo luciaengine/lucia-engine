@@ -363,7 +363,7 @@ struct ForestNearParts
 };
 
 std::optional<ForestNearParts> ResolveNearParts(const ForestPlacementSession& session, RenderServices& services,
-    const MeshGPURegistry& registry, const RenderServices::ViewSseScales& scales, ViewId viewId)
+    const MeshGPURegistry& registry, const ViewSseScales& scales, ViewId viewId)
 {
     const auto& card = *session.Card;
     const auto& meshRows = services.GetGPUScene()->GetMeshes();
@@ -414,7 +414,7 @@ bool WarmNearParts(RenderServices& services, std::span<const ForestSourcePart> p
 // Writes one draw per occupied ordinary LOD or resident cluster cut.
 bool WriteNearCommands(RGFrame& frame, ForestNearDraw& draw, std::span<const ForestSourcePart> parts,
                        std::span<const ForestMeshTransform> treeTransforms, std::span<const float> coverages,
-                       const RenderServices::ViewSseScales& scales, const MeshGPURegistry& registry, float modelRadius,
+                       const ViewSseScales& scales, const MeshGPURegistry& registry, float modelRadius,
                        uint32 force, DrawProducerId producer, std::byte* transforms, std::span<const double> distances,
                        float lodStart, float lodEnd, MaterialKeyword meshKeywords)
 {
@@ -498,7 +498,7 @@ bool WriteNearCommands(RGFrame& frame, ForestNearDraw& draw, std::span<const For
 }
 
 ForestNearDraw* BuildNearDraw(RGFrame& frame, std::span<const ForestSourcePart> parts,
-    std::span<const ForestNearMeshCandidate> demand, const RenderServices::ViewSseScales& scales,
+    std::span<const ForestNearMeshCandidate> demand, const ViewSseScales& scales,
     const MeshGPURegistry& registry, float modelRadius, uint32 force, DrawProducerId producer,
     MaterialKeyword meshKeywords, float lodStart = 0.0f, float lodEnd = 0.0f)
 {
@@ -564,7 +564,7 @@ ForestNearDraw* PrepareNearDraw(ForestPlacementSession& session, const ForwardEm
     const bool crossfade = controls.Impostors && !session.Splats && force == 0xFFFFFFFFu &&
         registry.GetLodSelectionMode() != LodSelectionMode::Off;
     const auto meshKeywords = kForestMeshKeywords | (crossfade ? MaterialKeyword::LodCrossfade : MaterialKeyword::None);
-    const ForestNearMeshView nearView{view, std::abs(camera.proj[1][1]), services.GetLODGlobalBias(),
+    const ForestNearMeshView nearView{view, std::abs(camera.proj[1][1]), services.GetViewLodPolicy().GetGlobalBias(),
                                     near->Cutoff, near->DeformationMargin, false, meshPreferenceDistance, crossfade};
     const std::span<const ForestMeshOwnedPlacement> previous = session.NearOwnerView == context.ViewId
         ? std::span<const ForestMeshOwnedPlacement>(session.NearOwners) : std::span<const ForestMeshOwnedPlacement>{};
@@ -1015,7 +1015,7 @@ bool ForestPlacementFeature::EmitDetails(ForestPlacementSession& session, const 
         {
             constexpr float kBudgetPixels = 1.0f;
             const float pixelsPerUnit = 0.5f * static_cast<float>(height) * std::abs(camera.proj[1][1]) *
-                std::exp2(services.GetLODGlobalBias());
+                std::exp2(services.GetViewLodPolicy().GetGlobalBias());
             if (std::isfinite(pixelsPerUnit) && pixelsPerUnit > 0.0f)
             {
                 wind.Lod = {session.Splats->CellSize, pixelsPerUnit, kBudgetPixels, camera.cameraPos.w};

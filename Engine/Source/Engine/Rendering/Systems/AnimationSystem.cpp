@@ -287,7 +287,7 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
     m_WorkItems.clear();
     m_BoneLODPolicy.Update(world, m_RenderServices ? &m_RenderServices->Views() : nullptr,
         m_RenderServices ? EngineCore::GetInstance().TryGetAssetManager() : nullptr,
-        m_RenderServices ? m_RenderServices->GetLODGlobalBias() : 0.0f);
+        m_RenderServices ? m_RenderServices->GetViewLodPolicy().GetGlobalBias() : 0.0f);
     auto q = world.Query<ECS::Write<AnimatorRef>,
                          ECS::Read<SkeletonRef>,
                          ECS::Optional<Components::MeshRenderer>,
@@ -409,7 +409,7 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
             m_BootstrapWorldReset != reset)
         {
             m_BootstrapAttempted.clear();
-            m_GPUSafeCache.Clear();
+            m_GPUSafeCache.clear();
             m_RefusedRetargetMaps.clear();
             m_BootstrapSourceVersion = sourceVersion;
             m_BootstrapWorldId = world.GetWorldId();
@@ -929,12 +929,13 @@ bool AnimationSystem::IsClipSkeletonGPUSafe(uint32 skeletonId, uint32 clipIndex,
     const uint64 clipStamp = clip->GetChannelsStamp();
     const uint64 revision = data->Revision();
     const uint64_t key = (static_cast<uint64_t>(skeletonId) << 32) | static_cast<uint64_t>(clipIndex);
-    if (const auto* found = m_GPUSafeCache.Find(key);
-        found && found->SkeletonStamp == skeletonStamp && found->ClipStamp == clipStamp && found->Revision == revision)
-        return found->Safe;
+    if (const auto found = m_GPUSafeCache.find(key);
+        found != m_GPUSafeCache.end() && found->second.SkeletonStamp == skeletonStamp &&
+        found->second.ClipStamp == clipStamp && found->second.Revision == revision)
+        return found->second.Safe;
 
     const bool safe = JudgeClipSkeletonGPUSafe(skeletonId, clipIndex, skeleton, *clip, *data);
-    m_GPUSafeCache.InsertOrAssign(key, GPUSafeEntry{skeletonStamp, clipStamp, revision, safe});
+    m_GPUSafeCache.insert_or_assign(key, GPUSafeEntry{skeletonStamp, clipStamp, revision, safe});
     return safe;
 }
 

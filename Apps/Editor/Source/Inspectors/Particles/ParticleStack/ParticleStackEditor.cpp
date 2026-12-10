@@ -113,8 +113,8 @@ void ParticleStackEditor::RequestRefresh() const
 
 void ParticleStackEditor::Commit(const std::string& label, const Edit& edit, bool rebuild)
 {
-    if (m_Undo && !m_Gesture && !m_Undo->CommitPendingEdit())
-        return;
+    if (m_Undo && !m_Gesture)
+        m_Undo->CommitPendingEdit();
     if (m_Gesture)
     {
         auto document = m_Document;

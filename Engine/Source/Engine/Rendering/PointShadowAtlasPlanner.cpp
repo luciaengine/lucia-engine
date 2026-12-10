@@ -76,9 +76,9 @@ uint64_t HashPointShadowContent(const Mathematics::WorldPosition& position, floa
     Mathematics::Vector3Int sector;
     Mathematics::Vector3 local;
     position.ToSector(sector, local);
-    const std::array<uint32_t, 9> words = {static_cast<uint32_t>(sector.x),
-                                           static_cast<uint32_t>(sector.y),
-                                           static_cast<uint32_t>(sector.z),
+    const std::array<uint32_t, 9> words = {static_cast<uint32_t>(sector.X),
+                                           static_cast<uint32_t>(sector.Y),
+                                           static_cast<uint32_t>(sector.Z),
                                            std::bit_cast<uint32_t>(local.x),
                                            std::bit_cast<uint32_t>(local.y),
                                            std::bit_cast<uint32_t>(local.z),

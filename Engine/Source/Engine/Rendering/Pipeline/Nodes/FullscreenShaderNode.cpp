@@ -1,4 +1,5 @@
 #include "Engine/Rendering/Pipeline/Nodes/FullscreenShaderNode.h"
+#include "Engine/Rendering/Pipeline/ViewExposureCompensation.h"
 
 #include "Core/Engine.h"
 #include "Engine/Rendering/Pipeline/PipelineEnumTables.h"

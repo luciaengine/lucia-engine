@@ -130,7 +130,8 @@ class ImageBasedLightingFeature final : public IRenderFeature
     // static_asserted against this). The zero-filled pre-init fallback buffer in
     // RenderServices must be exactly this size — a shorter buffer leaves shader
     // reads of the tail fields (the ambient-floor block) out of bounds.
-    static constexpr uint32_t kEnvDataBytes = 4544 + 2 * 160;
+    static constexpr uint32_t kEnvDataBytes = 4544;
+    static constexpr uint32_t kLocalProbesBytes = 2 * 160;
 
     // Full mip chain for the env capture cube. The
     // capture pass renders mip 0; a box-downsample compute fills mips 1..N-1 BEFORE
@@ -176,6 +177,7 @@ class ImageBasedLightingFeature final : public IRenderFeature
     // within a device frame — the IBL gen node, each view's world pass, the ocean and the
     // grass contributor all refresh and bind the same element. Invalid before Initialize.
     GameEngine::Rendering::BufferHandle UploadEnvData(GameEngine::Rendering::IDevice* device, uint64_t worldId = 0);
+    GameEngine::Rendering::BufferHandle UploadLocalProbesData(GameEngine::Rendering::IDevice* device, uint64_t worldId = 0);
 
     // Two persistent local captures per world for the first multi-probe tier. The
     // sky remains the global source. Selection is stable (priority, entity key),
@@ -343,6 +345,8 @@ class ImageBasedLightingFeature final : public IRenderFeature
     // Unwraps the device's frame index so every element of the ring rotates. Lives
     // with the ring it indexes; UploadEnvData is its only ticker.
     GameEngine::Rendering::DeviceFrameCounter m_EnvDataFrameCounter;
+    GameEngine::Rendering::BufferHandle m_LocalProbesBuffer[GameEngine::Rendering::IDevice::kMaxFrameRingDepth]{};
+    GameEngine::Rendering::DeviceFrameCounter m_LocalProbesFrameCounter;
 
     // Sky capture cube + the storage views the convolve compute writes into.
     GameEngine::Rendering::TextureHandle m_EnvCaptureTex{};            // RGBA16F cubemap, full mip chain

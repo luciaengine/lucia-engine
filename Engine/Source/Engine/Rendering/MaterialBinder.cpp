@@ -163,14 +163,9 @@ ImageDefaultBinding ResolveImageDefault(RenderServices& services, DescriptorBind
 void WarnUnresolvedPipelineBinding(const DescriptorSetMeta& set, const DescriptorBindingMeta& binding,
                                   const char* kind)
 {
-    if (binding.Binding >= kMaxWarnTrackedBinding)
-        return;
     thread_local std::unordered_map<const DescriptorSetMeta*, uint64_t> warnedBindings;
-    auto& mask = warnedBindings[&set];
-    const uint64_t bit = 1ull << binding.Binding;
-    if ((mask & bit) != 0)
+    if (!ClaimFirstUnresolvedReport(warnedBindings[&set], &set, set.Set, binding.Binding))
         return;
-    mask |= bit;
     Logger::Log::Warning("MaterialBinder.PipelineSet: set={} binding={} ('{}') {} not resolvable",
                          set.Set, binding.Binding, binding.Name, kind);
 }
@@ -468,14 +463,8 @@ Rendering::SamplerHandle MaterialBinder::ResolveMaterialSampler(
 
 bool MaterialBinder::ShouldWarnBinding(const Material& material, uint32_t setIndex, uint32_t binding)
 {
-    if (binding >= kMaxWarnTrackedBinding)
-        return false;
     thread_local std::unordered_map<WarnKey, uint64_t, WarnKeyHash> warnedBindings;
-    auto& mask = warnedBindings[WarnKey{&material, setIndex}];
-    const uint64_t bit = 1ull << binding;
-    const bool first = (mask & bit) == 0;
-    mask |= bit;
-    return first;
+    return ClaimFirstUnresolvedReport(warnedBindings[WarnKey{&material, setIndex}], &material, setIndex, binding);
 }
 
 MaterialBinder::Resolution MaterialBinder::ResolveBindings(
@@ -593,7 +582,8 @@ std::optional<::GameEngine::Rendering::DescriptorSetLayoutDesc> MaterialSetLayou
     const ::GameEngine::Rendering::DescriptorSetMeta& setMeta)
 {
     using namespace ::GameEngine::Rendering;
-    auto layout = MaterialBuilder::BuildSetLayout(setMeta);
+    DescriptorSetLayoutDesc layout;
+    MaterialBuilder::FillSetLayout(setMeta, layout);
     if (std::any_of(layout.bindings.begin(), layout.bindings.end(), [](const DescriptorBinding& binding) {
             return (binding.flags & kDescriptorBindingUpdateAfterBind) != 0;
         }))

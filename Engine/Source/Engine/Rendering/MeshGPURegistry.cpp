@@ -828,7 +828,7 @@ MeshGPUHandle MeshGPURegistry::RegisterHashedSubmesh(const MeshGPUKey& key,
             // Content changed in place (e.g. LOD generation). Re-upload into the
             // SAME handle slot and update the GPUScene row at its existing index
             // so entity references (handle + GPUInstance.meshIndex) stay valid.
-            ReleaseEntryToBucket(it->second, *existing);
+            ReleaseEntryToBucket(registeredHandle, *existing);
             const uint32_t oldGpuMeshIndex = existing->gpuMeshIndex;
 
             MeshGPUEntry updated = UploadMesh(mesh, domain);

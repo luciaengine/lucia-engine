@@ -16,6 +16,7 @@
 #include "ECS/Query.h"
 #include "ECS/World.h"
 #include "ECSModules/Rendering/SkeletonStore.h"
+#include "Engine/Rendering/ViewLodPolicy.h"
 #include "Engine/Rendering/ViewRegistry.h"
 #include "Engine/Rendering/RenderOrigin.h"
 
@@ -49,10 +50,12 @@ void BoneLODPolicy::GatherViews(const ViewRegistry& views, uint64 worldId, float
         if (const auto* camera = views.FindCameraData(view.cameraId))
         {
             entry.Eye = CameraEye(*camera);
-            entry.View.ProjScaleY = std::abs(camera->proj[1][1]);
+            entry.View.Eye = entry.Eye;
+            entry.View.Projection = ViewLodPolicy::Projection(*camera);
             entry.View.LodBiasGlobal = globalBias;
             entry.Orthographic = camera->cameraPos.w == 1.0f;
-            entry.Valid = entry.View.ProjScaleY > 0.0f && std::isfinite(entry.View.ProjScaleY) &&
+            const float projScaleY = std::abs(camera->proj[1][1]);
+            entry.Valid = projScaleY > 0.0f && std::isfinite(projScaleY) &&
                 std::isfinite(globalBias) && std::isfinite(entry.Eye.X) &&
                 std::isfinite(entry.Eye.Y) && std::isfinite(entry.Eye.Z) &&
                 (camera->cameraPos.w == 0.0f || camera->cameraPos.w == 1.0f);
@@ -168,10 +171,7 @@ void BoneLODPolicy::Accumulate(ECS::World& world, const AssetManager& assets, co
         if (consumer.LOD)
             projection.LodBiasGlobal += consumer.LOD->Bias;
         const Mathematics::WorldPosition center = consumer.Transform->GetPosition() + sphere.center;
-        const Mathematics::Vector3 relativeCenter = center - view.Eye;
-        const float coverage = view.Orthographic
-            ? radius * projection.ProjScaleY * std::exp2(projection.LodBiasGlobal)
-            : Hlod::ClusterCoverage(projection, relativeCenter.v, radius);
+        const float coverage = Hlod::ClusterCoverage(projection, center, radius);
         const float demand = coverage / settings->second.SwitchCoverage;
         if (!std::isfinite(demand))
             m_ForceFull.insert(reference.runtimeId);

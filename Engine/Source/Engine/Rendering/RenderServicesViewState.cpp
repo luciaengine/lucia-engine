@@ -216,7 +216,7 @@ void RenderServices::FinalizeWorldLights(uint64 worldId)
     // Light-list version: compares the bytes of the final sorted list with last frame's list, also
     // for 0 or 1 light, so an emptied list bumps it. The memcmp needs a record with no padding:
     // the static_assert pins the size, and a new member updates both.
-    static_assert(sizeof(ExtractedLight) == 160,
+    static_assert(sizeof(ExtractedLight) == 168,
                   "ExtractedLight layout changed — re-verify it stays padding-free "
                   "(the light-list version memcmp requires it) and update this size");
     std::vector<ExtractedLight>& snapshot = m_WorldLightSnapshots.GetOrInsert(worldId);

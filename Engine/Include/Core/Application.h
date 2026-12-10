@@ -219,10 +219,6 @@ public:
     bool IsFixedFrameRateEnabled() const { return m_FixedDeltaTime > 0.0; }
     double GetFixedFrameRate() const { return m_FixedDeltaTime > 0.0 ? (1.0 / m_FixedDeltaTime) : 0.0; }
 
-    /// @brief Hold each frame to at most `fps` with the GE_FRAME_CAP wait; 0 removes the cap. Main thread only.
-    /// When GE_FRAME_CAP or a paced headless fixed frame rate also holds the frame, the lower rate applies.
-    void SetFrameRateCap(double fps);
-
     // Coarse per-frame phase timings (CPU), captured once per frame from the main loop.
     struct FramePhaseTimings
     {

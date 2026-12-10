@@ -2643,9 +2643,9 @@ float SceneViewController::ResolvePixelPerfectPixelsPerUnit()
     return scenePixelsPerUnit > 0.0f ? scenePixelsPerUnit : Editor::kPixelPerfectDefaultPixelsPerUnit;
 }
 
-Editor::CameraRig::Vec3d SceneViewController::PublishedCameraPosition(float aspect) const
+Mathematics::WorldPosition SceneViewController::PublishedCameraPosition(float aspect) const
 {
-    Editor::CameraRig::Vec3d position{m_CamPos[0], m_CamPos[1], m_CamPos[2]};
+    Mathematics::WorldPosition position = m_CamPos;
     if (!m_Is2DMode || !Editor::SceneViewSettings::Get().GetPixelPerfect2D())
         return position;
     const float halfHeight = m_CamDistance * 0.5f;

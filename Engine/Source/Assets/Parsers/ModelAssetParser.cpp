@@ -6,7 +6,7 @@
 
 #include "AssetCore/DepEdge.h"
 #include "AssetCore/GUID.h"
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Assets/ClusterLOD/MeshClusterLODAsset.h"
 #include "FileSystem/FileSystem.h"
 #include "Logger/Logger.h"

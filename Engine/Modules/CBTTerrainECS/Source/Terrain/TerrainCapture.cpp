@@ -1,6 +1,6 @@
 #include "CBTTerrainECS/Terrain/TerrainCapture.h"
 
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Assets/AssetManager.h"
 #include "CBTTerrain/CBTUpdateNode.h"
 #include "CBTTerrainECS/CBTRenderFeature.h"
@@ -146,8 +146,8 @@ void TerrainCapture::Declare(Pipeline::ViewDeclare& d, CBTRenderFeature& feature
     if (auto* pages = rs.GetFeature<TerrainECS::TerrainPageFeature>())
     {
         const Mathematics::Rect area{
-            static_cast<float>((x - half - terrain->WorldOriginX) / terrain->SizeX),
-            static_cast<float>((z - half - terrain->WorldOriginZ) / terrain->SizeZ),
+            static_cast<float>((x - half - terrain->Corner.ExactX()) / terrain->SizeX),
+            static_cast<float>((z - half - terrain->Corner.ExactZ()) / terrain->SizeZ),
             m_Size / terrain->SizeX, m_Size / terrain->SizeZ};
         digest = Hashing::Fnv1a64Value(digest, pages->ChangeSerialOver(terrain->Handle.Index, area));
     }

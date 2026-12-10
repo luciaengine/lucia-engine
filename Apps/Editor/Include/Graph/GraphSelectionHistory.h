@@ -16,8 +16,8 @@ public:
     {
         if (selectedNodeIds == m_SelectedNodeIds)
             return true;
-        if (history && !history->CommitPendingEdit())
-            return false;
+        if (history)
+            history->CommitPendingEdit();
         m_SelectedNodeIds = selectedNodeIds;
         return true;
     }

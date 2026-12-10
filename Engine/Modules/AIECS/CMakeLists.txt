@@ -38,7 +38,6 @@ add_library(AIECS OBJECT
     Source/Systems/AiDecideSystem.cpp
     Source/Systems/AiKnowledgeSystem.cpp
     Source/Systems/AiTickSystem.cpp
-    Source/Systems/AiWorldHooks.cpp
     Source/Tasks/AiMoveToTask.cpp
     Source/Tasks/AiWaitTask.cpp
 )

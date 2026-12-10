@@ -16,6 +16,7 @@
 // thumbnails and other solo preview graphs stay skipped.
 
 #include "CBTTerrainECS/Terrain/TerrainCapture.h"
+#include "Rendering/Core/DrawProducerRegistry.h"
 
 #include <string>
 

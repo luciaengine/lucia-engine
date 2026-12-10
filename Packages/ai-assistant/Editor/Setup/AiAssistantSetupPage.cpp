@@ -717,7 +717,6 @@ void AiAssistantSetupPage::StoreNodeExecutable(const std::string& node)
     AiAssistantSettings::SetNodeExecutable(node);
     m_NodeField->SetValueWithoutNotify(AiAssistantSettings::NodeExecutable());
 }
-}
 
 void AiAssistantSetupPage::UseProgram(const std::string& path)
 {

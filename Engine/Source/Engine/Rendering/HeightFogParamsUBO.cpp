@@ -90,7 +90,7 @@ void FillHeightFogParamsUBO(const PostProcessSettings& settings, HeightFogParams
 
 void SetHeightFogRenderOrigin(const Mathematics::Vector3Int& sector, HeightFogParamsUBO& out)
 {
-    if (sector.x == 0 && sector.y == 0 && sector.z == 0)
+    if (sector.X == 0 && sector.Y == 0 && sector.Z == 0)
         return;
     const Mathematics::WorldPosition originPosition =
         Mathematics::WorldPosition::FromSector(sector, Mathematics::Vector3{});

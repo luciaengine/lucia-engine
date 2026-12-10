@@ -391,7 +391,7 @@ float TransformTool::AxisHandleReach(float length, const Vector3& direction, con
     float radius = m_RotateGizmo.GetRadius();
     if (m_ConstantScreenSize && cameraPosition)
     {
-        const float distance = ComputeEffectiveGizmoDistance(this, pivot, *cameraPosition);
+        const float distance = ComputeEffectiveGizmoDistance(this, *cameraPosition - pivot);
         radius = std::max(0.2f, distance * kRotateScreenBase * m_RotateScale);
     }
     const float ring = radius * (m_RotateEnhanced ? kViewRingRadiusScale : 1.0f);

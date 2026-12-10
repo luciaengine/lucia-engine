@@ -13,7 +13,6 @@
 #endif
 #include "Core/TextureCreateGates.h"
 #include "Rendering/Core/BarrierMapping.h"
-#include "Rendering/Core/TextureFormatSupportGate.h"
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/RendererProfile.h"
 #include "Rendering/Core/BufferManager.h"
@@ -5552,7 +5551,8 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
         VkShaderModule taskModule = VK_NULL_HANDLE;
         if (!reflected.amplificationShader.empty())
         {
-            taskModule = CreateShaderModuleFromBytes(reflected.amplificationShader);
+            taskModule = CreateShaderModuleFromBytes(reflected.amplificationShader, reflected.debugName,
+                                                     VK_SHADER_STAGE_TASK_BIT_EXT);
             if (taskModule == VK_NULL_HANDLE)
             {
                 vkDestroyShaderModule(m_Device, meshModule, nullptr);
@@ -5574,7 +5574,7 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
         if (desc.specializationConstants && !desc.specializationConstants->IsEmpty())
         {
             const auto& entries = desc.specializationConstants->GetEntries();
-            specializationEntries.reserve(entries.size());
+            specializationEntries.reserve(entries.Size());
             for (const auto& kv : entries)
             {
                 const auto& entry = kv.second;

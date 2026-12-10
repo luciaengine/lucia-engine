@@ -723,7 +723,7 @@ void SceneTlas::SnapshotTreeForTesting(std::vector<uint8>& out) const
     auto appendSector = [&](const Internal::Vector3Int& key,
                             const Internal::SectorState& sector)
     {
-        append(key.x); append(key.y); append(key.z);
+        append(key.X); append(key.Y); append(key.Z);
         append(static_cast<uint32>(sector.Nodes.size()));
         for (const Internal::TlasNode& node : sector.Nodes)
         {
@@ -744,9 +744,9 @@ void SceneTlas::SnapshotTreeForTesting(std::vector<uint8>& out) const
             append(leaf.InstanceMask);
             append(leaf.CachedXfVersion);
             append(leaf.ParentNode);
-            append(leaf.OwningSector.x);
-            append(leaf.OwningSector.y);
-            append(leaf.OwningSector.z);
+            append(leaf.OwningSector.X);
+            append(leaf.OwningSector.Y);
+            append(leaf.OwningSector.Z);
         }
     };
 
@@ -761,8 +761,8 @@ void SceneTlas::SnapshotTreeForTesting(std::vector<uint8>& out) const
     std::sort(sorted.begin(), sorted.end(),
               [](const auto& a, const auto& b)
               {
-                  return std::tie(a.first.x, a.first.y, a.first.z)
-                       < std::tie(b.first.x, b.first.y, b.first.z);
+                  return std::tie(a.first.X, a.first.Y, a.first.Z)
+                       < std::tie(b.first.X, b.first.Y, b.first.Z);
               });
     for (const auto& [key, sector] : sorted)
         appendSector(key, *sector);
@@ -773,9 +773,9 @@ void SceneTlas::SnapshotTreeForTesting(std::vector<uint8>& out) const
         append(entry.Entity);
         appendAabb(entry.Bounds);
         append(entry.CachedXfVersion);
-        append(entry.OwningSector.x);
-        append(entry.OwningSector.y);
-        append(entry.OwningSector.z);
+        append(entry.OwningSector.X);
+        append(entry.OwningSector.Y);
+        append(entry.OwningSector.Z);
     }
 }
 
@@ -932,12 +932,12 @@ bool WithinHysteresis(const SectorBox& newBox, const SectorBox& stableBox)
     const Vector3Int& oldSector = stableBox.Sector;
     const AABB& newLocal = newBox.Local;
     const AABB& oldLocal = stableBox.Local;
-    return std::abs(CornerDrift(newLocal.min.x, newSector.x, oldLocal.min.x, oldSector.x)) <= threshold
-        && std::abs(CornerDrift(newLocal.min.y, newSector.y, oldLocal.min.y, oldSector.y)) <= threshold
-        && std::abs(CornerDrift(newLocal.min.z, newSector.z, oldLocal.min.z, oldSector.z)) <= threshold
-        && std::abs(CornerDrift(newLocal.max.x, newSector.x, oldLocal.max.x, oldSector.x)) <= threshold
-        && std::abs(CornerDrift(newLocal.max.y, newSector.y, oldLocal.max.y, oldSector.y)) <= threshold
-        && std::abs(CornerDrift(newLocal.max.z, newSector.z, oldLocal.max.z, oldSector.z)) <= threshold;
+    return std::abs(CornerDrift(newLocal.min.x, newSector.X, oldLocal.min.x, oldSector.X)) <= threshold
+        && std::abs(CornerDrift(newLocal.min.y, newSector.Y, oldLocal.min.y, oldSector.Y)) <= threshold
+        && std::abs(CornerDrift(newLocal.min.z, newSector.Z, oldLocal.min.z, oldSector.Z)) <= threshold
+        && std::abs(CornerDrift(newLocal.max.x, newSector.X, oldLocal.max.x, oldSector.X)) <= threshold
+        && std::abs(CornerDrift(newLocal.max.y, newSector.Y, oldLocal.max.y, oldSector.Y)) <= threshold
+        && std::abs(CornerDrift(newLocal.max.z, newSector.Z, oldLocal.max.z, oldSector.Z)) <= threshold;
 }
 
 // Build a replica set: all sectors whose 3D extent overlaps the box, in row-major order (Z outermost).
@@ -959,9 +959,9 @@ bool BuildReplicaSet(const SectorBox& box,
     if (count > kMaxReplicaSectors)
         return true;
     out.Reserve(count);
-    for (int32 z = range.Min.z; z <= range.Max.z; ++z)
-    for (int32 y = range.Min.y; y <= range.Max.y; ++y)
-    for (int32 x = range.Min.x; x <= range.Max.x; ++x)
+    for (int32 z = range.Min.Z; z <= range.Max.Z; ++z)
+    for (int32 y = range.Min.Y; y <= range.Max.Y; ++y)
+    for (int32 x = range.Min.X; x <= range.Max.X; ++x)
         out.PushBack(Vector3Int{x, y, z});
     return false;
 }

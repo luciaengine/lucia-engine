@@ -514,7 +514,7 @@ TEST(ReflectionProbeSystem, GpuWeightsBlendRoomsSkyPriorityAndCaptureReadiness)
     stage.stage = "cs";
     stage.sourcePath = shaderDir / "local_probe_test.comp";
     stage.inlineSource = R"GLSL(#version 450
-#include "Includes/environment_data.glsl"
+#include "Includes/env_data_ubo.glsl"
 #include "Includes/local_reflections.glsl"
 layout(local_size_x=1) in;
 layout(std430,set=0,binding=0) buffer Results { vec4 values[]; } result;
@@ -524,8 +524,8 @@ void main() {
     result.values[2] = vec4(GE_LocalProbeWeights(vec3(4,0,0)), 0);
     result.values[3] = vec4(GE_LocalProbeWeights(vec3(5,0,0)), 0);
     result.values[4] = vec4(GE_LocalProbeWeights(vec3(7,0,0)), 0);
-    result.values[5] = vec4(GE_ProbeReflectionDirection(Env.localProbes[0], vec3(-3,0,0), vec3(1,0,0)), 0);
-    GE_LocalProbeData p = Env.localProbes[0];
+    result.values[5] = vec4(GE_ProbeReflectionDirection(LocalProbes.localProbes[0], vec3(-3,0,0), vec3(1,0,0)), 0);
+    GE_LocalProbeData p = LocalProbes.localProbes[0];
     p.halfExtentsProjection = vec4(4,2,1,0);
     p.control.z = 2u;
     p.axisX = vec4(0,0,1,0); p.axisZ = vec4(-1,0,0,0);
@@ -548,7 +548,8 @@ void main() {
     };
     binding(0, DescriptorType::StorageBuffer);
     binding(21, DescriptorType::UniformBuffer);
-    for (uint32_t i = 44; i <= 47; ++i) binding(i, DescriptorType::CombinedImageSampler);
+    binding(69, DescriptorType::UniformBuffer);
+    for (uint32_t i = 62; i <= 65; ++i) binding(i, DescriptorType::CombinedImageSampler);
     pipelineDesc.descriptorSetLayouts.push_back(layout);
     const auto pipeline = device->CreatePipeline(pipelineDesc);
     ASSERT_TRUE(pipeline.IsValid());
@@ -569,7 +570,7 @@ void main() {
     outputBinding.type = DescriptorType::StorageBuffer;
     outputBinding.buffers = {output}; outputBinding.bufferOffsets = {0}; outputBinding.bufferRanges = {bytes};
     device->UpdateDescriptorSet(set, outputBinding);
-    for (uint32_t i = 44; i <= 47; ++i)
+    for (uint32_t i = 62; i <= 65; ++i)
         device->UpdateCombinedImageSamplerBinding(set, i, feature.GetSet().diffuseEnvView, feature.GetCubeSampler());
 
     auto run = [&]() {
@@ -578,6 +579,12 @@ void main() {
         envBinding.buffers = {feature.UploadEnvData(device.get(), 1)};
         envBinding.bufferOffsets = {0}; envBinding.bufferRanges = {ImageBasedLightingFeature::kEnvDataBytes};
         device->UpdateDescriptorSet(set, envBinding);
+        DescriptorSetUpdate localProbesBinding{};
+        localProbesBinding.binding = 69; localProbesBinding.type = DescriptorType::UniformBuffer;
+        localProbesBinding.buffers = {feature.UploadLocalProbesData(device.get(), 1)};
+        localProbesBinding.bufferOffsets = {0};
+        localProbesBinding.bufferRanges = {ImageBasedLightingFeature::kLocalProbesBytes};
+        device->UpdateDescriptorSet(set, localProbesBinding);
         auto commands = device->CreateCommandList(IDevice::QueueType::Compute);
         commands->Begin(); commands->SetPipeline(pipeline); commands->BindDescriptorSet(0, set, pipeline);
         commands->Dispatch(1,1,1); commands->End();

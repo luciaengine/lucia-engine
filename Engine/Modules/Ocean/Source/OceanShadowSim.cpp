@@ -162,7 +162,7 @@ bool OceanShadowSim::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, 
         h.RecordedFrame.Frame == &d.Frame && h.RecordedFrame.FrameIndex + 1u == frame;
     const uint32 write = h.Index ^ 1u;
     const Mathematics::Vector3Int viewSector = Engine::Renderer::CameraRenderOriginSector(*camera);
-    const OceanAnchor viewAnchor{viewSector.x, viewSector.z};
+    const OceanAnchor viewAnchor{viewSector.X, viewSector.Z};
     const auto projected = h.Fields[write].ProjectedLayout(OceanEyeInAnchor(*camera, viewAnchor));
     const auto upload = d.Frame.AllocUpload<ShadowParamsGPU>();
     if (!upload.Valid())

@@ -38,6 +38,7 @@
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "Engine/Rendering/RetargetRenderFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/ShadowMapNode.h"
+#include "Engine/Rendering/Pipeline/ReflectionsProvider.h"
 #include "Engine/Rendering/Pipeline/Nodes/IBLGenNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ComputeShaderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/DepthPrepassNode.h"
@@ -748,10 +749,10 @@ PipelineVariantCache::PreparedVariant PipelineVariantCache::PrepareIndexedDepthE
     if (desc.Specialization)
     {
         const auto& entries = desc.Specialization->GetEntries();
-        if (const auto entry = entries.find(kForwardMaterialRowConstant); entry != entries.end())
+        if (const auto* entry = entries.Find(kForwardMaterialRowConstant))
         {
-            agreesWithOverride = entry->second.Size == sizeof(materialRow) &&
-                std::memcmp(desc.Specialization->GetDataPtr() + entry->second.Offset,
+            agreesWithOverride = entry->Size == sizeof(materialRow) &&
+                std::memcmp(desc.Specialization->GetDataPtr() + entry->Offset,
                             &materialRow, sizeof(materialRow)) == 0;
         }
     }
@@ -1575,7 +1576,7 @@ void PipelineVariantCache::RunColorVariantCompile(const VariantCompileRequest& r
 
     const auto tCompile0 = std::chrono::high_resolution_clock::now();
     auto variant = m_Materials->m_ShaderCompilationCache.GetOrCompile(
-        req.CacheKey, req.Spec, req.BuildContext, req.Name, req.MaterialAssetPath,
+        req.CacheKey, req.Spec, *req.BuildContext, req.Name, req.MaterialAssetPath,
         m_Materials->GetDevice()->PreferredShaderSource());
     if (!variant || variant->vertexBytes.empty())
         return; // transient (context cold) or genuine failure — the scope re-opens the key
@@ -1705,7 +1706,7 @@ void PipelineVariantCache::RunDepthVariantCompile(const VariantCompileRequest& r
 
     const auto tCompile0 = std::chrono::high_resolution_clock::now();
     auto variant = m_Materials->m_ShaderCompilationCache.GetOrCompile(
-        req.CacheKey, req.Spec, req.BuildContext, req.Name, req.MaterialAssetPath,
+        req.CacheKey, req.Spec, *req.BuildContext, req.Name, req.MaterialAssetPath,
         m_Materials->GetDevice()->PreferredShaderSource());
     if (!variant || variant->vertexBytes.empty())
         return; // transient or genuine failure — the scope re-opens the key

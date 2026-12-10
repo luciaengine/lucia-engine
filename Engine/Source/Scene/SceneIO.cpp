@@ -2938,10 +2938,16 @@ static bool ExpandIncludes(const std::filesystem::path& ownerFile, const std::fi
 
 bool ExpandDocumentIncludes(const std::filesystem::path& file, const SceneReadOptions& options, SceneDoc& doc,
                             std::string* outError, std::filesystem::path* outErrorFile, int* outErrorLine,
-                            SceneInputTimes* inputTimes = nullptr)
+                            SceneInputTimes* inputTimes)
 {
     IncludeWalk walk{options, std::nullopt, {}, {}};
     return ExpandIncludes(file, {}, doc, walk, outError, outErrorFile, outErrorLine, inputTimes);
+}
+
+bool ExpandDocumentIncludes(const std::filesystem::path& file, const SceneReadOptions& options, SceneDoc& doc,
+                            std::string* outError, std::filesystem::path* outErrorFile, int* outErrorLine)
+{
+    return ExpandDocumentIncludes(file, options, doc, outError, outErrorFile, outErrorLine, nullptr);
 }
 
 // Whether a save would emit a line for this field at all. False when the component emits none (it
@@ -4178,8 +4184,7 @@ std::unique_ptr<StagedSceneActivation> BeginStagedSceneActivation(
         SetError(prepared->Source, 0, "Staged activation requires a flat scene without prefab, subscene or embed work");
         return nullptr;
     }
-    constexpr std::size_t kMaxEntities = ECS::kEntityIndexMask + std::size_t{1};
-    if (doc.entities.size() > kMaxEntities - world.GetEntityCount())
+    if (doc.entities.size() > ECS::kMaxEntities - world.GetEntityCount())
     {
         SetError(prepared->Source, 0, "The scene exceeds the world's remaining entity capacity");
         return nullptr;
@@ -4196,7 +4201,7 @@ std::unique_ptr<StagedSceneActivation> BeginStagedSceneReplacement(ECS::World& w
 {
     s_PreparedSceneError = {};
     const auto count = document.FlatEntityCount();
-    if (!count || *count > ECS::kEntityIndexMask + std::size_t{1})
+    if (!count || *count > ECS::kMaxEntities)
     {
         SetError(document.Path, 0, count ? "The scene exceeds the world's entity capacity"
                                         : "Staged replacement requires a flat scene document");

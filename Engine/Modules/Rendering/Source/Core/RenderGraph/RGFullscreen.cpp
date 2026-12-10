@@ -187,7 +187,7 @@ RGPass AddFullscreenPass(RGFrame& frame, const RGFullscreenDesc& desc)
     std::copy_n(desc.Textures.begin(), data->TextureCount, data->Textures.begin());
     std::copy_n(desc.Buffers.begin(), data->BufferCount, data->Buffers.begin());
     data->PipelineId = desc.Pipeline;
-    data->Layout = desc.Layout;
+    data->Layout = *desc.Layout;
     data->Width = width;
     data->Height = height;
 

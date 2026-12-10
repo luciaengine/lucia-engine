@@ -1,4 +1,5 @@
 #include "Engine/Build/BuildPipeline.h"
+#include "Engine/GameUI/UIScaleProjectSettings.h"
 #include "ForestStandExport.h"
 #include "ShippedMeshLayoutPairs.h"
 #include "ShippedScriptSources.h"
@@ -423,12 +424,6 @@ bool BuildPipeline::FailIfCancelled()
     m_Progress.cancelled = true;
     ReportProgress(BuildProgress::Stage::Failed, m_Progress.progress, "Build cancelled");
     return true;
-}
-
-ShellProcessResult BuildPipeline::RunProcess(const ProcessLaunch& launch,
-                                            std::function<void(const std::string&)> onLine)
-{
-    return m_ActiveShellProcess.Run(launch, [this] { return IsCancelled(); }, std::move(onLine));
 }
 
 ShellProcessResult BuildPipeline::RunShellCommand(const std::string& command,
@@ -2569,7 +2564,7 @@ bool BuildPipeline::BakeMetalPipelines(const fs::path& bundleCache, const BuildS
     const Rendering::MetalPipelineArchiveBake bake = Rendering::BakeMetalPipelineArchive(
         record, libraries, s.projectRoot / ".Build" / "MetalPipelines",
         [this, &cancelled](std::span<const std::string> arguments, std::string& output) {
-            const ShellProcessResult result = RunShellCommandImpl(MetalToolCommand(arguments), nullptr);
+            const ShellProcessResult result = RunShellCommand(MetalToolCommand(arguments), nullptr);
             cancelled = cancelled || result.cancelled;
             output = result.output;
             return result.cancelled ? -1 : result.exitCode;
@@ -3075,7 +3070,7 @@ std::string DescribeUnloadableModel(const AssetManifestEntry& model, std::string
     std::vector<std::string> users;
     for (const AssetManifestEntry& entry : manifest.entries)
     {
-        const Vector<GUID> targets = registry.RefreshDependencies(entry.guid);
+        const Vector<GUID> targets = DependencyTargets(registry.RefreshDependencies(entry.guid));
         if (std::ranges::find(targets, model.guid) != targets.end())
             users.push_back(ShownAssetPath(assetRoot, entry.sourcePath));
     }

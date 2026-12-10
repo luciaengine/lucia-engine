@@ -122,7 +122,8 @@ int GE_PcssPyramidLevel(float queryTexels, int baseDownshift, int levelCount)
     return (footprint < queryTexels) ? -1 : level;
 }
 
-#ifndef GE_SHADOW_PCSS_TAPS_GLSL
+#ifndef GE_PCSS_TAP_CONSTANTS_DEFINED
+#define GE_PCSS_TAP_CONSTANTS_DEFINED
 // Compile-time upper bound on the runtime-variable tap count. Drivers need a
 // constant loop bound for clean SPIR-V codegen; each loop stops early at its
 // runtime tap count.

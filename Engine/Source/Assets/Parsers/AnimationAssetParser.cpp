@@ -1,7 +1,7 @@
 #include "Assets/Parsers/AnimationAssetParser.h"
 
 #include "Animation/Compression/AnimationClipArchive.h"
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 
 #include <fstream>
 

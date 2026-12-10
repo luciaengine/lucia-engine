@@ -170,33 +170,30 @@ void TileMapCollisionSystem::Update(ECS::World& world, float32 /*deltaTime*/)
         const float64 x1 = x0 + TileMap::kChunkSize * cellW;
         const float64 y1 = y0 + TileMap::kChunkSize * cellH;
 
-        Physics::AABB box;
-        box.min = Physics::Vector3(std::numeric_limits<float32>::max(),
-                                   std::numeric_limits<float32>::max(),
-                                   std::numeric_limits<float32>::max());
-        box.max = Physics::Vector3(std::numeric_limits<float32>::lowest(),
-                                   std::numeric_limits<float32>::lowest(),
-                                   std::numeric_limits<float32>::lowest());
+        float64 minX = std::numeric_limits<float64>::max();
+        float64 minY = std::numeric_limits<float64>::max();
+        float64 minZ = std::numeric_limits<float64>::max();
+        float64 maxX = std::numeric_limits<float64>::lowest();
+        float64 maxY = std::numeric_limits<float64>::lowest();
+        float64 maxZ = std::numeric_limits<float64>::lowest();
         for (float64 lx : {x0, x1})
             for (float64 ly : {y0, y1})
                 for (float32 lz : {zOffset - halfDepth, zOffset + halfDepth})
                 {
-                    // The wake query consumes an absolute float AABB.
-                    const Physics::Vector3 world =
-                        TransformPoint(pose, lx, ly, lz) - Mathematics::WorldPosition{};
-                    box.min.x = std::min(box.min.x, world.x);
-                    box.min.y = std::min(box.min.y, world.y);
-                    box.min.z = std::min(box.min.z, world.z);
-                    box.max.x = std::max(box.max.x, world.x);
-                    box.max.y = std::max(box.max.y, world.y);
-                    box.max.z = std::max(box.max.z, world.z);
+                    const Mathematics::WorldPosition world = TransformPoint(pose, lx, ly, lz);
+                    minX = std::min(minX, world.X);
+                    minY = std::min(minY, world.Y);
+                    minZ = std::min(minZ, world.Z);
+                    maxX = std::max(maxX, world.X);
+                    maxY = std::max(maxY, world.Y);
+                    maxZ = std::max(maxZ, world.Z);
                 }
-        box.min = Physics::Vector3(box.min.x - kWakeBoxPaddingMeters,
-                                   box.min.y - kWakeBoxPaddingMeters,
-                                   box.min.z - kWakeBoxPaddingMeters);
-        box.max = Physics::Vector3(box.max.x + kWakeBoxPaddingMeters,
-                                   box.max.y + kWakeBoxPaddingMeters,
-                                   box.max.z + kWakeBoxPaddingMeters);
+        const Physics::WorldBox box{
+            Mathematics::WorldPosition{(minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5},
+            Physics::Vector3{
+                static_cast<float32>((maxX - minX) * 0.5) + kWakeBoxPaddingMeters,
+                static_cast<float32>((maxY - minY) * 0.5) + kWakeBoxPaddingMeters,
+                static_cast<float32>((maxZ - minZ) * 0.5) + kWakeBoxPaddingMeters}};
         pw->ActivateBodiesInAABB(box);
     };
 
@@ -402,13 +399,13 @@ void TileMapCollisionSystem::Update(ECS::World& world, float32 /*deltaTime*/)
                     (void)dirtyFor(mapGuid, layerRef.LayerId);
                     for (TileMap::ChunkCoord coord : layer->SortedChunkCoords())
                         rebuildChunk(state, pose, *data, *layer, *tileSet, collider,
-                                     static_cast<uint64>(e.id), coord);
+                                     e.Bits(), coord);
                 }
                 else
                 {
                     for (TileMap::ChunkCoord coord : dirtyFor(mapGuid, layerRef.LayerId))
                         rebuildChunk(state, pose, *data, *layer, *tileSet, collider,
-                                     static_cast<uint64>(e.id), coord);
+                                     e.Bits(), coord);
 
                     if (wt.Version != state.SeenTransformVersion)
                     {

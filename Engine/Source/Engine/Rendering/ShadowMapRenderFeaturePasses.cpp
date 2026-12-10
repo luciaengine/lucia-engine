@@ -572,7 +572,7 @@ void ShadowMapRenderFeature::RecordRigidCascadeDepth(RenderGraph::RGContext& con
     certificate.PhysicalId = static_cast<uint64_t>(pending.Texture);
     certificate.WriteGeneration = ++m_RigidCascadeWriteGeneration;
     pending.WriteGeneration = certificate.WriteGeneration;
-    m_RigidCascadeCache.MarkUnderDrew(pending.View, pending.Slot);
+    m_RigidCascadeCache.MarkUnderDrew(pending.View, pending.Slot, DepthUnderDrawKind::MissedDraws);
     RecordPreparedRigidCascadeDepth(context, *pending.Prepared, pending.Texture, pending.Layer);
     pending.Recorded = true;
 }
@@ -761,9 +761,9 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareCascadePass(
         shadowCam.foliageShadowViewer = cacheIn.FoliageShadowViewer;
         shadowCam.viewProj = frameData->LightVP[cascadeIndex];
         shadowCam.viewProjRel = frameData->LightVPRel[cascadeIndex];
-        shadowCam.renderOriginSector[0] = frameData->RenderOriginSector.x;
-        shadowCam.renderOriginSector[1] = frameData->RenderOriginSector.y;
-        shadowCam.renderOriginSector[2] = frameData->RenderOriginSector.z;
+        shadowCam.renderOriginSector[0] = frameData->RenderOriginSector.X;
+        shadowCam.renderOriginSector[1] = frameData->RenderOriginSector.Y;
+        shadowCam.renderOriginSector[2] = frameData->RenderOriginSector.Z;
         shadowCam.renderOriginSector[3] = static_cast<int32_t>(Mathematics::kWorldSectorSize);
         *cam.Ptr = shadowCam;
     }
@@ -1277,9 +1277,9 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareTransmittancePass(
         shadowCam.foliageShadowViewer = cacheIn.FoliageShadowViewer;
         shadowCam.viewProj = frameData->LightVP[cascadeIndex];
         shadowCam.viewProjRel = frameData->LightVPRel[cascadeIndex];
-        shadowCam.renderOriginSector[0] = frameData->RenderOriginSector.x;
-        shadowCam.renderOriginSector[1] = frameData->RenderOriginSector.y;
-        shadowCam.renderOriginSector[2] = frameData->RenderOriginSector.z;
+        shadowCam.renderOriginSector[0] = frameData->RenderOriginSector.X;
+        shadowCam.renderOriginSector[1] = frameData->RenderOriginSector.Y;
+        shadowCam.renderOriginSector[2] = frameData->RenderOriginSector.Z;
         shadowCam.renderOriginSector[3] = static_cast<int32_t>(Mathematics::kWorldSectorSize);
         // C1.5 caustic focusing: the tint fragment refracts the light through the
         // glass normal, so it needs the (caller-resolved, shadow-casting)

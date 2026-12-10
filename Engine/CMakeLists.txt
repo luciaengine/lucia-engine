@@ -645,6 +645,10 @@ target_include_directories(RenderServices PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Mod
 # elsewhere.
 target_include_directories(RenderServices PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Modules/Platform/Include)
 
+# GameConfig.h includes Physics/PhysicsTypes.h (PhysicsWorldSettings) for
+# RenderServices translation units that resolve ProjectSettingsFilePath.
+target_include_directories(RenderServices PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Modules/Physics/Include)
+
 # Engine/Source holds the render services' private headers, included by their path under it, as for Engine.
 target_include_directories(RenderServices PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 
@@ -1352,11 +1356,11 @@ set(GE_ENGINE_MODULES
     Logger AssetCore AssetDatabase JobSystem ECS FileWatcher AssetRuntime Audio Scripting NativeScripting
     Platform FileSystem FileSystemCore Memory GameEngineRendering RenderServices VolumetricFog HeightFog GPUFogParticles Particles ParticlesAuthoring ParticlesAssets ParticlesSystems ParticlesRendering Animation NumericExpression UI Physics PhysicsECS
     Pathfinding PathfindingECS AI AIECS SpatialGrid SpatialGridECS Wind WindECS Terrain PageStreaming TerrainECS TerrainGrass CBTTerrain CBTTerrainECS Ocean Spline SplineGeometry SplineLayout SplineECS SplineRecipes MarkupECS Graph
-    GenerationalVector Scheduler SceneLoadTracker Scene SceneBvh MeshPicking Text Input PluginAPI Image BlockCompression
+    Scheduler SceneLoadTracker Scene SceneBvh MeshPicking Text Input PluginAPI Image BlockCompression
     Sprite2D TileMap TileMapECS Localization
     PlatformServices PlatformProvider${GE_PLATFORM_BACKEND})
 target_link_libraries(Engine
-    PRIVATE ${GE_ENGINE_MODULES} ${PLATFORM_LIBS} concurrentqueue::concurrentqueue
+    PRIVATE ${GE_ENGINE_MODULES} GenerationalVector ${PLATFORM_LIBS} concurrentqueue::concurrentqueue
 )
 foreach(_ge_mod IN LISTS GE_ENGINE_MODULES)
     # Splice each OBJECT module's .obj files into Engine via TARGET_OBJECTS so

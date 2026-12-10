@@ -14,7 +14,7 @@ struct TagMessage
 {
     const char* Name;
     uint32 Length;
-    uint32 Sender;
+    uint64 Sender;
 };
 
 using Callback = ScriptCallback<TagMessage>;
@@ -54,13 +54,13 @@ GE_Result CurrentWorld(ECS::World*& world)
 }
 }
 
-extern "C" GE_API GE_Result GE_CDECL GE_GameplayTags_Publish(const char* name, uint32 length, uint32 sender) try
+extern "C" GE_API GE_Result GE_CDECL GE_GameplayTags_Publish(const char* name, uint32 length, uint64 sender) try
 {
     ECS::World* world{};
     const auto status = CurrentWorld(world);
     if (status != GE_Result_Ok)
         return status;
-    const ECS::EntityHandle entity = sender ? ECS::EntityHandle(sender) : ECS::EntityHandle{};
+    const ECS::EntityHandle entity = sender ? ECS::EntityHandle::FromBits(sender) : ECS::EntityHandle{};
     if (!name || (sender && !world->IsValid(entity)))
         return GE_Result_InvalidArg;
     return GameplayTagMessages::ForWorld(*world).Publish({name, length}, entity)
@@ -84,7 +84,7 @@ extern "C" GE_API GE_Result GE_CDECL GE_GameplayTags_Subscribe(const char* name,
         return GE_Result_InvalidArg;
     auto subscription = messages.Subscribe(
         {name, length}, exact != 0, [fn = *callback](std::string_view tag, ECS::EntityHandle sender) {
-            TagMessage payload{tag.data(), static_cast<uint32>(tag.size()), sender.IsValid() ? sender.id : 0u};
+            TagMessage payload{tag.data(), static_cast<uint32>(tag.size()), sender.IsValid() ? sender.Bits() : 0ull};
             fn.Invoke(&payload, fn.User);
         });
     auto& entry = listeners.Entries.GetOrInsert(token);

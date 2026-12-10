@@ -1,6 +1,6 @@
 #include "Localization/LocalizationAsset.h"
 #include "Logger/Logger.h"
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include <sstream>
 
 namespace GameEngine::Localization

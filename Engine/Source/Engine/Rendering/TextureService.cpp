@@ -3930,10 +3930,10 @@ bool TextureService::MatchesPublishedAssetTexture(const GUID& material, StringId
         const auto materialRef = m_MaterialTextureRefs.find(material);
         if (materialRef == m_MaterialTextureRefs.end())
             return false;
-        const auto textureRef = materialRef->second.find(slot);
+        const auto* textureRef = materialRef->second.Find(slot);
         TextureGPUCache::Entry resident;
-        if (textureRef == materialRef->second.end() ||
-            !TryGetMaterialTextureLocked(textureRef->second, resident) || resident.Texture != texture)
+        if (textureRef == nullptr ||
+            !TryGetMaterialTextureLocked(*textureRef, resident) || resident.Texture != texture)
             return false;
     }
     const Rendering::BindlessTextureDesc desc{};

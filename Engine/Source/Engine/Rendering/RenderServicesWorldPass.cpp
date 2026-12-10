@@ -146,7 +146,7 @@ void BindVolumetricFogVolume(RenderGraph::RGPrepareContext& ctx, RenderGraph::RG
     if (!volume.IsValid())
         return;
     if (const TextureHandle texture = ctx.GetTexture(volume); texture.IsValid())
-        res.Textures.push_back({HashStringId("ge_volumetricFogTex"), texture, sampler});
+        res.Textures.PushBack({HashStringId("ge_volumetricFogTex"), texture, sampler});
 }
 
 // Topology for a contributor's colour variant. Mesh-backed contributors carry
@@ -156,21 +156,6 @@ void BindVolumetricFogVolume(RenderGraph::RGPrepareContext& ctx, RenderGraph::RG
 Rendering::PrimitiveTopology ContributorTopology(const Rendering::MeshGPUEntry* entry)
 {
     return entry ? entry->topology : Rendering::PrimitiveTopology::TriangleList;
-}
-
-// Keywords the colour-variant cache is addressed with. The world pass JSON
-// always carries Instanced (GPU-scene mesh draws fetch instance data); OR-ing
-// that bit onto a mesh-free contributor misses the cooked row
-// MaterialVariantCook emits without it (CBT/ocean/grass are not GE_INSTANCED)
-// and the cooked-only runtime has nothing to intern but the 1-output base.
-Rendering::MaterialKeyword ContributorColorKeywords(Rendering::MaterialKeyword passKeywords,
-                                                    Rendering::MaterialKeyword commandKeywords,
-                                                    bool meshBacked)
-{
-    Rendering::MaterialKeyword keywords = passKeywords | commandKeywords;
-    if (!meshBacked)
-        keywords = keywords & ~Rendering::MaterialKeyword::Instanced;
-    return keywords;
 }
 
 struct ForwardCommandStorage
@@ -307,8 +292,8 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
     {
         GE_CPU_PROFILE_SCOPE("World.Prepare.ForwardDraw.ColorVariant");
         const Rendering::MaterialKeyword contributorKeywords =
-            ContributorColorKeywords(pass.PassKeywords, command.PassKeywords,
-                                     meshEntry != nullptr);
+            Rendering::ContributorColorKeywords(pass.PassKeywords, command.PassKeywords,
+                                                meshEntry != nullptr);
         // Contributor draws use the view's base winding (not parity-split).
         const auto variant = variants.PrepareColorVariant(
             *material, effectiveFlags, ContributorTopology(meshEntry),
@@ -914,7 +899,7 @@ void RenderServices::AddFrameSamplers(ResolvedPassResources& resources)
     const auto add = [&](StringId nameId, SamplerHandle sampler)
     {
         if (sampler.IsValid())
-            resources.Textures.push_back({nameId, TextureHandle{}, sampler});
+            resources.Textures.PushBack({nameId, TextureHandle{}, sampler});
     };
     add(HashStringId("ge_linearClampSampler"), m_Textures->GetSampler(Rendering::SamplerPreset::LinearClamp));
     add(HashStringId("ge_shadowCompareSampler"), GetCascadeShadowSampler());
@@ -1388,6 +1373,9 @@ ResolvedPassResources RenderServices::BuildPassResourcesRG(
             const BufferHandle envData = m_WorldPassExcludeEnvironment
                                              ? m_FallbackBuffers[HashStringId("Env")]
                                              : ibl->UploadEnvData(m_Device, probeWorld);
+            const BufferHandle localProbesData = m_WorldPassExcludeEnvironment
+                                                     ? m_FallbackBuffers[HashStringId("LocalProbes")]
+                                                     : ibl->UploadLocalProbesData(m_Device, probeWorld);
 
             UpsertPassTexture(resources, HashStringId("ge_irradianceCubeTex"), ibl->GetIrradianceCube(), ibl->GetCubeSampler());
             UpsertPassTexture(resources, HashStringId("ge_prefilterCubeTex"), ibl->GetPrefilterCube(), ibl->GetCubeSampler());
@@ -1439,6 +1427,7 @@ ResolvedPassResources RenderServices::BuildPassResourcesRG(
                     capture->GetPrefilterMipCount(), ImageBasedLightingFeature::kNumCaptureFaces);
             }
             UpsertPassBuffer(resources, HashStringId("Env"), envData);
+            UpsertPassBuffer(resources, HashStringId("LocalProbes"), localProbesData);
         }
     }
 
@@ -1632,7 +1621,7 @@ class RenderServices::WorldPassPreparation
         m_Data->PushConstants.clear();
         m_Data->IndexedReplayCandidates = 0;
         m_Data->IndexedReplayMatches = 0;
-        m_Data->Inputs.PassResources.Textures.resize(m_Data->BaseTextureCount);
+        m_Data->Inputs.PassResources.Textures.Resize(m_Data->BaseTextureCount, {});
         BindVolumetricFogVolume(m_Context, m_Data->VolumetricFog, m_Data->FogSampler,
                                  m_Data->Inputs.PassResources);
         m_Data->HasAnyDraws = false;
@@ -1666,7 +1655,7 @@ class RenderServices::WorldPassPreparation
         if (m_PrepassDepth.IsValid())
         {
             if (const TextureHandle depth = m_Context.GetTexture(m_PrepassDepth); depth.IsValid())
-                m_Data->Inputs.PassResources.Textures.push_back(
+                m_Data->Inputs.PassResources.Textures.PushBack(
                     {HashStringId("ge_prepassDepthTex"), depth, m_PrepassDepthSampler});
         }
         m_UploadedCompatListBytes =
@@ -2082,7 +2071,8 @@ class RenderServices::WorldPassPreparation
                 float Depth;
             };
             std::vector<OrderedInstance> ordered;
-            const auto camera = Rendering::DeriveCameraData(m_Services.m_ViewRegistry.ResolveCameraData(m_ViewId),
+            const auto& camData = m_Services.m_ViewRegistry.ResolveCameraData(m_ViewId);
+            const auto camera = Rendering::DeriveCameraData(camData,
                                                             m_Services.m_ViewRegistry.ResolveCameraRanges(m_ViewId));
             const auto& instances = m_Scene->GetInstances();
             for (const auto& key : m_EntityKeys)
@@ -2099,9 +2089,9 @@ class RenderServices::WorldPassPreparation
                         if (instance >= instances.size())
                             continue;
                         const auto& center = instances[instance].boundingCenter;
-                        const float depth = (center.x - camera.Position.x) * camera.Forward.x +
-                                            (center.y - camera.Position.y) * camera.Forward.y +
-                                            (center.z - camera.Position.z) * camera.Forward.z;
+                        const float depth = (center.x - camData.cameraPos.x) * camera.Forward.x +
+                                            (center.y - camData.cameraPos.y) * camera.Forward.y +
+                                            (center.z - camData.cameraPos.z) * camera.Forward.z;
                         ordered.push_back({&key, list.First + instanceIndex, depth});
                     }
                 }
@@ -2377,7 +2367,7 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
     if (auto* feature = GetFeature<ShadowMapRenderFeature>();
         wantsShadows && feature && feature->IsInitialized() && !vfr.MsmMoments.IsValid())
     {
-        if (auto momentsTex = feature->GetMsmMomentsTexture(viewId); momentsTex.IsValid())
+        if (auto momentsTex = feature->GetMsmMomentsTexture(viewId, frame); momentsTex.IsValid())
         {
             const auto& cfg = feature->GetConfig();
             const std::string momentsName =
@@ -2744,7 +2734,7 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
     data->Inputs.PassInstanceIndex = WorldPassInstanceIndex(sliceCascadeIndex, phase);
     data->Inputs.PassResources = std::move(resources);
     data->Commands = forwardSnapshot;
-    data->BaseTextureCount = data->Inputs.PassResources.Textures.size();
+    data->BaseTextureCount = data->Inputs.PassResources.Textures.Size();
     data->VolumetricFog = HasKeyword(passKeywords, MaterialKeyword::VolumetricFog)
                               ? targets.VolumetricFog : RenderGraph::RGTexture{};
     data->FogSampler = m_Textures->GetSampler(Rendering::SamplerPreset::LinearClamp);
@@ -3238,7 +3228,7 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
     data->Inputs.View = viewId;
     data->Inputs.PassKeywords = passKeywords;
     data->Inputs.PassResources = std::move(resources);
-    data->BaseTextureCount = data->Inputs.PassResources.Textures.size();
+    data->BaseTextureCount = data->Inputs.PassResources.Textures.Size();
     data->VolumetricFog = HasKeyword(passKeywords, MaterialKeyword::VolumetricFog)
                               ? targets.VolumetricFog : RenderGraph::RGTexture{};
     data->FogSampler = m_Textures->GetSampler(Rendering::SamplerPreset::LinearClamp);
@@ -3391,7 +3381,7 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
             p.Prepare([this, data](RenderGraph::RGPrepareContext& ctx)
             {
                 data->Prepared.clear();
-                data->Inputs.PassResources.Textures.resize(data->BaseTextureCount);
+                data->Inputs.PassResources.Textures.Resize(data->BaseTextureCount, {});
                 BindVolumetricFogVolume(ctx, data->VolumetricFog, data->FogSampler, data->Inputs.PassResources);
                 data->Prepared.reserve(data->Commands.size());
                 for (const auto& command : data->Commands)

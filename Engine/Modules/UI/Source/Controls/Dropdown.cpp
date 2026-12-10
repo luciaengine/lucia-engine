@@ -656,11 +656,16 @@ bool Dropdown::UpdatePopupPlacement()
         {.TotalHeight = clampedEstimate, .FixedSiblingsHeight = 0.0f, .EstimatedRowHeight = rowHeight});
     if (hasMaxPopupHeight)
     {
-        const auto currentMax = m_ItemsScroll->Style().Get(Style::MaxHeight);
-        const float targetMax = (currentMax && currentMax->Unit == StyleUnit::Px)
+        const std::optional<StyleLength> currentMax = m_ItemsScroll->Style().Get(Style::MaxHeight);
+        const float targetMax = (currentMax && currentMax->IsPx())
             ? std::min(currentMax->Value, m_MaxPopupHeight)
             : m_MaxPopupHeight;
-        changed = UI::Layout::SetPxOverrideIfDifferent(*m_ItemsScroll, Style::MaxHeight, targetMax) || changed;
+        constexpr float kCapTolerance = 0.5f;
+        if (!currentMax || !currentMax->IsPx() || std::abs(currentMax->Value - targetMax) > kCapTolerance)
+        {
+            m_ItemsScroll->Style().Set(Style::MaxHeight, StyleLength::Px(targetMax));
+            changed = true;
+        }
     }
     return changed;
 }

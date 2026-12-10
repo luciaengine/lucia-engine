@@ -497,7 +497,7 @@ struct ParticleExtraction::Impl
         item.EmitterPosition = {emitterTransform[3][0], emitterTransform[3][1], emitterTransform[3][2]};
         uint32 sectorWord0 = 0;
         uint32 sectorWord1 = 0;
-        Rendering::PackSector(state.Sector.x, state.Sector.y, state.Sector.z, sectorWord0, sectorWord1);
+        Rendering::PackSector(state.Sector.X, state.Sector.Y, state.Sector.Z, sectorWord0, sectorWord1);
         const bool local = emitter.LocalSpace;
         const auto& channels = simulation->Channels();
         const float interpolation = simulation->Interpolation();

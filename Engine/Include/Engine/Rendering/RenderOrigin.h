@@ -126,9 +126,9 @@ inline Mathematics::Matrix4x4 PostmultiplyTranslationBySectorDelta(const Mathema
     if (from == to)
         return matrix;
     const float64 size = Mathematics::kWorldSectorSize;
-    const float64 dx = static_cast<float64>(to.x - from.x) * size;
-    const float64 dy = static_cast<float64>(to.y - from.y) * size;
-    const float64 dz = static_cast<float64>(to.z - from.z) * size;
+    const float64 dx = static_cast<float64>(to.X - from.X) * size;
+    const float64 dy = static_cast<float64>(to.Y - from.Y) * size;
+    const float64 dz = static_cast<float64>(to.Z - from.Z) * size;
     Mathematics::Matrix4x4 out = matrix;
     for (int32 row = 0; row < 4; ++row)
     {
@@ -237,8 +237,8 @@ inline void SetCameraEye(Rendering::CameraData& camera, const Mathematics::World
 inline bool CameraEyeMatchesSector(const Rendering::CameraData& camera)
 {
     const Mathematics::Vector3Int sector = ComputeRenderOriginSector(camera.Eye);
-    return camera.renderOriginSector[3] != 0 && sector.x == camera.renderOriginSector[0] &&
-           sector.y == camera.renderOriginSector[1] && sector.z == camera.renderOriginSector[2];
+    return camera.renderOriginSector[3] != 0 && sector.X == camera.renderOriginSector[0] &&
+           sector.Y == camera.renderOriginSector[1] && sector.Z == camera.renderOriginSector[2];
 }
 
 /// The exact eye a camera draws from, the one SetCameraEye stored, in every sector.

@@ -673,7 +673,7 @@ void HierarchyDataProvider::SortGroup(std::vector<EntityHandle>& group, bool sor
     {
         const auto lessId = [this](const EntityHandle left, const EntityHandle right)
         {
-            return m_SortDirection == HierarchySortDirection::Descending ? right.id < left.id : left.id < right.id;
+            return m_SortDirection == HierarchySortDirection::Descending ? right.Bits() < left.Bits() : left.Bits() < right.Bits();
         };
         if (!std::is_sorted(group.begin(), group.end(), lessId))
             std::sort(group.begin(), group.end(), lessId);

@@ -630,34 +630,6 @@ static TextField* AddInspectorTextRow(UIElement* parent,
     return raw;
 }
 
-// One work group count of a compute pass. `axis` is the key under "dispatch" ("x", "y" or "z"), and
-// `initial` is its value as JSON text: a number, or a quoted expression that the row shows without quotes.
-static void AddDispatchRow(UIElement* passUI,
-                           UIElement* root,
-                           RenderPipelineAsset* pipe,
-                           nlohmann::json doc,
-                           Editor::UndoRedoService* undo,
-                           size_t passIndex,
-                           const std::string& axis,
-                           std::string initial)
-{
-    if (!initial.empty() && initial.front() == '"' && initial.back() == '"')
-        initial = initial.substr(1, initial.size() - 2);
-    const std::string axisName = ToUpperAscii(axis);
-    const std::string label = "Dispatch " + axisName;
-    AddInspectorTextRow(passUI, label, initial, "rp-pass-" + std::to_string(passIndex) + "-dispatch-" + axis,
-        [root, pipe, doc = std::move(doc), undo, passIndex, axis, label](const std::string& value) mutable
-        {
-            if (passIndex >= doc["passes"].size() || !doc["passes"][passIndex].is_object())
-                return;
-            if (!doc["passes"][passIndex].contains("dispatch") || !doc["passes"][passIndex]["dispatch"].is_object())
-                doc["passes"][passIndex]["dispatch"] = nlohmann::json::object();
-            doc["passes"][passIndex]["dispatch"][axis] = value;
-            SaveReloadRebuildUndoable(root, pipe, doc, undo, label);
-        },
-        "Work groups along " + axisName + ". " + FileKeyTooltip("dispatch." + axis));
-}
-
 static Dropdown* AddInspectorDropdownRow(UIElement* parent,
                                          const std::string& labelText,
                                          const std::vector<Dropdown::Option>& options,

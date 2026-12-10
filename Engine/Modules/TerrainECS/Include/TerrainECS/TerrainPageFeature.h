@@ -72,7 +72,7 @@ public:
     /// Bounds covering every unconsumed revision in the selected graph snapshot; false requires full evaluation.
     bool DirtyRegionSince(uint32 terrain, uint32 terrainGeneration, uint64 consumedRevision,
                           uint64 selectedRevision, const Rendering::RenderGraph::RGFrame* frame,
-                          HeightPageDirtyRect& region) const;
+                          HeightPageChange& region) const;
     /// Retires bounds only when this exact geometry publication reaches a submitted update.
     void AcknowledgePublication(uint32 terrain, uint64 revision);
     /// True when requested table words or payloads differ from a terrain update's consumed publication.
@@ -176,7 +176,7 @@ private:
         uint64 ContentGeneration = 0;
         uint64 Revision = 0;
         uint64 DirtyBaseRevision = 0;
-        HeightPageDirtyRect Dirty;
+        HeightPageChange Dirty;
         bool DirtyPending = false;
         bool DirtyFullRequired = false;
         bool Changed = false;

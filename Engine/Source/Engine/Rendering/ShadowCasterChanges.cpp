@@ -30,7 +30,7 @@ ShadowCasterChangeSphere EnclosingCasterSphere(const Rendering::GPUInstance& pre
     // that leaves a light's range refreshes it once. Centers compose against the current
     // row's sector, so both stay small at any distance.
     Mathematics::Vector3Int sector;
-    Rendering::UnpackSector(current.sectorPacked[0], current.sectorPacked[1], sector.x, sector.y, sector.z);
+    Rendering::UnpackSector(current.sectorPacked[0], current.sectorPacked[1], sector.X, sector.Y, sector.Z);
     const Mathematics::Vector3 previousCenter = Rendering::SectorLocalPointRelativeTo(
         previous.boundingCenter, previous.sectorPacked[0], previous.sectorPacked[1], sector);
     const Mathematics::Vector3 currentCenter = Rendering::SectorLocalPointRelativeTo(

@@ -474,12 +474,12 @@ bool MeshImpostorSystem::RegisterEmbeddedParts(const GUID& model, StandModel& st
     {
         const uint32 material = source.GetMesh(submesh).MaterialIndex;
         if (submesh >= resources->meshHandles.size() || !resources->meshHandles[submesh].IsValid() ||
-            !resources->materials || material >= resources->materials->size())
+            !resources->materialState || material >= resources->materialState->SlotMaterials.size())
         {
             RefuseStandModel(model, stand, "a part has no mesh or no material");
             return false;
         }
-        parts[submesh] = {resources->meshHandles[submesh], (*resources->materials)[material].derivedGuid};
+        parts[submesh] = {resources->meshHandles[submesh], resources->materialState->SlotMaterials[material]};
     }
     stand.EmbeddedParts = std::move(parts);
     return true;

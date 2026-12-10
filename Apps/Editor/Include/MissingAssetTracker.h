@@ -73,6 +73,9 @@ class MissingAssetTracker
     // world lookup in one place.
     void RescanActive();
     void OnWorldStructureChanged(ECS::World* world, Editor::WorldStructureChange change);
+    // Rescans for a structure change of a world that can add or remove an asset reference of the scene.
+    // The start of Play scans nothing. The end of Play scans only when a scan ran during Play.
+    void OnWorldStructureChanged(const Editor::EditorChangeNotifications::WorldStructureChangedEvent& change);
     size_t ClearAllReferencesToActive(const GUID& guid);
 
     // Snapshot accessors: each returns a copy of the result of the last rescan.
@@ -98,10 +101,6 @@ class MissingAssetTracker
     void OnFilesChanged(std::span<const GUID> changed);
     // The queued rescan: notifies listeners only when the missing set changed.
     void RescanForChangedFiles();
-
-    // Rescans for a structure change of a world that can add or remove an asset reference of the scene.
-    // The start of Play scans nothing. The end of Play scans only when a scan ran during Play.
-    void OnWorldStructureChanged(const Editor::EditorChangeNotifications::WorldStructureChangedEvent& change);
 
     // Clear every component property in `world` whose AssetReference points
     // to `guid`, by invoking each schema's ApplyProperty with the clear-slot

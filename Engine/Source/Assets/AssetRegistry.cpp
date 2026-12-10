@@ -6240,11 +6240,11 @@ std::vector<DepEdge> AssetRegistry::RefreshDependencies(const GUID& assetGuid)
 {
     // Null targets are path-form edges that resolved to nothing: not dependencies.
     const std::vector<DepEdge> edges = RefreshDependencyEdges(assetGuid);
-    Vector<GUID> out;
+    std::vector<DepEdge> out;
     out.reserve(edges.size());
     for (const DepEdge& edge : edges)
         if (!edge.Target.IsNull())
-            out.push_back(edge.Target);
+            out.push_back(edge);
     return out;
 }
 

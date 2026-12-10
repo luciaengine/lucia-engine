@@ -2460,7 +2460,7 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
     {
         if (m_World && m_Tree && m_World->GetWorldId() == m_ContextWorldId &&
             m_World->GetEntityHandleEpoch() == m_ContextWorldEpoch && m_World->IsValid(m_ContextTargetEntity))
-            if (auto* row = m_Tree->FindBoundRow(HierarchyDataProvider::Encode(m_ContextTargetEntity)))
+            if (auto* row = m_Tree->FindBoundRow(Editor::EncodeHierarchyTreeId(m_ContextTargetEntity)))
                 Editor::OpenHierarchyTagPicker(*row, *m_World, ResolveRowActionTargets(m_ContextTargetEntity),
                                                m_Undo, m_ChangeNotifications, [panel = UIElement::MakeWeakRef(this)] {
                                                    auto* hierarchy = static_cast<HierarchyPanel*>(panel.Get());
@@ -3298,7 +3298,7 @@ void HierarchyPanel::SetChangeNotifications(Editor::EditorChangeNotifications* n
         [this](const Editor::EditorChangeNotifications::WorldStructureChangedEvent& e)
         {
             // The row activity presenter updates switches and inherited activity on bound rows.
-            if (e.world != m_World || e.change == Editor::WorldStructureChange::EntityEnableState)
+            if (e.world != m_World || e.change == Editor::EditorChangeNotifications::StructureChange::EnableState)
                 return;
 
             QueueRefresh(e.kind == Editor::EditorChangeNotifications::ChangeKind::Commit);

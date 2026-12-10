@@ -1843,9 +1843,6 @@ bool AssetManager::ReleaseTransientAsset(const GUID& requestedGuid)
     const AssetType type = released->GetType();
     const std::string path = released->GetPath().string();
     released->Unload();
-    UpdateMemoryStatsIncremental(released, false);
-    for (const SharedPtr<Asset>& asset : published)
-        UpdateMemoryStatsIncremental(asset, false);
     released.reset();
     DispatchWithRedirectSources(AssetEvents::AssetUnloaded(guid, type, path));
     return true;
@@ -2869,9 +2866,6 @@ void AssetManager::RegisterLoadedAsset(const GUID& guid, SharedPtr<Asset> asset)
     // the load's completion).
     const bool transient = IsInFlightLoadTransient(guid);
     StoreLoadedAsset(guid, asset, transient);
-
-    // Update memory statistics incrementally (lock-free)
-    UpdateMemoryStatsIncremental(asset, true);
 }
 
 void AssetManager::StoreLoadedAsset(const GUID& guid, const SharedPtr<Asset>& asset, bool transient)
@@ -2935,14 +2929,6 @@ void AssetManager::UnregisterLoadedAsset(const GUID& guid)
             removedAsset->Unload();
         }
     }
-
-    // Update memory statistics incrementally (lock-free)
-    if (removedAsset)
-    {
-        UpdateMemoryStatsIncremental(removedAsset, false);
-    }
-    for (const SharedPtr<Asset>& asset : published)
-        UpdateMemoryStatsIncremental(asset, false);
 }
 
 void AssetManager::RetireLoadedAsset(const GUID& guid)
@@ -2956,7 +2942,6 @@ void AssetManager::RetireLoadedAsset(const GUID& guid)
         retired = std::move(it->second.Instance);
         m_LoadedAssets.erase(it);
     }
-    UpdateMemoryStatsIncremental(retired, false);
 }
 
 Vector<SharedPtr<Asset>> AssetManager::ErasePublishedAssetsLocked(const Asset& owner)

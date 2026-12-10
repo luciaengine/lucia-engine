@@ -768,24 +768,11 @@ bool CBTRenderFeature::ApplyHeightPageDirtyRegion(CBTTerrain::CBTClassifyDesc& c
         m_SelectedPages.TerrainGeneration != m_ConsumedPages.TerrainGeneration)
         return false;
     const auto* pages = m_Services ? m_Services->GetFeature<TerrainECS::TerrainPageFeature>() : nullptr;
-    TerrainECS::HeightPageDirtyRect region;
+    TerrainECS::HeightPageChange region;
     if (pages == nullptr || !pages->DirtyRegionSince(m_SelectedPages.Terrain, m_SelectedPages.TerrainGeneration,
             m_ConsumedPages.Revision, m_SelectedPages.Revision, m_ParamsGraph, region))
         return false;
-    if (classify.DirtyMaxU > classify.DirtyMinU && classify.DirtyMaxV > classify.DirtyMinV)
-    {
-        classify.DirtyMinU = std::min(classify.DirtyMinU, region.MinU);
-        classify.DirtyMinV = std::min(classify.DirtyMinV, region.MinV);
-        classify.DirtyMaxU = std::max(classify.DirtyMaxU, region.MaxU);
-        classify.DirtyMaxV = std::max(classify.DirtyMaxV, region.MaxV);
-    }
-    else
-    {
-        classify.DirtyMinU = region.MinU;
-        classify.DirtyMinV = region.MinV;
-        classify.DirtyMaxU = region.MaxU;
-        classify.DirtyMaxV = region.MaxV;
-    }
+    classify.PageCells.Unite(region.Cells);
     return true;
 }
 

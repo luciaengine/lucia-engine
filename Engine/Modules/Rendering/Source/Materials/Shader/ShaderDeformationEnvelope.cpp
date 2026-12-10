@@ -45,15 +45,15 @@ bool FindDeclaration(std::string_view line, std::string& rest)
 }
 
 // True when `line` is the comment `// @deformationClock none`.
-bool IsClockFreeDeclaration(const std::string& line)
+bool IsClockFreeDeclaration(std::string_view line)
 {
     const size_t s = line.find_first_not_of(" \t\r");
-    if (s == std::string::npos || line.compare(s, 2, "//") != 0)
+    if (s == std::string_view::npos || line.compare(s, 2, "//") != 0)
         return false;
     const size_t at = line.find_first_not_of(" \t", s + 2);
-    if (at == std::string::npos || line.compare(at, kClockFreeDeclaration.size(), kClockFreeDeclaration) != 0)
+    if (at == std::string_view::npos || line.compare(at, kClockFreeDeclaration.size(), kClockFreeDeclaration) != 0)
         return false;
-    return line.find_first_not_of(" \t\r", at + kClockFreeDeclaration.size()) == std::string::npos;
+    return line.find_first_not_of(" \t\r", at + kClockFreeDeclaration.size()) == std::string_view::npos;
 }
 
 bool ParseMeters(const std::string& token, float& out)

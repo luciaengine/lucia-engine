@@ -4548,7 +4548,7 @@ class LightSchema final : public ISceneComponentSchema
         else if (property == "lightfunctionid")
         {
             uint32_t id = 0;
-            if (!ParseU32(value, id, outError))
+            if (!ParseInteger(value, id, outError))
                 return false;
             if (id > std::numeric_limits<uint16_t>::max())
             {
@@ -6124,7 +6124,7 @@ class WindVolumeSchema final : public ISceneComponentSchema
         }
         else if (property == "layermask")
         {
-            if (!ParseU32(value, c.LayerMask, outError))
+            if (!ParseInteger(value, c.LayerMask, outError))
                 return false;
         }
         else if (property == "direction")
@@ -6147,7 +6147,7 @@ class WindVolumeSchema final : public ISceneComponentSchema
         }
         else if (property == "rainamount")
         {
-            if (!ParseF32(value, c.RainAmount, outError))
+            if (!ParseFloat(value, c.RainAmount, outError))
                 return false;
             c.RainAmount = std::clamp(c.RainAmount, 0.0f, 2.0f);
         }
@@ -6340,7 +6340,7 @@ class BloomEffectSchema final : public ISceneComponentSchema
         }
         else if (property == "depthveilopacity")
         {
-            if (!ParseF32(value, c.DepthVeilOpacity, outError))
+            if (!ParseFloat(value, c.DepthVeilOpacity, outError))
                 return false;
         }
         else if (property == "depthveilstart")

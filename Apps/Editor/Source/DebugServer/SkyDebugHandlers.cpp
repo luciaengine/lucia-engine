@@ -212,6 +212,8 @@ struct SkyLightRecording
     // Samples: ten minutes at 60 frames a second.
     static constexpr size_t kMaxSamples = 36000;
     EditorDebugServer* Server = nullptr;
+    std::function<uint64_t()> GetWindowId;
+    std::shared_ptr<EditorDebugServer::RenderCallback> Callback;
     bool On = false;
     bool Queued = false;
     json Samples = json::array();
@@ -251,10 +253,18 @@ void SampleSkyLight(const std::shared_ptr<SkyLightRecording>& recording)
 
 void QueueSkyLightSample(const std::shared_ptr<SkyLightRecording>& recording)
 {
-    if (recording->Queued)
+    if (recording->Queued || !recording->GetWindowId)
+        return;
+    const uint64_t windowId = recording->GetWindowId();
+    if (windowId == 0)
         return;
     recording->Queued = true;
-    recording->Server->EnqueueRenderCallback([recording] { SampleSkyLight(recording); });
+    if (!recording->Callback)
+    {
+        recording->Callback = std::make_shared<EditorDebugServer::RenderCallback>(
+            [recording](uint64_t) { SampleSkyLight(recording); });
+    }
+    recording->Server->EnqueueRenderCallback(windowId, recording->Callback);
 }
 
 json RecordSkyLight(const std::shared_ptr<SkyLightRecording>& recording, const EditorDebugServer::RequestContext& ctx)
@@ -270,6 +280,8 @@ json RecordSkyLight(const std::shared_ptr<SkyLightRecording>& recording, const E
     if (action == "stop")
     {
         recording->On = false;
+        recording->Queued = false;
+        recording->Callback.reset();
         json samples = std::move(recording->Samples);
         recording->Samples = json::array();
         const bool truncated = samples.size() >= SkyLightRecording::kMaxSamples;
@@ -280,7 +292,7 @@ json RecordSkyLight(const std::shared_ptr<SkyLightRecording>& recording, const E
 
 } // namespace
 
-void RegisterSkyDebugHandlers(EditorDebugServer& server)
+void RegisterSkyDebugHandlers(EditorDebugServer& server, std::function<uint64_t()> getWindowId)
 {
     // set_sky_light_variant — on a spherical planet, every view of the open scene draws the sky light by its own rule
     // ("automatic", the default) or with one variant ("planet", "plain"). Opening a scene returns to automatic; not
@@ -294,6 +306,7 @@ void RegisterSkyDebugHandlers(EditorDebugServer& server)
     // composite); "stop" returns the samples and "truncated", true when the record reached kMaxSamples and stopped.
     auto recording = std::make_shared<SkyLightRecording>();
     recording->Server = &server;
+    recording->GetWindowId = std::move(getWindowId);
     server.RegisterHandler("record_sky_light", [recording](const EditorDebugServer::RequestContext& ctx)
                            { return RecordSkyLight(recording, ctx); });
 

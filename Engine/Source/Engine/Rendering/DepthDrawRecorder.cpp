@@ -167,7 +167,8 @@ ContributorDepthHead ChooseContributorDepthHead(const Material& material, DepthP
                                 Rendering::HasKeyword(materialKeywords, Rendering::MaterialKeyword::HasVertexOutputMod);
     ContributorDepthHead head{};
     head.Head = ChooseDepthHeadPipeline(passKeywords, passType, alphaTest, vertexModified,
-                                        /*sharedDepthOffered=*/false, WritesReliefDepth(materialKeywords));
+                                        /*sharedDepthOffered=*/false, WritesReliefDepth(materialKeywords),
+                                        /*shadesAlongRay=*/false);
     // A contributor supplies its own per-instance fade and matching geometry.
     // Unlike GPUScene tails, it can partition the shadow map between casters.
     if (passType == DepthPassType::ShadowCascade &&
@@ -484,7 +485,7 @@ class DepthPassPreparation
 
         const auto* passView = m_Services.Views.FindPerView(m_Data.Params.ViewId);
         m_PassKeywords =
-            DepthPassKeywords(passView ? passView->WorldPassKeywords : std::nullopt);
+            ForwardProducerPrepassKeywords(passView ? passView->WorldPassKeywords : std::nullopt);
         m_Data.AllProducer.ServedContentKey =
             HashUtils::HashValue(m_Data.AllProducer.ServedContentKey, m_PassKeywords);
         m_Data.RigidProducer.ServedContentKey =

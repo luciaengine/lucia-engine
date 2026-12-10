@@ -338,9 +338,9 @@ void PushNodeIfEntered(const TopLevelRay& ray, const TopLevel& top, uint32 nodeI
     const TopLevelNode& node = top.Nodes[nodeIndex];
     double tMin = 0.0;
     double tMax = ray.MaxDistance;
-    if (!NarrowToSectorSlab(node.Min.x, node.Max.x, ray.Home.x, ray.Offset.X, ray.Direction.x, tMin, tMax)
-        || !NarrowToSectorSlab(node.Min.y, node.Max.y, ray.Home.y, ray.Offset.Y, ray.Direction.y, tMin, tMax)
-        || !NarrowToSectorSlab(node.Min.z, node.Max.z, ray.Home.z, ray.Offset.Z, ray.Direction.z, tMin, tMax))
+    if (!NarrowToSectorSlab(node.Min.X, node.Max.X, ray.Home.X, ray.Offset.X, ray.Direction.x, tMin, tMax)
+        || !NarrowToSectorSlab(node.Min.Y, node.Max.Y, ray.Home.Y, ray.Offset.Y, ray.Direction.y, tMin, tMax)
+        || !NarrowToSectorSlab(node.Min.Z, node.Max.Z, ray.Home.Z, ray.Offset.Z, ray.Direction.z, tMin, tMax))
         return;
     frontier.push_back({tMin, nodeIndex});
     std::push_heap(frontier.begin(), frontier.end(), EntersLater);

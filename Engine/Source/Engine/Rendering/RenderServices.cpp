@@ -606,6 +606,13 @@ void RenderServices::CreateFallbackBuffers()
                              sizeof(envFallback), "RenderServices.Fallback.EnvData", envFallback);
             m_FallbackBuffers[HashStringId("EnvDataUBO")] = m_FallbackBuffers[HashStringId("Env")];
         }
+        {
+            const uint8_t localProbesFallback[ImageBasedLightingFeature::kLocalProbesBytes] = {};
+            registerFallback("LocalProbes", Rendering::BufferUsage::Uniform,
+                             sizeof(localProbesFallback), "RenderServices.Fallback.LocalProbes",
+                             localProbesFallback);
+            m_FallbackBuffers[HashStringId("LocalProbesUBO")] = m_FallbackBuffers[HashStringId("LocalProbes")];
+        }
 
         // MaterialParamsSSBO fallback: persistent zero-filled buffer so binding 13
         // is always valid, even on frames before PackMaterialSSBO first runs.

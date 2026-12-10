@@ -3,7 +3,7 @@
 #include "ContentCheckRegistry.h"
 
 #include "AssetCore/AssetTypes.h"
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Engine/Build/AssetCollector.h"
 #include "Engine/Rendering/Forest/ForestSplatCells.h"
 #include "PageStreaming/Placement/PackedPlacementStore.h"

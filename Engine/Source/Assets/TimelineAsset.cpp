@@ -1,6 +1,7 @@
 #include "Assets/TimelineAsset.h"
 
 #include "Animation/AnimationTimeline.h"
+#include "Animation/TimelineSerializer.h"
 #include "Logger/Logger.h"
 
 namespace GameEngine

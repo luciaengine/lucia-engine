@@ -1218,7 +1218,7 @@ class GPUDrawStreamBuilder
     {
         uint32_t startRow;
         uint32_t capacity; // Σ member row capacities
-        uint32_t rowCount;
+        uint32_t rowCount = 0;
     };
     struct TableRunLayout
     {
@@ -1251,7 +1251,8 @@ class GPUDrawStreamBuilder
     // Grows the late list buffer to hold `words` uints from this frame's cursor. An outgrown
     // buffer is retired, so this frame's earlier calls keep drawing from it.
     // Claims cursor readback space for the pages of one late call and adds their stats bindings.
-    void BindLateShadowListStats(LateShadowListPass& pass, const LateShadowListRequest& request, uint32_t rowCount);
+    void BindLateShadowListStats(RenderGraph::RGFrame& frame, LateShadowListPass& pass,
+                                 const LateShadowListRequest& request, uint32_t rowCount);
     bool EnsureLateShadowListBuffer(uint64_t words);
 
     IDevice*       m_Device   = nullptr;
@@ -1640,18 +1641,6 @@ class GPUDrawStreamBuilder
     };
     LodFadeBinding EnsureLodFadeBuffer(uint32_t viewId, uint32_t instanceCount);
 
-    // Draw consolidation: the first row and the capacity of one run (see FillTableRuns).
-    struct TableRun
-    {
-        uint32_t startRow;
-        uint32_t capacity; // the sum of the member rows' capacities, which is the range's maxDrawCount
-    };
-    struct TableRunLayout
-    {
-        std::vector<TableRun>                runs;
-        std::vector<std::array<uint32_t, 2>> rowRun; // per row: {runStart, runIndex}
-    };
-    // A run is consecutive table rows with one material, parity and pool group, and one published range.
     // `rowRun` drives the GPU compact pass. Both stay empty when `groupActive` is false.
     static void FillTableRuns(std::span<const BatchTableEntry> table, std::span<const uint32_t> orderedToGroup,
                               bool groupActive, TableRunLayout& out);

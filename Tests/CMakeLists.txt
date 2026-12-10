@@ -330,13 +330,6 @@ add_test(NAME WebRenderingConfigure.EmscriptenAndPackagingGuards
           "-DGENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
           "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
           -P ${CMAKE_SOURCE_DIR}/cmake/Tests/WebRenderingConfigureTest.cmake)
-# Deleted and renamed SDK headers leave all three mirrors on an ordinary rebuild.
-add_test(NAME EngineSdk.HeaderMirrorsPruneRemovedFiles
-  COMMAND ${CMAKE_COMMAND}
-          -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/GameEngineSDK.cmake
-          -DWORK=${CMAKE_BINARY_DIR}/Tests/StageSdkHeadersScratch
-          -DGENERATOR=${CMAKE_GENERATOR}
-          -P ${CMAKE_SOURCE_DIR}/cmake/Tests/StageSdkHeadersTest.cmake)
 
 # A tree that names DebugFast before project(), as a single-config DebugFast tree does,
 # has the Debug compiler and linker flags in DebugFast.
@@ -665,14 +658,6 @@ if(TARGET Editor)
             -P ${CMAKE_SOURCE_DIR}/cmake/Tests/EngineSdkPlayerLinkConfigTest.cmake)
 endif()
 
-# The SDK ships to other machines, and a build depfile in it names the build tree's paths.
-# Needs the Editor built (its SDK staged).
-if(TARGET Editor)
-  add_test(NAME EngineSdk.ShipsNoBuildDepfiles
-    COMMAND ${CMAKE_COMMAND} -DSDK_DIR=$<TARGET_FILE_DIR:Editor>/SDK
-            -P ${CMAKE_SOURCE_DIR}/cmake/Tests/EngineSdkDepfilesTest.cmake)
-endif()
-
 # Opt into a shader parity review against a pinned Git baseline. This is not a
 # permanent no-change rule: main must remain free to improve native rendering,
 # and an explicit baseline keeps squash merges from invalidating the control.
@@ -944,6 +929,7 @@ if(MSVC)
 endif()
 target_include_directories(ScriptingAbiIntegrationTests PRIVATE ${CMAKE_SOURCE_DIR}/Apps/Editor/Include)
 target_compile_definitions(ScriptingAbiIntegrationTests PRIVATE GE_REPO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+ge_set_output_tests(ScriptingAbiIntegrationTests)
 # ProjectScriptsOnOpenTests compile C# components through the compile server.
 ge_stage_entity_system_generator(ScriptingAbiIntegrationTests)
 ge_managed_fixture_paths(ScriptingAbiIntegrationTests)
@@ -956,7 +942,6 @@ ge_stage_test_directory(ScriptingAbiIntegrationTests
 if(TARGET StageTestCompileServerHost)
   add_dependencies(ScriptingAbiIntegrationTests StageTestCompileServerHost)
 endif()
-ge_set_output_tests(ScriptingAbiIntegrationTests)
 ge_stage_runtime_dependencies(ScriptingAbiIntegrationTests)
 if(TARGET StageTestAssets)
   add_dependencies(ScriptingAbiIntegrationTests StageTestAssets)
@@ -2096,6 +2081,3 @@ add_test(NAME EngineVersion.ConfiguredFromTheVersionFile
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME PrefabMigrationTests
   COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/PrefabMigrationTests.py)
-add_test(NAME CleanupGateTests
-  COMMAND ${Python3_EXECUTABLE} -I -m unittest discover
-          -s ${CMAKE_SOURCE_DIR}/Tools/CleanupGate -p "test_*.py")

@@ -245,6 +245,7 @@ void BindIblResources(Engine::Renderer::RenderServices& rs,
     if (auto* iblSource = ibl.GetEnvironmentSource(); !iblSource || iblSource->InputDigest() == 0)
         ibl.SetIblIntensity(0.0f);
     const auto envBuffer = ibl.UploadEnvData(device);
+    const auto localProbesBuffer = ibl.UploadLocalProbesData(device);
 
     const auto cubeSampler = ibl.GetCubeSampler();
     const auto lutSampler = ibl.GetLutSampler();
@@ -281,6 +282,8 @@ void BindIblResources(Engine::Renderer::RenderServices& rs,
 
     if (envBuffer.IsValid())
         buffers.push_back({HashStringId("Env"), envBuffer, 0u, 0u});
+    if (localProbesBuffer.IsValid())
+        buffers.push_back({HashStringId("LocalProbes"), localProbesBuffer, 0u, 0u});
 }
 } // namespace
 
@@ -1460,9 +1463,9 @@ bool TerrainGrassRenderFeature::ResolvePlaceParams(
     out.CellWindow[3] = static_cast<int32>(terrainParamsCount);
 
     // The origin ResolveCameraData uses for the draw.
-    out.RenderOriginSector[0] = originSector.x;
-    out.RenderOriginSector[1] = originSector.y;
-    out.RenderOriginSector[2] = originSector.z;
+    out.RenderOriginSector[0] = originSector.X;
+    out.RenderOriginSector[1] = originSector.Y;
+    out.RenderOriginSector[2] = originSector.Z;
     out.RenderOriginSector[3] = static_cast<int32>(Mathematics::kWorldSectorSize);
 
     // The height range of every blade root. The classify kernel adds the tallest blade for the range fit's

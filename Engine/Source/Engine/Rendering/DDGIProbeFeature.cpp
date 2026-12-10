@@ -104,9 +104,9 @@ int32_t NearestCell(float position, float spacing)
 // A record's ivec4 GridMinCell field (GE_DDGIGridInfo.minCell); w is unused.
 void WriteGridMinCell(const Mathematics::Vector3Int& cell, int32_t (&out)[4])
 {
-    out[0] = cell.x;
-    out[1] = cell.y;
-    out[2] = cell.z;
+    out[0] = cell.X;
+    out[1] = cell.Y;
+    out[2] = cell.Z;
     out[3] = 0;
 }
 

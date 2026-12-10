@@ -6,6 +6,7 @@
 #include "Editor/Settings/Render/RenderPipelineSettings.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "Engine/Build/GameConfig.h"
+#include "Engine/GameUI/UIScaleProjectSettings.h"
 #include "GameView/GameViewController.h"
 #include "Logger/Logger.h"
 #include "Panels/MovieRecorderPanel.h"
