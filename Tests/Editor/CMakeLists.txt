@@ -1023,6 +1023,8 @@ set(EDITOR_TEST_SOURCES
 	RenderLayersRowTests.cpp
 	# The default inspector's row and option words from // @ge-label, else the identifier as words.
 	InspectorLabelRowTests.cpp
+	# The default inspector's world position rows: one DoubleField per axis, exact to the double.
+	InspectorWorldPositionRowTests.cpp
 	# The Mesh Renderer's Shadow Casting row: one choice sets the mode on each selected entity.
 	ShadowCastingRowTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/ShadowCastingRow.cpp

@@ -15,6 +15,7 @@
 #include "Inspectors/InspectorOverrideRows.h"  // BindFieldRow: the override marks and menu of a field row
 #include "Inspectors/PreservedFieldNotice.h"          // AddPreservedFieldNotice
 #include "Inspectors/RenderLayers/RenderLayerField.h"              // the render layer rows on the project's names
+#include "UI/Controls/DoubleField.h"           // reflected double and world position rows, exact to the double
 #include "UI/Controls/MaskField.h"
 #include "UI/Controls/TextField.h"            // editable String / uint rows
 #include "UI/Controls/Dropdown.h"             // enum name dropdown (scanner-detected enum fields)
@@ -323,7 +324,7 @@ bool ShouldSkipFieldRefresh(const UIElement* widget, const std::string& focusId)
     if (InspectorUI::ContainsFocusedElement(widget, focusId))
         return true;
     const InspectorDrag::DragState& drag = InspectorDrag::GetDragState();
-    return widget == drag.draggingFloatField || widget == drag.draggingIntField ||
+    return widget == drag.draggingRealField || widget == drag.draggingIntField ||
            widget == drag.draggingSlider || widget == drag.draggingToggle;
 }
 
@@ -380,7 +381,7 @@ void RecordSliderRefresh(RefreshPlan* plan, const InspectorDrag::SliderWithFloat
     }});
 }
 
-void RecordDoubleFieldRefresh(RefreshPlan* plan, FloatField* field, std::size_t offset)
+void RecordDoubleFieldRefresh(RefreshPlan* plan, DoubleField* field, std::size_t offset)
 {
     if (!plan || !field)
         return;
@@ -391,10 +392,9 @@ void RecordDoubleFieldRefresh(RefreshPlan* plan, FloatField* field, std::size_t 
         double cur = 0.0;
         if (!ReadPod(bytes, offset, cur))
             return;
-        const float display = static_cast<float>(cur);
-        if (field->GetValue() == display)
+        if (field->GetValue() == cur)
             return;
-        field->SetValueWithoutNotify(display);
+        field->SetValueWithoutNotify(cur);
     }});
 }
 
@@ -540,7 +540,7 @@ void EmitFloatRow(UIElement* parent, RefreshPlan* plan, const Snapshot& bytes,
 std::optional<float> NoneValueOf(const Snapshot& defaults, std::size_t offset)
 {
     float value = 0.0f;
-    if (!ReadPod(defaults, offset, value) || !FloatField::IsAtFloatLimit(value))
+    if (!ReadPod(defaults, offset, value) || !FloatField::IsAtLimit(value))
         return std::nullopt;
     return value;
 }
@@ -683,8 +683,8 @@ void EmitFloatAxisRows(UIElement* parent, RefreshPlan* plan, const Snapshot& byt
     }
 }
 
-// One drag row editing the double at `offset`. The row shows and edits the value as a float, so an edit keeps
-// float precision only; the other doubles of the component keep their exact values.
+// One drag row editing the double at `offset` (one undo entry per drag/commit). The DoubleField shows,
+// drags and commits the exact double.
 void EmitDoubleRow(UIElement* parent, RefreshPlan* plan, const Snapshot& bytes, const std::vector<Snapshot>& extraBytes,
                    const FieldEditContext& fecBase, const std::string& label, std::size_t offset, const char* tooltip)
 {
@@ -694,13 +694,13 @@ void EmitDoubleRow(UIElement* parent, RefreshPlan* plan, const Snapshot& bytes, 
     FieldEditContext fec = fecBase;
     fec.Label = label;
     auto editState = std::make_shared<std::optional<Editor::UndoRedoService::InteractiveEdit>>();
-    std::function<void(float)> onChanging, onChanged;
-    WireEdit<float>(editState, fec,
-        [offset](Snapshot& b, float v) { double dv = v; if (offset + sizeof(double) <= b.size()) std::memcpy(b.data() + offset, &dv, sizeof(double)); },
+    std::function<void(double)> onChanging, onChanged;
+    WireEdit<double>(editState, fec,
+        [offset](Snapshot& b, double v) { if (offset + sizeof(double) <= b.size()) std::memcpy(b.data() + offset, &v, sizeof(double)); },
         onChanging, onChanged);
-    FloatField* f = InspectorDrag::AddFloatRowWithDrag(parent, fec.Label, static_cast<float>(cur),
-                                                       std::move(onChanging), std::move(onChanged),
-                                                       std::numeric_limits<float>::quiet_NaN(), tooltip);
+    DoubleField* f = InspectorDrag::AddFloatRowWithDrag<DoubleField>(parent, fec.Label, cur,
+                                                                     std::move(onChanging), std::move(onChanged),
+                                                                     std::numeric_limits<double>::quiet_NaN(), tooltip);
     if (f && SpanDiffers(bytes, extraBytes, offset, sizeof(double)))
         f->SetMixed();
     RecordDoubleFieldRefresh(plan, f, offset);
