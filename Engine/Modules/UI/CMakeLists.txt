@@ -59,7 +59,7 @@ set(UI_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/Label.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/BaseField.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/TextField.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/FloatField.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/RealNumberField.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/TextArea.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/ScrollView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/Scrollbar.cpp
@@ -697,6 +697,7 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/IntFieldParseTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/FloatFieldDragToChangeTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/FloatFieldDisplayTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/DoubleFieldTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/PointerLockTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TextInputSelectionTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ReleaseFocusHandoffTests.cpp

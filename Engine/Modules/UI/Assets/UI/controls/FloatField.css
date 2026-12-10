@@ -2,7 +2,7 @@
    The field box, focus and hover treatments live with the rest of the
    .float-field family (theme/inspector.css, theme/widgets.css); this file
    carries only the state the control itself refuses input in, attached by
-   FloatField's constructor (RequestSubtreeStyleAssetPath).
+   the RealNumberField constructor (FloatField, DoubleField) through RequestSubtreeStyleAssetPath.
 
    The value stays legible — a switched-off row is still information the
    author reads — and the editable affordances go. A context that greys a

@@ -220,9 +220,11 @@ inline void DisableRow(UIElement* row, const char* reason = nullptr)
     SetRowLabelsTooltip(row, reason);
 }
 
-inline FloatField* AddFloat(UIElement* parent, float value)
+// Add a FloatField (a DoubleField for RealField = DoubleField) that holds `value`.
+template <typename RealField = FloatField>
+inline RealField* AddFloat(UIElement* parent, typename RealField::ValueType value)
 {
-    auto field = std::make_unique<FloatField>();
+    auto field = std::make_unique<RealField>();
     auto* raw = field.get();
     raw->SetValue(value);
     parent->AddChild(std::move(field));
