@@ -35,6 +35,8 @@
 #include "Core/Engine.h"                  // EngineCore::GetInstance().GetAssetManager() for the asset picker
 #include "Assets/AssetRegistry.h"         // AssetRegistry for AssetGuid field pickers
 #include "AssetCore/GUID.h"               // GUID (AssetRef field storage)
+#include "Mathematics/WorldPosition.h"
+#include "Scene/SceneValue.h"             // FormatWorldPosition (a read-only world position)
 #include "Types/ParseNumber.h"            // ParseUnsigned (enum option values)
 #include "Types/StringUtils.h"            // IdentifierToWords (row and option labels)
 
@@ -679,6 +681,29 @@ void EmitFloatAxisRows(UIElement* parent, RefreshPlan* plan, const Snapshot& byt
         EmitFloatRow(parent, plan, bytes, fecBase, baseLabel + "." + axes[a], axisOffset, mixed, any,
                      false, 0.0f, 0.0f, false, tooltip);
     }
+}
+
+// One drag row editing the double at `offset`. The row shows and edits the value as a float, so an edit keeps
+// float precision only; the other doubles of the component keep their exact values.
+void EmitDoubleRow(UIElement* parent, RefreshPlan* plan, const Snapshot& bytes, const std::vector<Snapshot>& extraBytes,
+                   const FieldEditContext& fecBase, const std::string& label, std::size_t offset, const char* tooltip)
+{
+    double cur = 0.0;
+    ReadPod(bytes, offset, cur);
+
+    FieldEditContext fec = fecBase;
+    fec.Label = label;
+    auto editState = std::make_shared<std::optional<Editor::UndoRedoService::InteractiveEdit>>();
+    std::function<void(float)> onChanging, onChanged;
+    WireEdit<float>(editState, fec,
+        [offset](Snapshot& b, float v) { double dv = v; if (offset + sizeof(double) <= b.size()) std::memcpy(b.data() + offset, &dv, sizeof(double)); },
+        onChanging, onChanged);
+    FloatField* f = InspectorDrag::AddFloatRowWithDrag(parent, fec.Label, static_cast<float>(cur),
+                                                       std::move(onChanging), std::move(onChanged),
+                                                       std::numeric_limits<float>::quiet_NaN(), tooltip);
+    if (f && SpanDiffers(bytes, extraBytes, offset, sizeof(double)))
+        f->SetMixed();
+    RecordDoubleFieldRefresh(plan, f, offset);
 }
 
 InspectorUI::ColorPickerState ReflectedColorPickerState(const Mathematics::Vector4& c)
@@ -1456,6 +1481,7 @@ std::string FormatReadOnlyValue(const Snapshot& bytes, const ECS::FieldInfo& fie
             return std::string(text, len);
         }
         case FieldTypeId::EntityHandle: { std::uint32_t id = 0; ReadPod(bytes, off, id); return "Entity #" + std::to_string(id); }
+        case FieldTypeId::WorldPosition: { Mathematics::WorldPosition v; ReadPod(bytes, off, v); return Scene::FormatWorldPosition(v); }
         default: return "(" + std::to_string(field.Size) + " bytes)";
     }
 }
@@ -1689,24 +1715,24 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
             {
                 for (std::uint32_t i = 0; i < count && i < kMaxElementRows; ++i)
                 {
-                    const std::size_t offset = field.Offset + static_cast<std::size_t>(i) * sizeof(double);
-                    double cur = 0.0;
-                    ReadPod(bytes, offset, cur);
-
-                    FieldEditContext fec = fecBase;
-                    fec.Label = ElementLabel(FieldDisplayName(field), i, count);
-                    auto editState = std::make_shared<std::optional<Editor::UndoRedoService::InteractiveEdit>>();
-                    std::function<void(float)> onChanging, onChanged;
-                    WireEdit<float>(editState, fec,
-                        [offset](Snapshot& b, float v) { double dv = v; if (offset + sizeof(double) <= b.size()) std::memcpy(b.data() + offset, &dv, sizeof(double)); },
-                        onChanging, onChanged);
-                    FloatField* f = AddFloatRowWithDrag(parent, fec.Label, static_cast<float>(cur),
-                                                        std::move(onChanging), std::move(onChanged),
-                                                        std::numeric_limits<float>::quiet_NaN(),
-                                                        tooltipPtr);
-                    if (f && SpanDiffers(bytes, extraBytes, offset, sizeof(double)))
-                        f->SetMixed();
-                    RecordDoubleFieldRefresh(planPtr, f, offset);
+                    EmitDoubleRow(parent, planPtr, bytes, extraBytes, fecBase,
+                                  ElementLabel(FieldDisplayName(field), i, count),
+                                  field.Offset + static_cast<std::size_t>(i) * sizeof(double), tooltipPtr);
+                    any = true;
+                }
+                break;
+            }
+            case FieldTypeId::WorldPosition:
+            {
+                // One double row per axis, as a Vec3 field draws one float row per axis.
+                static const char* const kAxes[] = {"X", "Y", "Z"};
+                for (std::uint32_t element = 0; element < count && element < kMaxElementRows; ++element)
+                {
+                    const std::string label = ElementLabel(FieldDisplayName(field), element, count);
+                    const std::size_t base = field.Offset + static_cast<std::size_t>(element) * elemSize;
+                    for (std::size_t axis = 0; axis < std::size(kAxes); ++axis)
+                        EmitDoubleRow(parent, planPtr, bytes, extraBytes, fecBase, label + "." + kAxes[axis],
+                                      base + axis * sizeof(double), tooltipPtr);
                     any = true;
                 }
                 break;

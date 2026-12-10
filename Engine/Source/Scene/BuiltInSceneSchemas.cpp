@@ -8609,10 +8609,8 @@ class MeasureComponentSchema final : public ISceneComponentSchema
             return;
 
         outLines.push_back(std::string("Measure.is2D = ") + (c->Is2D ? "true" : "false"));
-        outLines.push_back(std::string("Measure.start = ") +
-                           FormatFloat3(c->Start[0], c->Start[1], c->Start[2]));
-        outLines.push_back(std::string("Measure.end = ") +
-                           FormatFloat3(c->End[0], c->End[1], c->End[2]));
+        outLines.push_back(std::string("Measure.start = ") + FormatWorldPosition(c->Start));
+        outLines.push_back(std::string("Measure.end = ") + FormatWorldPosition(c->End));
         outLines.push_back(std::string("Measure.color = ") +
                            FormatFloat4(c->Color[0], c->Color[1], c->Color[2], c->Color[3]));
     }
@@ -8632,29 +8630,21 @@ class MeasureComponentSchema final : public ISceneComponentSchema
         }
         else if (property == "start")
         {
-            Float3 v{c.Start[0], c.Start[1], c.Start[2]};
-            if (!ParseFloat3(value, v))
+            if (!ParseWorldPosition(value, c.Start))
             {
                 if (outError)
                     *outError = "Measure.start must be (x, y, z)";
                 return false;
             }
-            c.Start[0] = v.X;
-            c.Start[1] = v.Y;
-            c.Start[2] = v.Z;
         }
         else if (property == "end")
         {
-            Float3 v{c.End[0], c.End[1], c.End[2]};
-            if (!ParseFloat3(value, v))
+            if (!ParseWorldPosition(value, c.End))
             {
                 if (outError)
                     *outError = "Measure.end must be (x, y, z)";
                 return false;
             }
-            c.End[0] = v.X;
-            c.End[1] = v.Y;
-            c.End[2] = v.Z;
         }
         else if (property == "color")
         {

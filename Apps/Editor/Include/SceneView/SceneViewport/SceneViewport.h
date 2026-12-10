@@ -5,7 +5,7 @@
 #include "SceneView/SceneViewport/SceneViewportMeasureSettings.h"
 
 #include "Mathematics/Vector2.h"
-#include "Mathematics/Vector3.h"
+#include "Mathematics/WorldPosition.h"
 #include "UI/UIElement.h"
 
 #include <array>
@@ -182,8 +182,8 @@ private:
     SceneViewportMeasureSettings m_MeasureSettings;
     bool m_MeasureDragActive = false;
     bool m_MeasureDragIs2D = false;
-    Mathematics::Vector3 m_MeasureDragStart;
-    Mathematics::Vector3 m_MeasureDragEnd;
+    Mathematics::WorldPosition m_MeasureDragStart;
+    Mathematics::WorldPosition m_MeasureDragEnd;
     Label* m_Label = nullptr; // not owned
     SceneViewHoverPill* m_HoverPill = nullptr; // not owned
     SceneViewMeasureOverlay* m_MeasureOverlay = nullptr; // not owned

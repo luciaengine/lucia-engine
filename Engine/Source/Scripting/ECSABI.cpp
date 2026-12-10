@@ -595,7 +595,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_RegisterBlobComponentWithSchema(
         {
             const GE_ECS_FieldDesc& d = fields[i];
             const bool typeKnown =
-                d.fieldType != 0 && d.fieldType <= static_cast<uint16_t>(FieldTypeId::RenderLayerMask);
+                d.fieldType != 0 && d.fieldType <= static_cast<uint16_t>(FieldTypeId::WorldPosition);
             const uint32_t elem = typeKnown ? FieldElementSize(static_cast<FieldTypeId>(d.fieldType)) : 0;
             const bool spanValid = d.size != 0 &&
                                    static_cast<uint64_t>(d.offset) + d.size <= sizeBytes &&

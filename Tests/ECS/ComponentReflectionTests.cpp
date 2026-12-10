@@ -15,9 +15,11 @@
 #include "ECS/World.h"
 #include "ECS/ECSTemplates.h"   // World::AddComponent<T> implementations for JsonProbe
 #include "Types/Color.h"
+#include "Types/ParseNumber.h"
 #include <utility> // std::as_const
-#include "Components/MathReflectionTraits.h"  // Vector2/3/4 + Quaternion field traits
+#include "Components/MathReflectionTraits.h"  // Vector2/3/4, Quaternion and WorldPosition field traits
 #include "Components/RenderLayerMaskReflectionTraits.h"  // Rendering::RenderLayerMask field trait
+#include "Mathematics/WorldPosition.h"
 
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/Light.h"
@@ -25,6 +27,9 @@
 
 #include <gtest/gtest.h>
 
+#include <bit>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -99,6 +104,14 @@ struct LayerReflectProbe
     std::uint32_t                          Plain;
 };
 GE_REFLECT(LayerReflectProbe, Layers, Plain);
+
+// A world position, mapped via Components/MathReflectionTraits.h.
+struct WorldPositionReflectProbe
+{
+    GameEngine::Mathematics::WorldPosition Anchor;
+    float                                  After;
+};
+GE_REFLECT(WorldPositionReflectProbe, Anchor, After);
 
 GE_REFLECT(GameEngine::Components::Camera,
     Perspective, FovY, OrthographicSize, NearZ, FarZ, VisibleLayers,
@@ -301,6 +314,46 @@ TEST(ComponentReflectionTests, RenderLayerMaskMapsToItsOwnFieldType)
                                 GameEngine::Rendering::RenderLayerMask::FromLayer(2),
                             7u};
     EXPECT_EQ(ComponentToJson(probe), R"({"Layers":6,"Plain":7})");
+}
+
+// A world position is its own field type, one 24-byte element of three doubles, not opaque bytes.
+TEST(ComponentReflectionTests, WorldPositionMapsToItsOwnFieldType)
+{
+    const auto fields = GetReflectedFields<WorldPositionReflectProbe>();
+    ASSERT_EQ(fields.size(), 2u);
+    EXPECT_EQ(fields[0].Type, FieldTypeId::WorldPosition);
+    EXPECT_EQ(fields[0].Size, 24u);
+    EXPECT_EQ(FieldElementSize(fields[0].Type), 24u);
+    EXPECT_EQ(fields[1].Type, FieldTypeId::Float);
+}
+
+// Its JSON is [x, y, z]: each number reads back as the same double, to the last bit, 300 km out.
+TEST(ComponentReflectionTests, WorldPositionDumpsAsThreeExactDoubles)
+{
+    WorldPositionReflectProbe probe{};
+    probe.Anchor = {std::nextafter(300000.0, 1.0e9), -2.5, 300000.123456789};
+    const std::string json = ComponentToJson(probe);
+
+    const std::string prefix = R"({"Anchor":[)";
+    ASSERT_EQ(json.rfind(prefix, 0), 0u) << json;
+    const char* cursor = json.data() + prefix.size();
+    const char* end = json.data() + json.size();
+    const double expected[] = {probe.Anchor.X, probe.Anchor.Y, probe.Anchor.Z};
+    for (std::size_t axis = 0; axis < std::size(expected); ++axis)
+    {
+        double read = 0.0;
+        std::size_t consumed = 0;
+        ASSERT_EQ(GameEngine::ParseDouble(std::string_view(cursor, static_cast<std::size_t>(end - cursor)), read, consumed),
+                  GameEngine::ParseNumberStatus::Ok)
+            << json;
+        const char* next = cursor + consumed;
+        EXPECT_EQ(std::bit_cast<std::uint64_t>(read), std::bit_cast<std::uint64_t>(expected[axis]))
+            << "axis " << axis << " in " << json;
+        ASSERT_LT(next, end) << json;
+        EXPECT_EQ(*next, axis + 1 < std::size(expected) ? ',' : ']') << json;
+        cursor = next + 1;
+    }
+    EXPECT_EQ(std::string(cursor), R"(,"After":0})");
 }
 
 TEST(ComponentReflectionTests, FieldFlagsRegisterAndApply)

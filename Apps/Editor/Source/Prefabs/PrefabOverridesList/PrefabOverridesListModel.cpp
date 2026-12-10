@@ -16,6 +16,7 @@
 #include "Mathematics/Vector4.h"
 #include "Scene/SceneIO.h"
 #include "Scene/SceneSchemaRegistry.h"
+#include "Scene/SceneValue.h"
 #include "Types/FormatNumber.h"
 #include "Types/StringUtils.h"
 
@@ -185,6 +186,10 @@ void DescribeReflectedValue(const ECS::World& prefabWorld, const ECS::FieldInfo&
         case ECS::FieldTypeId::EntityHandle:
             if (std::uint32_t id = 0; ReadAt(bytes, offset, id))
                 row.PrefabValue = id == 0 ? std::string("None") : EntityDisplayName(prefabWorld, ECS::EntityHandle(id));
+            break;
+        case ECS::FieldTypeId::WorldPosition:
+            if (Mathematics::WorldPosition value; ReadAt(bytes, offset, value))
+                row.PrefabValue = Scene::FormatWorldPosition(value);
             break;
         default:
             break;

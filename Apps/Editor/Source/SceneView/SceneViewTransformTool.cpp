@@ -241,8 +241,8 @@ inline bool TryComputeMeasureEndpointCenterForEntity(World* world, EntityHandle 
         return false;
 
     // An end with no entity keeps its saved point.
-    Mathematics::WorldPosition start{measure->Start[0], measure->Start[1], measure->Start[2]};
-    Mathematics::WorldPosition end{measure->End[0], measure->End[1], measure->End[2]};
+    Mathematics::WorldPosition start = measure->Start;
+    Mathematics::WorldPosition end = measure->End;
     (void)MeasureSceneGizmo::EndWorldPosition(*world, MeasureSceneGizmo::EndEntity(*world, *measure, 1u), start);
     (void)MeasureSceneGizmo::EndWorldPosition(*world, MeasureSceneGizmo::EndEntity(*world, *measure, 2u), end);
 

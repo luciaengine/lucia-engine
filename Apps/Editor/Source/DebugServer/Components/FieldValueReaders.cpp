@@ -1,10 +1,12 @@
 #include "DebugServer/Components/FieldValueReaders.h"
 
 #include "ECS/Reflection.h"
+#include "Mathematics/WorldPosition.h"
 #include "Scene/RenderLayerMaskText.h"
 #include "Types/ParseNumber.h"
 #include "Types/StringUtils.h"
 
+#include <cmath>
 #include <optional>
 
 namespace GameEngine::Editor
@@ -107,6 +109,28 @@ bool ReadEnumFieldValue(const nlohmann::json& value, const ECS::FieldInfo& field
     }
     outError = DeclaredEnumValues(field) + "; " + value.dump() + " is not one of them";
     return false;
+}
+
+bool ReadWorldPositionValue(const nlohmann::json& value, std::string_view key, Mathematics::WorldPosition& out,
+                            std::string& outError)
+{
+    const std::string accepted = std::string(key) + " takes [x, y, z], three numbers in meters";
+    if (!value.is_array() || value.size() != 3)
+    {
+        outError = accepted + "; " + value.dump() + " is not one";
+        return false;
+    }
+    for (std::size_t i = 0; i < value.size(); ++i)
+    {
+        // An out-of-range literal parses to infinity, so the number is checked as well as its kind.
+        if (!value[i].is_number() || !std::isfinite(value[i].get<double>()))
+        {
+            outError = accepted + "; element " + std::to_string(i) + " is not a finite number";
+            return false;
+        }
+    }
+    out = Mathematics::WorldPosition{value[0].get<double>(), value[1].get<double>(), value[2].get<double>()};
+    return true;
 }
 
 } // namespace GameEngine::Editor

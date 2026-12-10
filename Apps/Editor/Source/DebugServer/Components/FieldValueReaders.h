@@ -13,6 +13,11 @@ namespace GameEngine::ECS
 struct FieldInfo;
 }
 
+namespace GameEngine::Mathematics
+{
+struct WorldPosition;
+}
+
 namespace GameEngine::Editor
 {
 
@@ -28,5 +33,10 @@ bool ReadRenderLayerMaskValue(const nlohmann::json& value, std::string_view key,
 // field, the declared names and values and the value given in `outError`.
 bool ReadEnumFieldValue(const nlohmann::json& value, const ECS::FieldInfo& field, std::int64_t& out,
                         std::string& outError);
+
+// A world position field's value in set_component: [x, y, z], three finite numbers in meters, each read as a
+// double. A refusal leaves `out` alone and puts the accepted form, named by `key`, in `outError`.
+bool ReadWorldPositionValue(const nlohmann::json& value, std::string_view key, Mathematics::WorldPosition& out,
+                            std::string& outError);
 
 } // namespace GameEngine::Editor

@@ -13,7 +13,8 @@
 // - Field values cross as the field's bytes in module memory, `size` bytes as the reflection
 //   reports them, little-endian: Bool 1 byte; integers and Float/Double native; Vec2/3/4,
 //   Quat (x, y, z, w), Color (r, g, b, a) and Mat4 (column-major) as float32 runs; AssetGuid
-//   16 bytes; EntityHandle uint32; String a char array padded with NULs; a C array is its
+//   16 bytes; EntityHandle uint32; WorldPosition (x, y, z) as a float64 run; String a char
+//   array padded with NULs; a C array is its
 //   elements back to back. The facade reads and writes them through typed-array views on
 //   HEAPU8.buffer, re-read after every call because a heap growth replaces the buffer.
 // - Every call that can fail returns an error code (kOk on success) or, for calls that
@@ -211,7 +212,7 @@ export interface Abi {
 export type FieldKind =
     | 'Unknown' | 'Bool' | 'Int8' | 'Int16' | 'Int32' | 'Int64' | 'UInt8' | 'UInt16' | 'UInt32' | 'UInt64'
     | 'Float' | 'Double' | 'Vec2' | 'Vec3' | 'Vec4' | 'Quat' | 'Mat4' | 'Color' | 'AssetGuid'
-    | 'EntityHandle' | 'String' | 'Bytes';
+    | 'EntityHandle' | 'String' | 'Bytes' | 'WorldPosition';
 
 /**
  * ge_reflection_json's document: the live registry. Its components and fields are the ones the
