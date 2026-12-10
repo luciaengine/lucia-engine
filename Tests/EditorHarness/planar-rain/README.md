@@ -9,3 +9,9 @@ The camera uses fixed exposure 0.002 for the scene's physical lighting. Camera l
 Select **Weather Manager** and change **Condition** to try the weather transitions. Rain drives velocity-aligned drops, procedural impact streaks, and puddles. Snow and hail use separate particle stacks over the courtyard. Switch to Clear to stop precipitation and watch the ground dry.
 
 To check directional shadows on Metal 4, open a copy of the courtyard fixture in an isolated SDR editor with the Scene view active. Set `GE_EDITOR_DEBUG_PORT` to its port and run `node Tests/EditorHarness/planar-rain/check-shadow-rotation.mjs <editor-pid>`. The check rotates the camera, tests the sunlit brick in every presented frame, and restores the camera pose. It prints the raw capture directory for inspection.
+
+## Station courtyard weather demo
+
+Open `Assets/Scenes/StationCourtyard.scene`. Each rain streak lands on the courtyard or an exposed mesh and throws up a short-lived splash droplet. The puddles reflect the station windows. Both iron gates share a material. Watch the exposed gate on the left for about 20 seconds, then compare it with the gate under the canopy.
+
+Select **Weather Manager** and change **Condition** to **Snow** or **Hail** to switch precipitation, or **Mist** for fog. Choose **Clear** and give the courtyard a few seconds to dry. The orange rust stays on the exposed gate. Save a copy and reopen it to see the same wear.

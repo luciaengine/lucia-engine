@@ -47,6 +47,7 @@
 #include "Components/Rendering/ParticleRenderer.h"
 #include "Components/Rendering/Particles.h"
 #include "Components/Rendering/SkinnedMeshRenderer.h"
+#include "Components/Weather/SurfaceWeathering.h"
 
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/ShadowCasterChanges.h"
@@ -2914,4 +2915,34 @@ TEST_F(ExtractionFastPathTest, AlwaysRefreshCarrierKeepsItsInstanceColor)
     EXPECT_NE(h.Stats().FastFrame, 0u);
     EXPECT_FLOAT_EQ(RowOf(h, e).transform[3][1], 2.0f);
     ExpectCustom0(RowOf(h, e), 0.3f, 0.6f, 0.9f);
+}
+
+TEST_F(ExtractionFastPathTest, SurfaceWeatheringPreservesInstanceColorAndSurvivesMotion)
+{
+    ExtractionHarness h;
+    ASSERT_TRUE(h.Initialize(m_Device.get(), true));
+    ECS::Entity e = h.SpawnRenderable(0.0f, 0.0f, 0.0f);
+    e.Set(InstanceColor{ColorLinear(0.2f, 0.4f, 0.6f)});
+    SurfaceWeathering weathering{};
+    weathering.Wetness = 0.75f;
+    weathering.Rust = 0.5;
+    e.Set(weathering);
+    ASSERT_TRUE(h.PrimeToFastPath());
+
+    ExpectCustom0(RowOf(h, e), 0.2f, 0.4f, 0.6f);
+    EXPECT_FLOAT_EQ(RowOf(h, e).normalMatrixCol1.w, 1.75f);
+    EXPECT_FLOAT_EQ(RowOf(h, e).normalMatrixCol2.w, 0.5f);
+
+    e.Set(MakeTransformAt(3.0f, 0.0f, 0.0f));
+    h.StepFrame();
+    EXPECT_NE(h.Stats().FastFrame, 0u);
+    ExpectCustom0(RowOf(h, e), 0.2f, 0.4f, 0.6f);
+    EXPECT_FLOAT_EQ(RowOf(h, e).normalMatrixCol1.w, 1.75f);
+    EXPECT_FLOAT_EQ(RowOf(h, e).normalMatrixCol2.w, 0.5f);
+
+    h.world->RemoveComponentImmediate<SurfaceWeathering>(e.GetHandle());
+    h.StepFrame();
+    ExpectCustom0(RowOf(h, e), 0.2f, 0.4f, 0.6f);
+    EXPECT_FLOAT_EQ(RowOf(h, e).normalMatrixCol1.w, 0.0f);
+    EXPECT_FLOAT_EQ(RowOf(h, e).normalMatrixCol2.w, 0.0f);
 }

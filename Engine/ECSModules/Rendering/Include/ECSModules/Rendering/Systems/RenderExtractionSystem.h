@@ -276,6 +276,8 @@ private:
     uint32 m_LastPendingSentinelIndex = 0;
     uint32 m_LastPendingUnresolvedTransform = 0;
     bool m_CachesPrimed = false;                  // E11
+    std::size_t m_WeatheringStructure = 0;
+    bool m_HadWeatheredMeshes = false;
     uint64 m_CachesWorldId = 0;
     uint64 m_CachedMeshDigest = 0;                // mesh-only digest term (ocean re-added per frame)
     uint64 m_FrameMaterialDigest = 0;             // entry samples carried to the full-lane prime

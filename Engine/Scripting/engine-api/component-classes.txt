@@ -137,6 +137,7 @@ SplinePlacement: game data, a full mirror
 SplineSpanOverride: element struct, mirrored inside its owner
 SplineWall: game data, a full mirror
 Sprite2D: game data, a full mirror
+SurfaceWeathering: game data, a full mirror
 TemplateGroundPlaceholder: editor-only, no mirror (@ge-editor-only)
 Terrain: game data, a full mirror
 TerrainColorZone: game data, a full mirror

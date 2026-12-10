@@ -45,6 +45,7 @@ Apps/Editor/Source/UI/Controls/SetupStepList.cpp:control_creations:1            
 Apps/Editor/Source/UI/Controls/SetupStepList.cpp:files_assembling_ui:1                         # a fix notice only for a failed or warning step, its kind from the step; the .uxml holds the row
 Apps/Editor/Source/main.cpp:debug_output:1                                                   # crash handler: writes to the debugger after the logger may be gone
 Apps/Editor/Source/main.cpp:printf_output:13                                                 # crash handler: writes to stderr after the logger may be gone
+Engine/Include/Components/Weather/SurfaceWeathering.h:named_for_a_function:1                 # SurfaceWeathering is the reflected component struct that the file defines.
 Engine/Include/Engine/Build/ExportRequirements.h:named_for_a_function:1                      # the struct ExportRequirement; the rule ignores the classes a file defines (#5208)
 Engine/Include/Engine/Rendering/WorldDrawBuilder.h:std_thread_id_info:1                      # a thread-affinity check: the one off-pool submitter
 Engine/Include/Scripting/ScriptingABI.h:float_ptr:1                                          # C ABI out-parameter: a scalar, the bar's max, as every GE_UIElement getter returns one

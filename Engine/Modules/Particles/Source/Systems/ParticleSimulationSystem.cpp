@@ -1,6 +1,7 @@
 #include "Particles/Systems/ParticleSimulationSystem.h"
 
 #include "Assets/AssetManager.h"
+#include "Engine/Weather/RainShelter.h"
 #include "Assets/AssetRegistry.h"
 #include "Components/Name.h"
 #include "Components/Transform.h"
@@ -191,7 +192,18 @@ void GatherEmitter(ECS::World& world, ParticleWorldState& state, ECS::EntityHand
 struct CollisionContext
 {
     Physics::PhysicsWorld* Physics = nullptr;
+    ECS::World& World;
+    mutable const Engine::RainShelterField* Rain = nullptr;
 };
+
+bool SweepRain(const void* context, const Mathematics::Vector3& from, const Mathematics::Vector3& to,
+               float radius, CollisionHit& hit)
+{
+    const auto& collision = *static_cast<const CollisionContext*>(context);
+    if (!collision.Rain)
+        collision.Rain = &Engine::CollectRainShelters(collision.World);
+    return collision.Rain->IntersectDrop(from, to, radius, hit.Position);
+}
 
 bool SweepPhysics(const void* context, const Mathematics::Vector3& from, const Mathematics::Vector3& to, float radius,
                   uint32 layerMask, CollisionHit& hit)
@@ -316,8 +328,8 @@ void ParticleSimulationSystem::Update(ECS::World& world, float32 deltaTime)
     std::erase_if(state.Emitters, [&state](const auto& pair)
                   { return pair.second.Seen != state.Frame; });
     std::sort(m_Order.begin(), m_Order.end()); // stable global-budget and sub-emitter order
-    CollisionContext collisionContext{PhysicsECS::PhysicsWorldService::TryGet()};
-    const ParticleCollisionWorld collisionWorld{SweepPhysics, &collisionContext};
+    CollisionContext collisionContext{PhysicsECS::PhysicsWorldService::TryGet(), world};
+    const ParticleCollisionWorld collisionWorld{SweepPhysics, &collisionContext, SweepRain};
     uint32 remaining = state.Budget;
     for (const auto id : m_Order)
     {

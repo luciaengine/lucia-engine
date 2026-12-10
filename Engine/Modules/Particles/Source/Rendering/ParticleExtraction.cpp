@@ -6,6 +6,8 @@
 #include "Components/Rendering/ParticleRenderer.h"
 #include "Components/Rendering/Particles.h"
 #include "Components/Transform.h"
+#include "Components/Weather/WeatherReceiver.h"
+#include "Engine/Weather/RainShelter.h"
 #include "Core/Engine.h"
 #include "ECS/Components.h"
 #include "ECS/ECSTemplates.h"
@@ -394,7 +396,7 @@ struct ParticleExtraction::Impl
 
     void ProcessEmitter(const FrameContext& frame, std::unordered_map<ECS::EntityId, EmitterRenderCache>& runtimes, ECS::EntityHandle entity,
                         const Components::WorldTransform& xf, const Components::ParticleEmitter3D& emitter,
-                        const Components::ParticleRenderer& renderer)
+                        const Components::ParticleRenderer& renderer, const Engine::RainShelterField* shelters)
     {
         auto* rs = frame.Services;
         auto& meshReg = rs->GetMeshGPURegistry();
@@ -520,6 +522,8 @@ struct ParticleExtraction::Impl
             ParticleRenderData data;
             const Mathematics::Vector3 simulated = simulation->InterpolatedPosition(index);
             const Mathematics::Vector3 position = local ? emitterTransform.TransformPoint(simulated) : simulated;
+            if (shelters && shelters->Covers(position))
+                continue;
             if (lights && lightIntensities[index] > 0 && lightRanges[index] > 0 && particleLights < 64)
             {
                 ExtractedLight light;
@@ -623,6 +627,8 @@ struct ParticleExtraction::Impl
                         break;
                     const auto& from = trails.Point(slot, i - 1);
                     const auto& to = trails.Point(slot, i);
+                    if (shelters && (shelters->Covers(from.Position) || shelters->Covers(to.Position)))
+                        continue;
                     ParticleRenderData data;
                     for (int a = 0; a < 3; ++a)
                         data.PositionSize[a] = (from.Position[a] + to.Position[a]) * 0.5f;
@@ -752,6 +758,7 @@ void ParticleExtraction::Extract(ECS::World& world, uint64 worldId, RenderServic
     for (const auto& [id, entry] : m_Impl->m_ParticleState->Emitters)
         m_Impl->m_EmitterOrder.push_back(id);
     std::sort(m_Impl->m_EmitterOrder.begin(), m_Impl->m_EmitterOrder.end());
+    const auto& shelters = Engine::CollectRainShelters(world);
     for (const auto id : m_Impl->m_EmitterOrder)
     {
         const auto& entry = m_Impl->m_ParticleState->Emitters.at(id);
@@ -763,8 +770,11 @@ void ParticleExtraction::Extract(ECS::World& world, uint64 worldId, RenderServic
         Components::WorldTransform xf{};
         xf.Position = pose.Position;
         xf.Basis = pose.Basis;
+        const auto* receiver = world.GetComponent<Components::WeatherReceiver>(entry.Entity);
+        const bool rain = receiver && receiver->Particles == Components::WeatherParticleKind::Rain &&
+            ECS::Entity(&world, entry.Entity).IsEnabled<Components::WeatherReceiver>();
         m_Impl->ProcessEmitter(frame, m_Impl->m_EmitterCaches, entry.Entity, xf, entry.Emitter,
-                               renderer ? *renderer : kDefaultRenderer);
+                               renderer ? *renderer : kDefaultRenderer, rain ? &shelters : nullptr);
     }
     for (auto it = m_Impl->m_EmitterCaches.begin(); it != m_Impl->m_EmitterCaches.end();)
     {

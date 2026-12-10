@@ -405,6 +405,8 @@ std::string GetInputForPort(CompileContext& ctx, const SgGraphNode& node, const 
 
     if (!vertexStage)
     {
+        if (node.TypeId == "ObjectWeathering" && port.Name == "instance")
+            return "sIn.objectWeathering";
         const bool fieldFrame = node.TypeId == "MeshFieldCoordinates";
         const bool fieldQuery = node.TypeId == "MeshDistanceField" || node.TypeId == "MeshDistanceFieldOcclusion" ||
                                 node.TypeId == "MeshDistanceFieldThickness";

@@ -22,8 +22,9 @@ using Parameters = ParticleCollisionParameters;
 
 constexpr float kMinimumNormalLength = 1e-6f;
 
-constexpr std::array<ParticleEnumOption, 2> kSources = {{
+constexpr std::array<ParticleEnumOption, 3> kSources = {{
     {"plane", "Plane", static_cast<uint32>(ParticleCollisionSource::Plane), "particle-choice-collision"},
+    {"rainSurface", "Rain Surface", static_cast<uint32>(ParticleCollisionSource::RainSurface), "particle-choice-collision"},
     {"physics", "Physics World", static_cast<uint32>(ParticleCollisionSource::Physics), "particle-choice-collision"},
 }};
 
@@ -34,11 +35,11 @@ bool UsesPlane(const void* parameters)
 
 bool UsesPhysics(const void* parameters)
 {
-    return !UsesPlane(parameters);
+    return static_cast<const Parameters*>(parameters)->Source == ParticleCollisionSource::Physics;
 }
 
 constexpr ParticleParameterField kFields[] = {
-    {.Name = "Source", .Label = "Collide With", .Tooltip = "An infinite plane, or everything in the physics world", .Kind = ParticleParameterKind::Enum, .Options = kSources},
+    {.Name = "Source", .Label = "Collide With", .Tooltip = "An infinite plane, physics colliders, or exposed surfaces that catch rain", .Kind = ParticleParameterKind::Enum, .Options = kSources},
     {.Name = "PlaneNormal", .Label = "Plane Normal", .Tooltip = "World-space direction the plane faces", .Kind = ParticleParameterKind::Vector3, .ComponentLabels = kParticleVectorLabels, .Visible = UsesPlane},
     {.Name = "PlaneOffset", .Label = "Plane Offset", .Tooltip = "Distance of the plane from the world origin along its normal", .Kind = ParticleParameterKind::Float, .Visible = UsesPlane},
     {.Name = "Radius", .Label = "Radius", .Tooltip = "Contact radius as a multiple of particle size", .Kind = ParticleParameterKind::Float, .Minimum = 0.0f},
@@ -68,6 +69,8 @@ void Execute(ParticleProcessorContext& context)
 {
     const auto& parameters = context.Params<Parameters>();
     if (parameters.Source == ParticleCollisionSource::Physics && (!context.Collision || !context.Collision->Sweep))
+        return;
+    if (parameters.Source == ParticleCollisionSource::RainSurface && (!context.Collision || !context.Collision->SweepRain))
         return;
     auto positions = context.Channels.Positions();
     auto velocities = context.Channels.Velocities();
@@ -102,7 +105,10 @@ void Execute(ParticleProcessorContext& context)
         else
         {
             const Vector3 from = frame.SimulationToWorldPoint(previous[i]);
-            if (!context.Collision->Sweep(context.Collision->Context, from, to, radius, parameters.LayerMask, hit))
+            const bool collided = parameters.Source == ParticleCollisionSource::RainSurface
+                ? context.Collision->SweepRain(context.Collision->Context, from, to, radius, hit)
+                : context.Collision->Sweep(context.Collision->Context, from, to, radius, parameters.LayerMask, hit);
+            if (!collided)
             {
                 contacts[i] &= ~contactBit;
                 continue;
