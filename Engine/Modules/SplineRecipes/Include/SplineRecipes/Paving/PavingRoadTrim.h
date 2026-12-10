@@ -36,10 +36,6 @@ struct PavingRoadTrim
 // The trims of every road the paved regions take over. Key: the road's entity id.
 using PavingRoadTrims = FlatMap<uint32, std::vector<PavingRoadTrim>>;
 
-// World meters per local meter of a road's arc length under `worldMatrix`: the network's scale on
-// the ground plane, which the trims' distances are measured in.
-float32 RoadArcScale(const Mathematics::Matrix4x4& worldMatrix);
-
 // The Open edge one end of a kept run lies on, in placer space.
 struct TrimmedRunEdge
 {

@@ -3216,10 +3216,10 @@ void SceneViewController::FrameOrigin()
     // A registered tool's selection finer than an entity (a spline knot) frames first.
     for (const Editor::SceneViewToolStripEntry& entry : Editor::SceneViewToolStripRegistry::Get().Entries())
     {
-        Mathematics::Vector3 toolTarget{};
+        Mathematics::WorldPosition toolTarget{};
         if (entry.FrameTarget && entry.FrameTarget(GetWorld(), toolTarget))
         {
-            target = Mathematics::WorldPosition::FromVector3(toolTarget);
+            target = toolTarget;
             frameDistance = 2.0f;
             framedToolSelection = true;
             break;

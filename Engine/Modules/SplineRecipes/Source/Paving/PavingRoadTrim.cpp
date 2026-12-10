@@ -239,14 +239,6 @@ bool PavingRoadTrim::operator==(const PavingRoadTrim& other) const
            SamePoint(OpenLeft, other.OpenLeft) && SamePoint(OpenRight, other.OpenRight) && Curbed == other.Curbed;
 }
 
-float32 RoadArcScale(const Mathematics::Matrix4x4& worldMatrix)
-{
-    const Vector3 origin = worldMatrix.TransformPoint({0.0f, 0.0f, 0.0f});
-    const float32 x = (worldMatrix.TransformPoint({1.0f, 0.0f, 0.0f}) - origin).Length();
-    const float32 z = (worldMatrix.TransformPoint({0.0f, 0.0f, 1.0f}) - origin).Length();
-    return std::max(x, z);
-}
-
 TrimmedSweepStations TrimSweepStations(std::span<const SG::SplineStripStation> stations,
                                        std::span<const float32> roadDistance, float32 roadLoopMeters,
                                        std::span<const PavingRoadTrim> trims,

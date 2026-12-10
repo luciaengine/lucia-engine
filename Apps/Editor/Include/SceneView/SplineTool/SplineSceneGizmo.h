@@ -4,6 +4,7 @@
 #include "SceneView/SplineTool/SplineTool.h"
 
 #include "ECS/Entity.h"
+#include "Mathematics/Matrix4x4.h"
 #include "SceneView/SplineTool/SplineDrapePolylines.h"
 #include "SceneView/SplineTool/SplineJunctionMarkers.h"
 #include "Spline/SplineTypes.h"
@@ -53,12 +54,14 @@ public:
 private:
     std::shared_ptr<SplineInteractionState> m_State;
     SplineJunctionMarkers m_JunctionMarkers;
+    // The passive line of a spline in the frame of its anchor (WorldPosition::FrameAnchor of its position): it
+    // keys on the placement relative to the anchor and holds meters from the anchor.
     struct PassiveLineCache
     {
         uint32_t DataIndex = 0;
         uint32_t Generation = 0;
         uint64_t DataVersion = 0;
-        float Matrix[16] = {};
+        Mathematics::Matrix4x4 FrameMatrix{};
         std::vector<Mathematics::Vector3> Vertices;
         uint64_t LastSeen = 0;
     };
@@ -123,7 +126,8 @@ private:
 
     // The vertex lists one Render fills and flushes. Render clears them and keeps their
     // capacity, so a frame that draws what the frame before drew allocates nothing. The triangle
-    // batches hold drawn points; KnotStems and PassiveDraped hold 32-bit world points.
+    // batches hold drawn points, KnotStems meters from the anchor of its spline, and PassiveDraped
+    // 32-bit world points.
     struct DrawBatches
     {
         std::vector<GizmoPoint> Centerline;
@@ -148,8 +152,8 @@ private:
         }
     };
     DrawBatches m_Batches;
-    // One spline's control points in world space, rebuilt for each spline that shows its controls.
-    std::vector<Spline::SplineControlPoint> m_WorldPoints;
+    // One spline's control points in the frame of its anchor, rebuilt for each spline that shows its controls.
+    std::vector<Spline::SplineControlPoint> m_FramePoints;
 };
 
 } // namespace GameEngine::Editor::SceneTools

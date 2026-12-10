@@ -103,7 +103,7 @@ class SplineNetworkUndoTest : public ::testing::Test
     const SplineNode* NodeAt(float32 x, float32 z) const
     {
         for (const SplineNode& node : SplineNetwork::Get().GetNodes(*m_World))
-            if (std::hypot(node.Position.x - x, node.Position.z - z) <= 1.0f)
+            if (std::hypot(node.Position.X - x, node.Position.Z - z) <= 1.0f)
                 return &node;
         return nullptr;
     }

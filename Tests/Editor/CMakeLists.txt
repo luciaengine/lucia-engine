@@ -217,6 +217,9 @@ set(EDITOR_TEST_SOURCES
 	# The Navigation Surface inspector: its reflected rows per mode, the bake status notice and the
 	# Bake action, over the reflection-driven row builder it composes.
 	NavigationSurfaceInspectorTests.cpp
+	# The Spline inspector's Resample Tolerance row: its simplify measures the samples in world units.
+	SplineInspectorResampleTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/Spline/SplineInspector.cpp
 	SplineRecipeInspectorTests.cpp
 	# The paving inspector: its sections, picture rows, members, junctions, notices, header badge and ground note.
 	SplinePavingInspectorTests.cpp

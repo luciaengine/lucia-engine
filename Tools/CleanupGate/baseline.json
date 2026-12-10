@@ -64,7 +64,7 @@
    "Apps/Editor/Include/Markups/MarkupRenderFeature.h": 3,
    "Apps/Editor/Include/Panels/TimeComposite/TimeCompositeModel.h": 3,
    "Apps/Editor/Include/SceneView/SceneViewController.h": 1,
-   "Apps/Editor/Include/SceneView/SplineTool/SplineSceneGizmo.h": 2,
+   "Apps/Editor/Include/SceneView/SplineTool/SplineSceneGizmo.h": 1,
    "Apps/Editor/Include/SceneView/TileMapPaintOverlay.h": 1,
    "Apps/Editor/Include/Thumbnails/ModelThumbnail/ModelThumbnailHandler.h": 2,
    "Apps/Editor/Source/Graph/GraphPortedNode.cpp": 7,

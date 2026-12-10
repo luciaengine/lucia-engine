@@ -13,6 +13,7 @@
 #include "Mathematics/Types.h"
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/Ray.h"
+#include "Mathematics/WorldPosition.h"
 
 namespace GameEngine {
 namespace Mathematics {
@@ -553,6 +554,15 @@ inline float GroundDistance(const Vector3& a, const Vector3& b)
 {
 	const double dx = static_cast<double>(a.x) - b.x;
     const double dz = static_cast<double>(a.z) - b.z;
+    return static_cast<float>(std::sqrt(dx * dx + dz * dz));
+}
+
+// The ground-plane distance between two exact world positions: the offsets subtract in double and
+// the distance rounds once, so for two 32-bit values it has the bits of the Vector3 form.
+inline float GroundDistance(const WorldPosition& a, const WorldPosition& b)
+{
+    const double dx = a.X - b.X;
+    const double dz = a.Z - b.Z;
     return static_cast<float>(std::sqrt(dx * dx + dz * dz));
 }
 

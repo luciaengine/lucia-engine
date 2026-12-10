@@ -11,6 +11,7 @@
 #include "Mathematics/Geometry.h"
 #include "Spline/SplineData.h"
 #include "Spline/SplineEvaluator.h"
+#include "Spline/SplineUtility.h"
 #include "SplineECS/SplineNetwork.h"
 #include "SplineECS/SplineService.h"
 #include "SplineRecipes/Paving/PavingRoadTrim.h"
@@ -128,7 +129,7 @@ PavingRoadCurve SampleCurve(ECS::EntityHandle entity, const SplineRead& read)
     PavingRoadCurve curve;
     curve.Road = entity;
     curve.Closed = data.IsEffectivelyClosed();
-    const float32 scale = RoadArcScale(read.WorldMatrix);
+    const float32 scale = Spline::ArcLengthScale(read.WorldMatrix);
     // The strip's top half-width is affine in the width channel: its value at 0 plus a slope.
     float32 topAtZero = 0.0f;
     float32 topPerMeter = 1.0f;
@@ -215,7 +216,9 @@ float32 MemberArcLength(const SplineECS::SplineNode& node, ECS::EntityHandle mem
 void AddJunctionArms(SplineReader& reader, const SplineECS::SplineNode& node, ECS::EntityHandle self,
                      uint32 junction, PavingSource& source)
 {
-    const Vector2 nodeXZ(node.Position.x, node.Position.z);
+    // Paving builds in 32-bit world values: the node narrows to them once.
+    const Vector3 nodePosition = node.Position - Mathematics::WorldPosition{};
+    const Vector2 nodeXZ(nodePosition.x, nodePosition.z);
     for (uint32 a = 0; a < node.ArmCount; ++a)
     {
         const SplineECS::SplineNodeArm& arm = node.Arms[a];
