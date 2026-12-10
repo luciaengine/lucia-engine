@@ -109,8 +109,9 @@ void DrapeKnots(ECS::World& world, const Spline::SplineData& data, const Mathema
     }
 }
 
+// The passive line of a spline placed by `frameM`, in meters from its anchor.
 void RebuildPassiveLineCache(const Spline::SplineData& data,
-                             const Components::WorldTransform& xf,
+                             const Mathematics::Matrix4x4& frameM,
                              std::vector<Vector3>& vertices)
 {
     vertices.clear();
@@ -121,16 +122,15 @@ void RebuildPassiveLineCache(const Spline::SplineData& data,
     if (segCount == 0u)
         return;
 
-    const Mathematics::Matrix4x4 worldM = xf.ToMatrix4x4(xf.GetPosition() - Mathematics::WorldPosition{});
-    const Vector3 origin = worldM.TransformPoint(Vector3(0, 0, 0));
+    const Vector3 origin = frameM.TransformPoint(Vector3(0, 0, 0));
 
     std::vector<Spline::SplineControlPoint> pts(srcPts.size());
     for (uint32 i = 0; i < n; ++i)
     {
         pts[i] = srcPts[i];
-        pts[i].Position = worldM.TransformPoint(srcPts[i].Position);
-        pts[i].TangentIn = worldM.TransformPoint(srcPts[i].TangentIn) - origin;
-        pts[i].TangentOut = worldM.TransformPoint(srcPts[i].TangentOut) - origin;
+        pts[i].Position = frameM.TransformPoint(srcPts[i].Position);
+        pts[i].TangentIn = frameM.TransformPoint(srcPts[i].TangentIn) - origin;
+        pts[i].TangentOut = frameM.TransformPoint(srcPts[i].TangentOut) - origin;
     }
 
     const Spline::SplineType type = data.Type;
@@ -345,12 +345,12 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
     std::vector<GizmoPoint>& envelopeFillBatch = m_Batches.EnvelopeFill;
     std::vector<Vector3>& passiveDrapedVerts = m_Batches.PassiveDraped;
     DrapePassState drapePass;
-    // The spline caches and control points are 32-bit world values.
+    // The drape caches hold 32-bit world points.
     const GizmoPoint worldOrigin = context.ToDrawFrame(Mathematics::WorldPosition{});
 
-    // Spline control points are stored in local space (relative to entity
-    // origin). Apply the entity's WorldTransform to render in world space,
-    // consistent with TerrainModifierSystem which does the same transform.
+    // Spline control points are stored in local space (relative to entity origin). Each spline
+    // draws in the frame of its anchor (WorldPosition::FrameAnchor of its position): its points are
+    // meters from the anchor, and `base`, the anchor in the drawn frame, places them.
     world->Query<ECS::Read<Components::SplineComponent>,
                  ECS::Read<Components::WorldTransform>>()
         .Each([&](ECS::EntityHandle e,
@@ -380,6 +380,9 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
             if (!data || !data->IsValid())
                 return;
 
+            const auto [anchor, frameM] = xf.ToFrame();
+            const GizmoPoint base = context.ToDrawFrame(anchor);
+
             if (!showEditControls)
             {
                 if (drapeToSurface)
@@ -404,44 +407,40 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                     // Zero-length spline: fall through to the analytic line.
                 }
                 PassiveLineCache& cache = m_PassiveLineCache.GetOrInsert(e.id);
-                const Mathematics::Matrix4x4 worldM = xf.ToMatrix4x4(xf.GetPosition() - Mathematics::WorldPosition{});
                 const bool cacheDirty =
                     cache.DataIndex != comp.SplineDataIndex ||
                     cache.Generation != comp.SplineDataGeneration ||
                     cache.DataVersion != data->Version ||
-                    !MatrixEquals(cache.Matrix, worldM.Data());
+                    !MatrixEquals(cache.FrameMatrix.Data(), frameM.Data());
                 if (cacheDirty)
                 {
                     cache.DataIndex = comp.SplineDataIndex;
                     cache.Generation = comp.SplineDataGeneration;
                     cache.DataVersion = data->Version;
-                    std::memcpy(cache.Matrix, worldM.Data(), sizeof(cache.Matrix));
-                    RebuildPassiveLineCache(*data, xf, cache.Vertices);
+                    cache.FrameMatrix = frameM;
+                    RebuildPassiveLineCache(*data, frameM, cache.Vertices);
                 }
                 cache.LastSeen = cacheEpoch;
                 if (!cache.Vertices.empty())
-                    context.DrawColoredLines(worldOrigin, cache.Vertices.data(), cache.Vertices.size() / 2u,
+                    context.DrawColoredLines(base, cache.Vertices.data(), cache.Vertices.size() / 2u,
                                              splineColor, 1.0f);
                 return;
             }
 
-            // Transform local-space points to world space for rendering.
-            const Mathematics::Matrix4x4 worldM = xf.ToMatrix4x4(xf.GetPosition() - Mathematics::WorldPosition{});
-
             const auto& srcPts = data->Points;
             const uint32 n = static_cast<uint32>(srcPts.size());
-            // Build world-space point array for rendering.
-            std::vector<Spline::SplineControlPoint>& pts = m_WorldPoints;
+            // The control points in the spline's frame.
+            std::vector<Spline::SplineControlPoint>& pts = m_FramePoints;
             pts.resize(srcPts.size());
             for (uint32 i = 0; i < n; ++i)
             {
                 pts[i] = srcPts[i];
-                pts[i].Position = worldM.TransformPoint(srcPts[i].Position);
+                pts[i].Position = frameM.TransformPoint(srcPts[i].Position);
                 // TangentIn/Out are direction vectors — transform via point
                 // difference to apply rotation+scale without translation.
-                Vector3 origin = worldM.TransformPoint(Vector3(0, 0, 0));
-                pts[i].TangentIn = worldM.TransformPoint(srcPts[i].TangentIn) - origin;
-                pts[i].TangentOut = worldM.TransformPoint(srcPts[i].TangentOut) - origin;
+                Vector3 origin = frameM.TransformPoint(Vector3(0, 0, 0));
+                pts[i].TangentIn = frameM.TransformPoint(srcPts[i].TangentIn) - origin;
+                pts[i].TangentOut = frameM.TransformPoint(srcPts[i].TangentOut) - origin;
             }
             const Spline::SplineType type = data->Type;
 
@@ -453,8 +452,11 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
             const bool wantEnvelope = isSelectedEntity && showWidthEnvelope;
             const DrapeCache* drape = nullptr;
             if (!claim.Claimed && (drapeToSurface || wantEnvelope))
+            {
+                const Mathematics::Matrix4x4 worldM = xf.ToMatrix4x4(xf.GetPosition() - Mathematics::WorldPosition{});
                 drape = &RefreshDrapeCache(*world, *splineService, drapePass, e, comp, *data, worldM,
                                            /*wantEdges=*/wantEnvelope);
+            }
             const bool drawDrapedCenterline =
                 drapeToSurface && drape && drape->Polylines.Center.size() >= 2u;
 
@@ -494,13 +496,13 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                     {
                         if (canBatchThickTriangles)
                         {
-                            AppendThickLineTriangles(context, worldOrigin + pts[i0].Position, worldOrigin + pts[i1].Position,
+                            AppendThickLineTriangles(context, base + pts[i0].Position, base + pts[i1].Position,
                                                      lineThickness, constantScreen, lineSmart,
                                                      splineTriBatch);
                         }
                         else
                         {
-                            DrawThickLine(context, worldOrigin + pts[i0].Position, worldOrigin + pts[i1].Position,
+                            DrawThickLine(context, base + pts[i0].Position, base + pts[i1].Position,
                                           splineColor, lineThickness, constantScreen, lineSmart);
                         }
                         continue;
@@ -540,12 +542,12 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
 
                         if (canBatchThickTriangles)
                         {
-                            AppendThickLineTriangles(context, worldOrigin + prev, worldOrigin + curr, lineThickness,
+                            AppendThickLineTriangles(context, base + prev, base + curr, lineThickness,
                                                      constantScreen, lineSmart, splineTriBatch);
                         }
                         else
                         {
-                            DrawThickLine(context, worldOrigin + prev, worldOrigin + curr, splineColor, lineThickness,
+                            DrawThickLine(context, base + prev, base + curr, splineColor, lineThickness,
                                           constantScreen, lineSmart);
                         }
                         prev = curr;
@@ -621,18 +623,18 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                         const Color& col = sel ? selectedColor : (hov ? hoverHandleColor : handleColor);
                         const float ht = hov ? handleThickness * 1.5f : handleThickness;
                         const float hrIn =
-                            handleRadius * ComputeSplineScreenScale(context, worldOrigin + hIn, constantScreen, smartDist);
+                            handleRadius * ComputeSplineScreenScale(context, base + hIn, constantScreen, smartDist);
                         if (canBatchThickTriangles)
                         {
                             auto& batch = sel ? selectedTriBatch : (hov ? hoverHandleTriBatch : handleTriBatch);
-                            AppendThickLineTriangles(context, worldOrigin + knot, worldOrigin + hIn, ht, constantScreen, lineSmart, batch);
-                            DrawSplineControlMarker(context, worldOrigin + hIn, hrIn, col, ht, constantScreen,
+                            AppendThickLineTriangles(context, base + knot, base + hIn, ht, constantScreen, lineSmart, batch);
+                            DrawSplineControlMarker(context, base + hIn, hrIn, col, ht, constantScreen,
                                                     lineSmart, &batch);
                         }
                         else
                         {
-                            DrawThickLine(context, worldOrigin + knot, worldOrigin + hIn, col, ht, constantScreen, lineSmart);
-                            DrawSplineControlMarker(context, worldOrigin + hIn, hrIn, col, ht, constantScreen,
+                            DrawThickLine(context, base + knot, base + hIn, col, ht, constantScreen, lineSmart);
+                            DrawSplineControlMarker(context, base + hIn, hrIn, col, ht, constantScreen,
                                                     lineSmart, nullptr);
                         }
                     }
@@ -653,18 +655,18 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                         const Color& col = sel ? selectedColor : (hov ? hoverHandleColor : handleColor);
                         const float ht = hov ? handleThickness * 1.5f : handleThickness;
                         const float hrOut =
-                            handleRadius * ComputeSplineScreenScale(context, worldOrigin + hOut, constantScreen, smartDist);
+                            handleRadius * ComputeSplineScreenScale(context, base + hOut, constantScreen, smartDist);
                         if (canBatchThickTriangles)
                         {
                             auto& batch = sel ? selectedTriBatch : (hov ? hoverHandleTriBatch : handleTriBatch);
-                            AppendThickLineTriangles(context, worldOrigin + knot, worldOrigin + hOut, ht, constantScreen, lineSmart, batch);
-                            DrawSplineControlMarker(context, worldOrigin + hOut, hrOut, col, ht, constantScreen,
+                            AppendThickLineTriangles(context, base + knot, base + hOut, ht, constantScreen, lineSmart, batch);
+                            DrawSplineControlMarker(context, base + hOut, hrOut, col, ht, constantScreen,
                                                     lineSmart, &batch);
                         }
                         else
                         {
-                            DrawThickLine(context, worldOrigin + knot, worldOrigin + hOut, col, ht, constantScreen, lineSmart);
-                            DrawSplineControlMarker(context, worldOrigin + hOut, hrOut, col, ht, constantScreen,
+                            DrawThickLine(context, base + knot, base + hOut, col, ht, constantScreen, lineSmart);
+                            DrawSplineControlMarker(context, base + hOut, hrOut, col, ht, constantScreen,
                                                     lineSmart, nullptr);
                         }
                     }
@@ -702,25 +704,28 @@ void SplineSceneGizmo::Render(GizmoRenderContext& context)
                     const Color& col = sel ? selectedColor : (hovered ? hoverKnotColor : knotColor);
                     const float thickness = hovered ? knotThickness * 1.5f : knotThickness;
                     const float kr =
-                        knotRadius * ComputeSplineScreenScale(context, worldOrigin + pos, constantScreen, smartDist);
-                    if (drawDrapedCenterline && i < drape->KnotDrapedY.size() &&
-                        std::isfinite(drape->KnotDrapedY[i]) && std::abs(drape->KnotDrapedY[i] - pos.y) > kr)
-                        AppendLine(knotStems, pos, Vector3(pos.x, drape->KnotDrapedY[i], pos.z));
+                        knotRadius * ComputeSplineScreenScale(context, base + pos, constantScreen, smartDist);
+                    // The draped height is a 32-bit world value: it moves into the spline's frame.
+                    const float drapedY = drawDrapedCenterline && i < drape->KnotDrapedY.size()
+                                              ? static_cast<float>(drape->KnotDrapedY[i] - anchor.Y)
+                                              : std::numeric_limits<float>::quiet_NaN();
+                    if (std::isfinite(drapedY) && std::abs(drapedY - pos.y) > kr)
+                        AppendLine(knotStems, pos, Vector3(pos.x, drapedY, pos.z));
                     if (canBatchThickTriangles)
                     {
                         auto& batch = sel ? selectedTriBatch : (hovered ? hoverKnotTriBatch : knotTriBatch);
-                        DrawSplineControlMarker(context, worldOrigin + pos, kr, col, thickness,
+                        DrawSplineControlMarker(context, base + pos, kr, col, thickness,
                                                 constantScreen, lineSmart, &batch);
                     }
                     else
                     {
-                        DrawSplineControlMarker(context, worldOrigin + pos, kr, col, thickness,
+                        DrawSplineControlMarker(context, base + pos, kr, col, thickness,
                                                 constantScreen, lineSmart, nullptr);
                     }
                 }
                 // At the handles' thickness and screen scaling, as the selected spline's other strokes.
                 for (std::size_t s = 0; s + 1 < knotStems.size(); s += 2)
-                    DrawThickLine(context, worldOrigin + knotStems[s], worldOrigin + knotStems[s + 1], knotStemColor, handleThickness,
+                    DrawThickLine(context, base + knotStems[s], base + knotStems[s + 1], knotStemColor, handleThickness,
                                   constantScreen, lineSmart);
             }
         });

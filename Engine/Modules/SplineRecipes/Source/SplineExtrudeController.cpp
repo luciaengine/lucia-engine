@@ -39,6 +39,7 @@
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Spline/SplineData.h"
 #include "Spline/SplineEvaluator.h"
+#include "Spline/SplineUtility.h"
 #include "SplineECS/SplineService.h"
 #include "SplineGeometry/SplineEndTaper.h"
 #include "SplineGeometry/SplineStripBuilder.h"
@@ -620,7 +621,7 @@ bool SplineExtrudeController::Rebuild(ECS::World& world,
     const bool trimming = !trims.empty() && samples.LocalDistance.size() == stations.size();
     if (trimming)
     {
-        const float32 arcScale = RoadArcScale(worldM);
+        const float32 arcScale = Spline::ArcLengthScale(worldM);
         std::vector<float32> roadDistance;
         roadDistance.reserve(samples.LocalDistance.size());
         for (const float32 local : samples.LocalDistance)

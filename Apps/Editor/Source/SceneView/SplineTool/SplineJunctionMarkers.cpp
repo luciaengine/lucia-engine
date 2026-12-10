@@ -226,8 +226,8 @@ void SplineJunctionMarkers::Render(GizmoRenderContext& context, const ECS::World
     const bool lineSmart = constantScreen && smartDistance;
     const float32 thickness = settings.GetKnotThickness();
     const SplineSnapPreview& snap = state.SnapPreview();
-    // The spline network and the snap hold 32-bit world points: each widens exactly and draws in the view's frame.
-    const GizmoPoint snapPoint = context.ToDrawFrame(Mathematics::WorldPosition::FromVector3(snap.Point));
+    // The spline network and the snap hold exact world positions: each draws in the view's frame.
+    const GizmoPoint snapPoint = context.ToDrawFrame(snap.Point);
     const float32 snapRadius =
         snap.Target.IsValid()
             ? MarkerRadius(ComputeSplineScreenScale(context, snapPoint, constantScreen, smartDistance))
@@ -261,7 +261,7 @@ void SplineJunctionMarkers::Render(GizmoRenderContext& context, const ECS::World
             const Color& color = heightsDiffer ? kHeightsDifferColor : settling ? kAttachColor : kJoinedColor;
             const float32 lineThickness =
                 node.Id == m_HoveredNodeId ? thickness * kEmphasisThicknessScale : thickness;
-            const GizmoPoint center = context.ToDrawFrame(Mathematics::WorldPosition::FromVector3(node.Position));
+            const GizmoPoint center = context.ToDrawFrame(node.Position);
             const Vector3 normal = SplineCirclePlaneNormal(context, center);
             const float32 radius =
                 MarkerRadius(ComputeSplineScreenScale(context, center, constantScreen, smartDistance));
@@ -330,7 +330,7 @@ uint32 SplineJunctionMarkers::Pick(const ECS::World& world, const GizmoRay& ray,
     for (const SplineNode& node : nodes)
     {
         // The hover ray is an offset from its anchor: the node narrows to the same frame.
-        const Vector3 position = Mathematics::WorldPosition::FromVector3(node.Position) - anchor;
+        const Vector3 position = node.Position - anchor;
         const float32 scale = PickScreenScale(ray, position, settings.GetConstantScreenSize(),
                                               settings.GetSmartDistanceScaling());
         m_PickSpheres.push_back({position, MarkerRadius(scale)});

@@ -296,10 +296,25 @@ struct WorldTransform
 
     Mathematics::WorldPosition GetPosition() const { return Position; }
 
+    /// A pose in the frame of an anchor: Matrix places the basis at the position relative to Anchor.
+    struct Frame
+    {
+        Mathematics::WorldPosition Anchor;
+        Mathematics::Matrix4x4 Matrix;
+    };
+
     /// The 4x4 matrix of the basis with `translation`; the caller chooses the 32-bit translation.
     Mathematics::Matrix4x4 ToMatrix4x4(const Vector3& translation) const
     {
         return Mathematics::Matrix4x4::FromBasis(Basis, translation);
+    }
+
+    /// The pose in the frame of WorldPosition::FrameAnchor of its position. Near the origin the anchor
+    /// is 0 and Matrix is the 32-bit world matrix; far out Matrix holds meters from the sector origin.
+    Frame ToFrame() const
+    {
+        const Mathematics::WorldPosition anchor = Position.FrameAnchor();
+        return Frame{anchor, ToMatrix4x4(Position - anchor)};
     }
 };
 static_assert(sizeof(WorldTransform) == 64);
