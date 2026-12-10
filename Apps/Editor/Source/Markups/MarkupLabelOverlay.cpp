@@ -61,33 +61,29 @@ struct PlacementSource
 };
 
 // Where a mark-up's pill stands: over `top`, its shape's bounding sphere at `center` with
-// `radius`, and whether the camera is inside the shape.
+// `radius`, both in meters from `Frame`, and whether the camera is inside the shape.
 struct LabelAnchor
 {
+    Mathematics::WorldPosition Frame;
     Vector3 Top;
     Vector3 Center;
     float Radius = 0.0f;
     bool CameraInside = false;
 };
 
-// The eye of `view` as a 32-bit world point, the frame of the mark-up shapes.
-Vector3 WorldOriginEye(const SceneTools::ScenePointerEvent& view)
-{
-    return (view.Anchor + view.CameraOffset) - Mathematics::WorldPosition{};
-}
-
 void AddPlacement(const PlacementSource& source, ECS::EntityHandle entity, const LabelAnchor& shape)
 {
     const SceneTools::ScenePointerEvent& view = source.View;
     const Vector3& top = shape.Top;
-    const float distance = (top - WorldOriginEye(view)).Length();
+    const Vector3 eye = (view.Anchor + view.CameraOffset) - shape.Frame;
+    const float distance = (top - eye).Length();
     // An orthographic view has no distance that sets the projected size: its height does.
     const float span = view.TanHalfFovY > 0.0f ? distance : view.OrthoHeight;
     if (shape.Radius < MarkupLabelOverlay::kMinAngularRadius * span)
         return;
 
     Mathematics::Vector2 anchor;
-    const bool topProjects = SceneTools::ProjectWorldToView(view, Mathematics::WorldPosition::FromVector3(top), anchor);
+    const bool topProjects = SceneTools::ProjectWorldToView(view, shape.Frame + top, anchor);
     const bool topInView = topProjects && InView(anchor, view);
     if (!topInView && shape.CameraInside)
     {
@@ -99,8 +95,7 @@ void AddPlacement(const PlacementSource& source, ECS::EntityHandle entity, const
         // A framed volume: its top is out of the view, its center in it. Hold the pill at
         // the view's edge above the center rather than drop it.
         Mathematics::Vector2 center;
-        if (!SceneTools::ProjectWorldToView(view, Mathematics::WorldPosition::FromVector3(shape.Center), center) ||
-            !InView(center, view))
+        if (!SceneTools::ProjectWorldToView(view, shape.Frame + shape.Center, center) || !InView(center, view))
             return;
         if (!topProjects)
             anchor = center;
@@ -116,13 +111,13 @@ void AddVolumePlacement(const PlacementSource& source, ECS::EntityHandle entity,
 {
     if (source.Bridge.IsHidden(source.World, entity))
         return;
-    const std::optional<MarkupWorldVolume> volume = MarkupWorldVolumeFromMatrix(
-        shape.Shape, transform.ToMatrix4x4(transform.GetPosition() - Mathematics::WorldPosition{}));
+    const std::optional<MarkupWorldVolume> volume = MarkupWorldVolumeOf(shape.Shape, transform);
     if (!volume)
         return;
     AddPlacement(source, entity,
-                 LabelAnchor{Vector3(volume->Center.x, volume->TopY, volume->Center.z), volume->Center,
-                             volume->BoundingRadius, MarkupVolumeContains(*volume, WorldOriginEye(source.View))});
+                 LabelAnchor{volume->Anchor, Vector3(volume->FrameCenter.x, volume->FrameTopY, volume->FrameCenter.z),
+                             volume->FrameCenter, volume->BoundingRadius,
+                             MarkupVolumeContains(*volume, source.View.Anchor + source.View.CameraOffset)});
 }
 
 // A region's pill stands over its label point (inside even a C-shaped outline) at the walls'
@@ -136,7 +131,8 @@ void AddRegionPlacement(const PlacementSource& source, ECS::EntityHandle entity)
     if (!display || display->Ground.Outline.empty())
         return;
     const Vector3 center = display->Ground.Center + Vector3(0.0f, display->ExtrudeHeight * 0.5f, 0.0f);
-    AddPlacement(source, entity, LabelAnchor{display->Mesh.Label, center, display->Ground.Radius, false});
+    AddPlacement(source, entity,
+                 LabelAnchor{display->GroundKey.Anchor, display->Mesh.Label, center, display->Ground.Radius, false});
 }
 
 bool Nearer(const MarkupLabelOverlay::Placement& a, const MarkupLabelOverlay::Placement& b)

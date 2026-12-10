@@ -6,6 +6,8 @@
 #include "MarkupECS/MarkupRegionDisplayCache.h"
 #include "Markups/MarkupHighlightState.h"
 #include "Markups/MarkupRegion/MarkupRegionDisplay.h"
+#include "Mathematics/Matrix3x3.h"
+#include "Mathematics/WorldPosition.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -206,7 +208,8 @@ private:
     // What the edit rule compares a change against.
     struct EditBaseline
     {
-        float32 Matrix[16]{};
+        Mathematics::WorldPosition Position{};
+        Mathematics::Matrix3x3 Basis{glm::mat3(0.0f)}; // the placement's rotation times scale
         std::string Name;
         uint8 Shape = 0;
         float32 Color[4]{};

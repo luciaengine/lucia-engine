@@ -4,6 +4,7 @@
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
+#include "MarkupECS/MarkupRegionArea.h"
 #include "MarkupECS/MarkupService.h"
 #include "Mathematics/Interpolation.h"
 #include "SceneView/SceneViewController.h"
@@ -269,14 +270,16 @@ const char* MarkupEntryKindClass(const MarkupECS::MarkupEntry& entry)
 }
 
 std::optional<MarkupWorldVolume> MarkupWorldVolumeFromMatrix(Components::MarkupVolumeShape shape,
-                                                             const Mathematics::Matrix4x4& matrix)
+                                                             const Mathematics::WorldPosition& anchor,
+                                                             const Mathematics::Matrix4x4& frameMatrix)
 {
     using Mathematics::Vector3;
-    const std::array<Vector3, 3> columns = {Vector3(glm::vec3(matrix[0])), Vector3(glm::vec3(matrix[1])),
-                                            Vector3(glm::vec3(matrix[2]))};
+    const std::array<Vector3, 3> columns = {Vector3(glm::vec3(frameMatrix[0])), Vector3(glm::vec3(frameMatrix[1])),
+                                            Vector3(glm::vec3(frameMatrix[2]))};
     MarkupWorldVolume volume;
     volume.Shape = shape;
-    volume.Center = Vector3(glm::vec3(matrix[3]));
+    volume.Anchor = anchor;
+    volume.FrameCenter = Vector3(glm::vec3(frameMatrix[3]));
     Vector3 scale;
     for (int axis = 0; axis < 3; ++axis)
     {
@@ -290,14 +293,22 @@ std::optional<MarkupWorldVolume> MarkupWorldVolumeFromMatrix(Components::MarkupV
         const float radius = scale[0] * 0.5f;
         volume.HalfExtents = Vector3(radius, radius, radius);
         volume.BoundingRadius = radius;
-        volume.TopY = volume.Center.y + radius;
+        volume.FrameTopY = volume.FrameCenter.y + radius;
         return volume;
     }
     volume.HalfExtents = scale * 0.5f;
     volume.BoundingRadius = volume.HalfExtents.Length();
-    volume.TopY = volume.Center.y + std::abs(volume.Axes[0].y) * volume.HalfExtents.x +
-                  std::abs(volume.Axes[1].y) * volume.HalfExtents.y + std::abs(volume.Axes[2].y) * volume.HalfExtents.z;
+    volume.FrameTopY = volume.FrameCenter.y + std::abs(volume.Axes[0].y) * volume.HalfExtents.x +
+                       std::abs(volume.Axes[1].y) * volume.HalfExtents.y +
+                       std::abs(volume.Axes[2].y) * volume.HalfExtents.z;
     return volume;
+}
+
+std::optional<MarkupWorldVolume> MarkupWorldVolumeOf(Components::MarkupVolumeShape shape,
+                                                     const Components::WorldTransform& transform)
+{
+    const Components::WorldTransform::Frame frame = transform.ToFrame();
+    return MarkupWorldVolumeFromMatrix(shape, frame.Anchor, frame.Matrix);
 }
 
 std::optional<MarkupWorldVolume> ReadMarkupWorldVolume(const ECS::World& world, ECS::EntityHandle entity)
@@ -306,14 +317,13 @@ std::optional<MarkupWorldVolume> ReadMarkupWorldVolume(const ECS::World& world, 
     const auto* transform = world.GetComponent<Components::WorldTransform>(entity);
     if (!volume || !transform)
         return std::nullopt;
-    return MarkupWorldVolumeFromMatrix(volume->Shape,
-                                       transform->ToMatrix4x4(transform->GetPosition() - Mathematics::WorldPosition{}));
+    return MarkupWorldVolumeOf(volume->Shape, *transform);
 }
 
-bool MarkupVolumeContains(const MarkupWorldVolume& volume, const Mathematics::Vector3& point)
+bool MarkupVolumeContains(const MarkupWorldVolume& volume, const Mathematics::WorldPosition& point)
 {
     using Mathematics::Vector3;
-    const Vector3 offset = point - volume.Center;
+    const Vector3 offset = (point - volume.Anchor) - volume.FrameCenter;
     if (volume.Shape == Components::MarkupVolumeShape::Sphere)
         return offset.LengthSquared() <= volume.BoundingRadius * volume.BoundingRadius;
     for (int axis = 0; axis < 3; ++axis)

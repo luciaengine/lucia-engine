@@ -967,6 +967,35 @@ TEST_F(MarkupEditorBridgeTest, ACommittedMoveRenameOrColorIsRecordedInTheThread)
     EXPECT_EQ(entries[2].Changes, MarkupEditChanges({MarkupEditChange::Recolored}));
 }
 
+// 300 km out a float steps by 31.25 mm: a committed 10 mm move there is recorded as a move, at
+// 32 m from its sector's origin (x = 300,000) and at 468 m from it (x = 300,500).
+TEST_F(MarkupEditorBridgeTest, A10MmMove300KmOutIsRecordedAsAMove)
+{
+    using MarkupECS::MarkupEditChange;
+    using MarkupECS::MarkupEditChanges;
+    for (const float64 x : {300000.0, 300500.0})
+    {
+        m_Now = 1000;
+        const ECS::EntityHandle docks = CreateMarkup();
+        Components::Transform far;
+        far.Position = Mathematics::WorldPosition{x, 2.0, 299999.987};
+        World.AddComponentImmediate(docks, far);
+        EditorChangeNotifications::WorldStructureChangedEvent loaded;
+        loaded.world = &World;
+        loaded.kind = EditorChangeNotifications::ChangeKind::Commit;
+        Notifications.NotifyWorldStructureChanged(loaded);
+        const auto& entries = MarkupService::Get().FindNotes(World, docks)->Entries;
+        ASSERT_EQ(entries.size(), 1u) << "x = " << x;
+
+        far.Position.X = x + 0.010;
+        World.AddComponentImmediate(docks, far);
+        m_Now = 1010;
+        Notify<Components::Transform>(docks, EditorChangeNotifications::ChangeKind::Commit);
+        ASSERT_EQ(entries.size(), 2u) << "x = " << x;
+        EXPECT_EQ(entries[1].Changes, MarkupEditChanges({MarkupEditChange::Moved})) << "x = " << x;
+    }
+}
+
 // The Activity tab and the inspector's Thread style an entry by its kind alike: an action as
 // one muted line, a comment as a message; Activity rows alternate their plate.
 TEST_F(MarkupEditorBridgeTest, ActionsAndCommentsReadApartInTheActivityTabAndTheThread)

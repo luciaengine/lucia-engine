@@ -7,7 +7,9 @@
 #include "Types/FlatMap.h"
 #include "Types/Types.h"
 
+#include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -23,14 +25,25 @@ struct MarkupRegionGroundKey
     uint32 SplineIndex = 0;
     uint32 SplineGeneration = 0;
     uint64 SplineVersion = 0;
-    float32 Matrix[16] = {};
+    // The display's frame: its ground, its mesh and its label are offsets from Anchor (the
+    // placement's WorldPosition::FrameAnchor), and FrameMatrix places the outline relative to it.
+    Mathematics::WorldPosition Anchor{};
+    Mathematics::Matrix4x4 FrameMatrix{};
     float32 SeaLevel = 0.0f;
     uint64 GroundRevision = 0;
     // The members as the region lists them (Components::MarkupRegion); none for a path.
     uint32 MemberCount = 0;
     Components::MarkupRegionMember Members[Components::kMaxRegionMembers] = {};
 
-    bool operator==(const MarkupRegionGroundKey&) const = default;
+    // Matrix4x4 has no operator==: the frame matrices compare element by element as floats.
+    bool operator==(const MarkupRegionGroundKey& other) const
+    {
+        return SplineIndex == other.SplineIndex && SplineGeneration == other.SplineGeneration &&
+               SplineVersion == other.SplineVersion && Anchor == other.Anchor &&
+               FrameMatrix.GetGLM() == other.FrameMatrix.GetGLM() && SeaLevel == other.SeaLevel &&
+               GroundRevision == other.GroundRevision && MemberCount == other.MemberCount &&
+               std::equal(std::begin(Members), std::end(Members), std::begin(other.Members));
+    }
 };
 
 // The displays of the regions and paths (a path is an open outline at no height), built only for

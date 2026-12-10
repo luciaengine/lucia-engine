@@ -58,19 +58,13 @@ Mathematics::Matrix4x4 BoxFrame(const MarkupWorldVolume& volume)
     Mathematics::Matrix4x4 frame;
     for (int axis = 0; axis < 3; ++axis)
         frame[axis] = {volume.Axes[axis].x, volume.Axes[axis].y, volume.Axes[axis].z, 0.0f};
-    frame[3] = {volume.Center.x, volume.Center.y, volume.Center.z, 1.0f};
+    frame[3] = {volume.FrameCenter.x, volume.FrameCenter.y, volume.FrameCenter.z, 1.0f};
     return frame;
-}
-
-// The mark-up shapes are 32-bit world values: they draw from the world origin.
-SceneTools::GizmoPoint WorldOrigin(const GizmoRenderContext& context)
-{
-    return context.ToDrawFrame(Mathematics::WorldPosition{});
 }
 
 void DrawFill(GizmoRenderContext& context, const MarkupWorldVolume& volume, const Color& color)
 {
-    const SceneTools::GizmoPoint center = WorldOrigin(context) + volume.Center;
+    const SceneTools::GizmoPoint center = context.ToDrawFrame(volume.Anchor) + volume.FrameCenter;
     if (volume.Shape == MarkupVolumeShape::Sphere)
         context.DrawSolidSphere(center, volume.BoundingRadius, color);
     else
@@ -78,40 +72,41 @@ void DrawFill(GizmoRenderContext& context, const MarkupWorldVolume& volume, cons
 }
 
 // The outline grown by `grow` meters; a sphere draws three rings when `rings`, else the one
-// circle facing the camera.
+// circle facing the world point `eye`.
 void DrawOutline(GizmoRenderContext& context, const MarkupWorldVolume& volume, const Color& color, float grow,
-                 bool rings, const Vector3& cameraPos)
+                 bool rings, const Mathematics::WorldPosition& eye)
 {
     if (volume.Shape == MarkupVolumeShape::Sphere)
     {
         const float radius = volume.BoundingRadius + grow;
-        const SceneTools::GizmoPoint center = WorldOrigin(context) + volume.Center;
+        const SceneTools::GizmoPoint center = context.ToDrawFrame(volume.Anchor) + volume.FrameCenter;
         if (rings)
         {
             SceneTools::DrawWireEllipsoid(context, center, volume.Axes[0], volume.Axes[1], volume.Axes[2],
                                           Vector3(radius, radius, radius), color, kLineThickness);
             return;
         }
-        const Vector3 toCamera = (cameraPos - volume.Center).NormalizeOrZero();
+        const Vector3 toCamera = ((eye - volume.Anchor) - volume.FrameCenter).NormalizeOrZero();
         context.DrawWireCircle(center, toCamera.LengthSquared() > 0.0f ? toCamera : Vector3(0.0f, 1.0f, 0.0f),
                                radius, color, kLineThickness);
         return;
     }
     const Vector3 half = volume.HalfExtents + Vector3(grow, grow, grow);
-    context.DrawTransformedWireBox(context.ToDrawFrame(Mathematics::WorldPosition{}, BoxFrame(volume)), half * -1.0f,
-                                   half, color, kLineThickness);
+    context.DrawTransformedWireBox(context.ToDrawFrame(volume.Anchor, BoxFrame(volume)), half * -1.0f, half, color,
+                                   kLineThickness);
 }
 
-// A region's walls and lid as one triangle list.
-void DrawRegionFill(GizmoRenderContext& context, const MarkupECS::MarkupRegionMesh& mesh, const Color& color,
-                    std::vector<Vector3>& scratch)
+// A region's walls and lid as one triangle list, in its display's frame.
+void DrawRegionFill(GizmoRenderContext& context, const MarkupECS::MarkupRegionDisplayCache::Entry& region,
+                    const Color& color, std::vector<Vector3>& scratch)
 {
+    const MarkupECS::MarkupRegionMesh& mesh = region.Mesh;
     scratch.clear();
     scratch.reserve(mesh.Vertices.size());
     for (const MarkupECS::MarkupRegionVertex& vertex : mesh.Vertices)
         scratch.push_back(vertex.Position);
     if (!scratch.empty())
-        context.DrawTriangles(WorldOrigin(context), scratch.data(), scratch.size(), color);
+        context.DrawTriangles(context.ToDrawFrame(region.GroundKey.Anchor), scratch.data(), scratch.size(), color);
 }
 
 // The outward normal on the ground plane at ring point `i` (the ring counter-clockwise from
@@ -124,11 +119,9 @@ Vector3 RingOutward(std::span<const Vector3> ring, std::size_t i)
     return Vector3(along.z, 0.0f, -along.x).NormalizeOrZero();
 }
 
-// One sample of a path's band as `cameraPos` sees it: the line's point and the band's left and
-// right edges on the ground beside it (MarkupRegionGround::EdgeGround), all lifted. The half width
-// and the lift follow the sample's own distance (kPathWidthPerMeter and kPathLiftPerMeter of it,
-// never under their minimums), so a long path keeps a few pixels of band from its near end to its
-// far one.
+// One sample of a path's band seen from `eye` (the display's frame): the line's point and the band's
+// edges, lifted. The half width and the lift grow with the sample's distance, so a long path keeps a
+// few pixels of band along its length.
 struct PathBandSample
 {
     Vector3 Left;
@@ -136,10 +129,10 @@ struct PathBandSample
     Vector3 Right;
 };
 
-PathBandSample PathBandAt(const MarkupECS::MarkupRegionGround& ground, std::size_t i, const Vector3& cameraPos)
+PathBandSample PathBandAt(const MarkupECS::MarkupRegionGround& ground, std::size_t i, const Vector3& eye)
 {
     const Vector3& point = ground.Outline[i];
-    const float distance = (point - cameraPos).Length();
+    const float distance = (point - eye).Length();
     const float halfWidth = std::max(kPathBandHalfWidth, distance * kPathWidthPerMeter);
     const float lift = std::max(kPathMinLift, distance * kPathLiftPerMeter);
     const Vector3 across = MarkupECS::PathAcross(ground.Outline, i) * halfWidth;
@@ -150,38 +143,42 @@ PathBandSample PathBandAt(const MarkupECS::MarkupRegionGround& ground, std::size
                           Vector3(right.x, MarkupECS::PathEdgeHeight(ground, i, 1.0f, halfWidth) + lift, right.z)};
 }
 
-// A path seen from `cameraPos`: its line along the draped samples and a translucent band either
-// side of it on the ground, all lifted off it, so the way reads as a glowing ribbon on the terrain;
-// a selected path's line is doubled at the band's edges.
-void DrawPath(GizmoRenderContext& context, const MarkupECS::MarkupRegionGround& ground, const Vector3& cameraPos,
-              const Color& lineColor, const Color& bandColor, bool selected, std::vector<Vector3>& scratch)
+// A path's display `region`, seen from the world point `eye`: its line along the draped samples and
+// a translucent band either side of it on the ground, all lifted off it, so the way reads as a
+// glowing ribbon on the terrain; a selected path's line is doubled at the band's edges.
+void DrawPath(GizmoRenderContext& context, const MarkupECS::MarkupRegionDisplayCache::Entry& region,
+              const Mathematics::WorldPosition& eye, const Color& lineColor, const Color& bandColor, bool selected,
+              std::vector<Vector3>& scratch)
 {
+    const MarkupECS::MarkupRegionGround& ground = region.Ground;
     const std::vector<Vector3>& line = ground.Outline;
     if (line.size() < 2)
         return;
+    const SceneTools::GizmoPoint base = context.ToDrawFrame(region.GroundKey.Anchor);
+    const Vector3 eyeInFrame = eye - region.GroundKey.Anchor;
     scratch.clear();
-    PathBandSample a = PathBandAt(ground, 0, cameraPos);
+    PathBandSample a = PathBandAt(ground, 0, eyeInFrame);
     for (std::size_t i = 0; i + 1 < line.size(); ++i)
     {
-        const PathBandSample b = PathBandAt(ground, i + 1, cameraPos);
+        const PathBandSample b = PathBandAt(ground, i + 1, eyeInFrame);
         scratch.insert(scratch.end(), {a.Left, b.Left, b.Center, a.Left, b.Center, a.Center, a.Center, b.Center,
                                        b.Right, a.Center, b.Right, a.Right});
         a = b;
     }
     context.SetTriangleLayer(kFillLayer);
-    context.DrawTriangles(WorldOrigin(context), scratch.data(), scratch.size(), bandColor);
+    context.DrawTriangles(base, scratch.data(), scratch.size(), bandColor);
     context.SetTriangleLayer(0);
     scratch.clear();
-    a = PathBandAt(ground, 0, cameraPos);
+    a = PathBandAt(ground, 0, eyeInFrame);
     for (std::size_t i = 0; i + 1 < line.size(); ++i)
     {
-        const PathBandSample b = PathBandAt(ground, i + 1, cameraPos);
+        const PathBandSample b = PathBandAt(ground, i + 1, eyeInFrame);
         scratch.insert(scratch.end(), {a.Center, b.Center});
         if (selected)
             scratch.insert(scratch.end(), {a.Left, b.Left, a.Right, b.Right});
         a = b;
     }
-    context.DrawColoredLines(WorldOrigin(context), scratch.data(), scratch.size() / 2, lineColor, kLineThickness);
+    context.DrawColoredLines(base, scratch.data(), scratch.size() / 2, lineColor, kLineThickness);
 }
 
 // The region's rings at their base and along their top edge, `grow` meters out of each ring on
@@ -213,16 +210,17 @@ void DrawRegionOutline(GizmoRenderContext& context, const MarkupECS::MarkupRegio
         }
     }
     if (!scratch.empty())
-        context.DrawColoredLines(WorldOrigin(context), scratch.data(), scratch.size() / 2, color, kLineThickness);
+        context.DrawColoredLines(context.ToDrawFrame(region.GroundKey.Anchor), scratch.data(), scratch.size() / 2,
+                                 color, kLineThickness);
 }
 
 } // namespace
 
-void MarkupGizmo::SetViewFrustum(const Mathematics::Vector4* planes)
+void MarkupGizmo::SetViewFrustum(const MarkupViewFrustum* frustum)
 {
-    m_HasFrustum = planes != nullptr;
-    if (planes)
-        std::copy(planes, planes + m_Frustum.size(), m_Frustum.begin());
+    m_Frustum.reset();
+    if (frustum)
+        m_Frustum = *frustum;
 }
 
 Color MarkupGizmo::OutlineColor(const MarkupDrawItem& item)
@@ -239,21 +237,19 @@ void MarkupGizmo::Render(GizmoRenderContext& context)
     ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
     if (!bridge || !world)
         return;
-    // The mark-up shapes are 32-bit world values, so the eye narrows to the world origin.
     const Mathematics::WorldPosition* eye = context.GetCameraWorldPosition();
     const Application* application = Application::Get();
-    Draw(context, *world, *bridge, bridge->GetHighlight(),
-         eye ? *eye - Mathematics::WorldPosition{} : Vector3(0.0f, 0.0f, 0.0f),
+    Draw(context, *world, *bridge, bridge->GetHighlight(), eye ? *eye : Mathematics::WorldPosition{},
          application ? application->GetFrameCount() : 0);
 }
 
 void MarkupGizmo::Draw(GizmoRenderContext& context, ECS::World& world, const MarkupEditorBridge& bridge,
-                       const MarkupHighlightState& highlight, const Vector3& cameraPos, uint64 frame)
+                       const MarkupHighlightState& highlight, const Mathematics::WorldPosition& eye, uint64 frame)
 {
     std::size_t filled = m_CollectedBodies;
     if (!m_Collected)
-        filled = CollectMarkupDrawItems(world, bridge, highlight, cameraPos, m_HasFrustum ? m_Frustum.data() : nullptr,
-                                        frame, m_Items, m_ExcludedScratch);
+        filled = CollectMarkupDrawItems(world, bridge, highlight, eye, m_Frustum ? &*m_Frustum : nullptr, frame,
+                                        m_Items, m_ExcludedScratch);
     const std::vector<MarkupDrawItem>& items = m_Collected ? *m_Collected : m_Items;
     if (items.empty())
         return;
@@ -267,7 +263,7 @@ void MarkupGizmo::Draw(GizmoRenderContext& context, ECS::World& world, const Mar
         const std::array<float32, 3> rgb = item.Hovered ? MarkupHoverRgb(item.Rgb) : item.Rgb;
         const Color color(rgb[0], rgb[1], rgb[2], item.Selected || item.Hovered ? kSelectedFillAlpha : kFillAlpha);
         if (item.Region)
-            DrawRegionFill(context, item.Region->Mesh, color, m_Scratch);
+            DrawRegionFill(context, *item.Region, color, m_Scratch);
         else
             DrawFill(context, item.Volume, color);
     }
@@ -280,7 +276,7 @@ void MarkupGizmo::Draw(GizmoRenderContext& context, ECS::World& world, const Mar
         {
             const std::array<float32, 3> rgb = item.Hovered ? MarkupHoverRgb(item.Rgb) : item.Rgb;
             const bool highlighted = item.Selected || item.Hovered;
-            DrawPath(context, item.Region->Ground, cameraPos, OutlineColor(item),
+            DrawPath(context, *item.Region, eye, OutlineColor(item),
                      Color(rgb[0], rgb[1], rgb[2], highlighted ? kHighlightPathBandAlpha : kPathBandAlpha), item.Selected,
                      m_Scratch);
             continue;
@@ -297,10 +293,10 @@ void MarkupGizmo::Draw(GizmoRenderContext& context, ECS::World& world, const Mar
         // the one circle facing the camera, as past the cap. From inside a sphere no circle faces
         // the camera: it draws its rings.
         const bool rings = (m_DrawsFills && index < filled) || item.CameraInside;
-        DrawOutline(context, item.Volume, OutlineColor(item), 0.0f, rings, cameraPos);
+        DrawOutline(context, item.Volume, OutlineColor(item), 0.0f, rings, eye);
         if (item.Selected)
             DrawOutline(context, item.Volume, OutlineColor(item), item.Volume.BoundingRadius * kSelectedOutlineGrow,
-                        rings, cameraPos);
+                        rings, eye);
     }
 }
 

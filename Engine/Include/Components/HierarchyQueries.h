@@ -167,17 +167,28 @@ inline void DestroySubtreeImmediate(ECS::World& world, ECS::EntityHandle root) {
     world.DestroyEntitiesImmediate(tree);
 }
 
+/// The local Transform that places the world pose `placed` under a parent at the world pose `parentWorld` (`placed`
+/// itself for a null parent). The offset subtracts in double, then rounds to float: the float precision of the offset.
+/// A caller that needs only the position in double takes LocalPositionUnder (Components/Transform.h).
+inline Transform LocalTransformUnder(const WorldTransform& placed, const WorldTransform* parentWorld) {
+    if (!parentWorld) {
+        Transform local{};
+        local.Position = placed.Position;
+        local.Basis = placed.Basis;
+        return local;
+    }
+    const Vector3 offset = placed.GetPosition() - parentWorld->GetPosition();
+    return Transform::FromMatrix4x4(Mathematics::Inverse(parentWorld->ToMatrix4x4(Vector3{})) *
+                                    placed.ToMatrix4x4(offset));
+}
+
 // Moves `entity` under `newParent` ({} = the scene root) and keeps its world pose: the local Transform
-// becomes the inverse of the new parent's WorldTransform times the entity's WorldTransform. When either
+// becomes LocalTransformUnder of the entity's WorldTransform and the new parent's. When either
 // WorldTransform is missing, the local Transform stays as it was. The caller rules out cycles.
 inline void ReparentKeepingWorldPose(ECS::World& world, ECS::EntityHandle entity, ECS::EntityHandle newParent) {
     if (!newParent.IsValid()) {
-        if (const auto* entityWorld = world.GetComponent<WorldTransform>(entity)) {
-            Transform local{};
-            local.Position = entityWorld->Position;
-            local.Basis = entityWorld->Basis;
-            world.AddComponentImmediate(entity, local);
-        }
+        if (const auto* entityWorld = world.GetComponent<WorldTransform>(entity))
+            world.AddComponentImmediate(entity, LocalTransformUnder(*entityWorld, nullptr));
         world.RemoveComponentImmediate<Parent>(entity);
         return;
     }
@@ -186,12 +197,7 @@ inline void ReparentKeepingWorldPose(ECS::World& world, ECS::EntityHandle entity
     const auto* parentWorld = world.GetComponent<WorldTransform>(newParent);
     const auto* entityWorld = world.GetComponent<WorldTransform>(entity);
     if (!parentWorld || !entityWorld) return;
-    // The offset from the parent subtracts in double and then rounds to float, so a far parent
-    // gives the local the float precision of the offset, not of the world position.
-    const Vector3 offset = entityWorld->GetPosition() - parentWorld->GetPosition();
-    const Mathematics::Matrix4x4 local = Mathematics::Inverse(parentWorld->ToMatrix4x4(Vector3{})) *
-                                         entityWorld->ToMatrix4x4(offset);
-    world.AddComponentImmediate(entity, Transform::FromMatrix4x4(local));
+    world.AddComponentImmediate(entity, LocalTransformUnder(*entityWorld, parentWorld));
 }
 
 // Practical cap on hierarchy depth. Any real scene deeper than this is a

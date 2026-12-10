@@ -134,7 +134,7 @@ class MarkupSceneViewTest : public ::testing::Test
         Editor::SceneTools::ResetGizmoTriangleGroups(kViewId);
         const Mathematics::WorldPosition eye = Mathematics::WorldPosition::FromVector3(camera);
         GizmoRenderContext context(kViewId, kViewId, Editor::TestStubs::MakeGizmoTestCamera(eye), &eye);
-        m_Gizmo.Draw(context, m_World, *m_Bridge, highlight, camera, ++m_Frame);
+        m_Gizmo.Draw(context, m_World, *m_Bridge, highlight, eye, ++m_Frame);
     }
 
     static std::vector<GizmoTriangleGroup> TriangleGroups()
@@ -179,7 +179,8 @@ class MarkupSceneViewTest : public ::testing::Test
         return view;
     }
 
-    bool RenderGlow(Rendering::IDevice& device, float sceneDepth, std::vector<std::uint16_t>& texels);
+    bool RenderGlow(Rendering::IDevice& device, const Rendering::CameraData& camera, float sceneDepth,
+                    std::vector<std::uint16_t>& texels);
 
     GameEngine::TestUtils::ScopedTempDir m_Root{GameEngine::TestUtils::MakeUniqueTempDirectory("MarkupSceneView")};
     Editor::EditorChangeNotifications m_Notifications;
@@ -190,10 +191,12 @@ class MarkupSceneViewTest : public ::testing::Test
     MarkupGizmo m_Gizmo;
 };
 
-// A reverse-Z perspective camera at `position` looking along +Z (`forwardZ` 1) or -Z (-1), as
-// the Scene View fills it, for a `width` x `height` target.
-Rendering::CameraData CameraLookingAlongZ(const Vector3& position, float forwardZ, float width, float height)
+// A reverse-Z perspective camera at `eye` looking along +Z (`forwardZ` 1) or -Z (-1), as the
+// Scene View fills it, for a `width` x `height` target.
+Rendering::CameraData CameraLookingAlongZ(const Mathematics::WorldPosition& eye, float forwardZ, float width,
+                                          float height)
 {
+    const Vector3 position = eye - Mathematics::WorldPosition{};
     const Mathematics::Matrix4x4 view =
         Mathematics::Matrix4x4::LookAt(position, position + Vector3(0.0f, 0.0f, forwardZ), Vector3(0.0f, 1.0f, 0.0f));
     const Mathematics::Matrix4x4 projection =
@@ -202,11 +205,7 @@ Rendering::CameraData CameraLookingAlongZ(const Vector3& position, float forward
     camera.view = view;
     camera.proj = projection;
     camera.viewProj = projection * view;
-    camera.viewRel = camera.view;
-    camera.viewProjRel = camera.viewProj;
-    camera.cameraPos.x = position.x;
-    camera.cameraPos.y = position.y;
-    camera.cameraPos.z = position.z;
+    Engine::Renderer::SetCameraEye(camera, eye);
     return camera;
 }
 
@@ -591,7 +590,7 @@ TEST_F(MarkupSceneViewTest, FrameTargetsTheVolumeBounds)
 
     // Looking down +Z, as a Scene View yaw of 90 degrees does.
     SceneViewCameraPose framed{};
-    ASSERT_TRUE(Editor::ComputeLookAtPose(Mathematics::WorldPosition::FromVector3(volume->Center), Vector3(0.0f, 0.0f, 1.0f),
+    ASSERT_TRUE(Editor::ComputeLookAtPose(volume->Anchor + volume->FrameCenter, Vector3(0.0f, 0.0f, 1.0f),
                                           Editor::MarkupFrameDistance(*volume, Editor::kMarkupDefaultTanHalfFov), framed));
     // sin 30 degrees = 0.5: two bounding radii, with the 15 % margin.
     const float distance = std::sqrt(10.0f * 10.0f + 4.0f * 4.0f + 10.0f * 10.0f) * 2.0f * 1.15f;
@@ -706,7 +705,7 @@ TEST_F(MarkupSceneViewTest, TheGlowDeclaresNothingWithoutAVisibleMarkup)
             static_cast<uint32_t>(Rendering::TextureUsage::DepthStencil | Rendering::TextureUsage::ShaderResource);
         const auto output = frame.CreateTexture("Test.MarkupGlow.Output", color);
         const auto depth = frame.CreateTexture("Test.MarkupGlow.Depth", depthDesc);
-        const Vector3 cameraPos(0.0f, 50.0f, -200.0f);
+        const Mathematics::WorldPosition cameraPos{0.0, 50.0, -200.0};
         const Rendering::CameraData facing = CameraLookingAlongZ(cameraPos, 1.0f, 64.0f, 64.0f);
         const Rendering::CameraData away = CameraLookingAlongZ(cameraPos, -1.0f, 64.0f, 64.0f);
 
@@ -748,37 +747,36 @@ TEST_F(MarkupSceneViewTest, TheHighlightFollowsTheHighlightStateAlikeForBoxAndSp
     std::vector<Editor::MarkupDrawItem> items;
     std::vector<uint32> excludedScratch;
     const std::size_t bodies =
-        Editor::CollectMarkupDrawItems(m_World, *m_Bridge, highlight, Vector3(0.0f, 50.0f, -200.0f), nullptr, 0, items,
+        Editor::CollectMarkupDrawItems(m_World, *m_Bridge, highlight, Mathematics::WorldPosition{0.0, 50.0, -200.0}, nullptr, 0, items,
                                        excludedScratch);
     std::vector<MarkupRenderFeature::Draw> draws;
     MarkupRenderFeature glow;
-    glow.BuildDraws(items, bodies, draws);
+    glow.BuildDraws(items, bodies, Editor::TestStubs::MakeGizmoTestCamera(), draws);
     ASSERT_EQ(draws.size(), 3u);
     static_assert(MarkupRenderFeature::kHoveredBodyAlpha > MarkupRenderFeature::kBodyAlpha);
     // Farthest first: the hovered, the selected, then the plain one.
-    EXPECT_NEAR(draws[0].Model[14], 300.0f, 1e-3f);
-    EXPECT_EQ(draws[0].Rim[1], 1.0f);
-    EXPECT_EQ(draws[0].Color[3], MarkupRenderFeature::kHoveredBodyAlpha);
-    EXPECT_GT(draws[0].Color[0] + draws[0].Color[1] + draws[0].Color[2],
-              draws[2].Color[0] + draws[2].Color[1] + draws[2].Color[2]);
-    EXPECT_NEAR(draws[1].Model[14], 200.0f, 1e-3f);
-    EXPECT_EQ(draws[1].Rim[1], MarkupRenderFeature::kSelectedRimGain);
-    EXPECT_EQ(draws[1].Color[3], MarkupRenderFeature::kBodyAlpha);
-    EXPECT_NEAR(draws[2].Model[14], 100.0f, 1e-3f);
-    EXPECT_EQ(draws[2].Rim[1], 1.0f);
-    EXPECT_EQ(draws[2].Color[3], MarkupRenderFeature::kBodyAlpha);
+    EXPECT_NEAR(draws[0].Model[3].z, 300.0f, 1e-3f);
+    EXPECT_EQ(draws[0].Rim.y, 1.0f);
+    EXPECT_EQ(draws[0].Color.a, MarkupRenderFeature::kHoveredBodyAlpha);
+    EXPECT_GT(draws[0].Color.r + draws[0].Color.g + draws[0].Color.b,
+              draws[2].Color.r + draws[2].Color.g + draws[2].Color.b);
+    EXPECT_NEAR(draws[1].Model[3].z, 200.0f, 1e-3f);
+    EXPECT_EQ(draws[1].Rim.y, MarkupRenderFeature::kSelectedRimGain);
+    EXPECT_EQ(draws[1].Color.a, MarkupRenderFeature::kBodyAlpha);
+    EXPECT_NEAR(draws[2].Model[3].z, 100.0f, 1e-3f);
+    EXPECT_EQ(draws[2].Rim.y, 1.0f);
+    EXPECT_EQ(draws[2].Color.a, MarkupRenderFeature::kBodyAlpha);
 
     // A hovered sphere takes the same body as a hovered box.
     m_World.AddComponentImmediate(hovered, Components::MarkupVolume{Components::MarkupVolumeShape::Sphere, {}});
     const std::size_t sphereBodies =
-        Editor::CollectMarkupDrawItems(m_World, *m_Bridge, highlight, Vector3(0.0f, 50.0f, -200.0f), nullptr, 0, items,
+        Editor::CollectMarkupDrawItems(m_World, *m_Bridge, highlight, Mathematics::WorldPosition{0.0, 50.0, -200.0}, nullptr, 0, items,
                                        excludedScratch);
     std::vector<MarkupRenderFeature::Draw> sphereDraws;
-    glow.BuildDraws(items, sphereBodies, sphereDraws);
+    glow.BuildDraws(items, sphereBodies, Editor::TestStubs::MakeGizmoTestCamera(), sphereDraws);
     ASSERT_EQ(sphereDraws.size(), 3u);
-    for (int channel = 0; channel < 4; ++channel)
-        EXPECT_EQ(sphereDraws[0].Color[channel], draws[0].Color[channel]);
-    EXPECT_EQ(sphereDraws[0].Rim[1], draws[0].Rim[1]);
+    EXPECT_EQ(sphereDraws[0].Color, draws[0].Color);
+    EXPECT_EQ(sphereDraws[0].Rim.y, draws[0].Rim.y);
 }
 
 // Each shape draws as itself: a sphere with the sphere's tessellation and its fresnel rim, a box
@@ -792,28 +790,74 @@ TEST_F(MarkupSceneViewTest, EachShapeDrawsAsItself)
     std::vector<Editor::MarkupDrawItem> items;
     std::vector<uint32> excludedScratch;
     const std::size_t bodies =
-        Editor::CollectMarkupDrawItems(m_World, *m_Bridge, {}, Vector3(0.0f, 50.0f, -200.0f), nullptr, 0, items,
+        Editor::CollectMarkupDrawItems(m_World, *m_Bridge, {}, Mathematics::WorldPosition{0.0, 50.0, -200.0}, nullptr, 0, items,
                                        excludedScratch);
     std::vector<MarkupRenderFeature::Draw> draws;
     MarkupRenderFeature glow;
-    glow.BuildDraws(items, bodies, draws);
+    glow.BuildDraws(items, bodies, Editor::TestStubs::MakeGizmoTestCamera(), draws);
     ASSERT_EQ(draws.size(), 3u);
     // Farthest first: the mirrored box, the sphere, the box.
-    const auto determinant = [](const float (&m)[16])
+    const auto determinant = [](const Mathematics::Matrix4x4& m)
     {
-        const Vector3 x(m[0], m[1], m[2]);
-        const Vector3 y(m[4], m[5], m[6]);
-        const Vector3 z(m[8], m[9], m[10]);
-        return Vector3::Dot(Vector3::Cross(x, y), z);
+        return Vector3::Dot(Vector3::Cross(Vector3(glm::vec3(m[0])), Vector3(glm::vec3(m[1]))), Vector3(glm::vec3(m[2])));
     };
-    EXPECT_EQ(draws[0].Rim[3], 0.0f);
+    EXPECT_EQ(draws[0].Rim.w, 0.0f);
     EXPECT_EQ(draws[0].VertexCount, MarkupRenderFeature::kBoxVertexCount);
     EXPECT_GT(determinant(draws[0].Model), 0.0f) << "a mirrored box would draw its far side";
-    EXPECT_EQ(draws[1].Rim[3], 1.0f);
+    EXPECT_EQ(draws[1].Rim.w, 1.0f);
     EXPECT_EQ(draws[1].VertexCount, MarkupRenderFeature::kSphereVertexCount);
-    EXPECT_EQ(draws[2].Rim[3], 0.0f);
+    EXPECT_EQ(draws[2].Rim.w, 0.0f);
     EXPECT_EQ(draws[2].VertexCount, MarkupRenderFeature::kBoxVertexCount);
     EXPECT_GT(determinant(draws[2].Model), 0.0f);
+}
+
+// 300 km out a float steps by 31.25 mm. The glow draws a box there at its exact offset from the
+// view's render origin: with the eye 3 m away, the draw's model translation is that offset within
+// 0.1 mm.
+TEST_F(MarkupSceneViewTest, ABox300KmOutDrawsAtItsExactOffsetFromTheRenderOrigin)
+{
+    const Mathematics::WorldPosition center{300000.012, 2.0, 299999.987};
+    const ECS::EntityHandle gate = CreateMarkup(Vector3(0.0f, 0.0f, 0.0f), Vector3(4.0f, 4.0f, 4.0f));
+    m_World.GetComponentForWrite<Components::WorldTransform>(gate)->Position = center;
+    const Mathematics::WorldPosition eye = center + Vector3(0.0f, 0.0f, -3.0f);
+    const Rendering::CameraData camera = Editor::TestStubs::MakeGizmoTestCamera(eye);
+    std::vector<Editor::MarkupDrawItem> items;
+    std::vector<uint32> excludedScratch;
+    const std::size_t bodies =
+        Editor::CollectMarkupDrawItems(m_World, *m_Bridge, {}, eye, nullptr, 0, items, excludedScratch);
+    std::vector<MarkupRenderFeature::Draw> draws;
+    MarkupRenderFeature glow;
+    glow.BuildDraws(items, bodies, camera, draws);
+    ASSERT_EQ(draws.size(), 1u);
+    const Mathematics::Vector3F64 expected = center.ExactOffsetFrom(
+        Mathematics::WorldPosition::FromSector(Engine::Renderer::CameraRenderOriginSector(camera), Vector3()));
+    EXPECT_NEAR(draws[0].Model[3].x, expected.X, 1.0e-4);
+    EXPECT_NEAR(draws[0].Model[3].y, expected.Y, 1.0e-4);
+    EXPECT_NEAR(draws[0].Model[3].z, expected.Z, 1.0e-4);
+}
+
+// With the eye in sector (0,0,0) a box within 16,384 m of the origin, also outside sector 0, has
+// anchor 0 and draws at its 32-bit world center, bit for bit.
+TEST_F(MarkupSceneViewTest, ABoxNearTheOriginDrawsAtIts32BitWorldCenter)
+{
+    const ECS::EntityHandle gate = CreateMarkup(Vector3(0.0f, 0.0f, 0.0f), Vector3(4.0f, 4.0f, 4.0f));
+    m_World.GetComponentForWrite<Components::WorldTransform>(gate)->Position =
+        Mathematics::WorldPosition{10000.3, 2.0, -9000.7};
+    const Mathematics::WorldPosition eye{0.0, 2.0, 0.0};
+    const Rendering::CameraData camera = Editor::TestStubs::MakeGizmoTestCamera(eye);
+    std::vector<Editor::MarkupDrawItem> items;
+    std::vector<uint32> excludedScratch;
+    const std::size_t bodies =
+        Editor::CollectMarkupDrawItems(m_World, *m_Bridge, {}, eye, nullptr, 0, items, excludedScratch);
+    ASSERT_EQ(items.size(), 1u);
+    EXPECT_EQ(items[0].Volume.Anchor, Mathematics::WorldPosition{});
+    std::vector<MarkupRenderFeature::Draw> draws;
+    MarkupRenderFeature glow;
+    glow.BuildDraws(items, bodies, camera, draws);
+    ASSERT_EQ(draws.size(), 1u);
+    EXPECT_EQ(draws[0].Model[3].x, static_cast<float>(10000.3));
+    EXPECT_EQ(draws[0].Model[3].y, 2.0f);
+    EXPECT_EQ(draws[0].Model[3].z, static_cast<float>(-9000.7));
 }
 
 // The readback scene: from the origin looking down +Z at a 64 x 64 pane, a box whose near face
@@ -825,7 +869,8 @@ constexpr std::array<float, 4> kReadbackScene = {0.2f, 0.4f, 0.6f, 1.0f};
 
 Rendering::CameraData ReadbackCamera()
 {
-    return CameraLookingAlongZ(Vector3(), 1.0f, static_cast<float>(kReadbackSize), static_cast<float>(kReadbackSize));
+    return CameraLookingAlongZ(Mathematics::WorldPosition{}, 1.0f, static_cast<float>(kReadbackSize),
+                               static_cast<float>(kReadbackSize));
 }
 
 // The device depth the readback camera writes for a surface at view depth `z`.
@@ -844,7 +889,8 @@ float CenterRowTexel(const std::vector<std::uint16_t>& texels, uint32_t x, std::
 
 // One executed frame of the glow over a pane cleared to kReadbackScene and to `sceneDepth`, read
 // back into `texels`; false (with `texels` empty) when the glow declared nothing.
-bool MarkupSceneViewTest::RenderGlow(Rendering::IDevice& device, float sceneDepth, std::vector<std::uint16_t>& texels)
+bool MarkupSceneViewTest::RenderGlow(Rendering::IDevice& device, const Rendering::CameraData& camera, float sceneDepth,
+                                     std::vector<std::uint16_t>& texels)
 {
     texels.clear();
     const Rendering::SamplerHandle sampler =
@@ -891,7 +937,7 @@ bool MarkupSceneViewTest::RenderGlow(Rendering::IDevice& device, float sceneDept
             },
             [](Rendering::RenderGraph::RGContext&) {});
         MarkupRenderFeature glow;
-        drawn = glow.DeclareView(frame, output, depth, sampler, ReadbackCamera(), m_World, *m_Bridge, 0);
+        drawn = glow.DeclareView(frame, output, depth, sampler, camera, m_World, *m_Bridge, 0);
         frame.AddPass(
             "Test.MarkupGlow.Readback", static_cast<int32_t>(Rendering::PassPhase::kFinalize),
             [&](Rendering::RenderGraph::RGPassBuilder& pass)
@@ -932,7 +978,7 @@ TEST_F(MarkupSceneViewTest, TheGlowCompositesPremultipliedOverTheScene)
         CreateMarkup(Vector3(6.0f, 0.0f, 20.0f), Vector3(6.0f, 6.0f, 6.0f), MarkupVolumeShape::Sphere);
     std::vector<std::uint16_t> texels;
     // Depth cleared to reverse-Z far: nothing occludes and no contact line.
-    const bool drawn = RenderGlow(*device, 0.0f, texels);
+    const bool drawn = RenderGlow(*device, ReadbackCamera(), 0.0f, texels);
     device->Shutdown();
     ASSERT_TRUE(drawn) << "the instrument: two mark-ups in view must declare the glow";
     for (const auto& [entity, x, shape] : {std::tuple(box, kReadbackBoxTexel, "box"),
@@ -960,7 +1006,7 @@ TEST_F(MarkupSceneViewTest, TheGlowDrawsAContactLineWhereABodyMeetsTheScene)
     const ECS::EntityHandle box = CreateMarkup(Vector3(-6.0f, 0.0f, 20.0f), Vector3(6.0f, 6.0f, 2.0f));
     constexpr float kGap = 0.01f;
     std::vector<std::uint16_t> texels;
-    const bool drawn = RenderGlow(*device, ReadbackDeviceDepth(19.0f + kGap), texels);
+    const bool drawn = RenderGlow(*device, ReadbackCamera(), ReadbackDeviceDepth(19.0f + kGap), texels);
     device->Shutdown();
     ASSERT_TRUE(drawn) << "the instrument: a mark-up in view must declare the glow";
     const float alpha = MarkupRenderFeature::kBodyAlpha;
@@ -979,6 +1025,38 @@ TEST_F(MarkupSceneViewTest, TheGlowDrawsAContactLineWhereABodyMeetsTheScene)
         // The interpolated face depth sits a few millimeters off the analytic 19 m: the band's
         // slope there moves the result by under 1e-2.
         EXPECT_NEAR(CenterRowTexel(texels, kReadbackBoxTexel, channel), expected, 1e-2f) << "channel " << channel;
+    }
+}
+
+// 300 km out the glow draws on its entity: the readback scene moved by (300000.012, 2, 299999.987),
+// camera and mark-ups alike, reads the same box and sphere texels as at the origin.
+TEST_F(MarkupSceneViewTest, TheGlow300KmOutReadsAsAtTheOrigin)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    const Mathematics::WorldPosition shift{300000.012, 2.0, 299999.987};
+    const ECS::EntityHandle box = CreateMarkup(Vector3(0.0f, 0.0f, 0.0f), Vector3(6.0f, 6.0f, 2.0f));
+    const ECS::EntityHandle sphere =
+        CreateMarkup(Vector3(0.0f, 0.0f, 0.0f), Vector3(6.0f, 6.0f, 6.0f), MarkupVolumeShape::Sphere);
+    m_World.GetComponentForWrite<Components::WorldTransform>(box)->Position = shift + Vector3(-6.0f, 0.0f, 20.0f);
+    m_World.GetComponentForWrite<Components::WorldTransform>(sphere)->Position = shift + Vector3(6.0f, 0.0f, 20.0f);
+    std::vector<std::uint16_t> texels;
+    const bool drawn = RenderGlow(*device,
+                                  CameraLookingAlongZ(shift, 1.0f, static_cast<float>(kReadbackSize),
+                                                      static_cast<float>(kReadbackSize)),
+                                  0.0f, texels);
+    device->Shutdown();
+    ASSERT_TRUE(drawn) << "the instrument: two mark-ups in view must declare the glow";
+    for (const auto& [entity, x, shape] : {std::tuple(box, kReadbackBoxTexel, "box"),
+                                           std::tuple(sphere, kReadbackSphereTexel, "sphere")})
+    {
+        const ColorSRGB color = Editor::MarkupDisplayRgb(*m_World.GetComponent<Markup>(entity));
+        const float32 body = MarkupRenderFeature::kBodyAlpha;
+        const float32 scene = 1.0f - body;
+        EXPECT_NEAR(CenterRowTexel(texels, x, 0), color.r * body + kReadbackScene[0] * scene, 4e-3f) << shape << ", red";
+        EXPECT_NEAR(CenterRowTexel(texels, x, 1), color.g * body + kReadbackScene[1] * scene, 4e-3f) << shape << ", green";
+        EXPECT_NEAR(CenterRowTexel(texels, x, 2), color.b * body + kReadbackScene[2] * scene, 4e-3f) << shape << ", blue";
     }
 }
 

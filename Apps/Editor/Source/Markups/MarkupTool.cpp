@@ -11,6 +11,8 @@
 #include "Markups/MarkupEditorBridge.h"
 #include "Markups/MarkupRequests.h"
 #include "Mathematics/Ray.h"
+#include "Mathematics/WorldPosition.h"
+#include "Mathematics/WorldRay.h"
 #include "Picking/ScenePick.h"
 #include "SceneView/SceneViewDropPlacement.h"
 #include "SceneView/SceneViewEvents.h"
@@ -79,17 +81,18 @@ MarkupRequestContext UserContext(MarkupEditorBridge& bridge, ECS::World& world, 
 
 Vector2 GroundOf(const Vector3& point) { return Vector2(point.x, point.z); }
 
-// The box or sphere a click on `ground` places, standing on the ground.
+// The box or sphere a click places, standing on the ground: its center as an offset from the
+// ground point, and its half extents.
 struct MarkupPlacement
 {
     Vector3 Center;
     Vector3 HalfExtents;
 };
 
-MarkupPlacement PlacementOn(const Vector3& ground, MarkupToolShape shape)
+MarkupPlacement PlacementOf(MarkupToolShape shape)
 {
     const float halfHeight = shape == MarkupToolShape::Sphere ? kNewHalfWidth : kNewHalfHeight;
-    return {Vector3(ground.x, ground.y + halfHeight, ground.z), Vector3(kNewHalfWidth, halfHeight, kNewHalfWidth)};
+    return {Vector3(0.0f, halfHeight, 0.0f), Vector3(kNewHalfWidth, halfHeight, kNewHalfWidth)};
 }
 
 } // namespace
@@ -126,12 +129,14 @@ void SetMarkupToolShape(MarkupToolShape shape)
 }
 
 nlohmann::json PlaceMarkup(MarkupEditorBridge& bridge, ECS::World& world, UndoRedoService* undo,
-                           EditorChangeNotifications* notifications, const Vector3& ground, MarkupToolShape shape)
+                           EditorChangeNotifications* notifications, const Mathematics::WorldPosition& ground,
+                           MarkupToolShape shape)
 {
-    const MarkupPlacement placement = PlacementOn(ground, shape);
+    const MarkupPlacement placement = PlacementOf(shape);
+    const Mathematics::WorldPosition center = ground + placement.Center;
     const nlohmann::json params{{"title", "Mark-up"},
                                 {"shape", shape == MarkupToolShape::Sphere ? "sphere" : "box"},
-                                {"center", {placement.Center.x, placement.Center.y, placement.Center.z}},
+                                {"center", {center.X, center.Y, center.Z}},
                                 {"halfExtents", {placement.HalfExtents.x, placement.HalfExtents.y, placement.HalfExtents.z}},
                                 {"status", "Requested"},
                                 {"author", "User"}};
@@ -139,11 +144,15 @@ nlohmann::json PlaceMarkup(MarkupEditorBridge& bridge, ECS::World& world, UndoRe
 }
 
 nlohmann::json PlaceRegion(MarkupEditorBridge& bridge, ECS::World& world, UndoRedoService* undo,
-                           EditorChangeNotifications* notifications, std::span<const Vector2> knots)
+                           EditorChangeNotifications* notifications, const RegionOutline& region)
 {
+    // Each knot goes out as its exact world x and z, the frame added in double.
     nlohmann::json outline = nlohmann::json::array();
-    for (const Vector2& knot : knots)
-        outline.push_back({knot.x, knot.y});
+    for (const Vector2& knot : region.Knots)
+    {
+        const Mathematics::WorldPosition point = region.Frame + Vector3(knot.x, 0.0f, knot.y);
+        outline.push_back({point.X, point.Z});
+    }
     const nlohmann::json params{{"title", FreeMarkupTitle(world, kNewRegionName)},
                                 {"kind", "region"},
                                 {"outline", std::move(outline)},
@@ -187,17 +196,24 @@ std::vector<Vector2> SimplifyLassoStroke(std::span<const Vector3> stroke)
     return knots;
 }
 
-std::optional<Vector3> ResolveMarkupRegionGround(const Mathematics::Ray3D& ray, ECS::World& world)
+std::optional<Vector3> ResolveMarkupRegionGround(const Mathematics::WorldRay& ray, const Mathematics::WorldPosition& frame,
+                                                 ECS::World& world)
 {
     Scene::PickOptions options;
     options.IncludeMeshes = false;
     options.IncludePrimitives = false;
-    const Scene::PickResult terrain = Picking::PickScene(ray, world, options);
+    // The scene pick takes a 32-bit world ray, so its hit is a 32-bit world point.
+    const Mathematics::Ray3D worldRay{ray.Origin - Mathematics::WorldPosition{}, ray.Direction};
+    const Scene::PickResult terrain = Picking::PickScene(worldRay, world, options);
     if (terrain.Hit)
-        return terrain.Best.Point;
+        return Mathematics::WorldPosition::FromVector3(terrain.Best.Point) - frame;
+    // The world's y = 0 plane, solved in the frame.
+    const Mathematics::Ray3D frameRay{ray.Origin - frame, ray.Direction};
     float t = 0.0f;
     Vector3 onPlane;
-    if (Mathematics::IntersectRayPlane(ray, Vector3(0.0f, 0.0f, 0.0f), Vector3(0.0f, 1.0f, 0.0f), t, onPlane) && t >= 0.0f)
+    if (Mathematics::IntersectRayPlane(frameRay, Mathematics::WorldPosition{} - frame, Vector3(0.0f, 1.0f, 0.0f), t,
+                                       onPlane) &&
+        t >= 0.0f)
         return onPlane;
     return std::nullopt;
 }
@@ -207,6 +223,22 @@ MarkupTool::MarkupTool(SceneViewController& owner, MarkupEditorBridge& bridge)
 {
 }
 
+void MarkupTool::AdoptFrame(const Mathematics::WorldPosition& anchor)
+{
+    if (anchor == m_Frame)
+        return;
+    const Vector3 shift = m_Frame - anchor;
+    for (std::vector<Vector3>* points : {&m_Stroke, &m_Knots})
+    {
+        for (Vector3& point : *points)
+            point = point + shift;
+    }
+    m_Pointer = m_Pointer + shift;
+    if (m_Ghost)
+        m_Ghost = *m_Ghost + shift;
+    m_Frame = anchor;
+}
+
 void MarkupTool::OnPointerEvent(const SceneTools::ScenePointerEvent& event)
 {
     if (event.alt)
@@ -214,26 +246,27 @@ void MarkupTool::OnPointerEvent(const SceneTools::ScenePointerEvent& event)
     ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
     if (!world)
         return;
-    // The ground and the drop points are 32-bit world values.
-    const Mathematics::Ray3D ray = SceneTools::WorldOriginRay(event);
+    AdoptFrame(event.Anchor);
     if (GetMarkupToolShape() == MarkupToolShape::Region)
     {
-        m_Ghost = ResolveMarkupRegionGround(ray, *world);
+        m_Ghost = ResolveMarkupRegionGround(event.Ray, m_Frame, *world);
         if (m_Ghost)
             DrawRegion(event, *m_Ghost);
         return;
     }
-    const SceneViewDropPoint point = ResolveSceneViewDropPoint(ray, *world);
+    // The drop point is a 32-bit world value: the scene pick takes a 32-bit world ray.
+    const SceneViewDropPoint point = ResolveSceneViewDropPoint(SceneTools::WorldOriginRay(event), *world);
+    const Mathematics::WorldPosition ground = Mathematics::WorldPosition::FromVector3(point.Position);
     m_Ghost.reset();
     if (!point.OnPendingMesh)
-        m_Ghost = point.Position;
+        m_Ghost = ground - m_Frame;
     if (event.phase != SceneTools::PointerPhase::Down || event.button != SceneTools::PointerButton::Left ||
         point.OnPendingMesh)
         return;
-    PlaceAt(point.Position);
+    PlaceAt(ground);
 }
 
-void MarkupTool::PlaceAt(const Vector3& ground)
+void MarkupTool::PlaceAt(const Mathematics::WorldPosition& ground)
 {
     ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
     const nlohmann::json result = PlaceMarkup(m_Bridge, *world, m_Owner.GetUndoRedoService(),
@@ -300,7 +333,7 @@ void MarkupTool::DrawRegion(const SceneTools::ScenePointerEvent& event, const Ve
 bool MarkupTool::NearFirstKnot(const SceneTools::ScenePointerEvent& event, const Vector3& point) const
 {
     Vector2 pixel;
-    if (!SceneTools::ProjectWorldToView(event, Mathematics::WorldPosition::FromVector3(point), pixel))
+    if (!SceneTools::ProjectWorldToView(event, m_Frame + point, pixel))
         return false;
     const Vector2 offset(pixel.x - event.viewX, pixel.y - event.viewY);
     return offset.Length() <= kCloseClickPixels;
@@ -318,8 +351,8 @@ void MarkupTool::FinishRegion(const std::vector<Vector2>& knots)
     ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
     if (!world)
         return;
-    const nlohmann::json result =
-        PlaceRegion(m_Bridge, *world, m_Owner.GetUndoRedoService(), m_Owner.GetChangeNotifications(), knots);
+    const nlohmann::json result = PlaceRegion(m_Bridge, *world, m_Owner.GetUndoRedoService(),
+                                              m_Owner.GetChangeNotifications(), RegionOutline{m_Frame, knots});
     if (IsRefusal(result))
     {
         ShowSceneViewNotice(m_Bridge.IsInPlayMode() ? std::string(MarkupEditorBridge::kPlayModeNotice)
@@ -375,24 +408,25 @@ void MarkupTool::GatherGizmos(SceneTools::GizmoCollector& collector)
 
 void MarkupTool::Render(SceneTools::GizmoRenderContext& context)
 {
-    // The ghost, the stroke and the knots are 32-bit world points.
-    const SceneTools::GizmoPoint worldOrigin = context.ToDrawFrame(Mathematics::WorldPosition{});
+    // The ghost, the stroke and the knots are 32-bit offsets from the tool's frame.
+    const SceneTools::GizmoPoint frameOrigin = context.ToDrawFrame(m_Frame);
     const MarkupToolShape shape = GetMarkupToolShape();
     if (shape != MarkupToolShape::Region)
     {
         if (!m_Ghost)
             return;
-        const MarkupPlacement placement = PlacementOn(*m_Ghost, shape);
+        const MarkupPlacement placement = PlacementOf(shape);
+        const SceneTools::GizmoPoint center = frameOrigin + (*m_Ghost + placement.Center);
         if (shape == MarkupToolShape::Sphere)
-            context.DrawWireSphere(worldOrigin + placement.Center, placement.HalfExtents.x, kGhostColor, 1.0f);
+            context.DrawWireSphere(center, placement.HalfExtents.x, kGhostColor, 1.0f);
         else
-            context.DrawWireBox(worldOrigin + placement.Center, placement.HalfExtents, kGhostColor, 1.0f);
+            context.DrawWireBox(center, placement.HalfExtents, kGhostColor, 1.0f);
         return;
     }
     if (m_Stroke.empty() && m_Knots.empty())
     {
         if (m_Ghost)
-            context.DrawWireCircle(worldOrigin + (*m_Ghost + Vector3(0.0f, kPreviewLift, 0.0f)),
+            context.DrawWireCircle(frameOrigin + (*m_Ghost + Vector3(0.0f, kPreviewLift, 0.0f)),
                                    Vector3(0.0f, 1.0f, 0.0f), 0.75f, kGhostColor, 1.0f);
         return;
     }
@@ -411,9 +445,9 @@ void MarkupTool::Render(SceneTools::GizmoRenderContext& context)
         lines.push_back(outline[i] + lift);
         lines.push_back(outline[(i + 1) % outline.size()] + lift);
     }
-    context.DrawColoredLines(worldOrigin, lines.data(), lines.size() / 2, kPreviewColor, 1.0f);
+    context.DrawColoredLines(frameOrigin, lines.data(), lines.size() / 2, kPreviewColor, 1.0f);
     for (const Vector3& knot : m_Knots)
-        context.DrawWireCircle(worldOrigin + (knot + lift), Vector3(0.0f, 1.0f, 0.0f), 0.75f, kPreviewColor, 1.0f);
+        context.DrawWireCircle(frameOrigin + (knot + lift), Vector3(0.0f, 1.0f, 0.0f), 0.75f, kPreviewColor, 1.0f);
 }
 
 } // namespace GameEngine::Editor

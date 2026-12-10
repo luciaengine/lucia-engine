@@ -29,6 +29,7 @@
 #include "MeshPicking/MeshBvh.h"
 #include "Scene/SceneTlas.h"
 #include "Markups/MarkupTool.h"
+#include "Mathematics/WorldRay.h"
 #include "SceneView/SceneViewDropPlacement.h"
 
 using GameEngine::ApplicationConfig;
@@ -243,7 +244,10 @@ TEST_F(MeshPickingPendingBvhTests, ARegionClickOverAPendingMeshLandsOnTheGround)
 {
     const Ray3D ray = DownAt(3.1f, -2.7f);
     ASSERT_TRUE(GameEngine::Editor::ResolveSceneViewDropPoint(ray, m_World).OnPendingMesh);
-    const std::optional<Vector3> ground = GameEngine::Editor::ResolveMarkupRegionGround(ray, m_World);
+    const GameEngine::Mathematics::WorldRay worldRay{GameEngine::Mathematics::WorldPosition::FromVector3(ray.origin),
+                                                     ray.direction};
+    const std::optional<Vector3> ground =
+        GameEngine::Editor::ResolveMarkupRegionGround(worldRay, GameEngine::Mathematics::WorldPosition{}, m_World);
     ASSERT_TRUE(ground.has_value()) << "the click was dropped";
     EXPECT_NEAR(ground->x, 3.1f, 1e-4f);
     EXPECT_NEAR(ground->y, 0.0f, 1e-4f);

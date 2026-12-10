@@ -336,6 +336,203 @@ TEST_F(MarkupRequestsTest, FrameLooksAtAParentedMarkupsWorldPosition)
     EXPECT_EQ(framed.Position, lookAt.Position);
 }
 
+// 300 km from the origin a float steps by 31.25 mm; the reply carries the framed position in
+// doubles, so it reads back as the exact look-at position.
+TEST_F(MarkupRequestsTest, FrameReportsTheFramedPositionInDoubles300KmFromTheOrigin)
+{
+    const uint32 lake = Create("Lake", {{"shape", "sphere"},
+                                        {"center", {300010.0f, 0.0f, 20.0f}},
+                                        {"halfExtents", {20.0f, 20.0f, 20.0f}}});
+    SceneViewCameraPose framed{};
+    const json result = json::parse(Editor::FrameMarkup(Context, {{"entityId", lake}}, framed).dump());
+    ASSERT_FALSE(IsRefusal(result)) << result.dump();
+
+    SceneViewCameraPose lookAt{};
+    ASSERT_TRUE(Editor::ComputeLookAtPose(Mathematics::WorldPosition{300010.0, 0.0, 20.0},
+                                          Mathematics::Vector3(1.0f, -0.5f, 1.0f), 46.0f, lookAt));
+    ASSERT_TRUE(result["position"].is_array()) << result.dump();
+    EXPECT_EQ(result["position"][0].get<double>(), lookAt.Position.X);
+    EXPECT_EQ(result["position"][1].get<double>(), lookAt.Position.Y);
+    EXPECT_EQ(result["position"][2].get<double>(), lookAt.Position.Z);
+}
+
+// 300 km out a float steps by 31.25 mm; markup_frame looks at a box's exact center there: the
+// reported target and the framed pose are within 1 mm of look_at's at that center.
+TEST_F(MarkupRequestsTest, FrameCentersABox300KmOutWithin1Mm)
+{
+    const uint32 gate = Create("Gate", {{"center", json::array({300000.012, 2.0, 299999.987})},
+                                        {"halfExtents", {0.05f, 0.05f, 0.05f}}});
+    SceneViewCameraPose framed{};
+    const json result =
+        json::parse(Editor::FrameMarkup(Context, {{"entityId", gate}, {"distance", 3.0f}}, framed).dump());
+    ASSERT_FALSE(IsRefusal(result)) << result.dump();
+    ASSERT_TRUE(result["target"].is_array()) << result.dump();
+    EXPECT_NEAR(result["target"][0].get<double>(), 300000.012, 1.0e-3);
+    EXPECT_NEAR(result["target"][1].get<double>(), 2.0, 1.0e-3);
+    EXPECT_NEAR(result["target"][2].get<double>(), 299999.987, 1.0e-3);
+
+    SceneViewCameraPose lookAt{};
+    ASSERT_TRUE(Editor::ComputeLookAtPose(Mathematics::WorldPosition{300000.012, 2.0, 299999.987},
+                                          Mathematics::Vector3(1.0f, -0.5f, 1.0f), 3.0f, lookAt));
+    EXPECT_NEAR(framed.Position.X, lookAt.Position.X, 1.0e-3);
+    EXPECT_NEAR(framed.Position.Y, lookAt.Position.Y, 1.0e-3);
+    EXPECT_NEAR(framed.Position.Z, lookAt.Position.Z, 1.0e-3);
+}
+
+// 300 km out a float steps by 31.25 mm; markup_contains reads its points in double: on each edge
+// of a 4 m box there, a point 5 mm inside is inside and a point 5 mm outside is not.
+TEST_F(MarkupRequestsTest, ContainsSplitsPoints5MmEitherSideOfABoxEdge300KmOut)
+{
+    const uint32 gate = Create("Gate", {{"center", json::array({300000.012, 2.0, 299999.987})},
+                                        {"halfExtents", {2.0f, 2.0f, 2.0f}}});
+    const json inside = json::array({json::array({300002.007, 299999.987}), json::array({299998.017, 299999.987}),
+                                     json::array({300000.012, 300001.982}), json::array({300000.012, 299997.992})});
+    const json outside = json::array({json::array({300002.017, 299999.987}), json::array({299998.007, 299999.987}),
+                                      json::array({300000.012, 300001.992}), json::array({300000.012, 299997.982})});
+    const json in = Editor::ContainsInMarkup(Context, {{"entityId", gate}, {"points", inside}});
+    ASSERT_FALSE(IsRefusal(in)) << in.dump();
+    EXPECT_EQ(in["inside"], json::array({true, true, true, true}));
+    const json out = Editor::ContainsInMarkup(Context, {{"entityId", gate}, {"points", outside}});
+    ASSERT_FALSE(IsRefusal(out)) << out.dump();
+    EXPECT_EQ(out["inside"], json::array({false, false, false, false}));
+}
+
+namespace
+{
+
+// The world position of the point `index` of the spline of the mark-up `id`: its placement plus the point, in double.
+Mathematics::WorldPosition MarkupSplinePoint(const ECS::World& world, const json& id, std::size_t index)
+{
+    const ECS::EntityHandle entity(id.get<uint32>());
+    const auto* placed = world.GetComponent<Components::WorldTransform>(entity);
+    const auto* spline = world.GetComponent<Components::SplineComponent>(entity);
+    const Spline::SplineData* data = SplineECS::SplineService::Get().GetSplineData(
+        SplineECS::SplineHandle(spline->SplineDataIndex, spline->SplineDataGeneration));
+    return placed->GetPosition() + Mathematics::Vector3(placed->Basis.GetGLM() * glm::vec3(data->Points[index].Position));
+}
+
+} // namespace
+
+// 300 km out a float steps by 31.25 mm. A box, a path and a region made there store the
+// places the request names, not their 32-bit values.
+TEST_F(MarkupRequestsTest, MarkupsMade300KmOutStoreTheExactPlacesTheRequestNames)
+{
+    const json box = Editor::CreateMarkup(Context, {{"title", "Gate"},
+                                                    {"center", json::array({300000.012, 2.0, 300000.007})},
+                                                    {"halfExtents", {5.0f, 2.0f, 5.0f}}});
+    ASSERT_FALSE(IsRefusal(box)) << box.dump();
+    const Mathematics::WorldPosition center =
+        World.GetComponent<Components::Transform>(ECS::EntityHandle(box["entityId"].get<uint32>()))->Position;
+    EXPECT_NEAR(center.X, 300000.012, 1.0e-3);
+    EXPECT_NEAR(center.Y, 2.0, 1.0e-3);
+    EXPECT_NEAR(center.Z, 300000.007, 1.0e-3);
+
+    const json points = json::array({json::array({300000.012, 1.0, 300000.007}),
+                                     json::array({300010.013, 1.0, 300004.009}),
+                                     json::array({300020.011, 1.0, 300000.003})});
+    const json path = Editor::CreateMarkup(Context, {{"title", "Road"}, {"kind", "path"}, {"points", points}});
+    ASSERT_FALSE(IsRefusal(path)) << path.dump();
+    for (std::size_t i = 0; i < points.size(); ++i)
+    {
+        const Mathematics::WorldPosition stored = MarkupSplinePoint(World, path["entityId"], i);
+        EXPECT_NEAR(stored.X, points[i][0].get<double>(), 1.0e-3) << "point " << i;
+        EXPECT_NEAR(stored.Y, points[i][1].get<double>(), 1.0e-3) << "point " << i;
+        EXPECT_NEAR(stored.Z, points[i][2].get<double>(), 1.0e-3) << "point " << i;
+    }
+
+    const json outline = json::array({json::array({300000.012, 300000.007}), json::array({300030.013, 300000.009}),
+                                      json::array({300015.011, 300020.003})});
+    const json region = Editor::CreateMarkup(Context, {{"title", "Field"}, {"kind", "region"}, {"outline", outline}});
+    ASSERT_FALSE(IsRefusal(region)) << region.dump();
+    for (std::size_t i = 0; i < outline.size(); ++i)
+    {
+        const Mathematics::WorldPosition stored = MarkupSplinePoint(World, region["entityId"], i);
+        EXPECT_NEAR(stored.X, outline[i][0].get<double>(), 1.0e-3) << "knot " << i;
+        EXPECT_NEAR(stored.Z, outline[i][1].get<double>(), 1.0e-3) << "knot " << i;
+    }
+}
+
+// A box 300 km out converted to a path or to a region stores the points the request names.
+TEST_F(MarkupRequestsTest, AVolumeConverted300KmOutStoresTheExactPointsTheRequestNames)
+{
+    const json far{{"center", json::array({300000.012, 2.0, 300000.007})}};
+    const uint32 road = Create("Road", far);
+    const json points = json::array({json::array({300000.012, 1.0, 300000.007}),
+                                     json::array({300040.013, 1.0, 300010.009})});
+    const json toPath = Editor::UpdateMarkup(Context, {{"entityId", road}, {"kind", "path"}, {"points", points}});
+    ASSERT_FALSE(IsRefusal(toPath)) << toPath.dump();
+    for (std::size_t i = 0; i < points.size(); ++i)
+    {
+        const Mathematics::WorldPosition stored = MarkupSplinePoint(World, road, i);
+        EXPECT_NEAR(stored.X, points[i][0].get<double>(), 1.0e-3) << "point " << i;
+        EXPECT_NEAR(stored.Z, points[i][2].get<double>(), 1.0e-3) << "point " << i;
+    }
+
+    const uint32 field = Create("Field", far);
+    const json outline = json::array({json::array({300000.012, 300000.007}), json::array({300030.013, 300000.009}),
+                                      json::array({300015.011, 300020.003})});
+    const json toRegion =
+        Editor::UpdateMarkup(Context, {{"entityId", field}, {"kind", "region"}, {"outline", outline}});
+    ASSERT_FALSE(IsRefusal(toRegion)) << toRegion.dump();
+    for (std::size_t i = 0; i < outline.size(); ++i)
+    {
+        const Mathematics::WorldPosition stored = MarkupSplinePoint(World, field, i);
+        EXPECT_NEAR(stored.X, outline[i][0].get<double>(), 1.0e-3) << "knot " << i;
+        EXPECT_NEAR(stored.Z, outline[i][1].get<double>(), 1.0e-3) << "knot " << i;
+    }
+}
+
+// 300 km out markup_get gives a path's points and a region's knots where they stand, within 0.1 mm: the knots
+// read in the frame of the mark-up's anchor (PathFrameKnots, MarkupPlacementFrame).
+TEST_F(MarkupRequestsTest, MarkupsRead300KmOutGiveTheirKnotsWhereTheyStand)
+{
+    const json points = json::array({json::array({300000.012, 1.0, 300000.007}),
+                                     json::array({300010.013, 1.0, 300004.009}),
+                                     json::array({300020.011, 1.0, 300000.003})});
+    const json path = Editor::CreateMarkup(Context, {{"title", "Road"}, {"kind", "path"}, {"points", points}});
+    ASSERT_FALSE(IsRefusal(path)) << path.dump();
+    const json pathShape = Editor::GetMarkup(Context, {{"entityId", path["entityId"]}})["markup"]["shape"];
+    ASSERT_EQ(pathShape["points"].size(), points.size());
+    for (std::size_t i = 0; i < points.size(); ++i)
+    {
+        for (std::size_t k = 0; k < 3; ++k)
+            EXPECT_NEAR(pathShape["points"][i][k].get<double>(), points[i][k].get<double>(), 1.0e-4)
+                << "point " << i << ", axis " << k;
+    }
+
+    const json outline = json::array({json::array({300000.012, 300000.007}), json::array({300030.013, 300000.009}),
+                                      json::array({300015.011, 300020.003})});
+    const json region = Editor::CreateMarkup(Context, {{"title", "Field"}, {"kind", "region"}, {"outline", outline}});
+    ASSERT_FALSE(IsRefusal(region)) << region.dump();
+    const json regionShape = Editor::GetMarkup(Context, {{"entityId", region["entityId"]}})["markup"]["shape"];
+    ASSERT_EQ(regionShape["knots"].size(), outline.size());
+    for (std::size_t i = 0; i < outline.size(); ++i)
+    {
+        EXPECT_NEAR(regionShape["knots"][i][0].get<double>(), outline[i][0].get<double>(), 1.0e-4) << "knot " << i;
+        EXPECT_NEAR(regionShape["knots"][i][1].get<double>(), outline[i][1].get<double>(), 1.0e-4) << "knot " << i;
+    }
+}
+
+// 300 km out markup_list centers a path without a display on its knot within 0.1 mm. A path of one knot has no
+// display, and its row reads the knot in the frame of the path's anchor (PathFrameVolume).
+TEST_F(MarkupRequestsTest, APathWithoutADisplay300KmOutCentersItsRowOnItsKnot)
+{
+    const json points =
+        json::array({json::array({300000.012, 1.0, 300000.007}), json::array({300010.0, 1.0, 300004.0})});
+    const json path = Editor::CreateMarkup(Context, {{"title", "Road"}, {"kind", "path"}, {"points", points}});
+    ASSERT_FALSE(IsRefusal(path)) << path.dump();
+    const auto* spline = World.GetComponent<Components::SplineComponent>(ECS::EntityHandle(path["entityId"].get<uint32>()));
+    ASSERT_NE(spline, nullptr);
+    auto* data = SplineECS::SplineService::TryGet()->GetSplineData(
+        SplineECS::SplineHandle(spline->SplineDataIndex, spline->SplineDataGeneration));
+    ASSERT_NE(data, nullptr);
+    data->Points.resize(1);
+    const json row = Editor::ListMarkups(Context, json::object())["markups"][0];
+    ASSERT_EQ(row["kind"], "path");
+    EXPECT_NEAR(row["center"][0].get<double>(), 300000.012, 1.0e-4);
+    EXPECT_NEAR(row["center"][2].get<double>(), 300000.007, 1.0e-4);
+}
+
 // Visibility is the viewer's: hiding all changes no component and no revision; every
 // method refuses in play mode.
 TEST_F(MarkupRequestsTest, SetVisibleHidesWithoutASceneEditAndPlayModeRefuses)
@@ -533,6 +730,18 @@ TEST_F(MarkupRequestsTest, GetGivesTheAreaAndPerimeterWithTheMembersApplied)
     const json shape = Editor::GetMarkup(Context, {{"entityId", forest}})["markup"]["shape"];
     EXPECT_NEAR(shape["area"].get<float>(), 37697.7f, 1.0f) << "the area left out a member";
     EXPECT_NEAR(shape["perimeter"].get<float>(), 1054.1f, 0.5f) << "the perimeter left out a hole";
+}
+
+// A member in another frame cuts the area where it stands: a 4 m Exclude box at x = 16,390 m
+// (anchor 16,384 m) takes 16 square meters from a 100 m square region at anchor 0.
+TEST_F(MarkupRequestsTest, GetCutsAMemberInAnotherFrameWhereItStands)
+{
+    const uint32 well = Create("Well", {{"center", {16390.0f, 0.0f, 0.0f}}, {"halfExtents", {2.0f, 2.0f, 2.0f}}});
+    const json members = json::array({json{{"entityId", well}, {"mode", "exclude"}}});
+    const uint32 field = Editor::CreateMarkup(
+        Context, {{"title", "Field"}, {"kind", "region"}, {"outline", Square(16300.0f, -50.0f, 100.0f)}, {"members", members}})["entityId"];
+    const json shape = Editor::GetMarkup(Context, {{"entityId", field}})["markup"]["shape"];
+    EXPECT_NEAR(shape["area"].get<float>(), 9984.0f, 1.0f) << "the member was not moved into the region's frame";
 }
 
 // A second region's exclusion is titled with the next index no mark-up uses, as its tag is.
@@ -1087,8 +1296,8 @@ TEST_F(MarkupRequestsTest, ARegionFramesItsOutlineSeenFromAbove)
     const std::optional<Editor::MarkupWorldVolume> volume = Editor::ReadMarkupFrameVolume(Context, ECS::EntityHandle(forest));
     ASSERT_TRUE(volume.has_value());
     // The outline's farthest corner from the volume's center lies inside its sphere.
-    const float cornerReach = std::hypot(std::max(volume->Center.x, 200.0f - volume->Center.x),
-                                         std::max(volume->Center.z, 200.0f - volume->Center.z));
+    const float cornerReach = std::hypot(std::max(volume->FrameCenter.x, 200.0f - volume->FrameCenter.x),
+                                         std::max(volume->FrameCenter.z, 200.0f - volume->FrameCenter.z));
     EXPECT_GE(volume->BoundingRadius, cornerReach);
 
     SceneViewCameraPose level{};

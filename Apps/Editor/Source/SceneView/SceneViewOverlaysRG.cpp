@@ -40,7 +40,6 @@
 #include "Markups/MarkupEditorBridge.h"
 #include "Markups/MarkupRenderFeature.h"
 #include "Mathematics/Vector4.h"
-#include "Rendering/Common/Frustum.h"
 #include "Mathematics/Vector3.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/CommandList.h"
@@ -491,9 +490,8 @@ void SceneViewController::DeclareOverlaysRG(RenderGraph::RGFrame& frame, RenderG
     m_MarkupGizmo.UseCollectedItems(markupCollected ? &markupCollected->CollectedItems() : nullptr,
                                     markupCollected ? markupCollected->CollectedBodies() : 0);
     // The mark-up gizmo builds a region's display only while it is in this view.
-    Mathematics::Vector4 markupFrustum[6];
-    ExtractFrustumPlanes(cam.viewProj, markupFrustum);
-    m_MarkupGizmo.SetViewFrustum(markupFrustum);
+    const Editor::MarkupViewFrustum markupFrustum = Editor::MarkupViewFrustumOf(cam);
+    m_MarkupGizmo.SetViewFrustum(&markupFrustum);
 
     const auto& svSettings = Editor::SceneViewSettings::Get();
     const Editor::SelectionHighlightStyle highlightStyle = svSettings.GetSelectionHighlightStyle();

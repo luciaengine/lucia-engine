@@ -5,6 +5,8 @@
 #include "Markups/MarkupPresentation.h"
 
 #include "ECS/Entity.h"
+#include "Mathematics/Vector4.h"
+#include "Mathematics/WorldPosition.h"
 
 #include <array>
 #include <cstddef>
@@ -15,9 +17,9 @@ namespace GameEngine::ECS
 class World;
 }
 
-namespace GameEngine::Mathematics
+namespace GameEngine::Rendering
 {
-struct Vector4;
+struct CameraData;
 }
 
 namespace GameEngine::Editor
@@ -29,7 +31,8 @@ class MarkupEditorBridge;
 inline constexpr std::size_t kMarkupBodyCap = 64;
 
 // One mark-up as a frame of the Scene View draws it: a volume, or a region (Region set), whose
-// Volume holds only the bounding sphere of its display (Center, BoundingRadius, TopY).
+// Volume holds only the bounding sphere of its display (Anchor, FrameCenter, BoundingRadius,
+// FrameTopY), in its display's frame.
 struct MarkupDrawItem
 {
     MarkupWorldVolume Volume;
@@ -70,19 +73,23 @@ inline std::array<float32, 3> MarkupHoverRgb(const std::array<float32, 3>& rgb)
             rgb[2] + kMarkupHoverLift * (1.0f - rgb[2])};
 }
 
-// The mark-ups of `world` the Scene View draws, seen from `cameraPos`, into `items` (cleared
-// first): every volume, region and path but those the viewer hid and those without a shape (a
-// switched-off entity is not queried), and none in play mode. `frustumPlanes` is the view's six
-// planes (Rendering::ExtractFrustumPlanes), or null for a caller that has none, which counts every
-// mark-up in view. A region or a path in view resolves its display in the bridge's cache on `frame`
-// (ResolveMarkupRegionDisplay); one out of view is not built. Returns how many lead `items` as the
-// ones that draw a body: at most kMarkupBodyCap, highlighted first, then the nearest, those that
-// draw no body (the camera inside, out of view, or an Exclude member at rest) last, counted. Main
-// thread only. `excludedScratch` is the collection's scratch, kept by the caller beside `items` to
-// reuse its allocation.
+// The frustum a collection culls with: a view's six planes (Rendering::ExtractFrustumPlanes), in
+// the frame of Origin, the view's render origin.
+struct MarkupViewFrustum
+{
+    Mathematics::WorldPosition Origin{};
+    std::array<Mathematics::Vector4, 6> Planes{};
+};
+// The frustum of `camera`'s view: the planes of its viewProjRel and its render origin.
+MarkupViewFrustum MarkupViewFrustumOf(const Rendering::CameraData& camera);
+
+// The mark-ups of `world` the Scene View draws from the world point `eye` into `items`, and how many
+// lead them as bodies: at most kMarkupBodyCap, highlighted first, then the nearest. A null
+// `frustum` counts every mark-up in view. `excludedScratch` is the caller's scratch, kept to reuse its
+// allocation. Main thread only.
 std::size_t CollectMarkupDrawItems(ECS::World& world, const MarkupEditorBridge& bridge,
-                                   const MarkupHighlightState& highlight, const Mathematics::Vector3& cameraPos,
-                                   const Mathematics::Vector4* frustumPlanes, uint64 frame,
+                                   const MarkupHighlightState& highlight, const Mathematics::WorldPosition& eye,
+                                   const MarkupViewFrustum* frustum, uint64 frame,
                                    std::vector<MarkupDrawItem>& items, std::vector<uint32>& excludedScratch);
 
 } // namespace GameEngine::Editor

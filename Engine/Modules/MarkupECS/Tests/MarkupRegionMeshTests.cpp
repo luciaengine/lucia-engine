@@ -198,7 +198,7 @@ TEST(MarkupRegionMesh, TheCacheRebuildsOnlyWhatAChangedKeyNeedsAndEvictsUnseenRe
     EXPECT_NE(taller, first) << "a height change kept the old mesh";
 
     for (const auto change : {+[](MarkupRegionGroundKey& k) { ++k.SplineVersion; },
-                              +[](MarkupRegionGroundKey& k) { k.Matrix[12] += 1.0f; },
+                              +[](MarkupRegionGroundKey& k) { k.FrameMatrix[3].x += 1.0f; },
                               +[](MarkupRegionGroundKey& k) { k.SeaLevel += 1.0f; },
                               +[](MarkupRegionGroundKey& k) { ++k.GroundRevision; }})
     {
@@ -295,7 +295,7 @@ TEST(MarkupRegionMesh, TheCacheFollowsTheMemberListAndForgetsADroppedMember)
     const uint64 villageRevision = revisionOf(village, villageKey);
 
     ++frame;
-    footprints[pond.id - 1u].Matrix[12] += 5.0f;
+    footprints[pond.id - 1u].FrameMatrix[3].x += 5.0f;
     EXPECT_NE(revisionOf(village, villageKey), villageRevision) << "the region still listing the pond kept its ground";
     EXPECT_EQ(revisionOf(forest, forestKey), forestRevision) << "the region that dropped the pond was rebuilt";
 }

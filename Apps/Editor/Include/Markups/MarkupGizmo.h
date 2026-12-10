@@ -2,11 +2,10 @@
 
 #include "Markups/MarkupDrawList.h"
 #include "Markups/MarkupHighlightState.h"
-#include "Mathematics/Vector4.h"
 #include "SceneView/SceneViewGizmos.h"
 
-#include <array>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 namespace GameEngine::ECS
@@ -45,9 +44,9 @@ class MarkupGizmo final : public SceneTools::IGizmo
     void Render(SceneTools::GizmoRenderContext& context) override;
     // Whether Render draws the fills: off while the glow draws the bodies, for the frame it does.
     void SetDrawsFills(bool drawsFills) { m_DrawsFills = drawsFills; }
-    // The view's six frustum planes for the frame Render draws, so a region out of view is not
-    // built; null counts every mark-up in view.
-    void SetViewFrustum(const Mathematics::Vector4* planes);
+    // The view's frustum for the frame Render draws, so a region out of view is not built; null
+    // counts every mark-up in view.
+    void SetViewFrustum(const MarkupViewFrustum* frustum);
     // The mark-ups the glow collected for this pane and frame (MarkupRenderFeature::CollectedItems
     // and its body count), which Render draws instead of collecting them again; null, and Render
     // collects its own (no glow this frame, or the compat profile). Set before every Render.
@@ -57,9 +56,10 @@ class MarkupGizmo final : public SceneTools::IGizmo
         m_CollectedBodies = bodies;
     }
 
-    // Render's drawing of `world`'s mark-ups on `frame`, seen from `cameraPos`; nothing in play mode.
+    // Render's drawing of `world`'s mark-ups on `frame`, seen from the world point `eye`; nothing in
+    // play mode.
     void Draw(SceneTools::GizmoRenderContext& context, ECS::World& world, const MarkupEditorBridge& bridge,
-              const MarkupHighlightState& highlight, const Mathematics::Vector3& cameraPos, uint64 frame);
+              const MarkupHighlightState& highlight, const Mathematics::WorldPosition& eye, uint64 frame);
 
   private:
     // The outline's color: the mark-up's, opaque when selected or hovered.
@@ -70,8 +70,7 @@ class MarkupGizmo final : public SceneTools::IGizmo
     const std::vector<MarkupDrawItem>* m_Collected = nullptr; // the glow's, when set
     std::size_t m_CollectedBodies = 0;
     std::vector<Mathematics::Vector3> m_Scratch; // a region's fill or outline lines, reused
-    std::array<Mathematics::Vector4, 6> m_Frustum{};
-    bool m_HasFrustum = false;
+    std::optional<MarkupViewFrustum> m_Frustum;
     bool m_DrawsFills = true;
 };
 

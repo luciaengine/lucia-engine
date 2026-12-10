@@ -141,7 +141,7 @@ SceneViewCameraPose MarkupFramePose(const MarkupWorldVolume& volume, const Scene
     const double pitch = std::min(static_cast<double>(current.PitchDeg), -static_cast<double>(kMarkupFrameMinDownPitchDeg));
     const Mathematics::Vector3 direction(CameraRig::LookDirection(current.YawDeg, pitch));
     SceneViewCameraPose pose = current;
-    ComputeLookAtPose(Mathematics::WorldPosition::FromVector3(volume.Center), direction,
+    ComputeLookAtPose(volume.Anchor + volume.FrameCenter, direction,
                       MarkupFrameDistance(volume, tanHalfFov), pose);
     return pose;
 }
