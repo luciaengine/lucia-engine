@@ -1,5 +1,5 @@
 // The Transform inspector's Local Position and World Position rows: the exact double position on display, on a
-// typed or dragged commit, for a peer of the selection and through the row's clipboard text.
+// typed or dragged commit, for a peer of the selection, and through the clipboard text of a row and of Copy All.
 // Built in process over a live World, as in TransformInspectorBasisTests.
 
 #include <gtest/gtest.h>
@@ -267,4 +267,117 @@ TEST_F(TransformInspectorPositionRowTest, RowCopyTextPastesBackTheExactPosition)
     EXPECT_EQ(pasted, kFarPosition);
     EXPECT_FALSE(TryParseTransformRowClipboardText("1, 2, x", pasted));
     EXPECT_EQ(pasted, kFarPosition);
+}
+
+TEST_F(TransformInspectorPositionRowTest, RowPasteTakesALeadingPlusOnlyBeforeANumber)
+{
+    Mathematics::WorldPosition pasted;
+    ASSERT_TRUE(TryParseTransformRowClipboardText("+1, +.5, -2", pasted));
+    EXPECT_EQ(pasted, (Mathematics::WorldPosition{1.0, 0.5, -2.0}));
+    EXPECT_FALSE(TryParseTransformRowClipboardText("+-1, 0, 0", pasted));
+}
+
+TEST_F(TransformInspectorPositionRowTest, RowPasteReadsTheGroupedTextTheFieldsShow)
+{
+    Mathematics::WorldPosition pasted;
+    ASSERT_TRUE(TryParseTransformRowClipboardText("300 000.0125, 2.5, -299 000.0003", pasted));
+    EXPECT_EQ(pasted, kFarPosition);
+    ASSERT_TRUE(TryParseTransformRowClipboardText("300 000.0125\t2.5\t-299 000.0003\n", pasted));
+    EXPECT_EQ(pasted, kFarPosition);
+}
+
+TEST_F(TransformInspectorPositionRowTest, RowPasteRefusesTextItCannotReadExactly)
+{
+    const Mathematics::WorldPosition kept{7.0, 8.0, 9.0};
+    Mathematics::WorldPosition pasted = kept;
+    EXPECT_FALSE(TryParseTransformRowClipboardText("300,000.5\t2\t3", pasted));
+    EXPECT_FALSE(TryParseTransformRowClipboardText("1,5; 2,5; 3,5", pasted));
+    EXPECT_FALSE(TryParseTransformRowClipboardText("1, 2, 3, 4", pasted));
+    EXPECT_FALSE(TryParseTransformRowClipboardText("1, 2", pasted));
+    EXPECT_FALSE(TryParseTransformRowClipboardText("1, 2, x", pasted));
+    EXPECT_FALSE(TryParseTransformRowClipboardText("30 00, 0, 0", pasted));
+    EXPECT_FALSE(TryParseTransformRowClipboardText("1,\t2,\t3", pasted));
+    EXPECT_EQ(pasted, kept);
+}
+
+TEST_F(TransformInspectorPositionRowTest, RotationOrScaleRowPasteRefusesAValueAFloatCannotHold)
+{
+    Vector3 pasted(7.0f, 8.0f, 9.0f);
+    EXPECT_FALSE(TryParseTransformRowClipboardText("1e300, 0, 0", pasted));
+    EXPECT_FALSE(TryParseTransformRowClipboardText("0, 0, -1e39", pasted));
+    EXPECT_EQ(pasted.x, 7.0f);
+    EXPECT_EQ(pasted.z, 9.0f);
+    ASSERT_TRUE(TryParseTransformRowClipboardText("3.4e38, 0, 0", pasted));
+    EXPECT_EQ(pasted.x, 3.4e38f);
+    EXPECT_EQ(pasted.z, 0.0f);
+}
+
+TEST_F(TransformInspectorPositionRowTest, RowPasteRefusesANumberWithALeadingZeroBeforeADigit)
+{
+    const Mathematics::WorldPosition kept{7.0, 8.0, 9.0};
+    Mathematics::WorldPosition pasted = kept;
+    EXPECT_FALSE(TryParseTransformRowClipboardText("300 000 2", pasted));
+    EXPECT_FALSE(TryParseTransformRowClipboardText("007 1 2", pasted));
+    EXPECT_EQ(pasted, kept);
+    ASSERT_TRUE(TryParseTransformRowClipboardText("300 500 2", pasted));
+    EXPECT_EQ(pasted, (Mathematics::WorldPosition{300.0, 500.0, 2.0}));
+    ASSERT_TRUE(TryParseTransformRowClipboardText("0.5 0 0", pasted));
+    EXPECT_EQ(pasted, (Mathematics::WorldPosition{0.5, 0.0, 0.0}));
+}
+
+TEST_F(TransformInspectorPositionRowTest, PasteRefusesAValueThatIsNotFinite)
+{
+    Mathematics::WorldPosition pasted;
+    for (const char* text : {"nan, 0, 0", "inf, 0, 0", "0, -inf, 0", "1e400, 0, 0"})
+        EXPECT_FALSE(TryParseTransformRowClipboardText(text, pasted)) << text;
+    Vector3 rotation;
+    Vector3 scale;
+    EXPECT_FALSE(TryParseTransformClipboardText("1 2 3 4 5 6 7 8 nan", pasted, rotation, scale));
+    EXPECT_FALSE(TryParseTransformClipboardText("1e400 2 3 4 5 6 7 8 9", pasted, rotation, scale));
+}
+
+TEST_F(TransformInspectorPositionRowTest, PasteTransformRefusesARotationOrScaleAFloatCannotHold)
+{
+    Mathematics::WorldPosition position;
+    Vector3 rotation;
+    Vector3 scale;
+    EXPECT_FALSE(TryParseTransformClipboardText("1 2 3 1e300 5 6 7 8 9", position, rotation, scale));
+    EXPECT_FALSE(TryParseTransformClipboardText("1 2 3 4 5 6 7 8 -1e39", position, rotation, scale));
+    ASSERT_TRUE(TryParseTransformClipboardText("1e300 2 3 4 5 6 7 8 3.4e38", position, rotation, scale));
+    EXPECT_EQ(position.X, 1e300);
+    EXPECT_EQ(scale.z, 3.4e38f);
+}
+
+TEST_F(TransformInspectorPositionRowTest, PasteTransformTakesExactlyNineNumbers)
+{
+    const Mathematics::WorldPosition kept{7.0, 8.0, 9.0};
+    Mathematics::WorldPosition position = kept;
+    Vector3 rotation;
+    Vector3 scale;
+    EXPECT_FALSE(TryParseTransformClipboardText("1 2 3 4 5 6 7 8 9 10", position, rotation, scale));
+    EXPECT_FALSE(TryParseTransformClipboardText("Position: 1, 2, 3\nRotation: 4, 5, 6\nScale: 7, 8, 9, 10", position, rotation,
+                                                scale));
+    EXPECT_FALSE(TryParseTransformClipboardText("1 2 3 4 5 6 7 8 x", position, rotation, scale));
+    EXPECT_EQ(position, kept);
+    ASSERT_TRUE(TryParseTransformClipboardText("1\t2\t3\n4\t5\t6\n7\t8\t9", position, rotation, scale));
+    EXPECT_EQ(position, (Mathematics::WorldPosition{1.0, 2.0, 3.0}));
+    EXPECT_EQ(scale.z, 9.0f);
+}
+
+// Copy All then Paste All of a far entity with a rotation and a scale that six significant digits cannot hold.
+TEST_F(TransformInspectorPositionRowTest, CopyAllTextPastesBackTheExactTransform)
+{
+    const Vector3 kRotation(12.3456789f, -33.3333321f, 71.1f);
+    const Vector3 kScale(0.5f, 1.23456791f, 3.00001f);
+    const std::string text = TransformClipboardText(kFarPosition, kRotation, kScale, kFarPosition);
+    Mathematics::WorldPosition position;
+    Vector3 rotation;
+    Vector3 scale;
+    ASSERT_TRUE(TryParseTransformClipboardText(text, position, rotation, scale)) << text;
+    EXPECT_EQ(position, kFarPosition) << text;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        EXPECT_EQ(rotation[axis], kRotation[axis]) << text;
+        EXPECT_EQ(scale[axis], kScale[axis]) << text;
+    }
 }

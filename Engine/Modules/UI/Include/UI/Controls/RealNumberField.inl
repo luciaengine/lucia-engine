@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include <sstream>
+#include <string_view>
 
 namespace GameEngine {
 
@@ -305,6 +306,71 @@ void RealNumberField<T>::OnPostLayout()
     std::string fallback = RealNumberFieldDetail::CompactSuffixAt(v, 0);
     if (!fallback.empty() && this->GetEditorText() != fallback)
         this->SetEditorText(fallback);
+}
+
+template <typename T>
+std::optional<float> RealNumberField<T>::WidthToShowAnyShortForm()
+{
+    TextInput* editor = this->GetTextInput();
+    UIManager* owner = this->GetOwnerManager();
+    if (!editor || !owner)
+        return std::nullopt;
+    Rendering::Text::FontAtlas* font = owner->GetDefaultFontAtlas();
+    if (!font)
+        return std::nullopt;
+
+    // OnPostLayout shows a text that is not wider than the editor less its padding. The need adds the editor's border,
+    // the field's padding and border and the editor's margins.
+    const ResolvedStyle inputStyle = Field<T>::ComputePointerStyle(owner, editor);
+    const LayoutInputs& input = inputStyle.Layout;
+    const LayoutInputs& field = this->GetResolvedStyle().Layout;
+    const float fieldFrame = field.Padding.Left + field.Padding.Right + field.BorderWidth.Left +
+                             field.BorderWidth.Right + input.Margin.Left + input.Margin.Right;
+    const float inputFrame = input.Padding.Left + input.Padding.Right + input.BorderWidth.Left + input.BorderWidth.Right;
+    const float pixelSize = std::max(1.0f, inputStyle.Visual.FontSize);
+    const float need =
+        fieldFrame + inputFrame + WidestShortFormWidth(*font, pixelSize, inputStyle.Visual.LetterSpacing);
+    // A floor of the field or of its editor (a min-width in the sheet) holds at every width.
+    const float fieldFloor = field.MinWidth.IsPx() ? field.MinWidth.Value : 0.0f;
+    const float inputFloor = input.MinWidth.IsPx() ? input.MinWidth.Value + fieldFrame : 0.0f;
+    return std::max({need, fieldFloor, inputFloor});
+}
+
+template <typename T>
+float RealNumberField<T>::WidestShortFormWidth(Rendering::Text::FontAtlas& font, float pixelSize, float letterSpacing)
+{
+    if (m_WidestShortFormPx > 0.0f && m_ShortFormFont == &font && m_ShortFormPixelSize == pixelSize &&
+        m_ShortFormLetterSpacing == letterSpacing)
+        return m_WidestShortFormPx;
+
+    // The widest digit, then the short forms that use it the most: three digits and a sign before each suffix.
+    constexpr char kDigits[] = "123456789";
+    char widestDigit = '8';
+    float widestDigitPx = 0.0f;
+    for (const char digit : std::string_view(kDigits))
+    {
+        const float width = font.MeasureText(std::string(1, digit), pixelSize, letterSpacing).metrics.width;
+        if (width > widestDigitPx)
+        {
+            widestDigitPx = width;
+            widestDigit = digit;
+        }
+    }
+    constexpr double kThreeDigits = 111.0;
+    constexpr double kSuffixDivisors[] = {1e3, 1e6, 1e9, 1e12};
+    const double digit = static_cast<double>(widestDigit - '0');
+    float widest = 0.0f;
+    for (const double divisor : kSuffixDivisors)
+    {
+        const std::string form = RealNumberFieldDetail::CompactSuffixAt(T(-digit * kThreeDigits * divisor), 0);
+        widest = std::max(widest, font.MeasureText(form, pixelSize, letterSpacing).metrics.width);
+    }
+
+    m_ShortFormFont = &font;
+    m_ShortFormPixelSize = pixelSize;
+    m_ShortFormLetterSpacing = letterSpacing;
+    m_WidestShortFormPx = widest;
+    return widest;
 }
 
 template <typename T>

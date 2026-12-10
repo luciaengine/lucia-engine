@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Types/StringUtils.h"
+
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -287,6 +290,37 @@ inline std::optional<uint64_t> ParseUnsigned(std::string_view text, int base = 1
     if (ec != std::errc{} || ptr != end)
         return std::nullopt;
     return value;
+}
+
+/// Removes the thousands spaces that the number fields show: "-300 000.0001" -> "-300000.0001". The integer
+/// part must be a group of 1 to 3 digits, then groups of 3 digits after single spaces. Other text comes back
+/// as it is, so "30 00" stays "30 00" and a strict parse then refuses it.
+inline std::string RemoveThousandsSpaces(std::string_view text)
+{
+    const std::string_view trimmed = TrimWhitespaceView(text);
+    const std::size_t start = (!trimmed.empty() && (trimmed[0] == '-' || trimmed[0] == '+')) ? 1 : 0;
+    const std::size_t intEnd = std::min(trimmed.find_first_of(".eE", start), trimmed.size());
+    const std::string_view integer = trimmed.substr(start, intEnd - start);
+    if (integer.find(' ') == std::string_view::npos)
+        return std::string(text);
+
+    constexpr std::size_t kGroupDigits = 3;
+    std::string digits;
+    std::size_t groupStart = 0;
+    while (groupStart <= integer.size())
+    {
+        const std::size_t groupEnd = std::min(integer.find(' ', groupStart), integer.size());
+        const std::string_view group = integer.substr(groupStart, groupEnd - groupStart);
+        const bool sizeValid = groupStart == 0 ? (!group.empty() && group.size() <= kGroupDigits) : group.size() == kGroupDigits;
+        if (!sizeValid || !std::all_of(group.begin(), group.end(), [](char c) { return c >= '0' && c <= '9'; }))
+            return std::string(text);
+        digits += group;
+        groupStart = groupEnd + 1;
+    }
+    std::string result(trimmed.substr(0, start));
+    result += digits;
+    result += trimmed.substr(intEnd);
+    return result;
 }
 
 } // namespace GameEngine

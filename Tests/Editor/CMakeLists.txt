@@ -59,7 +59,7 @@ set(EDITOR_TEST_SOURCES
 	# preview starts from the transform at the start of the edit.
 	TransformInspectorBasisTests.cpp
 	# The Transform inspector's position rows: the exact double on display, on a typed or dragged commit and in the
-	# row's clipboard text.
+	# clipboard text of a row and of Copy All.
 	TransformInspectorPositionRowTests.cpp
 	PlayModeChangeReviewTests.cpp
 	PlayModeMarkupNotesTests.cpp
@@ -801,6 +801,7 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PlayMode/AnimationPlayModeHelpers.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/AnimatorInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/TransformInspector.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/Vector3Row.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/MeshRendererInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/RenderPipeline/RenderPipelineInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/RenderPipeline/ShadowMapPassFields.cpp
@@ -1100,6 +1101,8 @@ set(EDITOR_TEST_SOURCES
 	MaterialInspectorLayoutTests.cpp
 	# The percent row's value box holds "100 %" at the inspector's default width.
 	InspectorPercentRowLayoutTests.cpp
+	# A Transform row's field stays beside its caption while each box shows the widest short form.
+	Vector3FieldLayoutTests.cpp
 	# An inspector label drag locks the pointer only past the drag threshold.
 	InspectorLabelDragPointerLockTests.cpp
 	# A pending asset's header: the name ellipsises first and "preparing" stays right after it.

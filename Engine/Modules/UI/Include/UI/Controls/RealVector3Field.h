@@ -4,6 +4,7 @@
 #include "UI/Controls/Label.h"
 
 #include <chrono>
+#include <optional>
 #include <string>
 #include <type_traits>
 
@@ -53,7 +54,14 @@ public:
     bool IsLabelDragEnabled() const { return m_LabelDragEnabled; }
     void EnableComponentDragToChange();
 
+    /// The width at which each axis box shows the widest short form with no cut, in logical px: the field's padding,
+    /// gaps, margins and letters from the style, plus three boxes as wide as the widest box needs
+    /// (RealNumberField::WidthToShowAnyShortForm). No value and no layout of the boxes reach it. Empty when a box has
+    /// no editor or no font.
+    std::optional<float> WidthToShowEveryShortForm();
+
 private:
+    static float LetterWidth(const UIElement& letter);
     void AddAxis(const char* axisName, const char* labelClass, const char* componentClass, AxisMember axis,
                  Label*& outLabel, TComponentField*& outField);
     void OnComponentChanged(bool isFinal);

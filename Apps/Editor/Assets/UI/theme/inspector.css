@@ -653,11 +653,13 @@
 	padding-bottom: 4px;
 }
 
-/* Transform TRS rows: stacked by default; label beside X/Y/Z when .inspector-transform-wide is set from code (width >= threshold). */
+/* Transform TRS rows: the label beside X/Y/Z; stacked under it when the row gets .inspector-row-stacked from code
+   (Vector3Row: the row is too narrow for the field beside the label). The field has the Vector3 field's own frame,
+   so a stacked Transform row lies on the grid of the other stacked rows. */
 .inspector-transform-trs-row {
 	display: flex;
-	flex-direction: column;
-	align-items: stretch;
+	flex-direction: row;
+	align-items: center;
 	width: 100%;
 	min-width: 0;
 	gap: 6px;
@@ -665,60 +667,12 @@
 	box-sizing: border-box;
 }
 
-.inspector-transform-trs-row > .inspector-field-label {
-	margin-top: 4px;
-	margin-bottom: 0;
+.inspector-transform-trs-row.inspector-row-stacked {
+	flex-direction: column;
+	align-items: stretch;
 }
 
-/* Transform Vector3: no extra block margin below the strip (row spacing uses --inspector-row-gap on the row). */
-.inspector-section.inspector-section-transform .inspector-transform-trs-row > .inspector-vector3 {
-	margin-bottom: 0;
-}
-
-/* Extra space before each axis letter so the three value cells do not run up to X/Y/Z; keep a tight label→field gap. */
-.inspector-section.inspector-section-transform .inspector-transform-trs-row .inspector-vector3.vector3-field {
-	gap: 4px;
-	padding-left: 8px;
-}
-
-.inspector-section.inspector-section-transform .inspector-transform-trs-row .inspector-vector3.vector3-field > .vector3-label-y,
-.inspector-section.inspector-section-transform .inspector-transform-trs-row .inspector-vector3.vector3-field > .vector3-label-z {
-	margin-left: 12px;
-}
-
-/* X/Y/Z inputs: match .inspector-field TextInput elsewhere in this file (Transform rows omit the .inspector-field wrapper). */
-.inspector-section.inspector-section-transform .inspector-transform-trs-row .inspector-vector3.vector3-field .float-field .float-field-input {
-	min-width: 56px;
-	padding: 4px 8px;
-	border-radius: 4px;
-	background-color: #202020;
-	border-width: 1px;
-	border-color: transparent;
-	border-style: solid;
-}
-
-.inspector-section.inspector-section-transform .inspector-transform-trs-row .inspector-vector3.vector3-field .float-field {
-	min-width: 56px;
-}
-
-/* Same specificity as the block above so hover/focus win over border-color: transparent; mirrors
-   widgets.css rules for .inspector-field / .inspector-vector3 float fields. */
-.inspector-section.inspector-section-transform .inspector-transform-trs-row .inspector-vector3.vector3-field .float-field:hover .float-field-input,
-.inspector-section.inspector-section-transform .inspector-transform-trs-row .inspector-vector3.vector3-field .float-field .float-field-input:focus,
-.inspector-section.inspector-section-transform .inspector-transform-trs-row .inspector-vector3.vector3-field .float-field.focused .float-field-input {
-	border-color: var(--ui_color_accent);
-	color: #FFFFFF;
-}
-
-.inspector-section.inspector-section-transform.inspector-transform-wide .inspector-transform-trs-row {
-	flex-direction: row;
-	align-items: center;
-	gap: 6px;
-	/* Vertical row gap comes from the base .inspector-transform-trs-row margin-bottom, which owns it;
-	   do not restate it here. */
-}
-
-.inspector-section.inspector-section-transform.inspector-transform-wide .inspector-transform-trs-row > .inspector-field-label {
+.inspector-section.inspector-section-transform .inspector-transform-trs-row > .inspector-field-label {
 	display: flex;
 	align-items: center;
 	flex: 0 1 108px;
@@ -732,9 +686,46 @@
 	align-self: center;
 }
 
-.inspector-section.inspector-section-transform.inspector-transform-wide .inspector-transform-trs-row > .inspector-vector3 {
+/* Stacked, the label keeps its width and limits: the row reads them to decide (Vector3Row). */
+.inspector-section.inspector-section-transform .inspector-transform-trs-row.inspector-row-stacked > .inspector-field-label {
+	display: block;
+	flex: 0 0 auto;
+	height: auto;
+	min-height: 0;
+	margin-top: 4px;
+	align-self: flex-start;
+}
+
+/* Transform Vector3: no extra block margin below the strip (row spacing uses --inspector-row-gap on the row). */
+.inspector-section.inspector-section-transform .inspector-transform-trs-row > .inspector-vector3 {
 	flex: 1 1 0;
 	min-width: 0;
+	margin-bottom: 0;
+}
+
+.inspector-section.inspector-section-transform .inspector-transform-trs-row.inspector-row-stacked > .inspector-vector3 {
+	flex: 0 0 auto;
+}
+
+/* X/Y/Z inputs: match .inspector-field TextInput elsewhere in this file (Transform rows omit the .inspector-field wrapper).
+   No floor: beside the label the row keeps each box wide enough for any short form (Vector3Row), and stacked the
+   boxes share the row as in every other stacked row. */
+.inspector-section.inspector-section-transform .inspector-transform-trs-row .inspector-vector3.vector3-field .float-field .float-field-input {
+	padding: 4px 8px;
+	border-radius: 4px;
+	background-color: #202020;
+	border-width: 1px;
+	border-color: transparent;
+	border-style: solid;
+}
+
+/* Same specificity as the block above so hover/focus win over border-color: transparent; mirrors
+   widgets.css rules for .inspector-field / .inspector-vector3 float fields. */
+.inspector-section.inspector-section-transform .inspector-transform-trs-row .inspector-vector3.vector3-field .float-field:hover .float-field-input,
+.inspector-section.inspector-section-transform .inspector-transform-trs-row .inspector-vector3.vector3-field .float-field .float-field-input:focus,
+.inspector-section.inspector-section-transform .inspector-transform-trs-row .inspector-vector3.vector3-field .float-field.focused .float-field-input {
+	border-color: var(--ui_color_accent);
+	color: #FFFFFF;
 }
 
 .inspector-section-header-row {
