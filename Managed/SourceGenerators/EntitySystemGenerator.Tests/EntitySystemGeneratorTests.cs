@@ -118,6 +118,7 @@ public class EntitySystemGeneratorTests
                 UInt8 = 6, UInt16 = 7, UInt32 = 8, UInt64 = 9, Float = 10, Double = 11,
                 Vec2 = 12, Vec3 = 13, Vec4 = 14, Quat = 15, Mat4 = 16, Color = 17,
                 AssetGuid = 18, EntityHandle = 19, String = 20, Bytes = 21, RenderLayerMask = 22,
+                WorldPosition = 23,
             }
 
             public readonly struct ComponentFieldDesc
@@ -2734,6 +2735,40 @@ class Outer
         var f = ParseHubFields(hubText, "TestGame.Layered");
         Assert.Equal(2, f.Count);
         AssertHubField(f, "Layers", 4, 4, 22);
+    }
+
+    [Fact]
+    public void ComponentSchema_WorldPositionField_IsTheWorldPositionFieldType()
+    {
+        // A world position field registers as the native WorldPosition field type (23), three doubles, so the scene
+        // saves it exactly; an unmapped struct would be skipped instead.
+        const string source = """
+            using System.Runtime.InteropServices;
+            using GameEngine.Scripting;
+
+            namespace GameEngine.Scripting
+            {
+                [StructLayout(LayoutKind.Sequential)]
+                public struct WorldPosition { public double X; public double Y; public double Z; }
+            }
+
+            namespace TestGame
+            {
+                [StructLayout(LayoutKind.Sequential)]
+                public struct Beacon : IComponent
+                {
+                    public float Before;
+                    public WorldPosition Point;
+                }
+            }
+            """;
+
+        var (_, hubText, diagnostics) = RunGeneratorSchemaHub(source);
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+
+        var f = ParseHubFields(hubText, "TestGame.Beacon");
+        Assert.Equal(2, f.Count);
+        AssertHubField(f, "Point", 8, 24, 23);
     }
 
     [Fact]

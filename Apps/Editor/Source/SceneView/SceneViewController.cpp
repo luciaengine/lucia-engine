@@ -24,6 +24,7 @@
 #include "Rendering/Camera/CameraTypes.h"
 #include "SceneView/SceneViewCameraPoseForms.h"
 #include "SceneView/SceneViewCameraRig.h"
+#include "SceneView/SceneViewport/SceneViewportEdits.h"
 #include "SceneView/PixelPerfect2D/PixelPerfect2DGrid.h"
 #include "TileMapECS/TileMapPixelGrid.h"
 #include "SceneView/SceneViewPostProcessSwitches.h"
@@ -103,96 +104,6 @@ std::shared_ptr<GameEngine::Rendering::ICullingStrategy> FixedOrthographicSceneV
     static std::shared_ptr<GameEngine::Rendering::ICullingStrategy> s_Strategy =
         std::make_shared<GameEngine::Rendering::NoneCullingStrategy>();
     return s_Strategy;
-}
-
-bool GetEntityWorldMatrixForMeasure(GameEngine::ECS::World* world,
-                                    GameEngine::ECS::EntityHandle entity,
-                                    GameEngine::Mathematics::Matrix4x4& out,
-                                    int depth = 0);
-
-bool GetEntityPositionForMeasure(GameEngine::ECS::World* world,
-                                 GameEngine::ECS::EntityHandle entity,
-                                 GameEngine::Mathematics::Vector3& out)
-{
-    if (!world || !entity.IsValid() || !world->IsValid(entity))
-        return false;
-
-    GameEngine::Mathematics::Matrix4x4 worldMatrix;
-    if (GetEntityWorldMatrixForMeasure(world, entity, worldMatrix))
-    {
-        out = GameEngine::Mathematics::Vector3(worldMatrix[3].x, worldMatrix[3].y, worldMatrix[3].z);
-        return true;
-    }
-
-    return false;
-}
-
-bool GetEntityWorldMatrixForMeasure(GameEngine::ECS::World* world,
-                                    GameEngine::ECS::EntityHandle entity,
-                                    GameEngine::Mathematics::Matrix4x4& out,
-                                    int depth)
-{
-    if (!world || !entity.IsValid() || !world->IsValid(entity) || depth > 64)
-        return false;
-
-    if (const auto* transform = world->GetComponent<GameEngine::Components::Transform>(entity))
-    {
-        GameEngine::Mathematics::Matrix4x4 local =
-            transform->ToMatrix4x4(transform->GetPosition() - GameEngine::Mathematics::WorldPosition{});
-        if (const auto* parent = world->GetComponent<GameEngine::Components::Parent>(entity);
-            parent && parent->Entity.IsValid())
-        {
-            GameEngine::Mathematics::Matrix4x4 parentWorld;
-            if (GetEntityWorldMatrixForMeasure(world, parent->Entity, parentWorld, depth + 1))
-            {
-                out = parentWorld * local;
-                return true;
-            }
-        }
-
-        out = local;
-        return true;
-    }
-
-    if (const auto* worldTransform = world->GetComponent<GameEngine::Components::WorldTransform>(entity))
-    {
-        out = worldTransform->ToMatrix4x4(worldTransform->GetPosition() - GameEngine::Mathematics::WorldPosition{});
-        return true;
-    }
-
-    return false;
-}
-
-void SetEntityPositionForMeasure(GameEngine::ECS::World* world,
-                                 GameEngine::ECS::EntityHandle entity,
-                                 const GameEngine::Mathematics::Vector3& point)
-{
-    if (!world || !entity.IsValid() || !world->IsValid(entity))
-        return;
-
-    if (auto* transform = world->GetComponentForWrite<GameEngine::Components::Transform>(entity))
-    {
-        GameEngine::Mathematics::Vector3 localPoint = point;
-        if (const auto* parent = world->GetComponent<GameEngine::Components::Parent>(entity);
-            parent && parent->Entity.IsValid())
-        {
-            GameEngine::Mathematics::Matrix4x4 parentWorld;
-            if (GetEntityWorldMatrixForMeasure(world, parent->Entity, parentWorld))
-            {
-                const GameEngine::Mathematics::Matrix4x4 invParent =
-                    GameEngine::Mathematics::Inverse(parentWorld);
-                localPoint = invParent.TransformPoint(point);
-            }
-        }
-
-        transform->Position = GameEngine::Mathematics::WorldPosition::FromVector3(localPoint);
-    }
-
-    if (auto* worldTransform = world->GetComponentForWrite<GameEngine::Components::WorldTransform>(entity))
-    {
-        worldTransform->Position = GameEngine::Mathematics::WorldPosition::FromVector3(point);
-        GameEngine::Components::BumpWorldTransform(*world, entity, *worldTransform);
-    }
 }
 
 GameEngine::ECS::EntityHandle ResolveMeasureEndpointEntity(
@@ -1179,7 +1090,7 @@ void SceneViewController::ClearMeasureEndpointTransformTarget()
     m_MeasureEndpointTargetSynced = false;
 }
 
-bool SceneViewController::GetSelectedMeasureEndpointWorldPosition(Mathematics::Vector3& outWorldPosition) const
+bool SceneViewController::GetSelectedMeasureEndpointWorldPosition(Mathematics::WorldPosition& outWorldPosition) const
 {
     const Editor::SceneTools::MeasureEndpointSelection selected =
         m_MeasureSceneGizmo.Selection();
@@ -1196,7 +1107,7 @@ bool SceneViewController::GetSelectedMeasureEndpointWorldPosition(Mathematics::V
 
     const ECS::EntityHandle endpointEntity =
         ResolveMeasureEndpointEntity(world, selected.Entity, *measure, selected.Endpoint);
-    return GetEntityPositionForMeasure(world, endpointEntity, outWorldPosition);
+    return Editor::SceneTools::MeasureSceneGizmo::EndWorldPosition(*world, endpointEntity, outWorldPosition);
 }
 
 void SceneViewController::SyncMeasureEndpointTransformTarget()
@@ -1204,7 +1115,7 @@ void SceneViewController::SyncMeasureEndpointTransformTarget()
     if (!m_TransformTool)
         return;
 
-    Mathematics::Vector3 pivot(0.0f, 0.0f, 0.0f);
+    Mathematics::WorldPosition pivot{};
     const bool shouldSync =
         m_ActiveToolKind == ToolKind::Transform && GetSelectedMeasureEndpointWorldPosition(pivot);
     if (!shouldSync)
@@ -1218,11 +1129,7 @@ void SceneViewController::SyncMeasureEndpointTransformTarget()
     m_TransformTool->SetExternalPointTarget({
         [this](Mathematics::WorldPosition& outWorldPosition) -> bool
         {
-            Mathematics::Vector3 position;
-            if (!GetSelectedMeasureEndpointWorldPosition(position))
-                return false;
-            outWorldPosition = Mathematics::WorldPosition::FromVector3(position);
-            return true;
+            return GetSelectedMeasureEndpointWorldPosition(outWorldPosition);
         },
         [this](const char* editName)
         {
@@ -1247,7 +1154,7 @@ void SceneViewController::BeginMeasureEndpointTransformEdit(const char* editName
     if (!selected.IsValid())
         return;
 
-    Mathematics::Vector3 point(0.0f, 0.0f, 0.0f);
+    Mathematics::WorldPosition point{};
     if (!GetSelectedMeasureEndpointWorldPosition(point))
         return;
 
@@ -1363,7 +1270,7 @@ void SceneViewController::ApplyMeasureEndpointTransformDelta(const Mathematics::
 
     if (!ECS::Entity(world, selected.Entity).IsEnabled<Components::MeasureComponent>())
         return;
-    auto* measure = world->GetComponentForWrite<Components::MeasureComponent>(selected.Entity);
+    const auto* measure = world->GetComponent<Components::MeasureComponent>(selected.Entity);
     if (!measure)
         return;
 
@@ -1374,21 +1281,14 @@ void SceneViewController::ApplyMeasureEndpointTransformDelta(const Mathematics::
     }
 
     m_MeasureEndpointEdit.AccumulatedDelta = m_MeasureEndpointEdit.AccumulatedDelta + deltaWorld;
-    const Mathematics::Vector3 next = m_MeasureEndpointEdit.StartPosition + m_MeasureEndpointEdit.AccumulatedDelta;
+    SceneViewportEdits::MoveMeasureEnd(*world, selected.Entity, selected.Endpoint,
+                                       m_MeasureEndpointEdit.StartPosition + m_MeasureEndpointEdit.AccumulatedDelta);
 
-    // MeasureComponent keeps its endpoints as float[3] fields.
-
-    float* point = (selected.Endpoint == 1u) ? measure->Start : measure->End;
-    point[0] = next.x;
-    point[1] = next.y;
-    point[2] = next.z;
-
-    ECS::EntityHandle endpointEntity =
+    const ECS::EntityHandle endpointEntity =
         ResolveMeasureEndpointEntity(world, selected.Entity, *measure, selected.Endpoint);
     if (!endpointEntity.IsValid())
         return;
 
-    SetEntityPositionForMeasure(world, endpointEntity, next);
     if (m_ChangeNotifications)
     {
         m_ChangeNotifications->NotifyComponentChange<Components::Transform>(
@@ -1440,8 +1340,8 @@ void SceneViewController::SyncMeasureFromEndpointEntityTransform(
     if (!endpointEntity.IsValid() || !world->IsValid(endpointEntity))
         return;
 
-    Mathematics::Vector3 point(0.0f, 0.0f, 0.0f);
-    if (!GetEntityPositionForMeasure(world, endpointEntity, point))
+    Mathematics::WorldPosition point{};
+    if (!Editor::SceneTools::MeasureSceneGizmo::EndWorldPosition(*world, endpointEntity, point))
         return;
 
     world->Query<ECS::Write<Components::MeasureComponent>>()
@@ -1458,13 +1358,11 @@ void SceneViewController::SyncMeasureFromEndpointEntityTransform(
             if (endpoint == 0u)
                 return;
 
-            float* target = endpoint == 1u ? measure.Start : measure.End;
-            if (target[0] == point.x && target[1] == point.y && target[2] == point.z)
+            Mathematics::WorldPosition& target = endpoint == 1u ? measure.Start : measure.End;
+            if (target == point)
                 return;
 
-            target[0] = point.x;
-            target[1] = point.y;
-            target[2] = point.z;
+            target = point;
             m_ChangeNotifications->NotifyComponentChange<Components::MeasureComponent>(
                 world, measureEntity, kind);
         });
@@ -3328,10 +3226,10 @@ void SceneViewController::FrameOrigin()
         }
     }
 
-    Mathematics::Vector3 measureEndpoint{};
+    Mathematics::WorldPosition measureEndpoint{};
     if (!framedToolSelection && GetSelectedMeasureEndpointWorldPosition(measureEndpoint))
     {
-        target = Mathematics::WorldPosition::FromVector3(measureEndpoint);
+        target = measureEndpoint;
         frameDistance = 2.0f;
         framedMeasureEndpoint = true;
     }

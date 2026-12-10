@@ -4,7 +4,8 @@
 //
 // FieldTypeIdOf<T>() consults FieldTypeTraits<T> before the scalar/array ladder,
 // so specializing it here maps a reflected Vector3 member to FieldTypeId::Vec3
-// (one 12-byte composite) instead of falling through to Unknown. ColorLinear and
+// (one 12-byte composite) and a WorldPosition member to FieldTypeId::WorldPosition
+// (one 24-byte composite of doubles) instead of falling through to Unknown. ColorLinear and
 // EntityHandle already have their traits in ECS/Reflection.h; these are the
 // Mathematics counterparts.
 //
@@ -51,20 +52,19 @@ struct FieldTypeTraits<Mathematics::Quaternion>
     static constexpr FieldTypeId kType = FieldTypeId::Quat;
 };
 
-// These types reflect as runs of their scalar elements.
 template <>
 struct FieldTypeTraits<Mathematics::WorldPosition>
 {
-    static constexpr FieldTypeId kType = FieldTypeId::Double;
+    static constexpr FieldTypeId kType = FieldTypeId::WorldPosition;
 };
 
+// A Matrix3x3 reflects as a run of nine floats in its storage order (column-major).
 template <>
 struct FieldTypeTraits<Mathematics::Matrix3x3>
 {
     static constexpr FieldTypeId kType = FieldTypeId::Float;
 };
 
-static_assert(sizeof(Mathematics::WorldPosition) == 3 * FieldElementSize(FieldTypeId::Double));
 static_assert(sizeof(Mathematics::Matrix3x3) == 9 * FieldElementSize(FieldTypeId::Float));
 
 // A composite's hardcoded FieldElementSize must equal the mapped C++ type's byte
@@ -79,6 +79,8 @@ static_assert(FieldElementSize(FieldTypeId::Vec4) == sizeof(Mathematics::Vector4
               "FieldElementSize(Vec4) must equal sizeof(Mathematics::Vector4)");
 static_assert(FieldElementSize(FieldTypeId::Quat) == sizeof(Mathematics::Quaternion),
               "FieldElementSize(Quat) must equal sizeof(Mathematics::Quaternion)");
+static_assert(FieldElementSize(FieldTypeId::WorldPosition) == sizeof(Mathematics::WorldPosition),
+              "FieldElementSize(WorldPosition) must equal sizeof(Mathematics::WorldPosition)");
 
 } // namespace ECS
 } // namespace GameEngine

@@ -77,6 +77,9 @@ enum class FieldTypeId : std::uint16_t
     // Rendering::RenderLayerMask: a 32-bit layer word, written in scenes as layer numbers
     // in brackets or all/none (Components/RenderLayerMaskReflectionTraits.h).
     RenderLayerMask = 22,
+    // Mathematics::WorldPosition: three doubles in meters, one 24-byte element
+    // (Components/MathReflectionTraits.h).
+    WorldPosition = 23,
 };
 
 // Per-field editor/runtime policy. Orthogonal to FieldTypeId and defaulted to
@@ -326,6 +329,7 @@ constexpr std::uint32_t FieldElementSize(FieldTypeId type)
         case FieldTypeId::Color:       return 16;
         case FieldTypeId::Mat4:        return 64;
         case FieldTypeId::AssetGuid:   return 16;
+        case FieldTypeId::WorldPosition: return 24;
         case FieldTypeId::Unknown:
         case FieldTypeId::Bytes:
         default:                       return 0;

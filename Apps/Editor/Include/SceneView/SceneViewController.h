@@ -872,7 +872,7 @@ class SceneViewController
         bool Active = false;
         ECS::EntityHandle Entity{};
         std::uint8_t Endpoint = 0;
-        Mathematics::Vector3 StartPosition{0.0f, 0.0f, 0.0f};
+        Mathematics::WorldPosition StartPosition{};
         Mathematics::Vector3 AccumulatedDelta{0.0f, 0.0f, 0.0f};
     };
 
@@ -892,7 +892,7 @@ class SceneViewController
 
     void ClearMeasureEndpointTransformTarget();
     void SyncMeasureEndpointTransformTarget();
-    bool GetSelectedMeasureEndpointWorldPosition(Mathematics::Vector3& outWorldPosition) const;
+    bool GetSelectedMeasureEndpointWorldPosition(Mathematics::WorldPosition& outWorldPosition) const;
     void BeginMeasureEndpointTransformEdit(const char* editName);
     void ApplyMeasureEndpointTransformDelta(const Mathematics::Vector3& deltaWorld);
     void CommitMeasureEndpointTransformEdit();

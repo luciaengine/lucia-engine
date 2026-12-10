@@ -72,23 +72,25 @@ inline void AppendOpaqueBytes(std::string& out, const std::byte* bytes, std::uin
     out += '}';
 }
 
-inline void AppendFloats(std::string& out, const std::byte* bytes, std::uint32_t count)
+// `count` packed values of T as one JSON array.
+template <class T>
+void AppendNumbers(std::string& out, const std::byte* bytes, std::uint32_t count)
 {
     out += '[';
     for (std::uint32_t i = 0; i < count; ++i)
     {
         if (i) out += ',';
-        AppendNumber(out, ReadUnaligned<float>(bytes + i * sizeof(float)));
+        AppendNumber(out, ReadUnaligned<T>(bytes + i * sizeof(T)));
     }
     out += ']';
 }
 
 // Append element `element` of `field`, read from the component bytes `bytes`; the caller has
 // checked that the element lies inside both. Composite types (vectors, quaternion, color, mat4)
-// are emitted as JSON float arrays; a set AssetGuid as a hex string and an UNSET one as "", which
+// are emitted as JSON float arrays and a world position as a JSON double array; a set AssetGuid as a hex string and an UNSET one as "", which
 // is the form a writer reads back as "no reference". The kinds whose C++ type the ECS cannot name
 // (the Mathematics types, GUID, RenderLayerMask, and EntityHandle, declared but not defined here)
-// are read as their raw floats or words.
+// are read as their raw floats, doubles or words.
 inline void AppendScalar(std::string& out, const FieldInfo& field, std::span<const std::byte> bytes,
                          std::uint32_t element)
 {
@@ -139,12 +141,14 @@ inline void AppendScalar(std::string& out, const FieldInfo& field, std::span<con
         case FieldTypeId::EntityHandle: AppendNumber(out, ReadUnaligned<std::uint32_t>(raw)); break;
         // The layer word as one number (bit i = layer i); the scene text is the bracketed layer list.
         case FieldTypeId::RenderLayerMask: AppendNumber(out, ReadUnaligned<std::uint32_t>(raw)); break;
-        case FieldTypeId::Vec2:   AppendFloats(out, raw, 2); break;
-        case FieldTypeId::Vec3:   AppendFloats(out, raw, 3); break;
+        case FieldTypeId::Vec2:   AppendNumbers<float>(out, raw, 2); break;
+        case FieldTypeId::Vec3:   AppendNumbers<float>(out, raw, 3); break;
         case FieldTypeId::Vec4:
         case FieldTypeId::Quat:
-        case FieldTypeId::Color:  AppendFloats(out, raw, 4); break;
-        case FieldTypeId::Mat4:   AppendFloats(out, raw, 16); break;
+        case FieldTypeId::Color:  AppendNumbers<float>(out, raw, 4); break;
+        case FieldTypeId::Mat4:   AppendNumbers<float>(out, raw, 16); break;
+        // [x, y, z] in meters, each the shortest text that reads back as the same double.
+        case FieldTypeId::WorldPosition: AppendNumbers<double>(out, raw, 3); break;
         // An all-zero GUID is an UNSET reference, and its hex form is not a value any writer
         // accepts back (it parses as neither a GUID nor an asset path), so a default component
         // could not be read and written back. "" is what the hand-written asset-ref serializers

@@ -42,6 +42,7 @@ constexpr uint16_t kFtBool = 1;
 constexpr uint16_t kFtInt32 = 4;
 constexpr uint16_t kFtFloat = 10;
 constexpr uint16_t kFtVec3 = 13;
+constexpr uint16_t kFtWorldPosition = 23;
 
 GE_ECS_FieldDesc Desc(const char* name, uint32_t offset, uint32_t size, uint16_t type)
 {
@@ -148,6 +149,18 @@ TEST_F(BlobComponentSchemaAbiTests, PrefabGuidCategorySurvivesAbiRegistration)
     EXPECT_EQ(fields[0].AssetCategory, GE_ECS_ASSET_CATEGORY_PREFAB);
     EXPECT_EQ(fields[0].Offset, 1u);
     EXPECT_EQ(fields[0].Size, 16u);
+}
+
+// A C# WorldPosition field (three doubles) registers as the world position field type, one 24-byte element.
+TEST_F(BlobComponentSchemaAbiTests, AWorldPositionFieldRegistersAsItsOwnType)
+{
+    const GE_ECS_ComponentTypeId id =
+        RegisterSchema("CsSchemaTest.Beacon", 32, {Desc("Point", 0, 24, kFtWorldPosition), Desc("Weight", 24, 4, kFtFloat)});
+    ASSERT_NE(id, 0u);
+    const auto fields = GameEngine::ECS::ComponentFieldRegistry::Get(id);
+    ASSERT_EQ(fields.size(), 2u);
+    EXPECT_EQ(fields[0].Type, GameEngine::ECS::FieldTypeId::WorldPosition);
+    EXPECT_EQ(fields[0].Size, 24u);
 }
 
 TEST_F(BlobComponentSchemaAbiTests, RejectsUnknownAssetCategoriesBeforeRegisteringSchema)

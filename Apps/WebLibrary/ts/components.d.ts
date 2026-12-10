@@ -12,7 +12,8 @@
 //   `meshNameId`, `MSAASamples` -> `msaaSamples`). The generated JSON carries both the
 //   reflected `name` and this `tsName`; the facade maps one to the other on every ABI call.
 // - Kinds: Bool -> boolean; 8 to 32-bit integers, Float and Double -> number; 64-bit
-//   integers -> bigint; Vec3 -> Vec3; Color -> Color; AssetGuid -> AssetRef; EntityHandle ->
+//   integers -> bigint; Vec3 -> Vec3; WorldPosition -> [number, number, number] (three
+//   doubles); Color -> Color; AssetGuid -> AssetRef; EntityHandle ->
 //   Entity | null (null is the unset handle); an enum -> a union of its C++ enumerator names.
 // - Float or double arrays of length 2, 3, 4, 9 or 16 use tuples.
 // - Left out: fields marked @ge-hidden or [DoNotSerialize], fields of no reflected kind (such

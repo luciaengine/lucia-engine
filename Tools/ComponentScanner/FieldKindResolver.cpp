@@ -148,7 +148,7 @@ ResolvedKind Resolve(const ReflectedField& field, const std::map<std::string, st
         return {ResolveScalar(aliasedEnum->Underlying.value_or("int"), aliases), nullptr, name};
 
     if (name == "WorldPosition")
-        return {FieldKind::Double, nullptr, name, "3"};
+        return {FieldKind::WorldPosition, nullptr, name};
     if (name == "Matrix3x3")
         return {FieldKind::Float, nullptr, name, "9"};
 

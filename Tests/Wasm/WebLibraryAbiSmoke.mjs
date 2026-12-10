@@ -456,6 +456,9 @@ function sampleBytes(field, otherEntity) {
                 for (let k = 0; k < elementSize / 4; ++k) view.setFloat32(at + 4 * k, 0.25 + i + k * 1.5, true);
                 break;
             case 'Double': view.setFloat64(at, 2.5 + i, true); break;
+            case 'WorldPosition':
+                for (let k = 0; k < 3; ++k) view.setFloat64(at + 8 * k, 300000.5 + i + k, true);
+                break;
             case 'EntityHandle': view.setUint32(at, otherEntity, true); break;
             case 'String': break;
             default:

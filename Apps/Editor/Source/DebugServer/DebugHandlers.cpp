@@ -439,6 +439,12 @@ static bool WriteFieldFromJson(ECS::World& world, std::vector<uint8_t>& bytes,
             return false;
         return ECS::WriteFieldElement(field, component, 0, handle);
     }
+    case FieldTypeId::WorldPosition:
+    {
+        Mathematics::WorldPosition position;
+        return Editor::ReadWorldPositionValue(value, field.Name, position, outReason) &&
+               ECS::WriteFieldElement(field, component, 0, position);
+    }
     case FieldTypeId::Mat4:
     case FieldTypeId::Bytes:
     case FieldTypeId::Unknown:

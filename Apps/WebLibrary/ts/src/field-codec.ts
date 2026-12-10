@@ -7,7 +7,11 @@ import type { FieldInfo } from './reflection.js';
 const kElementSize: Partial<Record<FieldKind, number>> = {
     Bool: 1, Int8: 1, Int16: 2, Int32: 4, Int64: 8, UInt8: 1, UInt16: 2, UInt32: 4, UInt64: 8,
     Float: 4, Double: 8, Vec2: 8, Vec3: 12, Vec4: 16, Quat: 16, Mat4: 64, Color: 16, AssetGuid: 16, EntityHandle: 4,
+    WorldPosition: 24,
 };
+
+/** The axes of a WorldPosition: three float64 values, x, y and z in meters. */
+const kWorldPositionAxisCount = 3;
 
 const kVectorKeys: Partial<Record<FieldKind, readonly string[]>> = {
     Vec2: ['x', 'y'], Vec3: ['x', 'y', 'z'], Vec4: ['x', 'y', 'z', 'w'], Quat: ['x', 'y', 'z', 'w'], Color: ['r', 'g', 'b', 'a'],
@@ -36,6 +40,8 @@ function decodeElement(kind: FieldKind, view: DataView, offset: number): unknown
         case 'Float': return view.getFloat32(offset, true);
         case 'Double': return view.getFloat64(offset, true);
         case 'Mat4': return Array.from({ length: 16 }, (_, i) => view.getFloat32(offset + 4 * i, true));
+        case 'WorldPosition':
+            return Array.from({ length: kWorldPositionAxisCount }, (_, i) => view.getFloat64(offset + 8 * i, true));
         case 'AssetGuid': {
             let hex = '';
             for (let i = 0; i < 16; ++i) hex += view.getUint8(offset + i).toString(16).padStart(2, '0');
@@ -75,6 +81,13 @@ function encodeElement(field: FieldInfo, kind: FieldKind, value: unknown, view: 
         case 'Mat4':
             if (!Array.isArray(value) || value.length !== 16) throw invalidValue(field, value, 'an array of 16 numbers');
             value.forEach((v, i) => view.setFloat32(offset + 4 * i, Number(v), true));
+            return;
+        case 'WorldPosition':
+            if (!Array.isArray(value) || value.length !== kWorldPositionAxisCount ||
+                !value.every((v) => typeof v === 'number' && Number.isFinite(v))) {
+                throw invalidValue(field, value, 'an array of 3 finite numbers, x, y and z in meters');
+            }
+            value.forEach((v, i) => view.setFloat64(offset + 8 * i, v, true));
             return;
         case 'AssetGuid': {
             // The compact form, or the dashed form the editor shows (8-4-4-4-12), in either case.

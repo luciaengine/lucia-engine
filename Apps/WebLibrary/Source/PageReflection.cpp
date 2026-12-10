@@ -169,6 +169,7 @@ std::string_view KindName(ECS::FieldTypeId type)
     case FieldTypeId::String: return "String";
     case FieldTypeId::Bytes: return "Bytes";
     case FieldTypeId::RenderLayerMask: return "RenderLayerMask";
+    case FieldTypeId::WorldPosition: return "WorldPosition";
     case FieldTypeId::Unknown: break;
     }
     return "Unknown";

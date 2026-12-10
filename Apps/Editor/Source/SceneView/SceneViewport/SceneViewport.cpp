@@ -197,15 +197,14 @@ Editor::SceneTools::SceneKeyEvent MakeKeyEvent(const UIEvent& ev, bool pressed)
     return keyEv;
 }
 
-/// A measure end in world units. A perspective view puts the end on the plane through the orbit pivot that
-/// faces the camera; a 2D or orthographic view uses the ray origin. The measure ends are 32-bit world values.
-Mathematics::Vector3 MeasurePointFromPointer(const SceneViewController& controller,
-                                             const Editor::SceneTools::ScenePointerEvent& ev)
+/// A measure end as an exact world position. A perspective view puts the end on the plane through the orbit pivot
+/// that faces the camera; a 2D or orthographic view uses the ray origin.
+Mathematics::WorldPosition MeasurePointFromPointer(const SceneViewController& controller,
+                                                   const Editor::SceneTools::ScenePointerEvent& ev)
 {
     if (controller.Is2DMode() || controller.IsOrthographic())
-        return (ev.Anchor + ev.AnchorRay.origin) - Mathematics::WorldPosition{};
-    return Editor::SceneTools::PointerOnViewPlane(ev, controller.GetCameraPose().Distance) -
-           Mathematics::WorldPosition{};
+        return ev.Anchor + ev.AnchorRay.origin;
+    return Editor::SceneTools::PointerOnViewPlane(ev, controller.GetCameraPose().Distance);
 }
 
 /// The camera keys with no modifier conflict: [ and ] step the camera history, F frames the origin and

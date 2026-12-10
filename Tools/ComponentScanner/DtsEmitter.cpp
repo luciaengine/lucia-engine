@@ -48,6 +48,8 @@ std::string_view ScalarType(FieldKind kind)
     case FieldKind::Int64:
     case FieldKind::UInt64:
         return "bigint";
+    case FieldKind::WorldPosition: // x, y and z in meters, three doubles
+        return "[number, number, number]";
     default:
         return ImportedViewType(kind);
     }

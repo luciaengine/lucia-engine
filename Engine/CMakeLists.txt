@@ -3935,6 +3935,7 @@ endif()
 	        Tests/SceneIntegerTests.cpp
 	        Tests/SceneSimulationTickTests.cpp
 	        Tests/SceneStructArrayTests.cpp
+	        Tests/SceneWorldPositionFieldTests.cpp
 	        Tests/SceneSchemaOwnershipTests.cpp
 	        Tests/SceneExportStripTests.cpp
 	        Tests/SplineSceneSerializationTests.cpp

@@ -32,7 +32,7 @@ function field(name: string, kind: FieldKind, size: number, count = 1, enumTable
 const kSchema: Array<[string, StubField[]]> = [
     ['Name', [field('value', 'String', 64)]],
     ['Parent', [field('Entity', 'EntityHandle', 4)]],
-    ['Transform', [field('Position', 'Double', 24, 3), field('Basis', 'Float', 36, 9)]],
+    ['Transform', [field('Position', 'WorldPosition', 24), field('Basis', 'Float', 36, 9)]],
     ['Light', [field('Type', 'UInt32', 4, 1, kLightTypes), field('Color', 'Float', 12, 3), field('Intensity', 'Float', 4),
         field('CastsShadows', 'Bool', 1), field('IntensityUnit', 'UInt32', 4, 1, kLightUnits), field('Range', 'Float', 4),
         field('InnerAngle', 'Float', 4), field('OuterAngle', 'Float', 4), field('Falloff', 'UInt32', 4, 1, kLightFalloffs)]],
@@ -122,7 +122,7 @@ export class StubAbi implements Abi {
             const align = (at: number, to: number) => Math.ceil(at / to) * to;
             let alignment = 4;
             for (const f of fields) {
-                const fieldAlignment = f.kind === 'Double' ? 8 : f.size / f.count >= 4 ? 4 : 1;
+                const fieldAlignment = f.kind === 'Double' || f.kind === 'WorldPosition' ? 8 : f.size / f.count >= 4 ? 4 : 1;
                 size = align(size, fieldAlignment);
                 alignment = Math.max(alignment, fieldAlignment);
                 offsets.push(size);

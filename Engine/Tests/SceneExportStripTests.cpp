@@ -94,7 +94,7 @@ TEST(SceneExportStrip, ExportKeepsAPropAndItsChildWithoutTheMeasureOnIt)
         authoredWorld.AddComponentImmediate(crate, Components::SceneEntityTag{"crate"});
         authoredWorld.AddComponentImmediate(crate, Components::Name{"Crate"});
         Components::MeasureComponent measure{};
-        measure.End[0] = 2.0f;
+        measure.End = Mathematics::WorldPosition{2.0, 0.0, 0.0};
         authoredWorld.AddComponentImmediate(crate, measure);
         const ECS::EntityHandle lid = authoredWorld.CreateEntity();
         authoredWorld.AddComponentImmediate(lid, Components::SceneEntityTag{"lid"});

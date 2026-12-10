@@ -21,6 +21,7 @@
 #include "Mathematics/WorldPosition.h"
 #include "SceneView/MeasureSceneGizmo.h"
 #include "SceneView/SceneViewProjection.h"
+#include "SceneView/SceneViewport/SceneViewportEdits.h"
 #include "SceneView/TransformTool.h"
 #include "SplineECS/SplineService.h"
 
@@ -241,28 +242,12 @@ class SceneViewTransformToolFarFromOriginTests : public ::testing::Test
         MeasureComponent measure{};
         measure.StartEntity = start.GetHandle();
         measure.EndEntity = end.GetHandle();
-        SetPoint(measure.Start, ComputeWorldPose(*m_World, measure.StartEntity).GetPosition());
-        SetPoint(measure.End, ComputeWorldPose(*m_World, measure.EndEntity).GetPosition());
+        measure.Start = ComputeWorldPose(*m_World, measure.StartEntity).GetPosition();
+        measure.End = ComputeWorldPose(*m_World, measure.EndEntity).GetPosition();
         m_World->AddComponentImmediate(root, measure);
         GameEngine::Engine::Renderer::TransformHierarchySystem hierarchy;
         hierarchy.Update(*m_World, 0.0f);
         return root;
-    }
-
-    // The measure keeps its ends as 32-bit world points.
-    static void SetPoint(float (&point)[3], const WorldPosition& position)
-    {
-        point[0] = static_cast<float>(position.X);
-        point[1] = static_cast<float>(position.Y);
-        point[2] = static_cast<float>(position.Z);
-    }
-
-    // Moves the end entity `end`, a child of `root`, to the exact world `point`.
-    void MoveEnd(EntityHandle root, EntityHandle end, const WorldPosition& point)
-    {
-        const WorldTransform parent = ComputeWorldPose(*m_World, root);
-        m_World->GetComponentForWrite<Transform>(end)->Position =
-            GameEngine::Components::LocalPositionUnder(parent, point);
     }
 
     static std::uint64_t Bits(double value)
@@ -374,7 +359,7 @@ TEST_F(SceneViewTransformToolFarFromOriginTests, RotatingAMeasureKeepsItsCenter)
     EXPECT_NEAR(after.Z, before.Z, kMillimeter);
 }
 
-// A 10 mm drag of a measure end 300 km out moves the end 10 mm: no 31.25 mm step.
+// A 10 mm drag of a measure end 300 km out moves the end and the measure's Start 10 mm: no 31.25 mm step.
 TEST_F(SceneViewTransformToolFarFromOriginTests, TenMillimeterEndDragMovesTheEndTenMillimeters)
 {
     const EntityHandle root = MakeMeasure();
@@ -387,7 +372,7 @@ TEST_F(SceneViewTransformToolFarFromOriginTests, TenMillimeterEndDragMovesTheEnd
         [&](const Vector3& delta)
         {
             dragged = dragged + delta;
-            MoveEnd(root, measure.StartEntity, startBefore + dragged);
+            GameEngine::SceneViewportEdits::MoveMeasureEnd(*m_World, root, 1u, startBefore + dragged);
         });
     // Rays along +Z meet the drag plane, which faces +Z through the end, at their own x and y.
     const Vector3 alongZ(0.0f, 0.0f, 1.0f);
@@ -404,6 +389,9 @@ TEST_F(SceneViewTransformToolFarFromOriginTests, TenMillimeterEndDragMovesTheEnd
     EXPECT_NEAR(startAfter.X - startBefore.X, 0.010, kMillimeter);
     EXPECT_NEAR(startAfter.Y - startBefore.Y, 0.0, kMillimeter);
     EXPECT_NEAR(startAfter.Z - startBefore.Z, 0.0, kMillimeter);
+    const WorldPosition saved = m_World->GetComponent<MeasureComponent>(root)->Start;
+    EXPECT_NEAR(saved.X - startBefore.X, 0.010, kMillimeter);
+    EXPECT_NEAR(saved.Z - startBefore.Z, 0.0, kMillimeter);
 }
 
 // A measure end with no Transform reads its WorldTransform: the pivot is the midpoint of the two cached ends.

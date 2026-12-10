@@ -4,6 +4,7 @@
 #include "AssetCore/GUID.h"
 #include "ECS/Entity.h" // ECS::EntityHandle
 #include "ECS/FieldAccess.h"
+#include "Mathematics/WorldPosition.h"
 #include "Scene/SceneIO.h" // FormatAssetReferenceForSave, TryResolveAssetReference, entity-ref helpers
 #include "Scene/RenderLayerMaskText.h"
 #include "Scene/SceneIOContext.h"
@@ -346,6 +347,26 @@ struct RenderLayerMaskSerializer final : IFieldSerializer
     }
 };
 
+// World position: "(x, y, z)" in meters, each the shortest text that reads back as the same double.
+struct WorldPositionSerializer final : IFieldSerializer
+{
+    std::string Write(const std::byte* f, const FieldInfo&, const SceneWriteContext&) const override
+    {
+        return FormatWorldPosition(ReadPod<Mathematics::WorldPosition>(f));
+    }
+    bool Read(std::string_view t, std::byte* f, const FieldInfo&, const SceneReadContext&, std::string* e) const override
+    {
+        Mathematics::WorldPosition position;
+        if (!ParseWorldPosition(t, position))
+        {
+            if (e) *e = "expected (x, y, z)";
+            return false;
+        }
+        WritePod<Mathematics::WorldPosition>(f, position);
+        return true;
+    }
+};
+
 // Enum field codec: serializes the enumerator NAME from the field's own EnumNames table (bound by
 // the scanner — see FieldInfo::EnumNames), not a bare integer. Stateless — the table travels on the
 // FieldInfo passed to Write/Read, so one shared instance serves every enum field, no per-field state
@@ -408,6 +429,7 @@ const StringSerializer             kString;
 const AssetGuidSerializer          kAssetGuid;
 const EntityHandleSerializer       kEntityHandle;
 const RenderLayerMaskSerializer    kRenderLayerMask;
+const WorldPositionSerializer      kWorldPosition;
 const EnumNameSerializer           kEnumCodec;
 
 // Flat dispatch table indexed by FieldTypeId — replaces the old hash map + lazy seed + per-call
@@ -437,8 +459,9 @@ const IFieldSerializer* const kDefaults[] = {
     &kString,     // 20 String
     nullptr,      // 21 Bytes
     &kRenderLayerMask, // 22 RenderLayerMask
+    &kWorldPosition, // 23 WorldPosition
 };
-static_assert(sizeof(kDefaults) / sizeof(kDefaults[0]) == static_cast<std::size_t>(FieldTypeId::RenderLayerMask) + 1,
+static_assert(sizeof(kDefaults) / sizeof(kDefaults[0]) == static_cast<std::size_t>(FieldTypeId::WorldPosition) + 1,
               "kDefaults must have exactly one entry per FieldTypeId");
 
 } // namespace
