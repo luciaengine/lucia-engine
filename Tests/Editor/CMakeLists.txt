@@ -58,6 +58,9 @@ set(EDITOR_TEST_SOURCES
 	# The Transform inspector and the basis: a typed position keeps a sheared or mirrored basis, and each scale
 	# preview starts from the transform at the start of the edit.
 	TransformInspectorBasisTests.cpp
+	# The Transform inspector's position rows: the exact double on display, on a typed or dragged commit and in the
+	# row's clipboard text.
+	TransformInspectorPositionRowTests.cpp
 	PlayModeChangeReviewTests.cpp
 	PlayModeMarkupNotesTests.cpp
 	PlayModePauseTests.cpp
