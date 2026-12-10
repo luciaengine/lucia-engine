@@ -132,7 +132,7 @@ Many node fields refer to textures/buffers via a string "ref".
 - **`View.Color`**: view's color attachment
 - **`View.Depth`**: view's depth attachment
 - **`View.Resolve`**: view's resolve attachment (or `View.Color` if no explicit resolve)
-- **`View.DepthResolved`**: a single-sample copy of the view depth, published by the `DepthResolve` node. It holds everything the color pass depth-tests against, grass included. Bind it in any pass that measures distance to what is on screen or decides what is in front: fog, water, reflections, temporal reprojection, depth of field.
+- **`View.DepthResolved`**: a single-sample copy of the view depth, published by the `DepthResolve` node. At one sample without one, it is the view depth itself. At more than one sample, only a `DepthResolve` node publishes it. A pass that reads it without one gets nothing, and the pipeline warns once. It holds everything the color pass depth-tests against, grass included. Bind it in any pass that measures distance to what is on screen or decides what is in front: fog, water, reflections, temporal reprojection, depth of field.
 - **`View.OccluderDepthResolved`**: the same copy without the non-occluding grass heads. Only occlusion passes that grass must not darken read it: the engine's GTAO and contact-shadow nodes. A C++ node of that kind takes it from `ViewDeclare::ViewOccluderDepthResolved`. Every other pass binds `View.DepthResolved`. Without grass in view, both names are the same texture.
 
 ### Pipeline-defined resources
@@ -160,47 +160,18 @@ Examples of supported texture `format` strings:
 - `RGBA8_UNORM`, `RGBA8_SRGB`, `BGRA8_UNORM`, `BGRA8_SRGB`, `R16G16B16A16_FLOAT`, `D24_UNORM_S8_UINT`, `D32_FLOAT`
 
 Relative `extent.scale` uses the view's internal render extent by default. Set
-`extent.basis` to `"output"` for a resource sized to the display extent after upscaling.
-At render scale 1, both extents are equal. Render scale works in every anti-aliasing mode. A view
+`extent.basis` to `"output"` for a resource sized to the display extent, such as the output of
+`RenderScaleUpscale`. Set it to `"resolve"` for a post-processing resource that takes the size of
+the image it processes: the extent of `View.Resolve` where a pass first uses the resource, which is
+the internal extent before the upscale and the display extent after it, whichever node upscaled.
+Before the upscale, `View.Resolve` is the internal image only when the pipeline names a
+`colorResolveTarget`; without one it is the view's display target from the start.
+A `"resolve"` resource must be `PerView`, and it cannot be the output of `RenderScaleUpscale`. A
+history resource that a pass reads before it is written declares `"render"` or `"output"`.
+At render scale 1, all three extents are equal. Render scale works in every anti-aliasing mode. A view
 with MSAA draws and resolves its multisampled color and depth at the internal extent, so the
 pipeline needs a `DepthResolve` node and a `RenderScaleUpscale` node, and the view needs a
 single-sample resolve target.
-
-With TAA and render scale below 1, the temporal resolve uses the device upscaler when
-available. Metal 3 uses MetalFX on supported Macs. Desktop Vulkan builds can include
-NVIDIA DLSS Super Resolution by configuring CMake with
-`-DGE_DLSS_SDK_ROOT=/path/to/DLSS`. Use a complete SDK checkout with the release
-runtime for the target platform. Editor and Player stage that runtime and its license
-beside the executable. The development headers and static library are build-time dependencies.
-
-Vulkan selects DLSS on NVIDIA hardware when the driver supports the feature and the
-view's formats and render dimensions are supported. Other configurations use Lucia's
-temporal resolve. If encoding fails after the frame is declared, that frame displays
-a bilinear upscale of the current scene and subsequent frames use Lucia's resolve.
-Both paths run before UI composition.
-
-Before distributing a build with DLSS, review NVIDIA's distribution, attribution and
-commercial-release notification requirements and the third-party notices in the
-programming guide. [SDK license](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt)
-and [programming guide](https://github.com/NVIDIA/DLSS/blob/main/doc/DLSS_Programming_Guide_Release.pdf).
-
-### AMD FSR on native Linux
-
-On x86-64 Linux, Vulkan can use FSR 3.1.4 for AMD views with TAA and a render scale below 1.
-Build the [Linux Vulkan port of the FidelityFX SDK](https://github.com/ychwch/FidelityFX-SDK-Linux/tree/2c90b7f4b877b97e5779aa4d09d338c1e29cb75c)
-at the linked revision with the following commands in its checkout. The build needs Vulkan headers,
-the Vulkan loader, Python 3 and `glslangValidator`.
-
-```sh
-cmake -S sdk -B sdk/build_linux -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-  -DFFX_API_BACKEND=VK_X64 -DFFX_FSR3UPSCALER=ON -DFFX_AUTO_COMPILE_SHADERS=ON
-cmake --build sdk/build_linux
-```
-
-Set `-DGE_FSR_SDK_ROOT=/path/to/FidelityFX-SDK-Linux` when configuring Lucia. Player and Editor
-stage the Vulkan backend and license with the executable. The first successful dispatch logs the
-provider version and both resolutions. Set `GE_VK_DISABLE_FSR=1` to compare Lucia's temporal resolve
-at the same render scale.
 
 ## Pass types
 
@@ -242,7 +213,7 @@ Example (tonemap-like):
 Notes / limitations:
 - Currently binds **only set 0**.
 - Uses linear clamp by default. `samplers` maps binding names to presets. `linearRepeat` selects linear repeat.
-- `pushConstants` supplies named float or integer defaults. `ppOverrides: true` lets matching post-process settings override them.
+- `pushConstants` supplies named float or integer defaults. `ppOverrides: true` lets matching post-process settings override them. When the shader declares a push-constant block, the pass pushes it before each draw. A member that nothing sets reads zero.
 - `inputUsages` and `bufferUsages` map binding names to access modes. `StorageWrite` or `UAV` makes the stage write the binding; any other value, `StorageReadWrite` too, makes it a read. The match ignores case.
 
 Skipping a stage and gating an input:
@@ -305,6 +276,7 @@ Notes / limitations:
 - `inputs` and `buffers` map reflected set-0 binding names to graph resources. `inputUsages` and `bufferUsages` declare their access modes. The package must contain the compute stage and matching metadata.
 - An access mode of `StorageWrite` or `UAV` makes the dispatch write the binding, and any other value makes it a read; the match ignores case. `StorageReadWrite` reads and writes a buffer, but makes an image a read: mark an image the kernel stores into `StorageWrite`. The node reads `textureUsages` in place of `inputUsages` only when the pass has no `inputUsages`.
 - `uniformWrites` maps a buffer binding to `{ "u32x4": [a, b, c, d] }`: the dispatch fills that buffer with the four values, which counts as its write.
+- When the shader declares a push-constant block, the pass pushes it before each dispatch. A member that nothing sets reads zero.
 - `shaderPkgFallbacks` (optional) lists the same kernel packaged at smaller workgroups, largest first. The node runs the first package, of `shaderPkg` and these, whose workgroup the device can run. A phone's WebGPU allows 256 invocations per workgroup, and a desktop GPU allows 1024. The last package runs regardless. Every package must write the same output for the same `dispatch`. The shipped graphs list `Shaders/cluster_depth_minmax_t16.shaderpkg` and `_t8` after the 32 x 32 depth min/max kernel.
 
 ### `CpuTextureInput`

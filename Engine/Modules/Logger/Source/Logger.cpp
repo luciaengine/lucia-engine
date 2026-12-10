@@ -18,6 +18,7 @@
 #include <mutex>
 #include <thread>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32) || defined(_WIN64)
@@ -99,6 +100,62 @@ void SetInitialized(Log::LoggerState& state, bool initialized)
     std::lock_guard<std::mutex> lock(state.FallbackMutex);
     state.Initialized.store(initialized, std::memory_order_release);
 }
+
+using SinkList = Log::LoggerState::SinkList;
+
+// The current sink list. The caller holds SinkWriteMutex while it keeps the copy, so ClearSinks and Shutdown
+// destroy the sinks they remove before they return.
+std::shared_ptr<const SinkList> SnapshotSinks(Log::LoggerState& state)
+{
+    std::lock_guard<std::mutex> lock(state.SinkListMutex);
+    return state.Sinks;
+}
+
+// Locks SinkWriteMutex and names this thread in SinkWriteMutexHolder until the unlock, so a sink that logs or flushes
+// from its own Write or Flush does not lock the mutex again on this thread.
+class SinkWriteLock
+{
+  public:
+    explicit SinkWriteLock(Log::LoggerState& state) : m_State(state)
+    {
+        m_State.SinkWriteMutex.lock();
+        m_State.SinkWriteMutexHolder.store(std::this_thread::get_id());
+    }
+
+    ~SinkWriteLock()
+    {
+        m_State.SinkWriteMutexHolder.store({});
+        m_State.SinkWriteMutex.unlock();
+    }
+
+    SinkWriteLock(const SinkWriteLock&) = delete;
+    SinkWriteLock& operator=(const SinkWriteLock&) = delete;
+
+  private:
+    Log::LoggerState& m_State;
+};
+
+// True on the thread that holds SinkWriteMutex through a SinkWriteLock: a sink logs or flushes from its own call.
+bool ThisThreadHoldsSinkWriteMutex(const Log::LoggerState& state)
+{
+    return std::this_thread::get_id() == state.SinkWriteMutexHolder.load();
+}
+
+// The caller holds SinkWriteMutex through a SinkWriteLock.
+void DispatchToSinks(const SinkList& sinks, const LogMessage& message)
+{
+    for (const auto& sink : sinks)
+    {
+        if (sink && sink->IsAvailable() && sink->ShouldLog(message.Level))
+        {
+#if defined(_CPPUNWIND) || defined(__EXCEPTIONS)
+            try { sink->Write(message); } catch (...) {}
+#else
+            sink->Write(message);
+#endif
+        }
+    }
+}
 } // namespace
 
 Log::LoggerState& Log::GetState()
@@ -134,16 +191,16 @@ void Log::Initialize(const Config& config)
     // Initialize does not touch the queue: a running drain thread delivers the queued records,
     // and after Shutdown a record whose push raced Shutdown goes to the new drain thread.
     {
-        std::lock_guard<std::mutex> lock(state.Mutex);
+        std::lock_guard<std::mutex> lock(state.SinkListMutex);
         state.m_Config = config;
 
-        if (state.Sinks.empty())
+        if (state.Sinks->empty())
         {
             ConsoleSink::Config consoleConfig;
             consoleConfig.MinLevel = config.GlobalMinLevel;
             consoleConfig.IncludeSource = config.EnableSourceLocation;
             consoleConfig.UseStderr = config.ConsoleUseStderr;
-            state.Sinks.push_back(std::make_unique<ConsoleSink>(consoleConfig));
+            state.Sinks = std::make_shared<SinkList>(SinkList{std::make_shared<ConsoleSink>(consoleConfig)});
         }
 
         state.Channels.SetGlobalLevel(state.m_Config.GlobalMinLevel);
@@ -189,24 +246,14 @@ void Log::Shutdown()
 
     // Dispatch any remaining owned records synchronously
     {
+        SinkWriteLock writeLock(state);
         std::lock_guard<std::mutex> qLock(state.QueueMutex);
         if (!state.Queue.empty())
         {
-            std::lock_guard<std::mutex> sLock(state.Mutex);
-            for (auto& entry : state.Queue)
+            const std::shared_ptr<const SinkList> sinks = SnapshotSinks(state);
+            for (const LogMessage& entry : state.Queue)
             {
-                const LogMessage& msg = entry;
-                for (auto& sink : state.Sinks)
-                {
-                    if (sink && sink->IsAvailable() && sink->ShouldLog(msg.Level))
-                    {
-#if defined(_CPPUNWIND) || defined(__EXCEPTIONS)
-                        try { sink->Write(msg); } catch (...) {}
-#else
-                        sink->Write(msg);
-#endif
-                    }
-                }
+                DispatchToSinks(*sinks, entry);
             }
             state.Queue.clear();
         }
@@ -218,10 +265,16 @@ void Log::Shutdown()
         state.FlushPromises.clear();
     }
 
-    // Flush and clear sinks
+    // Flush and remove the sinks. The write lock waits for a write in flight, and the removed sinks are
+    // destroyed before Shutdown returns.
     {
-        std::lock_guard<std::mutex> sLock(state.Mutex);
-        for (auto& sink : state.Sinks)
+        SinkWriteLock writeLock(state);
+        std::shared_ptr<const SinkList> removed;
+        {
+            std::lock_guard<std::mutex> listLock(state.SinkListMutex);
+            removed = std::exchange(state.Sinks, std::make_shared<SinkList>());
+        }
+        for (const auto& sink : *removed)
         {
             if (sink)
             {
@@ -232,7 +285,6 @@ void Log::Shutdown()
 #endif
             }
         }
-        state.Sinks.clear();
     }
 
     SetInitialized(state, false);
@@ -245,22 +297,30 @@ void Log::AddSink(std::unique_ptr<LogSink> sink)
         return;
 
     auto& state = GetState();
-    std::lock_guard<std::mutex> lock(state.Mutex);
+    std::lock_guard<std::mutex> lock(state.SinkListMutex);
 
-    state.Sinks.push_back(std::move(sink));
+    auto sinks = std::make_shared<SinkList>(*state.Sinks);
+    sinks->push_back(std::move(sink));
+    state.Sinks = std::move(sinks);
 
     state.Channels.SetGlobalLevel(state.m_Config.GlobalMinLevel);
 }
 
 void Log::ClearSinks()
 {
-    // Flush returns with QueueMutex released, and only then is Mutex taken. The lock order is QueueMutex -> Mutex.
+    // Flush returns with QueueMutex released, and only then are the sink locks taken.
     Flush();
 
     auto& state = GetState();
-    std::lock_guard<std::mutex> lock(state.Mutex);
+    SinkWriteLock writeLock(state);
+    std::shared_ptr<const SinkList> removed;
+    {
+        std::lock_guard<std::mutex> listLock(state.SinkListMutex);
+        removed = std::exchange(state.Sinks, std::make_shared<SinkList>());
+        state.Channels.SetGlobalLevel(LogLevel::Off);
+    }
 
-    for (auto& sink : state.Sinks)
+    for (const auto& sink : *removed)
     {
         if (sink)
         {
@@ -271,15 +331,12 @@ void Log::ClearSinks()
 #endif
         }
     }
-
-    state.Sinks.clear();
-    state.Channels.SetGlobalLevel(LogLevel::Off);
 }
 
 void Log::SetLogLevel(LogLevel level)
 {
     auto& state = GetState();
-    std::lock_guard<std::mutex> lock(state.Mutex);
+    std::lock_guard<std::mutex> lock(state.SinkListMutex);
 
     state.m_Config.GlobalMinLevel = level;
     state.Channels.SetGlobalLevel(level);
@@ -527,16 +584,33 @@ void Log::DispatchCritical(const LogMessage& msg)
     if (!state.Initialized.load(std::memory_order_acquire) && WriteFallbackLine(state, LogLevel::Critical, msg.Message))
         return;
 
-    // Re-entrancy guard: drain thread already holds state.Mutex during dispatch.
-    // Acquiring it again would deadlock (non-recursive mutex).
-    if (std::this_thread::get_id() == state.DrainThreadId.load(std::memory_order_acquire))
+    // A sink logs from its own Write or Flush, and this thread holds SinkWriteMutex. Write at once.
+    if (ThisThreadHoldsSinkWriteMutex(state))
     {
-        DispatchToSinks(state, msg);
+        DispatchToSinks(*SnapshotSinks(state), msg);
         return;
     }
 
-    std::lock_guard<std::mutex> lock(state.Mutex);
-    DispatchToSinks(state, msg);
+    // The records queued before this one are written first, so the records of one thread keep their order.
+    SinkWriteLock writeLock(state);
+    std::vector<LogMessage> queued;
+    bool flushRequested = false;
+    {
+        std::lock_guard<std::mutex> queueLock(state.QueueMutex);
+        queued.swap(state.Queue);
+        // The drain thread flushes the sinks after these writes, as it flushes the records it writes itself.
+        flushRequested = state.DrainRunning.load(std::memory_order_acquire);
+        if (flushRequested)
+            state.FlushPromises.emplace_back();
+    }
+    if (flushRequested)
+        state.QueueCV.notify_one();
+    const std::shared_ptr<const SinkList> sinks = SnapshotSinks(state);
+    for (const LogMessage& entry : queued)
+    {
+        DispatchToSinks(*sinks, entry);
+    }
+    DispatchToSinks(*sinks, msg);
 }
 
 void Enqueue(const LogChannel& channel, LogLevel level, const char* file, int line, const char* function,
@@ -583,44 +657,17 @@ void Log::PushEntry(LogMessage&& entry)
         return;
     }
 
-    // Synchronous fallback (drain thread not running). If we ARE the drain
-    // thread, a sink callback logged during the final shutdown drain: Mutex is
-    // already held by this thread (non-recursive), and dispatching inline
-    // would recurse through any sink that logs on every message. Drop the
-    // entry — the logger is past the point of accepting work.
-    if (std::this_thread::get_id() == state.DrainThreadId.load(std::memory_order_acquire))
+    // Synchronous path (drain thread not running). A sink logs from its own Write or Flush, and this thread holds
+    // SinkWriteMutex: drop the record. Writing it would lock the mutex again or recurse through a sink that logs on
+    // every record.
+    if (ThisThreadHoldsSinkWriteMutex(state))
     {
         return;
     }
 
-    const LogMessage& msg = entry;
-    std::lock_guard<std::mutex> lock(state.Mutex);
-    for (auto& sink : state.Sinks)
-    {
-        if (sink && sink->IsAvailable() && sink->ShouldLog(msg.Level))
-        {
-#if defined(_CPPUNWIND) || defined(__EXCEPTIONS)
-            try { sink->Write(msg); } catch (...) {}
-#else
-            sink->Write(msg);
-#endif
-        }
-    }
-}
-
-void Log::DispatchToSinks(LoggerState& state, const LogMessage& message)
-{
-    for (auto& sink : state.Sinks)
-    {
-        if (sink && sink->IsAvailable() && sink->ShouldLog(message.Level))
-        {
-#if defined(_CPPUNWIND) || defined(__EXCEPTIONS)
-            try { sink->Write(message); } catch (...) {}
-#else
-            sink->Write(message);
-#endif
-        }
-    }
+    SinkWriteLock writeLock(state);
+    const std::shared_ptr<const SinkList> sinks = SnapshotSinks(state);
+    DispatchToSinks(*sinks, entry);
 }
 
 void Log::DrainThreadFunc(LoggerState& state)
@@ -669,24 +716,29 @@ void Log::DrainThreadFunc(LoggerState& state)
                 state.QueueCV.wait(lock, wakePredicate);
             }
             state.DrainThreadWaiting.store(false, std::memory_order_relaxed);
-
-            localBatch.swap(state.Queue);
-            localPromises.swap(state.FlushPromises);
         }
 
-        // Dispatch owned records to sinks (single lock for the entire batch).
-        if (!localBatch.empty())
+        // The batch is taken and written under one SinkWriteMutex hold, so no Critical record comes between.
         {
-            std::lock_guard<std::mutex> sLock(state.Mutex);
-            for (auto& entry : localBatch)
+            SinkWriteLock writeLock(state);
             {
-                DispatchToSinks(state, entry);
+                std::lock_guard<std::mutex> lock(state.QueueMutex);
+                localBatch.swap(state.Queue);
+                localPromises.swap(state.FlushPromises);
             }
-            localBatch.clear();
-            if (!sinksDirty)
+            if (!localBatch.empty())
             {
-                sinksDirty = true;
-                flushDeadline = std::chrono::steady_clock::now() + kMaxUnflushedSinkLatency;
+                const std::shared_ptr<const SinkList> sinks = SnapshotSinks(state);
+                for (const LogMessage& entry : localBatch)
+                {
+                    DispatchToSinks(*sinks, entry);
+                }
+                localBatch.clear();
+                if (!sinksDirty)
+                {
+                    sinksDirty = true;
+                    flushDeadline = std::chrono::steady_clock::now() + kMaxUnflushedSinkLatency;
+                }
             }
         }
         if (sinksDirty && std::chrono::steady_clock::now() >= flushDeadline)
@@ -697,8 +749,9 @@ void Log::DrainThreadFunc(LoggerState& state)
         if (!localPromises.empty() || flushDue)
         {
             {
-                std::lock_guard<std::mutex> sLock(state.Mutex);
-                for (auto& sink : state.Sinks)
+                SinkWriteLock writeLock(state);
+                const std::shared_ptr<const SinkList> sinks = SnapshotSinks(state);
+                for (const auto& sink : *sinks)
                 {
                     if (sink && sink->IsAvailable())
                     {
@@ -721,16 +774,16 @@ void Log::DrainThreadFunc(LoggerState& state)
         if (!state.DrainRunning.load(std::memory_order_acquire))
         {
             {
-                std::lock_guard<std::mutex> lock(state.QueueMutex);
-                localBatch.swap(state.Queue);
-                localPromises.swap(state.FlushPromises);
-            }
-            if (!localBatch.empty())
-            {
-                std::lock_guard<std::mutex> sLock(state.Mutex);
-                for (auto& entry : localBatch)
+                SinkWriteLock writeLock(state);
                 {
-                    DispatchToSinks(state, entry);
+                    std::lock_guard<std::mutex> lock(state.QueueMutex);
+                    localBatch.swap(state.Queue);
+                    localPromises.swap(state.FlushPromises);
+                }
+                const std::shared_ptr<const SinkList> sinks = SnapshotSinks(state);
+                for (const LogMessage& entry : localBatch)
+                {
+                    DispatchToSinks(*sinks, entry);
                 }
                 localBatch.clear();
             }
@@ -738,8 +791,9 @@ void Log::DrainThreadFunc(LoggerState& state)
             if (!localPromises.empty())
             {
                 {
-                    std::lock_guard<std::mutex> sLock(state.Mutex);
-                    for (auto& sink : state.Sinks)
+                    SinkWriteLock writeLock(state);
+                    const std::shared_ptr<const SinkList> sinks = SnapshotSinks(state);
+                    for (const auto& sink : *sinks)
                     {
                         if (sink && sink->IsAvailable())
                         {
@@ -771,15 +825,19 @@ void Log::Flush()
         return;
     }
 
-    if (std::this_thread::get_id() == state.DrainThreadId.load(std::memory_order_acquire))
+    // A sink flushes from its own Write or Flush, and this thread holds SinkWriteMutex (or is the drain thread).
+    // A wait for the drain thread or for the mutex would wait for this thread, so return.
+    if (ThisThreadHoldsSinkWriteMutex(state) ||
+        std::this_thread::get_id() == state.DrainThreadId.load(std::memory_order_acquire))
     {
         return;
     }
 
     if (!state.DrainRunning.load(std::memory_order_acquire))
     {
-        std::lock_guard<std::mutex> lock(state.Mutex);
-        for (auto& sink : state.Sinks)
+        SinkWriteLock writeLock(state);
+        const std::shared_ptr<const SinkList> sinks = SnapshotSinks(state);
+        for (const auto& sink : *sinks)
         {
             if (sink && sink->IsAvailable())
             {
@@ -818,16 +876,15 @@ bool Log::FlushForCrash(std::chrono::milliseconds timeout)
         return true;
     }
 
-    // The drain thread flushes the sinks itself; waiting on its own
-    // acknowledgement would never return. Report false: nothing was flushed, and the
-    // caller reaching here died inside a sink on the drain thread — precisely the case
-    // where the tail IS at risk, so it must not be told otherwise.
-    if (std::this_thread::get_id() == state.DrainThreadId.load(std::memory_order_acquire))
+    // This thread holds SinkWriteMutex (it died inside a sink), or it is the drain thread, which would wait for its
+    // own acknowledgement. Nothing can be flushed, so report false: the tail is at risk.
+    if (ThisThreadHoldsSinkWriteMutex(state) ||
+        std::this_thread::get_id() == state.DrainThreadId.load(std::memory_order_acquire))
     {
         return false;
     }
 
-    // Flushing the sinks directly would mean taking state.Mutex, and that is the
+    // Flushing the sinks directly would mean taking SinkWriteMutex, and that is the
     // one thing a death path must not do: the crashing thread may be the thread
     // holding it (it is non-recursive, so even try_lock is undefined from the
     // owner). So the entire operation is "ask the drain thread, bounded" — with
@@ -891,8 +948,8 @@ const char* Log::GetCachedThreadId()
 size_t Log::GetSinkCount()
 {
     auto& state = GetState();
-    std::lock_guard<std::mutex> lock(state.Mutex);
-    return state.Sinks.size();
+    std::lock_guard<std::mutex> lock(state.SinkListMutex);
+    return state.Sinks->size();
 }
 
 } // namespace Logger

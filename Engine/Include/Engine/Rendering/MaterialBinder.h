@@ -37,6 +37,7 @@
 #include "Rendering/Core/HashUtils.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
 #include "Types/StringId.h"
+#include "Types/Types.h"
 
 #include <array>
 #include <atomic>
@@ -85,6 +86,9 @@ class MaterialBinder
     /// Start a binding session on the thread that owns the command list.
     /// Resources are resolved device handles; each pass instance has an independent cache scope.
     /// The returned sticky state belongs to this encoder and device frame.
+    /// `passInstanceIndex` is part of the per-pass set's cache key: passes that share (view, keywords, layout) but
+    /// bind their own per-pass resources need different values. Depth passes pass DepthPassInstanceIndex, world
+    /// passes WorldPassInstanceIndex, and a pass that runs once a view passes 0.
     PassBindingContext BeginPass(
         ::GameEngine::Rendering::CommandList& cmd,
         ::GameEngine::Rendering::ViewId view,
@@ -218,7 +222,9 @@ class MaterialBinder
         const Rendering::DescriptorBindingPlan& plan, const DrawBindings& draw);
 
     // A digest selects a bucket. Exact plan and write equality below decide
-    // whether the cached descriptor may be reused.
+    // whether the cached descriptor may be reused. PassInstanceIndex separates
+    // passes that share view, keywords and layout but bind their own per-pass
+    // resources (DepthPassInstanceIndex, WorldPassInstanceIndex).
     struct PerPassCacheKey
     {
         uint64_t ViewBits;

@@ -1,4 +1,5 @@
 #include "FileSystem/FileSystem.h"
+#include "Types/PathUtils.h"
 
 namespace GameEngine::FileSystem
 {
@@ -10,10 +11,10 @@ std::filesystem::path ProjectLibraryRoot()
 
 bool IsCaseSensitive()
 {
-#if defined(__linux__) || defined(GE_PLATFORM_IOS)
+#if defined(GE_PLATFORM_IOS)
     return true;
 #else
-    return false;
+    return kDefaultVolumeLetterCase == PathLetterCase::Kept;
 #endif
 }
 

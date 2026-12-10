@@ -48,6 +48,8 @@ enum class CascadeCasters : uint8_t
 // arms ran in recording order, and the recorded value is reset on every
 // pipeline build — narrowing at declaration would miss Instanced for one
 // frame per pipeline (re)load.
+// Entity heads take kEntityDepthPassKeywords (DepthDrawRecorder.h): the pass
+// reads no world-pass keywords from the view.
 struct DepthOnlyPassParamsRG
 {
     Rendering::ViewId ViewId{};
@@ -67,6 +69,10 @@ struct DepthOnlyPassParamsRG
     uint32_t RasterizationSamples = 0;
     DepthPassType PassType = DepthPassType::Prepass;
     uint32_t CascadeIndex = 0;
+    // The pass's slice within its type, below 1 << 16: a cascade, a point light's (slot, face) layer,
+    // an area or spot pass's cull slot. With PassType it keys the per-pass descriptor set
+    // (DepthPassInstanceIndex), so two passes of one type in one view with different cameras differ here.
+    uint32_t SliceIndex = 0;
     // Physical page within a virtual atlas; absent for conventional depth passes.
     std::optional<uint32_t> VirtualPageTile;
     // The caster slice a virtual page draws from: its own page slice when it renders, the
@@ -84,6 +90,9 @@ struct DepthOnlyPassParamsRG
         Rendering::GPUDrawStreamBuilder::SlicePhase::A;
     // Camera prepass only (PassType Prepass, phase A); every other pass ignores it.
     PrepassHeads Heads = PrepassHeads::Occluding;
+    // A kept cascade only: draw the records of this caster class (ClassSegments). Unset draws
+    // Segments(), the draw list of every other pass.
+    std::optional<Rendering::GPUDrawStreamBuilder::CasterClass> DrawnCasterClass;
     ResolvedPassResources Resources;
 };
 

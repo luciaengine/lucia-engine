@@ -1,5 +1,4 @@
 #include "UI/Controls/GridView.h"
-#include "Mathematics/Interpolation.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/ScrollView.h"
 #include "DropFeedbackClasses.h"
@@ -201,10 +200,10 @@ void GridView::EnqueuePumpWork(UIManager& ui)
                                  VirtualizationCoordinator::Reason::DataChanged);
 }
 
-void GridView::AutoScrollDuringDrag(float mouseX, float mouseY)
+void GridView::AutoScrollDuringDrag(Mathematics::Vector2 pointer, std::chrono::duration<float> elapsed)
 {
     if (m_Scroll)
-        m_Scroll->AutoScrollNearEdge(mouseX, mouseY);
+        m_Scroll->ScrollTowardPointerNearEdge(pointer, elapsed);
 }
 
 bool GridView::AcceptsPayload(UI::Interaction::PayloadTypeId typeId) const
@@ -277,6 +276,15 @@ void GridView::UpdateDropPreviewClasses()
                              s.boundId == m_DropPreview.Hit.TargetId;
         UI::SetDropFeedbackClasses(*s.cell, hovered, m_DropPreview.Allowed);
     }
+}
+
+void GridView::EndCellGesture()
+{
+    m_DragStartedThisGesture = false;
+    m_DragCandidate = false;
+    m_PendingCollapseToSingle = false;
+    m_PendingCollapseId = 0;
+    m_PendingRenameRequest = false;
 }
 
 void GridView::ClearHover()
@@ -721,16 +729,15 @@ void GridView::EnsureCellPoolSize(int desired)
             e.Stop();
         });
 
+        // A cancelled press ends with no rename, no collapse of the selection and no drag.
+        cellRaw->RegisterEventHandler(kEventMouseCancel, [this](UIEvent&) { EndCellGesture(); });
+
         cellRaw->RegisterEventHandler(kEventMouseUp, [this, slotIndex](UIEvent& e)
                                       {
             // If this gesture became a drag, suppress click behavior.
             if (m_DragStartedThisGesture)
             {
-                m_DragStartedThisGesture = false;
-                m_DragCandidate = false;
-                m_PendingCollapseToSingle = false;
-                m_PendingCollapseId = 0;
-                m_PendingRenameRequest = false;
+                EndCellGesture();
                 e.Stop();
                 return;
             }
@@ -867,10 +874,11 @@ void GridView::DestroyTailSlot()
 {
     if (m_CellPool.empty())
         return;
-    CellSlot& slot = m_CellPool.back();
-    if (m_Content && slot.cell)
-        (void)m_Content->TakeChild(slot.cell);
+    UIElement* const cell = m_CellPool.back().cell;
     m_CellPool.pop_back();
+    // RemoveChild announces the detach before the cell dies.
+    if (m_Content && cell)
+        m_Content->RemoveChild(cell);
 }
 
 bool GridView::BindCell(int slotIndex, int itemIndex, int row, int col)

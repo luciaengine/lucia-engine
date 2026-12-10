@@ -81,16 +81,23 @@ void Execute(ParticleProcessorContext& context)
     const float keep = 1.0f - Math::Clamp01(parameters.Damping);
     const bool settles = parameters.Damping >= 1.0f && bounce <= 0.0f;
     const auto& frame = context.Emitter;
+    // The plane is in world space; the particles are relative to the simulation's origin.
+    const Mathematics::WorldPosition& origin = frame.SimulationOrigin;
+    const float planeOffset = planeNormal
+        ? static_cast<float>(
+              static_cast<double>(parameters.PlaneOffset) -
+              (planeNormal->x * origin.X + planeNormal->y * origin.Y + planeNormal->z * origin.Z))
+        : 0.0f;
     for (const uint32 i : context.Particles)
     {
         if (settled[i])
             continue;
-        const Vector3 to = frame.LocalSpace ? frame.LocalToWorldPoint(positions[i]) : positions[i];
+        const Vector3 to = frame.SimulationToWorldPoint(positions[i]);
         const float radius = std::max(0.0f, parameters.Radius) * sizes[i];
         CollisionHit hit;
         if (planeNormal)
         {
-            const float distance = Vector3::Dot(to, *planeNormal) - parameters.PlaneOffset;
+            const float distance = Vector3::Dot(to, *planeNormal) - planeOffset;
             if (!(distance <= radius))
             {
                 contacts[i] &= ~contactBit;

@@ -1,6 +1,7 @@
 #include "Panels/BuildPanel.h"
 #include "Panels/BuildPanel/ExportRequirementsSection.h"
 #include "AssetCore/PathNormalization.h"
+#include "Panels/BuildPanel/StatusText.h"
 #include "Editor/Registries/BuildExporterRegistry.h"
 #include "Editor/Settings/BuildFolderDefaults.h"
 #include "Editor/Settings/BuildRenderPipelineSettings.h"
@@ -418,9 +419,11 @@ void BuildPanel::BuildUI()
     m_RequirementsSection = requirements.get();
     container->AddChild(std::move(requirements));
 
-    // Build status label
+    // Build status: the stylesheet keeps the line to one line with an ellipsis, and SetStatusText puts
+    // the whole message in its hover text.
     {
         auto statusLabel = std::make_unique<Label>();
+        statusLabel->SetId("build-panel-status");
         statusLabel->AddClass("build-panel-status-label");
         m_StatusLabel = statusLabel.get();
         container->AddChild(std::move(statusLabel));
@@ -914,27 +917,20 @@ static std::string LoadBuildIconForPlatform(const std::string& platformName)
     return iconPath;
 }
 
-// The refusal of a build with no scene: the list the platform reads, and a startup scene that is gone.
-static std::string DescribeMissingBuildScene(const std::string& platformName)
+// The refusal of a build with no scene, from the list the platform reads and the project's startup scene setting.
+static std::string RefuseBuildWithoutScene(const std::string& platformName)
 {
     const std::string sceneList = Editor::LoadBuildPlatformUseGlobalScenes(platformName)
                                       ? std::string("the Global scene list")
                                       : "the " + BuildPlatformDisplayName(platformName) + " scene list";
-    std::string message = "No scene to build. In Settings > Build, drop a scene on " + sceneList + ".";
     const auto& root = EngineCore::GetInstance().GetWorkspaceRoot();
     Editor::SettingsStore prefs = root.empty() ? Editor::OpenEditorPreferences() : Editor::OpenProjectSettings(root);
     std::string err;
     prefs.Load(&err);
     // LoadEffectiveBuildScenes logs the nested-key instruction on the same click, so this path puts it in the message only.
     const std::string nestedFix = Editor::DescribeNestedProjectStartupScene(prefs);
-    if (!nestedFix.empty())
-        return message + " " + nestedFix + ".";
-    const std::string startupScene = Editor::ReadProjectStartupScene(prefs);
-    if (!startupScene.empty())
-        message += " The project's startup scene '" + startupScene +
-                   "' is not a scene file in the Assets folder: correct " + Editor::kProjectStartupSceneKey +
-                   " in .Editor/ProjectSettings.json.";
-    return message;
+    return Editor::DescribeMissingBuildScene(sceneList, nestedFix,
+                                             nestedFix.empty() ? Editor::ReadProjectStartupScene(prefs) : std::string());
 }
 
 static bool RelativePathStartsWithParentTraversal(const std::filesystem::path& rel)
@@ -1051,7 +1047,7 @@ BuildSettings BuildPanel::GatherBuildSettings(const std::string& platform)
     const auto& wsRoot = engine.GetWorkspaceRoot();
 
     settings.platformName = platform;
-    settings.scenes = Editor::LoadEffectiveBuildScenes(platform);
+    settings.scenes = Editor::LoadEffectiveBuildScenes(platform, wsRoot, engine.IsWorkspaceRootFallback());
 
     settings.applicationIconPath = LoadBuildIconForPlatform(settings.platformName);
 
@@ -1064,69 +1060,11 @@ BuildSettings BuildPanel::GatherBuildSettings(const std::string& platform)
     settings.editorSDKPath = ApplicationPaths::GetExecutableDirectory() / "SDK";
     settings.runtimeDepsPath = ApplicationPaths::GetExecutableDirectory();
 
-    // Player config derived from project settings.
+    // The game config the export ships: the project's settings, then the scene and pipeline this build ships.
     GameConfig& cfg = settings.playerConfig;
-    cfg.gameName = Editor::LoadBuildStringSetting(Editor::kBuildGameNamePrefKey, Editor::kDefaultBuildGameName);
+    cfg = LoadProjectGameConfig(wsRoot);
     cfg.startupScene = settings.scenes.empty() ? "" : settings.scenes[0];
     cfg.renderPipeline = settings.renderPipelinePath;
-    cfg.windowWidth = 1920;
-    cfg.windowHeight = 1080;
-    cfg.windowMode = LoadBuildPlayerWindowMode();
-    cfg.vsync = true;
-    {
-        auto prefs = wsRoot.empty() ? Editor::OpenEditorPreferences() : Editor::OpenProjectSettings(wsRoot);
-        std::string err;
-        (void)prefs.Load(&err);
-        const auto& rootJson = prefs.Json();
-        if (rootJson.is_object())
-        {
-            const auto itRendering = rootJson.find("rendering");
-            if (itRendering != rootJson.end() && itRendering->is_object())
-            {
-                const auto itHdr = itRendering->find("hdr");
-                if (itHdr != itRendering->end() && itHdr->is_object())
-                {
-                    const auto& hdr = *itHdr;
-                    if (hdr.contains("enabled") && hdr["enabled"].is_boolean())
-                        cfg.hdrEnabled = hdr["enabled"].get<bool>();
-                    if (hdr.contains("mode") && hdr["mode"].is_string())
-                        cfg.hdrMode = Rendering::HdrOutputModeFromString(hdr["mode"].get<std::string>());
-                    if (hdr.contains("swapchainBitDepth"))
-                    {
-                        if (hdr["swapchainBitDepth"].is_number_integer() && hdr["swapchainBitDepth"].get<int>() == 16)
-                            cfg.hdrSwapchainBitDepth = Rendering::HdrSwapchainBitDepth::Float16;
-                        else if (hdr["swapchainBitDepth"].is_string())
-                        {
-                            std::string bitDepth = ToLowerAscii(hdr["swapchainBitDepth"].get<std::string>());
-                            bitDepth.erase(std::remove_if(bitDepth.begin(), bitDepth.end(), [](char c) {
-                                return c == '-' || c == '_' || c == ' ';
-                            }), bitDepth.end());
-                            cfg.hdrSwapchainBitDepth = (bitDepth == "16" || bitDepth == "float16" || bitDepth == "fp16" || bitDepth == "rgba16f")
-                                                           ? Rendering::HdrSwapchainBitDepth::Float16
-                                                           : Rendering::HdrSwapchainBitDepth::Bit10;
-                        }
-                        else
-                            cfg.hdrSwapchainBitDepth = Rendering::HdrSwapchainBitDepth::Bit10;
-                    }
-                    if (hdr.contains("targetDisplay") && hdr["targetDisplay"].is_number_integer())
-                        cfg.hdrTargetDisplay = hdr["targetDisplay"].get<int>();
-                    if (hdr.contains("metadata") && hdr["metadata"].is_object())
-                    {
-                        const auto& metadata = hdr["metadata"];
-                        auto readFloat = [&](const char* key, float& outValue) {
-                            if (metadata.contains(key) && metadata[key].is_number())
-                                outValue = metadata[key].get<float>();
-                        };
-                        readFloat("maxMasteringLuminance", cfg.hdrStaticMetadata.maxMasteringLuminance);
-                        readFloat("minMasteringLuminance", cfg.hdrStaticMetadata.minMasteringLuminance);
-                        readFloat("maxContentLightLevel", cfg.hdrStaticMetadata.maxContentLightLevel);
-                        readFloat("maxFrameAverageLightLevel", cfg.hdrStaticMetadata.maxFrameAverageLightLevel);
-                        readFloat("paperWhiteNits", cfg.hdrStaticMetadata.paperWhiteNits);
-                    }
-                }
-            }
-        }
-    }
 
     // The executable owns custom application sources only. Gameplay native
     // sources elsewhere in Assets are built and staged as the user module.
@@ -1208,10 +1146,21 @@ BuildSettings BuildPanel::GatherBuildSettings(const std::string& platform)
     return settings;
 }
 
-void BuildPanel::OnBuildClicked()
+void BuildPanel::SetStatusText(const std::string& text)
+{
+    if (!m_StatusLabel)
+        return;
+    m_StatusLabel->SetText(text);
+    m_StatusLabel->SetTooltip(text);
+}
+
+std::string BuildPanel::OnBuildClicked()
 {
     if (IsBuilding())
-        return;
+    {
+        Logger::Log::Warning("Build: A build is already in progress");
+        return "A build is already running. Wait for it to end, or cancel it.";
+    }
 
     std::vector<std::unique_ptr<PlatformBuild>> builds;
     for (const auto& row : m_Platforms)
@@ -1230,9 +1179,18 @@ void BuildPanel::OnBuildClicked()
     }
     if (builds.empty())
     {
-        if (m_StatusLabel)
-            m_StatusLabel->SetText("Enable at least one platform to build.");
-        return;
+        const std::string message = "Enable at least one platform to build.";
+        SetStatusText(message);
+        return message;
+    }
+
+    if (const std::string scanRefusal =
+            Editor::DescribeStartupScanRefusal(EngineCore::GetInstance().GetAssetManager().GetRegistry());
+        !scanRefusal.empty())
+    {
+        Logger::Log::Error("Build: {}", scanRefusal);
+        SetStatusText(scanRefusal);
+        return scanRefusal;
     }
 
     for (auto first = builds.begin(); first != builds.end(); ++first)
@@ -1296,6 +1254,21 @@ void BuildPanel::OnBuildClicked()
     }
     if (RefreshBuildRows())
         ScheduleBuildTimerTick();
+    return {};
+}
+
+void BuildPanel::ReportFarFormPreparation(const std::string& status)
+{
+    SetStatusText(status);
+}
+
+void BuildPanel::CancelFarFormPreparation()
+{
+    m_PreparingFarForms = false;
+}
+
+void BuildPanel::SubmitExport(BuildSettings, Editor::BuildExporterDescriptor, bool)
+{
 }
 
 void BuildPanel::RunPlatformBuild(PlatformBuild& build)
@@ -1311,7 +1284,7 @@ void BuildPanel::RunPlatformBuild(PlatformBuild& build)
         if (build.settings.scenes.empty())
         {
             std::lock_guard<std::mutex> lock(m_ProgressMutex);
-            build.status.progress.statusMessage = DescribeMissingBuildScene(build.status.platform);
+            build.status.progress.statusMessage = RefuseBuildWithoutScene(build.status.platform);
             build.status.progress.errors.push_back(build.status.progress.statusMessage);
         }
         else if (!build.pipeline->IsCancelled())
@@ -1506,9 +1479,9 @@ void BuildPanel::TriggerBuild()
     PostAction([this]() { OnBuildClicked(); });
 }
 
-void BuildPanel::TriggerBuildImmediate()
+std::string BuildPanel::TriggerBuildImmediate()
 {
-    OnBuildClicked();
+    return OnBuildClicked();
 }
 
 bool BuildPanel::SetOnlyEnabledPlatform(const std::string& platformName)
@@ -1546,8 +1519,7 @@ void BuildPanel::OnCancelClicked()
     m_Cancelling = true;
     for (const auto& build : m_Builds)
         build->pipeline->RequestCancel();
-    if (m_StatusLabel)
-        m_StatusLabel->SetText("Cancelling builds...");
+    SetStatusText("Cancelling builds...");
 }
 
 void BuildPanel::UpdateBuildButtonState()
@@ -1558,43 +1530,6 @@ void BuildPanel::UpdateBuildButtonState()
         m_BuildButton->SetText("Cancel");
     else
         m_BuildButton->SetText("Build");
-}
-
-namespace
-{
-constexpr const char* kBuildPlayerWindowModePrefKey = "build.player.windowMode";
-
-Editor::SettingsStore OpenBuildPlayerSettingsStore()
-{
-    const auto& root = EngineCore::GetInstance().GetWorkspaceRoot();
-    if (!root.empty())
-        return Editor::OpenProjectSettings(root);
-    return Editor::OpenEditorPreferences();
-}
-} // namespace
-
-WindowMode LoadBuildPlayerWindowMode()
-{
-    std::string storedMode;
-    auto prefs = OpenBuildPlayerSettingsStore();
-    std::string err;
-    prefs.Load(&err);
-    if (!prefs.TryGetString(kBuildPlayerWindowModePrefKey, storedMode) || storedMode.empty())
-        return WindowMode::Windowed;
-
-    WindowMode parsed = WindowMode::Windowed;
-    if (TryParseWindowMode(storedMode, parsed))
-        return parsed;
-    return WindowMode::Windowed;
-}
-
-void SaveBuildPlayerWindowMode(WindowMode mode)
-{
-    auto prefs = OpenBuildPlayerSettingsStore();
-    std::string err;
-    prefs.Load(&err);
-    prefs.SetString(kBuildPlayerWindowModePrefKey, WindowModeToString(mode));
-    prefs.Save(&err);
 }
 
 } // namespace GameEngine

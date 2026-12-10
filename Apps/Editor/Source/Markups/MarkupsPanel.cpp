@@ -188,6 +188,12 @@ void MarkupsPanel::ShowTab(Tab tab)
         tab == Tab::Markups ? button->AddClass("markups-tab-chosen") : button->RemoveClass("markups-tab-chosen");
     if (Button* button = m_ActivityTabButton.Get())
         tab == Tab::Activity ? button->AddClass("markups-tab-chosen") : button->RemoveClass("markups-tab-chosen");
+    // Show All and Hide All act on the rows' eyes, which only the Mark-ups tab shows.
+    for (Button* button : {m_ShowAllButton.Get(), m_HideAllButton.Get()})
+    {
+        if (button)
+            tab == Tab::Markups ? button->RemoveClass("hidden") : button->AddClass("hidden");
+    }
     Rebuild();
 }
 

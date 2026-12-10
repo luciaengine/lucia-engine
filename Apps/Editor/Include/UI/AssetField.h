@@ -10,13 +10,13 @@
 #include "AssetCore/AssetTypes.h"
 #include "AssetCore/Asset.h"
 #include "AssetCore/GUID.h"
+#include "Assets/AssetSearchProvider.h"
 #include "UI/ReferenceFieldBase.h"
 
 namespace GameEngine
 {
 
 class AssetRegistry;
-class AssetSearchProvider;
 class IThumbnailProvider;
 struct AssetIndexRecord;
 
@@ -43,6 +43,23 @@ public:
     using ValueChangedCallback = std::function<void(const GUID& newValue)>;
     using RevealCallback = std::function<void(const std::filesystem::path& assetPath)>;
 
+    /// The words that tell a user what this field takes. An empty member keeps the default.
+    struct CandidateText
+    {
+        /// The picker's search placeholder ("Search heightmaps").
+        std::string Placeholder;
+        /// The picker's status line when it lists no asset: what is missing and how to add one.
+        std::string NoCandidates;
+        /// The reason a refused drop gives: what the field takes.
+        std::string Refusal;
+        /// The name of the assets a list preference lists first ("heightmaps" reads
+        /// "Show heightmaps only").
+        std::string ListedName;
+        /// The name of every asset the field takes, when a list preference holds some back
+        /// ("all images" reads "Show all images (34)" and "Search all images").
+        std::string AllName;
+    };
+
     AssetField();
 
     /// Restrict which asset types this field accepts (e.g. {AssetType::Model}).
@@ -53,6 +70,14 @@ public:
 
     /// Add a None choice and open the picker at the top of the results.
     void SetShowNoneInPicker(bool show) { m_ShowNoneInPicker = show; }
+
+    /// Sets the words of the picker and of a refused drop.
+    void SetCandidateText(CandidateText text);
+
+    /// Which accepted assets the picker lists first and the facts each row shows. An asset it holds
+    /// back is still accepted by a drop and shown by the picker's "Show <AllName>" action. The
+    /// listings that need a file read run on `jobs` (AssetSearchProvider::SetListPreference).
+    void SetListPreference(AssetSearchProvider::ListPreference preference, JobSystem::WorkStealingThreadPool& jobs);
 
     /// Provide access to the asset registry for metadata lookup and search.
     void SetAssetRegistry(AssetRegistry* registry);
@@ -100,11 +125,16 @@ private:
     void ClearModelPreviewStrip();
     void ApplyValue(const GUID& guid);
     bool IsAcceptedExtension(const std::string& ext) const;
+    // The refusal text when the field has one, else `fallback`.
+    std::string RefusalReason(std::string fallback) const;
 
     GUID m_Value;
     bool m_ShowNoneInPicker = false;
     std::vector<AssetType> m_AcceptedTypes;
     std::function<bool(const AssetIndexRecord&)> m_MetadataFilter;
+    CandidateText m_CandidateText;
+    AssetSearchProvider::ListPreference m_ListPreference;
+    JobSystem::WorkStealingThreadPool* m_ListJobs = nullptr;
     AssetRegistry* m_Registry = nullptr;
     IThumbnailProvider* m_Thumbnails = nullptr;
     ValueChangedCallback m_OnValueChanged;

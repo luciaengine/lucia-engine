@@ -237,6 +237,11 @@ class PostProcessEffectRegistry
     // frees, the cached table).
     static std::span<const EffectSettingsField> AllSettingsFields();
     static std::span<const EffectViewPreparation> AllViewPreparations();
+
+    // Every registered descriptor in registration order, as ForEach visits them,
+    // with no allocation: the volume extraction reads it once per frame. The span
+    // stays valid for the process lifetime (Register retires, never frees, the list).
+    static std::span<const PostProcessEffectDescriptor* const> AllDescriptors();
 };
 
 } // namespace GameEngine::Rendering

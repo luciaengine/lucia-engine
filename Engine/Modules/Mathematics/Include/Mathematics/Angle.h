@@ -52,4 +52,11 @@ inline Radians SignedAngleDifference(Radians from, Radians to) noexcept
     return result == kPi ? std::nextafter(kPi, 0.0f) : result;
 }
 
+/// The angle a fraction `t` of the shortest turn from `from` to `to`, in radians, wrapped into
+/// [-pi, pi). At `t` 0, and at any `t` when the angles are equal, it is `from` when `from` is in that range.
+inline Radians LerpAngle(Radians from, Radians to, float t) noexcept
+{
+    return WrapAngle(from + SignedAngleDifference(from, to) * t);
+}
+
 } // namespace GameEngine::Mathematics

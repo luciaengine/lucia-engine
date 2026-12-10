@@ -792,7 +792,7 @@ void GraphPreviewAtlas::TickRG(uint64_t windowId, UIManager* ui, RG::RGFrame& fr
         if (!camUpload.Valid())
             return;
         *camUpload.Ptr = BuildCameraData();
-        resources.Buffers.push_back(
+        resources.Buffers.PushBack(
             {HashStringId("Cam"), camUpload.Buffer, camUpload.Offset, sizeof(Rendering::CameraData)});
 
         const auto viewParamsUpload = frame.AllocUpload<Rendering::ViewParamsUBO>();
@@ -805,7 +805,7 @@ void GraphPreviewAtlas::TickRG(uint64_t windowId, UIManager* ui, RG::RGFrame& fr
         // The preview has no previous frame.
         std::memcpy(vp.ge_prevViewProjRel, cam.viewProjRel.Data(), sizeof(vp.ge_prevViewProjRel));
         *viewParamsUpload.Ptr = vp;
-        resources.Buffers.push_back({HashStringId("ViewParams"), viewParamsUpload.Buffer,
+        resources.Buffers.PushBack({HashStringId("ViewParams"), viewParamsUpload.Buffer,
                                      viewParamsUpload.Offset, sizeof(Rendering::ViewParamsUBO)});
 
         if (const auto* perView = m_Services->Views().FindPerView(m_ViewId))
@@ -813,15 +813,15 @@ void GraphPreviewAtlas::TickRG(uint64_t windowId, UIManager* ui, RG::RGFrame& fr
             const auto lightBuffer = perView->CurrentLightBuffer();
             if (lightBuffer.IsValid())
             {
-                resources.Buffers.push_back({HashStringId("LightUBO"), lightBuffer, 0, 0});
-                resources.Buffers.push_back({HashStringId("Light"), lightBuffer, 0, 0});
+                resources.Buffers.PushBack({HashStringId("LightUBO"), lightBuffer, 0, 0});
+                resources.Buffers.PushBack({HashStringId("Light"), lightBuffer, 0, 0});
             }
         }
 
         const auto materialParams = m_Services->Materials().PackedMaterialParams();
         if (!materialParams.Buffer.IsValid())
             return;
-        resources.Buffers.push_back({HashStringId("MaterialParams"), materialParams.Buffer,
+        resources.Buffers.PushBack({HashStringId("MaterialParams"), materialParams.Buffer,
                                      materialParams.Offset, materialParams.Size});
 
         // The preview meters no exposure: an unwritten state makes the shader use its static scale.
@@ -847,7 +847,7 @@ void GraphPreviewAtlas::TickRG(uint64_t windowId, UIManager* ui, RG::RGFrame& fr
             resources.Textures.push_back(
                 {HashStringId("ge_brdfLUTTex"), ibl->GetBrdfLut(), ibl->GetLutSampler()});
             if (envData.IsValid())
-                resources.Buffers.push_back({HashStringId("Env"), envData, 0, 0});
+                resources.Buffers.PushBack({HashStringId("Env"), envData, 0, 0});
         }
     }
 

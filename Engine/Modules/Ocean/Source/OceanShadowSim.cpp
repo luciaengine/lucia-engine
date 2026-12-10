@@ -2,6 +2,7 @@
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"
 #include "Ocean/OceanFrameStamp.h"
@@ -40,7 +41,6 @@ struct OceanShadowSim::History
     RenderGraph::RGFrameStamp RecordedFrame, PlannedFrame;
     FramePlan* Plan = nullptr;
     uint64 ClaimedEpoch = ~0ull;
-    std::chrono::steady_clock::time_point LastUsed{};
     float Time = 0, Sun[3]{};
     bool Valid = false;
 };
@@ -50,6 +50,7 @@ struct OceanShadowSim::FramePlan
     std::shared_ptr<History> Lease;
     RenderGraph::RGFrameStamp Owner;
     uint32 WriteIndex = 0;
+    OceanAnchor ViewAnchor{};
     OceanCascadeLayoutGPU Layout{};
     float Time = 0, Sun[3]{}, Channels[2]{};
     TextureHandle ExpectedOutput{};
@@ -64,6 +65,7 @@ struct OceanShadowSim::FramePlan
 OceanShadowSim::OceanShadowSim() = default;
 OceanShadowSim::~OceanShadowSim()
 {
+    m_ViewReleased.Reset();
     if (m_Device && m_Sampler.IsValid())
         m_Device->DestroySampler(m_Sampler);
 }
@@ -112,13 +114,8 @@ bool OceanShadowSim::Initialize(IDevice *device)
     m_LoadFailed = !m_Pipeline.IsValid() || !m_Sampler.IsValid();
     return !m_LoadFailed;
 }
-void OceanShadowSim::RebaseOrigin(float x, float z)
-{
-    for (auto &[view, h] : m_Histories)
-        for (auto &field : h->Fields)
-            field.RebaseOrigin(x, z);
-}
-bool OceanShadowSim::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, const OceanParamsGPU &params)
+bool OceanShadowSim::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, const OceanParamsGPU &params,
+                                    const OceanAnchor &anchor)
 {
     const uint64 frame = d.Frame.FrameIndex();
     if (!m_Settings.Enabled)
@@ -135,10 +132,8 @@ bool OceanShadowSim::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, 
         return false;
     const uint32 resolution = std::clamp(m_Settings.Resolution, 32u, 1024u);
     const uint32 count = std::clamp(m_Settings.CascadeCount, 1u, kMaxOceanLodCascades);
-    const auto now = std::chrono::steady_clock::now();
-    m_Histories.EraseIf([&](ViewId view, const auto& entry) {
-        return view != d.View.id && entry && now - entry->LastUsed > kOceanViewHistoryIdleTimeout;
-    });
+    if (!m_ViewReleased)
+        m_ViewReleased = d.Services.Views().RegisterViewReleased([this](ViewId view) { ReleaseView(view); });
     auto &slot = m_Histories.GetOrInsert(d.View.id);
     if (!slot || slot->Fields[0].GetResolution() != resolution || slot->Fields[0].GetLodCount() != count)
     {
@@ -153,7 +148,6 @@ bool OceanShadowSim::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, 
             }
     }
     auto &h = *slot;
-    h.LastUsed = now;
     if (h.PlannedFrame.IsFor(d.Frame))
         return true;
     const uint64 epoch = d.Services.Spine().WorldFrameEpoch();
@@ -167,13 +161,15 @@ bool OceanShadowSim::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, 
         h.Valid && elapsed >= 0 && elapsed < 1.0f && sunChange < 0.02f &&
         h.RecordedFrame.Frame == &d.Frame && h.RecordedFrame.FrameIndex + 1u == frame;
     const uint32 write = h.Index ^ 1u;
-    const auto projected = h.Fields[write].ProjectedLayout(camera->cameraPos.x, camera->cameraPos.z);
+    const Mathematics::Vector3Int viewSector = Engine::Renderer::CameraRenderOriginSector(*camera);
+    const OceanAnchor viewAnchor{viewSector.x, viewSector.z};
+    const auto projected = h.Fields[write].ProjectedLayout(OceanEyeInAnchor(*camera, viewAnchor));
     const auto upload = d.Frame.AllocUpload<ShadowParamsGPU>();
     if (!upload.Valid())
         return false;
     ShadowParamsGPU u{};
     u.Current = projected;
-    u.Previous = h.Fields[h.Index].GetLayout();
+    u.Previous = h.Fields[h.Index].LayoutInAnchor(viewAnchor);
     u.Simulation[0] = params.SeaLevel;
     u.Simulation[1] =
         history ? std::pow(std::clamp(m_Settings.TemporalWeight, 0.0f, 0.9999f),
@@ -189,8 +185,10 @@ bool OceanShadowSim::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, 
         if (input.Family != OceanInputFamily::Shadow || inputCount == 64u)
             continue;
         auto &target = u.Inputs[inputCount++];
-        target.Rect[0] = input.CenterX;
-        target.Rect[1] = input.CenterZ;
+        const Mathematics::Vector3 center =
+            OceanPointInAnchor(Mathematics::Vector3(input.CenterX, 0.0f, input.CenterZ), anchor, viewAnchor);
+        target.Rect[0] = center.x;
+        target.Rect[1] = center.z;
         target.Rect[2] = input.ExtentX;
         target.Rect[3] = input.ExtentZ;
         target.Values[0] = input.Value[0];
@@ -204,6 +202,7 @@ bool OceanShadowSim::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, 
     plan->Lease = slot;
     plan->Owner.Stamp(d.Frame);
     plan->WriteIndex = write;
+    plan->ViewAnchor = viewAnchor;
     plan->Layout = projected;
     plan->Time = params.Time;
     std::copy_n(params.SunDirection.v, 3, plan->Sun);
@@ -234,6 +233,11 @@ bool OceanShadowSim::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, 
     h.Plan = plan;
     h.ClaimedEpoch = epoch;
     return true;
+}
+
+void OceanShadowSim::ReleaseView(ViewId view)
+{
+    m_Histories.Erase(view);
 }
 
 bool OceanShadowSim::IsCurrentPlan(ViewId view, const FramePlan& plan) const
@@ -289,7 +293,7 @@ void OceanShadowSim::Record(ViewId view, FramePlan& plan, RenderGraph::RGContext
         return;
     plan.Recorded = true;
     auto& h = *plan.Lease;
-    h.Fields[plan.WriteIndex].CommitLayout(plan.Layout);
+    h.Fields[plan.WriteIndex].CommitLayout(plan.Layout, plan.ViewAnchor);
     h.Index = plan.WriteIndex;
     h.RecordedFrame = plan.Owner;
     h.Time = plan.Time;

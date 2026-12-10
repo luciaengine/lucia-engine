@@ -16,7 +16,9 @@
 
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/WorldDrawBuilder.h"
 #include "Engine/Rendering/WorldDrawTypes.h"
+#include "Mathematics/Matrix4x4.h"
 
 #include <gtest/gtest.h>
 
@@ -24,6 +26,7 @@
 
 using GameEngine::Engine::Renderer::Material;
 using GameEngine::Engine::Renderer::RenderServices;
+using GameEngine::Engine::Renderer::WorldDrawBuilder;
 using GameEngine::Engine::Renderer::WorldSubmissionRecord;
 using GameEngine::Engine::Renderer::kSubmissionFlagCastShadows;
 namespace Rendering = GameEngine::Rendering;
@@ -73,7 +76,7 @@ TEST(VertexModifierContentInvalidation, DeformingCasterAdvancesBothVersions)
         const Material deformer = MakeMaterial(keyword);
         const WorldSubmissionRecord rec = MakeRecord(view, deformer, /*castsShadows=*/true);
 
-        const uint64_t casterBefore = rs.ShadowCasterContentVersion(kWorld);
+        const uint64_t casterBefore = rs.ReadShadowCasterContentVersion(kWorld);
         const uint64_t rigidBefore = rs.RigidShadowCasterContentVersion(kWorld);
         const uint64_t renderBefore = rs.RenderContentVersion(kWorld);
 
@@ -84,7 +87,7 @@ TEST(VertexModifierContentInvalidation, DeformingCasterAdvancesBothVersions)
             rs.SubmitWorldSubmissions(std::span<const WorldSubmissionRecord>(&rec, 1u));
         rs.BuildWorldBatchKeys();
 
-        EXPECT_EQ(rs.ShadowCasterContentVersion(kWorld), casterBefore + 1u)
+        EXPECT_EQ(rs.ReadShadowCasterContentVersion(kWorld), casterBefore + 1u)
             << "a deforming caster must invalidate the shadow caches, once for the frame";
         EXPECT_EQ(rs.RigidShadowCasterContentVersion(kWorld), rigidBefore + 1u)
             << "a vertex modifier can move non-skinned caster geometry";
@@ -94,10 +97,34 @@ TEST(VertexModifierContentInvalidation, DeformingCasterAdvancesBothVersions)
         // A late view (thumbnail, preview) derives its keys on its own; the
         // world has already advanced this frame and must not advance again.
         rs.BuildWorldBatchKeysForView(view);
-        EXPECT_EQ(rs.ShadowCasterContentVersion(kWorld), casterBefore + 1u)
+        EXPECT_EQ(rs.ReadShadowCasterContentVersion(kWorld), casterBefore + 1u)
             << "one advance per world per frame, not one per derivation";
         EXPECT_EQ(rs.RigidShadowCasterContentVersion(kWorld), rigidBefore + 1u);
     }
+}
+
+TEST(VertexModifierContentInvalidation, LateViewAfterAReadStartsANewAdvance)
+{
+    using GameEngine::Engine::Renderer::ShadowCasterChangeScope;
+    using GameEngine::Engine::Renderer::ShadowCasterChangeSphere;
+    RenderServices rs;
+    const Rendering::ViewId view = MakeView(rs, kWorld);
+    const Material deformer = MakeMaterial(Rendering::MaterialKeyword::HasVertexMod);
+    const WorldSubmissionRecord rec = MakeRecord(view, deformer, /*castsShadows=*/true);
+
+    // A mover this frame, and a shadow cache that reads the frame's changes.
+    const ShadowCasterChangeSphere mover{{1.0f, 0.0f, 0.0f}, 0.5f};
+    rs.NotifyShadowCasterContentChanged(kWorld, std::span(&mover, 1u), ShadowCasterChangeScope::Bounded);
+    const uint64_t seenVersion = rs.ReadShadowCasterChanges(kWorld).Version;
+
+    // A thumbnail or preview view derives its keys after that read.
+    rs.SubmitWorldSubmissions(std::span<const WorldSubmissionRecord>(&rec, 1u));
+    rs.BuildWorldBatchKeysForView(view);
+
+    const auto late = rs.ReadShadowCasterChanges(kWorld);
+    EXPECT_EQ(late.Version, seenVersion + 1u)
+        << "a change after a reader read the version must not join the advance it saw";
+    EXPECT_TRUE(late.VertexDeformation);
 }
 
 TEST(VertexModifierContentInvalidation, NonCastingDeformerLeavesTheShadowCachesAlone)
@@ -107,7 +134,7 @@ TEST(VertexModifierContentInvalidation, NonCastingDeformerLeavesTheShadowCachesA
     const Material grass = MakeMaterial(Rendering::MaterialKeyword::HasVertexMod);
     const WorldSubmissionRecord rec = MakeRecord(view, grass, /*castsShadows=*/false);
 
-    const uint64_t casterBefore = rs.ShadowCasterContentVersion(kWorld);
+    const uint64_t casterBefore = rs.ReadShadowCasterContentVersion(kWorld);
     const uint64_t renderBefore = rs.RenderContentVersion(kWorld);
 
     rs.SubmitWorldSubmissions(std::span<const WorldSubmissionRecord>(&rec, 1u));
@@ -117,7 +144,7 @@ TEST(VertexModifierContentInvalidation, NonCastingDeformerLeavesTheShadowCachesA
     // satisfy the shadow assertion below and prove nothing.
     EXPECT_GT(rs.RenderContentVersion(kWorld), renderBefore)
         << "wind grass still re-rasterizes its depth every frame";
-    EXPECT_EQ(rs.ShadowCasterContentVersion(kWorld), casterBefore)
+    EXPECT_EQ(rs.ReadShadowCasterContentVersion(kWorld), casterBefore)
         << "a non-casting deformer must not force cached shadow maps to re-render";
 }
 
@@ -128,14 +155,14 @@ TEST(VertexModifierContentInvalidation, RigidSubmissionAdvancesNeither)
     const Material rigid = MakeMaterial(Rendering::MaterialKeyword::None);
     const Material wind = MakeMaterial(Rendering::MaterialKeyword::HasVertexMod);
 
-    const uint64_t casterBefore = rs.ShadowCasterContentVersion(kWorld);
+    const uint64_t casterBefore = rs.ReadShadowCasterContentVersion(kWorld);
     const uint64_t renderBefore = rs.RenderContentVersion(kWorld);
 
     const WorldSubmissionRecord rigidRec = MakeRecord(view, rigid, /*castsShadows=*/true);
     rs.SubmitWorldSubmissions(std::span<const WorldSubmissionRecord>(&rigidRec, 1u));
     rs.BuildWorldBatchKeys();
 
-    EXPECT_EQ(rs.ShadowCasterContentVersion(kWorld), casterBefore)
+    EXPECT_EQ(rs.ReadShadowCasterContentVersion(kWorld), casterBefore)
         << "a static caster must not defeat the shadow caches";
     EXPECT_EQ(rs.RenderContentVersion(kWorld), renderBefore)
         << "a static renderable must not defeat the elision gates";
@@ -145,7 +172,99 @@ TEST(VertexModifierContentInvalidation, RigidSubmissionAdvancesNeither)
     const WorldSubmissionRecord windRec = MakeRecord(view, wind, /*castsShadows=*/true);
     rs.SubmitWorldSubmissions(std::span<const WorldSubmissionRecord>(&windRec, 1u));
     rs.BuildWorldBatchKeys();
-    EXPECT_GT(rs.ShadowCasterContentVersion(kWorld), casterBefore);
+    EXPECT_GT(rs.ReadShadowCasterContentVersion(kWorld), casterBefore);
+}
+
+// One cascade evaluation the way the declare site runs it: track this frame's
+// caster change set, evaluate, commit when it renders.
+CascadeShadowCache::Decision EvaluateCascade(RenderServices& rs, CascadeShadowCache& cache,
+                                             Rendering::ViewId view, CascadeRenderInputs& in,
+                                             uint64_t frame)
+{
+    const CascadeShadowCache::CasterEpochs epochs = cache.TrackCasterChanges(
+        view, 0u, kWorld, rs.ReadShadowCasterChanges(kWorld),
+        in.LightVP, in.Resolution);
+    in.CasterEpoch = epochs.Content;
+    in.DeformationEpoch = epochs.Deformation;
+    const CascadeShadowCache::Decision decision =
+        cache.Evaluate(view, 0u, frame, in, /*enabled=*/true, /*includeCameraInSettle=*/false);
+    if (!decision.Skip)
+        cache.OnRendered(view, 0u, in);
+    return decision;
+}
+
+// A swaying canopy is the only change at a static camera. The cascade must stay
+// in the motion budget (stale by a bounded drift), not render every frame as a
+// correctness change.
+TEST(VertexModifierContentInvalidation, SwayAloneLeavesASettledCascadeDeferrable)
+{
+    RenderServices rs;
+    const Rendering::ViewId view = MakeView(rs, kWorld);
+    CascadeShadowCache cache;
+    CascadeRenderInputs in{};
+    in.LightVP.Data()[0] = in.LightVP.Data()[5] = 0.1f;
+    in.LightVP.Data()[10] = 0.01f;
+    in.LightVP.Data()[15] = 1.0f;
+    in.WorldId = kWorld;
+    in.Resolution = 2048;
+    for (uint64_t frame = 1; frame <= 3; ++frame)
+        EvaluateCascade(rs, cache, view, in, frame);
+    ASSERT_TRUE(EvaluateCascade(rs, cache, view, in, 4).Skip) << "the static cascade settles";
+
+    const Material wind = MakeMaterial(Rendering::MaterialKeyword::HasVertexMod);
+    const WorldSubmissionRecord rec = MakeRecord(view, wind, /*castsShadows=*/true);
+    rs.SubmitWorldSubmissions(std::span<const WorldSubmissionRecord>(&rec, 1u));
+    rs.BuildWorldBatchKeys();
+
+    const CascadeCacheDirtyCause cause = EvaluateCascade(rs, cache, view, in, 5).Cause;
+    EXPECT_EQ(cause, CascadeCacheDirtyCause::CasterDeformed);
+    EXPECT_EQ(ClassifyCascadeDirtyCause(cause), CascadeUpdateClass::Motion);
+}
+
+// The point shadow planner tests every deforming caster of a view against the
+// lights it renders, so the derivation lists each one, not only the first.
+TEST(VertexModifierContentInvalidation, DerivationListsEveryDeformingCasterOfTheView)
+{
+    RenderServices rs;
+    const Material wind = MakeMaterial(Rendering::MaterialKeyword::HasVertexMod);
+    const Material rigid = MakeMaterial(Rendering::MaterialKeyword::None);
+    constexpr Rendering::ViewId kView{3u};
+    WorldSubmissionRecord records[] = {MakeRecord(kView, wind, /*castsShadows=*/true),
+                                       MakeRecord(kView, wind, /*castsShadows=*/false),
+                                       MakeRecord(kView, rigid, /*castsShadows=*/true),
+                                       MakeRecord(kView, wind, /*castsShadows=*/true)};
+    records[0].instanceIndex = 5u;
+    records[1].instanceIndex = 6u;
+    records[2].instanceIndex = 7u;
+    records[3].instanceIndex = 9u;
+
+    WorldDrawBuilder builder(nullptr);
+    builder.BeginFrame();
+    builder.Submit(std::span<const WorldSubmissionRecord>(records));
+    builder.BuildBatchKeys(rs.GetMeshGPURegistry(), /*materialColorClass=*/{}, /*materialIndexGeneration=*/0u);
+
+    const std::span<const uint32_t> casters = builder.GetDeformingCasterInstances(kView);
+    ASSERT_EQ(casters.size(), 2u);
+    EXPECT_EQ(casters[0], 5u);
+    EXPECT_EQ(casters[1], 9u);
+    EXPECT_TRUE(builder.HasAnimatedVertexModifierCasterSubmissions(kView));
+
+    // A deforming caster that leaves the view changes the set the planner keys on.
+    const uint64_t setWithBoth = builder.GetDeformingCasterSetHash(kView);
+    builder.BeginFrame();
+    builder.Submit(std::span<const WorldSubmissionRecord>(records, 3u));
+    builder.BuildBatchKeys(rs.GetMeshGPURegistry(), /*materialColorClass=*/{}, /*materialIndexGeneration=*/0u);
+    ASSERT_EQ(builder.GetDeformingCasterInstances(kView).size(), 1u);
+    EXPECT_NE(builder.GetDeformingCasterSetHash(kView), setWithBoth);
+
+    // The merge order of the submissions moves from frame to frame: the same set
+    // in another order keeps its hash.
+    const WorldSubmissionRecord reordered[] = {records[3], records[2], records[1], records[0]};
+    builder.BeginFrame();
+    builder.Submit(std::span<const WorldSubmissionRecord>(reordered));
+    builder.BuildBatchKeys(rs.GetMeshGPURegistry(), /*materialColorClass=*/{}, /*materialIndexGeneration=*/0u);
+    ASSERT_EQ(builder.GetDeformingCasterInstances(kView).size(), 2u);
+    EXPECT_EQ(builder.GetDeformingCasterSetHash(kView), setWithBoth);
 }
 
 TEST(VertexModifierContentInvalidation, DeformerIsScopedToItsWorld)
@@ -156,15 +275,15 @@ TEST(VertexModifierContentInvalidation, DeformerIsScopedToItsWorld)
     const Material wind = MakeMaterial(Rendering::MaterialKeyword::HasVertexMod);
     const WorldSubmissionRecord rec = MakeRecord(view, wind, /*castsShadows=*/true);
 
-    const uint64_t ownBefore = rs.ShadowCasterContentVersion(kWorld);
-    const uint64_t otherBefore = rs.ShadowCasterContentVersion(kOtherWorld);
+    const uint64_t ownBefore = rs.ReadShadowCasterContentVersion(kWorld);
+    const uint64_t otherBefore = rs.ReadShadowCasterContentVersion(kOtherWorld);
 
     rs.SubmitWorldSubmissions(std::span<const WorldSubmissionRecord>(&rec, 1u));
     rs.BuildWorldBatchKeys();
 
-    EXPECT_GT(rs.ShadowCasterContentVersion(kWorld), ownBefore)
+    EXPECT_GT(rs.ReadShadowCasterContentVersion(kWorld), ownBefore)
         << "the submitted world must advance";
-    EXPECT_EQ(rs.ShadowCasterContentVersion(kOtherWorld), otherBefore)
+    EXPECT_EQ(rs.ReadShadowCasterContentVersion(kOtherWorld), otherBefore)
         << "a swaying tree in one world must not invalidate another world's shadows";
 }
 

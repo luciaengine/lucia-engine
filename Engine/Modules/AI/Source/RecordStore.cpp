@@ -28,16 +28,15 @@ void RecordStore::Observe(const Sighting& sighting, uint32 tick)
     m_IndexBySubject.InsertOrAssign(sighting.Subject, index);
 }
 
-void RecordStore::ClearSeenArea(const Mathematics::Vector3& center, float32 radius, uint32 tick)
+void RecordStore::ClearSeenArea(const Mathematics::WorldPosition& center, float32 radius, uint32 tick)
 {
     if (!ClearOnSight || !(radius >= 0.0f))
         return;
-    const double radiusSquared = static_cast<double>(radius) * radius;
-    const Mathematics::Vector3F64 origin(center);
+    const float64 radiusSquared = static_cast<float64>(radius) * radius;
     for (uint32 index = GetCount(); index-- > 0;)
     {
         if (static_cast<int32>(tick - m_LastSeen[index]) > 0 &&
-            (Mathematics::Vector3F64(m_Positions[index]) - origin).LengthSquared() <= radiusSquared)
+            m_Positions[index].ExactOffsetFrom(center).LengthSquared() <= radiusSquared)
             Remove(index);
     }
 }
@@ -76,7 +75,7 @@ void RecordStore::Forget(uint32 tick)
     TrimToCount(Capacity, tick);
 }
 
-uint32 RecordStore::Find(uint32 subject) const
+uint32 RecordStore::Find(uint64 subject) const
 {
     const uint32* index = m_IndexBySubject.Find(subject);
     return index != nullptr ? *index : kNoRecord;

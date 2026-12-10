@@ -87,12 +87,22 @@ struct ApplicationConfig {
     // No window, render device, audio device or input device: the main loop pumps
     // no window events and polls no gamepad, the engine opens no audio device, and
     // a fixed frame rate (SetFixedFrameRate) holds each frame to wall-clock time
-    // instead of running as fast as the CPU allows. For dedicated servers and
+    // unless HeadlessUnpaced is set. For dedicated servers and
     // simulation runs; the host brings up no window or device of its own either.
     bool Headless = false;
-    /// A scripting ABI host with no frame loop; background posts run inline.
+    // Under Headless with a fixed frame rate: the frame does not wait for wall-clock
+    // time, so the fixed steps run as fast as the CPU allows. Each frame still
+    // advances by the fixed step. Ignored without Headless.
+    bool HeadlessUnpaced = false;
+    // Set only by the scripting ABI's bootstrap (DllBootstrap::EnsureEngineInitialized),
+    // which initializes an engine for a host that has no frame loop of its own (a
+    // `dotnet test` process): the caller is the only thread that drives the engine,
+    // nothing ever pumps the main-thread queue, and an export that asks for the main
+    // thread answers yes on every thread. No native host sets it.
     bool StandaloneHosted = false;
-    /// Silent by default; applications that play sound select AudioOutput::Device. Ignored under Headless.
+    // Where the engine's audio goes (Audio/AudioTypes.h). Value-initialized to
+    // AudioOutput::Silent, which mixes with no output device; an application that
+    // plays sound sets AudioOutput::Device. Ignored under Headless, which opens no audio.
     Audio::AudioOutput AudioOutput{};
 };
 
@@ -197,7 +207,8 @@ public:
      * This is intended for offline/movie rendering where simulation time should
      * match the output video frame rate instead of wall-clock performance. A
      * headless application (ApplicationConfig::Headless) also waits out each
-     * frame, so its fixed steps run in real time.
+     * frame, so its fixed steps run in real time, unless
+     * ApplicationConfig::HeadlessUnpaced is set.
      */
     /// Caps wall-clock frames without fixing the simulation step. A non-positive or
     /// non-finite value clears the cap and restores the GE_FRAME_CAP policy.
@@ -207,6 +218,10 @@ public:
     void ClearFixedFrameRate();
     bool IsFixedFrameRateEnabled() const { return m_FixedDeltaTime > 0.0; }
     double GetFixedFrameRate() const { return m_FixedDeltaTime > 0.0 ? (1.0 / m_FixedDeltaTime) : 0.0; }
+
+    /// @brief Hold each frame to at most `fps` with the GE_FRAME_CAP wait; 0 removes the cap. Main thread only.
+    /// When GE_FRAME_CAP or a paced headless fixed frame rate also holds the frame, the lower rate applies.
+    void SetFrameRateCap(double fps);
 
     // Coarse per-frame phase timings (CPU), captured once per frame from the main loop.
     struct FramePhaseTimings

@@ -4,6 +4,7 @@
 #include "AiAssistantSettings.h"
 #include "AssistantAttachment.h"
 #include "AssistantGate.h"
+#include "PromptFiles/PromptFiles.h"
 #include "Providers/CancelToken.h"
 #include "Providers/CliSessionProvider.h"
 #include "Providers/IAgentProvider.h"
@@ -217,6 +218,7 @@ struct AgentConversationController::TurnInFlight
     std::string SuggestionHeader;
     std::shared_ptr<IAgentProvider> Provider;
     std::vector<ConversationMessage> History;
+    /// The images of the user's message, which the request's span points into.
     std::vector<PromptFile> Images;
     AgentTurnRequest Request;
     CancelToken Cancel;
@@ -418,7 +420,8 @@ void AgentConversationController::BeginCheckpoint()
     }
     m_Controls.Images.clear();
     for (const auto& image : m_InFlight->Images)
-        m_Controls.Images.push_back(PathUtf8(image.Path));
+        if (image.InProject && !image.BlockPath.empty())
+            m_Controls.Images.push_back(image.BlockPath);
     CheckpointTurn();
 }
 
@@ -455,16 +458,17 @@ void AgentConversationController::RestoreChat()
     if (!m_Controls.Progress.empty())
         context.Blocks += "\nReply before restart:\n" + m_Controls.Progress;
     std::vector<PromptFile> images;
+    const std::filesystem::path root = ProjectRoot();
     for (const auto& path : m_Controls.Images)
     {
-        auto loaded = PromptFiles::Load(PathFromUtf8(path));
+        auto loaded = PromptFiles::Load(root / PathFromUtf8(path), root);
         if (loaded.File)
             images.push_back(std::move(*loaded.File));
         else
             context.Blocks += "\nAttachment unavailable: " + loaded.Refusal;
     }
-    m_Queue.push_back(m_Conversation.AddTurn(m_Controls.Prompt, std::move(context), m_ProviderId,
-                                             m_Controls.Model, m_Controls.Effort, std::chrono::system_clock::now(), std::move(images)));
+    m_Queue.push_back(m_Conversation.AddTurn(m_Controls.Prompt, std::move(context), std::move(images), m_ProviderId,
+                                             m_Controls.Model, m_Controls.Effort, std::chrono::system_clock::now()));
 }
 
 // Removes the goal marker that ends a succeeded reply on its own line, so the user never
@@ -672,7 +676,7 @@ void AgentConversationController::FollowBrowserConversation()
         const auto millis = stamp != row.end() && stamp->is_number_integer() ? stamp->get<int64_t>() : 0;
         SentMarkups context;
         context.Blocks = text("context");
-        const auto turn = m_Conversation.AddTurn(text("prompt"), std::move(context), m_ProviderId, text("model"),
+        const auto turn = m_Conversation.AddTurn(text("prompt"), std::move(context), {}, m_ProviderId, text("model"),
             text("effort"), std::chrono::system_clock::time_point(std::chrono::milliseconds(millis)));
         TurnResult result;
         result.Outcome = TurnOutcome::Succeeded;
@@ -719,8 +723,8 @@ void AgentConversationController::SaveBrowserConversation() const
 #pragma clang diagnostic pop
 #endif
 
-bool AgentConversationController::Send(std::string text, SentMarkups markups, std::string model,
-                                       std::string effort, std::vector<PromptFile> files)
+bool AgentConversationController::Send(std::string text, SentMarkups markups, std::vector<PromptFile> files,
+                                       std::string model, std::string effort)
 {
 #if defined(__EMSCRIPTEN__)
     FollowBrowserConversation();
@@ -732,8 +736,8 @@ bool AgentConversationController::Send(std::string text, SentMarkups markups, st
     if (capture)
         m_Controls.Objective = text;
     const Conversation::TurnId turn =
-        m_Conversation.AddTurn(std::move(text), std::move(markups), m_ProviderId, std::move(model),
-                               std::move(effort), std::chrono::system_clock::now(), std::move(files));
+        m_Conversation.AddTurn(std::move(text), std::move(markups), std::move(files), m_ProviderId,
+                               std::move(model), std::move(effort), std::chrono::system_clock::now());
     if (capture)
     {
         m_FirstGoalTurn = turn;
@@ -754,10 +758,10 @@ void AgentConversationController::Retry(size_t messageIndex)
         return;
     // AddTurn takes copies, made before it grows the messages these refer to.
     const Conversation::TurnId turn = m_Conversation.AddTurn(messages[messageIndex - 1].Text,
-                                                             messages[messageIndex - 1].Markups, m_ProviderId,
+                                                             messages[messageIndex - 1].Markups,
+                                                             messages[messageIndex - 1].Files, m_ProviderId,
                                                              reply.Model, reply.Effort,
-                                                             std::chrono::system_clock::now(),
-                                                             messages[messageIndex - 1].Files);
+                                                             std::chrono::system_clock::now());
     m_Queue.push_back(turn);
     m_Conversation.MarkRetried(m_Conversation.TurnOf(messageIndex));
 }
@@ -947,6 +951,18 @@ void AgentConversationController::StartNextTurn()
     {
         TurnResult refused;
         refused.Error = "Unknown connection '" + reply->ProviderId + "': choose one in Settings > AI Assistant.";
+        m_Conversation.Finish(turn, refused);
+        return;
+    }
+    const ProviderCapabilities capabilities = inFlight->Provider->Capabilities();
+    std::string refusal = PromptFiles::SendRefusal(user->Files, capabilities);
+    if (refusal.empty())
+        refusal = PromptFiles::FoldersSendRefusal(PromptFiles::Count(user->Files, PromptFileKind::Folder),
+                                                  capabilities.ReadsProjectFiles);
+    if (!refusal.empty())
+    {
+        TurnResult refused;
+        refused.Error = std::move(refusal);
         m_Conversation.Finish(turn, refused);
         return;
     }

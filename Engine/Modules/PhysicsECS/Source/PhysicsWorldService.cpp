@@ -17,7 +17,8 @@ uint32 PhysicsWorldService::s_LastBodiesComposed = 0;
 uint32 PhysicsWorldService::s_LastCharactersComposed = 0;
 uint32 PhysicsWorldService::s_LastKinematicBodiesMoving = 0;
 
-void PhysicsWorldService::Initialize(const Physics::PhysicsWorldSettings& settings)
+void PhysicsWorldService::Initialize(const Physics::PhysicsWorldSettings& settings,
+                                     JobSystem::WorkStealingThreadPool* pool)
 {
     if (s_World)
         return;
@@ -28,7 +29,7 @@ void PhysicsWorldService::Initialize(const Physics::PhysicsWorldSettings& settin
     s_LastCharactersComposed = 0;
     s_LastKinematicBodiesMoving = 0;
     ++s_WorldGeneration;
-    s_World = std::make_unique<Physics::PhysicsWorld>(s_Settings);
+    s_World = std::make_unique<Physics::PhysicsWorld>(s_Settings, pool);
     ContactSurfaceTable::Reset();
     ContactSurfaceTable::Install(*s_World);
     auto& engine = EngineCore::GetInstance();

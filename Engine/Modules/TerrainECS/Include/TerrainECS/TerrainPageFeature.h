@@ -12,6 +12,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -34,19 +35,21 @@ namespace GameEngine::TerrainECS
 /// The GPU side of the paged fields: the height cache texture and one texture per surface plane, shared
 /// by every paged terrain, and each paged terrain's page-table words. Tables become readable only with
 /// successful submission of the upload pass that writes their pages; until then readers keep the last committed ones.
+/// When a drawn terrain is named (Latch), a table that the page-table ring does not hold is not readable.
 class TerrainPageFeature : public Engine::Renderer::IRenderFeature
 {
 public:
     ~TerrainPageFeature() override;
 
-    /// Main thread: this frame's height and surface uploads (moved out of `pages`) and the words of
-    /// every paged terrain whose height or surface table changed since the last publish.
+    /// Main thread: this frame's uploads (moved out of `pages`) and the words of each paged terrain whose
+    /// table changed since the last publish. Until a latch takes them (none while no view renders), a slot
+    /// keeps its newest upload, and the change rects no latch took become one whole-terrain rect a terrain.
     void Publish(TerrainPages& pages);
 
-    /// Render thread, once per render-graph frame (repeat calls in the same frame do nothing):
-    /// takes what was published since the last latch, and frees the staging of uploads the GPU has
-    /// finished with.
-    void Latch(Rendering::IDevice& device, uint64 rgFrame);
+    /// Render thread, once per render-graph frame (a repeat call does nothing): takes what was published
+    /// since the last latch and frees finished staging. `drawnTerrain` is the terrain whose tables this
+    /// frame binds, if any: the page-table ring grows only for its tables.
+    void Latch(Rendering::IDevice& device, uint64 rgFrame, std::optional<uint32> drawnTerrain = std::nullopt);
     /// True when latched uploads are staged and wait for an upload pass.
     bool HasStagedUploads() const { return m_Staging.IsValid(); }
     /// Declares page-cache writes and commits their tables only after successful submission.
@@ -61,7 +64,8 @@ public:
     /// submission follows the clear.
     /// An upload graph can read its planned cache after the declared copy.
     Rendering::TextureHandle CacheTexture(const Rendering::RenderGraph::RGFrame* frame = nullptr) const;
-    /// The committed words of paged terrain `terrain` and their version; false when it is not paged.
+    /// The committed words of paged terrain `terrain` and their version; false when it is not paged, or
+    /// when the page-table ring does not hold the drawn terrain's tables.
     bool LatchedTable(uint32 terrain, std::span<const uint32>& words, uint64& version,
                       uint64* contentGeneration = nullptr, const Rendering::RenderGraph::RGFrame* frame = nullptr,
                       uint64* revision = nullptr) const;
@@ -74,7 +78,7 @@ public:
     /// True when requested table words or payloads differ from a terrain update's consumed publication.
     bool HasPendingPublication(uint32 terrain, uint64 version, uint64 contentGeneration) const;
     /// The committed surface words of terrain `terrain` and their version; false when its surface is
-    /// not paged.
+    /// not paged, or when the page-table ring does not hold the drawn terrain's tables.
     bool LatchedSurfaceTable(uint32 terrain, std::span<const uint32>& words, uint64& version,
                              const Rendering::RenderGraph::RGFrame* frame = nullptr) const;
     /// The cache texture of surface plane `plane` for terrain `terrain`. Invalid when the terrain's
@@ -84,7 +88,7 @@ public:
                                                    const Rendering::RenderGraph::RGFrame* frame = nullptr) const;
     /// Render thread, after Latch: this frame's slot of the page-table ring with terrain `terrain`'s
     /// committed height table, then its surface table when paged. The terrain draw and the grass bind
-    /// this one slot. Invalid Buffer when the terrain's height is not paged.
+    /// this one slot. Invalid Buffer when LatchedTable is false or the ring does not hold the tables. Makes no allocation.
     TerrainPageTableRing::Slot BindTableRing(uint32 terrain, uint32 generation,
                                            const Rendering::RenderGraph::RGFrame* frame = nullptr);
     /// A paged terrain's height table at a publish: its version, its word count and TerrainPages::WholeTableHash.
@@ -155,6 +159,8 @@ public:
     void OnFrameStreamRetiredRG(Rendering::RenderGraph::RGFrame& frame) override;
 
 private:
+    friend struct TerrainHeightPagesTestAccess; // Tests/TerrainHeightPagesTests.cpp
+
     // The snapshots of one table that no set holds any more, kept for Publish to bring up to date.
     struct TablePool
     {
@@ -191,6 +197,13 @@ private:
         Rendering::IDevice::GpuSyncToken Submission{};
         const Rendering::RenderGraph::RGFrame* Stream = nullptr;
         uint64 Bytes = 0;
+    };
+    // The last refused ring reserve; Words 0 when the last reserve was granted.
+    struct RingRefusal
+    {
+        uint32 Words = 0;
+        uint64 CeilingBytes = 0;
+        uint64 Frame = 0; // the render-graph frame of the refusal
     };
     // One plane's cache texture. A slot is read only after its upload, so the texture is never cleared:
     // a BC5 image cannot take a clear.
@@ -229,10 +242,19 @@ private:
     Rendering::TextureHandle CreateCacheTexture(uint32 dim, Rendering::TextureFormat format, const char* name);
     void StageUploads();
     void SubmitUploads(Rendering::RenderGraph::RGFrame& frame);
+    // The latched tables and their change rects become the committed ones, with the ring reserved for the
+    // drawn terrain's tables.
+    void CommitTables(Rendering::RenderGraph::RGFrame& frame);
     // Marks the latched change rects with a new serial: called where the latched tables commit.
     void CommitChanges();
     void UpdateReadiness();
     bool HasPlannedUploads(const Rendering::RenderGraph::RGFrame* frame) const;
+    // Grows the page-table ring to the drawn terrain's tables. A refused size is tried again
+    // when the words or the ceiling change, and else after kRingRetryFrames frames.
+    void ReserveTableRing(const TableSet& tables);
+    // The ring words of `terrain` in `tables`: its height table, then its surface table; 0 when it
+    // has no height table, because only a terrain with one binds a slot (BindTableRing).
+    uint32 RingWords(const TableSet& tables, uint32 terrain) const;
     // Hashes a whole pack of each table in `paged` for the requested report.
     void PublishTableHashes(const TerrainPages& pages, std::span<const uint32> paged);
     // Makes the sealed copy the last report once the GPU completes it.
@@ -249,6 +271,11 @@ private:
     std::vector<PageChangeRect> m_PublishedChanges;
     uint32 m_CacheDim = 0;
     uint32 m_SurfaceSlotsPerRow = 0;
+
+    // Main thread, Publish only: the terrains with a height table and with a surface table, refilled by each
+    // publish. Kept between publishes, so a steady publish asks for no memory.
+    std::vector<uint32> m_HeightPagedTerrains;
+    std::vector<uint32> m_SurfacePagedTerrains;
 
     // Render thread only.
     Rendering::IDevice* m_Device = nullptr;
@@ -273,6 +300,13 @@ private:
     FlatMap<uint32, std::vector<uint64>> m_ChangeGrids;
     uint64 m_ChangeSerial = 0;
     TerrainPageTableRing m_TableRing;
+    // The device's storage binding range in bytes (0: not reported): the compute binds the whole ring.
+    uint64 m_TableRingCeilingBytes = 0;
+    // Render-graph frames between two reserves of one refused size: about one second at 60 Hz, because a
+    // refused allocation can cost a driver call of milliseconds.
+    static constexpr uint64 kRingRetryFrames = 60u;
+    RingRefusal m_RingRefusal;
+    std::optional<uint32> m_DrawnTerrain; // the terrain this frame binds (Latch)
     std::array<PlaneCache, kSurfacePlanes.size()> m_Planes;
     uint32 m_LatchedCacheDim = 0;
     uint32 m_LatchedSurfaceSlotsPerRow = 0;

@@ -570,7 +570,8 @@ RigRun TaaRun(float current, float historyScale, bool upscale)
 
 TEST_F(PreExposureReader, TemporalAntiAliasingRescalesItsHistoryAndWeighsAbsoluteLuma)
 {
-    for (const auto& [shader, upscale] : {std::pair{"taa_resolve", false}, std::pair{"taa_resolve_upscale", true}})
+    for (const auto& [shader, upscale] : {std::pair{"taa_resolve", false}, std::pair{"taa_resolve_upscale", true},
+                                          std::pair{"taa_resolve_upscale_tile", true}})
     {
         auto at1 = Run(shader, TaaRun(1.0f, 1.0f, upscale));
         auto atP = Run(shader, AtPreExposure(TaaRun(kPreExposure, kPreviousPreExposure, upscale), kPreExposure,

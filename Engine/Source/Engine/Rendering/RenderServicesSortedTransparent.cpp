@@ -12,9 +12,14 @@
 #include "Rendering/Common/Frustum.h"
 #include "Rendering/Core/GPUInstanceDepthClass.h"
 #include "Rendering/Core/GPUScene.h"
+#include "Rendering/Core/PassPhase.h"
+#include "Rendering/Core/Pipeline/PipelineTypes.h"
+#include "Rendering/Materials/MaterialBlend/MaterialBlendDerive.h"
+#include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include "Logger/Logger.h"
 #include "Memory/ScratchScope.h"
+#include "Types/FormatNumber.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -24,6 +29,7 @@
 #include <string>
 #include <vector>
 #include "RenderServicesDetail.h"
+#include "SortedTransparentDrainPushBlock.h"
 
 namespace GameEngine
 {
@@ -44,13 +50,21 @@ inline void WriteIndirectCommand(uint32_t* dst, const SortedTransparentRecord& r
     dst[3] = static_cast<uint32_t>(rec.VertexOffset);
     dst[4] = slot; // firstInstance -> gl_InstanceIndex -> indirection slot
 }
+
+// The depth write of the material's pipeline: off for Blend unless the material sets zWrite.
+bool MaterialWritesDepth(const Material& mat)
+{
+    return DeriveMaterialBlendState(mat.GetAlphaMode(), mat.GetBlendState(), mat.GetDepthWriteOverride(),
+                                    mat.GetDepthTestOverride())
+        .DepthWriteEnable;
+}
 } // namespace
 
 void RenderServices::BuildSortedTransparentForView(Rendering::ViewId viewId)
 {
     GE_CPU_PROFILE_SCOPE("World.Declare.SortedTransparent");
     const uint64_t frame = m_FrameOrchestrator.WorldFrameEpoch();
-    SortedTransparentView& holder = m_SortedTransparentByView[viewId];
+    SortedTransparentView& holder = m_SortedTransparentByView.GetOrInsert(viewId);
     if (holder.Frame == frame)
         return; // already built this frame
 
@@ -276,9 +290,11 @@ void RenderServices::BuildSortedTransparentForView(Rendering::ViewId viewId)
                 maxDepth = std::max(maxDepth, depth);
             }
             runRanges += slot ? " r" : "r";
-            runRanges += std::to_string(slot) + "[" + std::to_string(minDepth) + "," +
-                         std::to_string(maxDepth) + "]x" +
-                         std::to_string(holder.Partition.RunCount[slot]);
+            runRanges += std::to_string(slot) + "[";
+            AppendFloat(runRanges, minDepth);
+            runRanges.push_back(',');
+            AppendFloat(runRanges, maxDepth);
+            runRanges += "]x" + std::to_string(holder.Partition.RunCount[slot]);
         }
         if (slotCount > loggedRuns)
             runRanges += " ... (" + std::to_string(slotCount - loggedRuns) + " more)";
@@ -290,10 +306,10 @@ void RenderServices::BuildSortedTransparentForView(Rendering::ViewId viewId)
 bool RenderServices::IsSortedTransparentActive(Rendering::ViewId viewId) const
 {
     const uint64_t frame = m_FrameOrchestrator.WorldFrameEpoch();
-    const auto it = m_SortedTransparentByView.find(viewId);
+    const SortedTransparentView* const view = m_SortedTransparentByView.Find(viewId);
     // Guard on the build frame so a stale Active never leaks to a later frame or to
     // a view the world node did not (re)build this frame.
-    return it != m_SortedTransparentByView.end() && it->second.Frame == frame && it->second.Active;
+    return view && view->Frame == frame && view->Active;
 }
 
 void RenderServices::AddSortedTransparentDrainForView(Rendering::RenderGraph::RGFrame& frame,
@@ -311,11 +327,11 @@ void RenderServices::AddSortedTransparentDrainForView(Rendering::RenderGraph::RG
     if (GetDepthPixelationBandRange(viewId, bandStart, bandEnd, distanceMode))
         passKeywords |= Rendering::MaterialKeyword::DepthPixelationBand;
 
-    const auto it = m_SortedTransparentByView.find(viewId);
-    if (it == m_SortedTransparentByView.end() || it->second.Frame != m_FrameOrchestrator.WorldFrameEpoch() ||
-        !it->second.Active)
+    const uint64_t frame = m_FrameOrchestrator.WorldFrameEpoch();
+    SortedTransparentView* const view = m_SortedTransparentByView.Find(viewId);
+    if (!view || view->Frame != frame || !view->Active)
         return;
-    SortedTransparentView& holder = it->second;
+    SortedTransparentView& holder = *view;
 
     const auto& contributors = m_ViewRegistry.PerView(viewId).SortedTransparentCommands;
     const auto& viewResources = m_ViewRegistry.PerView(viewId);
@@ -538,8 +554,15 @@ void RenderServices::AddSortedTransparentDrainForView(Rendering::RenderGraph::RG
         Logger::Log::Debug("SortedTransparent: view {} issued {} mesh runs over {} records.",
                            static_cast<uint32_t>(viewId), runCount, liveCount);
 
+    // Every record of a run has its representative's depth write (the run key holds it). A pass that writes no
+    // depth attaches it read-only, so a later copy of the view depth can reuse a copy taken ahead of the drain.
+    const bool runsWriteDepth =
+        std::any_of(holder.Runs.begin(), holder.Runs.end(),
+                    [](const SortedTransparentView::Run& run) { return MaterialWritesDepth(*run.Representative); });
     AddForwardCommandPassForView(frame, viewId, targets, passKeywords, holder.Commands, contributorTextures,
-                                 "SortedTransparent", contributorBuffers);
+                                 "SortedTransparent", contributorBuffers,
+                                 runsWriteDepth ? RenderGraph::RGDepthAccess::ReadWrite
+                                                : RenderGraph::RGDepthAccess::ReadOnly);
 }
 
 } // namespace Engine::Renderer

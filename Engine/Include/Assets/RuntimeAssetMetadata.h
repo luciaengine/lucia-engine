@@ -24,6 +24,7 @@ namespace GameEngine
     ENTRY(kLodCountMetaKey, Model, "assets.lod.count") \
     ENTRY(kLodErrorsMetaKey, Model, "assets.lod.errors") \
     ENTRY(kLodGenerateMetaKey, Model, "assets.lod.generate") \
+    ENTRY(kLodImpostorMetaKey, Model, "assets.lod.impostor") \
     ENTRY(kLodRatiosMetaKey, Model, "assets.lod.ratios") \
     ENTRY(kLodSkinnedMetaKey, Model, "assets.lod.skinned") \
     ENTRY(kLodSlot1MetaKey, Model, "assets.lod.slot1") \
@@ -34,7 +35,9 @@ namespace GameEngine
     ENTRY(kModelImpostorMetaKey, Model, "assets.model.impostor") \
     ENTRY(kModelImpostorScreenHeightMetaKey, Model, "assets.model.impostorScreenHeightPercent") \
     ENTRY(kModelCutLeafGeometryMetaKey, Model, "assets.model.cutLeafGeometry") \
+    ENTRY(kModelMaterialSlotsMetaKey, Model, "assets.model.materialSlots") \
     ENTRY(kModelRigKindMetaKey, Model, "assets.model.rigKind") \
+    ENTRY(kModelHumanoidRigMetaKey, Model, "assets.model.humanoidRig") \
     ENTRY(kTextureAlphaCoverageMetaKey, Texture, "assets.texture.alphaCoverage") \
     ENTRY(kTextureAlphaCutoffMetaKey, Texture, "assets.texture.alphaCutoff") \
     ENTRY(kTextureColorSpaceMetaKey, Texture, "assets.texture.colorSpace") \

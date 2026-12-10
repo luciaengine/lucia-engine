@@ -49,6 +49,8 @@ target_link_libraries(CBTTerrain
 # and every resolver — runtime and offline cook alike — joins a root with that whole
 # path. A flat Shaders/ resolved at runtime only because staging reshaped it.
 set(CBT_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Shaders/CBT)
+# The renderer's shared includes (Includes/frustum_tests.glsl), as the runtime and the web cook resolve them.
+set(CBT_RENDERING_SHADER_DIR ${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering/Shaders)
 set(CBT_SHADER_OUTPUT_DIR ${CMAKE_BINARY_DIR}/Shaders)
 file(MAKE_DIRECTORY ${CBT_SHADER_OUTPUT_DIR})
 
@@ -62,7 +64,7 @@ if(GLSLC_EXECUTABLE)
 
     set(_CBT_COMPILE_COMMANDS
         COMMAND ${GLSLC_EXECUTABLE} --target-env=vulkan1.3 --target-spv=spv1.6
-                -I ${CBT_SHADER_DIR} ${CBT_KERNELS_SRC} -o ${CBT_KERNELS_SPV}
+                -I ${CBT_SHADER_DIR} -I ${CBT_RENDERING_SHADER_DIR} ${CBT_KERNELS_SRC} -o ${CBT_KERNELS_SPV}
                 -MD -MF ${CBT_KERNELS_SPV}.d)
     if(SPIRV_VAL_EXECUTABLE)
         list(APPEND _CBT_COMPILE_COMMANDS
@@ -87,7 +89,7 @@ if(GLSLC_EXECUTABLE)
     set(CBT_KERNELS_HEAP32_SPV ${CBT_SHADER_OUTPUT_DIR}/cbt_kernels_heap32.comp.spv)
     set(_CBT_COMPILE_HEAP32_COMMANDS
         COMMAND ${GLSLC_EXECUTABLE} --target-env=vulkan1.3 --target-spv=spv1.6
-                -DGE_CBT_HEAP32 -I ${CBT_SHADER_DIR} ${CBT_KERNELS_SRC}
+                -DGE_CBT_HEAP32 -I ${CBT_SHADER_DIR} -I ${CBT_RENDERING_SHADER_DIR} ${CBT_KERNELS_SRC}
                 -o ${CBT_KERNELS_HEAP32_SPV} -MD -MF ${CBT_KERNELS_HEAP32_SPV}.d)
     if(SPIRV_VAL_EXECUTABLE)
         list(APPEND _CBT_COMPILE_HEAP32_COMMANDS
@@ -117,7 +119,7 @@ if(GLSLC_EXECUTABLE)
                 DEPFILE ${KERNEL_SPV}.d
                 COMMAND ${GLSLC_EXECUTABLE} --target-env=vulkan1.1 --target-spv=spv1.3 -O
                         -DGE_CBT_HEAP32 -DGE_CBT_LEGACY_VULKAN -DKERNEL=${KERNEL_ID}u
-                        -I ${CBT_SHADER_DIR} ${CBT_KERNELS_SRC} -o ${KERNEL_SPV}
+                        -I ${CBT_SHADER_DIR} -I ${CBT_RENDERING_SHADER_DIR} ${CBT_KERNELS_SRC} -o ${KERNEL_SPV}
                         -MD -MF ${KERNEL_SPV}.d
                 DEPENDS ${CBT_KERNELS_SRC} ${_CBT_SHADER_TOOLS}
                 COMMENT "Compiling legacy Vulkan CBT kernel ${KERNEL_ID}"
@@ -133,7 +135,7 @@ if(GLSLC_EXECUTABLE)
             DEPFILE ${CBT_SPHERE_CLASSIFY_SPV}.d
             COMMAND ${GLSLC_EXECUTABLE} --target-env=vulkan1.1 --target-spv=spv1.3 -O
                     -DGE_CBT_HEAP32 -DKERNEL=K_CLASSIFY
-                    -I ${CBT_SHADER_DIR} ${CBT_KERNELS_SRC} -o ${CBT_SPHERE_CLASSIFY_SPV}
+                    -I ${CBT_SHADER_DIR} -I ${CBT_RENDERING_SHADER_DIR} ${CBT_KERNELS_SRC} -o ${CBT_SPHERE_CLASSIFY_SPV}
                     -MD -MF ${CBT_SPHERE_CLASSIFY_SPV}.d
             DEPENDS ${CBT_KERNELS_SRC} ${_CBT_SHADER_TOOLS}
             COMMENT "Compiling legacy Vulkan CBT spherical classifier"
@@ -176,9 +178,9 @@ if(BUILD_TESTING)
                                      -DOUT=${CBT_HEX_LATTICE_HEADER}
                                      "-DBEGIN_MARKER=// GE_SHARED_HEX_LATTICE_BEGIN"
                                      "-DEND_MARKER=// GE_SHARED_HEX_LATTICE_END"
-                                     -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             DEPENDS ${TERRAIN_MATERIAL_ALBEDO_GLSL}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             COMMENT "Extracting the shared hex lattice from terrain_material_albedo.glsl"
             VERBATIM)
 
@@ -197,9 +199,9 @@ if(BUILD_TESTING)
                                      -DOUT=${CBT_BLEND_SELECTION_HEADER}
                                      "-DBEGIN_MARKER=// GE_SHARED_BLEND_SELECTION_BEGIN"
                                      "-DEND_MARKER=// GE_SHARED_BLEND_SELECTION_END"
-                                     -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             DEPENDS ${TERRAIN_BLEND_RESOLVE_GLSL}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             COMMENT "Extracting the blend selection from terrain_blend_resolve.glsl"
             VERBATIM)
 
@@ -217,9 +219,9 @@ if(BUILD_TESTING)
                                      -DOUT=${CBT_TANGENT_DECODE_HEADER}
                                      "-DBEGIN_MARKER=// GE_SHARED_DECODE_TANGENT_NORMAL_BEGIN"
                                      "-DEND_MARKER=// GE_SHARED_DECODE_TANGENT_NORMAL_END"
-                                     -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             DEPENDS ${SURFACE_IO_GLSL}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             COMMENT "Extracting the tangent normal decode from surface_io.glsl"
             VERBATIM)
 
@@ -231,9 +233,9 @@ if(BUILD_TESTING)
                                      -DOUT=${CBT_PROJ_NORMAL_HEADER}
                                      "-DBEGIN_MARKER=// GE_SHARED_PROJ_NORMAL_FROM_SAMPLE_BEGIN"
                                      "-DEND_MARKER=// GE_SHARED_PROJ_NORMAL_FROM_SAMPLE_END"
-                                     -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             DEPENDS ${CBT_SHADER_DIR}/cbt_surface.glsl
-                    ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             COMMENT "Extracting the projection normal decode from cbt_surface.glsl"
             VERBATIM)
 
@@ -245,10 +247,24 @@ if(BUILD_TESTING)
                                      -DOUT=${CBT_INSTANCE_FLAGS_HEADER}
                                      "-DBEGIN_MARKER=// GE_SHARED_CBT_INSTANCE_FLAGS_BEGIN"
                                      "-DEND_MARKER=// GE_SHARED_CBT_INSTANCE_FLAGS_END"
-                                     -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             DEPENDS ${CBT_SHADER_DIR}/cbt_vertex_modifier.glsl
-                    ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             COMMENT "Extracting the instance flags from cbt_vertex_modifier.glsl"
+            VERBATIM)
+
+        # The corner order the terrain draw takes from each facet, which sets the facing the rasterizer sees.
+        set(CBT_DRAWN_CORNER_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/CBTDrawnCornerExtracted.h)
+        add_custom_command(
+            OUTPUT ${CBT_DRAWN_CORNER_HEADER}
+            COMMAND ${CMAKE_COMMAND} -DSRC=${CBT_SHADER_DIR}/cbt_vertex_modifier.glsl
+                                     -DOUT=${CBT_DRAWN_CORNER_HEADER}
+                                     "-DBEGIN_MARKER=// GE_SHARED_CBT_DRAWN_CORNER_BEGIN"
+                                     "-DEND_MARKER=// GE_SHARED_CBT_DRAWN_CORNER_END"
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            DEPENDS ${CBT_SHADER_DIR}/cbt_vertex_modifier.glsl
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            COMMENT "Extracting the drawn corner order from cbt_vertex_modifier.glsl"
             VERBATIM)
 
         # The terrain's sun-space clearance map: the shared block the bake kernel and both shading
@@ -262,9 +278,9 @@ if(BUILD_TESTING)
                                      -DOUT=${CBT_TERRAIN_SHADOW_HEADER}
                                      "-DBEGIN_MARKER=// GE_SHARED_TERRAIN_SHADOW_BEGIN"
                                      "-DEND_MARKER=// GE_SHARED_TERRAIN_SHADOW_END"
-                                     -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             DEPENDS ${TERRAIN_SHADOW_GLSL}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             COMMENT "Extracting the terrain shadow block from terrain_shadow.glsl"
             VERBATIM)
 
@@ -277,9 +293,9 @@ if(BUILD_TESTING)
                                      -DOUT=${CBT_HEIGHT_CHAIN_HEADER}
                                      "-DBEGIN_MARKER=// GE_SHARED_HEIGHT_CHAIN_BEGIN"
                                      "-DEND_MARKER=// GE_SHARED_HEIGHT_CHAIN_END"
-                                     -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             DEPENDS ${CBT_SHADER_DIR}/cbt_height_chain.glsl
-                    ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             COMMENT "Extracting the height chain block from cbt_height_chain.glsl"
             VERBATIM)
 
@@ -292,9 +308,9 @@ if(BUILD_TESTING)
                                      -DOUT=${CBT_PLANAR_DEMAND_HEADER}
                                      "-DBEGIN_MARKER=// GE_SHARED_PLANAR_DEMAND_BEGIN"
                                      "-DEND_MARKER=// GE_SHARED_PLANAR_DEMAND_END"
-                                     -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             DEPENDS ${CBT_SHADER_DIR}/cbt_planar_demand.glsl
-                    ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ExtractShaderBlock.cmake
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             COMMENT "Extracting the planar split demand block from cbt_planar_demand.glsl"
             VERBATIM)
 
@@ -307,10 +323,13 @@ if(BUILD_TESTING)
             ${CBT_TANGENT_DECODE_HEADER}
             ${CBT_PROJ_NORMAL_HEADER}
             ${CBT_INSTANCE_FLAGS_HEADER}
+            ${CBT_DRAWN_CORNER_HEADER}
+            Tests/CBTDrawFacingTests.cpp
             Tests/CBTMaterialBlendTests.cpp
             Tests/CBTProjNormalSignTests.cpp
             Tests/CBTInstanceFlagsTests.cpp
             Tests/CBTLayoutTests.cpp
+            Tests/CBTPushConstantsMirrorTests.cpp
             Tests/CBTNearBiasTests.cpp
             Tests/CBTScreenTargetTests.cpp
             Tests/CBTResourceTests.cpp
@@ -385,6 +404,8 @@ if(BUILD_TESTING)
         target_include_directories(CBTTerrainTests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
             ${CMAKE_CURRENT_BINARY_DIR}/generated
+            # The SPIR-V reader (Source/Materials/Shader/SpirvInstructions.h, private to Rendering) by module path.
+            ${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering
             # TerrainGPUParams — the C++ twin those GLSL mirrors describe.
             ${CMAKE_SOURCE_DIR}/Engine/Modules/Terrain/Include)
         ge_set_output_tests(CBTTerrainTests)

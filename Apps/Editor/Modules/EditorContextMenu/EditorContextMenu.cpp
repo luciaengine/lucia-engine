@@ -677,7 +677,7 @@ void EditorContextMenu::EnsureMenu()
 	                break;
 	            }
 	            // Items other modules registered for folders.
-	            if (m_IsDirectory && Editor::EditorMenuRegistry::Get().TryInvokeDirectoryItem(cmd, path))
+	            if (m_IsDirectory && m_OnRunDirectoryItem && m_OnRunDirectoryItem(cmd, path))
 	                break;
 	            // Items other modules registered for files.
 	            if (!m_IsDirectory && Editor::EditorMenuRegistry::Get().TryInvokeAssetFileItem(cmd, path))
@@ -1172,6 +1172,11 @@ void EditorContextMenu::SetOnOpenSettingsToTags(std::function<void()> cb)
 void EditorContextMenu::SetOnShowDiff(std::function<void(const std::filesystem::path&)> callback)
 {
     m_OnShowDiff = std::move(callback);
+}
+
+void EditorContextMenu::SetOnRunDirectoryItem(std::function<bool(uint32_t, const std::filesystem::path&)> callback)
+{
+    m_OnRunDirectoryItem = std::move(callback);
 }
 
 void EditorContextMenu::ShowSmartFolderMenu(float x, float y,

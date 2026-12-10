@@ -1,7 +1,7 @@
 #include "Graph/MaterialGraphCompiler.h"
 #include "Rendering/ShaderGraph/SgParameterCollection.h"
 
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Graph/GraphGlslAuthoring.h"
 #include "Graph/SgGraphModelBridge.h"
 

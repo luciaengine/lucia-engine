@@ -6,12 +6,14 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
 
 namespace GameEngine::Rendering::RenderGraph
 {
 
-// Shared fullscreen passes prepare their pipeline and descriptors before recording.
-// Callers own shader and blend-state identity and intern the pipeline.
+// Shared fullscreen passes prepare their pipeline and descriptors before recording,
+// binding the viewport, scissor, and Draw(3, 1). Callers own shader and blend-state
+// identity and intern the pipeline, seeded from MakeFullscreenPipelineDesc.
 
 // Resolve graph inputs, raw textures, then fallbacks during preparation.
 // A required missing input or missing fallback cancels frame submission.
@@ -46,7 +48,9 @@ struct RGFullscreenDesc
     // Caller-interned pipeline, prepared for the realized attachment formats.
     // The caller selects the multisample-source shader when declaring the pass.
     GraphicsPipelineId Pipeline{};
-    DescriptorSetLayoutDesc Layout{};
+    // The set 0 layout of Pipeline. The caller keeps it until the frame executes; the pass keeps only the pointer.
+    // A null layout is refused at declare: an error names the pass, and the returned pass is invalid.
+    const DescriptorSetLayoutDesc* Layout = nullptr;
     std::span<const RGFullscreenTextureInput> Textures{};
     std::span<const RGFullscreenBufferInput> Buffers{};
     RGTexture Target{};
@@ -68,14 +72,20 @@ inline constexpr uint32_t kMaxFullscreenTextureInputs = 20;
 inline constexpr uint32_t kMaxFullscreenBufferInputs = 6;
 RGPass AddFullscreenPass(RGFrame& frame, const RGFullscreenDesc& desc);
 
-// The self-read snapshot: copy `source` into `dest` so a composite pass can
-// read the scene while writing it. Picks `pipeline` vs `msaaPipeline` (the
-// sampler2DMS resolve fork) off source's SampleCount. Layouts must match the
-// picked pipeline's set 0: one combined-image-sampler at binding 0.
+// The self-read snapshot: copies `source` into `dest` so a composite pass can read the scene while writing it.
+// Picks `msaaPipeline` and `msaaLayout` for a multisampled source, else `pipeline` and `layout` (set 0: one
+// combined-image-sampler at binding 0). The pass keeps the picked pointer until the frame executes; null is refused.
 RGPass AddCopyPass(RGFrame& frame, RGTexture source, RGTexture dest, const char* name,
                    int32_t phase, GraphicsPipelineId pipeline, GraphicsPipelineId msaaPipeline,
-                   const DescriptorSetLayoutDesc& layout, const DescriptorSetLayoutDesc& msaaLayout,
+                   const DescriptorSetLayoutDesc* layout, const DescriptorSetLayoutDesc* msaaLayout,
                    SamplerHandle sampler, uint32_t width = 0, uint32_t height = 0);
+
+/// A fullscreen pipeline from a shader package with a "vs" and an "fs" stage, on canonical fullscreen state, with a
+/// set 0 layout of `bindings` shaped by the package's reflection. When the package does not load or lacks a stage:
+/// false, both outputs untouched, the reason in `outError` (if not null). The names must outlive the descs.
+bool LoadFullscreenPipelineDesc(const char* package, ShaderSourceKind kind, const char* pipelineName,
+                                const char* layoutName, std::span<const DescriptorBinding> bindings,
+                                DescriptorSetLayoutDesc& outLayout, PipelineDesc& outPipeline, std::string* outError);
 
 // The non-MSAA pipeline for AddCopyPass: the stock copy program
 // (Shaders/copy.shaderpkg) on canonical fullscreen state, with its set 0 layout

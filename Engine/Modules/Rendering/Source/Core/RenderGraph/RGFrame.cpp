@@ -62,9 +62,10 @@ RGAccess MapWrite(RGBufferWrite a)
 // it means the fact lives in ONE place: an author cannot declare the copy and
 // forget the bit, and a texture nothing copies never claims transfer usage.
 // Culled passes are skipped: their copy is never recorded, so it requires nothing.
-std::vector<uint32_t> CollectTransferUsage(const RGGraph& graph)
+// The caller owns usageOf, so its capacity stays from frame to frame.
+void CollectTransferUsage(const RGGraph& graph, std::vector<uint32_t>& usageOf)
 {
-    std::vector<uint32_t> usageOf(graph.ResourceCount(), 0u);
+    usageOf.assign(graph.ResourceCount(), 0u);
     for (const RGAccessRecord& a : graph.Accesses())
     {
         if (a.Access != RGAccess::CopySrc && a.Access != RGAccess::CopyDst)
@@ -75,7 +76,6 @@ std::vector<uint32_t> CollectTransferUsage(const RGGraph& graph)
                                                          ? TextureUsage::TransferSrc
                                                          : TextureUsage::TransferDst);
     }
-    return usageOf;
 }
 } // namespace
 
@@ -319,12 +319,18 @@ IDevice* RGContext::GetDevice() const
     return m_Frame->m_Device;
 }
 
-TextureViewHandle RGContext::GetOrCreatePooledMipView(RGTexture t, uint32_t mip) const
+TextureViewHandle RGContext::GetOrCreatePooledMipView(RGTexture t, uint32_t mip, uint32_t layer) const
 {
-    if (!t.IsValid() || !m_Frame->m_PersistentPool)
+    if (!m_Frame || !m_Frame->m_PersistentPool || !t.IsValid())
         return {};
-    return m_Frame->m_PersistentPool->GetOrCreateMipView(TextureHandle(m_Frame->PhysicalOf(t.Id)),
-                                                         mip);
+    const TextureViewHandle view =
+        m_Frame->m_PersistentPool->GetOrCreateMipView(TextureHandle(m_Frame->PhysicalOf(t.Id)), mip, layer);
+    // A named layer must be of a pooled array the pass declares: on a healthy device, no view means a texture
+    // outside the pool, or a mip and a layer that are swapped. A lost device makes no view.
+    assert((layer == RGResourcePool::kEveryLayer || view.IsValid() ||
+            (m_Frame->m_Device && m_Frame->m_Device->GetDeviceHealth() != DeviceHealth::Healthy)) &&
+           "no view of this mip and layer");
+    return view;
 }
 
 PipelineFormatKey DeriveFormatKey(const RGAttachmentKeyInput* atts, uint32_t count,
@@ -369,9 +375,8 @@ PipelineFormatKey RGContext::BuildCurrentFormatKey() const
     if (!m_KeyDirty)
         return m_CachedKey;
 
-    // Resolve each attachment's format (declared, or device-queried for
-    // formatless external imports), then derive through the pure core. Keys on
-    // the MSAA target (rec.Tex) — the resolve target is not part of the key.
+    // The descriptor holds the format. Keys on the MSAA target (rec.Tex); the
+    // resolve target is not part of the key.
     RGAttachmentKeyInput inputs[kMaxColorAttachments + 1];
     uint32_t count = 0;
     for (uint32_t i = m_AttFirst; i < m_AttFirst + m_AttCount; ++i)
@@ -383,10 +388,8 @@ PipelineFormatKey RGContext::BuildCurrentFormatKey() const
             break;
         }
         const RGResourceDesc& rd = m_Frame->m_Graph.ResourceDesc(rec.Tex);
-        TextureFormat fmt = static_cast<TextureFormat>(rd.Format);
-        if (fmt == TextureFormat{} && m_Frame->m_Device)
-            fmt = m_Frame->m_Device->GetTextureFormat(TextureHandle(m_Frame->PhysicalOf(rec.Tex)));
-        inputs[count++] = RGAttachmentKeyInput{rec.Slot, rec.IsDepth, fmt, rd.SampleCount};
+        const TextureFormat format = static_cast<TextureFormat>(rd.Format);
+        inputs[count++] = RGAttachmentKeyInput{rec.Slot, rec.IsDepth, format, rd.SampleCount};
     }
     const TextureFormat sw = m_Frame->m_Device ? m_Frame->m_Device->GetSwapchainTextureFormat()
                                                : TextureFormat{};
@@ -675,6 +678,7 @@ void RGFrame::ResetRecording()
     m_Imports.clear();
     m_ZeroInitBufferIds.clear();
     m_InitializedTextureIds.clear();
+    m_ContentKeySlots.clear();
     m_RequiredTransferUsage.clear();
     m_ExternalSubmissionWaits.clear();
     m_ExportPassCount = 0;
@@ -705,6 +709,7 @@ RGTexture RGFrame::CreateTexture(const char* name, const TextureDesc& desc)
     rd.SampledInGeneralLayout = desc.sampledInGeneralLayout;
     rd.Name = name;
     const RGResourceId id = m_Graph.CreateResource(rd);
+    // The device creates the texture after cull, when the caller's name text can be gone.
     PendingTex& pending = m_PendingTex.emplace_back(PendingTex{id, desc}); // realized after cull
     pending.Desc.debugName = m_Graph.CopyName(desc.debugName);
     return RGTexture{id};
@@ -717,6 +722,7 @@ RGBuffer RGFrame::CreateBuffer(const char* name, const BufferDesc& desc)
     rd.SizeBytes = desc.size;
     rd.Name = name;
     const RGResourceId id = m_Graph.CreateResource(rd);
+    // The device creates the buffer after cull, when the caller's name text can be gone.
     PendingBuf& pending = m_PendingBuf.emplace_back(PendingBuf{id, desc});
     pending.Desc.debugName = m_Graph.CopyName(desc.debugName);
     return RGBuffer{id};
@@ -766,6 +772,47 @@ void RGFrame::MarkPersistentTextureInitialized(RGTexture t)
 {
     if (t.IsValid())
         m_InitializedTextureIds.push_back(t.Id);
+}
+
+bool RGFrame::IsPersistentBufferImport(RGResourceId id) const
+{
+    for (const ImportRec& import : m_Imports)
+        if (import.Id == id && import.Kind == RGResourceKind::Buffer)
+            return import.PoolBacked;
+    return false;
+}
+
+uint64_t RGFrame::PersistentBufferContentKey(RGBuffer b) const
+{
+    if (!b.IsValid() || !IsPersistentBufferImport(b.Id))
+        return 0;
+    return m_PersistentPool->GetBufferContentKey(m_Graph.ResourceName(b.Id));
+}
+
+void RGPassBuilder::CommitsContentKey(RGBuffer b)
+{
+    bool written = false;
+    for (const RGAccessRecord& access : m_Frame->m_Graph.Accesses())
+        written = written || (b.IsValid() && access.Pass == m_Pass && access.Resource == b.Id && IsWrite(access.Access));
+    const bool pooled = b.IsValid() && m_Frame->IsPersistentBufferImport(b.Id);
+    assert(written && pooled && "CommitsContentKey: the pass must write the buffer, and the buffer must be a pool import");
+    if (!written || !pooled)
+        return;
+    m_Frame->m_ContentKeySlots.push_back({m_Pass, b.Id, 0, false});
+}
+
+void RGContext::CommitContentKey(RGBuffer b, uint64_t key) const
+{
+    for (RGFrame::ContentKeySlot& slot : m_Frame->m_ContentKeySlots)
+    {
+        if (slot.Pass == m_Pass && slot.Buffer == b.Id)
+        {
+            slot.Key = key;
+            slot.Committed = true;
+            return;
+        }
+    }
+    assert(false && "CommitContentKey: the pass reserved no commit of this buffer (RGPassBuilder::CommitsContentKey)");
 }
 
 void RGFrame::RequireTransferUsage(RGTexture t, TextureUsage usage)
@@ -886,7 +933,9 @@ RGTexture RGFrame::ImportExternalTexture(const char* name, TextureHandle handle,
     rd.Kind = RGResourceKind::Texture;
     rd.MipLevels = mips;
     rd.ArrayLayers = layers;
-    rd.Format = static_cast<uint32_t>(format); // Unknown → device query at key build
+    const TextureFormat resolvedFormat =
+        (format == TextureFormat::Unknown && m_Device) ? m_Device->GetTextureFormat(handle) : format;
+    rd.Format = static_cast<uint32_t>(resolvedFormat);
     rd.SampleCount = m_Device ? m_Device->GetTextureSampleCount(handle) : 1;
     // Record the physical extent: viewport/letterbox math reads the declared
     // desc at declaration time, before any command list exists.
@@ -1045,18 +1094,18 @@ void RGFrame::Execute()
         // identity, so a copied transient pools separately from an identical
         // one nothing copies — correct, and the copy-carrying frame is the rare one.
         // Pool imports get the same usage through the write-back below.
-        std::vector<uint32_t> transferUsageOf = CollectTransferUsage(m_Graph);
+        CollectTransferUsage(m_Graph, m_ScratchTransferUsage);
         // Usage stated for graph-external consumers (RequireTransferUsage)
         // joins the derived usage here and takes both paths with it.
         for (const RequiredTransferUsage& r : m_RequiredTransferUsage)
         {
-            assert(r.Id < transferUsageOf.size() && "RequireTransferUsage with a stale resource id");
-            transferUsageOf[r.Id] |= r.Usage;
+            assert(r.Id < m_ScratchTransferUsage.size() && "RequireTransferUsage with a stale resource id");
+            m_ScratchTransferUsage[r.Id] |= r.Usage;
         }
         for (PendingTex& t : m_PendingTex)
             if (m_Graph.IsResourceUsed(t.Id))
             {
-                t.Desc.usage |= transferUsageOf[t.Id];
+                t.Desc.usage |= m_ScratchTransferUsage[t.Id];
                 SetPhysical(t.Id,
                             static_cast<uint64_t>(m_TransientPool->AcquireTexture(t.Desc, m_FrameIndex)));
             }
@@ -1126,9 +1175,9 @@ void RGFrame::Execute()
                 continue;
             const char* name = m_Graph.ResourceName(imp.Id);
             m_PersistentPool->SetState(name, ToResourceState(m_Graph.FinalLayout(imp.Id)));
-            if (transferUsageOf[imp.Id] != 0)
+            if (m_ScratchTransferUsage[imp.Id] != 0)
                 m_PersistentPool->RequireTextureUsage(name,
-                                                      static_cast<TextureUsage>(transferUsageOf[imp.Id]));
+                                                      static_cast<TextureUsage>(m_ScratchTransferUsage[imp.Id]));
         }
         // Zero-init discharge: only an EXECUTED frame's fill counts. A frame
         // that declared the fill but was abandoned before Execute (swapchain
@@ -1136,6 +1185,9 @@ void RGFrame::Execute()
         // survives and the next importer re-schedules the fill.
         for (const RGResourceId id : m_ZeroInitBufferIds)
             m_PersistentPool->MarkBufferZeroFilled(m_Graph.ResourceName(id));
+        for (const ContentKeySlot& slot : m_ContentKeySlots)
+            if (slot.Committed)
+                m_PersistentPool->SetBufferContentKey(m_Graph.ResourceName(slot.Buffer), slot.Key);
         // Same discharge rule for imported history textures: the arm clears only
         // when the frame that declared the rewrite actually executed.
         for (const RGResourceId id : m_InitializedTextureIds)

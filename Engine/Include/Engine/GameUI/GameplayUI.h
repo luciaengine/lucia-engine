@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mathematics/Vector2.h"
+
 #include <cstdint>
 #include <functional>
 #include <string_view>
@@ -50,6 +52,11 @@ inline UIElement* FindElementByIdAny(std::string_view id, uint64_t* outOwnerEnti
 {
     return FindElementById(id, outOwnerEntityId);
 }
+
+// The topmost element of the game UI at `position` that takes the pointer, by the rule of the hover
+// and the clicks, or nullptr (also over open screen, or with no host). `position` is in UI pixels from the top-left
+// corner of the game UI (the space of GetWindowRect), read against the last layout.
+UIElement* FindPointerTargetAt(Mathematics::Vector2 position);
 
 // Bumps when a document layout binds, a subtree is removed, or a .uxml hot
 // reload reconciles a bound subtree. A bump does not imply the old elements

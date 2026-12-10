@@ -8,7 +8,9 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <vector>
 #include <vector>
 
 namespace GameEngine { namespace Rendering {
@@ -295,7 +297,7 @@ struct ShaderMeta {
 
 // The index and the reflected type of the set 0 binding that has this name. False when set 0
 // does not declare it.
-inline bool TryGetSet0BindingByName(const ShaderMeta& meta, const std::string& name, uint32_t& outBinding,
+inline bool TryGetSet0BindingByName(const ShaderMeta& meta, std::string_view name, uint32_t& outBinding,
                                     DescriptorType& outType)
 {
     for (const DescriptorSetMeta& set : meta.Sets)

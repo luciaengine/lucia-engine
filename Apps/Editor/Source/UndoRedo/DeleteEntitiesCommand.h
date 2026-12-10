@@ -5,12 +5,12 @@
 #include <cstring>
 #include <functional>
 #include <string>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include "EditorChangeNotifications.h"
+#include "Editor/Entities/EntityDisplayName.h"
+#include "UndoRedo/History/HistoryValueFormatter.h"
 #include "UndoRedo/IEditorCommand.h"
 
 #include "Components/Animation/SkeletonRef.h"
@@ -25,6 +25,7 @@
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/PhysicsWorldService.h"
 #include "PhysicsECS/Systems/PhysicsWorldHooks.h"
+#include "Types/Types.h"
 
 namespace GameEngine::Editor
 {
@@ -49,7 +50,7 @@ namespace GameEngine::Editor
 // - A hook frees it and it cannot be held across the window (MeshGPUData). A
 //   GPUScene instance slot is strictly one entity's — there is no reference
 //   count to retain the way SkeletonRef's store allows — and the freed index is
-//   the next one AllocateInstanceSlot reissues (LIFO). Extraction treats any
+//   the next one AllocateInstanceSlot reissues (the lowest free slot). Extraction treats any
 //   non-sentinel index as owned, so a replayed one writes whichever entity
 //   holds the slot by then. The command scrubs its snapshots to the unassigned
 //   default and extraction re-provisions on revive — see
@@ -96,7 +97,7 @@ class DeleteEntitiesCommand final : public IEditorCommand
             return out;
 
         // Build parent -> children adjacency using Parent components.
-        std::unordered_map<std::uint32_t, std::vector<ECS::EntityHandle>> children;
+        FastHashMap<ECS::EntityIndex, std::vector<ECS::EntityHandle>> children;
         children.reserve(128);
         // Deleting a branch takes its disabled members with it, and undo has
         // to put them back, so the adjacency covers the whole scene.
@@ -109,12 +110,12 @@ class DeleteEntitiesCommand final : public IEditorCommand
                     return;
                 if (world.HasComponent<Components::RuntimeOnlyEntity>(e))
                     return;
-                children[p.Entity.index].push_back(e);
+                children[p.Entity.Index].push_back(e);
             });
 
         std::vector<ECS::EntityHandle> stack;
         stack.push_back(root);
-        std::unordered_set<std::uint32_t> visited;
+        FastHashSet<ECS::EntityIndex> visited;
         visited.reserve(128);
 
         while (!stack.empty())
@@ -123,12 +124,12 @@ class DeleteEntitiesCommand final : public IEditorCommand
             stack.pop_back();
             if (!cur.IsValid() || !world.IsValid(cur))
                 continue;
-            if (!visited.insert(cur.index).second)
+            if (!visited.insert(cur.Index).second)
                 continue;
 
             out.push_back(cur);
 
-            auto it = children.find(cur.index);
+            auto it = children.find(cur.Index);
             if (it != children.end())
             {
                 for (auto& ch : it->second)
@@ -138,8 +139,8 @@ class DeleteEntitiesCommand final : public IEditorCommand
             }
         }
 
-        // Stable ordering: sort by (id) so undo/redo is deterministic.
-        std::sort(out.begin(), out.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.id < b.id; });
+        // Stable ordering: sort by handle so undo/redo is deterministic.
+        std::sort(out.begin(), out.end());
         return out;
     }
 
@@ -152,6 +153,8 @@ class DeleteEntitiesCommand final : public IEditorCommand
         , m_Notifications(notifications)
         , m_Entities(std::move(entities))
     {
+        if (m_World)
+            m_Objects = HistoryValueFormatter::ObjectList(EntityRootDisplayNames(*m_World, m_Entities));
         CaptureSnapshots();
     }
 
@@ -169,8 +172,12 @@ class DeleteEntitiesCommand final : public IEditorCommand
     DeleteEntitiesCommand& operator=(const DeleteEntitiesCommand&) = delete;
 
     const char* GetName() const override { return m_Name.c_str(); }
+    std::string GetTitle() const override { return m_Objects.empty() ? m_Name : "Deleted: " + m_Objects; }
     const char* GetTypeName() const override { return "DeleteEntitiesCommand"; }
     void Do() override { Redo(); }
+
+    /// The entities it removes without their children, as a title names them: "Rock_03 and 2 more".
+    const std::string& GetObjectNames() const { return m_Objects; }
 
     void Undo() override
     {
@@ -251,12 +258,12 @@ class DeleteEntitiesCommand final : public IEditorCommand
     // snapshots and Undo cannot revive them; this is the matching half.
     void DestroyGeneratedChildrenOfSnapshots()
     {
-        std::unordered_set<std::uint32_t> doomed;
+        FastHashSet<ECS::EntityIndex> doomed;
         doomed.reserve(m_Snapshots.size() * 2u);
         for (const auto& snap : m_Snapshots)
         {
             if (snap.entity.IsValid())
-                doomed.insert(snap.entity.index);
+                doomed.insert(snap.entity.Index);
         }
         if (doomed.empty())
             return;
@@ -265,7 +272,7 @@ class DeleteEntitiesCommand final : public IEditorCommand
         m_World->Query<ECS::Read<Components::Parent>>().IncludeDisabled().Each(
             [&](ECS::EntityHandle e, const Components::Parent& p)
             {
-                if (!e.IsValid() || !p.Entity.IsValid() || doomed.count(p.Entity.index) == 0)
+                if (!e.IsValid() || !p.Entity.IsValid() || doomed.count(p.Entity.Index) == 0)
                     return;
                 if (m_World->HasComponent<Components::RuntimeOnlyEntity>(e))
                     generated.push_back(e);
@@ -417,23 +424,9 @@ class DeleteEntitiesCommand final : public IEditorCommand
         }
     }
 
-    // The destroy loop's RegisterOnRemove<MeshGPUData> hook (Engine.cpp,
-    // ReleaseMeshGpuInstance) frees the GPUScene slot the LIVE component names,
-    // so unlike PhysicsBody there is no freeing half here. What the hook cannot
-    // reach is the snapshot: replayed on Undo it would revive the freed index —
-    // by then AllocateInstanceSlot's next reissue — and extraction's only
-    // ownership test is index != sentinel (RenderExtractionSystem's Op::Add
-    // gate), so the revived entity would drive another entity's GPU instance.
-    //
-    // The whole component is the runtime bridge extraction rebuilds
-    // ([DoNotSerialize]), so the snapshot restores the default-constructed
-    // state — the same reset a copy gets (CopiedEntityRuntimeRefs) — and the
-    // revived entity re-enters through Op::Add. hlodEvicted resets with it,
-    // deliberately: HLODSelectSystem rewrites the flag only on residency flips,
-    // so a preserved 'true' whose clearing flip happened inside the delete
-    // window would strand the entity invisible, while a reset 'false' costs at
-    // most a duplicate draw until the next flip — the trade the copy path
-    // already accepts.
+    // The MeshGPUData remove hook (ReleaseMeshGpuInstance in RenderWorldHooks.cpp) frees the slot of the live component
+    // only. On Undo, a replayed snapshot index can name a slot that another entity owns, so the snapshot restores a default
+    // MeshGPUData, as a copy does (hlodEvicted false too), and extraction gives the entity a new slot through Op::Add.
     void ScrubSnapshotMeshGpuBridges()
     {
         for (auto& snap : m_Snapshots)
@@ -452,9 +445,8 @@ class DeleteEntitiesCommand final : public IEditorCommand
 
         // Ensure entities are unique and valid.
         std::vector<ECS::EntityHandle> ents = m_Entities;
-        std::sort(ents.begin(), ents.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.id < b.id; });
-        ents.erase(std::unique(ents.begin(), ents.end(), [](const ECS::EntityHandle& a, const ECS::EntityHandle& b) { return a.id == b.id; }),
-                   ents.end());
+        std::sort(ents.begin(), ents.end());
+        ents.erase(std::unique(ents.begin(), ents.end()), ents.end());
 
         for (auto& e : ents)
         {
@@ -495,6 +487,7 @@ class DeleteEntitiesCommand final : public IEditorCommand
 
   private:
     std::string m_Name;
+    std::string m_Objects;
     ECS::World* m_World = nullptr;                      // not owned
     EditorChangeNotifications* m_Notifications = nullptr; // not owned
     std::vector<ECS::EntityHandle> m_Entities;

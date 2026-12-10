@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -14,10 +15,12 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "AssetCore/GUID.h"
+#include "Engine/Rendering/DepthDrawRecorder.h"
 #include "Engine/Rendering/DrawBindings.h"
 #include "Engine/Rendering/DrawCommand.h"
 #include "Engine/Rendering/DrawCommandProducer.h"
@@ -27,6 +30,7 @@
 #include "Engine/Rendering/MaterialBinder.h"
 #include "Engine/Rendering/PassBindingContext.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Memory/AllocationCountScope.h"
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
@@ -35,12 +39,15 @@
 #include "Rendering/Materials/Shader/ShaderReflection.h"
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/RenderGraph/RGWindowFrame.h"
+#include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
 #include "Types/Color.h"
 #include "Types/StringId.h"
 
+#include "EngineLogCapture.h"
 #include "TestDeviceHelper.h"
 #include "TestTempDir.h"
 
@@ -195,7 +202,7 @@ TEST(MaterialBinderTests, SetCountersCountOnlyAfterTheFirstRead)
     Material::TestFactory::SetShaderMeta(perPass, meta);
     auto camBuf = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
     auto pass = MakeEmptyPassContext();
-    pass.PassResources.Buffers.push_back({HashStringId("Cam"), camBuf, 0, 0});
+    pass.PassResources.Buffers.PushBack({HashStringId("Cam"), camBuf, 0, 0});
 
     auto& binder = rs.Materials().Binder();
     ASSERT_TRUE(binder.BuildSetForBinding(pass, perDraw, 2, perDrawBindings).IsValid());
@@ -306,7 +313,7 @@ TEST(MaterialBinderTests, NameDriven_DrawBindingsShadowsPassResources)
     ASSERT_TRUE(drawBuf.IsValid());
 
     auto pass = MakeEmptyPassContext();
-    pass.PassResources.Buffers.push_back({HashStringId("Shared"), passBuf, 0, 0});
+    pass.PassResources.Buffers.PushBack({HashStringId("Shared"), passBuf, 0, 0});
 
     DrawBindings::BufferEntry bufs[] = {{HashStringId("Shared"), drawBuf, 0, 256}};
     DrawBindings draw{};
@@ -331,15 +338,32 @@ TEST(MaterialBinderTests, NameDriven_DrawBindingsShadowsPassResources)
     device->Shutdown();
 }
 
-// -- Test ---------------------------------------------------------------------
-// Per-pass cache key must include PassInstanceIndex. Two pass contexts sharing
-// (view, keywords, layout) but with different instance indices must NOT alias
-// to the same cached descriptor set — otherwise shadow cascades 1..N reuse
-// cascade 0's set whose Cam UBO was written from cascade 0's BufferEntry.
-// RenderServices encodes the depth pass type into the high 16 bits (depth
-// prepass = 0, shadow cascade 0 = 1 << 16), so the prepass and cascade 0 must
-// not collide either, or cascade 0 renders with the main camera's Cam UBO.
+namespace
+{
+// A depth pass of `type` at `slice`, as its recorder declares it.
+DepthOnlyPassParamsRG DepthPassParams(DepthPassType type, uint32_t slice)
+{
+    DepthOnlyPassParamsRG params{};
+    params.PassType = type;
+    params.SliceIndex = slice;
+    return params;
+}
 
+// The set-3 per-pass set of a depth pass that binds `cam` as "Cam", keyed as RecordDepthOnlyPass keys it.
+DescriptorSetHandle BuildDepthPassCamSet(MaterialBinder& binder, const Material& material, DepthPassType type,
+                                         uint32_t slice, BufferHandle cam)
+{
+    auto pass = MakeEmptyPassContext();
+    pass.PassInstanceIndex = DepthPassInstanceIndex(DepthPassParams(type, slice));
+    pass.PassResources.Buffers.PushBack({HashStringId("Cam"), cam, 0, 0});
+    return binder.BuildSetForBinding(pass, material, 3, DrawBindings{});
+}
+} // namespace
+
+// -- Test ---------------------------------------------------------------------
+// The per-pass cache keys on PassInstanceIndex. Depth passes of one view that bind their own "Cam" buffer must
+// not share a set, or one draws with another's camera: cascade 1 with cascade 0's, cascade 0 with the prepass's
+// (two types at one slice), the second spot shadow pass with the first one's.
 TEST(MaterialBinderTests, PerPassCache_DistinguishesByInstanceIndex)
 {
     auto device = CreateVulkanDeviceFast();
@@ -366,65 +390,58 @@ TEST(MaterialBinderTests, PerPassCache_DistinguishesByInstanceIndex)
     Material mat = Material::TestFactory::Create(GUID::Generate(), "CamCascades", 16u);
     Material::TestFactory::SetShaderMeta(mat, meta);
 
-    auto camBuf0 = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
-    auto camBuf1 = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
-    auto camCascade0 = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
-    ASSERT_TRUE(camBuf0.IsValid());
-    ASSERT_TRUE(camBuf1.IsValid());
-    ASSERT_TRUE(camCascade0.IsValid());
+    const BufferHandle camPrepass = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
+    const BufferHandle camCascade0 = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
+    const BufferHandle camCascade1 = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
+    const BufferHandle camSpotA = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
+    const BufferHandle camSpotB = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
+    const BufferHandle cams[] = {camPrepass, camCascade0, camCascade1, camSpotA, camSpotB};
+    for (const BufferHandle& cam : cams)
+        ASSERT_TRUE(cam.IsValid());
 
     auto& binder = rs.Materials().Binder();
-    DrawBindings draw{};
+    const auto prepass = BuildDepthPassCamSet(binder, mat, DepthPassType::Prepass, 0, camPrepass);
+    const auto cascade0 = BuildDepthPassCamSet(binder, mat, DepthPassType::ShadowCascade, 0, camCascade0);
+    const auto cascade1 = BuildDepthPassCamSet(binder, mat, DepthPassType::ShadowCascade, 1, camCascade1);
+    const auto spotA = BuildDepthPassCamSet(binder, mat, DepthPassType::SpotShadow, 0, camSpotA);
+    const auto spotB = BuildDepthPassCamSet(binder, mat, DepthPassType::SpotShadow, 1, camSpotB);
+    for (const DescriptorSetHandle& set : {prepass, cascade0, cascade1, spotA, spotB})
+        ASSERT_TRUE(set.IsValid());
+    EXPECT_NE(cascade0, cascade1) << "shadow cascade 1 binds cascade 0's camera";
+    EXPECT_NE(prepass, cascade0) << "shadow cascade 0 binds the depth prepass's camera";
+    EXPECT_NE(spotA, spotB) << "the second spot shadow pass binds the first one's camera";
 
-    // Instance 0 (cascade 0) writes camBuf0 into "Cam".
-    auto pass0 = MakeEmptyPassContext();
-    pass0.PassInstanceIndex = 0;
-    pass0.PassResources.Buffers.push_back({HashStringId("Cam"), camBuf0, 0, 0});
-    auto h0 = binder.BuildSetForBinding(pass0, mat, 3, draw);
-    ASSERT_TRUE(h0.IsValid());
+    // The same pass in a fresh context hits the cache.
+    EXPECT_EQ(prepass, BuildDepthPassCamSet(binder, mat, DepthPassType::Prepass, 0, camPrepass));
 
-    // Instance 1 (cascade 1) writes camBuf1 into "Cam" but shares (view,
-    // keywords, layout) with pass0. Must NOT reuse pass0's handle — otherwise
-    // cascade 1 renders with cascade 0's camera.
-    auto pass1 = MakeEmptyPassContext();
-    pass1.PassInstanceIndex = 1;
-    pass1.PassResources.Buffers.push_back({HashStringId("Cam"), camBuf1, 0, 0});
-    auto h1 = binder.BuildSetForBinding(pass1, mat, 3, draw);
-    ASSERT_TRUE(h1.IsValid());
-    EXPECT_NE(h0, h1)
-        << "Per-pass cache must key on PassInstanceIndex so shadow cascades "
-           "don't alias to cascade 0's descriptor set";
-
-    // Shadow cascade 0 as RenderServices encodes it: PassType::ShadowCascade (1) << 16.
-    auto passCascade0 = MakeEmptyPassContext();
-    passCascade0.PassInstanceIndex = (static_cast<uint32_t>(1) << 16) | 0u;
-    passCascade0.PassResources.Buffers.push_back({HashStringId("Cam"), camCascade0, 0, 0});
-    auto hCascade0 = binder.BuildSetForBinding(passCascade0, mat, 3, draw);
-    ASSERT_TRUE(hCascade0.IsValid());
-    EXPECT_NE(h0, hCascade0) << "the depth prepass (0) and shadow cascade 0 (1 << 16) must not share a set";
-    EXPECT_NE(h1, hCascade0);
-
-    // Same instance index in a fresh context still hits the cache.
-    auto pass0Again = MakeEmptyPassContext();
-    pass0Again.PassInstanceIndex = 0;
-    pass0Again.PassResources.Buffers.push_back({HashStringId("Cam"), camBuf0, 0, 0});
-    auto h0Again = binder.BuildSetForBinding(pass0Again, mat, 3, draw);
-    EXPECT_EQ(h0, h0Again);
-
-    device->DestroyBuffer(camBuf0);
-    device->DestroyBuffer(camBuf1);
-    device->DestroyBuffer(camCascade0);
+    for (const BufferHandle& cam : cams)
+        device->DestroyBuffer(cam);
     rs.Shutdown();
     device->Shutdown();
 }
 
 // -- Test ---------------------------------------------------------------------
-// A per-pass set (content from the material and the pass only) comes from the
-// device's content-keyed set cache: after OnBeginFrame clears the binder's own
-// per-pass cache, the same content returns the same set instead of a new
-// transient one. Changed content still builds a different set.
+// DepthPassInstanceIndex gives each depth pass type and slice its own key: two slices of one type differ (two
+// spot shadow passes of a view), and two types at one slice differ (the prepass and shadow cascade 0).
+TEST(MaterialBinderTests, DepthPassInstanceIndex_EachTypeAndSliceHasItsOwnKey)
+{
+    const uint32_t typeCount = static_cast<uint32_t>(DepthPassType::Count);
+    for (uint32_t type = 0; type < typeCount; ++type)
+    {
+        const auto passType = static_cast<DepthPassType>(type);
+        const uint32_t sliceZero = DepthPassInstanceIndex(DepthPassParams(passType, 0));
+        EXPECT_NE(sliceZero, DepthPassInstanceIndex(DepthPassParams(passType, 1))) << "depth pass type " << type;
+        for (uint32_t other = type + 1; other < typeCount; ++other)
+            EXPECT_NE(sliceZero, DepthPassInstanceIndex(DepthPassParams(static_cast<DepthPassType>(other), 0)))
+                << "depth pass types " << type << " and " << other << " at slice 0";
+    }
+}
 
-TEST(MaterialBinderTests, PerPassSet_WithARotatingBufferSlotIsRebuiltPerFrame)
+// -- Test ---------------------------------------------------------------------
+// A per-pass set binds the window's upload ring and two pool rings. Each rotates once per
+// device frame at IDevice::GetFrameRingDepth(). The set's content then repeats at that period and the
+// device's set cache serves the same set again, not a new set every frame.
+TEST(MaterialBinderTests, PerPassSet_RepeatsAtTheFrameRingDepth)
 {
     auto device = CreateVulkanDeviceFast();
     if (!device)
@@ -448,30 +465,234 @@ TEST(MaterialBinderTests, PerPassSet_WithARotatingBufferSlotIsRebuiltPerFrame)
     Material mat = Material::TestFactory::Create(GUID::Generate(), "DeviceCachedPassSet", 16u);
     Material::TestFactory::SetShaderMeta(mat, meta);
 
-    auto camBuf = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
-    auto otherCamBuf = MakeTestBuffer(*device, 256, BufferUsage::Uniform);
-    ASSERT_TRUE(camBuf.IsValid());
-    ASSERT_TRUE(otherCamBuf.IsValid());
+    auto& binder = rs.Materials().Binder();
+    auto& pool = rs.GetPerFrameWritePool();
+    auto window = std::make_unique<RenderGraph::RGWindowFrame>(RenderGraph::MakeWindowRGFrame(*device));
+    const DrawBindings draw{};
+    std::vector<DescriptorSetHandle> sets;
+    constexpr uint32_t kFrames = 18;
+    for (uint32_t frame = 0; frame < kFrames; ++frame)
+    {
+        ASSERT_TRUE(device->BeginFrame());
+        pool.BeginFrame(device->GetFrameIndex());
+        window->UploadRing->BeginFrame(frame);
+        binder.OnBeginFrame();
+        auto pass = MakeEmptyPassContext();
+        const auto cam = window->UploadRing->Allocate(256);
+        pass.PassResources.Buffers.PushBack({HashStringId("Cam"), cam.Buffer, cam.Offset, 256});
+        pass.PassResources.Buffers.PushBack(
+            {HashStringId("MaterialParams"), pool.GetBuffer(FrameWriteUsage::MaterialParams), 0, 0});
+        pass.PassResources.Buffers.PushBack(
+            {HashStringId("BonePaletteAtlas"), pool.GetBuffer(FrameWriteUsage::BonePalette), 0, 0});
+        const DescriptorSetHandle set = binder.BuildSetForBinding(pass, mat, 3, draw);
+        ASSERT_TRUE(set.IsValid()) << "frame " << frame;
+        sets.push_back(set);
+        device->Present();
+    }
+    // A transient set's handle recurs with the device's pacing, so the oracle is the ring period:
+    // the same set one ring depth later, and another set in the next frame.
+    const uint32_t depth = device->GetFrameRingDepth();
+    for (uint32_t frame = depth; frame < kFrames; ++frame)
+    {
+        EXPECT_EQ(sets[frame], sets[frame - depth])
+            << "frame " << frame << " binds the ring slots of frame " << frame - depth
+            << " but got another set: the set is built again instead of served from the device's set cache";
+        EXPECT_NE(sets[frame], sets[frame - 1]) << "frame " << frame << " binds other ring slots than the frame before";
+    }
+
+    window.reset();
+    rs.Shutdown();
+    device->Shutdown();
+}
+
+// A finalized set 3 of buffers of one type, one binding a name, numbered in order.
+static std::shared_ptr<ShaderMeta> MakeBufferSetMeta(uint32_t type, std::initializer_list<const char*> names)
+{
+    auto meta = std::make_shared<ShaderMeta>();
+    DescriptorSetMeta s{};
+    s.Set = 3;
+    for (const char* name : names)
+    {
+        DescriptorBindingMeta b{};
+        b.Binding    = static_cast<uint32_t>(s.Bindings.size());
+        b.Name       = name;
+        b.Type       = type;
+        b.Count      = 1;
+        b.StagesMask = (1u << 0);
+        s.Bindings.push_back(b);
+    }
+    FinalizeSetLayout(s);
+    meta->Sets.push_back(s);
+    return meta;
+}
+
+// -- Test ---------------------------------------------------------------------
+// A pass binds the same material in every frame. When the device's set cache holds the set of each
+// ring slot, the bind of a frame uses again what the earlier frames built and requests no memory.
+TEST(MaterialBinderTests, PerPassSet_ASteadyBindRequestsNoMemory)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+
+    const auto meta = MakeBufferSetMeta(ShaderMetaBindingType::kStorageBuffer, {"Cam", "MaterialParams"});
+    Material mat = Material::TestFactory::Create(GUID::Generate(), "SteadyBind", 16u);
+    Material::TestFactory::SetShaderMeta(mat, meta);
 
     auto& binder = rs.Materials().Binder();
-    DrawBindings draw{};
-    auto pass = MakeEmptyPassContext();
-    pass.PassResources.Buffers.push_back({HashStringId("Cam"), camBuf, 0, 0});
+    auto& pool = rs.GetPerFrameWritePool();
+    auto window = std::make_unique<RenderGraph::RGWindowFrame>(RenderGraph::MakeWindowRGFrame(*device));
+    const DrawBindings draw{};
+    const uint32_t depth = device->GetFrameRingDepth();
+    const uint32_t warmFrames = 2 * depth;
+    std::vector<uint64_t> requests;
+    for (uint32_t frame = 0; frame < warmFrames + depth; ++frame)
+    {
+        ASSERT_TRUE(device->BeginFrame());
+        pool.BeginFrame(device->GetFrameIndex());
+        window->UploadRing->BeginFrame(frame);
+        binder.OnBeginFrame();
+        auto pass = MakeEmptyPassContext();
+        const auto cam = window->UploadRing->Allocate(256);
+        pass.PassResources.Buffers.PushBack({HashStringId("Cam"), cam.Buffer, cam.Offset, 256});
+        pass.PassResources.Buffers.PushBack(
+            {HashStringId("MaterialParams"), pool.GetBuffer(FrameWriteUsage::MaterialParams), 0, 0});
+        DescriptorSetHandle set{};
+        uint64_t count = 0;
+        {
+            Memory::AllocationCountScope scope(Memory::CountWindow::ThisThread);
+            set = binder.BuildSetForBinding(pass, mat, 3, draw);
+            count = scope.Count();
+        }
+        ASSERT_TRUE(set.IsValid()) << "frame " << frame;
+        if (frame >= warmFrames)
+            requests.push_back(count);
+        device->Present();
+    }
+    std::string perFrame;
+    uint64_t total = 0;
+    for (const uint64_t r : requests)
+    {
+        perFrame += std::to_string(r) + " ";
+        total += r;
+    }
+    EXPECT_EQ(total, 0u) << "requests of the bind in each steady frame: " << perFrame;
 
-    const auto first = binder.BuildSetForBinding(pass, mat, 3, draw);
-    ASSERT_TRUE(first.IsValid());
+    window.reset();
+    rs.Shutdown();
+    device->Shutdown();
+}
+
+// -- Test ---------------------------------------------------------------------
+// The binder keeps one layout between binds on a thread. A bind of a material right after the bind of
+// another material with more bindings gets the set of its own layout, the one the device caches.
+TEST(MaterialBinderTests, PerPassSet_ABindAfterAnotherMaterialGetsTheSetOfItsOwnLayout)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+
+    const auto metaA = MakeBufferSetMeta(ShaderMetaBindingType::kStorageBuffer, {"Cam", "MaterialParams"});
+    const auto metaB = MakeBufferSetMeta(ShaderMetaBindingType::kStorageBuffer, {"MaterialParams"});
+    Material matA = Material::TestFactory::Create(GUID::Generate(), "TwoBuffers", 16u);
+    Material::TestFactory::SetShaderMeta(matA, metaA);
+    Material matB = Material::TestFactory::Create(GUID::Generate(), "OneBuffer", 16u);
+    Material::TestFactory::SetShaderMeta(matB, metaB);
+
+    auto& binder = rs.Materials().Binder();
+    auto& pool = rs.GetPerFrameWritePool();
+    auto window = std::make_unique<RenderGraph::RGWindowFrame>(RenderGraph::MakeWindowRGFrame(*device));
+    ASSERT_TRUE(device->BeginFrame());
+    pool.BeginFrame(device->GetFrameIndex());
+    window->UploadRing->BeginFrame(0);
     binder.OnBeginFrame();
-    EXPECT_NE(binder.BuildSetForBinding(pass, mat, 3, draw), first)
-        << "the pass buffer rotates across frames, so its set builds transiently every frame";
+    auto pass = MakeEmptyPassContext();
+    const auto cam = window->UploadRing->Allocate(256);
+    const BufferHandle params = pool.GetBuffer(FrameWriteUsage::MaterialParams);
+    pass.PassResources.Buffers.PushBack({HashStringId("Cam"), cam.Buffer, cam.Offset, 256});
+    pass.PassResources.Buffers.PushBack({HashStringId("MaterialParams"), params, 0, 0});
 
-    auto otherPass = MakeEmptyPassContext();
-    otherPass.PassResources.Buffers.push_back({HashStringId("Cam"), otherCamBuf, 0, 0});
-    const auto other = binder.BuildSetForBinding(otherPass, mat, 3, draw);
-    ASSERT_TRUE(other.IsValid());
-    EXPECT_NE(other, first) << "a different buffer must not share the set";
+    const DrawBindings draw{};
+    const DescriptorSetHandle setA = binder.BuildSetForBinding(pass, matA, 3, draw);
+    const DescriptorSetHandle setB = binder.BuildSetForBinding(pass, matB, 3, draw);
 
-    device->DestroyBuffer(camBuf);
-    device->DestroyBuffer(otherCamBuf);
+    const DescriptorWrite writesA[] = {
+        {.Binding = 0, .Type = DescriptorType::StorageBuffer, .Buffer = cam.Buffer, .Offset = cam.Offset, .Range = 256},
+        {.Binding = 1, .Type = DescriptorType::StorageBuffer, .Buffer = params, .Offset = 0, .Range = 0}};
+    const DescriptorWrite writesB[] = {
+        {.Binding = 0, .Type = DescriptorType::StorageBuffer, .Buffer = params, .Offset = 0, .Range = 0}};
+    ASSERT_TRUE(setA.IsValid());
+    ASSERT_TRUE(setB.IsValid());
+    EXPECT_NE(setA, setB);
+    DescriptorSetLayoutDesc layoutA{};
+    DescriptorSetLayoutDesc layoutB{};
+    MaterialBuilder::FillSetLayout(metaA->Sets[0], layoutA);
+    MaterialBuilder::FillSetLayout(metaB->Sets[0], layoutB);
+    EXPECT_EQ(device->GetOrCreateDescriptorSet(layoutA, writesA, "Expected"), setA);
+    EXPECT_EQ(device->GetOrCreateDescriptorSet(layoutB, writesB, "Expected"), setB);
+    device->Present();
+
+    window.reset();
+    rs.Shutdown();
+    device->Shutdown();
+}
+
+// -- Test ---------------------------------------------------------------------
+// The kept layout is filled again for each bind. Two layouts of the same binding count and different
+// binding types, bound one after the other, each get the set of their own layout.
+TEST(MaterialBinderTests, PerPassSet_ABindAfterALayoutOfOtherTypesGetsTheSetOfItsOwnLayout)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+
+    const auto metaStorage = MakeBufferSetMeta(ShaderMetaBindingType::kStorageBuffer, {"Cam"});
+    const auto metaUniform = MakeBufferSetMeta(ShaderMetaBindingType::kUniformBuffer, {"Cam"});
+    Material matStorage = Material::TestFactory::Create(GUID::Generate(), "StorageCam", 16u);
+    Material::TestFactory::SetShaderMeta(matStorage, metaStorage);
+    Material matUniform = Material::TestFactory::Create(GUID::Generate(), "UniformCam", 16u);
+    Material::TestFactory::SetShaderMeta(matUniform, metaUniform);
+
+    auto& binder = rs.Materials().Binder();
+    auto& pool = rs.GetPerFrameWritePool();
+    auto window = std::make_unique<RenderGraph::RGWindowFrame>(RenderGraph::MakeWindowRGFrame(*device));
+    ASSERT_TRUE(device->BeginFrame());
+    pool.BeginFrame(device->GetFrameIndex());
+    window->UploadRing->BeginFrame(0);
+    binder.OnBeginFrame();
+    auto pass = MakeEmptyPassContext();
+    const auto cam = window->UploadRing->Allocate(256);
+    pass.PassResources.Buffers.PushBack({HashStringId("Cam"), cam.Buffer, cam.Offset, 256});
+
+    const DrawBindings draw{};
+    const DescriptorSetHandle setStorage = binder.BuildSetForBinding(pass, matStorage, 3, draw);
+    const DescriptorSetHandle setUniform = binder.BuildSetForBinding(pass, matUniform, 3, draw);
+
+    const DescriptorWrite writesStorage[] = {
+        {.Binding = 0, .Type = DescriptorType::StorageBuffer, .Buffer = cam.Buffer, .Offset = cam.Offset, .Range = 256}};
+    const DescriptorWrite writesUniform[] = {
+        {.Binding = 0, .Type = DescriptorType::UniformBuffer, .Buffer = cam.Buffer, .Offset = cam.Offset, .Range = 256}};
+    ASSERT_TRUE(setStorage.IsValid());
+    ASSERT_TRUE(setUniform.IsValid());
+    EXPECT_NE(setStorage, setUniform);
+    DescriptorSetLayoutDesc layoutStorage{};
+    DescriptorSetLayoutDesc layoutUniform{};
+    MaterialBuilder::FillSetLayout(metaStorage->Sets[0], layoutStorage);
+    MaterialBuilder::FillSetLayout(metaUniform->Sets[0], layoutUniform);
+    EXPECT_EQ(device->GetOrCreateDescriptorSet(layoutStorage, writesStorage, "Expected"), setStorage);
+    EXPECT_EQ(device->GetOrCreateDescriptorSet(layoutUniform, writesUniform, "Expected"), setUniform);
+    device->Present();
+
+    window.reset();
     rs.Shutdown();
     device->Shutdown();
 }
@@ -519,7 +740,7 @@ TEST(MaterialBinderTests, PerPassL1_DoesNotServeADeadBindersHandle)
     const auto makePass = [&]() {
         auto pass = MakeEmptyPassContext();
         pass.PassInstanceIndex = 0;
-        pass.PassResources.Buffers.push_back({HashStringId("Cam"), camBuf, 0, 0});
+        pass.PassResources.Buffers.PushBack({HashStringId("Cam"), camBuf, 0, 0});
         return pass;
     };
 
@@ -612,8 +833,67 @@ TEST(MaterialBinderTests, BuildSetForBindingFromMeta_FlagsUnresolvableStaticBuff
     device->Shutdown();
 }
 
-// Missing sampled images use a default with the reflected view shape.
-// Depth defaults use the shadow comparison sampler; color defaults use the material sampler.
+// A draw skipped for an unbound buffer logs its binding once, also at binding 64 and above,
+// past the width of the warn-once mask.
+TEST(MaterialBinderTests, BuildSetForBindingFromMeta_LogsASkipAtAHighBindingOnce)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+
+    // 64 is the first binding past the mask; 70 and 71 are two high bindings of one set.
+    constexpr uint32_t kHighBindings[] = {64u, 70u, 71u};
+    DescriptorSetMeta setMeta{};
+    setMeta.Set = 0;
+    for (const uint32_t binding : kHighBindings)
+    {
+        DescriptorBindingMeta b{};
+        b.Binding    = binding;
+        b.Name       = "HighBindingNeedsProvider" + std::to_string(binding);
+        b.Type       = ShaderMetaBindingType::kStorageBuffer;
+        b.Count      = 1;
+        b.StagesMask = 1u;
+        setMeta.Bindings.push_back(b);
+    }
+
+    Material mat = Material::TestFactory::Create(GUID::Generate(), "HighBinding", 16u);
+    Material::TestFactory::SetShaderMeta(mat, std::make_shared<ShaderMeta>());
+    auto& binder = rs.Materials().Binder();
+
+    std::vector<std::string> errors;
+    {
+        GameEngine::TestLog::ScopedEngineLogCapture capture(&errors, Logger::LogLevel::Error);
+        for (int draw = 0; draw < 2; ++draw)
+        {
+            auto pass = MakeEmptyPassContext();
+            DrawBindings bindings{};
+            bool unresolvable = false;
+            binder.BuildSetForBindingFromMeta(pass, mat, setMeta, bindings, &unresolvable);
+            EXPECT_TRUE(unresolvable) << "an unprovided buffer skips the draw";
+        }
+        Logger::Log::Flush();
+    }
+    for (const uint32_t binding : kHighBindings)
+    {
+        const std::string marker = "binding=" + std::to_string(binding) + " ";
+        const auto skips = std::count_if(errors.begin(), errors.end(), [&marker](const std::string& line)
+                                         { return line.find(marker) != std::string::npos; });
+        EXPECT_EQ(skips, 1) << "the skip at binding " << binding << " logs once, not never and not per draw";
+    }
+
+    rs.Shutdown();
+    device->Shutdown();
+}
+
+// -- Slot defaults --------------------------------------------------------------
+// A sampled-image slot nothing provides is bound to a default of the slot's own shape: WebGPU
+// validates every entry of a bind group against its layout, and a 2D colour default in a depth
+// 2D-array slot (the shadow arrays a depth-only head's set 0 declared) invalidated the bind group
+// and the frame's command buffer with it (#3368). A depth slot takes a reverse-Z-far depth texture
+// of its view dimension and the comparison sampler; a cube slot a cube; a 2D-array slot an array.
 
 namespace
 {
@@ -1230,7 +1510,7 @@ void MaterialBindingPlanTests::CheckBufferReadback()
     for (const auto& binding : set.Bindings)
     {
         const bool input = binding.Binding == 0;
-        pass.PassResources.Buffers.push_back({binding.ResolvedNameId(), input ? source : output,
+        pass.PassResources.Buffers.PushBack({binding.ResolvedNameId(), input ? source : output,
                                               0, input ? 16u : sizeof(float)});
     }
     auto& binder = m_Services.Materials().Binder();

@@ -4,19 +4,19 @@
 #include "Rendering/Core/Device.h"
 #include "Rendering/Common/Utils.h"
 #include "Types/FlatMap.h"
+#include "Types/FormatNumber.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 #include "Rendering/Materials/Shader/ShaderMetaValidation.h"
 #include "Rendering/Materials/Shader/ShaderReflection.h"
+#include "../../ShaderCache/ShaderCacheArchivePrivate.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "ShaderIncludeClosure.h"
 #include "ShaderSourceCache.h"
 #include "StockShaderSources.h"
 #include "../SlangCompileLane.h"
 
-#include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -24,9 +24,9 @@
 #include <deque>
 #include <fstream>
 #include <iterator>
+#include <ranges>
 #include <sstream>
 #include <string_view>
-#include <unordered_set>
 
 #if defined(RENDERING_HAS_SHADERC) && RENDERING_HAS_SHADERC
 #include <shaderc/shaderc.hpp>
@@ -148,6 +148,9 @@ std::string_view ShaderCompileService::CacheKeyTarget()
 
 namespace {
 
+// A program key is the 64-bit content hash as 16 lower-case hex digits. It names the cache folder.
+constexpr int kProgramKeyDigits = 16;
+
 // Resolve a stage's source text: the in-memory inlineSource when present, else read srcPath.
 static bool ResolveStageSource(const ShaderStageCompileSpec& spec,
                                const std::filesystem::path& srcPath,
@@ -163,21 +166,11 @@ static bool ResolveStageSource(const ShaderStageCompileSpec& spec,
     if (!entry)
     {
         if (outError)
-            *outError = "Failed to open file: " + srcPath.string();
+            *outError = "Failed to open file: " + PathToUtf8(srcPath);
         return false;
     }
     out = entry->Bytes;
     return true;
-}
-
-static std::string Hex64(uint64_t v)
-{
-    std::ostringstream oss;
-    oss << std::hex;
-    oss.width(16);
-    oss.fill('0');
-    oss << v;
-    return oss.str();
 }
 
 static bool IsHlslPath(const std::filesystem::path& p)
@@ -351,7 +344,7 @@ public:
         auto* result = new shaderc_include_result();
         const std::string operand(requested_source ? requested_source : "");
         const std::filesystem::path requestingDir =
-            requesting_source && requesting_source[0] ? std::filesystem::path(requesting_source).parent_path()
+            requesting_source && requesting_source[0] ? PathFromUtf8(requesting_source).parent_path()
                                                       : std::filesystem::path{};
 
         // The same resolution and the same bytes the key's closure walk folded
@@ -365,7 +358,7 @@ public:
             if (m_OutIncludeHashes && !m_OutIncludeHashes->Contains(resolved->Key))
                 m_OutIncludeHashes->InsertOrAssign(resolved->Key, entry->Hash);
 
-            m_OwnedStrings.emplace_back(resolved->Candidate.string());
+            m_OwnedStrings.emplace_back(PathToUtf8(resolved->Candidate));
             m_OwnedEntries.push_back(entry);
             const std::string& resolvedName = m_OwnedStrings.back();
 
@@ -377,22 +370,18 @@ public:
             return result;
         }
 
-        // Not found. shaderc treats a result with empty content as a SUCCESSFUL
-        // (empty) include, not an error — so an unresolved #include silently drops
-        // the file's contents (e.g. a material's surface shader), leaving whatever
-        // the file was meant to define undefined and producing wrong output with no
-        // diagnostic. That silent path cost a full CBT-C3 bisection session. Make it
-        // LOUD: any include the searcher can't find is almost always a real bug
-        // (bad path, missing staging), and if it were genuinely optional the author
-        // should guard it, not lean on empty content.
+        // shaderc reads an empty result as an include that succeeded, so a missing file drops its
+        // contents with no error. Log every include that the search cannot find.
         {
-            std::string searched = requestingDir.empty() ? std::string() : (requestingDir / operand).generic_string();
+            std::vector<std::string> searched;
+            if (!requestingDir.empty())
+                searched.push_back(PathToUtf8(requestingDir / operand));
             for (const auto& dir : m_Dirs)
-                searched += (searched.empty() ? "" : ", ") + (dir / operand).generic_string();
+                searched.push_back(PathToUtf8(dir / operand));
             Logger::Log::Error("ShaderCompileService: #include \"{}\" (from '{}') {} — shaderc "
                                "will substitute EMPTY content. Searched: [{}]",
                                operand, requesting_source ? requesting_source : "<root>",
-                               resolved ? "UNREADABLE" : "NOT FOUND", searched);
+                               resolved ? "UNREADABLE" : "NOT FOUND", Join(searched, ", "));
         }
         m_OwnedStrings.emplace_back(operand);
         const std::string& nm = m_OwnedStrings.back();
@@ -475,7 +464,7 @@ static bool CompileOneStage(const ShaderStageCompileSpec& spec,
     const bool isSlang = IsSlangPath(srcPath);
     if (!isHlsl && !isGlsl && !isSlang)
     {
-        outDiagnostics = "Unknown shader source language for: " + srcPath.string();
+        outDiagnostics = "Unknown shader source language for: " + PathToUtf8(srcPath);
         return false;
     }
 
@@ -516,7 +505,7 @@ static bool CompileOneStage(const ShaderStageCompileSpec& spec,
         if (!SlangLane::CompileStage(si, outWords, diag, moduleDeps))
         {
             outDiagnostics =
-                "Source: " + srcPath.string() + "\n" +
+                "Source: " + PathToUtf8(srcPath) + "\n" +
                 "Stage: " + spec.stage + "\n" +
                 "slang lane:\n" + diag;
             return false;
@@ -617,7 +606,7 @@ static bool CompileOneStage(const ShaderStageCompileSpec& spec,
     }
 
     shaderc::SpvCompilationResult result =
-        compiler.CompileGlslToSpv(sourceText, sk, srcPath.string().c_str(),
+        compiler.CompileGlslToSpv(sourceText, sk, PathToUtf8(srcPath).c_str(),
                                   isHlsl ? spec.entryPoint.c_str() : "main",
                                   options);
 
@@ -630,17 +619,10 @@ static bool CompileOneStage(const ShaderStageCompileSpec& spec,
             outDiagnostics = "Shader compilation failed (no diagnostics from shaderc)";
         }
         outDiagnostics =
-            "Source: " + srcPath.string() + "\n" +
+            "Source: " + PathToUtf8(srcPath) + "\n" +
             "Stage: " + spec.stage + "\n" +
             "Entry: " + (isHlsl ? spec.entryPoint : std::string("main")) + "\n" +
-            "Defines: " + [&]() {
-                std::string d;
-                for (size_t i = 0; i < spec.defines.size(); ++i) {
-                    if (i) d += ", ";
-                    d += spec.defines[i];
-                }
-                return d;
-            }() + "\n" +
+            "Defines: " + Join(spec.defines, ", ") + "\n" +
             "shaderc:\n" + outDiagnostics;
         return false;
     }
@@ -651,23 +633,18 @@ static bool CompileOneStage(const ShaderStageCompileSpec& spec,
 
 #endif // shaderc
 
-// Every stage of `req` with its source file and the defines it compiles with: "vs:file [defines: A B],
-// fs:file [defines: ...]". The defines are the variant key in its compiled form (pass and material
-// keywords, vertex layout, profile), so a program named this way can be diffed against what an offline
-// cook asked for.
+// One stage with its source file name and its defines: "vs:file [defines: A B]", or "fs:file [defines:]".
+std::string DescribeStage(const ShaderStageCompileSpec& stage)
+{
+    const std::string defines = stage.defines.empty() ? std::string() : " " + Join(stage.defines, " ");
+    return stage.stage + ":" + PathToUtf8(stage.sourcePath.filename()) + " [defines:" + defines + "]";
+}
+
+// Every stage of `req`, joined by ", ". The defines are the variant key in its compiled form (pass and
+// material keywords, vertex layout, profile), so the text can be compared with what an offline cook asked for.
 std::string DescribeStages(const ShaderProgramCompileRequest& req)
 {
-    std::string stages;
-    for (const auto& s : req.stages)
-    {
-        if (!stages.empty())
-            stages += ", ";
-        stages += s.stage + ":" + s.sourcePath.filename().string() + " [defines:";
-        for (const auto& d : s.defines)
-            stages += " " + d;
-        stages += "]";
-    }
-    return stages;
+    return Join(req.stages | std::views::transform(DescribeStage), ", ");
 }
 
 // Serves the cached package at `pkgPath` into `out` when it exists, loads and is still valid for
@@ -676,12 +653,11 @@ std::string DescribeStages(const ShaderProgramCompileRequest& req)
 bool TryServeCachedProgram(const std::filesystem::path& pkgPath, ShaderSourceKind kind,
                            const IncludeClosure& closure, ShaderProgramCompileResult& out)
 {
-    std::error_code ec;
-    if (!std::filesystem::exists(pkgPath, ec))
+    std::vector<uint8_t> bytes;
+    if (!ReadShaderCacheFile(pkgPath, bytes))
         return false;
     ShaderPackage pkg{};
-    std::string loadErr;
-    if (!LoadShaderPkg(pkgPath.string(), kind, pkg, &loadErr))
+    if (ParseShaderPkgFromBytes(bytes, kind, pkg) != ShaderPackageReadResult::Read)
         return false;
 
     // Residual staleness check for dependencies the KEY cannot cover. Everything in
@@ -702,7 +678,7 @@ bool TryServeCachedProgram(const std::filesystem::path& pkgPath, ShaderSourceKin
     for (const auto& inc : ci.includes)
     {
         // An include folded into the key needs no re-read: the key match already proved it.
-        if (inc.path.empty() || closure.covered.count(inc.path) != 0)
+        if (inc.path.empty() || closure.covered.contains(inc.path))
             continue;
         // Through the shared source cache: the bytes held since the last announced edit, the same
         // ones a compile of this program would read now.
@@ -715,7 +691,7 @@ bool TryServeCachedProgram(const std::filesystem::path& pkgPath, ShaderSourceKin
     // directives): merge the extras so the exposed dependency list is ground truth.
     for (const auto& inc : ci.includes)
     {
-        if (!inc.path.empty() && closure.covered.count(inc.path) == 0)
+        if (!inc.path.empty() && !closure.covered.contains(inc.path))
             out.includeClosurePaths.push_back(inc.path);
     }
     out.meta = std::move(pkg.meta);
@@ -724,69 +700,21 @@ bool TryServeCachedProgram(const std::filesystem::path& pkgPath, ShaderSourceKin
     return true;
 }
 
-} // namespace
 
-bool ShaderCompileService::ServeCachedProgram(const std::filesystem::path& shaderPkgPath, ShaderSourceKind kind,
-                                              ShaderProgramCompileResult& out)
+// The program's content key: the key format and target, then per stage its stage, language, entry
+// point, every define, its source bytes and the content of its #include closure, accumulated across
+// stages into `closure`. Relocatable: nothing machine-specific enters (CompileProgramToCache states why).
+bool ComputeProgramKeyWithClosure(const ShaderProgramCompileRequest& req, IncludeClosure& closure, std::string& key,
+                                  std::string& error)
 {
-    out = ShaderProgramCompileResult{};
-    out.outputDir = shaderPkgPath.parent_path();
-    out.shaderPkgPath = shaderPkgPath;
-    // No key was computed, so no include is proven by one: every dependency the package's cache
-    // info records is revalidated by content.
-    return TryServeCachedProgram(shaderPkgPath, kind, IncludeClosure{}, out);
-}
-
-bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileRequest& req,
-                                                ShaderSourceKind kind,
-                                                ShaderProgramCompileResult& out,
-                                                std::string* outError)
-{
-    auto tCompileStart = std::chrono::high_resolution_clock::now();
-    out = ShaderProgramCompileResult{};
-    auto setErr = [&](const std::string& msg) {
-        if (outError) {
-            *outError = msg;
-            if (outError->empty()) {
-                *outError = "Unknown shader compile error";
-            }
-        }
-    };
-
-    if (req.cacheRoot.empty())
-    {
-        setErr("ShaderCompileService: cacheRoot is empty");
-        return false;
-    }
-    if (req.stages.empty())
-    {
-        setErr("ShaderCompileService: no stages provided");
-        return false;
-    }
-
-    // Compute a deterministic, content-derived cache key. Only true compile
-    // inputs may enter: folding in anything diagnostic-only (debugName, the
-    // source's file NAME) splits identical compilations into distinct entries,
-    // so N same-source materials compile N times instead of hitting once.
-    //
-    // RELOCATABILITY IS A KEY INVARIANT: nothing machine-specific may enter.
-    // Absolute paths — include roots, the source's directory, the resolved
-    // spelling of each include — are all facts about WHERE the tree sits, not
-    // about what gets compiled, so a cache cooked on one machine must address
-    // identically on another. What the roots were a proxy for (which files an
-    // #include resolves to) is measured directly by folding the closure's
-    // CONTENT, so dropping them loses no discrimination.
-    //
-    // The source cache's generation before the first source is read: a compile
-    // finishing under a later one may have read bytes the key never folded.
-    const uint64_t sourceGeneration = ShaderSourceCache::Get().Generation();
     uint64_t h = kShaderHashOffsetBasis;
     // Encode key-format version + chosen compile target so 1.2 and 1.3 builds
-    // never collide in a shared cache. The version stands for everything the
-    // engine itself writes into a package that the key's inputs cannot see —
-    // the key format, the embedded compiler, the reflection walker's output —
-    // so it is bumped whenever any of those changes, and the entries an older
-    // engine wrote are orphaned rather than migrated: never addressed again.
+    // Encode key-format version + chosen compile target so 1.2 and 1.3 builds
+    // never collide in a shared cache (CacheKeyTarget). The version stands for
+    // everything the engine itself writes into a package that the key's inputs
+    // cannot see — the key format, the embedded compiler, the reflection
+    // walker's output — so it is bumped whenever any of those changes, and the
+    // entries an older engine wrote are orphaned rather than migrated.
     // v9: reflection preserves standalone comparison samplers for WebGPU layouts.
     h = HashShaderString(h, std::to_string(req.Target.Hash()));
     h = HashShaderString(h, req.Target.Spirv == SpirvTarget::Spirv_1_6
@@ -797,7 +725,6 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
     // Accumulated across stages: vs and fs of one material share most of their
     // include closure, so a file already folded by an earlier stage need not be
     // read again — the key covers it either way.
-    IncludeClosure closure{};
     for (const auto& s : req.stages)
     {
         h = HashShaderString(h, ToLowerAscii(s.stage));
@@ -821,7 +748,7 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
             std::string laneErr;
             if (!SlangLane::EnsureAvailable(&laneErr))
             {
-                setErr(laneErr);
+                error = laneErr;
                 return false;
             }
             h = HashShaderString(h, SlangLane::KeyDiscriminator());
@@ -835,7 +762,7 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
         std::string err;
         if (!ResolveStageSource(s, srcPath, bytes, &err))
         {
-            setErr(err);
+            error = err;
             return false;
         }
         h = HashShaderBytes(bytes.data(), bytes.size(), h);
@@ -852,6 +779,86 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
         CollectIncludeClosure(bytes, srcPath, searchDirs, closure);
         for (size_t i = foldedBefore; i < closure.paths.size(); ++i)
             h = HashShaderBytes(&closure.hashes[i], sizeof(uint64_t), h);
+    }
+    key = FormatHex(h, kProgramKeyDigits);
+    return true;
+}
+
+// Writes a compile failure to the caller's error, when it asks for one; an empty message reads as unknown.
+void SetCompileError(std::string* outError, const std::string& message)
+{
+    if (!outError)
+        return;
+    *outError = message.empty() ? std::string("Unknown shader compile error") : message;
+}
+
+} // namespace
+
+bool ShaderCompileService::ServeCachedProgram(const std::filesystem::path& shaderPkgPath, ShaderSourceKind kind,
+                                              ShaderProgramCompileResult& out)
+{
+    out = ShaderProgramCompileResult{};
+    out.outputDir = shaderPkgPath.parent_path();
+    out.shaderPkgPath = shaderPkgPath;
+    // No key was computed, so no include is proven by one: every dependency the package's cache
+    // info records is revalidated by content.
+    return TryServeCachedProgram(shaderPkgPath, kind, IncludeClosure{}, out);
+}
+
+bool ShaderCompileService::ComputeProgramKey(const ShaderProgramCompileRequest& req, std::string& outKey,
+                                            std::string* outError)
+{
+    IncludeClosure closure{};
+    std::string error;
+    if (ComputeProgramKeyWithClosure(req, closure, outKey, error))
+        return true;
+    if (outError)
+        *outError = error;
+    return false;
+}
+
+bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileRequest& req,
+                                                ShaderSourceKind kind,
+                                                ShaderProgramCompileResult& out,
+                                                std::string* outError)
+{
+    auto tCompileStart = std::chrono::high_resolution_clock::now();
+    out = ShaderProgramCompileResult{};
+
+    if (req.cacheRoot.empty())
+    {
+        SetCompileError(outError, "ShaderCompileService: cacheRoot is empty");
+        return false;
+    }
+    if (req.stages.empty())
+    {
+        SetCompileError(outError, "ShaderCompileService: no stages provided");
+        return false;
+    }
+
+    // Compute a deterministic, content-derived cache key. Only true compile
+    // inputs may enter: folding in anything diagnostic-only (debugName, the
+    // source's file NAME) splits identical compilations into distinct entries,
+    // so N same-source materials compile N times instead of hitting once.
+    //
+    // RELOCATABILITY IS A KEY INVARIANT: nothing machine-specific may enter.
+    // Absolute paths — include roots, the source's directory, the resolved
+    // spelling of each include — are all facts about WHERE the tree sits, not
+    // about what gets compiled, so a cache cooked on one machine must address
+    // identically on another. What the roots were a proxy for (which files an
+    // #include resolves to) is measured directly by folding the closure's
+    // CONTENT, so dropping them loses no discrimination.
+    //
+    // The source cache's generation before the first source is read: a compile
+    // finishing under a later one may have read bytes the key never folded.
+    const uint64_t sourceGeneration = ShaderSourceCache::Get().Generation();
+    IncludeClosure closure{};
+    std::string key;
+    std::string keyError;
+    if (!ComputeProgramKeyWithClosure(req, closure, key, keyError))
+    {
+        SetCompileError(outError, keyError);
+        return false;
     }
 
     const std::string stockMaskPath = req.stockMaskSurface.empty()
@@ -882,20 +889,18 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
     for (const std::string& p : closure.paths)
     {
         static constexpr std::string_view kUnreadable = "<unreadable>";
-        if (p.size() >= kUnreadable.size()
-            && p.compare(p.size() - kUnreadable.size(), kUnreadable.size(), kUnreadable) == 0)
+        if (p.ends_with(kUnreadable))
             out.includeClosurePaths.push_back(p.substr(0, p.size() - kUnreadable.size()));
         else
             out.includeClosurePaths.push_back(p);
     }
 
-    const std::string key = Hex64(h);
 
-    // Cache hit: the read-only roots in order (a packaged game's cooked cache), then the writable
-    // root. Fixed file name inside the key-named directory: the package path is cache addressing,
-    // so debugName (diagnostics/log output only) must not decide whether a same-key request hits.
-    std::vector<std::filesystem::path> probedRoots = req.readOnlyCacheRoots;
-    probedRoots.push_back(req.cacheRoot);
+    // Cache hit: the roots ShaderCacheProbeRoots gives, in order, with the writable root last. Fixed file
+    // name inside the key-named directory: the package path is cache addressing, so debugName
+    // (diagnostics/log output only) must not decide whether a same-key request hits.
+    const std::vector<std::filesystem::path> probedRoots =
+        ShaderCacheProbeRoots(req.readOnlyCacheRoots, req.cacheRoot);
     for (const std::filesystem::path& root : probedRoots)
     {
         out.outputDir = root / key;
@@ -929,11 +934,12 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
         // "should" have been cooked is almost always a define or source-text
         // skew between the cook and this runtime — list the defines so the two
         // sides can be diffed from this one message.
-        setErr("ShaderCompileService: no cooked program for '" + req.debugName + "' (" + DescribeStages(req)
-               + ") and this runtime has no shader compiler. Expected "
-               + (probedRoots.front() / key / "program.shaderpkg").string()
-               + ". Cook this variant offline (Tools/MaterialVariantCook) and ship the cache root"
-                 " with the content, or run on a build that has shaderc.");
+        SetCompileError(outError,
+                        "ShaderCompileService: no cooked program for '" + req.debugName + "' (" + DescribeStages(req) +
+                            ") and this runtime has no shader compiler. Expected " +
+                            (probedRoots.front() / key / "program.shaderpkg").string() +
+                            ". Cook this variant offline (Tools/MaterialVariantCook) and ship the cache root"
+                            " with the content, or run on a build that has shaderc.");
         return false;
     }
 
@@ -953,7 +959,7 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
         std::string stageErr;
         if (!MapStage(stageKey, stageKind, stageErr))
         {
-            setErr(stageErr);
+            SetCompileError(outError, stageErr);
             return false;
         }
 
@@ -969,7 +975,7 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
         if (!CompileOneStage(stageSpec, req, stageKind, words, diag, &trace))
 #endif
         {
-            setErr("Compile failed (" + stageKey + "):\n" + diag);
+            SetCompileError(outError, "Compile failed (" + stageKey + "):\n" + diag);
             return false;
         }
 
@@ -985,7 +991,7 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
         std::string reflErr;
         if (!ReflectSpirv(stageKind, words.data(), words.size(), ro, rr, &reflErr))
         {
-            setErr("Reflection failed (" + stageKey + "): " + reflErr);
+            SetCompileError(outError, "Reflection failed (" + stageKey + "): " + reflErr);
             return false;
         }
         reflectedStages.push_back(std::move(rr));
@@ -1018,7 +1024,7 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
     // (Slang module imports, macro-form includes) into the exposed closure.
     for (const auto& kv : includeHashes)
     {
-        if (closure.covered.count(kv.first) == 0)
+        if (!closure.covered.contains(kv.first))
             out.includeClosurePaths.push_back(kv.first);
     }
 
@@ -1040,7 +1046,7 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
                         msg += i.Code + ": " + i.Message + "; ";
                     }
                 }
-                setErr(msg);
+                SetCompileError(outError, msg);
             }
             return false;
         }
@@ -1057,7 +1063,7 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
         ShaderCacheInfo ci{};
         for (const auto& kv : includeHashes)
         {
-            if (closure.covered.count(kv.first) != 0)
+            if (closure.covered.contains(kv.first))
                 continue;
             ShaderCacheInfo::Include inc{};
             inc.path = kv.first;
@@ -1088,7 +1094,7 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
         std::string saveErr;
         if (!SaveShaderPkg(out.shaderPkgPath, out.meta, spvBytes, out.cacheInfoJson, &saveErr, wgslBytes))
         {
-            setErr(saveErr.empty() ? "Failed to save .shaderpkg" : saveErr);
+            SetCompileError(outError, saveErr.empty() ? "Failed to save .shaderpkg" : saveErr);
             return false;
         }
     }

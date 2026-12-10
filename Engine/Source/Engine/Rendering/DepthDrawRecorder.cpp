@@ -1,6 +1,7 @@
 // Prepares depth/shadow draws before recording and replays frame-owned packets.
 #include "Engine/Rendering/DepthDrawRecorder.h"
 #include "Core/CpuProfiler.h"
+#include "Engine/Rendering/CascadeShadowCache.h"
 #include "IndexedDepthDraw.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
 #include "Rendering/Core/DrawProducerRegistry.h"
@@ -12,12 +13,14 @@
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialBinder.h"
 #include "Engine/Rendering/MaterialSystem.h"
+#include "Engine/Rendering/MaterialVertexAnimation.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/PipelineVariantCache.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Engine/Rendering/ViewRegistry.h"
 #include "Engine/Rendering/WorldDrawBuilder.h"
 #include "Logger/Logger.h"
+#include "Memory/ScratchScope.h"
 #include "Platform/Environment.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
@@ -26,8 +29,10 @@
 #include "Rendering/Core/HashUtils.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Geometry/VertexAttributeFlags.h"
+#include "Rendering/Geometry/VertexLayoutBuilder.h"
 #include "Rendering/Materials/LegacyMaterialLanes.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "StickyGeometryBinder.h"
 #include "Types/FlatSet.h"
 
 #include <algorithm>
@@ -35,8 +40,10 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <format>
+#include <memory_resource>
 #include <mutex>
 #include <span>
 #include <string>
@@ -52,8 +59,41 @@ namespace Engine::Renderer
 {
 using namespace ::GameEngine::Rendering;
 
+void DepthUnderDrawTracker::Mark(uint32_t viewId, uint8_t passType, uint32_t sliceIndex, DepthUnderDrawKind kind)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    DepthUnderDrawKind& marked = m_Marks.GetOrInsert(Key(viewId, passType, sliceIndex));
+    marked = std::max(marked, kind);
+}
+
+DepthUnderDrawKind DepthUnderDrawTracker::Consume(uint32_t viewId, uint8_t passType, uint32_t sliceIndex)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const uint64_t key = Key(viewId, passType, sliceIndex);
+    const DepthUnderDrawKind* marked = m_Marks.Find(key);
+    if (marked == nullptr)
+        return DepthUnderDrawKind::None;
+    const DepthUnderDrawKind kind = *marked;
+    m_Marks.Erase(key);
+    return kind;
+}
+
+DepthUnderDrawKind DepthUnderDrawTracker::Peek(uint32_t viewId, uint8_t passType, uint32_t sliceIndex) const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const DepthUnderDrawKind* marked = m_Marks.Find(Key(viewId, passType, sliceIndex));
+    return marked == nullptr ? DepthUnderDrawKind::None : *marked;
+}
+
 namespace
 {
+
+// True when the environment variable `name` starts with 0: a kill switch turns its feature off.
+bool EnvironmentFlagOff(const char* name)
+{
+    const char* value = std::getenv(name);
+    return value != nullptr && value[0] == '0';
+}
 // The stripped depth layout (StrippedDepthVertexFlags) without the skinning
 // streams the entry has no buffer for (DepthHeadVertexFlags adds back what a head reads).
 Rendering::VertexAttributeFlags EffectiveVertexFlagsForDepthPass(
@@ -70,45 +110,6 @@ Rendering::VertexAttributeFlags EffectiveVertexFlagsForDepthPass(
     if (!bindings.weights1VB.IsValid())
         flags &= ~Rendering::VertexAttributeFlags::HasWeights1;
     return flags;
-}
-
-// A vertex stream a depth draw binds beyond Core and skinning, at its fixed slot
-// (VertexLayoutBuilder.h).
-struct OptionalStreamBind
-{
-    Rendering::BufferHandle Buffer{};
-    uint32_t Slot = 0;
-};
-
-// The tangent, colour and UV1..7 streams `drawVertexFlags` carries: exactly the
-// bindings the draw's pipeline declares beyond Core and skinning, so none is left
-// empty (VUID-vkCmdDrawIndexed-04007) and none is bound unread.
-struct OptionalStreamBinds
-{
-    std::array<OptionalStreamBind, 9> Items{};
-    uint32_t Count = 0;
-
-    std::span<const OptionalStreamBind> View() const { return {Items.data(), Count}; }
-};
-
-OptionalStreamBinds CollectOptionalStreamBinds(Rendering::VertexAttributeFlags drawVertexFlags,
-                                               const Rendering::MeshGPUEntryBindings& bindings)
-{
-    OptionalStreamBinds binds;
-    if (Rendering::HasFlag(drawVertexFlags, Rendering::VertexAttributeFlags::HasTangent))
-        binds.Items[binds.Count++] = {bindings.tangentVB, 1u};
-    if (Rendering::HasFlag(drawVertexFlags, Rendering::VertexAttributeFlags::HasColor))
-        binds.Items[binds.Count++] = {bindings.colorVB, 2u};
-    if (Rendering::HasFlag(drawVertexFlags, Rendering::VertexAttributeFlags::HasUV1))
-        binds.Items[binds.Count++] = {bindings.uv1VB, 3u};
-    for (uint32_t i = 0; i < bindings.extraUvVB.size(); ++i)
-    {
-        const auto uvFlag = static_cast<Rendering::VertexAttributeFlags>(
-            static_cast<uint32_t>(Rendering::VertexAttributeFlags::HasUV2) << i);
-        if (Rendering::HasFlag(drawVertexFlags, uvFlag))
-            binds.Items[binds.Count++] = {bindings.extraUvVB[i], 8u + i};
-    }
-    return binds;
 }
 
 // The registered depth producers' draws for one sun cascade of the view. Phase A draws them whole,
@@ -201,12 +202,101 @@ bool PrepassSharedDepthEnabled()
     return kEnabled;
 }
 
+bool DepthPassOffersSharedDepth(DepthPassType passType, Rendering::VertexAttributeFlags depthVertexFlags,
+                                bool cpuDrawStream)
+{
+    // SKINNED_8 keeps the per-material prepass variant: the shared skinned VS blends only 4 of its 8 influences.
+    const bool isSkinned8Depth = Rendering::HasFlag(depthVertexFlags, Rendering::VertexAttributeFlags::HasJoints1) ||
+                                 Rendering::HasFlag(depthVertexFlags, Rendering::VertexAttributeFlags::HasWeights1);
+    // shadow_depth_shared.vert is precompiled SPIR-V with GE_INSTANCED and buffer_reference baked in: there is no
+    // compat variant of it, so under the compat profile every depth draw takes the composed per-material variant.
+    return !cpuDrawStream &&
+           (passType == DepthPassType::ShadowCascade || passType == DepthPassType::AreaShadow ||
+            passType == DepthPassType::SpotShadow || passType == DepthPassType::PointShadow ||
+            (passType == DepthPassType::Prepass && PrepassSharedDepthEnabled() && !isSkinned8Depth));
+}
+
+EntityDepthHead ChooseEntityDepthHead(const Material& material, const Rendering::MeshGPUEntry& entry,
+                                      const Rendering::MeshGPUEntryBindings& bindings, DepthPassType passType,
+                                      Rendering::MaterialKeyword passKeywords, bool cpuDrawStream)
+{
+    EntityDepthHead out{};
+    out.DepthVertexFlags = EffectiveVertexFlagsForDepthPass(entry, bindings);
+    // The color pass re-tests the prepass depth (nearer-or-equal, or Equal for a Mask head), so both need
+    // bit-exact clip positions: one camera_relative.glsl chain and invariant gl_Position. Metal keeps invariance
+    // only with MakeMetalCompileOptions at run time and MetalLibraryCompileFlags in a shipped library.
+
+    const bool sharedDepthOffered = DepthPassOffersSharedDepth(passType, out.DepthVertexFlags, cpuDrawStream);
+    const bool vertexModified = MaterialHasVertexModifier(material);
+    const Rendering::MaterialKeyword materialKeywords = material.GetVariantKey().materialKeywords;
+    out.Choice = ChooseDepthHeadPipeline(
+        passKeywords, passType, material.GetAlphaMode() == MaterialAlphaMode::Mask,
+        DepthPassRunsVertexModifier(passType, vertexModified, MaterialDeformsVertices(material)), sharedDepthOffered,
+        WritesReliefDepth(materialKeywords),
+        Rendering::HasKeyword(materialKeywords, Rendering::MaterialKeyword::SurfaceShadesAlongRay));
+    out.DrawVertexFlags = DepthHeadVertexFlags(
+        out.DepthVertexFlags, Rendering::BoundStreamVertexFlags(entry, bindings, material.IgnoresVertexColor()),
+        vertexModified, DepthPassReadsVertexColor(passType, material.GetAlphaMode()), out.Choice.Keywords);
+    return out;
+}
+
+// Asked at declaration, before the prepass records. A built pipeline leaves the device's cache only by
+// PipelineCache::Clear or InvalidateByTags (asset hot reload), ClearConcreteOnly (device rebuild) or an LRU
+// that nothing sizes.
+bool PrepassDrawsMaskHead(const Material& material, const Rendering::MeshGPUEntry& entry,
+                          const Rendering::MeshGPUEntryBindings& bindings,
+                          const Rendering::PipelineFormatKey& prepassFormats, Rendering::FrontFace winding,
+                          PipelineVariantCache& variants)
+{
+    const EntityDepthHead head = ChooseEntityDepthHead(material, entry, bindings, DepthPassType::Prepass,
+                                                       kEntityDepthPassKeywords, /*cpuDrawStream=*/false);
+    if (head.Choice.UseSharedDepth)
+        return false;
+    const PipelineVariantCache::VariantServeUnit* unit = variants.FindOrRequestPrepassVariant(
+        material, head.DrawVertexFlags, entry.topology, head.Choice.Keywords, winding);
+    return unit != nullptr && variants.EnsureConcreteWarm(material, unit->PipelineId, prepassFormats);
+}
+
+std::optional<Rendering::PipelineFormatKey> CameraPrepassFormatKey(Rendering::TextureFormat depthFormat,
+                                                                   uint32_t sampleCount)
+{
+    if (depthFormat == Rendering::TextureFormat{})
+        return std::nullopt;
+    const Rendering::RenderGraph::RGAttachmentKeyInput attachment{0u, /*IsDepth=*/true, depthFormat, sampleCount};
+    return Rendering::RenderGraph::DeriveFormatKey(&attachment, 1u, Rendering::TextureFormat{});
+}
+
+uint64_t MaskHeadId(uint32_t materialIndex, uint32_t meshIndex)
+{
+    return (static_cast<uint64_t>(materialIndex) << 32) | meshIndex;
+}
+
+FlatSet<uint64_t> MaskHeadsTestingPrepassCoverage(std::span<const WorldDrawBuilder::BatchKey> keys,
+                                                  ReliefDepthSource source, const Rendering::MeshGPURegistry& meshes,
+                                                  PipelineVariantCache& variants,
+                                                  const Rendering::PipelineFormatKey& prepassFormats,
+                                                  Rendering::FrontFace winding)
+{
+    FlatSet<uint64_t> heads;
+    for (const WorldDrawBuilder::BatchKey& key : keys)
+    {
+        const Material* material = key.material;
+        if (!material ||
+            !ColorTestsPrepassCoverage(material->GetVariantKey().materialKeywords, material->GetAlphaMode(), source,
+                                       material->GetDepthTestOverride().value_or(true)))
+            continue;
+        const Rendering::MeshGPUEntry* entry = meshes.Find(key.mesh);
+        Rendering::MeshGPUEntryBindings bindings{};
+        if (entry && meshes.TryGetDrawableBindings(*entry, bindings) &&
+            PrepassDrawsMaskHead(*material, *entry, bindings, prepassFormats, winding, variants))
+            heads.Insert(MaskHeadId(key.materialIndex, key.meshIndex));
+    }
+    return heads;
+}
+
 bool ParallaxDepthOffsetEnabled()
 {
-    static const bool kEnabled = [] {
-        const char* v = std::getenv("GE_PARALLAX_DEPTH_OFFSET");
-        return !(v && v[0] == '0');
-    }();
+    static const bool kEnabled = !EnvironmentFlagOff("GE_PARALLAX_DEPTH_OFFSET");
     return kEnabled;
 }
 
@@ -269,6 +359,8 @@ struct PreparedDepthOnlyPass
     std::array<OwnerPacket, 2> Owners{};
     MaterialSystem* Materials = nullptr;
     DepthUnderDrawTracker* UnderDraw = nullptr;
+    Rendering::IndirectSlotStats* IndirectSlots = nullptr;
+    uint8_t CascadeIndex = Rendering::GPUDrawStreamBuilder::kCascadeIndexNone;
     bool UnderDrew = false;
     DepthUnderDrawReason UnderDrawReason = DepthUnderDrawReason::Count; // the first reason this frame
     bool Walked = false;
@@ -361,6 +453,7 @@ class DepthPassPreparation
         }
         m_Data.Materials = &m_Services.Materials;
         m_Data.UnderDraw = m_Services.UnderDraw;
+        m_Data.IndirectSlots = m_Services.Streams ? &m_Services.Streams->IndirectSlots() : nullptr;
         m_Data.UnderDrew = false;
         m_Data.UnderDrawReason = DepthUnderDrawReason::Count;
         m_Data.Walked = false;
@@ -515,6 +608,7 @@ class DepthPassPreparation
         m_Data.Inputs.PassKeywords = m_PassKeywords;
         m_Data.Inputs.PassInstanceIndex = passInstanceIndex;
         m_Data.Walked = true;
+        m_Data.CascadeIndex = m_CascadeIndex;
         m_Data.EntityBatchCount = entityKeys.size();
         m_Data.Consolidated = !m_Services.MeshPoolGroups.empty();
         m_ScatterReady = m_Services.Streams && m_Services.Streams->IntrospectScatter().PipelineReady;
@@ -736,40 +830,18 @@ class DepthPassPreparation
             return;
         }
 
-        const auto depthVertexFlags = EffectiveVertexFlagsForDepthPass(*entry, entryBindings);
-        const bool isSkinned8Depth =
-            Rendering::HasFlag(depthVertexFlags,
-                               Rendering::VertexAttributeFlags::HasJoints1) ||
-            Rendering::HasFlag(depthVertexFlags,
-                               Rendering::VertexAttributeFlags::HasWeights1);
-        const bool sharedDepthOffered =
-            !m_Services.CpuDrawStream &&
-            (m_Data.Params.PassType == DepthPassType::ShadowCascade ||
-             m_Data.Params.PassType == DepthPassType::AreaShadow ||
-             m_Data.Params.PassType == DepthPassType::SpotShadow ||
-             m_Data.Params.PassType == DepthPassType::PointShadow ||
-             (m_Data.Params.PassType == DepthPassType::Prepass && PrepassSharedDepthEnabled() &&
-              !isSkinned8Depth));
-        const bool vertexModified =
-            Rendering::HasKeyword(material->GetVariantKey().materialKeywords,
-                                  Rendering::MaterialKeyword::HasVertexMod) ||
-            Rendering::HasKeyword(material->GetVariantKey().materialKeywords,
-                                  Rendering::MaterialKeyword::HasVertexOutputMod);
+        const EntityDepthHead depthHead = ChooseEntityDepthHead(*material, *entry, entryBindings,
+                                                                m_Data.Params.PassType, m_PassKeywords,
+                                                                m_Services.CpuDrawStream != nullptr);
+        const Rendering::VertexAttributeFlags depthVertexFlags = depthHead.DepthVertexFlags;
+        const DepthSegmentPipelineChoice& head = depthHead.Choice;
+        const Rendering::VertexAttributeFlags drawVertexFlags = depthHead.DrawVertexFlags;
+        const bool vertexModified = MaterialHasVertexModifier(*material);
         const bool needsTextures = material->GetAlphaMode() == MaterialAlphaMode::Mask || vertexModified;
         const bool texturesReady = !needsTextures ||
             (m_Services.Textures && m_Services.Textures->IsMaterialTextureBindingComplete(material->GetGuid()));
         if (!texturesReady)
             MarkUnderDraw(DepthUnderDrawReason::TexturesPending, entry);
-        const DepthSegmentPipelineChoice head = ChooseDepthHeadPipeline(
-            m_PassKeywords, m_Data.Params.PassType,
-            material->GetAlphaMode() == MaterialAlphaMode::Mask, vertexModified,
-            sharedDepthOffered, WritesReliefDepth(material->GetVariantKey().materialKeywords));
-        const Rendering::VertexAttributeFlags drawVertexFlags = DepthHeadVertexFlags(
-            depthVertexFlags,
-            Rendering::BoundStreamVertexFlags(*entry, entryBindings, material->IgnoresVertexColor()),
-            vertexModified,
-            DepthPassReadsVertexColor(m_Data.Params.PassType, material->GetAlphaMode()),
-            head.Keywords);
         const Rendering::CullModeFlags depthCullMode = material->IsDoubleSided()
                                                            ? static_cast<Rendering::CullModeFlags>(Rendering::CullModeFlagBits::None)
                                                            : m_Services.CullMode;
@@ -781,6 +853,8 @@ class DepthPassPreparation
         const DepthBatchPreparation batch{key, material, entry, entryBindings, depthVertexFlags,
                                           drawVertexFlags, head, depthCullMode, isSkinnedDepth, texturesReady};
 
+        // Compatibility profile: one direct instanced draw for each batch, from the frame's CPU instance list. A shadow
+        // pass reads the caster set: without it, an instance that casts no shadow casts here.
         if (m_Services.CpuDrawStream)
         {
             const bool shadowFamily = m_Data.Params.PassType == DepthPassType::ShadowCascade || m_Data.Params.PassType == DepthPassType::AreaShadow || m_Data.Params.PassType == DepthPassType::SpotShadow || m_Data.Params.PassType == DepthPassType::PointShadow;
@@ -806,7 +880,6 @@ class DepthPassPreparation
                 MarkUnderDraw(DepthUnderDrawReason::DepthVariantPending, entry);
                 return;
             }
-
             const uint32_t compatListFirst = instances.First;
             Engine::Renderer::DrawBindings compatBindings{};
             compatBindings.PushConstants = std::span<const std::byte>(
@@ -892,10 +965,15 @@ class DepthPassPreparation
         // Draw one parity segment with the depth pipeline compiled for its
         // winding. The mesh registry's index buffer + push constants are shared;
         // only the pipeline (front face) and the indirect offsets differ.
-
         const Rendering::FrontFace baseWinding = m_Services.FrontFace;
         const bool withoutHexTiling = CanSkipDepthHexTiling(batch, lookup);
-        for (const auto& drawSegment : drawRange.Segments())
+        const auto segments = m_Data.Params.DrawnCasterClass
+                                  ? drawRange.ClassSegments(*m_Data.Params.DrawnCasterClass)
+                                  : drawRange.Segments();
+        // A valid range of a slice that splits caster classes has class segments. Without them a kept cascade's
+        // pass draws nothing: its slice registration and its declare disagree on the kept cascade.
+        assert(!m_Data.Params.DrawnCasterClass || segments.count > 0);
+        for (const auto& drawSegment : segments)
         {
             assert(!drawSegment.crossfading || DepthPassDrawsCrossfadeTails(m_Data.Params.PassType));
             PrepareSegment(batch, drawRange, drawBindings, slotIndirectionBda, drawSegment.mirrored ? Rendering::FlipWinding(baseWinding) : baseWinding,
@@ -1764,7 +1842,10 @@ void RecordPreparedDepthDraws(Rendering::RenderGraph::RGContext& context,
     PassBindingContext pass{};
     pass.Cmd = commands;
     uint32_t drawsIssued = 0;
-    DrawGeometryBindings geometryBindings(*commands);
+    Rendering::IndirectSlotStats::Tally slotTally(
+        data.IndirectSlots, DepthPassTag(params.PassType), static_cast<uint32_t>(params.ViewId),
+        data.CascadeIndex, static_cast<uint8_t>(params.Phase));
+    StickyGeometryBinder geometryBinder(*commands);
 
     const auto& producerNames = Rendering::DrawProducerRegistry::ScopeNames();
     size_t begin = 0u;
@@ -1795,15 +1876,8 @@ void RecordPreparedDepthDraws(Rendering::RenderGraph::RGContext& context,
         const auto producer = draw.Entity ? Rendering::DrawProducerRegistry::kInstances : draw.Command.Producer;
         context.SetProfilerScope(producerNames[producer].data());
         const auto& geometry = draw.Geometry;
-        geometryBindings.BindVertexBuffer(geometry.coreVB, 0);
-        const auto optionalStreams = CollectOptionalStreamBinds(draw.VertexFlags, geometry);
-        for (const auto& stream : optionalStreams.View())
-            geometryBindings.BindVertexBuffer(stream.Buffer, stream.Slot);
-        geometryBindings.BindVertexBuffer(geometry.jointsVB, 4);
-        geometryBindings.BindVertexBuffer(geometry.weightsVB, 5);
-        geometryBindings.BindVertexBuffer(geometry.joints1VB, 6);
-        geometryBindings.BindVertexBuffer(geometry.weights1VB, 7);
-        geometryBindings.BindIndexBuffer(geometry.indexBuffer, static_cast<Rendering::IndexType>(geometry.indexType));
+        geometryBinder.BindVertexBuffer(geometry.coreVB, Rendering::VertexBinding::Core);
+        geometryBinder.BindMesh(draw.VertexFlags, geometry);
         if (ownerOnly)
         {
             auto bindings = draw.Bindings;
@@ -1814,7 +1888,10 @@ void RecordPreparedDepthDraws(Rendering::RenderGraph::RGContext& context,
             binder.BindPreparedForDraw(pass, draw.Bindings, draw.Command.Bindings.PushConstants);
         const auto& command = draw.Command;
         if (command.UseIndirect && command.IndirectCommandBuffer.IsValid())
+        {
             command.RecordIndirect(*commands);
+            slotTally.Add(command.IndirectMaxDrawCount);
+        }
         else if (command.SubDraws.empty())
             commands->DrawIndexed(command.IndexCount, command.InstanceCount, command.FirstIndex, command.VertexOffset, command.FirstInstance);
         else
@@ -1832,31 +1909,7 @@ void RecordPreparedDepthDraws(Rendering::RenderGraph::RGContext& context,
     }
     if (slice == DepthDrawSlice::Original && DrawAttributionEnabled())
     {
-        const char* attributionTag = "depth-prepass";
-        switch (params.PassType)
-        {
-        case DepthPassType::ShadowCascade:
-            attributionTag = "depth-cascade";
-            break;
-        case DepthPassType::AreaShadow:
-            attributionTag = "depth-area";
-            break;
-        case DepthPassType::SpotShadow:
-            attributionTag = "depth-spot";
-            break;
-        case DepthPassType::PointShadow:
-            attributionTag = "depth-point";
-            break;
-        case DepthPassType::TransmittanceCascade:
-            attributionTag = "depth-tint";
-            break;
-        case DepthPassType::DeformationMotion:
-            attributionTag = "deformation-motion";
-            break;
-        default:
-            break;
-        }
-        LogDrawAttribution(attributionTag, params.ViewId, data.EntityBatchCount, drawsIssued,
+        LogDrawAttribution(DepthPassTag(params.PassType), params.ViewId, data.EntityBatchCount, drawsIssued,
                            pass.PipelineBinds, pass.DescriptorBinds, data.Consolidated,
                            0u /* group census logged by the color pass */);
     }

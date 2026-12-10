@@ -20,7 +20,8 @@
 # strict-safety behavior of the Debug config. GameEngine's DebugFast/RelWithDebInfo/Release
 # configs consume the Release variant, so they pick up FPE-free Jolt.
 #
-# When upstream vcpkg bumps joltphysics version, resync this portfile and vcpkg.json.
+# This port can be ahead of upstream vcpkg. When upstream reaches this version, compare the two
+# recipes and keep only the four differences above.
 
 vcpkg_check_linkage(ONLY_STATIC_LIBRARY)
 

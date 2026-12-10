@@ -8,6 +8,7 @@
 #include "Components/Rendering/Camera.h"
 #include "Components/Transform.h"
 #include "Core/Application.h"
+#include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECSModules/Rendering/RenderingLoop.h"
@@ -16,6 +17,7 @@
 #include "Engine/GameUI/GameplayUI.h"
 #include "Engine/Hosting/HudPointer.h"
 #include "Engine/Hosting/RuntimeFrameReadback.h"
+#include "Engine/Loading/SceneLoader.h"
 #include "Engine/Rendering/Camera.h"
 #include "Engine/Rendering/CameraAntiAliasing.h"
 #include "Engine/Rendering/CameraAspectRatio.h"
@@ -26,6 +28,9 @@
 #include "Engine/Rendering/ViewFinalize.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
 #include "Engine/Rendering/VkValidationRequest.h"
+#include "Engine/Settings/PlayerSettings.h"
+#include "Engine/Settings/PlayerSettingsHost.h"
+#include "Input/InputSystem.h"
 #include "Logger/Logger.h"
 #include "Platform/Window.h"
 #include "Rendering/Core/Device.h"
@@ -40,6 +45,7 @@
 #if !defined(GE_PLATFORM_MOBILE)
 #include <GLFW/glfw3.h>
 #endif
+#include <cassert>
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
@@ -113,6 +119,7 @@ bool RuntimeHost::InitWindow()
     desc.Title = m_Desc.Title;
     desc.Width = static_cast<int>(m_Desc.WindowWidth);
     desc.Height = static_cast<int>(m_Desc.WindowHeight);
+    desc.FocusOnShow = m_Desc.FocusOnShow;
 
     if (!m_Window->Create(desc))
     {
@@ -144,8 +151,42 @@ bool RuntimeHost::InitWindow()
         });
 
     ApplyFullscreenMode(*m_Window, m_Desc.Mode);
+    PublishPlaySurface();
 
     return true;
+}
+
+void RuntimeHost::PublishPlaySurface()
+{
+    Input::InputSystem* input = m_Application.GetInputSystem();
+    if (!input || !m_Window)
+        return;
+    // The game reads the pointer in the window's cursor units, so the play surface is the window's size in
+    // them, and its pixels per unit are the framebuffer's pixels per cursor unit.
+    int windowWidth = 0;
+    int windowHeight = 0;
+    m_Window->GetWindowSize(windowWidth, windowHeight);
+    float pixelsPerUnit = 1.0f;
+    float pixelsPerUnitY = 1.0f;
+    m_Window->GetContentScale(pixelsPerUnit, pixelsPerUnitY);
+    input->SetPlaySurface({static_cast<float>(windowWidth), static_cast<float>(windowHeight)}, pixelsPerUnit);
+}
+
+Settings::PlayerSettingsTargets RuntimeHost::CollectPlayerSettingsTargets()
+{
+    Settings::PlayerSettingsTargets targets;
+    if (auto* rs = m_RenderCtx ? m_RenderCtx->GetRenderServices() : nullptr)
+        targets.Renderers.push_back(rs);
+    // Borderless and exclusive fullscreen take the monitor's size, so the player sizes only a
+    // windowed game.
+    if (m_Window && m_Desc.Mode == WindowMode::Windowed)
+    {
+        targets.GetWindowSize = [this](int& width, int& height)
+        { m_Window->GetWindowSize(width, height); };
+        targets.SetWindowSize = [this](int width, int height)
+        { m_Window->SetWindowSize(width, height); };
+    }
+    return targets;
 }
 
 WindowInputRouterConfig::PlaySurface RuntimeHost::HudPlaySurface() const
@@ -188,6 +229,38 @@ void RuntimeHost::FollowFramebufferSize(int width, int height)
     RecreateSwapchain(width, height);
 }
 
+Rendering::DeviceDesc RuntimeHost::MakeDeviceDesc() const
+{
+    Rendering::DeviceDesc desc{};
+    desc.preferredAPI = Rendering::GraphicsAPI::Auto;
+    desc.enableSwapchain = true;
+    desc.pipelineCacheDirectory = ApplicationPaths::GetUserCacheDirectory() / "GameEngine" / "PipelineCache";
+    desc.allowFaultInjectionFromEnvironment = m_Desc.AllowFaultInjectionFromEnvironment;
+    desc.applicationName = m_Desc.Title;
+    desc.vsync = m_Desc.VSync;
+    desc.hdrEnabled = m_Desc.HdrEnabled;
+    desc.hdrMode = m_Desc.HdrMode;
+    desc.hdrSwapchainBitDepth = m_Desc.HdrBitDepth;
+    desc.hdrTargetDisplay = m_Desc.HdrTargetDisplay;
+    desc.hdrStaticMetadata = m_Desc.HdrMetadata;
+    desc.enableDebugLayer = Engine::Renderer::ShouldEnableVkValidation();
+    return desc;
+}
+
+void RuntimeHost::BeginDeviceCreation(JobSystem::JobChannel& channel)
+{
+    if (m_Application.GetConfig().Headless)
+        return;
+    assert(!m_RenderCtx && "RuntimeHost::BeginDeviceCreation runs once, before InitRendering");
+    m_RenderCtx = std::make_unique<Engine::Renderer::RenderDeviceContext>();
+    m_RenderCtx->BeginDeviceCreation(channel, MakeDeviceDesc());
+}
+
+Engine::Renderer::RenderDeviceContext* RuntimeHost::GetRenderDeviceContext() const
+{
+    return m_RenderCtx && m_RenderCtx->IsInitialized() ? m_RenderCtx.get() : nullptr;
+}
+
 bool RuntimeHost::InitRendering()
 {
     // Headless: no render device. The engine's schedule still runs every frame, with no
@@ -205,24 +278,12 @@ bool RuntimeHost::InitRendering()
         return true;
     }
 
-    Rendering::DeviceDesc desc{};
-    desc.preferredAPI = Rendering::GraphicsAPI::Auto;
-    desc.enableSwapchain = true;
-    desc.persistPipelineCache = true;
-    desc.applicationName = m_Desc.Title;
-    desc.vsync = m_Desc.VSync;
-    desc.hdrEnabled = m_Desc.HdrEnabled;
-    desc.hdrMode = m_Desc.HdrMode;
-    desc.hdrSwapchainBitDepth = m_Desc.HdrBitDepth;
-    desc.hdrTargetDisplay = m_Desc.HdrTargetDisplay;
-    desc.hdrStaticMetadata = m_Desc.HdrMetadata;
-    if (Engine::Renderer::ShouldEnableVkValidation())
-    {
-        desc.enableDebugLayer = true;
-    }
-    m_RenderCtx = std::make_unique<Engine::Renderer::RenderDeviceContext>();
+    // A context whose device creation began joins its job in Initialize and ignores
+    // params.deviceDesc; any other context creates the device from it.
+    if (!m_RenderCtx)
+        m_RenderCtx = std::make_unique<Engine::Renderer::RenderDeviceContext>();
     Engine::Renderer::RenderDeviceContext::InitParams params{};
-    params.deviceDesc = desc;
+    params.deviceDesc = MakeDeviceDesc();
     params.windowHandle = m_Window->GetNativeHandle();
 
     int fbW = 0, fbH = 0;
@@ -246,7 +307,12 @@ bool RuntimeHost::InitRendering()
     // The swapchain follows the framebuffer. A Vulkan surface may report the resize at acquire
     // or at present, or not until later, and a browser canvas never does; until then the host
     // would render at the old size into the resized window.
-    m_Window->SetFramebufferSizeHandler([this](int width, int height) { FollowFramebufferSize(width, height); });
+    m_Window->SetFramebufferSizeHandler(
+        [this](int width, int height)
+        {
+            PublishPlaySurface();
+            FollowFramebufferSize(width, height);
+        });
 
     auto* rs = m_RenderCtx->GetRenderServices();
     if (!rs)
@@ -299,6 +365,21 @@ bool RuntimeHost::InitRendering()
         "Runtime: Applied render quality settings (aaMode={}, msaa={} sample(s), renderScale={})",
         static_cast<uint32_t>(rs->GetDefaultAntiAliasingMode()), rs->GetDefaultMSAASampleCount(),
         rs->GetDefaultRenderScale());
+
+    // The values just applied, the LOD budget above and the window size are the player
+    // settings' shipped values.
+    Settings::PlayerDisplaySettings shippedDisplay;
+    shippedDisplay.WindowWidth = m_Desc.WindowWidth;
+    shippedDisplay.WindowHeight = m_Desc.WindowHeight;
+    const Engine::Renderer::AntiAliasingDeviceCaps caps = rs->GetAntiAliasingDeviceCaps();
+    auto& playerSettings = engine.GetPlayerSettings();
+    Settings::PlayerSettingsHost::SetShippedValues(
+        playerSettings,
+        Settings::PlayerSettingsHost::QualityFromProjectSettings(m_Desc.RenderQuality,
+                                                                 rs->GetLODErrorBudgetPx(), caps),
+        shippedDisplay, caps);
+    Settings::PlayerSettingsHost::SetTargets(playerSettings,
+                                             [this] { return CollectPlayerSettingsTargets(); });
 
     return true;
 }
@@ -353,14 +434,15 @@ void RuntimeHost::EnsureCamera(ECS::World& world)
     Logger::Log::Info("Runtime: Created default camera (no camera found in scene)");
 }
 
-void RuntimeHost::Render(float deltaTime)
+RuntimeFrameResult RuntimeHost::Render(float deltaTime)
 {
-    if (!m_Window || !m_RenderCtx)
-        return;
+    // A device job that InitRendering has not joined yet is not usable.
+    if (!m_Window || !GetRenderDeviceContext())
+        return RuntimeFrameResult::NoRenderDevice;
     auto* rs = m_RenderCtx->GetRenderServices();
     auto* device = m_RenderCtx->GetDevice();
     if (!rs || !device)
-        return;
+        return RuntimeFrameResult::NoRenderDevice;
 
     // Drive the device-loss rebuild retry every tick (the editor does this in its
     // render loop; the host must too, or the retry starves). On the terminal Failed
@@ -372,7 +454,7 @@ void RuntimeHost::Render(float deltaTime)
     {
         if (m_Hooks.OnDeviceFailed)
             m_Hooks.OnDeviceFailed();
-        return;
+        return RuntimeFrameResult::DeviceFailed;
     }
     // The window's swapchain is created on a start-up job; its failure fails the start.
     if (device->HasWindowTargetCreationFailed(m_RenderCtx->GetWindowTarget()))
@@ -380,7 +462,7 @@ void RuntimeHost::Render(float deltaTime)
         Logger::Log::Error("Runtime: Failed to initialize RenderDeviceContext");
         m_Application.SetExitCode(Application::kInitializeFailedExitCode);
         m_Application.RequestExit();
-        return;
+        return RuntimeFrameResult::WindowTargetFailed;
     }
 
     auto& engine = EngineCore::GetInstance();
@@ -388,14 +470,20 @@ void RuntimeHost::Render(float deltaTime)
 
     // Activate the window's swapchain target and begin the frame.
     if (!m_RenderCtx->ActivateWindowTarget())
-        return;
+        return RuntimeFrameResult::WindowTargetNotActive;
     if (!device->BeginFrame())
-        return;
+        return RuntimeFrameResult::DeviceSkippedFrame;
 
     int fbW = 0, fbH = 0;
     m_Window->GetFramebufferSize(fbW, fbH);
     const uint32_t w = fbW > 0 ? static_cast<uint32_t>(fbW) : 1u;
     const uint32_t h = fbH > 0 ? static_cast<uint32_t>(fbH) : 1u;
+    // Read every frame: a move to a screen of another density changes the world's scale on this frame.
+    // Each supported platform scales both axes by one factor, so X is the density.
+    float densityX = 1.0f;
+    float densityY = 1.0f;
+    m_Window->GetContentScale(densityX, densityY);
+    rs->SetPixelDensity(densityX);
 
     // Find the active ECS camera and set up the view BEFORE allocating render
     // targets: a smooth pixel-perfect camera renders into an offscreen RT sized
@@ -448,6 +536,11 @@ void RuntimeHost::Render(float deltaTime)
                               ? std::optional<float>(activeCam->params.RenderScale)
                               : std::nullopt);
         }
+        else if (engine.GetSceneLoader().IsLoading())
+        {
+            // The scene that loads can bring the camera: the world is checked when the load ends.
+            m_WarnedNoCamera = false;
+        }
         else if (!m_WarnedNoCamera)
         {
             m_WarnedNoCamera = true;
@@ -474,6 +567,7 @@ void RuntimeHost::Render(float deltaTime)
 
     // Present MUST follow a successful BeginFrame to return the swapchain image.
     device->Present();
+    return RuntimeFrameResult::Rendered;
 }
 
 void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
@@ -676,7 +770,6 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     // pass and the composite hook — the runtime HUD.
     if (out.Out.IsValid())
     {
-        const auto& uiDesc = m_RenderGraphStream.Frame->Graph().ResourceDesc(out.Out.Id);
         {
             // The HUD's declared blend space. SDR frames declare EncodedSrgb:
             // the world is FINALIZED first — sRGB OETF, deband, and a TPDF
@@ -717,6 +810,7 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
             // correct in.
             const Engine::Renderer::ViewFinalizeResult view =
                 Engine::Renderer::DeclareViewFinalize(*m_RenderGraphStream.Frame, out.Out,
+                                                      backbuffer.IsValid() ? backbuffer : out.Out,
                                                       rs.GetPipelineOutputSpaceRG(), "RuntimeHost",
                                                       debandLsb, presentedFormat,
                                                       /*hostRefusal=*/false);
@@ -729,6 +823,8 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
             }
             if (hasHudDocuments && m_UiCompositedFrame != m_RenderGraphStream.Frame->FrameIndex())
             {
+                // The HUD lays out at the extent of the image it composites onto.
+                const auto& uiDesc = m_RenderGraphStream.Frame->Graph().ResourceDesc(view.Image.Id);
                 // The HUD's target is whatever the chain finished with, and its
                 // blend space is that image's PRODUCER stamp — never the display's.
                 // The pointer arrived at the window callbacks, through the router's
@@ -818,9 +914,11 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
 
 void RuntimeHost::Shutdown()
 {
-    if (m_RenderCtx)
+    Settings::PlayerSettingsHost::SetTargets(EngineCore::GetInstance().GetPlayerSettings(), {});
+    // Before InitRendering the device job is not joined yet; the context's Shutdown below joins it.
+    if (Engine::Renderer::RenderDeviceContext* renderCtx = GetRenderDeviceContext())
     {
-        if (auto* device = m_RenderCtx->GetDevice())
+        if (auto* device = renderCtx->GetDevice())
             device->WaitForIdle();
     }
     // RenderGraph frame objects die BEFORE the device context: ~RGFrame drains its

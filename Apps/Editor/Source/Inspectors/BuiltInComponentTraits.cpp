@@ -6,6 +6,7 @@
 #include "Components/Rendering/DDGIVolume.h"
 #include "Components/Rendering/DecalProjector.h"
 #include "Components/SpatialGridMover.h"
+#include "Components/Terrain/GroundStreamingSource.h"
 #include "ECS/ECS.h"
 #include "Editor/Entities/EditorComponentTraits.h"
 
@@ -56,6 +57,14 @@ constexpr std::array kDataOnlyComponentTraits = {
         .InspectorCategory = "Rendering",
         .InspectorIconClass = "inspector-section-icon-decal-projector",
         .HierarchyRowClass = "hierarchy-entity-decal-projector",
+    },
+    DataOnlyComponentTraits{
+        .TypeId = ECS::GetComponentTypeId<Components::GroundStreamingSource>(),
+        .DisplayName = "Ground Streaming Source",
+        .InspectorCategory = "Physics",
+        .InspectorTooltip = "Keeps ground collision around this entity on every streamed terrain, wherever the "
+                            "cameras are: for a kinematic body that casts rays for its ground, a far raycast or a "
+                            "spawn point.",
     },
     // Both classes resolve to the same icon in views.css, so the inspector section and the hierarchy row agree.
     DataOnlyComponentTraits{

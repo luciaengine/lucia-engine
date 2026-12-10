@@ -60,6 +60,9 @@ ECS::EntityHandle ResolvedSunLight(ECS::World& world, const SkyEnvironment& sky)
 // linked light, or the scene has no sun. The sky never writes a light it follows.
 ECS::EntityHandle FollowedSunLight(ECS::World& world, const SkyEnvironment& sky);
 
+// The number of lights ResolvedSunLight chooses the scene's sun from: the directional lights that
+// cast light and emit some.
+uint32_t SunCandidateCount(ECS::World& world);
 // The fields of a light the sky drives, as bits of DrivenLightFields' result.
 inline constexpr uint8_t kDrivesDirection = 1u << 0;
 inline constexpr uint8_t kDrivesColor = 1u << 1;

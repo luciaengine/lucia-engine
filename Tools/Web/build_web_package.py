@@ -4,9 +4,9 @@
     python Tools/Web/build_web_package.py \\
         --st-dir build/wasm-release-singlethread/bin --mt-dir build/wasm-release/bin \\
         --component-dts build/wasm-release/generated/components.d.ts \\
-        --engine-pack <opengine-core.gepak> --out <package dir>
+        --engine-pack <opengine-core.gepak> --pack-build-tree <desktop build> --out <package dir>
 
-    python Tools/Web/build_web_package.py --check --out <package dir>
+    python Tools/Web/build_web_package.py --check --pack-build-tree <desktop build> --out <package dir>
 
 The package, flat so the facade finds the engine module beside itself (its default
 `coreUrl` is the folder `opengine.mjs` is served from):
@@ -58,11 +58,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gepak  # noqa: E402
+import content_archive  # noqa: E402
 from export_web_player import ExportError  # noqa: E402
 
 import engine_pack  # noqa: E402
@@ -81,6 +82,11 @@ kEnginePackName = "opengine-core.gepak"
 # other place a large file can live, answers without CORS headers, so a page cannot read it.
 kPackPartsIndex = "opengine-core.gepak.parts.json"
 kPackPartBytes = 95 * 1024 * 1024
+# The material variant cache in the engine pack: one program.shaderpkg per cooked variant.
+kVariantCachePrefix = ".workspace/.Cache/Shaders/"
+# Every particle program carries the particle varyings the adapters declare for the particle
+# path (Adapters/adapter_vertex.glsl, adapter_forward.glsl); no mesh program does.
+kParticleProgramMarker = b"vParticle"
 kComponentTypes = "types/components.d.ts"
 kDeclarations = ("opengine.d.ts", "components.d.ts")
 kDocuments = ("README.md", "llms.txt")
@@ -242,6 +248,14 @@ def CopyModules(directories: dict[str, Path], out: Path, allowStub: bool) -> Non
         for name in ModuleFiles(build):
             shutil.copy2(directory / name, out / name)
     shutil.copy2(bindings["st"], out / kBindingName)
+
+
+def EsbuildCommand(esbuild: Path) -> list[str]:
+    """The command that runs the bundler at `esbuild`: a script runs through node, and the native program that an
+    install can put at the same path runs by itself."""
+    with esbuild.open("rb") as file:
+        isScript = file.read(2) == b"#!"
+    return ["node", str(esbuild)] if isScript else [str(esbuild)]
 
 
 def BundleFacade(out: Path, version: str) -> None:
@@ -408,6 +422,23 @@ def WriteSite(site: Path, models: Path | None) -> Path:
     return site / "package"
 
 
+def StripParticlePrograms(out: Path, archiveTool: Path) -> tuple[int, int]:
+    """Drops the particle programs from the engine pack in `out`, for a site whose pages draw
+    no particles; returns how many programs it dropped and how many it kept."""
+    pack = out / kEnginePackName
+    with tempfile.TemporaryDirectory(prefix="engine_pack_strip_") as scratch:
+        files = Path(scratch)
+        content_archive.Unpack(archiveTool, pack, files)
+        kept, dropped = [], 0
+        for path in content_archive.Paths(archiveTool, pack):
+            if path.startswith(kVariantCachePrefix) and kParticleProgramMarker in (files / path).read_bytes():
+                dropped += 1
+                continue
+            kept.append(path)
+        content_archive.Pack(archiveTool, files, kept, pack)
+    return dropped, sum(path.startswith(kVariantCachePrefix) for path in kept)
+
+
 def SplitPack(out: Path, partBytes: int = kPackPartBytes) -> list[str]:
     """Replaces the engine pack in `out` with parts of at most `partBytes` and their index."""
     pack = out / kEnginePackName
@@ -419,7 +450,7 @@ def SplitPack(out: Path, partBytes: int = kPackPartBytes) -> list[str]:
         parts.append({"file": name, "bytes": min(partBytes, len(image) - offset)})
     (out / kPackPartsIndex).write_text(json.dumps({
         "file": kEnginePackName, "bytes": len(image),
-        "fnv1a64": f"0x{gepak.Fnv1a64(image):016x}", "parts": parts}, indent=2) + "\n",
+        "fnv1a64": f"0x{content_archive.Fnv1a64(image):016x}", "parts": parts}, indent=2) + "\n",
         encoding="utf-8", newline="\n")
     pack.unlink()
     return [part["file"] for part in parts]
@@ -441,7 +472,7 @@ def JoinPack(out: Path) -> bytes:
         return (out / kEnginePackName).read_bytes()
     index = json.loads((out / kPackPartsIndex).read_text(encoding="utf-8"))
     image = b"".join((out / name).read_bytes() for name in files[1:])
-    if len(image) != index["bytes"] or f"0x{gepak.Fnv1a64(image):016x}" != index["fnv1a64"]:
+    if len(image) != index["bytes"] or f"0x{content_archive.Fnv1a64(image):016x}" != index["fnv1a64"]:
         raise PackageError(f"the parts {kPackPartsIndex} lists do not join into the pack it describes")
     return image
 
@@ -459,7 +490,19 @@ def CompressedSizes(paths: list[Path]) -> dict[Path, tuple[int, int, int]]:
             for path, size in zip(paths, brotli)}
 
 
-def Check(out: Path, allowStub: bool, reportSizes: bool) -> list[str]:
+def PackProblems(image: bytes, archiveTool: Path) -> list[str]:
+    """The reader's refusal of the engine pack's bytes, if it refuses them."""
+    with tempfile.TemporaryDirectory(prefix="engine_pack_check_") as scratch:
+        pack = Path(scratch) / kEnginePackName
+        pack.write_bytes(image)
+        try:
+            content_archive.Check(archiveTool, pack)
+        except content_archive.ContentArchiveError as error:
+            return [f"{kEnginePackName} does not unpack: {error}"]
+    return []
+
+
+def Check(out: Path, archiveTool: Path, allowStub: bool, reportSizes: bool) -> list[str]:
     """Problems with the package at `out`. With `reportSizes`, a complete package also prints its
     compressed sizes (gzip 9 and brotli 11 over the whole package: minutes; a report, not a check)."""
     packFiles = PackFiles(out)
@@ -476,10 +519,7 @@ def Check(out: Path, allowStub: bool, reportSizes: bool) -> list[str]:
         problems += ModuleProblems(out, build, allowStub)
     image = JoinPack(out)
     if image or not allowStub:
-        try:
-            gepak.Unpack(image)
-        except Exception as error:  # the reader's own refusal, whatever its type
-            problems.append(f"{kEnginePackName} does not unpack: {error}")
+        problems += PackProblems(image, archiveTool)
     if problems:
         return problems
 
@@ -517,6 +557,9 @@ def main() -> int:
                               "with --vcpkg-share (the WebEditor build runs this)")
     parser.add_argument("--site-models", type=Path,
                         help="with --site: a folder of .glb files the site hosts under models/")
+    parser.add_argument("--site-without-particles", action="store_true",
+                        help="with --site: drop the particle programs from the site's engine pack "
+                             "(its pages draw no particles; the package keeps the full pack)")
     parser.add_argument("--check", action="store_true",
                         help="verify the package; builds nothing")
     parser.add_argument("--sizes", action="store_true",
@@ -531,7 +574,8 @@ def main() -> int:
                         help="the wasm build's vcpkg_installed/<triplet>/share, whose port copyright "
                              "files THIRD_PARTY_NOTICES.md carries")
     parser.add_argument("--pack-build-tree", type=Path,
-                        help="the build tree engine_pack.py cooks from, without --engine-pack")
+                        help="a desktop build tree: its ContentArchiveTool checks the engine pack, and "
+                             "without --engine-pack engine_pack.py cooks the pack from it")
     parser.add_argument("--seed-project", type=Path, default=kSeedProject,
                         help="the project engine_pack.py cooks variants for, without --engine-pack")
     parser.add_argument("--version", help="the package version, instead of the commit's; must equal VERSION")
@@ -552,7 +596,10 @@ def main() -> int:
     if (args.out is None) == (args.site is None):
         parser.error("give one of --out and --site")
 
+    if not args.pack_build_tree:
+        parser.error("give --pack-build-tree: its ContentArchiveTool checks the engine pack")
     try:
+        archiveTool = content_archive.FindTool(args.pack_build_tree, "ContentArchiveTool")
         out = args.out
         if args.check:
             out = out or args.site / "package"
@@ -563,10 +610,15 @@ def main() -> int:
                 out = WriteSite(args.site, args.site_models)
             version = Build(args, out)
             if args.site:
+                if args.site_without_particles:
+                    dropped, kept = StripParticlePrograms(out, archiveTool)
+                    print(f"build_web_package: the site pack keeps {kept} variant programs and drops "
+                          f"{dropped} particle programs")
                 SplitPack(out)
             print(f"build_web_package: {kPackageName}@{version} -> {out}")
-        problems = Check(out, args.allow_stub, reportSizes=args.sizes or not args.check)
-    except (PackageError, EnginePackError, ExportError, subprocess.CalledProcessError) as error:
+        problems = Check(out, archiveTool, args.allow_stub, reportSizes=args.sizes or not args.check)
+    except (PackageError, EnginePackError, ExportError, content_archive.ContentArchiveError,
+            subprocess.CalledProcessError) as error:
         print(f"build_web_package: {error}", file=sys.stderr)
         return 1
     for problem in problems:

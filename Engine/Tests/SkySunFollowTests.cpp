@@ -73,7 +73,7 @@ Vector3 SkySunDirection(SkySunAnchorHarness& rig)
 }
 
 // The sky's own sun at `hours`, as its elevation and compass bearing on the sky's path.
-Rendering::SolarPosition OwnSunAtHour(const Components::SkyEnvironment& sky, float hours)
+Rendering::SolarPosition OwnSunPositionAtHour(const Components::SkyEnvironment& sky, float hours)
 {
     return Rendering::SolarPositionAtHour(Rendering::MakeSolarFrame(Components::SkySunPath::PathAngles(sky)), hours);
 }
@@ -82,7 +82,7 @@ Rendering::SolarPosition OwnSunAtHour(const Components::SkyEnvironment& sky, flo
 void ExpectOwnSun(const Vector3& actual, const Components::SkyEnvironment& sky, float hours, const char* what)
 {
     const Rendering::SolarFrame frame = Rendering::MakeSolarFrame(Components::SkySunPath::PathAngles(sky));
-    const Rendering::SolarPosition expected = OwnSunAtHour(sky, hours);
+    const Rendering::SolarPosition expected = OwnSunPositionAtHour(sky, hours);
     const float elevation = Mathematics::ToDegrees(std::atan2(actual.y, std::hypot(actual.x, actual.z)));
     EXPECT_NEAR(elevation, expected.ElevationDegrees, kAngleToleranceDegrees) << what;
     // A sun at the zenith has no bearing.
@@ -92,6 +92,11 @@ void ExpectOwnSun(const Vector3& actual, const Components::SkyEnvironment& sky, 
     if (bearing < 0.0f)
         bearing += 360.0f;
     EXPECT_NEAR(bearing, expected.AzimuthDegrees, kAngleToleranceDegrees) << what;
+}
+
+Vector3 OwnSunAtHour(const Components::SkyEnvironment& sky, float hours)
+{
+    return Rendering::SolarDirectionAtHour(Rendering::MakeSolarFrame(Components::SkySunPath::PathAngles(sky)), hours);
 }
 
 void ExpectSameDirection(const Vector3& actual, const Vector3& expected, const char* what)
@@ -163,7 +168,9 @@ TEST(SkySunFollow, ASceneWithNoDirectionalLightKeepsTheSkysOwnSun)
     Components::SkyEnvironment sky = rig.Sky();
     sky.TimeOfDayHours = 9.0f;
     rig.SetSky(sky);
-    ExpectOwnSun(SkySunDirection(rig), sky, 9.0f, "the sky's own sun at 09:00");
+    const Vector3 sunDir = SkySunDirection(rig);
+    ExpectOwnSun(sunDir, sky, 9.0f, "the sky's own sun at 09:00");
+    ExpectSameDirection(sunDir, OwnSunAtHour(sky, 9.0f), "the sky's own sun at 09:00");
 }
 
 // A directional light that emits nothing is not a sun to follow.
@@ -175,7 +182,9 @@ TEST(SkySunFollow, ADirectionalLightThatCastsNoLightKeepsTheSkysOwnSun)
     light.CastsLight = false;
     rig.World.AddComponentImmediate(dark, light);
     AddUnlinkedNoonSky(rig);
-    ExpectOwnSun(SkySunDirection(rig), rig.Sky(), 12.0f, "the sky's own noon sun");
+    const Vector3 sunDir = SkySunDirection(rig);
+    ExpectOwnSun(sunDir, rig.Sky(), 12.0f, "the sky's own noon sun");
+    ExpectSameDirection(sunDir, OwnSunAtHour(rig.Sky(), 12.0f), "the sky's own noon sun");
 }
 
 // A linked light the sky follows wins over a brighter one.
@@ -205,7 +214,9 @@ TEST(SkySunFollow, ADrivenLinkIsNotFollowed)
     sky.TimeOfDayDrivesSunLight = true;
     sky.TimeOfDayHours = 9.0f;
     rig.SetSky(sky);
-    ExpectOwnSun(SkySunDirection(rig), sky, 9.0f, "the sky's own sun at 09:00");
+    const Vector3 sunDir = SkySunDirection(rig);
+    ExpectOwnSun(sunDir, sky, 9.0f, "the sky's own sun at 09:00");
+    ExpectSameDirection(sunDir, OwnSunAtHour(sky, 9.0f), "the sky's own sun at 09:00");
 }
 
 // The sky follows a light it is not linked to without a write: the light, the sky and the saved scene

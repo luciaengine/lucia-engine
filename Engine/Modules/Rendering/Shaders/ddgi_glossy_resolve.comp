@@ -74,14 +74,9 @@ const float kReprojectDepthTolerance = 0.02;
 // mapping), taken to the render origin's relative frame through ge_invViewRel.
 #include "Includes/ddgi_depth_normal.glsl"
 
-// The previous frame's shading normal at `posRel` (relative to the render origin), in world space, or
-// false when the history does not hold this surface. The slice stores the
-// normal in the previous VIEW's space; the previous view matrix is not in the
-// UBO, but proj * prevView == ge_prevViewProjRel (unjittered) and ge_invProj is
-// this frame's JITTERED inverse projection, so re-applying the current NDC
-// jitter (ge_taaJitter.xy, additive on x/y by w — AntiAliasing.h's
-// ApplyNdcJitter) between the two recovers prevView exactly; its rotation
-// is orthonormal, so the transpose takes the normal back to world space.
+// The previous frame's shading normal in world space at `posRel` (relative to the render origin), or false.
+// The slice holds it in the previous view space: ge_invProj, the current NDC jitter and ge_prevViewProjRel
+// recover that view's orthonormal rotation, whose transpose takes the normal to world space.
 bool PrevShadingNormalWS(vec3 posRel, out vec3 normalWS)
 {
     vec4 prevClip = ge_prevViewProjRel * vec4(posRel, 1.0);
@@ -140,7 +135,7 @@ void main()
     // The surface relative to the render origin: the normal, the view vector and the reprojection
     // are precise at any distance. The probe grid takes the world position.
     vec3 posRel = GE_DDGIPositionAt(uv, rawDepth, ge_invProj, ge_invViewRel);
-    vec3 posWS = GE_ViewAbsolutePoint(posRel);
+    vec3 posWS = posRel + GE_ViewOrigin();
 
     vec3 toCamera = ge_cameraPosRel.xyz - posRel;
     vec3 N = GE_DDGINormalFromDepth(uViewDepth, uv, rawDepth, posRel, toCamera, ge_invProj, ge_invViewRel);

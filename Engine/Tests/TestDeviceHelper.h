@@ -18,6 +18,7 @@ inline std::unique_ptr<GameEngine::Rendering::IDevice> CreateVulkanDeviceFast()
         GameEngine::TestUtils::MakeUniqueTempDirectory("ge-render-tests")};
     static std::atomic<uint64_t> s_NextCache{0};
     desc.pipelineCacheDirectory = (kCacheRoot.Path() / std::to_string(s_NextCache.fetch_add(1))).string();
+    desc.allowFaultInjectionFromEnvironment = true;
 
     auto device = GameEngine::Rendering::DeviceFactory::CreateDevice(desc);
     if (!device || !device->Initialize(desc))

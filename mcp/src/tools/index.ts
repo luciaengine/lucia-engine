@@ -18,6 +18,7 @@ import { tools as scene } from "./scene.js";
 import { tools as tripo } from "./tripo.js";
 import { tools as ui } from "./ui.js";
 import { tools as view } from "./view.js";
+import { tools as wind } from "./wind.js";
 import { tools as windowTools } from "./window.js";
 
 /**
@@ -29,6 +30,7 @@ export const allTools: readonly ToolDef[] = Object.freeze([
   ...scene,
   ...ground,
   ...lightmaps,
+  ...wind,
   ...ai,
   ...markups,
   ...animation,

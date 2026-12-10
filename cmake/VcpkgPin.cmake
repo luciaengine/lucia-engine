@@ -91,56 +91,71 @@ function(ge_check_vcpkg_clone_pin cloneDir)
         "  machine, including this one, still has to be moved by the line above.")
 endfunction()
 
-# Creates ${cloneDir} as a checkout of ${repository} at GE_VCPKG_COMMIT with
-# that one commit and no history. The checkout is made beside ${cloneDir} and
-# renamed into place when it is complete, so a failure leaves no ${cloneDir}.
+# Fetches GE_VCPKG_COMMIT alone, with no history, branch or tag, into a staging folder
+# beside ${cloneDir}, and renames that folder to ${cloneDir} only after the checkout.
+# A failure removes the staging folder and makes no ${cloneDir}; the next configure tries again.
 function(ge_vcpkg_clone_pin cloneDir repository)
+    # EXISTS is false for a link to a folder that does not exist, so the caller provisions.
+    # A rename onto that link fails on macOS and replaces the link on Windows: refuse it here.
+    if(IS_SYMLINK "${cloneDir}" AND NOT EXISTS "${cloneDir}")
+        file(READ_SYMLINK "${cloneDir}" linkTarget)
+        file(TO_CMAKE_PATH "${linkTarget}" linkTarget)
+        message(FATAL_ERROR
+            "${cloneDir} is a link to ${linkTarget}, a folder that does not exist. This configure "
+            "did not fetch vcpkg and did not change the link. Remove the link and run CMake again.")
+    endif()
     message(STATUS "Fetching vcpkg at the pinned commit ${GE_VCPKG_COMMIT} (depth 1)...")
     string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef nonce)
     set(stagingDir "${cloneDir}.fetch-${nonce}")
 
     execute_process(COMMAND git init --quiet "${stagingDir}"
-        RESULT_VARIABLE rc ERROR_VARIABLE err)
+        RESULT_VARIABLE rc ERROR_VARIABLE err ERROR_STRIP_TRAILING_WHITESPACE)
+    if(NOT rc MATCHES "^[0-9]+$")
+        set(err "git did not start: ${rc}. Install git and put it on PATH.")
+    endif()
     if(rc STREQUAL "0")
         execute_process(COMMAND git -C "${stagingDir}" remote add origin "${repository}"
-            RESULT_VARIABLE rc ERROR_VARIABLE err)
+            RESULT_VARIABLE rc ERROR_VARIABLE err ERROR_STRIP_TRAILING_WHITESPACE)
     endif()
     if(rc STREQUAL "0")
         execute_process(COMMAND git -C "${stagingDir}" fetch --depth=1 --no-tags origin "${GE_VCPKG_COMMIT}"
             RESULT_VARIABLE rc)
         if(NOT rc STREQUAL "0")
-            set(err "git fetch exited with ${rc}; see its output above.")
+            string(CONCAT err "git fetch exited with ${rc}; see its output above. "
+                "Check that ${repository} is reachable and has commit ${GE_VCPKG_COMMIT}.")
         endif()
     endif()
     if(rc STREQUAL "0")
         execute_process(COMMAND git -C "${stagingDir}" checkout --quiet --detach "${GE_VCPKG_COMMIT}"
-            RESULT_VARIABLE rc ERROR_VARIABLE err)
+            RESULT_VARIABLE rc ERROR_VARIABLE err ERROR_STRIP_TRAILING_WHITESPACE)
+    endif()
+    if(rc STREQUAL "0" AND EXISTS "${cloneDir}")
+        file(REMOVE_RECURSE "${stagingDir}")
+        message(FATAL_ERROR
+            "${cloneDir} appeared while this configure fetched vcpkg; another configure of "
+            "this tree can make it. This configure did not change it and removed its own "
+            "fetch. Run CMake again to use that checkout.")
     endif()
     if(rc STREQUAL "0")
-        if(EXISTS "${cloneDir}")
-            set(rc 1)
-            set(err "The destination already exists.")
-        else()
-            file(RENAME "${stagingDir}" "${cloneDir}" RESULT rc)
-            set(err "${rc}")
+        file(RENAME "${stagingDir}" "${cloneDir}" RESULT rc)
+        if(NOT rc STREQUAL "0")
+            string(CONCAT err "Could not rename ${stagingDir} to ${cloneDir}: ${rc}. Run CMake again. "
+                "On Windows, a program that scans new files can hold one of them for a short time.")
         endif()
     endif()
     if(NOT rc STREQUAL "0")
         file(REMOVE_RECURSE "${stagingDir}")
-        if(err STREQUAL "")
-            set(err "git: ${rc}")
-        endif()
         message(FATAL_ERROR
             "Could not provision vcpkg into ${cloneDir} at the pinned commit "
             "${GE_VCPKG_COMMIT} (cmake/VcpkgPin.cmake).\n"
             "  ${err}\n"
-            "  Ensure git is on PATH and ${repository} is reachable, then retry.\n"
             "  To provision manually, run:\n"
             "    git init \"${cloneDir}\"\n"
             "    git -C \"${cloneDir}\" remote add origin \"${repository}\"\n"
             "    git -C \"${cloneDir}\" fetch --depth=1 --no-tags origin ${GE_VCPKG_COMMIT}\n"
             "    git -C \"${cloneDir}\" checkout --detach ${GE_VCPKG_COMMIT}\n"
-            "  Or point VCPKG_ROOT at an existing checkout and use a non-local preset.")
+            "  Or use an existing vcpkg checkout: configure with\n"
+            "    -DCMAKE_TOOLCHAIN_FILE=<that checkout>/scripts/buildsystems/vcpkg.cmake")
     endif()
     message(STATUS "vcpkg checked out at the pinned commit ${GE_VCPKG_COMMIT}")
 endfunction()

@@ -5,12 +5,14 @@
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
+#include "Types/FlatMap.h"
 
 #include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <unordered_map>
+#include <string>
+#include <vector>
 
 // Explicit imports from the Rendering module (CodingStyle: no namespace-scope
 // using-directives in headers).
@@ -144,6 +146,9 @@ class ShadowMinMaxPyramid
     // dead sampler, because the load is one-shot.
     void OnDeviceRebuilt();
 
+    /// Erases a released view's pyramid record. The pool frees the pyramid texture.
+    void ReleaseView(Rendering::ViewId viewId);
+
   private:
     void LoadShader(IDevice* device);
 
@@ -157,8 +162,9 @@ class ShadowMinMaxPyramid
     void DeclareLevelPass(Rendering::RenderGraph::RGFrame& frame,
                           Rendering::RenderGraph::RGTexture cascadeDepth,
                           Rendering::RenderGraph::RGTexture pyramid, Rendering::ViewId viewId,
-                          uint32_t layers, uint32_t layerMask, uint32_t level,
-                          uint32_t dstExtent, uint32_t levels, ReductionOutcome* outcome);
+                          const char* passName, uint32_t layers, uint32_t layerMask,
+                          uint32_t level, uint32_t dstExtent, uint32_t levels,
+                          ReductionOutcome* outcome);
 
     bool m_LoadAttempted = false;
     ComputePipelineId m_PipelineId{};
@@ -170,6 +176,9 @@ class ShadowMinMaxPyramid
     uint32_t m_DstBinding = 0;
     SamplerHandle m_Sampler{};
 
+    // A view's pyramid as of one frame. The stamp is what makes a stale entry
+    // detectable: an entry only answers for the frame incarnation that wrote it.
+    // The names are built once a view and level and kept with the entry.
     struct ViewPyramid
     {
         Rendering::RenderGraph::RGFrameStamp Stamp;
@@ -178,7 +187,10 @@ class ShadowMinMaxPyramid
         uint32_t Extent = 0;
         ReductionOutcome* Pending = nullptr;
         bool Complete = false;
+        std::string PoolName;
+        std::vector<std::string> LevelPassNames;
     };
-    std::unordered_map<Rendering::ViewId, ViewPyramid> m_PyramidByView;
+    // An insert moves the records of the other views: no pointer into a record or its names is kept past Declare.
+    FlatMap<Rendering::ViewId, ViewPyramid> m_PyramidByView;
 };
 } // namespace GameEngine::Engine::Renderer

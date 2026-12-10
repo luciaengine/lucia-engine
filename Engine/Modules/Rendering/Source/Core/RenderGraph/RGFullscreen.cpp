@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <span>
 
 namespace GameEngine::Rendering::RenderGraph
 {
@@ -149,6 +150,13 @@ RGPass AddFullscreenPass(RGFrame& frame, const RGFullscreenDesc& desc)
                            kMaxFullscreenBufferInputs);
         return {};
     }
+    if (desc.Layout == nullptr)
+    {
+        Logger::Log::Error("AddFullscreenPass '{}': no set 0 layout; set RGFullscreenDesc::Layout to the set 0 "
+                           "layout of the pipeline. The pass is not declared",
+                           desc.Name);
+        return {};
+    }
 
     const RGResourceDesc& targetDesc = frame.Graph().ResourceDesc(desc.Target.Id);
     if (desc.SecondTarget.IsValid())
@@ -192,7 +200,7 @@ RGPass AddFullscreenPass(RGFrame& frame, const RGFullscreenDesc& desc)
 
 RGPass AddCopyPass(RGFrame& frame, RGTexture source, RGTexture dest, const char* name,
                    int32_t phase, GraphicsPipelineId pipeline, GraphicsPipelineId msaaPipeline,
-                   const DescriptorSetLayoutDesc& layout, const DescriptorSetLayoutDesc& msaaLayout,
+                   const DescriptorSetLayoutDesc* layout, const DescriptorSetLayoutDesc* msaaLayout,
                    SamplerHandle sampler, uint32_t width, uint32_t height)
 {
     const RGResourceDesc& sd = frame.Graph().ResourceDesc(source.Id);
@@ -218,21 +226,26 @@ RGPass AddCopyPass(RGFrame& frame, RGTexture source, RGTexture dest, const char*
     return AddFullscreenPass(frame, desc);
 }
 
-bool LoadCopyPipelineDesc(ShaderSourceKind kind, const char* pipelineName, const char* layoutName,
-                          DescriptorSetLayoutDesc& outLayout, PipelineDesc& outPipeline)
+bool LoadFullscreenPipelineDesc(const char* package, ShaderSourceKind kind, const char* pipelineName,
+                                const char* layoutName, std::span<const DescriptorBinding> bindings,
+                                DescriptorSetLayoutDesc& outLayout, PipelineDesc& outPipeline, std::string* outError)
 {
     ShaderPackage pkg{};
-    if (!LoadShaderPkg("Shaders/copy.shaderpkg", kind, pkg))
+    if (!LoadShaderPkg(package, kind, pkg, outError))
         return false;
     const auto vs = pkg.stageBytes.find("vs");
     const auto fs = pkg.stageBytes.find("fs");
     if (vs == pkg.stageBytes.end() || fs == pkg.stageBytes.end() || vs->second.empty() ||
         fs->second.empty())
+    {
+        if (outError)
+            *outError = std::string(package) + " has no vertex (vs) or fragment (fs) stage; a fullscreen pass needs both";
         return false;
+    }
 
     outLayout = {};
     outLayout.debugName = layoutName;
-    outLayout.bindings = {{0, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment}};
+    outLayout.bindings.assign(bindings.begin(), bindings.end());
     ApplyMetaImageShapeToLayout(pkg.meta, outLayout);
 
     outPipeline = MakeFullscreenPipelineDesc(pipelineName);
@@ -240,6 +253,14 @@ bool LoadCopyPipelineDesc(ShaderSourceKind kind, const char* pipelineName, const
     outPipeline.pixelShader = fs->second;
     outPipeline.descriptorSetLayouts.push_back(outLayout);
     return true;
+}
+
+bool LoadCopyPipelineDesc(ShaderSourceKind kind, const char* pipelineName, const char* layoutName,
+                          DescriptorSetLayoutDesc& outLayout, PipelineDesc& outPipeline)
+{
+    const DescriptorBinding source{0, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment};
+    return LoadFullscreenPipelineDesc("Shaders/copy.shaderpkg", kind, pipelineName, layoutName, {&source, 1},
+                                      outLayout, outPipeline, nullptr);
 }
 
 } // namespace GameEngine::Rendering::RenderGraph

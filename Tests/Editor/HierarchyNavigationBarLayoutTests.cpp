@@ -94,7 +94,8 @@ struct RowParts
 // real row in it, so a measurement here is the editor's layout and not the test's own CSS.
 struct NavigationBarFixture
 {
-    std::unique_ptr<GameEngine::Rendering::IDevice> Device;
+    // First member: destroyed last, after the UIManager released its buffers.
+    SharedDeviceReleaseRetirement ReleaseRetirement;
     std::unique_ptr<UIManager> Ui;
     std::string Diagnostic;
     RowParts Parts;
@@ -116,14 +117,13 @@ struct NavigationBarFixture
         }
         panel->AddChild(std::move(row));
         Parts.Panel = panel.get();
-
-        Device = MakeHeadlessDevice();
-        if (!Device)
+        GameEngine::Rendering::IDevice* device = SharedHeadlessDevice();
+        if (!device)
         {
             Diagnostic = "no Vulkan device";
             return false;
         }
-        Ui = std::make_unique<UIManager>(Device.get());
+        Ui = std::make_unique<UIManager>(device);
         Ui->SetLayoutSizeOverride(kViewportW, kViewportH);
         // An editor sheet that does not read or parse fails the test; only a missing device skips.
         for (const char* sheetPath : kSheets)
@@ -275,4 +275,32 @@ TEST(HierarchyNavigationBarLayout, SearchBarsAtTheTopMoveTheWholeRow)
     parts.Row->SetAboveHorizontalScrollbar(true);
     fixture.Settle();
     EXPECT_NEAR(parts.Row->GetLayoutY() - parts.Panel->GetLayoutY(), kRowInsetPx, kLayoutTolerancePx);
+}
+
+// A placement change after a registered search is destroyed reaches no destroyed search.
+TEST(SearchBarRegistry, APlacementChangeAfterTheSearchIsDestroyedReadsNoDestroyedSearch)
+{
+    const ScopedUserDataRoot userData;
+    EditorSearchBars::LoadFromPreferences();
+    auto search = std::make_unique<UIElement>();
+    EditorSearchBars::Register(search.get());
+    search.reset();
+
+    const bool atTop = EditorSearchBars::GetAtTop();
+    EditorSearchBars::SetAtTop(!atTop);
+    EditorSearchBars::SetAtTop(atTop);
+}
+
+// At rest, with no focus and no query, the search reads as a field: a fill and a border that
+// differs from it.
+TEST(HierarchyNavigationBarLayout, TheSearchReadsAsAFieldAtRest)
+{
+    NavigationBarFixture fixture;
+    if (!fixture.Build())
+        GTEST_SKIP() << fixture.Diagnostic;
+    const auto& visual = fixture.Parts.Search->GetResolvedStyle().Visual;
+
+    EXPECT_NE(visual.BackgroundColor, 0u) << "the search has no fill at rest";
+    EXPECT_NE(visual.BorderColor.Top, 0u) << "the search has no border at rest";
+    EXPECT_NE(visual.BorderColor.Top, visual.BackgroundColor) << "the border does not stand out from the fill";
 }

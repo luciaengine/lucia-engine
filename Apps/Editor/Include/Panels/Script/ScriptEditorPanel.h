@@ -189,7 +189,7 @@ private:
     void UpdateTitle();
     bool LoadScriptFromFile(const std::filesystem::path& path);
     bool SaveScriptAndThen(std::function<void()> onSaved);
-    SaveSceneChangesModal* CreateSavePrompt(std::string_view idPrefix);
+    SaveSceneChangesModal* CreateSavePrompt(std::string_view idPrefix = "script-editor");
     void PromptDiskConflict(std::function<void()> onSaved);
     void ConfirmDiskOverwrite();
     void ReloadConflictingScript();

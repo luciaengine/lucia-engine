@@ -1,15 +1,17 @@
 #include "Inspectors/RenderPipeline/RenderPipelineInspector.h"
 #include "AssetCore/AssetEvents.h"
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 
 #include "InspectorRegistry.h"
 
 #include "Assets/RenderPipelineAsset.h"
 
 #include "Core/Engine.h"
+#include "Editor/Assets/AssetRelativePath.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Editor/Settings/Render/RenderPipelineSettings.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "UI/EditorIcons.h"
 #include "Logger/Logger.h"
@@ -42,6 +44,7 @@
 #include "Panels/SettingsPanel.h"
 #include "EditorContextMenu/UIContextMenu.h"
 #include "Platform/ContextMenu.h"
+#include "Types/FlatMap.h"
 #include "Types/StringId.h"
 #include "Types/StringUtils.h"
 #include "UndoRedo/UndoRedoService.h"
@@ -50,7 +53,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -237,11 +239,11 @@ static std::string FormatShaderPkgValidation(const std::string& shaderPkgPathOrN
     // they are served in does not matter.
     if (!LoadShaderPkg(shaderPkgPathOrName, ShaderSourceKind::SpirV, pkg, &err))
     {
-        return "shaderPkg: " + shaderPkgPathOrName + "\nERROR: " + err;
+        return "Shader Package: " + shaderPkgPathOrName + "\nERROR: " + err;
     }
 
     std::ostringstream oss;
-    oss << "shaderPkg: " << shaderPkgPathOrName << "\n";
+    oss << "Shader Package: " << shaderPkgPathOrName << "\n";
 
     // Validate meta itself (push constant policy, etc.)
     const auto report = ValidateShaderMeta(pkg.meta, 128);
@@ -290,30 +292,8 @@ static void SetActiveRenderPipelineInProjectSettings(const std::filesystem::path
 {
     // Pipeline path is stored as asset-root-relative (e.g. "RenderPipelines/ForwardPlus.rendergraph").
     // IMPORTANT: don't serialize absolute build-output paths (Debug/RelWithDebInfo) into project settings.
-    auto& am = EngineCore::GetInstance().GetAssetManager();
-    auto tryRel = [&](const std::filesystem::path& root) -> std::string
-    {
-        if (root.empty() || pipelineAssetPath.empty())
-            return {};
-        std::error_code ec;
-        auto rel = std::filesystem::relative(pipelineAssetPath, root, ec);
-        if (ec)
-            return {};
-        const std::string s = rel.generic_string();
-        if (s.empty() || s.rfind("..", 0) == 0)
-            return {};
-        return s;
-    };
-    std::string value = tryRel(am.GetAssetRoot());
-    if (value.empty())
-    {
-        for (const auto& source : am.GetRegisteredSources())
-        {
-            value = tryRel(source.Root);
-            if (!value.empty())
-                break;
-        }
-    }
+    std::string value =
+        Editor::TryMakeAssetRelativePathString(EngineCore::GetInstance().GetAssetManager(), pipelineAssetPath);
     if (value.empty())
     {
         // Fall back, but keep it visible in logs so it's easier to diagnose.
@@ -323,22 +303,9 @@ static void SetActiveRenderPipelineInProjectSettings(const std::filesystem::path
 
     const auto& workspaceRoot = EngineCore::GetInstance().GetWorkspaceRoot();
     Editor::SettingsStore store = Editor::OpenProjectSettings(workspaceRoot);
-    std::string err;
-    (void)store.Load(&err);
-
-    auto& root = store.Json();
-    if (!root.is_object())
-        root = nlohmann::json::object();
-    auto& r = root["rendering"];
-    if (!r.is_object())
-        r = nlohmann::json::object();
-    r["activeRenderPipeline"] = value;
-
-    if (!store.Save(&err))
-    {
-        Logger::Log::Error("RenderPipelineInspector: failed to save active pipeline setting: {}", err);
-    }
-    else
+    (void)store.Load();
+    if (Editor::PersistActiveRenderPipelinePathToProjectSettings(store, std::filesystem::path(value),
+                                                                 "render-pipeline-inspector"))
     {
         Logger::Log::Info("RenderPipelineInspector: saved active render pipeline: {}", value);
     }
@@ -392,12 +359,14 @@ class PassTypeSearchProvider final : public ISearchProvider
 static std::string GenerateDefaultPassId(const std::string& typeName, const nlohmann::json& passes)
 {
     std::string base = typeName;
-    if (base.size() > 6 && base.substr(base.size() - 6) == "Render")
-        base = base.substr(0, base.size() - 6);
-    else if (base.size() > 6 && base.substr(base.size() - 6) == "Shader")
-        base = base.substr(0, base.size() - 6);
-    else if (base.size() > 6 && base.substr(base.size() - 6) == "Upload")
-        base = base.substr(0, base.size() - 6);
+    for (const std::string_view suffix : {"Render", "Shader", "Upload"})
+    {
+        if (base.ends_with(suffix))
+        {
+            base.resize(base.size() - suffix.size());
+            break;
+        }
+    }
 
     if (base.empty())
         base = typeName;
@@ -434,9 +403,9 @@ static nlohmann::json MakeDefaultPassForType(const std::string& typeName, const 
     return p;
 }
 
-static std::unordered_map<std::string, bool>& GetFoldoutStateMap()
+static FlatMap<std::string, bool>& GetFoldoutStateMap()
 {
-    static std::unordered_map<std::string, bool> s_State;
+    static FlatMap<std::string, bool> s_State;
     return s_State;
 }
 
@@ -514,53 +483,50 @@ static void DispatchPipelineReloaded(const RenderPipelineAsset& pipe)
         AssetEvents::AssetReloaded(pipe.GetGUID(), pipe.GetType(), pipe.GetPath().string()));
 }
 
-static Editor::UndoRedoService::SnapshotTarget MakeRenderPipelineSnapshotTarget(RenderPipelineAsset* pipe,
-                                                                                const std::string& label)
+static bool CaptureRenderPipelineFile(RenderPipelineAsset* const& pipe, Editor::UndoRedoService::SnapshotTarget::Snapshot& outSnapshot)
 {
-    Editor::UndoRedoService::SnapshotTarget target;
-    target.debugLabel = label;
-    target.Capture = [pipe](Editor::UndoRedoService::SnapshotTarget::Snapshot& outSnapshot) -> bool
+    if (!pipe)
+        return false;
+    std::string text = pipe->GetDocument().jsonText;
+    if (text.empty())
     {
-        if (!pipe)
+        GameEngine::String fileText;
+        if (!GameEngine::ReadFileTextShared(pipe->GetPath(), fileText))
             return false;
-        std::string text = pipe->GetDocument().jsonText;
-        if (text.empty())
-        {
-            GameEngine::String fileText;
-            if (!GameEngine::ReadFileTextShared(pipe->GetPath(), fileText))
-                return false;
-            text = std::move(fileText);
-        }
-        outSnapshot.assign(text.begin(), text.end());
-        return true;
-    };
+        text = std::move(fileText);
+    }
+    outSnapshot.assign(text.begin(), text.end());
+    return true;
+}
 
-    target.Apply = [pipe](const Editor::UndoRedoService::SnapshotTarget::Snapshot& snapshot) -> bool
+static bool ApplyRenderPipelineFile(RenderPipelineAsset* const& pipe, const Editor::UndoRedoService::SnapshotTarget::Snapshot& snapshot)
+{
+    if (!pipe)
+        return false;
+    try
     {
-        if (!pipe)
+        std::ofstream out(pipe->GetPath(), std::ios::binary);
+        if (!out.is_open())
             return false;
-        try
-        {
-            std::ofstream out(pipe->GetPath(), std::ios::binary);
-            if (!out.is_open())
-                return false;
-            if (!snapshot.empty())
-                out.write(reinterpret_cast<const char*>(snapshot.data()),
-                          static_cast<std::streamsize>(snapshot.size()));
-        }
-        catch (...)
-        {
-            return false;
-        }
+        if (!snapshot.empty())
+            out.write(reinterpret_cast<const char*>(snapshot.data()),
+                      static_cast<std::streamsize>(snapshot.size()));
+    }
+    catch (...)
+    {
+        return false;
+    }
 
-        if (pipe->Reload() == ReloadOutcome::Reloaded)
-            DispatchPipelineReloaded(*pipe);
-        if (auto* vcs = Editor::EditorVcsProviderRegistry::Get().ActiveIntegration())
-            vcs->RefreshStatus();
-        return true;
-    };
+    if (pipe->Reload() == ReloadOutcome::Reloaded)
+        DispatchPipelineReloaded(*pipe);
+    if (auto* vcs = Editor::EditorVcsProviderRegistry::Get().ActiveIntegration())
+        vcs->RefreshStatus();
+    return true;
+}
 
-    return target;
+static Editor::UndoRedoService::SnapshotTarget MakeRenderPipelineSnapshotTarget(RenderPipelineAsset* pipe)
+{
+    return Editor::UndoRedoService::SnapshotTarget(pipe, &CaptureRenderPipelineFile, &ApplyRenderPipelineFile);
 }
 
 // Saves the document to the pipeline file and reloads the asset, as one undo step when an undo
@@ -576,7 +542,7 @@ static void SaveJsonUndoable(RenderPipelineAsset* pipe,
     Editor::UndoRedoService::InteractiveEdit edit;
     if (undo)
         edit = undo->BeginInteractiveEdit(std::string("Render Pipeline ") + label,
-                                          MakeRenderPipelineSnapshotTarget(pipe, label));
+                                          MakeRenderPipelineSnapshotTarget(pipe));
     if (SaveJsonToDisk(*pipe, document) && pipe->Reload() == ReloadOutcome::Reloaded)
     {
         if (edit)
@@ -597,20 +563,33 @@ static void SaveReloadRebuildUndoable(UIElement* root,
     RequestRebuild(root, pipe, undo, sharedDoc);
 }
 
-static Label* AddRowLabel(UIElement* row, const std::string& text)
+// The row names of the four integers of a uniform write (`u32x4[0]` to `u32x4[3]` in the file).
+static constexpr std::array<const char*, 4> kUniformWriteComponentNames = {"X", "Y", "Z", "W"};
+
+// The tooltip of a row whose label is in words: it names the key that the user writes in the pipeline file.
+static std::string FileKeyTooltip(const std::string& key)
 {
-    if (!row)
-        return nullptr;
-    auto cell = std::make_unique<UIElement>();
-    cell->AddClass("inspector-label-cell");
-    auto label = std::make_unique<Label>();
-    label->AddClass("settings-row-label");
-    label->AddClass("inspector-label");
-    label->SetText(text);
-    Label* raw = label.get();
-    cell->AddChild(std::move(label));
-    row->AddChild(std::move(cell));
-    return raw;
+    return "Key in the pipeline file: " + key;
+}
+
+static const char* TooltipOrNull(const std::string& tooltip)
+{
+    return tooltip.empty() ? nullptr : tooltip.c_str();
+}
+
+static Label* AddRowLabel(UIElement* row, const std::string& text, const std::string& tooltip = {})
+{
+    return InspectorUI::AddLabel(row, text, TooltipOrNull(tooltip));
+}
+
+// A heading or a readout in words, with the tooltip that names its key in the pipeline file.
+static void AddFileKeyText(UIElement* parent,
+                           const std::string& text,
+                           const std::string& key,
+                           const char* cssClass = "inspector-text")
+{
+    if (Label* block = AddTextBlock(parent, text, cssClass))
+        block->SetTooltip(FileKeyTooltip(key));
 }
 
 static std::unique_ptr<UIElement> MakeSettingsRow()
@@ -634,10 +613,11 @@ static TextField* AddInspectorTextRow(UIElement* parent,
                                       const std::string& labelText,
                                       const std::string& initial,
                                       const std::string& id,
-                                      std::function<void(const std::string&)> onChanged)
+                                      std::function<void(const std::string&)> onChanged,
+                                      const std::string& tooltip = {})
 {
     UIElement* row = InspectorUI::AddRow(parent);
-    InspectorUI::AddLabel(row, labelText);
+    InspectorUI::AddLabel(row, labelText, TooltipOrNull(tooltip));
     UIElement* fieldContainer = InspectorUI::AddFieldContainer(row);
 
     auto field = std::make_unique<TextField>();
@@ -648,6 +628,34 @@ static TextField* AddInspectorTextRow(UIElement* parent,
     raw->SetOnValueChanged(std::move(onChanged));
     fieldContainer->AddChild(std::move(field));
     return raw;
+}
+
+// One work group count of a compute pass. `axis` is the key under "dispatch" ("x", "y" or "z"), and
+// `initial` is its value as JSON text: a number, or a quoted expression that the row shows without quotes.
+static void AddDispatchRow(UIElement* passUI,
+                           UIElement* root,
+                           RenderPipelineAsset* pipe,
+                           nlohmann::json doc,
+                           Editor::UndoRedoService* undo,
+                           size_t passIndex,
+                           const std::string& axis,
+                           std::string initial)
+{
+    if (!initial.empty() && initial.front() == '"' && initial.back() == '"')
+        initial = initial.substr(1, initial.size() - 2);
+    const std::string axisName = ToUpperAscii(axis);
+    const std::string label = "Dispatch " + axisName;
+    AddInspectorTextRow(passUI, label, initial, "rp-pass-" + std::to_string(passIndex) + "-dispatch-" + axis,
+        [root, pipe, doc = std::move(doc), undo, passIndex, axis, label](const std::string& value) mutable
+        {
+            if (passIndex >= doc["passes"].size() || !doc["passes"][passIndex].is_object())
+                return;
+            if (!doc["passes"][passIndex].contains("dispatch") || !doc["passes"][passIndex]["dispatch"].is_object())
+                doc["passes"][passIndex]["dispatch"] = nlohmann::json::object();
+            doc["passes"][passIndex]["dispatch"][axis] = value;
+            SaveReloadRebuildUndoable(root, pipe, doc, undo, label);
+        },
+        "Work groups along " + axisName + ". " + FileKeyTooltip("dispatch." + axis));
 }
 
 static Dropdown* AddInspectorDropdownRow(UIElement* parent,
@@ -691,9 +699,11 @@ static Toggle* AddInspectorToggleRow(UIElement* parent,
                                      const std::string& labelText,
                                      bool initial,
                                      const std::string& id,
-                                     std::function<void(bool)> onChanged)
+                                     std::function<void(bool)> onChanged,
+                                     const std::string& tooltip = {})
 {
-    Toggle* toggle = InspectorDrag::AddToggleRow(parent, labelText, initial, std::move(onChanged));
+    Toggle* toggle = InspectorDrag::AddToggleRow(parent, labelText, initial, std::move(onChanged),
+                                                 TooltipOrNull(tooltip));
     if (!id.empty())
         toggle->SetId(id);
     return toggle;
@@ -704,12 +714,14 @@ static IntField* AddInspectorIntRow(UIElement* parent,
                                     int initial,
                                     int resetValue,
                                     const std::string& id,
-                                    std::function<void(int)> onChanged)
+                                    std::function<void(int)> onChanged,
+                                    const std::string& tooltip = {})
 {
     IntField* field = InspectorDrag::AddIntRowWithDrag(parent, labelText, initial,
         [](int) {},
         std::move(onChanged),
-        resetValue);
+        resetValue,
+        TooltipOrNull(tooltip));
     if (!id.empty())
         field->SetId(id);
     return field;
@@ -853,7 +865,7 @@ static void BuildStringMapEditor(UIElement* uiRoot,
     const nlohmann::json& doc = *fields->Doc;
     if (!uiRoot)
         return;
-    AddTextBlock(uiRoot, title);
+    AddFileKeyText(uiRoot, title, field);
 
     const nlohmann::json& entries = ObjectAt(PassAt(doc, passIndex), field);
 
@@ -955,7 +967,7 @@ static void BuildUsageMapEditor(UIElement* uiRoot,
     const nlohmann::json& doc = *fields->Doc;
     if (!uiRoot)
         return;
-    AddTextBlock(uiRoot, title);
+    AddFileKeyText(uiRoot, title, field);
 
     auto opts = MakeOptionsFromLabels(usageOptions);
     const nlohmann::json& entries = ObjectAt(PassAt(doc, passIndex), field);
@@ -1050,8 +1062,7 @@ static std::string MakeIdSafe(std::string s)
 {
     for (char& c : s)
     {
-        const unsigned char uc = static_cast<unsigned char>(c);
-        if (!(std::isalnum(uc) || c == '_' || c == '-' || c == '.'))
+        if (!(IsAsciiAlphanumeric(c) || c == '_' || c == '-' || c == '.'))
             c = '_';
     }
     return s;
@@ -1085,9 +1096,9 @@ static void BuildStringListEditor(UIElement* parent,
                                   const std::vector<std::string>& suggestions = {})
 {
     nlohmann::json& doc = *sharedDoc;
-    if (!parent || !root || !pipe)
+    if (!parent || !root || !pipe || path.empty())
         return;
-    AddTextBlock(parent, title);
+    AddFileKeyText(parent, title, path.back());
 
     static const nlohmann::json kEmptyArray = nlohmann::json::array();
     const nlohmann::json* cur = &doc;
@@ -1609,17 +1620,13 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
 
         static bool Get(const RenderPipelineAsset* p, const std::string& foldoutId, bool defaultExpanded)
         {
-            const std::string k = Key(p, foldoutId);
-            auto& state = GetFoldoutStateMap();
-            auto it = state.find(k);
-            if (it == state.end())
-                return defaultExpanded;
-            return it->second;
+            const bool* expanded = GetFoldoutStateMap().Find(Key(p, foldoutId));
+            return expanded ? *expanded : defaultExpanded;
         }
 
         static void Set(const RenderPipelineAsset* p, const std::string& foldoutId, bool expanded)
         {
-            GetFoldoutStateMap()[Key(p, foldoutId)] = expanded;
+            GetFoldoutStateMap().InsertOrAssign(Key(p, foldoutId), expanded);
         }
     };
 
@@ -1707,7 +1714,8 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
 
     // Path + basic info — each item on its own label so Yoga measures each line height separately.
     AddTextBlock(settingsFoldoutPtr, pipe->GetPath().string());
-    AddTextBlock(settingsFoldoutPtr, "schemaVersion: " + std::to_string(pipe->GetDocument().schemaVersion));
+    AddFileKeyText(settingsFoldoutPtr, "Schema Version: " + std::to_string(pipe->GetDocument().schemaVersion),
+                   "schemaVersion");
 
     if (!pipe->GetErrors().empty())
     {
@@ -1758,7 +1766,8 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
     // ---- Editor: outputs.FinalColor ----
     {
         auto row = MakeSettingsRow();
-        AddRowLabel(row.get(), "Output: FinalColor");
+        AddRowLabel(row.get(), "Final Color Output",
+                    "The resource that holds the view's finished image. " + FileKeyTooltip("outputs.FinalColor"));
 
         auto field = std::make_unique<TextField>();
         field->AddClass("settings-row-field");
@@ -1887,7 +1896,7 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
             // kind dropdown
             {
                 auto row = MakeSettingsRow();
-                AddRowLabel(row.get(), "kind");
+                AddRowLabel(row.get(), "Kind", FileKeyTooltip("kind"));
                 auto dd = std::make_unique<Dropdown>();
                 auto* ddRaw = dd.get();
                 ddRaw->AddClass("settings-row-field");
@@ -1909,7 +1918,7 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
             // scope dropdown
             {
                 auto row = MakeSettingsRow();
-                AddRowLabel(row.get(), "scope");
+                AddRowLabel(row.get(), "Scope", FileKeyTooltip("scope"));
                 auto dd = std::make_unique<Dropdown>();
                 auto* ddRaw = dd.get();
                 ddRaw->AddClass("settings-row-field");
@@ -1931,7 +1940,7 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
             // size.bytes
             {
                 auto row = MakeSettingsRow();
-                AddRowLabel(row.get(), "size.bytes");
+                AddRowLabel(row.get(), "Size (bytes)", FileKeyTooltip("size.bytes"));
 
                 int bytes = 0;
                 if (res.contains("size") && res["size"].is_object())
@@ -1963,7 +1972,7 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
             // size.expression
             {
                 auto row = MakeSettingsRow();
-                AddRowLabel(row.get(), "size.expression");
+                AddRowLabel(row.get(), "Size Expression", FileKeyTooltip("size.expression"));
                 std::string expr;
                 if (res.contains("size") && res["size"].is_object())
                 {
@@ -1992,7 +2001,7 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
 
             // size.variables (object map: key -> number|string)
             {
-                AddTextBlock(resFoldoutPtr, "size.variables:");
+                AddFileKeyText(resFoldoutPtr, "Size Variables", "size.variables");
                 const nlohmann::json& vars = ObjectAt(ObjectAt(res, "size"), "variables");
                 std::vector<std::string> varKeys;
                 if (vars.is_object())
@@ -2185,7 +2194,7 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
                 BuildStringListEditor(
                     resFoldoutPtr,
                     root,
-                    "usage[]:",
+                    "Usage",
                     pipe,
                     sharedDoc,
                     {"resources", resName, "usage"},
@@ -2196,7 +2205,7 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
             // memoryUsage (string)
             {
                 auto row = MakeSettingsRow();
-                AddRowLabel(row.get(), "memoryUsage");
+                AddRowLabel(row.get(), "Memory Usage", FileKeyTooltip("memoryUsage"));
                 auto dd = std::make_unique<Dropdown>();
                 auto* ddRaw = dd.get();
                 ddRaw->AddClass("settings-row-field");
@@ -2220,7 +2229,7 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
                 BuildStringListEditor(
                     resFoldoutPtr,
                     root,
-                    "flags[]:",
+                    "Flags",
                     pipe,
                     sharedDoc,
                     {"resources", resName, "flags"},
@@ -2234,7 +2243,7 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
                 if (kindLower == "texture")
                 {
                     auto row = MakeSettingsRow();
-                    AddRowLabel(row.get(), "format");
+                    AddRowLabel(row.get(), "Format", FileKeyTooltip("format"));
                     auto tf = std::make_unique<TextField>();
                     tf->AddClass("settings-row-field");
                     tf->SetId("rp-res-" + idRes + "-format");
@@ -2276,7 +2285,8 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
                         // mode dropdown (UI-only)
                         {
                             auto rowMode = MakeSettingsRow();
-                            AddRowLabel(rowMode.get(), "extent.mode");
+                            AddRowLabel(rowMode.get(), "Extent Mode",
+                                "Scale: a fraction of the view size (extent.scale). Absolute: a size in pixels (extent.width, extent.height).");
                             auto dd = std::make_unique<Dropdown>();
                             auto* ddRaw = dd.get();
                             ddRaw->AddClass("settings-row-field");
@@ -2314,7 +2324,7 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
                         if (useAbs)
                         {
                             auto rowW = MakeSettingsRow();
-                            AddRowLabel(rowW.get(), "extent.width");
+                            AddRowLabel(rowW.get(), "Width (px)", FileKeyTooltip("extent.width"));
                             auto iw = std::make_unique<IntField>();
                             iw->AddClass("settings-row-field");
                             iw->SetId("rp-res-" + idRes + "-extent-width");
@@ -2334,7 +2344,7 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
                             resFoldoutPtr->AddChild(std::move(rowW));
 
                             auto rowH = MakeSettingsRow();
-                            AddRowLabel(rowH.get(), "extent.height");
+                            AddRowLabel(rowH.get(), "Height (px)", FileKeyTooltip("extent.height"));
                             auto ih = std::make_unique<IntField>();
                             ih->AddClass("settings-row-field");
                             ih->SetId("rp-res-" + idRes + "-extent-height");
@@ -2357,7 +2367,7 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
                         {
                             // scale is stored as an array [sx,sy]
                             auto rowSX = MakeSettingsRow();
-                            AddRowLabel(rowSX.get(), "extent.scaleX");
+                            AddRowLabel(rowSX.get(), "Scale X", FileKeyTooltip("extent.scale[0]"));
                             auto fx = std::make_unique<FloatField>();
                             fx->AddClass("settings-row-field");
                             fx->SetId("rp-res-" + idRes + "-extent-scale-x");
@@ -2380,7 +2390,7 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
                             resFoldoutPtr->AddChild(std::move(rowSX));
 
                             auto rowSY = MakeSettingsRow();
-                            AddRowLabel(rowSY.get(), "extent.scaleY");
+                            AddRowLabel(rowSY.get(), "Scale Y", FileKeyTooltip("extent.scale[1]"));
                             auto fy = std::make_unique<FloatField>();
                             fy->AddClass("settings-row-field");
                             fy->SetId("rp-res-" + idRes + "-extent-scale-y");

@@ -138,11 +138,14 @@ struct HeightFieldShapeDef
     uint32 SampleCount = 0;         // N for NxN grid
     Vector3 Offset{0.0f, 0.0f, 0.0f};
     Vector3 Scale{1.0f, 1.0f, 1.0f};
-
     /// The surface one sample past each border, in the units of Samples (HeightFieldApronSize values, or
     /// empty; kHeightFieldNoCollision where the surface ends): a border edge then collides as an edge
     /// inside the surface. The shape must be a body's own shape: no compound child, no center of mass offset.
     std::vector<float32> Apron;
+    // The height band, in sample units, that the samples' source declares; none while HeightBandMin >= HeightBandMax.
+    // A grid whose samples all have one height encodes this band, so an in-place edit inside it fits.
+    float32 HeightBandMin = 0.0f;
+    float32 HeightBandMax = 0.0f;
 };
 
 /// A heightfield shape the backend built ahead of its registration

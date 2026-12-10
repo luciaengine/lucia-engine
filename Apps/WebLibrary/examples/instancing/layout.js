@@ -25,9 +25,9 @@ export function framedRadius(count) {
 }
 
 /**
- * Turns each copy's three basis columns about world +Y, from +Z toward +X.
- * The chunk stores each column as three consecutive floats.
- * The first axis of copy `i` starts at `offset + i * stride`.
+ * Turns `count` Transform bases `degrees` about world up, +Z toward +X: the bases' layout as a
+ * query chunk hands it (QueryChunk.floats), element `k` of basis `i` at `values[offset + i * stride + k]`.
+ * A basis is column-major: its three columns are the copy's axes and turn; the position is not in it.
  * @param {Float32Array} values @param {number} offset @param {number} stride @param {number} count @param {number} degrees
  */
 export function turnAboutUp(values, offset, stride, count, degrees) {

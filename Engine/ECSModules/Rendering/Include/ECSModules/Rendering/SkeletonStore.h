@@ -3,9 +3,9 @@
 #include "Animation/Skeleton/SkeletonData.h"
 #include "AssetCore/GUID.h"
 #include "ECS/ECS.h"
+#include "Types/GrowOnlyVector.h"
 #include "Types/Types.h"
 #include <atomic>
-#include <deque>
 #include <mutex>
 #include <vector>
 #include <memory>
@@ -84,7 +84,8 @@ public:
     // ID 0 is reserved for invalid.
     uint32 CreateSkeleton(uint32 boneCount);
 
-    // Accessors
+    // Lock-free on any thread, also while another thread creates a skeleton or a runtime. The fields of
+    // a skeleton are not synchronized: EnsureSizes and a model reload write them while readers can run.
     SkeletonData* Get(uint32 skeletonId);
     const SkeletonData* Get(uint32 skeletonId) const;
     uint32 GetCount() const;
@@ -105,11 +106,8 @@ public:
     // entities (submeshes and imported bone nodes all carry a SkeletonRef
     // naming the same runtime), so runtimes are reference counted.
     //
-    // Ownership rule: every live SkeletonRef component whose runtimeId != 0
-    // holds exactly one reference. Whoever writes such a component takes a
-    // reference; whoever destroys or re-keys one drops it. The slot is
-    // recycled only when the last reference goes, so a surviving sibling can
-    // never have its runtime reissued out from under it.
+    // Every live SkeletonRef with runtimeId != 0 holds one reference: whoever writes one takes it, whoever destroys or re-keys one drops it.
+    // The last drop retires the slot; ReclaimRetiredRuntimes() reuses it, so a live sibling never loses its runtime.
 
     // Allocate a runtime sized to the skeleton's joint count and return its
     // runtimeId (1-based; 0 = invalid) holding ONE reference owned by the
@@ -124,9 +122,14 @@ public:
     // opens rather than testing the id afterwards.
     bool RetainRuntime(uint32 runtimeId);
 
-    // Drop one reference. The slot is cleared and recycled when the last one
-    // goes; releasing an already-free id is a no-op.
-    void ReleaseRuntime(uint32 runtimeId);
+    /// Drops one reference; the last one retires the slot, which keeps its state until ReclaimRetiredRuntimes.
+    /// A non-zero expectedGeneration must match the live slot's generation.
+    /// Returns false when the id names no live runtime or the generation does not match.
+    bool ReleaseRuntime(uint32 runtimeId, uint64 expectedGeneration = 0);
+
+    /// Frees palette memory for retired slots and moves their ids to the free list.
+    /// Call at a frame boundary when no lock-free reader is active.
+    void ReclaimRetiredRuntimes();
 
     // Live reference count; 0 for a free or out-of-range slot. Lock-free.
     uint32 GetRuntimeRefCount(uint32 runtimeId) const;
@@ -145,10 +148,8 @@ public:
         return m_RuntimeCreateEpoch.load(std::memory_order_relaxed);
     }
 
-    // Look up a per-entity runtime by runtimeId. Lock-free — safe to call
-    // from any thread during system updates. Relies on deque pointer stability
-    // and atomic size counters; structural modifications (Create/Free) are
-    // serialized separately and must not overlap with system ticks.
+    // Look up a per-entity runtime by runtimeId. Lock-free on any thread beside CreateRuntime and
+    // ReleaseRuntime; call ReclaimRetiredRuntimes only when no reader holds a returned pointer.
     SkeletonRuntimeState* GetRuntime(uint32 runtimeId);
     const SkeletonRuntimeState* GetRuntime(uint32 runtimeId) const;
 
@@ -162,7 +163,7 @@ public:
 
     // Sum of the skin joint counts of the live runtimes: the most palette bones
     // one frame's producers can write into the atlas. Sums again only after a
-    // CreateRuntime, a freeing ReleaseRuntime or a SkeletonWritten; call from one thread.
+    // CreateRuntime, a retiring ReleaseRuntime or a SkeletonWritten; call from one thread.
     size_t GetLivePaletteBoneCount();
 
     // Age this frame's palette offsets into the previous-frame fields. Call
@@ -179,10 +180,8 @@ public:
 private:
     SkeletonStore() = default;
 
-    // Writer mutex — only held by structural modifications
-    // (Create/Retain/Release/EnsureSizes). Reader hot paths (Get/GetRuntime/
-    // GetRuntimeSkeletonId/GetRuntimeRefCount) are lock-free, using atomic
-    // size counters and deque pointer stability.
+    // Held by every writer: Create, Retain, Release, EnsureSizes. Readers take no lock: the vectors' At is
+    // safe beside an append, because a GrowOnlyVector never replaces its block table.
     std::mutex m_WriteMutex;
 
     struct SkeletonEntry {
@@ -190,39 +189,24 @@ private:
         SkeletonData Data;
         std::atomic<uint64> WriteStamp{1}; // incremented with release order after each write of Data
     };
-    std::deque<SkeletonEntry> m_Skeletons;                 // index = id-1; deque for pointer stability
-    std::atomic<size_t> m_SkeletonCount{0};               // published after emplace_back
+    GrowOnlyVector<SkeletonEntry> m_Skeletons;          // index = id-1
 
     // Per-entity runtime state, decoupled from SkeletonData.
     struct RuntimeEntry {
-        std::atomic<uint32> SkeletonId{0}; // 0 when free; atomic for lock-free reader safety
-        // Number of live SkeletonRef components naming this slot. Mutated only
-        // under m_WriteMutex; atomic so GetRuntimeRefCount can stay lock-free
-        // alongside the other runtime readers.
+        std::atomic<uint32> SkeletonId{0}; // 0 when free or retired; release-stored last on fill
+        // Live SkeletonRef count. Mutated under m_WriteMutex; atomic for lock-free readers.
         std::atomic<uint32> RefCount{0};
-        uint64 Generation = 0;
+        // Allocation identity. Mutated under m_WriteMutex; atomic for lock-free GetRuntimeGeneration.
+        std::atomic<uint64> Generation{0};
         SkeletonRuntimeState State;
-
-        RuntimeEntry() = default;
-        RuntimeEntry(RuntimeEntry&& o) noexcept
-            : SkeletonId(o.SkeletonId.load(std::memory_order_relaxed))
-            , RefCount(o.RefCount.load(std::memory_order_relaxed))
-            , Generation(o.Generation)
-            , State(std::move(o.State)) {}
-        RuntimeEntry& operator=(RuntimeEntry&& o) noexcept {
-            SkeletonId.store(o.SkeletonId.load(std::memory_order_relaxed), std::memory_order_relaxed);
-            RefCount.store(o.RefCount.load(std::memory_order_relaxed), std::memory_order_relaxed);
-            Generation = o.Generation;
-            State = std::move(o.State);
-            return *this;
-        }
     };
-    std::deque<RuntimeEntry> m_Runtimes;                  // index = runtimeId-1; deque for pointer stability
-    std::atomic<size_t> m_RuntimeCount{0};                // published after emplace_back
-    std::vector<uint32> m_FreeRuntimeIds;                 // recycled runtimeIds available for reuse
-    std::atomic<uint64> m_RuntimeCreateEpoch{0};          // see GetRuntimeCreateEpoch()
-    std::atomic<uint64> m_PaletteBonesEpoch{1};           // bumped by create, freeing release and SkeletonWritten
-    uint64 m_SummedPaletteBonesEpoch = 0;                 // epoch of m_SummedPaletteBones
+    GrowOnlyVector<RuntimeEntry> m_Runtimes;            // index = runtimeId-1
+    std::vector<uint32> m_FreeRuntimeIds;               // reclaimed runtimeIds available for reuse
+    std::vector<uint32> m_RetiredRuntimeIds;            // released runtimeIds awaiting ReclaimRetiredRuntimes
+    std::atomic<size_t> m_RetiredRuntimeCount{0};       // fast-path check for ReclaimRetiredRuntimes
+    std::atomic<uint64> m_RuntimeCreateEpoch{0};        // see GetRuntimeCreateEpoch()
+    std::atomic<uint64> m_PaletteBonesEpoch{1};         // bumped by create, retiring release and SkeletonWritten
+    uint64 m_SummedPaletteBonesEpoch = 0;               // epoch of m_SummedPaletteBones
     size_t m_SummedPaletteBones = 0;
 };
 

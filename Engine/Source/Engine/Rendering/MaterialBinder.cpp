@@ -10,6 +10,7 @@
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
+#include "Types/Fnv1a.h"
 
 #include <algorithm>
 #include <array>
@@ -19,7 +20,6 @@
 #include <cstdint>
 #include <optional>
 #include <shared_mutex>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::Engine::Renderer
@@ -27,12 +27,28 @@ namespace GameEngine::Engine::Renderer
 namespace
 {
 
-// Bindings this many and above get no warn-once diagnostic, because the
-// warn-once bookkeeping is a bitmask of this width. The SKIP itself is never
-// gated on it — a binding past the window still drops the draw, just quietly,
-// so keep this at or above the highest binding any set declares (the world
-// pass's DDGI keyword currently reaches b37, Includes/ddgi_probes.glsl).
-constexpr uint32_t kMaxWarnTrackedBinding = 64;
+// Width of the per-(owner, set) warn-once bitmask. A binding at or past it is
+// tracked in a set instead (ClaimFirstUnresolvedReport), so every binding warns once on each thread.
+constexpr uint32_t kWarnMaskBits = 64;
+
+// True the first time this thread reports `binding` of the owner's set unresolved. The owner is a
+// material, or a set meta on the materialless path. Bindings below kWarnMaskBits use the caller's
+// mask; higher bindings use a set, so no skipped draw is quiet.
+bool ClaimFirstUnresolvedReport(uint64_t& warnedMask, const void* owner, uint32_t set, uint32_t binding)
+{
+    if (binding < kWarnMaskBits)
+    {
+        const uint64_t bit = 1ull << binding;
+        const bool first = (warnedMask & bit) == 0;
+        warnedMask |= bit;
+        return first;
+    }
+    // Reached only on an unresolved binding: thread_local because record workers report at the same time.
+    // The key is the hash of (owner, set, binding); two keys that collide share one report.
+    thread_local FastHashSet<uint64_t> warnedHighBindings;
+    const uint64_t ownerSet = Hashing::HashCombine(reinterpret_cast<uintptr_t>(owner), set);
+    return warnedHighBindings.insert(Hashing::HashCombine(ownerSet, binding)).second;
+}
 
 // Fibonacci-hash a cache-key hash to a power-of-two L1 slot index (256 slots).
 // Mirrors PipelineVariantCache.cpp / the device PipelineCache's L1IndexFor.
@@ -809,24 +825,25 @@ Rendering::PipelineHandle MaterialBinder::BindPreparedForDraw(
 {
     using namespace ::GameEngine::Rendering;
 
-    auto layout = ::GameEngine::Rendering::MaterialBuilder::BuildSetLayout(setMeta);
+    // Kept between calls, as in BuildSetInternal. thread_local because record workers call this at the same time.
+    thread_local DescriptorSetDesc dsDesc{};
+    MaterialBuilder::FillSetLayout(setMeta, dsDesc.layout);
 
     // UAB layouts can only come from the persistent pool. The bindless
     // short-circuit upstream catches the engine's canonical case; this is a
     // defensive guard mirroring BuildSetInternal.
     const bool needsUpdateAfterBind = std::any_of(
-        layout.bindings.begin(), layout.bindings.end(),
-        [](const DescriptorBinding& binding) {
-            return (binding.flags & kDescriptorBindingUpdateAfterBind) != 0;
+        dsDesc.layout.bindings.begin(), dsDesc.layout.bindings.end(),
+        [](const DescriptorBinding& b) {
+            return (b.flags & kDescriptorBindingUpdateAfterBind) != 0;
         });
     if (needsUpdateAfterBind)
         return {};
 
-    DescriptorSetDesc descriptor{};
-    descriptor.layout    = std::move(layout);
-    descriptor.transient = true;
-    descriptor.debugName = "MaterialBinder.PipelineSet";
-    auto handle = m_Device.CreateDescriptorSet(descriptor);
+    dsDesc.transient = true;
+    dsDesc.debugName = "MaterialBinder.PipelineSet";
+    dsDesc.poolFlags = DescriptorPoolFlags::None;
+    auto handle = m_Device.CreateDescriptorSet(dsDesc);
     if (!handle.IsValid())
         return {};
 

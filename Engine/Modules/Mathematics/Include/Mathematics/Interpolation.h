@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace GameEngine::Math
 {
@@ -24,6 +25,48 @@ constexpr float Blend(float a, float b, double t)
 }
 } // namespace InterpolationDetail
 
+namespace FloatToIntegerDetail
+{
+
+// 2^digits of `Integer` as a `Float`: exact, and one past the largest value that `Integer` holds.
+template <typename Integer, typename Float>
+constexpr Float IntegerRangeEnd()
+{
+    Float end = 1;
+    for (int bit = 0; bit < std::numeric_limits<Integer>::digits; ++bit)
+        end *= 2;
+    return end;
+}
+
+// `whole` (a float with no fraction, or NaN, or an infinity) as an `Integer`. NaN fails both compares.
+template <typename Integer, typename Float>
+bool TryWholeToInteger(Float whole, Integer& outValue)
+{
+    constexpr Float kEnd = IntegerRangeEnd<Integer, Float>();
+    constexpr Float kStart = std::numeric_limits<Integer>::is_signed ? -kEnd : Float(0);
+    if (!(whole >= kStart && whole < kEnd))
+        return false;
+    outValue = static_cast<Integer>(whole);
+    return true;
+}
+
+} // namespace FloatToIntegerDetail
+
+/// The floor of `value` as an `Integer`. False, with `outValue` unchanged, for NaN, an infinity or a floor
+/// that `Integer` does not hold: the cast of such a value is undefined, and CPUs give different results.
+template <typename Integer, typename Float>
+bool TryFloorToInteger(Float value, Integer& outValue)
+{
+    return FloatToIntegerDetail::TryWholeToInteger(std::floor(value), outValue);
+}
+
+/// The ceiling of `value` as an `Integer`. False, with `outValue` unchanged, as TryFloorToInteger.
+template <typename Integer, typename Float>
+bool TryCeilToInteger(Float value, Integer& outValue)
+{
+    return FloatToIntegerDetail::TryWholeToInteger(std::ceil(value), outValue);
+}
+
 constexpr float Lerp(float a, float b, float t) { return InterpolationDetail::Blend(a, b, t); }
 
 constexpr float InverseLerp(float a, float b, float value)
@@ -31,6 +74,21 @@ constexpr float InverseLerp(float a, float b, float value)
     return a != b ? static_cast<float>(InterpolationDetail::Fraction(a, b, value)) : 0.0f;
 }
 constexpr float Clamp01(float t) { return t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t); }
+
+/// current moved toward target by at most maxStep. maxStep is a distance for one call, in the
+/// unit of current and target: multiply a rate by the time step. The result never passes
+/// target. A zero, negative or NaN maxStep returns current.
+constexpr float MoveTowards(float current, float target, float maxStep)
+{
+    if (!(maxStep > 0.0f))
+        return current;
+    const float delta = target - current;
+    if (delta > maxStep)
+        return current + maxStep;
+    if (delta < -maxStep)
+        return current - maxStep;
+    return target;
+}
 
 constexpr float SmoothStep(float edge0, float edge1, float x)
 {
@@ -53,6 +111,7 @@ inline float Fract(float x)
     const float fraction = x - std::floor(x);
     return fraction == 1.0f ? std::nextafter(1.0f, 0.0f) : fraction;
 }
+inline double Fract(double x) { return x - std::floor(x); }
 
 // Wrap into [0, period). If a negative remainder rounds up to the finite period,
 // use the closest float below that endpoint.
@@ -68,6 +127,15 @@ inline float Wrap(float value, float period)
         if (wrapped == period && std::isfinite(period))
             return std::nextafter(period, 0.0f);
     }
+    return wrapped;
+}
+inline double Wrap(double value, double period)
+{
+    if (period <= 0.0)
+        return value;
+    double wrapped = std::fmod(value, period);
+    if (wrapped < 0.0)
+        wrapped += period;
     return wrapped;
 }
 

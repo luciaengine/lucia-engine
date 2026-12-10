@@ -50,12 +50,14 @@ CBTUpdateOutputs CBTUpdateNode::ImportOutputs(RGFrame& frame, CBTInstance& insta
     out.HeightChain = frame.ImportExternalBuffer(
         "CBT.HeightChain", res.GetHeightChainBuffer(),
         static_cast<uint64_t>(res.GetHeightChainWords()) * sizeof(uint32_t));
-    // Storage and sampled descriptors share GENERAL throughout the chain's lifetime.
+    // It stays in GENERAL (UnorderedAccess): CBTResources creates it there, and the update's normal build
+    // keeps it there inside the pass (CBTInstance::RecordHeightChainBuild), so the graph sees only the
+    // draw's read. The texture is sampledInGeneralLayout, so the graph samples it in GENERAL too.
     if (const auto normalChain = res.GetNormalChainTexture(); normalChain.IsValid())
     {
         out.NormalChain = frame.ImportExternalTexture("CBT.NormalChain", normalChain,
                                                       ResourceState::UnorderedAccess, TextureFormat::R16G16_FLOAT,
-                                                      res.GetNormalChainMips());
+                                                      std::max(res.GetNormalChainMips(), 1u));
     }
     return out;
 }

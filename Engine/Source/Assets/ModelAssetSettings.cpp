@@ -2,6 +2,7 @@
 
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
+#include "Scene/SceneValue.h"
 #include "Types/ParseNumber.h"
 
 namespace GameEngine {
@@ -54,21 +55,20 @@ ModelAssetSettings ModelAssetSettings::Load(const AssetRegistry& registry,
         if (const auto percent = ParseUnsigned(value); percent && *percent <= kMaxImpostorScreenHeightPercent)
             settings.ImpostorScreenHeightPercent = static_cast<uint32>(*percent);
     }
+    value.clear();
+    if (!registry.TryGetMetaValue(assetPath, kHumanoidRigKey, value))
+        return settings;
+    Scene::SceneValue rigRef;
+    if (Scene::ParseValue(value, rigRef) && rigRef.Kind == Scene::SceneValueKind::AssetRef &&
+        !Scene::AssetRefGuid(rigRef).empty())
+    {
+        settings.EditedHumanoidRig = GUID(std::string(Scene::AssetRefGuid(rigRef)));
+        settings.EditedHumanoidRigPath = std::string(Scene::AssetRefPath(rigRef));
+    }
+    if (settings.EditedHumanoidRig.IsNull())
+        settings.UnreadableHumanoidRigValue = value;
     return settings;
 }
-
-bool ModelAssetSettings::Save(AssetRegistry& registry,
-                              const std::filesystem::path& assetPath) const
-{
-    if (assetPath.empty())
-        return false;
-    return registry.SetMetaValue(assetPath, kRigKindKey, RigKindToMeta(RigKind))
-        && registry.SetMetaValue(assetPath, kModelCutLeafGeometryMetaKey, CutLeafGeometry ? "true" : "false")
-        && registry.SetMetaValue(assetPath, kImpostorKey, Impostor ? "true" : "false")
-        && registry.SetMetaValue(assetPath, kModelImpostorScreenHeightMetaKey,
-                                 std::to_string(ImpostorScreenHeightPercent));
-}
-
 ModelAssetSettings LoadModelAssetSettings(AssetManager* assetManager,
                                           const std::filesystem::path& assetPath)
 {

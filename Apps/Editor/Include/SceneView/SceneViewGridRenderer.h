@@ -8,8 +8,8 @@
 namespace GameEngine {
 
 namespace Mathematics {
-struct Vector3;
 struct Vector4;
+struct WorldPosition;
 } // namespace Mathematics
 
 namespace Rendering {
@@ -46,7 +46,7 @@ public:
     void RecordRG(const Rendering::RenderGraph::RGContext& ctx,
                    Rendering::PipelineHandle pipeline,
                    const Rendering::CameraData* cam,
-                   const Mathematics::Vector3& camPos,
+                   const Mathematics::WorldPosition& eye,
                    bool is2DMode,
                    float camDistance,
                    float viewportH,

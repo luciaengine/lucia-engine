@@ -7,17 +7,17 @@
 #include "Core/Application.h"
 #include "Types/PathUtils.h"
 #include "Engine/Build/BuildPipeline.h"
+#include "Engine/Build/CancellableShellProcess.h"
 #include "Engine/Build/GameConfig.h"
-#include "Engine/Build/PythonBuildTool.h"
+#include "Engine/Build/MaterialVariantCookTool.h"
 #include "Engine/GameUI/UIScaleProjectSettings.h"
+#include "Platform/Process.h"
 
 #include <cstdlib>
-#include <sstream>
 #include <vector>
 
 namespace GameEngine {
 namespace {
-
 
 /// A usable wasm Player template holds the three files the emscripten link produces
 /// (it expands the shell into WebPlayer.html) and the notices the WebPlayer build writes.
@@ -28,34 +28,6 @@ constexpr const char* kPlayerNoticesFile = "THIRD_PARTY_NOTICES.md";
 /// preference: a Release template ships smaller, a Debug one is what a
 /// developer usually has.
 constexpr const char* kWasmPresetBinDirs[] = {"build/wasm-release/bin", "build/wasm-debug/bin"};
-
-/// First existing file at `relative` under `start` or any of its ancestors.
-///
-/// The walk runs to the filesystem root rather than a fixed depth: the staged
-/// Editor sits nine directories inside a build tree on macOS (bundle Contents,
-/// Apps/Editor, bin/<config>, the preset directory) and fewer elsewhere, and a
-/// depth guess that is right on one platform silently finds nothing on another.
-std::filesystem::path FindFileUpward(std::filesystem::path start,
-                                     const std::filesystem::path& relative)
-{
-    std::error_code ec;
-    while (!start.empty())
-    {
-        const auto candidate = start / relative;
-        if (std::filesystem::is_regular_file(candidate, ec))
-            return candidate;
-        const auto parent = start.parent_path();
-        if (parent == start)
-            break;
-        start = parent;
-    }
-    return {};
-}
-
-std::string Quote(const std::filesystem::path& path)
-{
-    return "\"" + path.generic_string() + "\"";
-}
 
 /// Locate Tools/Web/export_web_player.py: the project root first (a project
 /// living inside an engine tree), then upwards from the Editor executable.
@@ -68,22 +40,11 @@ std::filesystem::path FindExportScript(const std::filesystem::path& projectRoot)
 
     if (!projectRoot.empty())
     {
-        const auto inProject = FindFileUpward(projectRoot, relative);
+        const auto inProject = ApplicationPaths::FindFileUpward(projectRoot, relative);
         if (!inProject.empty())
             return inProject;
     }
-    return FindFileUpward(ApplicationPaths::GetExecutableDirectory(), relative);
-}
-
-
-std::filesystem::path FindMaterialVariantCook()
-{
-#if defined(_WIN32)
-    const std::filesystem::path relative = std::filesystem::path("Tools") / "MaterialVariantCook.exe";
-#else
-    const std::filesystem::path relative = std::filesystem::path("Tools") / "MaterialVariantCook";
-#endif
-    return FindFileUpward(ApplicationPaths::GetExecutableDirectory(), relative);
+    return ApplicationPaths::FindFileUpward(ApplicationPaths::GetExecutableDirectory(), relative);
 }
 
 bool HoldsPlayerLinkFiles(const std::filesystem::path& directory)
@@ -153,7 +114,7 @@ std::string DescribePaths(const std::vector<std::filesystem::path>& paths)
     {
         if (!joined.empty())
             joined += ", ";
-        joined += path.generic_string();
+        joined += PathToUtf8(path);
     }
     return joined.empty() ? std::string("nowhere — no engine tree found") : joined;
 }
@@ -177,6 +138,13 @@ bool RunWebExport(const BuildSettings& settings,
                    "replaces that directory. Set a build folder in Settings > Build > Web.";
         return false;
     }
+    if (!HasExactUtf8Form(settings.outputDirectory))
+    {
+        outError = "Web export cannot write to the output folder '" + PathToUtf8(settings.outputDirectory) +
+                   "': a folder name in its path holds a character that cannot be passed to another "
+                   "program. Rename that folder, then build again.";
+        return false;
+    }
 
     const auto exportScript = FindExportScript(settings.projectRoot);
     if (exportScript.empty())
@@ -197,7 +165,7 @@ bool RunWebExport(const BuildSettings& settings,
         const auto withoutNotices = FindTemplateWithoutNotices(templatesTried);
         if (!withoutNotices.empty())
         {
-            outError = withoutNotices.generic_string() + " has no " + kPlayerNoticesFile +
+            outError = PathToUtf8(withoutNotices) + " has no " + kPlayerNoticesFile +
                        ". Build the WebPlayer target again in the wasm build tree that holds it, for "
                        "example: cmake --build --preset wasm-debug --target WebPlayer.";
             return false;
@@ -211,11 +179,10 @@ bool RunWebExport(const BuildSettings& settings,
         return false;
     }
 
-    const auto python = FindPythonBuildExecutable();
-    if (python.empty())
+    const PythonExecutableSearch python = FindPythonExecutable();
+    if (python.Executable.empty())
     {
-        outError = "Web export needs Python 3, which was not found on PATH. Install Python 3 "
-                   "(brew install python on macOS, python.org on Windows) and restart the Editor.";
+        outError = "Web export needs Python 3. " + python.Error + " Then restart the Editor.";
         return false;
     }
 
@@ -231,7 +198,7 @@ bool RunWebExport(const BuildSettings& settings,
     std::error_code ec;
     if (!std::filesystem::is_directory(shaderPackages, ec))
     {
-        outError = "This Editor has no staged shader packages at " + shaderPackages.generic_string() +
+        outError = "This Editor has no staged shader packages at " + PathToUtf8(shaderPackages) +
                    ", which the Web export cooks to WGSL. Rebuild the Editor so its assets are staged.";
         return false;
     }
@@ -270,29 +237,26 @@ bool RunWebExport(const BuildSettings& settings,
     config.uiScale = UIScaleProjectSettings::Load(settings.projectRoot);
     if (!SaveGameConfig(generatedConfig, config))
     {
-        outError = "Failed to write the generated game.config at " + generatedConfig.generic_string() +
+        outError = "Failed to write the generated game.config at " + PathToUtf8(generatedConfig) +
                    ". Check that the build folder is writable.";
         return false;
     }
 
-    std::string command;
+    const auto contentList = scratch / kWebExportContentListName;
+    ProcessLaunch launch{.Executable = PathToUtf8(python.Executable),
+                         .Arguments = {PathToUtf8(exportScript), "--project", PathToUtf8(settings.projectRoot),
+                                       "--game-config", PathToUtf8(generatedConfig), "--content-list",
+                                       PathToUtf8(contentList), "--out", PathToUtf8(settings.outputDirectory),
+                                       "--template", PathToUtf8(playerTemplate), "--shaderpkg-dir",
+                                       PathToUtf8(shaderPackages), "--material-cook", PathToUtf8(materialCook)}};
 #if !defined(_WIN32)
-    // The cook shells out to glslc; a Finder-launched Editor inherits a PATH
+    // The cook starts glslc; a Finder-launched Editor inherits a PATH
     // without the usual package-manager prefixes.
-    command = "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH ";
+    launch.Environment.push_back({"PATH", PathWithPackageManagerFolders()});
 #endif
-    command += Quote(python) + " " + Quote(exportScript) +
-               " --project " + Quote(settings.projectRoot) +
-               " --game-config " + Quote(generatedConfig) +
-               " --content-list " + Quote(scratch / kWebExportContentListName) +
-               " --out " + Quote(settings.outputDirectory) +
-               " --template " + Quote(playerTemplate) +
-               " --shaderpkg-dir " + Quote(shaderPackages) +
-               " --material-cook " + Quote(materialCook) +
-               " 2>&1";
 
     std::string lastLine;
-    const ShellProcessResult result = pipeline.RunShellCommand(command, [&](const std::string& line) {
+    const ShellProcessResult result = pipeline.RunProcess(launch, [&lastLine, &onLine](const std::string& line) {
         if (!line.empty())
             lastLine = line;
         if (onLine)

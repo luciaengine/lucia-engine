@@ -14,12 +14,26 @@ namespace
 // A frame delta in float, such as 3.0f / 60.0f, can be a little less than a whole
 // number of steps. Time within this part of a step still counts as the full step.
 constexpr float64 kStepTolerance = 1.0e-5;
+
+// The bit of `source` in the pause requests.
+constexpr uint8 PauseBit(SimulationClock::PauseSource source)
+{
+    return static_cast<uint8>(1u << static_cast<uint8>(source));
+}
 } // namespace
+
+float64 SimulationClock::ComputeGameplayDeltaSeconds(float64 frameDeltaSeconds) const
+{
+    const float64 elapsed = std::isnan(frameDeltaSeconds)
+        ? 0.0
+        : std::clamp(frameDeltaSeconds, 0.0, kMaxFrameDeltaSeconds);
+    const float64 scale = IsPaused() ? 0.0 : m_TimeScale;
+    return elapsed * scale;
+}
 
 void SimulationClock::Advance(float64 frameDeltaSeconds)
 {
-    const float64 elapsed = std::isnan(frameDeltaSeconds) ? 0.0 : std::clamp(frameDeltaSeconds, 0.0, kMaxFrameDeltaSeconds);
-    m_FrameSeconds = elapsed * m_TimeScale;
+    m_FrameSeconds = ComputeGameplayDeltaSeconds(frameDeltaSeconds);
     m_AccumulatedSeconds += m_FrameSeconds;
     CountSteps();
 }
@@ -71,34 +85,47 @@ void SimulationClock::RestartSteps()
     m_StepInFrame = 0;
 }
 
-void SimulationClock::SetFixedDeltaSeconds(float64 seconds)
+bool SimulationClock::SetFixedDeltaSeconds(float64 seconds)
 {
     if (!std::isfinite(seconds) || seconds <= 0.0)
     {
         Logger::Log::Error("[ECS] SimulationClock: fixed delta {} s refused; give a finite value above 0", seconds);
-        return;
+        return false;
     }
     m_FixedDeltaSeconds = seconds;
+    return true;
 }
 
-void SimulationClock::SetMaxStepsPerFrame(uint32 steps)
+bool SimulationClock::SetMaxStepsPerFrame(uint32 steps)
 {
     if (steps == 0)
     {
         Logger::Log::Error("[ECS] SimulationClock: 0 steps per frame refused; give 1 or more");
-        return;
+        return false;
     }
     m_MaxStepsPerFrame = steps;
+    return true;
 }
 
-void SimulationClock::SetTimeScale(float64 scale)
+bool SimulationClock::SetTimeScale(float64 scale)
 {
     if (!std::isfinite(scale) || scale < 0.0)
     {
         Logger::Log::Error("[ECS] SimulationClock: time scale {} refused; give a finite value of 0 or more", scale);
-        return;
+        return false;
     }
     m_TimeScale = scale;
+    return true;
+}
+
+void SimulationClock::Pause(PauseSource source)
+{
+    m_PauseRequests |= PauseBit(source);
+}
+
+void SimulationClock::Resume(PauseSource source)
+{
+    m_PauseRequests &= static_cast<uint8>(~PauseBit(source));
 }
 
 } // namespace GameEngine::ECS

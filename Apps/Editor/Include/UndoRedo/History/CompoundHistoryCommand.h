@@ -3,6 +3,7 @@
 #include "UndoRedo/IEditorCommand.h"
 
 #include <cstddef>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <utility>
@@ -29,39 +30,67 @@ public:
         }
         return result;
     }
+    /// The title of the one command it holds that is not a selection step, or of its only command;
+    /// otherwise its own name. A selection change recorded beside an edit does not name the step.
+    std::string GetTitle() const override
+    {
+        if (m_Commands.size() == 1)
+            return m_Commands.front()->GetTitle();
+        const IEditorCommand* edit = nullptr;
+        for (const auto& command : m_Commands)
+        {
+            if (IsSelectionStepTypeName(command->GetTypeName()))
+                continue;
+            if (edit)
+                return m_Name;
+            edit = command.get();
+        }
+        return edit ? edit->GetTitle() : m_Name;
+    }
     const char* GetTypeName() const override { return "Compound"; }
     void Do() override { Redo(); }
-    void Undo() override { if (TryUndo()) NotifyReplay(); }
-    void Redo() override { if (TryRedo()) NotifyReplay(); }
+    void Undo() override { if (TryUndo() == ReplayResult::Written) NotifyReplay(); }
+    void Redo() override { if (TryRedo() == ReplayResult::Written) NotifyReplay(); }
     void NotifyReplay() override
     {
         for (auto& command : m_Commands)
             command->NotifyReplay();
     }
 
-    bool TryUndo() override
+    /// Passed over only when every command it holds is passed over.
+    ReplayResult TryUndo() override
     {
+        bool written = m_Commands.empty();
         for (std::size_t i = m_Commands.size(); i > 0; --i)
         {
-            if (m_Commands[i - 1]->TryUndo())
+            const ReplayResult result = m_Commands[i - 1]->TryUndo();
+            if (result != ReplayResult::Refused)
+            {
+                written = written || result == ReplayResult::Written;
                 continue;
+            }
             for (std::size_t restore = i; restore < m_Commands.size(); ++restore)
                 m_Commands[restore]->TryRedo();
-            return false;
+            return ReplayResult::Refused;
         }
-        return true;
+        return written ? ReplayResult::Written : ReplayResult::PassedOver;
     }
-    bool TryRedo() override
+    ReplayResult TryRedo() override
     {
+        bool written = m_Commands.empty();
         for (std::size_t i = 0; i < m_Commands.size(); ++i)
         {
-            if (m_Commands[i]->TryRedo())
+            const ReplayResult result = m_Commands[i]->TryRedo();
+            if (result != ReplayResult::Refused)
+            {
+                written = written || result == ReplayResult::Written;
                 continue;
+            }
             while (i > 0)
                 m_Commands[--i]->TryUndo();
-            return false;
+            return ReplayResult::Refused;
         }
-        return true;
+        return written ? ReplayResult::Written : ReplayResult::PassedOver;
     }
     void Add(std::unique_ptr<IEditorCommand> command)
     {

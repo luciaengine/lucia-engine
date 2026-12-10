@@ -1,9 +1,9 @@
 #include "Assets/TextureCook.h"
 
-#include "AssetCore/SharedFileRead.h"
-
+#include "Assets/BlockLevelLayout.h"
 #include "Assets/TextureCookWorkers.h"
-#include "Assets/Textures/BC7TransparentEndpointRepair.h"
+#include "BlockCompression/BC7.h"
+#include "FileSystem/FileSystem.h"
 #include "Image/Decode.h"
 #include "Image/Resample.h"
 #include "Logger/Logger.h"
@@ -27,7 +27,6 @@
 #include <cstring>
 #include <cstdio>
 #include <limits>
-#include <mutex>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -43,12 +42,8 @@
 #if defined(GE_HAVE_DIRECTXTEX)
 #include <DirectXTex.h>
 #endif
-#if defined(GE_HAVE_BC7E)
-#include <bc7e_isa_ispc.h>
-#include <bc7e_ispc.h>
-#endif
-// BC7 encodes through bc7e and every other BC format through DirectXTex: the
-// cook encodes only when both are compiled in.
+// BC7 encodes through BlockCompression (bc7e) and every other BC format through DirectXTex:
+// the cook encodes only when both are compiled in (GE_HAVE_BC7E: Engine/CMakeLists.txt).
 #if defined(GE_HAVE_DIRECTXTEX) && defined(GE_HAVE_BC7E)
 #define GE_TEXTURE_COOK_ENCODER 1
 #endif
@@ -99,6 +94,12 @@ const SlotUsage* FindSlotUsage(StringId slotName)
     }
     return nullptr;
 }
+
+// The side of a BC block (4 x 4 pixels), the bytes of one BC7 block and of one RGBA8 texel. The BC7
+// decode and the coverage search use them in every build, and the encoder in builds that have one.
+constexpr uint32 kCompressionBlockSide = 4;
+constexpr size_t kBC7BlockBytes = TextureFormatBlockBytes(TextureFormat::BC7);
+constexpr size_t kTexelBytes = 4;
 } // namespace
 
 TextureCookUsage TextureCookUsageForMaterialSlot(StringId slotName)
@@ -235,17 +236,8 @@ std::filesystem::path TextureCookVarianceCompanionPath(const std::filesystem::pa
 void RemoveSupersededTextureCookArtifacts(const std::filesystem::path& kept, const GUID& guid,
                                           TextureCookOutput output)
 {
-    const std::string prefix = TextureCookArtifactPrefix(guid, output);
-    const std::filesystem::path keptCompanion = TextureCookVarianceCompanionPath(kept);
-    std::error_code listError;
-    for (std::filesystem::directory_iterator it(kept.parent_path(), listError), end; !listError && it != end;
-         it.increment(listError))
-    {
-        const std::filesystem::path& file = it->path();
-        std::error_code removeError;
-        if (file != kept && file != keptCompanion && file.filename().string().starts_with(prefix))
-            std::filesystem::remove(file, removeError);
-    }
+    const std::filesystem::path keptFiles[] = {kept, TextureCookVarianceCompanionPath(kept)};
+    FileSystem::RemoveSupersededSiblings(keptFiles, TextureCookArtifactPrefix(guid, output), {}, {});
 }
 
 namespace
@@ -256,7 +248,7 @@ namespace
     // Bump when the normal-variance companion recipe changes: only normal maps re-key.
     constexpr uint32 kNormalVarianceCompanionVersion = 1;
     // Bump when the alpha coverage recipe changes: only textures with coverage on re-key.
-    constexpr uint32 kAlphaCoverageVersion = 2;
+    constexpr uint32 kAlphaCoverageVersion = 6;
 
     // The smallest level the coverage rule corrects. A 2 x 2 or 1 x 1 level holds so few values
     // that the nearest one can sit far from level 0's share, so a chain that keeps its coverage
@@ -273,34 +265,6 @@ namespace
 #else
     constexpr uint32 kDirectXTexVersion = 0;
 #endif
-    // The bc7e build id: the kernel commit, the ISPC version and, on arm64, the
-    // pinned ISPC CPU (cmake/ports/bc7e).
-#if defined(BC7E_VERSION)
-    constexpr const char* kBc7eVersion = BC7E_VERSION;
-#else
-    constexpr const char* kBc7eVersion = "none";
-#endif
-
-    // The instruction set bc7e runs on (on x64, the set ISPC's dispatcher picks
-    // for this CPU). It keys BC7 artifacts because the sets emit different
-    // bytes for a small share of blocks (the search's float arithmetic rounds
-    // differently on each), so a cache built on a CPU with another set
-    // re-cooks rather than serving bytes this one would not produce.
-    const char* Bc7eInstructionSet()
-    {
-#if defined(GE_HAVE_BC7E)
-        switch (ispc::bc7e_isa())
-        {
-        case 1: return "sse4";
-        case 2: return "avx2";
-        case 3: return "avx512";
-        case 4: return "neon";
-        default: return "unknown";
-        }
-#else
-        return "none";
-#endif
-    }
 #if defined(GE_STBIR_VERSION)
     constexpr const char* kStbirVersion = GE_STBIR_VERSION;
 #else
@@ -534,11 +498,58 @@ bool IsTextureCookDisabled()
     return disabled;
 }
 
+std::optional<BlockLevelLayout> MeasureBlockLevel(uint32 width, uint32 height, uint64 blockBytes, uint64 texelBytes,
+                                                  uint64 payloadSize, uint64 maxBytes)
+{
+    // In 64 bits and compared by division, so no rounding or product wraps before the bounds check.
+    if (width == 0 || height == 0 || blockBytes == 0 || texelBytes == 0)
+        return std::nullopt;
+    const uint64 blocksW = (static_cast<uint64>(width) + kCompressionBlockSide - 1) / kCompressionBlockSide;
+    const uint64 blocksH = (static_cast<uint64>(height) + kCompressionBlockSide - 1) / kCompressionBlockSide;
+    const uint64 texels = static_cast<uint64>(width) * height;
+    if (blocksW * blocksH > payloadSize / blockBytes || texels > maxBytes / texelBytes)
+        return std::nullopt;
+    return BlockLevelLayout{static_cast<uint32>(blocksW), static_cast<uint32>(blocksH), texels * texelBytes};
+}
+
 bool DecodeBlockPayloadRGBA8(TextureFormat format, uint32 width, uint32 height,
                              const uint8* payload, size_t payloadSize,
                              std::vector<uint8>& outRgba8)
 {
     outRgba8.clear();
+    if (format == TextureFormat::BC7)
+    {
+        // The engine's one BC7 decode: block by block through DecodeBC7Block, clipped at the level's edges.
+        const std::optional<BlockLevelLayout> layout = MeasureBlockLevel(
+            width, height, kBC7BlockBytes, kTexelBytes, payloadSize, std::numeric_limits<size_t>::max());
+        if (!layout)
+            return false;
+        const uint32 blocksW = layout->BlocksWide;
+        const uint32 blocksH = layout->BlocksHigh;
+        outRgba8.resize(static_cast<size_t>(layout->DecodedBytes));
+        std::array<uint8, kCompressionBlockSide * kCompressionBlockSide * kTexelBytes> texels{};
+        const size_t blockRowBytes = kCompressionBlockSide * kTexelBytes;
+        for (uint32 by = 0; by < blocksH; ++by)
+        {
+            const uint32 rows = std::min(kCompressionBlockSide, height - by * kCompressionBlockSide);
+            for (uint32 bx = 0; bx < blocksW; ++bx)
+            {
+                const size_t blockIndex = static_cast<size_t>(by) * blocksW + bx;
+                BlockCompression::DecodeBC7Block(
+                    std::span<const uint8, kBC7BlockBytes>(payload + blockIndex * kBC7BlockBytes, kBC7BlockBytes),
+                    texels);
+                const uint32 columns = std::min(kCompressionBlockSide, width - bx * kCompressionBlockSide);
+                for (uint32 row = 0; row < rows; ++row)
+                {
+                    const size_t texel = (static_cast<size_t>(by) * kCompressionBlockSide + row) * width +
+                                         static_cast<size_t>(bx) * kCompressionBlockSide;
+                    std::memcpy(outRgba8.data() + texel * kTexelBytes, texels.data() + row * blockRowBytes,
+                                columns * kTexelBytes);
+                }
+            }
+        }
+        return true;
+    }
 #if defined(GE_HAVE_DIRECTXTEX)
     DXGI_FORMAT dxgi = DXGI_FORMAT_UNKNOWN;
     switch (format)
@@ -546,32 +557,32 @@ bool DecodeBlockPayloadRGBA8(TextureFormat format, uint32 width, uint32 height,
     case TextureFormat::BC1: dxgi = DXGI_FORMAT_BC1_UNORM; break;
     case TextureFormat::BC4: dxgi = DXGI_FORMAT_BC4_UNORM; break;
     case TextureFormat::BC5: dxgi = DXGI_FORMAT_BC5_UNORM; break;
-    case TextureFormat::BC7: dxgi = DXGI_FORMAT_BC7_UNORM; break;
     default: return false; // BC6H (HDR) and non-block formats unsupported here
     }
+    const size_t blockBytes = TextureFormatBlockBytes(format);
 
-    const uint32 blocksW = (width + 3) / 4;
-    const uint32 blocksH = (height + 3) / 4;
+    const std::optional<BlockLevelLayout> layout =
+        MeasureBlockLevel(width, height, blockBytes, kTexelBytes, payloadSize, std::numeric_limits<size_t>::max());
+    if (!layout)
+        return false;
     DirectX::Image src{};
     src.width = width;
     src.height = height;
     src.format = dxgi;
-    src.rowPitch = static_cast<size_t>(blocksW) * (format == TextureFormat::BC7 ? 16 : (format == TextureFormat::BC5 ? 16 : 8));
-    src.slicePitch = src.rowPitch * blocksH;
+    src.rowPitch = static_cast<size_t>(layout->BlocksWide) * blockBytes;
+    src.slicePitch = src.rowPitch * layout->BlocksHigh;
     src.pixels = const_cast<uint8*>(payload);
-    if (payloadSize < src.slicePitch)
-        return false;
 
     DirectX::ScratchImage decoded;
     if (FAILED(DirectX::Decompress(src, DXGI_FORMAT_R8G8B8A8_UNORM, decoded)) ||
         !decoded.GetImage(0, 0, 0))
         return false;
     const DirectX::Image* img = decoded.GetImage(0, 0, 0);
-    outRgba8.resize(static_cast<size_t>(width) * height * 4);
+    outRgba8.resize(static_cast<size_t>(layout->DecodedBytes));
     for (uint32 y = 0; y < height; ++y)
-        std::memcpy(outRgba8.data() + static_cast<size_t>(y) * width * 4,
+        std::memcpy(outRgba8.data() + static_cast<size_t>(y) * width * kTexelBytes,
                     img->pixels + static_cast<size_t>(y) * img->rowPitch,
-                    static_cast<size_t>(width) * 4);
+                    static_cast<size_t>(width) * kTexelBytes);
     return true;
 #else
     (void)format; (void)width; (void)height; (void)payload; (void)payloadSize;
@@ -587,25 +598,29 @@ bool DecodeBlockPayloadRGBA32F(TextureFormat format, uint32 width, uint32 height
 #if defined(GE_HAVE_DIRECTXTEX)
     if (format != TextureFormat::BC6H)
         return false;
-    constexpr size_t kBc6hBlockBytes = 16;
+    constexpr size_t kBc6hBlockBytes = TextureFormatBlockBytes(TextureFormat::BC6H);
+    constexpr size_t kRgba32fTexelBytes = 4 * sizeof(float);
+    const std::optional<BlockLevelLayout> layout = MeasureBlockLevel(
+        width, height, kBc6hBlockBytes, kRgba32fTexelBytes, payloadSize, std::numeric_limits<size_t>::max());
+    if (!layout)
+        return false;
     DirectX::Image src{};
     src.width = width;
     src.height = height;
     src.format = DXGI_FORMAT_BC6H_UF16;
-    src.rowPitch = static_cast<size_t>((width + 3) / 4) * kBc6hBlockBytes;
-    src.slicePitch = src.rowPitch * ((height + 3) / 4);
+    src.rowPitch = static_cast<size_t>(layout->BlocksWide) * kBc6hBlockBytes;
+    src.slicePitch = src.rowPitch * layout->BlocksHigh;
     src.pixels = const_cast<uint8*>(payload);
-    if (payloadSize < src.slicePitch)
-        return false;
     DirectX::ScratchImage decoded;
     if (FAILED(DirectX::Decompress(src, DXGI_FORMAT_R32G32B32A32_FLOAT, decoded)) || !decoded.GetImage(0, 0, 0))
         return false;
     const DirectX::Image* img = decoded.GetImage(0, 0, 0);
-    const size_t rowFloats = static_cast<size_t>(width) * 4;
+    const size_t rowBytes = static_cast<size_t>(width) * kRgba32fTexelBytes;
+    const size_t rowFloats = rowBytes / sizeof(float);
     outRgba32f.resize(rowFloats * height);
     for (uint32 y = 0; y < height; ++y)
         std::memcpy(outRgba32f.data() + y * rowFloats, img->pixels + static_cast<size_t>(y) * img->rowPitch,
-                    rowFloats * sizeof(float));
+                    rowBytes);
     return true;
 #else
     (void)format; (void)width; (void)height; (void)payload; (void)payloadSize;
@@ -665,9 +680,10 @@ namespace
 
     LevelBlocks BlocksOf(DXGI_FORMAT format, uint32 width, uint32 height)
     {
-        const uint32 perRow = (width + kBlockDim - 1) / kBlockDim;
-        const size_t blockBytes = DirectX::BitsPerPixel(format) * kBlockDim * kBlockDim / 8;
-        return {perRow, std::max(1u, (height + kBlockDim - 1) / kBlockDim), perRow * blockBytes};
+        const uint32 perRow = (width + kCompressionBlockSide - 1) / kCompressionBlockSide;
+        const size_t blockBytes = DirectX::BitsPerPixel(format) * kCompressionBlockSide * kCompressionBlockSide / 8;
+        return {perRow, std::max(1u, (height + kCompressionBlockSide - 1) / kCompressionBlockSide),
+                perRow * blockBytes};
     }
 }
 #endif
@@ -693,33 +709,18 @@ namespace
         DXGI_FORMAT TargetFormat = DXGI_FORMAT_UNKNOWN;
         size_t RowPitch = 0;      // source bytes per pixel row
         size_t BlockRowBytes = 0; // payload bytes per block row
-        uint32 BandHeight = 0;    // pixel rows per band, a multiple of kBlockDim
+        uint32 BandHeight = 0;    // pixel rows per band, a multiple of kCompressionBlockSide
         uint32 BandCount = 0;
         uint8* Payload = nullptr; // the level's whole payload, sized up front
         std::atomic<long> FirstFailure{0}; // HRESULT of the first band that failed
         bool KeepsAlpha = false;  // a level of one block that keeps its alpha coverage: BC7 weights alpha
     };
 
-    constexpr uint32 kBlockTexels = kBlockDim * kBlockDim;
-    constexpr size_t kBC7BlockBytes = 16;
-    // The factor on bc7e's alpha error weight for a level of one block that keeps its coverage.
-    // In such a level no other block averages out an alpha error, so alpha weighs above color.
-    constexpr uint32 kKeptAlphaWeight = 64;
-    constexpr size_t kAlphaWeightIndex = 3;
+    constexpr uint32 kBlockTexels = kCompressionBlockSide * kCompressionBlockSide;
 
-    // bc7e's `slow` profile with RGB error (perceptual = false). The codec's
-    // tables are global and filled once; bc7e_compress_blocks writes zero blocks
-    // when called before that, so every BC7 encode takes its parameters here.
-    const ispc::bc7e_compress_block_params& BC7EncodeParams()
-    {
-        static std::once_flag initialized;
-        static ispc::bc7e_compress_block_params params{};
-        std::call_once(initialized, [] {
-            ispc::bc7e_compress_block_init();
-            ispc::bc7e_compress_block_params_init_slow(&params, /*perceptual=*/false);
-        });
-        return params;
-    }
+    // How much more an alpha error counts than a color error when a level of one block keeps its
+    // alpha coverage: the encoder then keeps alpha codes apart that the cutoff tells apart.
+    constexpr uint32 kKeptAlphaWeight = 64;
 
     uint8 SaturateToUnorm8(float value)
     {
@@ -747,18 +748,7 @@ namespace
         return packed;
     }
 
-    // BC7EncodeParams with the alpha error weight raised by kKeptAlphaWeight.
-    const ispc::bc7e_compress_block_params& BC7KeptAlphaEncodeParams()
-    {
-        static const ispc::bc7e_compress_block_params params = [] {
-            ispc::bc7e_compress_block_params weighted = BC7EncodeParams();
-            weighted.m_weights[kAlphaWeightIndex] *= kKeptAlphaWeight;
-            return weighted;
-        }();
-        return params;
-    }
-
-    // Encodes the band's block rows with bc7e: each row's blocks are gathered to
+    // Encodes the band's block rows at bc7e's `slow` profile: each row's blocks are gathered to
     // 16 contiguous texels, edge-replicated past the level's right and bottom
     // edges (only extents that are not a multiple of 4 reach them, the 2x2 and
     // 1x1 tails among them), and compressed in one call per row. The gathered row lives in
@@ -769,26 +759,48 @@ namespace
         Memory::ScratchScope scratch;
         const std::span<uint32> gathered =
             scratch.AllocateArrayForOverwrite<uint32>(static_cast<size_t>(blocksPerRow) * kBlockTexels);
-        const ispc::bc7e_compress_block_params& params =
-            bands.KeepsAlpha ? BC7KeptAlphaEncodeParams() : BC7EncodeParams();
-        for (uint32 rowY = 0; rowY < height; rowY += kBlockDim)
+        const BlockCompression::BC7EncodeSettings settings{BlockCompression::BC7Profile::Slow,
+                                                           bands.KeepsAlpha ? kKeptAlphaWeight : 1u};
+        for (uint32 rowY = 0; rowY < height; rowY += kCompressionBlockSide)
         {
             for (uint32 block = 0; block < blocksPerRow; ++block)
             {
-                for (uint32 ty = 0; ty < kBlockDim; ++ty)
+                for (uint32 ty = 0; ty < kCompressionBlockSide; ++ty)
                 {
                     const uint32 sy = std::min(y + rowY + ty, bands.Height - 1);
-                    for (uint32 tx = 0; tx < kBlockDim; ++tx)
+                    for (uint32 tx = 0; tx < kCompressionBlockSide; ++tx)
                     {
-                        const uint32 sx = std::min(block * kBlockDim + tx, bands.Width - 1);
-                        gathered[static_cast<size_t>(block) * kBlockTexels + ty * kBlockDim + tx] =
+                        const uint32 sx = std::min(block * kCompressionBlockSide + tx, bands.Width - 1);
+                        gathered[static_cast<size_t>(block) * kBlockTexels + ty * kCompressionBlockSide + tx] =
                             LevelTexelRGBA8(bands, sx, sy);
                     }
                 }
             }
-            uint8* rowBlocks = payload + static_cast<size_t>(rowY / kBlockDim) * bands.BlockRowBytes;
-            ispc::bc7e_compress_blocks(blocksPerRow, reinterpret_cast<uint64*>(rowBlocks), gathered.data(), &params);
+            uint8* rowBlocks = payload + static_cast<size_t>(rowY / kCompressionBlockSide) * bands.BlockRowBytes;
+            BlockCompression::EncodeBC7Blocks(gathered, std::span<uint8>(rowBlocks, bands.BlockRowBytes), settings);
         }
+    }
+
+    // A level of one block as the GPU samples it: encoded as EncodeLevelBand encodes it, endpoint
+    // repair included, then decoded in place. The level is at most 4 x 4 texels. The decode uses
+    // stack storage, so it allocates nothing.
+    void RoundTripBC7Block(const MipLevelView& level)
+    {
+        constexpr size_t kBlockRowBytes = kCompressionBlockSide * kTexelBytes;
+        LevelBands bands;
+        bands.Pixels = level.Bytes;
+        bands.Width = level.Width;
+        bands.Height = level.Height;
+        bands.BlockRowBytes = kBC7BlockBytes;
+        bands.KeepsAlpha = true;
+        std::array<uint8, kBC7BlockBytes> block{};
+        EncodeBC7Band(bands, 0, level.Height, block.data());
+        BlockCompression::RepairBC7TransparentEndpoints(level.Bytes.data(), level.Width, level.Height, block);
+        std::array<uint8, kCompressionBlockSide * kBlockRowBytes> decoded{};
+        BlockCompression::DecodeBC7Block(block, decoded);
+        const size_t rowBytes = static_cast<size_t>(level.Width) * kTexelBytes;
+        for (uint32 y = 0; y < level.Height; ++y)
+            std::memcpy(level.Bytes.data() + y * rowBytes, decoded.data() + y * kBlockRowBytes, rowBytes);
     }
 
     bool EncodeDirectXTexBand(LevelBands& bands, const DirectX::Image& src, uint8* payload)
@@ -797,7 +809,8 @@ namespace
         const HRESULT hr = DirectX::Compress(src, bands.TargetFormat, DirectX::TEX_COMPRESS_DEFAULT,
                                              DirectX::TEX_THRESHOLD_DEFAULT, compressed);
         const DirectX::Image* img = SUCCEEDED(hr) ? compressed.GetImage(0, 0, 0) : nullptr;
-        const size_t expectedBytes = bands.BlockRowBytes * ((src.height + kBlockDim - 1) / kBlockDim);
+        const size_t expectedBytes =
+            bands.BlockRowBytes * ((src.height + kCompressionBlockSide - 1) / kCompressionBlockSide);
         if (!img || img->slicePitch != expectedBytes)
         {
             long expected = 0;
@@ -820,19 +833,21 @@ namespace
         src.slicePitch = bands.RowPitch * src.height;
         src.pixels = const_cast<uint8*>(bands.Pixels.data()) + static_cast<size_t>(y) * bands.RowPitch;
 
-        uint8* payload = bands.Payload + static_cast<size_t>(y / kBlockDim) * bands.BlockRowBytes;
+        uint8* payload = bands.Payload + static_cast<size_t>(y / kCompressionBlockSide) * bands.BlockRowBytes;
         if (bands.Output != TextureCookOutput::BC7)
             return EncodeDirectXTexBand(bands, src, payload);
 
         const uint32 height = static_cast<uint32>(src.height);
         EncodeBC7Band(bands, y, height, payload);
         // A transparent endpoint can come out with p-bit 1 and decode to alpha 1/255
-        // or 4/255; see BC7TransparentEndpointRepair.h. Per block, so banding stays
+        // or 4/255; see BlockCompression/BC7.h. Per block, so banding stays
         // byte-exact.
         if (!bands.IsFloat)
         {
-            const size_t bandBytes = bands.BlockRowBytes * ((height + kBlockDim - 1) / kBlockDim);
-            RepairBC7TransparentEndpoints(src.pixels, bands.Width, height, std::span<uint8>(payload, bandBytes));
+            const size_t bandBytes =
+                bands.BlockRowBytes * ((height + kCompressionBlockSide - 1) / kCompressionBlockSide);
+            BlockCompression::RepairBC7TransparentEndpoints(src.pixels, bands.Width, height,
+                                                            std::span<uint8>(payload, bandBytes));
         }
         return true;
     }
@@ -883,7 +898,7 @@ namespace
         bands.IsFloat = isFloat;
         bands.Output = output;
         // Only a corrected level of one block, 4 x 4, weights alpha above color.
-        bands.KeepsAlpha = keepsAlpha && !isFloat && width == kBlockDim && height == kBlockDim;
+        bands.KeepsAlpha = keepsAlpha && !isFloat && width == kCompressionBlockSide && height == kCompressionBlockSide;
         bands.SourceFormat = isFloat ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
         bands.TargetFormat = dstFormat;
         bands.RowPitch = static_cast<size_t>(width) * 4 * (isFloat ? sizeof(float) : 1);
@@ -897,7 +912,7 @@ namespace
         // wraps bandHeight to 0, and the encoder refuses a zero-height band. A band at or above
         // the level is one whole-level call.
         const uint32 bandBlockRows = std::clamp(targetBlocks / std::max(1u, blocks.PerRow), 1u, blocks.Rows);
-        bands.BandHeight = bandBlockRows * kBlockDim;
+        bands.BandHeight = bandBlockRows * kCompressionBlockSide;
         bands.BandCount = (blocks.Rows + bandBlockRows - 1) / bandBlockRows;
         bands.BlockRowBytes = blocks.RowBytes;
         if (payload.size() != blocks.Bytes())
@@ -948,7 +963,7 @@ bool CompressTextureCookLevel(const TextureCookMipLevel& level, bool isFloat,
                               TextureCookOutput output, uint32 bandBlocks,
                               std::vector<uint8>& outBytes, std::string& outError,
                               const std::function<bool()>& cancelRequested,
-                              TextureCookWorkers* workers)
+                              TextureCookWorkers* workers, bool keepsAlpha)
 {
     outBytes.clear();
 #if defined(GE_TEXTURE_COOK_ENCODER)
@@ -961,7 +976,7 @@ bool CompressTextureCookLevel(const TextureCookMipLevel& level, bool isFloat,
     outBytes.resize(BlocksOf(dstFormat, level.Width, level.Height).Bytes());
 #endif
     if (CompressLevelInto(level.Bytes, level.Width, level.Height, isFloat, output, bandBlocks, outBytes, outError,
-                          cancelRequested, workers, /*keepsAlpha=*/false))
+                          cancelRequested, workers, keepsAlpha))
         return true;
     // A partial payload must never reach the container: drop every band.
     outBytes.clear();
@@ -1022,25 +1037,6 @@ uint64 ComputeTextureCookSourceHash(const uint8* bytes, size_t size)
     return Hashing::Fnv1a64(bytes, size);
 }
 
-std::optional<uint64> ComputeTextureCookSourceFileHash(const std::filesystem::path& source)
-{
-    constexpr size_t kChunkBytes = 64 * 1024;
-    SharedFileReader reader;
-    if (!reader.Open(source))
-        return std::nullopt;
-    std::array<uint8, kChunkBytes> chunk;
-    uint64 hash = Hashing::kFnv1a64OffsetBasis;
-    for (;;)
-    {
-        const int64 read = reader.Read(chunk.data(), chunk.size());
-        if (read < 0)
-            return std::nullopt;
-        if (read == 0)
-            return hash;
-        hash = Hashing::Fnv1a64(chunk.data(), static_cast<size_t>(read), hash);
-    }
-}
-
 bool HasNormalVarianceCompanion(const TextureCookInputs& inputs, TextureCookOutput output)
 {
     return inputs.Settings.Usage == TextureCookUsage::Normal &&
@@ -1082,8 +1078,10 @@ uint64 ComputeTextureCookConfigHash(const TextureCookInputs& inputs, TextureCook
     }
     if (output == TextureCookOutput::BC7)
     {
-        static const char* const isa = Bc7eInstructionSet();
-        key += "|enc=bc7e-"; key += kBc7eVersion; key += '-'; key += isa;
+        // The instruction set keys BC7 artifacts: the sets give different bytes for a small share of
+        // blocks, so a cache built on a CPU with another set cooks again.
+        key += "|enc=bc7e-"; key += BlockCompression::BC7EncoderVersion();
+        key += '-'; key += BlockCompression::BC7EncoderInstructionSet();
     }
     else if (output == TextureCookOutput::UASTC)
         key += "|enc=uastc-default-v1";
@@ -1140,7 +1138,6 @@ namespace
     // only a narrower range of scales gives is not found, so "nearest" holds to that resolution.
     constexpr int kScaleSearchSteps = 24;
     constexpr double kMaxAlphaScale = 255.0;
-    constexpr size_t kTexelBytes = 4;
     using AlphaScaleTable = std::array<uint8, 256>;
 
     uint8 ScaleAlphaByte(uint32 alpha, double scale)
@@ -1261,7 +1258,7 @@ namespace
     // The sampled coverage of a level of one block at `scale`, encoded and decoded.
     double DecodedCoverageAtScale(const MipLevelView& mip, float cutoff, double scale)
     {
-        std::array<uint8, kBlockDim * kBlockDim * kTexelBytes> bytes{};
+        std::array<uint8, kCompressionBlockSide * kCompressionBlockSide * kTexelBytes> bytes{};
         const AlphaScaleTable table = MakeAlphaScaleTable(scale);
         std::copy(mip.Bytes.begin(), mip.Bytes.end(), bytes.begin());
         for (size_t i = 3; i < mip.Bytes.size(); i += kTexelBytes)
@@ -1352,7 +1349,7 @@ namespace
         {
             auto& mip = chain[level];
             double scale = ChooseAlphaScale(mip, cutoff, share);
-            if (mip.Width <= kBlockDim && mip.Height <= kBlockDim)
+            if (mip.Width <= kCompressionBlockSide && mip.Height <= kCompressionBlockSide)
             {
                 const DecodedChoice choice = ChooseDecodedScale(mip, cutoff, scale);
                 // One level of one block is corrected per texture, so this logs at most once for it.

@@ -9,6 +9,7 @@
 #include "Engine/Rendering/ProbeCaptureWorldPass.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "EnvironmentCubeFaces.h"
 #include "RenderServicesDetail.h"
 
 #include "Logger/Logger.h"
@@ -21,6 +22,7 @@
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/GPUCulling.h"
+#include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/PassPhase.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
@@ -55,21 +57,9 @@ constexpr float kCaptureNearPlane = 0.005f;
 constexpr uint32_t kAllFacesMask = (1u << ImageBasedLightingFeature::kNumCaptureFaces) - 1u;
 static_assert(ImageBasedLightingFeature::kNumCaptureFaces == kProbeFaceCount,
               "the probe-face cull index block is sized to the capture cube's face count");
-struct ProbeCubeFaceBasis
-{
-    Mathematics::Vector3 up;
-    Mathematics::Vector3 forward;
-};
-
-const ProbeCubeFaceBasis kProbeCaptureFaces[ImageBasedLightingFeature::kNumCaptureFaces] = {
-    {{0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}},
-    {{0.0f, 1.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}},
-    {{0.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 0.0f}},
-    {{0.0f, 0.0f, 1.0f}, {0.0f, -1.0f, 0.0f}},
-    {{0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}},
-    {{0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}},
-};
-
+static_assert(SceneProbeRecaptureSchedule::kPipelineRestFrames ==
+                  ImageBasedLightingFeature::kIblRebakeIntervalFrames,
+              "a Once probe waits one rebake throttle window for the Pipelines epoch to rest");
 
 void HashBytes(uint64_t& h, const void* data, size_t bytes)
 {
@@ -148,10 +138,16 @@ bool SceneReflectionProbeEnvironmentSource::EnsureViews()
                                                 Rendering::ViewPurpose::UtilityCapture,
                                                 Rendering::ViewParticipation::OnDemand);
     m_Services->Views().SetViewActiveRenderPipeline(m_ViewId, false);
+    m_Services->Views().SetViewSchedulesOwnScatter(m_ViewId);
     m_Services->Views().SetViewRenderLayerMask(m_ViewId, CaptureDesc().CapturedLayers);
     m_Services->Views().SetViewWorldId(m_ViewId, CaptureDesc().WorldId);
 
     m_ViewsAllocated = true;
+    // A full capture culls the six faces in a group of four views and a group of two. The scene asks
+    // for the four-view culling pipeline itself; ask for the last group's now.
+    if (Rendering::GPUScene* scene = m_Services->GetGPUScene())
+        scene->RequestCascadeCullingPipeline(ImageBasedLightingFeature::kNumCaptureFaces %
+                                             Rendering::kMaxCullingViewsPerDispatch);
     return true;
 }
 
@@ -367,8 +363,8 @@ EnvironmentLocalReflectionData SceneReflectionProbeEnvironmentSource::LocalRefle
         return data;
 
     data.BoxProjection = true;
-    data.ProbePositionWS = m_Desc.Position - Mathematics::WorldPosition{};
-    data.BoxCenterWS = m_Desc.BoxCenter - Mathematics::WorldPosition{};
+    data.ProbePosition = m_Desc.Position;
+    data.BoxCenter = m_Desc.BoxCenter;
     data.BoxHalfExtentsWS = m_Desc.BoxHalfExtents;
     data.BoxAxisXWS = m_Desc.BoxAxisX;
     data.BoxAxisYWS = m_Desc.BoxAxisY;
@@ -413,7 +409,7 @@ bool SceneReflectionProbeEnvironmentSource::EnsurePipelines(IDevice& device,
     dd.DescriptorSetLayouts.push_back(convolveLayout);
     dd.DebugName = "IBL_SceneProbeDiffuseConvolve";
     SpecializationConstants diffuseSpecConstants;
-    diffuseSpecConstants.AddConstant<uint32_t>(0u, captureResolution, "kEnvCaptureSize");
+    diffuseSpecConstants.AddConstant<uint32_t>(0u, captureResolution);
     dd.Specialization = std::move(diffuseSpecConstants);
     m_DiffusePipelineId = device.InternComputePipeline(dd);
 
@@ -422,8 +418,8 @@ bool SceneReflectionProbeEnvironmentSource::EnsurePipelines(IDevice& device,
     sd.DescriptorSetLayouts.push_back(convolveLayout);
     sd.DebugName = "IBL_SceneProbeSpecularPrefilter";
     SpecializationConstants specConstants;
-    specConstants.AddConstant<uint32_t>(0u, feature.GetPrefilterSize(), "kSpecBaseSize");
-    specConstants.AddConstant<uint32_t>(1u, prefilterMipCount, "kSpecMipCount");
+    specConstants.AddConstant<uint32_t>(0u, feature.GetPrefilterSize());
+    specConstants.AddConstant<uint32_t>(1u, prefilterMipCount);
     sd.Specialization = std::move(specConstants);
     m_SpecularPipelineId = device.InternComputePipeline(sd);
 
@@ -462,10 +458,10 @@ CameraData SceneReflectionProbeEnvironmentSource::MakeFaceCamera(uint32_t face) 
     using GameEngine::Mathematics::Matrix4x4;
     using GameEngine::Mathematics::Vector3;
 
-    const ProbeCubeFaceBasis& basis = kProbeCaptureFaces[face % ImageBasedLightingFeature::kNumCaptureFaces];
+    const EnvironmentCubeFaceBasis& basis = kEnvironmentCubeFaces[face % ImageBasedLightingFeature::kNumCaptureFaces];
     const Vector3 eye = CaptureDesc().Position - Mathematics::WorldPosition{};
-    const Vector3 target = eye + basis.forward;
-    const Matrix4x4 view = MakeLookAtLH(eye, target, basis.up);
+    const Vector3 target = eye + basis.Forward;
+    const Matrix4x4 view = MakeLookAtLH(eye, target, basis.Up);
     const CameraRanges ranges = MakeFaceRanges();
     const Matrix4x4 proj = MakePerspectiveLH_ZO_ReverseZ(kHalfPi, 1.0f, ranges.Near, ranges.CullingRange);
     const Matrix4x4 viewProj = proj * view;

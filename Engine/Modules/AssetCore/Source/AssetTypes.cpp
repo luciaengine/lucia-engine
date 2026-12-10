@@ -1,7 +1,10 @@
 #include "AssetCore/AssetTypes.h"
+#include "Types/FlatMap.h"
 #include "Types/StringUtils.h"
 #include <algorithm>
+#include <iterator>
 #include <unordered_map>
+#include <utility>
 
 namespace GameEngine {
 
@@ -19,11 +22,10 @@ static String NormalizeExtensionLower(std::string_view extension)
     return ext;
 }
 
-static const std::unordered_map<String, AssetType>& GetExtensionMap()
+static FlatMap<String, AssetType> BuildExtensionMap()
 {
-    static const std::unordered_map<String, AssetType> extensionMap = {
+    static constexpr std::pair<const char*, AssetType> kExtensions[] = {
         {".localization", AssetType::Localization},
-
         // Texture formats
         {".png", AssetType::Texture},
         {".svg", AssetType::Texture},
@@ -50,7 +52,6 @@ static const std::unordered_map<String, AssetType>& GetExtensionMap()
         {".mp3", AssetType::Audio},
         {".ogg", AssetType::Audio},
         {".flac", AssetType::Audio},
-        {".aac", AssetType::Audio},
 
         // Script formats
         {".cs", AssetType::Script},
@@ -185,11 +186,18 @@ static const std::unordered_map<String, AssetType>& GetExtensionMap()
 
         // Day Cycle profiles: tracks over the sun's elevation
         {".daycycle.json", AssetType::DayCycleProfile},
-
-        // Animation clip sidecars (Phase B3 .blend Action extraction)
-        {".anim.json", AssetType::Animation},
     };
 
+    FlatMap<String, AssetType> extensionMap;
+    extensionMap.Reserve(std::size(kExtensions));
+    for (const auto& [extension, type] : kExtensions)
+        extensionMap.InsertOrAssign(extension, type);
+    return extensionMap;
+}
+
+static const FlatMap<String, AssetType>& GetExtensionMap()
+{
+    static const FlatMap<String, AssetType> extensionMap = BuildExtensionMap();
     return extensionMap;
 }
 } // namespace
@@ -240,8 +248,8 @@ bool IsClassificationKnown(AssetType type, std::string_view typeId) {
 AssetType GetAssetTypeFromExtension(const String& extension) {
     const String lowerExt = NormalizeExtensionLower(extension);
     const auto& extensionMap = GetExtensionMap();
-    auto it = extensionMap.find(lowerExt);
-    return (it != extensionMap.end()) ? it->second : AssetType::Unknown;
+    const AssetType* type = extensionMap.Find(lowerExt);
+    return type != nullptr ? *type : AssetType::Unknown;
 }
 
 String GetCompoundExtensionFromPath(const String& path) {
@@ -263,7 +271,7 @@ String GetCompoundExtensionFromPath(const String& path) {
          pos = lowerName.find('.', pos + 1))
     {
         String candidate = lowerName.substr(pos);
-        if (extensionMap.find(candidate) != extensionMap.end())
+        if (extensionMap.Contains(candidate))
             return candidate;
     }
 
@@ -299,7 +307,7 @@ String AssetLoadPriorityToString(AssetLoadPriority priority) {
         case AssetLoadPriority::Low:        return "Low";
         case AssetLoadPriority::Normal:     return "Normal";
         case AssetLoadPriority::High:       return "High";
-        case AssetLoadPriority::Critical:   return "Critical";
+        case AssetLoadPriority::Awaited:    return "Awaited";
         default:                            return "Unknown";
     }
 }

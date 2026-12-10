@@ -1,4 +1,3 @@
-#include <gtest/gtest.h>
 #include "Mathematics/Angle.h"
 #include "Physics/PhysicsWorld.h"
 
@@ -7,11 +6,15 @@
 #include <stdexcept>
 #include <vector>
 
+#include <gtest/gtest.h>
+
 using namespace GameEngine;
 using namespace GameEngine::Physics;
 
 namespace
 {
+// Every test casts its rays along +Z. Forward() starts a ray at the origin, and Body and Box put
+// each body on the Z axis.
 class PhysicsRayCastTests : public ::testing::Test
 {
 protected:
@@ -24,7 +27,7 @@ protected:
         settings.numThreads = 1;
         settings.maxBodies = settings.maxBodyPairs = settings.maxContactConstraints = 1024;
         settings.tempAllocatorBytes = 16u * 1024u * 1024u;
-        world = std::make_unique<PhysicsWorld>(settings);
+        world = std::make_unique<PhysicsWorld>(settings, nullptr);
     }
 
     BodyHandle Body(const ShapeDefinition& definition, float z, uint64 data, CollisionLayer layer = Layers::Static,
@@ -68,7 +71,7 @@ TEST_F(PhysicsRayCastTests, RayHitsTheNearFaceOfARotatedBox)
     BodySettings settings;
     settings.shape = world->CreateShape(box);
     settings.position = {0, 0, 10};
-    settings.rotation = Quaternion::FromAxisAngle({0, 1, 0}, GameEngine::Mathematics::ToRadians(-45.0f));
+    settings.rotation = Quaternion::FromAxisAngle({0, 1, 0}, Mathematics::ToRadians(-45.0f));
     settings.motionType = MotionType::Static;
     settings.layer = Layers::Static;
     const auto body = world->CreateBody(settings);

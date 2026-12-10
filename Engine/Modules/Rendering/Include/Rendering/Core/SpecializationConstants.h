@@ -1,8 +1,8 @@
 #pragma once
 
+#include "Types/FlatMap.h"
+
 #include <vector>
-#include <unordered_map>
-#include <string>
 #include <cstdint>
 #include <type_traits>
 #include <cstring>
@@ -11,16 +11,11 @@ namespace GameEngine {
 namespace Rendering {
 
     /**
-     * @brief Enhanced Specialization Constants Manager
-     * 
-     * Provides type-safe, high-performance specialization constant management
-     * for Vulkan shaders. Reduces shader variants and improves performance.
-     * 
-     * Features:
-     * - Type-safe constant definition
-     * - Automatic layout management
-     * - Shader variant optimization
-     * - Template-based API for ease of use
+     * @brief Specialization constant values of one pipeline, packed into one byte buffer.
+     *
+     * Each entry holds a constant id and the offset and size of its value in the buffer.
+     * The Vulkan and Metal backends build their specialization info from the entries and
+     * the buffer. GetHash keys the pipeline cache on the ids and the values.
      */
     class SpecializationConstants {
     public:
@@ -31,7 +26,6 @@ namespace Rendering {
             uint32_t ConstantId;
             uint32_t Offset;
             size_t Size;
-            std::string Name; // For debugging
         };
 
         SpecializationConstants() = default;
@@ -42,17 +36,15 @@ namespace Rendering {
          * @tparam T Type of the constant (must be POD)
          * @param constantId Shader constant ID
          * @param value Initial value
-         * @param name Debug name for the constant
          */
         template<typename T>
-        void AddConstant(uint32_t constantId, const T& value, const std::string& name = "") {
+        void AddConstant(uint32_t constantId, const T& value) {
             static_assert(std::is_trivially_copyable_v<T>, "Specialization constants must be trivially copyable");
             
             Entry entry;
             entry.ConstantId = constantId;
             entry.Offset = static_cast<uint32_t>(m_Data.size());
             entry.Size = sizeof(T);
-            entry.Name = name.empty() ? ("Constant_" + std::to_string(constantId)) : name;
 
             // Add to data buffer
             size_t oldSize = m_Data.size();
@@ -60,7 +52,7 @@ namespace Rendering {
             std::memcpy(m_Data.data() + oldSize, &value, sizeof(T));
 
             // Store entry
-            m_Entries[constantId] = entry;
+            m_Entries.InsertOrAssign(constantId, entry);
         }
 
         /** @brief Copy constants, replacing entries with the same shader ID. */
@@ -71,7 +63,7 @@ namespace Rendering {
         /**
          * @brief Check if there are any constants defined
          */
-        bool IsEmpty() const { return m_Entries.empty(); }
+        bool IsEmpty() const { return m_Entries.Empty(); }
 
         /**
          * @brief Get total data size
@@ -84,9 +76,9 @@ namespace Rendering {
         const uint8_t* GetDataPtr() const { return m_Data.empty() ? nullptr : m_Data.data(); }
 
         /**
-         * @brief Get all constant entries (for debugging)
+         * @brief Get all constant entries in ascending id order; the backends build their specialization info from them
          */
-        const std::unordered_map<uint32_t, Entry>& GetEntries() const { return m_Entries; }
+        const FlatMap<uint32_t, Entry>& GetEntries() const { return m_Entries; }
 
         /**
          * @brief Generate a hash for shader variant management
@@ -94,7 +86,7 @@ namespace Rendering {
         uint64_t GetHash() const;
 
     private:
-        std::unordered_map<uint32_t, Entry> m_Entries;
+        FlatMap<uint32_t, Entry> m_Entries;
         std::vector<uint8_t> m_Data;
     };
 

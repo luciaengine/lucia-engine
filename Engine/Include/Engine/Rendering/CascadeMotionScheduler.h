@@ -143,6 +143,8 @@ class CascadeMotionScheduler
                         uint32_t motionCap, uint32_t maxAge, CascadeMotionSource source,
                         uint32_t protectedFitMask = 0u);
 
+    /// Erases a released view's stats.
+    void ReleaseView(uint32_t viewId);
     void Reset();
 
     struct Stats

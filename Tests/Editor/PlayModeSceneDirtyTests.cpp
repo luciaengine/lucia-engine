@@ -1,4 +1,5 @@
-// Play and Stop are no edit of the scene: a clean scene stays clean, and a dirty scene stays dirty.
+// Play and Stop are no edit of the scene: a clean scene stays clean, and a dirty scene stays dirty,
+// and the undo of the last edit before Play returns the scene to its saved state.
 
 #include <gtest/gtest.h>
 
@@ -14,8 +15,11 @@
 #include "PlayMode/PlayModeManager.h"
 #include "Scene/SceneDocumentManager.h"
 #include "Scene/SceneEditorController.h"
+#include "UndoRedo/DeleteEntitiesCommand.h"
 #include "UndoRedo/UndoRedoService.h"
 
+#include <memory>
+#include <vector>
 namespace GameEngine::Editor
 {
 namespace
@@ -53,6 +57,11 @@ protected:
         m_PlayMode.SetSceneEditor(&m_SceneEditor);
     }
 
+    void DeleteEntity()
+    {
+        m_History.Execute(std::make_unique<DeleteEntitiesCommand>("Delete Entity", &m_World, &m_Notifications,
+                                                                  std::vector<ECS::EntityHandle>{m_Entity}));
+    }
     ECS::World m_World;
     ECS::EntityHandle m_Entity;
     EditorChangeNotifications m_Notifications;
@@ -76,11 +85,39 @@ TEST_F(PlayModeSceneDirtyTest, PlayAndStopLeaveACleanSceneClean)
 
 TEST_F(PlayModeSceneDirtyTest, ThePlayEntryChangeLeavesACleanSceneClean)
 {
-    // Play entry sends the PlayBegan event. The test sends it alone, without a Play session.
-    NotifyWorldStructure(&m_Notifications, &m_World, WorldStructureChange::PlayBegan);
+    // Play entry sends this change; here it is sent alone, without a Play session.
+    NotifyWorldStructure(&m_Notifications, &m_World, EditorChangeNotifications::StructureChange::PlayBegan);
     EXPECT_FALSE(m_Document->IsDirty()) << "the Play entry change marked the clean scene dirty";
 }
 
+TEST_F(PlayModeSceneDirtyTest, PlayAndStopKeepAnEditDirtyAndItsUndoCleansTheScene)
+{
+    DeleteEntity();
+    ASSERT_TRUE(m_Document->IsDirty());
+
+    m_PlayMode.EnterPlayMode();
+    m_PlayMode.ExitPlayMode();
+    ASSERT_EQ(m_PlayMode.GetState(), PlayModeState::Edit);
+    EXPECT_TRUE(m_Document->IsDirty()) << "Stop lost the edit made before Play";
+
+    m_History.Undo();
+    EXPECT_TRUE(m_World.IsValid(m_Entity));
+    EXPECT_FALSE(m_Document->IsDirty()) << "the undo of the only edit left the scene marked unsaved";
+}
+
+TEST_F(PlayModeSceneDirtyTest, AStructureChangeOutsideTheHistoryDuringPlayIsGoneAfterStop)
+{
+    m_PlayMode.EnterPlayMode();
+    ASSERT_EQ(m_PlayMode.GetState(), PlayModeState::Play);
+    const ECS::EntityHandle madeInPlay = m_World.CreateEntity();
+    NotifyWorldStructure(&m_Notifications, &m_World);
+    EXPECT_TRUE(m_Document->IsDirty()) << "a change in Play that no history holds did not mark the scene";
+
+    m_PlayMode.ExitPlayMode();
+    ASSERT_EQ(m_PlayMode.GetState(), PlayModeState::Edit);
+    EXPECT_FALSE(m_World.IsValid(madeInPlay));
+    EXPECT_FALSE(m_Document->IsDirty()) << "Stop restored the world but kept the mark of the change in Play";
+}
 TEST_F(PlayModeSceneDirtyTest, AChangeOutsideTheHistoryBeforePlayStaysMarkedAfterStop)
 {
     m_World.CreateEntity();
@@ -93,5 +130,35 @@ TEST_F(PlayModeSceneDirtyTest, AChangeOutsideTheHistoryBeforePlayStaysMarkedAfte
     EXPECT_TRUE(m_Document->IsDirty()) << "Stop cleared the mark of a change made before Play";
 }
 
+TEST_F(PlayModeSceneDirtyTest, AnEditKeptAtTheChangeReviewMarksTheSceneAndItsUndoCleansIt)
+{
+    m_PlayMode.EnterPlayMode();
+    DeleteEntity();
+    m_PlayMode.ExitPlayMode();
+    ASSERT_EQ(m_PlayMode.GetState(), PlayModeState::ChangeReview);
+    EXPECT_TRUE(m_World.IsValid(m_Entity));
+
+    m_PlayMode.ApplyPendingChanges({});
+    ASSERT_EQ(m_PlayMode.GetState(), PlayModeState::Edit);
+    EXPECT_FALSE(m_World.IsValid(m_Entity));
+    EXPECT_TRUE(m_Document->IsDirty()) << "the edit kept at the change review did not mark the scene";
+
+    m_History.Undo();
+    EXPECT_TRUE(m_World.IsValid(m_Entity));
+    EXPECT_FALSE(m_Document->IsDirty()) << "the undo of the kept edit left the scene marked unsaved";
+}
+
+TEST_F(PlayModeSceneDirtyTest, AnEditDroppedAtTheChangeReviewLeavesTheSceneClean)
+{
+    m_PlayMode.EnterPlayMode();
+    DeleteEntity();
+    m_PlayMode.ExitPlayMode();
+    ASSERT_EQ(m_PlayMode.GetState(), PlayModeState::ChangeReview);
+
+    m_PlayMode.ApplyPendingChanges({false});
+    ASSERT_EQ(m_PlayMode.GetState(), PlayModeState::Edit);
+    EXPECT_TRUE(m_World.IsValid(m_Entity));
+    EXPECT_FALSE(m_Document->IsDirty()) << "the edit dropped at the change review marked the scene";
+}
 } // namespace
 } // namespace GameEngine::Editor

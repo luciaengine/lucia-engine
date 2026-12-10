@@ -108,6 +108,10 @@ class MetalIndirectCountEncoder
     void EndRenderEncoder(MTL4::RenderCommandEncoder* encoder);
     void FinishCommandBuffer(std::vector<std::function<void()>>& completionHandlers);
 
+#if GE_DEBUG_INSTRUMENTATION
+    uint64_t DebugGetTranslationCount() const { return m_TranslationCount; }
+#endif
+
   private:
     enum class TranslationState : uint8_t
     {
@@ -136,6 +140,8 @@ class MetalIndirectCountEncoder
     // the dispatch arguments.
     void CloseTranslation();
     void ReleaseArena();
+    // A draw that runs none of its last `recordSlots` records.
+    void CountSkippedDraw(uint64_t recordSlots);
 
     MetalDevice& m_Device;
     std::shared_ptr<MetalIndirectCountResources> m_Resources;
@@ -147,8 +153,16 @@ class MetalIndirectCountEncoder
     TranslationState m_State = TranslationState::None;
     MetalIndirectCommandArena::UploadRange m_Translation{};
     std::vector<MetalIndirectCountSegment> m_Segments; // the open translation's draw list
+    uint32_t m_TranslationWholeDraws = 0;               // draws in m_Segments with no record skipped
+    // Draws skipped in whole or in part in this command buffer, and their
+    // record slots that run nothing; the device gets them at FinishCommandBuffer.
+    uint64_t m_SkippedDraws = 0;
+    uint64_t m_SkippedRecordSlots = 0;
     bool m_EncoderExecutedCommands = false;
     bool m_CommandsAwaitConsumption = false;
+#if GE_DEBUG_INSTRUMENTATION
+    uint64_t m_TranslationCount = 0;
+#endif
 };
 
 } // namespace Rendering

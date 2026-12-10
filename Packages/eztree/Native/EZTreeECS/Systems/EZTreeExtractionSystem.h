@@ -1,11 +1,14 @@
 #pragma once
 
+#include "Components/Rendering/LocalBounds.h"
 #include "ECS/Systems.h"
+#include "Engine/Rendering/ShadowCasterChanges.h"
+#include "Rendering/Core/Handle.h"
 #include "Types/FlatMap.h"
 #include "Types/Types.h"
-#include "Rendering/Core/Handle.h"
 
 #include <array>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -35,17 +38,14 @@ class EZTreeService;
 class EZTreeExtractionSystem : public ECS::ISystem
 {
 public:
-    explicit EZTreeExtractionSystem(Engine::Renderer::RenderServices* renderServices = nullptr)
-        : m_RenderServices(renderServices)
-    {
-    }
+    explicit EZTreeExtractionSystem(Engine::Renderer::RenderServices* renderServices = nullptr);
     ~EZTreeExtractionSystem() override;
 
     void Update(ECS::World& world, float32 deltaTime) override;
 
 private:
-    // World id and entity id.
-    using BindingKey = std::pair<uint64, uint32>;
+    // World id and 64-bit entity handle bits.
+    using BindingKey = std::pair<uint64, uint64>;
     struct TreeBinding
     {
         uint64 Hash = 0;   // Options hash of the variant this tree holds a reference to; 0 = none.
@@ -74,6 +74,16 @@ private:
     // A device rebuild frees the GPU meshes; when the generation moves, the trees add
     // their instances again over the regenerated variants.
     uint64 m_LastDeviceRebuildGeneration = 0;
+    // This Update's caster changes: a row added, released, or written with other bounds.
+    std::vector<Engine::Renderer::ShadowCasterChangeSphere> m_ChangedCasters;
+    // A component add or remove moves the entity and the table's last row, so the pass that
+    // holds each tree's component only collects them; after the pass, Update queues them for the
+    // world's next command flush.
+    std::vector<std::pair<ECS::EntityHandle, Components::LocalBounds>> m_MadeBounds;
+    std::vector<ECS::EntityHandle> m_StaleMeshComponents;
+    // This system posts from the extraction wave beside the render extraction, so it
+    // posts through a stage of its own that the frame thread joins after the wave.
+    std::shared_ptr<Engine::Renderer::ShadowCasterChangeStage> m_CasterChangeStage;
 };
 
 } // namespace GameEngine::EZTreeECS

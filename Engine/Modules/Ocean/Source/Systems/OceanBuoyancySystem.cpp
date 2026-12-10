@@ -84,16 +84,13 @@ void OceanBuoyancySystem::ApplyBuoyancy(ECS::EntityHandle entity, const Componen
 
     // Each probe is an offset from the body's exact position, added in double, so the force
     // points keep their arms about the center of mass at any distance from the world origin.
-    // The ocean's surface queries read the waves at the probes' X and Z in 32 bits.
+    // The ocean's surface queries read the waves at the exact probes.
     Mathematics::WorldPosition probes[kProbeCount]{};
-    OceanSurfaceQueryPoint points[kProbeCount]{};
     for (uint32 i = 0u; i < kProbeCount; ++i)
     {
         const Mathematics::Vector3 offset =
             axisX * (kProbeCorners[i].x * probeRadius) + axisZ * (kProbeCorners[i].y * probeRadius);
         probes[i] = pose.position + offset;
-        points[i].X = static_cast<float32>(probes[i].X);
-        points[i].Z = static_cast<float32>(probes[i].Z);
     }
 
     // No insert or erase in m_Queries happens before the last use of this reference.
@@ -110,15 +107,15 @@ void OceanBuoyancySystem::ApplyBuoyancy(ECS::EntityHandle entity, const Componen
     {
         // Normally only the steps of the first frame of a query come here. The sample uses the Gerstner waves
         // or a readback that is ready. It never waits for GPU work and never reports flat water as valid.
-        feature.SampleSurfaces(points, kProbeCount, water);
+        feature.SampleSurfaces(probes, kProbeCount, water);
         for (uint32 i = 0u; i < kProbeCount; ++i)
-            current[i] = feature.SampleFlow(points[i].X, points[i].Z);
+            current[i] = feature.SampleFlow(probes[i]);
     }
 
     OceanCollisionQueryDesc query{};
-    query.Owner = static_cast<OceanCollisionOwnerId>(entity.id) + 1u;
+    query.Owner = entity.Bits() + 1u;
     query.MinimumSpatialLength = std::max(probeRadius * 0.5f, 0.0f);
-    query.Points = points;
+    query.Points = probes;
     query.Count = kProbeCount;
     query.Fields = OceanQueryField::All;
     queryState.Handle = collision.Submit(query);

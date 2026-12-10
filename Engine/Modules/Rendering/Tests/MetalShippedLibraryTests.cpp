@@ -4,11 +4,14 @@
 
 #include <gtest/gtest.h>
 
+#include "FileSystem/Content/ContentArchiveWriter.h"
+#include "FileSystem/Content/ContentSources.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Core/SpecializationConstants.h"
 #include "Rendering/ShaderCache/MetalLibraryArchive.h"
 #include "Rendering/ShaderCache/MetalLibraryBake.h"
+#include "Rendering/ShaderCache/ShaderCacheArchive.h"
 #include "Rendering/ShaderCache/ShaderPackageContainer.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "Rendering/ShaderCache/ShaderStageRecord.h"
@@ -17,6 +20,7 @@
 #include "../Source/Metal/MetalShaderTranslator.h"
 #include "../Source/Metal/MetalShipped/MetalShippedLibraries.h"
 #include "MetalShippedTestSupport.h"
+#include "MetalTestDevice.h"
 #include "TestGlslCompile.h"
 
 #include <mach/mach.h>
@@ -29,6 +33,7 @@
 #include <iterator>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace GameEngine::Rendering;
@@ -39,6 +44,7 @@ namespace
 
 using Tests::CompileGlsl;
 using Tests::CompileWithToolchain;
+using Tests::CreateHeadlessMetalDevice;
 using Tests::CreateMetalDevice;
 using Tests::ScopedPrecompiledShaderFiles;
 
@@ -75,7 +81,7 @@ Kernel MakeKernel()
 SpecializationConstants ValueConstant(uint32_t value)
 {
     SpecializationConstants constants;
-    constants.AddConstant(0u, value, "kValue");
+    constants.AddConstant(0u, value);
     return constants;
 }
 
@@ -191,7 +197,7 @@ TEST(MetalShippedLibraries, StageWithShippedLibraryIsNotTranslatedOrCompiled)
     if (archive.empty())
         GTEST_SKIP() << "the Metal Toolchain is not installed (xcodebuild -downloadComponent MetalToolchain)";
     ScopedPrecompiledShaderFiles files({archive, {}});
-    auto device = CreateMetalDevice();
+    auto device = CreateHeadlessMetalDevice();
     ASSERT_NE(device, nullptr);
     auto& metal = static_cast<MetalDevice&>(*device);
 
@@ -221,7 +227,7 @@ TEST(MetalShippedLibrariesDeathTest, BindingASetThatDeclaresAWrittenBufferReadOn
     if (archive.empty())
         GTEST_SKIP() << "the Metal Toolchain is not installed (xcodebuild -downloadComponent MetalToolchain)";
     ScopedPrecompiledShaderFiles files({archive, {}});
-    auto device = CreateMetalDevice();
+    auto device = CreateHeadlessMetalDevice();
     ASSERT_NE(device, nullptr);
     const PipelineHandle pipeline = BuildKernel(*device, kernel, 11, "ShippedReadOnlyKernel");
     ASSERT_TRUE(pipeline.IsValid());
@@ -245,7 +251,7 @@ TEST(MetalShippedLibraries, OtherInputsOrOtherOptionsCompileAtRunTime)
 
     {
         ScopedPrecompiledShaderFiles files({staleOptions, {}});
-        auto device = CreateMetalDevice();
+        auto device = CreateHeadlessMetalDevice();
         ASSERT_NE(device, nullptr);
         EXPECT_TRUE(BuildKernel(*device, kernel, 11, "StaleOptions").IsValid());
         EXPECT_EQ(static_cast<MetalDevice&>(*device).GetStageLibraryCounts().Shipped, 0u);
@@ -253,7 +259,7 @@ TEST(MetalShippedLibraries, OtherInputsOrOtherOptionsCompileAtRunTime)
     }
     {
         ScopedPrecompiledShaderFiles files({current, {}});
-        auto device = CreateMetalDevice();
+        auto device = CreateHeadlessMetalDevice();
         ASSERT_NE(device, nullptr);
         EXPECT_TRUE(BuildKernel(*device, kernel, 12, "OtherConstant").IsValid());
         EXPECT_EQ(static_cast<MetalDevice&>(*device).GetStageLibraryCounts().Shipped, 0u);
@@ -267,14 +273,14 @@ TEST(MetalShippedLibraries, DevelopmentRunRecordsEachStageInputSetOnce)
     const std::filesystem::path record = TestDirectory("record") / "Pipelines" / "ShaderStages.txt";
     ScopedPrecompiledShaderFiles files({{}, record});
     {
-        auto device = CreateMetalDevice();
+        auto device = CreateHeadlessMetalDevice();
         ASSERT_NE(device, nullptr);
         EXPECT_TRUE(BuildKernel(*device, kernel, 2, "RecordB").IsValid());
         EXPECT_TRUE(BuildKernel(*device, kernel, 1, "RecordA").IsValid());
     }
     {
         // A later run with the same inputs adds nothing.
-        auto device = CreateMetalDevice();
+        auto device = CreateHeadlessMetalDevice();
         ASSERT_NE(device, nullptr);
         EXPECT_TRUE(BuildKernel(*device, kernel, 1, "RecordAgain").IsValid());
     }
@@ -301,8 +307,8 @@ TEST(MetalShippedLibraries, TwoRunsOnOneWorkspaceKeepEachOthersLines)
     const Kernel kernel = MakeKernel();
     const std::filesystem::path record = TestDirectory("two-runs") / "Pipelines" / "ShaderStages.txt";
     ScopedPrecompiledShaderFiles files({{}, record});
-    auto editor = CreateMetalDevice();
-    auto player = CreateMetalDevice();
+    auto editor = CreateHeadlessMetalDevice();
+    auto player = CreateHeadlessMetalDevice();
     ASSERT_NE(editor, nullptr);
     ASSERT_NE(player, nullptr);
     EXPECT_TRUE(BuildKernel(*editor, kernel, 1, "Editor1").IsValid());
@@ -327,7 +333,7 @@ TEST(MetalShippedLibraries, VulkanDevelopmentRunRecordsTheLineMetalRecords)
     const std::filesystem::path dir = TestDirectory("backends");
     {
         ScopedPrecompiledShaderFiles files({{}, dir / "Metal.txt"});
-        auto metal = CreateMetalDevice();
+        auto metal = CreateHeadlessMetalDevice();
         ASSERT_NE(metal, nullptr);
         EXPECT_TRUE(BuildKernel(*metal, kernel, 5, "MetalRecord").IsValid());
     }
@@ -352,7 +358,7 @@ TEST(MetalShippedLibraries, RecordedStageBakesToTheLibraryAnExportedRunLoads)
     const std::filesystem::path dir = TestDirectory("bake");
     {
         ScopedPrecompiledShaderFiles files({{}, dir / "ShaderStages.txt"});
-        auto device = CreateMetalDevice();
+        auto device = CreateHeadlessMetalDevice();
         ASSERT_NE(device, nullptr);
         EXPECT_TRUE(BuildKernel(*device, kernel, 11, "Recorded").IsValid());
     }
@@ -400,7 +406,7 @@ TEST(MetalShippedLibraries, RecordedStageBakesToTheLibraryAnExportedRunLoads)
     std::ofstream(archive, std::ios::binary)
         .write(reinterpret_cast<const char*>(bake.Archive.data()), static_cast<std::streamsize>(bake.Archive.size()));
     ScopedPrecompiledShaderFiles files({archive, {}});
-    auto device = CreateMetalDevice();
+    auto device = CreateHeadlessMetalDevice();
     ASSERT_NE(device, nullptr);
     const PipelineHandle pipeline = BuildKernel(*device, kernel, 11, "Exported");
     ASSERT_TRUE(pipeline.IsValid());
@@ -410,6 +416,26 @@ TEST(MetalShippedLibraries, RecordedStageBakesToTheLibraryAnExportedRunLoads)
     ASSERT_EQ(values.size(), 64u);
     EXPECT_EQ(values[0], 18u);
     EXPECT_EQ(values[8], 0u);
+
+    // A shipped run with the libraries in the content archive, and no loose copy, loads the same library.
+    const std::filesystem::path cache = dir / "Packed" / ".Cache" / "Shaders";
+    std::filesystem::create_directories(cache);
+    std::filesystem::rename(archive, cache / std::string(kMetalLibraryArchiveFileName));
+    GameEngine::FileSystem::ContentArchiveWriter writer;
+    ASSERT_TRUE(AddShaderCacheToArchive(cache, kShaderCacheEntryPrefix, writer, error)) << error;
+    ASSERT_TRUE(writer.Write(dir / "Content.gepak", error)) << error;
+    std::filesystem::remove_all(cache);
+    GameEngine::FileSystem::ContentSources sources;
+    ASSERT_TRUE(sources.AddArchive(dir / "Content.gepak", dir / "Packed", error)) << error;
+    GameEngine::FileSystem::MountContent(std::move(sources));
+    {
+        ScopedPrecompiledShaderFiles packedFiles({cache / std::string(kMetalLibraryArchiveFileName), {}});
+        auto packedDevice = CreateHeadlessMetalDevice();
+        ASSERT_NE(packedDevice, nullptr);
+        EXPECT_TRUE(BuildKernel(*packedDevice, kernel, 11, "Packed").IsValid());
+        EXPECT_EQ(static_cast<MetalDevice&>(*packedDevice).GetStageLibraryCounts().Shipped, 1u);
+    }
+    GameEngine::FileSystem::MountContent({});
 }
 
 // The device and an export's offline compile build MSL under one language version, so a stage that
@@ -450,6 +476,17 @@ TEST(MetalShippedLibraries, RasterPositionInvarianceMatchesOfflineCompiler)
         const auto flags = MetalLibraryCompileFlags(kShippedFastMath, stage);
         EXPECT_EQ(std::ranges::find(flags, "-fpreserve-invariance") != flags.end(), expected);
     }
+}
+
+// The device and an export's offline compile both preserve invariance, so one position chain gives
+// one position whether a stage ships or compiles at run time, whatever order a compiler picks.
+TEST(MetalShippedLibraries, DeviceAndExportCompilePreserveInvariance)
+{
+    MTL::CompileOptions* options = MakeMetalCompileOptions();
+    EXPECT_TRUE(options->preserveInvariance());
+    options->release();
+    const std::vector<std::string> flags = MetalLibraryCompileFlags(kShippedFastMath);
+    EXPECT_NE(std::find(flags.begin(), flags.end(), "-fpreserve-invariance"), flags.end());
 }
 
 namespace
@@ -537,7 +574,7 @@ TEST(MetalShippedLibraries, DevelopmentRunRecordsEveryGraphicsStage)
 {
     const std::filesystem::path record = TestDirectory("graphics") / "ShaderStages.txt";
     ScopedPrecompiledShaderFiles files({{}, record});
-    auto device = CreateMetalDevice();
+    auto device = CreateHeadlessMetalDevice();
     ASSERT_NE(device, nullptr);
     GraphicsPipelineDesc vertexFragment{};
     vertexFragment.Kind = GraphicsPipelineKind::VertexFragment;
@@ -570,7 +607,7 @@ TEST(MetalShippedLibraries, LineAfterAnUnendedLineStaysWhole)
     const std::filesystem::path record = TestDirectory("unended") / "ShaderStages.txt";
     std::ofstream(record, std::ios::binary) << "comp 0123";
     ScopedPrecompiledShaderFiles files({{}, record});
-    auto device = CreateMetalDevice();
+    auto device = CreateHeadlessMetalDevice();
     ASSERT_NE(device, nullptr);
     EXPECT_TRUE(BuildKernel(*device, kernel, 3, "AfterUnended").IsValid());
     const std::vector<std::string> lines = ReadLines(record);
@@ -587,7 +624,7 @@ TEST(MetalShippedLibraries, RecordedStageInALooseSpirvFileBakes)
     const std::filesystem::path dir = TestDirectory("loose");
     {
         ScopedPrecompiledShaderFiles files({{}, dir / "ShaderStages.txt"});
-        auto device = CreateMetalDevice();
+        auto device = CreateHeadlessMetalDevice();
         ASSERT_NE(device, nullptr);
         EXPECT_TRUE(BuildKernel(*device, kernel, 5, "Loose").IsValid());
     }
@@ -605,6 +642,64 @@ TEST(MetalShippedLibraries, RecordedStageInALooseSpirvFileBakes)
     EXPECT_EQ(bake.RecordedStages, 1u);
     EXPECT_EQ(bake.ResolvedStages, 1u);
     EXPECT_EQ(bake.CompiledStages, 1u);
+}
+
+// A recorded stage that did not translate or compile is named, so that an export can say which stage the
+// device tries again at run time. The bake still archives the stages that compiled.
+TEST(MetalShippedLibraries, StageWhoseLibraryDidNotCompileIsNamed)
+{
+    const Kernel kernel = MakeKernel();
+    const std::filesystem::path dir = TestDirectory("failed");
+    std::filesystem::create_directories(dir / "Shaders" / "Module");
+    std::ofstream(dir / "Shaders" / "Module" / "kernel.comp.spv", std::ios::binary)
+        .write(reinterpret_cast<const char*>(kernel.Spirv->data()), static_cast<std::streamsize>(kernel.Spirv->size()));
+    {
+        std::ofstream record(dir / "ShaderStages.txt", std::ios::binary);
+        for (const uint32_t value : {1u, 2u, 3u})
+        {
+            const SpecializationConstants constants = ValueConstant(value);
+            record << FormatShaderStageRecord(
+                          MakeShaderStageRecord(*kernel.Spirv, "comp", std::span(&kernel.Layout, 1), &constants))
+                   << '\n';
+        }
+        // A compute kernel recorded as a fragment stage has no fragment entry point, so it does not translate.
+        const SpecializationConstants constants = ValueConstant(4u);
+        record << FormatShaderStageRecord(
+                      MakeShaderStageRecord(*kernel.Spirv, "frag", std::span(&kernel.Layout, 1), &constants))
+               << '\n';
+    }
+
+    // The stand-in compiler leaves the second library unwritten, as a failed compile does.
+    std::string failedKey;
+    const std::filesystem::path roots[] = {dir / "Shaders"};
+    const MetalLibraryBake bake = BakeMetalLibraries(
+        dir / "ShaderStages.txt", roots, dir / "Work",
+        [&failedKey](std::span<const MetalLibraryCompileJob> jobs, std::span<const std::string>) {
+            for (size_t i = 0; i < jobs.size(); ++i)
+            {
+                if (i == 1)
+                    failedKey = jobs[i].Library.stem().string();
+                else
+                    std::ofstream(jobs[i].Library, std::ios::binary) << "stand-in";
+            }
+        });
+    EXPECT_EQ(bake.RecordedStages, 4u);
+    EXPECT_EQ(bake.ResolvedStages, 4u);
+    EXPECT_EQ(bake.CompiledStages, 2u);
+    ASSERT_FALSE(failedKey.empty());
+    ASSERT_EQ(bake.FailedStages.size(), 2u);
+    const std::string lines = bake.FailedStages[0] + "\n" + bake.FailedStages[1];
+    EXPECT_NE(lines.find("comp stage " + failedKey), std::string::npos) << lines;
+    EXPECT_NE(lines.find("frag stage "), std::string::npos) << lines;
+    EXPECT_NE(lines.find("did not translate"), std::string::npos) << lines;
+
+    uint64_t optionsHash = 0;
+    std::vector<MetalLibraryArchiveEntry> entries;
+    std::string error;
+    ASSERT_TRUE(ReadMetalLibraryArchive(bake.Archive, optionsHash, entries, error)) << error;
+    ASSERT_EQ(entries.size(), 2u);
+    for (const MetalLibraryArchiveEntry& entry : entries)
+        EXPECT_NE(std::format("{:016x}", entry.Key), failedKey);
 }
 
 // The resident size of this process: the pages it wrote and the pages of a file mapping it read.
@@ -631,7 +726,7 @@ TEST(MetalShippedLibraries, LookupDoesNotReadTheWholeArchive)
         std::ofstream(archive, std::ios::binary)
             .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     }
-    auto device = CreateMetalDevice();
+    auto device = CreateHeadlessMetalDevice();
     ASSERT_NE(device, nullptr);
     MetalShippedLibraries libraries;
     MetalShaderTranslation translation;

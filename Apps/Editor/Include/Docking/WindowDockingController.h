@@ -72,6 +72,8 @@ class WindowDockingController
         // EditorApplication::QueueUndockPanel: tears a docked panel off into a
         // floating window (an in-canvas frame on a one-window host).
         std::function<void(std::string panelId)> QueueUndockPanel;
+        // EditorApplication::MayAskForForeground: the tear-off end focuses its window only when this is true.
+        std::function<bool()> MayAskForForeground;
     };
 
     void Initialize(Dependencies deps);

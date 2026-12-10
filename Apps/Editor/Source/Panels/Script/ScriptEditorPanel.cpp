@@ -1,6 +1,6 @@
 #include "Panels/Script/ScriptEditorPanel.h"
-#include "Panels/ScriptTextEditCommand.h"
-#include "AssetCore/SharedFileRead.h"
+#include "Panels/Script/ScriptTextEditCommand.h"
+#include "FileSystem/SharedFileRead.h"
 
 #include "Editor/Settings/ScriptEditorSettings.h"
 #include "Editor/Shortcuts/EditorShortcuts.h"
@@ -8,7 +8,7 @@
 #include "Panels/Script/ScriptSyntax.h"
 #include "Input/KeyCodes.h"
 #include "Panels/CompletionPopup.h"
-#include "Panels/OnDiskFileName.h"
+#include "Assets/AssetPathKey.h"
 #include "Panels/Script/ScriptTextArea.h"
 #include "UndoRedo/UndoRedoService.h"
 #include "UndoRedo/IEditorCommand.h"
@@ -23,6 +23,7 @@
 #include "UI/UIEvents.h"
 #include "UI/EditorSearchBars.h"
 #include "UI/Interaction/FocusQueries.h"
+#include "UI/Utf8Helpers.h"
 #include "Types/StringId.h"
 #include "Types/StringUtils.h"
 #include "Core/Engine.h"
@@ -35,6 +36,8 @@
 #include <functional>
 #include <limits>
 #include <set>
+#include <string_view>
+#include <system_error>
 
 namespace GameEngine {
 
@@ -46,6 +49,69 @@ static inline bool IsAlnum(char c) { return std::isalnum(ToUChar(c)) != 0; }
 namespace
 {
 constexpr float kScriptEditorBaseFontSizePx = 14.0f;
+
+bool IsSameScriptPath(const std::filesystem::path& currentPath, const std::filesystem::path& openedPath)
+{
+    if (currentPath.empty() || openedPath.empty())
+        return false;
+    if (currentPath == openedPath)
+        return true;
+    std::error_code error;
+    const bool equivalent = std::filesystem::equivalent(currentPath, openedPath, error);
+    if (!error)
+        return equivalent;
+    return currentPath.lexically_normal() == openedPath.lexically_normal();
+}
+
+size_t FindHistoryReplayCaretByte(std::string_view oldText, std::string_view newText)
+{
+    const size_t minLength = std::min(oldText.size(), newText.size());
+    size_t prefix = 0;
+    while (prefix < minLength && oldText[prefix] == newText[prefix])
+        ++prefix;
+
+    const size_t maxSuffix = minLength - prefix;
+    size_t suffix = 0;
+    while (suffix < maxSuffix &&
+           oldText[oldText.size() - 1 - suffix] == newText[newText.size() - 1 - suffix])
+    {
+        ++suffix;
+    }
+
+    const size_t caret = newText.size() - suffix;
+    if (caret < newText.size())
+        return Utf8::Prev(newText, caret + 1);
+    return caret;
+}
+
+void ScrollCaretIntoView(ScriptTextArea& textArea, ScrollView* scrollView, size_t caretByte)
+{
+    textArea.EnsureBytePositionVisible(caretByte);
+    if (!scrollView)
+        return;
+
+    const float viewportHeight = scrollView->GetViewportHeight();
+    float caretX = 0.0f;
+    float caretTop = 0.0f;
+    float caretHeight = 0.0f;
+    if (viewportHeight <= 0.0f ||
+        !textArea.GetBytePositionLocalRect(caretByte, caretX, caretTop, caretHeight) ||
+        caretHeight <= 0.0f)
+    {
+        return;
+    }
+
+    const float caretBottom = caretTop + caretHeight;
+    const float scrollY = scrollView->GetScrollY();
+    if (caretTop < scrollY)
+    {
+        scrollView->SetScrollY(caretTop);
+    }
+    else if (caretBottom > scrollY + viewportHeight)
+    {
+        scrollView->SetScrollY(caretBottom - viewportHeight);
+    }
+}
 
 const std::vector<int>& ScriptTextScaleOptions()
 {
@@ -501,8 +567,8 @@ void ScriptEditorPanel::SetupUI()
 
 bool ScriptEditorPanel::OpenScript(const std::filesystem::path& scriptPath)
 {
-    if (m_UndoRedo && !m_UndoRedo->CommitPendingEdit())
-        return false;
+    if (m_UndoRedo)
+        m_UndoRedo->CommitPendingEdit();
     if (scriptPath.empty() || !std::filesystem::exists(scriptPath))
     {
         Logger::Log::Error("ScriptEditorPanel: Cannot open script - path is empty or file does not exist: {}", 
@@ -597,8 +663,8 @@ bool ScriptEditorPanel::SaveScript()
 
 bool ScriptEditorPanel::SaveScriptAndThen(std::function<void()> onSaved)
 {
-    if (m_UndoRedo && !m_UndoRedo->CommitPendingEdit())
-        return false;
+    if (m_UndoRedo)
+        m_UndoRedo->CommitPendingEdit();
     if (m_CurrentScriptPath.empty() || !m_TextArea || !m_HistoryDocument)
     {
         Logger::Log::Warning("ScriptEditorPanel: Cannot save - no file is open");
@@ -678,7 +744,7 @@ void ScriptEditorPanel::PromptDiskConflict(std::function<void()> onSaved)
         });
     }
     modal->Show("Script Changed on Disk",
-        "\"" + Editor::OnDiskFileName(m_CurrentScriptPath) + "\" changed on disk and has unsaved edits.\n"
+        "\"" + OnDiskFileName(m_CurrentScriptPath) + "\" changed on disk and has unsaved edits.\n"
         "Replace the disk version with your edits, reload and discard your edits, or cancel.",
         {"Replace Disk Version", "Reload from Disk", "Cancel"});
 }
@@ -798,7 +864,7 @@ void ScriptEditorPanel::UpdateTitle()
         // The real on-disk name, not the caller's: registry-resolved paths arrive case-folded
         // on case-insensitive filesystems, so the same file would otherwise title its tab
         // differently depending on which entry point opened it.
-        title = Editor::OnDiskFileName(m_CurrentScriptPath);
+        title = OnDiskFileName(m_CurrentScriptPath);
 
         if (m_HasUnsavedChanges)
         {
@@ -841,13 +907,21 @@ bool ScriptEditorPanel::LoadScriptFromFile(const std::filesystem::path& path)
             return false;
         }
 
+        const bool isSameScript = IsSameScriptPath(m_CurrentScriptPath, path);
         m_HistoryDocumentSubscription.Reset();
         m_HistoryDocument = Editor::ScriptHistoryDocument::Open(path, content);
         m_HistoryDocumentSubscription = m_HistoryDocument->Changed().Subscribe([this] { RefreshFromHistoryDocument(); });
         if (m_TextArea)
         {
             m_TextArea->SetValue(m_HistoryDocument->GetText());
+            if (!isSameScript)
+                m_TextArea->SetSelection(0, 0);
             m_LastSavedContent = m_HistoryDocument->GetSavedText();
+        }
+        if (!isSameScript && m_ScrollView)
+        {
+            m_ScrollView->SetScrollX(0.0f);
+            m_ScrollView->SetScrollY(0.0f);
         }
         return true;
     }
@@ -868,8 +942,15 @@ void ScriptEditorPanel::RefreshFromHistoryDocument()
         return;
     }
     m_IsUndoRedoOperation = true;
-    if (m_TextArea->GetValue() != m_HistoryDocument->GetText())
-        m_TextArea->SetValue(m_HistoryDocument->GetText());
+    const std::string& newText = m_HistoryDocument->GetText();
+    if (m_TextArea->GetValue() != newText)
+    {
+        const std::string oldText = m_TextArea->GetValue();
+        m_TextArea->SetValue(newText);
+        const size_t caret = FindHistoryReplayCaretByte(oldText, newText);
+        m_TextArea->SetSelection(static_cast<int>(caret), static_cast<int>(caret));
+        ScrollCaretIntoView(*m_TextArea, m_ScrollView, caret);
+    }
     m_IsUndoRedoOperation = false;
     m_LastUndoContent = m_HistoryDocument->GetText();
     m_LastSavedContent = m_HistoryDocument->GetSavedText();

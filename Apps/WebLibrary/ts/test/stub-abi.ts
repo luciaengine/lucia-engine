@@ -4,8 +4,8 @@
 // broke the contract would go unnoticed here; the tests assert the facade's own refusals.
 
 import type { Abi, EntityId, FieldKind, Ptr, ReflectionJson, TypeId } from '../src/abi.js';
-import { kInvalidEntity } from '../src/abi.js';
-import { matrixBasis, matrixFromBasis, type Mat4, type Vec3 } from '../src/math.js';
+import { entityText, kInvalidEntity } from '../src/abi.js';
+import { basisOf, matrixFromPositionBasis, type Vec3 } from '../src/math.js';
 
 interface StubField { name: string; tsName: string; kind: FieldKind; size: number; count: number; enum?: Array<{ name: string; value: number }> }
 interface StubComponent { name: string; typeId: bigint; fields: StubField[]; offsets: number[]; size: number }
@@ -31,8 +31,8 @@ function field(name: string, kind: FieldKind, size: number, count = 1, enumTable
 
 const kSchema: Array<[string, StubField[]]> = [
     ['Name', [field('value', 'String', 64)]],
-    ['Parent', [field('Entity', 'EntityHandle', 4)]],
-    ['Transform', [field('Position', 'Double', 24, 3), field('Basis', 'Float', 36, 9)]],
+    ['Parent', [field('Entity', 'EntityHandle', 8)]],
+    ['Transform', [field('Position', 'WorldPosition', 24), field('Basis', 'Float', 36, 9)]],
     ['Light', [field('Type', 'UInt32', 4, 1, kLightTypes), field('Color', 'Float', 12, 3), field('Intensity', 'Float', 4),
         field('CastsShadows', 'Bool', 1), field('IntensityUnit', 'UInt32', 4, 1, kLightUnits), field('Range', 'Float', 4),
         field('InnerAngle', 'Float', 4), field('OuterAngle', 'Float', 4), field('Falloff', 'UInt32', 4, 1, kLightFalloffs)]],
@@ -40,7 +40,7 @@ const kSchema: Array<[string, StubField[]]> = [
         field('NearZ', 'Float', 4), field('FarZ', 'Float', 4),
         field('ExposureControl', 'UInt32', 4, 1, kExposureModes), field('Exposure', 'Float', 4)]],
     ['SkyEnvironment', [field('TimeOfDayHours', 'Float', 4), field('Latitude', 'Float', 4), field('DayOfYear', 'Int32', 4),
-        field('NorthHeading', 'Float', 4), field('SunLight', 'EntityHandle', 4), field('Mode', 'UInt32', 4, 1, kSkyModes),
+        field('NorthHeading', 'Float', 4), field('SunLight', 'EntityHandle', 8), field('Mode', 'UInt32', 4, 1, kSkyModes),
         field('GradientSkyTopColor', 'Color', 16), field('GradientSkyHorizonColor', 'Color', 16),
         field('GradientSkyBottomColor', 'Color', 16), field('GradientSkyIntensity', 'Float', 4), field('IblIntensity', 'Float', 4)]],
     ['AmbientLight', [field('Mode', 'UInt8', 1, 1, kAmbientModes), field('SkyColor', 'Float', 12, 3),
@@ -52,6 +52,9 @@ const kSchema: Array<[string, StubField[]]> = [
     ['DDGIVolume', [field('Fit', 'Int32', 4, 1, ['Manual', 'FollowCamera'].map((name, value) => ({ name, value }))),
         field('Intensity', 'Float', 4)]],
 ];
+
+/** The engine's archetype chunk starts every column on this boundary. */
+const kColumnAlignment = 16;
 
 /** The built-in meshes ge_entity_set_mesh knows and their LocalBounds boxes (center, half extents). */
 const kBuiltInMeshes = new Map<string, number[]>([
@@ -107,6 +110,8 @@ export class StubAbi implements Abi {
     refuseEmissiveStrength = false;
     /** When true, ge_resize fails, as the module does for a size or ratio it cannot take. */
     refuseResize = false;
+    /** When true, ge_shutdown fails, as the module does when ge_create did not succeed. */
+    refuseShutdown = false;
     /** Called inside ge_tick: the engine's own writes. */
     onTick: (() => void) | null = null;
     lastResize: [number, number, number] | null = null;
@@ -126,11 +131,13 @@ export class StubAbi implements Abi {
     readonly skinBindings = new Map<EntityId, number>();
     /** The morph weights ge_entity_set_morph_weights wrote last, by entity. */
     readonly morphWeights = new Map<EntityId, number[]>();
+    /** The version of the entities ge_entity_create issues next: a slot that was reused this often. */
+    nextEntityVersion = 1n;
 
     private m_Buffer = new ArrayBuffer(1 << 20);
     private m_Next = 16;
     private m_LastError = '';
-    private m_NextEntity = 1;
+    private m_NextIndex = 1n;
     private m_NextAsset = 1;
     private m_NextResource = 1;
     private readonly m_AssetStatus = new Map<number, number>();
@@ -146,17 +153,19 @@ export class StubAbi implements Abi {
         kSchema.forEach(([name, fields], index) => {
             const offsets: number[] = [];
             let size = 0;
-            // The component stride follows its strictest field alignment.
+            let largest = 4;
+            // C++ layout: a field starts on its element's boundary (8 for a double, 4 for other
+            // elements of four bytes or more), and the component's size is padded to the largest.
             const align = (at: number, to: number) => Math.ceil(at / to) * to;
-            let alignment = 4;
             for (const f of fields) {
-                const fieldAlignment = f.kind === 'Double' ? 8 : f.size / f.count >= 4 ? 4 : 1;
-                size = align(size, fieldAlignment);
-                alignment = Math.max(alignment, fieldAlignment);
+                const element = f.size / f.count;
+                const boundary = element >= 8 && (f.kind === 'Double' || f.kind === 'WorldPosition') ? 8 : element >= 4 ? 4 : 1;
+                largest = Math.max(largest, boundary);
+                size = align(size, boundary);
                 offsets.push(size);
                 size += f.size;
             }
-            size = align(size, alignment);
+            size = align(size, largest);
             this.m_Components.set(name, { name, typeId: 0x1000n + BigInt(index) * 0x10001n, fields, offsets, size });
         });
     }
@@ -202,6 +211,7 @@ export class StubAbi implements Abi {
         this.calls.push('ge_shutdown');
         // The module ends a running query with the engine.
         this.m_Query = null;
+        if (this.refuseShutdown) return Promise.resolve(this.fail('ge_shutdown was called before ge_create succeeded.'));
         return this.shutdownGate ? this.shutdownGate.promise : Promise.resolve(0);
     }
 
@@ -255,14 +265,14 @@ export class StubAbi implements Abi {
     }
 
     ge_entity_create(): EntityId {
-        const id = this.m_NextEntity++;
+        const id = (this.nextEntityVersion << 32n) | this.m_NextIndex++;
         this.m_World.set(id, new Map());
         this.ge_component_add(id, this.component('Transform').typeId);
         return id;
     }
 
     ge_entity_bounds(entity: EntityId, out: Ptr): number {
-        if (!this.m_World.has(entity)) { this.fail(`no entity ${entity}`); return -1; }
+        if (!this.m_World.has(entity)) { this.fail(`no entity ${entityText(entity)}`); return -1; }
         const box = this.m_Bounds.get(entity);
         if (!box || !this.hasComponent(entity, 'LocalBounds')) return 0;
         const view = new DataView(this.m_Buffer, out, 24);
@@ -275,25 +285,24 @@ export class StubAbi implements Abi {
         this.renderers.delete(entity);
         this.skinBindings.delete(entity);
         this.morphWeights.delete(entity);
-        return this.m_World.delete(entity) ? 0 : this.fail(`no entity ${entity}`);
+        return this.m_World.delete(entity) ? 0 : this.fail(`no entity ${entityText(entity)}`);
     }
 
     ge_entity_children(entity: EntityId, out: Ptr, capacity: number): number {
-        if (!this.m_World.has(entity)) { this.fail(`no entity ${entity}`); return -1; }
+        if (!this.m_World.has(entity)) { this.fail(`no entity ${entityText(entity)}`); return -1; }
         const parentType = this.component('Parent').typeId;
         const children = [...this.m_World].filter(([, components]) => {
             const bytes = components.get(parentType);
-            return bytes !== undefined && new DataView(bytes.buffer).getUint32(0, true) === entity;
+            return bytes !== undefined && new DataView(bytes.buffer).getBigUint64(0, true) === entity;
         }).map(([id]) => id);
-        const view = new DataView(this.m_Buffer, out, 4 * capacity);
-        children.slice(0, capacity).forEach((id, i) => view.setUint32(4 * i, id, true));
+        new BigUint64Array(this.m_Buffer, out, Math.min(children.length, capacity)).set(children.slice(0, capacity));
         return children.length;
     }
 
     ge_entity_set_mesh(entity: EntityId, meshName: Ptr): number {
         const name = this.string(meshName);
-        this.calls.push(`ge_entity_set_mesh(${entity}, ${name})`);
-        if (!this.m_World.has(entity)) return this.fail(`ge_entity_set_mesh: entity ${entity} does not exist`);
+        this.calls.push(`ge_entity_set_mesh(${entityText(entity)}, ${name})`);
+        if (!this.m_World.has(entity)) return this.fail(`ge_entity_set_mesh: entity ${entityText(entity)} does not exist`);
         const box = kBuiltInMeshes.get(name);
         if (!box) return this.fail(`ge_entity_set_mesh: '${name}' is not a built-in mesh; use 'plane', 'cube', 'sphere' or 'capsule'.`);
         for (const component of ['MeshRenderer', 'LocalBounds']) {
@@ -450,20 +459,17 @@ export class StubAbi implements Abi {
     ge_entity_parent(entity: EntityId, parent: EntityId): number {
         const parentType = this.component('Parent').typeId;
         if (!this.m_World.get(entity)?.has(parentType)) this.ge_component_add(entity, parentType);
-        new DataView(this.bytes(entity, parentType)!.buffer).setUint32(0, parent, true);
+        new DataView(this.bytes(entity, parentType)!.buffer).setBigUint64(0, parent, true);
         return 0;
     }
 
     ge_component_add(entity: EntityId, typeId: TypeId): number {
         const components = this.m_World.get(entity);
         const component = this.byType(typeId);
-        if (!components || !component) return this.fail(`cannot add ${typeId} to ${entity}`);
+        if (!components || !component) return this.fail(`cannot add ${typeId} to ${entityText(entity)}`);
         const bytes = new Uint8Array(component.size);
-        if (component.name === 'Transform') {
-            const basisOffset = component.offsets[1];
-            new Float32Array(bytes.buffer, basisOffset, 9).set([1, 0, 0, 0, 1, 0, 0, 0, 1]);
-        }
-        if (component.name === 'Parent') new DataView(bytes.buffer).setUint32(0, kInvalidEntity, true);
+        if (component.name === 'Transform') new Float32Array(bytes.buffer, component.offsets[1], 9).set([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+        if (component.name === 'Parent') new DataView(bytes.buffer).setBigUint64(0, kInvalidEntity, true);
         if (component.name === 'Camera') new DataView(bytes.buffer).setFloat32(component.offsets[1], 60, true);
         if (component.name === 'Light') new DataView(bytes.buffer).setFloat32(16, 1, true);
         components.set(typeId, bytes);
@@ -476,7 +482,7 @@ export class StubAbi implements Abi {
 
     ge_component_has(entity: EntityId, typeId: TypeId): number {
         const components = this.m_World.get(entity);
-        if (!components) { this.fail(`no entity ${entity}`); return -1; }
+        if (!components) { this.fail(`no entity ${entityText(entity)}`); return -1; }
         return components.has(typeId) ? 1 : 0;
     }
 
@@ -511,7 +517,7 @@ export class StubAbi implements Abi {
 
     /** Entities per chunk in the stub's queries: small, so a query spans chunks. */
     readonly queryChunkSize = 3;
-    private m_Query: { read: StubComponent[]; write: StubComponent[]; entities: EntityId[]; next: number; chunk: { at: Ptr; entities: EntityId[] } | null } | null = null;
+    private m_Query: { read: StubComponent[]; write: StubComponent[]; entities: EntityId[]; next: number; chunk: { columns: Ptr[]; entities: EntityId[] } | null } | null = null;
 
     ge_query_begin(readTypeIds: Ptr, readCount: number, writeTypeIds: Ptr, writeCount: number, outStrides: Ptr): number {
         this.calls.push('ge_query_begin');
@@ -538,20 +544,22 @@ export class StubAbi implements Abi {
         }
         const entities = query.entities.slice(query.next, query.next + this.queryChunkSize);
         query.next += entities.length;
-        // The chunk's memory: the entity ids, then each column's components back to back.
+        // The chunk's memory: the entity ids, then each column's components back to back, every
+        // column on a 16-byte boundary as the engine's archetype chunk lays them out.
         const columns = [...query.read, ...query.write];
-        const at = this.allocate(4 * entities.length + columns.reduce((sum, c) => sum + c.size * entities.length, 0));
-        new Uint32Array(this.m_Buffer, at, entities.length).set(entities);
+        const at = this.allocate(8 * entities.length + columns.reduce((sum, c) => sum + kColumnAlignment + c.size * entities.length, 0));
+        new BigUint64Array(this.m_Buffer, at, entities.length).set(entities);
         const addresses = [at];
-        let next = at + 4 * entities.length;
+        let next = at + 8 * entities.length;
         for (const column of columns) {
+            next = Math.ceil(next / kColumnAlignment) * kColumnAlignment;
             addresses.push(next);
             entities.forEach((e, i) => this.HEAPU8.set(this.bytes(e, column.typeId)!, next + i * column.size));
             next += column.size * entities.length;
         }
         new Uint32Array(this.m_Buffer, outColumns, addresses.length).set(addresses);
         new Uint32Array(this.m_Buffer, outCount, 1)[0] = entities.length;
-        query.chunk = { at, entities };
+        query.chunk = { columns: addresses.slice(1), entities };
         return 1;
     }
 
@@ -574,11 +582,10 @@ export class StubAbi implements Abi {
     private closeChunk(): void {
         const query = this.m_Query, chunk = query?.chunk;
         if (!query || !chunk) return;
-        let next = chunk.at + 4 * chunk.entities.length;
-        for (const column of [...query.read, ...query.write]) {
+        [...query.read, ...query.write].forEach((column, c) => {
+            const next = chunk.columns[c];
             chunk.entities.forEach((e, i) => this.bytes(e, column.typeId)!.set(this.HEAPU8.subarray(next + i * column.size, next + (i + 1) * column.size)));
-            next += column.size * chunk.entities.length;
-        }
+        });
         query.chunk = null;
     }
 
@@ -594,7 +601,7 @@ export class StubAbi implements Abi {
 
     ge_animation_clips(entity: EntityId): Ptr {
         const animation = this.m_Animations.get(entity);
-        if (!animation) { this.fail(`entity ${entity} is not an animated model`); return 0; }
+        if (!animation) { this.fail(`entity ${entityText(entity)} is not an animated model`); return 0; }
         return this.writeString(JSON.stringify(animation.clips));
     }
 
@@ -602,7 +609,7 @@ export class StubAbi implements Abi {
         const name = this.string(clipName);
         this.calls.push(`ge_animation_play(${name}, ${speed})`);
         const animation = this.m_Animations.get(entity);
-        if (!animation) return this.fail(`entity ${entity} is not an animated model`);
+        if (!animation) return this.fail(`entity ${entityText(entity)} is not an animated model`);
         if (!animation.clips.includes(name)) return this.fail(`the model has no clip '${name}'; its clips are ${animation.clips.join(', ')}`);
         Object.assign(animation, { clip: name, speed, paused: false });
         return 0;
@@ -611,7 +618,7 @@ export class StubAbi implements Abi {
     ge_animation_pause(entity: EntityId): number {
         this.calls.push('ge_animation_pause');
         const animation = this.m_Animations.get(entity);
-        if (!animation) return this.fail(`entity ${entity} is not an animated model`);
+        if (!animation) return this.fail(`entity ${entityText(entity)} is not an animated model`);
         animation.paused = true;
         return 0;
     }
@@ -648,15 +655,6 @@ export class StubAbi implements Abi {
         position.forEach((value, axis) => view.setFloat64(component.offsets[0] + 8 * axis, value, true));
     }
 
-    transformMatrix(entity: EntityId): Mat4 {
-        return matrixFromBasis(this.floats(entity, 'Transform', 'Basis'), this.transformPosition(entity));
-    }
-
-    setTransformMatrix(entity: EntityId, matrix: Mat4): void {
-        this.setTransformPosition(entity, [matrix[12], matrix[13], matrix[14]]);
-        this.setFloats(entity, 'Transform', 'Basis', matrixBasis(matrix));
-    }
-
     /** An engine-side write, as physics or the sky would make it. */
     setFloats(entity: EntityId, componentName: string, fieldName: string, values: number[], at = 0): void {
         const component = this.component(componentName);
@@ -674,10 +672,30 @@ export class StubAbi implements Abi {
         return Array.from({ length: component.fields[index].size / 4 }, (_, i) => view.getFloat32(component.offsets[index] + 4 * i, true));
     }
 
-    uint32(entity: EntityId, componentName: string, fieldName: string): number {
+    /** An engine-side write of a Double or WorldPosition field, as its doubles. */
+    setDoubles(entity: EntityId, componentName: string, fieldName: string, values: number[]): void {
         const component = this.component(componentName);
         const index = component.fields.findIndex((f) => f.name === fieldName);
-        return new DataView(this.bytes(entity, component.typeId)!.buffer).getUint32(component.offsets[index], true);
+        const view = new DataView(this.bytes(entity, component.typeId)!.buffer);
+        values.forEach((v, i) => view.setFloat64(component.offsets[index] + 8 * i, v, true));
+    }
+
+    doubles(entity: EntityId, componentName: string, fieldName: string): number[] {
+        const component = this.component(componentName);
+        const index = component.fields.findIndex((f) => f.name === fieldName);
+        const view = new DataView(this.bytes(entity, component.typeId)!.buffer);
+        return Array.from({ length: component.fields[index].size / 8 }, (_, i) => view.getFloat64(component.offsets[index] + 8 * i, true));
+    }
+
+    /** The entity's Transform as a 4x4 column-major matrix: the basis floats and the position doubles. */
+    transformMatrix(entity: EntityId): number[] {
+        return matrixFromPositionBasis(this.doubles(entity, 'Transform', 'Position') as Vec3, this.floats(entity, 'Transform', 'Basis'));
+    }
+
+    /** An engine-side write of a whole Transform from a 4x4 column-major matrix. */
+    setTransformMatrix(entity: EntityId, matrix: number[]): void {
+        this.setDoubles(entity, 'Transform', 'Position', matrix.slice(12, 15));
+        this.setFloats(entity, 'Transform', 'Basis', basisOf(matrix));
     }
 
     hasComponent(entity: EntityId, componentName: string): boolean {

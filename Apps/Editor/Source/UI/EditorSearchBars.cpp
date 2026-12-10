@@ -1,17 +1,54 @@
 #include "UI/EditorSearchBars.h"
 
-#include <algorithm>
-
+#include "Editor/Settings/SettingsStore.h"
 #include "UI/UIElement.h"
 #include "UI/UIManager.h"
-#include "Editor/Settings/SettingsStore.h"
+
+#include <algorithm>
+#include <vector>
 
 namespace GameEngine {
 
-namespace
+namespace {
+
+using ElementRef = UIElement::WeakRef<>;
+
+struct WeakRegisteredBar
 {
+    ElementRef SearchBar;
+    ElementRef PlacementTarget;
+};
+
+// Weak: a reconcile or a rebuild can destroy a registered element before its owner unregisters it.
+std::vector<WeakRegisteredBar> s_Bars;
+std::vector<ElementRef> s_FocusTargets;
 // The fields whose empty hint follows ShowIconAndHint (EditorSearchBars::RegisterHintTarget).
-std::vector<UIElement::WeakRef<UIElement>> s_HintTargets;
+std::vector<ElementRef> s_HintTargets;
+
+bool IsRegistered(const std::vector<ElementRef>& refs, const UIElement* element)
+{
+    return std::any_of(refs.begin(), refs.end(), [element](const ElementRef& ref) { return ref.Get() == element; });
+}
+
+// Removes `element` and every destroyed element. A null `element` removes only the destroyed ones.
+void Remove(std::vector<ElementRef>& refs, const UIElement* element)
+{
+    std::erase_if(refs, [element](const ElementRef& ref)
+    {
+        const UIElement* alive = ref.Get();
+        return !alive || alive == element;
+    });
+}
+
+void RemoveBars(std::vector<WeakRegisteredBar>& bars, const UIElement* searchBar)
+{
+    std::erase_if(bars, [searchBar](const WeakRegisteredBar& entry)
+    {
+        const UIElement* alive = entry.SearchBar.Get();
+        return !alive || alive == searchBar;
+    });
+}
+
 } // namespace
 
 bool EditorSearchBars::GetVisible()
@@ -27,17 +64,19 @@ void EditorSearchBars::SetVisible(bool visible)
     s_Visible = visible;
     s_Loaded = true;
     SaveToPreferences();
-    PruneNulls();
+    RemoveBars(s_Bars, nullptr);
 
-    for (const RegisteredBar& registered : s_Bars)
+    for (const WeakRegisteredBar& registered : s_Bars)
     {
-        if (visible)
-            registered.SearchBar->RemoveClass("hidden");
-        else
-            registered.SearchBar->AddClass("hidden");
+        if (UIElement* searchBar = registered.SearchBar.Get())
+        {
+            if (visible)
+                searchBar->RemoveClass("hidden");
+            else
+                searchBar->AddClass("hidden");
+        }
     }
 }
-
 bool EditorSearchBars::GetAtTop()
 {
     if (!s_Loaded)
@@ -57,12 +96,13 @@ void EditorSearchBars::SetAccentFocusOutline(bool enabled)
     s_AccentFocusOutline = enabled;
     s_Loaded = true;
     SaveToPreferences();
+    Remove(s_FocusTargets, nullptr);
 
-    for (UIElement* target : s_FocusTargets)
+    for (const ElementRef& ref : s_FocusTargets)
     {
+        UIElement* target = ref.Get();
         ApplyFocusOutline(target);
-        if (target)
-            target->MarkDirtySubtree(UIElement::StyleDirty | UIElement::VisualDirty);
+        target->MarkDirtySubtree(UIElement::StyleDirty | UIElement::VisualDirty);
     }
 }
 
@@ -78,9 +118,12 @@ void EditorSearchBars::SetLook(Look look)
     s_BorderedLook = look == Look::Bordered;
     s_Loaded = true;
     SaveToPreferences();
-    PruneNulls();
-    for (const RegisteredBar& registered : s_Bars)
-        ApplyLook(registered.SearchBar);
+    RemoveBars(s_Bars, nullptr);
+    for (const WeakRegisteredBar& registered : s_Bars)
+    {
+        if (UIElement* searchBar = registered.SearchBar.Get())
+            ApplyLook(searchBar);
+    }
 }
 
 bool EditorSearchBars::GetShowIconAndHint()
@@ -112,12 +155,12 @@ void EditorSearchBars::SetAtTop(bool atTop)
     s_AtTop = atTop;
     s_Loaded = true;
     SaveToPreferences();
-    PruneNulls();
+    RemoveBars(s_Bars, nullptr);
 
     std::vector<UIManager*> managersToRefresh;
-    for (const RegisteredBar& registered : s_Bars)
+    for (const WeakRegisteredBar& registered : s_Bars)
     {
-        UIElement* bar = registered.PlacementTarget;
+        UIElement* bar = registered.PlacementTarget.Get();
         if (!bar)
             continue;
         ApplyPlacement(bar);
@@ -168,13 +211,14 @@ void EditorSearchBars::AddBar(UIElement* searchBar, UIElement* placementHost)
     ApplyLook(searchBar);
     RegisterFocusTarget(searchBar);
 
+    RemoveBars(s_Bars, nullptr);
     auto it = std::find_if(s_Bars.begin(), s_Bars.end(),
-                           [searchBar](const RegisteredBar& registered)
-                           { return registered.SearchBar == searchBar; });
+                           [searchBar](const WeakRegisteredBar& registered)
+                           { return registered.SearchBar.Get() == searchBar; });
     if (it == s_Bars.end())
-        s_Bars.push_back({searchBar, placementHost});
+        s_Bars.push_back({UIElement::MakeWeakRef(searchBar), UIElement::MakeWeakRef(placementHost)});
     else
-        it->PlacementTarget = placementHost;
+        it->PlacementTarget = UIElement::MakeWeakRef(placementHost);
 }
 
 void EditorSearchBars::RegisterFocusTarget(UIElement* searchBar)
@@ -184,15 +228,14 @@ void EditorSearchBars::RegisterFocusTarget(UIElement* searchBar)
     if (!s_Loaded)
         LoadFromPreferences();
     ApplyFocusOutline(searchBar);
-    if (std::find(s_FocusTargets.begin(), s_FocusTargets.end(), searchBar) == s_FocusTargets.end())
-        s_FocusTargets.push_back(searchBar);
+    Remove(s_FocusTargets, nullptr);
+    if (!IsRegistered(s_FocusTargets, searchBar))
+        s_FocusTargets.push_back(UIElement::MakeWeakRef(searchBar));
 }
 
 void EditorSearchBars::UnregisterFocusTarget(UIElement* searchBar)
 {
-    auto it = std::remove(s_FocusTargets.begin(), s_FocusTargets.end(), searchBar);
-    if (it != s_FocusTargets.end())
-        s_FocusTargets.erase(it, s_FocusTargets.end());
+    Remove(s_FocusTargets, searchBar);
 }
 
 void EditorSearchBars::ApplyFocusOutline(UIElement* searchBar)
@@ -280,23 +323,9 @@ void EditorSearchBars::Unregister(UIElement* searchBar)
     if (!searchBar)
         return;
 
-    auto it = std::remove_if(s_Bars.begin(), s_Bars.end(),
-                             [searchBar](const RegisteredBar& registered)
-                             { return registered.SearchBar == searchBar; });
-    if (it != s_Bars.end())
-        s_Bars.erase(it, s_Bars.end());
+    RemoveBars(s_Bars, searchBar);
     UnregisterFocusTarget(searchBar);
 }
-
-void EditorSearchBars::PruneNulls()
-{
-    auto it = std::remove_if(s_Bars.begin(), s_Bars.end(),
-                             [](const RegisteredBar& registered)
-                             { return !registered.SearchBar; });
-    if (it != s_Bars.end())
-        s_Bars.erase(it, s_Bars.end());
-}
-
 void EditorSearchBars::LoadFromPreferences()
 {
     auto prefs = Editor::OpenEditorPreferences();

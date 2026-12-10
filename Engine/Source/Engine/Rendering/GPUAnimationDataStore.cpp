@@ -122,7 +122,7 @@ void GPUAnimationDataStore::ReprovisionAfterDeviceRebuild()
 void GPUAnimationDataStore::ResetInstances()
 {
     m_FrameInstances.clear();
-    m_GPUHandledRuntimeIds.clear();
+    m_GPUHandledRuntimeIds.Clear();
     m_InstanceBufferOffset = 0;
     m_AdmittedUploadEndBytes = 0;
     m_AdmittedInstanceCount = 0;
@@ -316,8 +316,7 @@ uint32 GPUAnimationDataStore::EnsureSkeletonUploaded(uint32 skeletonId,
 
     // Pre-compute meshRootInverse (column-major).
     {
-        const glm::mat4 meshRoot = glm::make_mat4(skel->MeshRootWorld);
-        const glm::mat4 inv = glm::inverse(meshRoot);
+        const glm::mat4 inv = glm::inverse(skel->MeshRootWorld.GetGLM());
         std::memcpy(hdr.meshRootInverse, glm::value_ptr(inv), 16 * sizeof(float));
     }
 
@@ -479,6 +478,8 @@ bool GPUAnimationDataStore::PackClip(const UploadedClip& clip,
     return true;
 }
 
+// The per-bone tables take the size of the clip's largest stored bone index. Call this only
+// for a clip that AnimationSystem::IsClipSkeletonGPUSafe accepted: it checks each index.
 uint32 GPUAnimationDataStore::EnsureClipUploaded(uint32 clipIndex)
 {
     if (!m_Device)
@@ -568,12 +569,14 @@ bool GPUAnimationDataStore::FlushInstances()
 
 void GPUAnimationDataStore::MarkGPUHandled(uint32 runtimeId)
 {
-    m_GPUHandledRuntimeIds.insert(runtimeId);
+    // Runtime ids are dense (SkeletonStore reuses freed ids), so the set grows to the
+    // highest live id once and holds.
+    m_GPUHandledRuntimeIds.Insert(runtimeId);
 }
 
 bool GPUAnimationDataStore::IsGPUHandled(uint32 runtimeId) const
 {
-    return m_GPUHandledRuntimeIds.count(runtimeId) > 0;
+    return m_GPUHandledRuntimeIds.Contains(runtimeId);
 }
 
 // ----------------------------------------------------------------

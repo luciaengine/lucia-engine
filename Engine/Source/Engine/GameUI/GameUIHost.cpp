@@ -27,6 +27,7 @@
 #include "UI/UIManager.h"
 #include "UI/StyleProperties.h" // GameEngine::Style::ZIndex (includes UIStyle.h)
 #include "Core/Time.h"          // Time::GetDeltaTime for the UI animation clock
+#include "Core/Engine.h"        // EngineCore::GetFileReadQueue for the font reads
 
 #include <algorithm>
 #include <cmath>
@@ -147,7 +148,9 @@ void GameUIHost::ConfigureFonts(const std::filesystem::path& assetsDir)
     if (!m_UI->SetDefaultFontBytes(bytes, fontGuid))
         Logger::Log::Warning("Game UI: failed to install default font '{}'", fontPath.string());
 
-    auto fontResolver = std::make_shared<GameEngine::Engine::UI::FontResolver>(reg, m_JobSystem);
+    // With a job system the faces are read on the engine's file read queue.
+    FileSystem::FileReadQueue* fileReads = m_JobSystem ? EngineCore::GetInstance().GetFileReadQueue() : nullptr;
+    auto fontResolver = std::make_shared<GameEngine::Engine::UI::FontResolver>(reg, fileReads);
     m_UI->SetFontResolver(
         [fontResolver](const std::string& family, int weight, FontStyle style, FontVariant variant,
                        UIManager::FontResolveCallback onReady)
@@ -188,7 +191,7 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
     m_DocQuery->Query.Each(
         [&](ECS::EntityHandle e, const Components::UIDocument& doc)
         {
-            const uint64_t id = e.id;
+            const uint64_t id = e.Bits();
             SubtreeState& st = m_Subtrees[id];
             if (!st.Root)
             {
@@ -454,7 +457,7 @@ UIElement* GameUIHost::FindElementById(std::string_view id, uint64_t* outOwnerEn
 
 void GameUIHost::ResetBoundDocuments()
 {
-    UpdatePointer(nullptr);
+    CancelGesture();
     if (m_Subtrees.empty())
         return;
     std::vector<uint64_t> ids;
@@ -504,6 +507,26 @@ void GameUIHost::UpdatePointer(const PointerState* pointer)
         return;
     }
     SetPointer(pointer->X, pointer->Y, pointer->PrimaryDown);
+}
+
+void GameUIHost::OnPointerLeave()
+{
+    if (!m_UI)
+        return;
+    // The press keeps its capture and its position; an uncaptured press loses the
+    // hover, so its release outside the surface lands on no element.
+    if (m_UI->IsMouseDown())
+    {
+        m_UI->OnCursorEnter(false);
+        return;
+    }
+    CancelGesture();
+}
+
+void GameUIHost::CancelGesture()
+{
+    CancelPointer(m_PrimaryDown || m_WaitForPrimaryRelease ? PrimaryButtonState::Held
+                                                           : PrimaryButtonState::Released);
 }
 
 void GameUIHost::OnMouseMove(Mathematics::Vector2 position)
@@ -558,7 +581,24 @@ bool GameUIHost::DispatchMouseButton(int button, bool pressed)
     }
     m_Interactive = true;
     m_PointerWasOver = true;
-    return m_UI->OnMouseButton(button, pressed);
+    const bool consumed = m_UI->OnMouseButton(button, pressed);
+    if (!pressed)
+        LeaveIfReleasedOutside();
+    return consumed;
+}
+
+void GameUIHost::LeaveIfReleasedOutside()
+{
+    // A zero extent means no layout ran yet, so the surface edge is not known.
+    if (m_UI->IsMouseDown() || m_ExtentW == 0 || m_ExtentH == 0)
+        return;
+    const bool inside = m_PointerX >= 0.0f && m_PointerY >= 0.0f && m_PointerX < static_cast<float>(m_ExtentW) &&
+                        m_PointerY < static_cast<float>(m_ExtentH);
+    if (inside)
+        return;
+    m_UI->OnCursorEnter(false);
+    m_PointerWasOver = false;
+    m_Interactive = false;
 }
 
 bool GameUIHost::OnScroll(Mathematics::Vector2 delta)
@@ -575,7 +615,7 @@ void GameUIHost::CancelPointer(PrimaryButtonState primary)
     m_UI->ResetModifierKeys();
     m_WaitForPrimaryRelease = primary == PrimaryButtonState::Held;
     if (m_PointerWasOver || m_PrimaryDown)
-        PointerLeftSurface();
+        EndPointerStream();
 }
 
 bool GameUIHost::OnKey(int key, int action, int mods)
@@ -617,17 +657,21 @@ void GameUIHost::SetPointer(float x, float y, bool primaryDown)
 
 void GameUIHost::PointerLeftSurface()
 {
+    EndPointerStream();
+}
+
+void GameUIHost::EndPointerStream()
+{
     if (!m_UI)
         return;
-    if (m_PrimaryDown)
-    {
-        // Cancel, not release: the user is still holding the button, just not over this
-        // surface, and the release they eventually make will never reach this UIManager.
-        // Reporting it as a release would resolve at the last known position — still
-        // inside the armed control — and activate it.
-        m_PrimaryDown = false;
-        m_UI->CancelPress();
-    }
+    // Cancel, not release: the user may still hold the button, and the release they
+    // eventually make will never reach this UIManager.
+    // Reporting it as a release would resolve at the last known position — still
+    // inside the armed control — and activate it. The press is cancelled whatever
+    // button began it: if the manager's pressed latch stayed set, it would swallow the
+    // next press of any button. CancelPress does nothing when no press is in flight.
+    m_PrimaryDown = false;
+    m_UI->CancelPress(PointerCancelCause::PointerStreamEnded);
     m_UI->OnCursorEnter(false);
     m_PointerWasOver = false;
     // Drop back to the cheaper passive Update path: with the cursor gone there's
@@ -641,6 +685,8 @@ void GameUIHost::Update(float deltaTime, uint32_t extentW, uint32_t extentH)
     if (!m_UI)
         return;
     m_UI->SetLayoutSizeOverride(extentW, extentH);
+    m_ExtentW = extentW;
+    m_ExtentH = extentH;
     const float previousScale = m_UI->GetContentScale();
     m_UI->Update(deltaTime, m_Interactive);
     if (m_PointerWasOver && previousScale != m_UI->GetContentScale())

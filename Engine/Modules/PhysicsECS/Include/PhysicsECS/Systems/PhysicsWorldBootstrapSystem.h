@@ -10,6 +10,8 @@ namespace GameEngine::PhysicsECS
 class PhysicsWorldBootstrapSystem : public ECS::ISystem
 {
 public:
+    static constexpr ECS::SystemRunsIn RunsIn = ECS::SystemRunsIn::PlayOnly;
+
     const char* GetName() const override { return "PhysicsWorldBootstrap"; }
     static void SetProjectSettings(const Physics::PhysicsWorldSettings& settings);
     static Physics::PhysicsWorldSettings GetProjectSettings();

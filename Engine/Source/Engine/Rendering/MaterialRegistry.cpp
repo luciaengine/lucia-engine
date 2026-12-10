@@ -442,7 +442,7 @@ void MaterialRegistry::InstallLegacyPropertyLayouts(Material& mat)
                     return p.HasLane && p.ByteOffset < offset + bytes && offset < p.ByteOffset + p.ByteSize;
                 }))
             continue; // A typed modifier property owns these bytes.
-        mat.m_PropertyLayouts.try_emplace(HashStringId(lane.Name), Material::PropertyLayout{offset, bytes});
+        mat.m_PropertyLayouts.InsertOrAssign(HashStringId(lane.Name), Material::PropertyLayout{offset, bytes});
     }
 }
 
@@ -498,6 +498,9 @@ Material* MaterialRegistry::Register(const GUID& guid,
             // epoch; PackMaterialSSBO repacks the shared MaterialParams SSBO on
             // the next frame. No per-material GPU upload.
             ApplyDocumentToMaterial(*existing, doc);
+            // A named document renames the material; an unnamed one keeps its name.
+            if (!doc.materialName.empty() && existing->m_Name != doc.materialName)
+                existing->m_Name = doc.materialName;
         }
         return existing;
     }

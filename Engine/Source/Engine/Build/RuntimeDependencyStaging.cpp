@@ -1,9 +1,8 @@
 #include "Engine/Build/RuntimeDependencyStaging.h"
 
 #include "Scripting/PathResolver.h"
+#include "Types/StringUtils.h"
 
-#include <algorithm>
-#include <cctype>
 #include <fstream>
 #include <sstream>
 #include <system_error>
@@ -66,6 +65,10 @@ constexpr RuntimeDependency kEngineRuntimeSet[] = {
     // a fallback dir, so candidate order is what picks the flavor.
     {"mimalloc", "mimalloc-debug;mimalloc", false},
     {"mimalloc redirect", "mimalloc-redirect", false},
+#if defined(__linux__) && defined(NETHOST_AVAILABLE)
+    // Windows delay-loads nethost. On Linux, libEngine.so and the Player load it at start, so every game ships it.
+    {".NET nethost", "nethost", true},
+#endif
 };
 
 constexpr RuntimeDependency kManagedHostingSet[] = {
@@ -123,9 +126,8 @@ bool ReadDepsJsonRuntimeAssemblies(const fs::path& depsJson, std::vector<std::st
 // so the tables stay platform-neutral (Engine.dll vs libEngine.so).
 std::string NormalizedDependencyStem(std::string stem)
 {
-    std::transform(stem.begin(), stem.end(), stem.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (stem.rfind("lib", 0) == 0 && stem.size() > 3)
+    stem = ToLowerAscii(stem);
+    if (stem.starts_with("lib") && stem.size() > 3)
         stem.erase(0, 3);
     return stem;
 }
@@ -189,7 +191,7 @@ bool StageCuratedDependencySet(const std::vector<fs::path>& sourceDirs, const fs
             candidate = NormalizedDependencyStem(std::move(candidate));
             for (const SharedLibrary& lib : libraries)
             {
-                const bool matches = prefix ? lib.Stem.rfind(candidate, 0) == 0 : lib.Stem == candidate;
+                const bool matches = prefix ? lib.Stem.starts_with(candidate) : lib.Stem == candidate;
                 if (!matches)
                     continue;
                 std::error_code copyEc;

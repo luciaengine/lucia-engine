@@ -7,18 +7,39 @@
 
 #include "Logger/Logger.h"
 #include "Mathematics/Interpolation.h"
+#include "Types/StringUtils.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <string>
+
 #include <nlohmann/json.hpp>
 
 namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 {
 using namespace ::GameEngine::Rendering;
 static_assert(sizeof(LightUploadNode::GPULightPacked) == 144, "GPULightPacked must be 144 bytes");
+
+namespace
+{
+void LogClusteredLightOverflow(const ViewDesc& view, uint32_t droppedCount, uint32_t totalCount)
+{
+    const std::string viewId = "view " + std::to_string(static_cast<uint32_t>(view.id));
+    const std::string label = (view.debugName != nullptr && view.debugName[0] != '\0')
+                                  ? (std::string("\"") + view.debugName + "\" (" + viewId + ")")
+                                  : viewId;
+    const std::string limitText = FormatGroupedInteger(kMaxClusteredLights);
+    Logger::Log::Warning(
+        "Clustered lighting: {} dropped {} of {} (limit {} per view), keeping the strongest {}. "
+        "Reduce active point, spot, or area lights or cull distant lights to stay within {} per view. "
+        "Debug statistics report the dropped count (droppedClusteredLights).",
+        label, FormatCount(droppedCount, "clustered light", "clustered lights"), FormatGroupedInteger(totalCount),
+        limitText, limitText, limitText);
+}
+} // namespace
 
 bool LightUploadNode::IsBufferedLight(const ExtractedLight& light)
 {
@@ -122,45 +143,39 @@ bool LightUploadNode::Initialize(std::string nodeId, std::string nodeJson, std::
 
     try
     {
-        auto j = nlohmann::json::parse(m_Json);
-        if (j.is_object())
+        auto parsedJson = nlohmann::json::parse(m_Json);
+        if (parsedJson.is_object())
         {
-            if (j.contains("forwardBuffer") && j["forwardBuffer"].is_string())
-                m_ForwardBufferRef = j["forwardBuffer"].get<std::string>();
-            if (j.contains("buffer") && j["buffer"].is_string())
+            if (parsedJson.contains("forwardBuffer") && parsedJson["forwardBuffer"].is_string())
+                m_ForwardBufferRef = parsedJson["forwardBuffer"].get<std::string>();
+            if (parsedJson.contains("buffer") && parsedJson["buffer"].is_string())
             {
-                m_BufferRef = j["buffer"].get<std::string>();
+                m_BufferRef = parsedJson["buffer"].get<std::string>();
             }
         }
     }
-    catch (const std::exception& e)
+    catch (const std::exception& exception)
     {
         if (outError)
-            *outError = std::string("JSON parse failed: ") + e.what();
+            *outError = std::string("JSON parse failed: ") + exception.what();
         return false;
     }
 
     return true;
 }
 
-void LightUploadNode::DeclareForView(ViewDeclare& d)
+void LightUploadNode::DeclareForView(ViewDeclare& declare)
 {
-    // Dissolved into the upload ring, EXACT-size: header +
-    // count*sizeof(GPULightPacked) instead of the blueprint's full kMaxBufferedLights
-    // worst case — every byte written at
-    // declaration, so the old zero-fill of unused records has nothing to
-    // cover. Directional/ambient stay out-of-band via LightUBO (same filter
-    // as the old exec).
-    const auto* viewDesc = d.Services.Views().FindViewDesc(d.View.id);
+    // Pack exact-size clustered lights into the upload ring. Directional and ambient lights stay in LightUBO.
+    const auto* viewDesc = declare.Services.Views().FindViewDesc(declare.View.id);
     const uint64_t worldId = viewDesc ? viewDesc->worldId : 0u;
     // Pre-sorted strongest-first by RenderServices::FinalizeWorldLights, so the
-    // kMaxBufferedLights truncation below (a first-N walk) keeps the top-contribution
-    // lights deterministically instead of dropping by arbitrary iteration order.
-    const auto lights = d.Services.GetWorldLights(worldId);
+    // kMaxBufferedLights truncation keeps the top-contribution lights deterministically.
+    const auto lights = declare.Services.GetWorldLights(worldId);
 
     if (!m_ForwardBufferRef.empty())
     {
-        auto forward = d.Frame.AllocUpload<ForwardLightUBO>();
+        auto forward = declare.Frame.AllocUpload<ForwardLightUBO>();
         if (forward.Ptr)
         {
             ForwardLightUBO ubo{};
@@ -174,25 +189,52 @@ void LightUploadNode::DeclareForView(ViewDeclare& d)
                     ubo.uAmbient[i] += light.color[i] * light.intensity;
             }
             ubo.uAmbient[3] = 1.0f;
-            ubo.uTimeParams[0] = d.Services.GetShaderAnimationTimeSeconds();
-            ubo.uTimeParams[1] = d.Services.GetScrollAnimationTimeSeconds();
+            ubo.uTimeParams[0] = declare.Services.GetShaderAnimationTimeSeconds();
+            ubo.uTimeParams[1] = declare.Services.GetScrollAnimationTimeSeconds();
             ubo.uTimeParams[2] =
-                d.Services.TemporalHistory().ResolveDeformationClock(Time::GetCumulativeSeconds()).TimeSeconds;
+                declare.Services.TemporalHistory().ResolveDeformationClock(Time::GetCumulativeSeconds()).TimeSeconds;
             ubo.uTimeParams[3] = ubo.uTimeParams[1];
-            d.Services.PackViewMaterialGlobals(d.View.id, worldId, ubo);
+            declare.Services.PackViewMaterialGlobals(declare.View.id, worldId, ubo);
             std::memcpy(forward.Ptr, &ubo, sizeof(ubo));
-            d.PublishBuffer(m_ForwardBufferRef, {forward.Buffer, forward.Offset, sizeof(ubo), {}});
+            declare.PublishBuffer(m_ForwardBufferRef, {forward.Buffer, forward.Offset, sizeof(ubo), {}});
         }
     }
 
+    uint32_t totalClusterable = 0;
+    for (const auto& light : lights)
+    {
+        if (IsBufferedLight(light))
+            ++totalClusterable;
+    }
+
+    const uint32_t uploadedCount = std::min(totalClusterable, kMaxClusteredLights);
+    const uint32_t droppedCount = totalClusterable - uploadedCount;
+
     // Point-shadow atlas slot of each buffered light, by its buffer index. Computed once per (view,
     // frame) by the shadow assignment; -1 for lights the atlas budget did not admit.
-    const auto camData = d.Services.Views().ResolveCameraData(d.View.id);
-    const LightBufferUpload upload =
-        UploadLightBuffer(d.Frame, lights, camData, d.Services.PointShadowSlotOfCluster(d.View.id, worldId, camData));
+    const auto cameraData = declare.Services.Views().ResolveCameraData(declare.View.id);
+    const LightBufferUpload upload = UploadLightBuffer(
+        declare.Frame, lights, cameraData,
+        declare.Services.PointShadowSlotOfCluster(declare.View.id, worldId, cameraData));
     if (!upload.Valid())
         return;
-    d.PublishBuffer(m_BufferRef, {upload.Buffer, upload.Offset, upload.Bytes, /*Graph*/ {}});
+
+    auto& perView = declare.Services.Views().PerView(declare.View.id);
+    perView.DroppedClusteredLights = droppedCount;
+    if (droppedCount > 0u)
+    {
+        if (!perView.ClusteredLightOverflowWarned)
+        {
+            perView.ClusteredLightOverflowWarned = true;
+            LogClusteredLightOverflow(declare.View, droppedCount, totalClusterable);
+        }
+    }
+    else
+    {
+        perView.ClusteredLightOverflowWarned = false;
+    }
+
+    declare.PublishBuffer(m_BufferRef, {upload.Buffer, upload.Offset, upload.Bytes, /*Graph*/ {}});
 }
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

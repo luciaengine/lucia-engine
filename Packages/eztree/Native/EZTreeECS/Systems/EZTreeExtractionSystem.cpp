@@ -17,16 +17,24 @@
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/ViewRegistry.h"
 #include "Engine/Rendering/MaterialRegistry.h"
+#include "Engine/Rendering/MaterialVertexAnimation.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/ShadowCasterChangeStage.h"
 #include "Engine/Rendering/WorldDrawTypes.h"
+#include "Mathematics/Interpolation.h"
+#include "Mathematics/Vector3.h"
+#include "Mathematics/Vector4.h"
 #include "Rendering/Common/MatrixUtils.h"
 #include "Rendering/Core/Device.h"
-#include "Rendering/Core/GPUScene.h"
+#include "Rendering/Core/GPUInstanceDepthClass.h"
 #include "Rendering/Core/GPUInstanceWorldKey.h"
+#include "Platform/Environment.h"
+#include "Rendering/Core/GPUScene.h"
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -54,6 +62,7 @@ float WindVolumeSpeedBound(ECS::World& world)
         });
     return bound;
 }
+}
 
 void SubmitPart(Engine::Renderer::RenderServices& renderServices,
                 ECS::World& world,
@@ -63,7 +72,8 @@ void SubmitPart(Engine::Renderer::RenderServices& renderServices,
                 Rendering::MeshGPUHandle meshHandle,
                 const GUID& materialGuid,
                 float boundsInflation,
-                uint32& instanceIndex)
+                uint32& instanceIndex,
+                std::vector<Engine::Renderer::ShadowCasterChangeSphere>& changedCasters)
 {
     if (!meshHandle.IsValid())
         return;
@@ -108,15 +118,14 @@ void SubmitPart(Engine::Renderer::RenderServices& renderServices,
     instance.materialIndex = materialIndex;
     const uint64 worldId = world.GetWorldId();
     const uint32 worldKey16 = Rendering::PackWorldKey16(worldId);
-    // Keep the custom GPU-scene path in lockstep with the normal render
-    // extraction path. Shadow scatter uses these depth-class bits to route
-    // material-dependent casters (alpha test / vertex modifiers) and
-    // double-sided casters to the matching shadow batch; the mirror bit splits
-    // negative-determinant instances so their winding is compensated.
-    instance.flags = 1u | 2u
+    // Match RenderExtractionSystem's flags: depth class, shadow-dynamic for deforming
+    // materials, and mirrored winding parity.
+    instance.flags = Rendering::kInstanceFlagCastsShadows | Rendering::kInstanceFlagReceivesShadows
         | Rendering::DepthClassInstanceFlagBits(
             renderServices.Materials().GetMaterialDepthClass(materialIndex))
         | (worldKey16 << 16);
+    if (Engine::Renderer::MaterialDeformsVertices(*material))
+        instance.flags |= Rendering::kInstanceFlagShadowDynamic;
     if (mirrored && Rendering::MirroredWindingEnabled())
         instance.flags |= Rendering::kInstanceFlagMirrored;
     instance.lodBias = 0.0f;
@@ -128,10 +137,26 @@ void SubmitPart(Engine::Renderer::RenderServices& renderServices,
     const float sz = std::sqrt(elements[8] * elements[8] + elements[9] * elements[9] + elements[10] * elements[10]);
     instance.boundingRadius = (bounds.Box.Radius() + boundsInflation) * std::max({sx, sy, sz});
 
-    if (instanceIndex == 0xFFFFFFFFu)
+    // The shadow caches see no other signal for this producer's rows than the changes it posts.
+    const std::span<const float> deformationMargins =
+        renderServices.Materials().MaterialDeformationMarginSpanAsLastCulled();
+    if (instanceIndex == Rendering::GPUScene::kInvalidInstanceIndex)
+    {
         instanceIndex = scene->AddInstance(instance);
+        if (instanceIndex != Rendering::GPUScene::kInvalidInstanceIndex)
+            Engine::Renderer::AppendCasterRowChange(nullptr, instance, deformationMargins, changedCasters);
+    }
     else
+    {
+        assert(instanceIndex < scene->GetInstances().size() &&
+               "EZTree runtime row index exceeds GPUScene instance count");
+        const Rendering::GPUInstance previous = scene->GetInstances()[instanceIndex];
+        Engine::Renderer::AppendCasterRowChange(&previous, instance, deformationMargins, changedCasters);
         scene->UpdateInstance(instanceIndex, instance);
+    }
+    // The GPU scene holds its row limit: the tree has no row and is not drawn.
+    if (instanceIndex == Rendering::GPUScene::kInvalidInstanceIndex)
+        return;
 
     const auto& views = renderServices.Views().GetViews();
     if (views.empty())
@@ -159,22 +184,55 @@ void SubmitPart(Engine::Renderer::RenderServices& renderServices,
         renderServices.SubmitWorldSubmissions(submissions);
 }
 
-
-void RemoveInstance(Rendering::GPUScene* scene, uint32& index)
+TreeRuntimeState BuildTreeRuntimeState(const TreeVariant& variant, const Components::EZTree& tree)
 {
-    if (index == 0xFFFFFFFFu)
-        return;
-    if (scene)
-        scene->RemoveInstance(index);
-    index = 0xFFFFFFFFu;
+    TreeRuntimeState state{};
+    state.OptionsHash = variant.Hash;
+    state.MaterialHash = variant.Hash;
+    state.CombinedMeshHandleId = static_cast<uint64>(variant.Combined);
+    state.BranchMeshHandleId = static_cast<uint64>(variant.Branches);
+    state.LeafMeshHandleId = static_cast<uint64>(variant.Leaves);
+    state.TrellisMeshHandleId = static_cast<uint64>(variant.Trellis);
+    state.BranchInstanceIndex = tree.RuntimeBranchInstanceIndex;
+    state.LeafInstanceIndex = tree.RuntimeLeafInstanceIndex;
+    state.TrellisInstanceIndex = tree.RuntimeTrellisInstanceIndex;
+    state.MeshGuid = variant.MeshKey;
+    state.MaterialsAwaitLoad = tree.RuntimeMaterialsAwaitLoad;
+    return state;
 }
 
-void ReleasePartInstances(Engine::Renderer::RenderServices& renderServices, Components::EZTree& tree)
+void ReleasePartInstances(Engine::Renderer::RenderServices& renderServices,
+                          Components::EZTree& tree,
+                          std::vector<Engine::Renderer::ShadowCasterChangeSphere>& changedCasters)
 {
+    constexpr uint32 kInvalidSlot = Rendering::GPUScene::kInvalidInstanceIndex;
     auto* scene = renderServices.GetGPUScene();
-    RemoveInstance(scene, tree.RuntimeBranchInstanceIndex);
-    RemoveInstance(scene, tree.RuntimeLeafInstanceIndex);
-    RemoveInstance(scene, tree.RuntimeTrellisInstanceIndex);
+    if (!scene)
+    {
+        tree.RuntimeBranchInstanceIndex = kInvalidSlot;
+        tree.RuntimeLeafInstanceIndex = kInvalidSlot;
+        tree.RuntimeTrellisInstanceIndex = kInvalidSlot;
+        return;
+    }
+
+    const std::span<const float> margins = renderServices.Materials().MaterialDeformationMarginSpanAsLastCulled();
+    std::array<uint32, 3> slots{};
+    std::size_t slotCount = 0;
+    for (uint32* index : {&tree.RuntimeBranchInstanceIndex,
+                          &tree.RuntimeLeafInstanceIndex,
+                          &tree.RuntimeTrellisInstanceIndex})
+    {
+        if (*index == kInvalidSlot)
+            continue;
+        assert(*index < scene->GetInstances().size() &&
+               "EZTree runtime row index exceeds GPUScene instance count");
+        const Rendering::GPUInstance row = scene->GetInstances()[*index];
+        changedCasters.push_back(Engine::Renderer::EnclosingCasterSphere(row, row, 1.0f, margins));
+        slots[slotCount++] = *index;
+        *index = kInvalidSlot;
+    }
+    if (slotCount != 0)
+        scene->RemoveInstances(std::span<const uint32>(slots.data(), slotCount));
 }
 
 std::array<uint32, 3> PartInstances(const Components::EZTree& tree)
@@ -244,6 +302,7 @@ Engine::Renderer::ImpostorBakeRequest MakeImpostorBakeRequest(const TreeVariant&
 void WriteVariantToTree(const TreeVariant& variant, Components::EZTree& tree)
 {
     tree.RuntimeOptionsHash = variant.Hash;
+    tree.RuntimeMaterialHash = variant.Hash;
     tree.RuntimeMeshHandleId = static_cast<uint64>(variant.Combined);
     tree.RuntimeBranchMeshHandleId = static_cast<uint64>(variant.Branches);
     tree.RuntimeLeafMeshHandleId = static_cast<uint64>(variant.Leaves);
@@ -267,18 +326,31 @@ struct EZTreeExtractionSystem::FrameContext
     FlatMap<uint64, TreeVariant> Variants;
 };
 
+EZTreeExtractionSystem::EZTreeExtractionSystem(Engine::Renderer::RenderServices* renderServices)
+    : m_RenderServices(renderServices)
+    , m_CasterChangeStage(renderServices ? renderServices->CreateShadowCasterChangeStage() : nullptr)
+{
+}
+
 EZTreeExtractionSystem::~EZTreeExtractionSystem()
 {
     auto* service = EZTreeService::TryGet();
     if (!service)
         return;
     for (const auto& [key, binding] : m_Bindings)
-        service->ReleaseVariant(binding.Hash);
+    {
+        if (service->TakeTreeRuntime(key.first, ECS::EntityHandle::FromBits(key.second)).has_value()
+            && binding.Hash != 0)
+        {
+            service->ReleaseVariant(binding.Hash);
+        }
+    }
 }
 
 void EZTreeExtractionSystem::Update(ECS::World& world, float32 /*deltaTime*/)
 {
-    if (!m_RenderServices)
+    Rendering::IDevice* const device = m_RenderServices ? m_RenderServices->GetDevice() : nullptr;
+    if (!device)
         return;
 
     auto* service = EZTreeService::TryGet();
@@ -294,14 +366,19 @@ void EZTreeExtractionSystem::Update(ECS::World& world, float32 /*deltaTime*/)
 
     // An in-place device rebuild freed every submesh. The service regenerates the
     // variants; the trees drop their GPU instances and add them again below.
-    const uint64 deviceGeneration = m_RenderServices->GetDevice()
-        ? m_RenderServices->GetDevice()->GetDeviceRebuildGeneration() : 0u;
+    const uint64 deviceGeneration = device->GetDeviceRebuildGeneration();
     const bool deviceRebuilt = deviceGeneration != m_LastDeviceRebuildGeneration && deviceGeneration != 0u;
     m_LastDeviceRebuildGeneration = deviceGeneration;
     service->Refresh(deviceGeneration);
 
+    const uint64 worldId = world.GetWorldId();
+    m_ChangedCasters.clear();
+    service->DrainPendingCasterChanges(worldId, m_ChangedCasters);
+    m_MadeBounds.clear();
+    m_StaleMeshComponents.clear();
+
     ++m_UpdateStamp;
-    FrameContext frame{world, *service, world.GetWorldId(), WindVolumeSpeedBound(world), deviceRebuilt, {}};
+    FrameContext frame{world, *service, worldId, WindVolumeSpeedBound(world), deviceRebuilt, {}};
     // The rebuild freed the variant meshes and the atlases: unlink, and link again below.
     if (deviceRebuilt)
     {
@@ -322,9 +399,25 @@ void EZTreeExtractionSystem::Update(ECS::World& world, float32 /*deltaTime*/)
                              const ECS::ComponentDisabled<Components::EZTree>* treeOff)
         { ExtractTree(frame, entity, tree, !disabled && !inactive && !treeOff); });
 
+    // The tree draws through this system, not through the mesh path. Deferred, because other systems
+    // iterate this world in the same wave; the world applies them at its next ProcessCommands.
+    for (const ECS::EntityHandle entity : m_StaleMeshComponents)
+    {
+        if (world.GetComponent<Components::MeshRenderer>(entity))
+            world.RemoveComponent<Components::MeshRenderer>(entity);
+        if (world.GetComponent<Components::MeshGPUData>(entity))
+            world.RemoveComponent<Components::MeshGPUData>(entity);
+    }
+    for (const auto& [entity, madeBounds] : m_MadeBounds)
+        world.AddComponent(entity, madeBounds);
+
     ReleaseUnseenTrees(frame.WorldId, *service);
 
     RequestImpostors(frame);
+
+    // The render extraction posts in the same wave: this pass posts to its own stage.
+    if (m_CasterChangeStage)
+        m_CasterChangeStage->Post(worldId, m_ChangedCasters);
 }
 
 void EZTreeExtractionSystem::RequestImpostors(FrameContext& frame)
@@ -372,27 +465,34 @@ void EZTreeExtractionSystem::ExtractTree(FrameContext& frame,
                                          Components::EZTree& tree,
                                          bool active)
 {
-    // Deferred, as every structural change here: an immediate one moves the entity to
-    // another archetype under the query and leaves `tree` pointing at the old row.
-    if (frame.World.GetComponent<Components::MeshRenderer>(entity))
-        frame.World.RemoveComponent<Components::MeshRenderer>(entity);
-    if (frame.World.GetComponent<Components::MeshGPUData>(entity))
-        frame.World.RemoveComponent<Components::MeshGPUData>(entity);
+    if (frame.World.GetComponent<Components::MeshRenderer>(entity) ||
+        frame.World.GetComponent<Components::MeshGPUData>(entity))
+    {
+        m_StaleMeshComponents.push_back(entity);
+    }
 
     const uint64 hash = EZTree::HashOptions(tree.Options) ^ static_cast<uint64>(tree.RandomizeCounter);
-    TreeBinding* binding = m_Bindings.Find(BindingKey{frame.WorldId, entity.id});
+    const BindingKey bindingKey{frame.WorldId, entity.Bits()};
+    TreeBinding* binding = m_Bindings.Find(bindingKey);
     if (!binding)
     {
+        if (std::optional<TreeRuntimeState> staleRuntime = frame.Service.TakeTreeRuntime(frame.WorldId, entity))
+        {
+            const uint64 staleHash = staleRuntime->OptionsHash;
+            (void)frame.Service.ReleasePartInstances(*m_RenderServices, *staleRuntime, m_ChangedCasters);
+            if (staleHash != 0)
+                frame.Service.ReleaseVariant(staleHash);
+        }
         // A tree this system has not seen holds no variant reference and no GPU
         // instance of this system, whatever its runtime fields say: they may be
         // bytes copied from another world.
         ReleaseVariantFields(tree);
-        binding = &m_Bindings.InsertOrAssign(BindingKey{frame.WorldId, entity.id}, TreeBinding{});
+        binding = &m_Bindings.InsertOrAssign(bindingKey, TreeBinding{});
     }
     binding->Stamp = m_UpdateStamp;
     if (frame.DeviceRebuilt)
     {
-        ReleasePartInstances(*m_RenderServices, tree);
+        ReleasePartInstances(*m_RenderServices, tree, m_ChangedCasters);
         binding->Instances = PartInstances(tree);
     }
 
@@ -405,7 +505,7 @@ void EZTreeExtractionSystem::ExtractTree(FrameContext& frame,
         frame.Variants.InsertOrAssign(hash, acquired);
         Components::LocalBounds bounds{};
         bounds.Box = acquired.Bounds;
-        frame.World.AddComponent(entity, bounds);
+        m_MadeBounds.emplace_back(entity, bounds);
     }
     else if (tree.RuntimeOptionsHash == 0)
     {
@@ -421,14 +521,18 @@ void EZTreeExtractionSystem::ExtractTree(FrameContext& frame,
 
     if (!active)
     {
-        ReleasePartInstances(*m_RenderServices, tree);
+        ReleasePartInstances(*m_RenderServices, tree, m_ChangedCasters);
         binding->Instances = PartInstances(tree);
+        frame.Service.StoreTreeRuntime(frame.WorldId, entity, BuildTreeRuntimeState(*variant, tree));
         return;
     }
 
     const auto* worldTransform = frame.World.GetComponent<Components::WorldTransform>(entity);
     if (!worldTransform)
+    {
+        frame.Service.StoreTreeRuntime(frame.WorldId, entity, BuildTreeRuntimeState(*variant, tree));
         return;
+    }
 
     // Every part has the same bounds and inflation, so every part has the same instance sphere and
     // the scatter switches all parts of a tree to its impostor card in the same frame. The wind
@@ -439,20 +543,22 @@ void EZTreeExtractionSystem::ExtractTree(FrameContext& frame,
     const float inflation = WindVolumeCullMargin(tree.Options, frame.VolumeSpeedBound);
     SubmitPart(*m_RenderServices, frame.World, entity, *worldTransform, bounds, variant->Branches,
                SelectBarkMaterial(*m_RenderServices, variant->Materials), inflation,
-               tree.RuntimeBranchInstanceIndex);
+               tree.RuntimeBranchInstanceIndex, m_ChangedCasters);
     SubmitPart(*m_RenderServices, frame.World, entity, *worldTransform, bounds, variant->Leaves,
                SelectLeafMaterial(*m_RenderServices, variant->Materials), inflation,
-               tree.RuntimeLeafInstanceIndex);
+               tree.RuntimeLeafInstanceIndex, m_ChangedCasters);
     SubmitPart(*m_RenderServices, frame.World, entity, *worldTransform, bounds, variant->Trellis,
-               variant->Materials.Trellis, inflation, tree.RuntimeTrellisInstanceIndex);
+               variant->Materials.Trellis, inflation, tree.RuntimeTrellisInstanceIndex, m_ChangedCasters);
     if (auto* scene = m_RenderServices->GetGPUScene())
         OwnPartInstances(*scene, *variant, tree);
     binding->Instances = PartInstances(tree);
+    frame.Service.StoreTreeRuntime(frame.WorldId, entity, BuildTreeRuntimeState(*variant, tree));
 }
 
 void EZTreeExtractionSystem::ReleaseVariantFields(Components::EZTree& tree)
 {
     tree.RuntimeOptionsHash = 0;
+    tree.RuntimeMaterialHash = 0;
     tree.RuntimeBranchInstanceIndex = 0xFFFFFFFFu;
     tree.RuntimeLeafInstanceIndex = 0xFFFFFFFFu;
     tree.RuntimeTrellisInstanceIndex = 0xFFFFFFFFu;
@@ -461,15 +567,17 @@ void EZTreeExtractionSystem::ReleaseVariantFields(Components::EZTree& tree)
 void EZTreeExtractionSystem::ReleaseUnseenTrees(uint64 worldId, EZTreeService& service)
 {
     // A tree the query did not visit this pass was destroyed or lost its component.
-    auto* scene = m_RenderServices->GetGPUScene();
-    m_Bindings.EraseIf([this, worldId, scene, &service](const BindingKey& key, TreeBinding& binding)
+    m_Bindings.EraseIf([this, worldId, &service](const BindingKey& key, TreeBinding& binding)
     {
         if (key.first != worldId || binding.Stamp == m_UpdateStamp)
             return false;
-        for (uint32& index : binding.Instances)
-            RemoveInstance(scene, index);
-        if (binding.Hash != 0)
-            service.ReleaseVariant(binding.Hash);
+        if (std::optional<TreeRuntimeState> runtime =
+                service.TakeTreeRuntime(worldId, ECS::EntityHandle::FromBits(key.second)))
+        {
+            (void)service.ReleasePartInstances(*m_RenderServices, *runtime, m_ChangedCasters);
+            if (binding.Hash != 0)
+                service.ReleaseVariant(binding.Hash);
+        }
         return true;
     });
 }

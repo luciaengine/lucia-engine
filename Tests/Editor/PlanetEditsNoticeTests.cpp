@@ -26,7 +26,7 @@ TEST(PlanetEditsNotice, OnlyAPlanetWithEditsTheGpuCannotDrawShowsTheNotice)
         TerrainService::Shutdown();
     TerrainService::Initialize();
     TerrainService& service = TerrainService::Get();
-    constexpr uint32 kPlanet = 7;
+    const ECS::EntityHandle kPlanet(7, 1);
 
     EXPECT_EQ(Editor::DescribeUndrawnPlanetEdits(service, kPlanet, true), "") << "a planet without edits";
 

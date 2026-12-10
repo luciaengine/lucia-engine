@@ -63,6 +63,7 @@ class MetalQueryPool : public IQueryPool
     void InvalidateCachedTimestampResults(uint32_t frameIndex) override;
     void EndFrame() override;
 
+    bool SupportsTimestamps(const CommandList* commandList) const override;
     uint32_t WriteTimestamp(CommandList* commandList, TimestampPoint point,
                             const std::string& name = "") override;
     TimestampSemantics GetTimestampSemantics() const override
@@ -83,7 +84,6 @@ class MetalQueryPool : public IQueryPool
     bool GetOcclusionResult(uint32_t queryIndex, QueryResult& outResult) override;
     bool GetPipelineStatsResult(uint32_t queryIndex, PipelineStatistics& outStatistics) const override;
 
-    const ProfilingStats& GetProfilingStats() const override;
     double GetTimestampPeriod() const override;
     double TimestampToMs(uint64_t timestamp) const override;
     std::vector<QueryResult> GetAllTimestampResults() const override;
@@ -190,7 +190,6 @@ class MetalQueryPool : public IQueryPool
     // Counter-heap samples converted to the sampleTimestamps GPU domain, reused per resolve.
     std::vector<MTL::CounterResultTimestamp> m_ConvertedHeapSamples;
 
-    ProfilingStats m_Stats{};
     mutable std::recursive_mutex m_Mutex;
     bool m_Valid = false;
     // Opt-in: off by default so the render path never attaches the visibility

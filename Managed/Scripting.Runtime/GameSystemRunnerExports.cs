@@ -5,16 +5,15 @@ using System.Runtime.InteropServices;
 namespace GameEngine.Scripting.Runtime
 {
     /// <summary>
-    /// Native-callable exports for standalone builds.
+    /// Native-callable exports for ManagedSystemBridge, in the Player and in the editor's Play.
     ///
     /// Under CoreCLR: ManagedSystemBridge resolves these via
     /// CoreCLRHost::GetManagedFunction() (by .NET type+method name).
     /// The EntryPoint strings are ignored.
     ///
-    /// Under NativeAOT: The desktop Player resolves the native exports by
-    /// EntryPoint name. The mobile Player links the exports when it builds.
-    ///
-    /// In editor builds, PlayModeDriver calls GameSystemRunner directly instead.
+    /// Under NativeAOT: These appear in the DLL export table by EntryPoint name.
+    /// The desktop Player resolves the native exports by EntryPoint name
+    /// (LoadLibrary + GetProcAddress("ge_scripts_*")). The mobile Player links the exports when it builds.
     /// </summary>
     public static class GameSystemRunnerExports
     {

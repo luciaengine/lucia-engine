@@ -22,6 +22,7 @@
 #include "Editor/Hierarchy/HierarchyGameplayTags.h"
 #include "Editor/Hierarchy/HierarchyEmptyParent.h"
 #include "Editor/Hierarchy/HierarchyEntity/HierarchyEntityCommands.h"
+#include "Editor/Hierarchy/HierarchyEntity/HierarchyEntityDecode.h"
 #include "Editor/Hierarchy/HierarchyEntity/HierarchyEntityDelete.h"
 #include "Editor/Hierarchy/HierarchyEntity/HierarchyEntityRename.h"
 #include "Editor/Hierarchy/HierarchyOrdering.h"
@@ -49,6 +50,7 @@
 #include "Components/Spline/SplineComponent.h"
 #include "Components/Terrain/TerrainGrass.h"
 #include "Components/Transform.h"
+#include "Core/CpuProfiler.h"
 #include "Core/Engine.h"
 #include "ECS/Components.h"   // Disabled marker component
 #include "ECS/Component/ComponentRegistry.h"
@@ -58,6 +60,7 @@
 #include "Editor/Assets/AsyncAssetHelpers.h"
 #include "Editor/DragDropPayloads.h"
 #include "Editor/EditorTreeTitleIconVars.h"
+#include "Editor/Entities/EntityDisplayName.h"
 #include "Editor/Entities/EntityDuplicate.h"
 #include "Editor/Entities/EntityMaterialTextureAssign.h"
 #include "Editor/Hierarchy/HierarchyEnableState.h"
@@ -109,6 +112,8 @@
 #include "UndoRedo/MaterialDropOnMeshCommand.h"
 #include "UndoRedo/ReparentReorderEntitiesCommand.h"
 #include "UndoRedo/TextureDropOnMeshCommand.h"
+#include "UndoRedo/History/HistoryValueFormatter.h"
+#include "UndoRedo/SelectionStepCommand.h"
 #include "UndoRedo/UndoRedoService.h"
 #include "VersionControl/Ui/HierarchyVcsController.h"
 #include "Editor/Vcs/VcsStatusUi.h"
@@ -320,6 +325,12 @@ inline bool SelectionItemSetsEqual(const std::vector<UI::Interaction::ItemId>& a
     return sa == sb;
 }
 
+// The title of a step that creates one entity: "Created: Cube", or the step's name when the entity has no name.
+std::string CreatedEntityTitle(const std::string& stepName, const Name& entityName)
+{
+    return entityName.View().empty() ? stepName : "Created: " + std::string(entityName.View());
+}
+
 class CreateEntityCommand final : public Editor::IEditorCommand
 {
   public:
@@ -377,6 +388,7 @@ class CreateEntityCommand final : public Editor::IEditorCommand
     }
 
     const char* GetName() const override { return m_Name.c_str(); }
+    std::string GetTitle() const override { return CreatedEntityTitle(m_Name, m_EntityName); }
 
     void Do() override { Redo(); }
 
@@ -486,6 +498,7 @@ class CreateParticleEmitterEntityCommand final : public Editor::IEditorCommand
     }
 
     const char* GetName() const override { return m_Name.c_str(); }
+    std::string GetTitle() const override { return CreatedEntityTitle(m_Name, m_EntityName); }
 
     void Do() override { Redo(); }
 
@@ -554,6 +567,7 @@ class CreateComponentEntityCommand final : public Editor::IEditorCommand
     }
 
     const char* GetName() const override { return m_Name.c_str(); }
+    std::string GetTitle() const override { return CreatedEntityTitle(m_Name, m_EntityName); }
 
     void Do() override { Redo(); }
 
@@ -609,6 +623,22 @@ std::unordered_set<HierarchyPanel*>& HierarchyPanelRegistry()
     static std::unordered_set<HierarchyPanel*> s;
     return s;
 }
+
+// The selected entities as the history row names them: "Rock_03", or "Rock_03 and 2 more".
+std::string SelectedEntityNames(const ECS::World* world, const std::vector<UI::Interaction::ItemId>& selection)
+{
+    std::vector<std::string> names;
+    for (const UI::Interaction::ItemId item : selection)
+    {
+        const auto id = static_cast<TreeId>(item);
+        if (id == 0 || id == kRootId || Editor::IsGhostTreeId(id))
+            continue;
+        const ECS::EntityHandle entity = Editor::DecodeHierarchyTreeId(id);
+        names.push_back(world && world->IsValid(entity) ? Editor::EntityDisplayName(*world, entity)
+                                                        : Editor::EntityIdLabel(entity));
+    }
+    return Editor::HistoryValueFormatter::ObjectList(names);
+}
 } // namespace
 
 HierarchyPanel::HierarchyPanel()
@@ -662,10 +692,19 @@ HierarchyPanel::HierarchyPanel()
                                       UI::Interaction::ItemId anchorAfter = m_Selection->GetAnchor();
                                       std::vector<UI::Interaction::ItemId> selectionAfter = m_Selection->GetSelection();
 
-                                      if (m_Undo && !m_SuppressSelectionUndo &&
-                                          (!SelectionItemSetsEqual(m_LastSelectionIds, selectionAfter) ||
-                                           m_LastSelectionAnchor != anchorAfter))
-                                          m_Undo->CommitPendingEdit();
+                                      if (m_Undo && !m_SuppressSelectionUndo)
+                                      {
+                                          std::vector<UI::Interaction::ItemId> selectionBefore = m_LastSelectionIds;
+                                          UI::Interaction::ItemId anchorBefore = m_LastSelectionAnchor;
+
+                                          // Only create an undo command if the selection actually changed.
+                                          if (!SelectionItemSetsEqual(selectionBefore, selectionAfter) || anchorBefore != anchorAfter)
+                                              Editor::CommitSelectionStep<HierarchyPanel, SelectionStep>(
+                                                  *m_Undo, "Hierarchy Selection", *this, &ApplySelectionStep,
+                                                  {std::move(selectionBefore), anchorBefore},
+                                                  {selectionAfter, anchorAfter},
+                                                  SelectedEntityNames(m_World, selectionAfter));
+                                      }
 
                                       // Update snapshot for next time.
                                       m_LastSelectionIds = std::move(selectionAfter);
@@ -693,14 +732,14 @@ HierarchyPanel::HierarchyPanel()
                                               const UI::Interaction::ItemId trueAnchorId = m_Selection->GetAnchor();
                                               ECS::EntityHandle anchorEntity{};
                                               if (trueAnchorId != 0 && trueAnchorId != kRootId)
-                                                  anchorEntity = HierarchyDataProvider::Decode(static_cast<TreeId>(trueAnchorId));
+                                                  anchorEntity = Editor::DecodeHierarchyTreeId(static_cast<TreeId>(trueAnchorId));
                                               if (anchorEntity.IsValid())
                                                   selectedEntities.push_back(anchorEntity);
                                               for (auto sid : allIds)
                                               {
                                                   if (sid == 0 || sid == kRootId)
                                                       continue;
-                                                  ECS::EntityHandle h = HierarchyDataProvider::Decode(static_cast<TreeId>(sid));
+                                                  ECS::EntityHandle h = Editor::DecodeHierarchyTreeId(static_cast<TreeId>(sid));
                                                   if (h.IsValid() && h != anchorEntity)
                                                       selectedEntities.push_back(h);
                                               }
@@ -717,7 +756,7 @@ HierarchyPanel::HierarchyPanel()
                                           if (m_OnSelectEntity && !multi)
                                           {
                                               if (id != 0)
-                                                  m_OnSelectEntity(HierarchyDataProvider::Decode(static_cast<TreeId>(id)));
+                                                  m_OnSelectEntity(Editor::DecodeHierarchyTreeId(static_cast<TreeId>(id)));
                                               else if (selectedEntities.empty())
                                                   m_OnSelectEntity({});
                                           }
@@ -735,7 +774,7 @@ HierarchyPanel::HierarchyPanel()
                                {
         if (!m_OnHierarchyItemActivated || id == 0 || id == kRootId)
             return;
-        m_OnHierarchyItemActivated(HierarchyDataProvider::Decode(id)); });
+        m_OnHierarchyItemActivated(Editor::DecodeHierarchyTreeId(id)); });
     // A slow second click on the selected entity renames it, as F2 does.
     m_Tree->SetOnItemRenameRequested([this](TreeId) { BeginRenameOfSelectedEntity(); });
 
@@ -745,11 +784,12 @@ HierarchyPanel::HierarchyPanel()
     // Per-row styling: add/remove a class when the underlying entity is disabled.
     m_Tree->SetOnRowBound([this](TreeId id, UIElement* row)
                           {
+	        GE_CPU_PROFILE_SCOPE("HierarchyPanel.BindRow");
 	        if (!row)
 	            return;
 	        // A rename field on a row that now shows another entity would rename the wrong one.
 	        const bool showsEntity = id != 0 && id != kRootId && !Editor::IsGhostTreeId(id);
-	        m_EntityRename.OnRowBound(*row, showsEntity ? HierarchyDataProvider::Decode(id) : ECS::EntityHandle{});
+	        m_EntityRename.OnRowBound(*row, showsEntity ? Editor::DecodeHierarchyTreeId(id) : ECS::EntityHandle{});
 	        if (!m_World)
 	            return;
 	        if (id == 0 || id == kRootId)
@@ -767,7 +807,7 @@ HierarchyPanel::HierarchyPanel()
             }
             row->RemoveClass("hierarchy-ghost-row");
 
-	        ECS::EntityHandle handle = HierarchyDataProvider::Decode(id);
+	        ECS::EntityHandle handle = Editor::DecodeHierarchyTreeId(id);
 	        if (!handle.IsValid() || !m_World->IsValid(handle))
 	            return;
 
@@ -775,14 +815,14 @@ HierarchyPanel::HierarchyPanel()
 	        if (!entity.IsValid())
 	            return;
 
-	        if (m_LockedEntityIds.count(handle.id) ||
+	        if (m_LockedEntities.count(handle) ||
                 (m_VcsController && m_VcsController->IsSceneLocked()))
 	            row->AddClass("entity-locked");
 	        else
 	            row->RemoveClass("entity-locked");
 
 	        // Distinguish runtime-created entities during play mode.
-	        if (m_Context && m_Context->PlayMode && m_Context->PlayMode->IsRuntimeEntity(handle.id))
+	        if (m_Context && m_Context->PlayMode && m_Context->PlayMode->IsRuntimeEntity(handle))
 	            row->AddClass("entity-runtime");
 	        else
 	            row->RemoveClass("entity-runtime");
@@ -836,14 +876,13 @@ HierarchyPanel::HierarchyPanel()
                     const TreeId tid = m_Tree->BoundIdOf(row);
                     if (tid == 0 || tid == kRootId)
                         return;
-                    m_OnHoverEntity(HierarchyDataProvider::Decode(tid));
+                    m_OnHoverEntity(Editor::DecodeHierarchyTreeId(tid));
                 });
                 row->RegisterEventHandler(kEventMouseLeave, [this](UIEvent&)
                                           {
                     if (m_OnHoverEntity)
                         m_OnHoverEntity({});
                 });
-
 
                 m_RowEye->AddTo(*row);
             }
@@ -1017,7 +1056,7 @@ HierarchyPanel::HierarchyPanel()
         }
 
         // Display label from primary entity name (best-effort).
-        ECS::EntityHandle h = HierarchyDataProvider::Decode(primaryTid);
+        ECS::EntityHandle h = Editor::DecodeHierarchyTreeId(primaryTid);
         std::string_view label;
         if (h.IsValid() && m_World->IsValid(h))
         {
@@ -1106,7 +1145,7 @@ HierarchyPanel::HierarchyPanel()
         ECS::EntityHandle target{};
         if (req.hit.TargetId != 0 && req.hit.Location != UI::Interaction::DropLocation::OnEmptySpace)
         {
-            target = HierarchyDataProvider::Decode(static_cast<TreeId>(req.hit.TargetId));
+            target = Editor::DecodeHierarchyTreeId(static_cast<TreeId>(req.hit.TargetId));
             if (!target.IsValid() || !m_World->IsValid(target))
                 target = {};
         }
@@ -1131,14 +1170,14 @@ HierarchyPanel::HierarchyPanel()
         {
             if (tid == 0 || tid == kRootId)
                 continue;
-            ECS::EntityHandle moved = HierarchyDataProvider::Decode(static_cast<TreeId>(tid));
+            ECS::EntityHandle moved = Editor::DecodeHierarchyTreeId(static_cast<TreeId>(tid));
             if (!moved.IsValid() || !m_World->IsValid(moved))
                 continue;
 
-            if (destParent.IsValid() && destParent.id == moved.id)
-                return {false, "Cannot parent under self"};
+            if (destParent.IsValid() && destParent == moved)
+                return {false, "An entity cannot be moved into itself."};
             if (destParent.IsValid() && Editor::IsDescendantOf(*m_World, destParent, moved))
-                return {false, "Cycle"};
+                return {false, "An entity cannot be moved into its own child."};
         }
 
         return {true, {}}; });
@@ -1152,7 +1191,7 @@ HierarchyPanel::HierarchyPanel()
 	        if (id == 0 || id == kRootId)
 	            return;
 
-	        ToggleRowEntityEnabled(HierarchyDataProvider::Decode(id), row); });
+	        ToggleRowEntityEnabled(Editor::DecodeHierarchyTreeId(id), row); });
 
     // Icon state check: returns true if entity is enabled, false if disabled
     m_Tree->SetOnIconStateCheck([this](TreeId id) -> bool
@@ -1162,7 +1201,7 @@ HierarchyPanel::HierarchyPanel()
 	        if (id == 0 || id == kRootId)
 	            return false;
 
-	        ECS::EntityHandle handle = HierarchyDataProvider::Decode(id);
+	        ECS::EntityHandle handle = Editor::DecodeHierarchyTreeId(id);
 	        if (!handle.IsValid() || !m_World->IsValid(handle))
 	            return false;
 
@@ -1177,7 +1216,7 @@ HierarchyPanel::HierarchyPanel()
 	        if (id == 0 || id == kRootId)
 	            return;
 
-	        ECS::EntityHandle handle = HierarchyDataProvider::Decode(id);
+	        ECS::EntityHandle handle = Editor::DecodeHierarchyTreeId(id);
 	        if (!handle.IsValid() || !m_World->IsValid(handle))
 	            return;
 
@@ -1196,16 +1235,15 @@ HierarchyPanel::HierarchyPanel()
         if (!m_World) return;
         if (id == 0 || id == kRootId) return;
 
-        ECS::EntityHandle handle = HierarchyDataProvider::Decode(id);
+        ECS::EntityHandle handle = Editor::DecodeHierarchyTreeId(id);
         if (!handle.IsValid() || !m_World->IsValid(handle)) return;
 
-        const std::uint32_t entityId = handle.id;
-        if (m_LockedEntityIds.count(entityId))
-            m_LockedEntityIds.erase(entityId);
+        if (m_LockedEntities.count(handle))
+            m_LockedEntities.erase(handle);
         else
-            m_LockedEntityIds.insert(entityId);
+            m_LockedEntities.insert(handle);
 
-        const bool locked = m_LockedEntityIds.count(entityId) != 0;
+        const bool locked = m_LockedEntities.count(handle) != 0;
         if (row)
         {
             if (locked)
@@ -1220,10 +1258,10 @@ HierarchyPanel::HierarchyPanel()
         if (!m_World) return false;
         if (id == 0 || id == kRootId) return false;
 
-        ECS::EntityHandle handle = HierarchyDataProvider::Decode(id);
+        ECS::EntityHandle handle = Editor::DecodeHierarchyTreeId(id);
         if (!handle.IsValid() || !m_World->IsValid(handle)) return false;
 
-        return m_LockedEntityIds.count(handle.id) != 0 ||
+        return m_LockedEntities.count(handle) != 0 ||
                (m_VcsController && m_VcsController->IsSceneLocked()); });
 
     // Lock state set: applied during drag-to-lock
@@ -1232,14 +1270,13 @@ HierarchyPanel::HierarchyPanel()
         if (!m_World) return;
         if (id == 0 || id == kRootId) return;
 
-        ECS::EntityHandle handle = HierarchyDataProvider::Decode(id);
+        ECS::EntityHandle handle = Editor::DecodeHierarchyTreeId(id);
         if (!handle.IsValid() || !m_World->IsValid(handle)) return;
 
-        const std::uint32_t entityId = handle.id;
         if (locked)
-            m_LockedEntityIds.insert(entityId);
+            m_LockedEntities.insert(handle);
         else
-            m_LockedEntityIds.erase(entityId);
+            m_LockedEntities.erase(handle);
 
         if (row)
         {
@@ -1303,7 +1340,7 @@ HierarchyPanel::HierarchyPanel()
         m_ContextWorldEpoch = m_World ? m_World->GetEntityHandleEpoch() : 0;
         if (id != 0 && id != kRootId)
         {
-            ECS::EntityHandle e = HierarchyDataProvider::Decode(id);
+            ECS::EntityHandle e = Editor::DecodeHierarchyTreeId(id);
             if (m_World && e.IsValid() && m_World->IsValid(e))
             {
                 m_ContextTargetEntity = e;
@@ -1539,6 +1576,9 @@ HierarchyPanel::HierarchyPanel()
 
 void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
 {
+    if (m_Undo)
+        m_Undo->CommitPendingEdit();
+
     if (!m_World)
         return;
 
@@ -1603,7 +1643,7 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
         ECS::EntityHandle parent{};
         if (req.hit.TargetId != 0 && req.hit.Location == UI::Interaction::DropLocation::OnItem)
         {
-            parent = HierarchyDataProvider::Decode(static_cast<TreeId>(req.hit.TargetId));
+            parent = Editor::DecodeHierarchyTreeId(static_cast<TreeId>(req.hit.TargetId));
             if (!parent.IsValid() || !m_World->IsValid(parent))
                 parent = {};
         }
@@ -1617,10 +1657,10 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
             if (Editor::IsHdriPath(texPath))
             {
                 ECS::EntityHandle skybox = Editor::CreateSkyboxEntityFromHdri(
-                    *m_World, *m_Context->Assets, texPath, m_ChangeNotifications,
-                    [ctx = m_Context]() { if (ctx && ctx->OnSceneDirty) ctx->OnSceneDirty(); });
+                    *m_World, *m_Context->Assets, texPath);
                 if (skybox.IsValid())
                 {
+                    NotifyWorldStructure(m_ChangeNotifications, m_World);
                     if (m_Provider)
                         m_Provider->Rebuild();
                     m_Tree->RefreshFromProvider();
@@ -1831,10 +1871,6 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
             Editor::ShowSceneViewNotice(Editor::DescribeUnplaceableFile(absPath));
         }
 
-        NotifyWorldStructure(m_ChangeNotifications, m_World);
-        if (m_Context && m_Context->OnSceneDirty)
-            m_Context->OnSceneDirty();
-
         if (m_Provider)
             m_Provider->Rebuild();
         m_Tree->RefreshFromProvider();
@@ -1870,6 +1906,7 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
 
             if (lastSkybox.IsValid())
             {
+                NotifyWorldStructure(m_ChangeNotifications, m_World);
                 if (m_Provider)
                     m_Provider->Rebuild();
                 m_Tree->RefreshFromProvider();
@@ -1882,7 +1919,7 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
         ECS::EntityHandle target{};
         if (req.hit.TargetId != 0 && req.hit.Location != UI::Interaction::DropLocation::OnEmptySpace)
         {
-            target = HierarchyDataProvider::Decode(static_cast<TreeId>(req.hit.TargetId));
+            target = Editor::DecodeHierarchyTreeId(static_cast<TreeId>(req.hit.TargetId));
             if (!target.IsValid() || !m_World->IsValid(target))
                 target = {};
         }
@@ -1991,8 +2028,8 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
             // Not downloaded — create a placeholder entity and start background download.
             if (!createdEntity.IsValid() && m_Context->RenderServices)
             {
-                Mathematics::Vector3 dropPos{};
-                Mathematics::Vector3 defaultCamPos{0.0f, 0.0f, -5.0f};
+                Mathematics::WorldPosition dropPos{};
+                Mathematics::WorldPosition defaultCamPos{0.0, 0.0, -5.0};
                 std::filesystem::path thumbPath = PolyhavenService::GetThumbnailPath(item.slug);
                 auto placeholderResult = PolyhavenPlaceholderFactory::Create(
                     *m_World, *m_Context->RenderServices, m_Context->Assets,
@@ -2030,7 +2067,7 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
             // Remove created entities from their current position in the list.
             dstList.erase(std::remove_if(dstList.begin(), dstList.end(), [&](const ECS::EntityHandle& e) {
                 for (auto& c : createdEntities)
-                    if (c.id == e.id) return true;
+                    if (c == e) return true;
                 return false;
             }), dstList.end());
 
@@ -2043,7 +2080,7 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
                 {
                     for (std::size_t i = 0; i < dstList.size(); ++i)
                     {
-                        if (dstList[i].id == target.id)
+                        if (dstList[i] == target)
                         {
                             insertIndex = (req.hit.Location == UI::Interaction::DropLocation::AfterItem) ? (i + 1) : i;
                             break;
@@ -2082,7 +2119,7 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
     ECS::EntityHandle target{};
     if (req.hit.TargetId != 0 && req.hit.Location != UI::Interaction::DropLocation::OnEmptySpace)
     {
-        target = HierarchyDataProvider::Decode(static_cast<TreeId>(req.hit.TargetId));
+        target = Editor::DecodeHierarchyTreeId(static_cast<TreeId>(req.hit.TargetId));
         if (!target.IsValid() || !m_World->IsValid(target))
             target = {};
     }
@@ -2106,7 +2143,7 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
     {
         if (tid == 0 || tid == kRootId)
             continue;
-        ECS::EntityHandle h = HierarchyDataProvider::Decode(static_cast<TreeId>(tid));
+        ECS::EntityHandle h = Editor::DecodeHierarchyTreeId(static_cast<TreeId>(tid));
         if (h.IsValid() && m_World->IsValid(h))
             moved.push_back(h);
     }
@@ -2114,35 +2151,24 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
         return;
 
     // Cycle guard (commit-time, too).
-    for (auto& m : moved)
+    for (const ECS::EntityHandle& movedEntity : moved)
     {
-        if (destParent.IsValid() && destParent.id == m.id)
+        if (destParent.IsValid() && destParent == movedEntity)
             return;
-        if (destParent.IsValid() && Editor::IsDescendantOf(*m_World, destParent, m))
+        if (destParent.IsValid() && Editor::IsDescendantOf(*m_World, destParent, movedEntity))
             return;
     }
 
     // Preserve moved ordering by current order/id.
     Editor::SortByHierarchyOrder(*m_World, moved);
 
-    // Insertion index among the destination's children other than the moved ones.
     std::size_t insertIndex = Editor::kInsertAtEnd;
     if ((req.hit.Location == UI::Interaction::DropLocation::BeforeItem ||
          req.hit.Location == UI::Interaction::DropLocation::AfterItem) &&
         target.IsValid())
     {
-        std::vector<ECS::EntityHandle> siblings = Editor::ChildrenInHierarchyOrder(*m_World, destParent);
-        std::erase_if(siblings, [&moved](const ECS::EntityHandle& e) {
-            return std::any_of(moved.begin(), moved.end(), [&e](const ECS::EntityHandle& m) { return m.id == e.id; });
-        });
-        for (std::size_t i = 0; i < siblings.size(); ++i)
-        {
-            if (siblings[i].id == target.id)
-            {
-                insertIndex = (req.hit.Location == UI::Interaction::DropLocation::AfterItem) ? (i + 1) : i;
-                break;
-            }
-        }
+        insertIndex = Editor::InsertIndexBesideSibling(
+            *m_World, destParent, target, req.hit.Location == UI::Interaction::DropLocation::AfterItem, moved);
     }
 
     // Applied immediately (committed already-applied for undo); world poses are preserved.
@@ -2171,12 +2197,14 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
             "Reparent Entities",
             m_World,
             m_ChangeNotifications,
+            moved,
             std::move(states.Before),
             std::move(states.After));
-        m_Undo->CommitAlreadyApplied(std::move(cmd));
+        m_Undo->CommitAlreadyApplied(std::move(cmd),
+            Editor::WorldStructureNotifier(m_ChangeNotifications, m_World));
     }
-
-    NotifyWorldStructure(m_ChangeNotifications, m_World);
+    else
+        NotifyWorldStructure(m_ChangeNotifications, m_World);
 
     if (m_Provider)
         m_Provider->Rebuild();
@@ -2193,7 +2221,7 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
     movedIds.reserve(moved.size());
     for (ECS::EntityHandle h : moved)
     {
-        const TreeId tid = HierarchyDataProvider::Encode(h);
+        const TreeId tid = Editor::EncodeHierarchyTreeId(h);
         if (tid != 0 && tid != kRootId)
             movedIds.push_back(static_cast<UI::Interaction::ItemId>(tid));
     }
@@ -2217,7 +2245,7 @@ void HierarchyPanel::BeginRenameOfSelectedEntity()
     const TreeId id = static_cast<TreeId>(selected.front());
     if (id == 0 || id == kRootId || Editor::IsGhostTreeId(id))
         return;
-    const ECS::EntityHandle entity = HierarchyDataProvider::Decode(id);
+    const ECS::EntityHandle entity = Editor::DecodeHierarchyTreeId(id);
     if (!entity.IsValid() || !m_World->IsValid(entity))
         return;
 
@@ -2236,7 +2264,7 @@ void HierarchyPanel::DeleteSelectedEntities()
     {
         const TreeId tid = static_cast<TreeId>(id);
         if (tid != 0 && tid != kRootId)
-            selected.push_back(HierarchyDataProvider::Decode(tid));
+            selected.push_back(Editor::DecodeHierarchyTreeId(tid));
     }
     // Delete, deselect and (on undo) reselect as one undo step: a single Ctrl+Z brings the
     // entities back and restores the selection, and redo deletes and deselects again.
@@ -2251,7 +2279,7 @@ void HierarchyPanel::DeleteSelectedEntities()
         if (m_OnSelectEntity)
         {
             ScopedFlag suppress(m_SuppressSelectionUndo);
-            m_OnSelectEntity(ids.empty() ? ECS::EntityHandle{} : HierarchyDataProvider::Decode(static_cast<TreeId>(anchor)));
+            m_OnSelectEntity(ids.empty() ? ECS::EntityHandle{} : Editor::DecodeHierarchyTreeId(static_cast<TreeId>(anchor)));
         }
     };
     auto onDeleted = [applySelection]() { applySelection({}, 0); };
@@ -2266,14 +2294,14 @@ std::vector<ECS::EntityHandle> HierarchyPanel::ContextTargetEntities() const
     if (!m_Selection || !m_World)
         return targets;
     const auto selected = m_Selection->GetSelection();
-    if (std::find(selected.begin(), selected.end(), HierarchyDataProvider::Encode(m_ContextTargetEntity)) ==
+    if (std::find(selected.begin(), selected.end(), Editor::EncodeHierarchyTreeId(m_ContextTargetEntity)) ==
         selected.end())
         return targets;
     targets.clear();
     for (const auto id : selected)
     {
         const TreeId treeId = static_cast<TreeId>(id);
-        const ECS::EntityHandle entity = treeId == kRootId ? ECS::EntityHandle{} : HierarchyDataProvider::Decode(treeId);
+        const ECS::EntityHandle entity = treeId == kRootId ? ECS::EntityHandle{} : Editor::DecodeHierarchyTreeId(treeId);
         if (entity.IsValid() && m_World->IsValid(entity))
             targets.push_back(entity);
     }
@@ -2287,7 +2315,7 @@ ECS::EntityHandle HierarchyPanel::FirstSelectedEntity() const
     for (const auto id : m_Selection->GetSelection())
     {
         const TreeId treeId = static_cast<TreeId>(id);
-        const ECS::EntityHandle entity = treeId == kRootId ? ECS::EntityHandle{} : HierarchyDataProvider::Decode(treeId);
+        const ECS::EntityHandle entity = treeId == kRootId ? ECS::EntityHandle{} : Editor::DecodeHierarchyTreeId(treeId);
         if (entity.IsValid() && m_World->IsValid(entity))
             return entity;
     }
@@ -2296,6 +2324,9 @@ ECS::EntityHandle HierarchyPanel::FirstSelectedEntity() const
 
 void HierarchyPanel::DuplicateSelectedEntities()
 {
+    if (m_Undo)
+        m_Undo->CommitPendingEdit();
+
     if (!m_World || !m_Selection)
         return;
 
@@ -2310,7 +2341,7 @@ void HierarchyPanel::DuplicateSelectedEntities()
         const TreeId tid = static_cast<TreeId>(sid);
         if (tid == 0 || tid == kRootId)
             continue;
-        ECS::EntityHandle h = HierarchyDataProvider::Decode(tid);
+        ECS::EntityHandle h = Editor::DecodeHierarchyTreeId(tid);
         if (!h.IsValid() || !m_World->IsValid(h))
             continue;
         roots.push_back(h);
@@ -2342,7 +2373,7 @@ void HierarchyPanel::DuplicateSelectedEntities()
         std::vector<UI::Interaction::ItemId> cloneIds;
         cloneIds.reserve(newRoots.size());
         for (const auto& nr : newRoots)
-            cloneIds.push_back(HierarchyDataProvider::Encode(nr));
+            cloneIds.push_back(Editor::EncodeHierarchyTreeId(nr));
 
         auto applySelection = [this](const std::vector<UI::Interaction::ItemId>& ids,
                                      UI::Interaction::ItemId anchor)
@@ -2354,7 +2385,7 @@ void HierarchyPanel::DuplicateSelectedEntities()
                 if (ids.empty())
                     m_OnSelectEntity({});
                 else
-                    m_OnSelectEntity(HierarchyDataProvider::Decode(static_cast<TreeId>(anchor)));
+                    m_OnSelectEntity(Editor::DecodeHierarchyTreeId(static_cast<TreeId>(anchor)));
             }
         };
         auto onClonesRestored = [applySelection, cloneIds]()
@@ -2364,12 +2395,12 @@ void HierarchyPanel::DuplicateSelectedEntities()
 
         const std::string undoName = (newRoots.size() > 1) ? "Duplicate Entities" : "Duplicate Entity";
         m_Undo->CommitAlreadyApplied(std::make_unique<Editor::DuplicateEntitiesCommand>(
-            undoName, m_World, m_ChangeNotifications, std::move(clones),
-            std::move(onClonesRestored), std::move(onClonesRemoved)));
+            undoName, Editor::NewEntitiesKind::Duplicated, m_World, m_ChangeNotifications, std::move(clones),
+            std::move(onClonesRestored), std::move(onClonesRemoved)),
+            Editor::WorldStructureNotifier(m_ChangeNotifications, m_World));
     }
-
-    // Notify world structure changed so the hierarchy rebuilds.
-    NotifyWorldStructure(m_ChangeNotifications, m_World);
+    else
+        NotifyWorldStructure(m_ChangeNotifications, m_World);
 
     if (newRoots.empty())
         return;
@@ -2387,7 +2418,7 @@ void HierarchyPanel::DuplicateSelectedEntities()
                              {
                                  if (nr.IsValid() && m_World->IsValid(nr))
                                  {
-                                     newIds.push_back(HierarchyDataProvider::Encode(nr));
+                                     newIds.push_back(Editor::EncodeHierarchyTreeId(nr));
                                      validRoots.push_back(nr);
                                  }
                              }
@@ -2416,6 +2447,9 @@ void HierarchyPanel::DuplicateSelectedEntities()
 
 bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
 {
+    if (m_Undo)
+        m_Undo->CommitPendingEdit();
+
     if (cmd == HierarchyCommandIds::kCmdManageTags)
     {
         if (m_Context && m_Context->OpenSettingsCategory)
@@ -2473,7 +2507,7 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
                                  if (m_Selection)
                                  {
                                      m_SuppressSelectionUndo = true;
-                                     m_Selection->SetSingle(HierarchyDataProvider::Encode(entity));
+                                     m_Selection->SetSingle(Editor::EncodeHierarchyTreeId(entity));
                                      m_LastSelectionIds = m_Selection->GetSelection();
                                      m_LastSelectionAnchor = m_Selection->GetAnchor();
                                      m_SuppressSelectionUndo = false;
@@ -2722,18 +2756,20 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
                 withCapsuleShape,
                 capsule,
                 hierarchyOrder);
-            m_Undo->CommitAlreadyApplied(std::move(cmdObj));
+            m_Undo->CommitAlreadyApplied(std::move(cmdObj),
+                Editor::WorldStructureNotifier(m_ChangeNotifications, world));
         }
+        else
+            NotifyWorldStructure(m_ChangeNotifications, world);
 
         // Select after the structure notification refresh has run. Doing this
         // synchronously from key/native-menu command callbacks can re-enter
         // TreeView/SceneView selection wiring while the hierarchy is rebuilding.
         if (hasParent && m_Tree)
         {
-            m_Tree->SetExpanded(HierarchyDataProvider::Encode(m_ContextTargetEntity), true);
+            m_Tree->SetExpanded(Editor::EncodeHierarchyTreeId(m_ContextTargetEntity), true);
         }
 
-        NotifyWorldStructure(m_ChangeNotifications, world);
         scheduleSelectCreatedEntity(h);
     };
 
@@ -2785,18 +2821,20 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
             return;
         }
         if (m_Undo)
-            m_Undo->CommitAlreadyApplied(std::move(created.Command));
+            m_Undo->CommitAlreadyApplied(std::move(created.Command),
+                Editor::WorldStructureNotifier(m_ChangeNotifications, world));
+        else
+            NotifyWorldStructure(m_ChangeNotifications, world);
 
         // Select after the hierarchy refresh posted by the structure notification.
         if (m_Tree)
         {
             const ECS::EntityHandle placedUnder = Editor::GetEffectiveParent(*world, created.NewParent);
             if (placedUnder.IsValid())
-                m_Tree->SetExpanded(HierarchyDataProvider::Encode(placedUnder), true);
-            m_Tree->SetExpanded(HierarchyDataProvider::Encode(created.NewParent), true);
+                m_Tree->SetExpanded(Editor::EncodeHierarchyTreeId(placedUnder), true);
+            m_Tree->SetExpanded(Editor::EncodeHierarchyTreeId(created.NewParent), true);
         }
 
-        NotifyWorldStructure(m_ChangeNotifications, world);
         scheduleSelectCreatedEntity(created.NewParent);
     };
 
@@ -2842,13 +2880,15 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
                 parentComp,
                 emitter,
                 hierarchyOrder);
-            m_Undo->CommitAlreadyApplied(std::move(cmdObj));
+            m_Undo->CommitAlreadyApplied(std::move(cmdObj),
+                Editor::WorldStructureNotifier(m_ChangeNotifications, world));
         }
+        else
+            NotifyWorldStructure(m_ChangeNotifications, world);
 
         if (hasParent && m_Tree)
-            m_Tree->SetExpanded(HierarchyDataProvider::Encode(m_ContextTargetEntity), true);
+            m_Tree->SetExpanded(Editor::EncodeHierarchyTreeId(m_ContextTargetEntity), true);
 
-        NotifyWorldStructure(m_ChangeNotifications, world);
         scheduleSelectCreatedEntity(h);
     };
 
@@ -2890,20 +2930,22 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
                 parentComp,
                 component,
                 hierarchyOrder);
-            m_Undo->CommitAlreadyApplied(std::move(cmdObj));
+            m_Undo->CommitAlreadyApplied(std::move(cmdObj),
+                Editor::WorldStructureNotifier(m_ChangeNotifications, world));
         }
+        else
+            NotifyWorldStructure(m_ChangeNotifications, world);
 
         if (hasParent && m_Tree)
-            m_Tree->SetExpanded(HierarchyDataProvider::Encode(m_ContextTargetEntity), true);
+            m_Tree->SetExpanded(Editor::EncodeHierarchyTreeId(m_ContextTargetEntity), true);
 
-        NotifyWorldStructure(m_ChangeNotifications, world);
         scheduleSelectCreatedEntity(h);
     };
 
     switch (cmd)
     {
     case kCmdCreateEmptyEntity:
-        createEntity("Create Empty Entity", "Empty Entity", /*withRenderer*/ false, 0u, /*withCamera*/ false, /*withLight*/ false, Components::LightType::Directional, PhysicsSpawn::None);
+        createEntity("Create Empty Entity", std::string(Editor::kEmptyEntityName), /*withRenderer*/ false, 0u, /*withCamera*/ false, /*withLight*/ false, Components::LightType::Directional, PhysicsSpawn::None);
         return true;
     case kCmdCreateAsEmptyParent:
         createAsEmptyParent();
@@ -2955,7 +2997,7 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
         world->AddComponentImmediate(h, Components::OceanWaveSpectrum{});
 
         if (m_Selection)
-            m_Selection->SetSingle(HierarchyDataProvider::Encode(h));
+            m_Selection->SetSingle(Editor::EncodeHierarchyTreeId(h));
 
         NotifyWorldStructure(m_ChangeNotifications, world);
 
@@ -2972,7 +3014,6 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
             return true;
 
         const ECS::EntityHandle h = Editor::CreateSkyEnvironmentEntity(*m_World, m_Undo, m_ChangeNotifications);
-        NotifyWorldStructure(m_ChangeNotifications, m_World);
         scheduleSelectCreatedEntity(h);
         return true;
     }
@@ -3018,7 +3059,7 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
         world->AddComponentImmediate(h, Editor::NextHierarchyOrderAtBottom(world));
 
         if (m_Selection)
-            m_Selection->SetSingle(HierarchyDataProvider::Encode(h));
+            m_Selection->SetSingle(Editor::EncodeHierarchyTreeId(h));
 
         NotifyWorldStructure(m_ChangeNotifications, world);
 
@@ -3045,7 +3086,7 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
         world->AddComponentImmediate(h, Editor::NextHierarchyOrderAtBottom(world));
 
         if (m_Selection)
-            m_Selection->SetSingle(HierarchyDataProvider::Encode(h));
+            m_Selection->SetSingle(Editor::EncodeHierarchyTreeId(h));
 
         NotifyWorldStructure(m_ChangeNotifications, world);
 
@@ -3072,7 +3113,7 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
         world->AddComponentImmediate(h, Editor::NextHierarchyOrderAtBottom(world));
 
         if (m_Selection)
-            m_Selection->SetSingle(HierarchyDataProvider::Encode(h));
+            m_Selection->SetSingle(Editor::EncodeHierarchyTreeId(h));
 
         NotifyWorldStructure(m_ChangeNotifications, world);
 
@@ -3158,7 +3199,7 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
         {
             for (auto id : m_Selection->GetSelection())
             {
-                ECS::EntityHandle h = HierarchyDataProvider::Decode(static_cast<TreeId>(id));
+                ECS::EntityHandle h = Editor::DecodeHierarchyTreeId(static_cast<TreeId>(id));
                 if (h.IsValid() && m_World->IsValid(h))
                     entities.push_back(h);
             }
@@ -3295,7 +3336,7 @@ void HierarchyPanel::SetChangeNotifications(Editor::EditorChangeNotifications* n
                              {
                                  if (m_World && m_Tree)
                                      Editor::ApplyHeldHierarchyRowDecorations(*m_World, entity, *m_Tree,
-                                                                              HierarchyDataProvider::Encode(entity));
+                                                                              Editor::EncodeHierarchyTreeId(entity));
                              });
         });
 
@@ -3460,7 +3501,7 @@ void HierarchyPanel::RefreshLightTintForEntity(ECS::EntityHandle handle)
         return;
     if (!m_Tree || !m_World)
         return;
-    Editor::RetintHeldHierarchyLightRow(*m_World, handle, *m_Tree, HierarchyDataProvider::Encode(handle));
+    Editor::RetintHeldHierarchyLightRow(*m_World, handle, *m_Tree, Editor::EncodeHierarchyTreeId(handle));
 }
 
 void HierarchyPanel::RePresentHeldRows()
@@ -3471,6 +3512,16 @@ void HierarchyPanel::RePresentHeldRows()
     m_Tree->CollectBoundIds(held);
     m_Provider->MarkChangedBatch(held);
     m_Tree->RefreshFromProvider();
+}
+
+ECS::EntityHandle HierarchyPanel::EntityShownBy(const UIElement& row) const
+{
+    if (!m_Tree)
+        return {};
+    const TreeId tid = m_Tree->BoundIdOf(&row);
+    if (tid == 0 || tid == kRootId)
+        return {};
+    return Editor::DecodeHierarchyTreeId(tid);
 }
 
 std::vector<ECS::EntityHandle> HierarchyPanel::ResolveRowActionTargets(
@@ -3486,23 +3537,23 @@ std::vector<ECS::EntityHandle> HierarchyPanel::ResolveRowActionTargets(
 
     const std::vector<UI::Interaction::ItemId> selectedIds = m_Selection->GetSelection();
     const UI::Interaction::ItemId clickedId = static_cast<UI::Interaction::ItemId>(
-        HierarchyDataProvider::Encode(clicked));
+        Editor::EncodeHierarchyTreeId(clicked));
     if (selectedIds.size() <= 1 ||
         std::find(selectedIds.begin(), selectedIds.end(), clickedId) == selectedIds.end())
         return roots;
 
     roots.clear();
-    std::unordered_set<std::uint32_t> seen;
+    FastHashSet<ECS::EntityHandle, ECS::EntityHandleHash> seen;
     seen.reserve(selectedIds.size());
     for (UI::Interaction::ItemId selectedId : selectedIds)
     {
         const TreeId treeId = static_cast<TreeId>(selectedId);
         if (treeId == 0 || treeId == kRootId)
             continue;
-        const ECS::EntityHandle entity = HierarchyDataProvider::Decode(treeId);
+        const ECS::EntityHandle entity = Editor::DecodeHierarchyTreeId(treeId);
         if (!entity.IsValid() || !m_World->IsValid(entity))
             continue;
-        if (seen.insert(entity.id).second)
+        if (seen.insert(entity).second)
             roots.push_back(entity);
     }
     if (roots.empty())
@@ -3548,9 +3599,6 @@ void HierarchyPanel::SetWorld(ECS::World* world)
                      } });
 }
 
-static_assert(kRootId == Editor::kHierarchyRootTreeId,
-              "ghost row parenting relies on the same root sentinel");
-
 void HierarchyPanel::SetGhostRows(std::vector<GhostRow> rows)
 {
     if (!m_Provider)
@@ -3560,11 +3608,6 @@ void HierarchyPanel::SetGhostRows(std::vector<GhostRow> rows)
     for (GhostRow& row : rows)
         providerRows.push_back({row.Id, row.ParentId, std::move(row.Label)});
     m_Provider->SetGhostRows(std::move(providerRows));
-}
-
-TreeId HierarchyPanel::EntityTreeId(const ECS::EntityHandle& entity)
-{
-    return HierarchyDataProvider::Encode(entity);
 }
 
 void HierarchyPanel::SetSceneDiffProvider(
@@ -3725,14 +3768,8 @@ void HierarchyPanel::Update()
     {
         const auto diff = m_Provider->ApplyIdentityDiff();
         anyDestroyed = diff.AnyDestroyed;
-        // diff.Escalate: F1 mass spawn/despawn (delta > kIncrementalDeltaMax) — the diff declined
-        //   to apply; full rebuild is the correct fallback.
-        // !diff.AnyMembershipChange: F3(a) — the structural version moved but no entity was
-        //   created/destroyed, so the change was a component add/remove on existing entities
-        //   (HierarchyOrder add, Name remove, type/icon components, a pure Parent add/remove
-        //   frame). No incremental lane recomputes that derived state; a full Refresh restores
-        //   the legacy healing for the whole derived-state family.
-        if (diff.Escalate || !diff.AnyMembershipChange)
+        // A switch or an eye tag asks for no rebuild: m_RowActivity repaints those rows.
+        if (diff.AsksForRebuild())
         {
             Refresh(false);
             return;
@@ -3779,9 +3816,8 @@ void HierarchyPanel::Update()
     {
         const uint64 entryVersion = m_World->GetGlobalSystemVersion();
 
-        // F3(b): HierarchyOrder writes (data-only, or a component add caught via the dest chunk's
-        // full-stamp) reorder siblings, but no incremental lane recomputes order — full Refresh
-        // heals it (rare in gameplay; correctness first). Detect-only, like the legacy scans.
+        // A written HierarchyOrder reorders siblings and no incremental lane recomputes order, so
+        // rebuild. An archetype move stamps the column too; OrderMoved reads false for those rows.
         bool orderChanged = false;
         {
             // The hierarchy lists every entity, so every scan behind it opts
@@ -3789,7 +3825,8 @@ void HierarchyPanel::Update()
             auto scan = m_World->Query<ECS::Read<Components::HierarchyOrder>>();
             scan.IncludeDisabled();
             scan.Changed<Components::HierarchyOrder>(m_ValueChangeGate);
-            scan.BatchEach([&](const Components::HierarchyOrder*, std::size_t) { orderChanged = true; });
+            scan.Each([this, &orderChanged](ECS::EntityHandle e, const Components::HierarchyOrder&)
+                      { orderChanged = orderChanged || m_Provider->OrderMoved(e); });
         }
         if (orderChanged)
         {
@@ -3865,13 +3902,9 @@ void HierarchyPanel::UpdateLegacyFullRebuild()
     }
     bool needsRefresh = structuralMoved;
 
-    // Value-write scan: a gameplay/script Set<Parent> on an already-parented entity (or
-    // Set<Name> on a named one) takes the ECS data-only fast path — the chunk column is
-    // stamped, but no structural version bump and no EditorChangeNotifications ever fire,
-    // so the poll above can't see it. The read-only Changed<> scans visit only stamped
-    // chunks: a clean frame costs one uint64 compare per Parent/Name chunk and no entity
-    // touches. Skipped when a structural refresh is already due — Refresh() re-arms the
-    // gate, consuming any value stamps along with it.
+    // A script Set<Parent> or Set<Name> stamps the column but bumps no structural version and sends no
+    // editor notification, so the poll above misses it. The probes compare one uint64 per chunk and touch
+    // no entity. They are skipped when a refresh is due, because Refresh() re-arms the gate.
     if (!needsRefresh && ECS::ChangeFilter::Enabled())
     {
         const uint64 entryVersion = m_World->GetGlobalSystemVersion();
@@ -3879,15 +3912,13 @@ void HierarchyPanel::UpdateLegacyFullRebuild()
         {
             auto scan = m_World->Query<ECS::Read<Components::Parent>>();
             scan.IncludeDisabled();
-            scan.Changed<Components::Parent>(m_ValueChangeGate);
-            scan.BatchEach([&](const Components::Parent*, std::size_t) { valueChanged = true; });
+            valueChanged = scan.ColumnChangedSince<Components::Parent>(m_ValueChangeGate);
         }
         if (!valueChanged)
         {
             auto scan = m_World->Query<ECS::Read<Components::Name>>();
             scan.IncludeDisabled();
-            scan.Changed<Components::Name>(m_ValueChangeGate);
-            scan.BatchEach([&](const Components::Name*, std::size_t) { valueChanged = true; });
+            valueChanged = scan.ColumnChangedSince<Components::Name>(m_ValueChangeGate);
         }
         // Entry-sample write-back either way (ChangeGate contract): if nothing changed, no
         // stamp exists in (gate, entry]; if a refresh runs below, it consumes everything up
@@ -4010,7 +4041,7 @@ std::optional<HierarchyPanel::PlayModeSelectionStash> HierarchyPanel::CaptureSel
         return std::nullopt;
 
     const TreeId anchorTid = static_cast<TreeId>(m_Selection->GetAnchor());
-    ECS::EntityHandle anchorHandle = HierarchyDataProvider::Decode(anchorTid);
+    ECS::EntityHandle anchorHandle = Editor::DecodeHierarchyTreeId(anchorTid);
     std::string anchorTag;
     if (anchorHandle.IsValid() && m_World->IsValid(anchorHandle))
     {
@@ -4025,9 +4056,9 @@ std::optional<HierarchyPanel::PlayModeSelectionStash> HierarchyPanel::CaptureSel
         seenTags.insert(anchorTag);
     }
 
-    std::unordered_set<std::uint32_t> seenEntityIds;
+    FastHashSet<ECS::EntityHandle, ECS::EntityHandleHash> seenEntities;
     if (anchorHandle.IsValid())
-        seenEntityIds.insert(anchorHandle.id);
+        seenEntities.insert(anchorHandle);
 
     for (auto itemId : sel)
     {
@@ -4035,11 +4066,11 @@ std::optional<HierarchyPanel::PlayModeSelectionStash> HierarchyPanel::CaptureSel
         if (tid == 0 || tid == kRootId)
             continue;
 
-        ECS::EntityHandle h = HierarchyDataProvider::Decode(tid);
+        ECS::EntityHandle h = Editor::DecodeHierarchyTreeId(tid);
         if (!h.IsValid() || !m_World->IsValid(h))
             continue;
 
-        if (seenEntityIds.insert(h.id).second)
+        if (seenEntities.insert(h).second)
             stash.EntitiesOrdered.push_back(h);
 
         std::string tag = GetEntitySceneTagString(*m_World, h);
@@ -4068,7 +4099,7 @@ void HierarchyPanel::ApplySelectionFromPlayModeStash(const PlayModeSelectionStas
     std::vector<ECS::EntityHandle> resolved;
     resolved.reserve(stash.EntitiesOrdered.size());
 
-    std::unordered_set<std::uint32_t> seen;
+    FastHashSet<ECS::EntityHandle, ECS::EntityHandleHash> seen;
     for (const std::string& tag : stash.SceneTagsOrdered)
     {
         if (tag.empty())
@@ -4076,7 +4107,7 @@ void HierarchyPanel::ApplySelectionFromPlayModeStash(const PlayModeSelectionStas
         ECS::EntityHandle h = FindEntityBySceneTag(*m_World, tag);
         if (!h.IsValid() || !m_World->IsValid(h))
             continue;
-        if (seen.insert(h.id).second)
+        if (seen.insert(h).second)
             resolved.push_back(h);
     }
 
@@ -4086,7 +4117,7 @@ void HierarchyPanel::ApplySelectionFromPlayModeStash(const PlayModeSelectionStas
         {
             if (!h.IsValid() || !m_World->IsValid(h))
                 continue;
-            if (seen.insert(h.id).second)
+            if (seen.insert(h).second)
                 resolved.push_back(h);
         }
     }
@@ -4133,7 +4164,7 @@ void HierarchyPanel::RevalidateAndSyncSelection()
         if (tid == 0 || tid == kRootId)
             continue;
 
-        ECS::EntityHandle h = HierarchyDataProvider::Decode(tid);
+        ECS::EntityHandle h = Editor::DecodeHierarchyTreeId(tid);
         if (!h.IsValid() || !m_World->IsValid(h))
             continue;
 
@@ -4225,7 +4256,7 @@ Scene::SceneHierarchyUi HierarchyPanel::CaptureHierarchyUiForSceneSave()
                             {
         if (id == 0 || id == kRootId)
             return;
-        ECS::EntityHandle h = HierarchyDataProvider::Decode(id);
+        ECS::EntityHandle h = Editor::DecodeHierarchyTreeId(id);
         if (!h.IsValid() || !m_World->IsValid(h))
             return;
         std::string t = GetEntitySceneTagString(*m_World, h);
@@ -4238,7 +4269,7 @@ Scene::SceneHierarchyUi HierarchyPanel::CaptureHierarchyUiForSceneSave()
 
     const std::vector<UI::Interaction::ItemId> sel = m_Selection->GetSelection();
     const TreeId anchorTid = static_cast<TreeId>(m_Selection->GetAnchor());
-    ECS::EntityHandle anchorHandle = HierarchyDataProvider::Decode(anchorTid);
+    ECS::EntityHandle anchorHandle = Editor::DecodeHierarchyTreeId(anchorTid);
     std::string anchorTag;
     if (anchorHandle.IsValid() && m_World->IsValid(anchorHandle))
         anchorTag = GetEntitySceneTagString(*m_World, anchorHandle);
@@ -4254,7 +4285,7 @@ Scene::SceneHierarchyUi HierarchyPanel::CaptureHierarchyUiForSceneSave()
         const TreeId tid = static_cast<TreeId>(itemId);
         if (tid == 0 || tid == kRootId)
             continue;
-        ECS::EntityHandle h = HierarchyDataProvider::Decode(tid);
+        ECS::EntityHandle h = Editor::DecodeHierarchyTreeId(tid);
         if (!h.IsValid() || !m_World->IsValid(h))
             continue;
         std::string t = GetEntitySceneTagString(*m_World, h);
@@ -4290,7 +4321,7 @@ void HierarchyPanel::RestoreHierarchyUiFromSceneAfterSceneCommit()
             ECS::EntityHandle h = FindEntityBySceneTag(*m_World, tag);
             if (h.IsValid())
             {
-                const TreeId tid = HierarchyDataProvider::Encode(h);
+                const TreeId tid = Editor::EncodeHierarchyTreeId(h);
                 if (tid != 0 && tid != kRootId && m_Provider->IsExpandable(tid))
                     m_Tree->SetExpanded(tid, true);
             }
@@ -4318,7 +4349,7 @@ void HierarchyPanel::RestoreHierarchyUiFromSceneAfterSceneCommit()
                 ECS::EntityHandle h = FindEntityBySceneTag(*m_World, tag);
                 if (h.IsValid())
                 {
-                    const TreeId tid = HierarchyDataProvider::Encode(h);
+                    const TreeId tid = Editor::EncodeHierarchyTreeId(h);
                     if (tid != 0 && tid != kRootId)
                         ids.push_back(static_cast<UI::Interaction::ItemId>(tid));
                 }
@@ -4455,7 +4486,7 @@ void HierarchyPanel::ApplySearchFilter(const std::string& searchText)
             path += "/";
             path += name;
             const std::string idText = std::to_string(id);
-            const ECS::EntityHandle entity = HierarchyDataProvider::Decode(id);
+            const ECS::EntityHandle entity = Editor::DecodeHierarchyTreeId(id);
             matches = query.Matches(
                 {name, idText, path,
                  [this, entity, &componentTypes](std::string_view value, bool exact)
@@ -4553,13 +4584,19 @@ void HierarchyPanel::CommitDropStep(const std::vector<ECS::EntityHandle>& droppe
                                     const std::vector<UI::Interaction::ItemId>& selectionBefore,
                                     UI::Interaction::ItemId anchorBefore)
 {
-    if (!m_Undo || !m_World || droppedRoots.empty())
+    if (!m_World || droppedRoots.empty())
         return;
+    if (!m_Undo)
+    {
+        NotifyWorldStructure(m_ChangeNotifications, m_World);
+        return;
+    }
     m_Undo->CommitAlreadyApplied(std::make_unique<Editor::SceneViewDropUndoCommand>(
         Editor::SceneViewDropUndoCommand::NameFor(*m_World, droppedRoots), m_World, m_ChangeNotifications,
         droppedRoots, selectionBefore, anchorBefore, GetSelectionItemIds(), GetSelectionAnchor(),
         [this](const std::vector<UI::Interaction::ItemId>& ids, UI::Interaction::ItemId anchor)
-        { ApplySelectionProgrammatic(ids, anchor); }));
+        { ApplySelectionProgrammatic(ids, anchor); }),
+        Editor::WorldStructureNotifier(m_ChangeNotifications, m_World));
 }
 
 void HierarchyPanel::DeferFileDrop(const std::filesystem::path& assetPath, const GUID& assetGuid,
@@ -4574,6 +4611,9 @@ void HierarchyPanel::DeferFileDrop(const std::filesystem::path& assetPath, const
 
 bool HierarchyPanel::FinishTreeTextureDrop(const std::filesystem::path& texturePath, ECS::EntityHandle parent)
 {
+    if (m_Undo)
+        m_Undo->CommitPendingEdit();
+
     if (!m_Context || !m_World || !m_Context->Assets || !m_Context->RenderServices)
         return false;
     const bool is2D = m_Context->IsSceneView2D && m_Context->IsSceneView2D();
@@ -4609,6 +4649,9 @@ void HierarchyPanel::DeferTreeTextureDrop(const std::filesystem::path& texturePa
 void HierarchyPanel::FinishFileDrop(const std::filesystem::path& assetPath, const GUID& assetGuid,
                                     const std::string& entityName)
 {
+    if (m_Undo)
+        m_Undo->CommitPendingEdit();
+
     if (!m_Context || !m_World || !m_Context->Assets)
         return;
     auto& am = *m_Context->Assets;
@@ -4705,6 +4748,9 @@ void HierarchyPanel::FinishFileDrop(const std::filesystem::path& assetPath, cons
 
 void HierarchyPanel::PerformDrop(const UI::Interaction::DropRequest& request)
 {
+    if (m_Undo)
+        m_Undo->CommitPendingEdit();
+
     // Asset paths drop (textures, models from Assets panel)
     if (const auto* pathsPl = request.payload.TryGet<Editor::AssetPathsDragPayload>())
     {
@@ -4726,9 +4772,6 @@ void HierarchyPanel::PerformDrop(const UI::Interaction::DropRequest& request)
             const ECS::EntityHandle root = Editor::PrefabService(*m_Context->Assets).Place(*m_World, assetPath, at, {});
             if (!root.IsValid())
                 return;
-            NotifyWorldStructure(m_ChangeNotifications, m_World);
-            if (m_Context->OnSceneDirty)
-                m_Context->OnSceneDirty();
             if (m_Provider)
                 m_Provider->Rebuild();
             m_Tree->RefreshFromProvider();
@@ -4807,6 +4850,7 @@ void HierarchyPanel::PerformDrop(const UI::Interaction::DropRequest& request)
 
             if (lastCreated.IsValid())
             {
+                NotifyWorldStructure(m_ChangeNotifications, m_World);
                 if (m_Provider)
                     m_Provider->Rebuild();
                 m_Tree->RefreshFromProvider();
@@ -4925,8 +4969,8 @@ void HierarchyPanel::PerformDrop(const UI::Interaction::DropRequest& request)
             if (!createdEntity.IsValid() && m_Context->RenderServices)
             {
                 Logger::Log::Info("HierarchyPanel: creating placeholder for '{}' (panel)", item.slug);
-                Mathematics::Vector3 dropPos{};
-                Mathematics::Vector3 defaultCamPos{0.0f, 0.0f, -5.0f};
+                Mathematics::WorldPosition dropPos{};
+                Mathematics::WorldPosition defaultCamPos{0.0, 0.0, -5.0};
                 std::filesystem::path thumbPath = PolyhavenService::GetThumbnailPath(item.slug);
                 auto placeholderResult = PolyhavenPlaceholderFactory::Create(
                     *m_World, *m_Context->RenderServices, m_Context->Assets,
@@ -4987,6 +5031,24 @@ std::vector<UI::Interaction::ItemId> HierarchyPanel::GetSelectionItemIds() const
 UI::Interaction::ItemId HierarchyPanel::GetSelectionAnchor() const
 {
     return m_Selection ? m_Selection->GetAnchor() : 0;
+}
+
+void HierarchyPanel::ApplySelectionStep(HierarchyPanel& panel, const SelectionStep& step)
+{
+    if (!panel.m_Selection)
+        return;
+    panel.m_SuppressSelectionUndo = true;
+    panel.m_Selection->SetSelection(step.Items, step.Anchor);
+    // Sync the baseline so the next user selection compares against the restored one
+    // (otherwise undo appears broken).
+    panel.m_LastSelectionIds = panel.m_Selection->GetSelection();
+    panel.m_LastSelectionAnchor = panel.m_Selection->GetAnchor();
+    if (panel.m_Tree)
+    {
+        panel.m_Tree->RefreshFromProvider();
+        panel.m_Tree->SyncSelectionVisuals();
+    }
+    panel.m_SuppressSelectionUndo = false;
 }
 
 void HierarchyPanel::ApplySelectionProgrammatic(const std::vector<UI::Interaction::ItemId>& ids,
@@ -5065,7 +5127,7 @@ void HierarchyPanel::SyncSelectionWithSceneViewPick(ECS::EntityHandle entity)
     }
     else
     {
-        const TreeId tid = HierarchyDataProvider::Encode(entity);
+        const TreeId tid = Editor::EncodeHierarchyTreeId(entity);
         if (tid == 0 || tid == kRootId)
             return;
 
@@ -5080,7 +5142,7 @@ void HierarchyPanel::SyncSelectionWithSceneViewPick(ECS::EntityHandle entity)
     // expanded ancestors are part of the flattened row list).
     if (entity.IsValid())
     {
-        const TreeId tid = HierarchyDataProvider::Encode(entity);
+        const TreeId tid = Editor::EncodeHierarchyTreeId(entity);
         if (tid != 0 && tid != kRootId)
             m_Tree->ScrollToItem(tid);
     }
@@ -5096,7 +5158,7 @@ void HierarchyPanel::ExpandAncestors(ECS::EntityHandle entity)
         auto* p = m_World->GetComponent<Parent>(cur);
         if (!p || !p->Entity.IsValid() || !m_World->IsValid(p->Entity))
             break;
-        const TreeId parentTid = HierarchyDataProvider::Encode(p->Entity);
+        const TreeId parentTid = Editor::EncodeHierarchyTreeId(p->Entity);
         if (parentTid != 0 && parentTid != kRootId)
             m_Tree->SetExpanded(parentTid, true);
         cur = p->Entity;
@@ -5133,7 +5195,7 @@ void HierarchyPanel::SelectEntities(const std::vector<ECS::EntityHandle>& entiti
     ApplySelectionProgrammatic(ids, anchor);
 
     if (reveal.IsValid())
-        m_Tree->ScrollToItem(HierarchyDataProvider::Encode(reveal));
+        m_Tree->ScrollToItem(Editor::EncodeHierarchyTreeId(reveal));
 }
 
 void HierarchyPanel::SelectEntity(ECS::EntityHandle entity)
@@ -5150,7 +5212,7 @@ void HierarchyPanel::SelectEntity(ECS::EntityHandle entity)
     }
 
     // Find the TreeId for this entity by traversing the tree
-    TreeId targetTid = HierarchyDataProvider::Encode(entity);
+    TreeId targetTid = Editor::EncodeHierarchyTreeId(entity);
 
     // Helper lambda to recursively search for the entity
     std::function<bool(TreeId)> searchTree = [&](TreeId tid) -> bool

@@ -78,10 +78,9 @@ layout(set = 0, binding = 67) uniform texture2D ge_ddgiResolveGatherNormalTex;
 #include "ddgi_resolve_upsample.glsl"
 #endif
 
-// Global per-frame environment parameters (NOT per-material — the param block
-// and the 8 texture slots are full). The reflected resource name is the instance
-// "Env", so the C++ binder must register this buffer under "Env" (cf. LightUBO/Light).
-#include "environment_data.glsl"
+// Global per-frame environment parameters (not per-material: the material param block and the
+// 8 texture slots are full), at set 0 binding 21.
+#include "env_data_ubo.glsl"
 #include "local_reflections.glsl"
 
 // The environment cubes and the BRDF LUT. The LUT has 1 mip, so the shared linear clamp sampler
@@ -93,37 +92,56 @@ layout(set = 0, binding = 20) uniform texture2D   ge_brdfLUTTex;
 #define ge_prefilterCube  samplerCube(ge_prefilterCubeTex, ge_linearClampSampler)
 #define ge_brdfLUT        sampler2D(ge_brdfLUTTex, ge_linearClampSampler)
 
-// Apply ground occlusion at consumption time instead of baking black radiance
-// into the shared environment. This preserves a lossless environment for
-// surfaces that own their horizon model while retaining the authored control on
-// ordinary materials. The ramp matches the former sky-capture implementation.
-float GE_EnvironmentGroundVisibility(vec3 directionWS, float participation)
-{
-    vec3 dir = normalize(directionWS);
-    float lowerHemisphere = smoothstep(0.0, 0.25, -dir.y);
-    float darkness = clamp(Env.lowerHemisphereDarkness, 0.0, 1.0)
-                   * clamp(participation, 0.0, 1.0);
-    return 1.0 - darkness * lowerHemisphere;
-}
-
-// Env.iblIntensity is folded HERE, not on the GE_EvaluateIBL returns, so only env-SOURCED
-// radiance scales with the sky's intensity: the engine forces the intensity to 0 whenever no
-// environment source has active content, and a tail multiply would zero the authored
-// AmbientLight floor in exactly the no-sky scenes it exists for (it also wrongly scaled the
-// screen-space refraction grab by the sky slider). Pinned by IblShaderContractTests.
-vec3 GE_SampleEnvironmentIrradiance(vec3 directionWS, float groundParticipation)
-{
-    return GE_TAP_LOD0(ge_irradianceCube, normalize(directionWS)).rgb
-         * GE_EnvironmentGroundVisibility(directionWS, groundParticipation)
-         * Env.iblIntensity;
-}
+#include "sky_light.glsl"
+#include "view_origin.glsl" // GE_ViewOrigin
 
 vec3 GE_SampleEnvironmentPrefilter(vec3 directionWS, float lod, float groundParticipation)
 {
-    return textureLod(ge_prefilterCube, normalize(directionWS), lod).rgb
-         * GE_EnvironmentGroundVisibility(directionWS, groundParticipation)
+    vec3 direction = normalize(directionWS);
+    return textureLod(ge_prefilterCube, direction, lod).rgb
+         * GE_EnvironmentGroundVisibility(dot(direction, Env.iblUp.xyz), groundParticipation)
          * Env.iblIntensity;
 }
+
+#if defined(GE_SKY_LIGHT_BY_HEIGHT)
+vec3 GE_SkyLightPrefilter(GE_SkyLight light, vec3 directionWS, float lod, float groundParticipation)
+{
+    if (!light.planet)
+        return GE_SampleEnvironmentPrefilter(directionWS, lod, groundParticipation);
+#if defined(GE_SKY_LIGHT_EITHER_PLANET)
+    if (light.flatPlanet)
+        return GE_SkyLightLifted(light, directionWS, GE_SampleEnvironmentPrefilter(directionWS, lod, groundParticipation));
+#endif
+#if defined(GE_SKY_LIGHT_SPHERE)
+    vec3 planetLight;
+    if (light.flatSky)
+    {
+        planetLight = GE_SkyLightTarget(light, GE_SkyLightUpShare(light, directionWS)) * Env.iblIntensity;
+    }
+    else
+    {
+        // The cube read in the turned direction, darkened under the point's own horizon.
+        vec3 direction = normalize(directionWS);
+        vec3 cubeRead = textureLod(ge_prefilterCube, GE_SkyLightToCube(light, direction), lod).rgb
+                      * GE_EnvironmentGroundVisibility(dot(direction, light.up), groundParticipation) * Env.iblIntensity;
+        planetLight = GE_SkyLightShaped(light, directionWS, cubeRead);
+    }
+    // Under the band's top the view hands over from the plain light (share 0) to the planet light (share 1).
+    float share = GE_SkyLightViewShare();
+    if (share < 1.0)
+        planetLight = mix(GE_SampleEnvironmentPrefilter(directionWS, lod, groundParticipation), planetLight, share);
+    return planetLight;
+#else
+    return GE_SkyLightLifted(light, directionWS, GE_SampleEnvironmentPrefilter(directionWS, lod, groundParticipation));
+#endif
+}
+#else
+// No height correction (sky_light.glsl): the cubes as they are.
+vec3 GE_SkyLightPrefilter(GE_SkyLight light, vec3 directionWS, float lod, float groundParticipation)
+{
+    return GE_SampleEnvironmentPrefilter(directionWS, lod, groundParticipation);
+}
+#endif
 
 // Three-color ambient gradient tint blended by world-normal.y: up (+Y) -> sky, horizontal ->
 // equator, down (-Y) -> ground. Branchless. Applied
@@ -219,7 +237,16 @@ vec3 GE_LayerAmbientFuzzOverCoat(vec3 beneath, vec3 fuzzColor, float fuzzRoughne
     return beneath * (1.0 - refl) + fuzzAmb;
 }
 
-vec3 GE_LocalReflectionDirection(vec3 positionWS, vec3 reflectionDir)
+// A point stored relative to the origin of Env.localReflectionSector, moved to the view's render origin.
+// Both origins are whole sectors, so the offset is exact; when they are one sector the point keeps its bits.
+vec3 GE_LocalReflectionToView(vec3 sectorLocal)
+{
+    return sectorLocal + (Env.localReflectionSector.xyz - ge_renderOrigin.xyz) * ge_renderOrigin.w;
+}
+
+// The reflection direction with the box parallax of the local probe. positionRel is relative to the view's
+// render origin (vPosRel).
+vec3 GE_LocalReflectionDirection(vec3 positionRel, vec3 reflectionDir)
 {
     vec3 R = normalize(reflectionDir);
     vec3 halfExtents = Env.localBoxHalfExtentsWS.xyz;
@@ -238,7 +265,7 @@ vec3 GE_LocalReflectionDirection(vec3 positionWS, vec3 reflectionDir)
     axisY = normalize(axisY);
     axisZ = normalize(axisZ);
 
-    vec3 toPosition = positionWS - Env.localBoxCenterWS.xyz;
+    vec3 toPosition = positionRel - GE_LocalReflectionToView(Env.localBoxCenter.xyz);
     vec3 localPosition = vec3(dot(toPosition, axisX),
                               dot(toPosition, axisY),
                               dot(toPosition, axisZ));
@@ -262,9 +289,10 @@ vec3 GE_LocalReflectionDirection(vec3 positionWS, vec3 reflectionDir)
         return R;
 
     vec3 localHit = localPosition + localR * tExit;
-    vec3 probeLocal = vec3(dot(Env.localProbePositionWS.xyz - Env.localBoxCenterWS.xyz, axisX),
-                           dot(Env.localProbePositionWS.xyz - Env.localBoxCenterWS.xyz, axisY),
-                           dot(Env.localProbePositionWS.xyz - Env.localBoxCenterWS.xyz, axisZ));
+    // Both points are in the frame of one sector, so their offset needs no view origin.
+    vec3 probeLocal = vec3(dot(Env.localProbePosition.xyz - Env.localBoxCenter.xyz, axisX),
+                           dot(Env.localProbePosition.xyz - Env.localBoxCenter.xyz, axisY),
+                           dot(Env.localProbePosition.xyz - Env.localBoxCenter.xyz, axisZ));
     vec3 correctedLocal = localHit - probeLocal;
     vec3 correctedWS = axisX * correctedLocal.x +
                        axisY * correctedLocal.y +
@@ -274,10 +302,9 @@ vec3 GE_LocalReflectionDirection(vec3 positionWS, vec3 reflectionDir)
     return normalize(correctedWS);
 }
 
-// Scene-linear HDR ambient contribution (pre-exposure). Sums into finalColor in
-// the same linear space as the analytic BRDF and flows through the single
-// terminal encoder unchanged — never apply an OETF here.
-vec3 GE_EvaluateIBL(SurfaceOutput so, vec3 V, vec3 positionWS)
+// Scene-linear HDR ambient contribution (pre-exposure), in the linear space of the analytic BRDF: never
+// apply an OETF here. positionRel is relative to the view's render origin (vPosRel).
+vec3 GE_EvaluateIBL(SurfaceOutput so, vec3 V, vec3 positionRel)
 {
     vec3  N     = so.normalWS;
     float NdotV = max(dot(N, V), 1e-4);
@@ -327,11 +354,23 @@ vec3 GE_EvaluateIBL(SurfaceOutput so, vec3 V, vec3 positionWS)
     // GTAO bent normal as the diffuse irradiance direction (== N without GTAO):
     // it tilts the hemisphere away from occluders so cavities sample less skylight.
     // Ambient gradient tint: multiply the authored 3-color wash into the diffuse irradiance
-    // only (specular `pref` below is untouched). Blend by the geometric normal N,
-    // not the GTAO bent normal used for the cube sample. White = identity.
+    // only (specular `pref` below is untouched). Blend by the geometric normal N, not the GTAO
+    // bent normal used for the cube sample: the wash is an authored direction-to-colour ramp, so it
+    // must follow where the surface actually faces, not where occluders pushed the sample.
+    // White = identity.
+    // The sky light follows the sun's angle and the height at this point: it takes the world position.
+    vec3  positionWS = positionRel + GE_ViewOrigin();
+    GE_SkyLight skyLight = GE_SkyLightAt(positionWS);
     vec3  irr     = GE_BlendLocalIrradiance(positionWS, so.bentNormalWS, so.iblGroundDarkening,
-                      GE_SampleEnvironmentIrradiance(so.bentNormalWS, so.iblGroundDarkening))
+                      GE_SkyLightIrradiance(skyLight, so.bentNormalWS, so.iblGroundDarkening))
                   * GE_AmbientGradientTint(N);
+#ifdef GE_SURFACE_NORMAL_DISTRIBUTION
+    // The irradiance along the unnormalized mean normal, exact for the constant and linear bands: the reads along it
+    // and opposite it, weighted (1 + L) / 2 and (1 - L) / 2 by the mean normal's length L.
+    vec3 irrOpposite = GE_SkyLightIrradiance(skyLight, -so.bentNormalWS, so.iblGroundDarkening)
+                     * GE_AmbientGradientTint(-N);
+    irr = mix(irrOpposite, irr, 0.5 + 0.5 * so.meanNormalLength);
+#endif
 #if defined(GE_DDGI_ENABLED)
     // DDGI REPLACES (not adds to) the flat-cube diffuse sample when a volume
     // is active for this world: a probe's own miss ray already samples this
@@ -370,9 +409,9 @@ vec3 GE_EvaluateIBL(SurfaceOutput so, vec3 V, vec3 positionWS)
     // Specular split-sum: reconstruct with F0, not the roughness F — the LUT
     // bakes the grazing-angle Fresnel ramp into its bias term.
     float lod      = so.roughness * Env.prefilterMaxMip;        // linear; inverse of the generator mapping
-    vec3  prefDir  = GE_LocalReflectionDirection(positionWS, R);
+    vec3  prefDir  = GE_LocalReflectionDirection(positionRel, R);
     vec3  pref     = GE_BlendLocalPrefilter(positionWS, R, so.roughness, so.iblGroundDarkening,
-                      GE_SampleEnvironmentPrefilter(prefDir, lod, so.iblGroundDarkening));
+                      GE_SkyLightPrefilter(skyLight, prefDir, lod, so.iblGroundDarkening));
     // Optional (AmbientLight.AffectSpecular): also fill the primary reflection lobe with the floor as
     // a constant-radiance probe fallback, so it flows through the split-sum / multiscatter / horizon
     // / specular-AO path below. Default-off and floor-0 both leave pref untouched -> byte-identical.
@@ -493,7 +532,7 @@ vec3 GE_EvaluateIBL(SurfaceOutput so, vec3 V, vec3 positionWS)
     // Env cube = the always-available background (no-grab variants, thumbnails) AND the
     // screen-edge / foreground-reject fallback for the screen-space path below.
     vec3  background = GE_BlendLocalPrefilter(positionWS, refrDir, so.roughness, so.iblGroundDarkening,
-                          GE_SampleEnvironmentPrefilter(refrDir, lod, so.iblGroundDarkening))
+                          GE_SkyLightPrefilter(skyLight, refrDir, lod, so.iblGroundDarkening))
                      * so.transmissionColor;
   #ifdef GE_SCENECOLOR_GRAB
     // The depth prepass peels transmissive (RenderServices ExecuteDepthOnlyPass), so ge_sceneDepth
@@ -638,9 +677,9 @@ vec3 GE_EvaluateIBL(SurfaceOutput so, vec3 V, vec3 positionWS)
     float ccNdotV = NdotV;
 #endif
     float ccLod  = so.clearCoatRoughness * Env.prefilterMaxMip;
-    vec3  ccPrefDir = GE_LocalReflectionDirection(positionWS, ccRefl);
+    vec3  ccPrefDir = GE_LocalReflectionDirection(positionRel, ccRefl);
     vec3  ccPref = GE_BlendLocalPrefilter(positionWS, ccRefl, so.clearCoatRoughness, so.iblGroundDarkening,
-                      GE_SampleEnvironmentPrefilter(ccPrefDir, ccLod, so.iblGroundDarkening));
+                     GE_SkyLightPrefilter(skyLight, ccPrefDir, ccLod, so.iblGroundDarkening));
     vec2  ccAb   = GE_TAP_LOD0(ge_brdfLUT, vec2(ccNdotV, so.clearCoatRoughness)).rg;
     float ccFc   = GE_SchlickFresnel(vec3(GE_DielectricF0Scalar(so.clearCoatIor)), ccNdotV).x * so.clearCoat;
     vec3  ccSpec = ccPref * (GE_DielectricF0Scalar(so.clearCoatIor) * ccAb.x + ccAb.y) * so.clearCoat;

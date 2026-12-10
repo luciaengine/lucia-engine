@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -122,8 +123,8 @@ struct TextureCookSettings {
     float AlphaCoverageCutoff = 0.5f; // a Mask material's bind records it (MaskedTextureCoverageCutoff)
 };
 
-// The kTextureAlphaCoverageMetaKey value that a Mask material's bind or the export records: on, at
-// the lowest cutoff of the Mask materials seen. "1" and "0" are a person's choice.
+// The kTextureAlphaCoverageMetaKey value that a Mask material's bind records for the session or the
+// export stores: on, at the lowest cutoff of the Mask materials seen. "1" and "0" are a person's choice.
 inline constexpr const char* kTextureAlphaCoverageDefault = "auto";
 
 // Coverage metadata is strict: absent/"0" disables it and ignores the cutoff; "1" and
@@ -171,16 +172,16 @@ bool IsTextureCookEncoderAvailable();
 // JPEG normals) still shade through the new decode. Read once.
 bool IsTextureCookDisabled();
 
-// Decode one LDR block-compressed level (BC1, BC4, BC5, BC7) back to tightly-packed RGBA8:
-// a packaged texture's CPU readers, the UI preview, quality A/Bs and tests. Fails for BC6H
-// (DecodeBlockPayloadRGBA32F) and when no decoder is compiled in.
+// Decode one LDR block-compressed level (BC1, BC4, BC5, BC7) to tightly-packed RGBA8 for CPU readers, previews and
+// tests; BC7 decodes in every build, BC1, BC4 and BC5 only with a decoder. Fails, with the output empty, for BC6H,
+// for a zero width or height, and for a level whose payload does not hold its blocks or whose decode passes size_t.
 bool DecodeBlockPayloadRGBA8(TextureFormat format, uint32 width, uint32 height,
                              const uint8* payload, size_t payloadSize,
                              std::vector<uint8>& outRgba8);
 
-// Decode one BC6H (unsigned HDR) level back to tightly-packed RGBA32F, alpha 1: a packaged
-// HDR texture's CPU readers (a float terrain stamp mask). Fails for any other format and
-// when no decoder is compiled in.
+// Decode one BC6H (unsigned HDR) level to tightly-packed RGBA32F, alpha 1, for a packaged HDR texture's CPU readers.
+// Fails, with the output empty, for any other format, with no decoder, for a zero width or height, and for a level
+// whose payload does not hold its blocks or whose decode passes size_t.
 bool DecodeBlockPayloadRGBA32F(TextureFormat format, uint32 width, uint32 height,
                                const uint8* payload, size_t payloadSize,
                                std::vector<float>& outRgba32f);
@@ -234,12 +235,9 @@ std::filesystem::path TextureCookVarianceCompanionPath(const std::filesystem::pa
 void RemoveSupersededTextureCookArtifacts(const std::filesystem::path& kept, const GUID& guid,
                                           TextureCookOutput output);
 
-// FNV-1a-64 over the full source payload (same recipe as the LOD cook key).
+// FNV-1a-64 over the full source payload (same recipe as the LOD cook key). A source file's hash
+// without its bytes in memory is AssetRegistry::TryGetWholeFileHash.
 uint64 ComputeTextureCookSourceHash(const uint8* bytes, size_t size);
-
-// The same hash of the file at `source`, read through a fixed buffer: no buffer of the file's size.
-// Nullopt when the file cannot be opened or read.
-std::optional<uint64> ComputeTextureCookSourceFileHash(const std::filesystem::path& source);
 
 // The config half of the cache key: settings, color space, swizzle, output, the cook version, the
 // normal-variance companion version (HasNormalVarianceCompanion) and the versions of the libraries that
@@ -303,7 +301,7 @@ inline constexpr uint32 kTextureCookBandBlocks = 512;
 // a block format; Uncompressed fails. BC7 is encoded by bc7e at its `slow`
 // profile with RGB (non-perceptual) error, a float level first saturated to
 // RGBA8; BC1, BC4, BC5 and BC6H by DirectXTex. An LDR BC7 payload then passes
-// through RepairBC7TransparentEndpoints, so a block with a transparent source
+// through BlockCompression::RepairBC7TransparentEndpoints, so a block with a transparent source
 // texel keeps alpha 0 at its transparent endpoints. There is no quality setting,
 // and every build configuration encodes the same bytes (design
 // `designs/assets/texture-cook-speed.md`).
@@ -336,11 +334,13 @@ inline constexpr uint32 kTextureCookBandBlocks = 512;
 // bandBlocks * 4 pixels a band IS one block row and the wait scales with width:
 // at the default that is widths above 2048px. Returns false with outError ==
 // kTextureCookCancelledError on cancel, and leaves outBytes empty on any failure.
+// `keepsAlpha` is the cook's choice for a texture that keeps its alpha coverage: a BC7 level of
+// one block then weights alpha errors above color errors, as the coverage search judged it.
 bool CompressTextureCookLevel(const TextureCookMipLevel& level, bool isFloat,
                               TextureCookOutput output, uint32 bandBlocks,
                               std::vector<uint8>& outBytes, std::string& outError,
                               const std::function<bool()>& cancelRequested = {},
-                              TextureCookWorkers* workers = nullptr);
+                              TextureCookWorkers* workers = nullptr, bool keepsAlpha = false);
 
 // Cook source bytes into a KTX2 blob. Decodes with Image::Decode8 or, when
 // extLower is ".hdr", Image::DecodeFloat (both to RGBA; a source past what

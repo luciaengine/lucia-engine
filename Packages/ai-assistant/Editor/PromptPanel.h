@@ -21,17 +21,19 @@ class AgentConnectionDropdown;
 class AgentConversationController;
 class AgentConversationRow;
 class AgentModelPopover;
+class AgentSetupNotice;
+class AgentSetupWatch;
 class AgentSessionPicker;
 class MarkupTokenPicker;
 class Button;
 class Dropdown;
 class Label;
 class ScrollView;
-class Toggle;
+class PromptFileStrip;
 class PromptMicButton;
 class PromptTextArea;
-class PromptFileTray;
 class ServedModelProbe;
+class Toggle;
 namespace EditorUI
 {
 class ItemSizeSlider;
@@ -83,6 +85,7 @@ private:
     void ApplyPromptFont();
     void SyncRows();
     void RemoveRows();
+    /// The status line and the setup notice, both from the current state.
     void UpdateStatus();
     void RefreshHistoryTextVisuals();
     void OnHistoryKeyDown(UIEvent& e);
@@ -97,6 +100,8 @@ private:
     void AbandonDictation();
     void ShowDictationState(bool listening, const std::string& message);
     void BindSpeechLevels(UIElement* left, UIElement* right);
+    void BindFiles(UIElement* strip, UIElement* stripScroll, UIElement* stripDropArea, UIElement* inputRow,
+                   Button* attach);
     void ShowSpeechLevels(const Platform::SpeechInput::LevelArray& levels);
     void OnTextSizeWheel(UIEvent& event);
     void StepTextSize(float scrollY);
@@ -114,6 +119,10 @@ private:
     void ApplyPromptInputPaneHeight(float heightPx);
 
     std::unique_ptr<AgentConversationController> m_Controller;
+    /// The connection's setup, checked when the panel opens and when it changes.
+    std::unique_ptr<AgentSetupWatch> m_SetupWatch;
+    /// The notice above the prompt; UpdateStatus() shows it from m_SetupWatch's state.
+    std::unique_ptr<AgentSetupNotice> m_SetupNotice;
 
     Dropdown* m_ProviderDropdown = nullptr;
     std::unique_ptr<AgentConnectionDropdown> m_Connections;
@@ -148,7 +157,6 @@ private:
     bool m_WasBusy = false;
     std::unique_ptr<AgentSessionPicker> m_SessionPicker;
     std::unique_ptr<MarkupTokenPicker> m_MarkupPicker;
-    std::unique_ptr<PromptFileTray> m_FileTray;
     // The first row of a conversation that continues a chosen session; hidden otherwise.
     Label* m_ContinuedRow = nullptr;
     // The session m_ContinuedRow describes and the text it shows; both empty while
@@ -167,8 +175,6 @@ private:
     UIElement* m_InputPane = nullptr;
     UIElement* m_InputRow = nullptr;
     UIElement* m_InputControls = nullptr;
-    // Left of the field; at the left end of the controls' line when they stack under the field.
-    Button* m_AttachButton = nullptr;
     // The pane is too narrow for a kMinPromptFieldPx field beside the visible controls,
     // so the controls sit on a line of their own under the field.
     bool m_InputStacked = false;
@@ -201,6 +207,9 @@ private:
     void SyncChatControls();
     Button* m_SendButton = nullptr;
     Button* m_ClearPromptButton = nullptr;
+    // The files for the next prompt, picked with + or dropped on the input row; null when the
+    // layout lacks the strip.
+    PromptFileStrip* m_FileStrip = nullptr;
 
     // One row per conversation message, same index.
     std::vector<AgentConversationRow*> m_Rows;

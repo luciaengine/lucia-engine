@@ -22,6 +22,7 @@ class PhysicsStepSystem : public ECS::ISystem
 {
 public:
     static constexpr ECS::SystemCadence Cadence = ECS::SystemCadence::Simulation;
+    static constexpr ECS::SystemRunsIn RunsIn = ECS::SystemRunsIn::PlayOnly;
 
     const char* GetName() const override { return "PhysicsStepSystem"; }
     // Backend event callbacks run on the updating thread, outside a job.

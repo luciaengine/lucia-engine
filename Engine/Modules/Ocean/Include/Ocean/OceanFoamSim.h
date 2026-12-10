@@ -61,6 +61,10 @@ public:
     ::GameEngine::Rendering::SamplerHandle GetFoamSampler() const { return m_Sampler; }
     const OceanCascadeLayoutGPU& GetFoamLayout() const;
     const OceanCascadeLayoutGPU& GetFoamLayout(const Rendering::RenderGraph::RGFrame& frame) const;
+    // The foam layout moved into the frame of `anchor` (OceanCascadeArray::LayoutInAnchor).
+    OceanCascadeLayoutGPU FoamLayoutInAnchor(const OceanAnchor& anchor) const;
+    OceanCascadeLayoutGPU FoamLayoutInAnchor(const Rendering::RenderGraph::RGFrame& frame,
+                                             const OceanAnchor& anchor) const;
 
     // Frame consumers import the planned final output; each step imports its own pair.
     ::GameEngine::Rendering::RenderGraph::RGTexture ImportWriteRG(
@@ -73,7 +77,12 @@ public:
     /// Render-thread declaration; the frame owns the plan until it resets or is destroyed.
     /// Call ForgetFrame before destroying the stream; planning does not commit history.
     const OceanCascadeFramePlan& PlanSubsteps(Rendering::RenderGraph::RGFrame& frame,
-                                             float cameraX, float cameraZ);
+                                              const OceanSnapEye& eye);
+    const OceanCascadeFramePlan& PlanSubsteps(Rendering::RenderGraph::RGFrame& frame,
+                                              float cameraX, float cameraZ)
+    {
+        return PlanSubsteps(frame, OceanSnapEye{OceanAnchor{}, cameraX, cameraZ});
+    }
     /// Render-thread retirement releases borrowed plan pointers and preserves recorded history.
     void ForgetFrame(const Rendering::RenderGraph::RGFrame& frame)
     {
@@ -85,11 +94,9 @@ public:
         }
     }
 
-    void RebaseOrigin(float32 shiftX, float32 shiftZ)
-    {
-        m_Foam[0].RebaseOrigin(shiftX, shiftZ);
-        m_Foam[1].RebaseOrigin(shiftX, shiftZ);
-    }
+    // Direct snap helpers for standalone tests and non-planned callers.
+    void BeginFrame(const OceanSnapEye& eye);
+    uint32 BeginSubstep(const OceanSnapEye& eye);
 
     // Per-frame inputs: the FFT displacement cascade + its sampler (the Jacobian
     // source), the active FFT cascade count, the foam controls, and dt.
@@ -98,21 +105,13 @@ public:
                         float fadeRate, float coverage, float strength, float deltaTime,
                         float shapeWeight, float shapeMaxHorizontalDisplacement,
                         float shapeMaxVerticalDisplacement, float shapeRespectShallowAttenuation,
-                        float shapeSubSurfaceDepthMax, float windVelocityX, float windVelocityZ,
-                        float waveOriginOffsetX = 0.0f, float waveOriginOffsetZ = 0.0f);
+                        float shapeSubSurfaceDepthMax, float windVelocityX, float windVelocityZ);
     void ConfigureSimulation(float32 frequency, uint32 maximumSubsteps);
     void ClearSimulationConfiguration();
     uint32 GetPendingSubstepCount() const { return m_PendingSubsteps; }
     void FinishSubsteps()
     {
         m_PendingSubsteps = 0u;
-        m_SkippedTime = 0.0f;
-        m_ResetHistory = false;
-    }
-    void InvalidateHistory()
-    {
-        m_ResetHistory = true;
-        m_TimeAccumulator = 0.0f;
         m_SkippedTime = 0.0f;
     }
 
@@ -145,6 +144,8 @@ public:
                        bool available);
 
     // Upload one immutable step's parameters before preparing its descriptor bindings.
+    void FillParams(OceanFoamParamsGPU& out);
+    void FillParams(OceanFoamParamsGPU& out, uint32 writeIndex, uint32 substepIndex) const;
     void FillParams(OceanFoamParamsGPU& out, const OceanCascadeStep& step,
                     uint32 substepIndex) const;
 
@@ -186,7 +187,6 @@ private:
     // frames that dispatched no foam (no water in view). The next dispatched
     // step covers them in one closed-form step (FillParams).
     float32 m_SkippedTime = 0.0f;
-    bool m_ResetHistory = false;
 
     ::GameEngine::Rendering::SamplerHandle m_Sampler; // linear/clamp for advection + surface read
 

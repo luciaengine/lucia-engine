@@ -181,6 +181,7 @@ MetalLibraryBake BakeMetalLibraries(const std::filesystem::path& recordFile,
         return stage && MetalPreservesRasterPosition(*stage);
     });
     std::vector<MetalLibraryCompileJob> jobs;
+    std::vector<std::string_view> jobStages;
     std::vector<MetalLibraryArchiveEntry> entries;
     size_t invariantJobCount = 0;
     FlatSet<uint64_t> keys;
@@ -204,9 +205,14 @@ MetalLibraryBake BakeMetalLibraries(const std::filesystem::path& recordFile,
             continue;
         const MetalShaderTranslation translation = TranslateSpirvToMsl(bytes->second, *stage, setLayouts, specialization);
         if (!translation.Success)
+        {
+            bake.FailedStages.push_back(
+                std::format("{} stage {:016x} (did not translate to MSL: {})", record.Stage, key, translation.Error));
             continue;
+        }
         const std::string name = std::format("{:016x}", key);
         MetalLibraryCompileJob& job = jobs.emplace_back(workDir / (name + ".metal"), workDir / (name + ".metallib"));
+        jobStages.push_back(record.Stage);
         std::ofstream(job.Source, std::ios::binary) << translation.Msl;
         std::filesystem::remove(job.Library, ec);
         entries.push_back({key, translation.LocalSizeX, translation.LocalSizeY, translation.LocalSizeZ, {}});
@@ -227,7 +233,11 @@ MetalLibraryBake BakeMetalLibraries(const std::filesystem::path& recordFile,
     {
         libraries[i] = ReadFileBytes(jobs[i].Library);
         if (libraries[i].empty())
+        {
+            bake.FailedStages.push_back(std::format("{} stage {} (MSL '{}')", jobStages[i],
+                                                    jobs[i].Source.stem().string(), jobs[i].Source.string()));
             continue;
+        }
         entries[i].Library = std::span(reinterpret_cast<const uint8_t*>(libraries[i].data()), libraries[i].size());
         compiled.push_back(entries[i]);
         bake.Libraries.push_back({entries[i].Key, jobs[i].Library});

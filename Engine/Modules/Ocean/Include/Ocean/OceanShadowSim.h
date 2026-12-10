@@ -6,6 +6,7 @@
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/RenderGraph/RGFrameStamp.h"
 #include "Types/FlatMap.h"
+#include "Types/ScopedSubscription.h"
 #include <memory>
 #include <vector>
 
@@ -40,9 +41,11 @@ class OceanShadowSim
     {
         m_Inputs = std::move(inputs);
     }
-    void RebaseOrigin(float x, float z);
+    // Each view's history snaps to the view's exact eye in the frame of the view's own sector X and Z.
+    // `anchor` is the frame of the inputs (SetInputs).
     /// Render-thread declaration retains a frame-owned history lease until graph retirement.
-    bool DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, const OceanParamsGPU &params);
+    bool DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, const OceanParamsGPU &params,
+                        const OceanAnchor &anchor);
     // Sampling is available only to the graph that declared this view.
     bool FillSampling(Rendering::ViewId view, const Rendering::RenderGraph::RGFrame& frame,
                       OceanShadowSamplingGPU &out) const;
@@ -67,6 +70,8 @@ class OceanShadowSim
     bool Prepare(Rendering::ViewId view, FramePlan& plan, Rendering::RenderGraph::RGPrepareContext& ctx) const;
     void Record(Rendering::ViewId view, FramePlan& plan, Rendering::RenderGraph::RGContext& ctx);
     bool Initialize(Rendering::IDevice *device);
+    // Frees the released view's history (ViewRegistry::RegisterViewReleased).
+    void ReleaseView(Rendering::ViewId view);
     Rendering::IDevice *m_Device = nullptr;
     Rendering::ComputePipelineId m_Pipeline{};
     Rendering::DescriptorSetLayoutDesc m_Layout{};
@@ -75,5 +80,7 @@ class OceanShadowSim
     OceanShadowSettings m_Settings{};
     std::vector<OceanInputDrawPacket> m_Inputs;
     FlatMap<Rendering::ViewId, std::shared_ptr<History>> m_Histories;
+    // Erases a view's history when the view is released; made at the first history.
+    ScopedSubscription m_ViewReleased;
 };
 } // namespace GameEngine::Ocean

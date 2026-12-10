@@ -3,6 +3,7 @@
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialVertexAnimation.h"
 #include "Logger/Logger.h"
+#include "Rendering/Common/MatrixUtils.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
 #include "Types/StringId.h"
@@ -53,27 +54,33 @@ bool ReadScaleMagnitude(const Material& mat, const std::string& name, float& mag
 
 } // namespace
 
-float DeformedCullRadius(const Rendering::GPUInstance& instance, std::span<const float> margins)
+float DeformedCullRadius(const Rendering::GPUInstance& instance, std::span<const float> deformationMargins)
 {
-    const uint32_t materialIndex = instance.materialIndex;
-    if (materialIndex >= margins.size() || !(margins[materialIndex] > 0.0f))
+    if (instance.materialIndex >= deformationMargins.size())
         return instance.boundingRadius;
-    const Mathematics::Matrix4x4& transform = instance.transform;
-    const float axisScale = std::max({Mathematics::Vector3(transform[0][0], transform[0][1], transform[0][2]).Length(),
-                                      Mathematics::Vector3(transform[1][0], transform[1][1], transform[1][2]).Length(),
-                                      Mathematics::Vector3(transform[2][0], transform[2][1], transform[2][2]).Length()});
-    return instance.boundingRadius + margins[materialIndex] * axisScale;
+    const float margin = deformationMargins[instance.materialIndex];
+    if (!(margin > 0.0f))
+        return instance.boundingRadius;
+    return instance.boundingRadius +
+           margin * ::GameEngine::Rendering::MatrixUtils::LargestAxisScale(instance.transform.Data());
 }
 
 DeformationMargin ResolveDeformationMargin(const Material& mat)
 {
     DeformationMargin out{};
-    if (!MaterialDeformsVertices(mat))
+    if (!MaterialHasVertexModifier(mat))
         return out;
     const ::GameEngine::Rendering::DeformationEnvelopeDeclaration& envelope = mat.GetDeformationEnvelope();
     if (!envelope.Declared)
     {
-        if (IsPositionOnlyModifier(mat))
+        if (MaterialModifierIsShaderGraph(mat))
+            out.Problem = "Shader graph '" + mat.GetCompileSpec().surfaceShaderPath +
+                          "' moves vertices with its Vertex Output node and declares no deformation envelope, so "
+                          "culling bounds are not widened and deformed geometry may be culled while still on screen. "
+                          "A shader graph cannot declare an envelope yet: when the graph does not move vertices, "
+                          "disconnect its Position Offset; when it does, write the offset as a vertex modifier file with "
+                          "'// @deformationEnvelope <meters>' and set it as the material's Vertex Modifier.";
+        else if (IsPositionOnlyModifier(mat))
             out.Problem = "Vertex modifier '" + ModifierName(mat) +
                           "' declares no '@deformationEnvelope', so culling bounds are not widened for its "
                           "deformation and deformed geometry may be culled while still on screen. Add "
@@ -108,6 +115,21 @@ DeformationMargin ResolveDeformationMargin(const Material& mat)
     return out;
 }
 
+bool DeformationEnvelopeResolvesToZero(const Material& mat)
+{
+    if (!IsPositionOnlyModifier(mat) || !mat.GetDeformationEnvelope().Declared)
+        return false;
+    const DeformationMargin margin = ResolveDeformationMargin(mat);
+    return margin.Problem.empty() && margin.Meters == 0.0f;
+}
+
+bool DeformationEnvelopeDependsOnProperty(const Material& mat)
+{
+    const ::GameEngine::Rendering::DeformationEnvelopeDeclaration& envelope = mat.GetDeformationEnvelope();
+    return IsPositionOnlyModifier(mat) && envelope.Declared && envelope.Refusal.empty() && !envelope.ScaledBy.empty()
+        && envelope.Meters > 0.0f;
+}
+
 std::span<const float> MaterialDeformationMargins::Refresh(std::span<const Material* const> materialsByIndex,
                                                            MaterialRegistryStamp stamp)
 {
@@ -115,25 +137,30 @@ std::span<const float> MaterialDeformationMargins::Refresh(std::span<const Mater
         return m_Margins;
     m_Built = true;
     m_Stamp = stamp;
-    m_Margins.assign(materialsByIndex.size(), 0.0f);
+    // Each value is compared before its write, so a rebuild allocates only when the count grows.
+    bool valueChanged = m_Margins.size() != materialsByIndex.size();
+    m_Margins.resize(materialsByIndex.size(), 0.0f);
     for (size_t index = 0; index < materialsByIndex.size(); ++index)
     {
         const Material* mat = materialsByIndex[index];
+        const DeformationMargin margin = mat ? ResolveDeformationMargin(*mat) : DeformationMargin{};
+        valueChanged = valueChanged || m_Margins[index] != margin.Meters;
+        m_Margins[index] = margin.Meters;
         if (!mat)
             continue;
-        const DeformationMargin margin = ResolveDeformationMargin(*mat);
-        m_Margins[index] = margin.Meters;
         if (margin.Problem.empty())
         {
-            m_ReportedProblems.erase(mat->GetGuid());
+            m_ReportedProblems.Erase(mat->GetGuid());
             continue;
         }
-        std::string& reported = m_ReportedProblems[mat->GetGuid()];
+        std::string& reported = m_ReportedProblems.GetOrInsert(mat->GetGuid());
         if (reported == margin.Problem)
             continue;
         reported = margin.Problem;
         Logger::Log::Warning("Material '{}': {}", mat->GetName(), margin.Problem);
     }
+    if (valueChanged)
+        ++m_ValueRevision;
     return m_Margins;
 }
 

@@ -1,10 +1,11 @@
 #pragma once
 
-// Maps Mathematics types to ECS reflection kinds.
+// Teaches GE_REFLECT about the engine's Mathematics vector, quaternion and world position types.
 //
 // FieldTypeIdOf<T>() consults FieldTypeTraits<T> before the scalar/array ladder,
 // so specializing it here maps a reflected Vector3 member to FieldTypeId::Vec3
-// (one 12-byte composite) instead of falling through to Unknown. ColorLinear and
+// (one 12-byte composite) and a WorldPosition member to FieldTypeId::WorldPosition
+// (one 24-byte composite of doubles) instead of falling through to Unknown. ColorLinear and
 // EntityHandle already have their traits in ECS/Reflection.h; these are the
 // Mathematics counterparts.
 //
@@ -51,22 +52,11 @@ struct FieldTypeTraits<Mathematics::Quaternion>
     static constexpr FieldTypeId kType = FieldTypeId::Quat;
 };
 
-// These types reflect as runs of their scalar elements.
 template <>
 struct FieldTypeTraits<Mathematics::WorldPosition>
 {
-    static constexpr FieldTypeId kType = FieldTypeId::Double;
+    static constexpr FieldTypeId kType = FieldTypeId::WorldPosition;
 };
-
-template <>
-struct FieldTypeTraits<Mathematics::Matrix3x3>
-{
-    static constexpr FieldTypeId kType = FieldTypeId::Float;
-};
-
-static_assert(sizeof(Mathematics::WorldPosition) == 3 * FieldElementSize(FieldTypeId::Double));
-static_assert(sizeof(Mathematics::Matrix3x3) == 9 * FieldElementSize(FieldTypeId::Float));
-
 // A composite's hardcoded FieldElementSize must equal the mapped C++ type's byte
 // layout, or array-count derivation (count = Size / FieldElementSize) silently
 // truncates. Pin each here, where both the size table and the Math types are
@@ -79,6 +69,19 @@ static_assert(FieldElementSize(FieldTypeId::Vec4) == sizeof(Mathematics::Vector4
               "FieldElementSize(Vec4) must equal sizeof(Mathematics::Vector4)");
 static_assert(FieldElementSize(FieldTypeId::Quat) == sizeof(Mathematics::Quaternion),
               "FieldElementSize(Quat) must equal sizeof(Mathematics::Quaternion)");
+static_assert(FieldElementSize(FieldTypeId::WorldPosition) == sizeof(Mathematics::WorldPosition),
+              "FieldElementSize(WorldPosition) must equal sizeof(Mathematics::WorldPosition)");
+
+// A Matrix3x3 reflects as nine floats in its storage order (column-major). The count is
+// Size / FieldElementSize, so the size must be exact.
+template <>
+struct FieldTypeTraits<Mathematics::Matrix3x3>
+{
+    static constexpr FieldTypeId kType = FieldTypeId::Float;
+};
+
+static_assert(sizeof(Mathematics::Matrix3x3) == 9 * FieldElementSize(FieldTypeId::Float),
+              "a reflected Matrix3x3 must be exactly nine floats");
 
 } // namespace ECS
 } // namespace GameEngine

@@ -142,7 +142,8 @@ TEST_F(RenderProjectSettingsTest, AppliesEveryKnobTheProjectCarries)
                                               {"taaRenderScale", 0.6},
                                               {"drsMode", "fixed"},
                                               {"lodMode", "coverage"},
-                                              {"lodErrorBudgetPx", 3.5}});
+                                              {"lodErrorBudgetPx", 3.5},
+                                              {"drawWorldAtFullDensity", true}});
 
     RenderServices rs;
     ed::ApplyProjectRenderSettings(rs, project);
@@ -153,6 +154,10 @@ TEST_F(RenderProjectSettingsTest, AppliesEveryKnobTheProjectCarries)
     EXPECT_EQ(rs.GetDynamicResolutionMode(), DynamicResolutionMode::Fixed);
     EXPECT_EQ(rs.GetMeshGPURegistry().GetLodSelectionMode(), gr::LodSelectionMode::Coverage);
     EXPECT_FLOAT_EQ(rs.GetLODErrorBudgetPx(), 3.5f);
+    constexpr gr::ViewId kView = 1u;
+    rs.SetPixelDensity(2.0f);
+    EXPECT_FLOAT_EQ(rs.ResolveViewRenderScale(kView), 0.6f)
+        << "full density: a 2x screen draws the world at every pixel";
 }
 
 TEST_F(RenderProjectSettingsTest, AppliesBothFxaaModes)
@@ -200,7 +205,8 @@ TEST_F(RenderProjectSettingsTest, SwitchingToAProjectWithNoKeysDropsThePreviousP
                                             {"msaa", "4"},
                                             {"taaRenderScale", 0.6},
                                             {"drsMode", "fixed"},
-                                            {"lodMode", "coverage"}});
+                                            {"lodMode", "coverage"},
+                                            {"drawWorldAtFullDensity", true}});
     const auto projectB = MakeEmptyProject("B");
 
     RenderServices rs;
@@ -219,6 +225,10 @@ TEST_F(RenderProjectSettingsTest, SwitchingToAProjectWithNoKeysDropsThePreviousP
     EXPECT_FLOAT_EQ(rs.GetDefaultRenderScale(), 1.0f);
     EXPECT_EQ(rs.GetDynamicResolutionMode(), DynamicResolutionMode::Off);
     EXPECT_EQ(rs.GetMeshGPURegistry().GetLodSelectionMode(), gr::LodSelectionMode::Sse);
+    constexpr gr::ViewId kView = 1u;
+    rs.SetPixelDensity(2.0f);
+    EXPECT_FLOAT_EQ(rs.ResolveViewRenderScale(kView), 0.5f)
+        << "full density off: a 2x screen draws the world at one pixel per point";
 }
 
 // The pipeline's ShadowMap node "resolution" is the one owner of the cascade

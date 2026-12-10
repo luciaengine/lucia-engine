@@ -20,16 +20,23 @@ add_executable(TypesTests
     ByteBufferTests.cpp
     Base64Tests.cpp
     ColorTests.cpp
+    DeathTestChildTests.cpp
     FalseSharingTests.cpp
     FlatMapTests.cpp
     FlatSetTests.cpp
     FormatNumberTests.cpp
     Fnv1aTests.cpp
+    GrowOnlyVectorTests.cpp
+    HandleTests.cpp
+    HierarchicalBitSetTests.cpp
+    LittleEndianReaderTests.cpp
+    LittleEndianWriterTests.cpp
     NearestNameTests.cpp
     ParseIntegerTests.cpp
     ParseStrictDecimalTests.cpp
     PathUtilsTests.cpp
     Sha256Tests.cpp
+    StampedIdSetTests.cpp
     StringUtilsTests.cpp
     DisjointSetsTests.cpp
     Utf8Tests.cpp

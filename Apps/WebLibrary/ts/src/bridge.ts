@@ -84,6 +84,8 @@ export class Bridge {
         if (code !== kOk) throw this.failure(call);
     }
 
+    /** The engine's message for the call that just failed. It is read from the module itself, so a
+     *  failed shutdown, which runs after the contract is marked disposed, reports its own message. */
     failure(call: string): OpenEngineError {
         // The native diagnostic remains available after a failed shutdown.
         return new OpenEngineError('Engine', `${call} failed: ${this.readString(this.m_Raw.ge_last_error())}`);
@@ -119,12 +121,12 @@ export class Bridge {
     entityChildren(entity: EntityId): EntityId[] {
         let capacity = 16;
         for (;;) {
-            const ptr = this.scratch(4 * capacity);
+            const ptr = this.scratch(8 * capacity);
             const count = this.abi.ge_entity_children(entity, ptr, capacity);
             if (count < 0) throw this.failure('entity.children');
             if (count <= capacity) {
                 const heap = this.m_Raw.HEAPU8;
-                return Array.from(new Uint32Array(heap.buffer, heap.byteOffset + ptr, count));
+                return Array.from(new BigUint64Array(heap.buffer, heap.byteOffset + ptr, count));
             }
             capacity = count;
         }

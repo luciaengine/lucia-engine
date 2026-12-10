@@ -190,7 +190,7 @@ uint32_t ScreenSpaceReflectionsNode::TraceFrameIndex(Rendering::ViewId view) con
 Mathematics::Matrix4x4 ScreenSpaceReflectionsNode::PreviousInverseViewProjection(const Rendering::CameraData& current,
                                                                                  const Rendering::CameraData& previous)
 {
-    return Mathematics::Inverse(PreviousViewProjectionInCurrentSector(current, previous));
+    return Mathematics::Inverse(ResolveTemporalReprojection(current, previous).PreviousViewProj);
 }
 
 

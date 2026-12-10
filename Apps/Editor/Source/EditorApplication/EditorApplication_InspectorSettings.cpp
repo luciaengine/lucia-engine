@@ -5,6 +5,7 @@
 #include "Editor/Settings/ExperimentalRenderingSettingsPage.h"
 #include "Prefabs/PrefabHierarchyRows.h"
 #include "PlayMode/PlayModeManager.h"
+#include "Scene/SceneAutoSaveSettings.h"
 #include "Scene/SceneEditorController.h"
 #include "Editor/Hierarchy/HierarchyRowEye.h"
 #include "Editor/Settings/InterfaceSettingsPage.h"
@@ -14,6 +15,7 @@
 #include "Editor/Settings/InfoCardAppearanceSettings.h"
 #include "Editor/Settings/GameUIScaleSettingsPage.h"
 #include "Editor/Settings/Physics/PhysicsSettingsPage.h"
+#include "Editor/Settings/Render/RenderProjectSettings.h"
 #include "Editor/Settings/SceneViewExposureSettingsPage.h"
 #include "Editor/Settings/GraphSettingsPage.h"
 #include "Editor/Settings/LodSettingsPage.h"
@@ -471,6 +473,8 @@ void EditorApplication::InitializeAssetsGridAndSmartFolderSettings(SettingsPanel
     // Game UI Scaling likewise; the game UI hosts read it back from the project.
     Editor::RegisterGameUIScaleSettingsCategory();
     Editor::RegisterPhysicsSettingsCategory();
+    // Anti-aliasing and render scale: each edit is saved, then applied to every window.
+    Editor::RegisterAntiAliasingSettingsCategory([this]() { ApplyProjectRenderSettingsToAllWindows(); });
     // The Scene View's exposure rows, inline on its Preferences page.
     Editor::RegisterSceneViewExposureSettingsCategory();
     // Experimental renderer switches own theirs, and apply them at startup.
@@ -493,6 +497,17 @@ void EditorApplication::InitializeAssetsGridAndSmartFolderSettings(SettingsPanel
     Editor::RegisterAssetPreviewSettingsCategory();
     Editor::ApplyAssetPreviewSettingsFromPreferences();
     Editor::RegisterGraphSettingsCategory();
+    Editor::RegisterSceneAutoSaveSettingsCategory(
+        [this](bool enabled)
+        {
+            if (m_SceneEditor)
+                m_SceneEditor->SetAutoSaveEnabled(enabled);
+        },
+        [this](float seconds)
+        {
+            if (m_SceneEditor)
+                m_SceneEditor->SetAutoSaveIntervalSeconds(seconds);
+        });
 
     // Apply initial value from preferences
     {

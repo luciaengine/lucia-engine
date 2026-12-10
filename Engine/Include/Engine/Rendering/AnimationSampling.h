@@ -29,8 +29,7 @@ struct MorphTargetWeights;
 namespace Engine::Renderer
 {
 
-// Retained scratch buffers for SampleAnimationPose. The struct itself lives
-// in the Animation module; this alias keeps existing callsites working.
+// Retained scratch buffers for SampleAnimationPose; the struct lives in the Animation module.
 using PoseSampleWorkspace = ::GameEngine::Animation::PoseSampleWorkspace;
 
 /// Samples the clip onto the skeleton and writes the node world matrices and the skin palette when asked. The clip

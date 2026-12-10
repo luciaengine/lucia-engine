@@ -1,9 +1,6 @@
 #include "SceneView/SceneViewGridRenderer.h"
 
-#include "Mathematics/Matrix4x4.h"
-#include "Mathematics/MatrixOps.h"
-#include "Mathematics/Vector3.h"
-#include "Mathematics/Vector4.h"
+#include "SceneView/SceneViewGridPushBlock.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/CommandList.h"
@@ -12,44 +9,11 @@
 #include "Rendering/Core/ReverseZ.h"
 #include "Types/Color.h"
 
-#include <cstddef>
 #include <vector>
 
 namespace GameEngine {
 
 using namespace Rendering;
-
-// Push constant structs. GridPC is 112 bytes (mat4 64 + 2 vec4 32 + 4 floats 16);
-// Grid2DPC adds the 2D cell grid vec4 (128 bytes). Each mode's pipeline declares
-// the range of its own struct (SceneViewGridRenderer::PipelineDesc).
-
-struct GridPC
-{
-    Mathematics::Matrix4x4 invVP;
-    Mathematics::Vector4 cameraPos;
-    ColorLinear gridColor; // rgb = non-axis line color, a unused
-    float opacity;
-    float fadeStart;
-    float fadeEnd;
-    float pad;
-};
-
-struct Grid2DPC
-{
-    Mathematics::Matrix4x4 invVP;
-    Mathematics::Vector4 cameraPos; // unused by 2D shader; kept for layout parity with GridPC
-    ColorLinear gridColor; // rgb = non-axis line color, a unused
-    float opacity;
-    float camDistance;
-    float viewportH;
-    float pad;
-    Mathematics::Vector4 cells; // xy = cell origin, zw = cell size; z <= 0 = no authored cells
-};
-
-static_assert(sizeof(GridPC) == 112);
-static_assert(offsetof(GridPC, cameraPos) == 64 && offsetof(GridPC, gridColor) == 80 && offsetof(GridPC, opacity) == 96);
-static_assert(sizeof(Grid2DPC) == 128);
-static_assert(offsetof(Grid2DPC, cameraPos) == 64 && offsetof(Grid2DPC, gridColor) == 80 && offsetof(Grid2DPC, cells) == 112);
 
 // ---------------------------------------------------------------------------
 // Shader loading (cached, loaded once per process)
@@ -125,29 +89,10 @@ GraphicsPipelineDesc SceneViewGridRenderer::PipelineDesc(bool is2DMode, const st
     blend.dstAlphaBlendFactor = BlendFactor::OneMinusSrcAlpha;
     gd.ColorBlend.attachments = {blend};
 
-    gd.PushConstants.Size      = static_cast<uint32_t>(is2DMode ? sizeof(Grid2DPC) : sizeof(GridPC));
+    gd.PushConstants.Size      = sizeof(SceneViewGridPushBlock);
     gd.PushConstants.StageMask = kShaderStageFragment;
 
     return gd;
-}
-
-// Shared per-frame inputs → push constants. Both PC structs differ only in the
-// last two scalars, so one filler covers the common prefix.
-static void FillGridPCCommon(Mathematics::Matrix4x4& invVPOut, Mathematics::Vector4& cameraPosOut, ColorLinear& gridColorOut,
-                             float& opacityOut, const Rendering::CameraData& cam,
-                             const Mathematics::Vector3& camPos, float gridOpacity, uint32_t gridColor)
-{
-    invVPOut = Mathematics::Inverse(cam.viewProj);
-    cameraPosOut = Mathematics::Vector4(camPos.x, camPos.y, camPos.z, 0.0f);
-
-    // Unpack ARGB → linear floats. Alpha drives the grid's opacity multiplier
-    // so the configured grid color controls visibility directly; the legacy
-    // gridOpacity slider stays in the chain as a master multiplier on top.
-    gridColorOut = ColorLinear(static_cast<float>((gridColor >> 16) & 0xFFu) / 255.0f,
-                               static_cast<float>((gridColor >>  8) & 0xFFu) / 255.0f,
-                               static_cast<float>((gridColor      ) & 0xFFu) / 255.0f, 1.0f);
-    const float gcA = static_cast<float>((gridColor >> 24) & 0xFFu) / 255.0f;
-    opacityOut = gridOpacity * gcA;
 }
 
 // ---------------------------------------------------------------------------
@@ -174,7 +119,7 @@ PipelineHandle SceneViewGridRenderer::PrepareRG(const RenderGraph::RGPrepareCont
 void SceneViewGridRenderer::RecordRG(const Rendering::RenderGraph::RGContext& ctx,
                                       Rendering::PipelineHandle pipeline,
                                       const Rendering::CameraData* cam,
-                                      const Mathematics::Vector3& camPos,
+                                      const Mathematics::WorldPosition& eye,
                                       bool is2DMode,
                                       float camDistance,
                                       float viewportH,
@@ -192,23 +137,11 @@ void SceneViewGridRenderer::RecordRG(const Rendering::RenderGraph::RGContext& ct
     cl->SetPipeline(pipeline);
 
     if (!is2DMode)
-    {
-        GridPC pc{};
-        FillGridPCCommon(pc.invVP, pc.cameraPos, pc.gridColor, pc.opacity, *cam, camPos,
-                         gridOpacity, gridColor);
-        pc.fadeStart = 80.0f;
-        pc.fadeEnd = 200.0f;
-        cl->SetPushConstants(pc);
-    }
+        cl->SetPushConstants(MakeSceneViewGridPushBlock(*cam, eye, gridOpacity, gridColor));
     else
     {
-        Grid2DPC pc{};
-        FillGridPCCommon(pc.invVP, pc.cameraPos, pc.gridColor, pc.opacity, *cam, camPos,
-                         gridOpacity, gridColor);
-        pc.camDistance = camDistance;
-        pc.viewportH = viewportH;
-        pc.cells = cells2D;
-        cl->SetPushConstants(pc);
+        (void)cells2D;
+        cl->SetPushConstants(MakeSceneViewGrid2DPushBlock(*cam, eye, camDistance, viewportH, gridOpacity, gridColor));
     }
 
     cl->Draw(3u, 1u);

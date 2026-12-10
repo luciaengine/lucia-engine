@@ -3,6 +3,7 @@
 #include "MetalArgumentBufferLayout.h"
 #include "MetalDirectBindings.h"
 #include "Rendering/Core/SpecializationConstants.h"
+#include "../Materials/Shader/SpirvInstructions.h"
 
 #include "Logger/Logger.h"
 #include "Types/Fnv1a.h"
@@ -19,6 +20,7 @@
 #include <format>
 #include <fstream>
 #include <sstream>
+#include <unordered_set>
 
 namespace GameEngine::Rendering
 {
@@ -37,18 +39,6 @@ constexpr uint32_t kMslCacheVersion = 5;
 // short), but the key names cache files on disk: changing it orphans every
 // cached translation.
 constexpr uint64_t kMslCacheKeySeed = 1469598103934665603ull;
-
-// Specialization entries by id: the key must not depend on the order of insertion.
-std::vector<std::pair<uint32_t, SpecializationConstants::Entry>> SortedSpecialization(
-    const SpecializationConstants* specialization)
-{
-    std::vector<std::pair<uint32_t, SpecializationConstants::Entry>> sorted;
-    if (specialization == nullptr)
-        return sorted;
-    sorted.assign(specialization->GetEntries().begin(), specialization->GetEntries().end());
-    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    return sorted;
-}
 
 // SPIR-V to MSL options. They are the same for every stage; ComputeMetalLibraryOptionsHash hashes them.
 spirv_cross::CompilerMSL::Options MakeMslOptions(bool tier2ArgumentBuffers = true, MetalShaderStage stage = MetalShaderStage::Fragment)
@@ -120,7 +110,10 @@ uint64_t ComputeTranslationHash(const std::vector<uint8_t>& spirv, MetalShaderSt
             hash = Hashing::Fnv1a64(fields, sizeof(fields), hash);
         }
     }
-    for (const auto& [id, entry] : SortedSpecialization(specialization))
+    if (specialization == nullptr)
+        return hash;
+    // The entries walk in ascending id order: the key does not depend on the order of insertion.
+    for (const auto& [id, entry] : specialization->GetEntries())
     {
         hash = Hashing::Fnv1a64(&id, sizeof(id), hash);
         hash = Hashing::Fnv1a64(specialization->GetDataPtr() + entry.Offset, entry.Size, hash);
@@ -386,9 +379,8 @@ void AddLayoutBindings(spirv_cross::CompilerMSL& compiler, spv::ExecutionModel m
 }
 
 // Decorate gl_Position as invariant so separately compiled pipelines (depth
-// prepass vs forward color) rasterize bit-identical depth — the reverse-Z
-// GreaterOrEqual prepass contract depends on it, and Metal only guarantees
-// cross-pipeline position equality for [[position, invariant]] outputs.
+// prepass vs forward color) rasterize bit-identical depth. Metal gives that
+// only for a [[position, invariant]] output compiled with preserveInvariance.
 void ForceInvariantPosition(spirv_cross::CompilerMSL& compiler)
 {
     for (spirv_cross::VariableID variableId : compiler.get_active_interface_variables())
@@ -441,6 +433,53 @@ void ApplySpecializationConstants(spirv_cross::CompilerMSL& compiler, const Spec
     }
 }
 
+bool LayoutNamesBinding(const std::vector<const DescriptorSetLayoutDesc*>& setLayouts, uint32_t set, uint32_t binding)
+{
+    if (set >= setLayouts.size() || setLayouts[set] == nullptr)
+    {
+        return false;
+    }
+    return std::ranges::any_of(setLayouts[set]->bindings,
+                               [binding](const DescriptorBinding& named) { return named.binding == binding; });
+}
+
+// Vulkan's rule: a layout must name every resource that the stage uses. An unused resource that no
+// layout names leaves its set, so force_active_argument_buffer_resources keeps it out of the argument
+// buffer. Returns an error that names the first used resource that no layout names, or an empty string.
+std::string LeaveOutUnnamedResources(spirv_cross::CompilerMSL& compiler,
+                                     const std::vector<const DescriptorSetLayoutDesc*>& setLayouts)
+{
+    const std::unordered_set<spirv_cross::VariableID> used = compiler.get_active_interface_variables();
+    const spirv_cross::ShaderResources resources = compiler.get_shader_resources();
+    for (const auto* list : {&resources.uniform_buffers, &resources.storage_buffers, &resources.sampled_images,
+                             &resources.separate_images, &resources.separate_samplers, &resources.storage_images,
+                             &resources.acceleration_structures})
+    {
+        for (const spirv_cross::Resource& resource : *list)
+        {
+            if (!compiler.has_decoration(resource.id, spv::DecorationDescriptorSet))
+            {
+                continue;
+            }
+            const uint32_t set = compiler.get_decoration(resource.id, spv::DecorationDescriptorSet);
+            const uint32_t binding = compiler.get_decoration(resource.id, spv::DecorationBinding);
+            if (LayoutNamesBinding(setLayouts, set, binding))
+            {
+                continue;
+            }
+            if (used.contains(resource.id))
+            {
+                const std::string& name = compiler.get_name(resource.id);
+                return std::format("set {} binding {} ({}) is used by the shader, but the pipeline layout does not "
+                                   "name it: add the binding to the layout of set {}",
+                                   set, binding, name.empty() ? resource.name : name, set);
+            }
+            compiler.unset_decoration(resource.id, spv::DecorationDescriptorSet);
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 MetalShaderTranslation TranslateSpirvToMsl(const std::vector<uint8_t>& spirv,
@@ -479,6 +518,11 @@ MetalShaderTranslation TranslateSpirvToMsl(const std::vector<uint8_t>& spirv,
         compiler.set_msl_options(MakeMslOptions(tier2ArgumentBuffers, stage));
 
         AddLayoutBindings(compiler, model, setLayouts, tier2ArgumentBuffers);
+        result.Error = LeaveOutUnnamedResources(compiler, setLayouts);
+        if (!result.Error.empty())
+        {
+            return result;
+        }
         ApplySpecializationConstants(compiler, specialization);
         if (stage == MetalShaderStage::Vertex)
         {
@@ -563,6 +607,12 @@ bool SpirvFragmentMayReadTextures(const std::vector<uint8_t>& spirv)
     {
         return true;
     }
+}
+
+bool SpirvUsesDeviceAddresses(const std::vector<uint8_t>& spirv)
+{
+    const std::optional<std::vector<uint32_t>> words = ReadSpirvWords(spirv);
+    return words.has_value() && SpirvDeclaresCapability(*words, spv::CapabilityPhysicalStorageBufferAddresses);
 }
 
 #ifndef NDEBUG

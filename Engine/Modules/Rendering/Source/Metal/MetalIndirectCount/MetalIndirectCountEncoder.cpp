@@ -57,6 +57,9 @@ void MetalIndirectCountEncoder::BeginCommandBuffer()
     ReleaseArena();
     m_State = TranslationState::None;
     m_Segments.clear();
+    m_TranslationWholeDraws = 0;
+    m_SkippedDraws = 0;
+    m_SkippedRecordSlots = 0;
     m_EncoderExecutedCommands = false;
     m_CommandsAwaitConsumption = false;
 }
@@ -87,9 +90,20 @@ void MetalIndirectCountEncoder::CloseTranslation()
             translation.SegmentCount = static_cast<uint32_t>(m_Segments.size());
             translation.SegmentsAddress = segments.GpuAddress;
         }
+        else
+        {
+            // The empty translation runs no command of the pass. A draw that
+            // was cut short is already counted; its encoded records count here.
+            m_SkippedDraws += m_TranslationWholeDraws;
+            for (const MetalIndirectCountSegment& segment : m_Segments)
+            {
+                m_SkippedRecordSlots += segment.CommandCount;
+            }
+        }
         std::memcpy(m_Translation.Data, &translation, sizeof(translation));
     }
     m_Segments.clear();
+    m_TranslationWholeDraws = 0;
     m_State = TranslationState::None;
 }
 
@@ -167,6 +181,9 @@ void MetalIndirectCountEncoder::EncodeTranslation(MTL::CommandBuffer* commandBuf
                                   MTL::Size(MetalIndirectCountResources::kTranslateThreads, 1, 1));
     encoder->updateFence(m_TranslatedFence);
     encoder->endEncoding();
+#if GE_DEBUG_INSTRUMENTATION
+    ++m_TranslationCount;
+#endif
     m_State = TranslationState::Open;
 }
 
@@ -226,8 +243,9 @@ bool MetalIndirectCountEncoder::BeginDraw()
         static bool s_Logged = false;
         if (!s_Logged)
         {
-            Logger::Log::Error("MetalCommandList::DrawIndexedIndirectCount: no translation prepared for this render "
-                               "pass (indirect command resources unavailable); the draw is skipped");
+            Logger::Log::Error("MetalCommandList::DrawIndexedIndirectCount: no translation for this render pass "
+                               "(indirect-count resources unavailable, or Metal refused the translation's memory); "
+                               "the draw is skipped and counted in IDevice::GetSkippedIndirectDrawCount");
             s_Logged = true;
         }
         return false;
@@ -268,12 +286,20 @@ bool MetalIndirectCountEncoder::AppendCommandSegments(
     uint32_t firstRecord = 0;
     while (firstRecord < draw.MaxDrawCount)
     {
+        // Records from firstRecord on run nothing when Metal refuses memory;
+        // the runs already encoded still draw.
         const MetalIndirectCommandArena::CommandRange commands =
             m_Arena->AllocateCommands(draw.MaxDrawCount - firstRecord);
+        if (commands.CommandBuffer == nullptr)
+        {
+            CountSkippedDraw(draw.MaxDrawCount - firstRecord);
+            return false;
+        }
         const MetalIndirectCommandArena::UploadRange range =
             m_Arena->AllocateUpload(sizeof(MTL::IndirectCommandBufferExecutionRange));
-        if (commands.CommandBuffer == nullptr || range.Buffer == nullptr)
+        if (range.Buffer == nullptr)
         {
+            CountSkippedDraw(draw.MaxDrawCount - firstRecord);
             return false;
         }
         // Overwritten by the translation; an empty range until then.
@@ -299,6 +325,10 @@ bool MetalIndirectCountEncoder::AppendCommandSegments(
         encodeExecute(commands, range);
         firstRecord += commands.CommandCount;
     }
+    if (draw.MaxDrawCount > 0)
+    {
+        ++m_TranslationWholeDraws;
+    }
     return true;
 }
 
@@ -306,6 +336,7 @@ bool MetalIndirectCountEncoder::EncodeDraw(MTL::RenderCommandEncoder* encoder, c
 {
     if (!BeginDraw())
     {
+        CountSkippedDraw(draw.MaxDrawCount);
         return false;
     }
     if (!m_EncoderExecutedCommands)
@@ -321,6 +352,7 @@ bool MetalIndirectCountEncoder::EncodeDraw(MTL::RenderCommandEncoder* encoder, c
         const MetalIndirectCommandArena::UploadRange arguments = AppendDirectSegment(draw);
         if (arguments.Buffer == nullptr)
         {
+            CountSkippedDraw(draw.MaxDrawCount);
             return false;
         }
         for (uint32_t i = 0; i < draw.MaxDrawCount; ++i)
@@ -328,6 +360,10 @@ bool MetalIndirectCountEncoder::EncodeDraw(MTL::RenderCommandEncoder* encoder, c
             encoder->drawIndexedPrimitives(draw.PrimitiveType, draw.IndexType, draw.Indices->buffer, 0,
                                            arguments.Buffer,
                                            arguments.Offset + static_cast<size_t>(i) * kMetalDrawRecordBytes);
+        }
+        if (draw.MaxDrawCount > 0)
+        {
+            ++m_TranslationWholeDraws;
         }
         return true;
     }
@@ -341,6 +377,7 @@ bool MetalIndirectCountEncoder::EncodeDraw(MTL4::RenderCommandEncoder* encoder, 
 {
     if (!BeginDraw())
     {
+        CountSkippedDraw(draw.MaxDrawCount);
         return false;
     }
     if (!m_EncoderExecutedCommands)
@@ -353,6 +390,7 @@ bool MetalIndirectCountEncoder::EncodeDraw(MTL4::RenderCommandEncoder* encoder, 
         const MetalIndirectCommandArena::UploadRange arguments = AppendDirectSegment(draw);
         if (arguments.Buffer == nullptr)
         {
+            CountSkippedDraw(draw.MaxDrawCount);
             return false;
         }
         const MTL::GPUAddress indices = draw.Indices->buffer->gpuAddress();
@@ -360,6 +398,10 @@ bool MetalIndirectCountEncoder::EncodeDraw(MTL4::RenderCommandEncoder* encoder, 
         {
             encoder->drawIndexedPrimitives(draw.PrimitiveType, draw.IndexType, indices, draw.Indices->buffer->length(),
                                            arguments.GpuAddress + static_cast<uint64_t>(i) * kMetalDrawRecordBytes);
+        }
+        if (draw.MaxDrawCount > 0)
+        {
+            ++m_TranslationWholeDraws;
         }
         return true;
     }
@@ -385,6 +427,12 @@ void MetalIndirectCountEncoder::EndRenderEncoder(MTL::RenderCommandEncoder* enco
 void MetalIndirectCountEncoder::FinishCommandBuffer(MTL::CommandBuffer* commandBuffer)
 {
     CloseTranslation();
+    if (m_SkippedDraws != 0)
+    {
+        m_Device.AddSkippedIndirectDraws(m_SkippedDraws, m_SkippedRecordSlots);
+        m_SkippedDraws = 0;
+        m_SkippedRecordSlots = 0;
+    }
     if (m_Arena != nullptr)
     {
         m_Resources->CommitResidency();
@@ -413,6 +461,12 @@ void MetalIndirectCountEncoder::EndRenderEncoder(MTL4::RenderCommandEncoder* enc
 void MetalIndirectCountEncoder::FinishCommandBuffer(std::vector<std::function<void()>>& completionHandlers)
 {
     CloseTranslation();
+    if (m_SkippedDraws != 0)
+    {
+        m_Device.AddSkippedIndirectDraws(m_SkippedDraws, m_SkippedRecordSlots);
+        m_SkippedDraws = 0;
+        m_SkippedRecordSlots = 0;
+    }
     if (m_Arena != nullptr)
     {
         m_Resources->CommitResidency();
@@ -423,6 +477,12 @@ void MetalIndirectCountEncoder::FinishCommandBuffer(std::vector<std::function<vo
     }
     m_EncoderExecutedCommands = false;
     m_CommandsAwaitConsumption = false;
+}
+
+void MetalIndirectCountEncoder::CountSkippedDraw(uint64_t recordSlots)
+{
+    ++m_SkippedDraws;
+    m_SkippedRecordSlots += recordSlots;
 }
 
 void MetalIndirectCountEncoder::ReleaseArena()

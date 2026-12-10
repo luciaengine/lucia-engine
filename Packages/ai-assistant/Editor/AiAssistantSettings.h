@@ -166,7 +166,8 @@ public:
     /// that acts in the editor: a program name searched for on PATH or a full path, found as
     /// ClaudeExecutable() finds `claude` when the setting is empty.
     static std::string NodeExecutable();
-    /// Each stores its executable as the user typed or picked it; a change moves SetupGeneration().
+    /// Each stores its executable as the user typed, pasted or picked it, without the whitespace and
+    /// the pair of quotes around it (UnquotedTextView); a change moves SetupGeneration().
     static void SetClaudeExecutable(const std::string& executable);
     static void SetCodexExecutable(const std::string& executable);
     static void SetHarnessExecutable(const std::string& executable);

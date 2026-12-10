@@ -7,6 +7,7 @@
 #include "Platform/SystemMetrics.h"
 #include "Types/ColorUtils.h"
 #include "Types/Fnv1a.h"
+#include "Types/StringUtils.h"
 #include "UI/CaretBlink.h"
 #include "UI/Interaction/ContextMenuManipulator.h"
 #include "UI/Parsers/CSSParser.h"
@@ -17,10 +18,11 @@
 #include "Rendering/Text/TextLayout.h"
 
 #include "Logger/Logger.h"
-#include "../UIAttributeAccess.h"
+#include "UI/Internal/AttributeAccess.h"
 #include "../UIManager/UIManager_Internal.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
@@ -75,6 +77,12 @@ namespace
 // U+2022 BULLET in UTF-8: a masked field draws one per code point of its value.
 constexpr std::string_view kMaskBullet = "\xE2\x80\xA2";
 } // namespace
+
+int UI::Detail::NextEditorIdNumber()
+{
+    static std::atomic<int> nextNumber{0};
+    return nextNumber.fetch_add(1, std::memory_order_relaxed);
+}
 
 #ifdef _DEBUG
 // Opt-in diagnostics for TextInput interactions. Disabled by default; flip
@@ -167,10 +175,10 @@ TextInput::PointerGeometry TextInput::BuildPointerGeometry(const ResolvedStyle& 
         xBase = cb.X + cb.W - textWidth;
 
     // Overflowing content is left-anchored and scrolled — the anchor rule
-    // EmitTextPrimitives applies. The render path owns m_TextScrollX; clamp
-    // defensively against the current text.
+    // EmitTextPrimitives applies, with its allowance in device px. The render
+    // path owns m_TextScrollX; clamp defensively against the current text.
     float scrollX = 0.0f;
-    if (textWidth > cb.W + 0.5f)
+    if (textWidth > cb.W + Rendering::Text::TextLayout::kFitSlopDevicePx * geo.InvContentScale)
     {
         m_TextScrollX = std::clamp(m_TextScrollX, 0.0f, textWidth - cb.W);
         scrollX = m_TextScrollX;
@@ -331,8 +339,25 @@ void TextInput::CommitEditing()
     m_IsEditing = false;
     if (m_OnCommit)
     {
-        m_OnCommit();
+        m_OnCommit(EditEnd::Confirm);
     }
+}
+
+void TextInput::SetValue(const std::string& value)
+{
+    ApplyHostWrite(value, true);
+}
+
+void TextInput::SetValueWithoutNotify(const std::string& value)
+{
+    ApplyHostWrite(value, false);
+}
+
+void TextInput::ApplyHostWrite(const std::string& value, bool notify)
+{
+    if (!UI::Detail::ApplyHostTextWrite(*this, value, notify, m_CaretIndex, m_SelectionStart, m_SelectionEnd))
+        return;
+    ResetCaretToEnd();
 }
 
 void TextInput::CancelEditing()
@@ -340,13 +365,12 @@ void TextInput::CancelEditing()
     if (!m_IsEditing)
         return;
 
-    SetValue(m_OriginalValue);
-    m_CaretIndex = (int)m_OriginalValue.size();
-    ClearSelection();
+    BaseField::SetValue(m_OriginalValue);
+    ResetCaretToEnd();
     m_IsEditing = false;
     if (m_OnCommit)
     {
-        m_OnCommit();
+        m_OnCommit(EditEnd::Cancel);
     }
 }
 
@@ -446,15 +470,7 @@ bool TextInput::OnChar(unsigned int codepoint)
 
     BeginEditingSession();
     std::string s = GetValue();
-    if (HasSelection())
-    {
-        int a = std::min(m_SelectionStart, m_SelectionEnd);
-        int b = std::max(m_SelectionStart, m_SelectionEnd);
-        a = std::clamp(a, 0, (int)s.size());
-        b = std::clamp(b, 0, (int)s.size());
-        s.erase((size_t)a, (size_t)(b - a));
-        m_CaretIndex = a;
-    }
+    DeleteSelection(s);
     size_t pos = (size_t)std::clamp(m_CaretIndex, 0, (int)s.size());
     std::string ch = Utf8::Encode((uint32_t)codepoint);
     s.insert(pos, ch);
@@ -462,7 +478,7 @@ bool TextInput::OnChar(unsigned int codepoint)
     // The caret moved past whatever was selected before; leaving the old pair
     // in place would anchor the next shift-extend at a stale position.
     ClearSelection();
-    SetValue(s);
+    BaseField::SetValue(s);
     NotifyValueChanging();
     NotifyValueChanged();
     return true;
@@ -498,18 +514,6 @@ bool TextInput::OnKey(int key, int mods, UI::IPlatformApi* platform)
     // want editor-to-editor copy/paste to work reliably.
     static std::string s_LastCopiedText;
 
-    auto deleteSelection = [&]() -> bool
-    {
-        if (!HasSelection())
-            return false;
-        int a = std::clamp(std::min(m_SelectionStart, m_SelectionEnd), 0, (int)s.size());
-        int b = std::clamp(std::max(m_SelectionStart, m_SelectionEnd), 0, (int)s.size());
-        s.erase((size_t)a, (size_t)(b - a));
-        m_CaretIndex = a;
-        ClearSelection();
-        return true;
-    };
-
     // Clipboard shortcuts (best-effort: modifier bits are approximate here)
     if (primaryMod)
     {
@@ -544,7 +548,7 @@ bool TextInput::OnKey(int key, int mods, UI::IPlatformApi* platform)
                     s.erase((size_t)a, (size_t)(b - a));
                     m_CaretIndex = a;
                     ClearSelection();
-                    SetValue(s);
+                    BaseField::SetValue(s);
                     NotifyValueChanging();
                     NotifyValueChanged();
                 }
@@ -570,13 +574,13 @@ bool TextInput::OnKey(int key, int mods, UI::IPlatformApi* platform)
             }
             if (!clip.empty())
             {
-                deleteSelection();
+                DeleteSelection(s);
                 BeginEditingSession();
                 size_t p = (size_t)std::clamp(m_CaretIndex, 0, (int)s.size());
                 s.insert(p, clip);
                 m_CaretIndex = (int)(p + clip.size());
                 ClearSelection();
-                SetValue(s);
+                BaseField::SetValue(s);
                 NotifyValueChanging();
                 NotifyValueChanged();
             }
@@ -588,10 +592,10 @@ bool TextInput::OnKey(int key, int mods, UI::IPlatformApi* platform)
     switch (key)
     {
     case Input::kKeyCode_Backspace:
-        if (deleteSelection())
+        if (DeleteSelection(s))
         {
             BeginEditingSession();
-            SetValue(s);
+            BaseField::SetValue(s);
             NotifyValueChanging();
             NotifyValueChanged();
         }
@@ -605,17 +609,17 @@ bool TextInput::OnKey(int key, int mods, UI::IPlatformApi* platform)
                 s.erase(prev, pos - prev);
                 m_CaretIndex = (int)prev;
                 ClearSelection();
-                SetValue(s);
+                BaseField::SetValue(s);
                 NotifyValueChanging();
                 NotifyValueChanged();
             }
         }
         return true;
     case Input::kKeyCode_Delete:
-        if (deleteSelection())
+        if (DeleteSelection(s))
         {
             BeginEditingSession();
-            SetValue(s);
+            BaseField::SetValue(s);
             NotifyValueChanging();
             NotifyValueChanged();
         }
@@ -628,7 +632,7 @@ bool TextInput::OnKey(int key, int mods, UI::IPlatformApi* platform)
                 size_t next = TextSegmentation::NextGrapheme(s, pos);
                 s.erase(pos, next - pos);
                 ClearSelection();
-                SetValue(s);
+                BaseField::SetValue(s);
                 NotifyValueChanging();
                 NotifyValueChanged();
             }
@@ -697,7 +701,7 @@ bool TextInput::OnKey(int key, int mods, UI::IPlatformApi* platform)
         return true;
     case Input::kKeyCode_Escape:
     {
-        // Revert to the value that was present when the field gained focus
+        // Revert to the text the editing session started from (m_OriginalValue)
         // and cancel the editing session. With no session to cancel this key
         // was not ours: Escape then belongs to the popup or the play session
         // behind us, which is what lets one Escape clear a search field and
@@ -788,7 +792,7 @@ void TextInput::SetMasked(bool masked)
 // Rebuilt only when the code point count changes: the bullets do not depend on the value.
 const std::string& TextInput::MaskedText() const
 {
-    const size_t count = Utf8::CountCodePoints(GetValue());
+    const size_t count = Utf8CharacterCount(GetValue());
     if (m_MaskedText.size() != count * kMaskBullet.size())
     {
         m_MaskedText.clear();
@@ -801,6 +805,26 @@ const std::string& TextInput::MaskedText() const
 void TextInput::ClearSelection()
 {
     m_SelectionStart = m_SelectionEnd = -1;
+    m_HoldPressSelectionUntilPointerMoves = false;
+}
+
+bool TextInput::DeleteSelection(std::string& text)
+{
+    if (!HasSelection())
+        return false;
+    const int start = std::clamp(std::min(m_SelectionStart, m_SelectionEnd), 0, static_cast<int>(text.size()));
+    const int end = std::clamp(std::max(m_SelectionStart, m_SelectionEnd), 0, static_cast<int>(text.size()));
+    text.erase(static_cast<size_t>(start), static_cast<size_t>(end - start));
+    m_CaretIndex = start;
+    ClearSelection();
+    return true;
+}
+
+void TextInput::ResetCaretToEnd()
+{
+    m_CaretIndex = static_cast<int>(m_Value.size());
+    ClearSelection();
+    ResetTextScroll();
 }
 
 void TextInput::SelectAll()
@@ -877,7 +901,8 @@ const Rendering::Text::FontAtlas::MeasureResult& TextInput::EnsureMeasureCache(
 {
     const std::string& value = GetValue();
     const std::uintptr_t fptr = reinterpret_cast<std::uintptr_t>(font);
-    // FNV-1a over value bytes, pixelSize, letter-spacing, and font pointer
+    // FNV-1a over the value's bytes, then the bytes of the pixel size, the letter spacing, the font pointer and the
+    // masked flag.
     std::uint64_t key = Hashing::Fnv1a64(value);
     key = Hashing::Fnv1a64Value(key, pixelSize);
     key = Hashing::Fnv1a64Value(key, letterSpacingPx);

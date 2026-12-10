@@ -24,9 +24,10 @@ using GameEngine::Animation::AnimChannel;
 using GameEngine::Animation::AnimPath;
 using GameEngine::Engine::Renderer::ClipStore;
 
-// Centimeters, Y up, Z front. Stack k (1 to 3) lasts k seconds and moves "Mover" +X to 10 * k, "Hip" +Y to 5 * k
-// and "Knee" +Y to 2 * k. The blend channel "Smile" goes to 50 percent in stack 1 and to 80 percent in stack 2;
-// stack 3 does not key it.
+// Centimeters, Y up, Z front, three animation stacks. Stack k (1 to 3) lasts k seconds. In stack k the Null
+// "Mover" moves along +X to 10 * k, the bone "Hip" along +Y to 5 * k and its child bone "Knee" along +Y
+// to 2 * k. The blend channel "Smile" of the mesh "Face" goes to 50 percent in stack 1 and to 80 percent in
+// stack 2; stack 3 does not key it.
 constexpr std::string_view kThreeStacks = R"(; FBX 7.5.0 project file
 FBXHeaderExtension:  {
 	FBXHeaderVersion: 1003
@@ -430,6 +431,16 @@ TEST_F(FbxEmbeddedClip, BytesThatDoNotParseKeepAnEarlierLoadAndFailANewClip)
     EXPECT_EQ(loaded->GetChannels().size(), channelCount);
     EXPECT_EQ(fresh->GetState(), GameEngine::AssetState::Failed);
     EXPECT_TRUE(fresh->IsEmpty());
+}
+
+// The quad "Face" splits into two triangles that share two corners: the vertex dedup keeps four vertices.
+TEST_F(FbxEmbeddedClip, TheQuadKeepsOneVertexForEachCorner)
+{
+    GameEngine::ModelAsset asset(GameEngine::GUID::Generate(), "three_clips.fbx");
+    ASSERT_TRUE(GameEngine::ModelAssetFbxTestAccess::Load(asset, m_Bytes, GameEngine::FbxLoaderOptions{}));
+    ASSERT_EQ(asset.GetMeshCount(), 1u);
+    EXPECT_EQ(asset.GetMesh(0).Vertices.size(), 4u);
+    EXPECT_EQ(asset.GetMesh(0).Indices.size(), 6u);
 }
 
 // Stack k: duration k seconds, last key 10 * k centimeters along +X, which the default X mirror

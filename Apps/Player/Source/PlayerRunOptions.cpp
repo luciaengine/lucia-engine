@@ -38,22 +38,10 @@ const char* ValueAfter(int argc, const char* const* argv, std::string_view flag,
     return nullptr;
 }
 
-// --silent-audio, else GE_AUDIO_OUTPUT, else the device.
-Audio::AudioOutput ResolveAudioOutput(int argc, const char* const* argv, const char* environment)
-{
-    if (HasFlag(argc, argv, "--silent-audio"))
-        return Audio::AudioOutput::Silent;
-    if (!environment || environment[0] == '\0')
-        return Audio::AudioOutput::Device;
-    if (const std::optional<Audio::AudioOutput> output = Audio::TryParseAudioOutput(environment))
-        return *output;
-    Logger::Log::Warning("Player: GE_AUDIO_OUTPUT='{}' is not an audio output; ignoring it and playing on the "
-                         "device. Recognized values: silent, device.",
-                         environment);
-    return Audio::AudioOutput::Device;
-}
-
-bool ReadPath(int argc, const char* const* argv, const char* flag, const std::filesystem::path& launchDirectory,
+// The path after a flag that reads or writes a file/directory into `path`; `path` stays empty when the flag is absent.
+// A relative path is taken from `launchFolder` (the Player moves its working folder); an empty `launchFolder` leaves
+// it as given. False, with the reason logged, when no path follows the flag.
+bool ReadPath(int argc, const char* const* argv, std::string_view flag, const std::filesystem::path& launchFolder,
               std::filesystem::path& path)
 {
     bool present = false;
@@ -65,7 +53,9 @@ bool ReadPath(int argc, const char* const* argv, const char* flag, const std::fi
         Logger::Log::Error("Player: {} requires a file or directory path", flag);
         return false;
     }
-    path = launchDirectory / value;
+    path = value;
+    if (path.is_relative() && !launchFolder.empty())
+        path = launchFolder / path;
     return true;
 }
 
@@ -101,9 +91,9 @@ bool ValidateBenchmarkPaths(const PlayerRunOptions& options)
 }
 
 // A headless run has no render device, so these flags ask for output it cannot make.
-constexpr const char* kDeviceOnlyFlags[] = {"--write-movie",   "--screenshot",    "--hdr",
-                                            "--hdr-mode",      "--hdr-bit-depth", "--hdr-swapchain-bit-depth",
-                                            "--allow-hdr-toggle"};
+constexpr const char* kDeviceOnlyFlags[] = {"--write-movie",       "--screenshot",    "--texture-list",
+                                            "--hdr",               "--hdr-mode",      "--hdr-bit-depth",
+                                            "--hdr-swapchain-bit-depth", "--allow-hdr-toggle"};
 } // namespace
 
 uint32_t PlayerScreenshotWarmupFrames(const char* text)
@@ -146,12 +136,20 @@ bool TryParsePlayerUint64(const char* text, uint64_t& out)
 }
 
 std::optional<PlayerRunOptions> ParsePlayerRunOptions(int argc, const char* const* argv,
-                                                      const char* audioOutputEnvironment,
-                                                      const std::filesystem::path& launchDirectory)
+                                                      const std::filesystem::path& launchFolder)
 {
     PlayerRunOptions options;
     options.Headless = HasFlag(argc, argv, "--headless");
-    options.AudioOutput = ResolveAudioOutput(argc, argv, audioOutputEnvironment);
+    options.Unpaced = HasFlag(argc, argv, "--unpaced");
+    // A windowed frame waits only for VSync or GE_FRAME_CAP, and a movie capture has no CPU frame wait.
+    if (options.Unpaced && !options.Headless)
+    {
+        Logger::Log::Error("Player: --unpaced applies only to a headless run. Add --headless, or remove --unpaced.");
+        return std::nullopt;
+    }
+    options.AudioOutput =
+        HasFlag(argc, argv, "--silent-audio") ? Audio::AudioOutput::Silent : Audio::AudioOutput::Device;
+    options.StartUnfocused = HasFlag(argc, argv, "--start-unfocused");
 
     bool present = false;
     const char* quitAfter = ValueAfter(argc, argv, "--quit-after", present);
@@ -161,12 +159,14 @@ std::optional<PlayerRunOptions> ParsePlayerRunOptions(int argc, const char* cons
         return std::nullopt;
     }
 
-    if (!ReadPath(argc, argv, "--config", launchDirectory, options.ConfigPath) ||
-        !ReadPath(argc, argv, "--asset-root", launchDirectory, options.AssetRoot) ||
-        !ReadPath(argc, argv, "--screenshot", launchDirectory, options.ScreenshotPath) ||
-        !ReadPath(argc, argv, "--write-movie", launchDirectory, options.MoviePath) ||
-        !ReadPath(argc, argv, "--benchmark", launchDirectory, options.BenchmarkPlanPath) ||
-        !ReadPath(argc, argv, "--benchmark-output", launchDirectory, options.BenchmarkOutputPath) ||
+    if (!ReadPath(argc, argv, "--config", launchFolder, options.ConfigPath) ||
+        !ReadPath(argc, argv, "--asset-root", launchFolder, options.AssetRoot) ||
+        !ReadPath(argc, argv, "--screenshot", launchFolder, options.ScreenshotPath) ||
+        !ReadPath(argc, argv, "--write-movie", launchFolder, options.MoviePath) ||
+        !ReadPath(argc, argv, "--texture-list", launchFolder, options.TextureListPath) ||
+        !ReadPath(argc, argv, "--file-open-list", launchFolder, options.FileOpenListPath) ||
+        !ReadPath(argc, argv, "--benchmark", launchFolder, options.BenchmarkPlanPath) ||
+        !ReadPath(argc, argv, "--benchmark-output", launchFolder, options.BenchmarkOutputPath) ||
         !ValidateBenchmarkPaths(options))
         return std::nullopt;
 

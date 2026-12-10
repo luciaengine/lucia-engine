@@ -2,13 +2,12 @@
 
 #include "Core/ApplicationPaths.h"
 #include "Engine/Rendering/RetargetFullPass.h"
+#include "Engine/Rendering/RetargetSubmission.h"
 #include "Logger/Logger.h"
 #include "Platform/Environment.h"
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/Device.h"
 
-#include <atomic>
-#include <cstdlib>
 #include <filesystem>
 #include <memory>
 
@@ -19,11 +18,6 @@ namespace Engine::Renderer
 
 namespace
 {
-// 0 = unread, 1 = GPU disabled, 2 = GPU enabled. Lookup is intentionally
-// process-scoped: changing the env var mid-process needs a restart. Mirrors
-// the existing IsRetargetCPUOnly() pattern in RetargetSubmission.cpp.
-std::atomic<uint8_t> g_GpuEnabledState{0};
-
 // The build stages retarget kernels to <install assets root>/Shaders for the Editor, the
 // Player and RetargetGPUParityTests alike, so that is the only correct candidate. Relative
 // spellings would resolve against the process working directory, which the engine pins to
@@ -38,23 +32,6 @@ std::vector<uint8_t> LoadRetargetSpv(const char* name)
 }
 
 } // namespace
-
-bool RetargetRenderFeature::ReadEnvFlag()
-{
-    // Phase 3c: GPU retarget is now the default. Defaults to ENABLED unless
-    // GE_RETARGET_CPU=1 (or r.RetargetCPU=1) forces the legacy CPU path
-    // (the CPU runtime path itself is gated separately in HumanoidRetargetSystem).
-    uint8_t state = g_GpuEnabledState.load(std::memory_order_relaxed);
-    if (state != 0)
-        return state == 2;
-
-    const bool cpuOnly = Platform::EnvironmentSwitchEnabled("GE_RETARGET_CPU", false) ||
-                         Platform::EnvironmentSwitchEnabled("r.RetargetCPU", false);
-    const bool enabled = !cpuOnly;
-    g_GpuEnabledState.store(enabled ? 2u : 1u, std::memory_order_relaxed);
-    return enabled;
-}
-
 RetargetRenderFeature::~RetargetRenderFeature()
 {
     if (m_Initialized)
@@ -99,7 +76,8 @@ bool RetargetRenderFeature::Initialize(::GameEngine::Rendering::IDevice* device)
     m_Pass->SetDataStore(&m_DataStore);
 
     m_Initialized = true;
-    m_GpuEnabled  = ReadEnvFlag();
+    // The same cached flag that HumanoidRetargetSystem reads, so the two cannot disagree.
+    m_GpuEnabled  = !IsRetargetCPUOnly();
     Logger::Log::Info("[RetargetRenderFeature] Initialized. GPU dispatch={} "
                       "(set GE_RETARGET_CPU=1 to force the legacy CPU path).",
                       m_GpuEnabled ? "ENABLED (default)" : "disabled (CPU forced)");

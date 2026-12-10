@@ -115,18 +115,13 @@ std::vector<uint8_t> LoadShaderFile(const char* name)
     if (!name || !name[0])
         return {};
 
-    // A device that ingests WGSL never reads SPIR-V. Stage shaders outside the
-    // .shaderpkg path — the UI SDF set, the editor's line and selection
-    // overlays — are still asked for by their .spv name, so the cooked
-    // sibling answers first and the backend's blob sniffer takes it from
-    // there. Falling through to the .spv name keeps a desktop-shaped staging
-    // tree resolving unchanged.
+    // A device that ingests WGSL never reads SPIR-V. A stage shader outside the .shaderpkg path is asked for
+    // by its .spv name, so its cooked ".wgsl" sibling answers first; the .spv name is the next choice.
     if (g_preferredShaderSource == ShaderSourceKind::Wgsl)
     {
         const std::string_view requested(name);
         constexpr std::string_view kSpvSuffix = ".spv";
-        if (requested.size() > kSpvSuffix.size() &&
-            requested.compare(requested.size() - kSpvSuffix.size(), kSpvSuffix.size(), kSpvSuffix) == 0)
+        if (requested.size() > kSpvSuffix.size() && requested.ends_with(kSpvSuffix))
         {
             const std::string wgslName =
                 std::string(requested.substr(0, requested.size() - kSpvSuffix.size())) + ".wgsl";
@@ -206,7 +201,6 @@ size_t HashBytes(const void* data, size_t size) noexcept
         return h;
     }
 }
-
 double GetCurrentTimeSeconds() noexcept
 {
     auto now = std::chrono::high_resolution_clock::now();

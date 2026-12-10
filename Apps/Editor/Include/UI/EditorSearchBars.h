@@ -1,7 +1,5 @@
 #pragma once
 
-#include <vector>
-
 namespace GameEngine {
 
 class UIElement;
@@ -10,9 +8,8 @@ class UIElement;
 // Panels can register their search bar root element to allow live show/hide updates.
 // Visibility setting is persisted in Editor preferences (Preferences.json).
 //
-// IMPORTANT: Registered elements MUST be unregistered before they are destroyed
-// (e.g. in panel destructor or before rebuilding UI), since this stores raw pointers.
-// Hint targets (RegisterHintTarget) are the exception: they are held weakly.
+// The registry holds each element weakly: an element that a reconcile or a rebuild destroys drops
+// out by itself. Unregister an element that stays alive but leaves the settings' reach.
 class EditorSearchBars {
 public:
     static bool GetVisible();
@@ -71,7 +68,6 @@ private:
     static void ApplyLook(UIElement* searchBar);
     static void ApplyHint(UIElement* searchBar);
     static void ApplyRowIcon(UIElement* icon);
-    static void PruneNulls();
     static void SaveToPreferences();
 
     static inline bool s_Visible = false;
@@ -80,9 +76,6 @@ private:
     static inline bool s_BorderedLook = false;
     static inline bool s_ShowIconAndHint = false;
     static inline bool s_Loaded = false;
-    static inline std::vector<RegisteredBar> s_Bars;
-    static inline std::vector<UIElement*> s_FocusTargets;
-    static inline std::vector<UIElement*> s_RowIcons;
 };
 
 } // namespace GameEngine

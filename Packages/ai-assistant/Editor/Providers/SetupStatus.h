@@ -24,10 +24,12 @@ enum class SetupStepState : uint8_t
 /// Where a setup check's fixes are shown: a fix names only the controls that place has.
 enum class SetupSurface : uint8_t
 {
-    /// Settings > AI Assistant, with the executable fields and their Browse buttons.
+    /// Settings > AI Assistant, with the executable fields, Find it, Browse and Check again.
     SettingsPage,
-    /// The AI Assistant panel, which has no executable field.
+    /// The AI Assistant panel's reply to a prompt: no executable field and no Check.
     Panel,
+    /// The AI Assistant panel's setup notice: no executable field, and its own Check.
+    PanelNotice,
 };
 
 /// One check a provider runs before a turn: the program, the login, the editor's tools.
@@ -40,6 +42,8 @@ struct SetupStep
     std::string Found;
     /// Empty unless the step failed or warns: the action that fixes it.
     std::string Fix;
+    /// The fix is to pick another program (Find it or Browse); a list of programs to use can stand for it.
+    bool PicksProgram = false;
     /// The executable the step ran; empty when it ran none.
     std::string Program;
     /// The program's exit code; -1 when it ran none or could not start.

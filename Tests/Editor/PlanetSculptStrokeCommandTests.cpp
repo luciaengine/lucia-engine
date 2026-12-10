@@ -30,7 +30,7 @@ using GameEngine::PageStreaming::PageAddress;
 using GameEngine::TerrainECS::PlanetSculptDab;
 using GameEngine::TerrainECS::TerrainService;
 
-constexpr uint32 kPlanet = 7;
+const ECS::EntityHandle kPlanet(7, 1);
 constexpr float64 kPlanetRadius = 500.0;
 constexpr float32 kTexel = 1.0f;
 constexpr float32 kSmallBrush = 0.05f; // 25 m at 500 m: a level-0 write
@@ -117,7 +117,7 @@ TEST_F(PlanetSculptStrokeCommandTests, StrokeUndoRedoRestoresTheComposedPagesByt
         const std::size_t entries = undo.GetUndoCount();
         ASSERT_TRUE(Stroke(undo, {{0.0f, 1.0f, 0.0f}, {0.05f, 1.0f, 0.0f}, {0.1f, 1.0f, 0.05f}}, radius, -1.5f));
         EXPECT_EQ(undo.GetUndoCount(), entries + 1u) << "one stroke of three dabs is one undo entry";
-        EXPECT_STREQ(undo.PeekUndoName(), "Planet Sculpt Stroke");
+        EXPECT_STREQ(undo.GetUndoNameAt(undo.GetUndoCount() - 1), "Planet Sculpt Stroke");
         const ComposedPages after = Compose(svc, m_FaceSamples);
         ASSERT_NE(after, before) << "the stroke changes the layer";
 
@@ -195,11 +195,14 @@ TEST_F(PlanetSculptStrokeCommandTests, EstimateMemoryBytesTracksCapturedPagesAnd
 
     UndoRedoService budgetedUndo({1024u, secondStrokeBytes});
     ASSERT_TRUE(Stroke(budgetedUndo, {{0.0f, 1.0f, 0.0f}}, kSmallBrush, 1.0f));
+    const UndoRedoService::NodeId firstId = budgetedUndo.GetCurrentNodeId();
     ASSERT_TRUE(Stroke(budgetedUndo, {{0.0f, 1.0f, 0.0f}}, kSmallBrush, 1.0f));
+    const UndoRedoService::NodeId secondId = budgetedUndo.GetCurrentNodeId();
     ASSERT_TRUE(Stroke(budgetedUndo, {{0.0f, 1.0f, 0.0f}}, kSmallBrush, 1.0f));
     const UndoRedoService::NodeId thirdId = budgetedUndo.GetCurrentNodeId();
 
     ASSERT_EQ(budgetedUndo.GetUndoCount(), 1u);
     EXPECT_EQ(budgetedUndo.GetUndoEntryIdAt(0), thirdId);
-    EXPECT_EQ(budgetedUndo.GetHistoryNodes().size(), 1u);
+    EXPECT_EQ(budgetedUndo.FindHistoryNode(firstId), nullptr);
+    EXPECT_EQ(budgetedUndo.FindHistoryNode(secondId), nullptr);
 }

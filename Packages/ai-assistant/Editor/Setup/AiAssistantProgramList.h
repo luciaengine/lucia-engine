@@ -61,7 +61,6 @@ private:
 
     std::function<void(const std::string& path)> m_Use;
     Label* m_Line = nullptr;
-    UIElement* m_NoneFoundHost = nullptr;
     EditorUI::InspectorNotice* m_NoneFound = nullptr;
     UIElement* m_Rows = nullptr;
     std::vector<Row> m_RowParts;

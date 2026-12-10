@@ -7,7 +7,6 @@
 #ifndef GE_DDGI_DEPTH_TAP
 #define GE_DDGI_DEPTH_TAP(depthTexture, uv) textureLod(depthTexture, uv, 0.0).r
 #endif
-
 vec2 GE_DDGIUvToNdc(vec2 uv)
 {
     return vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);

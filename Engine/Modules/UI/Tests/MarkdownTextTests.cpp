@@ -4,16 +4,27 @@
 #include "Input/KeyCodes.h"
 #include "Input/InputSystem.h"
 #include "UI/Parsers/XMLParser.h"
+#include "IsolatedUIFixture.h"
 #include "UIRgTestHarness.h"
 
+#include "Input/InputSystem.h"
+#include "Input/KeyCodes.h"
+#include "Types/FormatNumber.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/MarkdownText.h"
 #include "UI/Controls/ScrollView.h"
+#include "UI/Internal/TextSelectionAccess.h"
+#include "UI/TextSelection.h"
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
 #include "UI/UIManager.h"
+#include "UI/StyleProperties.h"
+#include "UI/UIStyle.h"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -162,6 +173,35 @@ TEST(MarkdownTextTests, ACodeSpanIsOnePieceWithItsSpaces)
     ASSERT_NE(code, nullptr);
     EXPECT_TRUE(code->HasClass("markdown-code"));
     EXPECT_EQ(ShownText(text), "run set_play_mode enter now");
+}
+
+// A long word breaks after a comma, but not after a thousands comma between two ASCII digits. The bytes of
+// another script's digit (U+0661, U+0662) are not ASCII digits, so the comma between them is a break point.
+TEST(MarkdownTextTests, ALongWordKeepsACommaBetweenTwoAsciiDigitsAndBreaksAtAnyOtherComma)
+{
+    MarkdownText text;
+    text.SetMarkdown("1,024,000,abcdefghijklmnop \xD9\xA1,\xD9\xA2"
+                     "abcdefghijklmnopq");
+    EXPECT_NE(LabelWithText(text, "1,024,000,"), nullptr) << ShownText(text);
+    EXPECT_NE(LabelWithText(text, "abcdefghijklmnop "), nullptr) << ShownText(text);
+    EXPECT_NE(LabelWithText(text, "\xD9\xA1,"), nullptr) << ShownText(text);
+    EXPECT_NE(LabelWithText(text, "\xD9\xA2"
+                                  "abcdefghijklmnopq"),
+              nullptr)
+        << ShownText(text);
+}
+
+// An emphasized word carries the class the control names for it, which a host reads to find it.
+TEST(MarkdownTextTests, AnEmphasizedWordCarriesTheEmphasisClass)
+{
+    MarkdownText text;
+    text.SetMarkdown("and *2 more*.");
+    const Label* emphasized = LabelWithText(text, "2 ");
+    const Label* plain = LabelWithText(text, "and ");
+    ASSERT_NE(emphasized, nullptr) << ShownText(text);
+    ASSERT_NE(plain, nullptr) << ShownText(text);
+    EXPECT_TRUE(emphasized->HasClass(MarkdownText::kEmphasisClass));
+    EXPECT_FALSE(plain->HasClass(MarkdownText::kEmphasisClass));
 }
 
 // Only a web address is a link: it is styled and named in its tooltip, and hovering any word
@@ -374,7 +414,9 @@ TEST(MarkdownTextTests, DragSelectionCopiesFormattedWordsAndPaintsAtEveryContent
         auto* text = owned.get();
         ui.SetRoot(std::move(owned));
         text->SetMarkdown("alpha **café** gamma");
+        UiRgHarness rg(device);
         ui.Update(0.016f, false);
+        DriveUiRender(ui, rg);
         auto* first = LabelWithText(*text, "alpha ");
         auto* last = LabelWithText(*text, "gamma");
         ASSERT_NE(first, nullptr);
@@ -383,15 +425,21 @@ TEST(MarkdownTextTests, DragSelectionCopiesFormattedWordsAndPaintsAtEveryContent
         event.Id = kEventMouseDown;
         event.X = first->GetLayoutX() + 0.01f;
         event.Y = first->GetLayoutY() + first->GetLayoutHeight() * 0.5f;
+        event.WindowX = event.X;
+        event.WindowY = event.Y;
+        event.ButtonDown = true;
         event.Target = first;
         text->DispatchEvent(event);
-        EXPECT_EQ(event.CaptureRequested, text);
         event.Id = kEventMouseMove;
         event.Handled = false;
         event.X = last->GetLayoutX() + last->GetLayoutWidth() - 0.01f;
         event.Y = last->GetLayoutY() + last->GetLayoutHeight() * 0.5f;
+        event.WindowX = event.X;
+        event.WindowY = event.Y;
         text->DispatchEvent(event);
+        EXPECT_EQ(event.CaptureRequested, text);
         event.Id = kEventMouseUp;
+        event.ButtonDown = false;
         text->DispatchEvent(event);
         event.Id = kEventKeyDown;
         event.Key = Input::kKeyCode_C;
@@ -411,3 +459,146 @@ TEST(MarkdownTextTests, DragSelectionCopiesFormattedWordsAndPaintsAtEveryContent
         EXPECT_GE(primitives.size(), 3u) << "selection must remain visible across differently styled words";
     }
 }
+
+namespace
+{
+
+// A reply in every kind of block a selection crosses: a paragraph with a strong word and inline
+// code, a numbered list, a bulleted list and a code block.
+constexpr char kReply[] = "Run **Build** with `-j`.\n\n1. first step\n2. second\n\n- a bullet\n\n```\nlet x = 1;\n```";
+// What a reader copies from all of it: no marks, no bullet, the numbers kept.
+constexpr char kReplyCopied[] = "Run Build with -j.\n\n1. first step\n2. second\n\na bullet\n\nlet x = 1;";
+
+constexpr char kReplyXml[] = R"(<uielement id="root"><MarkdownText id="reply"/></uielement>)";
+// A pure red selection, so a fill is known by its color alone.
+constexpr char kReplyCss[] = R"(
+#root { display: flex; flex-direction: column; width: 600px; height: 500px; selection-color: #ff0000; }
+#reply { width: 560px; font-family: Roboto; font-size: 14px; color: #ffffff; }
+)";
+
+constexpr int kKeyPress = 1;
+constexpr int kKeyRelease = 0;
+
+bool IsSelectionFill(const UI::UIPrimitive& primitive)
+{
+    VisualStyle red;
+    red.SelectionColor = 0xFFFF0000u;
+    return UI::GetMode(primitive.ModeAndFlags) == UI::PrimitiveMode::Rect &&
+           (primitive.FillColor == UI::PackedTextSelectionFill(red, true) ||
+            primitive.FillColor == UI::PackedTextSelectionFill(red, false));
+}
+
+std::vector<UI::UIPrimitive> PrimitivesOf(const UITesting::IsolatedUIFixture& fixture, const UIElement& element)
+{
+    std::vector<UI::UIPrimitive> primitives;
+    for (uint16_t index = 0;; ++index)
+    {
+        const UI::UIPrimitive* primitive = fixture.Manager().PeekPrimitiveForTesting(element, index);
+        if (!primitive)
+            break;
+        primitives.push_back(*primitive);
+    }
+    return primitives;
+}
+
+size_t CountSelectionFills(const UITesting::IsolatedUIFixture& fixture, const UIElement& root)
+{
+    std::vector<const Label*> labels;
+    CollectLabels(root, labels);
+    size_t fills = 0;
+    for (const Label* label : labels)
+        for (const UI::UIPrimitive& primitive : PrimitivesOf(fixture, *label))
+            fills += IsSelectionFill(primitive) ? 1 : 0;
+    return fills;
+}
+
+// The labels that hold a share of a selection to paint: the only selection work a label does in
+// paint is gated on that share.
+size_t CountLabelsWithASelection(const UIElement& root)
+{
+    std::vector<const Label*> labels;
+    CollectLabels(root, labels);
+    size_t selected = 0;
+    for (const Label* label : labels)
+    {
+        const TextSegmentation::ByteRange paint = UITextSelectionAccess::SelectedBytes(*label);
+        selected += paint.Begin < paint.End ? 1 : 0;
+    }
+    return selected;
+}
+
+struct WindowPoint
+{
+    float X = 0.0f;
+    float Y = 0.0f;
+};
+
+WindowPoint StartOf(const UIElement& label)
+{
+    return {label.GetLayoutX() + 0.5f, label.GetLayoutY() + label.GetLayoutHeight() * 0.5f};
+}
+
+WindowPoint EndOf(const UIElement& label)
+{
+    return {label.GetLayoutX() + label.GetLayoutWidth() + 1.0f, label.GetLayoutY() + label.GetLayoutHeight() * 0.5f};
+}
+
+void Press(UITesting::IsolatedUIFixture& fixture, WindowPoint at)
+{
+    fixture.Manager().OnMouseMove(at.X, at.Y);
+    fixture.StepFrame();
+    fixture.Manager().OnMouseButton(0, true);
+    fixture.StepFrame();
+}
+
+void Release(UITesting::IsolatedUIFixture& fixture)
+{
+    fixture.Manager().OnMouseButton(0, false);
+    fixture.Settle();
+}
+
+void Drag(UITesting::IsolatedUIFixture& fixture, WindowPoint from, WindowPoint to)
+{
+    Press(fixture, from);
+    fixture.Manager().OnMouseMove((from.X + to.X) * 0.5f, (from.Y + to.Y) * 0.5f);
+    fixture.StepFrame();
+    fixture.Manager().OnMouseMove(to.X, to.Y);
+    fixture.StepFrame();
+    Release(fixture);
+}
+
+void Chord(UITesting::IsolatedUIFixture& fixture, int key, int mods)
+{
+    fixture.Manager().OnKey(key, kKeyPress, mods);
+    fixture.Manager().OnKey(key, kKeyRelease, mods);
+    fixture.Settle();
+}
+
+// What Ctrl+C puts on the clipboard now; empty when it copies nothing.
+std::string CopyNow(UITesting::IsolatedUIFixture& fixture)
+{
+    fixture.Manager().GetPlatform()->SetClipboardText("");
+    Chord(fixture, Input::kKeyCode_C, Input::kModControl);
+    return fixture.Manager().GetPlatform()->GetClipboardText();
+}
+
+// Builds the reply with `extraCss` after the test's sheet.
+MarkdownText* BuildStyledReply(UITesting::IsolatedUIFixture& fixture, float contentScale, const char* markdown,
+                               const std::string& extraCss)
+{
+    if (!fixture.Build(contentScale, kReplyXml, std::string(kReplyCss) + extraCss))
+        return nullptr;
+    auto* reply = dynamic_cast<MarkdownText*>(fixture.Element("reply"));
+    if (!reply)
+        return nullptr;
+    reply->SetMarkdown(markdown);
+    fixture.Settle();
+    return reply;
+}
+
+MarkdownText* BuildReply(UITesting::IsolatedUIFixture& fixture, float contentScale, const char* markdown)
+{
+    return BuildStyledReply(fixture, contentScale, markdown, "");
+}
+
+} // namespace

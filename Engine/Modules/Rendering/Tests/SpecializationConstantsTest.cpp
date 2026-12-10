@@ -1,82 +1,78 @@
 /**
  * @file SpecializationConstantsTest.cpp
- * @brief Unit tests for Specialization Constants functionality
+ * @brief Tests of the packed layout that the backends read from SpecializationConstants.
  */
 
 #include <gtest/gtest.h>
 #include "Rendering/Core/SpecializationConstants.h"
 
 #include <cstring>
-#include <memory>
 
 using namespace GameEngine::Rendering;
 
-class SpecializationConstantsTest : public ::testing::Test {
-protected:
-    void SetUp() override {
-        // Fresh constants for each test
-        m_Constants = std::make_unique<SpecializationConstants>();
-    }
+// The Vulkan and Metal backends build their specialization info from
+// GetEntries() and GetDataPtr(): each entry's Offset and Size must address
+// its value in the packed data.
+TEST(SpecializationConstantsTest, EntriesAddressTheirValuesInPackedData) {
+    SpecializationConstants constants;
+    EXPECT_TRUE(constants.IsEmpty());
+    EXPECT_EQ(constants.GetDataPtr(), nullptr);
 
-    void TearDown() override {
-        m_Constants.reset();
-    }
+    constants.AddConstant(0, 32u);
+    constants.AddConstant(1, true);
+    constants.AddConstant(2, 1.5f);
 
-    std::unique_ptr<SpecializationConstants> m_Constants;
-};
+    EXPECT_FALSE(constants.IsEmpty());
+    ASSERT_EQ(constants.GetEntries().Size(), 3u);
+    ASSERT_NE(constants.GetDataPtr(), nullptr);
+    EXPECT_EQ(constants.GetDataSize(), sizeof(uint32_t) + sizeof(bool) + sizeof(float));
 
-TEST_F(SpecializationConstantsTest, BasicConstantAddition) {
-    // Test adding different types of constants
-    m_Constants->AddConstant(0, 42u, "TestUInt");
-    m_Constants->AddConstant(1, 3.14f, "TestFloat");
-    m_Constants->AddConstant(2, true, "TestBool");
-
-    EXPECT_EQ(m_Constants->GetEntries().size(), 3u);
-    EXPECT_FALSE(m_Constants->IsEmpty());
-}
-
-// Backends build their native specialization info from GetEntries() and
-// GetDataPtr(): each entry's Offset and Size must address its value in the
-// packed data.
-TEST_F(SpecializationConstantsTest, EntriesAddressTheirValuesInPackedData) {
-    m_Constants->AddConstant(0, 32u);
-    m_Constants->AddConstant(1, true);
-    m_Constants->AddConstant(2, 1.5f);
-
-    ASSERT_EQ(m_Constants->GetEntries().size(), 3u);
-    ASSERT_NE(m_Constants->GetDataPtr(), nullptr);
-    EXPECT_EQ(m_Constants->GetDataSize(), sizeof(uint32_t) + sizeof(bool) + sizeof(float));
-
-    for (const auto& [constantId, entry] : m_Constants->GetEntries()) {
+    for (const auto& [constantId, entry] : constants.GetEntries()) {
         EXPECT_EQ(entry.ConstantId, constantId);
-        EXPECT_LE(entry.Offset + entry.Size, m_Constants->GetDataSize());
+        EXPECT_LE(entry.Offset + entry.Size, constants.GetDataSize());
     }
 
-    const auto& entries = m_Constants->GetEntries();
-    const uint8_t* data = m_Constants->GetDataPtr();
+    const auto* uintEntry = constants.GetEntries().Find(0);
+    const auto* boolEntry = constants.GetEntries().Find(1);
+    const auto* floatEntry = constants.GetEntries().Find(2);
+    ASSERT_NE(uintEntry, nullptr);
+    ASSERT_NE(boolEntry, nullptr);
+    ASSERT_NE(floatEntry, nullptr);
+    const uint8_t* data = constants.GetDataPtr();
     uint32_t uintValue = 0;
     bool boolValue = false;
     float floatValue = 0.0f;
-    std::memcpy(&uintValue, data + entries.at(0).Offset, entries.at(0).Size);
-    std::memcpy(&boolValue, data + entries.at(1).Offset, entries.at(1).Size);
-    std::memcpy(&floatValue, data + entries.at(2).Offset, entries.at(2).Size);
+    std::memcpy(&uintValue, data + uintEntry->Offset, uintEntry->Size);
+    std::memcpy(&boolValue, data + boolEntry->Offset, boolEntry->Size);
+    std::memcpy(&floatValue, data + floatEntry->Offset, floatEntry->Size);
     EXPECT_EQ(uintValue, 32u);
     EXPECT_TRUE(boolValue);
     EXPECT_FLOAT_EQ(floatValue, 1.5f);
 }
 
-TEST_F(SpecializationConstantsTest, HashGeneration) {
-    m_Constants->AddConstant(0, 100u);
-    m_Constants->AddConstant(1, 200u);
-    
-    uint64_t hash1 = m_Constants->GetHash();
+TEST(SpecializationConstantsTest, BasicConstantAddition) {
+    SpecializationConstants constants;
+    constants.AddConstant(0, 42u);
+    constants.AddConstant(1, 3.14f);
+    constants.AddConstant(2, true);
+
+    EXPECT_EQ(constants.GetEntries().Size(), 3u);
+    EXPECT_FALSE(constants.IsEmpty());
+}
+
+TEST(SpecializationConstantsTest, HashGeneration) {
+    SpecializationConstants constants;
+    constants.AddConstant(0, 100u);
+    constants.AddConstant(1, 200u);
+
+    uint64_t hash1 = constants.GetHash();
     EXPECT_NE(hash1, 0u);
 
     // Same constants should produce same hash
     SpecializationConstants identical;
     identical.AddConstant(0, 100u);
     identical.AddConstant(1, 200u);
-    
+
     uint64_t hash2 = identical.GetHash();
     EXPECT_EQ(hash1, hash2);
 
@@ -84,7 +80,27 @@ TEST_F(SpecializationConstantsTest, HashGeneration) {
     SpecializationConstants different;
     different.AddConstant(0, 101u); // Different value
     different.AddConstant(1, 200u);
-    
+
     uint64_t hash3 = different.GetHash();
     EXPECT_NE(hash1, hash3);
+}
+
+// GetHash is part of the pipeline desc's content hash, which keys the pipeline
+// cache: a fixed set of constants hashes to one value in any insertion order.
+TEST(SpecializationConstantsTest, HashOfAFixedSetIsPinned) {
+    SpecializationConstants first;
+    first.AddConstant<uint32_t>(7, 0x01020304u);
+    first.AddConstant<uint8_t>(2, uint8_t{0xAB});
+    first.AddConstant<uint64_t>(12, 0x1122334455667788ull);
+
+    SpecializationConstants second;
+    second.AddConstant<uint64_t>(12, 0x1122334455667788ull);
+    second.AddConstant<uint32_t>(7, 0x01020304u);
+    second.AddConstant<uint8_t>(2, uint8_t{0xAB});
+
+    EXPECT_EQ(first.GetHash(), second.GetHash());
+#if defined(_LIBCPP_VERSION)
+    // The hash of an integer is the standard library's own; this value is libc++'s.
+    EXPECT_EQ(first.GetHash(), 0x5c8fc797709701b5ull);
+#endif
 }

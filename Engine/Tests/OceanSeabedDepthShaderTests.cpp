@@ -142,6 +142,33 @@ TEST(OceanSeabedDepthShaderLayout, ReflectedTypesAndOffsetsMatchUploadedParamete
     ASSERT_TRUE(waves->ArrayStride.has_value());
     EXPECT_EQ(*waves->ArrayStride, sizeof(OceanParamsGPU{}.Waves[0]));
 
+    // The surface's scalar lanes 3 and 4 (the roughness and indices the water's light lobe reads,
+    // the sky and planar strengths and their padding) sit at the CPU field of the same name. Two
+    // members of one size swapped on one side keep the walk above whole; this catches the swap.
+    const std::vector<std::pair<std::string, size_t>> namedOffsets = {
+        {"uRoughness", offsetof(OceanParamsGPU, Roughness)},
+        {"uIorAir", offsetof(OceanParamsGPU, IorAir)},
+        {"uIorWater", offsetof(OceanParamsGPU, IorWater)},
+        {"uPlanarReflections", offsetof(OceanParamsGPU, PlanarReflections)},
+        {"uSkyDirectionality", offsetof(OceanParamsGPU, SkyDirectionality)},
+        {"uPlanarReflectionStrength", offsetof(OceanParamsGPU, PlanarReflectionStrength)},
+        {"uSurfacePad0", offsetof(OceanParamsGPU, _SurfacePad0)},
+        {"uSurfacePad1", offsetof(OceanParamsGPU, _SurfacePad1)},
+        {"uDetailRipplePhase", offsetof(OceanParamsGPU, DetailRipplePhase)},
+        {"uMaterialEdgePhase", offsetof(OceanParamsGPU, MaterialEdgePhase)},
+        {"uCausticsOffset", offsetof(OceanParamsGPU, CausticsOffset)},
+        {"uCausticsDistortionOffset", offsetof(OceanParamsGPU, CausticsDistortionOffset)},
+        {"uDetailNormalOffset", offsetof(OceanParamsGPU, DetailNormalOffset)},
+        {"uFoamTextureOffset", offsetof(OceanParamsGPU, FoamTextureOffset)},
+        {"uFoamCellOffset", offsetof(OceanParamsGPU, FoamCellOffset)},
+    };
+    for (const auto& [name, offset] : namedOffsets)
+    {
+        const auto member = std::find_if(block->Members.begin(), block->Members.end(),
+                                         [&name](const Member& candidate) { return candidate.Name == name; });
+        ASSERT_NE(member, block->Members.end()) << name;
+        EXPECT_EQ(member->Offset, offset) << name;
+    }
     // Every field the CPU uploads as uint32 is declared unsigned in the block.
     // Read through a float lane an uploaded 1 arrives as a denormal, so the flag
     // reads false and its feature stays off with no diagnostic anywhere.

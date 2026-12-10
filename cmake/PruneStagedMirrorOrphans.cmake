@@ -19,17 +19,23 @@
 # mirrors that share a manifest directory, never share a record. It lives
 # beside DST as <DST>.<key>.mirror-manifest, or — when DST is what ships or is
 # mirrored onward — under MANIFEST_DIR as <DST name>.<key>.mirror-manifest.
-# Args: -DSRC=<dir> -DDST=<dir> [-DMANIFEST_DIR=<dir>]
+# Args: -DSRC=<dir> -DDST=<dir> [-DMANIFEST_DIR=<dir>] [-DSTAGE_EXCLUSIVE=ON]
 # SRC_ROOTS is the union exported into a fully generated destination. Unlike
 # composite asset mirrors, that destination contains no independently owned files.
 # FULLY_MANAGED_DST also prunes files from an older export with no manifest.
 # EXCLUDE_TOP_LEVEL_DIRS names source subtrees deliberately omitted from that export.
+# With STAGE_EXCLUSIVE=ON, no other build target stages into DST: when no
+# manifest exists yet, DST is cleared once before copying SRC, then later runs
+# prune only manifest entries so runtime files tests write into DST survive.
 if(NOT DST)
     message(FATAL_ERROR "PruneStagedMirrorOrphans.cmake: DST must not be empty")
 endif()
 if(DEFINED SRC_ROOTS)
     if(NOT FULLY_MANAGED_DST)
         message(FATAL_ERROR "PruneStagedMirrorOrphans.cmake: SRC_ROOTS requires FULLY_MANAGED_DST")
+    endif()
+    if(STAGE_EXCLUSIVE)
+        message(FATAL_ERROR "PruneStagedMirrorOrphans.cmake: SRC_ROOTS cannot be combined with STAGE_EXCLUSIVE")
     endif()
     set(_source_roots "${SRC_ROOTS}")
 else()
@@ -53,6 +59,17 @@ if(DEFINED MANIFEST_DIR)
     set(_manifest "${MANIFEST_DIR}/${_dst_name}.${_key}.mirror-manifest")
 else()
     set(_manifest "${DST}.${_key}.mirror-manifest")
+endif()
+
+if(STAGE_EXCLUSIVE)
+    if(NOT EXISTS "${_manifest}" AND IS_DIRECTORY "${DST}")
+        file(REMOVE_RECURSE "${DST}")
+    endif()
+    if(IS_DIRECTORY "${SRC}")
+        execute_process(
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different "${SRC}" "${DST}"
+            COMMAND_ERROR_IS_FATAL ANY)
+    endif()
 endif()
 
 set(_current "")
@@ -137,7 +154,7 @@ endif()
 
 set(_record ${_current} ${_retained})
 list(SORT _record)
-if(NOT "${_previous}" STREQUAL "${_record}")
+if((STAGE_EXCLUSIVE AND NOT EXISTS "${_manifest}") OR NOT "${_previous}" STREQUAL "${_record}")
     string(JOIN "\n" _content ${_record})
     file(WRITE "${_manifest}" "${_content}\n")
 endif()
