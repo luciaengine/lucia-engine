@@ -5,6 +5,7 @@
 #include "UI/Controls/FloatField.h"
 #include "UI/Controls/TextField.h"
 
+#include <algorithm>
 #include <string>
 
 using namespace GameEngine;
@@ -82,4 +83,33 @@ TEST(DoubleFieldTests, TheEditorHasTheValueBoxClass)
     TextInput* editor = FindEditor(field);
     ASSERT_NE(editor, nullptr);
     EXPECT_TRUE(editor->HasClass("float-field-input"));
+}
+
+// A click opens the editing text, which is longer than the display text far from the origin: the whole of it is
+// selected, so typing replaces the value.
+TEST(DoubleFieldTests, FocusSelectsTheWholeEditingText)
+{
+    DoubleField field;
+    field.SetValueWithoutNotify(300001.0635854117);
+    ASSERT_NE(ShownText(field).size(), std::string("300001.0635854117").size());
+    field.OnFocusChanged(true);
+    TextInput* editor = FindEditor(field);
+    ASSERT_NE(editor, nullptr);
+    ASSERT_EQ(editor->GetValue(), "300001.0635854117");
+    EXPECT_EQ(std::min(editor->GetSelectionStart(), editor->GetSelectionEnd()), 0);
+    EXPECT_EQ(std::max(editor->GetSelectionStart(), editor->GetSelectionEnd()), static_cast<int>(editor->GetValue().size()));
+}
+
+// A focus that does not select all keeps the caret: the field does not select the editing text.
+TEST(DoubleFieldTests, FocusWithoutSelectAllKeepsTheCaret)
+{
+    DoubleField field;
+    field.SetSelectsAllOnMouseFocus(false);
+    field.SetValueWithoutNotify(300001.0635854117);
+    field.OnFocusChanged(true);
+    TextInput* editor = FindEditor(field);
+    ASSERT_NE(editor, nullptr);
+    const int first = std::min(editor->GetSelectionStart(), editor->GetSelectionEnd());
+    const int last = std::max(editor->GetSelectionStart(), editor->GetSelectionEnd());
+    EXPECT_FALSE(first == 0 && last == static_cast<int>(editor->GetValue().size()));
 }

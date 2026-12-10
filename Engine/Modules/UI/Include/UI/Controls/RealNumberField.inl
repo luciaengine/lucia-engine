@@ -19,6 +19,14 @@ namespace GameEngine {
 
 namespace RealNumberFieldDetail
 {
+// True when the selection covers the whole text of the editor.
+inline bool IsWholeTextSelected(const TextInput& editor)
+{
+    const int selectionFirst = std::min(editor.GetSelectionStart(), editor.GetSelectionEnd());
+    const int selectionLast = std::max(editor.GetSelectionStart(), editor.GetSelectionEnd());
+    return selectionFirst == 0 && selectionLast == static_cast<int>(editor.GetValue().size());
+}
+
 // A press on a drag-to-change field becomes a scrub past this horizontal distance.
 constexpr float kDragToChangeThresholdPx = 4.0f;
 
@@ -193,9 +201,14 @@ void RealNumberField<T>::OnFocusChanged(bool focused)
         m_SuppressTextFocus = false;
     TextFieldBase<T>::OnFocusChanged(focused);
 
+    TextInput* editor = this->GetTextInput();
+    const bool selectAll = focused && editor && RealNumberFieldDetail::IsWholeTextSelected(*editor);
     // Switch formatting mode and reformat the current value.
     m_UseCompactFormat = !focused;
     this->SetValueWithoutNotify(this->GetValue());
+    // The editing text can be longer than the display text that the focus selected: select all of it.
+    if (selectAll)
+        this->SelectAll();
 }
 
 template <typename T>
