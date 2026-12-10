@@ -698,6 +698,7 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/FloatFieldDragToChangeTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/FloatFieldDisplayTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/DoubleFieldTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/WorldPositionFieldTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/PointerLockTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TextInputSelectionTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ReleaseFocusHandoffTests.cpp

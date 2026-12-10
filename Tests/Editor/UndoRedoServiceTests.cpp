@@ -54,13 +54,14 @@
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
 #include "UI/Controls/Button.h"
-#include "UI/Controls/FloatField.h"
+#include "UI/Controls/DoubleField.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/Mount.h"
 #include "UI/UIManager.h"
 #include "UI/Controls/Slider.h"
 #include "UI/Controls/TextField.h"
 #include "UI/Controls/Vector3Field.h"
+#include "UI/Controls/WorldPositionField.h"
 
 using GameEngine::ApplicationConfig;
 using GameEngine::EngineCore;
@@ -77,7 +78,7 @@ using GameEngine::Mathematics::WorldPosition;
 
 using GameEngine::Editor::UndoRedoService;
 
-using GameEngine::FloatField;
+using GameEngine::DoubleField;
 using GameEngine::InspectorContext;
 using GameEngine::InspectorFn;
 using GameEngine::InspectorRegistry;
@@ -85,6 +86,7 @@ using GameEngine::Slider;
 using GameEngine::TextInput;
 using GameEngine::UIElement;
 using GameEngine::Vector3Field;
+using GameEngine::WorldPositionField;
 
 namespace
 {
@@ -157,20 +159,20 @@ static void ExpectMat4Near(const std::array<float, 16>& a, const std::array<floa
 
 // The Transform inspector lays its rows out in build order: Local Position,
 // Local Rotation, Local Scale, World Position.
-static std::vector<Vector3Field*> CollectVector3Fields(UIElement* node)
+static std::vector<UIElement*> CollectTransformRowFields(UIElement* node)
 {
-    std::vector<Vector3Field*> out;
-    auto walk = [&out](UIElement* n, const auto& self) -> void
+    std::vector<UIElement*> out;
+    auto walk = [&out](UIElement* element, const auto& self) -> void
     {
-        if (!n)
+        if (!element)
             return;
-        if (auto* v = dynamic_cast<Vector3Field*>(n))
+        if (dynamic_cast<Vector3Field*>(element) || dynamic_cast<WorldPositionField*>(element))
         {
-            out.push_back(v);
+            out.push_back(element);
             return;
         }
-        for (const auto& ch : n->GetChildren())
-            self(ch.get(), self);
+        for (const auto& child : element->GetChildren())
+            self(child.get(), self);
     };
     walk(node, walk);
     return out;
@@ -178,8 +180,8 @@ static std::vector<Vector3Field*> CollectVector3Fields(UIElement* node)
 
 // The row's draggable name label ("Local Position"), which is where the reset
 // double-click and the row context menu are wired — not the X/Y/Z axis labels
-// inside the Vector3Field.
-static GameEngine::Label* FindRowLabelFor(UIElement* node, Vector3Field* field)
+// inside the row field.
+static GameEngine::Label* FindRowLabelFor(UIElement* node, UIElement* field)
 {
     if (!node || !field)
         return nullptr;
@@ -591,28 +593,16 @@ TEST_F(UndoRedoServiceTests, TransformInspectorEditPreviewsLiveAndCommitsOnce)
     ASSERT_NE(inspector, nullptr);
     (*inspector)(ctx);
 
-    // Find the first Vector3Field (Local Position) and its X component editor.
-    auto findFirstVector3Field = [&](UIElement* node, const auto& self) -> Vector3Field*
-    {
-        if (!node)
-            return nullptr;
-        if (auto* v = dynamic_cast<Vector3Field*>(node))
-            return v;
-        for (const auto& ch : node->GetChildren())
-        {
-            if (auto* found = self(ch.get(), self))
-                return found;
-        }
-        return nullptr;
-    };
-
-    Vector3Field* localPosField = findFirstVector3Field(&root, findFirstVector3Field);
+    // Find the Local Position field and its X component editor.
+    std::vector<UIElement*> rowFields = CollectTransformRowFields(&root);
+    ASSERT_FALSE(rowFields.empty());
+    auto* localPosField = dynamic_cast<WorldPositionField*>(rowFields[0]);
     ASSERT_NE(localPosField, nullptr);
 
-    FloatField* xField = nullptr;
+    DoubleField* xField = nullptr;
     for (const auto& ch : localPosField->GetChildren())
     {
-        if (auto* f = dynamic_cast<FloatField*>(ch.get()))
+        if (auto* f = dynamic_cast<DoubleField*>(ch.get()))
         {
             xField = f;
             break;
@@ -718,7 +708,7 @@ TEST_F(UndoRedoServiceTests, TransformInspectorResetRowRestoresDefaultsAcrossSel
     (*inspector)(ctx);
 
     // Rows in build order: Local Position, Local Rotation, Local Scale, World Position.
-    std::vector<Vector3Field*> fields = CollectVector3Fields(&root);
+    std::vector<UIElement*> fields = CollectTransformRowFields(&root);
     ASSERT_GE(fields.size(), 4u);
 
     GameEngine::Label* scaleLabel = FindRowLabelFor(&root, fields[2]);
@@ -809,7 +799,7 @@ TEST_F(UndoRedoServiceTests, TransformInspectorRowMenuOffersResetAndItsCommandRe
     ASSERT_NE(inspector, nullptr);
     (*inspector)(ctx);
 
-    std::vector<Vector3Field*> fields = CollectVector3Fields(&root);
+    std::vector<UIElement*> fields = CollectTransformRowFields(&root);
     ASSERT_GE(fields.size(), 4u);
     GameEngine::Label* scaleLabel = FindRowLabelFor(&root, fields[2]);
     ASSERT_NE(scaleLabel, nullptr);
@@ -909,13 +899,13 @@ TEST_F(UndoRedoServiceTests, TransformInspectorEditUndoRestoresEveryEntityInSele
     ASSERT_NE(inspector, nullptr);
     (*inspector)(ctx);
 
-    std::vector<Vector3Field*> fields = CollectVector3Fields(&root);
+    std::vector<UIElement*> fields = CollectTransformRowFields(&root);
     ASSERT_GE(fields.size(), 1u);
 
-    FloatField* xField = nullptr;
+    DoubleField* xField = nullptr;
     for (const auto& ch : fields[0]->GetChildren())
     {
-        if (auto* f = dynamic_cast<FloatField*>(ch.get()))
+        if (auto* f = dynamic_cast<DoubleField*>(ch.get()))
         {
             xField = f;
             break;
