@@ -14,6 +14,7 @@
 #include "UI/EditorIcons.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/Vector3Field.h"
+#include "UI/Controls/WorldPositionField.h"
 #include "UI/InspectorSection.h"
 #include "UI/Interaction/ContextMenuManipulator.h"
 #include "UI/StyleProperties.h"
@@ -23,6 +24,7 @@
 #include "ECS/World.h"
 
 #include "Components/Hierarchy.h"
+#include "Components/HierarchyQueries.h"
 #include "Components/Transform.h"
 #include "Mathematics/Matrix3x3.h"
 #include "Mathematics/Quaternion.h"
@@ -37,6 +39,7 @@
 #include "Platform/ContextMenu.h"
 #include "Platform/Clipboard.h"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cerrno>
@@ -48,6 +51,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace GameEngine
@@ -60,122 +64,12 @@ using GameEngine::Mathematics::Vector3;
 namespace
 {
 
-struct TRS
+// Moves the live physics body of `entity` to the world position of its Transforms and its chain rotation.
+void TeleportPhysicsBodyToWorldPose(ECS::World* world, ECS::EntityHandle entity)
 {
-    Vector3 position;
-    Quaternion rotation;
-    Vector3 scale{1.0f, 1.0f, 1.0f};
-};
-
-inline TRS IdentityTRS()
-{
-    return TRS{};
-}
-
-inline TRS GetLocalTRS(ECS::Entity& e)
-{
-    TRS t = IdentityTRS();
-    if (const Transform* xf = e.Get<Transform>())
-    {
-        t.position = xf->GetPosition() - Mathematics::WorldPosition{};
-        t.rotation = xf->GetRotation();
-        t.scale = xf->GetScale();
-    }
-    return t;
-}
-
-inline TRS CombineTRS(const TRS& parent, const TRS& local)
-{
-    TRS out{};
-    out.scale = Vector3(
-        parent.scale.x * local.scale.x,
-        parent.scale.y * local.scale.y,
-        parent.scale.z * local.scale.z);
-
-    out.rotation = parent.rotation * local.rotation;
-
-    Vector3 scaledLocal(
-        local.position.x * parent.scale.x,
-        local.position.y * parent.scale.y,
-        local.position.z * parent.scale.z);
-    Vector3 rotated = parent.rotation.Rotate(scaledLocal);
-    out.position = parent.position + rotated;
-
-    return out;
-}
-
-TRS ComputeWorldTRSForEntity(ECS::World* world, ECS::EntityHandle handle)
-{
-    if (!world)
-    {
-        return IdentityTRS();
-    }
-
-    ECS::Entity e(world, handle);
-    if (!e.IsValid())
-    {
-        return IdentityTRS();
-    }
-
-    TRS local = GetLocalTRS(e);
-
-    if (auto* parentComp = e.Get<Parent>())
-    {
-        ECS::Entity parentEntity(world, parentComp->Entity);
-        if (parentEntity.IsValid())
-        {
-            TRS parentWorld = ComputeWorldTRSForEntity(world, parentComp->Entity);
-            return CombineTRS(parentWorld, local);
-        }
-    }
-
-    // No valid parent: world == local
-    return local;
-}
-
-void GetParentWorldTRS(ECS::World* world, ECS::EntityHandle handle,
-                       Vector3& outPos, Quaternion& outRot, Vector3& outScale)
-{
-    TRS identity = IdentityTRS();
-    outPos = identity.position;
-    outRot = identity.rotation;
-    outScale = identity.scale;
-
-    if (!world)
-    {
-        return;
-    }
-
-    ECS::Entity e(world, handle);
-    if (!e.IsValid())
-    {
-        return;
-    }
-
-    auto* parentComp = e.Get<Parent>();
-    if (!parentComp)
-    {
-        return; // identity parent
-    }
-
-    TRS parentWorld = ComputeWorldTRSForEntity(world, parentComp->Entity);
-    outPos = parentWorld.position;
-    outRot = parentWorld.rotation;
-    outScale = parentWorld.scale;
-}
-
-Vector3 ComputeLocalPositionFromWorld(const Vector3& worldPos,
-                                       const Vector3& parentPos,
-                                       const Quaternion& parentRot,
-                                       const Vector3& parentScale)
-{
-    Vector3 delta = worldPos - parentPos;
-    Vector3 unrotated = parentRot.Conjugated().Rotate(delta);
-
-    return Vector3(
-        (parentScale.x != 0.0f) ? (unrotated.x / parentScale.x) : unrotated.x,
-        (parentScale.y != 0.0f) ? (unrotated.y / parentScale.y) : unrotated.y,
-        (parentScale.z != 0.0f) ? (unrotated.z / parentScale.z) : unrotated.z);
+    const Components::WorldTransform pose = Components::ComputeWorldPose(*world, entity);
+    (void)Editor::TeleportPhysicsBody(world, entity, pose.GetPosition(),
+                                      Components::ComputeChainRotation(*world, entity));
 }
 
 using InspectorUI::ContainsFocusedElement;
@@ -222,6 +116,19 @@ static bool TryParseAllTRSFromClipboard(const std::string& text,
     outPos = Rendering::Vector3(n[0], n[1], n[2]);
     outRotEulerDeg = Rendering::Vector3(n[3], n[4], n[5]);
     outScale = Rendering::Vector3(n[6], n[7], n[8]);
+    return true;
+}
+
+// Reads the next number of a row's clipboard text into `out` and removes it from `rest`. Commas, semicolons and white
+// space separate the numbers.
+bool TryReadClipboardNumber(std::string_view& rest, double& out)
+{
+    constexpr std::string_view kSeparators = " \t\n\r,;";
+    rest.remove_prefix(std::min(rest.find_first_not_of(kSeparators), rest.size()));
+    const size_t end = std::min(rest.find_first_of(kSeparators), rest.size());
+    if (!ParseStrictDecimal(rest.substr(0, end), out))
+        return false;
+    rest.remove_prefix(end);
     return true;
 }
 
@@ -300,20 +207,25 @@ public:
     }
 
 private:
+    // The value callback of a three-axis row whose field is `TField`.
+    template <typename TField>
+    using RowCallback = std::function<void(const typename TField::ValueType&)>;
+
     // The transform values of one entity at the start of an edit.
     struct EntityTransformBaseline;
 
-    // A row with a label and a Vector3 field. `overrideField` is the Inspector field of the row, as
+    // A row with a label and a three-axis field. `overrideField` is the Inspector field of the row, as
     // InspectorFieldForSceneKey names it: the reflected field ("Position") or the scene key ("rotation");
     // empty for a derived row, which has the row menu and no override marks.
+    template <typename TField>
     void AddTrsVector3Row(const InspectorContext& context,
                           std::string overrideField,
                           const std::string& labelText,
                           const std::string& tooltip,
-                          Vector3Field*& outField,
-                          const std::function<void(Vector3Field*)>& configureField,
-                          const std::function<void(const Rendering::Vector3&)>& onChanging,
-                          const std::function<void(const Rendering::Vector3&)>& onChanged)
+                          TField*& outField,
+                          const std::type_identity_t<std::function<void(TField*)>>& configureField,
+                          const RowCallback<TField>& onChanging,
+                          const RowCallback<TField>& onChanged)
     {
         auto row = std::make_unique<UIElement>();
         row->AddClass("inspector-transform-trs-row");
@@ -324,7 +236,7 @@ private:
         label->SetText(labelText);
         label->SetTooltip(tooltip);
 
-        auto field = std::make_unique<Vector3Field>();
+        auto field = std::make_unique<TField>();
         outField = field.get();
         field->AddClass("inspector-vector3");
         configureField(field.get());
@@ -350,14 +262,14 @@ private:
             "Local Position",
             "Position relative to parent (or world origin if no parent)",
             m_LocalPos,
-            [this](Vector3Field* f) {
+            [this](WorldPositionField* f) {
                 f->ConfigureComponentIds("Transform.LocalPosition");
-                f->SetDefaultValue(Rendering::Vector3(0.0f, 0.0f, 0.0f));
-                f->SetOnValueChanging([this](const Rendering::Vector3& v) { OnLocalPositionChanging(v); });
-                f->SetOnValueChanged([this](const Rendering::Vector3& v) { OnLocalPositionChanged(v); });
+                f->SetDefaultValue(Mathematics::WorldPosition{});
+                f->SetOnValueChanging([this](const Mathematics::WorldPosition& v) { OnLocalPositionChanging(v); });
+                f->SetOnValueChanged([this](const Mathematics::WorldPosition& v) { OnLocalPositionChanged(v); });
             },
-            [this](const Rendering::Vector3& v) { OnLocalPositionChanging(v); },
-            [this](const Rendering::Vector3& v) { OnLocalPositionChanged(v); });
+            [this](const Mathematics::WorldPosition& v) { OnLocalPositionChanging(v); },
+            [this](const Mathematics::WorldPosition& v) { OnLocalPositionChanged(v); });
 
         AddTrsVector3Row(
             ctx, "rotation",
@@ -392,14 +304,14 @@ private:
             "World Position",
             "World-space position (derived from hierarchy); editing converts back to local space",
             m_WorldPos,
-            [this](Vector3Field* f) {
+            [this](WorldPositionField* f) {
                 f->ConfigureComponentIds("Transform.WorldPosition");
-                f->SetDefaultValue(Rendering::Vector3(0.0f, 0.0f, 0.0f));
-                f->SetOnValueChanging([this](const Rendering::Vector3& v) { OnWorldPositionChanging(v); });
-                f->SetOnValueChanged([this](const Rendering::Vector3& v) { OnWorldPositionChanged(v); });
+                f->SetDefaultValue(Mathematics::WorldPosition{});
+                f->SetOnValueChanging([this](const Mathematics::WorldPosition& v) { OnWorldPositionChanging(v); });
+                f->SetOnValueChanged([this](const Mathematics::WorldPosition& v) { OnWorldPositionChanged(v); });
             },
-            [this](const Rendering::Vector3& v) { OnWorldPositionChanging(v); },
-            [this](const Rendering::Vector3& v) { OnWorldPositionChanged(v); });
+            [this](const Mathematics::WorldPosition& v) { OnWorldPositionChanging(v); },
+            [this](const Mathematics::WorldPosition& v) { OnWorldPositionChanged(v); });
     }
 
     void Subscribe()
@@ -468,12 +380,11 @@ private:
             return;
         }
 
-        Vector3 localPos = t->GetPosition() - Mathematics::WorldPosition{};
+        const Mathematics::WorldPosition localPos = t->GetPosition();
         Quaternion localRot = t->GetRotation();
         Vector3 localScale = t->GetScale();
 
-        TRS worldTrs = ComputeWorldTRSForEntity(m_World, m_Entity);
-        Vector3 worldPos = worldTrs.position;
+        const Mathematics::WorldPosition worldPos = Components::ComputeWorldPose(*m_World, m_Entity).GetPosition();
 
         float32 xDeg = 0.0f, yDeg = 0.0f, zDeg = 0.0f;
         EulerXYZDegreesFromQuaternion(localRot, xDeg, yDeg, zDeg);
@@ -488,16 +399,14 @@ private:
             return (std::fabs(a.x - b.x) > eps) || (std::fabs(a.y - b.y) > eps) || (std::fabs(a.z - b.z) > eps);
         };
 
-        const Rendering::Vector3 localPosV(localPos.x, localPos.y, localPos.z);
         const Rendering::Vector3 localRotV(xDeg, yDeg, zDeg);
         const Rendering::Vector3 localScaleV(localScale.x, localScale.y, localScale.z);
-        const Rendering::Vector3 worldPosV(worldPos.x, worldPos.y, worldPos.z);
 
         if (m_LocalPos && !ContainsFocusedElement(m_LocalPos, focusId) &&
-            (!m_HasLastLocalPos || vecChanged(localPosV, m_LastLocalPos)))
+            (!m_HasLastLocalPos || localPos != m_LastLocalPos))
         {
-            m_LocalPos->SetValue(localPosV);
-            m_LastLocalPos = localPosV;
+            m_LocalPos->SetValue(localPos);
+            m_LastLocalPos = localPos;
             m_HasLastLocalPos = true;
         }
         if (m_LocalRot && !ContainsFocusedElement(m_LocalRot, focusId) &&
@@ -517,10 +426,10 @@ private:
             m_HasLocalScaleLinkedLastValue = true;
         }
         if (m_WorldPos && !ContainsFocusedElement(m_WorldPos, focusId) &&
-            (!m_HasLastWorldPos || vecChanged(worldPosV, m_LastWorldPos)))
+            (!m_HasLastWorldPos || worldPos != m_LastWorldPos))
         {
-            m_WorldPos->SetValue(worldPosV);
-            m_LastWorldPos = worldPosV;
+            m_WorldPos->SetValue(worldPos);
+            m_LastWorldPos = worldPos;
             m_HasLastWorldPos = true;
         }
     }
@@ -661,45 +570,30 @@ private:
         }
     }
 
-    void ApplyLocalPositionToEntity(ECS::EntityHandle entity, const Rendering::Vector3& v)
+    // A position edit writes only the position, so the basis keeps a shear or a mirror that it holds.
+    void ApplyLocalPositionToEntity(ECS::EntityHandle entity, const Mathematics::WorldPosition& position)
     {
-        ECS::Entity e(m_World, entity);
-        if (!e.IsValid())
+        ECS::Entity entityView(m_World, entity);
+        if (!entityView.IsValid())
             return;
 
-        if (const Transform* t = e.Get<Transform>())
+        if (const Transform* transform = entityView.Get<Transform>())
         {
-            Vector3 newPos(v.x, v.y, v.z);
-            Quaternion r = t->GetRotation();
-            Vector3 s = t->GetScale();
-            // A position edit writes only the position, so a sheared or mirrored basis stays.
-            Transform updated = *t;
-            updated.Position = Mathematics::WorldPosition::FromVector3(newPos);
+            Transform updated = *transform;
+            updated.Position = position;
             m_World->AddComponentImmediate(entity, updated);
-
-            Vector3 parentPos;
-            Quaternion parentRot;
-            Vector3 parentScale{1.0f, 1.0f, 1.0f};
-            GetParentWorldTRS(m_World, entity, parentPos, parentRot, parentScale);
-            TRS worldTrs = CombineTRS(TRS{parentPos, parentRot, parentScale}, TRS{newPos, r, s});
-            (void)Editor::TeleportPhysicsBody(
-                m_World, entity, Mathematics::WorldPosition::FromVector3(worldTrs.position), worldTrs.rotation);
+            TeleportPhysicsBodyToWorldPose(m_World, entity);
         }
     }
 
-    void ApplyLocalPosition(const Rendering::Vector3& v)
+    void ApplyLocalPosition(const Mathematics::WorldPosition& v)
     {
         EnsureMultiEditBaseline();
-        const Vector3 primaryTarget(v.x, v.y, v.z);
-        const Vector3 delta = primaryTarget - m_MultiEditBaseline.primary.localPos;
         ApplyLocalPositionToEntity(m_Entity, v);
         for (const auto& ent : m_AdditionalEntities)
         {
             if (const EntityTransformBaseline* base = FindMultiEditBaseline(ent))
-            {
-                const Vector3 p = base->localPos + delta;
-                ApplyLocalPositionToEntity(ent, Rendering::Vector3(p.x, p.y, p.z));
-            }
+                ApplyLocalPositionToEntity(ent, Editor::MoveWithPrimary(base->localPos, m_MultiEditBaseline.primary.localPos, v));
         }
     }
 
@@ -716,15 +610,7 @@ private:
             Quaternion newRot = QuaternionFromEulerXYZDegrees(v.x, v.y, v.z);
             Transform updated = Transform::FromTRS(p, newRot, s);
             m_World->AddComponentImmediate(entity, updated);
-
-            Vector3 parentPos;
-            Quaternion parentRot;
-            Vector3 parentScale{1.0f, 1.0f, 1.0f};
-            GetParentWorldTRS(m_World, entity, parentPos, parentRot, parentScale);
-            TRS worldTrs = CombineTRS(TRS{parentPos, parentRot, parentScale},
-                                      TRS{p - Mathematics::WorldPosition{}, newRot, s});
-            (void)Editor::TeleportPhysicsBody(
-                m_World, entity, Mathematics::WorldPosition::FromVector3(worldTrs.position), worldTrs.rotation);
+            TeleportPhysicsBodyToWorldPose(m_World, entity);
         }
     }
 
@@ -785,55 +671,39 @@ private:
         }
     }
 
-    void ApplyWorldPositionToEntity(ECS::EntityHandle entity, const Rendering::Vector3& v)
+    // Like the local position edit, it writes only the position.
+    void ApplyWorldPositionToEntity(ECS::EntityHandle entity, const Mathematics::WorldPosition& position)
     {
-        ECS::Entity e(m_World, entity);
-        if (!e.IsValid())
+        ECS::Entity entityView(m_World, entity);
+        if (!entityView.IsValid())
             return;
 
-        if (const Transform* t = e.Get<Transform>())
+        if (const Transform* transform = entityView.Get<Transform>())
         {
-            Vector3 parentPos;
-            Quaternion parentRot;
-            Vector3 parentScale{1.0f, 1.0f, 1.0f};
-            GetParentWorldTRS(m_World, entity, parentPos, parentRot, parentScale);
-
-            Vector3 newWorldPos(v.x, v.y, v.z);
-            Vector3 newLocalPos = ComputeLocalPositionFromWorld(newWorldPos, parentPos, parentRot, parentScale);
-
-            // Like the local position edit, it writes only the position.
-            Transform updated = *t;
-            updated.Position = Mathematics::WorldPosition::FromVector3(newLocalPos);
+            const Components::WorldTransform parentPose = ComputeParentWorldPose(*m_World, entity);
+            Transform updated = *transform;
+            updated.Position = Components::LocalPositionUnder(parentPose, position);
             m_World->AddComponentImmediate(entity, updated);
-
-            TRS worldTrs = ComputeWorldTRSForEntity(m_World, entity);
-            Quaternion worldRot = worldTrs.rotation;
-            (void)Editor::TeleportPhysicsBody(m_World, entity, Mathematics::WorldPosition::FromVector3(newWorldPos),
-                                              worldRot);
+            TeleportPhysicsBodyToWorldPose(m_World, entity);
         }
     }
 
-    void ApplyWorldPosition(const Rendering::Vector3& v)
+    void ApplyWorldPosition(const Mathematics::WorldPosition& v)
     {
         EnsureMultiEditBaseline();
-        const Vector3 primaryTarget(v.x, v.y, v.z);
-        const Vector3 delta = primaryTarget - m_MultiEditBaseline.primary.worldPos;
         ApplyWorldPositionToEntity(m_Entity, v);
         for (const auto& ent : m_AdditionalEntities)
         {
             if (const EntityTransformBaseline* base = FindMultiEditBaseline(ent))
-            {
-                const Vector3 p = base->worldPos + delta;
-                ApplyWorldPositionToEntity(ent, Rendering::Vector3(p.x, p.y, p.z));
-            }
+                ApplyWorldPositionToEntity(ent, Editor::MoveWithPrimary(base->worldPos, m_MultiEditBaseline.primary.worldPos, v));
         }
     }
 
-    void OnLocalPositionChanging(const Rendering::Vector3& v)
+    void OnLocalPositionChanging(const Mathematics::WorldPosition& v)
     {
         PreviewEdit("Transform Position", [this, v]() { ApplyLocalPosition(v); });
     }
-    void OnLocalPositionChanged(const Rendering::Vector3& v)
+    void OnLocalPositionChanged(const Mathematics::WorldPosition& v)
     {
         CommitEdit("Transform Position", [this, v]() { ApplyLocalPosition(v); });
     }
@@ -926,20 +796,19 @@ private:
         m_HasLocalScaleLinkedLastValue = true;
     }
 
-    void OnWorldPositionChanging(const Rendering::Vector3& v)
+    void OnWorldPositionChanging(const Mathematics::WorldPosition& v)
     {
         PreviewEdit("Transform World Position", [this, v]() { ApplyWorldPosition(v); });
     }
-    void OnWorldPositionChanged(const Rendering::Vector3& v)
+    void OnWorldPositionChanged(const Mathematics::WorldPosition& v)
     {
         CommitEdit("Transform World Position", [this, v]() { ApplyWorldPosition(v); });
     }
 
-    // Helper to set up drag-to-adjust on a label for a Vector3Field
+    // Helper to set up drag-to-adjust on a label for a three-axis row field
     // Double-click on label (without dragging) resets the row to its default value
-    void SetupLabelDrag(Label* label, Vector3Field* field,
-                        std::function<void(const Rendering::Vector3&)> onChanging,
-                        std::function<void(const Rendering::Vector3&)> onChanged)
+    template <typename TField>
+    void SetupLabelDrag(Label* label, TField* field, RowCallback<TField> onChanging, RowCallback<TField> onChanged)
     {
         if (!label || !field)
             return;
@@ -951,8 +820,9 @@ private:
         // Double-click detected on MouseDown (second press) so we don't rely on MouseUp
         auto lastMouseDownTime = std::make_shared<std::chrono::steady_clock::time_point>();
         auto dragDidMove = std::make_shared<bool>(false);
+        auto dragStart = std::make_shared<typename TField::ValueType>();
 
-        label->RegisterEventHandler(kEventMouseDown, [this, label, field, lastMouseDownTime, dragDidMove](UIEvent& e) {
+        label->RegisterEventHandler(kEventMouseDown, [this, label, field, lastMouseDownTime, dragDidMove, dragStart](UIEvent& e) {
             if (e.Button == 0) {
                 auto now = std::chrono::steady_clock::now();
                 if ((now - *lastMouseDownTime) < GameEngine::Platform::GetDoubleClickInterval()) {
@@ -965,26 +835,24 @@ private:
                 *lastMouseDownTime = now;
                 *dragDidMove = false;
                 m_DraggingLabel = label;
-                m_DraggingVec3Field = field;
+                m_DraggingRowField = field;
                 m_DragStartX = e.X;
-                m_DragStartVec3 = field->GetValue();
+                *dragStart = field->GetValue();
                 e.Capture(label);
                 e.Stop();
             }
         });
 
-        label->RegisterEventHandler(kEventMouseMove, [this, label, field, onChanging, dragDidMove](UIEvent& e) {
-            if (m_DraggingLabel && m_DraggingVec3Field == field) {
+        label->RegisterEventHandler(kEventMouseMove, [this, label, field, onChanging, dragDidMove, dragStart](UIEvent& e) {
+            if (m_DraggingLabel && m_DraggingRowField == field) {
                 float deltaX = e.X - m_DragStartX;
                 if (!InspectorDrag::BeginLabelDragPastThreshold(label, *dragDidMove, deltaX))
                 {
                     e.Stop();
                     return;
                 }
-                Rendering::Vector3 newValue(
-                    m_DragStartVec3.x + deltaX * InspectorDrag::kInspectorDragFloatSensitivity,
-                    m_DragStartVec3.y + deltaX * InspectorDrag::kInspectorDragFloatSensitivity,
-                    m_DragStartVec3.z + deltaX * InspectorDrag::kInspectorDragFloatSensitivity);
+                const float32 step = deltaX * InspectorDrag::kInspectorDragFloatSensitivity;
+                const typename TField::ValueType newValue = *dragStart + Vector3(step, step, step);
                 field->SetValue(newValue);
                 if (onChanging) onChanging(newValue);
                 e.Stop();
@@ -992,9 +860,9 @@ private:
         });
 
         label->RegisterEventHandler(kEventMouseUp, [this, field, onChanged, dragDidMove](UIEvent& e) {
-            if (m_DraggingLabel && m_DraggingVec3Field == field && e.Button == 0) {
+            if (m_DraggingLabel && m_DraggingRowField == field && e.Button == 0) {
                 m_DraggingLabel = nullptr;
-                m_DraggingVec3Field = nullptr;
+                m_DraggingRowField = nullptr;
                 if (*dragDidMove)
                 {
                     if (onChanged) onChanged(field->GetValue());
@@ -1003,29 +871,30 @@ private:
             }
         });
 
-        label->RegisterEventHandler(kEventMouseCancel, [this, field, onChanged, dragDidMove](UIEvent& e)
-                                    { CancelLabelDrag(e, field, *dragDidMove, onChanged); });
+        label->RegisterEventHandler(kEventMouseCancel, [this, field, onChanged, dragDidMove, dragStart](UIEvent& e)
+                                    { CancelLabelDrag(e, field, *dragDidMove, *dragStart, onChanged); });
     }
 
     // Escape or another button during a row label drag: a drag that moved the row puts back its start
     // values, and onChanged commits them.
-    void CancelLabelDrag(UIEvent& e, Vector3Field* field, bool dragDidMove,
-                         const std::function<void(const Rendering::Vector3&)>& onChanged)
+    template <typename TField>
+    void CancelLabelDrag(UIEvent& e, TField* field, bool dragDidMove, const typename TField::ValueType& dragStart,
+                         const RowCallback<TField>& onChanged)
     {
-        if (!m_DraggingLabel || m_DraggingVec3Field != field)
+        if (!m_DraggingLabel || m_DraggingRowField != field)
             return;
         m_DraggingLabel = nullptr;
-        m_DraggingVec3Field = nullptr;
+        m_DraggingRowField = nullptr;
         if (dragDidMove)
         {
-            field->SetValue(m_DragStartVec3);
+            field->SetValue(dragStart);
             if (onChanged)
-                onChanged(m_DragStartVec3);
+                onChanged(dragStart);
         }
         e.Stop();
     }
 
-    const char* TransformVectorRowLabelForMenu(Vector3Field* field) const
+    const char* TransformVectorRowLabelForMenu(const UIElement* field) const
     {
         if (field == m_LocalPos)
             return "Local Position";
@@ -1052,16 +921,12 @@ private:
     // Reset is absolute for every selected entity: each lands on the row default.
     // Value edits instead offset the rest of the selection by the primary's delta,
     // which would leave a multi-selection scattered around the default.
-    void ApplyRowValueToSelection(Vector3Field* field, const Rendering::Vector3& v)
+    void ApplyRowValueToSelection(WorldPositionField* field, const Mathematics::WorldPosition& v)
     {
         auto applyOne = [this, field, &v](ECS::EntityHandle entity)
         {
             if (field == m_LocalPos)
                 ApplyLocalPositionToEntity(entity, v);
-            else if (field == m_LocalRot)
-                ApplyLocalRotationToEntity(entity, v);
-            else if (field == m_LocalScale)
-                ApplyLocalScaleToEntity(CaptureTransformBaseline(entity), v);
             else if (field == m_WorldPos)
                 ApplyWorldPositionToEntity(entity, v);
         };
@@ -1071,19 +936,38 @@ private:
             applyOne(ent);
     }
 
-    void ResetRowToDefault(Vector3Field* field)
+    void ApplyRowValueToSelection(Vector3Field* field, const Rendering::Vector3& v)
+    {
+        auto applyOne = [this, field, &v](ECS::EntityHandle entity)
+        {
+            if (field == m_LocalRot)
+                ApplyLocalRotationToEntity(entity, v);
+            else if (field == m_LocalScale)
+                ApplyLocalScaleToEntity(CaptureTransformBaseline(entity), v);
+        };
+
+        applyOne(m_Entity);
+        for (const auto& ent : m_AdditionalEntities)
+            applyOne(ent);
+    }
+
+    template <typename TField>
+    void ResetRowToDefault(TField* field)
     {
         if (!field || !m_World || !m_Entity.IsValid() || !m_World->IsValid(m_Entity))
             return;
 
-        const Rendering::Vector3 def = field->GetDefaultValue();
+        const typename TField::ValueType def = field->GetDefaultValue();
         const std::string undoName = std::string("Reset ") + TransformVectorRowLabelForMenu(field);
 
         FinalizeActiveInteractiveEditIfAny();
         CommitEdit(undoName.c_str(), [this, field, def]() { ApplyRowValueToSelection(field, def); });
 
-        if (field == m_LocalScale)
-            RememberLinkedLocalScaleValue(def);
+        if constexpr (std::is_same_v<TField, Vector3Field>)
+        {
+            if (field == m_LocalScale)
+                RememberLinkedLocalScaleValue(def);
+        }
 
         InvalidateFieldValueCache();
         field->SetValue(def);
@@ -1097,7 +981,7 @@ private:
         if (!m_LocalPos || !m_LocalRot || !m_LocalScale)
             return;
 
-        const Rendering::Vector3 pos = m_LocalPos->GetDefaultValue();
+        const Mathematics::WorldPosition pos = m_LocalPos->GetDefaultValue();
         const Rendering::Vector3 rot = m_LocalRot->GetDefaultValue();
         const Rendering::Vector3 scale = m_LocalScale->GetDefaultValue();
 
@@ -1119,8 +1003,8 @@ private:
 
     // The row's own menu entries: Copy, Paste and Reset of the whole row (X, Y, Z), and on Local Scale the
     // linked-scale toggle. Avoid '/' in labels: the menu splits paths on '/' into submenus.
-    std::vector<ContextMenuManipulator::Item> RowMenuItems(
-        Vector3Field* field, const std::function<void(const Rendering::Vector3&)>& onChanged)
+    template <typename TField>
+    std::vector<ContextMenuManipulator::Item> RowMenuItems(TField* field, const RowCallback<TField>& onChanged)
     {
         const std::string rowName = TransformVectorRowLabelForMenu(field);
         std::vector<ContextMenuManipulator::Item> items = {
@@ -1130,13 +1014,13 @@ private:
             {.Path = "Paste " + rowName + " (X, Y, Z)",
              .IconPath = EditorIcons::kPaste,
              .OnActivate = [this, field, onChanged]() { PasteRow(*field, onChanged); },
-             .State = &RowPasteState},
+             .State = &RowPasteState<TField>},
             {.Separator = true},
             {.Path = "Reset " + rowName + " (X, Y, Z)",
              .IconPath = EditorIcons::kReset,
              .OnActivate = [this, field]() { ResetRowToDefault(field); }},
         };
-        if (field != m_LocalScale)
+        if (static_cast<UIElement*>(field) != m_LocalScale)
             return items;
         items.push_back({.Separator = true});
         items.push_back({.Path = "Linked Scale Values",
@@ -1148,22 +1032,25 @@ private:
 
     // Paste is enabled while the clipboard holds three numbers. A read that can prompt the user (web) is not
     // made to peek: Paste stays enabled, and its own read does nothing on text that does not parse.
+    template <typename TField>
     static ContextMenuManipulator::ItemState RowPasteState()
     {
         if (Platform::ClipboardReadCanPromptUser())
             return {};
-        Rendering::Vector3 parsed;
+        typename TField::ValueType parsed{};
         return {.Enabled = TryParseTransformRowClipboardText(Platform::GetClipboardText(), parsed)};
     }
 
-    static void CopyRow(const Vector3Field& field)
+    template <typename TField>
+    static void CopyRow(const TField& field)
     {
         Platform::SetClipboardText(TransformRowClipboardText(field.GetValue()).c_str());
     }
 
-    void PasteRow(Vector3Field& field, const std::function<void(const Rendering::Vector3&)>& onChanged)
+    template <typename TField>
+    void PasteRow(TField& field, const RowCallback<TField>& onChanged)
     {
-        Rendering::Vector3 parsed;
+        typename TField::ValueType parsed{};
         if (!TryParseTransformRowClipboardText(Platform::GetClipboardText(), parsed))
             return;
         FinalizeActiveInteractiveEditIfAny();
@@ -1181,7 +1068,7 @@ private:
     }
 
     void ApplyAllTRSToEntity(ECS::EntityHandle entity,
-                             const Rendering::Vector3& pos,
+                             const Mathematics::WorldPosition& pos,
                              const Rendering::Vector3& rotEulerDeg,
                              const Rendering::Vector3& scale)
     {
@@ -1192,29 +1079,19 @@ private:
         if (const Transform* t = e.Get<Transform>())
         {
             (void)t;
-            Vector3 newPos(pos.x, pos.y, pos.z);
             Quaternion newRot = QuaternionFromEulerXYZDegrees(rotEulerDeg.x, rotEulerDeg.y, rotEulerDeg.z);
             Vector3 newScale(scale.x, scale.y, scale.z);
-            Transform updated = Transform::FromTRS(Mathematics::WorldPosition::FromVector3(newPos), newRot, newScale);
+            Transform updated = Transform::FromTRS(pos, newRot, newScale);
             m_World->AddComponentImmediate(entity, updated);
-
-            Vector3 parentPos;
-            Quaternion parentRot;
-            Vector3 parentScale{1.0f, 1.0f, 1.0f};
-            GetParentWorldTRS(m_World, entity, parentPos, parentRot, parentScale);
-            TRS worldTrs = CombineTRS(TRS{parentPos, parentRot, parentScale}, TRS{newPos, newRot, newScale});
-            (void)Editor::TeleportPhysicsBody(
-                m_World, entity, Mathematics::WorldPosition::FromVector3(worldTrs.position), worldTrs.rotation);
+            TeleportPhysicsBodyToWorldPose(m_World, entity);
         }
     }
 
-    void ApplyAllTRS(const Rendering::Vector3& pos,
+    void ApplyAllTRS(const Mathematics::WorldPosition& pos,
                      const Rendering::Vector3& rotEulerDeg,
                      const Rendering::Vector3& scale)
     {
         EnsureMultiEditBaseline();
-        const Vector3 primaryPos(pos.x, pos.y, pos.z);
-        const Vector3 posDelta = primaryPos - m_MultiEditBaseline.primary.localPos;
         const Quaternion primaryRot = QuaternionFromEulerXYZDegrees(rotEulerDeg.x, rotEulerDeg.y, rotEulerDeg.z);
         const Quaternion rotDelta = (primaryRot * m_MultiEditBaseline.primary.localRot.Conjugated()).Normalized();
         const Vector3 primaryScale(scale.x, scale.y, scale.z);
@@ -1229,7 +1106,7 @@ private:
         {
             if (const EntityTransformBaseline* base = FindMultiEditBaseline(ent))
             {
-                const Vector3 p = base->localPos + posDelta;
+                const Mathematics::WorldPosition p = Editor::MoveWithPrimary(base->localPos, m_MultiEditBaseline.primary.localPos, pos);
                 const Quaternion r = (rotDelta * base->localRot).Normalized();
                 const Vector3 s(
                     base->localScale.x * scaleRatio.x,
@@ -1238,7 +1115,7 @@ private:
                 float32 xDeg = 0.0f, yDeg = 0.0f, zDeg = 0.0f;
                 EulerXYZDegreesFromQuaternion(r, xDeg, yDeg, zDeg);
                 ApplyAllTRSToEntity(ent,
-                                    Rendering::Vector3(p.x, p.y, p.z),
+                                    p,
                                     Rendering::Vector3(xDeg, yDeg, zDeg),
                                     Rendering::Vector3(s.x, s.y, s.z));
             }
@@ -1248,11 +1125,11 @@ private:
     struct EntityTransformBaseline
     {
         ECS::EntityHandle entity{};
-        Vector3 localPos{};
+        Mathematics::WorldPosition localPos{};
         Quaternion localRot{};
         Vector3 localScale{1.0f, 1.0f, 1.0f};
         Mathematics::Matrix3x3 localBasis{};
-        Vector3 worldPos{};
+        Mathematics::WorldPosition worldPos{};
     };
 
     void ClearMultiEditBaseline()
@@ -1297,12 +1174,12 @@ private:
 
         if (const Transform* t = m_World->GetComponent<Transform>(entity))
         {
-            out.localPos = t->GetPosition() - Mathematics::WorldPosition{};
+            out.localPos = t->GetPosition();
             out.localRot = t->GetRotation();
             out.localScale = t->GetScale();
             out.localBasis = t->Basis;
         }
-        out.worldPos = ComputeWorldTRSForEntity(m_World, entity).position;
+        out.worldPos = Components::ComputeWorldPose(*m_World, entity).GetPosition();
         return out;
     }
 
@@ -1383,8 +1260,7 @@ private:
             Vector3 s = t->GetScale();
             float xDeg = 0.0f, yDeg = 0.0f, zDeg = 0.0f;
             EulerXYZDegreesFromQuaternion(t->GetRotation(), xDeg, yDeg, zDeg);
-            TRS worldTrs = ComputeWorldTRSForEntity(m_World, m_Entity);
-            Vector3 wp = worldTrs.position;
+            const Mathematics::WorldPosition wp = Components::ComputeWorldPose(*m_World, m_Entity).GetPosition();
             char buf[512];
             std::snprintf(buf, sizeof(buf),
                           "Position: %g, %g, %g\n"
@@ -1394,7 +1270,7 @@ private:
                           p.X, p.Y, p.Z,
                           xDeg, yDeg, zDeg,
                           s.x, s.y, s.z,
-                          wp.x, wp.y, wp.z);
+                          wp.X, wp.Y, wp.Z);
             Platform::SetClipboardText(buf);
         }
         else if (cmd == kCmdPasteAll)
@@ -1404,14 +1280,15 @@ private:
             if (TryParseAllTRSFromClipboard(clip, pos, rot, scale))
             {
                 FinalizeActiveInteractiveEditIfAny();
-                CommitEdit("Paste Transform", [this, pos, rot, scale]() {
-                    ApplyAllTRS(pos, rot, scale);
+                const Mathematics::WorldPosition position = Mathematics::WorldPosition::FromVector3(pos);
+                CommitEdit("Paste Transform", [this, position, rot, scale]() {
+                    ApplyAllTRS(position, rot, scale);
                 });
 
                 // Force UI refresh so all four rows reflect the pasted values immediately,
                 // bypassing the focus/cache guards in the notification path.
                 InvalidateFieldValueCache();
-                if (m_LocalPos)   m_LocalPos->SetValue(pos);
+                if (m_LocalPos)   m_LocalPos->SetValue(position);
                 if (m_LocalRot)   m_LocalRot->SetValue(rot);
                 if (m_LocalScale) m_LocalScale->SetValue(scale);
                 RefreshFromWorld();
@@ -1432,10 +1309,10 @@ private:
     Editor::EditorChangeNotifications::SubscriptionToken m_Sub{};
     Platform::Window* m_Window = nullptr;
 
-    Vector3Field* m_LocalPos = nullptr;
+    WorldPositionField* m_LocalPos = nullptr;
     Vector3Field* m_LocalRot = nullptr;
     Vector3Field* m_LocalScale = nullptr;
-    Vector3Field* m_WorldPos = nullptr;
+    WorldPositionField* m_WorldPos = nullptr;
 
     Editor::UndoRedoService::InteractiveEdit m_ActiveEdit{};
     std::string m_ActiveEditName;
@@ -1445,10 +1322,10 @@ private:
     bool m_HasLastLocalRot = false;
     bool m_HasLastLocalScale = false;
     bool m_HasLastWorldPos = false;
-    Rendering::Vector3 m_LastLocalPos{};
+    Mathematics::WorldPosition m_LastLocalPos{};
     Rendering::Vector3 m_LastLocalRot{};
     Rendering::Vector3 m_LastLocalScale{};
-    Rendering::Vector3 m_LastWorldPos{};
+    Mathematics::WorldPosition m_LastWorldPos{};
 
     // Independent from viewport frame rate: live numeric previews are capped
     // at 30 Hz while transform propagation and gizmo rendering remain uncapped.
@@ -1456,9 +1333,8 @@ private:
 
     // Drag-to-adjust state for label dragging
     Label* m_DraggingLabel = nullptr;
-    Vector3Field* m_DraggingVec3Field = nullptr;
+    UIElement* m_DraggingRowField = nullptr;
     float m_DragStartX = 0.0f;
-    Rendering::Vector3 m_DragStartVec3{};
 
     // The header menu: copy, paste and reset of all values.
     std::unique_ptr<INativeContextMenu> m_SectionContextMenu;
@@ -1488,6 +1364,23 @@ std::string TransformRowClipboardText(const Vector3& value)
                                                    FormatFloat(value.y, kClipboardSignificantDigits),
                                                    FormatFloat(value.z, kClipboardSignificantDigits)};
     return Join(components, ", ");
+}
+
+std::string TransformRowClipboardText(const Mathematics::WorldPosition& value)
+{
+    const std::array<std::string, 3> components = {FormatDouble(value.X), FormatDouble(value.Y), FormatDouble(value.Z)};
+    return Join(components, ", ");
+}
+
+bool TryParseTransformRowClipboardText(const std::string& text, Mathematics::WorldPosition& out)
+{
+    std::string_view rest = text;
+    Mathematics::WorldPosition parsed;
+    if (!TryReadClipboardNumber(rest, parsed.X) || !TryReadClipboardNumber(rest, parsed.Y) ||
+        !TryReadClipboardNumber(rest, parsed.Z))
+        return false;
+    out = parsed;
+    return true;
 }
 
 bool TryParseTransformRowClipboardText(const std::string& text, Vector3& out)
