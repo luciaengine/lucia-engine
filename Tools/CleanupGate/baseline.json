@@ -820,8 +820,7 @@
    "Engine/Source/Engine/Rendering/TextureService.cpp": 1,
    "Engine/Source/Jobs/CompileServerClient.cpp": 1,
    "Engine/Source/Jobs/PipeTransport.cpp": 1,
-   "Engine/Source/Scene/SceneEngineEmbedMaterializer.cpp": 3,
-   "Engine/Source/Scene/SceneIO.cpp": 1
+   "Engine/Source/Scene/SceneEngineEmbedMaterializer.cpp": 3
   },
   "path_join_literal": {
    "Apps/Editor/Modules/EditorContextMenu/EditorContextMenu.cpp": 3,

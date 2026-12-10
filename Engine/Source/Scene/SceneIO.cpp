@@ -26,6 +26,7 @@
 #include "Types/FlatMap.h"
 #include "Types/FlatSet.h"
 #include "Types/Fnv1a.h"
+#include "Types/FormatNumber.h"
 #include "Types/ParseNumber.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
@@ -1534,35 +1535,31 @@ bool ParseDocument(const std::filesystem::path& filePath,
             if (out.hasEditorCamera)
                 continue;
             out.hasEditorCamera = true;
-            for (const auto& [ln, l] : s.bodyLines)
+            for (const auto& [lineNumber, textLine] : s.bodyLines)
             {
-                (void)ln;
-                std::string key, val;
-                if (!ParsePropertyLine(l, key, val))
+                (void)lineNumber;
+                std::string key, value;
+                if (!ParsePropertyLine(textLine, key, value))
                     continue;
-                const std::string k = ToLowerAscii(key);
-                std::string valDecoded;
-                if (!val.empty() && val.front() == '"')
+                const std::string name = ToLowerAscii(key);
+                std::string decoded;
+                if (!value.empty() && value.front() == '"')
                 {
-                    if (!ParseQuotedString(val, valDecoded))
-                        valDecoded = std::move(val);
+                    if (!ParseQuotedString(value, decoded))
+                        decoded = std::move(value);
                 }
                 else
-                    valDecoded = std::move(val);
+                    decoded = std::move(value);
 
-                auto parseFloat = [](const std::string& s, float& out) {
-                    try { out = std::stof(s); return true; } catch (...) { return false; }
-                };
-
-                if (k == "pos_x") parseFloat(valDecoded, out.editorCamera.PosX);
-                else if (k == "pos_y") parseFloat(valDecoded, out.editorCamera.PosY);
-                else if (k == "pos_z") parseFloat(valDecoded, out.editorCamera.PosZ);
-                else if (k == "yaw_deg") parseFloat(valDecoded, out.editorCamera.YawDeg);
-                else if (k == "pitch_deg") parseFloat(valDecoded, out.editorCamera.PitchDeg);
-                else if (k == "distance") parseFloat(valDecoded, out.editorCamera.Distance);
-                else if (k == "is_2d")
+                if (name == "pos_x") ParseStrictDecimal(decoded, out.editorCamera.Position.X);
+                else if (name == "pos_y") ParseStrictDecimal(decoded, out.editorCamera.Position.Y);
+                else if (name == "pos_z") ParseStrictDecimal(decoded, out.editorCamera.Position.Z);
+                else if (name == "yaw_deg") ParseStrictDecimalFloat(decoded, out.editorCamera.YawDeg);
+                else if (name == "pitch_deg") ParseStrictDecimalFloat(decoded, out.editorCamera.PitchDeg);
+                else if (name == "distance") ParseStrictDecimalFloat(decoded, out.editorCamera.Distance);
+                else if (name == "is_2d")
                 {
-                    std::string lower = ToLowerAscii(valDecoded);
+                    std::string lower = ToLowerAscii(decoded);
                     out.editorCamera.Is2D = (lower == "true" || lower == "1");
                 }
             }
@@ -5028,12 +5025,12 @@ SceneIOResult WriteSceneFile(ECS::World& world,
     {
         const SceneEditorCamera& c = *options.editorCamera;
         out << "\n[editor_camera]\n";
-        out << "pos_x = " << c.PosX << "\n";
-        out << "pos_y = " << c.PosY << "\n";
-        out << "pos_z = " << c.PosZ << "\n";
-        out << "yaw_deg = " << c.YawDeg << "\n";
-        out << "pitch_deg = " << c.PitchDeg << "\n";
-        out << "distance = " << c.Distance << "\n";
+        out << "pos_x = " << FormatDouble(c.Position.X) << "\n";
+        out << "pos_y = " << FormatDouble(c.Position.Y) << "\n";
+        out << "pos_z = " << FormatDouble(c.Position.Z) << "\n";
+        out << "yaw_deg = " << FormatFloat(c.YawDeg) << "\n";
+        out << "pitch_deg = " << FormatFloat(c.PitchDeg) << "\n";
+        out << "distance = " << FormatFloat(c.Distance) << "\n";
         out << "is_2d = " << (c.Is2D ? "true" : "false") << "\n";
     }
 

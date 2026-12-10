@@ -4,6 +4,7 @@
 #include "AssetCore/GUID.h"
 #include "Components/SceneEntityTag.h"
 #include "ECS/Entity.h"
+#include "Mathematics/WorldPosition.h"
 #include "Scene/SceneAssetResolver.h"
 #include "Scene/SceneEmbedMaterializer.h"
 #include "Scene/SceneIOContext.h"
@@ -135,9 +136,7 @@ struct SceneHierarchyUi
 // Editor scene-view camera pose persisted under [editor_camera] in .scene files.
 struct SceneEditorCamera
 {
-    float PosX = 0.0f;
-    float PosY = 0.0f;
-    float PosZ = 0.0f;
+    Mathematics::WorldPosition Position;
     float YawDeg = 0.0f;
     float PitchDeg = 0.0f;
     float Distance = 0.0f;
