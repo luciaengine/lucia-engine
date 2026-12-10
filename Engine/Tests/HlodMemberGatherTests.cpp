@@ -14,6 +14,7 @@
 #include "Components/Rendering/SkinnedMeshRenderer.h"
 #include "Components/SceneEntityTag.h"
 #include "Components/Transform.h"
+#include "Components/Weather/SurfaceWeathering.h"
 
 #include "ECS/Components.h"
 #include "ECS/ECSTemplates.h" // World::AddComponent<T> bodies (component e.Set paths)
@@ -262,4 +263,34 @@ TEST(HlodMemberGather, ExcludesInstanceColorCarriers) {
     ASSERT_EQ(gathered.Members.size(), 1u);
     EXPECT_EQ(gathered.Entities[0], plain.GetHandle());
     EXPECT_EQ(gathered.SkippedInstanceColor, 1u);
+}
+
+// A proxy draws every member with one GPUInstance, so a member with its own weathering stays itself.
+TEST(HlodMemberGather, ExcludesSurfaceWeatheringCarriers) {
+    ECS::World world(nullptr);
+    ModelBank bank;
+    const GUID modelGuid = GUID::Derive(GUID::Null(), "model/D");
+    const GUID materialGuid = GUID::Derive(GUID::Null(), "material/D");
+    bank.Add(modelGuid, {MakeTriangle()});
+
+    ECS::Entity plain = world.Create();
+    ECS::Entity weathered = world.Create();
+    for (ECS::Entity e : {plain, weathered}) {
+        e.Set(WorldAt(0, 0, 0));
+        MeshRenderer mr{};
+        mr.materialAssetGuid.Set(materialGuid);
+        mr.modelAssetGuid.Set(modelGuid);
+        e.Set(mr);
+    }
+    SurfaceWeathering surface{};
+    surface.Wetness = 0.5f;
+    surface.Rust = 0.25;
+    weathered.Set(surface);
+    world.ProcessCommands();
+
+    GatheredMembers gathered = GatherHlodMembers(world, bank.Resolver());
+
+    ASSERT_EQ(gathered.Members.size(), 1u);
+    EXPECT_EQ(gathered.Entities[0], plain.GetHandle());
+    EXPECT_EQ(gathered.SkippedSurfaceWeathering, 1u);
 }

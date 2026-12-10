@@ -50,17 +50,17 @@ struct GatheredMembers {
     uint32 SkippedDisabled = 0;    // inactive entity or switched-off renderer
     uint32 SkippedShadowsOnly = 0; // Shadow Casting is Shadows Only: the member casts its own shadow
     uint32 SkippedInstanceColor = 0; // InstanceColor carrier: a proxy has no per-member color
+    uint32 SkippedSurfaceWeathering = 0; // SurfaceWeathering carrier: a proxy has no per-member weathering
 };
 
 // Gather eligible static members from `world`. Excludes skinned/morph members,
 // members with no resolvable model or material, non-triangle topology,
-// disabled entities or renderers, shadows-only renderers and InstanceColor
-// carriers. A proxy draws in color, so a shadows-only member stays itself and
-// keeps casting its own shadow. The InstanceColor exclusion is the
-// non-default-custom0 exclusion (design §3.2): extraction writes a MeshRenderer's
-// GPUInstance.custom0 only from that component, and a proxy draws all its members
-// with one instance. Members are emitted in world iteration order; a fixed world
-// yields a deterministic gather.
+// disabled entities or renderers, shadows-only renderers, InstanceColor
+// carriers, and SurfaceWeathering carriers. A proxy draws in color with one
+// GPUInstance, so a shadows-only member stays itself and keeps casting its own
+// shadow, and members with per-instance color or weathering stay themselves
+// instead of losing per-member state. Members are emitted in world iteration
+// order; a fixed world yields a deterministic gather.
 GatheredMembers GatherHlodMembers(GameEngine::ECS::World& world, const ModelResolver& resolveModel);
 
 } // namespace Hlod

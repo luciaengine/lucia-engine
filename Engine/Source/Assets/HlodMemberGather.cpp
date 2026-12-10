@@ -9,6 +9,7 @@
 #include "Components/Rendering/SkinnedMeshRenderer.h"
 #include "Components/SceneEntityTag.h"
 #include "Components/Transform.h"
+#include "Components/Weather/SurfaceWeathering.h"
 #include "Engine/Rendering/ModelRenderSetup.h"
 #include "Mathematics/Geometry.h"
 #include "Types/Fnv1a.h"
@@ -75,7 +76,8 @@ GatheredMembers GatherHlodMembers(GameEngine::ECS::World& world, const ModelReso
              GameEngine::ECS::Optional<GameEngine::Components::SkinnedMeshRenderer>,
              GameEngine::ECS::Optional<GameEngine::Components::MorphTargetWeights>,
              GameEngine::ECS::Optional<GameEngine::Components::SceneEntityTag>,
-             GameEngine::ECS::Optional<GameEngine::Components::InstanceColor>>()
+             GameEngine::ECS::Optional<GameEngine::Components::InstanceColor>,
+             GameEngine::ECS::Optional<GameEngine::Components::SurfaceWeathering>>()
         .Each([&](GameEngine::ECS::EntityHandle e,
                   const GameEngine::Components::WorldTransform& xf,
                   const GameEngine::Components::MeshRenderer& mr,
@@ -84,7 +86,8 @@ GatheredMembers GatherHlodMembers(GameEngine::ECS::World& world, const ModelReso
                   const GameEngine::Components::SkinnedMeshRenderer* skinned,
                   const GameEngine::Components::MorphTargetWeights* morph,
                   const GameEngine::Components::SceneEntityTag* tag,
-                  const GameEngine::Components::InstanceColor* instanceColor) {
+                  const GameEngine::Components::InstanceColor* instanceColor,
+                  const GameEngine::Components::SurfaceWeathering* surfaceWeathering) {
             // Skinned + morph members are out of v1 scope (the merge preserves
             // only the static interleaved stream + COLOR0/TEXCOORD1).
             if ((skinned != nullptr && skinned->skeletonId != 0)) {
@@ -102,6 +105,11 @@ GatheredMembers GatherHlodMembers(GameEngine::ECS::World& world, const ModelReso
             // A proxy draws its members with one GPUInstance, so it has no per-member color.
             if (instanceColor != nullptr) {
                 ++out.SkippedInstanceColor;
+                return;
+            }
+            // A proxy draws its members with one GPUInstance, so it has no per-member weathering.
+            if (surfaceWeathering != nullptr) {
+                ++out.SkippedSurfaceWeathering;
                 return;
             }
 
