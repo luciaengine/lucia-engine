@@ -41,14 +41,11 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
-#include <cerrno>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <functional>
-#include <optional>
+#include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -73,64 +70,6 @@ void TeleportPhysicsBodyToWorldPose(ECS::World* world, ECS::EntityHandle entity)
 }
 
 using InspectorUI::ContainsFocusedElement;
-
-static bool TryParseAllTRSFromClipboard(const std::string& text,
-                                        Rendering::Vector3& outPos,
-                                        Rendering::Vector3& outRotEulerDeg,
-                                        Rendering::Vector3& outScale)
-{
-    // Walk the text and use strtof to extract numbers in order. This naturally
-    // skips letters in labels ("Position", "Rotation", "Scale") and still
-    // accepts scientific notation like "1e-3" inside a number.
-    float n[9];
-    int got = 0;
-    const char* p = text.c_str();
-    const char* end = p + text.size();
-    while (p < end && got < 9)
-    {
-        // Find a position that could start a number (digit, '.', '+', or '-').
-        while (p < end)
-        {
-            const char c = *p;
-            const bool digit = (c >= '0' && c <= '9');
-            const bool isStart = digit || c == '.' || c == '+' || c == '-';
-            if (isStart) break;
-            ++p;
-        }
-        if (p >= end) break;
-
-        char* nextp = nullptr;
-        errno = 0;
-        const float v = std::strtof(p, &nextp);
-        if (nextp == p)
-        {
-            // Not actually a number (e.g. lone '+' or '.'); skip one char and retry.
-            ++p;
-            continue;
-        }
-        n[got++] = v;
-        p = nextp;
-    }
-    if (got != 9)
-        return false;
-    outPos = Rendering::Vector3(n[0], n[1], n[2]);
-    outRotEulerDeg = Rendering::Vector3(n[3], n[4], n[5]);
-    outScale = Rendering::Vector3(n[6], n[7], n[8]);
-    return true;
-}
-
-// Reads the next number of a row's clipboard text into `out` and removes it from `rest`. Commas, semicolons and white
-// space separate the numbers.
-bool TryReadClipboardNumber(std::string_view& rest, double& out)
-{
-    constexpr std::string_view kSeparators = " \t\n\r,;";
-    rest.remove_prefix(std::min(rest.find_first_not_of(kSeparators), rest.size()));
-    const size_t end = std::min(rest.find_first_of(kSeparators), rest.size());
-    if (!ParseStrictDecimal(rest.substr(0, end), out))
-        return false;
-    rest.remove_prefix(end);
-    return true;
-}
 
 class TransformInspectorSection final : public UIElement
 {
@@ -1216,8 +1155,9 @@ private:
         if (!Platform::ClipboardReadCanPromptUser())
         {
             std::string clip = Platform::GetClipboardText();
-            Rendering::Vector3 dPos, dRot, dScale;
-            canPaste = TryParseAllTRSFromClipboard(clip, dPos, dRot, dScale);
+            Mathematics::WorldPosition dPos;
+            Rendering::Vector3 dRot, dScale;
+            canPaste = TryParseTransformClipboardText(clip, dPos, dRot, dScale);
         }
 
         m_SectionContextMenu->Clear();
@@ -1256,31 +1196,20 @@ private:
             auto* t = m_World->GetComponent<Transform>(m_Entity);
             if (!t)
                 return;
-            const Mathematics::WorldPosition p = t->GetPosition();
-            Vector3 s = t->GetScale();
             float xDeg = 0.0f, yDeg = 0.0f, zDeg = 0.0f;
             EulerXYZDegreesFromQuaternion(t->GetRotation(), xDeg, yDeg, zDeg);
-            const Mathematics::WorldPosition wp = Components::ComputeWorldPose(*m_World, m_Entity).GetPosition();
-            char buf[512];
-            std::snprintf(buf, sizeof(buf),
-                          "Position: %g, %g, %g\n"
-                          "Rotation: %g, %g, %g\n"
-                          "Scale: %g, %g, %g\n"
-                          "World Position: %g, %g, %g",
-                          p.X, p.Y, p.Z,
-                          xDeg, yDeg, zDeg,
-                          s.x, s.y, s.z,
-                          wp.X, wp.Y, wp.Z);
-            Platform::SetClipboardText(buf);
+            const std::string text = TransformClipboardText(t->GetPosition(), Vector3(xDeg, yDeg, zDeg), t->GetScale(),
+                                                            Components::ComputeWorldPose(*m_World, m_Entity).GetPosition());
+            Platform::SetClipboardText(text.c_str());
         }
         else if (cmd == kCmdPasteAll)
         {
             std::string clip = Platform::GetClipboardText();
-            Rendering::Vector3 pos, rot, scale;
-            if (TryParseAllTRSFromClipboard(clip, pos, rot, scale))
+            Mathematics::WorldPosition position;
+            Rendering::Vector3 rot, scale;
+            if (TryParseTransformClipboardText(clip, position, rot, scale))
             {
                 FinalizeActiveInteractiveEditIfAny();
-                const Mathematics::WorldPosition position = Mathematics::WorldPosition::FromVector3(pos);
                 CommitEdit("Paste Transform", [this, position, rot, scale]() {
                     ApplyAllTRS(position, rot, scale);
                 });
@@ -1372,38 +1301,130 @@ std::string TransformRowClipboardText(const Mathematics::WorldPosition& value)
     return Join(components, ", ");
 }
 
+namespace
+{
+// The labels of the Copy All lines, in order. Paste applies the first three lines and checks the last.
+constexpr std::array<std::string_view, 4> kTransformClipboardLabels = {"Position", "Rotation", "Scale", "World Position"};
+constexpr size_t kTransformClipboardAppliedRows = 3;
+constexpr size_t kClipboardAxisCount = 3;
+
+// Reads one finite number. A space is accepted only in the thousands groups that the number fields show.
+// A comma, a second sign or any other text is refused.
+bool TryParseClipboardNumber(std::string_view text, double& out)
+{
+    const std::string ungrouped = RemoveThousandsSpaces(text);
+    const std::string_view number = TrimWhitespaceView(ungrouped);
+    // ParseStrictDecimal reads "+-1" as -1.
+    if (number.size() > 1 && number[0] == '+' && number[1] == '-')
+        return false;
+    // A zero before a digit ("000", "007") is a thousands group that a space split from its number.
+    const std::string_view digits = number.substr(!number.empty() && (number[0] == '+' || number[0] == '-') ? 1 : 0);
+    if (digits.size() > 1 && digits[0] == '0' && digits[1] >= '0' && digits[1] <= '9')
+        return false;
+    return ParseStrictDecimal(number, out);
+}
+
+// Reads exactly out.size() numbers. When the text holds a tab, a newline or a semicolon, these separate the
+// numbers. Otherwise a comma separates them, and otherwise a space does.
+bool TryParseClipboardNumbers(std::string_view text, std::span<double> out)
+{
+    std::string normalized(TrimWhitespaceView(text));
+    char separator = ' ';
+    if (normalized.find_first_of("\t\n;") != std::string::npos)
+    {
+        separator = '\n';
+        std::replace_if(normalized.begin(), normalized.end(), [](char c) { return c == '\t' || c == ';'; }, '\n');
+    }
+    else if (normalized.find(',') != std::string::npos)
+    {
+        separator = ',';
+    }
+    size_t count = 0;
+    for (const std::string_view field : Split(normalized, separator))
+    {
+        if (separator == ' ' && field.empty())
+            continue;
+        if (count == out.size() || !TryParseClipboardNumber(field, out[count]))
+            return false;
+        ++count;
+    }
+    return count == out.size();
+}
+
+// A rotation or a scale is a float, so it cannot hold a larger magnitude.
+bool IsPastFloatRange(double value)
+{
+    return std::abs(value) > std::numeric_limits<float>::max();
+}
+
+// Reads the Copy All lines, or nine numbers without labels.
+bool TryParseTransformClipboardNumbers(std::string_view text, std::span<double> out)
+{
+    if (text.find(':') == std::string_view::npos)
+        return TryParseClipboardNumbers(text, out);
+    const std::vector<std::string_view> lines = Split(TrimWhitespaceView(text), '\n');
+    if (lines.size() != kTransformClipboardAppliedRows && lines.size() != kTransformClipboardLabels.size())
+        return false;
+    std::array<double, kClipboardAxisCount> checkedOnly{};
+    for (size_t row = 0; row < lines.size(); ++row)
+    {
+        const std::string_view line = TrimWhitespaceView(lines[row]);
+        const size_t colon = line.find(':');
+        if (colon == std::string_view::npos || TrimWhitespaceView(line.substr(0, colon)) != kTransformClipboardLabels[row])
+            return false;
+        const std::span<double> axes = row < kTransformClipboardAppliedRows ? out.subspan(row * kClipboardAxisCount, kClipboardAxisCount)
+                                                                            : std::span<double>(checkedOnly);
+        if (!TryParseClipboardNumbers(line.substr(colon + 1), axes))
+            return false;
+    }
+    return true;
+}
+
+// The Copy All text of a rotation or scale row: for each axis the shortest text that parses back to the same float.
+std::string ExactFloatRowText(const Vector3& value)
+{
+    const std::array<std::string, 3> components = {FormatFloat(value.x), FormatFloat(value.y), FormatFloat(value.z)};
+    return Join(components, ", ");
+}
+} // namespace
+
 bool TryParseTransformRowClipboardText(const std::string& text, Mathematics::WorldPosition& out)
 {
-    std::string_view rest = text;
-    Mathematics::WorldPosition parsed;
-    if (!TryReadClipboardNumber(rest, parsed.X) || !TryReadClipboardNumber(rest, parsed.Y) ||
-        !TryReadClipboardNumber(rest, parsed.Z))
+    std::array<double, kClipboardAxisCount> axes{};
+    if (!TryParseClipboardNumbers(text, axes))
         return false;
-    out = parsed;
+    out = Mathematics::WorldPosition{axes[0], axes[1], axes[2]};
     return true;
 }
 
 bool TryParseTransformRowClipboardText(const std::string& text, Vector3& out)
 {
-    std::string spaced = text;
-    for (char& c : spaced)
-    {
-        if (c == ',' || c == ';')
-            c = ' ';
-    }
-    std::string_view rest = spaced;
-    Vector3 parsed;
-    constexpr size_t kAxisCount = 3;
-    for (size_t axis = 0; axis < kAxisCount; ++axis)
-    {
-        size_t consumed = 0;
-        const std::optional<float> value = ParseLeadingFloat(rest, &consumed);
-        if (!value)
-            return false;
-        parsed[axis] = *value;
-        rest.remove_prefix(consumed);
-    }
-    out = parsed;
+    std::array<double, kClipboardAxisCount> axes{};
+    if (!TryParseClipboardNumbers(text, axes) || std::any_of(axes.begin(), axes.end(), IsPastFloatRange))
+        return false;
+    out = Vector3(static_cast<float>(axes[0]), static_cast<float>(axes[1]), static_cast<float>(axes[2]));
+    return true;
+}
+
+std::string TransformClipboardText(const Mathematics::WorldPosition& localPosition, const Vector3& rotationDegrees,
+                                   const Vector3& scale, const Mathematics::WorldPosition& worldPosition)
+{
+    return "Position: " + TransformRowClipboardText(localPosition) + "\nRotation: " + ExactFloatRowText(rotationDegrees) +
+           "\nScale: " + ExactFloatRowText(scale) + "\nWorld Position: " + TransformRowClipboardText(worldPosition);
+}
+
+bool TryParseTransformClipboardText(const std::string& text, Mathematics::WorldPosition& outPosition,
+                                    Vector3& outRotationDegrees, Vector3& outScale)
+{
+    std::array<double, kTransformClipboardAppliedRows * kClipboardAxisCount> numbers{};
+    if (!TryParseTransformClipboardNumbers(text, numbers))
+        return false;
+    // The rotation and the scale are floats, so a larger magnitude is refused.
+    if (std::any_of(numbers.begin() + kClipboardAxisCount, numbers.end(), IsPastFloatRange))
+        return false;
+    outPosition = Mathematics::WorldPosition{numbers[0], numbers[1], numbers[2]};
+    outRotationDegrees = Vector3(static_cast<float>(numbers[3]), static_cast<float>(numbers[4]), static_cast<float>(numbers[5]));
+    outScale = Vector3(static_cast<float>(numbers[6]), static_cast<float>(numbers[7]), static_cast<float>(numbers[8]));
     return true;
 }
 
