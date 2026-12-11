@@ -591,7 +591,8 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
         if (!m_TargetTextureRef.empty())
         {
             const RenderGraph::RGTexture t = d.ResolveTexture(m_TargetTextureRef);
-            targetAlive = t.IsValid() && d.Frame.PhysicalTexture(t) == m_RunOnceTargetTex;
+            targetAlive = t.IsValid() && d.Frame.Graph().IsImported(t.Id) &&
+                          d.Frame.PhysicalTexture(t) == m_RunOnceTargetTex;
         }
         if (targetAlive)
             return;
@@ -623,7 +624,8 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
     struct TexBind
     {
         std::string_view Name;
-        Rendering::TextureHandle Tex;
+        Rendering::TextureHandle Tex{};
+        RenderGraph::RGTexture Graph{};
     };
     struct BufBind
     {
@@ -674,7 +676,7 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
                 isWrite, m_LoggedMultisampledInput, "ComputeShader", m_Id, kv.first, "the dispatch is skipped"))
             return;
         Append(texEdges, texEdgeCount, {t, isWrite});
-        Append(texBinds, texCount, {kv.first, d.Frame.PhysicalTexture(t)});
+        Append(texBinds, texCount, {kv.first, {}, t});
     }
     texEdges = texEdges.first(texEdgeCount);
     texBinds = texBinds.first(texCount);
@@ -769,16 +771,11 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
     bufBinds = bufBinds.first(bufCount);
     bufEdges = bufEdges.first(edgeCount);
 
-    // Compute-target refs: resolve through the blackboard; bound by leaf
-    // name / "TargetBuffer"/"TargetTexture" convention at exec.
-    Rendering::TextureHandle targetTex{};
+    // Compute-target refs: resolve through the blackboard; physical handles resolve at Execute so transient targets
+    // exist before binding.
     RenderGraph::RGTexture targetTexRG{};
     if (!m_TargetTextureRef.empty())
-    {
         targetTexRG = d.ResolveTexture(m_TargetTextureRef);
-        if (targetTexRG.IsValid())
-            targetTex = d.Frame.PhysicalTexture(targetTexRG);
-    }
     Rendering::BufferHandle targetBuf{};
     RenderGraph::RGBuffer targetBufRG{};
     if (!m_TargetBufferRef.empty())
@@ -869,10 +866,17 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
         elisionBlob.Append(dz);
         elisionBlob.Append(defaultBuffer.id);
         elisionBlob.Append(defaultTexture.id);
-        elisionBlob.Append(targetTex.id);
+        const auto textureIdentity = [&d](RenderGraph::RGTexture rg, Rendering::TextureHandle physical) -> uint64_t
+        {
+            if (rg.IsValid())
+                return d.Frame.Graph().IsImported(rg.Id) ? d.Frame.PhysicalTexture(rg).id
+                                                         : static_cast<uint64_t>(rg.Id);
+            return physical.id;
+        };
+        elisionBlob.Append(textureIdentity(targetTexRG, {}));
         elisionBlob.Append(targetBuf.id);
         for (const TexBind& t : texBinds)
-            elisionBlob.Append(t.Tex.id);
+            elisionBlob.Append(textureIdentity(t.Graph, t.Tex));
         for (const BufBind& bb : bufBinds)
         {
             // Persistent pool bindings carry identity (a pool recreate means
@@ -967,9 +971,11 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
             if (targetBufRG.IsValid())
                 p.Write(targetBufRG, RenderGraph::RGBufferWrite::Storage);
         },
-        [this, texBinds, bufBinds, targetTex,
+        [this, texBinds, bufBinds, targetTexRG,
          targetBuf, dx, dy, dz, settings, defaultBuffer, defaultTexture](RenderGraph::RGContext& ctx)
         {
+            const Rendering::TextureHandle targetTex =
+                targetTexRG.IsValid() ? ctx.GetTexture(targetTexRG) : Rendering::TextureHandle{};
             auto* cl = ctx.Cmd;
             auto* device = ctx.GetDevice();
             if (!cl || !device || !m_PipelineId.IsValid())
@@ -1054,12 +1060,13 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
                 }
                 for (const auto& tb : texBinds)
                 {
-                    if (!tb.Tex.IsValid())
+                    const Rendering::TextureHandle tex = tb.Graph.IsValid() ? ctx.GetTexture(tb.Graph) : tb.Tex;
+                    if (!tex.IsValid())
                         continue;
                     if (Rendering::TryGetSet0BindingByName(*m_ShaderMeta, tb.Name, binding, dtype))
                     {
                         overrideTypeFromLayout(binding, dtype);
-                        Rendering::DescriptorWrite write{.Binding = binding, .Type = dtype, .Texture = tb.Tex};
+                        Rendering::DescriptorWrite write{.Binding = binding, .Type = dtype, .Texture = tex};
                         if (dtype == Rendering::DescriptorType::CombinedImageSampler &&
                             m_LinearClampSampler.IsValid())
                             write.Sampler = m_LinearClampSampler;

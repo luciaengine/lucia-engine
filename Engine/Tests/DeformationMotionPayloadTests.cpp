@@ -661,9 +661,9 @@ SurfacePush SurfaceFacing(const WorldPosition& eye)
         push.Corners[corner][2] = local.z;
         push.Corners[corner][3] = 1.0f;
     }
-    push.Sector[0] = sector.x;
-    push.Sector[1] = sector.y;
-    push.Sector[2] = sector.z;
+    push.Sector[0] = sector.X;
+    push.Sector[1] = sector.Y;
+    push.Sector[2] = sector.Z;
     return push;
 }
 

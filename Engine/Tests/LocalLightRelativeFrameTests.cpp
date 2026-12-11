@@ -590,7 +590,7 @@ bool SliceKeepsPoint(const ViewCullingContext& slice, const WorldPosition& point
     point.ToSector(sector, local);
     uint32_t p0 = 0;
     uint32_t p1 = 0;
-    PackSector(sector.x, sector.y, sector.z, p0, p1);
+    PackSector(sector.X, sector.Y, sector.Z, p0, p1);
     const Vector3 center = SectorLocalPointRelativeTo(local, p0, p1, slice.OriginSector);
     for (const Mathematics::Vector4& plane : slice.FrustumPlanes)
     {
@@ -625,9 +625,9 @@ TEST(LocalLightRelativeFrame, AFarSpotShadowSliceCullsAtItsFarPlaneAsNearTheOrig
 
         if (base.X == kNearShadowBase.X)
         {
-            EXPECT_EQ(slice.OriginSector.x, 0);
-            EXPECT_EQ(slice.OriginSector.y, 0);
-            EXPECT_EQ(slice.OriginSector.z, 0);
+            EXPECT_EQ(slice.OriginSector.X, 0);
+            EXPECT_EQ(slice.OriginSector.Y, 0);
+            EXPECT_EQ(slice.OriginSector.Z, 0);
             EXPECT_EQ(std::memcmp(slice.ViewMatrix.Data(), info.lightView.Data(), sizeof(float) * 16), 0);
             EXPECT_EQ(std::memcmp(slice.ViewProjMatrix.Data(), info.lightVP.Data(), sizeof(float) * 16), 0);
             Mathematics::Vector4 worldPlanes[6];
@@ -659,7 +659,7 @@ TEST(LocalLightRelativeFrame, APointShadowCameraCullHoldsTheExactEye)
             const CameraDerivedData world = DeriveCameraData(camera, ranges);
             Mathematics::Vector4 worldPlanes[6];
             ExtractFrustumPlanes(world.ViewProjMatrix, worldPlanes);
-            EXPECT_EQ(cull->OriginSector.x, 0);
+            EXPECT_EQ(cull->OriginSector.X, 0);
             EXPECT_EQ(cull->CameraPosition.x, camera.cameraPos.x);
             EXPECT_EQ(cull->CameraPosition.y, camera.cameraPos.y);
             EXPECT_EQ(cull->CameraPosition.z, camera.cameraPos.z);

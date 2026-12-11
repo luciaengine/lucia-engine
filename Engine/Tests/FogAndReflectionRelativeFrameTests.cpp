@@ -102,9 +102,9 @@ ProbeSample SampleAt(const WorldPosition& point, const Vector3& direction = Vect
     point.ToSector(sector, local);
     ProbeSample sample{};
     sample.SectorLocal = Vector4{local, 0.0f};
-    sample.Sector[0] = sector.x;
-    sample.Sector[1] = sector.y;
-    sample.Sector[2] = sector.z;
+    sample.Sector[0] = sector.X;
+    sample.Sector[1] = sector.Y;
+    sample.Sector[2] = sector.Z;
     sample.Direction = Vector4{direction, 0.0f};
     return sample;
 }
@@ -257,7 +257,7 @@ class RelativeFrameScene
     ViewId MirrorView(ViewId viewId) const
     {
         const Ocean::OceanPlanarReflection::Mirror* mirror = m_Mirror ? m_Mirror->Find(viewId) : nullptr;
-        return mirror ? mirror->ViewId : 0;
+        return mirror ? mirror->Capture.View : 0;
     }
 
     // Declares one frame: the ViewParams and HeightFogParams upload nodes of every view, then its mirror.
@@ -764,7 +764,7 @@ TEST(FogAndReflectionRelativeFrame, TwoViewsInAdjacentSectorsReadOneEnvBlockAlik
     const WorldPosition edge{kFarEdgeX, 1.7, kFarBase.Z};
     const CameraData west = CameraAt(WorldPosition{edge.X - kEdgeStep, edge.Y, edge.Z}, Vector3{0.0f, 0.0f, 1.0f});
     const CameraData east = CameraAt(WorldPosition{edge.X + kEdgeStep, edge.Y, edge.Z}, Vector3{0.0f, 0.0f, 1.0f});
-    ASSERT_EQ(CameraRenderOriginSector(west).x + 1, CameraRenderOriginSector(east).x) << "the views share a sector";
+    ASSERT_EQ(CameraRenderOriginSector(west).X + 1, CameraRenderOriginSector(east).X) << "the views share a sector";
     const WorldPosition boxCenter = edge + Vector3{0.6f, 0.3f, 6.0f};
     const auto run = ReflectionsAt(*device, {west, east}, BoxProbeAt(boxCenter, Vector3{-0.5f, 0.2f, 0.9f}),
                                    ReflectionSamples(boxCenter));
@@ -818,7 +818,7 @@ TEST(FogAndReflectionRelativeFrame, AcrossASectorEdgeTheHeightFogNoiseIsContinuo
         const WorldPosition edge{edgeX, 2.0, kFarBase.Z};
         const CameraData west = CameraAt(WorldPosition{edge.X - kEdgeStep, edge.Y, edge.Z}, Vector3{0.0f, 0.0f, 1.0f});
         const CameraData east = CameraAt(WorldPosition{edge.X + kEdgeStep, edge.Y, edge.Z}, Vector3{0.0f, 0.0f, 1.0f});
-        ASSERT_EQ(CameraRenderOriginSector(west).x + 1, CameraRenderOriginSector(east).x) << "x = " << edgeX;
+        ASSERT_EQ(CameraRenderOriginSector(west).X + 1, CameraRenderOriginSector(east).X) << "x = " << edgeX;
         const std::vector<WorldPosition> points = PointsAhead(edge);
         const auto westFog = HeightFogAt(*device, west, NoisyHeightFog(), points);
         const auto eastFog = HeightFogAt(*device, east, NoisyHeightFog(), points);
@@ -853,7 +853,7 @@ TEST(FogAndReflectionRelativeFrame, AcrossTheVerticalSectorEdgeATiltedHeightFogK
     const Vector3 down = Vector3{0.0f, -0.4f, 1.0f}.Normalize();
     const CameraData below = CameraAt(WorldPosition{edge.X, edge.Y - kEdgeStep, edge.Z}, down);
     const CameraData above = CameraAt(WorldPosition{edge.X, edge.Y + kEdgeStep, edge.Z}, down);
-    ASSERT_EQ(CameraRenderOriginSector(below).y + 1, CameraRenderOriginSector(above).y) << "the eyes share a sector";
+    ASSERT_EQ(CameraRenderOriginSector(below).Y + 1, CameraRenderOriginSector(above).Y) << "the eyes share a sector";
     std::vector<WorldPosition> points = PointsAhead(edge);
     for (WorldPosition& point : points)
         point.Y -= 12.0;

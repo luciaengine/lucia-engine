@@ -371,8 +371,8 @@ std::optional<std::vector<float>> RunGodRays(IDevice& device, const CameraData& 
     {
         GodRaySample sample{};
         const Mathematics::Vector3Int sector = Engine::Renderer::CameraRenderOriginSector(camera);
-        const Vector3 position = point - WorldPosition{sector.x * Mathematics::kWorldSectorSize, 0.0,
-                                                       sector.z * Mathematics::kWorldSectorSize};
+        const Vector3 position = point - WorldPosition{sector.X * Mathematics::kWorldSectorSize, 0.0,
+                                                       sector.Z * Mathematics::kWorldSectorSize};
         sample.PositionWS = Mathematics::Vector4(position.x, position.y, position.z, 1.0f);
         sample.ViewDepth.x = static_cast<float>(Tests::ExactViewDepth(camera, point));
         samples.push_back(sample);

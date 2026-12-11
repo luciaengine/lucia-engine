@@ -1056,3 +1056,77 @@ TEST(NodeDispatchSet, ANodeWithNoPushDefaultsStillPushesItsShadersBlock)
             << v.Vuid << " x" << v.Count << ": " << v.FirstMessage;
     }
 }
+
+// A transient render-graph texture gets its physical handle during RGFrame::Execute, so a downstream shader node that
+// samples it must resolve the handle in Execute rather than during Declare.
+TEST(NodeDispatchSet, TransientTexturesResolveAtExecuteWithoutDefaultFill)
+{
+    IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device));
+    const ViewId viewId = rs.Views().AllocateView("TransientView", rs.Views().AllocateCamera("TransientCam"));
+    rs.Views().SetViewRenderLayerMask(viewId, RenderLayerMask::Default());
+
+    RenderPipelineNodeRegistry registry;
+    Nodes::RegisterEngineNodeTypes(registry);
+    ASSERT_TRUE(registry.Register("DispatchSource", [] { return std::make_unique<DispatchSourceNode>(); }, true));
+
+    RenderPipelineBlueprint bp;
+    bp.pipelineName = "TransientTextureTest";
+    bp.resources.push_back(
+        {"TransientIntermediate",
+         R"({"kind":"Texture","scope":"PerView","transient":true,"format":"RGBA8_UNORM","extent":{"basis":"output","scale":[1.0,1.0]},"usage":["RenderTarget","ShaderResource"]})"});
+    bp.passes.push_back(MakeStage("Source", "DispatchSource", "{}"));
+    bp.passes.push_back(MakeStage(
+        "ProduceTransient", "FullscreenShader",
+        std::string(R"({"id":"ProduceTransient","type":"FullscreenShader","inputs":{"uTex":")") + kSampledColor +
+            R"("},"output":"TransientIntermediate","shaderPkg":"Shaders/copy.shaderpkg"})"));
+    bp.passes.push_back(MakeStage(
+        "ConsumeTransient", "FullscreenShader",
+        R"({"id":"ConsumeTransient","type":"FullscreenShader","inputs":{"uTex":"TransientIntermediate"},"output":"View.Color","shaderPkg":"Shaders/copy.shaderpkg"})"));
+
+    RenderPipelineInstance instance(rs, registry);
+    instance.SetBlueprint(bp);
+
+    std::vector<std::string> warnings;
+    const TestLog::ScopedEngineLogCapture capture(&warnings, Logger::LogLevel::Warning);
+    RenderGraph::Test::FramePools pools(device, kUploadRingSlots, kUploadRingSlotBytes);
+    RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+    frame.BeginFrame(0);
+    const RenderGraph::RGTexture color = frame.ImportPersistentTexture(
+        "TransientTest.Color",
+        Texture2D(TextureFormat::RGBA8_UNORM, TextureUsage::RenderTarget | TextureUsage::ShaderResource));
+    const RenderGraph::RGTexture depth = frame.ImportPersistentTexture(
+        "TransientTest.Depth",
+        Texture2D(TextureFormat::D32_FLOAT, TextureUsage::DepthStencil | TextureUsage::ShaderResource));
+    SourceResources& source = DispatchSourceNode::s_Resources;
+    source.Color = frame.ImportPersistentTexture(
+        "TransientTest.Sampled",
+        Texture2D(TextureFormat::RGBA8_UNORM, TextureUsage::RenderTarget | TextureUsage::ShaderResource));
+    source.Depth = depth;
+    source.Mask = frame.ImportPersistentTexture(
+        "TransientTest.Mask",
+        Texture2D(TextureFormat::R32_UINT, TextureUsage::UnorderedAccess | TextureUsage::ShaderResource));
+    source.Volume = frame.ImportPersistentTexture("TransientTest.Volume", Volume());
+    source.Buffer = frame.ImportPersistentBuffer("TransientTest.Buffer", InputBuffer());
+    source.SecondBuffer = frame.ImportPersistentBuffer("TransientTest.SecondBuffer", InputBuffer());
+    source.ThirdBuffer = frame.ImportPersistentBuffer("TransientTest.ThirdBuffer", InputBuffer());
+
+    rs.BeginWorldDrawFrame();
+    const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
+    const std::vector<ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
+    instance.Declare(frame, targets, views);
+    frame.MarkOutput(color);
+    frame.Execute();
+    device->WaitForIdle();
+    Logger::Log::Flush();
+    rs.Shutdown();
+
+    const auto hasMessage = [&warnings](std::string_view text)
+    { return std::ranges::any_of(warnings, [text](const std::string& line) { return line.find(text) != std::string::npos; }); };
+    EXPECT_FALSE(hasMessage("[RenderGraph] PhysicalOf"));
+    EXPECT_FALSE(hasMessage("auto-bound safe defaults"));
+}

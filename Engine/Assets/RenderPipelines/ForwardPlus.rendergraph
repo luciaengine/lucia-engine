@@ -2349,7 +2349,7 @@
       "transient": true,
       "preExposed": true,
       "extent": {
-        "basis": "output",
+        "basis": "resolve",
         "scale": [
           0.25,
           0.5
@@ -2391,7 +2391,7 @@
       "transient": true,
       "preExposed": true,
       "extent": {
-        "basis": "output",
+        "basis": "resolve",
         "scale": [
           0.125,
           0.25
@@ -2870,7 +2870,7 @@
       ]
     },
     "LDRAfterCameraRain": {
-      "extent": { "basis": "output" },
+      "extent": { "basis": "resolve" },
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",
       "scope": "PerView",
@@ -3061,7 +3061,7 @@
     "ScatteringQuarterHorizontal": {
       "preExposed": true,
       "extent": {
-        "basis": "output",
+        "basis": "resolve",
         "scale": [
           0.25,
           0.5
@@ -3101,7 +3101,7 @@
     "ScatteringEighthHorizontal": {
       "preExposed": true,
       "extent": {
-        "basis": "output",
+        "basis": "resolve",
         "scale": [
           0.125,
           0.25

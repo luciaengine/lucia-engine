@@ -121,6 +121,7 @@ struct TextureBinding
 {
     const std::string* Name = nullptr;
     Rendering::TextureHandle Texture{};
+    RenderGraph::RGTexture Graph{};
 };
 struct BufferBinding
 {
@@ -1248,8 +1249,8 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
     }
 
     // Inputs and buffers resolve at declaration; an unresolved ref declines the stage (stitch keeps the chain
-    // alive). Physicals are captured by value: chain textures are pool imports. A binding name points into a
-    // string of the node, which the pass record already refers to.
+    // alive). Render-graph textures resolve their physical handles in Execute so transient textures are realized
+    // first. A binding name points into a string of the node, which the pass record already refers to.
     TextureBindingList textureBindings;
     TextureEdgeList textureEdges;
     for (const auto& name : node.m_InputNames)
@@ -1293,7 +1294,7 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
             return;
         }
         textureEdges.PushBack({t, isWrite});
-        textureBindings.PushBack({&name, d.Frame.PhysicalTexture(t)});
+        textureBindings.PushBack({&name, {}, t});
     }
 
     // Asset textures are ordinary descriptors, not render-graph resources.
@@ -1430,7 +1431,7 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
         if (!sampled.Texture.IsValid())
             continue;
         textureEdges.PushBack({sampled.Texture, false});
-        textureBindings.PushBack({sampled.Binding, d.Frame.PhysicalTexture(sampled.Texture)});
+        textureBindings.PushBack({sampled.Binding, {}, sampled.Texture});
     }
     const RenderGraph::RGTexture passOutput =
         customization.Output.IsValid() ? customization.Output : out;
@@ -1575,7 +1576,10 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
 
         TextureBindingList segmentTextureBindings = textureBindings;
         if (seg > 0)
-            segmentTextureBindings[sceneColorIdx].Texture = d.Frame.PhysicalTexture(segSrc);
+        {
+            segmentTextureBindings[sceneColorIdx].Texture = {};
+            segmentTextureBindings[sceneColorIdx].Graph = segSrc;
+        }
 
         d.Frame.AddPass(
             d.PassName(kSegSuffix[seg]).c_str(), Rendering::PassPhase::kPostProcess,
@@ -1733,7 +1737,8 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
                     Rendering::NamedDescriptorWriter wdesc(device, set0, *node.m_ShaderMeta, 0);
                     for (const auto& tb : textureBindings)
                     {
-                        if (!tb.Texture.IsValid() || !wdesc.Has(*tb.Name))
+                        const Rendering::TextureHandle texture = tb.Graph.IsValid() ? ctx.GetTexture(tb.Graph) : tb.Texture;
+                        if (!texture.IsValid() || !wdesc.Has(*tb.Name))
                             continue;
                         std::string_view samplerPreset;
                         if (const std::string* preset = node.m_Samplers.Find(*tb.Name))
@@ -1746,13 +1751,13 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
                         if (layoutBinding == node.m_Set0Desc.layout.bindings.end())
                             continue;
                         const auto sampler = Detail::RequiresPointSampling(
-                            device->GetTextureFormat(tb.Texture), device->GetCapabilities())
+                            device->GetTextureFormat(texture), device->GetCapabilities())
                             ? node.m_PointClampSampler : node.SamplerForPreset(samplerPreset);
                         if (layoutBinding->type == Rendering::DescriptorType::Texture)
-                            wdesc.AddTexture(*tb.Name, tb.Texture);
+                            wdesc.AddTexture(*tb.Name, texture);
                         else if (layoutBinding->type == Rendering::DescriptorType::CombinedImageSampler &&
                                  sampler.IsValid())
-                            wdesc.AddCombinedImageSampler(*tb.Name, tb.Texture, sampler);
+                            wdesc.AddCombinedImageSampler(*tb.Name, texture, sampler);
                         else
                             continue;
                         writtenBindings.PushBack(binding);

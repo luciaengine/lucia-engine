@@ -140,8 +140,8 @@ void CheckRenderedScene(IDevice& device, bool expectTemporalHistory)
     {
         RenderGraph::RGAttachmentOps clear{};
         clear.Load = RenderGraph::RGLoadOp::Clear;
-        clear.Clear.Color[0] = 2.f;
-        clear.Clear.Color[1] = 0.5f;
+        clear.Clear.Color.r = 2.f;
+        clear.Clear.Color.g = 0.5f;
         pass.AttachColor(0, inputs.Color, clear);
         pass.AttachColor(1, inputs.Motion, clear);
         pass.AttachDepth(inputs.Depth, clear);

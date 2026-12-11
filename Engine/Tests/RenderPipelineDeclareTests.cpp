@@ -4611,10 +4611,6 @@ TEST(RenderPipelineDeclareTests, ViewParamsPreviousViewProjectionFollowsASectorC
     EXPECT_NEAR(reprojected.Z, drawn.Z, 1e-5);
 }
 
-    RecordProperty("rebuiltPointErrorMeters", std::to_string(error));
-    EXPECT_LT(error, 1e-2) << "the rebuilt point is within 1 cm of the point relative to the current origin";
-}
-
 // 300 km out the camera moves 10 mm, under one fp32 step of the world coordinate (31.25 mm). The
 // full-world view-projection does not change; the view is not still, so the TAA and SSR histories do
 // not certify the old image.
@@ -5785,7 +5781,8 @@ class CascadeProducerRig
         for (uint32_t cascade = 0; cascade < kMaxShadowCascades; ++cascade)
         {
             if (m_Services.DepthUnderDraw().Peek(static_cast<uint32_t>(m_ViewId),
-                                                 static_cast<uint8_t>(DepthPassType::ShadowCascade), cascade))
+                                                 static_cast<uint8_t>(DepthPassType::ShadowCascade), cascade) !=
+                DepthUnderDrawKind::None)
                 mask |= 1u << cascade;
         }
         return mask;
@@ -13865,8 +13862,8 @@ TEST(RenderPipelineDeclareTests, FullscreenCopySamplesARealizedIntermediate)
             {
                 RenderGraph::RGAttachmentOps ops{};
                 ops.Load = RenderGraph::RGLoadOp::Clear;
-                ops.Clear.Color[0] = 1.0f;
-                ops.Clear.Color[3] = 1.0f;
+                ops.Clear.Color.r = 1.0f;
+                ops.Clear.Color.a = 1.0f;
                 builder.AttachColor(0, color, ops);
             }, [](RenderGraph::RGContext&) {});
 
@@ -13957,11 +13954,11 @@ TEST(RenderPipelineDeclareTests, SamplesAnOlderExplicitTextureVersionAfterWritin
         {
             RenderGraph::RGAttachmentOps ops{};
             ops.Load = RenderGraph::RGLoadOp::Clear;
-            ops.Clear.Color[3] = 1.0f;
-            ops.Clear.Color[0] = 1.0f;
+            ops.Clear.Color.a = 1.0f;
+            ops.Clear.Color.r = 1.0f;
             builder.AttachColor(0, red, ops);
-            ops.Clear.Color[0] = 0.0f;
-            ops.Clear.Color[1] = 1.0f;
+            ops.Clear.Color.r = 0.0f;
+            ops.Clear.Color.g = 1.0f;
             builder.AttachColor(1, green, ops);
         }, [](RenderGraph::RGContext&) {});
 
@@ -19505,11 +19502,11 @@ std::vector<TerrainECS::HeightPageUpload> PublishCbtHeightPages(TerrainECS::Terr
     request.TerrainGeneration = 1;
     request.SourceIdentity = identity;
     request.Source.Generated = std::make_shared<const PageStreaming::GeneratedHeightPageProvider>(lattice);
-    request.Shape.Level0TexelX = 1.0f;
-    request.Shape.Level0TexelZ = 1.0f;
+    request.Shape.LatticeSizeX = 256.0f;
+    request.Shape.LatticeSizeZ = 256.0f;
     request.Shape.SamplesX = 257;
     request.Shape.SamplesZ = 257;
-    const Mathematics::Vector3 camera{128.0f, 10.0f, 128.0f};
+    const Mathematics::WorldPosition camera{128.0, 10.0, 128.0};
     const auto view = TerrainECS::MakePageLevelView(TerrainECS::kPageLevelReferenceRows, 1.0f, 11.0f);
     FlatMap<uint32, TerrainECS::HeightPageUpload> pending;
     for (uint64 frameIndex = firstFrame; frameIndex < firstFrame + 90; ++frameIndex)
@@ -20356,8 +20353,8 @@ void DeclareCbtMirrorFrame(TerrainFixture& f, RenderPipelineInstance& instance, 
     const ::GameEngine::Ocean::OceanPlanarReflection::Mirror* mirror = planar ? planar->Find(v) : nullptr;
     if (!out.Mirrored || mirror == nullptr)
         return;
-    out.MirrorDraws = TerrainForwardDraws(*f.Rs, mirror->ViewId);
-    out.MirrorPrepassHeads = f.Rs->GetDepthCommands(mirror->ViewId, DepthPassType::Prepass).size();
+    out.MirrorDraws = TerrainForwardDraws(*f.Rs, mirror->Capture.View);
+    out.MirrorPrepassHeads = f.Rs->GetDepthCommands(mirror->Capture.View, DepthPassType::Prepass).size();
     const RenderGraph::RGGraph& graph = frame.Graph();
     for (const RenderGraph::RGAccessRecord& access : graph.Accesses())
     {
@@ -20674,15 +20671,15 @@ TEST(RenderPipelineDeclareTests, ADerivedCullViewInAnotherSectorRebasesIntoTheCl
         const Mathematics::Vector3Int derivedSector = CameraRenderOriginSector(derivedCamera);
 
         // EXPECT (not ASSERT) from here: an early return would skip fixture.Down().
-        EXPECT_NE(claimingSector.x, 0);
-        EXPECT_NE(claimingSector.y, 0);
-        EXPECT_NE(claimingSector.z, 0);
-        EXPECT_NE(derivedSector.x, 0);
-        EXPECT_NE(derivedSector.y, 0);
-        EXPECT_NE(derivedSector.z, 0);
-        EXPECT_NE(derivedSector.x, claimingSector.x);
-        EXPECT_NE(derivedSector.y, claimingSector.y);
-        EXPECT_NE(derivedSector.z, claimingSector.z);
+        EXPECT_NE(claimingSector.X, 0);
+        EXPECT_NE(claimingSector.Y, 0);
+        EXPECT_NE(claimingSector.Z, 0);
+        EXPECT_NE(derivedSector.X, 0);
+        EXPECT_NE(derivedSector.Y, 0);
+        EXPECT_NE(derivedSector.Z, 0);
+        EXPECT_NE(derivedSector.X, claimingSector.X);
+        EXPECT_NE(derivedSector.Y, claimingSector.Y);
+        EXPECT_NE(derivedSector.Z, claimingSector.Z);
 
         fixture.Rs->Views().SetCameraData(fixture.Cam, claimingCamera, kTestCameraRanges);
         const ViewId derivedView = fixture.Rs->Views().AllocateView("CbtCrossSectorDerivedView", fixture.Cam,
@@ -20698,9 +20695,12 @@ TEST(RenderPipelineDeclareTests, ADerivedCullViewInAnotherSectorRebasesIntoTheCl
             });
 
         auto& cbt = fixture.Rs->EnsureFeature<CBTTerrainECS::CBTRenderFeature>();
+        FramePools framePools(fixture.Device);
+        RenderGraph::RGFrame frame(fixture.Device, &framePools.Persistent, &framePools.Transient, &framePools.Ring);
+        frame.BeginFrame(0);
         CBTTerrain::CBTFrameParams params{};
         constexpr uint32_t kRenderExtent = 64u;
-        EXPECT_TRUE(cbt.BuildFrameParams(*fixture.Rs, claimingView, kRenderExtent, kRenderExtent, 0u, params));
+        EXPECT_TRUE(cbt.BuildFrameParams(*fixture.Rs, claimingView, kRenderExtent, kRenderExtent, 0u, params, frame));
         cbt.BuildCullViewTable(*fixture.Rs, claimingView, {}, params);
 
         const std::span<const ViewId> cullViews = cbt.GetCullViews();
@@ -20711,9 +20711,9 @@ TEST(RenderPipelineDeclareTests, ADerivedCullViewInAnotherSectorRebasesIntoTheCl
             EXPECT_EQ(cullViews[0], claimingView);
             EXPECT_EQ(cullViews[1], derivedView);
         }
-        EXPECT_FLOAT_EQ(params.RenderOriginSector[0], static_cast<float>(claimingSector.x));
-        EXPECT_FLOAT_EQ(params.RenderOriginSector[1], static_cast<float>(claimingSector.y));
-        EXPECT_FLOAT_EQ(params.RenderOriginSector[2], static_cast<float>(claimingSector.z));
+        EXPECT_FLOAT_EQ(params.RenderOriginSector[0], static_cast<float>(claimingSector.X));
+        EXPECT_FLOAT_EQ(params.RenderOriginSector[1], static_cast<float>(claimingSector.Y));
+        EXPECT_FLOAT_EQ(params.RenderOriginSector[2], static_cast<float>(claimingSector.Z));
         EXPECT_FLOAT_EQ(params.CullViewEye[0].x, derivedCamera.cameraPos.x);
         EXPECT_FLOAT_EQ(params.CullViewEye[0].y, derivedCamera.cameraPos.y);
         EXPECT_FLOAT_EQ(params.CullViewEye[0].z, derivedCamera.cameraPos.z);
@@ -20778,14 +20778,18 @@ TEST(RenderPipelineDeclareTests, TheCbtEyesAreTheStoredEyesRoundedOnce)
         const std::array<EyePair, 2> eyePairs{
             EyePair{{300012.37, 47.83, 299980.13}, {300031.71, 52.29, 299960.07}},
             EyePair{{12.37, 47.83, -19.87}, {-31.71, 52.29, 6.07}}};
+        FramePools framePools(fixture.Device);
+        RenderGraph::RGFrame frame(fixture.Device, &framePools.Persistent, &framePools.Transient, &framePools.Ring);
+        uint64_t frameIndex = 0;
         for (const EyePair& eyes : eyePairs)
         {
+            frame.BeginFrame(frameIndex++);
             const CameraData claimingCamera = RelativeFrameTestCamera(eyes.Claiming);
             derivedCamera = RelativeFrameTestCamera(eyes.Derived);
             fixture.Rs->Views().SetCameraData(fixture.Cam, claimingCamera, kTestCameraRanges);
             CBTTerrain::CBTFrameParams params{};
             constexpr uint32_t kRenderExtent = 64u;
-            EXPECT_TRUE(cbt.BuildFrameParams(*fixture.Rs, claimingView, kRenderExtent, kRenderExtent, 0u, params));
+            EXPECT_TRUE(cbt.BuildFrameParams(*fixture.Rs, claimingView, kRenderExtent, kRenderExtent, 0u, params, frame));
             cbt.BuildCullViewTable(*fixture.Rs, claimingView, {}, params);
             EXPECT_EQ(params.CullViewInfo[0], 1u) << "the derived view occupies extra cull view 0";
 
@@ -21391,7 +21395,7 @@ TEST(RenderPipelineDeclareTests, RegionalPageRewriteMatchesFullEvaluationOfTheSa
     cbt.SetActive(true, classify, 8.0f, Components::kNoTerrainSeaLevel,
                   CBTTerrainECS::CBTRenderFeature::DomainConfig{}, 0u);
     auto& publication = fixture.Rs->EnsureFeature<TerrainECS::TerrainPageFeature>();
-    TerrainECS::TerrainPages pages(nullptr, nullptr, {64, TerrainECS::kDesktopHeightPages.DenseTableWords}, TerrainECS::DesktopSurfacePageProfile());
+    TerrainECS::TerrainPages pages(nullptr, {64, TerrainECS::kDesktopHeightPages.DenseTableWords}, TerrainECS::DesktopSurfacePageProfile());
     pages.Update(1, 1.0f / 60.0f, false, 2);
     const auto payloads = PublishCbtHeightPages(pages, publication, 11, 2, 0.25f);
     ASSERT_FALSE(payloads.empty());
@@ -21443,20 +21447,28 @@ TEST(RenderPipelineDeclareTests, RegionalPageRewriteMatchesFullEvaluationOfTheSa
     ASSERT_NE(payload, payloads.end());
     pages.Uploads().push_back(*payload);
     FillPageHeights(pages.Uploads().front(), 0.75f);
-    pages.DirtyRects().clear();
+    pages.ChangeRects().clear();
+    pages.HeightChanges().clear();
     const float footprint = static_cast<float>(PageStreaming::kPageOwnedSamples + 1u) / 256.0f;
-    pages.DirtyRects().push_back({3, 1, 0.0f, 0.0f, footprint, footprint});
+    pages.ChangeRects().push_back(TerrainECS::PageChangeRect{3u, Mathematics::Rect{0.0f, 0.0f, footprint, footprint}});
+    {
+        TerrainECS::HeightPageChange heightChange{3u, 1u, {}};
+        heightChange.Cells.Mark(Mathematics::Rect::FromEdges(0.0f, 0.0f, footprint, footprint));
+        pages.HeightChanges().push_back(heightChange);
+    }
     publication.Publish(pages);
     // A separate ordinary edit must survive union with the page's filter-apron bounds.
-    classify.DirtyMinU = classify.DirtyMinV = 0.75f;
-    classify.DirtyMaxU = classify.DirtyMaxV = 0.8f;
+    classify.TexelCells.Clear();
+    classify.TexelCells.Mark(Mathematics::Rect::FromEdges(0.75f, 0.75f, 0.8f, 0.8f));
     cbt.SetActive(true, classify, 8.0f, Components::kNoTerrainSeaLevel,
                   CBTTerrainECS::CBTRenderFeature::DomainConfig{}, 0u);
     sequence.Declare();
     CBTTerrain::CBTClassifyDesc covered = classify;
     ASSERT_TRUE(cbt.ApplyHeightPageDirtyRegion(covered));
-    EXPECT_FLOAT_EQ(covered.DirtyMinU, 0.0f);
-    EXPECT_FLOAT_EQ(covered.DirtyMaxU, 0.8f);
+    CBTTerrain::HeightChangeCells combined = covered.TexelCells;
+    combined.Unite(covered.PageCells);
+    EXPECT_FLOAT_EQ(combined.Bounds().X, 0.0f);
+    EXPECT_FLOAT_EQ(combined.Bounds().Right(), 0.8f);
     sequence.Execute();
     const int32 evaluated = cbt.GetInstance().ReadVertexEvalCount();
     EXPECT_GT(evaluated, 0);
@@ -21480,7 +21492,7 @@ TEST(RenderPipelineDeclareTests, RegionalPageRewriteMatchesFullEvaluationOfTheSa
             }
         }
     EXPECT_GT(unaffected, 0u);
-    classify.DirtyMinU = classify.DirtyMinV = classify.DirtyMaxU = classify.DirtyMaxV = 0.0f;
+    classify.TexelCells.Clear();
     cbt.SetActive(true, classify, 8.0f, Components::kNoTerrainSeaLevel,
                   CBTTerrainECS::CBTRenderFeature::DomainConfig{}, 0u);
     cbt.RequestForceVertexEval();
@@ -21522,8 +21534,14 @@ TEST(RenderPipelineDeclareTests, RegionalPageRewriteMatchesFullEvaluationOfTheSa
     pages.Uploads() = payloads;
     for (auto& uploadPayload : pages.Uploads())
         FillPageHeights(uploadPayload, 0.5f);
-    pages.DirtyRects().clear();
-    pages.DirtyRects().push_back({3, 1, 0.0f, 0.0f, 1.0f, 1.0f});
+    pages.ChangeRects().clear();
+    pages.HeightChanges().clear();
+    pages.ChangeRects().push_back(TerrainECS::PageChangeRect{3u, Mathematics::Rect{0.0f, 0.0f, 1.0f, 1.0f}});
+    {
+        TerrainECS::HeightPageChange heightChange{3u, 1u, {}};
+        heightChange.Cells.MarkAll();
+        pages.HeightChanges().push_back(heightChange);
+    }
     publication.Publish(pages);
     sequence.Declare();
     sequence.Execute();
@@ -21583,7 +21601,7 @@ TEST(RenderPipelineDeclareTests, CbtPagePublicationKeepsOwnerBindingsAndRetriesU
         GTEST_SKIP() << "staged shader sources or CBT kernels unavailable";
     auto& cbt = fixture.Rs->EnsureFeature<CBTTerrainECS::CBTRenderFeature>();
     auto& publication = fixture.Rs->EnsureFeature<TerrainECS::TerrainPageFeature>();
-    TerrainECS::TerrainPages pages(nullptr, nullptr, {64, TerrainECS::kDesktopHeightPages.DenseTableWords}, TerrainECS::DesktopSurfacePageProfile());
+    TerrainECS::TerrainPages pages(nullptr, {64, TerrainECS::kDesktopHeightPages.DenseTableWords}, TerrainECS::DesktopSurfacePageProfile());
     pages.Update(1, 1.0f / 60.0f, false, 2);
     ASSERT_FALSE(PublishCbtHeightPages(pages, publication, 11, 2, 0.25f).empty());
     TerrainECS::TerrainUploadNode upload;
@@ -28978,7 +28996,6 @@ TEST(TerrainGpuNormalBake, SculptDirtyRectReadsAdjacentUploadedSlot)
             push.TileSize = kTileResolution - 1;
             push.HeightScale = 1;
             push.TileRes = kTileResolution;
-            push.SlotStride = kSlotStride;
             push.SlotsPerRow = 2;
             push.NormalReadsUploadedHeight = 1;
             if (slot == 0)
@@ -28995,7 +29012,7 @@ TEST(TerrainGpuNormalBake, SculptDirtyRectReadsAdjacentUploadedSlot)
         auto commandList = device->CreateCommandList(GameEngine::Rendering::IDevice::QueueType::Graphics);
         commandList->Begin();
         feature.FlushPendingUploads(commandList.get());
-        feature.FlushPendingBakes(commandList.get());
+        feature.FlushPendingBakes(commandList.get(), {});
         commandList->Barrier(ResourceBarrier::CreateTextureBarrier(normal, ResourceState::ShaderResource,
                                                                    ResourceState::CopySource));
         commandList->CopyTextureToBuffer(normal, readback, kAtlasWidth, kSlotStride);
@@ -32374,7 +32391,7 @@ TEST(RenderPipelineDeclareTests, FogParametersAtAFarSectorAreRelativeToTheOrigin
     FramePools pools(f.Device);
     const Mathematics::WorldPosition eye{100000.3, 600.25, 100000.0};
     const CameraData camera = FogCameraAt(eye);
-    ASSERT_EQ(CameraRenderOriginSector(camera).y, 1) << "the eye is one sector up";
+    ASSERT_EQ(CameraRenderOriginSector(camera).Y, 1) << "the eye is one sector up";
     const auto params = DeclareFogFrame(f, instance, pools, 0, camera);
     ASSERT_TRUE(params.has_value()) << "the fog published no parameters";
 
@@ -32419,7 +32436,7 @@ TEST(RenderPipelineDeclareTests, FogHistoryAcrossASectorChangeReprojectsAStaticP
     FramePools pools(f.Device);
     const CameraData west = FogCameraAt(Mathematics::WorldPosition{100863.99, 2.5, 100000.0});
     const CameraData east = FogCameraAt(Mathematics::WorldPosition{100864.01, 2.5, 100000.0});
-    ASSERT_EQ(CameraRenderOriginSector(west).x + 1, CameraRenderOriginSector(east).x) << "the frames share a sector";
+    ASSERT_EQ(CameraRenderOriginSector(west).X + 1, CameraRenderOriginSector(east).X) << "the frames share a sector";
     ASSERT_TRUE(DeclareFogFrame(f, instance, pools, 0, west).has_value());
     const auto params = DeclareFogFrame(f, instance, pools, 1, east);
     ASSERT_TRUE(params.has_value()) << "the fog published no parameters";

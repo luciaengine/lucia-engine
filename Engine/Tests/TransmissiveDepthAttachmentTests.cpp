@@ -780,7 +780,7 @@ TEST(TransmissiveDepthAttachmentTests, SceneGrabsRemainLiveAndDistinctAcrossQuad
         FramePools pools(device.get());
         RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
         frame.BeginFrame(0);
-        SceneColorGrab grab("View.Color", "QuadTransmissionGrab");
+        SceneColorGrab grab("QuadTransmissionGrab");
         std::vector<TextureHandle> textures;
         for (uint32_t index = 0; index < 4u; ++index)
         {
@@ -795,8 +795,8 @@ TEST(TransmissiveDepthAttachmentTests, SceneGrabsRemainLiveAndDistinctAcrossQuad
             declare.ViewColor = source;
             declare.RenderWidth = desc.width;
             declare.RenderHeight = desc.height;
-            ASSERT_TRUE(grab.DeclareForView(declare, 0u));
-            const auto texture = frame.PhysicalTexture(grab.GetGrabTextureRG());
+            ASSERT_TRUE(grab.DeclareForView(declare, source).IsValid());
+            const auto texture = frame.PhysicalTexture(grab.GetGrabTextureRG(view.id, frame));
             ASSERT_TRUE(texture.IsValid());
             for (const auto previous : textures)
                 EXPECT_NE(texture, previous) << "each view must retain its own opaque-color snapshot";
