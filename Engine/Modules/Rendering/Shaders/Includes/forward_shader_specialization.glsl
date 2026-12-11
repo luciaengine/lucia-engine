@@ -9,6 +9,8 @@ const bool GE_FORWARD_HEX_TILING = true;
 const int GE_FORWARD_SHADOW_FILTER = -1;
 const bool GE_FORWARD_SHADOW_DEBUG = true;
 const bool GE_FORWARD_SECONDARY_LIGHTS = true;
+const bool GE_FORWARD_AREA_LIGHTS = true;
+const bool GE_FORWARD_LOCAL_SHADOWS = true;
 #else
 layout(constant_id = 300) const bool GE_FORWARD_LOCAL_LIGHTS = true;
 layout(constant_id = 301) const bool GE_FORWARD_LOCAL_PROBES = true;
@@ -16,6 +18,8 @@ layout(constant_id = 302) const bool GE_FORWARD_HEX_TILING = true;
 layout(constant_id = 303) const int GE_FORWARD_SHADOW_FILTER = -1;
 layout(constant_id = 304) const bool GE_FORWARD_SHADOW_DEBUG = true;
 layout(constant_id = 305) const bool GE_FORWARD_SECONDARY_LIGHTS = true;
+layout(constant_id = 310) const bool GE_FORWARD_AREA_LIGHTS = true;
+layout(constant_id = 311) const bool GE_FORWARD_LOCAL_SHADOWS = true;
 #endif
 
 #endif

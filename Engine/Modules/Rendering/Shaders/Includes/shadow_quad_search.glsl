@@ -7,6 +7,14 @@
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_shader_subgroup_ballot : require
 #extension GL_KHR_shader_subgroup_quad : require
+#ifndef GE_SHADOW_DONT_UNROLL
+#if !defined(GE_COMPAT_PROFILE) && !defined(GE_WGSL_COOK)
+#extension GL_EXT_control_flow_attributes : require
+#define GE_SHADOW_DONT_UNROLL [[dont_unroll]]
+#else
+#define GE_SHADOW_DONT_UNROLL
+#endif
+#endif
 
 #include "shadow_filter.glsl"
 #include "shadow_pcss_decisions.glsl"
@@ -91,7 +99,7 @@ float GE_QuadSearchAverageBlocker(uint lanes, vec2 rotation, int depthSource, iv
     vec2 sc = GE_QuadSearchFirstLaneValue(rotation, lanes);
     vec2 found = vec2(0.0); // x = blocker depth sum, y = blocker count
     int tapStep = GE_QuadSearchTapStep(lanes);
-    for (int i = GE_QuadSearchFirstTap(lanes); i < kPcssMaxTaps; i += tapStep)
+    GE_SHADOW_DONT_UNROLL for (int i = GE_QuadSearchFirstTap(lanes); i < kPcssMaxTaps; i += tapStep)
     {
         if (i >= tapCount) break;
         vec2 offset = GE_VogelDisk(i, tapCount, sc) * searchRadiusTexels;

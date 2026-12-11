@@ -31,11 +31,13 @@
 #include "Engine/Rendering/ShadowMinMaxPyramid.h"
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <regex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace
@@ -111,16 +113,23 @@ std::string ShadowPcssDecisionsSource()
 #endif
 }
 
-// The search a pixel quad shares, which shadow_sampling.glsl includes.
-std::string ShadowQuadSearchSource()
+// Reads and strips comments from an include under Engine/Modules/Rendering/Shaders/Includes.
+std::string ShaderIncludeSource(const char* fileName)
 {
 #ifndef GE_RENDERER_REPO_ROOT
+    (void)fileName;
     return {};
 #else
     const std::filesystem::path path = std::filesystem::path(GE_RENDERER_REPO_ROOT) /
-                                       "Engine/Modules/Rendering/Shaders/Includes/shadow_quad_search.glsl";
+                                       "Engine/Modules/Rendering/Shaders/Includes" / fileName;
     return StripLineComments(ReadTextFile(path));
 #endif
+}
+
+// The search a pixel quad shares, which shadow_sampling.glsl includes.
+std::string ShadowQuadSearchSource()
+{
+    return ShaderIncludeSource("shadow_quad_search.glsl");
 }
 
 // The compute probe that checks the PCSS early-outs against the full filter.
@@ -809,7 +818,7 @@ TEST(ShadowReceiveInputsContract, TheMovedAndLiftedReceiverReadsTheCascadesAndTh
                           "ge_shadowReceiverLift);");
     EXPECT_LT(liftedNormal, normalBias);
     EXPECT_LT(offset, moved);
-    EXPECT_LT(moved, at("GE_SampleCascade(biasedPos, cascadeIdx, screenPos, receiverDx, receiverDy)"));
+    EXPECT_LT(moved, at("GE_SampleCascade(biasedPos, cascadeIdx + pass, screenPos, receiverDx, receiverDy)"));
     EXPECT_LT(moved, at("GE_SampleCascadeTint(biasedPos, cascadeIdx)"));
 
     // The cascade choice, the blend weight, the fade and the terrain term read the shaded point and its depth.
@@ -878,4 +887,64 @@ TEST(CascadeBlendBandContract, BandIsTheShaderFractionOfEachCascadeRangeWithNoFl
         }
         EXPECT_EQ(ShadowMapRenderFeature::CascadeBlendBand(frame, 3), 0.0f) << "the last cascade blends into nothing";
     }
+}
+
+TEST(ShadowSamplingShaderContract, ShadowPcssLoopsAvoidUnrollAndInlineSingleCascadeCall)
+{
+    const std::string sampling = ShadowSamplingSource();
+    const std::string quadSearch = ShadowQuadSearchSource();
+    ASSERT_FALSE(sampling.empty()) << "shadow_sampling.glsl not found via GE_RENDERER_REPO_ROOT";
+    ASSERT_FALSE(quadSearch.empty()) << "shadow_quad_search.glsl not found via GE_RENDERER_REPO_ROOT";
+
+    const auto sampler = sampling.find("float GE_SampleShadow(");
+    ASSERT_NE(sampler, std::string::npos);
+    const std::string sampleShadowBody =
+        sampling.substr(sampler, sampling.find("bool GE_GetShadowDebugColor(", sampler) - sampler);
+
+    size_t callCount = 0;
+    for (size_t pos = 0; (pos = sampleShadowBody.find("GE_SampleCascade(", pos)) != std::string::npos;
+         pos += std::strlen("GE_SampleCascade("))
+        ++callCount;
+    EXPECT_EQ(callCount, 1u) << "GE_SampleShadow must call GE_SampleCascade once so RADV does not inline it twice";
+    EXPECT_NE(sampleShadowBody.find("GE_SHADOW_DONT_UNROLL for (int pass = 0; pass < cascadePasses; ++pass)"),
+              std::string::npos);
+
+    for (const auto& [name, src] : {std::pair{"shadow_sampling.glsl", &sampling},
+                                     std::pair{"shadow_quad_search.glsl", &quadSearch}})
+    {
+        size_t pos = 0;
+        size_t loopCount = 0;
+        while ((pos = src->find("kPcssMaxTaps", pos)) != std::string::npos)
+        {
+            const size_t lineStart = src->rfind('\n', pos);
+            const std::string_view line(*src);
+            const std::string_view prefix = line.substr(lineStart == std::string::npos ? 0 : lineStart + 1,
+                                                        pos - (lineStart == std::string::npos ? 0 : lineStart + 1));
+            if (prefix.find("for (") != std::string::npos)
+            {
+                ++loopCount;
+                EXPECT_NE(prefix.find("GE_SHADOW_DONT_UNROLL"), std::string::npos)
+                    << name << " kPcssMaxTaps loop missing GE_SHADOW_DONT_UNROLL: " << prefix;
+            }
+            pos += std::strlen("kPcssMaxTaps");
+        }
+        EXPECT_GT(loopCount, 0u) << name;
+    }
+}
+
+TEST(ShadowSamplingShaderContract, ForwardSpecializationGatesAreaLightsAndLocalShadows)
+{
+    const std::string spec = ShaderIncludeSource("forward_shader_specialization.glsl");
+    const std::string clustered = ShaderIncludeSource("clustered_lighting.glsl");
+    ASSERT_FALSE(spec.empty());
+    ASSERT_FALSE(clustered.empty());
+
+    EXPECT_NE(spec.find("const bool GE_FORWARD_AREA_LIGHTS = true;"), std::string::npos);
+    EXPECT_NE(spec.find("const bool GE_FORWARD_LOCAL_SHADOWS = true;"), std::string::npos);
+    EXPECT_NE(spec.find("layout(constant_id = 310) const bool GE_FORWARD_AREA_LIGHTS = true;"), std::string::npos);
+    EXPECT_NE(spec.find("layout(constant_id = 311) const bool GE_FORWARD_LOCAL_SHADOWS = true;"), std::string::npos);
+
+    EXPECT_NE(clustered.find("if (GE_FORWARD_AREA_LIGHTS && lightType == 4u)"), std::string::npos);
+    EXPECT_NE(clustered.find("GE_FORWARD_LOCAL_SHADOWS ? GE_SampleAreaShadow("), std::string::npos);
+    EXPECT_NE(clustered.find("if (GE_FORWARD_LOCAL_SHADOWS)"), std::string::npos);
 }

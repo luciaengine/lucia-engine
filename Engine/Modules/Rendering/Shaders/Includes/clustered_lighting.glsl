@@ -637,11 +637,11 @@ vec3 GE_AccumulateClusteredLighting(
             continue;
         vec3 lightColor = lp.colorAreaWidth.rgb * lp.dirIntensity.w; // color * intensity
 
-        if (lightType == 4u)
+        if (GE_FORWARD_AREA_LIGHTS && lightType == 4u)
         {
             // Subsurface transmission is deferred for area lights (would need per-sample eval);
             // the directional + point/spot paths add it outside the shadow multiply.
-            float areaShadow = GE_SampleAreaShadow(lp, lightIdx, posRel, so.normalWS);
+            float areaShadow = GE_FORWARD_LOCAL_SHADOWS ? GE_SampleAreaShadow(lp, lightIdx, posRel, so.normalWS) : 1.0;
             totalLight += areaShadow * GE_EvaluateAreaLightFinite(lp, lightColor, so, V, posRel);
             continue;
         }
@@ -700,17 +700,20 @@ vec3 GE_AccumulateClusteredLighting(
 #endif
         float localShadow = 1.0;
 #ifdef HAS_SHADOWS
-        bool virtualResolved = false;
+        if (GE_FORWARD_LOCAL_SHADOWS)
+        {
+            bool virtualResolved = false;
 #ifdef GE_VIRTUAL_SHADOW_MAPS
-        // A light with resident virtual pages does not read the conventional atlas.
-        virtualResolved = lp.meta.y != 0u && (lightType == 1u || lightType == 2u) &&
-            GE_TryVirtualShadowLocal(lightType == 1u, lightIdx, posRel, so.normalWS,
-                                     virtualReceiverDx, virtualReceiverDy, localShadow);
+            // A light with resident virtual pages does not read the conventional atlas.
+            virtualResolved = lp.meta.y != 0u && (lightType == 1u || lightType == 2u) &&
+                GE_TryVirtualShadowLocal(lightType == 1u, lightIdx, posRel, so.normalWS,
+                                         virtualReceiverDx, virtualReceiverDy, localShadow);
 #endif
-        if (!virtualResolved && lightType == 1u)
-            localShadow = GE_SamplePointShadow(lp, lightIdx, posRel, so.normalWS);
-        else if (!virtualResolved && lightType == 2u)
-            localShadow = GE_SampleSpotShadow(lp, lightIdx, posRel, so.normalWS);
+            if (!virtualResolved && lightType == 1u)
+                localShadow = GE_SamplePointShadow(lp, lightIdx, posRel, so.normalWS);
+            else if (!virtualResolved && lightType == 2u)
+                localShadow = GE_SampleSpotShadow(lp, lightIdx, posRel, so.normalWS);
+        }
 #endif
 
         // Point and spot lights shadow the front-lit response while transmission

@@ -15,6 +15,15 @@
 #ifndef GE_SHADOW_SAMPLING_GLSL
 #define GE_SHADOW_SAMPLING_GLSL
 
+#ifndef GE_SHADOW_DONT_UNROLL
+#if !defined(GE_COMPAT_PROFILE) && !defined(GE_WGSL_COOK)
+#extension GL_EXT_control_flow_attributes : require
+#define GE_SHADOW_DONT_UNROLL [[dont_unroll]]
+#else
+#define GE_SHADOW_DONT_UNROLL
+#endif
+#endif
+
 #include "frame_samplers.glsl"
 
 #include "forward_shader_specialization.glsl"
@@ -344,7 +353,7 @@ float GE_BlockerSearch(vec2 shadowUV, float refDepth, vec2 rpBias, int rawSource
     // for SPIR-V loop unrolling. More taps directly reduce avgBlocker variance,
     // which drives the per-pixel penumbra-size variance — and that variance IS
     // the PCSS dither perceived as filter noise.
-    for (int i = 0; i < kPcssMaxTaps; ++i)
+    GE_SHADOW_DONT_UNROLL for (int i = 0; i < kPcssMaxTaps; ++i)
     {
         if (i >= tapCount) break;
         vec2 offset = GE_VogelDisk(i, tapCount, sc) * searchRadiusTexels;
@@ -649,7 +658,7 @@ float GE_SampleCascade(vec3 biasedPos, int cascadeIdx, vec2 screenPos,
         float occluders = 0.0;
         float occluderDistSum = 0.0;
         float sampled = 0.0;
-        for (int i = 0; i < kPcssMaxTaps; ++i)
+        GE_SHADOW_DONT_UNROLL for (int i = 0; i < kPcssMaxTaps; ++i)
         {
             if (i >= tapCount) break;
             vec2 offset = GE_VogelDisk(i, tapCount, sc) * radiusTexels;
@@ -825,7 +834,7 @@ float GE_SampleCascade(vec3 biasedPos, int cascadeIdx, vec2 screenPos,
         // cap varies by cascade for one physical penumbra. A fixed count would
         // band the fine-texel near cascade and overpay on the coarse far one.
         int filterTaps = GE_PcssTapsForRadius(penumbraTexels, GE_PcssTapCount());
-        for (int i = 0; i < kPcssMaxTaps; ++i)
+        GE_SHADOW_DONT_UNROLL for (int i = 0; i < kPcssMaxTaps; ++i)
         {
             if (i >= filterTaps) break;
             vec2 rotated = GE_VogelDisk(i, filterTaps, sc) * filterRadius;
@@ -859,7 +868,7 @@ float GE_SampleCascade(vec3 biasedPos, int cascadeIdx, vec2 screenPos,
 
         float shadow = 0.0;
         int poissonTaps = GE_PcssTapCount();
-        for (int i = 0; i < kPcssMaxTaps; ++i)
+        GE_SHADOW_DONT_UNROLL for (int i = 0; i < kPcssMaxTaps; ++i)
         {
             if (i >= poissonTaps) break;
             vec2 rotated = GE_VogelDisk(i, poissonTaps, sc) * radius;
@@ -1125,11 +1134,20 @@ float GE_SampleShadow(vec3 posWS, vec3 normalWS, float linearDepth, vec3 lightDi
 #endif
 #endif
     if (!virtualResolved)
-        shadow = GE_SampleCascade(biasedPos, cascadeIdx, screenPos, receiverDx, receiverDy);
-    if (!virtualResolved && inBlendZone)
     {
-        float nextShadow = GE_SampleCascade(biasedPos, cascadeIdx + 1, screenPos, receiverDx, receiverDy);
-        shadow = mix(nextShadow, shadow, cascadeWeight);
+        float nextShadow = 1.0;
+        shadow = 1.0;
+        int cascadePasses = inBlendZone ? 2 : 1;
+        GE_SHADOW_DONT_UNROLL for (int pass = 0; pass < cascadePasses; ++pass)
+        {
+            float s = GE_SampleCascade(biasedPos, cascadeIdx + pass, screenPos, receiverDx, receiverDy);
+            if (pass == 0)
+                shadow = s;
+            else
+                nextShadow = s;
+        }
+        if (inBlendZone)
+            shadow = mix(nextShadow, shadow, cascadeWeight);
     }
     float distanceFade = GE_ShadowDistanceFade(linearDepth, ge_shadowParams.w, ge_shadowFilterParams.y);
 

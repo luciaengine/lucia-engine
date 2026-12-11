@@ -17,6 +17,8 @@ constexpr uint32_t kLocalProbesConstant = 301;
 constexpr uint32_t kShadowFilterConstant = 303;
 constexpr uint32_t kShadowDebugConstant = 304;
 constexpr uint32_t kSecondaryLightsConstant = 305;
+constexpr uint32_t kAreaLightsConstant = kForwardAreaLightsConstant;
+constexpr uint32_t kLocalShadowsConstant = kForwardLocalShadowsConstant;
 constexpr int32_t kRuntimeShadowFilter = -1;
 constexpr int32_t kPcssWithPoissonFallback = -2;
 
@@ -59,13 +61,26 @@ std::shared_ptr<const Rendering::SpecializationConstants> ForwardShaderSpecializ
         return {};
 
     int32_t localLights = 0;
+    int32_t areaLights = 0;
+    int32_t localShadows = 0;
     uint32_t directionalLights = 0;
     for (const auto& light : services.GetWorldLights(view.worldId))
     {
         if (light.type == Components::LightType::Directional)
+        {
             ++directionalLights;
+        }
         else
+        {
             localLights = 1;
+            if (light.castsLight != 0u)
+            {
+                if (light.type == Components::LightType::Area)
+                    areaLights = 1;
+                if (light.castsShadows != 0u)
+                    localShadows = 1;
+            }
+        }
     }
     // A probe capture view draws without local probes, so a capture never samples a probe cube.
     int32_t localProbes = 1;
@@ -85,9 +100,9 @@ std::shared_ptr<const Rendering::SpecializationConstants> ForwardShaderSpecializ
             shadowFilter = kPcssWithPoissonFallback;
         shadowDebug = shadows->GetDebugMode() != ShadowDebugMode::Off ? 1 : 0;
     }
-    const std::array<int32_t, 6> state{
+    const std::array<int32_t, 8> state{
         localLights, localProbes, HasHexMaterials(services) ? 1 : 0, shadowFilter, shadowDebug,
-        directionalLights > 1 ? 1 : 0};
+        directionalLights > 1 ? 1 : 0, areaLights, localShadows};
     if (!m_Constants || m_State != state)
     {
         auto constants = std::make_shared<Rendering::SpecializationConstants>();
@@ -98,6 +113,8 @@ std::shared_ptr<const Rendering::SpecializationConstants> ForwardShaderSpecializ
         constants->AddConstant(kShadowFilterConstant, state[3]);
         constants->AddConstant(kShadowDebugConstant, static_cast<uint32_t>(state[4]));
         constants->AddConstant(kSecondaryLightsConstant, static_cast<uint32_t>(state[5]));
+        constants->AddConstant(kAreaLightsConstant, static_cast<uint32_t>(state[6]));
+        constants->AddConstant(kLocalShadowsConstant, static_cast<uint32_t>(state[7]));
         m_Constants = std::move(constants);
         m_State = state;
     }

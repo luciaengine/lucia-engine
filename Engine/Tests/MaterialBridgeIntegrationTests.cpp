@@ -38,6 +38,7 @@
 #include "Engine/Rendering/MaterialSystem.h"
 #include "ScopedShaderCompileTarget.h"
 #include "Source/Materials/Shader/SpirvInstructions.h"
+#include "Engine/Rendering/Pipeline/Nodes/ForwardShaderSpecialization.h"
 #include "Engine/Rendering/PipelineVariantCache.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SceneProbeWorldEpochs.h"
@@ -5796,4 +5797,75 @@ TEST_F(MaterialPipelineCompilationTest, AGraphWithAVertexSinkIsInTheDeformerLane
 
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
+}
+
+TEST_F(MaterialBridgeIntegrationTest, ForwardSpecializationTracksAreaLightsAndLocalShadows)
+{
+    if (!m_device || !m_rs)
+        GTEST_SKIP() << "No device available";
+
+    auto& caps = const_cast<RenderingDeviceCapabilities&>(m_device->GetCapabilities());
+    const bool originalPreference = caps.prefersForwardShaderSpecialization;
+    caps.prefersForwardShaderSpecialization = true;
+
+    constexpr uint64_t kWorld = 18;
+    const auto cam = m_rs->Views().AllocateCamera("SpecCam");
+    const auto view = m_rs->Views().AllocateView("SpecView", cam);
+    m_rs->Views().SetViewWorldId(view, kWorld);
+    const auto* viewDesc = m_rs->Views().FindViewDesc(view);
+    ASSERT_NE(viewDesc, nullptr);
+
+    auto readBool = [](const SpecializationConstants& constants, uint32_t id) -> uint32_t {
+        const auto* entry = constants.GetEntries().Find(id);
+        EXPECT_NE(entry, nullptr) << "missing constant " << id;
+        if (!entry || entry->Size != sizeof(uint32_t))
+            return std::numeric_limits<uint32_t>::max();
+        uint32_t val = 0;
+        std::memcpy(&val, constants.GetDataPtr() + entry->Offset, sizeof(val));
+        return val;
+    };
+
+    ForwardShaderSpecialization spec;
+    ExtractedLight sun{};
+    sun.type = Components::LightType::Directional;
+    sun.castsLight = 1;
+    sun.castsShadows = 1;
+    m_rs->SubmitLight(kWorld, sun);
+
+    ExtractedLight firefly{};
+    firefly.type = Components::LightType::Point;
+    firefly.castsLight = 1;
+    firefly.castsShadows = 0;
+    m_rs->SubmitLight(kWorld, firefly);
+
+    const auto unshadowedPoint = spec.Resolve(*m_rs, *viewDesc);
+    ASSERT_NE(unshadowedPoint, nullptr);
+    EXPECT_EQ(readBool(*unshadowedPoint, kForwardAreaLightsConstant), 0u);
+    EXPECT_EQ(readBool(*unshadowedPoint, kForwardLocalShadowsConstant), 0u);
+
+    ExtractedLight shadowedSpot{};
+    shadowedSpot.type = Components::LightType::Spot;
+    shadowedSpot.castsLight = 1;
+    shadowedSpot.castsShadows = 1;
+    m_rs->SubmitLight(kWorld, shadowedSpot);
+
+    const auto withLocalShadow = spec.Resolve(*m_rs, *viewDesc);
+    ASSERT_NE(withLocalShadow, nullptr);
+    EXPECT_EQ(readBool(*withLocalShadow, kForwardAreaLightsConstant), 0u);
+    EXPECT_EQ(readBool(*withLocalShadow, kForwardLocalShadowsConstant), 1u);
+
+    ExtractedLight area{};
+    area.type = Components::LightType::Area;
+    area.castsLight = 1;
+    area.castsShadows = 0;
+    m_rs->SubmitLight(kWorld, area);
+
+    const auto withAreaLight = spec.Resolve(*m_rs, *viewDesc);
+    ASSERT_NE(withAreaLight, nullptr);
+    EXPECT_EQ(readBool(*withAreaLight, kForwardAreaLightsConstant), 1u);
+    EXPECT_EQ(readBool(*withAreaLight, kForwardLocalShadowsConstant), 1u);
+
+    m_rs->Views().ReleaseView(view);
+    m_rs->Views().ReleaseCamera(cam);
+    caps.prefersForwardShaderSpecialization = originalPreference;
 }
