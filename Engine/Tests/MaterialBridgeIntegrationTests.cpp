@@ -37,6 +37,7 @@
 #include "Engine/Rendering/MaterialVertexAnimation.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "ScopedShaderCompileTarget.h"
+#include "Source/Materials/Shader/SpirvInstructions.h"
 #include "Engine/Rendering/PipelineVariantCache.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SceneProbeWorldEpochs.h"
@@ -4258,8 +4259,37 @@ TEST_F(MaterialPipelineCompilationTest, AMaskCoverageColorVariantTestsDepthEqual
     EXPECT_FALSE(coverage->DepthStencil.depthWriteEnable);
     EXPECT_TRUE(coverage->DepthStencil.depthTestEnable);
     ASSERT_TRUE(plain->PixelShader && coverage->PixelShader && plain->VertexShader && coverage->VertexShader);
-    EXPECT_EQ(*plain->PixelShader, *coverage->PixelShader);
     EXPECT_EQ(*plain->VertexShader, *coverage->VertexShader);
+    auto toWords = [](const std::vector<uint8_t>& bytes) {
+        std::vector<uint32_t> words(bytes.size() / sizeof(uint32_t));
+        if (!words.empty())
+            std::memcpy(words.data(), bytes.data(), words.size() * sizeof(uint32_t));
+        return words;
+    };
+    auto hasDiscardOpcode = [](std::span<const uint32_t> words) {
+        constexpr uint32_t kOpKill = 252;
+        constexpr uint32_t kOpTerminateInvocation = 4416;
+        constexpr uint32_t kOpDemoteToHelperInvocation = 5380;
+        bool discards = false;
+        GameEngine::Rendering::ForEachSpirvInstruction(
+            words, [&discards](uint32_t opcode, std::span<const uint32_t>) {
+                if (opcode == kOpKill || opcode == kOpTerminateInvocation ||
+                    opcode == kOpDemoteToHelperInvocation)
+                {
+                    discards = true;
+                    return false;
+                }
+                return true;
+            });
+        return discards;
+    };
+    constexpr uint32_t kExecutionModeEarlyFragmentTests = 9;
+    const std::vector<uint32_t> plainWords = toWords(*plain->PixelShader);
+    const std::vector<uint32_t> coverageWords = toWords(*coverage->PixelShader);
+    EXPECT_FALSE(GameEngine::Rendering::SpirvExecutionModeOperands(plainWords, kExecutionModeEarlyFragmentTests));
+    EXPECT_TRUE(hasDiscardOpcode(plainWords));
+    EXPECT_TRUE(GameEngine::Rendering::SpirvExecutionModeOperands(coverageWords, kExecutionModeEarlyFragmentTests));
+    EXPECT_FALSE(hasDiscardOpcode(coverageWords));
 }
 
 // Depth mirror of the publish-gate success path: a depth-variant miss enqueues,

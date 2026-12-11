@@ -144,12 +144,15 @@ inline bool MatchesIndexedDepthRaster(const Rendering::GraphicsPipelineDesc& dep
     const auto supportsReplay = [](const Rendering::GraphicsPipelineDesc& pipeline, bool writesDepth) {
         const auto& raster = pipeline.Rasterization;
         const auto& state = pipeline.DepthStencil;
+        const bool validCompare = writesDepth
+            ? (state.depthCompareOp == Rendering::ReverseZ::kNearerOrEqual)
+            : (state.depthCompareOp == Rendering::ReverseZ::kNearerOrEqual ||
+               state.depthCompareOp == Rendering::CompareOp::Equal);
         return pipeline.Kind == Rendering::GraphicsPipelineKind::VertexFragment &&
                pipeline.Topology == Rendering::PrimitiveTopology::TriangleList &&
                raster.polygonMode == Rendering::PolygonMode::Fill &&
                !raster.depthClampEnable && !raster.depthBiasEnable && !raster.rasterizerDiscardEnable &&
-               state.depthTestEnable && state.depthWriteEnable == writesDepth &&
-               state.depthCompareOp == Rendering::ReverseZ::kNearerOrEqual &&
+               state.depthTestEnable && state.depthWriteEnable == writesDepth && validCompare &&
                !state.depthBoundsTestEnable && !state.stencilTestEnable &&
                !pipeline.ColorBlend.alphaToCoverageEnable &&
                !pipeline.ColorBlend.logicOpEnable &&
