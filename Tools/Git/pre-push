@@ -7,14 +7,14 @@ case "$2" in
 esac
 
 expected_email=352078336+lucia-engine@users.noreply.github.com
+upstream_email=contact@gamecraftersguild.com
 while read -r local_ref local_sha remote_ref remote_sha; do
     [ "$remote_ref" = refs/heads/main ] || continue
     [ "$local_ref" != "(delete)" ] || continue
-    commits=$(git log --format='%H %ae %ce' "$remote_sha..$local_sha") || {
+    first_parent_commits=$(git log --first-parent --format='%H %ae %ce' "$remote_sha..$local_sha") || {
         printf '%s\n' "Cannot check the commits going to main. Fetch main and retry." >&2
         exit 1
     }
-
     while read -r commit author committer; do
         [ -n "$commit" ] || continue
         if [ "$author" != "$expected_email" ] || [ "$committer" != "$expected_email" ]; then
@@ -24,6 +24,28 @@ while read -r local_ref local_sha remote_ref remote_sha; do
                 "Recreate the reviewed squash with the project identity (see CONTRIBUTING.md)." >&2
             exit 1
         fi
+    done <<EOF
+$first_parent_commits
+EOF
+
+    commits=$(git log --format='%H %ae %ce' "$remote_sha..$local_sha") || {
+        printf '%s\n' "Cannot check the commits going to main. Fetch main and retry." >&2
+        exit 1
+    }
+
+    while read -r commit author committer; do
+        [ -n "$commit" ] || continue
+        case "$author:$committer" in
+            "$expected_email:$expected_email"|"$upstream_email:$upstream_email")
+                ;;
+            *)
+                printf '%s\n' "Commit $commit cannot land on main." \
+                    "Expected author and committer email: $expected_email" \
+                    "Found author: $author. Found committer: $committer." \
+                    "Recreate the reviewed squash with the project identity (see CONTRIBUTING.md)." >&2
+                exit 1
+                ;;
+        esac
     done <<EOF
 $commits
 EOF
