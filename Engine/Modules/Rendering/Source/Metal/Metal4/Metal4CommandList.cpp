@@ -1149,15 +1149,28 @@ void Metal4CommandList::SetDepthBounds(float /*minDepth*/, float /*maxDepth*/)
 
 void Metal4CommandList::Barrier(const ResourceBarrier& barrier)
 {
+    const MTL::Stages source = Metal4BarrierSourceStages(barrier);
     const MTL::Stages destination = Metal4BarrierDestinationStages(barrier);
-    // A render-graph barrier covers every later fragment consumer, including passes that
-    // reuse the same sampled layout without another barrier. A fence wait in the first
-    // render encoder alone cannot order those later encoders against a compute texture write.
-    if (m_ComputeEncoder != nullptr && barrier.type == ResourceBarrier::Texture &&
-        Metal4BarrierSourceWrites(barrier) && (Metal4BarrierSourceStages(barrier) & MTL::StageDispatch) != 0 &&
-        (destination & MTL::StageFragment) != 0)
+    // A render-graph barrier covers every later consumer, including passes that reuse the same
+    // sampled layout without another barrier, and Metal 4 fences do not carry
+    // MTL4VisibilityOptionDevice for compute texture writes consumed through aliased views (such as
+    // per-mip storage writes sampled through per-layer views). When BeginEvent / EndEvent already
+    // closed the compute encoder between passes, stage a consumer queue barrier so the next matching
+    // encoder flushes device visibility.
+    if (barrier.type == ResourceBarrier::Texture && Metal4BarrierSourceWrites(barrier) &&
+        (source & MTL::StageDispatch) != 0)
     {
-        m_ComputeEncoder->barrierAfterStages(MTL::StageDispatch, MTL::StageFragment, MTL4::VisibilityOptionDevice);
+        if (m_ComputeEncoder != nullptr && (destination & MTL::StageFragment) != 0)
+        {
+            m_ComputeEncoder->barrierAfterStages(MTL::StageDispatch, MTL::StageFragment,
+                                                 MTL4::VisibilityOptionDevice);
+        }
+        else if (m_ComputeEncoder == nullptr)
+        {
+            const MTL::Stages consumerStages = destination & (MTL::StageDispatch | kRenderEncoderStages);
+            if (consumerStages != 0)
+                StageBarrier(MTL::StageDispatch, consumerStages);
+        }
     }
     // An open translation waited only for the writers known when it was encoded.
     if (Metal4BarrierFeedsArguments(barrier))
@@ -1168,12 +1181,12 @@ void Metal4CommandList::Barrier(const ResourceBarrier& barrier)
         // the open compute encoder that costs an encoder barrier, not a queue barrier.
         if (m_ComputeEncoder != nullptr)
         {
-            m_PendingEncoderBarrierAfter |= Metal4BarrierSourceStages(barrier);
+            m_PendingEncoderBarrierAfter |= source;
             m_PendingEncoderBarrierBefore |= destination;
         }
         return;
     }
-    StageBarrier(Metal4BarrierSourceStages(barrier), destination);
+    StageBarrier(source, destination);
 }
 
 void Metal4CommandList::StageBarrier(MTL::Stages after, MTL::Stages before)

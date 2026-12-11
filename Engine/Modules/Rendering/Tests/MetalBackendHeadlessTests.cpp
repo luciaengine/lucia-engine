@@ -5,6 +5,7 @@
 #include "Logger/Logger.h"
 
 #include "Rendering/Core/AccelerationStructure.h"
+#include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/QueryPool.h"
@@ -86,6 +87,16 @@ struct MetalCommandListTestAccess
         if (buffer)
             buffer->retain();
         return buffer;
+    }
+
+    static MTL::Stages PendingBarrierAfter(const Metal4CommandList& list)
+    {
+        return list.m_PendingBarrierAfter;
+    }
+
+    static MTL::Stages PendingBarrierBefore(const Metal4CommandList& list)
+    {
+        return list.m_PendingBarrierBefore;
     }
 };
 
@@ -5592,6 +5603,265 @@ void main()
     device->Shutdown();
 }
 
+// Compute writes into per-mip storage image views across RenderGraph-style BeginEvent/EndEvent
+// pass boundaries must be visible to a subsequent fragment pass sampling through a per-layer view.
+TEST(MetalSpirvPipeline, ComputeMipViewWriteSampledByFragmentLayerViewAcrossPassEvents)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+    {
+        GTEST_SKIP() << "Metal backend unavailable";
+    }
+
+    static const char* kWriteMip0Comp = R"(
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(set = 0, binding = 0, rg16f) uniform writeonly image2DArray uDst;
+layout(push_constant) uniform Push { vec4 value; } uPush;
+void main()
+{
+    ivec3 dstSize = imageSize(uDst);
+    if (gl_GlobalInvocationID.x >= uint(dstSize.x) || gl_GlobalInvocationID.y >= uint(dstSize.y) ||
+        gl_GlobalInvocationID.z >= uint(dstSize.z))
+        return;
+    imageStore(uDst, ivec3(gl_GlobalInvocationID), vec4(uPush.value.xy, 0.0, 1.0));
+}
+)";
+    static const char* kReduceMip1Comp = R"(
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(set = 0, binding = 0) uniform sampler2DArray uSrc;
+layout(set = 0, binding = 1, rg16f) uniform writeonly image2DArray uDst;
+void main()
+{
+    ivec3 dstSize = imageSize(uDst);
+    if (gl_GlobalInvocationID.x >= uint(dstSize.x) || gl_GlobalInvocationID.y >= uint(dstSize.y) ||
+        gl_GlobalInvocationID.z >= uint(dstSize.z))
+        return;
+    vec4 v = texelFetch(uSrc, ivec3(gl_GlobalInvocationID.xy * 2u, gl_GlobalInvocationID.z), 0);
+    imageStore(uDst, ivec3(gl_GlobalInvocationID), v);
+}
+)";
+    static const char* kVert = R"(
+#version 450
+void main()
+{
+    vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+    static const char* kFrag = R"(
+#version 450
+layout(location = 0) out vec4 outColor;
+layout(set = 0, binding = 0) uniform sampler2D uLayerTex;
+void main()
+{
+    vec2 v = texelFetch(uLayerTex, ivec2(0, 0), 1).rg;
+    outColor = vec4(v.x, v.y, 0.0, 1.0);
+}
+)";
+    const std::vector<uint8_t> writeSpv = CompileGlsl(kWriteMip0Comp, shaderc_compute_shader, "write_mip0.comp");
+    const std::vector<uint8_t> reduceSpv = CompileGlsl(kReduceMip1Comp, shaderc_compute_shader, "reduce_mip1.comp");
+    const std::vector<uint8_t> vertSpv = CompileGlsl(kVert, shaderc_vertex_shader, "layer_read.vert");
+    const std::vector<uint8_t> fragSpv = CompileGlsl(kFrag, shaderc_fragment_shader, "layer_read.frag");
+    ASSERT_FALSE(writeSpv.empty());
+    ASSERT_FALSE(reduceSpv.empty());
+    ASSERT_FALSE(vertSpv.empty());
+    ASSERT_FALSE(fragSpv.empty());
+
+    constexpr uint32_t kDim = 32;
+    TextureDesc pyramidDesc{};
+    pyramidDesc.width = kDim;
+    pyramidDesc.height = kDim;
+    pyramidDesc.mipLevels = 2;
+    pyramidDesc.arrayLayers = 2;
+    pyramidDesc.format = static_cast<uint32_t>(TextureFormat::R16G16_FLOAT);
+    pyramidDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
+    pyramidDesc.flags = TextureCreateFlags::ForceArrayView;
+    const TextureHandle pyramid = device->CreateTexture(pyramidDesc);
+    ASSERT_TRUE(pyramid.IsValid());
+
+    TextureViewDesc mip0Desc{};
+    mip0Desc.viewType = TextureViewType::View2DArray;
+    mip0Desc.baseMip = 0;
+    mip0Desc.levelCount = 1;
+    mip0Desc.baseLayer = 0;
+    mip0Desc.layerCount = 2;
+    const TextureViewHandle mip0View = device->CreateTextureView(pyramid, mip0Desc);
+
+    TextureViewDesc mip1Desc = mip0Desc;
+    mip1Desc.baseMip = 1;
+    const TextureViewHandle mip1View = device->CreateTextureView(pyramid, mip1Desc);
+
+    TextureViewDesc layer0Desc{};
+    layer0Desc.viewType = TextureViewType::View2D;
+    layer0Desc.baseMip = 0;
+    layer0Desc.levelCount = 2;
+    layer0Desc.baseLayer = 0;
+    layer0Desc.layerCount = 1;
+    const TextureViewHandle layer0View = device->CreateTextureView(pyramid, layer0Desc);
+    ASSERT_TRUE(mip0View.IsValid() && mip1View.IsValid() && layer0View.IsValid());
+
+    TextureDesc rtDesc{};
+    rtDesc.width = 4;
+    rtDesc.height = 4;
+    rtDesc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    rtDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::TransferSrc);
+    const TextureHandle rt = device->CreateTexture(rtDesc);
+    ASSERT_TRUE(rt.IsValid());
+
+    BufferDesc readbackDesc{};
+    readbackDesc.size = 4u * 4u * 4u;
+    readbackDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    readbackDesc.memoryUsage = BufferMemoryUsage::Readback;
+    readbackDesc.flags = BufferCreateFlags::PersistentlyMapped;
+    const BufferHandle readback = device->CreateBuffer(readbackDesc);
+    ASSERT_TRUE(readback.IsValid());
+
+    const SamplerHandle sampler = device->CreateSampler(SamplerDesc::PointClamp());
+    ASSERT_TRUE(sampler.IsValid());
+
+    DescriptorSetLayoutDesc writeLayout{};
+    writeLayout.bindings = {{0, DescriptorType::StorageImage, 1, kShaderStageCompute}};
+    DescriptorSetLayoutDesc reduceLayout{};
+    reduceLayout.bindings = {
+        {0, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute},
+        {1, DescriptorType::StorageImage, 1, kShaderStageCompute},
+    };
+    DescriptorSetLayoutDesc drawLayout{};
+    drawLayout.bindings = {{0, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment}};
+
+    PipelineDesc writePipeDesc{};
+    writePipeDesc.type = PipelineType::Compute;
+    writePipeDesc.computeShader = writeSpv;
+    writePipeDesc.descriptorSetLayouts = {writeLayout};
+    writePipeDesc.pushConstantSize = sizeof(float) * 4;
+    writePipeDesc.pushConstantStagesMask = kShaderStageCompute;
+    const PipelineHandle writePipe = device->CreatePipeline(writePipeDesc);
+
+    PipelineDesc reducePipeDesc{};
+    reducePipeDesc.type = PipelineType::Compute;
+    reducePipeDesc.computeShader = reduceSpv;
+    reducePipeDesc.descriptorSetLayouts = {reduceLayout};
+    const PipelineHandle reducePipe = device->CreatePipeline(reducePipeDesc);
+
+    PipelineDesc drawPipeDesc{};
+    drawPipeDesc.type = PipelineType::Graphics;
+    drawPipeDesc.vertexShader = vertSpv;
+    drawPipeDesc.pixelShader = fragSpv;
+    drawPipeDesc.descriptorSetLayouts = {drawLayout};
+    drawPipeDesc.colorAttachmentFormats = {static_cast<uint32_t>(TextureFormat::RGBA8_UNORM)};
+    drawPipeDesc.rasterizationState.cullMode = CullModeFlagBits::None;
+    drawPipeDesc.depthStencilState.depthTestEnable = false;
+    drawPipeDesc.depthStencilState.depthWriteEnable = false;
+    const PipelineHandle drawPipe = device->CreatePipeline(drawPipeDesc);
+    ASSERT_TRUE(writePipe.IsValid() && reducePipe.IsValid() && drawPipe.IsValid());
+
+    DescriptorSetDesc writeSetDesc{};
+    writeSetDesc.layout = writeLayout;
+    const DescriptorSetHandle writeSet = device->CreateDescriptorSet(writeSetDesc);
+    DescriptorSetDesc reduceSetDesc{};
+    reduceSetDesc.layout = reduceLayout;
+    const DescriptorSetHandle reduceSet = device->CreateDescriptorSet(reduceSetDesc);
+    DescriptorSetDesc drawSetDesc{};
+    drawSetDesc.layout = drawLayout;
+    const DescriptorSetHandle drawSet = device->CreateDescriptorSet(drawSetDesc);
+    ASSERT_TRUE(writeSet.IsValid() && reduceSet.IsValid() && drawSet.IsValid());
+
+    device->UpdateStorageImageBinding(writeSet, 0, mip0View);
+    device->UpdateCombinedImageSamplerBinding(reduceSet, 0, pyramid, sampler);
+    device->UpdateStorageImageBinding(reduceSet, 1, mip1View);
+    device->UpdateCombinedImageSamplerBinding(drawSet, 0, layer0View, sampler);
+
+    const std::array<std::pair<float, float>, 6> kValues{{
+        {0.20f, 0.80f},
+        {0.85f, 0.15f},
+        {0.40f, 0.60f},
+        {0.90f, 0.10f},
+        {0.15f, 0.85f},
+        {0.65f, 0.35f},
+    }};
+    for (size_t iter = 0; iter < kValues.size(); ++iter)
+    {
+        const float push[4] = {kValues[iter].first, kValues[iter].second, 0.0f, 1.0f};
+        auto cl = device->CreateCommandList(IDevice::QueueType::Graphics);
+        cl->Begin();
+
+        cl->BeginEvent("WriteMip0");
+        ResourceBarrier initBarrier = ResourceBarrier::CreateTextureBarrier(
+            pyramid, ResourceState::Undefined, ResourceState::UnorderedAccess, 0u, 2u, 0u, 2u);
+        initBarrier.dstStageMask = static_cast<uint64_t>(PipelineStageMask::ComputeShader);
+        initBarrier.dstAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderWrite);
+        cl->Barrier(initBarrier);
+        cl->SetPipeline(writePipe);
+        cl->BindDescriptorSet(0, writeSet, writePipe);
+        cl->SetConstants(0, sizeof(push), push);
+        cl->Dispatch(kDim / 8, kDim / 8, 2);
+        cl->EndEvent();
+
+        cl->BeginEvent("ReduceMip1");
+        ResourceBarrier mipBarrier = ResourceBarrier::CreateTextureBarrier(
+            pyramid, ResourceState::UnorderedAccess, ResourceState::ShaderResource, 0u, 1u, 0u, 2u);
+        mipBarrier.srcStageMask = static_cast<uint64_t>(PipelineStageMask::ComputeShader);
+        mipBarrier.dstStageMask = static_cast<uint64_t>(PipelineStageMask::ComputeShader);
+        mipBarrier.srcAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderWrite);
+        mipBarrier.dstAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderRead);
+        cl->Barrier(mipBarrier);
+        cl->SetPipeline(reducePipe);
+        cl->BindDescriptorSet(0, reduceSet, reducePipe);
+        cl->Dispatch((kDim / 2) / 8, (kDim / 2) / 8, 2);
+        cl->EndEvent();
+
+        cl->BeginEvent("SampleLayer");
+        ResourceBarrier fragBarrier = ResourceBarrier::CreateTextureBarrier(
+            pyramid, ResourceState::UnorderedAccess, ResourceState::ShaderResource, 0u, 2u, 0u, 2u);
+        fragBarrier.srcStageMask = static_cast<uint64_t>(PipelineStageMask::ComputeShader);
+        fragBarrier.dstStageMask = static_cast<uint64_t>(PipelineStageMask::GraphicsFragment);
+        fragBarrier.srcAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderWrite);
+        fragBarrier.dstAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderRead);
+        cl->Barrier(fragBarrier);
+        RenderPassDesc rp{};
+        rp.colorTargets[0] = rt;
+        rp.colorTargetCount = 1;
+        rp.clearColor[0] = true;
+        rp.clearColorValue[0] = GameEngine::ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+        cl->BeginRenderPass(rp);
+        cl->SetViewport(0.0f, 0.0f, 4.0f, 4.0f);
+        cl->SetScissor(0u, 0u, 4u, 4u);
+        cl->SetPipeline(drawPipe);
+        cl->BindDescriptorSet(0, drawSet, drawPipe);
+        cl->Draw(3, 1);
+        cl->EndRenderPass();
+        cl->EndEvent();
+
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(rt, ResourceState::RenderTarget, ResourceState::CopySource));
+        cl->CopyTextureToBuffer(rt, readback, 4u, 4u);
+        cl->End();
+        device->ExecuteCommandLists({cl.get()});
+        device->WaitForIdle();
+
+        const uint8_t* pixels = static_cast<const uint8_t*>(device->MapBuffer(readback));
+        ASSERT_NE(pixels, nullptr);
+        const int expectedR = static_cast<int>(std::lround(kValues[iter].first * 255.0f));
+        const int expectedG = static_cast<int>(std::lround(kValues[iter].second * 255.0f));
+        EXPECT_NEAR(pixels[0], expectedR, 4) << "iteration " << iter << " R mismatch";
+        EXPECT_NEAR(pixels[1], expectedG, 4) << "iteration " << iter << " G mismatch";
+        device->UnmapBuffer(readback);
+    }
+
+    device->DestroyDescriptorSet(drawSet);
+    device->DestroyDescriptorSet(reduceSet);
+    device->DestroyDescriptorSet(writeSet);
+    device->DestroySampler(sampler);
+    device->DestroyBuffer(readback);
+    device->DestroyTexture(rt);
+    device->DestroyTextureView(layer0View);
+    device->DestroyTextureView(mip1View);
+    device->DestroyTextureView(mip0View);
+    device->DestroyTexture(pyramid);
+    device->Shutdown();
+}
+
 TEST(MetalSpirvPipeline, CompatibilityDirectBindingsWriteStorageBufferAndReadItsLength)
 {
     ScopedMetalCompatibility compatibility;
@@ -8955,6 +9225,75 @@ TEST(MetalSubmitQueue, SubmitStoresInlineEntriesWithoutAllocating)
     submit.Signals.PushBack({nullptr, 2u});
     const uint64_t allocations = scope.Count();
     EXPECT_EQ(allocations, 0u);
+}
+
+// Compute-written texture barriers issued after BeginEvent/EndEvent closed the compute encoder must
+// still stage a consumer queue barrier with device visibility for subsequent passes.
+TEST(Metal4CommandList, ComputeTextureWriteBarrierStagesDeviceVisibilityAcrossPassEvents)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device || !MetalDeviceTestAccess::UsesMetal4(*device))
+    {
+        GTEST_SKIP() << "Requires the Metal 4 command path";
+    }
+
+    TextureDesc desc{};
+    desc.width = 16;
+    desc.height = 16;
+    desc.mipLevels = 2;
+    desc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    desc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
+    const TextureHandle texture = device->CreateTexture(desc);
+    ASSERT_TRUE(texture.IsValid());
+
+    auto cl = device->CreateCommandList(IDevice::QueueType::Graphics);
+    auto* metal4 = static_cast<Metal4CommandList*>(cl.get());
+    ASSERT_NE(metal4, nullptr);
+
+    // Compute -> Fragment across pass events when the producer recorded an initial write phase.
+    cl->Begin();
+    cl->BeginEvent("ShadowMinMaxPyramid.Level2");
+    ResourceBarrier initWrite = ResourceBarrier::CreateTextureBarrier(
+        texture, ResourceState::Undefined, ResourceState::UnorderedAccess, 0u, 2u, 0u, 1u);
+    initWrite.dstStageMask = static_cast<uint64_t>(PipelineStageMask::ComputeShader);
+    initWrite.dstAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderWrite);
+    cl->Barrier(initWrite);
+    ASSERT_NE(metal4->EnsureComputeEncoder(), nullptr);
+    cl->EndEvent();
+    cl->BeginEvent("RenderEntities");
+    ResourceBarrier toFragment = ResourceBarrier::CreateTextureBarrier(
+        texture, ResourceState::UnorderedAccess, ResourceState::ShaderResource, 0u, 2u, 0u, 1u);
+    toFragment.srcStageMask = static_cast<uint64_t>(PipelineStageMask::ComputeShader);
+    toFragment.dstStageMask = static_cast<uint64_t>(PipelineStageMask::GraphicsFragment);
+    toFragment.srcAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderWrite);
+    toFragment.dstAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderRead);
+    cl->Barrier(toFragment);
+    EXPECT_NE(MetalCommandListTestAccess::PendingBarrierAfter(*metal4) & MTL::StageDispatch, 0u);
+    EXPECT_NE(MetalCommandListTestAccess::PendingBarrierBefore(*metal4) & MTL::StageFragment, 0u);
+    cl->EndEvent();
+    cl->End();
+
+    // Compute -> Compute mip chain across pass events.
+    cl->Begin();
+    cl->BeginEvent("ShadowMinMaxPyramid.Level0");
+    cl->Barrier(initWrite);
+    ASSERT_NE(metal4->EnsureComputeEncoder(), nullptr);
+    cl->EndEvent();
+    cl->BeginEvent("ShadowMinMaxPyramid.Level1");
+    ResourceBarrier toCompute = ResourceBarrier::CreateTextureBarrier(
+        texture, ResourceState::UnorderedAccess, ResourceState::ShaderResource, 0u, 1u, 0u, 1u);
+    toCompute.srcStageMask = static_cast<uint64_t>(PipelineStageMask::ComputeShader);
+    toCompute.dstStageMask = static_cast<uint64_t>(PipelineStageMask::ComputeShader);
+    toCompute.srcAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderWrite);
+    toCompute.dstAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderRead);
+    cl->Barrier(toCompute);
+    EXPECT_NE(MetalCommandListTestAccess::PendingBarrierAfter(*metal4) & MTL::StageDispatch, 0u);
+    EXPECT_NE(MetalCommandListTestAccess::PendingBarrierBefore(*metal4) & MTL::StageDispatch, 0u);
+    cl->EndEvent();
+    cl->End();
+
+    device->DestroyTexture(texture);
+    device->Shutdown();
 }
 
 // Recording DrawIndexedIndirectCount inside a render pass with mayDrawIndirectCount == false asserts in debug builds.
