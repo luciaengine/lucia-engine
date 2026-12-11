@@ -326,6 +326,12 @@ const RenderServices::ViewFrameRG* RenderServices::FindViewFrameRGFor(
     return &it->second;
 }
 
+bool RenderServices::HasVirtualShadowInputs(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const
+{
+    const ViewFrameRG* vfr = FindViewFrameRGFor(frame, viewId);
+    return vfr && vfr->VirtualShadows.IsValid();
+}
+
 RenderServices::ViewFrameRG::UploadedBuffer RenderServices::UploadCompatInstanceList(
     Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId)
 {

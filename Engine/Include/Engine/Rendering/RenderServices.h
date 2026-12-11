@@ -1128,6 +1128,8 @@ class RenderServices
     // The virtual shadow page table, depth atlas and projection rows of this view and frame.
     void PublishVirtualShadowInputs(ShadowDeclareSeam, Rendering::RenderGraph::RGFrame& frame,
                                     Rendering::ViewId viewId, const VirtualShadowViewInputs& inputs);
+    bool HasVirtualShadowInputs(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const;
+    bool HasRTShadowMask() const { return m_RTShadowMask != nullptr; }
     void PublishPcssPyramid(ShadowDeclareSeam, Rendering::RenderGraph::RGFrame& frame,
                             Rendering::ViewId viewId, Rendering::RenderGraph::RGTexture pyramid);
     // Publish the MSM moments array the cascade passes write this frame, so the world arms declare
@@ -1820,6 +1822,8 @@ class RenderServices
     std::span<const DrawCommand> GetLateForwardCommands(
         ::GameEngine::Rendering::ViewId viewId) const;
     bool HasLateForwardCommands(::GameEngine::Rendering::ViewId viewId) const;
+    std::span<const SortedTransparentCommand> GetSortedTransparentCommands(
+        ::GameEngine::Rendering::ViewId viewId) const;
     void ClearForwardCommands();
 
     // Depth DrawCommand stream API. Mirrors the forward stream but keys a
