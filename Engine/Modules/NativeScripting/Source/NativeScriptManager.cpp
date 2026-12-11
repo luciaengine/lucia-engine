@@ -429,8 +429,10 @@ void NativeScriptManager::WatchSources()
 
     // FilePattern takes std::unordered_set<std::string> at the FileWatchingService API boundary.
     std::unordered_set<std::string> extensions;
-    extensions.insert(kNativeTranslationUnitExtensions.begin(), kNativeTranslationUnitExtensions.end());
-    extensions.insert(kNativeHeaderExtensions.begin(), kNativeHeaderExtensions.end());
+    for (const std::string_view ext : kNativeTranslationUnitExtensions)
+        extensions.emplace(ext);
+    for (const std::string_view ext : kNativeHeaderExtensions)
+        extensions.emplace(ext);
 
     auto& service = FileWatchingService::GetInstance();
     for (const std::filesystem::path& root : roots)
