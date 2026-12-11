@@ -1412,18 +1412,51 @@ bool TextureAsset::PopulateFromKtxTexture(void* ktxTexture2Ptr, const char* sour
 }
 #endif
 
+void TextureAsset::ReleasePixelBuffer()
+{
+    std::lock_guard<std::mutex> lock(m_PixelMutex);
+    if (m_PixelData)
+        m_BorrowedPixels = m_PixelData;
+    m_PixelData.reset();
+}
+
 void TextureAsset::ReleaseLevelPixels()
 {
     if (!m_LevelFile)
         return;
-    {
-        std::lock_guard<std::mutex> lock(m_PixelMutex);
-        if (m_PixelData)
-            m_BorrowedPixels = m_PixelData;
-        m_PixelData.reset();
-    }
+    ReleasePixelBuffer();
     if (m_NormalVarianceCompanion)
         m_NormalVarianceCompanion->ReleaseLevelPixels();
+}
+
+void TextureAsset::ReleaseUploadedPixels()
+{
+    if (m_LevelFile)
+    {
+        ReleaseLevelPixels();
+        return;
+    }
+    std::error_code ec;
+    if (GetState() != AssetState::Loaded || GetPath().empty() || !std::filesystem::exists(GetPath(), ec))
+        return;
+    ReleasePixelBuffer();
+    if (m_NormalVarianceCompanion)
+        m_NormalVarianceCompanion->ReleaseUploadedPixels();
+}
+
+std::shared_ptr<uint8[]> TextureAsset::ReadSourcePixels() const
+{
+    const std::filesystem::path& path = GetPath();
+    std::error_code ec;
+    if (path.empty() || !std::filesystem::exists(path, ec))
+        return nullptr;
+    TextureAsset reloaded(GetGUID(), path);
+    if (!reloaded.Load())
+        return nullptr;
+    if (reloaded.GetWidth() != m_Width || reloaded.GetHeight() != m_Height ||
+        reloaded.GetFormat() != m_Format || reloaded.GetDataSize() != m_DataSize)
+        return nullptr;
+    return reloaded.m_PixelData;
 }
 
 std::shared_ptr<uint8[]> TextureAsset::ReadLevelPixels() const
@@ -1447,7 +1480,7 @@ std::shared_ptr<uint8[]> TextureAsset::BorrowPixelsLocked() const
     std::shared_ptr<uint8[]> pixels = m_BorrowedPixels.lock();
     if (!pixels)
     {
-        pixels = ReadLevelPixels();
+        pixels = m_LevelFile ? ReadLevelPixels() : ReadSourcePixels();
         m_BorrowedPixels = pixels;
     }
     return pixels;

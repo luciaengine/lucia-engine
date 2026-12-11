@@ -27,8 +27,8 @@ constexpr size_t kVkFormatOffset = 12;
 constexpr size_t kSupercompressionOffset = 44;
 constexpr size_t kLevelIndexOffset = 80;
 
-// A cooked RGBA8 container of `size` texels a side with its full mip chain.
-std::vector<uint8> CookedContainer(uint32 size)
+// An uncompressed RGBA8 TGA of `size` texels a side.
+std::vector<uint8> UncompressedTga(uint32 size)
 {
     std::vector<uint8> tga(18, 0);
     tga[2] = 2; // uncompressed true color
@@ -41,6 +41,13 @@ std::vector<uint8> CookedContainer(uint32 size)
     for (uint32 y = 0; y < size; ++y)
         for (uint32 x = 0; x < size; ++x)
             tga.insert(tga.end(), {static_cast<uint8>(x * 3), static_cast<uint8>(y * 5), static_cast<uint8>(x + y), 255});
+    return tga;
+}
+
+// A cooked RGBA8 container of `size` texels a side with its full mip chain.
+std::vector<uint8> CookedContainer(uint32 size)
+{
+    const std::vector<uint8> tga = UncompressedTga(size);
     std::vector<uint8> cooked;
     std::string error;
     EXPECT_TRUE(CookTexture(tga.data(), tga.size(), "levels.tga", ".tga", TextureCookInputs{},
@@ -260,6 +267,44 @@ TEST_F(TextureLevelFileTest, BytesThatNoFileHoldsGiveNoLevelFile)
     TextureAsset other(GUID::Generate(), path);
     ASSERT_TRUE(other.LoadFromData(cooked));
     EXPECT_EQ(other.GetLevelFile(), nullptr);
+}
+
+TEST_F(TextureLevelFileTest, ReleaseUploadedPixelsFreesSourceImageAndRestoresOnAcquireAndRestore)
+{
+    const fs::path path = m_Directory / "source.tga";
+    ASSERT_NO_FATAL_FAILURE(WriteFile(path, UncompressedTga(32)));
+    TextureAsset asset(GUID::Generate(), path);
+    ASSERT_TRUE(asset.Load());
+    ASSERT_EQ(asset.GetLevelFile(), nullptr);
+    ASSERT_NE(asset.GetPixelData(), nullptr);
+    const std::vector<uint8> original(asset.GetPixelData(), asset.GetPixelData() + asset.GetDataSize());
+
+    asset.ReleaseUploadedPixels();
+    EXPECT_EQ(asset.GetPixelData(), nullptr);
+    EXPECT_EQ(asset.GetWidth(), 32u);
+    EXPECT_EQ(asset.GetHeight(), 32u);
+    EXPECT_EQ(asset.GetState(), AssetState::Loaded);
+
+    const TexturePixels acquired = asset.AcquirePixels();
+    ASSERT_NE(acquired.Pixels, nullptr);
+    ASSERT_EQ(acquired.DataSize, original.size());
+    EXPECT_EQ(std::memcmp(acquired.Pixels.get(), original.data(), original.size()), 0);
+    EXPECT_EQ(asset.GetPixelData(), nullptr);
+
+    EXPECT_TRUE(asset.RestoreLevelPixels());
+    ASSERT_NE(asset.GetPixelData(), nullptr);
+    EXPECT_EQ(std::memcmp(asset.GetPixelData(), original.data(), original.size()), 0);
+}
+
+TEST_F(TextureLevelFileTest, ReleaseUploadedPixelsIsNoOpWithoutBackingFile)
+{
+    const std::vector<uint8> tga = UncompressedTga(16);
+    TextureAsset memOnly(GUID::Generate(), m_Directory / "absent.tga");
+    ASSERT_TRUE(memOnly.LoadFromData(tga));
+    ASSERT_NE(memOnly.GetPixelData(), nullptr);
+
+    memOnly.ReleaseUploadedPixels();
+    EXPECT_NE(memOnly.GetPixelData(), nullptr);
 }
 
 } // namespace

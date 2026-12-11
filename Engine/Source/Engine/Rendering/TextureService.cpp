@@ -2433,6 +2433,9 @@ std::shared_ptr<const TextureService::PreparedTextureUpload> TextureService::Pre
     const uint32_t h = texAsset->GetHeight();
     const uint32_t channels = texAsset->GetChannels();
     const uint8_t* pixels = texAsset->GetPixelData();
+    if (!pixels && !texAsset->GetLevelFile() && !texAsset->GetPath().empty() &&
+        texAsset->RestoreLevelPixels())
+        pixels = texAsset->GetPixelData();
     // A container that a material mip stream released (ReleaseLevelPixels) is Ready with no
     // pixels: the drain reads its levels from the file (StageReleasedUpload).
     const bool released = !pixels && texAsset->GetLevelFile() && UsesContainerUpload(*texAsset, prepared->Path);
@@ -3124,6 +3127,15 @@ void TextureService::FlushPendingUploads()
                     else
                     {
                         PublishUploadedEntry(upload.TextureGuid, upload.Uploaded);
+                        if (!upload.Prepared->Container)
+                        {
+                            if (auto* assets = GameEngine::EngineCore::GetInstance().TryGetAssetManager())
+                            {
+                                if (auto tex = std::dynamic_pointer_cast<TextureAsset>(
+                                        assets->GetAsset(upload.TextureGuid)))
+                                    tex->ReleaseUploadedPixels();
+                            }
+                        }
                         adopted = true;
                     }
                 }

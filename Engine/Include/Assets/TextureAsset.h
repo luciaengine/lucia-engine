@@ -341,6 +341,12 @@ public:
     /// pixels, when a file does not read or holds another container.
     bool RestoreLevelPixels();
 
+    /// Frees the CPU pixels of any loaded, disk-backed texture (cooked level file or source image
+    /// file) while keeping its metadata and AssetState::Loaded. A holder of AcquirePixels() keeps
+    /// its pixels, and subsequent AcquirePixels() or RestoreLevelPixels() reloads them on demand.
+    /// No-op for textures without an existing backing file on disk.
+    void ReleaseUploadedPixels();
+
     /// The SVG text an asset loaded from, with its intrinsic size in CSS px
     /// (its width/height or viewBox). Immutable once built; a reload swaps the
     /// asset's pointer to a new one. Rasterize it at any size with
@@ -412,9 +418,14 @@ private:
      */
     bool DecodeSourceBytes(std::span<const uint8> data);
 
+    /// Frees m_PixelData while keeping m_BorrowedPixels alive for existing holders.
+    void ReleasePixelBuffer();
     /// The pixels that GetLevelFile() names, read from the file. Null when it does not read or
     /// holds another container. m_PixelMutex held.
     std::shared_ptr<uint8[]> ReadLevelPixels() const;
+    /// Decodes CPU pixels again from GetPath() for non-container source images. Null when no
+    /// backing file exists or its dimensions/format changed. m_PixelMutex held.
+    std::shared_ptr<uint8[]> ReadSourcePixels() const;
     /// The pixels of the asset, of a holder of AcquirePixels(), or of the file, in that order.
     /// m_PixelMutex held.
     std::shared_ptr<uint8[]> BorrowPixelsLocked() const;
