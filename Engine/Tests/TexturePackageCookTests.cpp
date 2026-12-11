@@ -695,9 +695,10 @@ TEST_F(TexturePackageCookTest, APackagedNormalMapGivesAMipStreamItsLevelsAndItsC
     ASSERT_TRUE(Bake()) << Error;
 
     JobSystem::WorkStealingThreadPool pool(2);
+    FileSystem::FileReadQueue readQueue{pool};
     AssetManager player;
     const fs::path userData = Temp.Path() / "UserData";
-    ASSERT_TRUE(player.Initialize(MountRoot / "Assets", &pool, userData / "AssetDatabase.assetdb",
+    ASSERT_TRUE(player.Initialize(MountRoot / "Assets", &readQueue, userData / "AssetDatabase.assetdb",
                                   userData / ".Cache" / "AssetDatabase"));
     player.WaitForStartupScan();
     TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget::BC7);
@@ -940,7 +941,9 @@ Connections:  {
     const auto dependencies = Manager.GetRegistry().RefreshDependencies(model);
     EXPECT_EQ(dependencies.size(), records.size());
     for (const auto& record : records)
-        EXPECT_NE(std::find(dependencies.begin(), dependencies.end(), record.guid), dependencies.end()) << record.path;
+        EXPECT_NE(std::find_if(dependencies.begin(), dependencies.end(),
+                               [&](const DepEdge& edge) { return edge.Target == record.guid; }),
+                  dependencies.end()) << record.path;
 
     const auto bindings = CollectPackagedTextureBindings(Temp.Path(), Manifest, Manager);
     for (size_t index = 0; index < names.size(); ++index)
