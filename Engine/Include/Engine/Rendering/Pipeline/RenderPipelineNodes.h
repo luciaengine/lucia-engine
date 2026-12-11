@@ -148,6 +148,7 @@ struct ViewDeclare
     /// rendered by the pipeline and not paused. A node that does once-per-frame work for every view of
     /// its graph (the CBT terrain's cull) reads them here. Empty outside a pipeline Declare.
     std::span<const Rendering::ViewId> DeclaredViews() const;
+    const RenderPipelineInstance* PipelineInstance() const { return m_Instance; }
 
   private:
     friend class RenderPipelineInstance;

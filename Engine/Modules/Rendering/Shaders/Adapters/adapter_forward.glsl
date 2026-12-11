@@ -10,10 +10,28 @@
 //   - Single directional light fallback (when FORWARD_PLUS is not defined)
 //   - Alpha test / blend support
 
+// When the camera prepass already evaluated this Mask head's exact coverage and wrote
+// the winning sample's depth, the color pass tests CompareOp::Equal with depthWriteEnable=false.
+// Declaring early_fragment_tests and skipping the redundant alpha-cutoff discard lets
+// Vulkan (RADV HiZ/Early-Z) and Metal (Apple TBDR [[early_fragment_tests]]) reject occluded
+// and cut-away foliage fragments in hardware before EvaluateSurface, shadows, or lighting run.
+#if defined(GE_PREPASS_COVERAGE_EQUAL) && defined(ALPHA_TEST) \
+    && !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS) \
+    && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE) \
+    && !defined(GE_GLASS_SHADOW_COLOR) && !defined(GE_PARALLAX_DEPTH_OFFSET) \
+    && !defined(GE_PARALLAX_DEPTH_FROM_PREPASS) && !defined(GE_LOD_CROSSFADE) \
+    && !defined(LIGHTING_MODEL_SHADOW_ONLY) && !defined(GE_USER_CUSTOM_LIGHTING) \
+    && !defined(GE_SCENECOLOR_GRAB) && !defined(GE_COMPAT_PROFILE) \
+    && !defined(GE_SURFACE_SHADES_ALONG_RAY)
+#define GE_EARLY_Z_PREPASS_COVERAGE
+layout(early_fragment_tests) in;
+#endif
+
 // The shadow catcher derives opacity from lighting. The other color variants
 // can reject surface opacity before lighting and use explicit-level light taps.
 #if defined(ALPHA_TEST) && !defined(LIGHTING_MODEL_SHADOW_ONLY) && !defined(GE_DEPTH_ONLY_FRAGMENT) \
-    && !defined(GE_MOTION_VECTORS) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_GLASS_SHADOW_COLOR)
+    && !defined(GE_MOTION_VECTORS) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_GLASS_SHADOW_COLOR) \
+    && !defined(GE_EARLY_Z_PREPASS_COVERAGE)
 #define GE_FORWARD_EARLY_ALPHA_TEST
 #endif
 
@@ -1318,7 +1336,7 @@ void main()
         vec3 debugColor;
         if (GE_GetShadowDebugColor(ge_lastShadowResult, debugColor))
         {
-#ifdef ALPHA_TEST
+#if defined(ALPHA_TEST) && !defined(GE_EARLY_Z_PREPASS_COVERAGE)
             // The diagnostic shows only the surface that the lit image shows.
             if (outputAlpha < clamp(Props.alphaCutoff, 0.0, 1.0))
                 discard;
@@ -1393,12 +1411,14 @@ void main()
     float alpha = outputAlpha;
 
 #ifdef ALPHA_TEST
-  #if defined(GE_FORWARD_EARLY_ALPHA_TEST) && !defined(GE_USER_CUSTOM_LIGHTING)
+  #ifndef GE_EARLY_Z_PREPASS_COVERAGE
+    #if defined(GE_FORWARD_EARLY_ALPHA_TEST) && !defined(GE_USER_CUSTOM_LIGHTING)
     if (deferAlphaCutoff && alpha < clamp(Props.alphaCutoff, 0.0, 1.0))
         discard;
-  #else
+    #else
     if (alpha < clamp(Props.alphaCutoff, 0.0, 1.0))
         discard;
+    #endif
   #endif
     alpha = 1.0;
 #elif !defined(GE_ALPHA_BLEND) && !defined(GE_SURFACE_ALPHA_TO_COVERAGE)

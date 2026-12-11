@@ -322,6 +322,7 @@ struct PairCounts
     uint32_t ColourOnlyUnmarked = 0; // colour-only pixels with a depth but no colour
     uint32_t HeldPrepassDepth = 0;   // pixels the prepass wrote while its head's pipeline was held
     uint32_t MissingWhileHeld = 0;   // colour-only pixels a frame drew no colour to while the head was held
+    uint32_t UncoveredDrawn = 0;     // cut-out pixels (depth == 0) that still drew colour in EqualToPrepass
     bool CountedOnEqual = false;     // a Mask pair: its Equal pipeline was built before the counted frame drew
     bool PrepassHeadBuiltFor4x = false; // 4x frames: the prepass head's pipeline is built for the 4x formats
     bool PrepassHeadBuiltFor1x = false; // 4x frames: something asked for the head at one sample
@@ -786,6 +787,7 @@ class ZeroEnvelopeDepth : public ::testing::TestWithParam<GraphicsAPI>
                 const uint32_t d = settled->DepthBits[i];
                 counts.Covered += d != 0u ? 1u : 0u;
                 counts.Dropped += (d != 0u && settled->ColourAlpha[i] == 0u) ? 1u : 0u;
+                counts.UncoveredDrawn += (d == 0u && settled->ColourAlpha[i] != 0u) ? 1u : 0u;
             }
         }
     }
@@ -975,6 +977,7 @@ TEST_P(ZeroEnvelopeDepth, AMaskedTrunkWorldPassRequestsAndDrawsEqualToPrepassAft
         << "the EqualToPrepass pipeline must leave depthWriteEnable false";
     EXPECT_GE(counts.Covered, kMinMaskedTrunkPixels) << "the trunk did not cover the target";
     EXPECT_EQ(counts.Dropped, 0u) << "pixels covered by the prepass were dropped by the Equal color pass";
+    EXPECT_EQ(counts.UncoveredDrawn, 0u) << "cut-out pixels drew into colour without prepass depth";
     device->Shutdown();
 }
 
@@ -998,6 +1001,7 @@ TEST_P(ZeroEnvelopeDepth, AMaskedTrunkWorldPassUsesEqualToPrepassEvenWithColourP
         << "the EqualToPrepass pipeline must leave depthWriteEnable false";
     EXPECT_GE(counts.Covered, kMinMaskedTrunkPixels) << "the trunk did not cover the target";
     EXPECT_EQ(counts.Dropped, 0u) << "pixels covered by the prepass were dropped by the Equal color pass";
+    EXPECT_EQ(counts.UncoveredDrawn, 0u) << "cut-out pixels drew into colour without prepass depth";
     device->Shutdown();
 }
 

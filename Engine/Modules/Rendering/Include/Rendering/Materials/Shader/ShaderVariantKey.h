@@ -93,6 +93,7 @@ enum class MaterialKeyword : uint64_t
     VirtualShadowSunMask = 1ull << 56, // Pass keyword, beside VirtualShadowMaps (set per view only in a frame whose virtual shadow sun mask pass ran on the prepass depth): the sun reads its virtual page visibility from ge_virtualShadowSunMask (set-0 b66, R32_UINT receiver depth and visibility, Includes/virtual_shadow_sun_mask.glsl) where the fragment is the prepass receiver, and runs GE_TryVirtualShadowDirectional elsewhere. Without the keyword neither the binding nor the read is in the SPIR-V
     ImpostorBake       = 1ull << 57, // Pass keyword (set on the draws of an impostor bake, ImpostorBaker): the forward adapter runs the material's surface and its alpha cutoff and writes the surface instead of shading it: location 0 base colour and coverage, location 1 the normal (the bake draws the mesh untransformed, so object space) and the depth along the frame axis. No lighting, fog, exposure or SSSR. Mutually exclusive with DepthOnlyFragment, MotionVectors and DepthOnlyTransmissionColor (the adapter refuses each pairing by name). Without the keyword none of it is in the SPIR-V
     IndexedDepthOwner  = 1ull << 58, // Internal masked camera depth variant that also writes the primitive owner.
+    PrepassCoverageEqual = 1ull << 59, // Internal color-variant keyword set by MakeShaderCacheKey for non-compat AlphaTest EqualToPrepass draws: enables layout(early_fragment_tests) in; and skips redundant cutoff discard.
 };
 
 inline constexpr MaterialKeyword operator|(MaterialKeyword a, MaterialKeyword b)
@@ -304,6 +305,7 @@ inline constexpr auto kMaterialKeywordDefines = std::to_array<MaterialKeywordDef
     {MaterialKeyword::DepthPixelationBand, "GE_DEPTH_PIXELATION_BAND"},
     {MaterialKeyword::VirtualShadowMaps, "GE_VIRTUAL_SHADOW_MAPS"},
     {MaterialKeyword::VirtualShadowSunMask, "GE_VIRTUAL_SHADOW_SUN_MASK"},
+    {MaterialKeyword::PrepassCoverageEqual, "GE_PREPASS_COVERAGE_EQUAL", MaterialDefineScope::Shading},
 });
 
 // The defines that the device's capabilities select (ShaderProfileDefines.h). GenerateDefines adds each one only to

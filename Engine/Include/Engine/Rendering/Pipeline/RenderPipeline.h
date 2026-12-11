@@ -244,6 +244,7 @@ class RenderPipelineInstance
         if (owner && fn)
             m_BeforePostProcessCallbacks[owner] = std::move(fn);
     }
+    bool HasBeforePostProcessCallbacks() const { return !m_BeforePostProcessCallbacks.empty(); }
     Engine::Renderer::RenderServices& GetRenderServices() const { return m_Rs; }
 
     // The view's ExposureHistory buffer for a texture holding scene colour stored at the frame's
