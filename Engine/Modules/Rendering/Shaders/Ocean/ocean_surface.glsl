@@ -128,7 +128,7 @@ vec2 OceanAccumulatedShadow(vec2 xz, float fallback)
 float OceanFoamBubble(vec2 p, WaterFoamOffset offset, float time)
 {
 #if !defined(GE_COMPAT_PROFILE)
-    if (oceanHasMaterial)
+    if (GE_OCEAN_WATER_MATERIALS && oceanHasMaterial)
     {
         if (oceanFoamTexture != 0xffffffffu)
             return texture(GE_BTEX(oceanFoamTexture, GE_TS_REPEAT), p + offset.Texture).r;
@@ -147,7 +147,7 @@ float OceanFoamBubble(vec2 p, WaterFoamOffset offset, float time)
 bool OceanFoamTextureAssigned()
 {
 #if !defined(GE_COMPAT_PROFILE)
-    if (oceanHasMaterial)
+    if (GE_OCEAN_WATER_MATERIALS && oceanHasMaterial)
         return oceanFoamTexture != 0xffffffffu;
     return uFoamTextureAvailable != 0u;
 #else
@@ -180,7 +180,7 @@ WaterFoamOffset WaterFoamPatternOffset(uint read)
     uint cellRead = read < kWaterFoamCoverageTextured ? read : read - 2u;
     WaterFoamOffset offset;
 #if !defined(GE_COMPAT_PROFILE)
-    if (waterPatternFrame != kWaterViewPatternFrame)
+    if (GE_OCEAN_WATER_MATERIALS && waterPatternFrame != kWaterViewPatternFrame)
     {
         offset.Texture = oceanMaterials[waterPatternFrame].patternFrame.foamTextureOffset[read];
         offset.Macro = oceanMaterials[waterPatternFrame].patternFrame.foamCellOffset[2u * cellRead];
@@ -198,7 +198,7 @@ vec2 WaterDetailNormalOffset(int level)
 {
     int tileLevel = clamp(level, 0, GE_OCEAN_DETAIL_NORMAL_LEVELS - 1);
 #if !defined(GE_COMPAT_PROFILE)
-    if (waterPatternFrame != kWaterViewPatternFrame)
+    if (GE_OCEAN_WATER_MATERIALS && waterPatternFrame != kWaterViewPatternFrame)
         return oceanMaterials[waterPatternFrame].patternFrame.detailNormalOffset[tileLevel];
 #endif
     return uDetailNormalOffset[tileLevel];
@@ -207,7 +207,7 @@ vec2 WaterDetailNormalOffset(int level)
 vec3 WaterRipplePatternPhase(vec3 viewPhase)
 {
 #if !defined(GE_COMPAT_PROFILE)
-    if (waterPatternFrame != kWaterViewPatternFrame)
+    if (GE_OCEAN_WATER_MATERIALS && waterPatternFrame != kWaterViewPatternFrame)
         return oceanMaterials[waterPatternFrame].patternFrame.ripplePhase.xyz;
 #endif
     return viewPhase;
@@ -313,7 +313,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // of the simulated ripple height so the interactive ripples shade correctly
     // (the vertex stage already added their displacement). Central difference of
     // the height field; inert when the sim is inactive (returns 0 height).
-    if (uDynamicWavesAvailable != 0u)
+    if (GE_OCEAN_DYN_WAVES && uDynamicWavesAvailable != 0u)
     {
         vec2 wXZ = sIn.uv0;
         float de = 0.5;

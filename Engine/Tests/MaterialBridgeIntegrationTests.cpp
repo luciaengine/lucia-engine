@@ -25,6 +25,7 @@
 #include "Assets/AssetDependencyExtractor.h"
 #include "Assets/ModelAsset.h"
 #include "Engine/Rendering/DepthDrawRecorder.h"
+#include "Engine/Rendering/DrawCommand.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialCollectionValues.h"
 #include "Engine/Rendering/MaterialShaderPackageBuilder.h"
@@ -5959,5 +5960,175 @@ TEST_F(MaterialBridgeIntegrationTest, ForwardSpecializationTracksAreaLightsAndLo
 
     m_rs->Views().ReleaseView(view);
     m_rs->Views().ReleaseCamera(cam);
+    caps.prefersForwardShaderSpecialization = originalPreference;
+}
+
+TEST_F(MaterialPipelineCompilationTest, ForwardShaderSpecializationClearsHexTilingForVertexModifiersAndNonHexSurfaces)
+{
+    if (!m_device || !m_rs)
+        GTEST_SKIP() << "No device available";
+
+    auto& caps = const_cast<RenderingDeviceCapabilities&>(m_device->GetCapabilities());
+    const bool originalPreference = caps.prefersForwardShaderSpecialization;
+    caps.prefersForwardShaderSpecialization = true;
+
+    constexpr uint64_t kWorld = 19;
+    const auto cam = m_rs->Views().AllocateCamera("HexSpecCam");
+    const auto view = m_rs->Views().AllocateView("HexSpecView", cam);
+    m_rs->Views().SetViewWorldId(view, kWorld);
+    const auto* viewDesc = m_rs->Views().FindViewDesc(view);
+    ASSERT_NE(viewDesc, nullptr);
+
+    auto readHex = [](const SpecializationConstants& constants) -> uint32_t {
+        const auto* entry = constants.GetEntries().Find(kForwardHexTilingConstant);
+        EXPECT_NE(entry, nullptr) << "missing constant " << kForwardHexTilingConstant;
+        if (!entry || entry->Size != sizeof(uint32_t))
+            return std::numeric_limits<uint32_t>::max();
+        uint32_t val = 0;
+        std::memcpy(&val, constants.GetDataPtr() + entry->Offset, sizeof(val));
+        return val;
+    };
+
+    MaterialDocument foliageDoc{};
+    foliageDoc.materialName = "HexSpecFoliageWind";
+    foliageDoc.lightingModel = "StandardPBR";
+    foliageDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    foliageDoc.vertexModifier = "VertexModifiers/foliage_wind.glsl";
+    Material* foliage = m_rs->Materials().RegisterMaterialFromDocument(GUID::Generate(), foliageDoc);
+    ASSERT_NE(foliage, nullptr);
+    foliage->SetFloat("hexTiling"_sid, 0.0f);
+
+    auto registerSurface = [&](const char* name, const char* surfacePath) {
+        MaterialDocument doc{};
+        doc.materialName = name;
+        doc.lightingModel = "StandardPBR";
+        doc.surfaceShader = surfacePath;
+        return m_rs->Materials().RegisterMaterialFromDocument(GUID::Generate(), doc);
+    };
+    ASSERT_NE(registerSurface("HexSpecCBT", "CBT/cbt_surface.glsl"), nullptr);
+    ASSERT_NE(registerSurface("HexSpecOcean", "Ocean/ocean_surface.glsl"), nullptr);
+    ASSERT_NE(registerSurface("HexSpecGrass", "TerrainGrass/terrain_grass_surface.glsl"), nullptr);
+    ASSERT_NE(registerSurface("HexSpecPuddle", "Surfaces/puddle_ground.glsl"), nullptr);
+
+    ForwardShaderSpecialization spec;
+    const auto initial = spec.Resolve(*m_rs, *viewDesc);
+    ASSERT_NE(initial, nullptr);
+    EXPECT_EQ(readHex(*initial), 0u);
+
+    foliage->SetFloat("hexTiling"_sid, 1.0f);
+    const auto enabled = spec.Resolve(*m_rs, *viewDesc);
+    ASSERT_NE(enabled, nullptr);
+    EXPECT_EQ(readHex(*enabled), 1u);
+
+    foliage->SetFloat("hexTiling"_sid, 0.0f);
+    const auto disabledAgain = spec.Resolve(*m_rs, *viewDesc);
+    ASSERT_NE(disabledAgain, nullptr);
+    EXPECT_EQ(readHex(*disabledAgain), 0u);
+
+    ASSERT_NE(registerSurface("HexSpecCustomMissing", "Surfaces/nonexistent_custom_hex.glsl"), nullptr);
+    const auto conservativeCustom = spec.Resolve(*m_rs, *viewDesc);
+    ASSERT_NE(conservativeCustom, nullptr);
+    EXPECT_EQ(readHex(*conservativeCustom), 1u);
+
+    m_rs->Views().ReleaseView(view);
+    m_rs->Views().ReleaseCamera(cam);
+    caps.prefersForwardShaderSpecialization = originalPreference;
+}
+
+TEST_F(MaterialPipelineCompilationTest, PrepareForwardDrawCommandMergesInternedPipelineDrawAndPassSpecialization)
+{
+    if (!m_device || !m_rs)
+        GTEST_SKIP() << "No device available";
+
+    MaterialDocument document{};
+    document.materialName = "InternedDrawSpecializedPBR";
+    document.lightingModel = "StandardPBR";
+    document.surfaceShader = "Surfaces/standard_pbr.glsl";
+    Material* material = m_rs->Materials().RegisterMaterialFromDocument(GUID::Generate(), document);
+    ASSERT_NE(material, nullptr);
+
+    auto& variants = m_rs->Materials().Variants();
+    const auto flags = VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor;
+    const auto keywords = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced;
+    const auto key = variants.EnqueueColorVariantCompileForTesting(
+        *material, flags, PrimitiveTopology::TriangleList, keywords, 1u, FrontFace::CounterClockwise,
+        ColorDepthTest::Material);
+    variants.SubmitPendingVariantCompiles();
+    variants.ApplyPendingVariantPublishes();
+    const auto published = variants.SnapshotColorVariantForTesting(key);
+    ASSERT_TRUE(published.CurrentPipelineId.IsValid());
+
+    auto& caps = const_cast<RenderingDeviceCapabilities&>(m_device->GetCapabilities());
+    const bool originalPreference = caps.prefersForwardShaderSpecialization;
+    caps.prefersForwardShaderSpecialization = true;
+
+    const auto passConstants = MakeForwardPreparationOverrides();
+    SpecializationConstants drawConstants;
+    drawConstants.AddConstant(308u, uint32_t{0});
+    drawConstants.AddConstant(309u, uint32_t{0});
+    const auto passOnlyId = m_device->GetMutablePipelineCache().SpecializeGraphicsPipeline(
+        published.CurrentPipelineId, *passConstants);
+    const auto expectedCombinedId = m_device->GetMutablePipelineCache().SpecializeGraphicsPipeline(
+        passOnlyId, drawConstants);
+    ASSERT_TRUE(passOnlyId.IsValid());
+    ASSERT_TRUE(expectedCombinedId.IsValid());
+    ASSERT_NE(expectedCombinedId, passOnlyId);
+
+    const std::array<uint16_t, 3> triangleIndices{0, 1, 2};
+    BufferDesc ibDesc{};
+    ibDesc.size = sizeof(triangleIndices);
+    ibDesc.usage = static_cast<uint32_t>(BufferUsage::Index);
+    ibDesc.memoryUsage = BufferMemoryUsage::Upload;
+    const auto ib = m_device->CreateBuffer(ibDesc);
+    ASSERT_TRUE(ib.IsValid());
+    m_device->UpdateBuffer(ib, 0, sizeof(triangleIndices), triangleIndices.data());
+
+    PipelineFormatKey format{};
+    format.ColorCount = 1;
+    format.ColorFormats[0] = TextureFormat::R8_UNORM;
+    ASSERT_FALSE(m_device->TryGetWarmGraphicsPipeline(expectedCombinedId, format).IsValid());
+
+    RG::RGResourcePool persistent(m_device.get());
+    RG::RGTransientPool transient(m_device.get());
+    RG::RGUploadRing uploads(m_device.get(), 2, 4096);
+    RG::RGFrame frame(m_device.get(), &persistent, &transient, &uploads);
+    frame.BeginFrame(0);
+    m_rs->BeginWorldDrawFrame();
+
+    const auto cam = m_rs->Views().AllocateCamera("InternedDrawSpecCam");
+    const auto view = m_rs->Views().AllocateView("InternedDrawSpecView", cam);
+    TextureDesc description{};
+    description.width = description.height = 4;
+    description.format = static_cast<uint32_t>(format.ColorFormats[0]);
+    description.usage = static_cast<uint32_t>(TextureUsage::RenderTarget);
+    const auto target = frame.CreateTexture("InternedDrawSpec.Target", description);
+    RenderServices::WorldPassTargetsRG targets{};
+    targets.Color = target;
+
+    DrawCommand cmd{};
+    cmd.InternedPipeline = published.CurrentPipelineId;
+    cmd.PipelineMeta = nullptr;
+    cmd.Material = material;
+    cmd.VertexFlags = flags;
+    cmd.Geometry.AltGeom.IB = ib;
+    cmd.Geometry.AltGeom.IndexType = IndexType::Uint16;
+    cmd.IndexCount = 3;
+    cmd.InstanceCount = 1;
+    cmd.Specialization = &drawConstants;
+    std::array<DrawCommand, 1> commands{cmd};
+
+    const auto pass = m_rs->AddForwardCommandPassForView(
+        frame, view, targets, MaterialKeyword::None, commands, {}, "InternedDrawSpec");
+    ASSERT_TRUE(pass.IsValid());
+    frame.SetGraphicsPipelineSpecialization(pass, passConstants);
+    frame.MarkOutput(target);
+    frame.Execute();
+    m_device->WaitForIdle();
+
+    EXPECT_TRUE(m_device->TryGetWarmGraphicsPipeline(expectedCombinedId, format).IsValid());
+
+    m_rs->Views().ReleaseView(view);
+    m_rs->Views().ReleaseCamera(cam);
+    m_device->DestroyBuffer(ib);
     caps.prefersForwardShaderSpecialization = originalPreference;
 }

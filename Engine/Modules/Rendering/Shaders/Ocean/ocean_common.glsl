@@ -20,6 +20,16 @@ const int   GE_OCEAN_FFT_CASCADES = 16;
 // Detail normal tile levels with a pattern offset (kOceanDetailNormalLevels in C++); the tile of level n is 8 * 2^n.
 const int   GE_OCEAN_DETAIL_NORMAL_LEVELS = 16;
 
+#if defined(GE_WGSL_COOK) || defined(GE_COMPAT_PROFILE)
+const bool GE_OCEAN_LOCAL_FFT = true;
+const bool GE_OCEAN_DYN_WAVES = true;
+const bool GE_OCEAN_WATER_MATERIALS = true;
+#else
+layout(constant_id = 318) const bool GE_OCEAN_LOCAL_FFT = true;
+layout(constant_id = 319) const bool GE_OCEAN_DYN_WAVES = true;
+layout(constant_id = 320) const bool GE_OCEAN_WATER_MATERIALS = true;
+#endif
+
 // Legacy analytic wave layout. Kept in the SSBO tail for binary compatibility;
 // the runtime ocean shape is FFT-driven.
 struct GerstnerWaveGPU
@@ -726,7 +736,7 @@ float OceanSampleDynWaveHeight(vec2 worldXZ)
     // Compat: feature texture compiled out; the feature-unavailable value.
     return 0.0;
 #else
-    if (uDynamicWavesAvailable == 0u)
+    if (!GE_OCEAN_DYN_WAVES || uDynamicWavesAvailable == 0u)
         return 0.0;
     uint lodCount = min(uOceanCascades[GE_OCEAN_CASCADE_DYN_WAVES].Meta.x, uint(GE_OCEAN_LOD_CASCADES));
     if (lodCount == 0u)
@@ -954,7 +964,7 @@ vec4 OceanSampleLocalFFTMask(vec2 worldXZ, uint page)
     // Compat: feature texture compiled out; the feature-unavailable value.
     return vec4(0.0);
 #else
-    if (uLocalFFTAvailable == 0u || uWaveMaskAvailable == 0u)
+    if (!GE_OCEAN_LOCAL_FFT || uLocalFFTAvailable == 0u || uWaveMaskAvailable == 0u)
         return vec4(0.0);
     uint lodCount = min(uOceanCascades[GE_OCEAN_CASCADE_WAVE_MASK].Meta.x, uint(GE_OCEAN_LOD_CASCADES));
     if (lodCount == 0u)
@@ -1039,7 +1049,7 @@ vec3 OceanShapeDisplacementFilteredAniso(vec2 worldXZ, float minHorizontalWorldS
     vec4 waveMask = OceanSampleWaveMask(worldXZ);
     vec3 d = OceanSampleCombinedDisplacementFilteredAniso(
         worldXZ, minHorizontalWorldSize, minVerticalWorldSize);
-    if (uLocalFFTAvailable != 0u)
+    if (GE_OCEAN_LOCAL_FFT && uLocalFFTAvailable != 0u)
     {
         vec4 localWeights0 = OceanSampleLocalFFTMask(worldXZ, 0u);
         if ((uLocalFFTAvailable & 1u) != 0u && localWeights0.x > 1e-4)

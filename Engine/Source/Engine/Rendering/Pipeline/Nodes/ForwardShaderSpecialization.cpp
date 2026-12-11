@@ -2,11 +2,22 @@
 
 #include "Engine/Rendering/IEnvironmentSource.h"
 #include "Engine/Rendering/Material.h"
+#include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/ShaderGraphMaterial.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/SpecializationConstants.h"
+#include "Rendering/Materials/MaterialDocument.h"
+#include "Rendering/Materials/Shader/ShaderComposer.h"
+
+#include <cctype>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace GameEngine::Engine::Renderer
 {
@@ -22,30 +33,182 @@ constexpr uint32_t kLocalShadowsConstant = kForwardLocalShadowsConstant;
 constexpr int32_t kRuntimeShadowFilter = -1;
 constexpr int32_t kPcssWithPoissonFallback = -2;
 
-bool MayUseHexTiling(const Material& material)
+bool EqualsIgnoreCase(std::string_view a, std::string_view b)
 {
-    const auto& spec = material.GetCompileSpec();
-    if (spec.customVertexShader || !spec.vertexModifierPath.empty())
-        return true;
-    if (spec.surfaceShaderPath.empty() || spec.surfaceShaderPath == "Surfaces/standard_surface.glsl")
+    if (a.size() != b.size())
         return false;
-    if (spec.surfaceShaderPath != "Surfaces/standard_pbr.glsl")
+    for (size_t i = 0; i < a.size(); ++i)
+    {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i])))
+            return false;
+    }
+    return true;
+}
+
+bool StartsWithIgnoreCase(std::string_view text, std::string_view prefix)
+{
+    return text.size() >= prefix.size() && EqualsIgnoreCase(text.substr(0, prefix.size()), prefix);
+}
+
+bool IsBuiltInHexSafeSurface(std::string_view surfacePath)
+{
+    if (surfacePath.empty())
         return true;
-    return !(material.GetFloat("hexTiling"_sid, 0.0f) < 0.5f);
+    static constexpr std::string_view kSafeSurfaces[] = {
+        "Surfaces/standard_surface.glsl",
+        "Surfaces/standard_pbr.glsl",
+        "Surfaces/standard_pbr_extended.glsl",
+        "Surfaces/volumetric_six_axis.glsl",
+        "Surfaces/unlit_solid.glsl",
+        "Surfaces/impostor.glsl",
+        "Surfaces/particle_surface.glsl",
+        "Surfaces/puddle_ground.glsl",
+        "CBT/cbt_surface.glsl",
+        "Ocean/ocean_surface.glsl",
+        "TerrainGrass/terrain_grass_surface.glsl",
+    };
+    for (const auto candidate : kSafeSurfaces)
+    {
+        if (EqualsIgnoreCase(surfacePath, candidate))
+            return true;
+    }
+    return false;
+}
+
+bool IsBuiltInHexSafeInclude(std::string_view includePath)
+{
+    if (IsBuiltInHexSafeSurface(includePath))
+        return true;
+    static constexpr std::string_view kSafePrefixes[] = {
+        "Includes/",
+        "Water/",
+        "Ocean/",
+        "CBT/",
+        "TerrainGrass/",
+    };
+    for (const auto prefix : kSafePrefixes)
+    {
+        if (StartsWithIgnoreCase(includePath, prefix))
+            return true;
+    }
+    return false;
+}
+
+std::string_view ExtractQuotedInclude(std::string_view line)
+{
+    while (!line.empty() && std::isspace(static_cast<unsigned char>(line.front())))
+        line.remove_prefix(1);
+    if (!line.starts_with("#include"))
+        return {};
+    line.remove_prefix(8);
+    while (!line.empty() && std::isspace(static_cast<unsigned char>(line.front())))
+        line.remove_prefix(1);
+    if (line.empty() || line.front() != '"')
+        return {};
+    line.remove_prefix(1);
+    const size_t closeQuote = line.find('"');
+    if (closeQuote == std::string_view::npos)
+        return {};
+    return line.substr(0, closeQuote);
+}
+
+template <typename ResolveSurfaceFn>
+bool SurfaceTreeReferencesHexTiling(const std::filesystem::path& filePath,
+                                    const ResolveSurfaceFn& resolveSurface,
+                                    const std::filesystem::path& materialAssetPath,
+                                    std::unordered_set<std::string>& visited,
+                                    int depth)
+{
+    if (depth > 8)
+        return true;
+    const std::string normalized = filePath.lexically_normal().generic_string();
+    if (!visited.insert(normalized).second)
+        return false;
+
+    std::string text;
+    if (!Rendering::ShaderComposer::ReadSourceFileText(filePath, text))
+        return true;
+    if (text.find("GE_ComputeHexBlendUV") != std::string::npos ||
+        text.find("GE_FORWARD_HEX_TILING") != std::string::npos)
+        return true;
+
+    size_t pos = 0;
+    while (pos < text.size())
+    {
+        const size_t eol = text.find('\n', pos);
+        const std::string_view line(
+            text.data() + pos, eol == std::string::npos ? text.size() - pos : eol - pos);
+        pos = eol == std::string::npos ? text.size() : eol + 1;
+
+        const std::string_view inc = ExtractQuotedInclude(line);
+        if (inc.empty() || IsBuiltInHexSafeInclude(inc))
+            continue;
+
+        std::filesystem::path nextPath = filePath.parent_path() / std::filesystem::path(inc);
+        if (!std::filesystem::exists(nextPath))
+            nextPath = resolveSurface(inc, materialAssetPath);
+        if (SurfaceTreeReferencesHexTiling(nextPath, resolveSurface, materialAssetPath, visited, depth + 1))
+            return true;
+    }
+    return false;
+}
+
+template <typename EnsureReadyFn, typename ResolveSurfaceFn>
+bool MayUseHexTiling(const Material& material,
+                     const EnsureReadyFn& ensureReady,
+                     const ResolveSurfaceFn& resolveSurface,
+                     std::unordered_map<std::string, bool>& surfaceCache)
+{
+    if (!(material.GetFloat("hexTiling"_sid, 0.0f) < 0.5f))
+        return true;
+
+    const auto& spec = material.GetCompileSpec();
+    if (IsBuiltInHexSafeSurface(spec.surfaceShaderPath) ||
+        IsShaderGraphSurfacePath(spec.surfaceShaderPath))
+        return false;
+
+    const std::string cacheKey =
+        spec.surfaceShaderPath + '\n' + material.GetMaterialAssetPath().parent_path().generic_string();
+    if (const auto it = surfaceCache.find(cacheKey); it != surfaceCache.end())
+        return it->second;
+
+    if (!ensureReady())
+    {
+        surfaceCache.emplace(cacheKey, true);
+        return true;
+    }
+
+    const auto resolvedPath = resolveSurface(spec.surfaceShaderPath, material.GetMaterialAssetPath());
+    std::unordered_set<std::string> visited;
+    const bool usesHex = SurfaceTreeReferencesHexTiling(
+        resolvedPath, resolveSurface, material.GetMaterialAssetPath(), visited, 0);
+    surfaceCache.emplace(cacheKey, usesHex);
+    return usesHex;
 }
 }
 
 bool ForwardShaderSpecialization::HasHexMaterials(RenderServices& services)
 {
     const auto epoch = Material::GetGlobalContentEpoch();
-    const auto& registry = services.Materials().Registry();
+    auto& materials = services.Materials();
+    const auto& registry = materials.Registry();
     const auto count = registry.GetMaterialCount();
     if (epoch != m_MaterialEpoch || count != m_MaterialCount)
     {
         m_HexMaterials = false;
-        registry.ForEach([this](const auto&, const Material& material)
+        auto ensureReady = [&materials]() { return materials.EnsureMaterialBuildContextReady(); };
+        auto resolveSurface = [&materials](std::string_view surfacePath,
+                                           const std::filesystem::path& materialAssetPath) {
+            MaterialDocument doc{};
+            doc.surfaceShader.assign(surfacePath);
+            return materials.ResolveSurfacePath(doc, materialAssetPath);
+        };
+        std::unordered_map<std::string, bool> surfaceCache;
+        registry.ForEach([this, &ensureReady, &resolveSurface, &surfaceCache](const auto&, const Material& material)
         {
-            m_HexMaterials |= MayUseHexTiling(material);
+            if (!m_HexMaterials && MayUseHexTiling(material, ensureReady, resolveSurface, surfaceCache))
+                m_HexMaterials = true;
         });
         m_MaterialEpoch = epoch;
         m_MaterialCount = count;

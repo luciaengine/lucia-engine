@@ -420,6 +420,7 @@ class MaterialSystem
   private:
     // The registration/prewarm parity test reads DeriveShaderIdentity directly.
     friend class MaterialShaderIdentityTest;
+    friend class ForwardShaderSpecialization;
 
     // The base variant key, compile inputs and drawn alpha mode of a material
     // registered from `doc` at `materialAssetPath` (before caller-injected keywords).

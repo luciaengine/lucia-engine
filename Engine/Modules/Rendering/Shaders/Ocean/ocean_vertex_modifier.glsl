@@ -51,7 +51,7 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
     // Dynamic waves: add the ripple height and move XZ along its slope (central
     // difference at the undisplaced world XZ, textureLod). Zero when the sim is
     // inactive. The fragment stage tilts its normal by the same slope on both paths.
-    if (uDynamicWavesAvailable != 0u)
+    if (GE_OCEAN_DYN_WAVES && uDynamicWavesAvailable != 0u)
     {
         float dynScale = OceanSampleWaveMask(pointXZ).x;
         float dynH = clamp(OceanSampleDynWaveHeight(pointXZ) * uDynWavesAmplitude * dynScale,

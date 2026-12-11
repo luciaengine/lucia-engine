@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Rendering/Pipeline/Nodes/DepthResolveNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/ForwardShaderSpecialization.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Ocean/OceanUnderwater.h"
 
@@ -48,6 +49,7 @@ private:
     // before it, this copy of the view depth, taken just before the surface pass, is what it samples.
     Engine::Renderer::Pipeline::Nodes::DepthResolveNode m_PreSurfaceDepthCopy;
     std::string m_PreSurfaceDepthKey;
+    Engine::Renderer::ForwardShaderSpecialization m_ForwardSpecialization;
 
     // The scene depth the surface pass samples: the view's resolved depth, or the copy above when the
     // resolved depth is the depth attachment itself. The pass must not sample what it writes.

@@ -377,8 +377,10 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
             // the layout transitions; the bind alone forms no edge.
             std::array<Engine::Renderer::DrawCommand, 1> commands{surfaceCommand};
             targets.DepthResolved = SurfaceSceneDepth(d);
-            rs.AddForwardCommandPassForView(d.Frame, d.View.id, targets, passKeywords,
-                                            commands, sampledCascades, "OceanSurface");
+            const auto oceanPass = rs.AddForwardCommandPassForView(
+                d.Frame, d.View.id, targets, passKeywords, commands, sampledCascades, "OceanSurface");
+            if (oceanPass.IsValid())
+                d.Frame.SetGraphicsPipelineSpecialization(oceanPass, m_ForwardSpecialization.Resolve(rs, d.View));
             m_PostOceanDepthResolve.DeclareForView(d);
 
         }

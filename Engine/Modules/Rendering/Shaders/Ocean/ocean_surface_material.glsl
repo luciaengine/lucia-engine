@@ -64,6 +64,8 @@ void OceanResolveSurfaceMaterial(vec2 pointXZ, vec4 edgePhase)
     // across its footprint edge. Textures cannot blend: a material's own
     // textures take over where its weight passes one half.
 #if !defined(GE_COMPAT_PROFILE)
+    if (GE_OCEAN_WATER_MATERIALS)
+    {
     for (uint i = 0u; i < oceanMaterialMeta.x; ++i)
     {
         float weight = OceanMaterialWeight(oceanMaterials[i].material, pointXZ, edgePhase);
@@ -94,6 +96,7 @@ void OceanResolveSurfaceMaterial(vec2 pointXZ, vec4 edgePhase)
             oceanHasMaterial = true;
         }
     }
+    }
 #endif
 }
 uint OceanMaterialNormalAvailable()
@@ -101,7 +104,7 @@ uint OceanMaterialNormalAvailable()
 #if defined(GE_COMPAT_PROFILE)
     return 0u;
 #else
-    return oceanHasMaterial ? (oceanNormalTexture != 0xffffffffu ? 1u : 0u) : uNormalTextureAvailable;
+    return (GE_OCEAN_WATER_MATERIALS && oceanHasMaterial) ? (oceanNormalTexture != 0xffffffffu ? 1u : 0u) : uNormalTextureAvailable;
 #endif
 }
 vec2 OceanMaterialNormalSample(vec2 uv, vec2 dx, vec2 dy)
@@ -109,7 +112,7 @@ vec2 OceanMaterialNormalSample(vec2 uv, vec2 dx, vec2 dy)
 #if defined(GE_COMPAT_PROFILE)
     return vec2(0.5);
 #else
-    if (oceanHasMaterial)
+    if (GE_OCEAN_WATER_MATERIALS && oceanHasMaterial)
         return textureGrad(GE_BTEX(oceanNormalTexture, GE_TS_REPEAT), uv, dx, dy).rg;
     return textureGrad(uOceanDetailNormal, uv, dx, dy).rg;
 #endif

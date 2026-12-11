@@ -1131,3 +1131,39 @@ TEST(ShippedSurfaceCompose, ShadowedSurfaceCompilesBothBlockerSearchForms)
     EXPECT_NE(translation.Msl.find("simd_ballot"), std::string::npos);
 #endif
 }
+
+TEST(ShippedSurfaceCompose, OceanSurfaceSpecializationConstantsGateDeadPaths)
+{
+    const fs::path oceanDir = TestPaths::StagedRenderingShadersDir() / "Ocean";
+    if (!fs::exists(oceanDir))
+        GTEST_SKIP() << "Staged ocean shader tree not found: " << oceanDir.string();
+
+    const std::string common = ReadWholeFile(oceanDir / "ocean_common.glsl");
+    const std::string surface = ReadWholeFile(oceanDir / "ocean_surface.glsl");
+    const std::string surfaceMaterial = ReadWholeFile(oceanDir / "ocean_surface_material.glsl");
+    const std::string vertexModifier = ReadWholeFile(oceanDir / "ocean_vertex_modifier.glsl");
+    ASSERT_FALSE(common.empty());
+    ASSERT_FALSE(surface.empty());
+    ASSERT_FALSE(surfaceMaterial.empty());
+    ASSERT_FALSE(vertexModifier.empty());
+
+    EXPECT_NE(common.find("layout(constant_id = 318) const bool GE_OCEAN_LOCAL_FFT = true;"), std::string::npos);
+    EXPECT_NE(common.find("layout(constant_id = 319) const bool GE_OCEAN_DYN_WAVES = true;"), std::string::npos);
+    EXPECT_NE(common.find("layout(constant_id = 320) const bool GE_OCEAN_WATER_MATERIALS = true;"), std::string::npos);
+
+    EXPECT_NE(common.find("if (!GE_OCEAN_DYN_WAVES || uDynamicWavesAvailable == 0u)"), std::string::npos);
+    EXPECT_NE(common.find("if (!GE_OCEAN_LOCAL_FFT || uLocalFFTAvailable == 0u || uWaveMaskAvailable == 0u)"),
+              std::string::npos);
+    EXPECT_NE(common.find("if (GE_OCEAN_LOCAL_FFT && uLocalFFTAvailable != 0u)"), std::string::npos);
+
+    EXPECT_NE(surface.find("if (GE_OCEAN_WATER_MATERIALS && oceanHasMaterial)"), std::string::npos);
+    EXPECT_NE(surface.find("if (GE_OCEAN_WATER_MATERIALS && waterPatternFrame != kWaterViewPatternFrame)"),
+              std::string::npos);
+    EXPECT_NE(surface.find("if (GE_OCEAN_DYN_WAVES && uDynamicWavesAvailable != 0u)"), std::string::npos);
+
+    EXPECT_NE(surfaceMaterial.find("if (GE_OCEAN_WATER_MATERIALS)"), std::string::npos);
+    EXPECT_NE(surfaceMaterial.find("for (uint i = 0u; i < oceanMaterialMeta.x; ++i)"), std::string::npos);
+    EXPECT_NE(surfaceMaterial.find("if (GE_OCEAN_WATER_MATERIALS && oceanHasMaterial)"), std::string::npos);
+
+    EXPECT_NE(vertexModifier.find("if (GE_OCEAN_DYN_WAVES && uDynamicWavesAvailable != 0u)"), std::string::npos);
+}

@@ -23,6 +23,7 @@
 #include "Engine/Rendering/ShaderGraphMaterial.h"
 #include "Engine/Rendering/ViewLodPolicy.h"
 #include "Rendering/Core/GPUInstanceWorldKey.h"
+#include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Rendering/Geometry/VertexLayoutBuilder.h"
 #include "Rendering/Materials/MaterialBuildService.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
@@ -288,7 +289,18 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
 
     Rendering::PipelineHandle pipeline{};
     if (command.InternedPipeline.IsValid())
-        pipeline = context.PreparePipeline(command.InternedPipeline);
+    {
+        auto internedId = command.InternedPipeline;
+        if (command.Specialization && !command.Specialization->GetEntries().Empty() &&
+            services.GetDevice() && services.GetDevice()->GetCapabilities().prefersForwardShaderSpecialization)
+        {
+            const auto specialized = services.GetDevice()->GetMutablePipelineCache().SpecializeGraphicsPipeline(
+                internedId, *command.Specialization);
+            if (specialized.IsValid())
+                internedId = specialized;
+        }
+        pipeline = context.PreparePipeline(internedId);
+    }
     const Rendering::ShaderMeta* variantMeta = command.PipelineMeta;
     std::span<const Rendering::DescriptorSetLayoutId> pipelineSetLayouts;
     const PipelineVariantCache::VariantServeUnit* served = nullptr;

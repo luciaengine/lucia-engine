@@ -4,6 +4,10 @@
 #include "Engine/Rendering/DrawCommand.h"
 #include "Engine/Rendering/DrawCommandProducer.h"
 #include "Ocean/OceanSurfaceMaterial.h"
+#include "Rendering/Core/SpecializationConstants.h"
+
+#include <array>
+#include <cstdint>
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
@@ -143,6 +147,8 @@ private:
         std::vector<::GameEngine::Rendering::RenderGraph::RGTexture> SampledRG;
         // The surface pipeline of the last draw, invalid when that pass had the reflection slices.
         ::GameEngine::Rendering::GraphicsPipelineId SurfacePipeline{};
+        std::array<uint32_t, 3> DrawSpecState{0xffffffffu, 0xffffffffu, 0xffffffffu};
+        ::GameEngine::Rendering::SpecializationConstants DrawSpecialization{};
     };
     FlatMap<::GameEngine::Rendering::ViewId, ViewScratch> m_Scratch;
     // Erases a view's scratch when the view is released.

@@ -858,6 +858,26 @@ bool OceanForwardContributor::BuildForwardCommand(
     outCommand.FirstInstance = 0;
     outCommand.VertexOffset = 0;
     outCommand.Bindings = drawBindings;
+    if (device->GetCapabilities().prefersForwardShaderSpecialization)
+    {
+        constexpr uint32_t kOceanLocalFFTConstant = 318u;
+        constexpr uint32_t kOceanDynWavesConstant = 319u;
+        constexpr uint32_t kOceanWaterMaterialsConstant = 320u;
+        const std::array<uint32_t, 3> specState{
+            localFFTReady ? 1u : 0u,
+            dynWavesReady ? 1u : 0u,
+            materialBytes > 16u ? 1u : 0u,
+        };
+        if (scratch.DrawSpecState != specState)
+        {
+            scratch.DrawSpecialization = {};
+            scratch.DrawSpecialization.AddConstant(kOceanLocalFFTConstant, specState[0]);
+            scratch.DrawSpecialization.AddConstant(kOceanDynWavesConstant, specState[1]);
+            scratch.DrawSpecialization.AddConstant(kOceanWaterMaterialsConstant, specState[2]);
+            scratch.DrawSpecState = specState;
+        }
+        outCommand.Specialization = &scratch.DrawSpecialization;
+    }
     if (outSampledCascades)
         *outSampledCascades = scratch.SampledRG;
     return true;
